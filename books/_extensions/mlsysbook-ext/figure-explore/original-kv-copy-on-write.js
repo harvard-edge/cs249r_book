@@ -21,6 +21,7 @@
       if (found.length !== 1) throw Error('Paged-KV artwork region changed: ' + JSON.stringify(attrs));
       return found[0];
     };
+    const prefixLabels = texts.filter(n => Number(n.getAttribute('y')) <= 57);
     const bTable = [260, 420, 580].map(x => at(texts, {x, y: 569}));
     const aTable = [260, 420, 580].map(x => at(texts, {x, y: 395}));
     if (aTable.map(n => n.textContent).join(',') !== '3,7,9') throw Error('Paged-KV prefix changed');
@@ -44,15 +45,15 @@
     packet.append(node('rect', {x: -19, y: -11, width: 38, height: 22, rx: 3}), node('text', {'text-anchor': 'middle', y: 4})); overlay.append(packet);
     const stages = [
       ['A retains a 10-token prefix', 'Panel (a) shows a 10-token prefix (positions 0 through 9) partitioned into 4-token logical blocks. Candidate A maps logical blocks 0, 1, and 2 to physical blocks [3, 7, 9], where tail block 9 holds initialized KV at positions 8 and 9 and has 2 unwritten slots.'],
-      ['Find logical block 2', 'To look up token position 9 under a 4-token block size, compute floor(9 / 4) = 2. The purple focus box selects logical block 2 in the block table, which stores address metadata rather than KV payload bytes.'],
+      ['Find logical block 2', 'To look up token position 9 under a 4-token block size, compute floor(9 / 4) = 2. The purple box marks the block table entry for logical block 2, which stores a physical block ID rather than KV data.'],
       ['Read physical block ID 9', 'Block table entry 2 stores physical block ID 9. Follow the elbow connector to block 9 in the physical pool. The table lets adjacent logical blocks occupy separate locations in device memory.'],
       ['Select slot 1', 'Compute the intra-block offset 9 mod 4 = 1 to select slot 1 (the second cell) inside physical block 9, which holds KV for token position 9. The numeral 9 in the table is the physical block ID, whereas 9 in the slot is the token position.'],
-      ['Fork B by sharing references', 'In panel (b), forking candidate B copies only the 3-entry block table [3, 7, 9], raising reference counts for physical blocks 3, 7, and 9 from 1 to 2. Zero KV payload bytes are copied, and the append gate for B stays closed while tail block 9 is shared.'],
+      ['Fork B by sharing references', 'In panel (b), forking candidate B copies only the 3-entry block table [3, 7, 9], raising reference counts for physical blocks 3, 7, and 9 from 1 to 2. No KV data is copied, and B cannot yet append to tail block 9 because A also references it.'],
       ['Reserve private block 14', 'Before candidate B can append position 10, the allocator reserves free physical block 14 (4 unwritten slots) for B. While copy-on-write prepares the new tail, the active block table for B still points to shared block 9.'],
       ['Copy initialized position 8', 'Copy-on-write copies the initialized KV record for token position 8 from shared block 9 (slot 0) into private block 14 (slot 0). Shared block 9 remains intact for candidate A.'],
       ['Copy initialized position 9', 'Copy-on-write copies the second initialized KV record (token position 9) from block 9 (slot 1) into private block 14 (slot 1), skipping unwritten slots 2 and 3. Both tables still reference block 9 until the copy completes.'],
       ['Remap only the tail entry of B', 'With slots 0 and 1 initialized in block 14, candidate B updates block table entry 2 from 9 to 14 ([3, 7, 14]). Reference counts become 2 / 2 / 1 / 1 for blocks 3 / 7 / 9 / 14, keeping full prefix blocks 3 and 7 shared.'],
-      ['Append position 10 in the tail of B', 'Candidate B resolves logical block 2 to private block 14 and writes newly computed KV for token position 10 into slot 2 (10 mod 4 = 2). Candidate A stays on [3, 7, 9] with slots 2 and 3 of block 9 untouched.']
+      ['Append position 10 in the tail of B', 'Candidate B resolves logical block 2 to private block 14 and writes newly computed KV for token position 10 into slot 2 (10 mod 4 = 2). Candidate A stays on [3, 7, 9] with slots 2 and 3 of block 9 untouched. The cost is one additional physical block and two copied KV entries; full blocks 3 and 7 remain shared.']
     ].map(([label, description]) => ({label, description}));
     const model = index => ({
       a: [3, 7, 9], b: index >= 4 ? [3, 7, index >= 8 ? 14 : 9] : null,
@@ -63,16 +64,36 @@
     canvas.setAttribute('aria-label', 'Original block diagram. Scroll horizontally and vertically to inspect; the view follows the active mapping or tail.'); canvas.append(svg);
     const cue = document.createElement('p'); cue.className = 'okv-pan-cue'; cue.textContent = 'Swipe the diagram to inspect both panels. The view follows the active table entry or KV block.';
     const state = document.createElement('div'); state.className = 'okv-state'; state.setAttribute('aria-label', 'Exact mapping and ownership state');
-    const rows = ['A block table', 'B block table', 'Block 14 slots', 'Table references · 3 / 7 / 9 / 14', 'B append gate'];
+    const rows = ['A block table', 'B block table', 'Block 14 slots', 'Table references · 3 / 7 / 9 / 14', 'B append status'];
     const values = rows.map(label => {const row = document.createElement('div'), name = document.createElement('span'), value = document.createElement('strong'); name.textContent = label; row.append(name, value); state.append(row); return value;});
-    let active = [404, 130];
+    const phone = matchMedia('(max-width:600px)');
+    // Protect the visible rows from the floating bar, excluding offscreen artwork.
+    const phoneRegions = {
+      0: 'M20,44 H453 V149 H20 Z',
+      9: 'M480,374 H714 V580 H480 Z'
+    };
+    let active = [404, 130], frame;
+    function frameCorner() {
+      // The last step's reversed flex row starts at the right edge.
+      canvas.scrollLeft = 0;
+      canvas.scrollTop = root.dataset.cowStep === '9' ? canvas.scrollHeight : 0;
+    }
+    function frameStep() {
+      cancelAnimationFrame(frame);
+      const step = root.dataset.cowStep;
+      const region = phone.matches && phoneRegions[step];
+      guard.setAttribute('d', region || fullRegion);
+      if (!region) return follow(...active);
+      frameCorner();
+      frame = requestAnimationFrame(frameCorner);
+    }
     function follow(x, y) {
       active = [x, y];
       const scale = svg.getBoundingClientRect().width / 720;
       if (canvas.scrollWidth > canvas.clientWidth) canvas.scrollLeft = Math.max(0, x * scale - canvas.clientWidth / 2);
       if (canvas.scrollHeight > canvas.clientHeight) canvas.scrollTop = Math.max(0, y * scale - canvas.clientHeight / 2);
     }
-    const camera = [[404, 140], [404, 100], [550, 205], [550, 249], [580, 477], [580, 477], [556, 477], [568, 477], [610, 477], [610, 477]];
+    const camera = [[140 + 313 / 2, 140], [404, 100], [550, 205], [550, 249], [580, 477], [580, 477], [556, 477], [568, 477], [610, 477], [592, 477]];
     function render(i, {stage, details}) {
       if (!canvas.isConnected) {stage.append(cue, canvas); details.append(state);}
       const m = model(i);
@@ -96,11 +117,14 @@
       values[1].textContent = m.b ? `[${m.b.join(', ')}]` : 'Not forked';
       values[2].textContent = m.allocated ? m.private.map(x => x === null ? 'unwritten' : `KV@${x}`).join(' | ') : 'Free · not allocated';
       values[3].textContent = Object.values(m.refs).join(' / ');
-      values[4].textContent = i < 4 ? 'No B request' : i < 8 ? 'Closed · tail still shared' : i < 9 ? 'Open · private initialized tail' : 'Position 10 written only to B';
+      values[4].textContent = i < 4 ? 'No B request' : i < 8 ? 'Cannot append · tail still shared' : i < 9 ? 'Ready to append · private initialized tail' : 'Position 10 written only to B';
       root.dataset.cowStep = String(i); root.dataset.cowB = m.b ? m.b.join(',') : ''; root.dataset.cowPrivate = JSON.stringify(m.private);
       root.dataset.cowAllocated = String(m.allocated); root.dataset.cowReferences = JSON.stringify(m.refs);
       root.dataset.cowSource = sourceValues.map(n => n.textContent).join(',');
-      follow(...camera[i]);
+      prefixLabels.forEach(n => n.toggleAttribute('data-mlsys-keep', i === 0));
+      inlet.toggleAttribute('data-mlsys-keep', i === 9);
+      active = camera[i];
+      frameStep();
       if (!details.querySelector('.okv-scope-note')) {
         const p = document.createElement('p'); p.className = 'okv-scope-note';
         p.textContent = 'Digits inside green cells label the token positions whose KV records are initialized; they are not scalar key or value contents. Table numbers are physical block IDs. Green-outlined empty cells are allocated but unwritten; gray dashed block 14 is free before reservation. Purple moving labels carry table metadata; green labels carry KV records. Reference counts here count A/B tables, not outstanding device operations. The example assumes no concurrent consumers or eviction.';
@@ -108,6 +132,7 @@
       }
     }
     function transition({from, to, onFrame, animate}) {
+      cancelAnimationFrame(frame);
       if (to !== from + 1) return;
       let route, label, kind = 'metadata';
       if (to === 1) {route = [[392, 79], [404, 92], [404, 118]]; label = 'L2';}
@@ -129,10 +154,12 @@
       onFrame(p => {let distance = total * p, j = 0; while (j < lengths.length - 1 && distance > lengths[j]) {distance -= lengths[j]; j++;} const t = lengths[j] ? distance / lengths[j] : 0, a = route[j], b = route[j + 1], x = a[0] + (b[0] - a[0]) * t, y = a[1] + (b[1] - a[1]) * t; packet.setAttribute('transform', `translate(${x} ${y})`); follow(x, to >= 4 ? 477 : y); if (p >= 1) packet.setAttribute('visibility', 'hidden');});
     }
     const __syncFocusGuard=s=>{const b=(s.getAttribute('viewBox')||'').trim().split(/[\s,]+/).map(Number);if(b.length!==4||!b[2]||!b[3])return;let g=s.querySelector(':scope>[data-mlsys-focus-guard]');if(!g){g=document.createElementNS('http://www.w3.org/2000/svg','path');g.setAttribute('fill','none');g.setAttribute('stroke','none');g.setAttribute('data-mlsys-focus','');g.setAttribute('data-mlsys-focus-guard','');s.append(g);}g.setAttribute('d',`M${(b[0]+b[2]*.1).toFixed(2)},${(b[1]+b[3]*.1).toFixed(2)}h${(b[2]*.8).toFixed(2)}v${(b[3]*.8).toFixed(2)}h-${(b[2]*.8).toFixed(2)}z`);};__syncFocusGuard(svg);
-    const player = window.MLSysOriginalPlayer.create({root, outer: context.outer, layout: 'compact', title: 'How can B append without changing the cached prefix of A?', intro: 'Trace how a 4-token block table maps position 9 to physical block 9 slot 1 and copies slots 0 and 1 into block 14 before appending position 10.', scope: 'Two-panel PagedAttention model with 4-token blocks and a 10-token prefix (positions 0 through 9) mapped to physical blocks [3, 7, 9], tracing floor(9/4)=2, 9 mod 4=1, and partial-tail copy-on-write into block 14 for position 10.', steps: stages, render, transition});
-    const resize = new ResizeObserver(() => follow(...active)); resize.observe(canvas);
+    const guard = svg.querySelector('[data-mlsys-focus-guard]');
+    const fullRegion = guard.getAttribute('d');
+    const player = window.MLSysOriginalPlayer.create({root, outer: context.outer, layout: 'compact', title: 'How can B append without changing the cached prefix of A?', intro: 'Trace how a block table with 4-token blocks maps position 9 to physical block 9, slot 1, and how B copies slots 0 and 1 into block 14 before appending position 10.', scope: 'Two-panel PagedAttention model with 4-token blocks and a 10-token prefix (positions 0 through 9) mapped to physical blocks [3, 7, 9], tracing floor(9/4)=2, 9 mod 4=1, and partial-tail copy-on-write into block 14 for position 10.', steps: stages, render, transition});
+    const resize = new ResizeObserver(frameStep); resize.observe(canvas);
     const destroy = player.destroy;
-    player.destroy = () => {resize.disconnect(); destroy();};
+    player.destroy = () => {cancelAnimationFrame(frame); resize.disconnect(); destroy();};
     return player;
   };
 })();

@@ -3,32 +3,32 @@
 'use strict';
 const L = {
   title: 'Which clicks were available to the noon prediction?',
-  intro: 'Compare a point-in-time join of 4 pre-noon clicks at 12:00 against a naive midnight join of 10 clicks at 24:00.',
-  scope: 'Ten-click daily timeline from 00:00 to 24:00 (c1–c10). At 12:00 (noon), the training example has 4 logged clicks (c1–c4). The remaining 6 clicks (c5–c10) occur after noon and before the midnight batch job.',
+  intro: 'Compare two joins for the same 12:00 training example: a point-in-time join that counts 4 clicks and a naive join that reads the midnight total of 10.',
+  scope: 'Ten-click daily timeline from 00:00 to 24:00. At 12:00 (noon), the training example has 4 logged clicks. The remaining 6 clicks occur after noon and before the midnight batch job.',
   lanes: ['Available by noon', 'Arrives after noon', 'Noon training feature', 'Midnight batch feature'],
   steps: [
     {
       label: 'Historical boundary',
-      description: 'At the 12:00 training example boundary, only the 4 solid green clicks logged between 00:00 and 12:00 (c1–c4) exist; the 6 dashed gray clicks between 12:00 and 24:00 (c5–c10) have not yet happened.',
-      cards: [[0, 'c1 c2 c3 c4', 'available'], [1, 'c5 c6 c7 c8 c9 c10', 'future']]
+      description: 'At the 12:00 training example boundary, only the 4 solid green clicks logged between 00:00 and 12:00 exist. The 6 dashed gray clicks between 12:00 and 24:00 have not yet happened.',
+      cards: [[0, '4 clicks', 'available'], [1, '6 clicks', 'future']]
     },
     {
       label: 'Point-in-time join',
-      description: 'The green Point-in-time join filters by feature_timestamp <= 12:00, copying only the 4 pre-noon clicks (c1–c4) into the training example so total_clicks_today = 4 matches what online serving would see at 12:00.',
-      cards: [[0, 'c1 c2 c3 c4', 'available'], [1, 'c5 c6 c7 c8 c9 c10', 'future'], [2, 'c1 c2 c3 c4 → total 4', 'available']]
+      description: 'The point-in-time join retrieves the latest feature value with feature_timestamp <= 12:00. That value counts only the 4 clicks logged by noon, so total_clicks_today = 4 matches what online serving would see at 12:00.',
+      cards: [[0, '4 clicks', 'available'], [1, '6 clicks', 'future'], [2, 'total_clicks_today = 4', 'available']]
     },
     {
       label: 'Midnight aggregation',
-      description: 'At 24:00, the nightly batch job aggregates all 10 clicks across the full 00:00–24:00 day (4 clicks before noon, c1–c4, and 6 after noon, c5–c10) to write total_clicks_today = 10 for midnight.',
-      cards: [[0, 'c1 c2 c3 c4', 'available'], [1, 'c5 c6 c7 c8 c9 c10', 'future'], [2, 'total_clicks_today = 4', 'available'], [3, 'c1…c10 → total 10', 'available']]
+      description: 'At 24:00, the nightly batch job aggregates all 10 clicks across the full 00:00–24:00 day (4 before noon and 6 after noon) to write total_clicks_today = 10 for midnight.',
+      cards: [[0, '4 clicks', 'available'], [1, '6 clicks', 'future'], [2, 'total_clicks_today = 4', 'available'], [3, 'total_clicks_today = 10', 'available']]
     },
     {
       label: 'Reject the future join',
-      description: 'A red Naive join that attaches the 24:00 batch value (total_clicks_today = 10) to the 12:00 training example leaks 6 clicks recorded after noon (c5–c10), inflating the feature 2.5× (10 vs 4). Enforcing the 12:00 point-in-time boundary blocks this time-travel leakage.',
-      cards: [[0, 'c1 c2 c3 c4', 'available'], [1, 'c5 c6 c7 c8 c9 c10', 'future'], [2, 'noon feature = 4 · midnight value 10 invalid for noon', 'warning'], [3, '10 valid at midnight only', 'available']]
+      description: 'The naive join attaches the 24:00 batch value (total_clicks_today = 10) to the 12:00 training example. It leaks 6 clicks recorded after noon and inflates the feature 2.5× (10 vs. 4), so offline evaluation can overestimate production quality. Enforcing the 12:00 boundary prevents this leakage.',
+      cards: [[0, '4 clicks', 'available'], [1, '6 clicks', 'future'], [2, 'noon feature = 4 · midnight value 10 invalid for noon', 'warning'], [3, '10 valid at midnight only', 'available']]
     }
   ],
-  guard: 'At 12:00: 4 available clicks (c1–c4), 6 future clicks (c5–c10). Naive midnight join inflates total_clicks_today from 4 to 10 (2.5×).'
+  guard: 'At 12:00: 4 available clicks, 6 future clicks. Naive midnight join inflates total_clicks_today from 4 to 10 (2.5×).'
 };
 window.MLSysFigureLessons = window.MLSysFigureLessons || {};
 window.MLSysFigureLessons['original-v2-time-travel'] = async (root, context) => {
@@ -54,27 +54,32 @@ window.MLSysFigureLessons['original-v2-time-travel'] = async (root, context) => 
   const art = context.verifiedArtwork.cloneNode(true);
   const NS = 'http://www.w3.org/2000/svg';
 
-  // Expand canvas slightly and lengthen both join boxes so joined click tokens sit cleanly inside them
-  art.setAttribute('viewBox', '0 0 680 322');
+  // Reserve space below the join boxes for the rejection banner in the translated timeline.
+  art.setAttribute('viewBox', '0 0 680 362');
   const bg = art.querySelector('rect[width="680"][fill="#ffffff"], rect[width="100%"][fill="#ffffff"]');
-  if (bg) bg.setAttribute('height', '322');
+  if (bg) bg.setAttribute('height', '362');
   else {
     const newBg = document.createElementNS(NS, 'rect');
-    Object.entries({ x: 0, y: 0, width: 680, height: 322, fill: '#ffffff' }).forEach(([k, v]) => newBg.setAttribute(k, v));
+    Object.entries({ x: 0, y: 0, width: 680, height: 362, fill: '#ffffff' }).forEach(([k, v]) => newBg.setAttribute(k, v));
     art.insertBefore(newBg, art.firstChild);
   }
   art.querySelectorAll('rect[x="80"][y="232"], rect[x="340"][y="232"]').forEach(r => r.setAttribute('height', '68'));
 
   const source = make('div', 'v2b-source');
   source.tabIndex = 0;
-  source.setAttribute('aria-label', 'Original diagram with changing values; scroll to inspect on small screens');
+  source.setAttribute('aria-label', 'Original diagram with changing values');
   source.append(art);
   const overlay = document.createElementNS(NS, 'g');
   const focusGuard = document.createElementNS(NS, 'rect');
-  Object.entries({ x: 24, y: 20, width: 632, height: 282, fill: 'none', stroke: 'none', 'data-mlsys-focus': '' }).forEach(([k, v]) => focusGuard.setAttribute(k, v));
+  Object.entries({ x: 24, y: 20, width: 632, height: 322, fill: 'none', stroke: 'none', 'data-mlsys-focus': '' }).forEach(([k, v]) => focusGuard.setAttribute(k, v));
   // The source boxes sit inside a translated group. Trace them in that frame.
   const timeline = art.querySelector('g[transform="translate(0,6)"]');
   if (!timeline) throw Error('Timeline geometry changed; review required');
+  // Each join's bracket, arrow, box and text share the same activation step.
+  const joins = [
+    timeline.querySelectorAll('path[stroke="#16a34a"], rect[x="80"][y="232"], text[x="200"]'),
+    timeline.querySelectorAll('path[stroke="#dc2626"], rect[x="340"][y="232"], text[x="460"], text[x="456"]')
+  ];
   timeline.append(overlay);
   art.append(focusGuard);
   let mounted = false;
@@ -90,8 +95,9 @@ window.MLSysFigureLessons['original-v2-time-travel'] = async (root, context) => 
       c.dataset.event = 'c' + (i + 1);
       c.dataset.availableByNoon = String(i < 4);
     });
-    art.querySelectorAll('rect[x="80"][y="232"],text[x="200"],path[d="M200,184 V230"]').forEach(n => { n.style.opacity = index >= 1 ? '1' : '.3'; });
-    art.querySelectorAll('rect[x="340"][y="232"],text[x="460"],path[d="M456,220 V230"],text[x="456"]').forEach(n => { n.style.opacity = index >= 2 ? '1' : '.3'; });
+    joins.forEach((nodes, i) => {
+      nodes.forEach(node => node.classList.toggle('v2b-pending', index <= i));
+    });
     const labels = [...art.querySelectorAll('text')];
     labels.filter(t => t.textContent.includes('total_clicks_today') || t.dataset.featureValue).forEach(t => {
       const noon = +t.getAttribute('x') < 330;
@@ -127,12 +133,15 @@ window.MLSysFigureLessons['original-v2-time-travel'] = async (root, context) => 
       });
     }
     if (index === 3) {
-      const frame = document.createElementNS(NS, 'rect');
-      Object.entries({ x: 336, y: 229, width: 248, height: 74, rx: 4, fill: 'none', stroke: '#dc2626', 'stroke-width': 2.5, 'stroke-dasharray': '5,3' }).forEach(([k, v]) => frame.setAttribute(k, v));
+      // Leave the top edge open around the midnight arrowhead at x = 456.
+      const frame = document.createElementNS(NS, 'path');
+      frame.setAttribute('d', 'M464,229 H580 Q584,229 584,233 V299 Q584,303 580,303 H340 Q336,303 336,299 V233 Q336,229 340,229 H448');
+      Object.entries({ fill: 'none', stroke: '#dc2626', 'stroke-width': 2.5, 'stroke-dasharray': '5,3' }).forEach(([k, v]) => frame.setAttribute(k, v));
       const banner = document.createElementNS(NS, 'rect');
-      Object.entries({ x: 316, y: 202, width: 288, height: 22, rx: 3, fill: '#fee2e2', stroke: '#dc2626', 'stroke-width': 1.8 }).forEach(([k, v]) => banner.setAttribute(k, v));
+      banner.classList.add('v2b-rejection');
+      Object.entries({ x: 316, y: 312, width: 288, height: 22, rx: 3, fill: '#fee2e2', stroke: '#dc2626', 'stroke-width': 1.8 }).forEach(([k, v]) => banner.setAttribute(k, v));
       const msg = document.createElementNS(NS, 'text');
-      Object.entries({ x: 460, y: 217, 'text-anchor': 'middle', 'font-size': 10.5, 'font-weight': 700, fill: '#991b1b' }).forEach(([k, v]) => msg.setAttribute(k, v));
+      Object.entries({ x: 460, y: 327, 'text-anchor': 'middle', 'font-size': 10.5, 'font-weight': 700, fill: '#991b1b' }).forEach(([k, v]) => msg.setAttribute(k, v));
       msg.textContent = '✕ Rejected: 6 future clicks leaked (10 ≠ 4)';
       overlay.append(frame, banner, msg);
     }
@@ -169,8 +178,6 @@ window.MLSysFigureLessons['original-v2-time-travel'] = async (root, context) => 
         mounted = true;
       }
       endpoint(index);
-      const scale = art.getBoundingClientRect().width / 680;
-      source.scrollLeft = Math.max(0, [330, 200, 455, 330][index] * scale - source.clientWidth / 2);
     },
     transition({ from, to, onFrame }) {
       if (to !== from + 1) return;
@@ -188,7 +195,6 @@ window.MLSysFigureLessons['original-v2-time-travel'] = async (root, context) => 
         });
         onFrame(p => {
           root.dataset.animationProgress = String(p);
-          let sumX = 0;
           for (const o of moving) {
             const y = o.y + (joinRow - o.y) * p;
             // Keep c4 left of the centered noon label until the dashed line resumes.
@@ -197,10 +203,7 @@ window.MLSysFigureLessons['original-v2-time-travel'] = async (root, context) => 
             const x = o.x + (o.dx - o.x) * progressX;
             o.copy.setAttribute('cx', String(x));
             o.copy.setAttribute('cy', String(y));
-            sumX += x;
           }
-          const center = sumX / moving.length;
-          source.scrollLeft = Math.max(0, center * art.getBoundingClientRect().width / 680 - source.clientWidth / 2);
         });
         return;
       }
@@ -218,7 +221,6 @@ window.MLSysFigureLessons['original-v2-time-travel'] = async (root, context) => 
         root.dataset.animationProgress = String(p);
         const x = 460 * (1 - p) + 200 * p;
         packet.setAttribute('transform', `translate(${x},${joinRow})`);
-        source.scrollLeft = Math.max(0, x * art.getBoundingClientRect().width / 680 - source.clientWidth / 2);
       });
     }
   });

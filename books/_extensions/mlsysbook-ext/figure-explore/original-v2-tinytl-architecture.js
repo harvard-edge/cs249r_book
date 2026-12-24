@@ -18,19 +18,46 @@ window.MLSysFigureLessons['original-v2-tinytl-architecture'] = async (root, cont
   const updateSummaries = art.querySelectorAll('text[y="358"]');
   art.removeAttribute('width');
   art.removeAttribute('height');
+  art.setAttribute('preserveAspectRatio', 'xMidYMin slice');
   art.setAttribute('role', 'img');
   art.setAttribute('aria-label', 'Why does a frozen backbone still need a backward pass? Original chapter diagram with live saved-input tiles and backward gradients.');
+  // Keep the readouts in the stage while only the picture pans on phones.
+  const picture = document.createElement('div');
+  picture.className = 'v2c-picture';
+  const phoneStatus = document.createElement('span');
+  phoneStatus.className = 'v2c-phone v2c-phone-status';
+  const phoneLegend = document.createElement('div');
+  phoneLegend.className = 'v2c-phone v2c-phone-legend';
+  for (const node of [phoneStatus, phoneLegend]) node.setAttribute('data-mlsys-keep', '');
+  // Crop each symbol around its centerline at y=391 so the labels can reflow.
+  const legend = el('g', { class: 'v2c-wide', 'data-mlsys-keep': '' });
+  const symbolXs = [120, 290, 420, 610];
+  art.querySelectorAll('text[y="396"]').forEach((label, i) => {
+    const symbol = label.previousElementSibling;
+    const entry = document.createElement('span');
+    const width = symbol.localName === 'path' ? 44 : 22;
+    const icon = el('svg', { viewBox: `${symbolXs[i] - 2} 382 ${width} 18`, 'aria-hidden': 'true' });
+    icon.append(symbol.cloneNode(true));
+    entry.append(icon, label.textContent);
+    phoneLegend.append(entry);
+    legend.append(symbol, label);
+  });
+  art.append(legend);
   const overlay = el('g', { 'data-v2c-overlay': '' });
   const moving = el('g', { 'aria-hidden': 'true' });
   const focusGuard = el('rect', { x: 36, y: 30, width: 828, height: 360, fill: 'none', stroke: 'none', 'data-mlsys-focus': '' });
   art.append(overlay, moving, focusGuard);
 
-  const chip = (x, y, label, fill = '#fef3c7', stroke = '#d97706', textFill = '#7c2d12', attrs = {}) => {
+  const gradient = '∂L/∂y';
+  // The dashed arrows bisect the gaps between the mask tiles and the blocks.
+  const arrowX = [158, 568];
+  const chip = (x, y, label, fill = '#fef3c7', stroke = '#d97706', textFill = '#7c2d12', attrs = {}, width) => {
     const g = el('g', { 'data-object': label, ...attrs });
-    const w = Math.max(28, label.length * 6.8 + 10);
+    const w = width || (label === gradient ? 34 : Math.max(28, label.length * 6.8 + 10));
+    const h = width ? 28 : 22;
     g.append(
-      el('rect', { x: x - w / 2, y: y - 11, width: w, height: 22, rx: 3, fill, stroke, 'stroke-width': 1.5 }),
-      el('text', { x, y: y + 4, 'text-anchor': 'middle', 'font-size': 11, 'font-weight': 700, 'font-family': 'sans-serif', fill: textFill }, label)
+      el('rect', { x: x - w / 2, y: y - h / 2, width: w, height: h, rx: 3, fill, stroke, 'stroke-width': 1.5 }),
+      el('text', { x, y: y + (width ? 5 : 4), 'text-anchor': 'middle', 'font-size': width ? 15 : 11, 'font-weight': 700, 'font-family': 'Arial, Helvetica, sans-serif', fill: textFill }, label)
     );
     return g;
   };
@@ -43,11 +70,11 @@ window.MLSysFigureLessons['original-v2-tinytl-architecture'] = async (root, cont
   const note = document.createElement('p');
   note.className = 'v2c-reading';
   note.textContent = 'Hatched tiles mark state kept or recomputed for backpropagation. Their widths show relative sizes schematically. The counter tracks only saved inputs. Mask tiles represent separate activation state. Some layers also require normalization state.';
-  let mounted = false, stageNode = null;
+  let mounted = false;
   function camera(x) {
-    if (!stageNode || stageNode.clientWidth >= 540) { if (stageNode) stageNode.scrollLeft = 0; return; }
+    if (picture.scrollWidth <= picture.clientWidth) return;
     const scale = art.getBoundingClientRect().width / 900;
-    stageNode.scrollLeft = Math.max(0, x * scale - stageNode.clientWidth / 2);
+    picture.scrollLeft = Math.max(0, x * scale - picture.clientWidth / 2);
   }
 
   const blockYs = [118, 170, 222];
@@ -55,16 +82,16 @@ window.MLSysFigureLessons['original-v2-tinytl-architecture'] = async (root, cont
   const saved = index => [0, 1, 2, 3].map(i => index >= i + 1 && (index < 5 || i < 8 - index));
 
   const steps = [
-    { label: 'Before forward', description: 'Both 3-block architectures hold persistent weights before the forward pass begins (0 live saved-input tiles). Panel A marks backbone weights W trainable, whereas Panel B (TinyTL) freezes backbone weights W and trains only bias b, lite residual side-modules, and the 1 Classifier.' },
-    { label: 'Forward · block 1', description: 'Panel A saves the full input A1 to compute the weight gradient ∂L/∂W = (∂L/∂y)xᵀ. In Panel B, the lite residual module takes a downsampled copy s1 of the Block 1 input and adds its result to the block output. Each panel holds one input record alongside the activation mask.' },
+    { label: 'Before forward', description: 'Both 3-block architectures hold persistent weights before the forward pass begins (0 live saved-input tiles). Panel A marks backbone weights W trainable, whereas Panel B (TinyTL) freezes backbone weights W and trains only each block\'s bias vector b, the lite residual modules, and the classifier.' },
+    { label: 'Forward · block 1', description: 'Panel A saves the full input A1 to compute the weight gradient. For a linear layer with input x and output y, that gradient is ∂L/∂W = (∂L/∂y)xᵀ. In Panel B, W is frozen, so the full Block 1 input is not saved for a weight gradient. Only s1, a downsampled copy for the lite residual module, is saved; the module adds its result to the block output. Each panel holds one input record alongside the activation mask.' },
     { label: 'Forward · block 2', description: 'Forward execution advances through Block 2: Panel A retains full input tile A2 alongside A1, while Panel B retains small lite-residual inputs s1 and s2. Each panel now has two live input records in addition to any required activation or normalization state.' },
     { label: 'Forward · block 3', description: 'Block 3 executes in both panels, adding full input tile A3 in Panel A versus compact lite-residual input s3 in Panel B. All 3 block-input records (A1–A3 vs s1–s3) remain live in memory awaiting backpropagation.' },
     { label: 'Classifier forward', description: 'Both classifiers save the same input tile A4. Each panel now holds four input records. The other three are full block inputs A1–A3 in Panel A and compact lite-residual inputs s1–s3 in Panel B.' },
-    { label: 'Classifier backward', description: 'Backpropagation starts at the Classifier: both panels consume and release Classifier input tile A4 to compute Classifier gradients and send activation gradient ∂L upward to Block 3 (3 block-input records remain live).' },
-    { label: 'Backward · block 3', description: 'Activation gradient ∂L traverses Block 3 in both models. Panel A consumes wide tile A3 to form backbone weight gradients, while Panel B sums incoming gradients over positions that share a bias and consumes s3 for the lite residual. Frozen W stays unchanged. Each panel has two input records left.' },
-    { label: 'Backward · block 2', description: 'The dashed backward pass continues through frozen Block 2 so ∂L can reach earlier trainable biases and lite residuals. Panel A consumes and releases A2 while Panel B consumes and releases s2 (1 record remains live).' },
-    { label: 'Backward · block 1', description: 'Activation gradient ∂L reaches Block 1 at the top of the network, consuming and releasing A1 in Panel A and s1 in Panel B (0 live saved-input records remain). Freezing backbone weights reduced the size of saved inputs without shortening the 3-block backward path.' },
-    { label: 'Optimizer update', description: 'The optimizer commits parameter updates: Panel A updates every backbone weight W and the Classifier, whereas Panel B leaves frozen backbone weights W unchanged and updates only biases b′, lite residuals, and the Classifier ✓.' }
+    { label: 'Classifier backward', description: 'Backpropagation starts at the Classifier: both panels consume and release Classifier input tile A4 to compute Classifier gradients and send the activation gradient ∂L/∂y upward to Block 3 (3 block-input records remain live). At each block, y denotes that block\'s output, starting here with Block 3.' },
+    { label: 'Backward · block 3', description: 'The activation gradient ∂L/∂y traverses Block 3 in both models. Panel A consumes wide tile A3 to form backbone weight gradients, while Panel B sums incoming gradients over positions that share a bias and consumes s3 for the lite residual. Frozen W stays unchanged. Each panel has two input records left.' },
+    { label: 'Backward · block 2', description: 'The dashed backward pass continues through frozen Block 2 so the activation gradient ∂L/∂y can reach earlier trainable biases and lite residuals. Panel A consumes and releases A2 while Panel B consumes and releases s2 (1 record remains live).' },
+    { label: 'Backward · block 1', description: 'The activation gradient ∂L/∂y reaches Block 1, the block nearest the input, consuming and releasing A1 in Panel A and s1 in Panel B (0 live saved-input records remain). Freezing backbone weights reduced the size of saved inputs without shortening the 3-block backward path.' },
+    { label: 'Optimizer update', description: 'The optimizer updates every weight and bias in Panel A. In Panel B, W stays frozen, and only the biases b, the lite residual modules, and the classifier change. TinyTL saves smaller block inputs, but its backward pass still crosses all three blocks, and the lite residual modules add some memory overhead.' }
   ];
 
   const controller = window.MLSysOriginalPlayer.create({
@@ -77,11 +104,11 @@ window.MLSysFigureLessons['original-v2-tinytl-architecture'] = async (root, cont
     steps,
     render(index, { stage, details }) {
       if (!mounted) {
-        stageNode = stage;
         stage.classList.add('v2c-stage');
-        stage.tabIndex = 0;
-        stage.setAttribute('aria-label', 'Mechanism diagram; swipe horizontally on a narrow screen or use Expand');
-        stage.append(art);
+        picture.tabIndex = 0;
+        picture.setAttribute('aria-label', 'Mechanism diagram; swipe horizontally on a narrow screen or use Expand');
+        picture.append(art);
+        stage.append(phoneStatus, picture, phoneLegend);
         details.append(status, note);
         mounted = true;
       }
@@ -129,10 +156,9 @@ window.MLSysFigureLessons['original-v2-tinytl-architecture'] = async (root, cont
         const cy = centerYs[s];
         overlay.append(hi(180, by, 150, bh, '#d97706', 2.5), hi(590, by, 150, bh, '#d97706', 2.5));
         if (s < 3) overlay.append(hi(700, 124 + s * 52, 32, 24, '#d97706', 2.2), hi(760, 122 + s * 52, 110, 28, '#d97706', 2.2));
-        overlay.append(
-          chip(162, cy, '∂L', '#fef3c7', '#d97706', '#7c2d12', { 'data-gradient-panel': '0', 'data-gradient-at': index === 5 ? 'classifier' : String(9 - index) }),
-          chip(572, cy, '∂L', '#fef3c7', '#d97706', '#7c2d12', { 'data-gradient-panel': '1', 'data-gradient-at': index === 5 ? 'classifier' : String(9 - index) })
-        );
+        arrowX.forEach((x, panel) => overlay.append(
+          chip(x, cy, gradient, '#fef3c7', '#d97706', '#7c2d12', { 'data-gradient-panel': String(panel), 'data-gradient-at': index === 5 ? 'classifier' : String(9 - index) })
+        ));
       } else if (index === 9) {
         // Panel A updates all 3 backbone blocks + classifier; Panel B updates only bias, lite residual, and classifier
         blockYs.forEach((by, k) => {
@@ -145,26 +171,31 @@ window.MLSysFigureLessons['original-v2-tinytl-architecture'] = async (root, cont
         overlay.append(
           hi(180, 288, 150, 40, '#16a34a', 2.6),
           hi(590, 288, 150, 40, '#16a34a', 2.6),
-          chip(255, 344, 'W + Classifier updated ✓', '#dcfce7', '#16a34a', '#14532d', { 'data-weight': 'trainable', 'data-version': '1' }),
-          chip(715, 344, 'W₀ frozen · b′ + lite + cls ✓', '#dcfce7', '#16a34a', '#14532d', { 'data-weight': 'frozen', 'data-version': '0' })
+          chip(255, 356, 'W, b, and classifier updated', '#dcfce7', '#16a34a', '#14532d', { 'data-weight': 'trainable', 'data-version': '1' }, 230),
+          chip(665, 356, 'W frozen; b, lite residuals, classifier updated', '#dcfce7', '#16a34a', '#14532d', { 'data-weight': 'frozen', 'data-version': '0' }, 350)
         );
       }
 
       const liveCount = live.filter(Boolean).length;
       const badgeLabel = index === 9
-        ? 'Optimizer commit · TinyTL W₀ frozen'
-        : `${index >= 5 ? 'Backward' : index === 0 ? 'Idle' : 'Forward'} · Input records only: ${liveCount} / 4 per panel`;
-      overlay.append(
-        el('rect', { x: 316, y: 6, width: 268, height: 22, rx: 4, fill: index === 9 ? '#dcfce7' : index >= 5 ? '#fef3c7' : '#e0f2fe', stroke: index === 9 ? '#16a34a' : index >= 5 ? '#d97706' : '#0284c7', 'stroke-width': 1.4 }),
-        el('text', { x: 450, y: 21, 'text-anchor': 'middle', 'font-size': 10.5, 'font-weight': 700, 'font-family': 'sans-serif', fill: '#0f172a' }, badgeLabel)
-      );
+        ? 'Optimizer update · TinyTL W frozen'
+        : `${index >= 5 ? 'Backward' : index === 0 ? 'Idle' : 'Forward'} · Saved inputs: ${liveCount} of 4 per panel`;
+      const fill = index === 9 ? '#dcfce7' : index >= 5 ? '#fef3c7' : '#e0f2fe';
+      const stroke = index === 9 ? '#16a34a' : index >= 5 ? '#d97706' : '#0284c7';
+      const badge = chip(430, 23, badgeLabel, fill, stroke, '#0f172a', { 'data-mlsys-keep': '' }, 330);
+      phoneStatus.textContent = badgeLabel;
+      phoneStatus.style.backgroundColor = fill;
+      phoneStatus.style.borderColor = stroke;
+      badge.classList.add('v2c-wide');
+      overlay.append(badge);
 
       status.textContent = index === 9
-        ? 'Update committed: full backbone weights change; TinyTL backbone W₀ stays frozen. Biases, lite residuals, and classifier train.'
+        ? steps[index].description
         : index >= 5
         ? `Backward reaches ${index === 5 ? 'the classifier' : `block ${9 - index}`} in both models. Live saved-input records per model: ${liveCount}.`
         : `Forward progress: ${Math.min(index, 4)} stages complete; live saved-input records per model: ${liveCount}.`;
-      camera(index >= 5 ? 640 : 450);
+      if (index >= 5) picture.scrollLeft = picture.scrollWidth;
+      else camera(450);
     },
     transition({ from, to, onFrame }) {
       if (to !== from + 1) return;
@@ -176,16 +207,17 @@ window.MLSysFigureLessons['original-v2-tinytl-architecture'] = async (root, cont
             path: [[panel ? 665 : 255, to === 1 ? 81 : centerYs[to - 2]], [panel ? 665 : 255, centerYs[to - 1]]]
           }))
         : to <= 8
-        ? [0, 1].map(panel => ({
-            label: '∂L',
+        ? arrowX.map(x => ({
+            label: gradient,
             fill: '#fef3c7',
             stroke: '#d97706',
-            path: [[panel ? 572 : 162, to === 5 ? 334 : centerYs[9 - to]], [panel ? 572 : 162, to === 5 ? 308 : centerYs[8 - to]]]
+            path: [[x, to === 5 ? 334 : centerYs[9 - to]], [x, centerYs[8 - to]]]
           }))
         : to === 9
         ? [{ label: 'step ✓', fill: '#dcfce7', stroke: '#16a34a', path: [[715, 308], [715, 136]] }]
         : [];
       status.textContent = 'Transition in progress; destination state is pending. ' + status.textContent;
+      if (to >= 6 && to <= 8) overlay.querySelectorAll('[data-gradient-panel]').forEach(g => g.setAttribute('visibility', 'hidden'));
       const packets = motions.map(m => {
         const g = chip(0, 0, m.label, m.fill, m.stroke, '#0f172a', { 'data-motion-object': 'true' });
         moving.append(g);

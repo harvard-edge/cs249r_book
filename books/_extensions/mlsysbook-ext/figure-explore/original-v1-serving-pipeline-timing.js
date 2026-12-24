@@ -2,19 +2,18 @@
 (()=>{'use strict';
 
 const states=[];function add(label,description,time,ready,active,done,kind='event',request=null){states.push({label,description,time,ready,active,done,kind,request,ledger:{time,ready,active,done,gpuDevices:1},readout:`Pipelined schedule B: ready ${ready.length?ready.map(i=>'R'+i).join(', '):'none'}; one GPU ${active?'executes R'+active:'has no active request at this endpoint'}; completed ${done.length?done.map(i=>'R'+i).join(', '):'none'}. Serial A is a two-request snippet; B shows four requests. Their completion counts are not a matched-workload speed comparison.`});}
-add('One CPU stage and one GPU','Schedule A (top) runs 2 requests serially on 1 CPU and 1 GPU, leaving the GPU idle while the CPU preprocesses R2; Schedule B (bottom) pipelines 4 requests (R1–R4) across the same 1 CPU and 1 GPU.',0,[],null,[]);
-add('CPU preparation produces ready R1','During slot 1, the CPU preprocesses request R1 and stages R1 at the handoff boundary while the 1 GPU has not started R1 yet.',1,[1],null,[],'ready',1);
-add('GPU consumes R1 while CPU prepares R2','At the start of slot 2, the 1 GPU begins executing R1 while the CPU immediately starts preprocessing the next request R2 in parallel.',1,[],1,[],'consume',1);
+add('One CPU stage and one GPU','Schedule A (top) runs 2 requests serially on one CPU and one GPU, leaving the GPU idle while the CPU preprocesses R2; Schedule B (bottom) pipelines 4 requests (R1–R4) across the same CPU and GPU.',0,[],null,[]);
+add('CPU finishes preparing R1','During slot 1, the CPU preprocesses R1. The GPU is idle because no request is ready yet.',1,[1],null,[],'ready',1);
+add('GPU consumes R1 while CPU prepares R2','At the start of slot 2, the GPU begins executing R1 while the CPU immediately starts preprocessing the next request R2 in parallel.',1,[],1,[],'consume',1);
 for(let r=1;r<=4;r++){
  const ready=r<4?[r+1]:[],done=Array.from({length:r},(_,i)=>i+1);
- add(`R${r} completes${r<4?'; R'+(r+1)+' is ready':''}`,r<4?`At the end of slot ${r+1}, the GPU finishes R${r} as the CPU finishes preparing R${r+1} (${r} of 4 requests done). Because both stages take the same time, the GPU can start R${r+1} immediately.`:'At the end of slot 5, the 1 GPU finishes final request R4 (all 4 requests R1–R4 complete) after the CPU pipeline stage has drained.',r+1,ready,null,done,'finish',r);
- if(r<4)add(`GPU consumes ready R${r+1}`,r+1<4?`Request R${r+1} enters the 1 GPU immediately after its own CPU preprocessing finished, while the CPU concurrently preprocesses R${r+2}.`:`With equal stage times, the GPU starts R${r+1} immediately after finishing R${r}. Slower CPU preprocessing would leave the GPU idle between requests.`,r+1,[],r+1,done,'consume',r+1);
+ add(`R${r} completes${r<4?'; R'+(r+1)+' is ready':''}`,r<4?`At the end of slot ${r+1}, the GPU finishes R${r} as the CPU finishes preparing R${r+1} (${r} of 4 requests done). Because both stages take the same time, the GPU can start R${r+1} immediately.`:'At the end of slot 5, the GPU finishes R4. Schedule B completes 4 requests in 5 slots, whereas schedule A completes 2 requests in 4 slots. Each request still takes two slots, one on the CPU and one on the GPU, so pipelining raises throughput without shortening an individual request.',r+1,ready,null,done,'finish',r);
+ if(r<4)add(`GPU consumes ready R${r+1}`,r+1<4?`The GPU starts R${r+1} as soon as the CPU has finished preparing it, while the CPU preprocesses R${r+2}.`:`With equal stage times, the GPU starts R${r+1} immediately after finishing R${r}. Slower CPU preprocessing would leave the GPU idle between requests.`,r+1,[],r+1,done,'consume',r+1);
 }
 const x=t=>.0775+.18355*t,WCell=.18355,HCell=.159,rows={serialCpu:.102,serialGpu:.2609,cpu:.6742,gpu:.8332};
-const spec={title:'How do different requests overlap on the same CPU and GPU?',scope:'Original serial A and pipelined B schedules. R1–R4 are request identities on one GPU. The blocks assume equal CPU and GPU stage times. Their widths do not represent measured request latencies. Slower CPU preprocessing would leave gaps between GPU blocks. A contains two requests; B contains four, so this figure is not a matched-workload speedup experiment.',guard:'A request cannot enter its GPU stage before its own CPU preparation completes. Overlap uses different requests on different resources. Source network/postprocessing detail is outside this simplified drawing; no computed duty-cycle or throughput ratio is inferred from its unequal request counts.',crop:(s,index)=>index===0?[0,0,1,1]:[Math.max(0,Math.min(.56,x(s.time)-.22)),.54,.44,.46],paint:(s,a)=>{
+const spec={title:'How do different requests overlap on the same CPU and GPU?',scope:'Original serial A and pipelined B schedules. R1–R4 are request identities on one GPU. The blocks assume equal CPU and GPU stage times. Their widths do not represent measured request latencies. Slower CPU preprocessing would leave gaps between GPU blocks. A contains two requests; B contains four, so this figure is not a matched-workload speedup experiment.',guard:'A request cannot enter its GPU stage before its own CPU preparation completes. Overlap uses different requests on different resources. Source network/postprocessing detail is outside this simplified drawing; no computed duty-cycle or throughput ratio is inferred from its unequal request counts.',crop:(s,index)=>(index===0||index===states.length-1)?[0,0,1,1]:[Math.max(0,Math.min(.56,x(s.time)-.22)),.54,.44,.46],paint:(s,a)=>{
  const serial=[['R1 Pre',0,1,rows.serialCpu],['Idle',1,2,rows.serialCpu],['R2 Pre',2,3,rows.serialCpu],['Idle',3,4,rows.serialCpu],['Idle',0,1,rows.serialGpu],['R1 GPU',1,2,rows.serialGpu],['Idle',2,3,rows.serialGpu],['R2 GPU',3,4,rows.serialGpu]];
  serial.forEach(([label,start,end,y])=>{const fill=label.includes('Pre')?'#d1f2ff':label==='Idle'?'#eeeeee':'#c7f2c7';a.box([x(start),y,WCell,HCell],s.time>=end?fill:'#f7f7f7','#17242b');if(s.time>start&&s.time<end)a.box([x(start),y,WCell*(s.time-start),HCell],fill);a.text(x(start)+WCell/2,y+HCell/2,label,.022);});
- a.box([0,.50,1,.165],'white');a.text(.50,.59,'B. Pipelined execution (one GPU)',.025).setAttribute('font-weight','600');
  for(let r=1;r<=4;r++)for(const type of ['cpu','gpu']){
   const cpu=type==='cpu',start=cpu?r-1:r,end=start+1,y=rows[type];
   const done=cpu?s.time>=end:s.done.includes(r);
@@ -29,7 +28,10 @@ const spec={title:'How do different requests overlap on the same CPU and GPU?',s
   a.text(x(start)+WCell/2,y+.056,`R${r} ${cpu?'Pre':'GPU'}`,.022);
   a.text(x(start)+WCell/2,y+.120,status,.018,isHot?'#b45100':cpu?'#005f8e':'#005e30').setAttribute('font-weight',isHot?'700':'400');
  }
- a.line([[x(s.time),.095],[x(s.time),.995]],'#b45100',.0015,'2 2');
+ // Keep the original B. Pipelined Execution (High Utilization) heading clear.
+ const cursor=x(s.time);
+ a.line([[cursor,.095],[cursor,.50]],'#b45100',.0015,'2 2');
+ a.line([[cursor,rows.cpu],[cursor,.995]],'#b45100',.0015,'2 2');
  },frame:(from,to,t,a)=>spec.paint({...from,time:from.time+(to.time-from.time)*t},a),tracks:s=>s.kind==='consume'?[{from:[x(s.request-1)+WCell/2,rows.cpu+HCell/2],to:[x(s.request)+WCell/2,rows.gpu+HCell/2],value:'R'+s.request}]:s.kind==='ready'?[{from:[x(0),rows.cpu+HCell/2],to:[x(1)-.03,rows.cpu+HCell/2],value:'R1'}]:[]};
 
 const name="original-v1-serving-pipeline-timing",NS='http://www.w3.org/2000/svg';

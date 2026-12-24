@@ -73,22 +73,17 @@ window.MLSysFigureLessons['original-v2-pfc-credit-deadlock'] = async (root, cont
   const note = document.createElement('p');
   note.className = 'v2c-reading';
   note.textContent = 'Queue contents and the free slot are overlaid directly on the verified 4-switch diagram. Clockwise arrows represent packet forwarding; counterclockwise red dashed arrows represent PFC PAUSE backpressure.';
-  let mounted = false, stageNode = null;
-  function camera(x) {
-    if (!stageNode || stageNode.clientWidth >= 540) { if (stageNode) stageNode.scrollLeft = 0; return; }
-    const scale = art.getBoundingClientRect().width / 680;
-    stageNode.scrollLeft = Math.max(0, x * scale - stageNode.clientWidth / 2);
-  }
+  let mounted = false;
 
   const steps = [
-    { label: 'All buffers full', description: 'Each of the 4 switch queues (Q1–Q4, buffers b1–b4) holds 4 packets (16 packets total: A0–A3 in Q1, B0–B3 in Q2, C0–C3 in Q3, D0–D3 in Q4). Every head packet needs 1 free slot in the next queue clockwise, leaving 0 free slots across the ring.' },
-    { label: 'PAUSE travels upstream', description: 'Each switch has already crossed its pause threshold. Its dashed red PFC PAUSE frame travels counterclockwise (Q1 pauses Q4, Q2 pauses Q1, Q3 pauses Q2, and Q4 pauses Q3) while solid forwarding dependencies still point clockwise.' },
+    { label: 'All buffers full', description: 'Each of the 4 switch queues (b1–b4) holds 4 packets (16 packets total: A0–A3 in b1, B0–B3 in b2, C0–C3 in b3, D0–D3 in b4). The packets fill all 16 slots, so the ring has 0 free slots. Every head packet needs 1 free slot in the next queue clockwise.' },
+    { label: 'PAUSE travels upstream', description: 'Each switch has already crossed its pause threshold. Its dashed red PFC PAUSE frame travels counterclockwise (b1 pauses b4, b2 pauses b1, b3 pauses b2, and b4 pauses b3) while solid forwarding dependencies still point clockwise.' },
     { label: 'Deadlock', description: 'Each head packet needs a slot in the next clockwise queue. All four queues are full, and each has paused its upstream neighbor. No sender can free a slot by forwarding its head packet.' },
-    { label: 'Watchdog drops A0', description: 'A hardware watchdog timer expires and drops 1 packet (head packet A0) from Switch 1 / Q1, reducing queued packets from 16 to 15. The green slot in Q1 clears its PAUSE toward Q4 under the illustrated resume threshold. The other three PAUSE arrows remain active.' },
-    { label: 'Queue 4 forwards D0', description: 'With PAUSE cleared on link Q4 → Q1, Switch 4 / Q4 forwards head packet D0 clockwise into the free slot in Q1. Now Q1 is full again (A1, A2, A3, D0) and the 1 free slot shifts counterclockwise to Q4.' },
-    { label: 'Queue 3 forwards C0', description: 'The green free slot in Q4 clears PAUSE toward upstream Switch 3 / Q3, which forwards head packet C0 clockwise into Q4. All 15 surviving packets remain in the ring as the 1 free slot moves counterclockwise to Q3.' },
-    { label: 'Queue 2 forwards B0', description: 'With 1 free slot now in Q3, Switch 2 / Q2 resumes and forwards head packet B0 clockwise into Q3. The free slot steps counterclockwise into Q2, clearing backpressure toward Switch 1 / Q1.' },
-    { label: 'Queue 1 forwards A1', description: 'Switch 1 / Q1 forwards its next packet A1 clockwise into Q2, returning the 1 free slot to Q1. One full rotation of 4 clockwise hops has completed after the watchdog drop, though dropped packet A0 must still be recovered by end-to-end RDMA transport retransmission.' }
+    { label: 'Watchdog drops A0', description: 'A hardware watchdog timer expires and drops 1 packet (head packet A0) from Switch 1 (b1), reducing queued packets from 16 to 15. The green slot in b1 clears its PAUSE toward b4 under the illustrated resume threshold. The other three PAUSE arrows remain active.' },
+    { label: 'Queue 4 forwards D0', description: 'With PAUSE cleared on link b4 → b1, Switch 4 (b4) forwards head packet D0 clockwise into the free slot in b1. Now b1 is full again (A1, A2, A3, D0) and the 1 free slot shifts counterclockwise to b4.' },
+    { label: 'Queue 3 forwards C0', description: 'The green free slot in b4 clears PAUSE toward upstream Switch 3 (b3), which forwards head packet C0 clockwise into b4. All 15 surviving packets remain in the ring as the 1 free slot moves counterclockwise to b3.' },
+    { label: 'Queue 2 forwards B0', description: 'Using the slot that b3 freed in the previous step, Switch 2 (b2) resumes and forwards head packet B0 clockwise into b3. The free slot steps counterclockwise into b2, clearing backpressure toward Switch 1 (b1).' },
+    { label: 'Queue 1 forwards A1', description: 'Switch 1 (b1) forwards its next packet A1 clockwise into b2, returning the 1 free slot to b1. Four packets have each advanced one hop clockwise, and the free slot has made one full counterclockwise circuit back to b1. Dropped packet A0 must still be recovered by end-to-end RDMA transport retransmission.' }
   ];
 
   // The source draws PAUSE from switch 2, 3, 4, then 1 toward each predecessor.
@@ -101,14 +96,13 @@ window.MLSysFigureLessons['original-v2-pfc-credit-deadlock'] = async (root, cont
     layout: 'compact',
     title: 'What must change before a deadlocked queue can forward?',
     intro: 'Trace how 4 full switch queues (16 packets total) lock in a cyclic PFC pause deadlock until a watchdog drops 1 packet to open a free slot.',
-    scope: 'A 4-switch cyclic buffer dependency ring (Switch 1 / Q1 through Switch 4 / Q4, corresponding to buffers b1–b4 in the chapter text) with 4 packet slots per queue (16 packets initially: A0–A3, B0–B3, C0–C3, D0–D3). In this example all four queues are already full. The trace assumes that freeing one slot crosses the resume threshold and that PAUSE and resume take effect immediately. An operating fabric triggers PAUSE before overflow, reserves headroom for in-flight traffic, and resumes at its configured threshold.',
+    scope: 'A 4-switch cyclic buffer dependency ring (Switch 1 (b1) through Switch 4 (b4)) with 4 packet slots per queue (16 packets initially: A0–A3, B0–B3, C0–C3, D0–D3). In this example all four queues are already full. The trace assumes that freeing one slot crosses the resume threshold and that PAUSE and resume take effect immediately. An operating fabric triggers PAUSE before overflow, reserves headroom for in-flight traffic, and resumes at its configured threshold.',
     steps,
     render(index, { stage, details }) {
       if (!mounted) {
-        stageNode = stage;
         stage.classList.add('v2c-stage');
         stage.tabIndex = 0;
-        stage.setAttribute('aria-label', 'Mechanism diagram; swipe horizontally on a narrow screen or use Expand');
+        stage.setAttribute('aria-label', 'Mechanism diagram. Use Expand for a closer view.');
         stage.append(art);
         details.append(status, note);
         mounted = true;
@@ -147,7 +141,7 @@ window.MLSysFigureLessons['original-v2-pfc-credit-deadlock'] = async (root, cont
         }
         overlay.append(
           el('rect', { x: sw.cx - 64, y: sw.statusY - 12, width: 128, height: 16, rx: 2, fill: full ? '#fef3c7' : '#dcfce7' }),
-          el('text', { x: sw.cx, y: sw.statusY - 1, 'text-anchor': 'middle', 'font-size': 10, 'font-weight': 700, 'font-family': 'sans-serif', fill: full ? '#991b1b' : '#14532d' }, full ? 'queue full · PAUSE' : '1 free slot · open')
+          el('text', { x: sw.cx, y: sw.statusY - 1, 'text-anchor': 'middle', 'font-size': 10, 'font-weight': 700, 'font-family': 'sans-serif', fill: full ? '#991b1b' : '#14532d' }, !full ? '1 free slot · open' : index === 0 ? 'queue full' : 'queue full · PAUSE')
         );
       });
 
@@ -160,15 +154,14 @@ window.MLSysFigureLessons['original-v2-pfc-credit-deadlock'] = async (root, cont
       const cSub = index <= 2 ? '0 free slots in ring' : `Free slot now at Switch ${freeIdx + 1} (b${freeIdx + 1})`;
       const cBad = index <= 2;
       overlay.append(
-        el('rect', { x: 244, y: 184, width: 192, height: 46, rx: 6, fill: cBad ? '#fff1f2' : '#f0fdf4', stroke: cBad ? '#dc2626' : '#16a34a', 'stroke-width': 2 }),
-        el('text', { x: 340, y: 203, 'text-anchor': 'middle', 'font-size': 11.5, 'font-weight': 700, 'font-family': 'sans-serif', fill: cBad ? '#991b1b' : '#14532d' }, cTitle),
-        el('text', { x: 340, y: 220, 'text-anchor': 'middle', 'font-size': 10.5, 'font-family': 'sans-serif', fill: '#334155' }, cSub)
+        el('rect', { x: 248, y: 187, width: 184, height: 36, rx: 6, fill: cBad ? '#fff1f2' : '#f0fdf4', stroke: cBad ? '#dc2626' : '#16a34a', 'stroke-width': 2 }),
+        el('text', { x: 340, y: 201, 'text-anchor': 'middle', 'font-size': 11.5, 'font-weight': 700, 'font-family': 'sans-serif', fill: cBad ? '#991b1b' : '#14532d' }, cTitle),
+        el('text', { x: 340, y: 216, 'text-anchor': 'middle', 'font-size': 10.5, 'font-family': 'sans-serif', fill: '#334155' }, cSub)
       );
 
       status.textContent = index <= 2
         ? 'Clockwise: packets wait for the next queue. Counterclockwise: PAUSE blocks the previous sender. All 16 packets remain queued.'
         : `A0 dropped by watchdog. ${q.reduce((n, a) => n + a.length, 0)} packets remain queued; free slot is in Switch ${freeIdx + 1} (b${freeIdx + 1}).`;
-      camera(index < 3 ? 340 : switches[[0, 3, 2, 1, 0][index - 3]].cx);
     },
     transition({ from, to, onFrame }) {
       if (to !== from + 1) return;
@@ -194,7 +187,6 @@ window.MLSysFigureLessons['original-v2-pfc-credit-deadlock'] = async (root, cont
           const a = m.path[i], b = m.path[i + 1], f = m.lengths[i] ? d / m.lengths[i] : 1;
           const px = a[0] + (b[0] - a[0]) * f, py = a[1] + (b[1] - a[1]) * f;
           m.g.setAttribute('transform', `translate(${px},${py})`);
-          if (m === packets[0]) camera(px);
         });
       });
     }

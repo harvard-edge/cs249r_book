@@ -14,7 +14,7 @@ const steps=[
   ["Finish and release half the requests", `After their final decode step, 16 requests release their private histories. Occupancy falls from ${usedAt(2)} GB to ${usedAt(3)} GB. The 16 remaining requests still hold 4,800 tokens each.`],
   ["Extend remaining requests to 8,192 tokens", `With 16 requests active, each context can grow to 8,192 tokens. The cache uses ${usedAt(4)} GB and has ${freeAt(4)} GB free.`],
   ["Finish and release 8 more requests", `Eight more requests finish. The 8 remaining histories of 8,192 tokens each use ${usedAt(5)} GB and leave ${freeAt(5)} GB free.`],
-  ["Extend the 8 survivors to 16,000 tokens", `Each remaining request can extend to 16,000 tokens. Together they use ${usedAt(6)} GB of the ${capacity} GB budget, leaving ${freeAt(6)} GB free.`]
+  ["Extend the 8 survivors to 16,000 tokens", `Each remaining request can extend to 16,000 tokens. Together they use ${usedAt(6)} GB of the ${capacity} GB budget, leaving ${freeAt(6)} GB free. The budget holds contexts this long for 8 requests, whereas 32 requests could not all extend even to 5,000 tokens.`]
 ].map(([label,description])=>({label,description}));
 const make=(tag,cl,text)=>{const n=document.createElement(tag);if(cl)n.className=cl;if(text!=null)n.textContent=text;return n;};const plot=verifiedArtwork.cloneNode(true),ns='http://www.w3.org/2000/svg',sv=(tag,attrs={},text)=>{const n=document.createElementNS(ns,tag);for(const[k,v]of Object.entries(attrs))n.setAttribute(k,v);if(text!=null)n.textContent=text;return n;};const vb=plot.viewBox.baseVal,W=vb.width,H=vb.height;if(W!==3391||(H!==2221&&H!==2379))throw Error('KV plot pixel geometry changed');const layer=sv('g'),extra=sv('g',{'data-kv-extras':''}),halo=sv('circle',{r:48,fill:'#ffd669','fill-opacity':.35,stroke:'#7a5a00','stroke-width':6}),marker=sv('circle',{r:32,stroke:'#111','stroke-width':6,fill:'#ffd669'});layer.append(extra,halo,marker);plot.append(layer);
 const box=make('div','vb-plot'),budget=make('div','vb-budget'),readout=make('p','vb-readout');box.append(plot);const histories=make('div','vb-histories');
@@ -25,6 +25,19 @@ const position=(b,t)=>[
   381+(3264-381)*t/32000,
   plotY(1894-(1894-93)*gb(b,t)/120)
 ];
+// Both the legend and the growth annotation use 9 pt in the 600 dpi plot.
+const chartFont={'font-family':'Arial, sans-serif','font-size':9*600/72};
+function moveGrowthLabel() {
+  // Cover only the raster text and arrow, restoring the 16k grid dashes.
+  const [gx,gy]=position(4,22200);
+  extra.append(
+    sv('rect',{x:1360,y:plotY(1318),width:495,height:plotY(1410)-plotY(1318),fill:'white'}),
+    sv('rect',{x:1620,y:plotY(1410),width:112,height:plotY(1584)-plotY(1410),fill:'white'}),
+    sv('line',{x1:1823,x2:1823,y1:plotY(1325),y2:plotY(1410),stroke:'#eaeaea','stroke-width':7,'stroke-dasharray':'25 10'}),
+    sv('text',{...chartFont,x:gx-120,y:gy-180,'text-anchor':'middle',fill:'#333'},'Linear Growth'),
+    sv('path',{d:`M${gx-75} ${gy-145} l63 120 m-29 -20 l29 20 -1 -35`,fill:'none',stroke:'black','stroke-width':8,'stroke-linecap':'round','stroke-linejoin':'round'})
+  );
+}
 const baseDescriptions=steps.map(s=>s.description);function pending(to){steps[to].description=baseDescriptions[to];const p=root.querySelector('.mlsys-original-narration p');if(p)p.textContent=steps[to].description;}
 function plotState(i,b,t) {
   const [x,y]=position(b,t);
@@ -32,28 +45,27 @@ function plotState(i,b,t) {
   halo.setAttribute('cy',y);
   marker.setAttribute('cx',x);
   marker.setAttribute('cy',y);
-  // At the rejected extension the proposed and retained points are close.
-  // Keep the retained point gold and use a separate red leader for the proposal.
-  halo.setAttribute('visibility',i===2?'hidden':'visible');
-  marker.setAttribute('r',i===2?14:32);
   extra.replaceChildren();
   if(b===8) {
+    moveGrowthLabel();
     const [x0,y0]=position(8,0),[x1,y1]=position(8,32000);
     const xAt=y=>x0+(x1-x0)*(y-y0)/(y1-y0);
-    // Leave gaps over the printed growth and budget labels.
-    for(const [a,z] of [[y0,plotY(1402)],[plotY(1306),plotY(1140)],[plotY(1030),y1]]) {
+    // Only the printed budget label crosses the dashed line now.
+    for(const [a,z] of [[y0,plotY(1140)],[plotY(1030),y1]]) {
       extra.append(sv('line',{x1:xAt(a),y1:a,x2:xAt(z),y2:z,stroke:'#005f8e','stroke-width':7,'stroke-dasharray':'18 12'}));
     }
-    extra.append(sv('text',{x:x1-40,y:y1-28,'text-anchor':'end','font-family':'sans-serif','font-size':48,'font-weight':'700',fill:'#005f8e'},'Batch Size 8'));
+    extra.append(sv('text',{...chartFont,x:x1-40,y:y1-50,'text-anchor':'end','font-weight':'700',fill:'#005f8e'},'Batch Size 8'));
   }
   if(i===2) {
     const [x2,y2]=position(b,5000);
+    // The target lies inside the halo. Put the red arrow tip at its exact
+    // coordinates, above the ring but outside the retained yellow disk.
+    layer.append(extra);
     extra.append(
-      sv('line',{x1:620,y1:plotY(973),x2,y2,stroke:'#cb202d','stroke-width':8}),
-      sv('circle',{cx:x2,cy:y2,r:14,fill:'#cb202d',stroke:'#cb202d','stroke-width':4}),
-      sv('text',{x:405,y:plotY(940),'font-family':'sans-serif','font-size':52,'font-weight':'700',fill:'#cb202d'},'5,000 rejected')
+      sv('path',{d:`M${x2} ${y2} l-62 -44 24 -7 -148 -211 10 -7 148 211 14 -21 Z`,fill:'#cb202d',stroke:'white','stroke-width':3}),
+      sv('text',{...chartFont,x:420,y:plotY(790),'font-weight':'700',fill:'#cb202d'},'5,000 rejected')
     );
-  }
+  } else layer.prepend(extra);
 }
 function render(i,{stage,details}){
   steps.forEach((s,j)=>s.description=baseDescriptions[j]);

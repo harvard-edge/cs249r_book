@@ -36,34 +36,34 @@ function lesson(){
   {ledger:{w32:T.w32,w16:null,loss:null,S:null,scaledLoss:null,scaledSmall:null,scaledLarge:null,smallClass:null,largeClass:null,grad32Small:null,grad32Large:null,update:'none'},status:['toy g values',`${short(T.g_small_text)} · ${T.g_large_text}`]},{active:['master']});
  add('Cast the master weight to FP16 (stage 1)',`Casting rounds w to the nearest binary16 value, ${D.cast.w16_text} (bits ${D.cast.w16_bits}), an error of ${D.cast.error_text}. The FP32 master copy keeps ${D.cast.w32_text}.`,
   {tags:{w16:['FP16 copy of w',D.cast.w16_text,`${D.cast.w16_bits} · error ${tight(D.cast.error_text)}`,'warn']},ledger:{w16:D.cast.w16}},{active:['w16'],plate:1,token:[1,D.cast.w16_token]});
- add('Run the forward pass in FP16 (stage 2)',`The forward pass reads the FP16 weights and produces a toy loss L = ${T.loss_text}. The gradients that follow from this loss are fixed by the toy setup; only how they are stored changes below.`,
+ add('Run the forward pass in FP16 (stage 2)',`The forward pass reads the FP16 weights and produces a toy loss L = ${T.loss_text}. The unscaled gradients are fixed by the toy setup; what changes below is the scale S and therefore what FP16 can store.`,
   {tags:{fwd:['FP16 · toy loss L',`L = ${T.loss_text}`,'',''],},ledger:{loss:T.loss}},{active:['fwd'],plate:2,token:[2,'L = '+T.loss_text]});
  add('Scale by S = 1, no scaling (stage 3)',`With S = 1 the scaled loss is still ${t1.scaled_loss_text}. Backpropagation will produce the gradients unchanged.`,trial(t1),{active:['sloss'],plate:3,token:[3,'× 1']});
- add('Backprop at S = 1: g underflows (stage 4)',`The tracked gradient ${T.g_small_text} is below half of FP16's smallest subnormal, so it rounds to 0. The largest entry, ${t1.large_text}, is stored exactly. An update would leave the tracked weight unchanged: its gradient is lost, not merely small.`,
+ add('Backprop at S = 1: g underflows (stage 4)',`The tracked gradient ${T.g_small_text} is below half of FP16's smallest subnormal, so it rounds to 0. The largest entry, ${t1.large_text}, is stored exactly. A plain SGD update, w − η·g, would leave the tracked weight unchanged: its gradient is lost, not merely small.`,
   back(t1,['g underflows','stored as 0']),{active:['sgrad'],plate:4,token:[4,'g·S']});
  add(`Compare: scale by S = ${t10.S_pow}`,`Rescale the same loss by the chapter's smaller example, S = ${t10.S_plain}. The scaled loss is ${t10.scaled_loss_text}. The S = 1 gradients are discarded; this compares scale factors on the same forward pass.`,trial(t10),{active:['sloss'],plate:3,token:[3,'× '+t10.S_pow]});
- add(`Backprop at S = ${t10.S_pow}: g is subnormal (stage 4)`,`S·g = ${t10.small_text} lands in FP16's subnormal band. IEEE binary16 keeps it, but hardware that flushes subnormals to zero would store 0. The largest entry becomes ${t10.large_text}.`,
-  back(t10,['g subnormal','FTZ would give 0']),{active:['sgrad'],plate:4,token:[4,'g·S']});
+ add(`Backprop at S = ${t10.S_pow}: S·g is subnormal (stage 4)`,`S·g = ${t10.small_text} lands in FP16's subnormal band. IEEE binary16 keeps it, but hardware that flushes subnormals to zero would store 0. The largest entry becomes ${t10.large_text}.`,
+  back(t10,['S·g subnormal','FTZ would give 0']),{active:['sgrad'],plate:4,token:[4,'g·S']});
  add(`Compare: scale by S = ${t15.S_pow}`,`Same forward pass, larger what-if factor: S = ${t15.S_plain}, the chapter's larger example. The scaled loss is ${t15.scaled_loss_text}.`,trial(t15),{active:['sloss'],plate:3,token:[3,'× '+t15.S_pow]});
  add(`Backprop at S = ${t15.S_pow}: the large entry overflows (stage 4)`,`S·g = ${t15.small_text} is a normal FP16 value, so the tracked gradient survives. But ${T.g_large_text} × ${t15.S_plain} = ${t15.exact_large_text} exceeds ${F.max_text} and becomes inf. One nonfinite entry is enough to invalidate the step.`,
   back(t15,['max → inf','overflow']),{active:['sgrad'],plate:4,token:[4,'g·S']});
  const O=D.unscale_overflow;
  add(`Copy & unscale at S = ${O.S_pow}: inf found (stage 5)`,`Copying to FP32 and dividing by S = ${O.S_plain} returns the tracked gradient to exactly ${O.small_text}, but inf ÷ S is still inf. A dynamic scaler checks these unscaled FP32 gradients for nonfinite values before the update runs.`,
-  {tags:{grad32:['FP32 · g after ÷ S',`g: ${short(O.small_text)} (exact)`,'max: inf (nonfinite)','ok','bad']},status:['inf found','after ÷ '+O.S_pow],ledger:{grad32Small:O.small,grad32Large:O.large}},{active:['grad32'],plate:5,token:[5,'÷ '+O.S_pow]});
- add('Dynamic scaler: skip the update, halve S',`Because the unscaled gradients contain inf, the scaler skips step 6: the update does not run, so the nonfinite value never reaches the FP32 master weight, which stays ${T.w32_text}. S halves from ${t15.S_pow} to ${t14.S_text} for the next iteration. This is a scaler rule, not a numbered step of the figure.`,
-  {tags:{grad32:['FP32 · g after ÷ S','max: inf','update skipped','bad','bad'],master:['FP32 · toy w',T.w32_text,'untouched (skipped)','']},S:t14,status:['update skipped',`next S = ${t14.S_pow}`],ledger:{S:t14.S,update:'skipped'}},{active:['master'],marks:[6]});
+  {tags:{grad32:['FP32 · g after ÷ S',`g: ${O.small_text.split(' ≈ ')[0]} (exact)`,'max: inf (nonfinite)','ok','bad']},status:['inf found','after ÷ '+O.S_pow],ledger:{grad32Small:O.small,grad32Large:O.large}},{active:['grad32'],plate:5,token:[5,'÷ '+O.S_pow]});
+ add('Dynamic scaler: skip the update, halve S',`Because the unscaled gradients contain inf, the scaler skips stage 6: the update does not run, so the nonfinite value never reaches the FP32 master weight, which stays ${T.w32_text}. S halves from ${t15.S_pow} to ${t14.S_text} for the next iteration. This is a scaler rule, not a numbered stage of the figure.`,
+  {tags:{grad32:['FP32 · g after ÷ S','max: inf','update skipped','bad','bad'],master:['FP32 · toy w',T.w32_text,'untouched (skipped)','']},S:{...t14,S_text:`${t15.S_pow} → ${t14.S_pow}`},status:['update skipped',`next S = ${t14.S_pow}`],ledger:{S:t14.S,update:'skipped'}},{active:['master'],marks:[6]});
  add(`Next iteration: scale by S = ${t14.S_pow}`,`Toy assumption: the next iteration has the same weight, loss, and gradients. Scaling by S = ${t14.S_plain} gives a scaled loss of ${t14.scaled_loss_text}.`,
   {...trial(t14),tags:{...trial(t14).tags,grad32:pending.grad32,master:pending.master},ledger:{...trial(t14).ledger,update:'none'}},{active:['sloss'],plate:3,token:[3,'× '+t14.S_pow]});
  add(`Backprop at S = ${t14.S_pow}: both values fit (stage 4)`,`S·g = ${t14.small_text} stays above the ${F.min_normal_text} normal floor, and ${T.g_large_text} × ${t14.S_plain} = ${t14.large_text} stays below ${F.max_text}. Every scaled entry is finite.`,
   back(t14,['all finite','S fits both']),{active:['sgrad'],plate:4,token:[4,'g·S']});
  add('Copy to FP32 and unscale (stage 5)',`Dividing by S = ${t14.S_plain} returns the tracked gradient to exactly ${D.unscaled.small_text} and the largest entry to ${D.unscaled.large_text}. Because S is a power of two, scaling and unscaling only shift the exponent here.`,
-  {tags:{grad32:['FP32 · g after ÷ S',`g: ${short(D.unscaled.small_text)} (exact)`,`max: ${D.unscaled.large_text}`,'ok']},status:['unscaled','÷ '+t14.S_pow],ledger:{grad32Small:D.unscaled.small,grad32Large:D.unscaled.large}},{active:['grad32'],plate:5,token:[5,'÷ '+t14.S_pow]});
+  {tags:{grad32:['FP32 · g after ÷ S',`g: ${D.unscaled.small_text.split(' ≈ ')[0]} (exact)`,`max: ${D.unscaled.large_text}`,'ok']},status:['unscaled','÷ '+t14.S_pow],ledger:{grad32Small:D.unscaled.small,grad32Large:D.unscaled.large}},{active:['grad32'],plate:5,token:[5,'÷ '+t14.S_pow]});
  add('Update the FP32 master weight (stage 6)',`With a toy learning rate η = ${U.eta_text}, the master weight decreases by ${U.delta_text}, exactly one FP32 step at this weight. Its new value is ${U.w_new_text}. Near 0.1, adjacent FP16 values are ${U.ulp16_text} apart, so the same change applied to an FP16 copy would round away.`,
   {tags:{master:['FP32 · toy w',U.w_new_text,`moved −${U.delta_text.split(' ≈ ')[0]} (1 FP32 step)`,'ok']},status:['update applied','w − η·g'],ledger:{w32:U.w_new,update:'applied'}},{active:['master'],plate:6,token:[6,'− η·g']});
  const B=D.bf16;
- add('BF16 comparison: no scale path',`BF16 keeps FP32's 8-bit exponent, so the gradient ${B.small_text} and the entry ${B.large_text} are representable without scaling. Step 3 is dropped, and step 5 still copies the gradients to FP32 but has nothing to unscale. That is why BF16 usually omits loss scaling. The cost is mantissa precision: w = ${T.w32_text} becomes ${B.w_text} in BF16. The tags now show this BF16 run on the same toy values; the boxes keep the figure's FP16 labels. Framework implementations vary.`,
+ add('BF16 comparison: no scale path',`BF16 keeps FP32's 8-bit exponent, so the gradient ${B.small_text} and the entry ${B.large_text} are representable without scaling. Stage 3 is dropped, and stage 5 still copies the gradients to FP32 but has nothing to unscale. That is why BF16 usually omits loss scaling. The cost is mantissa precision: w = ${T.w32_text} becomes ${B.w_text} in BF16. The values in this step are for a BF16 run on the same toy inputs; the boxes keep the figure's FP16 labels. Framework implementations vary.`,
   {tags:{master:['FP32 · toy w',T.w32_text,'BF16 run: same toy w',''],w16:['BF16 copy of w',B.w_text,`error +${tight(B.error_text)}`,'warn'],fwd:['BF16 · toy loss L',`L = ${B.loss_text}`,'',''],
-   sloss:['No loss scale','S not applied','BF16 drops step 3',''],sgrad:['BF16 · g (no S)',`g: ${short(B.small_text)} kept`,`max: ${B.large_text} (finite)`,'ok'],grad32:['FP32 · g (copy, no ÷ S)',`g: ${short(B.small_text)}`,`max: ${B.large_text}`,'ok']},
+   sloss:['No loss scale','S not applied','BF16 drops stage 3',''],sgrad:['BF16 · g (no S)',`g: ${short(B.small_text)} kept`,`max: ${B.large_text} (finite)`,'ok'],grad32:['FP32 · g (copy, no ÷ S)',`g: ${short(B.small_text)}`,`max: ${B.large_text}`,'ok']},
    status:['BF16: g kept','S not needed'],bf16:true,ledger:{bf16Small:B.small,bf16Large:B.large,bf16W:B.w,bf16Loss:B.loss}},{marks:[3],active:[]});
  return out;
 }
@@ -103,16 +103,24 @@ window.MLSysFigureLessons[NAME]=async(root,{outer,verifiedArtwork})=>{
  const steps=states.map(s=>({label:s.label,description:s.description}));
  const tone={ok:'#0b6b37',warn:'#a34700',bad:'#b11d33','':'#3d4850'};
  function fit(n,max){n.removeAttribute('textLength');n.removeAttribute('lengthAdjust');try{if(n.getComputedTextLength()>max){n.setAttribute('textLength',max);n.setAttribute('lengthAdjust','spacingAndGlyphs');}}catch(e){}}
+ function setLine(node,text){
+  // Keep the lesson notation for accessibility and raise full digits in the SVG.
+  node.setAttribute('aria-label',text);
+  node.replaceChildren(...text.split(/([⁻⁰¹²³⁴⁵⁶⁷⁸⁹]+)/).map((part,i)=>
+   i%2?svg('tspan',{'font-size':'70%','baseline-shift':'0.45em'},part.normalize('NFKC')):part));
+ }
  function paint(i){
   const s=states[i];marks.replaceChildren();
   for(const key of s.active){const[x,y,w,h]=BOX[key];marks.append(svg('rect',{x:x-1.6,y:y-1.6,width:w+3.2,height:h+3.2,rx:2,fill:'none',stroke:'#cc5500','stroke-width':1.6,'data-active':key,'data-mlsys-focus':''}));}
   if(s.plate){const[x,y,w,h]=PLATE[s.plate];marks.append(svg('rect',{x:x-1.2,y:y-1,width:w+2.4,height:h+2,rx:2,fill:'none',stroke:'#cc5500','stroke-width':1.2,'data-mlsys-focus':''}));}
   for(const m of s.marks){const[x,y,w,h]=PLATE[m];marks.append(svg('rect',{x:x-1.2,y:y-1,width:w+2.4,height:h+2,rx:2,fill:'none',stroke:i===states.length-1?'#5f6b73':'#b11d33','stroke-width':1.2,'stroke-dasharray':'2 1.5','data-mark':String(m),'data-mlsys-focus':''}));}
   for(const[key,[head,value,note,state,noteState]]of Object.entries(s.tags)){
-   const[a,b,c]=tagNodes[key];a.textContent=head;b.textContent=value;c.textContent=note;b.setAttribute('fill',state?tone[state]:'#17212b');c.setAttribute('fill',noteState?tone[noteState]:tone['']);c.setAttribute('font-weight',noteState?600:400);[a,b,c].forEach(n=>fit(n,TAG_W-6));
+   const[a,b,c]=tagNodes[key];setLine(a,head);setLine(b,value);setLine(c,note);b.setAttribute('fill',state?tone[state]:'#17212b');c.setAttribute('fill',noteState?tone[noteState]:tone['']);c.setAttribute('font-weight',noteState?600:400);[a,b,c].forEach(n=>fit(n,TAG_W-6));
    const card=cards[key];card.children[1].textContent=head;card.children[2].textContent=value;card.children[3].textContent=note;card.dataset.tone=state||'';card.dataset.noteTone=noteState||'';card.classList.toggle('is-active',s.active.includes(key));
   }
-  const S=s.S;panelText[0].textContent=s.bf16?'BF16 path':'Loss scale S';panelText[1].textContent=s.bf16?'no scaling':S?(S.exponent?S.S_pow+' = '+S.S_plain:'1'):'not set';panelText[2].textContent=s.status[0];panelText[3].textContent=s.status[1];
+  const S=s.S,scale=s.bf16?'no scaling':S?(S.exponent?S.S_text:S.S_plain):'not set';
+  setLine(panelText[0],s.bf16?'BF16 path':'Loss scale S');setLine(panelText[1],scale);
+  setLine(panelText[2],s.status[0]);setLine(panelText[3],s.status[1]);
   // Phones show the panel beside the drawing without the outer tags; enlarge its text there.
   panelText.forEach((n,k)=>{n.setAttribute('font-size',[6.6,7.4,6.8,6.6][k]*(narrow.matches?1.3:1));fit(n,60);});
   readout.replaceChildren(html('strong','',s.bf16?'BF16 comparison, no loss scale':`S = ${S?S.S_text:'not set'}`),document.createTextNode(` · ${s.status[0]}${s.status[1]?' ('+s.status[1]+')':''} · toy values; IEEE rounding computed in Python.`));

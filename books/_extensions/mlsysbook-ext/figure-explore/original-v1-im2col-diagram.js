@@ -41,7 +41,7 @@
     const steps = [
       {
         label: 'Inspect the 2-channel input and single filter',
-        description: 'Two 3 × 3 input channels hold 18 scalars (1–9 and 10–18). The filter has one 2 × 2 kernel per input channel. Stacking both kernels forms the 8 × 1 weight column (1–8). The 4 × 8 im2col buffer reserves 32 slots.',
+        description: 'Two 3 × 3 input channels hold 18 scalars (1–9 and 10–18). The filter has one 2 × 2 kernel per input channel. Stacking both kernels forms the 8 × 1 weight column W (1–8). The 4 × 8 im2col buffer reserves 32 slots.',
         evidence: { rows: 0, copies: 0, outputs: 0 }
       }
     ];
@@ -63,7 +63,9 @@
     for (let r = 0; r < 4; r += 1) {
       steps.push({
         label: `Multiply row ${r} by W → output ${outputs[r]}`,
-        description: `Dot-product row ${r} ([${rows[r].join(', ')}]) with stacked weights [1, 2, 3, 4, 5, 6, 7, 8] to obtain output[${r}] = ${outputs[r]} (${r + 1} of 4 outputs complete).`,
+        description: r === 3
+          ? `The dot product of row 3 and the weight column is ${outputs[r]}. The four outputs, ${outputs.slice(0, 3).join(', ')}, and ${outputs[r]}, form the 2 × 2 output map. Materializing the unfolded matrix takes 32 buffer slots for 18 input values.`
+          : `The dot product of row ${r}, [${rows[r].join(', ')}], and the stacked weights, [${weights.join(', ')}], gives output[${r}] = ${outputs[r]} (${r + 1} of 4 outputs complete).`,
         evidence: { rows: 4, copies: 32, outputs: r + 1 }
       });
     }
@@ -83,7 +85,12 @@
     const svg = verifiedArtwork.cloneNode(true);
     svg.removeAttribute('width');
     svg.removeAttribute('height');
-    svg.setAttribute('viewBox', '-14 -12 510 226');
+    const phone = window.matchMedia('(max-width: 600px)');
+    function frameDrawing() {
+      // Pad the multiplication focus box by 10 drawing units on each side.
+      const multiply = Number(root.dataset.lessonState) >= 5;
+      svg.setAttribute('viewBox', phone.matches && multiply ? '212 -4 280 206' : '-14 -12 510 226');
+    }
     svg.setAttribute('role', 'img');
     svg.setAttribute('aria-label', 'Each row of the 4 by 8 im2col matrix combines patches at the same position in both channels. The 8 by 1 column holds the weights of a single filter.');
     svg.prepend(svgNode('rect', { x: -14, y: -12, width: 510, height: 226, fill: '#ffffff' }));
@@ -193,10 +200,11 @@
       });
 
       root.dataset.lessonState = String(i);
+      frameDrawing();
       root.dataset.stateEvidence = JSON.stringify(ev);
     }
 
-    return window.MLSysOriginalPlayer.create({
+    const player = window.MLSysOriginalPlayer.create({
       root,
       outer,
       layout: 'compact',
@@ -248,5 +256,12 @@
         }
       }
     });
+    phone.addEventListener('change', frameDrawing);
+    const destroy = player.destroy;
+    player.destroy = () => {
+      phone.removeEventListener('change', frameDrawing);
+      destroy();
+    };
+    return player;
   };
 })();

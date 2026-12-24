@@ -23,7 +23,12 @@
     const summary=document.createElement('p');summary.className='ocb-summary';
     const inspect=document.createElement('button');inspect.type='button';inspect.className='ocb-inspect';inspect.textContent='Inspect retained B';inspect.hidden=true;
     let inspectingB=false;
-    function follow(x,y){const scale=svg.getBoundingClientRect().width/680;canvas.scrollLeft=Math.max(0,x*scale-canvas.clientWidth/2);canvas.scrollTop=Math.max(0,y*scale-canvas.clientHeight/2);}
+    function follow(x,y){
+      canvas.classList.toggle('ocb-inspecting-b',inspectingB);
+      const scale=svg.getBoundingClientRect().width/680;
+      canvas.scrollLeft=Math.max(0,x*scale-canvas.clientWidth/2);
+      canvas.scrollTop=Math.max(0,y*scale-canvas.clientHeight/2);
+    }
     inspect.onclick=()=>{inspectingB=!inspectingB;inspect.textContent=inspectingB?'Return to requeue':'Inspect retained B';follow(...(inspectingB?[310,365]:[595,460]));};
     const invariant=document.createElement('p');invariant.className='ocb-invariant';invariant.textContent='Mappings refer to A; conversion writes separate pages B for the same frame F. Completing B does not release other consumers of A. The driver requeues A only after its final consumer releases it.';
     const steps=[
@@ -38,8 +43,8 @@
       ['Convert into separate pages B','When format conversion is required, the ISP reads physical pages A and writes converted pages B; B shares frame identity F but occupies separate physical storage.'],
       ['Release the CPU reference','The CPU finishes reading frame F and drops its reference to physical pages A, leaving 2 active references (ISP and GPU) that keep capture reuse blocked in panel c.'],
       ['Release the ISP reference','After writing converted pages B, the ISP releases its reference to source pages A; 1 active GPU reference still blocks the driver from requeuing A.'],
-      ['Release the last reference','The GPU drops the final consumer reference to physical pages A (0 references remaining), turning the panel c guard green so A becomes eligible for requeue.'],
-      ['Requeue A for a later capture','In panel c, the capture driver returns physical pages A to the DMA ring for a future frame while separate pages B still retain converted frame F.']
+      ['Release the last reference','The GPU drops the final consumer reference to physical pages A (0 references remaining), so A becomes eligible for requeue.'],
+      ['Requeue A for a later capture','The capture driver returns pages A to the DMA ring for a later frame, while separate pages B retain converted frame F. Sharing A avoids the 3 payload copies in panel a, but A cannot be reused until the last consumer releases it.']
     ].map(([label,description])=>({label,description}));
     steps.forEach((step,i)=>{const description=step.description;Object.defineProperty(step,'description',{get(){return root.dataset.lessonCommittedIndex===String(i)?description:description;}});});
     const initialFills=new Map([...copy,dma,pages,...mappings,converted,...owners].map(n=>[n,n.getAttribute('fill')]));

@@ -27,15 +27,17 @@ window.MLSysFigureLessons["original-v4-07-open-vs-closed-loop"]=async(root,conte
  const D={"theta": 0.017453292519943295, "speed": 1.5, "clearance": 0.15, "exhausted": 8.593494244613913, "exhausted_s": 5.729868849855017, "mse": 0.00030461741978670857};
 
  const X=x=>405+(3553-405)*x/10,YA=1465,YB=3397,Y=y=>YB-y*(3397-2527)/.15;
- const upper=dot(X(0),YA,'#007A87',27),lower=dot(X(0),Y(0),'#A51C30',27);
+ // Protect the lower axis ticks and title from the compact player's sticky controls.
+ add('rect',{x:0,y:3560,width,height:height-3560,fill:'none','data-mlsys-keep':''});
+ const upper=dot(X(0),YA,'#006395',48),lower=dot(X(0),Y(0),'#A51C30',27);
  const base=add('g',{'data-motion-object':'true'});const chassis=add('rect',{x:-48,y:-26,width:96,height:52,rx:6,fill:'#fff',stroke:'#A51C30','stroke-width':8});base.append(chassis);const heading=add('path',{d:'M 0 0 H 63 L 42 -15 M 63 0 L 42 15',fill:'none',stroke:'#A51C30','stroke-width':8});base.append(heading);
  const trace=add('path',{d:'',fill:'none',stroke:'#A51C30','stroke-width':15,opacity:.55,'data-motion-object':'true'});
  const steps=[
  ['Start from the recorded centerline','At x = 0.00 m (t = 0.00 s), both the blue replay marker in panel (a) and the red base in panel (b) start on the centerline with 0.150 m of rack side clearance and a 1.0° heading bias.'],
- ['Advance two meters','At x = 2.00 m (t = 1.33 s at 1.5 m/s), panel (a) scores the 1.0° bias at 3.05 × 10⁻⁴ rad² MSE and resets to y = 0.000 m, whereas panel (b) integrates prior motion to y = 0.035 m (0.115 m clearance left).'],
- ['Advance four meters','At x = 4.00 m (t = 2.67 s), offline replay still reports the same 3.05 × 10⁻⁴ rad² per-step score on the centerline, while the physical base in panel (b) drifts to y = 0.070 m (0.080 m clearance left).'],
- ['Advance six meters','At x = 6.00 m (t = 4.00 s), physical lateral drift in panel (b) reaches y = 0.105 m, leaving 0.045 m of side clearance. Predict where this unmitigated trajectory reaches the rack.'],
- ['Spend the side clearance','At x = 8.59 m (t = 5.73 s), the unmitigated physical trajectory reaches the 0.15 m side-clearance line while replay remains at 0.000 m. The latest safe intervention also depends on detection, actuation delay and braking travel.']
+ ['Advance to two meters','At x = 2.00 m (t = 1.33 s at 1.5 m/s), panel (a) scores the 1.0° bias at 3.05 × 10⁻⁴ rad² MSE and resets to y = 0.000 m, whereas panel (b) integrates prior motion to y = 0.035 m (0.115 m clearance left).'],
+ ['Advance to four meters','At x = 4.00 m (t = 2.67 s), offline replay still reports the same 3.05 × 10⁻⁴ rad² per-step score on the centerline, while the physical base in panel (b) drifts to y = 0.070 m (0.080 m clearance left).'],
+ ['Advance to six meters','At x = 6.00 m (t = 4.00 s), physical lateral drift in panel (b) reaches y = 0.105 m, leaving 0.045 m of side clearance. Continuing at this heading, the unmitigated trajectory reaches the clearance line at the marked point.'],
+ ['Spend the side clearance','At x = 8.59 m (t = 5.73 s), the unmitigated physical trajectory reaches the 0.15 m side-clearance line while replay remains at 0.000 m. To stop before impact, the system must intervene earlier than 5.73 s, allowing for detection, actuation delay, and braking travel.']
  ].map(([label,description])=>({label,description}));
  const positions=[0,2,4,6,D.exhausted];
  function frame(x){const y=x*Math.tan(D.theta),remaining=D.clearance-y;

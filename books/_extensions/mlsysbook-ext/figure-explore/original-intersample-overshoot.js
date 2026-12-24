@@ -14,9 +14,9 @@
     const pine=paths.find(n=>n.getAttribute('d')==='M140 360 L370 300 L600 360');
     const positive=[...svg.querySelectorAll('rect')].find(n=>n.getAttribute('x')==='140'&&n.getAttribute('y')==='70'&&n.getAttribute('width')==='230');
     const gainLabel=texts.find(n=>n.textContent==='velocity gained'), peakLabel=texts.find(n=>n.textContent==='hidden peak');
-    const panelTitles=texts.filter(n=>n.textContent==='a  Acceleration'||n.textContent==='b  Velocity');
+    const gainOutline=paths.find(n=>n.getAttribute('d')==='M140 70 H370 V125 H140 Z');
     const peak=[...svg.querySelectorAll('circle')].find(n=>n.getAttribute('cx')==='370'&&n.getAttribute('cy')==='270');
-    if(!bronze||!pine||!positive||!gainLabel||!peakLabel||!peak||svg.getAttribute('viewBox')!=='0 0 680 500')throw Error('Intersample artwork changed; retain Diagram until reviewed');
+    if(!bronze||!pine||!positive||!gainOutline||!gainLabel||!peakLabel||!peak||svg.getAttribute('viewBox')!=='0 0 680 500')throw Error('Intersample artwork changed; retain Diagram until reviewed');
     function node(tag,attrs={},value){const n=document.createElementNS(ns,tag);Object.entries(attrs).forEach(([k,v])=>n.setAttribute(k,v));if(value!==undefined)n.textContent=value;if(tag==='text'&&attrs.fill)n.style.setProperty('fill',attrs.fill,'important');return n;}
     const defs=svg.querySelector('defs'), prefix='intersample-'+(++serial)+'-';
     const clips=[bronze,pine].map((path,i)=>{const ghost=path.cloneNode(true);ghost.removeAttribute('id');ghost.setAttribute('opacity','.16');path.before(ghost);const clip=node('clipPath',{id:prefix+i,clipPathUnits:'userSpaceOnUse'}),r=node('rect',{x:g.x0-5,y:260,width:5,height:165});clip.append(r);defs.append(clip);path.setAttribute('clip-path',`url(#${prefix+i})`);return r;});
@@ -31,21 +31,20 @@
     // The four source endpoint checks remain fixed; the filled markers inspect the interpolant.
     const samples=[...svg.querySelectorAll('circle')].filter(n=>n.getAttribute('cx')==='140'||n.getAttribute('cx')==='600');samples.forEach(n=>n.dataset.sampleCheck='passed');
     svg.setAttribute('role','img');svg.setAttribute('aria-label','Original aligned acceleration and velocity diagrams: both sampled bronze endpoints pass, while the continuous peak exceeds the limit; an equal acceleration excursion from the contracted pine baseline reaches the ceiling');
-    const canvas=document.createElement('div');canvas.className='oio-canvas';canvas.tabIndex=0;canvas.setAttribute('aria-label','Original acceleration and velocity panels. Scroll horizontally to inspect; the time cursor stays visible. Expand for more space.');canvas.append(svg);
+    const canvas=document.createElement('div');canvas.className='oio-canvas';canvas.tabIndex=0;canvas.setAttribute('aria-label','Original acceleration and velocity panels. Expand for more space.');canvas.append(svg);
     const key=document.createElement('p');key.className='oio-key';key.textContent=`Dashed lines: red = physical ceiling ${d.limit}; pine = contracted sample ceiling ${d.contracted_endpoint}.`;
-    const hint=document.createElement('p');hint.className='oio-inspection-hint';hint.textContent='Swipe the diagram to inspect the endpoints, or choose Expand for more space.';
     const status=document.createElement('p');status.className='oio-status';const equation=document.createElement('p');equation.className='oio-equation';const caveat=document.createElement('p');caveat.className='oio-caveat';caveat.textContent='This establishes only the velocity reserve for the stated acceleration-bounded interpolant. It is not a finite-jerk, tracking, torque, collision, or overall motion-safety certification.';
     root.classList.add('mlsys-original-intersample-overshoot');
     const states=[{t:0,pine:false},{t:.25,pine:false},{t:.5,pine:false},{t:.75,pine:false},{t:1,pine:false},{t:0,pine:true},{t:.5,pine:true},{t:1,pine:true}];
     const steps=[
-      ['Check the sampled endpoints','At normalized time t/T = 0, both hollow bronze sample points (at t/T = 0 and t/T = 1) sit at v = 2.5 below the physical velocity ceiling of 3, so both endpoint checks pass. The peak between them still needs to be checked.'],
-      ['Reach the ceiling between samples','Across the first quarter of interval 1 (t/T = 0.25), positive acceleration a = +2 accumulates area Δv = 2(0.25) = 0.5, raising the bronze velocity curve from 2.5 to the dashed red ceiling of 3 before the midpoint.'],
-      ['Expose the hidden peak','At the midpoint t/T = 0.5, the full positive acceleration area Δv = a_max T / 2 = 2(1)/2 = 1.0 drives the bronze velocity curve from 2.5 to a hidden peak of 3.5, exceeding the physical ceiling of 3 by 0.5 despite passing both endpoint checks.'],
+      ['Check the sampled endpoints','At normalized time t/T = 0, both bronze sample points (at t/T = 0 and t/T = 1) sit at v = 2.5 below the physical velocity ceiling of 3, so both endpoint checks pass. The peak between them still needs to be checked.'],
+      ['Reach the ceiling between samples','Across the first quarter of the sample interval (T = 1, t/T = 0.25), positive acceleration a = +2 accumulates area Δv = 2(0.25) = 0.5, raising the bronze velocity curve from 2.5 to the dashed red ceiling of 3 before the midpoint.'],
+      ['Expose the hidden peak','At the midpoint t/T = 0.5, the full positive acceleration area Δv = aₘₐₓ T / 2 = 2(1)/2 = 1.0 drives the bronze velocity curve from 2.5 to a hidden peak of 3.5, exceeding the physical ceiling of 3 by 0.5 despite passing both endpoint checks.'],
       ['Reduce velocity with negative area','After the instantaneous sign reversal to a = -2 at t/T = 0.5, negative acceleration removes 0.5 of velocity by t/T = 0.75 (net Δv = 0.5), bringing the bronze curve back down to the ceiling of 3 after its earlier overspeed excursion.'],
       ['Return to the next valid sample','At t/T = 1, the full negative acceleration area (-1.0) cancels the earlier +1.0 velocity gain and returns the bronze curve to v = 2.5; the second sampled endpoint passes, but the interior violation up to 3.5 already occurred.'],
-      ['Reserve the full possible rise','Resetting to t/T = 0 with the same acceleration bound of 2 and interval 1, contract the pine sample ceiling by the worst-case rise Δv_max = a_max T / 2 = 1.0 so the sampled endpoints start at 3 - 1 = 2.0 instead of 2.5.'],
+      ['Reserve the full possible rise','Resetting to t/T = 0 with the same acceleration bound of 2 and sample period T = 1, set the pine sample ceiling below the physical ceiling of 3 by the worst-case rise Δvₘₐₓ = aₘₐₓ T / 2 = 1.0 so the sampled endpoints start at 3 - 1 = 2.0 instead of 2.5.'],
       ['Use the same rise from the contracted baseline','At the midpoint t/T = 0.5, the identical positive acceleration area Δv = 1.0 raises the pine velocity curve from its contracted 2.0 baseline to 3.0, touching the physical velocity ceiling of 3 without exceeding it.'],
-      ['Complete the bounded comparison','At t/T = 1, the negative acceleration area returns the pine curve to its contracted endpoint of 2.0 while the bronze counterexample (peak 3.5) remains visible, showing how a reserve of 1 keeps velocity at or below the ceiling throughout this interval.']
+      ['Complete the bounded comparison','At t/T = 1, the negative acceleration area returns the pine curve to its contracted endpoint of 2.0 while the bronze counterexample (peak 3.5) remains visible, showing how a reserve of 1 keeps velocity at or below the ceiling throughout this interval. The cost is a lower limit on sampled velocity: 2 instead of 3.']
     ].map(([label,description])=>({label,description}));
     steps.forEach((step,i)=>{const description=step.description;Object.defineProperty(step,'description',{get(){return root.dataset.lessonCommittedIndex===String(i)?description:description;}});});
     const f=v=>String(Number(v.toFixed(4)));
@@ -64,7 +63,12 @@
     function values(t){const rise=d.acceleration_bound*Math.min(t,d.duration-t);return {rise,bronze:d.candidate_endpoint+rise,pine:d.contracted_endpoint+rise,x:g.x0+(g.x1-g.x0)*t/d.duration};}
     function draw(t,compare){
       const v=values(t), fraction=t/d.duration, first=Math.min(fraction,.5),second=Math.max(0,fraction-.5);
-      positive.setAttribute('width',String((g.x1-g.x0)*first));negative.setAttribute('width',String((g.x1-g.x0)*second));gainLabel.setAttribute('opacity',first>=.25?'1':'.2');lossLabel.setAttribute('opacity',second>=.25?'1':'0');lossLabel.setAttribute('x',String(g.xmid+(g.x1-g.x0)*second/2));
+      const gainWidth=(g.x1-g.x0)*first,lossWidth=(g.x1-g.x0)*second;
+      positive.setAttribute('width',gainWidth);negative.setAttribute('width',lossWidth);
+      // The source outline is separate from the fill. End its base at the shaded edge.
+      gainOutline.setAttribute('d',`M${g.xmid} ${g.acceleration_zero} V${positive.getAttribute('y')} H${g.x0} V${g.acceleration_zero} H${g.x0+gainWidth}`);
+      gainLabel.setAttribute('x',g.x0+gainWidth/2);gainLabel.setAttribute('opacity',gainWidth>=95?'1':'0');
+      lossLabel.setAttribute('x',g.xmid+lossWidth/2);lossLabel.setAttribute('opacity',lossWidth>=95?'1':'0');
       clips[0].setAttribute('width',String(compare?g.x1-g.x0+10:v.x-g.x0+5));clips[1].setAttribute('width',String(compare?v.x-g.x0+5:0));bronze.setAttribute('opacity',compare?'.5':'1');
       cursor.setAttribute('x1',v.x);cursor.setAttribute('x2',v.x);
       const labelSide=v.x>500?-1:1;
@@ -73,17 +77,9 @@
       samples.filter(n=>n.getAttribute('cy')==='360').forEach(n=>n.setAttribute('opacity',compare?'1':'.2'));
       root.dataset.time=String(t);root.dataset.currentVelocity=String(compare?v.pine:v.bronze);root.dataset.rise=String(v.rise);root.dataset.compare=String(compare);root.dataset.endpointChecks='passed';root.dataset.observedOverspeed=String(compare||relation(v.bronze)==='above'||t>=d.duration/2);
       markerBronze.setAttribute('fill',relation(v.bronze)==='above'?'#A51C30':'#B87333');bronzeValue.setAttribute('fill',relation(v.bronze)==='above'?'#A51C30':'#B87333');bronzeValue.style.setProperty('fill',relation(v.bronze)==='above'?'#A51C30':'#B87333','important');
-      if(canvas.isConnected){
-        const scale=svg.getBoundingClientRect().width/680;canvas.scrollLeft=Math.max(0,v.x*scale-canvas.clientWidth/2);
-        const left=canvas.scrollLeft/scale,right=left+canvas.clientWidth/scale;
-        panelTitles.forEach(n=>n.setAttribute('x',canvas.scrollWidth>canvas.clientWidth?left+12:30));
-        const gainLeft=Math.max(g.x0,left+5),gainRight=Math.min(g.x0+(g.x1-g.x0)*first,right-5);
-        gainLabel.setAttribute('x',(gainLeft+gainRight)/2);gainLabel.setAttribute('opacity',gainRight-gainLeft>=95?'1':'0');
-        const lossLeft=Math.max(g.xmid,left+5),lossRight=Math.min(g.xmid+(g.x1-g.x0)*second,right-5);
-        lossLabel.setAttribute('x',(lossLeft+lossRight)/2);lossLabel.setAttribute('opacity',lossRight-lossLeft>=95?'1':'0');
-      }
-      const acceleration=t<d.duration/2?d.acceleration_bound:-d.acceleration_bound;
-      accelerationValue.textContent=`a = ${acceleration>0?'+':''}${f(acceleration)}`;accelerationValue.setAttribute('x',v.x+labelSide*11);accelerationValue.setAttribute('text-anchor',labelSide<0?'end':'start');accelerationValue.setAttribute('y',g.acceleration_zero-g.acceleration_scale*acceleration-12);
+      const acceleration=t<=d.duration/2?d.acceleration_bound:-d.acceleration_bound;
+      const accelerationSide=acceleration>0&&v.x>(g.x0+g.xmid)/2?-1:labelSide;
+      accelerationValue.textContent=`a = ${acceleration>0?'+':''}${f(acceleration)}`;accelerationValue.setAttribute('x',v.x+accelerationSide*11);accelerationValue.setAttribute('text-anchor',accelerationSide<0?'end':'start');accelerationValue.setAttribute('y',g.acceleration_zero-g.acceleration_scale*acceleration-12);
       const current=compare?v.pine:v.bronze, currentRelation=relation(current), shownTime=display(t/d.duration),shownVelocity=display(current,true),shownRise=display(v.rise);
       const classification=currentRelation==='above'?'ABOVE ceiling':currentRelation==='at'?'at ceiling':'below ceiling';
       status.textContent=`Normalized t/T ${shownTime.operator} ${shownTime.text} · ${compare?'pine':'bronze'} v ${shownVelocity.operator} ${shownVelocity.text} (${classification}) · sampled endpoints: pass`;
@@ -93,16 +89,15 @@
       return v;
     }
     function render(index,{stage,details}){root.dataset.lessonCommittedIndex=String(index);
-      if(!canvas.isConnected)stage.append(canvas,key,hint);if(details&&!status.isConnected)details.append(status,equation,caveat);
-      const s=states[index],v=draw(s.t,s.pine);
+      if(!canvas.isConnected)stage.append(canvas,key);if(details&&!status.isConnected)details.append(status,equation,caveat);
+      const s=states[index];draw(s.t,s.pine);
       if(index===0)equation.textContent=`Bronze samples: ${f(d.candidate_endpoint)} ≤ ${f(d.limit)}. Interior extrema have not been checked by these two tests.`;
       else if(index===5)equation.textContent=`Reserve = aT/2 = ${f(d.reserve)}; contracted sample ceiling = ${f(d.limit)} − ${f(d.reserve)} = ${f(d.contracted_endpoint)}.`;
       else if(index===4)equation.append(' The earlier peak still exceeded the ceiling.');
       root.dataset.intersampleStep=String(index);
-      const scale=svg.getBoundingClientRect().width/680;canvas.scrollLeft=Math.max(0,v.x*scale-canvas.clientWidth/2);
     }
     function transition({from,to,onFrame}){if(to!==from+1||states[from].pine!==states[to].pine)return;const a=states[from],b=states[to];onFrame(p=>draw(a.t+(b.t-a.t)*p,b.pine));}
     const __syncFocusGuard=s=>{const b=(s.getAttribute('viewBox')||'').trim().split(/[\s,]+/).map(Number);if(b.length!==4||!b[2]||!b[3])return;let g=s.querySelector(':scope>[data-mlsys-focus-guard]');if(!g){g=document.createElementNS('http://www.w3.org/2000/svg','path');g.setAttribute('fill','none');g.setAttribute('stroke','none');g.setAttribute('data-mlsys-focus','');g.setAttribute('data-mlsys-focus-guard','');s.append(g);}g.setAttribute('d',`M${(b[0]+b[2]*.1).toFixed(2)},${(b[1]+b[3]*.1).toFixed(2)}h${(b[2]*.8).toFixed(2)}v${(b[3]*.8).toFixed(2)}h-${(b[2]*.8).toFixed(2)}z`);};__syncFocusGuard(svg);
-    return window.MLSysOriginalPlayer.create({root,outer:context.outer,layout:'compact',title:'Can both samples pass while velocity exceeds its limit?',intro:'Follow the bronze velocity curve between two passing samples, then compare its peak with the peak from a lower starting velocity.',scope:'Normalized illustrative values (not machine measurements): sample interval T = 1, acceleration bound a_max = 2 (bang-bang +2 on [0, 0.5] and -2 on [0.5, 1] with instantaneous sign reversal and no finite jerk bound), physical velocity ceiling v_max = 3, uncontracted bronze sample endpoints v = 2.5 (peak 3.5), velocity reserve Δv_max = a_max T / 2 = 1.0, and contracted pine sample ceiling v_max - Δv_max = 2.0 (peak 3.0).',steps,render,transition});
+    return window.MLSysOriginalPlayer.create({root,outer:context.outer,layout:'compact',title:'Can both samples pass while velocity exceeds its limit?',intro:'Follow the bronze velocity curve between two passing samples, then compare its peak with the peak from a lower starting velocity.',scope:'Normalized illustrative values (not machine measurements): sample interval T = 1, acceleration bound aₘₐₓ = 2 (bang-bang +2 on [0, 0.5] and -2 on [0.5, 1] with instantaneous sign reversal and no finite jerk bound), physical velocity ceiling vₘₐₓ = 3, uncontracted bronze sample endpoints v = 2.5 (peak 3.5), velocity reserve Δvₘₐₓ = aₘₐₓ T / 2 = 1.0, and contracted pine sample ceiling vₘₐₓ - Δvₘₐₓ = 2.0 (peak 3.0).',steps,render,transition});
   };
 })();

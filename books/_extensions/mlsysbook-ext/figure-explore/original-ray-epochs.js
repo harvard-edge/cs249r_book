@@ -45,7 +45,7 @@
       {label:'Retire the phantom',description:'Free-space evidence through cell 6 clears its old phantom obstacle. Its dashed outline marks the retired claim, and its evidence epoch changes to t₁.'},
       {label:'Reach the last free cell',description:'The ray crosses cells 7 through 9 before the return. All nine crossed cells now carry free-space evidence at t₁.'},
       {label:'Record the occupied return',description:'At cell 10, the range return deposits positive (occupied) evidence at epoch t₁ and halts ray marching; the 4 occluded cells behind the hit receive no line-of-sight evidence and remain at t₀.'},
-      {label:'Publish without renewing untouched cells',description:'Publishing the map later, at t₂, leaves 9 crossed free cells and 1 occupied hit cell at t₁, while the 4 occluded cells behind the hit stay at t₀ and the 56 off-ray cells keep their own prior epochs.'}
+      {label:'Publish without renewing untouched cells',description:'Publishing the map later, at t₂, leaves 9 crossed free cells and 1 occupied hit cell at t₁, while the 4 occluded cells behind the hit stay at t₀ and the 56 off-ray cells keep their own prior epochs. The publication time t₂ therefore dates none of the cells.'}
     ];
     const freeCounts=[0,0,5,6,9,9,9];
     function epoch(label,value,color) {
@@ -72,7 +72,9 @@
       });
       phantom.dataset.retired=String(updated>5);phantom.setAttribute('opacity',updated>5?'0.45':'1');phantomLeader.textContent=updated>5?'phantom retired':'old phantom';
       returnLeader.replaceChildren(...(hit?[...returnFinal.childNodes].map(n=>n.cloneNode(true)):[document.createTextNode('return not yet recorded')]));
-      header.replaceChildren(...(index>=5?[...headerFinal.childNodes].map(n=>n.cloneNode(true)):[document.createTextNode(index===0?'Old evidence: no cell renewed yet':'One qualified return captured at t₁')]));
+      if(index===0) header.textContent='Old evidence: no cell renewed yet';
+      else if(!hit) header.replaceChildren('One qualified return captured at t',headerFinal.querySelector('tspan').cloneNode(true));
+      else header.replaceChildren(...[...headerFinal.childNodes].map(n=>n.cloneNode(true)));
       const end=index===0?rayStart:index===1?+row[0].getAttribute('x'):updated<9?+row[updated-1].getAttribute('x')+34:hitEdge-1;
       ray.setAttribute('x2',String(end));ray.setAttribute('visibility',index===0?'hidden':'visible');
       stepOverlay.replaceChildren();

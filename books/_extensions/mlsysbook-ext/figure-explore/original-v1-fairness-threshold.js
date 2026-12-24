@@ -52,11 +52,11 @@ const states=[
  ['Move 4: the boundary passes another Subgroup A defaulter',L=>`A falls to ${n(L.errors[0],'error')} and B stays at ${L.errors[1]}. Accuracy is back at ${L.accuracyPct}%: ${L.correct} of 16, as at the ${FIRST.name}, but now most errors are in Subgroup B.`],
  ['Reach the 81.25% line',L=>`The boundary passes Subgroup A's last approved defaulter. A is perfectly separated (${n(L.errors[0],'error')}); B keeps ${L.errors[1]}, all denied repayers. Overall ${L.correct} of 16 are correct: ${L.accuracyPct}%, the dashed line's label.`],
  ['Compare the candidates and check every shared position',L=>{const b=L.before,s=L.sweep;
-  return `Moving from the ${b.name} to the ${L.name} lifts accuracy from ${b.accuracyPct}% to ${L.accuracyPct}%. Every gain falls in Subgroup A (${b.errors[0]} to ${n(L.errors[0],'error')}); Subgroup B goes from ${n(b.errors[1],'misclassification')} to ${L.errors[1]}, all denied repayers. Checking all ${s.cutoffs} shared positions (listed one by one below the ledger), ${s.bestPct}% is reached ${s.bestCount===1?'only here':'at '+s.bestCount+' positions'}; every other shared position scores at most ${s.nextPct}%. No shared boundary does better, yet at the best one Subgroup B approves ${L.repayersApproved[1]} of its 4 repayers (TPR ${L.tpr[1]}) against Subgroup A's ${L.repayersApproved[0]} of 4 (TPR ${L.tpr[0]}).`;}],
+  return `Moving from the ${b.name} to the ${L.name} lifts accuracy from ${b.accuracyPct}% to ${L.accuracyPct}%. Every gain falls in Subgroup A (${b.errors[0]} to ${n(L.errors[0],'error')}); Subgroup B goes from ${n(b.errors[1],'misclassification')} to ${L.errors[1]}, all denied repayers. Of all ${s.cutoffs} shared positions (listed under Inspect the calculation), ${s.bestCount===1?'only this one reaches':s.bestCount+' positions reach'} ${s.bestPct}%; every other one scores at most ${s.nextPct}%. No shared boundary does better, yet at the best one Subgroup B approves ${L.repayersApproved[1]} of its 4 repayers (TPR ${L.tpr[1]}) against Subgroup A's ${L.repayersApproved[0]} of 4 (TPR ${L.tpr[0]}).`;}],
  ['Give Subgroup B its own cutoff',L=>{const P=prev(L);return `Subgroup A stays on the ${D.labels[0]}% line. Subgroup B's cutoff moves right, a more lenient threshold for B alone, and approves the two repayers B lost in Moves 1 and 3. B falls from ${P.errors[1]} to ${n(L.errors[1],'error')} (${kinds(L.deniedRepayers[1],L.defaultersApproved[1])}); B's TPR rises from ${P.tpr[1]} to ${L.tpr[1]} and its FPR stays at ${L.fpr[1]}. Overall accuracy is already ${L.accuracyPct}% (${L.correct} of 16), above the best shared boundary's ${CMP.sweep.bestPct}%, with no false positive. TPR is not yet equal: B's ${L.tpr[1]} against A's ${L.tpr[0]}. This is no longer one shared boundary.`;}],
  ['B\'s cutoff approves a defaulter',L=>`Moving B's cutoff further right approves a Subgroup B applicant who defaulted. B's FPR rises from ${prev(L).fpr[1]} to ${L.fpr[1]} while its TPR stays at ${L.tpr[1]}; B now has ${n(L.errors[1],'error')} (${kinds(L.deniedRepayers[1],L.defaultersApproved[1])}) and overall accuracy falls to ${L.accuracyPct}%. B's last denied repayer sits right of this defaulter, so B's cutoff cannot equalize TPR without approving it.`],
  ['B\'s cutoff equalizes TPR, at a cost',L=>{const S=L.shared,C1=ledgers[CMP.step+1];
-  return `B's cutoff now approves its last repayer. B's TPR is ${L.tpr[1]}, equal to A's ${L.tpr[0]}, but B's FPR is ${L.fpr[1]} against A's ${L.fpr[0]}: the one remaining B error is ${kinds(L.deniedRepayers[1],L.defaultersApproved[1])}, where the shared ${S.name} left ${kinds(S.deniedRepayers[1],S.defaultersApproved[1])}. Overall accuracy is ${L.accuracyPct}% (${L.correct} of 16), ${C1.accuracyPct===L.accuracyPct?'the same as':'against '+C1.accuracyPct+'%'} at ${C1.name}, where B's FPR was ${C1.fpr[1]} but its TPR only ${C1.tpr[1]}. The false positive is the price of equal TPR, not of a separate cutoff, and accuracy alone cannot choose between the two. This is the threshold adjustment the text describes, with its trade-off. Group-specific cutoffs are prohibited in US employment selection and restricted in credit; whether this trade is acceptable is a policy decision, not a metric.`;}]
+  return `B's cutoff now approves its last repayer. B's TPR is ${L.tpr[1]}, equal to A's ${L.tpr[0]}, but B's FPR is ${L.fpr[1]} against A's ${L.fpr[0]}: the one remaining B error is ${kinds(L.deniedRepayers[1],L.defaultersApproved[1])}, where the shared ${S.name} left ${kinds(S.deniedRepayers[1],S.defaultersApproved[1])}. Overall accuracy is ${L.accuracyPct}% (${L.correct} of 16), ${C1.accuracyPct===L.accuracyPct?'the same as':'against '+C1.accuracyPct+'%'} in step ${C1.step+1}, where B's FPR was ${C1.fpr[1]} but its TPR only ${C1.tpr[1]}. The false positive is the price of equal TPR, not of a separate cutoff, and accuracy alone cannot choose between the two. This is the threshold adjustment the text describes, with its trade-off. Group-specific cutoffs are prohibited in US employment selection and restricted in credit; whether this trade is acceptable is a policy decision, not a metric.`;}]
 ];
 if(states.length!==ledgers.length)throw Error('Narration and ledgers disagree on the number of steps');
 
@@ -127,10 +127,12 @@ window.MLSysFigureLessons[NAME]=async(root,{outer,verifiedArtwork})=>{
   shades.forEach((r,g)=>{r.setAttribute('x',X0);r.setAttribute('width',Math.max(0,xs[g]-X0));});
   lines.forEach((l,g)=>{l.setAttribute('x1',xs[g]);l.setAttribute('x2',xs[g]);});
   // Tags sit at the bottom of the B segment; once the boundary splits they name B explicitly.
-  // The band under row B holds no markers, only the two dashed candidate lines, so each tag
-  // takes the longest wording whose measured extent clears both lines, else a bare arrow, else none.
   approveTag.setAttribute('x',xs[1]-2.2);denyTag.setAttribute('x',xs[1]+2.2);
-  fit(approveTag,split?['◀ B approves','◀ B']:['◀ approve','◀'],-1);fit(denyTag,split?['B denies ▶','B ▶']:['deny ▶','▶'],1);
+  // Paint the full B label above the dashed line only where its white outline is needed.
+  const crosses=fit(approveTag,split?['◀ B approves']:['◀ approve','◀'],-1);
+  const layer=split&&crosses?values:overlay;
+  if(approveTag.parentNode!==layer)layer.insertBefore(approveTag,layer===overlay?denyTag:null);
+  fit(denyTag,split?['B denies ▶','B ▶']:['deny ▶','▶'],1);
  }
  const DASH_X=D.bounds.map(sx),GAP=0.8;
  function fit(tag,words,side){
@@ -141,6 +143,7 @@ window.MLSysFigureLessons[NAME]=async(root,{outer,verifiedArtwork})=>{
    const lo=side<0?x-len:x,hi=side<0?x:x+len;
    if(!DASH_X.some(d=>d>lo-GAP&&d<hi+GAP))return;}
   tag.textContent=words[0];
+  return true; // No wording cleared both dashed lines.
  }
  // Committed values: rings, in-figure counts, ledger tables, and data attributes.
  function commit(i){
@@ -149,7 +152,7 @@ window.MLSysFigureLessons[NAME]=async(root,{outer,verifiedArtwork})=>{
    // The cross sits above its ring so it never lands between adjacent markers; phone draws both heavier.
    g.append(svg('circle',{cx:m.x,cy:m.cy,r:RING.r,fill:'none',stroke:INK,'stroke-width':RING.w,'stroke-dasharray':RING.dash}),svg('text',{x:m.x,y:m.cy-RING.dy,'font-size':RING.f,'font-weight':'700',fill:INK,stroke:'#fff','stroke-width':2.0,'paint-order':'stroke','stroke-linejoin':'round','font-family':'sans-serif','text-anchor':'middle'},'✗'));return g;}));
   accuracy.textContent=L.phase==='none'?'':L.phase==='decide'?'Accuracy: not yet checked':L.phase==='compare'?`Accuracy ${L.before.accuracyPct}% → ${L.accuracyPct}%`:`Accuracy ${L.correct}/16 = ${L.accuracyPct}%`;
-  counts.forEach((t,g)=>{t.textContent=L.phase==='none'?'':L.phase==='decide'?`${L.approved[g]} of 8 approved`:L.phase==='compare'?`${L.before.errors[g]} → ${n(L.errors[g],'error')}`:n(L.errors[g],'error');});
+  counts.forEach((t,g)=>{t.textContent=L.phase==='none'?'':L.phase==='decide'?`${L.approved[g]}/8 approved`:L.phase==='compare'?`${L.before.errors[g]} → ${n(L.errors[g],'error')}`:n(L.errors[g],'error');});
   const where=L.phase==='split'?` Boundaries: Subgroup A on the ${LINE.name}, Subgroup B on its own cutoff (${L.name}).`:L.name?` Shared boundary: ${L.name}.`:'';
   note.textContent=`Step ${i+1}: toy example, the 16 drawn applicants (4 repay and 4 default per subgroup). These are not the credit-service metrics in the table above.`+where;
   const pend='–';
@@ -165,7 +168,7 @@ window.MLSysFigureLessons[NAME]=async(root,{outer,verifiedArtwork})=>{
  }
  let committed=0,mounted=false;
  const steps=states.map(([label,describe],i)=>({label,get description(){return committed===i?describe(ledgers[i]):'In progress: '+label+'. The rings and counts still describe the last completed step.';}}));
- __syncFocusGuard(art);return window.MLSysOriginalPlayer.create({root,outer,layout:'compact',intro:'Sweep the shared decision boundary from the 75% line to the 81.25% line across 16 applicants, then adjust Subgroup B to compare error rates.',title:'Where do the errors go when the boundary moves?',
+ __syncFocusGuard(art);return window.MLSysOriginalPlayer.create({root,outer,layout:'compact',intro:'Sweep the shared decision boundary from the 75% line to the 81.25% line across 16 applicants, then adjust Subgroup B\'s cutoff to compare error rates.',title:'Where do the errors go when the boundary moves?',
   scope:'Illustrative toy: the original drawing\'s 16 applicants, 8 per subgroup, each with 4 repayers (circles) and 4 defaulters (plus markers). Horizontal position is score order only: markers further left have higher scores, so a boundary approves the markers to its left and moving it right is more lenient. The dashed labels are the accuracy each candidate boundary achieves, not score cutoffs. Steps 2 to 9 use one shared boundary for both rows; steps 10 to 12 keep Subgroup A on the 81.25% line and give Subgroup B its own cutoff, the threshold adjustment discussed after the figure, which is legally restricted and shown here only to expose its trade-off. Every number is a count of drawn markers or a ratio of those counts, not the credit-service metrics in the chapter\'s table. Intermediate stops sit between drawn markers so each move crosses one marker (the first B-only move crosses two repayers). Animation speed represents nothing.',steps,
   render(i,{stage,details}){committed=i;if(!mounted){stage.append(source);details.append(ledgerBox);mounted=true;}paint(D.stops[i]);commit(i);delete root.dataset.pending;},
   transition({from,to,onFrame}){root.dataset.pending=String(to);const a=D.stops[from],b=D.stops[to];

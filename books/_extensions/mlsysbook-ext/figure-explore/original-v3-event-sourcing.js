@@ -5,7 +5,7 @@ const spec = {
   "viewBox": "0 0 760 370",
   "asset": "vol3-event-sourcing.svg",
   "question": "What survives a crash, and what must remain unknown?",
-  "intro": "After a crash, a replacement worker folds the events in 5 log cells through the deterministic reducer to reconstruct trajectory state without calling the model or test tool again.",
+  "intro": "After a crash, a replacement worker folds the events in 5 log cells through the deterministic reducer to reconstruct trajectory state without calling the model or any tool.",
   "scope": "A crash erases runtime memory (top panel). The durable append-only log (bottom panel) retains 5 ordered cells from e1 (TaskStarted) through ej (ToolIntent test_r18) at boundary j. The reservation in e2 covers the model call. The reservation in e4 covers test_r18 on workspace ws_r18. The log contains no ToolResult. Each moving packet represents a deterministic fold step R_k = apply(R_{k-1}, e_k) without a network or tool call.",
   "purpose": "Make the durable log survive while volatile state disappears, then rebuild admission, reservation, and unresolved intent without replaying external effects.",
   "guard": "The log is authoritative only within its declared durability and payload-retention contract. Missing outcomes remain unknown. Reducer replay is not a model call or a tool invocation; crash recovery does not release an unresolved reservation.",
@@ -62,7 +62,7 @@ const spec = {
       },
       "values": [
         "5 durable cells (e1..ej at boundary j)",
-        "Live R_j in runtime memory",
+        "Live Rj in runtime memory",
         "Test reservation held in log and live projection",
         "No recorded ToolResult past boundary j",
         "0 model or tool calls during replay"
@@ -128,17 +128,17 @@ const spec = {
     },
     {
       "label": "Fold TaskStarted",
-      "description": "Event e1 (TaskStarted) travels from the first log cell into the deterministic reducer R1 = apply(R0, e1), restoring the task identity, capability grants, and spending limits without re-initializing external resources.",
+      "description": "Event e1 (TaskStarted) is folded first: R1 = apply(R0, e1). R0 already holds the task, grants, and limits; the fold records that the task has started, without re-initializing external resources.",
       "text": {
         "header": "Reconstructed record",
-        "admit": "task reconstructed",
-        "reserved": "no admitted reservation",
+        "admit": "task started",
+        "reserved": "no admitted operations",
         "result": "no tool result replayed",
-        "reducer": "apply(R, e1)"
+        "reducer": "apply(R0, e1)"
       },
       "values": [
         "Folding e1 (TaskStarted), 1 / 5",
-        "R1 = apply(R0, e1): task, grants, limits",
+        "R1 = apply(R0, e1): task started",
         "Reservations in e2 and e4 await replay",
         "No recorded ToolResult",
         "Deterministic reducer only (no I/O)"
@@ -205,7 +205,7 @@ const spec = {
         "admit": "context reconstructed",
         "reserved": "model budget reserved",
         "result": "no tool result replayed",
-        "reducer": "apply(R, e2)"
+        "reducer": "apply(R1, e2)"
       },
       "values": [
         "Folding e2 (ContextBuilt + BudgetReserved), 2 / 5",
@@ -276,7 +276,7 @@ const spec = {
         "admit": "proposal recorded",
         "reserved": "model budget reserved",
         "result": "no tool result replayed",
-        "reducer": "apply(R, e3)"
+        "reducer": "apply(R2, e3)"
       },
       "values": [
         "Folding e3 (ModelReplied), 3 / 5",
@@ -341,13 +341,13 @@ const spec = {
     },
     {
       "label": "Fold test authorization and reservation",
-      "description": "Cell e4 records authorization for test_r18 (Authorized) and its separate budget reservation (BudgetReserved). The reducer restores the test admission and reservation in the green rows. Both survive the crash.",
+      "description": "Cell e4 records authorization for test_r18 (Authorized) and its separate budget reservation (BudgetReserved). The reducer restores the test admission and reservation in the green rows. Both can be rebuilt because cell e4 survived the crash in the log.",
       "text": {
         "header": "Reconstructed record",
         "admit": "admission held",
         "reserved": "reservation held",
         "result": "no tool result replayed",
-        "reducer": "apply(R, e4)"
+        "reducer": "apply(R3, e4)"
       },
       "values": [
         "Folding e4 (Authorized + BudgetReserved), 4 / 5",
@@ -412,18 +412,18 @@ const spec = {
     },
     {
       "label": "Fold the unresolved tool intent",
-      "description": "Event ej (ToolIntent test_r18) folds through R_j = apply(R4, ej) at boundary j. The empty ToolResult cell leaves test_r18 unresolved. Replay neither infers an outcome nor dispatches the test again.",
+      "description": "Event ej (ToolIntent test_r18) folds through Rj = apply(R4, ej) at boundary j. The empty ToolResult cell leaves test_r18 unresolved. Replay neither infers an outcome nor dispatches the test. The log alone cannot show whether the request was sent before the crash.",
       "text": {
         "header": "Reconstructed record",
         "admit": "admission held",
         "reserved": "reservation held",
         "result": "test_r18 unresolved",
-        "reducer": "apply(R, ej)"
+        "reducer": "apply(R4, ej)"
       },
       "values": [
         "Folded ej (ToolIntent test_r18), 5 / 5",
-        "R_j = fold(R0, [e1..ej]) complete at boundary j",
-        "Test reservation held in log and reconstructed R_j",
+        "Rj = fold(R0, [e1..ej]) complete at boundary j",
+        "Test reservation held in log and reconstructed Rj",
         "test_r18 unresolved (ToolResult absent)",
         "0 tool calls; reconcile in-doubt test_r18"
       ],
@@ -508,26 +508,43 @@ window.MLSysFigureLessons[spec.name]=async(root,context)=>{
  const steps=frames().map(s=>({label:s.label,description:s.description}));
  let choice;
  if(spec.variants){choice=document.createElement('label');choice.className='v3-original-choice';choice.textContent=spec.variantLabel+' ';const select=document.createElement('select');select.setAttribute('aria-label',spec.variantLabel);spec.variants.forEach(v=>{const o=document.createElement('option');o.value=v.id;o.textContent=v.label;select.append(o);});select.addEventListener('change',()=>{variant=select.value;frames().forEach((s,i)=>Object.assign(steps[i],{label:s.label,description:s.description}));player.go(0);});choice.append(select);}
- function follow(x,y){active=[x,y];const scale=svg.getBoundingClientRect().width/vb.width;if(canvas.scrollWidth>canvas.clientWidth)canvas.scrollLeft=Math.max(0,x*scale-canvas.clientWidth/2);if(canvas.scrollHeight>canvas.clientHeight)canvas.scrollTop=Math.max(0,y*scale-canvas.clientHeight/2);}
+ function follow(x,y,showBoundary=false){
+  active=[x,y,showBoundary];
+  const atEdge=showBoundary&&matchMedia('(max-width:600px)').matches;
+  const scale=svg.getBoundingClientRect().width/vb.width;
+  if(atEdge){
+   // Recheck after the Explore panel and the step-specific SVG width settle.
+   const target=active;
+   canvas.scrollLeft=canvas.scrollWidth;
+   requestAnimationFrame(()=>{if(active===target&&canvas.isConnected)canvas.scrollLeft=canvas.scrollWidth;});
+  }else if(canvas.scrollWidth>canvas.clientWidth)canvas.scrollLeft=Math.max(0,x*scale-canvas.clientWidth/2);
+  if(canvas.scrollHeight>canvas.clientHeight)canvas.scrollTop=Math.max(0,(atEdge?192:y)*scale-canvas.clientHeight/2);
+ }
  function render(i,{stage,details}){
   if(!canvas.isConnected){stage.append(canvas);details.append(cue,readout);}
   const frame=frames()[i];packet.setAttribute('visibility','hidden');markerLayer.replaceChildren();
   const prevText=i>0?Object.assign({},spec.defaults,frames()[i-1].text):null,currText=Object.assign({},spec.defaults,frame.text),drawnRects=new Set();
   const frameBox=(px,py,color='#0284c7')=>{const hits=baseRects.filter(r=>{const x=+r.getAttribute('x'),y=+r.getAttribute('y'),w=+r.getAttribute('width'),h=+r.getAttribute('height');return px>=x-6&&px<=x+w+6&&py>=y-6&&py<=y+h+6;}).sort((a,b)=>(+a.getAttribute('width')*+a.getAttribute('height'))-(+b.getAttribute('width')*+b.getAttribute('height')));if(hits[0]&&!drawnRects.has(hits[0])){drawnRects.add(hits[0]);markerLayer.append(node('rect',{x:hits[0].getAttribute('x'),y:hits[0].getAttribute('y'),width:hits[0].getAttribute('width'),height:hits[0].getAttribute('height'),rx:hits[0].getAttribute('rx')||4,fill:'none',stroke:color,'stroke-width':2.5}));return true;}return false;};
   for(const [key,b]of Object.entries(bindings)){b.node.innerHTML=b.original;if(b.font)b.node.setAttribute('font-size',b.font);if(b.fill)b.node.setAttribute('fill',b.fill);else b.node.removeAttribute('fill');if(b.weight)b.node.setAttribute('font-weight',b.weight);else b.node.removeAttribute('font-weight');b.node.removeAttribute('opacity');const value=currText[key];if(value!==undefined)b.node.textContent=value;if(spec.slots[key].font)b.node.setAttribute('font-size',spec.slots[key].font);b.node.removeAttribute('textLength');if(spec.slots[key].width&&b.node.getComputedTextLength()>spec.slots[key].width)b.node.setAttribute('textLength',spec.slots[key].width);b.node.setAttribute('lengthAdjust','spacingAndGlyphs');if(prevText&&currText[key]!==prevText[key]){b.node.setAttribute('fill','#0369a1');b.node.setAttribute('font-weight','700');frameBox(spec.slots[key].x,spec.slots[key].y,'#0284c7');}}
-  for(const key of frame.fade||[]){bindings[key]?.node.setAttribute('opacity','0.35');}
+  for(const key of ['admit','reserved','result']){
+   const text=bindings[key].node,row=text.previousElementSibling;
+   if(frame.fade.includes(key)){
+    text.setAttribute('fill','#0f172a');
+    row.style.fill='#e2e8f0';
+   }else row.style.removeProperty('fill');
+  }
   if(frame.facts?.folded>=1){markerLayer.append(node('rect',{x:40+(frame.facts.folded-1)*110,y:276,width:110,height:48,rx:3,fill:'none',stroke:'#0284c7','stroke-width':2.5}));}
   for(const c of circles)for(const k of ['fill','stroke','stroke-width']){if(c[k]!==null)c.n.setAttribute(k,c[k]);}
   for(const p of frame.circles||[]){const c=circles.find(c=>Number(c.n.getAttribute('cx'))===p.x&&Number(c.n.getAttribute('cy'))===p.y&&Number(c.n.getAttribute('r'))===(p.r||8));if(!c)throw Error('Original graph node changed');for(const k of ['fill','stroke','stroke-width'])if(p[k])c.n.setAttribute(k,p[k]);}
   for(const m of frame.marks||[]){frameBox(m.x,m.y,m.color||'#0284c7');}
   if(i>0&&drawnRects.size===0&&frame.motion){const end=frame.motion.route.at(-1);frameBox(end[0],end[1],'#0284c7');}
   values.forEach((v,j)=>v.textContent=frame.values[j]);root.dataset.originalStep=String(i);root.dataset.originalFacts=JSON.stringify(frame.facts);root.dataset.originalVariant=variant;
-  follow(...frame.camera);
+  follow(...frame.camera,i===0||i===frames().length-1);
   if(!details.querySelector('.v3-original-guard')){const p=document.createElement('p');p.className='v3-original-guard';p.textContent=spec.guard;details.append(p);}
  }
  function transition({from,to,onFrame,animate}){
   if(to!==from+1)return;const frame=frames()[to],motion=frame.motion;
-  if(!motion){for(const key of frame.fade||[]){const n=bindings[key]?.node;if(n)animate(n,[{opacity:1},{opacity:.15}],{});}return;}
+  if(!motion){for(const key of frame.fade||[]){const row=bindings[key].node.previousElementSibling;animate(row,[{fill:row.getAttribute('fill')},{fill:'#e2e8f0'}],{});}return;}
   const route=motion.route,lengths=route.slice(1).map((p,i)=>Math.hypot(p[0]-route[i][0],p[1]-route[i][1])),total=lengths.reduce((a,b)=>a+b,0);
   const width=Math.max(28,Math.min(112,motion.label.length*6+12));packet.querySelector('rect').setAttribute('x',-width/2);packet.querySelector('rect').setAttribute('width',width);packet.querySelector('text').textContent=motion.label;packet.dataset.role=motion.role||'state';packet.setAttribute('visibility','visible');
   onFrame(p=>{let d=total*p,j=0;while(j<lengths.length-1&&d>lengths[j]){d-=lengths[j];j++;}const t=lengths[j]?d/lengths[j]:0,a=route[j],b=route[j+1],x=a[0]+(b[0]-a[0])*t,y=a[1]+(b[1]-a[1])*t;packet.setAttribute('transform',`translate(${x} ${y})`);follow(...(motion.lock_camera?frame.camera:[x,y]));if(p>=1)packet.setAttribute('visibility','hidden');});

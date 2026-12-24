@@ -29,7 +29,7 @@
       },
       {
         label: 'Snapshot (b): release B into the cache',
-        description: 'Tensor B finishes its last consumer, so its 4 middle units become cached and reusable inside the allocator pool rather than returning to the OS/driver. Live: 8, Cached: 4 (largest free block: 4).',
+        description: 'The last consumer of Tensor B finishes, so B\'s 4 middle units become cached and reusable inside the allocator pool rather than returning to the OS/driver. Live: 8, Cached: 4 (largest free block: 4).',
         live: 8, free: 4, largest: 4
       },
       {
@@ -44,7 +44,7 @@
       },
       {
         label: 'Fail the 6-unit contiguous request',
-        description: 'A new tensor requests 6 contiguous units. Starting at the first gap, the dashed span crosses live tensor D after 4 units. Starting at the other gap, it crosses C after 2. Neither gap can hold the request, so allocation fails in this fixed pool.',
+        description: 'A new tensor requests 6 contiguous units. Starting at the first gap, the dashed span crosses live tensor D after 4 units. A span starting at the other gap would run into C after 2 units. Neither gap can hold the request, so allocation fails in this fixed pool.',
         live: 6, free: 6, largest: 4
       }
     ];
@@ -58,7 +58,14 @@
     const svg = verifiedArtwork.cloneNode(true);
     svg.removeAttribute('width');
     svg.removeAttribute('height');
-    svg.setAttribute('viewBox', '-12 -10 365 301');
+    const phone = window.matchMedia('(max-width:600px)');
+    const wholeView = '-12 -10 365 301';
+    // Include the title and counts in each row band, with padding above and below.
+    const phoneViews = ['-12 -8 365 78', '-12 69 365 77', '-12 145 365 77', '-12 145 365 120'];
+    let rowView = phoneViews[0];
+    function updateView() {
+      svg.setAttribute('viewBox', phone.matches ? rowView : wholeView);
+    }
     svg.setAttribute('role', 'img');
     svg.setAttribute('aria-label', 'Caching allocator pool fragmentation across snapshots a, b, and c');
     svg.prepend(svgNode('rect', { x: -12, y: -10, width: 365, height: 301, fill: '#ffffff' }));
@@ -121,6 +128,8 @@
     function paintEndpoint(i) {
       const s = steps[i];
       const activeRows = i === 0 ? [0] : i === 1 ? [1] : i === 4 ? [2, 3] : [2];
+      rowView = phoneViews[activeRows[activeRows.length - 1]];
+      updateView();
       dimBands.forEach((b, idx) => b.setAttribute('visibility', activeRows.includes(idx) ? 'hidden' : 'visible'));
       intermediateCounts.textContent = `Reserved: 12 · Live: ${s.live} · Reusable: ${s.free} · Largest free block: ${s.largest}`;
       liveAPatch.setAttribute('visibility', i === 2 ? 'visible' : 'hidden');
@@ -129,9 +138,10 @@
 
       const fy = i === 0 ? 16.6 : i === 1 ? 92.9 : 169.2;
       const fh = i === 4 ? 86.8 : 27.4;
-      activeFrame.setAttribute('x', '-1.5');
+      const leftPad = i === 4 ? 3 : 0;
+      activeFrame.setAttribute('x', String(-1.5 - leftPad));
       activeFrame.setAttribute('y', String(fy));
-      activeFrame.setAttribute('width', '344');
+      activeFrame.setAttribute('width', String(344 + leftPad));
       activeFrame.setAttribute('height', String(fh));
       activeFrame.setAttribute('stroke', i === 4 ? '#CB202D' : (i === 2 ? '#E67817' : '#006395'));
 
@@ -153,7 +163,7 @@
       root.dataset.endpoint = String(i);
     }
 
-    return window.MLSysOriginalPlayer.create({
+    const player = window.MLSysOriginalPlayer.create({
       root,
       outer,
       layout: 'compact',
@@ -168,6 +178,8 @@
       },
       transition({ to, onFrame }) {
         if (to === 4) {
+          rowView = phoneViews[3];
+          updateView();
           caliper.setAttribute('visibility', 'visible');
           onFrame(p => {
             // Probe [0..6] then [6..12] then settle back on [0..6]
@@ -179,5 +191,12 @@
         }
       }
     });
+    phone.addEventListener('change', updateView);
+    const destroy = player.destroy;
+    player.destroy = () => {
+      phone.removeEventListener('change', updateView);
+      destroy();
+    };
+    return player;
   };
 })();

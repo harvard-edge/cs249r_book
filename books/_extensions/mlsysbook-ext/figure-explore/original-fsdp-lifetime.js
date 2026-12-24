@@ -16,10 +16,10 @@
     {label: 'Gather forward parameters', description: 'AllGather brings the other ranks’ parameter shards to this rank. The gathered-parameters row now holds a full copy of this unit’s weights for the forward pass.'},
     {label: 'Forward creates saved activations', description: 'Forward reads the gathered weights and saves activations for backward. Both rows are live in the highlighted column. The dashed cell marks an optional prefetch for another unit.'},
     {label: 'Release gathered parameters', description: 'The gathered-parameters row clears after forward. Each rank still owns its shard, so another AllGather can reconstruct the weights. The green activation row stays live because backward needs this forward pass’s values.'},
-    {label: 'Gather backward parameters', description: 'The second AllGather restores the full weights on this rank. The activation row stayed live across both columns, so backward now has both inputs.'},
+    {label: 'Gather backward parameters', description: 'The second AllGather restores the full weights on this rank. The saved activations have stayed live since forward compute, so backward now has both inputs.'},
     {label: 'Backward produces a full gradient', description: 'Backward reads the weights and saved activations and produces a local gradient for the whole unit. The full gradient overlaps both inputs in this column. Peak memory depends on their sizes and any shared storage.'},
     {label: 'Release consumed backward state', description: 'Backward has finished reading the weights and activations. Their rows clear as the outline moves into Reduce / update. The gradient still reads “full” because the collective has yet to reduce it.'},
-    {label: 'Reduce the gradient to its owned shard', description: 'ReduceScatter sums corresponding gradient entries across ranks and leaves each rank the entries for its own parameter shard. The gradient cell changes from “full” to “shard.” The local optimizer can now update those parameters.'},
+    {label: 'Reduce the gradient to its owned shard', description: 'ReduceScatter sums corresponding gradient entries across ranks and leaves each rank the entries for its own parameter shard. The gradient cell changes from “full” to “shard.” The local optimizer can now update those parameters. Releasing the gathered weights after forward freed that memory until backward, at the cost of a second AllGather.'},
   ];
   const phaseFor = index => Math.min(5, Math.max(0, index - 1));
   window.MLSysFigureLessons = window.MLSysFigureLessons || {};
@@ -31,6 +31,12 @@
     art.setAttribute('role', 'img');
     art.setAttribute('aria-label', 'Lifetimes of six buffer categories on one rank across six execution phases.');
     const texts = [...art.querySelectorAll('text')];
+    const sourceNote = art.querySelector('text[y="387"]');
+    sourceNote.classList.add('original-fsdp-source-note');
+    const phoneNote = document.createElement('span');
+    phoneNote.className = 'original-fsdp-phone-note';
+    phoneNote.setAttribute('data-mlsys-keep', '');
+    phoneNote.textContent = sourceNote.textContent;
     const rectangles = [...art.querySelectorAll('rect')];
     const cells = Array.from({length: 6}, (_, column) => Array.from({length: 6}, (_, row) => {
       const x = 170 + column * 80, y = 111 + row * 42;
@@ -50,17 +56,17 @@
     // Only the labels and their white backing track the local scroll viewport.
     const labelLayer = document.createElementNS(NS, 'g');
     const backing = document.createElementNS(NS, 'rect');
-    for (const [name, value] of Object.entries({x: 0, y: 100, width: 163, height: 255, fill: '#ffffff'})) backing.setAttribute(name, value);
+    // Start below the rank title and above both header lines and the arrows.
+    for (const [name, value] of Object.entries({x: 0, y: 40, width: 163, height: 315, fill: '#ffffff'})) backing.setAttribute(name, value);
     labelLayer.append(backing);
     for (const row of rows) {
       const label = texts.find(node => node.textContent === row);
       if (!label) throw new Error('FSDP row name missing');
       labelLayer.append(label);
     }
-    art.append(labelLayer);
     const currentOutline = document.createElementNS(NS, 'rect');
     for (const [name, value] of Object.entries({x: 166, y: 104, width: 78, height: 210, rx: 3, fill: 'none', stroke: '#d97706', 'stroke-width': 2, 'pointer-events': 'none'})) currentOutline.setAttribute(name, value);
-    art.append(currentOutline);
+    art.append(currentOutline, labelLayer);
     const livePanel=document.createElement('section');livePanel.className='original-fsdp-live';livePanel.setAttribute('aria-label','Buffer categories currently live on this rank');
     const liveHeading=document.createElement('h5');liveHeading.textContent='Live now';livePanel.append(liveHeading);
     const liveSubheading=document.createElement('p');liveSubheading.className='original-fsdp-live-subtitle';liveSubheading.textContent='current state';livePanel.append(liveSubheading);
@@ -133,7 +139,7 @@
         if (!mounted) {
           stage.classList.add('original-fsdp-workspace');stageNode=document.createElement('div');stageNode.className='original-fsdp-stage';stageNode.tabIndex=0;
           stageNode.setAttribute('aria-label','Original FSDP phase history; scroll horizontally to inspect phases');
-          stageNode.append(art);stage.append(stageNode);details.append(cue,livePanel,optional);
+          stageNode.append(art);stage.append(stageNode,phoneNote);details.append(cue,livePanel,optional);
           stageNode.addEventListener('scroll',keepLabels,{passive:true});
           resizeObserver=new ResizeObserver(scheduleCenterPhase);resizeObserver.observe(stageNode);mounted=true;
         }

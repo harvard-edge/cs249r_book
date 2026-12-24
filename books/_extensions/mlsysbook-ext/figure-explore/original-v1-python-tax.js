@@ -65,6 +65,8 @@
       add('rect', { y: 132, height: 438, fill: '#ffffff', 'fill-opacity': '0.86' }),
       add('rect', { y: 1212, height: 438, fill: '#ffffff', 'fill-opacity': '0.86' })
     ];
+    // White gaps keep the dashes distinct from the narrow blue kernels and cursor.
+    const frameBase = add('rect', { fill: 'none', stroke: '#ffffff', 'stroke-width': 13, rx: 14 });
     const rowFrame = add('rect', {
       fill: 'none',
       stroke: '#006395',
@@ -74,9 +76,12 @@
       'data-mlsys-focus': ''
     });
     const cursor = add('line', { stroke: '#E67817', 'stroke-width': 13, 'stroke-linecap': 'round' });
+    const pillWidth = 560;
+    const pillHeight = 152;
     const timePillBg = add('rect', {
-      width: 470,
-      height: 88,
+      width: pillWidth,
+      height: pillHeight,
+      'data-mlsys-keep': '',
       rx: 14,
       fill: '#ffffff',
       'fill-opacity': '0.96',
@@ -87,11 +92,11 @@
       'text-anchor': 'middle',
       'dominant-baseline': 'middle',
       'font-family': 'system-ui, -apple-system, sans-serif',
-      'font-size': 42,
+      'font-size': 10 * 600 / 72, // Match the 10 pt ticks in the 600 dpi plot.
       'font-weight': '700',
       fill: '#142832'
     });
-    layer.append(masks[0], masks[1], rowFrame, cursor, timePillBg, timePillTxt);
+    layer.append(masks[0], masks[1], cursor, frameBase, rowFrame, timePillBg, timePillTxt);
     svg.append(layer);
 
     const viewport = document.createElement('div');
@@ -139,10 +144,17 @@
         masks[r].setAttribute('width', Math.max(0, end - start).toFixed(1));
       }
       const frameStroke = row === 0 ? (i % 2 === 1 ? '#CB202D' : '#006395') : (i === 12 ? '#E67817' : '#008F45');
-      rowFrame.setAttribute('x', '662');
-      rowFrame.setAttribute('y', String(row === 0 ? 118 : 1198));
-      rowFrame.setAttribute('width', String(row === 0 ? 2768 : Math.round(2768 * 19 / 80)));
-      rowFrame.setAttribute('height', '466');
+      const overview = i === 0 || i === 11;
+      const left = overview ? 662 : x(time(i - 1));
+      const width = overview ? (row === 0 ? 2768 : Math.round(2768 * fusedTotal / eagerTotal))
+        : x(time(i)) - left;
+      frameBase.setAttribute('visibility', overview ? 'hidden' : 'visible');
+      for (const frame of [frameBase, rowFrame]) {
+        frame.setAttribute('x', String(left));
+        frame.setAttribute('y', String(row === 0 ? 118 : 1198));
+        frame.setAttribute('width', String(width));
+        frame.setAttribute('height', '466');
+      }
       rowFrame.setAttribute('stroke', frameStroke);
 
       const cx = x(t);
@@ -152,14 +164,14 @@
       cursor.setAttribute('y2', String(row === 0 ? 584 : 1664));
       cursor.setAttribute('stroke', frameStroke);
 
-      const px = Math.max(680, Math.min(3030, cx - 235));
-      // Keep the eager time marker below the dispatch and launch bracket and its label.
-      const py = row === 0 ? 954 : 1084;
+      const px = Math.max(680, Math.min(3500 - pillWidth, cx - pillWidth / 2));
+      // The gap label ends at y=784 and the lower outline starts at y=1198.
+      const py = (row === 0 ? 998 : 1090) - pillHeight / 2;
       timePillBg.setAttribute('x', px.toFixed(1));
       timePillBg.setAttribute('y', String(py));
       timePillBg.setAttribute('stroke', frameStroke);
-      timePillTxt.setAttribute('x', (px + 235).toFixed(1));
-      timePillTxt.setAttribute('y', String(py + 46));
+      timePillTxt.setAttribute('x', (px + pillWidth / 2).toFixed(1));
+      timePillTxt.setAttribute('y', String(py + pillHeight / 2));
       timePillTxt.textContent = `t = ${t.toFixed(t % 1 ? 1 : 0)} μs`;
     }
 

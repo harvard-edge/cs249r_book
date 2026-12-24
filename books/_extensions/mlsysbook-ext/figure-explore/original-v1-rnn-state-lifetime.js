@@ -19,10 +19,23 @@ const ORANGE='#e67817',ORANGE_DARK='#a34700',BLUE='#006395',GRAY='#5f6b73';
 const SUB=['t−1','t','t+1'],UNI=['ₜ₋₁','ₜ','ₜ₊₁'],H=UNI.map(s=>'h'+s),X=UNI.map(s=>'x'+s);
 const svg=(tag,a={},text)=>{const n=document.createElementNS(NS,tag);for(const[k,v]of Object.entries(a))n.setAttribute(k,v);if(text!=null)n.textContent=text;return n;};
 // Rendered width when attached; a conservative estimate while the panel is still detached.
-const measure=(t,size)=>{let w=0;try{w=t.getComputedTextLength();}catch(e){}return w>0?w:t.textContent.length*size*.56;};
+const measure=(t,size,fallback)=>{let w=0;try{w=t.getComputedTextLength();}catch(e){}return w>0?w:(fallback??t.textContent.length*size*.56);};
 const html=(tag,cl,text)=>{const n=document.createElement(tag);if(cl)n.className=cl;if(text!=null)n.textContent=text;return n;};
 // "h" with an HTML subscript, for the readable panel below the drawing.
 const hsub=(base,k)=>{const s=html('span','rnn-sym',base);s.append(html('sub','',SUB[k]));return s;};
+// Keep Unicode subscripts in the shared player's plain-text announcements.
+function typesetWeights(el){
+ if(!el)return;
+ const parts=el.textContent.split(/(Wₕₓ|Wₕₕ|Wᵧₕ)/);
+ if(parts.length===1)return;
+ const indices={'Wₕₓ':'hx','Wₕₕ':'hh','Wᵧₕ':'yh'};
+ el.replaceChildren(...parts.map((part,i)=>{
+  if(i%2===0)return part;
+  const sym=html('span','rnn-sym rnn-weight');
+  sym.append(html('b','','W'),html('sub','',indices[part]));
+  return sym;
+ }));
+}
 
 // Axis-aligned arrow segments with the label plate removed, clipped to fraction p of the path.
 function segments(a,b,skip,p=1){
@@ -58,18 +71,18 @@ function platesFor(s,i){
 function lesson(){
  const S=D.states,C=D.chapter;
  const text=[
-  ['Inference: start from a zero state',`Each step uses the same three matrices. W_hx (${D.hidden_text} × ${D.input_text}) maps an input column to the hidden width, W_hh carries the previous state forward, and W_yh maps the state to the output. The initial state is zero. The first input has yet to arrive, so none of the drawn steps has produced a state.`],
-  [`Inference: step t−1 writes ${H[0]}`,`${X[0]} arrives. The step reads the initial state (zeros) through W_hh and ${X[0]} through W_hx: ${D.recurrent_text} + ${D.input_macs_text} = ${D.per_step_text} MACs. It writes ${H[0]}, the only state kept: ${D.hidden_text} values. ${H[1]} cannot start until ${X[1]} arrives, and ${H[2]} needs ${H[1]}.`],
-  [`Inference: step t reads ${H[0]}, then frees it`,`Step t reads ${X[1]} through W_hx and ${H[0]} through the same W_hh copy, then writes ${H[1]}. That read was the last use of ${H[0]}, so the runtime frees or overwrites it; ${X[0]} was already discarded. Still one state is kept: ${D.hidden_text} values.`],
-  [`Inference: step t+1, still one state`,`Step t+1 reads ${X[2]} through W_hx and ${H[1]} through W_hh, writes ${H[2]}, then ${H[1]} is freed. After three steps the kept state is still ${D.hidden_text} values, while W_hh has been read three times from one copy: ${S[3].recurrentText} recurrent MACs, executed in order.`],
-  ['Training: inputs project ahead; the recurrence waits',`BPTT starts over on the same three steps with the whole sequence known. The input projections do not depend on any state, so all three may run together: ${S[4].inputText} MACs. Each W_hh product still needs the state before it, so ${H[0]} comes first and ${H[1]}, ${H[2]} wait.`],
-  [`Training: forward step t−1 keeps ${H[0]}`,`Step t−1 adds its recurrent product (${D.recurrent_text} MACs) to the precomputed input projection and writes ${H[0]}. Training keeps it for the backward pass: ${S[5].retainedText}.`],
+  ['Inference: start from a zero state',`Each step uses the same three matrices. Wₕₓ (${D.hidden_text} × ${D.input_text}) maps an input column to the hidden width, Wₕₕ carries the previous state forward, and Wᵧₕ maps the state to the output. The initial state is zero. The first input has yet to arrive, so none of the drawn steps has produced a state.`],
+  [`Inference: step t−1 writes ${H[0]}`,`${X[0]} arrives. The step reads the initial state (zeros) through Wₕₕ and ${X[0]} through Wₕₓ: ${D.recurrent_text} + ${D.input_macs_text} = ${D.per_step_text} MACs. It writes ${H[0]}, the only state kept: ${D.hidden_text} values. ${H[1]} cannot be completed until ${X[1]} arrives, and ${H[2]} needs ${H[1]}.`],
+  [`Inference: step t reads ${H[0]}, then frees it`,`Step t reads ${X[1]} through Wₕₓ and ${H[0]} through the same Wₕₕ copy, then writes ${H[1]}. That read was the last use of ${H[0]}, so the runtime frees or overwrites it; ${X[0]} was already discarded. Still one state is kept: ${D.hidden_text} values.`],
+  [`Inference: step t+1, still one state`,`Step t+1 reads ${X[2]} through Wₕₓ and ${H[1]} through Wₕₕ, writes ${H[2]}, then ${H[1]} is freed. After three steps the kept state is still ${D.hidden_text} values, while Wₕₕ has been read three times from one copy: ${S[3].recurrentText} recurrent MACs, executed in order.`],
+  ['Training: inputs project ahead; the recurrence waits',`BPTT starts over on the same three steps with the whole sequence known. The input projections do not depend on any state, so all three may run together: ${S[4].inputText} MACs. Each Wₕₕ product still needs the state before it, so ${H[0]} comes first and ${H[1]}, ${H[2]} wait.`],
+  [`Training: forward step t−1 keeps ${H[0]}`,`Step t−1 adds its recurrent product (${D.recurrent_text} MACs) to the precomputed input projection, applies the activation function, and writes ${H[0]}. Training keeps it for the backward pass: ${S[5].retainedText}.`],
   [`Training: forward step t keeps ${H[0]} too`,`Step t reads ${H[0]} and writes ${H[1]}. Inference would free ${H[0]} here; BPTT keeps it, because the backward pass will need it. Retained: ${S[6].retainedText}.`],
-  [`Training: forward step t+1, every state kept`,`Step t+1 writes ${H[2]}. All three states are retained: ${S[7].retainedText}, the forward-pass peak. The forward work equals inference's (${S[7].totalText} MACs); only the retained memory differs.`],
-  [`Backward through step t+1, free ${H[2]}`,`The loss gradient enters ${H[2]} from ${'y'+UNI[2]} through W_yh. The backward step reads the states saved for it; afterward nothing needs ${H[2]}, so it is freed. ${H[1]} stays: step t's backward has not run. Retained: ${S[8].retainedText}.`],
-  [`Backward through step t, free ${H[1]}`,`The gradient ∂L/∂h moves back through W_hh, a Jacobian product that reads W_hh again (backward work is not counted here), and joins the gradient from ${'y'+UNI[1]}. Step t's backward was the last reader of ${H[1]}, so it is freed. Retained: ${S[9].retainedText}.`],
+  [`Training: forward step t+1, every state kept`,`Step t+1 writes ${H[2]}. All three states are retained: ${S[7].retainedText}, the forward-pass peak. The hidden-state work equals inference's (${S[7].totalText} MACs, output projections not counted); only the retained memory differs.`],
+  [`Backward through step t+1, free ${H[2]}`,`With a loss at every output, the gradient enters ${H[2]} from ${'y'+UNI[2]} through Wᵧₕ. The backward step uses the saved states to compute the activation derivative and the weight gradients; afterward nothing needs ${H[2]}, so it is freed. ${H[1]} stays: step t's backward has not run. Retained: ${S[8].retainedText}.`],
+  [`Backward through step t, free ${H[1]}`,`The gradient ∂L/∂h moves back through Wₕₕ, a Jacobian product that reads Wₕₕ again (backward work is not counted here), and joins the gradient from ${'y'+UNI[1]}. Step t's backward was the last reader of ${H[1]}, so it is freed. Retained: ${S[9].retainedText}.`],
   [`Backward through step t−1, free ${H[0]}`,`The gradient reaches ${H[0]}; its backward step runs and ${H[0]} is freed. Because the weights are shared, every step's contribution was added into one gradient per matrix, not one per step. Retained: 0 values.`],
-  ['Compare: O(H) versus O(T·H)',`Inference kept one state (${D.inference_peak_text} values) at every step; BPTT peaked at ${D.training_peak_text} values for the toy T = ${D.steps_drawn}. At the scenario's ${C.T_text}-step sequence, inference still keeps ${C.inference_values_text} values while BPTT keeps ${C.training_values_text}. Both run ${C.T_text} recurrent steps in order. Recomputing saved states instead trades extra work for memory.`]
+  ['Compare: O(H) versus O(T·H)',`Inference kept one state (${D.inference_peak_text} values) at every step; BPTT peaked at ${D.training_peak_text} values for the toy T = ${D.steps_drawn}. For a ${C.T_text}-step sequence, inference still keeps ${C.inference_values_text} values while BPTT keeps ${C.training_values_text}. Both run ${C.T_text} recurrent steps in order. Recomputing saved states instead trades extra work for memory.`]
  ];
  if(!Array.isArray(S)||S.length!==text.length)throw Error('RNN lesson data missing or stale');
  return S.map((s,i)=>({...s,label:text[i][0],description:text[i][1]}));
@@ -101,10 +114,33 @@ window.MLSysFigureLessons[NAME]=async(root,{outer,verifiedArtwork})=>{
   const t=svg('text',{x:HX[k]-12,y:81.3,'text-anchor':'end','font-size':10,'font-family':'sans-serif',fill:style[2]},words);
   if(sub){t.append(svg('tspan',{'font-size':7.4,dy:2.2},sub));}
   const box=svg('rect',{y:70.8,height:13.6,rx:2.5,fill:style[0],stroke:style[1],'stroke-width':.8});g.append(box,t);badgeLayer.append(g);
-  const w=measure(t,10)+7;box.setAttribute('x',HX[k]-8.5-w);box.setAttribute('width',w);
+  // The smaller subscript and the short "freed" label need distinct fallback
+  // widths to leave space between the phone tags and the gradient chip.
+  const fallback={freed:23,waits:sub===SUB[0]?61:53};
+  const w=measure(t,10,fallback[kind])+7;box.setAttribute('x',HX[k]-8.5-w);box.setAttribute('width',w);
  }
- function chip(cx,label,color){const g=svg('g',{'data-chip':label}),t=svg('text',{x:cx,y:95.2,'text-anchor':'middle','font-size':8.8,'font-family':'sans-serif',fill:color},label),box=svg('rect',{y:86.2,height:11.8,rx:2,fill:'#fff',stroke:color,'stroke-width':.7});g.append(box,t);badgeLayer.append(g);const w=measure(t,8.8)+6;box.setAttribute('x',cx-w/2);box.setAttribute('width',w);}
- function line(layer,{a,b,skip,kind},p=1,width=1.8){for(const[[x1,y1],[x2,y2]]of segments(a,b,skip,p))layer.append(svg('line',{x1,y1,x2,y2,stroke:ORANGE,'stroke-width':width,'stroke-linecap':'round','stroke-dasharray':kind==='back'?'4 2.5':'none','data-arrow':kind}));}
+ function chip(layer,cx,y,label,color,width){
+  const g=svg('g',{'data-chip':label}),t=svg('text',{x:cx,y:y+9,'text-anchor':'middle','font-size':8.8,'font-family':'sans-serif',fill:color},label);
+  const box=svg('rect',{y,height:11.8,rx:3,fill:'#fff',stroke:color,'stroke-width':.7});
+  g.append(box,t);layer.append(g);
+  const w=width??measure(t,8.8)+6;
+  box.setAttribute('x',cx-w/2);box.setAttribute('width',w);
+ }
+ function line(layer,{a,b,skip,kind},p=1,width=1.8){
+  const horizontal=a[1]===b[1];
+  if(kind==='back'&&horizontal){
+   // Cover the printed right-pointing tip on the clone, restoring the shaft beneath the trace.
+   layer.append(svg('rect',{x:a[0]-10,y:HY-4,width:10,height:8,fill:'#fff'}),
+    svg('line',{x1:a[0]-10,x2:a[0],y1:HY,y2:HY,stroke:'#666','stroke-width':.95}));
+   chip(layer,(skip[0]+skip[1])/2,83.5,'← ∂L/∂h',ORANGE_DARK);
+  }else if(kind==='back'){
+   // Hide the upward output tip on the clone while the gradient travels down.
+   layer.append(svg('rect',{x:a[0]-4,y:a[1],width:8,height:10,fill:'#fff'}),
+    svg('line',{x1:a[0],x2:a[0],y1:a[1],y2:a[1]+10,stroke:'#666','stroke-width':.95}));
+  }
+  for(const[[x1,y1],[x2,y2]]of segments(a,b,skip,p))layer.append(svg('line',{x1,y1,x2,y2,stroke:ORANGE,'stroke-width':width,'stroke-linecap':'round','stroke-dasharray':kind==='back'?'4 2.5':'none','data-arrow':kind}));
+  if(kind==='back'&&p===1)layer.append(svg('path',{d:horizontal?`M${b[0]+5} ${HY}l8 -3.5v7Z`:`M${b[0]} ${b[1]-5}l-3.5 -8h7Z`,fill:ORANGE}));
+ }
  function outline(pl,color,dash,role){plateLayer.append(svg('rect',{'data-role':role||'shared',x:pl.x-1.4,y:pl.y-1.2,width:pl.w+2.8,height:pl.h+2.4,rx:2,fill:'none',stroke:color,'stroke-width':1.3,'stroke-dasharray':dash||'none'}));}
 
  function paint(i){
@@ -121,12 +157,12 @@ window.MLSysFigureLessons[NAME]=async(root,{outer,verifiedArtwork})=>{
    if(st==='next'||st==='blocked')veil(cx,YY,SR,.55,null);
   });
   s.inputs.forEach((st,k)=>{if(st==='pending')veil(HX[k],XY,SR,.62,GRAY);else if(st==='discarded')veil(HX[k],XY,SR,.6,null);});
-  if(s.nodes[0]==='next'||(s.phase==='forward'&&s.active===0))chip(146,'initial state = zeros',GRAY);
-  if(s.phase==='backward'&&s.active>0)chip(s.active===2?411:275.3,'← ∂L/∂h',ORANGE_DARK);
+  // Use the attached width even when the initial frame renders in a hidden tab.
+  if(s.nodes[0]==='next'||(s.phase==='forward'&&s.active===0))chip(badgeLayer,146,86.2,'initial state = zeros',GRAY,79);
   // Panel: mode, slots, ledgers.
   mode.textContent={inference:'Inference (streaming)',training:s.phase==='backward'?'Training (BPTT), backward pass':'Training (BPTT), forward pass',compare:'Comparison'}[s.mode];
   mode.dataset.mode=s.mode;
-  // Phones hide the SVG chips; the mode line repeats their cue.
+  // The phone mode line repeats the drawing's cue.
   const cue=s.nodes[0]==='next'||(s.phase==='forward'&&s.active===0)?'initial state = zeros':s.phase==='backward'?'gradient flows ←':'';
   if(cue)mode.append(html('span','rnn-mode-cue',' · '+cue));
   const word={live:'kept',freed:'freed',next:'next',idle:''};
@@ -136,7 +172,7 @@ window.MLSysFigureLessons[NAME]=async(root,{outer,verifiedArtwork})=>{
   slots.hidden=s.mode==='compare';
   if(s.mode==='compare'){
    const C=D.chapter;memory.textContent=`Retained hidden state: inference ${D.inference_peak_text} values at every step; BPTT peak ${D.training_peak_text} values at toy T = ${D.steps_drawn}.`;
-   work.textContent=`Same forward work in both: ${D.total_text} MACs for three steps, three ordered forward reads of one W_hh copy (backward work not counted).`;
+   work.textContent=`Same hidden-state work in both: ${D.total_text} MACs for three steps (output projections not counted), three ordered forward reads of one Wₕₕ copy (backward work not counted).`;
    compare.replaceChildren(
     row('Inference',1,`${C.inference_values_text} values (${C.inference_bytes_text} bytes in FP32) at any sequence length`),
     row('BPTT',3,`${D.training_peak_text} values at toy T = ${D.steps_drawn}; ${C.training_values_text} values (${C.training_bytes_text} bytes) at T = ${C.T_text}`));
@@ -145,8 +181,8 @@ window.MLSysFigureLessons[NAME]=async(root,{outer,verifiedArtwork})=>{
    compare.hidden=true;compare.replaceChildren();
    memory.textContent=`Retained hidden state: ${s.retainedText} · peak so far ${s.peakSoFarText} values`;
    work.textContent=s.phase==='backward'
-    ?`Forward MACs (backward work not counted): recurrent ${s.recurrentText} (in order) · input ${s.inputText} · W_hh: one copy, forward reads ${s.whhReads}×`
-    :`MACs so far: recurrent ${s.recurrentText} (in order) · input ${s.inputText} · W_hh: one copy, read ${s.whhReads}×`;
+    ?`Forward MACs (backward work not counted): recurrent ${s.recurrentText} (in order) · input ${s.inputText} · Wₕₕ: one copy, forward reads ${s.whhReads}×`
+    :`MACs so far: recurrent ${s.recurrentText} (in order) · input ${s.inputText} · Wₕₕ: one copy, read ${s.whhReads}×`;
   }
   root.dataset.ledger=JSON.stringify({mode:s.mode,phase:s.phase,nodes:s.nodes,inputs:s.inputs,retainedValues:s.retainedValues,peakSoFar:s.peakSoFar??null,recurrentMacs:s.recurrentMacs,inputMacs:s.inputMacs,totalMacs:s.totalMacs,whhReads:s.whhReads});
   root.dataset.endpoint=String(i);root.dataset.retained=String(s.retainedValues);
@@ -157,7 +193,14 @@ window.MLSysFigureLessons[NAME]=async(root,{outer,verifiedArtwork})=>{
  const player=window.MLSysOriginalPlayer.create({root,outer,layout:'compact',intro:'Compare streaming inference, which keeps 1 hidden state of 128 values across 3 steps, against BPTT training, which retains all 384 values.',title:'Why does training keep every state that inference frees?',
   scope:`The figure's three drawn steps are treated as a toy complete sequence (T = ${D.steps_drawn}) entered from an initial state of zeros, with the caption's ${D.hidden_text}-wide hidden state and ${D.input_text}-wide input. Per-step MACs (${D.recurrent_text} recurrent + ${D.input_macs_text} input) come from the chapter's RNNCompute cell in MLSysIM; output projections and backward-pass work are not counted. Counts are hidden states held after each step completes, following the chapter's list h₁ … h_T; inputs and other saved tensors are not counted. During an inference update the old and new state briefly coexist. The ${D.chapter.T_text}-step comparison uses the same MLSysIM scenario. Motion is illustrative and does not encode time.`,
   steps,
-  render(i,{stage,details}){committed=i;if(!mounted){stage.append(source);if(details)details.append(detailReadout,panel);mounted=true;}motion.replaceChildren();paint(i);detailReadout.textContent=`${mode.textContent} · ${memory.textContent} · ${work.textContent}`;delete root.dataset.pending;},
+  render(i,{stage,details}){
+   committed=i;if(!mounted){stage.append(source);if(details)details.append(detailReadout,panel);mounted=true;}
+   motion.replaceChildren();paint(i);detailReadout.textContent=`${mode.textContent} · ${memory.textContent} · ${work.textContent}`;
+   typesetWeights(work);typesetWeights(detailReadout);
+   // The shared player inserts its plain-text paragraph immediately after render returns.
+   queueMicrotask(()=>typesetWeights(root.querySelector('.mlsys-original-narration p')));
+   delete root.dataset.pending;
+  },
   transition({from,to,onFrame}){
    root.dataset.pending=String(to);motion.replaceChildren();
    // Read traces are events of the committed step, not retained state: clear them so only the moving read shows.
