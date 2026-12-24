@@ -1,29 +1,32 @@
-"""
-Tool calling: the equations behind a mediated call, its retry, and its catalog.
+"""What does a tool call cost when the caller has to wait or try again?
 
-Pure arithmetic (added 2026-10-20). A call whose request or reply may be lost
-times out with one probability and, under one blind retry, executes twice
-with another; a model that polls a pending job makes one status call per
-interval before completion; a tool catalog staged on every call costs its
-descriptors, and selection pays once the descriptors it leaves out exceed its
-own overhead; a shared protocol turns pairwise adapters into one per party.
-The solvers in engine/solvers/tool_calls.py compose these.
+Start with ``calc_timeout_probability``. Silence can mean that the request never
+arrived or that the tool finished and its reply went missing. Only the latter can
+leave the caller about to repeat work that already took effect.
+
+The other functions count pending polls, compare tool descriptions and adapters,
+and track what happens when many callers retry together. Retry limits set the
+amount of work, random delays spread it over time, and worker and queue limits
+determine how much of a burst the service accepts.
 """
 
-import math as _math
 
 from mlsysim.core._validation import validate_positive
+from mlsysim.core._rounding import ceil_count
 
 
 def calc_timeout_probability(request_loss: float, reply_loss: float) -> float:
     """Return timeout probability for independently lost request and reply.
+
+    The caller sees success only if both messages arrive. Subtracting that probability from
+    certainty counts each failed exchange once.
 
     Parameters
     ----------
     request_loss : float
         Probability that a request is lost; between zero and one.
     reply_loss : float
-        Probability that the reply is lost after delivery; between zero and one.
+        Probability of losing the reply given that the request arrived, between zero and one.
 
     Returns
     -------
@@ -32,7 +35,7 @@ def calc_timeout_probability(request_loss: float, reply_loss: float) -> float:
 
     Notes
     -----
-    Equation: P(timeout) = 1 - (1 - ``request_loss)*(1`` - reply_loss).
+    Equation: P(timeout) = ``1 - (1 - request_loss) * (1 - reply_loss)``.
 
     Assumptions: Delivery succeeds only if both messages arrive; message losses are independent.
 
@@ -53,6 +56,9 @@ def calc_timeout_probability(request_loss: float, reply_loss: float) -> float:
 def calc_blind_retry_duplicate_probability(request_loss: float, reply_loss: float) -> float:
     """Return the unconditional probability of a duplicate effect after one retry.
 
+    Both requests must reach the tool and the first reply must disappear. The second reply can
+    also disappear without undoing either effect.
+
     Parameters
     ----------
     request_loss : float
@@ -67,15 +73,18 @@ def calc_blind_retry_duplicate_probability(request_loss: float, reply_loss: floa
 
     Notes
     -----
-    Equation: P(duplicate) = (1 - ``request_loss)*reply_loss*(1`` - request_loss).
+    Equation: P(duplicate) = ``(1 - request_loss) * reply_loss * (1 - request_loss)``.
 
-    Assumptions: A timeout causes one blind retry; requests are independent and lost messages never arrive later.
+    Assumptions: A timeout triggers one blind retry. Both requests have the same loss
+    probability. Retry delivery is independent of the first request and its reply.
+    Lost messages never arrive later.
 
     Excludes: Deduplication, idempotent effects, delayed messages, and further retries.
 
     References
     ----------
-    Derivation: Multiply the probabilities of original delivery, lost original reply, and retry delivery.
+    Derivation: Multiply the probabilities of original delivery, lost original reply, and retry
+    delivery.
 
     Examples
     --------
@@ -89,6 +98,9 @@ def calc_blind_retry_duplicate_probability(request_loss: float, reply_loss: floa
 
 def calc_pending_polls(job_duration, poll_interval) -> int:
     """Count polling calls that occur before job completion.
+
+    The first poll comes after a full interval. The poll that first sees completion no longer
+    counts as pending, even when it lands exactly at the finish.
 
     Parameters
     ----------
@@ -106,7 +118,8 @@ def calc_pending_polls(job_duration, poll_interval) -> int:
     -----
     Equation: pending = ceil(job_duration / poll_interval) - 1.
 
-    Assumptions: Polling starts one interval after dispatch; a poll at completion sees a completed result.
+    Assumptions: Polling starts one interval after dispatch; a poll at completion sees a completed
+    result.
 
     Excludes: Polling latency, timer jitter, adaptive intervals, and zero-duration jobs.
 
@@ -123,11 +136,15 @@ def calc_pending_polls(job_duration, poll_interval) -> int:
     validate_positive(job_duration, "job_duration")
     validate_positive(poll_interval, "poll_interval")
     ratio = (job_duration / poll_interval).to("").magnitude
-    return max(0, _math.ceil(ratio - 1e-12) - 1)
+    # Round near-integer ratios consistently so a poll at completion is never pending.
+    return max(0, ceil_count(ratio) - 1)
 
 
 def calc_selection_break_even(selection_overhead: float, descriptor_tokens: float) -> float:
     """Return the number of descriptors that offsets tool-selection overhead.
+
+    Selection spends tokens to shorten the list sent to the model. Each description left out
+    saves its full token cost.
 
     Parameters
     ----------
@@ -147,7 +164,8 @@ def calc_selection_break_even(selection_overhead: float, descriptor_tokens: floa
 
     Assumptions: Descriptor sizes are uniform and selection overhead is paid once per request.
 
-    Excludes: Selection accuracy, invocation latency, heterogeneous descriptor sizes, and integer rounding.
+    Excludes: Selection accuracy, invocation latency, heterogeneous descriptor sizes, and integer
+    rounding.
 
     References
     ----------
@@ -163,6 +181,9 @@ def calc_selection_break_even(selection_overhead: float, descriptor_tokens: floa
 
 def calc_integration_adapters(hosts: int, services: int):
     """Count pairwise and shared-protocol integration adapters.
+
+    With a common protocol, a new service needs its own adapter. Every host can then use its
+    existing adapter to reach it.
 
     Parameters
     ----------
@@ -182,11 +203,13 @@ def calc_integration_adapters(hosts: int, services: int):
 
     Assumptions: Every host connects to every service; each protocol endpoint needs one adapter.
 
-    Excludes: Adapter complexity, protocol gateways, compatibility testing, and partial connectivity.
+    Excludes: Adapter complexity, protocol gateways, compatibility testing, and partial
+    connectivity.
 
     References
     ----------
-    Derivation: Count edges in a complete bipartite integration graph, then count its endpoint adapters.
+    Derivation: Count edges in a complete bipartite integration graph, then count its endpoint
+    adapters.
 
     Examples
     --------
@@ -196,11 +219,11 @@ def calc_integration_adapters(hosts: int, services: int):
     return hosts * services, hosts + services
 
 
-# --- Containing shared failures: retries, jitter, bulkheads (added 2026-10-20) ---
-
-
 def calc_layered_retry_attempts(attempts_per_layer: int, layers: int) -> int:
     """Count downstream attempts under nested retry allowances.
+
+    Each outer attempt starts a fresh set of inner attempts. If failures persist, the
+    allowances multiply across layers.
 
     Parameters
     ----------
@@ -237,12 +260,16 @@ def calc_layered_retry_attempts(attempts_per_layer: int, layers: int) -> int:
 def calc_jitter_expected_arrivals(retries: float, window, jitter_span) -> float:
     """Estimate retries arriving inside a uniform-jitter window.
 
+    Each caller picks a random retry time. The chance of landing in the observation window
+    equals the fraction of the delay range it covers.
+
     Parameters
     ----------
     retries : float
         Nonnegative number of independently jittered retries.
     window : Quantity or float
-        Observation-window duration, from zero to jitter_span; use compatible time units.
+        Window duration from zero to jitter_span. Supply both durations as time quantities
+        or both as bare numbers in the same unit.
     jitter_span : Quantity or float
         Positive width of the uniform retry-time distribution.
 
@@ -255,15 +282,18 @@ def calc_jitter_expected_arrivals(retries: float, window, jitter_span) -> float:
     -----
     Equation: E[arrivals] = ``retries*window/jitter_span``.
 
-    Assumptions: The window lies entirely inside the uniform jitter support; float durations share one unit.
+    Assumptions: The window lies entirely inside the uniform jitter support; float durations share
+    one unit.
 
     Excludes: Realized burst size, nonuniform jitter, dependence, and windows outside the support.
 
-    An expectation is not a capacity bound: a realized window can contain every retry.
+    Even a short window of positive width can contain every retry. The expected count
+    alone cannot tell you how much capacity a burst needs.
 
     References
     ----------
-    Derivation: Multiply retry count by the fraction of uniform timing mass within the observation window.
+    Derivation: Multiply retry count by the fraction of uniform timing mass within the observation
+    window.
 
     Examples
     --------
@@ -276,6 +306,9 @@ def calc_jitter_expected_arrivals(retries: float, window, jitter_span) -> float:
 
 def calc_bulkhead_admission(arrivals: int, workers: int, worker_cap: int, queue_cap: int):
     """Partition a burst into active, queued, and rejected calls.
+
+    A slow dependency can tie up only its share of the workers. Waiting calls occupy queue
+    slots, leaving the other workers free for unrelated requests.
 
     Parameters
     ----------
@@ -295,15 +328,18 @@ def calc_bulkhead_admission(arrivals: int, workers: int, worker_cap: int, queue_
 
     Notes
     -----
-    Equation: occupied = min(arrivals, worker_cap, workers); queued = min(arrivals - occupied, queue_cap).
+    Equation: occupied = min(arrivals, worker_cap, workers); queued = min(arrivals - occupied,
+    queue_cap).
 
-    Assumptions: No call finishes during admission; each active call occupies one worker.
+    Assumptions: All workers and queue slots start free. Each active call occupies one
+    worker, and no call finishes during admission.
 
     Excludes: Service duration, queue waiting time, cancellations, and future arrivals.
 
     References
     ----------
-    Derivation: Allocate the worker budget first, then queue capacity, and reject the unallocated remainder; subtract occupied workers from total workers.
+    Derivation: Allocate the worker budget first, then queue capacity, and reject the unallocated
+    remainder; subtract occupied workers from total workers.
 
     Examples
     --------

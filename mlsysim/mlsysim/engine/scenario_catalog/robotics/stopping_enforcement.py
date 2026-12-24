@@ -9,7 +9,7 @@ from ... import scenario_types as _st
 from ....physics.drivetrain import calc_traction_deceleration_limit as _traction_limit
 
 
-# --- The warehouse base's finished stopping budget and its enforcer (added 2026-10-20) ---
+# --- The warehouse base's finished stopping budget and its enforcer ---
 # Site record Embodied.Scenario.WarehouseAisle and machine
 # Embodied.MobileManipulator.WarehouseMobileManipulator: the elementary stop
 # plus the resident S-curve (jerk bound j_brake), the tracking inset, and,

@@ -1,4 +1,21 @@
-"""Action chunking, watchdog leases, real-time fieldbuses, and CBF safety."""
+"""How long a robot takes to act on an observation and how much delay its motion allows.
+
+Start with ``calc_chunk_renewal_schedule``. A policy predicts a sequence of targets called a
+chunk. The drive can follow those targets while the policy runs again. A longer chunk buys
+time, but the robot can still be following a plan made before an obstacle appeared.
+
+Follow a command from the policy to the drive.
+
+- The streaming and ensemble functions explain how much work the targets share and how
+  predictions made at different times contribute to the same command.
+- The AXI and response time functions account for waits in memory and on the processor.
+- The CAN FD and EtherCAT functions count the time commands occupy the wire.
+- The phase functions compare delay with the loop's ability to follow a changing signal.
+  The watchdog bound compares delay with the distance left to stop.
+
+Use ``calc_cbf_qp_orthogonal_projection`` to change a command that violates a supplied
+linear constraint. The projection says nothing about when the drive receives the change.
+"""
 
 from __future__ import annotations
 
@@ -8,6 +25,7 @@ import numpy as np
 from mlsysim.core.types import require_dimensionality
 from mlsysim.core.units import ureg
 from mlsysim.core._validation import validate_at_least, validate_count, validate_nonnegative, validate_positive, validate_range
+from mlsysim.core._rounding import at_most, ceil_count, exceeds
 
 
 CANFD_DATA_FIELD_SIZES = (0, 1, 2, 3, 4, 5, 6, 7, 8, 12, 16, 20, 24, 32, 48, 64)
@@ -20,6 +38,9 @@ def calc_action_chunk_streaming_amortization(
     bus_efficiency: float = 0.70,
 ):
     """Calculate the weight-stream floor per chunk and per waypoint.
+
+    The policy reads its weights once to predict a sequence of waypoints. A longer sequence spreads
+    that read over more waypoints, but the first waypoint still waits for the whole read.
 
     Parameters
     ----------
@@ -36,14 +57,16 @@ def calc_action_chunk_streaming_amortization(
     -------
     dict
         Fields: t_stream, f_single, tau_step, f_waypoint_equivalent,
-        f_effective (legacy alias), b_sustained. Times are milliseconds, rates
+        f_effective (same rate), b_sustained. Times are milliseconds, rates
         are hertz, and sustained bandwidth is GB/s.
 
     Notes
     -----
     Equation: t = M / (BW eta); waypoint time = t / H.
 
-    Under memory-bandwidth bound autoregressive weight streaming:
+    A decoder that streams the weights again for each waypoint needs more bandwidth.
+    Here the entire chunk shares a single read::
+
         t_stream = M_weights / (BW_peak * eta_bus)
         f_single = 1 / t_stream
         tau_step = t_stream / H
@@ -51,23 +74,26 @@ def calc_action_chunk_streaming_amortization(
 
     The waypoint-equivalent rate is an accounting ratio, not the rate at which
     the model observes the world or generates a fresh action chunk. Decoder
-    work and other inference costs are excluded. ``f_effective`` is retained
-    as a legacy alias for callers of this function.
+    work and other inference costs are excluded. ``f_effective`` equals
+    ``f_waypoint_equivalent``.
 
-    Assumptions: One weight read per chunk and a positive caller-supplied sustained-bandwidth fraction. The default fraction is an assumption.
+    Assumptions: One weight read per chunk and a positive caller-supplied sustained-bandwidth
+    fraction. The default fraction is an assumption.
 
     Excludes: Decoder compute, KV traffic, transport, and fresh-observation frequency.
 
     References
     ----------
-    Derivation: Divide bytes by sustained bytes per second, then allocate that time over H waypoints. The action-chunk paper motivates chunking, not the assumed efficiency.
+    Derivation: Divide bytes by sustained bytes per second, then allocate that time over H
+    waypoints. The action-chunk paper motivates chunking, not the assumed efficiency.
 
     Zhao et al., "Learning Fine-Grained Bimanual Manipulation with Low-Cost Hardware",
     arXiv:2304.13705; Volume IV Chapter 3.
 
     Examples
     --------
-    >>> result = calc_action_chunk_streaming_amortization(ureg.Quantity("1 GB"), ureg.Quantity("10 GB/s"), 4, bus_efficiency=1.0)
+    >>> result = calc_action_chunk_streaming_amortization(ureg.Quantity("1 GB"),
+    ...     ureg.Quantity("10 GB/s"), 4, bus_efficiency=1.0)
     >>> bool(result["tau_step"] * 4 == result["t_stream"])
     True
     """
@@ -102,6 +128,10 @@ def calc_chunk_renewal_schedule(
 ):
     """Calculate renewal timing on an aligned setpoint grid.
 
+    An obstacle that appears just after a capture waits nearly a full period for the next capture.
+    The robot follows the old targets while the policy processes that image, so the chunk must cover
+    both waits.
+
     Parameters
     ----------
     chunk_rate : Quantity
@@ -131,30 +161,33 @@ def calc_chunk_renewal_schedule(
     -----
     Equation: n = T_r / dt; open age = T_r + t_infer; H_min = ceil(open age / dt).
 
-    A chunk policy begins a fresh evaluation every renewal period T_r = 1/f_r
-    and emits H setpoints spaced Delta t apart. With the renewal on the setpoint
-    grid (T_r = n Delta t for a whole number n), every renewal instant falls on
-    a setpoint boundary, so a new chunk replaces its predecessor at a defined
-    setpoint index and temporal ensembling can blend chunks step by step:
+    The policy starts an evaluation every T_r = 1/f_r and predicts H targets spaced
+    Delta t apart. Each capture falls on a target boundary so predictions from different
+    chunks refer to the same grid. Inference can finish between boundaries. The calculation
+    does not round completion up to the next control tick.
 
         n          = T_r / Delta t                  (setpoints per renewal, integer)
-        T_open     = T_r + t_infer                  (worst evidence age at replacement)
+        T_open     = T_r + t_infer                  (maximum age before the next result)
         h_min      = ceil(T_open / Delta t)         (setpoints that bridge one renewal)
         T_span     = H * Delta t                    (motion one chunk supplies)
-        n_overlap  = floor(H / n)                   (chunks that cover one step)
+        n_overlap  = floor(H / n)                   (minimum scheduled coverage)
 
     T_open is the worst sampling-phase wait plus inference, before transport
-    and admission delays. n_overlap = floor(H / n) is the guaranteed steady-state
-    count of overlapping chunks at every grid step (when H is not a multiple of
+    and admission delays. n_overlap = floor(H / n) is the minimum steady-state
+    count of scheduled chunks at every grid step (when H is not a multiple of
     n, up to ceil(H / n) chunks overlap on the first H mod n steps of each renewal).
+    This counts coverage from capture. A chunk still in inference cannot yet contribute
+    to a command.
 
-    Assumptions: Periodic renewal aligned with the setpoint grid and inference finishing before the next renewal.
+    Assumptions: Periodic renewal aligned with the setpoint grid and inference finishing before the
+    next renewal.
 
     Excludes: Transport delays, missed renewals, scheduling jitter, and closed-loop stability.
 
     References
     ----------
-    Derivation: Count grid intervals covered by renewal and inference; floor H/n counts complete overlapping chunks.
+    Derivation: Each renewal shifts the chunk by n steps. Only complete groups of n
+    steps in H contribute to the minimum coverage.
 
     action chunking and temporal ensembling from Zhao et al., "Learning
     Fine-Grained Bimanual Manipulation with Low-Cost Hardware" (ACT), RSS 2023,
@@ -164,7 +197,8 @@ def calc_chunk_renewal_schedule(
 
     Examples
     --------
-    >>> result = calc_chunk_renewal_schedule(10 * ureg.hertz, 10 * ureg.millisecond, 20, 20 * ureg.millisecond)
+    >>> result = calc_chunk_renewal_schedule(10 * ureg.hertz, 10 * ureg.millisecond, 20,
+    ...     20 * ureg.millisecond)
     >>> bool(result["open_loop_span"] == result["renewal_period"] + 20 * ureg.millisecond)
     True
     """
@@ -186,7 +220,7 @@ def calc_chunk_renewal_schedule(
         raise ValueError(f"inference latency {t_infer:~P} does not finish within the {period:~P} renewal period")
 
     open_loop = (period + t_infer).to(ureg.millisecond)
-    h_min = math.ceil((open_loop / step).to("dimensionless").magnitude - 1e-12)
+    h_min = ceil_count((open_loop / step).to("dimensionless").magnitude)
     if chunk_horizon < h_min:
         raise ValueError(f"chunk horizon {chunk_horizon} is shorter than the {h_min} setpoints one renewal needs")
     span = (chunk_horizon * step).to(ureg.millisecond)
@@ -204,6 +238,9 @@ def calc_chunk_renewal_schedule(
 
 def calc_temporal_ensemble_weights(decay: float, predictions: int):
     """Normalize exponential weights over overlapping chunk predictions.
+
+    The index counts forward from the oldest plan. Increasing decay therefore favors the plan the
+    robot has already been following and gives less weight to a fresh observation.
 
     Parameters
     ----------
@@ -230,13 +267,15 @@ def calc_temporal_ensemble_weights(decay: float, predictions: int):
 
     so the oldest prediction weighs most for k > 0.
 
-    Assumptions: The oldest prediction has index zero; decay is nonnegative and the count is positive.
+    Assumptions: The oldest prediction has index zero; decay is nonnegative and the count is
+    positive.
 
     Excludes: Prediction quality, correlations, and whether blending preserves constraints.
 
     References
     ----------
-    Derivation: Normalize nonnegative exponential weights by their sum. A positive decay weights older entries more heavily.
+    Derivation: Normalize nonnegative exponential weights by their sum. A positive decay weights
+    older entries more heavily.
 
     Zhao et al., "Learning Fine-Grained Bimanual Manipulation with
     Low-Cost Hardware" (ACT), RSS 2023, arXiv:2304.13705, and its reference
@@ -266,6 +305,9 @@ def calc_watchdog_lease_bound(
 ):
     """Calculate the ideal total delay budget before braking.
 
+    The vehicle needs room to stop even if the brakes engage immediately. Only the distance left
+    over can pay for motion while the watchdog waits for a missing command.
+
     Parameters
     ----------
     clearance_distance : Quantity
@@ -279,7 +321,7 @@ def calc_watchdog_lease_bound(
     Returns
     -------
     dict
-        Fields: t_total_delay_max, t_lease_max (legacy alias), d_brake,
+        Fields: t_total_delay_max, t_lease_max (same budget), d_brake,
         d_drift_allowable. Delay values are milliseconds and distances are meters.
 
     Notes
@@ -294,20 +336,23 @@ def calc_watchdog_lease_bound(
 
     The returned ceiling includes every pre-brake delay. A chosen watchdog
     lease must be shorter after reserving detection, command delivery, and
-    brake-onset time. ``t_lease_max`` is retained as a legacy alias for the
-    ideal total ceiling, not a safe standalone lease setting.
+    brake-onset time. ``t_lease_max`` equals ``t_total_delay_max``.
 
-    Assumptions: Constant positive speed during the delay followed by constant positive deceleration. The caller supplies the achievable deceleration.
+    Assumptions: Constant positive speed during the delay followed by constant positive
+    deceleration. The caller supplies the achievable deceleration.
 
-    Excludes: Detection, transport, and brake-onset reservations; this ceiling alone is not a safe watchdog setting or certification.
+    Excludes: Detection, transport, and brake-onset reservations; this ceiling alone is not a safe
+    watchdog setting or certification.
 
     References
     ----------
-    Derivation: Integrate constant acceleration to obtain stopping distance, subtract it from clearance, then divide the remaining drift distance by speed.
+    Derivation: Integrate constant acceleration to obtain stopping distance, subtract it from
+    clearance, then divide the remaining drift distance by speed.
 
     Examples
     --------
-    >>> result = calc_watchdog_lease_bound(2 * ureg.meter, 1 * ureg.meter / ureg.second, 1 * ureg.meter / ureg.second**2)
+    >>> result = calc_watchdog_lease_bound(2 * ureg.meter, 1 * ureg.meter / ureg.second,
+    ...     1 * ureg.meter / ureg.second**2)
     >>> bool(result["d_brake"] + result["d_drift_allowable"] == 2 * ureg.meter)
     True
     """
@@ -320,13 +365,13 @@ def calc_watchdog_lease_bound(
     d_clear = clearance_distance.to(ureg.meter)
 
     d_brake = ((v0**2) / (2.0 * a)).to(ureg.meter)
-    if d_clear < d_brake:
+    if exceeds(d_brake, d_clear):
         raise ValueError(
             f"Clearance {d_clear} is insufficient to stop even with zero lease timeout "
             f"(braking distance requires {d_brake})."
         )
 
-    d_drift = d_clear - d_brake
+    d_drift = max(d_clear - d_brake, 0 * d_clear)
     t_total_delay = (d_drift / v0).to(ureg.millisecond)
 
     return {
@@ -346,6 +391,9 @@ def calc_phase_lag_total(
 ):
     """Calculate phase consumed by sampling, compute, and transport.
 
+    A drive holds each command until the next sample. On average the held value is half a sample
+    period old, even if computation and delivery take no time.
+
     Parameters
     ----------
     crossover_frequency : Quantity
@@ -358,7 +406,7 @@ def calc_phase_lag_total(
         Command transport delay to the actuator tau_bus (default 0).
     phase_allowance : Quantity, optional
         Phase erosion the design allows at crossover (angle). When given, the
-        allowed delay, the delay margin, and the highest supported crossover
+        allowed delay, the delay margin, and the crossover at the phase limit
         are also returned.
 
     Returns
@@ -373,8 +421,9 @@ def calc_phase_lag_total(
     -----
     Equation: tau = T_s/2 + tau_compute + tau_bus; phase = 2 pi f_c tau.
 
-    A zero-order hold behaves in the baseband like a pure delay of half a
-    sample period. A controller that outputs its command some time after it
+    A zero-order hold keeps the command constant between samples. In the baseband
+    its phase lag equals that of a half-period delay. We ignore the loss of gain
+    at higher frequencies. A controller that computes a command after it
     samples adds that compute delay, and a command that reaches the actuator
     one bus cycle later adds the transport delay. A pure delay tau removes
     phase omega * tau at every frequency, so near crossover:
@@ -382,19 +431,21 @@ def calc_phase_lag_total(
         tau_total   = T_s / 2 + tau_comp + tau_bus
         dphi_total  = 2 * pi * f_c * tau_total              (radians)
 
-    Given a phase allowance dphi_allow, the largest total delay the loop can
-    absorb, and the highest crossover a given total delay supports, are
+    The phase allowance alone gives these limits. Check the sampling rate and
+    plant response separately before choosing a crossover.
 
         tau_allow   = dphi_allow / (2 * pi * f_c)
         f_c,max     = dphi_allow / (2 * pi * tau_total)
 
-    Assumptions: The zero-order-hold half-period approximation applies well below the sampling frequency.
+    Assumptions: The zero-order-hold half-period approximation applies well below the sampling
+    frequency.
 
     Excludes: Plant/model uncertainty and a proof of closed-loop stability.
 
     References
     ----------
-    Derivation: Add serial delay contributions and apply the phase of exp(-s tau) at the crossover frequency.
+    Derivation: Add serial delay contributions and apply the phase of exp(-s tau) at the crossover
+    frequency.
 
     Franklin, G. F., Powell, J. D. and Workman, M. L., Digital Control
     of Dynamic Systems, 3rd ed., Addison-Wesley, 1998 (zero-order hold as a
@@ -448,7 +499,7 @@ def calc_phase_lag_total(
                 "tau_allowed": tau_allowed,
                 "tau_margin": (tau_allowed - tau_total).to(ureg.millisecond),
                 "f_crossover_max": f_max,
-                "within_allowance": bool(tau_total <= tau_allowed),
+                "within_allowance": at_most(tau_total, tau_allowed),
             }
         )
 
@@ -462,6 +513,9 @@ def calc_canfd_frame_bits(
 ):
     """Count nominal-rate and data-rate bits in one CAN FD frame.
 
+    The bus runs slowly while senders compete for access and can speed up for the payload. Keep the
+    counts separate because a bit sent during arbitration costs more time at the slower rate.
+
     Parameters
     ----------
     payload_bytes : int
@@ -471,7 +525,8 @@ def calc_canfd_frame_bits(
         29-bit identifier (extended format) instead of 11-bit.
     worst_case_stuffing : bool
         Include the worst-case dynamic stuff bits (the bound a response-time
-        analysis needs). False gives the unstuffed length.
+        analysis needs). False omits dynamic stuffing only.
+        The CRC still includes its mandatory stuff bits.
 
     Returns
     -------
@@ -505,13 +560,15 @@ def calc_canfd_frame_bits(
     rate, they take one nominal plus one data bit time together, which is how
     they are counted: BRS nominal, CRC delimiter data.
 
-    Assumptions: The stated base/extended frame layout, legal DLC padding, and the selected worst-case or unstuffed mode.
+    Assumptions: The stated base/extended frame layout, legal DLC padding, and the selected
+    worst-case or no-dynamic-stuffing mode.
 
     Excludes: Error frames, retransmissions, arbitration waits, and measurement of an actual bus.
 
     References
     ----------
-    Derivation: Sum the documented frame fields; bound dynamic stuffing by floor((L-1)/4), with fixed CRC stuffing counted separately.
+    Derivation: Sum the documented frame fields; bound dynamic stuffing by floor((L-1)/4), with
+    fixed CRC stuffing counted separately.
 
     ISO 11898-1:2015, Road vehicles -- Controller area network (CAN)
     -- Part 1: Data link layer and physical signalling (FD frame format, stuff
@@ -540,6 +597,7 @@ def calc_canfd_frame_bits(
 
     if worst_case_stuffing:
         stuffed_run = arb_bits + ctrl_data_bits
+        # A stuff bit can start the next run, so later runs need fewer payload bits.
         stuff_total = (stuffed_run - 1) // 4
         stuff_nominal = (arb_bits - 2) // 4  # a stuff bit that follows BRS is at the data rate
         stuff_data = stuff_total - stuff_nominal
@@ -573,6 +631,9 @@ def calc_canfd_bus_utilization(
 ):
     """Calculate serial CAN FD occupancy for a cyclic axis exchange.
 
+    Each drive takes its own turn on the wire. Even a short feedback message pays for arbitration
+    and error checking again.
+
     Parameters
     ----------
     num_axes : int
@@ -597,14 +658,16 @@ def calc_canfd_bus_utilization(
     Returns
     -------
     dict
-        Fields: t_tx (per frame), t_total_tx, n_frames, utilization, is_schedulable,
+        Fields: t_tx (per frame), t_nominal and t_data (its parts), t_total_tx, n_frames,
+        utilization, is_schedulable,
         plus the per-frame bit breakdown of ``calc_canfd_frame_bits``.
         Times are microseconds, utilization is dimensionless, and counts
         are integers. is_schedulable checks occupancy only.
 
     Notes
     -----
-    Equation: t_frame = b_nom/R_nom + b_data/R_data; occupancy = axes frames_per_axis t_frame / cycle.
+    Equation: t_frame = b_nom/R_nom + b_data/R_data; occupancy = axes frames_per_axis t_frame /
+    cycle.
 
     Each axis exchanges ``frames_per_axis`` frames per cycle (default 2: one
     command frame from the controller and one feedback frame from the drive;
@@ -616,12 +679,15 @@ def calc_canfd_bus_utilization(
         t_total   = n_frames * t_frame
         rho       = t_total / cycle_time
 
-    rho <= 1 is only a necessary condition: non-preemptive blocking, competing
-    frames, and error retransmissions still need a response-time analysis.
+    When rho exceeds one, the chosen frame budget exceeds the cycle. Actual frames
+    may still fit if they need fewer stuffing bits. Even when the budget fits, check
+    blocking, competing frames, and retransmissions in a response-time analysis.
 
-    Assumptions: One serial bus, identical frame lengths, positive rates/cycle, and the chosen frame-stuffing policy.
+    Assumptions: One serial bus, identical frame lengths, positive rates/cycle, and the chosen
+    frame-stuffing policy.
 
-    Excludes: Non-preemptive blocking, other traffic, errors, and sufficient schedulability or safety certification.
+    Excludes: Non-preemptive blocking, other traffic, errors, and sufficient schedulability or
+    safety certification.
 
     References
     ----------
@@ -637,7 +703,7 @@ def calc_canfd_bus_utilization(
     >>> bool(two["t_total_tx"] == 2 * one["t_total_tx"])
     True
     """
-    validate_at_least(num_axes, 1, "num_axes")
+    validate_count(num_axes, "num_axes")
     validate_at_least(frames_per_axis, 1, "frames_per_axis")
 
     baud_arb = (1.0 * (ureg.megabit / ureg.second)) if baud_arbitration is None else baud_arbitration
@@ -665,7 +731,7 @@ def calc_canfd_bus_utilization(
         "t_total_tx": t_total_tx,
         "n_frames": n_frames,
         "utilization": float(rho),
-        "is_schedulable": bool(rho <= 1.0),
+        "is_schedulable": at_most(rho, 1.0),
         **frame,
     }
 
@@ -680,6 +746,9 @@ def calc_ethercat_cycle_time(
 ):
     """Calculate serialization and forwarding time for an EtherCAT chain.
 
+    Each drive reads and updates its part of the frame as the bits pass through. The controller
+    sends the header once, but each drive adds a forwarding delay.
+
     Parameters
     ----------
     num_axes : int
@@ -689,7 +758,7 @@ def calc_ethercat_cycle_time(
     baud_rate : Quantity, optional
         Fast Ethernet line rate (default 100.0 Mbps).
     header_bytes : int, optional
-        Standard Ethernet preamble, SFD, MAC, EtherCAT header, FCS bytes (default 64 bytes).
+        Combined framing and protocol overhead. The default assumes 64 bytes.
     hop_delay : Quantity, optional
         Per-node ASIC hardware processing forwarding delay (default 0.6 us).
     cycle_time : Quantity, optional
@@ -705,7 +774,7 @@ def calc_ethercat_cycle_time(
     -----
     In an EtherCAT daisy-chain ring, a single standard Ethernet frame passes through all
     slave ESCs (EtherCAT SubDevice Controllers). Each node processes and injects PDO data
-    on-the-fly with hardware forwarding latency hop_delay (typically 0.6 us).
+    as the frame passes. Use the hardware forwarding delay for ``hop_delay``.
 
     Equation:
         total_frame_bytes = header_bytes + (num_axes * bytes_per_axis)
@@ -715,13 +784,17 @@ def calc_ethercat_cycle_time(
         rho = t_cycle_total / cycle_time
         t_margin = cycle_time - t_cycle_total
 
-    Assumptions: One frame carries all supplied process data; each node adds the same forwarding delay. Positive rates/cycle and nonnegative overheads are caller requirements.
+    Assumptions: Each node adds the same delay. Check that all process data fit in one
+    permitted frame. Each additional frame incurs its own overhead and forwarding time.
+    Supply positive rates and cycle time and nonnegative overheads.
 
-    Excludes: Extra frames, synchronization jitter, competing traffic, and a sufficient schedulability or safety guarantee.
+    Excludes: Extra frames, synchronization jitter, competing traffic, and a sufficient
+    schedulability or safety guarantee.
 
     References
     ----------
-    Derivation: Bytes become wire bits, bits divided by bit rate give serialization time, and serial node delays add.
+    Derivation: Bytes become wire bits, bits divided by bit rate give serialization time, and serial
+    node delays add.
 
     Examples
     --------
@@ -729,8 +802,9 @@ def calc_ethercat_cycle_time(
     >>> bool(result["t_cycle_total"] == result["t_tx"] + result["t_forward"])
     True
     """
-    validate_at_least(num_axes, 1, "num_axes")
+    validate_count(num_axes, "num_axes")
     validate_at_least(bytes_per_axis, 1, "bytes_per_axis")
+    validate_nonnegative(header_bytes, "header_bytes")
 
     baud = (100.0 * (ureg.megabit / ureg.second)) if baud_rate is None else baud_rate
     t_hop = (0.6 * ureg.microsecond) if hop_delay is None else hop_delay
@@ -752,12 +826,15 @@ def calc_ethercat_cycle_time(
         "t_cycle_total": t_total.to(ureg.microsecond),
         "t_margin": t_margin.to(ureg.microsecond),
         "utilization": float(rho),
-        "is_schedulable": bool(rho <= 1.0),
+        "is_schedulable": at_most(rho, 1.0),
     }
 
 
 def calc_response_time_bound(wcet, blocking, interference, deadline=None):
     """Sum declared execution, blocking, and interference bounds.
+
+    A task can wait for a resource another task holds or lose processor time to higher priority
+    work. Supply bounds on both waits over the entire response interval.
 
     Parameters
     ----------
@@ -780,21 +857,22 @@ def calc_response_time_bound(wcet, blocking, interference, deadline=None):
     -----
     Equation: R = C + B + I; margin = D - R.
 
-    ``wcet`` (C) is the task's worst-case execution time, ``blocking`` (B) the
-    longest section in which lower-priority code keeps it from running, and
-    ``interference`` (I) the higher-priority work that preempts it inside one
-    response window. The bound holds only as far as each term is itself a
-    bound: a measured execution time can refute a declared C but never
-    establish it. With a ``deadline`` D, the margin D - R and the largest
-    blocking that still meets D (D - C - I) are returned as well.
+    ``wcet`` (C) bounds the task's own execution time. A measurement can disprove this
+    bound but cannot establish it. ``blocking`` (B) covers all delays from lower-priority
+    work. The longest such delay suffices only if the task can block at most once.
+    ``interference`` (I) covers higher-priority work that delays the start or interrupts
+    execution. A negative blocking budget ``D - C - I`` means the supplied bounds exceed
+    the deadline even without blocking.
 
     Assumptions: The three supplied terms are valid bounds for the same response window.
 
-    Excludes: Deriving interference through scheduling fixed points, empirical certification of WCET, and safety certification.
+    Excludes: Deriving interference through scheduling fixed points, empirical certification of
+    WCET, and safety certification.
 
     References
     ----------
-    Derivation: Partition response time into own execution, blocking, and higher-priority interference, then add these disjoint contributions.
+    Derivation: Partition response time into own execution, blocking, and higher-priority
+    interference, then add these disjoint contributions.
 
     Buttazzo, G., Hard Real-Time Computing Systems, 3rd ed., Springer,
     2011 (response-time analysis with blocking); Sha, Rajkumar, and Lehoczky,
@@ -802,7 +880,8 @@ def calc_response_time_bound(wcet, blocking, interference, deadline=None):
 
     Examples
     --------
-    >>> result = calc_response_time_bound(2 * ureg.microsecond, 3 * ureg.microsecond, 4 * ureg.microsecond, 12 * ureg.microsecond)
+    >>> result = calc_response_time_bound(2 * ureg.microsecond, 3 * ureg.microsecond,
+    ...     4 * ureg.microsecond, 12 * ureg.microsecond)
     >>> bool(result["response"] + result["margin"] == 12 * ureg.microsecond)
     True
     """
@@ -815,7 +894,7 @@ def calc_response_time_bound(wcet, blocking, interference, deadline=None):
         validate_positive(deadline, "deadline")
         out.update(
             margin=(deadline - r).to(us),
-            meets_deadline=bool(r <= deadline),
+            meets_deadline=at_most(r, deadline),
             blocking_limit=(deadline - wcet - interference).to(us),
         )
     return out
@@ -823,6 +902,9 @@ def calc_response_time_bound(wcet, blocking, interference, deadline=None):
 
 def calc_cbf_qp_orthogonal_projection(u_nom, a_vec, b_scalar):
     """Project a nominal control vector onto one supplied half-space.
+
+    If the command violates the constraint, the shortest correction points straight toward the
+    boundary. Moving along the boundary would change the command without reducing the violation.
 
     Parameters
     ----------
@@ -836,7 +918,8 @@ def calc_cbf_qp_orthogonal_projection(u_nom, a_vec, b_scalar):
     Returns
     -------
     dict
-        Projected vector, correction norm, multiplier lambda_star, and was_modified flag. Units follow the supplied control coordinates.
+        Projected vector, correction norm, multiplier lambda_star, and was_modified flag. Units
+        follow the supplied control coordinates.
 
     Notes
     -----
@@ -849,13 +932,16 @@ def calc_cbf_qp_orthogonal_projection(u_nom, a_vec, b_scalar):
     The caller must derive ``a`` and ``b`` from its plant and barrier. This
     arithmetic alone proves neither forward invariance nor a physical stop.
 
-    Assumptions: One Euclidean half-space with compatible vector dimensions and a nonzero normal for an active constraint.
+    Assumptions: One Euclidean half-space with compatible vector dimensions and a nonzero normal for
+    an active constraint.
 
-    Excludes: Plant dynamics, deriving the barrier, forward-invariance proofs, and physical safety certification.
+    Excludes: Plant dynamics, deriving the barrier, forward-invariance proofs, and physical safety
+    certification.
 
     References
     ----------
-    Derivation: The active half-space boundary requires a dot u*=b; minimizing correction length makes the correction parallel to a.
+    Derivation: The active half-space boundary requires a dot u*=b; minimizing correction length
+    makes the correction parallel to a.
 
     Examples
     --------
@@ -894,6 +980,7 @@ def calc_cbf_qp_orthogonal_projection(u_nom, a_vec, b_scalar):
         raise ValueError(
             "Active barrier constraint has zero normal vector (a_vec == 0); half-space projection is infeasible."
         )
+    # Moving by -lam * a reduces the dot product by lam * (a dot a).
     lam = breach / norm_sq
     u_star = u_n - lam * a
     correction = float(np.linalg.norm(u_star - u_n))
@@ -920,6 +1007,9 @@ def calc_axi_fifo_contention(
 ):
     """Compare a finite FIFO backlog with priority bypass.
 
+    A safety read at the back of the queue waits for every byte ahead of it. Priority lets it pass
+    queued transfers, but the bus must finish the transaction already in progress.
+
     Parameters
     ----------
     tile_bytes : int
@@ -944,11 +1034,13 @@ def calc_axi_fifo_contention(
     Returns
     -------
     dict
-        Transaction counts and queue/read/total times in microseconds for FIFO and priority-bypass assumptions.
+        Transaction counts and times for both policies. Queue, read, and total times are
+        in microseconds.
 
     Notes
     -----
-    Equation: FIFO wait = (tile + camera + telemetry)/BW + switches switch_time; bypass wait = transaction/BW.
+    Equation: FIFO wait = (tile + camera + telemetry)/BW + switches switch_time; bypass wait =
+    transaction/BW.
 
     All transfers are aligned multiples of ``transaction_bytes``. The FIFO
     scenario admits the entire tile, camera transfer, and telemetry transfer
@@ -957,17 +1049,21 @@ def calc_axi_fifo_contention(
     controller-policy assumptions, not AXI timing guarantees. Peak bandwidth
     ignores arbitration, refresh, and protocol overhead, so times are floors.
 
-    Assumptions: Aligned transfers, no arrivals after the initial FIFO backlog, and priority bypass blocked only by the current transaction.
+    Assumptions: Aligned transfers, no arrivals after the initial FIFO backlog, and priority bypass
+    blocked only by the current transaction.
 
     Excludes: Refresh, arbitration, protocol overhead, and any AXI latency or safety guarantee.
 
     References
     ----------
-    Derivation: A constructed policy scenario sums service times of bytes ahead of a read; priority bypass retains only one non-preemptible transaction.
+    Derivation: A constructed policy scenario sums service times of bytes ahead of a read; priority
+    bypass retains only one non-preemptible transaction.
 
     Examples
     --------
-    >>> result = calc_axi_fifo_contention(tile_bytes=64, camera_bytes=32, telemetry_bytes=16, safety_read_bytes=16, transaction_bytes=16, bandwidth=ureg.Quantity("1 GB/s"), bank_switches=0, bank_switch_time=0 * ureg.nanosecond, compute_time=0 * ureg.nanosecond)
+    >>> result = calc_axi_fifo_contention(tile_bytes=64, camera_bytes=32, telemetry_bytes=16,
+    ...     safety_read_bytes=16, transaction_bytes=16, bandwidth=ureg.Quantity("1 GB/s"),
+    ...     bank_switches=0, bank_switch_time=0 * ureg.nanosecond, compute_time=0 * ureg.nanosecond)
     >>> bool(result["total_fifo"] >= result["total_priority_bypass"])
     True
     """
@@ -1009,6 +1105,9 @@ def calc_axi_fifo_contention(
 def calc_delay_phase_margin_ceiling(phase_margin, crossover):
     """Convert nominal phase margin into an ideal pure-delay ceiling.
 
+    At the frequency where the loop gain has unit magnitude, the phase margin tells how much further
+    the feedback signal can lag. A faster oscillation uses up the same angle in less time.
+
     Parameters
     ----------
     phase_margin : Quantity
@@ -1030,7 +1129,9 @@ def calc_delay_phase_margin_ceiling(phase_margin, crossover):
     frequency, so at the gain crossover omega_c it spends the nominal margin
     PM (radians) at tau_max.
 
-    Assumptions: A pure delay preserves gain, and the supplied crossover/margin describe the nominal loop.
+    Check each gain crossover. Another may exhaust its margin at a shorter delay.
+
+    Assumptions: A pure delay preserves gain. The crossover and margin describe the nominal loop.
 
     Excludes: Robustness to plant uncertainty and certification of closed-loop safety.
 

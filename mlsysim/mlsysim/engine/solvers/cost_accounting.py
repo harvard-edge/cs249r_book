@@ -1,21 +1,29 @@
-"""Agent cost-accounting solvers: what one accepted task costs, and what each lever buys (added 2026-10-20).
+"""What does an agent spend per task that passes its check?
 
-Domain implementations behind ``mlsysim.solvers``. Each model is arithmetic on
-stated inputs: the fitted fall of a fixed capability's price, cost against
-score on long-horizon trials, a cohort of one-attempt tasks under a tariff,
-prefix-cache bills and the payback of one compaction, retry policies under
-independent attempts, a serial episode under Amdahl's law and speculative
-decoding, a tiered model cascade under one gate, admission against a token
-quota, Kingman's queue price, renting tokens against owning capacity, a
-conserved budget across children, architectures with a human fallback, the
-payback of a one-time adaptation, per-workload levers on cost per accepted
-task, measured coverage against independent trials, and one server swept
-across concurrency. None models a particular provider's billing system.
+Start with ``CohortAttemptCostModel``. A cohort is a group of tasks run under the same rules. A
+check at the end of each attempt decides whether to accept the result. Even a rejected attempt used
+tokens and ran tools. Its bill belongs in the total that the accepted tasks must cover.
+
+The other models change what happens along the way. Read them in the order a task encounters the
+costs.
+
+- Admission and waiting. ``TrajectoryAdmissionModel`` counts the tokens that new tasks demand.
+  ``KingmanQueueModel`` prices the time they spend in line.
+- A conversation. ``PrefixCacheBillModel`` prices repeated text. ``CompactionPaybackModel`` compares
+  that bill with the cost of writing a summary.
+- Elapsed time. ``SerialEpisodeModel`` separates model calls from other work.
+  ``SpeculativeEpisodeModel`` changes only decode time. Drafting can slow the episode when
+  too few guesses pass verification.
+- Rejection. ``RetryPolicyModel``, ``ModelCascadeModel``, and ``ArchitectureChoiceModel`` follow
+  another attempt, a different model, or a handoff to a person.
+- Spending limits. ``ConservedBudgetModel`` tracks what a parent can still promise while its
+  children run.
+- Investment. ``WorkloadLeverModel`` compares changes to the bill. ``DedicatedBreakEvenModel`` and
+  ``AdaptationPaybackModel`` ask how much work repays an investment.
 """
 
 from __future__ import annotations
 
-import math
 from fractions import Fraction
 from numbers import Integral
 from typing import Dict, Mapping, Optional, Sequence
@@ -45,6 +53,7 @@ from ...core.types import Quantity
 from ...core.units import USD as _USD, ureg
 from ...physics.agents import calc_independent_success
 from ...physics.serving import calc_kingman_wait_ratio, calc_speculative_round_speedup
+from mlsysim.core._rounding import ceil_count
 
 
 _MTOK = 1_000_000
@@ -61,11 +70,20 @@ def _per_mtok(price: Quantity) -> float:
 
 class CohortAttemptCostModel(ForwardModel):
     """
-    One configuration's cohort: one bounded attempt per task, all charges settled.
+    Cost per accepted task, with and without paying someone to review rejections.
 
-    The attempt costs its turns of model tokens and environment plus one
-    assessment; the cohort cost per accepted task divides every attempt's
-    cost by the accepted count, and triage charges each rejected attempt.
+    **The question.** If a cheaper model fails more often, does it still save money?
+
+    **The bill.** Each turn pays for the prompt, the reply, and the environment where the agent
+    works. Each attempt pays for a final check. Divide the entire bill by the number that pass. For
+    the second estimate, add the cost of reviewing every rejection before dividing.
+
+    **A worked case.** Each attempt spends $1 on tokens, $1 on the environment, and $1 on the check.
+    For 10 tasks the bill is $30. If 5 pass, each success costs $6. Paying $1 to review each
+    rejection raises that to $7.
+
+    **What counts as success.** Review adds expense without changing the accepted count. If a
+    reviewer can resolve the task, see ``ArchitectureChoiceModel``.
     """
 
     requires = ()
@@ -89,7 +107,7 @@ class CohortAttemptCostModel(ForwardModel):
         Parameters
         ----------
         tasks : int
-            Number of initiated tasks; positive integer.
+            Number of initiated tasks. Positive integer.
         accepted : int
             Accepted tasks, with 0 < accepted <= tasks.
         input_price : Quantity
@@ -97,7 +115,7 @@ class CohortAttemptCostModel(ForwardModel):
         output_price : Quantity
             Output tariff, as a quantity convertible to USD/Mtoken.
         turns : int
-            Number of model turns; positive integer.
+            Number of model turns. Positive integer.
         input_tokens_per_turn : int
             Fresh input count per turn, in tokens.
         output_tokens_per_turn : int
@@ -117,9 +135,11 @@ class CohortAttemptCostModel(ForwardModel):
 
         Notes
         -----
-        Equation: C = ``turns*(input_tokens*p_in`` + ``output_tokens*p_out`` + environment) + assessment; cohort cost per accepted = ``tasks*C/accepted``.
+        Equation: Use prices per token. C = turns × (input_tokens × p_in + output_tokens × p_out +
+        environment) + assessment. Cost per acceptance = tasks × C / accepted.
 
-        Assumptions: Every task makes one bounded attempt with the same token budget; accepted is positive and no greater than tasks.
+        Assumptions: Every task makes one bounded attempt with the same token budget. Accepted is
+        positive and no greater than tasks.
 
         Excludes: Taxes, volume discounts, correlated retry costs, and time-varying tariffs.
 
@@ -132,7 +152,8 @@ class CohortAttemptCostModel(ForwardModel):
         Examples
         --------
         >>> from mlsysim.core.units import Q_
-        >>> r = CohortAttemptCostModel().solve(10, 5, Q_('1 USD/Mtoken'), Q_('2 USD/Mtoken'), 1, 100, 10, Q_('1 USD'), Q_('1 USD'), Q_('1 USD'))
+        >>> r = CohortAttemptCostModel().solve(10, 5, Q_('1 USD/Mtoken'), Q_('2 USD/Mtoken'), 1,
+        ...     100, 10, Q_('1 USD'), Q_('1 USD'), Q_('1 USD'))
         >>> r.rejected == 5
         True
         """
@@ -167,7 +188,7 @@ class CohortAttemptCostModel(ForwardModel):
         Parameters
         ----------
         baseline : CohortAttemptCostResult
-            Baseline USD costs; denominators must be positive.
+            Baseline USD costs. Denominators must be positive.
         alternative : CohortAttemptCostResult
             Alternative USD costs under equivalent task definitions.
         baseline_accepted : int
@@ -183,7 +204,8 @@ class CohortAttemptCostModel(ForwardModel):
 
         Notes
         -----
-        Equation: cost_ratio = alternative.cost_per_accepted / baseline.cost_per_accepted; cuts = 1-alternative/baseline.
+        Equation: cost_ratio = alternative.cost_per_accepted / baseline.cost_per_accepted. Cuts =
+        1-alternative/baseline.
 
         Assumptions: Equivalent task mix, acceptance gate, and cohort sizes.
 
@@ -191,12 +213,14 @@ class CohortAttemptCostModel(ForwardModel):
 
         References
         ----------
-        Derivation: Normalize each alternative cost or count by its corresponding baseline. Subtract from one for a relative reduction.
+        Derivation: Normalize each alternative cost or count by its corresponding baseline. Subtract
+        from one for a relative reduction.
 
         Examples
         --------
         >>> from mlsysim.core.units import Q_
-        >>> r = CohortAttemptCostModel().solve(10, 5, Q_('1 USD/Mtoken'), Q_('2 USD/Mtoken'), 1, 100, 10, Q_('1 USD'), Q_('1 USD'), Q_('1 USD'))
+        >>> r = CohortAttemptCostModel().solve(10, 5, Q_('1 USD/Mtoken'), Q_('2 USD/Mtoken'), 1,
+        ...     100, 10, Q_('1 USD'), Q_('1 USD'), Q_('1 USD'))
         >>> CohortAttemptCostModel.compare(r, r, 5, 5).cost_ratio == 1
         True
         """
@@ -213,12 +237,19 @@ class CohortAttemptCostModel(ForwardModel):
 
 class PrefixCacheBillModel(ForwardModel):
     """
-    An append-only trajectory billed at the fresh rate, and with ideal prefix reuse.
+    The bill for a growing conversation with and without prefix caching.
 
-    The logical input is ``H s0 + delta H (H - 1) / 2``; ideal reuse bills only
-    ``s0 + (H - 1) delta`` at the input rate and the rest at the cached rate,
-    so caching scales the quadratic term down without removing it. A miss on
-    ``miss_fraction`` of the eligible prefix bills it at the full rate.
+    **The question.** Why does the bill keep growing when the server remembers earlier turns?
+
+    **What repeats.** Each call sends the conversation so far. Add the prompt lengths to count all
+    input. The last prompt contains every token that appeared for the first time, so subtract its
+    length to count rereads. Even a small charge per reread can dominate a long conversation.
+
+    **A worked case.** Start with 100 tokens and append 10 for the next call. Across both calls the
+    server sees 210 tokens. Only 110 are fresh. With perfect reuse the other 100 earn the discount.
+
+    **Cache misses.** The result reports the extra charge for misses separately. Supply the miss
+    fraction yourself if other conversations can evict the prefix.
     """
 
     requires = ()
@@ -240,7 +271,7 @@ class PrefixCacheBillModel(ForwardModel):
         Parameters
         ----------
         turns : int
-            Number of model turns; positive integer.
+            Number of model turns. Positive integer.
         first_prompt : int
             Initial prompt length, in tokens.
         appended : int
@@ -264,27 +295,32 @@ class PrefixCacheBillModel(ForwardModel):
 
         Notes
         -----
-        Equation: sent = ``H*s0`` + ``delta*H*(H-1)/2``; fresh = s0 + ``(H-1)*delta``. Cached input costs ``p_in*(fresh`` + ``cached_fraction*(sent-fresh))``.
+        Equation: For H turns, initial length s0 and append length delta, sent = H × s0 + delta × H
+        × (H - 1) / 2. Fresh tokens = s0 + (H - 1) × delta. Input bill = p_in × (fresh +
+        cached_fraction × (sent - fresh)) at the per-token rate.
 
-        Assumptions: Positive turn count; cached_fraction and miss_fraction lie in [0,1]; only unchanged prefixes are eligible.
+        Assumptions: Positive turn count. cached_fraction and miss_fraction lie in [0,1]. Only
+        unchanged prefixes are eligible.
 
         Excludes: Cache capacity, eviction, cache-write charges, and changes in generation latency.
 
         References
         ----------
         Derivation: Sum the arithmetic progression of prompt lengths. Each token is
-        fresh on its first appearance; subsequent appearances form the cached
+        fresh on its first appearance. Subsequent appearances form the cached
         portion. Apply the two tariffs separately, then add generated-token cost.
 
         Examples
         --------
         >>> from mlsysim.core.units import Q_
-        >>> r = PrefixCacheBillModel().solve(2, 100, 10, 5, Q_('1 USD/Mtoken'), 0.1, Q_('2 USD/Mtoken'), 0.0)
+        >>> r = PrefixCacheBillModel().solve(2, 100, 10, 5, Q_('1 USD/Mtoken'), 0.1,
+        ...     Q_('2 USD/Mtoken'), 0.0)
         >>> r.sent_tokens == 210 and r.fresh_tokens == 110
         True
         """
         p_in, p_out = _per_mtok(input_price) * _USD, _per_mtok(output_price) * _USD
         s0, delta, k, cs = first_prompt, appended, output_per_turn, cached_fraction
+        # The earliest append appears in every prompt after the first, the last in only one.
         sent = turns * s0 + delta * turns * (turns - 1) // 2
         fresh = s0 + delta * (turns - 1)
         in_nocache = sent * p_in / 1_000_000
@@ -292,6 +328,7 @@ class PrefixCacheBillModel(ForwardModel):
         out_cost = turns * k * p_out / 1_000_000
         total_nocache, total_cache = in_nocache + out_cost, in_cache + out_cost
         cached_reads = cs * (sent - fresh) * p_in / 1_000_000
+        # The cached bill already includes the discounted part of each miss.
         miss = miss_fraction * (sent - fresh) * (1 - cs) * p_in / 1_000_000
         pin, pc, pout = _per_mtok(input_price) / 1e6, cs * _per_mtok(input_price) / 1e6, _per_mtok(output_price) / 1e6
         lengths = [s0 + (t - 1) * delta for t in range(1, turns + 1)]
@@ -320,13 +357,17 @@ class PrefixCacheBillModel(ForwardModel):
 
 class CompactionPaybackModel(ForwardModel):
     """
-    One compaction priced against keeping the transcript, under one tariff.
+    How many calls it takes for a shorter transcript to repay the cost of summarizing it.
 
-    Compacting at call ``n_c`` replaces ``S`` tokens of context with a
-    ``S_c``-token summary that costs ``K`` output tokens and is resent fresh,
-    so the compacting call costs ``p_out K + p_in S_c`` more; every later call
-    reads ``S - S_c`` fewer cached tokens. Compaction has paid after
-    ``n* = 1 + ceil(upfront / per-call saving)`` calls.
+    **The question.** Will the conversation last long enough to recover the cost of a summary?
+
+    **Where the saving starts.** Both paths read the original prompt. The shorter path also
+    generates a summary and reads the replacement text at full price. Only later calls save money.
+    Each avoids paying the cached rate on the tokens removed.
+
+    Divide the extra charge by the saving per later call and round up. Include the call that made
+    the change when comparing this count with the calls left. A summary that loses instructions can
+    force retries and wipe out the saving.
     """
 
     requires = ()
@@ -349,7 +390,7 @@ class CompactionPaybackModel(ForwardModel):
         Parameters
         ----------
         turns : int
-            Number of model turns; positive integer.
+            Number of model turns. Positive integer.
         first_prompt : int
             Initial prompt length, in tokens.
         appended : int
@@ -375,9 +416,12 @@ class CompactionPaybackModel(ForwardModel):
 
         Notes
         -----
-        Equation: upfront = ``p_out*summary_tokens`` + ``p_in*compact_to``; saving = ``(context_at_compaction-compact_to)*cached_fraction*p_in``; crossing = 1+ceil(upfront/saving).
+        Equation: upfront = p_out × summary_tokens + p_in × compact_to. Saving =
+        (context_at_compaction-compact_to) × cached_fraction × p_in. Crossing =
+        1+ceil(upfront/saving).
 
-        Assumptions: The summary preserves the required task state; compact_turn is within the trajectory; positive cached price and positive token reduction.
+        Assumptions: The summary preserves the required task state. compact_turn is within the
+        trajectory. Positive cached price and positive token reduction.
 
         Excludes: Changes in answer quality, latency, and later summary regeneration.
 
@@ -390,7 +434,8 @@ class CompactionPaybackModel(ForwardModel):
         Examples
         --------
         >>> from mlsysim.core.units import Q_
-        >>> r = CompactionPaybackModel().solve(10, 1000, 10, Q_('1 USD/Mtoken'), 0.5, Q_('2 USD/Mtoken'), 2, 100, 10)
+        >>> r = CompactionPaybackModel().solve(10, 1000, 10, Q_('1 USD/Mtoken'), 0.5,
+        ...     Q_('2 USD/Mtoken'), 2, 100, 10)
         >>> r.per_call_saving > Q_('0 USD')
         True
         """
@@ -422,7 +467,7 @@ class CompactionPaybackModel(ForwardModel):
         # Both paths read the original context. Only the summary and its first read are extra.
         upfront = summary_charge + compact_to * fresh_rate
         saving = (ctx_at - compact_to) * cached_rate
-        n_star = 1 + math.ceil(upfront / saving)
+        n_star = 1 + ceil_count(upfront / saving)
         keep_cost = input_bill(ctx_at, first_fresh, rest)
         comp_cost = input_bill(compact_to, compact_to, rest)
         net = {n: float(upfront - (n - 1) * saving) for n in range(1, turns + 1)}
@@ -444,11 +489,21 @@ class CompactionPaybackModel(ForwardModel):
 
 class RetryPolicyModel(ForwardModel):
     """
-    Bounded attempt policies under independent attempts at a fixed all-in cost.
+    Success probability and cost per accepted task for early stopping and parallel retries.
 
-    Sequential retry with early stopping covers ``1 - (1 - p)^k`` of tasks in
-    ``coverage / p`` attempts on average, so its cost per accepted task is
-    ``c / p`` whatever the cap; a batch of ``k`` pays for all ``k``.
+    **The question.** How much does it cost to launch every attempt at once?
+
+    **The tradeoff.** A batch can finish sooner, but every attempt runs even if the first succeeds.
+    Both policies fail only when every attempt fails. With early stopping, each attempt that runs
+    has the same chance of success. Dividing the chance of any success by that chance per attempt
+    gives the mean number run.
+
+    **A worked case.** With a 50% chance per attempt and a limit of 2, both policies cover 75% of
+    tasks. At $1 per attempt, stopping early costs $1.50 per task on average. The batch costs $2.
+    Per success those costs are $2 and $2.67.
+
+    Repeated attempts may all hit the same missing dependency. Independence then overstates
+    coverage. The solver compares bills and leaves completion time open.
     """
 
     requires = ()
@@ -480,16 +535,20 @@ class RetryPolicyModel(ForwardModel):
         Returns
         -------
         RetryPolicyResult
-            Coverage probability, expected attempt count, USD quantity spends
-            and costs per accepted task, and dimensionless batch premium.
+            Coverage, expected attempts, spending and cost per acceptance in USD. Here
+            ``batch_premium`` is batch cost divided by sequential cost. Subtract one to get the
+            fractional increase reported by ``CappedSelectionCostModel``.
 
         Notes
         -----
-        Equation: coverage = ``1-(1-p)**k``; expected attempts = ``sum((1-p)**j`` for j in range(k)); sequential spend = ``cost*expected`` attempts.
+        Equation: coverage = ``1 - (1 - p)**k``. Mean attempts = coverage / p. Sequential spend =
+        attempt cost × mean attempts.
 
-        Assumptions: Independent trials with constant success probability in (0,1]; positive max_attempts and positive strong_pass_probability.
+        Assumptions: Independent trials with constant success probability in (0,1]. Positive
+        max_attempts and positive strong_pass_probability.
 
-        Excludes: Correlation across retries, changing attempt difficulty, cancellation, and latency.
+        Excludes: Correlation across retries, changing attempt difficulty, cancellation, and
+        latency.
 
         References
         ----------
@@ -530,10 +589,16 @@ class RetryPolicyModel(ForwardModel):
 
 class SerialEpisodeModel(ForwardModel):
     """
-    One serial episode of disjoint intervals; a faster model shortens only its own.
+    Elapsed time and the limit on speedup when only the model runs faster.
 
-    ``T' = T_other + T_model / s`` (Amdahl's law); instant model calls bound
-    the episode speedup at ``1 / (1 - f)``.
+    **The question.** How much sooner will a task finish if the model answers faster?
+
+    **The part that stays.** Add up the intervals spent calling the model. Divide only that sum by
+    the speedup and add back tests, environment setup and teardown, and other runtime work. Even
+    instant answers leave all that work on the clock. This is Amdahl's law.
+
+    If a test runs during generation, adding both durations counts the overlap twice. Use disjoint
+    intervals from the task timeline.
     """
 
     requires = ()
@@ -570,16 +635,17 @@ class SerialEpisodeModel(ForwardModel):
 
         Notes
         -----
-        Equation: T_new = T_other + T_model/model_speedup; speedup = T_total/T_new.
+        Equation: T_new = T_other + T_model/model_speedup. Speedup = T_total/T_new.
 
-        Assumptions: Nonnegative disjoint intervals; positive speedup and positive non-model time for the finite limiting ratio.
+        Assumptions: Nonnegative disjoint intervals. Positive speedup and positive non-model time
+        for the finite limiting ratio.
 
         Excludes: Overlap between intervals, queueing, and changes to non-model work.
 
         References
         ----------
         Derivation: Partition elapsed time into model and non-model intervals. Divide
-        only the model sum by the supplied acceleration; leave other intervals
+        only the model sum by the supplied acceleration. Leave other intervals
         unchanged. Zero model time gives the limiting episode speedup.
 
         Examples
@@ -614,10 +680,18 @@ class SerialEpisodeModel(ForwardModel):
 
 class SpeculativeEpisodeModel(ForwardModel):
     """
-    Speculative decoding's decode-stream speedup, composed with a serial episode.
+    Time to finish a task at high and low acceptance of draft tokens.
 
-    Treats the episode's model time as pure decode (an optimistic bound):
-    ``T' = T [(1 - f) + f / S]`` with ``S = (m + 1) / (gamma r + 1)``.
+    **The question.** Does verifying a proposed stretch of text save enough time to matter to the
+    user?
+
+    **The tradeoff.** A small model drafts tokens and the target model checks them together. A round
+    advances by the accepted prefix plus a token from the target. Divide that progress by the cost
+    of drafting and checking, measured in ordinary target steps.
+
+    **From tokens to time.** Divide the time spent generating tokens by that speedup. Leave
+    everything else unchanged. Counting prompt processing as generation would exaggerate the benefit
+    on long prompts.
     """
 
     requires = ()
@@ -657,9 +731,10 @@ class SpeculativeEpisodeModel(ForwardModel):
 
         Notes
         -----
-        Equation: S = ``(accepted+1)/(draft_length*draft_cost_ratio+1)``; T_new = ``T*((1-f)+f/S)``.
+        Equation: S = (accepted+1)/(draft_length × draft_cost_ratio+1). T_new = T × ((1-f)+f/S).
 
-        Assumptions: Constant draft costs and accepted-token means; decode_fraction in [0,1); accepted counts between zero and draft_length.
+        Assumptions: Constant draft costs and accepted-token means. decode_fraction in [0,1).
+        Accepted counts between zero and draft_length.
 
         Excludes: Prefill acceleration, variable-context memory costs, and overlap with other work.
 
@@ -695,12 +770,19 @@ class SpeculativeEpisodeModel(ForwardModel):
 
 class ModelCascadeModel(ForwardModel):
     """
-    A tiered cascade under one acceptance gate, priced over a completed cohort.
+    Cost and mean completion time when rejected tasks move to a more expensive model.
 
-    Every reached tier pays its call and the gate; the cascade's cost per
-    accepted task divides the whole spend by every tier's exits. Optionally a
-    harm per false accept at the first tier, whose break-even rate erases the
-    cascade's saving over the top tier alone.
+    **The question.** Can cheap early answers pay for the extra checks on tasks that reach the last
+    model?
+
+    **Follow the tasks.** Charge each task that reaches a tier for the call and the check. Remove
+    the accepted tasks before pricing the next tier. Divide spending by all acceptances, but divide
+    elapsed time by all starts. Compare with sending everyone directly to the last model using its
+    own acceptance count.
+
+    **A mistaken pass.** An early mistake can look like a saving because it ends the search. The
+    optional harm charge applies only to false accepts at the first tier. It cannot account for
+    mistakes farther along.
     """
 
     requires = ()
@@ -723,7 +805,7 @@ class ModelCascadeModel(ForwardModel):
         Parameters
         ----------
         tasks : int
-            Number of initiated tasks; positive integer.
+            Number of initiated tasks. Positive integer.
         call_costs : Sequence[float]
             Aligned tier call costs in USD per call.
         gate_cost : float
@@ -746,14 +828,18 @@ class ModelCascadeModel(ForwardModel):
         ModelCascadeResult
             Reached/accepted counts, conditional acceptance fractions, USD
             cost floats, mean and worst-path seconds, and optional USD harm costs.
-            The false-accept break-even rate is undefined (None) when the
-            first tier has no exits or each false accept costs zero.
+            Divide savings per acceptance times total acceptances by the harm if every first-tier
+            acceptance were wrong. With no harm price or zero exposure the threshold is None. A
+            negative threshold means the cascade already costs more. Above one, even the largest
+            modeled loss leaves a saving.
 
         Notes
         -----
-        Equation: reached[j+1] = reached[j]-accepted[j]; spend = sum(reached[j]*(call_cost[j]+gate_cost)); cost per accepted = spend/sum(accepted).
+        Equation: reached[j+1] = reached[j]-accepted[j]. Spend = sum(reached[j] ×
+        (call_cost[j]+gate_cost)). Cost per accepted = spend/sum(accepted).
 
-        Assumptions: Each acceptance exits the cascade; aligned tier sequences; positive reached and accepted denominators.
+        Assumptions: Each acceptance exits the cascade. Aligned tier sequences. Positive reached and
+        accepted denominators.
 
         Excludes: Unobserved acceptance quality, correlated latency, and asynchronous tier overlap.
 
@@ -836,11 +922,19 @@ class ModelCascadeModel(ForwardModel):
 
 class TrajectoryAdmissionModel(ForwardModel):
     """
-    Admitted trajectories against a token quota, in the mean.
+    Mean tasks in flight and the admission rate a token quota can sustain.
 
-    Little's law gives the trajectories present; the call and token rates
-    scale with admissions. At fixed goodput, admissions scale as ``1 / alpha``,
-    so a relative acceptance drop of ``1 - quota_share`` fills the quota.
+    **The question.** Can the service keep delivering as many accepted answers if more attempts
+    fail?
+
+    **Occupancy and demand.** A trajectory is the sequence of calls for one admission. Multiply
+    admissions per second by mean time in the system to count active trajectories. Multiply that
+    same rate by tokens per trajectory to get demand. Longer waits raise occupancy even if
+    demand stays level.
+
+    Keeping successful output steady requires more starts as acceptance falls. The unused fraction
+    of the quota gives the relative drop in acceptance a service within quota can absorb. Bursts may
+    exhaust a short billing window sooner.
     """
 
     requires = ()
@@ -868,7 +962,7 @@ class TrajectoryAdmissionModel(ForwardModel):
         tokens_per_call : int
             Positive token count per call.
         quota : Quantity
-            Positive token-count rate in inverse seconds; token counts are dimensionless here.
+            Positive token-count rate in inverse seconds. Token counts are dimensionless here.
         acceptance_drop : Optional[float]
             Optional relative acceptance reduction, in [0,1).
 
@@ -880,16 +974,18 @@ class TrajectoryAdmissionModel(ForwardModel):
 
         Notes
         -----
-        Equation: concurrent = ``arrival*residence``; demand = ``arrival*calls*tokens_per_call``; quota share = demand/quota.
+        Equation: concurrent = arrival × residence. Demand = arrival × calls × tokens_per_call.
+        Quota share = demand/quota.
 
-        Assumptions: Stationary mean arrivals and fixed work per trajectory; positive quota and tokens per trajectory; acceptance_drop in [0,1).
+        Assumptions: Stationary mean arrivals and fixed work per trajectory. Positive quota and
+        tokens per trajectory. acceptance_drop in [0,1).
 
         Excludes: Burst admission, service-time variability, and enforcement of provider quotas.
 
         References
         ----------
         Derivation: Little's-law occupancy multiplies mean admission rate by residence
-        time. Each admission induces a fixed number of calls and tokens; their
+        time. Each admission induces a fixed number of calls and tokens. Their
         product with admission rate is the mean quota demand.
 
         Examples
@@ -918,10 +1014,20 @@ class TrajectoryAdmissionModel(ForwardModel):
 
 class KingmanQueueModel(ForwardModel):
     """
-    Kingman's mean wait for one server at two utilizations, and its holding price.
+    Mean waiting time and the cost of holding resources at two server loads.
 
-    ``E[W] = (c_a^2 + c_s^2) / 2 * rho / (1 - rho) * E[S]``; each second of
-    wait holds resources at ``holding_rate`` dollars.
+    **The question.** What does it cost to keep the server busier if waiting tasks hold resources?
+
+    **Why the line grows.** A burst leaves a backlog. Only spare capacity can clear it.
+    Kingman's approximation scales mean service time by the ratio of busy time to idle time and
+    by the average variability of arrival gaps and service durations.
+
+    **A worked case.** Let service average 1 s and let both squared coefficients of variation equal
+    1. Raising utilization from 50% to 75% raises mean wait from 1 s to 3 s. At $1 per second the
+    holding cost rises from $1 to $3 per task.
+
+    This estimates a mean for a single server. It cannot tell you how often a deadline will be
+    missed.
     """
 
     requires = ()
@@ -951,13 +1057,16 @@ class KingmanQueueModel(ForwardModel):
         -------
         KingmanQueueResult
             Mean wait quantities in service-time units, holding costs as USD
-            floats, and dimensionless variability, utilization, and wait ratios.
+            floats, and dimensionless variability and utilization. ``wait_ratio`` compares
+            busy-to-idle ratios even when both waits are zero.
 
         Notes
         -----
-        Equation: W = ``service*(arrival_scv+service_scv)/2*rho/(1-rho)``; holding cost = ``W_seconds*holding_rate``.
+        Equation: W = service × (arrival_scv+service_scv)/2 × rho/(1-rho). Holding cost = W_seconds
+        × holding_rate.
 
-        Assumptions: Single-server stationary renewal approximation; positive service and variability; 0 < low, high < 1.
+        Assumptions: Single-server stationary renewal approximation. Positive service.
+        0 < low, high < 1. With no variability nobody waits.
 
         Excludes: Tail latency, transient overload, and multiple-server scheduling.
 
@@ -966,7 +1075,7 @@ class KingmanQueueModel(ForwardModel):
         Derivation: The Kingman single-server approximation multiplies mean service
         time by a variability factor and rho/(1-rho). Convert the resulting wait
         to seconds before applying the holding tariff. This is an approximation,
-        not an exact queueing identity; see calc_kingman_wait_ratio.
+        not an exact queueing identity. See calc_kingman_wait_ratio.
 
         Examples
         --------
@@ -984,19 +1093,26 @@ class KingmanQueueModel(ForwardModel):
             wait_high=wait_high,
             holding_low=wait_low.to("second").magnitude * holding_rate,
             holding_high=wait_high.to("second").magnitude * holding_rate,
-            wait_ratio=(wait_high / wait_low).to("").magnitude,
+            # Without variability nobody waits, so the two waits have no ratio.
+            wait_ratio=calc_kingman_wait_ratio(high, 1, 1) / calc_kingman_wait_ratio(low, 1, 1) if v > 0 else None,
             throughput_gain=high / low - 1,
-            unit_wait_utilization=1 / (1 + v),
+            unit_wait_utilization=1 / (1 + v) if v > 0 else None,
         )
 
 
 class DedicatedBreakEvenModel(ForwardModel):
     """
-    Renting tokens from an API against owning capacity with a fixed hourly cost.
+    The load at which dedicated capacity costs as much as a token API.
 
-    The API's price per output token carries its input mix; owning pays a
-    fixed ``F`` per hour plus ``v`` per output token. The costs tie at load
-    ``u* = F / (3600 R (P_eff - v))`` of the reference rate ``R``.
+    **The question.** How busy must the hardware stay to cover its hourly bill?
+
+    **What each output token saves.** An API charges for the reply and the input that produced it.
+    Blend the fresh and cached input prices and charge each output token for its share of input.
+    Subtract the variable cost on dedicated hardware.
+
+    Divide the hourly bill for owning the hardware by the saving at the full reference rate over an
+    hour. A crossing above full load means even continuous use at that rate falls short. Peaks that
+    require extra machines change the hourly bill.
     """
 
     requires = ()
@@ -1026,7 +1142,8 @@ class DedicatedBreakEvenModel(ForwardModel):
 
         Notes
         -----
-        Equation: tokens = ``load*reference_rate*one_hour``; API = ``tokens*api_price/1e6``; dedicated = ``fixed+tokens*variable/1e6``.
+        Equation: tokens = load × reference_rate × one_hour. API = tokens × api_price/1e6. Dedicated
+        = fixed+tokens × variable/1e6.
 
         Assumptions: Constant load and tariff for one hour.
 
@@ -1034,7 +1151,8 @@ class DedicatedBreakEvenModel(ForwardModel):
 
         References
         ----------
-        Derivation: Integrate a constant count rate over an hour, multiply by per-token price, then add fixed ownership charges.
+        Derivation: Integrate a constant count rate over an hour, multiply by per-token price, then
+        add fixed ownership charges.
 
         Examples
         --------
@@ -1088,11 +1206,15 @@ class DedicatedBreakEvenModel(ForwardModel):
 
         Notes
         -----
-        Equation: API effective price = output_price + ``input_per_output*((1-cached_fraction)*input_price+cached_fraction*cached_price)``; crossing = ``fixed_per_hour/(reference_hour_tokens*(API-variable_price)/1e6)``.
+        Equation: API effective price = output_price + input_per_output × ((1-cached_fraction) ×
+        input_price+cached_fraction × cached_price). Crossing =
+        fixed_per_hour/(reference_hour_tokens × (API-variable_price)/1e6).
 
-        Assumptions: Fixed hourly ownership bill; proportional token cost; cached_fraction in [0,1]; effective API price exceeds variable_price.
+        Assumptions: Fixed hourly ownership bill. Proportional token cost. cached_fraction in [0,1].
+        Effective API price exceeds variable_price.
 
-        Excludes: Autoscaling delays, capacity acquisition, utilization variance, and quality differences.
+        Excludes: Autoscaling delays, capacity acquisition, utilization variance, and quality
+        differences.
 
         References
         ----------
@@ -1103,7 +1225,8 @@ class DedicatedBreakEvenModel(ForwardModel):
         Examples
         --------
         >>> from mlsysim.core.units import Q_
-        >>> r = DedicatedBreakEvenModel().solve(1.0, 0.5, 2.0, 1.0, 3.0, 1.0, 0.1, Q_('100 / s'), 0.5)
+        >>> r = DedicatedBreakEvenModel().solve(1.0, 0.5, 2.0, 1.0, 3.0, 1.0, 0.1, Q_('100 / s'),
+        ...     0.5)
         >>> r.delivered_hour_tokens == r.reference_hour_tokens * 0.5
         True
         """
@@ -1131,12 +1254,17 @@ class DedicatedBreakEvenModel(ForwardModel):
 
 class ConservedBudgetModel(ForwardModel):
     """
-    A root budget kept as settled + reserved + free across two children.
+    How much of a parent budget remains safe to spend while child jobs finish.
 
-    Granting moves free to reserved; a child that closes settles its charge
-    and returns the rest. A child stopped with a remote operation pending
-    keeps that operation's enforceable bound reserved until its final bill
-    settles, once per settlement identity however often it is delivered.
+    **The question.** When a child stops, can the parent immediately reuse its unspent funds?
+
+    **Follow a reservation.** A grant moves free funds into a reservation. The first child finishes,
+    pays its bill, and releases the rest. The second stops with a remote operation still pending.
+    Its apparent balance includes money the operation may still claim.
+
+    Keep the maximum pending charge aside until the bill arrives. Count repeated deliveries with the
+    same identity only once. This calculation assumes the remote service honors the bound. It cannot
+    enforce it.
     """
 
     requires = ()
@@ -1169,7 +1297,7 @@ class ConservedBudgetModel(ForwardModel):
         late_charge : int
             Final charge for the pending operation in milli-USD.
         deliveries : int
-            Positive count of repeated deliveries of the final bill; default 2.
+            Positive count of repeated deliveries of the final bill. Default 2.
 
         Returns
         -------
@@ -1179,9 +1307,12 @@ class ConservedBudgetModel(ForwardModel):
 
         Notes
         -----
-        Equation: budget = settled + reserved + free at every transition; duplicate delivery of the same settlement identity is applied once.
+        Equation: budget = settled + reserved + free at every transition. Duplicate delivery of the
+        same settlement identity is applied once.
 
-        Assumptions: Two child allocations in common integer budget units; charges fit reservations; nonnegative conserved state.
+        Assumptions: Both children use the same integer budget units. The solver rejects
+        a child that settles or reserves more than its allocation, but not a late charge larger
+        than its pending reservation.
 
         Excludes: Distributed durability, concurrent ledger races, and remote billing enforcement.
 
@@ -1208,6 +1339,8 @@ class ConservedBudgetModel(ForwardModel):
         r_after = r_deleg - b_first
         f_after = f_deleg + refund
         free_at_stop = b_second - e_second - pending
+        if refund < 0 or free_at_stop < 0:
+            raise ValueError("a child has settled or reserved more than its allocation")
         apparent = b_second - e_second
         applied: Dict[str, int] = {}
         settled_second = e_second
@@ -1259,12 +1392,18 @@ class ConservedBudgetModel(ForwardModel):
 
 class ArchitectureChoiceModel(ForwardModel):
     """
-    Designs priced by automated spend alone and with a human fallback.
+    Cost per resolved ticket for a single call or a loop followed by human review.
 
-    A bounded loop stops at its first accepted turn, so turn ``j`` is reached
-    by the share that every earlier turn rejected. Rejected tickets go to a
-    person who resolves a fraction of them; cost per resolved ticket divides
-    the combined spend by combined resolution.
+    **The question.** Is another automated turn worth its cost if a person handles the remaining
+    tickets?
+
+    **Who pays for another turn.** Only rejected tickets continue. Multiply the rejection rates on
+    earlier turns to find the fraction reaching each turn. Sum those fractions to get the mean
+    number of calls and checks. Charge for every handoff and count only tickets a person resolves
+    as additional successes.
+
+    The same human resolution rate applies to every design. A loop that leaves only unusually
+    difficult cases may make that estimate optimistic.
     """
 
     requires = ()
@@ -1316,9 +1455,11 @@ class ArchitectureChoiceModel(ForwardModel):
 
         Notes
         -----
-        Equation: reach[j] = product(1-turn_acceptance[:j]); total cost = automated + ``(1-acceptance)*human_cost``; resolved = ``acceptance+(1-acceptance)*human_resolution``.
+        Equation: reach[j] = product(1-turn_acceptance[:j]). Total cost = automated + (1-acceptance)
+        × human_cost. Resolved = acceptance+(1-acceptance) × human_resolution.
 
-        Assumptions: Conditional turn acceptance probabilities in [0,1]; positive acceptance and resolution denominators; constant fallback cost.
+        Assumptions: Conditional turn acceptance probabilities in [0,1]. Positive acceptance and
+        resolution denominators. Constant fallback cost.
 
         Excludes: Quality comparability, correlated human/model mistakes, and queueing delays.
 
@@ -1331,7 +1472,8 @@ class ArchitectureChoiceModel(ForwardModel):
         Examples
         --------
         >>> from mlsysim.core.units import Q_
-        >>> r = ArchitectureChoiceModel().solve(10, {'single': Q_('1 USD')}, {'single': 0.5}, 'loop', Q_('1 USD'), [0.5, 0.5], Q_('0.1 USD'), Q_('5 USD'), 1.0, 0.01)
+        >>> r = ArchitectureChoiceModel().solve(10, {'single': Q_('1 USD')}, {'single': 0.5},
+        ...     'loop', Q_('1 USD'), [0.5, 0.5], Q_('0.1 USD'), Q_('5 USD'), 1.0, 0.01)
         >>> r.resolved['loop'] == 1.0
         True
         """
@@ -1371,11 +1513,17 @@ class ArchitectureChoiceModel(ForwardModel):
 
 class AdaptationPaybackModel(ForwardModel):
     """
-    Tasks until a one-time adaptation repays its data, training, and evaluation.
+    Task volume and time needed to recover the cost of adapting a model.
 
-    Each task's model usage is steps times (input tokens x input price +
-    output tokens x output price); the break-even count is the investment
-    over the per-task saving, and the first whole task that crosses it.
+    **The question.** Will enough tasks arrive to repay data collection, training, and evaluation?
+
+    **The comparison.** Price the inputs and outputs of a step in each design and multiply by its
+    own step count. A cheaper step can save little if the adapted model needs more steps. Divide the
+    investment by the saving per task and round up for the first whole task that covers the
+    investment.
+
+    The time estimates use the fractional crossing at each monthly volume. If the model needs
+    retraining before then, the investment may never pay back.
     """
 
     requires = ()
@@ -1395,10 +1543,11 @@ class AdaptationPaybackModel(ForwardModel):
 
         Parameters
         ----------
-        base : Mapping[str, float]
-            Baseline mapping: steps, input_tokens, output_tokens, and USD/Mtoken input_price/output_price quantities.
-        adapted : Mapping[str, float]
-            Adapted mapping with the same keys and units as base.
+        base : Mapping
+            Numeric steps, input_tokens and output_tokens. Supply input_price and output_price as
+            quantities convertible to USD per million tokens.
+        adapted : Mapping
+            Adapted workload with the same keys and units.
         data_cost : Quantity
             One-time data investment, convertible to USD.
         training_cost : Quantity
@@ -1413,14 +1562,16 @@ class AdaptationPaybackModel(ForwardModel):
         Returns
         -------
         AdaptationPaybackResult
-            Step, task, investment, and saving USD quantities; fractional and
-            rounded task break-even counts; payback months and cost shares.
+            Step, task, investment, and saving USD quantities. Fractional and
+            rounded task break-even counts. Payback months and cost shares.
 
         Notes
         -----
-        Equation: task cost = ``steps*(input_tokens*input_price`` + ``output_tokens*output_price)``; crossing = investment/(base_task-adapted_task).
+        Equation: At per-token prices, task cost = steps × (input_tokens × input_price +
+        output_tokens × output_price). Payback = investment / (base_task - adapted_task).
 
-        Assumptions: Fixed token usage and tariffs; adaptation lowers cost per task; positive volume and investment.
+        Assumptions: Fixed token usage and tariffs. Adaptation lowers cost per task. Positive volume
+        and investment.
 
         Excludes: Quality changes, model drift, recurring retraining, and discounting.
 
@@ -1433,9 +1584,11 @@ class AdaptationPaybackModel(ForwardModel):
         Examples
         --------
         >>> from mlsysim.core.units import Q_
-        >>> base = dict(steps=2, input_tokens=100, output_tokens=10, input_price=Q_('1 USD/Mtoken'), output_price=Q_('2 USD/Mtoken'))
+        >>> base = dict(steps=2, input_tokens=100, output_tokens=10,
+        ...     input_price=Q_('1 USD/Mtoken'), output_price=Q_('2 USD/Mtoken'))
         >>> adapted = dict(base, steps=1)
-        >>> r = AdaptationPaybackModel().solve(base, adapted, Q_('1 USD'), Q_('1 USD'), Q_('1 USD'), 1000, 100)
+        >>> r = AdaptationPaybackModel().solve(base, adapted, Q_('1 USD'), Q_('1 USD'),
+        ...     Q_('1 USD'), 1000, 100)
         >>> r.payback_months_low > r.payback_months
         True
         """
@@ -1462,7 +1615,7 @@ class AdaptationPaybackModel(ForwardModel):
             investment=invest,
             saving_per_task=delta,
             breakeven_tasks=n_star,
-            breakeven_whole=math.ceil(n_star),
+            breakeven_whole=ceil_count(n_star),
             payback_months=n_star / monthly_volume,
             payback_months_low=n_star / low_volume,
             input_saving_share=(input_saving / delta).to("").magnitude,
@@ -1473,13 +1626,17 @@ class AdaptationPaybackModel(ForwardModel):
 
 class WorkloadLeverModel(ForwardModel):
     """
-    Cost per accepted task by workload, ``C_eff = C_attempt / p_acc``, and three levers.
+    Savings per accepted task from cheaper tokens, a smaller major expense, or better acceptance.
 
-    Halving the token price saves half the model share; halving the largest
-    term saves half its share. Raising acceptance by ``dp`` saves the fraction
-    ``dp / (p + dp)`` at fixed attempt cost. If each rejection triggers a
-    handoff, fewer rejections also reduce the cost per attempt. Acceptance
-    wins when the model share is below twice the total fractional saving.
+    **The question.** Which change saves the most for this workload?
+
+    **What changes.** Halving a cost saves half its share of the attempt bill. Raising acceptance
+    spreads that bill over more successes. If each rejection goes to a person, it also reduces the
+    bill itself. The reported threshold is the model share below which better acceptance beats
+    halving token costs.
+
+    Compare the changes separately. A cheaper model that also fails more often changes both sides of
+    the calculation.
     """
 
     requires = ()
@@ -1491,9 +1648,10 @@ class WorkloadLeverModel(ForwardModel):
         Parameters
         ----------
         workloads : Mapping[str, Mapping[str, float]]
-            Names mapped to model, environment, assessment, human costs in USD and acceptance in (0,1]; optional handoff replaces human with (1-acceptance)*handoff.
+            Names mapped to model, environment, assessment, human costs in USD and acceptance in
+            (0,1]. Optional handoff replaces human with (1-acceptance)*handoff.
         acceptance_gain : float
-            Absolute increase in acceptance probability; keeps each probability at most one.
+            Absolute increase in acceptance probability. Keeps each probability at most one.
 
         Returns
         -------
@@ -1503,9 +1661,11 @@ class WorkloadLeverModel(ForwardModel):
 
         Notes
         -----
-        Equation: cost per accepted = sum(attempt costs)/acceptance; each lever recomputes this ratio after changing its specified term.
+        Equation: cost per accepted = sum(attempt costs)/acceptance. Each lever recomputes this
+        ratio after changing its specified term.
 
-        Assumptions: Positive acceptance and total cost; acceptance_gain keeps acceptance at most one; costs use a common currency.
+        Assumptions: Positive acceptance and total cost. acceptance_gain keeps acceptance at most
+        one. Costs use a common currency.
 
         Excludes: Interactions among levers, causal predictions of acceptance, and changed task mix.
 

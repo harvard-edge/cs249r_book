@@ -7,15 +7,19 @@ no PyPI API token is stored in the repo or in GitHub Secrets.
 
 ## Prepare and validate the candidate
 
-Prepare release changes in an isolated worktree. Align `pyproject.toml`,
-`mlsysim/__init__.py`, `CITATION.cff`, and the top `CHANGELOG.md` entry. Install
-the development environment described in [CONTRIBUTING.md](CONTRIBUTING.md).
+Run every command in this guide from the root of a full MLSysBook checkout. The
+tests and the site read files outside `mlsysim/`. Prepare release changes in an
+isolated worktree. Align `pyproject.toml`,
+`mlsysim/__init__.py`, `CITATION.cff`, and the top `CHANGELOG.md` entry. This
+environment covers the tests, the paper and the site:
 
 ```bash
-make check
-make publication-check
-make build
-python -m twine check dist/*
+python3 -m venv mlsysim/.venv && source mlsysim/.venv/bin/activate
+python -m pip install -e 'mlsysim[dev,viz,labs,opt,docs]' pandas ipython
+make -C mlsysim check
+make -C mlsysim publication-check
+make -C mlsysim build
+python -m twine check mlsysim/dist/*
 ```
 
 Install the built wheel in a fresh environment outside the repository and run
@@ -80,6 +84,36 @@ Run the existing lab/Binder checks and inspect affected rendered publications
 separately before publication. Local timings have their own publication receipt
 gate and are excluded from the numerical scenario comparison.
 
+## Pre-release checklist (before tagging)
+
+Run this locally to catch the easy failures before the workflow does:
+
+- [ ] `make -C mlsysim check` → all package checks pass
+- [ ] `make -C mlsysim publication-check` → displayed paper values and timing receipts pass
+- [ ] Baseline/candidate downstream report reviewed; every changed claim or incomplete check has an explicit disposition
+- [ ] Versions aligned: all four places read the same `X.Y.Z`
+  ```bash
+  rg '^version = ' mlsysim/pyproject.toml
+  rg '^__version__ = ' mlsysim/mlsysim/__init__.py
+  rg '^version:' mlsysim/CITATION.cff
+  rg -m 1 '^## v[0-9]' mlsysim/CHANGELOG.md
+  ```
+- [ ] Version named in prose: `rg -F "<previous version>" mlsysim --glob '!mlsysim/paper/data/**' --glob '!CHANGELOG.md'`
+  finds only sentences about that older version (check `README.md`, `docs/api-stability.md` and this file)
+- [ ] Browser-lab wheel rebuilt: `python -m build --wheel mlsysim --outdir labs/wheels`, with the
+  previous version's wheel removed from `labs/wheels/`. The root `.gitignore` and each lab notebook name
+  the wheel file: `git grep -l 'mlsysim-<previous version>-py3'` lists them
+- [ ] CHANGELOG top entry is the version about to ship
+- [ ] Optional: `mlsysim/RELEASE_NOTES_<version>.md` written for the GH Release body
+- [ ] CLI smoke: `mlsysim eval Llama3_8B H100 --batch-size 32` returns a scorecard
+- [ ] Docs render cleanly: `quarto render mlsysim/docs` — no
+  `Unable to resolve link target` warnings
+
+If anything fails, fix on a PR to dev and merge before tagging. The workflow
+repeats the package tests, the paper checks, and the version checks. It does not
+repeat the comparison with the previous release, the site render, or the lab
+wheel check, so those rest on this list.
+
 ## Publish the reviewed release
 
 After the reviewed changes have been merged to `dev` and release approval has
@@ -87,8 +121,8 @@ been given, tag the reviewed commit and push only that tag. For example, for
 the candidate prepared here:
 
 ```bash
-git tag -a mlsysim-v0.3.3 <reviewed-dev-commit> -m "MLSys·im 0.3.3"
-git push origin mlsysim-v0.3.3
+git tag -a mlsysim-v0.4.0 <reviewed-dev-commit> -m "MLSys·im 0.4.0"
+git push origin mlsysim-v0.4.0
 ```
 
 Pushing the tag publishes externally. Do not use it as a packaging test.
@@ -107,36 +141,22 @@ From there, the workflow does everything:
 5. **Verify from PyPI** — post-publish smoke test: `pip install` from the
    public PyPI (with CDN propagation retry), import check, CLI smoke.
    Closes the gap between "upload accepted" and "user install works."
-6. **GitHub Release** — creates the release, attaches wheel + sdist, uses
-   `RELEASE_NOTES_<version>.md` as the body if present.
+6. **GitHub Release** — after step 5 passes, creates the release, attaches wheel + sdist, uses
+   `RELEASE_NOTES_<version>.md` as the body if present, or the changelog section.
 7. **Docs redeploy** — dispatches `mlsysim-publish-live.yml` on `dev` so the
-   docs site reflects the new version.
+   docs site reflects the new version. The site always builds from the current
+   `dev`, so hold other MLSys·im merges from the moment you tag until it finishes.
+
+If a step after the upload fails, what to do depends on the step:
+
+- **Verify from PyPI.** Install the published version yourself and find out why it
+  failed. If the package is broken, follow Rollback. If PyPI was slow, rerun the job.
+- **GitHub Release.** Rerun the failed jobs of the same run. They attach the files that
+  went to PyPI. Starting a new run with `skip_pypi` builds new files, so use it only when
+  the old run can no longer be rerun, and compare the hashes with those on PyPI.
+- **Docs redeploy.** Start `mlsysim-publish-live.yml` alone, with `site_only` enabled.
 
 Monitor the run: <https://github.com/harvard-edge/cs249r_book/actions/workflows/mlsysim-pypi-publish.yml>
-
-## Pre-release checklist (before tagging)
-
-Run this locally to catch the easy failures before the workflow does:
-
-- [ ] `cd mlsysim && make check` → all package checks pass
-- [ ] `make publication-check` → displayed paper values and timing receipts pass
-- [ ] Baseline/candidate downstream report reviewed; every changed claim or incomplete check has an explicit disposition
-- [ ] Versions aligned: all four places read the same `X.Y.Z`
-  ```bash
-  rg '^version = ' mlsysim/pyproject.toml
-  rg '^__version__ = ' mlsysim/mlsysim/__init__.py
-  rg '^version:' mlsysim/CITATION.cff
-  head -3 mlsysim/CHANGELOG.md
-  ```
-- [ ] CHANGELOG top entry is the version about to ship
-- [ ] Optional: `mlsysim/RELEASE_NOTES_<version>.md` written for the GH Release body
-- [ ] CLI smoke: `mlsysim eval Llama3_8B H100 --batch-size 32` returns a scorecard
-- [ ] Docs render cleanly: `cd mlsysim/docs && quarto render` — no
-  `Unable to resolve link target` warnings
-
-If anything fails, fix on a PR to dev and merge before tagging. The workflow
-will re-run these checks, but catching them locally saves 5 minutes per
-attempt.
 
 ## Trusted Publishing — one-time setup
 
@@ -144,7 +164,7 @@ If the workflow fails with an OIDC error, Trusted Publishing has not been
 configured on pypi.org. Do this once:
 
 1. Sign in to <https://pypi.org/> as a maintainer of the `mlsysim` project.
-2. Go to <https://pypi.org/manage/account/binder/>.
+2. Go to <https://pypi.org/manage/account/publishing/>.
 3. Click **Add a new pending publisher** (or **Manage** for existing ones).
 4. Fill in:
 
@@ -175,10 +195,9 @@ mlsysim eval Llama3_8B H100 --batch-size 32
 deactivate
 ```
 
-For a coordinated package and website release, publish the package tag
-first. Once the PyPI verification job succeeds, run the MLSysIM live site
-workflow from that revision with `site_only` enabled. That setting reuses
-the existing release tag for the website manifest.
+The release workflow starts the site build itself. To build the site alone, run
+`mlsysim-publish-live.yml` with `site_only` enabled, which reuses the existing
+release tag. Without `site_only` it creates a new version tag.
 
 Open <https://mlsysbook.ai/mlsysim/> in an incognito window; confirm:
 
@@ -201,8 +220,8 @@ has a critical bug:
 1. **Yank** the bad version on pypi.org (Manage → Versions → Yank).
    This hides it from `pip install mlsysim` but keeps existing pins working.
 2. Fix the bug on a PR to `dev`, bump to the next patch version
-   (`X.Y.Z+1`), merge.
-3. Tag `mlsysim-vX.Y.Z+1` and push — the workflow ships the fix.
+   (0.4.0 becomes 0.4.1), merge.
+3. Repeat the checklist, then tag the new version and push.
 
 Never force-push or amend a tag that's been pushed. Tags on origin are
 immutable release markers.
@@ -217,10 +236,11 @@ PyPI token is the required credential path here). Fix the workflow in a
 follow-up PR; don't normalize the manual path.
 
 ```bash
-# From a clean checkout of the tagged commit:
+# From the root of a clean checkout of the tagged commit. Write
+# mlsysim/RELEASE_NOTES_X.Y.Z.md first, or copy the version's changelog section into it.
 cd mlsysim
 make clean && make build
-twine check dist/*
+twine check dist/*                   # then repeat the wheel and source archive tests above
 twine upload dist/*                  # requires ~/.pypirc with scoped token
 gh release create mlsysim-vX.Y.Z \
   --repo harvard-edge/cs249r_book \
@@ -228,5 +248,6 @@ gh release create mlsysim-vX.Y.Z \
   --notes-file RELEASE_NOTES_X.Y.Z.md \
   dist/mlsysim-X.Y.Z-py3-none-any.whl \
   dist/mlsysim-X.Y.Z.tar.gz
-gh workflow run mlsysim-publish-live.yml -R harvard-edge/cs249r_book --ref dev
+gh workflow run mlsysim-publish-live.yml -R harvard-edge/cs249r_book --ref dev \
+  -f confirm=PUBLISH -f site_only=true
 ```

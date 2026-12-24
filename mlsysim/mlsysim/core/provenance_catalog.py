@@ -274,8 +274,7 @@ HOROWITZ_ENERGY = _lit(
 )
 # The 640 pJ 32-bit DRAM read is from the energy table of Horowitz's ISSCC 2014
 # keynote (45 nm), reproduced as Table 1 of Han et al. (2015); the ISSCC paper
-# text itself gives 1.3-2.6 nJ per 64-bit access. Split out 2026-12-17 (SSOT
-# audit L4-103/104) so the DRAM entry cites where its numbers are printed.
+# text itself gives 1.3-2.6 nJ per 64-bit access.
 HOROWITZ_ENERGY_TABLE_DRAM = _lit(
     "prov:horowitz-2014-energy-table-dram",
     "Horowitz (2014) ISSCC keynote 45 nm energy table, 32-bit DRAM read 640 pJ, as reproduced in Han et al. (2015), Learning both Weights and Connections, Table 1",
@@ -379,7 +378,7 @@ BOSTON_DYNAMICS_SPOT = _est(
         "payload. The SDK table and the Spot + Spot Arm Information for Use v1.0 "
         "list net weight 32.5 kg; the current product page "
         "(bostondynamics.com/products/spot) lists 33.8 kg with battery. The "
-        "stored 32.7 kg matches neither. Unsourced MLSysIM estimates: 1000 Hz "
+        "registry stores 32.5 kg. Unsourced MLSysIM estimates: 1000 Hz "
         "control_frequency, 2.0 m/s^2 max_acceleration, and 400 W nominal_power "
         "(the SDK lists 400 W charger power and a 605 Wh battery with 90 minute "
         "typical runtime, about 400 W average draw, but no power rating). The "
@@ -503,8 +502,7 @@ WAREHOUSE_AMR = _est(
         "stopping budget adopts; it is not measured. It is checked against the traction, "
         "drive-torque, and tip-over ceilings by calc_braking_limits with the machine's "
         "sourced hub-motor drive (ZLTECH_ZLLG10ASM800); the tip-over ceiling needs a "
-        "measured center of gravity. (2026-09-28, M6: previously attributed to a "
-        "'Chapter 4 watchdog model', which is not its origin.)"
+        "measured center of gravity."
     ),
     verified="2026-09-28",
 )
@@ -512,11 +510,11 @@ WAREHOUSE_AMR = _est(
 HEAVY_AMR = _est(
     "prov:heavy-amr-250kg",
     "Representative heavy industrial logistics AMR class profile (250 kg mass)",
-    notes="250 kg mass, 1.8 m/s cruise velocity, 2.0 m/s^2 braking deceleration (Chapter 1 model).",
+    notes="250 kg mass, 1.8 m/s cruise velocity, 2.0 m/s^2 braking deceleration.",
     verified="2026-09-18",
 )
 
-# OpenVLA on the Jetson AGX Orin (added 2026-09-28, vol4 M2 intent-model latency).
+# OpenVLA intent-model latency on the Jetson AGX Orin.
 JETSON_AI_LAB_OPENVLA_ORIN = _lit(
     "prov:jetson-ai-lab-openvla-orin",
     "Franklin, D., NVIDIA Jetson AI Lab, 'OpenVLA' tutorial (2024): OpenVLA-7B "
@@ -533,7 +531,7 @@ JETSON_AI_LAB_OPENVLA_ORIN = _lit(
     ),
 )
 
-# Volume IV running machine (added 2026-09-21, vol4 flow canon section 3.3).
+# Warehouse mobile manipulator.
 WAREHOUSE_MOBILE_MANIPULATOR = _est(
     "prov:warehouse-mobile-manipulator",
     "Representative warehouse mobile manipulator: WarehouseAMR base, Panda arm, "
@@ -557,7 +555,7 @@ WAREHOUSE_MOBILE_MANIPULATOR = _est(
         "a design choice; the 70 W permission-path load and the 30-80 ms spring-brake "
         "engage window are illustrative. The permission loads are assumed to share the "
         "18.0 V regulator dropout."
-        " Drive bus and drivetrain (2026-09-28, M6): the wheel drives, arm drives, and a "
+        " Drive bus and drivetrain: the wheel drives, arm drives, and a "
         "48-to-24 V converter share a 48 V-class drive bus whose pack envelope "
         "(54 / 47.7 / 42 V) comes from MIR250_BATTERY; the converter's 33 V lockout, "
         "67.2 V input maximum, and 91 percent efficiency come from MEANWELL_DDR240; the "
@@ -566,7 +564,7 @@ WAREHOUSE_MOBILE_MANIPULATOR = _est(
         "ZLTECH_ZLLG10ASM800 hub motors with the current limit chosen at the motor's "
         "25 A peak. Loaded center-of-gravity height, its distance to the leading support, "
         "and the driven wheels' load share need source (corner-scale or tilt measurement)."
-        " The 24 V control-rail fields remain for chapters that still model a 24 V "
+        " The 24 V control-rail fields describe a 24 V "
         "shared rail; in the 48 V architecture they describe the permission-rail store "
         "(charged to 21.5 V, discharging to the 18 V regulator dropout)."
     ),
@@ -639,7 +637,7 @@ ISO_TS_15066_HAND_BODY_MODEL = _ds(
     ),
 )
 
-# --- Human takeover response times (2026-09-28, M4) ---
+# --- Human takeover response times ---
 CARD_MORAN_NEWELL_MHP = _lit(
     "prov:card-moran-newell-1983-mhp",
     "Card, S. K., Moran, T. P., and Newell, A., The Psychology of Human-Computer "
@@ -729,7 +727,7 @@ UNITREE_H1_HUMANOID = _est(
     notes=(
         "Verified: about 47 kg, 3.3 m/s moving speed, 360 N*m maximum joint "
         "torque (knee), M107 joint motors. The page lists 5 degrees of freedom "
-        "per leg and 4 per arm, 18 in total (stored value corrected from 19 on 2026-09-29). Standard compute "
+        "per leg and 4 per arm, 18 in total. Standard compute "
         "is an Intel Core i5 plus Core i7 with Orin NX optional, not the stored "
         "Jetson AGX Orin. Unsourced MLSysIM estimates: 30 kg payload_capacity "
         "(no H1 payload is listed), 1000 Hz control_frequency, 800 W "
@@ -782,7 +780,7 @@ SONY_IMX477 = _ds(
     "Sony IMX477 Diagonal 7.857 mm (Type 1/2.3) 12.3MP CMOS Image Sensor Datasheet",
     "https://www.sony-semicon.com/files/62/pdf/p-13_IMX477-AACK_Flyer.pdf",
     verified="2026-09-18",
-    notes="Full-resolution 4056x3040 at 60 fps uses the flyer-supported four-lane, 10-bit CSI-2 mode (up to 2.1 Gbps/lane); chapter pipeline stage delays beyond exposure/readout are illustrative assumptions.",
+    notes="Full-resolution 4056x3040 at 60 fps uses the flyer-supported four-lane, 10-bit CSI-2 mode (up to 2.1 Gbps/lane). Pipeline stage delays beyond exposure/readout are illustrative assumptions.",
 )
 
 SONY_IMX296 = _ds(
@@ -790,7 +788,7 @@ SONY_IMX296 = _ds(
     "Sony IMX296LLR/LQR Diagonal 6.3 mm (Type 1/2.9) 1.58MP Global Shutter CMOS Sensor",
     "https://www.sony-semicon.com",
     verified="2026-09-18",
-    notes="Global shutter CMOS sensor with 1440x1080 resolution, sub-10ms latency profile for robotics.",
+    notes="Global shutter CMOS sensor with 1440x1080 resolution, 60.3 frames/s maximum on one CSI-2 lane. The link is the maker's home page, not the flyer. Sony's flyer states no readout time; nominal_latency is an MLSysIM estimate.",
 )
 
 INTEL_REALSENSE_D435I = _ds(
@@ -820,9 +818,8 @@ OUSTER_OS1_64 = _ds(
         "accuracy < 1 ms; internal clock 10 ppm drift; power 14-20 W; laser "
         "wavelength 865 nm, Class 1 eye-safe per IEC/EN 60825-1:2014 (re-read "
         "2026-09-29). The Rev7 "
-        "sheet gives range as 170 m (80 percent target) and 90 m (10 percent), so "
-        "the stored 120 m max_range needs source; nominal_power 18 W sits in the "
-        "14-20 W band."
+        "sheet gives range as 170 m (80 percent target) and 90 m (10 percent); max_range "
+        "stores the 90 m figure. nominal_power 18 W sits in the 14-20 W band."
     ),
 )
 
@@ -859,28 +856,20 @@ KEYENCE_SZ_V32 = _ds(
     ),
 )
 
-HARMONIC_DRIVE_CSG = _ds(
-    "prov:harmonic-drive-csg",
-    "Harmonic Drive CSG-25-50-2UH product performance data",
-    "https://www.harmonicdrive.net/products/gear-units/gear-units/csg-2uh/csg-25-50-2uh",
-    verified="2026-09-20",
-    notes="Specific 50:1 gear unit: 51 N m L10 rated torque, 72 N m average limit, 127 N m repeated peak, and 242 N m momentary peak. Registry rotor inertia and electrical fields are teaching assumptions, not product specifications.",
-)
-
 UNITREE_M107_MOTOR = _ds(
     "prov:unitree-m107-motor",
     "Unitree M107 High Torque Joint Motor Technical Specifications",
     "https://www.unitree.com",
     verified="2026-09-18",
-    notes="Planetary/QDD joint motor providing 360 N*m peak torque used in humanoid hip and knee joints.",
+    notes="Planetary/QDD joint motor providing 360 N*m peak torque used in humanoid hip and knee joints; 1.9 kg. Rated torque, gear ratio, inertia, resistance, and current are MLSysIM estimates. The link is the maker's home page; we have no data sheet for this motor.",
 )
 
 TMOTOR_AK80_9 = _ds(
     "prov:tmotor-ak80-9",
     "T-Motor AK80-9 Dynamic Actuator Specifications",
-    "https://store.tmotor.com",
-    verified="2026-09-18",
-    notes="9:1 planetary quasi-direct-drive actuator for dynamic legged robotics.",
+    "https://www.cubemars.com/goods.php?id=982",
+    verified="2026-12-24",
+    notes="Product page: 9 N m rated, 18 N m peak, 22.3 A peak, 170 mOhm phase to phase, 485 g. 9:1 planetary quasi-direct-drive actuator for dynamic legged robotics.",
 )
 
 DYNAMIXEL_XM430 = _ds(
@@ -1015,7 +1004,7 @@ OPEN_X_EMBODIMENT_DATASET = _lit(
     "Open X-Embodiment Collaboration et al. (2023), Open X-Embodiment: Robotic Learning Datasets and RT-X Models",
     url="https://arxiv.org/abs/2310.08864",
     verified="2026-09-18",
-    notes="The paper reports 1M+ real robot trajectories across 22 embodiments and 527 skills; episodes stores that rounded lower bound. The release overview sheet (v1.0) lists 1,372,481 physical episodes; a chapter that needs the exact composition reads its Tier 2 CSV.",
+    notes="The paper reports 1M+ real robot trajectories across 22 embodiments and 527 skills; episodes stores that rounded lower bound. The release overview sheet (v1.0) lists 1,372,481 physical episodes. For the exact composition, see the Tier 2 CSV.",
 )
 
 DROID_DATASET = _lit(
@@ -1031,7 +1020,7 @@ BRIDGE_DATA_V2_DATASET = _lit(
     "Walke et al. (2023), BridgeData V2: A Dataset for Robot Learning at Scale, CoRL 2023",
     url="https://arxiv.org/abs/2308.12952",
     verified="2026-12-17",
-    notes="60,096 trajectories across 24 environments with a WidowX 250 (Abstract and Sec. 3). Title and arXiv id corrected 2026-12-17.",
+    notes="60,096 trajectories across 24 environments with a WidowX 250 (Abstract and Sec. 3).",
 )
 
 ALOHA_BIMANUAL_DATASET = _lit(
@@ -1222,11 +1211,11 @@ FLEET_EVOLUTION_HEURISTIC = Provenance(
     verified="2026-06-06",
 )
 
-CRITICAL_BATCH_SIZE_ESTIMATES = _lit(
+CRITICAL_BATCH_SIZE_ESTIMATES = _est(
     "prov:mccandlish-critical-batch-2018",
     "McCandlish et al. (2018), An Empirical Model of Large-Batch Training",
     url="https://arxiv.org/abs/1812.06162",
-    notes="Order-of-magnitude critical batch size anchors; model-specific entries are rounded for analytical examples.",
+    notes="Order-of-magnitude critical batch size anchors; the BERT, GPT-3, and default entries are MLSysIM estimates for analytical examples, not values from the paper.",
 )
 
 
@@ -1240,16 +1229,14 @@ CHINCHILLA = _lit(
     url="https://arxiv.org/abs/2203.15556",
 )
 
-# Added 2026-12-20 (pins-to-LEGO audit): Gopher's specification, read by more
-# than one chapter, moves from a plot CSV lookup into Models.Language.
+# Gopher specifications.
 RAE_GOPHER_2021 = _lit(
     "prov:rae-gopher-2021",
     "Rae et al. (2021), Scaling Language Models: Methods, Analysis & Insights from Training Gopher (Table 1: 280B parameters, 80 layers, 128 heads, key/value size 128, d_model 16,384; 300B training tokens)",
     url="https://arxiv.org/abs/2112.11446",
     verified="2026-12-20",
 )
-# Added 2026-12-20: the two-year transistor doubling cadence that several
-# chapters compare against, and the 3.4-month training-compute doubling.
+# Transistor counts double every two years and training compute every 3.4 months.
 MOORE_1975 = _lit(
     "prov:moore-1975",
     "Moore (1975), Progress in Digital Integrated Electronics, IEDM Technical Digest: revised the component-count doubling from yearly to about every two years",
@@ -1281,14 +1268,14 @@ POPE_INFERENCE = _lit(
 GPT2_TRAINING_COST_EST = _est(
     "prov:gpt2-training-cost-estimate",
     "Community estimate of GPT-2 (1.5B) cloud training cost in 2019 (~$50K)",
-    notes="Order-of-magnitude anchor for the training-vs-inference cost asymmetry; OpenAI did not disclose a figure. (Added 2026-06-07 when the cost moved out of a chapter-local literal.)",
+    notes="Order-of-magnitude anchor for the training-vs-inference cost asymmetry; OpenAI did not disclose a figure.",
 )
 
 GPT4_TRAINING_COST_EST = _est(
     "prov:gpt4-training-cost-estimate",
     "Industry-reported nine-figure estimate for GPT-4-class training (Altman: 'more than $100 million', Wired, 2023)",
     url="https://www.wired.com/story/openai-ceo-sam-altman-the-age-of-giant-ai-models-is-already-over/",
-    notes="Pedagogical anchor; OpenAI has not disclosed the exact training cost. (Added 2026-06-07 when the cost moved out of a chapter-local literal.)",
+    notes="Pedagogical anchor; OpenAI has not disclosed the exact training cost.",
 )
 
 MEGATRON_OVERLAP = _lit(
@@ -1322,7 +1309,7 @@ HGX_H100_EPYC_SYSTEM_SPEC = _ds(
     notes=(
         "High-density agent evaluation node: 8x H100 80GB SXM5 GPUs, Dual AMD EPYC 9654 "
         "processors (192 physical Zen 4 cores / 384 threads total), 1.5 TB DDR5-4800 RAM "
-        "across 24 memory channels (460 GB/s sustained read bandwidth), PCIe Gen5 NVMe arrays."
+        "across 24 memory channels (921.6 GB/s peak, both sockets), PCIe Gen5 NVMe arrays."
     ),
 )
 
@@ -1380,7 +1367,7 @@ INFINIBAND_GDR_GBS = Provenance(
     kind=ProvenanceKind.DERIVED,
     ref="InfiniBand GDR 1.6 Tb/s per port (IBTA roadmap, after XDR 800 Gb/s) → 200 GB/s",
     url="https://www.infinibandta.org/infiniband-roadmap/",
-    notes="Byte rate = line rate ÷ 8. Roadmap generation, not shipping. Added 2026-12-17; the entry was named GXDR and cited the XDR record.",
+    notes="Byte rate = line rate ÷ 8. Roadmap generation, not shipping.",
     verified="2026-12-17",
 )
 
@@ -1397,7 +1384,7 @@ ETHERNET_1P6T_GBS = Provenance(
     kind=ProvenanceKind.DERIVED,
     ref="IEEE Std 802.3dj-2026, 1.6 Tb/s Ethernet (8 x 200 Gb/s lanes) → 200 GB/s",
     url="https://standards.ieee.org/ieee/802.3dj/11067/",
-    notes="Byte rate = 1600 Gb/s ÷ 8. Added 2026-12-17; the entry had cited the 800 GbE record.",
+    notes="Byte rate = 1600 Gb/s ÷ 8.",
     verified="2026-12-17",
 )
 
@@ -1435,8 +1422,7 @@ EFFECTIVE_COLLECTIVE_ALPHA_RANGES = _est(
         "5 us, IB HDR 7 us, RoCE 10 us) models multi-hop end-to-end cluster fabric transit across "
         "leaf-spine-leaf switches, optics, and FEC. Ranges: NVLink 1-2 us, PCIe Gen5 2-5 us, IB NDR "
         "1-3 us, IB HDR 2-5 us, RoCE 100G 5-10 us. They bracket the single-value anchors AlphaNdr "
-        "(1.5 us) and AlphaRoce (5 us) from prov:fabric-latency-assumptions. Consolidated 2026-10-15 "
-        "from three identical hand-typed copies in book cells into this one source."
+        "(1.5 us) and AlphaRoce (5 us) from prov:fabric-latency-assumptions."
     ),
     verified="2026-10-15",
 )
@@ -1450,7 +1436,7 @@ SWITCH_OPTICS_REFERENCE = _conv(
 NVIDIA_QUANTUM2_QM97XX_SWITCH = _ds(
     "prov:nvidia-quantum2-qm97xx-switch",
     "NVIDIA QM97XX 1U NDR 400Gbps InfiniBand Switch Systems User Manual",
-    "https://docs.nvidia.com/networking/display/qm97x0um/introduction",
+    "https://networking-docs.nvidia.com/qm97x0hw/introduction",
     verified="2026-06-01",
     notes="QM9700/QM9701/QM9790-class switches: 64 NDR 400 Gb/s ports and 51.2 Tb/s aggregate bidirectional throughput.",
 )
@@ -1481,7 +1467,7 @@ OVERHEAD_BUDGETS = _conv(
 
 SCALING_EFFICIENCY_TIERS = _conv(
     "prov:scaling-efficiency-tiers",
-    "Book convention: small-job scaling efficiency (32 GPUs)",
+    "MLSysIM assumption: small-job scaling efficiency (32 GPUs)",
     notes="Only the 32-GPU tier; larger tiers are modeled (prov:scaling-efficiency-reference-job-modeled).",
 )
 
@@ -1511,7 +1497,7 @@ LPDDR5_6400_TIMINGS = _ds(
     "https://github.com/CMU-SAFARI/ramulator2/blob/main/python/ramulator/dram/lpddr5.py",
     verified="2026-09-29",
     notes=(
-        "Bank organization (added 2026-12-20): bank-group mode has 4 bank groups of 4 "
+        "Bank organization: bank-group mode has 4 bank groups of 4 "
         "banks, the 8-bank mode 8 banks (Synopsys, Key Features Designers Should Know "
         "About LPDDR5; Steiner et al. 2022, MEMSYS, doi 10.1145/3565053.3565062). "
         "Checked at ramulator2 main 72427a1bba (2026-09-02). BG mode, CKR 4:1: "
@@ -1530,9 +1516,9 @@ JEDEC_MEMORY_INTERFACE_WIDTHS = _conv(
     "prov:jedec-memory-interface-widths",
     "JEDEC JESD238 (HBM3) and JESD79-5 (DDR5) interface widths",
     notes=(
-        "Added 2026-10-20. HBM3: 1,024 data bits per stack in 16 channels of 64 bits. "
+        "HBM3: 1,024 data bits per stack in 16 channels of 64 bits. "
         "DDR5: 64 data bits per DIMM channel as two independent 32-bit subchannels. "
-        "Added 2026-10-20: the DDR5-4800 speed grade transfers 4,800 MT/s per pin."
+        "The DDR5-4800 speed grade transfers 4,800 MT/s per pin."
     ),
 )
 
@@ -1540,7 +1526,7 @@ HBM_GENERATION_INTERFACES = _conv(
     "prov:hbm-generation-interfaces",
     "HBM interface widths (JEDEC JESD235, JESD238, JESD270-4) and representative per-pin data rates",
     notes=(
-        "Added 2026-12-22. HBM1: 1,024 bits at 1 Gb/s, 128 GB/s per stack. HBM3E: 1,024 bits; "
+        "HBM1: 1,024 bits at 1 Gb/s, 128 GB/s per stack. HBM3E: 1,024 bits; "
         "the 9.2 Gb/s rate is the entry speed of shipping parts, not a JEDEC limit (Siemens "
         "HBM3E/HBM4 design guide, 2026: 9.2 to 9.8 Gb/s typical), about 1.2 TB/s per stack. "
         "HBM4 (JESD270-4, April 2025): 2,048 bits at up to 8 Gb/s, 2 TB/s per stack."
@@ -1589,7 +1575,7 @@ STORAGE_TRAINING_CORPUS_REFERENCE = _conv(
     "prov:storage-training-corpus-reference",
     "Reference 175B-model storage running example",
     notes=(
-        "Chapter-level storage scenario anchor: 1.5T training tokens, 3 TB compressed "
+        "Storage scenario: 1.5T training tokens, 3 TB compressed "
         "source corpus, 4-byte token IDs, and 14 bytes/parameter resumable mixed-precision "
         "Adam checkpoint storage (FP16 weights, FP32 master weights, and two FP32 moments)."
     ),
@@ -1695,7 +1681,7 @@ BARROSO_DATACENTER_ECONOMICS = _lit(
 H100_PURCHASE_PRICE_ANCHORS = _est(
     "prov:h100-purchase-price-anchors",
     "MLSysIM H100 purchase-price anchors (one GPU about $30,000; one eight-GPU DGX H100 node about $350,000)",
-    notes="Representative 2023-2024 street prices reported in industry press; NVIDIA publishes no list price. Split from the Barroso et al. (2018) record 2026-12-17 (SSOT audit L1-54/55): that book predates the H100 and supports the costing method, not these prices.",
+    notes="Representative 2023-2024 street prices reported in industry press; NVIDIA publishes no list price. Barroso et al. (2018) predates the H100 and supports the costing method, not these prices.",
     verified="2026-12-17",
 )
 
@@ -1730,7 +1716,7 @@ MFU_INFERENCE_BATCHED_LIT = _lit(
 
 PHYSICAL_AI_NUMBERS = _est(
     "prov:physical-ai-numbers",
-    "Physical AI systems rate hierarchy and engineering orders of magnitude (Volume IV)",
+    "Physical AI systems rate hierarchy and engineering orders of magnitude",
     notes=(
         "Standard multi-rate execution bands across deliberative intent (1-5 Hz), "
         "reactive chunk policy (10-50 Hz), safety permission path (1 kHz), and "
@@ -1795,10 +1781,10 @@ THERMAL_CONSTANTS_ELECTROMECHANICAL = _est(
 
 
 # ---------------------------------------------------------------------------
-# Drivetrain, drive bus, and arm-joint sources (added 2026-09-28, vol4 M6).
+# Drivetrain, drive bus, and arm-joint sources.
 # ---------------------------------------------------------------------------
 
-# Pilz PNOZ s4 safety relay (added 2026-10-20).
+# Pilz PNOZ s4 safety relay.
 PILZ_PNOZ_S4 = _ds(
     "prov:pilz-pnoz-s4",
     "Pilz GmbH & Co. KG, PNOZ s4 safety relay operating manual 1001742-EN-05, Technical details, Times",
@@ -1806,8 +1792,8 @@ PILZ_PNOZ_S4 = _ds(
     verified="2026-10-20",
     notes=(
         "Delay-on de-energisation with E-STOP: typ. 10 ms, max. 20 ms. Transcribed from the "
-        "Times table; the PDF fetch on entry (2026-10-20) timed out, so re-check against the "
-        "manual before citing elsewhere."
+        "Times table; the values require confirmation in the "
+        "manual."
     ),
 )
 
@@ -1880,7 +1866,7 @@ TQ_ROBODRIVE_ILM = _ds(
 
 HARMONIC_DRIVE_CSG_2UH_ENGINEERING = _ds(
     "prov:harmonic-drive-csg-2uh-engineering-data",
-    "Harmonic Drive AG, Engineering Data CSG-2UH Units (1019642, 12/2014), Table 10.2",
+    "Harmonic Drive AG, Engineering Data CSG-2UH Units (1019642, 12/2014), Tables 10.1 and 10.2",
     "https://innodrive.ru/upload/iblock/387/pv21y3bafuu4i675xna8v70s8naalpa2.pdf",
     verified="2026-09-28",
     notes=(
@@ -1888,7 +1874,10 @@ HARMONIC_DRIVE_CSG_2UH_ENGINEERING = _ds(
         "ratings match harmonicdrive.net's CSG-25-50-2UH product page. "
         "CSG-25-2UH, ratio 50: repeatable peak torque 127 N m, average torque 72 N m, "
         "rated torque 51 N m, momentary peak 242 N m; moment of inertia at the input "
-        "0.413e-4 kg m^2; 1.5 kg. Efficiency varies with load, speed, and temperature "
+        "0.413e-4 kg m^2; 1.5 kg. CSG-17-2UH, ratio 50: 44 N m repeatable peak, 21 N m "
+        "rated, 0.079e-4 kg m^2, 0.68 kg. CSG-20-2UH, ratio 100: 107 N m, 52 N m, "
+        "0.193e-4 kg m^2, 0.98 kg. A gear unit has no winding: the registry's "
+        "internal_resistance and max_current are teaching assumptions. Efficiency varies with load, speed, and temperature "
         "(Section 4.4)."
     ),
 )
@@ -1912,8 +1901,6 @@ FRANKA_CLASS_STRAIN_WAVE_JOINT = _est(
 
 
 # ---------------------------------------------------------------------------
-# 2026-09-28 additions (vol2 registry integration). Add-only: every record
-# below is new; no existing record above was changed.
 # ---------------------------------------------------------------------------
 _V = "2026-09-28"
 
@@ -1967,7 +1954,7 @@ DUBEY_LLAMA3_2024 = _lit(
         "required only three times."
     ),
 )
-# Added 2026-10-20: model-training lecture sources (LoRA memory, the Llama 3.1
+# Model-training lecture sources (LoRA memory, the Llama 3.1
 # model card's compute table, the OPT-175B logbook).
 DOSOVITSKIY_VIT_2021 = _lit(
     "prov:dosovitskiy-vit-2021",
@@ -2293,26 +2280,26 @@ MIDSCALE_TRAINING_CARBON_SCENARIO = _est(
 
 
 # ---------------------------------------------------------------------------
-# 2026-09-29 additions (scaling-efficiency tiers, registry-items-2). Add-only.
+# Scaling-efficiency tiers.
 # ---------------------------------------------------------------------------
 SCALING_EFFICIENCY_REFERENCE_JOB_MODELED = Provenance(
     id="prov:scaling-efficiency-reference-job-modeled",
     kind=ProvenanceKind.DERIVED,
     ref="MLSysIM DistributedModel sweep of Scenarios.DenseLLMPretrainingReference on Systems.Clusters.Training_1K_NDR",
     notes=(
-        "GPT-3 175B on DGX H100 + NDR InfiniBand (moved from HDR 2026-11-20 so the tiers match the 8,192-GPU "
-        "Frontier_8K step the chapters model); TP8 x PP8 (64-GPU replica); fixed global batch "
+        "GPT-3 175B on DGX H100 + NDR InfiniBand (matching the 8,192-GPU "
+        "Frontier_8K step); TP8 x PP8 (64-GPU replica); fixed global batch "
         "1,536 sequences (Brown et al. 2020 Table 2.1), one sequence per micro-batch, overlap_comm=True, "
         "efficiency=LocalComputeEfficiency 0.45, fp16. Including per-microbatch TP startup and TP fill/drain, "
         "the raw tiers are 0.8670 (256), 0.8113 (1,024), 0.5069 (8,192), "
-        "rounded to 2 dp. Same sweep as vol2 fig-fleet-orchestration-scaling-efficiency-curve. Published "
+        "rounded to 2 dp. Published "
         "strong-scaling retention is higher with larger batch and interleaved pipelines: MegaScale Table 2 "
         "is 0.90 from 256 to 1,024 and 0.93 from 3,072 to 12,288 GPUs."
     ),
     verified="2026-12-10",
 )
 
-# --- Accelerator life cycle (2026-10-13) ---
+# --- Accelerator life cycle ---
 GOOGLE_SEARCH_VOLUME_2025 = _lit(
     "prov:google-search-volume-2025",
     "Srinivasan (2025), AI, personalization and the future of shopping (Google, The Keyword, 3 March 2025)",
@@ -2321,7 +2308,7 @@ GOOGLE_SEARCH_VOLUME_2025 = _lit(
     notes="'We already see more than 5 trillion searches on Google annually.' Daily figure = 5e12 / 365, a lower bound.",
 )
 
-# --- Fleet scheduling scenarios (2026-10-15) ---
+# --- Fleet scheduling scenarios ---
 # Shared scenario anchors for the orchestration and performance-engineering
 # examples, registered so every reader computes from one source instead of
 # copying the values by hand.
@@ -2381,9 +2368,9 @@ FLEET_UTILIZATION_SNAPSHOT_SCENARIO = _est(
     verified="2026-10-15",
 )
 
-# --- Incident investigation reports (added 2026-10-20) ----------------------
+# --- Incident investigation reports ---
 
-# --- Agent task horizon (added 2026-10-20) -----------------------------------
+# --- Agent task horizon ---
 METR_TIME_HORIZON_V1_1 = _lit(
     "prov:metr-time-horizon-v1-1",
     "METR, Time Horizon v1.1 benchmark results; Kwa et al. (2025), Measuring AI Ability to "
@@ -2396,17 +2383,17 @@ METR_TIME_HORIZON_V1_1 = _lit(
     ),
 )
 
-# --- Model calls and agent trajectories (added 2026-10-20) -------------------
+# --- Model calls and agent trajectories ---
 
-# --- Collective communication (added 2026-10-20) ------------------------------
+# --- Collective communication ---
 
-# --- Silent degradation evidence (added 2026-10-20) --------------------------
+# --- Silent degradation evidence ---
 
-# --- Deployment-tier field figures (added 2026-10-20) ------------------------
-# --- Spaceflight anomaly inquiries (added 2026-10-20) -----------------------
-# --- Workload-aware cluster schedulers (added 2026-10-20) --------------------
+# --- Deployment-tier field figures ---
+# --- Spaceflight anomaly inquiries ---
+# --- Workload-aware cluster schedulers ---
 
-# --- Diabetic retinopathy screening and distribution shift (added 2026-10-20) ---
+# --- Diabetic retinopathy screening and distribution shift ---
 TORCHVISION_0_28_PARAMETER_COUNTS = Provenance(
     id="prov:torchvision-0-28-parameter-counts",
     kind=ProvenanceKind.DERIVED,
@@ -2414,18 +2401,18 @@ TORCHVISION_0_28_PARAMETER_COUNTS = Provenance(
     url="https://github.com/pytorch/vision",
     verified="2026-10-20",
     notes=("Counted by building each architecture without weights and summing p.numel() over its "
-           "parameters (slides/vol1/03_ml_lifecycle/images/data/count_params.py); default "
+           "parameters (count_params.py); default "
            "1000-class ImageNet heads."),
 )
 
-# --- Test-time compute results (added 2026-10-20) -----------------------------
+# --- Test-time compute results ---
 
 
-# --- Context engineering: long-context use, summaries, prefix caching (added 2026-10-20) ---
+# --- Context engineering: long-context use, summaries, prefix caching ---
 
-# --- Published vision-language-action systems (added 2026-10-20) ------------
+# --- Published vision-language-action systems ---
 
-# --- Data engineering: wake-word benchmarks, annotation times, Speech Commands (added 2026-10-20) ---
+# --- Data engineering: wake-word benchmarks, annotation times, Speech Commands ---
 SPEECH_COMMANDS_V2_CARD = _report(
     "prov:speech-commands-v002-hf-card",
     "Hugging Face dataset card google/speech_commands, config v0.02 (rev. 57ba463); Warden (2018), "
@@ -2435,7 +2422,7 @@ SPEECH_COMMANDS_V2_CARD = _report(
 )
 
 
-# --- Data delivery and drift: measured pipelines, files, and releases (added 2026-10-20) ---
+# --- Data delivery and drift: measured pipelines, files, and releases ---
 EVIDENTLY_DEFAULT_STATTESTS = Provenance(
     id="prov:evidently-default-stattests-v0-7-23",
     kind=ProvenanceKind.INDUSTRY_REPORT,
@@ -2447,7 +2434,7 @@ EVIDENTLY_DEFAULT_STATTESTS = Provenance(
           "Wasserstein distance above (drift when distance / reference sd >= 0.1).",
 )
 
-# Fleet efficiency (added 2026-10-20)
+# Fleet efficiency
 NSIGHT_TRACE_VOLUME_SCENARIO = _est(
     "prov:nsight-trace-volume-scenario",
     "Reference Nsight Systems trace volume per GPU for a short profiling window",
@@ -2456,21 +2443,21 @@ NSIGHT_TRACE_VOLUME_SCENARIO = _est(
     verified="2026-10-20",
 )
 
-# --- Retrieval from long-term memory: agents, poisoning, a tribunal record (added 2026-10-20) ---
+# --- Retrieval from long-term memory: agents, poisoning, a tribunal record ---
 
-# --- Robot demonstration data: dated systems, interventions, recorders (added 2026-10-20) ---
+# --- Robot demonstration data: dated systems, interventions, recorders ---
 
-# Agent sandboxes (added 2026-10-20)
-
-
-# --- On-device and federated learning results (added 2026-10-20) ---
-
-# --- Robot policy training: sim-to-real, parallel simulation, on-robot RL (added 2026-10-20) ---
-
-# --- Network architectures lecture and chapter (added 2026-10-20) ---
+# Agent sandboxes
 
 
-# --- ML operations at scale: platforms, data validation, outages, SLO alerting (added 2026-10-20) ---
+# --- On-device and federated learning results ---
+
+# --- Robot policy training: sim-to-real, parallel simulation, on-robot RL ---
+
+# --- Network architectures ---
+
+
+# --- ML operations at scale: platforms, data validation, outages, SLO alerting ---
 GOOGLE_SRE_SLO_ALERTING = Provenance(
     id="prov:google-sre-workbook-slo-alerting",
     kind=ProvenanceKind.INDUSTRY_REPORT,
@@ -2481,7 +2468,7 @@ GOOGLE_SRE_SLO_ALERTING = Provenance(
            "or 6 over 6 hours (5 percent); open a ticket on burn rate 1 over 3 days (10 percent)."),
 )
 
-# --- Network architectures, part 2: attention, decode, recommenders (added 2026-10-20) ---
+# --- Network architectures, part 2: attention, decode, recommenders ---
 CRITEO_KAGGLE_DATASET = _lit(
     "prov:criteo-kaggle-2014",
     "Criteo Display Advertising Challenge dataset (Kaggle, 2014), as used by Naumov et al. (2019), DLRM",
@@ -2490,17 +2477,17 @@ CRITEO_KAGGLE_DATASET = _lit(
     notes="Each example has 13 integer (dense) features and 26 categorical features.",
 )
 
-# ML compilers and fused kernels (added 2026-10-20)
+# ML compilers and fused kernels
 
-# Attacks on and defenses of learned systems (added 2026-10-20).
+# Attacks on and defenses of learned systems.
 
-# --- Robustness studies: physical attacks, FGSM, calibration, jailbreaks, backdoors (added 2026-10-20) ---
+# --- Robustness studies: physical attacks, FGSM, calibration, jailbreaks, backdoors ---
 # Values transcribed from the cited tables as the Robust AI lecture quotes them.
 
 
-# --- Closed-loop evaluation sources (added 2026-10-20) ---
+# --- Closed-loop evaluation sources ---
 
-# --- Sensor perception sources (added 2026-10-20) ---------------------------
+# --- Sensor perception sources ---
 KITTI_GEIGER_2013 = _lit(
     "prov:kitti-geiger-2013",
     "Geiger, Lenz, Stiller, and Urtasun, Vision meets Robotics: The KITTI Dataset, "
@@ -2512,7 +2499,7 @@ KITTI_GEIGER_2013 = _lit(
 )
 
 
-# --- Responsible AI sources (added 2026-10-20) -------------------------------
+# --- Responsible AI sources ---
 
 
 
@@ -2525,26 +2512,26 @@ KITTI_GEIGER_2013 = _lit(
 
 
 
-# --- Failure-recovery sources (added 2026-10-20) ----------------------------
+# --- Failure-recovery sources ---
 
 
 
 
 
 
-# --- Coordinating several agents (added 2026-10-20) ---
+# --- Coordinating several agents ---
 
 
 
-# --- Robot odometry, mapping, and tracking results (added 2026-10-20) ---
+# --- Robot odometry, mapping, and tracking results ---
 
 
 
-# --- Grounded intent sources (added 2026-10-20) ------------------------------
+# --- Grounded intent sources ---
 
-# --- Data selection: pruning, deduplication, echoing, and labels (added 2026-10-20) ---
+# --- Data selection: pruning, deduplication, echoing, and labels ---
 
-# --- Training footprints and lifecycle carbon (added 2026-10-20) -------------
+# --- Training footprints and lifecycle carbon ---
 LLAMA31_MODEL_CARD_EMISSIONS = _ds(
     "prov:llama31-model-card-emissions",
     "Meta, Llama 3.1 model card (meta-llama/llama-models, models/llama3_1/MODEL_CARD.md), "
@@ -2556,7 +2543,7 @@ LLAMA31_MODEL_CARD_EMISSIONS = _ds(
 )
 
 
-# --- Safety enforcement sources (added 2026-10-20) ---
+# --- Safety enforcement sources ---
 SICK_NANOSCAN3_CORE = _ds(
     "prov:sick-nanoscan3-nans3-caaz30aa1",
     "SICK nanoScan3 Core safety laser scanner, NANS3-CAAZ30AA1, product data sheet (2024-12-17)",
@@ -2570,12 +2557,12 @@ SICK_NANOSCAN3_CORE = _ds(
     ),
 )
 
-# --- Agent evaluation results (added 2026-10-20) --------------------------------
+# --- Agent evaluation results ---
 
 
 
 
-# Fitting a training step on one accelerator (added 2026-10-20)
+# Fitting a training step on one accelerator
 ACCELERATOR_ONCHIP_SRAM_RANGE = _est(
     "prov:accelerator-onchip-sram-range",
     "Modern datacenter GPU on-chip SRAM capacity and bandwidth envelope (NVIDIA H100 Architecture Whitepaper; Dao et al., 2022)",
@@ -2585,9 +2572,9 @@ ACCELERATOR_ONCHIP_SRAM_RANGE = _est(
     verified="2026-10-20",
 )
 
-# --- Model compression results (Literature.CompressionResults, added 2026-10-20) ---
+# --- Model compression results (Literature.CompressionResults) ---
 
-# --- Hardware acceleration: TPU energy update and H100 latency measurements (added 2026-10-20) ---
+# --- Hardware acceleration: TPU energy update and H100 latency measurements ---
 JOUPPI_TPUV4I_ISCA_2021 = _lit(
     "prov:jouppi-tpuv4i-isca-2021",
     "Jouppi et al. (2021), Ten Lessons From Three Generations Shaped Google's TPUv4i, ISCA 2021",
@@ -2597,33 +2584,33 @@ JOUPPI_TPUV4I_ISCA_2021 = _lit(
            "memory per 64-bit access, DDR3/4 DRAM (I/O only) 1,300 pJ at both nodes."),
 )
 
-# --- Shared-hardware interference and placement evidence (added 2026-10-20) --
+# --- Shared-hardware interference and placement evidence ---
 # Values as read from each source at the location named in the notes; the
 # section and figure locations follow the citations already carried by the
 # course material that quotes them.
 
-# --- Mapping a computation onto an accelerator (added 2026-10-20) ---
+# --- Mapping a computation onto an accelerator ---
 
-# --- Quantization (added 2026-10-20) ---
+# --- Quantization ---
 
-# --- Supervisory intervention: takeover studies, regulations, embedded crypto (added 2026-10-20) ---
+# --- Supervisory intervention: takeover studies, regulations, embedded crypto ---
 
-# --- Fault injection and attacks on robot proposers (added 2026-10-20) ---
+# --- Fault injection and attacks on robot proposers ---
 
-# --- Model serving on one machine (added 2026-10-20) --------------------------
+# --- Model serving on one machine ---
 
-# --- Reinforcement learning from verifiable rewards (added 2026-10-20) ---
+# --- Reinforcement learning from verifiable rewards ---
 
 
-# --- Responsible physical AI: penalties, per-group detection (added 2026-10-20) ---
+# --- Responsible physical AI: penalties, per-group detection ---
 
-# --- ML operations, part 1: Zillow Offers, ML outages, change-driven outages (added 2026-10-20) ---
+# --- ML operations, part 1: Zillow Offers, ML outages, change-driven outages ---
 
-# --- Benchmarking, deciding from measurements (added 2026-10-20) ---
+# --- Benchmarking, deciding from measurements ---
 
-# --- Serving a stream of tokens (added 2026-10-20) ----------------------------
+# --- Serving a stream of tokens ---
 
-# --- Engineering Physical AI: premises no sensor reports (added 2026-10-20) ---
+# --- Engineering Physical AI: premises no sensor reports ---
 SICK_DETEC4_SET_30_450 = _ds(
     "prov:sick-detec4-set-30-450",
     "SICK AG, deTec4 Set 30/450 safety light curtain, product data sheet (part no. 1103376, 2024-11-26)",
@@ -2638,17 +2625,17 @@ SICK_DETEC4_SET_30_450 = _ds(
 
 
 
-# --- ML operations, part 2: monitoring, alerting, retraining (added 2026-10-20) ---
+# --- ML operations, part 2: monitoring, alerting, retraining ---
 
-# --- Responsible engineering: carbon accounting and duties (added 2026-10-20) ---
+# --- Responsible engineering: carbon accounting and duties ---
 
-# --- Course-overview anchors: BLOOM's published run files, Alps, ChatGPT traffic (added 2026-10-20) ---
+# --- Course-overview anchors: BLOOM's published run files, Alps, ChatGPT traffic ---
 
-# --- SWE-bench Verified: task count and the public leaderboard (added 2026-10-20) ---
+# --- SWE-bench Verified: task count and the public leaderboard ---
 
-# --- Course-overview anchors: robot fleets and one mobile manipulator's datasheets (added 2026-10-20) ---
+# --- Course-overview anchors: robot fleets and one mobile manipulator's datasheets ---
 
-# --- Course-overview anchors: chat traffic, tokens per word, a restarted reactor (added 2026-10-20) ---
+# --- Course-overview anchors: chat traffic, tokens per word, a restarted reactor ---
 CHATGPT_DAILY_PROMPTS_2025 = _report(
     "prov:openai-axios-chatgpt-prompts-2025",
     "OpenAI to Axios (2025), ChatGPT users send 2.5 billion prompts a day, reported by TechCrunch, 21 July 2025",

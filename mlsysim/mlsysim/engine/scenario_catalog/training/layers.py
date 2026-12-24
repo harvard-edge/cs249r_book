@@ -14,7 +14,7 @@ from ....physics.layers import calc_resnet_bottleneck_macs as _resnet_macs
 _RESNET50_MACS = _resnet_macs()
 
 
-# --- Network architectures: dense, convolutional, and recurrent layers (added 2026-10-20) ---
+# --- Network architectures: dense, convolutional, and recurrent layers ---
 MnistMlpFirstLayer = _st.DenseLayerScenario(
     name="The first dense layer of the 784-128-64-10 MNIST multilayer perceptron",
     description="Flattened 28x28 digits to 128 hidden units; FP32 weights at batch one.",

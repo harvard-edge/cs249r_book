@@ -12,7 +12,7 @@ from ... import scenario_types as _st
 from ....core.units import DAYS_PER_MONTH as _DAYS_PER_MONTH
 
 
-# --- Responsible AI (added 2026-10-20) -------------------------------------
+# --- Responsible AI ---
 LoanScreeningTwoGroups = _st.GroupConfusionScenario(
     name="A loan-screening model scored on 100 applicants in each of two groups",
     description="Group A: 70 approved (40 repaid, 30 defaulted), 30 rejected (5 would repay); "

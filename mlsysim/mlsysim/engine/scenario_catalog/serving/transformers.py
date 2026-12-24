@@ -12,7 +12,7 @@ from ... import scenario_types as _st
 from ..serving.foundations import Llama2_70B_DecodeH100
 
 
-# --- Network architectures: attention, transformer blocks, decode, and recommenders (added 2026-10-20) ---
+# --- Network architectures: attention, transformer blocks, decode, and recommenders ---
 # GPT-2 XL is the running transformer; Llama 2 and Llama 3.1 shapes size
 # decode and the KV cache; DLRM-style tables carry the recommender.
 Gpt2SmallSixTokenQkvProjection = _st.PackedQkvProjectionScenario(

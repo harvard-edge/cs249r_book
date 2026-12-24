@@ -89,7 +89,7 @@ jobs:
       # their runtime extras alongside the development dependencies for CI.
       - name: 🐍 Install dependencies
         working-directory: mlsysim
-        run: pip install ".[dev,viz,labs]"
+        run: pip install ".[dev,viz,labs,opt]"
 
       - name: Set up Node for the VS Code Workbench
         uses: actions/setup-node@v6
@@ -107,13 +107,33 @@ jobs:
       - name: Check package lint and modeling documentation
         working-directory: mlsysim
         run: |
-          python -m ruff check mlsysim scripts
+          python -m ruff check mlsysim scripts tests
           python scripts/calibration_report.py --check
           python scripts/check_modeling_docs.py
 
       - name: 🧪 Run tests
         working-directory: mlsysim
-        run: pytest tests/ -v --tb=short
+        run: pytest tests/ -v -rs --tb=short
+
+      # Most users install the wheel alone. Build it, install it without extras in
+      # a clean environment, and use it from outside the source tree.
+      - name: 📦 Try the bare wheel
+        run: |
+          pip install build
+          python -m build --wheel --outdir "$RUNNER_TEMP/wheel" mlsysim
+          python -m venv "$RUNNER_TEMP/bare"
+          "$RUNNER_TEMP/bare/bin/pip" install "$RUNNER_TEMP"/wheel/*.whl
+          cp mlsysim/scripts/smoke_test.py mlsysim/examples/yaml/test_plan.yaml "$RUNNER_TEMP/"
+          cd "$RUNNER_TEMP" && bare/bin/python smoke_test.py test_plan.yaml
+
+      # The source archive ships the tests. A file they read but the archive leaves
+      # out would otherwise stop the release build (caught by hand on 2026-12-24).
+      - name: 📦 Test the unpacked source distribution
+        run: |
+          python -m build --sdist --outdir "$RUNNER_TEMP/sdist" mlsysim
+          tar -xzf "$RUNNER_TEMP"/sdist/*.tar.gz -C "$RUNNER_TEMP/sdist"
+          cd "$RUNNER_TEMP"/sdist/mlsysim-*/
+          MPLBACKEND=Agg python -m pytest tests -q
 
       # The paper's numbers are generated from mlsysim. Fail when a solver or
       # registry change leaves mlsysim/paper/generated/ stale; regenerate with

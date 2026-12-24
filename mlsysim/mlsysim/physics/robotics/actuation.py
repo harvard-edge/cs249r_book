@@ -1,4 +1,20 @@
-"""Joint mechanics, contact dynamics, and thermal/electrical actuation limits."""
+"""How a robot's motion loads its joints, compresses a contact, and draws on its power supply.
+
+Start with ``calc_contact_force``. A spring pushes harder as the tool presses farther into it.
+Which force estimate to use depends on what the motor does after contact.
+
+- If the motor holds speed, the yield deadline gives the time left before the force limit.
+- If a sensor trips, the tripwire calculation gives the force when the brake command starts.
+  The stiffness bound also counts travel while the arm slows down.
+- If the drive switches off, the arm still carries kinetic energy. The coasting calculation
+  includes compression already present at release. For an unloaded spring, start with
+  ``calc_transient_impact_force``, which also allows the other body to recoil.
+
+Away from contact, reflected inertia sets the torque needed to accelerate the rotor. The
+blend functions spread a command change over time. The pendulum and spill estimates describe
+limits set by gravity. The voltage functions explain how a motor current surge can slow
+logic on a shared supply.
+"""
 
 from __future__ import annotations
 
@@ -56,6 +72,10 @@ def calc_kinetic_energy(mass, velocity):
 def calc_reflected_inertia(gear_ratio: float, rotor_inertia):
     """Calculate reflected rotor inertia felt at the actuator output shaft.
 
+    The rotor spins faster than the joint by the gear ratio. Its kinetic energy grows with the
+    square of speed, so the inertia that stores the same energy at joint speed grows with the square
+    of the ratio.
+
     Parameters
     ----------
     gear_ratio : float
@@ -100,7 +120,10 @@ def calc_reflected_inertia(gear_ratio: float, rotor_inertia):
 
 
 def calc_seam_acceleration_torque_jump(gear_ratio: float, rotor_inertia, delta_accel):
-    """Calculate the impulsive torque spike at an actuator seam transition.
+    """Calculate the jump in joint torque needed to accelerate the rotor at a segment boundary.
+
+    Two motion segments can meet at the same position and speed yet demand different accelerations.
+    The motor must change torque at that instant to accelerate the rotor at the new rate.
 
     Parameters
     ----------
@@ -114,7 +137,7 @@ def calc_seam_acceleration_torque_jump(gear_ratio: float, rotor_inertia, delta_a
     Returns
     -------
     Quantity
-        Peak reaction torque spike in Newton-meters.
+        Change in output torque due to rotor inertia in Newton-meters.
 
     Notes
     -----
@@ -146,7 +169,8 @@ def calc_seam_acceleration_torque_jump(gear_ratio: float, rotor_inertia, delta_a
     --------
     >>> from mlsysim.physics.robotics.actuation import calc_seam_acceleration_torque_jump
     >>> from mlsysim.core.units import ureg
-    >>> calc_seam_acceleration_torque_jump(2, ureg('1 kg*m**2'), ureg('1 rad/s**2')).check('[force]*[length]')
+    >>> calc_seam_acceleration_torque_jump(2, ureg('1 kg*m**2'),
+    ...     ureg('1 rad/s**2')).check('[force]*[length]')
     True
     """
     validate_at_least(gear_ratio, 1.0, "gear_ratio")
@@ -166,6 +190,9 @@ def calc_inverted_pendulum_fall_time(
 ):
     """Calculate characteristic instability timescale or fall duration for an inverted pendulum.
 
+    As the body tips, gravity pulls it farther from upright. A longer pendulum tips more slowly
+    because its inertia grows faster with length than the torque from gravity.
+
     Parameters
     ----------
     effective_length : Quantity
@@ -173,9 +200,9 @@ def calc_inverted_pendulum_fall_time(
     gravity : Quantity, optional
         Gravitational acceleration g (defaults to 9.80665 m/s^2).
     theta_0 : Quantity or float, optional
-        Initial angular perturbation from vertical (e.g. radians or degrees).
+        Positive initial tilt from vertical. Supply both angles or neither.
     theta_fall : Quantity or float, optional
-        User-selected fall angle greater than theta_0; it is not a certified recovery threshold.
+        Fall angle above theta_0. Both bare angles use radians. Use quantities for degrees.
 
     Returns
     -------
@@ -186,12 +213,10 @@ def calc_inverted_pendulum_fall_time(
     -----
     Equation:
 
-    Models bipedal/humanoid balance dynamics under gravity. The linearized dynamics
-    d^2 theta / dt^2 = (g / L) * theta yield the characteristic natural timescale:
-        tau_0 = sqrt(L / g)
-
-    If initial perturbation theta_0 and fall threshold theta_fall are given:
-        t_fall = tau_0 * ln(2 * theta_fall / theta_0)
+    Near vertical, gravity makes angular acceleration proportional to tilt.
+    The equation ``d^2 theta / dt^2 = (g / L) * theta`` gives the growth time
+    ``tau_0 = sqrt(L / g)``. For a fall from rest to a much larger angle,
+    ``t_fall = tau_0 * ln(2 * theta_fall / theta_0)``.
 
     Assumptions: The pendulum has positive length and gravity. The optional fall estimate
     assumes a small initial angle, zero angular velocity, and a much larger final angle.
@@ -248,6 +273,9 @@ def calc_inverted_pendulum_fall_time(
 def calc_voltage_droop(current, internal_resistance):
     """Calculate DC bus voltage droop across internal battery and cable resistance.
 
+    A motor surge increases the voltage drop across wiring shared with the processor.
+    A regulator can hold the processor voltage steady until its input falls too low.
+
     Parameters
     ----------
     current : Quantity
@@ -290,7 +318,7 @@ def calc_voltage_droop(current, internal_resistance):
 
 
 def calc_contact_force(stiffness, displacement):
-    """Calculate linear Hookean elastic contact force upon unconstrained impact.
+    """Calculate elastic contact force at a given spring compression.
 
     Parameters
     ----------
@@ -333,6 +361,9 @@ def calc_contact_force(stiffness, displacement):
 def calc_contact_yield_deadline(yield_force, stiffness, approach_velocity):
     """Calculate the constant-speed contact deadline at a force threshold.
 
+    The tool compresses the contact by the distance it travels after touching it. At constant speed
+    the force rises steadily, and a stiffer surface leaves less time to react.
+
     Parameters
     ----------
     yield_force : Quantity
@@ -351,9 +382,9 @@ def calc_contact_yield_deadline(yield_force, stiffness, approach_velocity):
     -----
     Equation:
 
-    For an arm approaching a rigid fixture of stiffness k at constant velocity v,
-    contact force rises as F(t) = k * v * t. To prevent structural damage (F <= F_yield):
-        t_deadline = F_yield / (k * v)
+    At constant speed v, a spring of stiffness k develops force ``F(t) = k * v * t``.
+    It reaches the threshold at ``t_deadline = F_yield / (k * v)``. If the arm must stop
+    before then, allow for the distance it travels while braking.
 
     Assumptions: Positive approach speed stays constant while a positive linear stiffness
     accumulates force from zero.
@@ -385,6 +416,9 @@ def calc_contact_yield_deadline(yield_force, stiffness, approach_velocity):
 
 def calc_inductive_voltage_droop(loop_inductance, current_slew_rate):
     """Calculate inductive voltage drop during a current transient.
+
+    The magnetic field around the supply loop changes as current rises. A sharper rise demands more
+    voltage across the same inductance even when the final current is unchanged.
 
     Parameters
     ----------
@@ -435,6 +469,9 @@ def calc_alpha_power_gate_delay_stretch(
     alpha: float = 1.3,
 ):
     """Estimate CMOS gate delay stretch using the alpha-power approximation.
+
+    A lower supply reduces the charge a gate must move to switch. It also weakens the current that
+    moves that charge. Near threshold the current falls so quickly that switching takes longer.
 
     Parameters
     ----------
@@ -505,6 +542,9 @@ def calc_alpha_power_gate_delay_stretch(
 def calc_reduced_mass(mass_a, mass_b):
     """Calculate the two-body reduced mass of a collision.
 
+    The spring pushes the bodies in opposite directions. Both accelerations reduce their
+    closing speed, so the accelerations per unit force add.
+
     Parameters
     ----------
     mass_a : Quantity
@@ -555,6 +595,10 @@ def calc_reduced_mass(mass_a, mass_b):
 def calc_transient_impact_force(contact_velocity, effective_mass, contact_stiffness, human_mass=None):
     """Calculate peak unbraked transient impact force on an elastic body.
 
+    At maximum compression the bodies have stopped moving toward each other. The spring then holds
+    the energy of their relative motion. A body that can recoil takes some of the motion with it and
+    lowers the peak force.
+
     Parameters
     ----------
     contact_velocity : Quantity
@@ -577,7 +621,7 @@ def calc_transient_impact_force(contact_velocity, effective_mass, contact_stiffn
         F_peak = v * sqrt(k * m)
 
     With ``human_mass=None`` the robot-side ``effective_mass`` acts alone
-    (m = m_eff), the clamped (quasi-static) case in which the body part cannot
+    (m = m_eff), the clamped impact case in which the body part cannot
     recoil. With ``human_mass`` given, the free body part recoils and the
     two-body reduced mass acts: m = mu = (1/m_eff + 1/m_H)^-1.
 
@@ -617,6 +661,9 @@ def calc_transient_impact_force(contact_velocity, effective_mass, contact_stiffn
 
 def calc_transient_contact_speed_limit(force_limit, effective_mass, contact_stiffness, human_mass=None):
     """Calculate the highest contact speed whose transient peak force stays at a force limit.
+
+    A stiffer contact reaches the force limit with less compression. It can store less energy at
+    that force, so the bodies must approach more slowly.
 
     Parameters
     ----------
@@ -660,7 +707,8 @@ def calc_transient_contact_speed_limit(force_limit, effective_mass, contact_stif
     --------
     >>> from mlsysim.physics.robotics.actuation import calc_transient_contact_speed_limit
     >>> from mlsysim.core.units import ureg
-    >>> calc_transient_contact_speed_limit(ureg('1 N'), ureg('1 kg'), ureg('1 N/m')) == ureg('1 m/s')
+    >>> calc_transient_contact_speed_limit(ureg('1 N'), ureg('1 kg'),
+    ...     ureg('1 N/m')) == ureg('1 m/s')
     True
     """
     validate_positive(force_limit, "force_limit")
@@ -682,6 +730,9 @@ def calc_tripwire_contact_force_accumulation(
     loop_latency,
 ):
     """Calculate contact force at brake-command onset after a tripwire breach.
+
+    The sensor trips when the spring already carries a load. The tool keeps pressing during the
+    delay, so the extra compression adds force on top of that load.
 
     Parameters
     ----------
@@ -718,7 +769,8 @@ def calc_tripwire_contact_force_accumulation(
     --------
     >>> from mlsysim.physics.robotics.actuation import calc_tripwire_contact_force_accumulation
     >>> from mlsysim.core.units import ureg
-    >>> calc_tripwire_contact_force_accumulation(ureg('1 N'), ureg('1 N/m'), ureg('1 m/s'), ureg('1 s')) == ureg('2 N')
+    >>> calc_tripwire_contact_force_accumulation(ureg('1 N'), ureg('1 N/m'), ureg('1 m/s'),
+    ...     ureg('1 s')) == ureg('2 N')
     True
     """
     validate_positive(tripwire_force, "tripwire_force")
@@ -736,7 +788,10 @@ def calc_tripwire_contact_force_accumulation(
 
 
 def calc_quintic_blend_duration(delta_torque, max_allowable_jerk):
-    """Compute minimum blend duration for quintic polynomial trajectory to bound torque jerk.
+    """Compute the shortest quintic blend that limits the rate of change of torque.
+
+    The torque changes slowly near both ends of the blend and fastest in the middle. Sizing the
+    interval from the average rate alone would let the middle exceed the limit.
 
     Parameters
     ----------
@@ -753,7 +808,7 @@ def calc_quintic_blend_duration(delta_torque, max_allowable_jerk):
     Notes
     -----
     Equation:
-        tau_blend >= (1.875 * |Delta_tau|) / jerk_max
+        ``tau_blend >= 1.875 * abs(delta_torque) / torque_rate_limit``
 
     Assumptions: The torque command follows a fixed-endpoint quintic smoothstep; the positive
     rate limit is a torque rate, despite the legacy jerk parameter name.
@@ -783,6 +838,9 @@ def calc_quintic_blend_duration(delta_torque, max_allowable_jerk):
 def calc_quasistatic_spill_acceleration(inner_radius, freeboard, gravity=None):
     """Calculate the steady-tilt acceleration ceiling for an open vessel.
 
+    The surface rises on the side opposite the acceleration. In a wider cup the same slope lifts the
+    liquid farther at the rim.
+
     Parameters
     ----------
     inner_radius : Quantity
@@ -802,12 +860,11 @@ def calc_quasistatic_spill_acceleration(inner_radius, freeboard, gravity=None):
     Equation:
         tan(theta) = a / g ;  wall rise = R a / g ;  a_max = g h_f / R
 
-    Under steady acceleration the free surface settles perpendicular to the
-    effective gravity. Sloshing overshoots this steady tilt, so the bound is
-    necessary, not sufficient.
+    The surface settles perpendicular to effective gravity. A short pulse may end before
+    the liquid reaches this tilt, and sloshing can lift it higher.
 
-    Assumptions: A positive-radius open vessel has positive freeboard and reaches a steady free-
-    surface tilt under positive gravity.
+    Assumptions: An upright cylindrical cup accelerates horizontally under constant gravity.
+    The bottom stays covered, so the surface tilts about its original center height.
 
     Excludes: Transient slosh, viscosity, vessel shape details, and a sufficient no-spill
     guarantee.
@@ -825,7 +882,8 @@ def calc_quasistatic_spill_acceleration(inner_radius, freeboard, gravity=None):
     --------
     >>> from mlsysim.physics.robotics.actuation import calc_quasistatic_spill_acceleration
     >>> from mlsysim.core.units import ureg
-    >>> calc_quasistatic_spill_acceleration(ureg('1 m'), ureg('1 m'), ureg('1 m/s**2')) == ureg('1 m/s**2')
+    >>> calc_quasistatic_spill_acceleration(ureg('1 m'), ureg('1 m'),
+    ...     ureg('1 m/s**2')) == ureg('1 m/s**2')
     True
     """
     validate_positive(inner_radius, "inner_radius")
@@ -836,6 +894,9 @@ def calc_quasistatic_spill_acceleration(inner_radius, freeboard, gravity=None):
 
 def calc_smoothstep_blend_window(change, rate_limit):
     """Shortest window of a fixed-endpoint quintic smoothstep whose peak rate stays at a limit.
+
+    Stretching the transition in time reduces the slope everywhere in the same proportion. The
+    steepest point determines the shortest allowed window.
 
     Parameters
     ----------
@@ -852,13 +913,13 @@ def calc_smoothstep_blend_window(change, rate_limit):
     Notes
     -----
     Equation:
-        T >= 1.875 |Delta u| / rate_max
+        ``T >= 1.875 * abs(change) / rate_limit``
 
     The smoothstep alpha(s) = 10 s^3 - 15 s^4 + 6 s^5 has peak slope
     d alpha / ds = 30/16 = 1.875 at s = 1/2, so a change Delta u spread over T
     peaks at 1.875 Delta u / T. Unit-generic form of
     ``calc_quintic_blend_duration``: an acceleration change against a jerk
-    bound, or a torque change against a torque-rate ceiling (added 2026-10-20).
+    bound, or a torque change against a torque-rate ceiling.
 
     Assumptions: The change has units compatible with a positive rate limit times time; a
     quintic fixed-endpoint smoothstep is used.
@@ -883,7 +944,12 @@ def calc_smoothstep_blend_window(change, rate_limit):
 
 
 def calc_coasting_contact_peak_force(contact_velocity, effective_mass, contact_stiffness, preload_force):
-    """Calculate peak spring force after drive removal at a contact tripwire.
+    """Calculate peak spring force as the arm coasts after drive removal.
+
+    Use the speed and force when the drive stops doing work. If it keeps pushing after
+    detection, the force can rise before release. The moving arm continues to compress the
+    spring. Spring energy grows with the square of force, so the initial load and the motion
+    contribute to the squared peak force.
 
     Parameters
     ----------
@@ -905,11 +971,13 @@ def calc_coasting_contact_peak_force(contact_velocity, effective_mass, contact_s
     -----
     Equation:
 
-    Energy balance from the tripwire, where the spring already carries ``preload_force``:
-        F0^2 / (2k) + m v^2 / 2 = F_peak^2 / (2k)  =>  F_peak = sqrt(F0^2 + k m v^2)
+    At drive removal the spring already carries ``preload_force`` (F0). At peak compression,
+    the spring holds all the energy that the moving mass and spring shared at release.
+
+    ``F0^2 / (2k) + m v^2 / 2 = F_peak^2 / (2k)  =>  F_peak = sqrt(F0^2 + k m v^2)``
 
     With ``preload_force`` zero this is the unbraked transient force v sqrt(k m)
-    (``calc_transient_impact_force``). Added 2026-10-20.
+    (``calc_transient_impact_force``).
 
     Assumptions: After drive removal, a positive effective mass and approach speed compress a
     positive linear spring with a nonnegative preload magnitude.
@@ -925,7 +993,8 @@ def calc_coasting_contact_peak_force(contact_velocity, effective_mass, contact_s
     --------
     >>> from mlsysim.physics.robotics.actuation import calc_coasting_contact_peak_force
     >>> from mlsysim.core.units import ureg
-    >>> calc_coasting_contact_peak_force(ureg('1 m/s'), ureg('1 kg'), ureg('1 N/m'), ureg('0 N')) == ureg('1 N')
+    >>> calc_coasting_contact_peak_force(ureg('1 m/s'), ureg('1 kg'), ureg('1 N/m'),
+    ...     ureg('0 N')) == ureg('1 N')
     True
     """
     validate_positive(contact_velocity, "contact_velocity")
@@ -941,7 +1010,10 @@ def calc_coasting_contact_peak_force(contact_velocity, effective_mass, contact_s
 def calc_passive_compliance_stiffness_bound(
     force_limit, tripwire_force, detection_speed, response_latency, arm_deceleration
 ):
-    """Largest series stiffness that keeps a driven contact under a force limit after the tripwire.
+    """Largest series stiffness that keeps force within the limit after the tripwire.
+
+    The spring must absorb travel both before braking starts and while the arm slows down. A longer
+    stopping stroke requires a softer spring for the same remaining force allowance.
 
     Parameters
     ----------
@@ -966,12 +1038,10 @@ def calc_passive_compliance_stiffness_bound(
     -----
     Equation:
 
-    After the tripwire the arm keeps driving for the response latency, then stops at
-    ``arm_deceleration``; the stroke it drives is s = v t_r + v^2 / (2 a), and the force
-    rises by k s on top of the tripwire force:
-        F_trip + k s <= F_limit  <=>  k <= (F_limit - F_trip) / (v t_r + v^2 / (2 a))
+    The arm travels ``v t_r`` during the response delay and ``v^2 / (2 a)`` while braking
+    at constant deceleration a. Over the combined stroke s, the spring force rises by k s.
 
-    Returns (stiffness bound, driven stroke). Added 2026-10-20.
+    ``F_trip + k s <= F_limit  <=>  k <= (F_limit - F_trip) / (v t_r + v^2 / (2 a))``
 
     Assumptions: The arm keeps a positive speed during a nonnegative delay, then brakes at
     positive constant deceleration; a usable bound requires force_limit greater than
@@ -989,10 +1059,12 @@ def calc_passive_compliance_stiffness_bound(
     --------
     >>> from mlsysim.physics.robotics.actuation import calc_passive_compliance_stiffness_bound
     >>> from mlsysim.core.units import ureg
-    >>> calc_passive_compliance_stiffness_bound(ureg('10 N'), ureg('1 N'), ureg('1 m/s'), ureg('1 s'), ureg('1 m/s**2'))[0].check('[force]/[length]')
+    >>> calc_passive_compliance_stiffness_bound(ureg('10 N'), ureg('1 N'), ureg('1 m/s'),
+    ...     ureg('1 s'), ureg('1 m/s**2'))[0].check('[force]/[length]')
     True
     """
     validate_positive(detection_speed, "detection_speed")
+    validate_nonnegative(response_latency, "response_latency")
     validate_positive(arm_deceleration, "arm_deceleration")
     stroke = (detection_speed * response_latency + detection_speed**2 / (2 * arm_deceleration)).to(ureg.millimeter)
     k = ((force_limit - tripwire_force) / stroke).to(ureg.newton / ureg.meter)

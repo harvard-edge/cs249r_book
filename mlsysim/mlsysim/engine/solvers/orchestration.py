@@ -1,7 +1,8 @@
-"""Cluster orchestration and queueing solvers.
+"""How long a job waits for a cluster and how much time it loses if interrupted.
 
-Domain implementations behind ``mlsysim.solvers`` (the public import
-path, derived from ``engine.solvers.__init__``); kept per-domain so the logic stays reviewable.
+Start with OrchestrationModel for jobs that take turns using the entire fleet.
+PreemptionTaxModel prices a forced stop once a job is running. It takes the frequency of
+stops as input. The queue does not predict it.
 """
 
 from __future__ import annotations
@@ -15,21 +16,32 @@ from ..results import (
 from ...core.units import ureg, Q_
 from ...systems.types import Fleet
 from .base import ForwardModel
+from mlsysim.core._rounding import exceeds
 
 class OrchestrationModel(ForwardModel):
-    """
-    Analyzes Cluster Orchestration and Queueing (Little's Law).
+    """Mean wait and number of jobs in line for exclusive use of a cluster.
 
-    **Caveat:** This model uses a pedagogical M/D/1 queue (single server, deterministic
-    service) to establish macroscopic wait-time bounds for dedicated, monolithic cluster workloads.
-    For detailed multi-tenant job packing and preemption, a discrete-event M/G/c
-    scheduler simulation would be required.
+    **The question.** How long does a submitted job wait before it can start?
 
-    This model simulates the 'Wait Wall' in shared research clusters,
-    calculating job completion times and researcher wait times based on
-    cluster utilization and arrival rates.
+    **The tension.** Keeping the cluster busy leaves little room to absorb a burst of
+    submissions. Every job holds the fleet for the same time. A job arriving during a run
+    waits for the rest of that run and for every job ahead of it.
+
+    **The method.** Multiply the submission rate by the run time to get the offered load.
+    Poisson arrivals find a running job half finished on average when the fleet is busy. Jobs
+    already waiting add a full run each. By Little's law the mean number waiting equals the
+    arrival rate times the mean wait. Solving for that wait gives half a run times the ratio of
+    busy time to idle time.
+
+    **A worked case.** At 0.8 jobs per day with 1 day per run, the fleet is 80% busy. A job
+    waits 2 days on average before its run begins. The line averages 1.6 jobs, excluding the
+    running job.
+
+    **What it leaves out.** Long jobs can hold up many short ones. Using a common duration
+    hides that delay. Jobs that fit side by side also need a different queue model.
 
     Literature Source:
+
     1. Little (1961), "A Proof for the Queuing Formula: L = λW."
     2. Barroso et al. (2018), "The Datacenter as a Computer" (Cluster Mgmt).
     3. Jeon et al. (2019), "Analysis of Large-Scale Multi-Tenant GPU Clusters."
@@ -53,9 +65,9 @@ class OrchestrationModel(ForwardModel):
         Returns
         -------
         OrchestrationResult
-            Dimensionless utilization, mean waiting time in days, queue length in jobs, and
-            is_stable. Waiting time and queue length are infinite when utilization is at least
-            one.
+            Offered load (arrival rate divided by service rate), mean wait in days, mean number
+            waiting and a stability flag. Load can exceed one. At or above one the mean wait and
+            queue length are infinite.
 
         Notes
         -----
@@ -80,41 +92,45 @@ class OrchestrationModel(ForwardModel):
         >>> r.is_stable and r.avg_wait_time_days.m_as("day") == 0.5
         True
         """
-        # ρ = λ / μ  (Utilization)
-        # μ = 1 / avg_duration
 
         lambda_rate = arrival_rate_jobs_per_day
         mu_rate = 1.0 / avg_job_duration_days
 
         utilization = lambda_rate / mu_rate
 
-        # M/D/1 Queue approximation for wait time (Fixed duration jobs)
-        # T_wait = ρ / (2μ(1-ρ))  — half the M/M/1 wait, because deterministic
-        # service removes the service-time variance term.
+        # An arrival during a job sees half its duration left on average.
+        # The factor 1 / (1 - utilization) accounts for jobs already waiting.
         if utilization < 1.0:
             wait_time_days = utilization / (2 * mu_rate * (1 - utilization))
         else:
-            # ρ >= 1: arrivals outpace service; the queue grows without bound.
+            # Even at equality there is no spare capacity to clear a backlog.
             wait_time_days = float('inf')
 
         return OrchestrationResult(
             cluster_utilization=utilization,
             avg_wait_time_days=Q_(wait_time_days, ureg.day),
             avg_queue_length=utilization**2 / (2 * (1 - utilization)) if utilization < 1.0 else float('inf'),
-            is_stable=utilization < 1.0,
+            is_stable=exceeds(1.0, utilization),
         )
 
 
 
 class PreemptionTaxModel(ForwardModel):
-    """
-    The cost of forced preemptions to the job that is stopped.
+    """Time and device cost lost when the scheduler stops a running job.
 
-    One forced preemption discards the work since the last durable checkpoint
-    and then pays the cold-restart steps of the recovery budget: restart,
-    checkpoint reload, and warmup. There is no detection term, because the
-    scheduler itself stopped the job. A preempted job and a failed job
-    therefore pay the same relaunch.
+    **The question.** How much paid work does a job lose each time it gives up its devices?
+
+    **The method.** The job repeats the work since its last checkpoint. It also restarts its
+    processes, reads the saved state, and warms up. The scheduler knows when it stopped the
+    job, so there is no wait to detect a failure. Charge every device for the sum of these
+    times.
+
+    **A worked case.** With the Reliability.Recovery profile, a 1 GB checkpoint and 1 minute
+    of discarded work cost 6.00 minutes per stop. For 4 devices at $2 per device-hour that
+    comes to $0.80. At 1 stop per day this is also the daily cost.
+
+    A job that must wait for a new allocation can finish much later. The estimate leaves out
+    that wait and uses checkpoint write bandwidth to estimate reload time.
     """
     requires = ("recovery", "checkpoint_bytes")
     produces = PreemptionTaxResult
@@ -170,6 +186,7 @@ class PreemptionTaxModel(ForwardModel):
         True
         """
         restart = Q_(float(recovery.restart_time_s), ureg.second)
+        # The recovery profile uses checkpoint write bandwidth for reads too.
         reload = (checkpoint_bytes / Q_(float(recovery.checkpoint_write_bw_gbs), "GB/s")).to(ureg.second)
         warmup = Q_(float(recovery.warmup_time_s), ureg.second)
         relaunch = recovery.cold_restart_time(checkpoint_bytes, include_detection=False)

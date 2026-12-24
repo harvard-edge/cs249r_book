@@ -45,7 +45,7 @@ Scripts should not have to parse prose to know what went wrong.
 The CLI UX must accurately reflect the architectural rigor of the underlying engine.
 *   **The Design:** The CLI commands must explicitly map to the three tiers of the MLSysim engine. We do not mash everything into one command.
     *   `mlsysim eval ...` strictly calls `ForwardModel` components (Physics Engine). It can take direct flags or a full `mlsys.yaml` specification.
-    *   `mlsysim solve ...` strictly calls `BaseSolver` components (Math Engine).
+    *   `mlsysim eval` and `mlsysim serve` strictly call `BaseSolver` components (Math Engine).
     *   `mlsysim optimize ...` strictly calls `BaseOptimizer` components (Engineering Engine).
 *   **The Rationale:** The CLI help text reinforces MLSysIM's instructional goals: teaching users the difference between evaluating a state, algebraically inverting an equation, and searching a design space.
 

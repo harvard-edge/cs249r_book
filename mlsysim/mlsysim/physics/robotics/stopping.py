@@ -1,4 +1,16 @@
-"""Stopping envelopes, S-curve trajectories, and velocity bounds for Physical AI."""
+"""How much room a robot needs to stop and how fast it can enter that space.
+
+Start with ``calc_safe_stopping_distance``. The robot travels at cruise speed until the
+brakes respond. It then slows at a constant rate. ``calc_max_permitted_velocity`` works
+backward from the available space to the highest speed that fits.
+
+A motor takes time to build braking force. The smooth stop and S-curve functions describe
+that transition. The S-curve limits jerk, the rate at which acceleration changes. Use its
+speed limit when an obstacle can also move toward the robot during braking.
+
+The latch model converts a contact force limit into room to stop. The blend functions
+track how much of the stopping margin a controller spends as it eases into braking.
+"""
 
 from __future__ import annotations
 
@@ -7,6 +19,7 @@ import math
 from mlsysim.core.units import ureg
 from mlsysim.core._validation import validate_nonnegative, validate_positive
 from .actuation import calc_tripwire_contact_force_accumulation
+from mlsysim.core._rounding import at_most, ceil_count
 
 
 def calc_safe_stopping_distance(
@@ -17,6 +30,10 @@ def calc_safe_stopping_distance(
     physical_margin=None,
 ):
     """Calculate dynamic stopping distance under non-zero control latency.
+
+    During the delay, each extra second costs a full second of cruise travel. Once braking starts,
+    a faster robot takes longer to stop and travels faster throughout the stop. That makes braking
+    distance grow with speed squared.
 
     Parameters
     ----------
@@ -91,6 +108,9 @@ def calc_max_permitted_velocity(
 ):
     """Calculate the forward-velocity ceiling in the delayed stopping model.
 
+    Set aside the margins first. The remaining distance must cover both the delay and the stop.
+    Only the larger root of the resulting quadratic can describe forward motion.
+
     Parameters
     ----------
     d_clear : Quantity
@@ -113,11 +133,12 @@ def calc_max_permitted_velocity(
     -----
     Equation:
 
-    Solves the quadratic inequality:
-        v * tau + v^2 / (2 * a) <= D_clear - delta_loc - delta_margin
-    for the maximum non-negative velocity root:
-        v_max = -a * tau + sqrt((a * tau)^2 + 2 * a * D_eff)
-    where D_eff = D_clear - delta_loc - delta_margin. If D_eff <= 0, v_max = 0.
+    Subtract both margins from the clearance to get ``D_eff``. Reaction travel and
+    braking distance must satisfy ``v*tau + v^2/(2*a) <= D_eff``. For positive clearance
+    after margins, the larger root gives the speed limit ``sqrt((a*tau)^2 + 2*a*D_eff) - a*tau``.
+
+    The function returns zero if the margins use all the clearance or more. In the
+    latter case even a stationary robot violates the clearance requirement.
 
     Assumptions: Clearance is nonnegative; the delay and constant braking deceleration are
     positive. Margins consume clearance before solving.
@@ -167,6 +188,9 @@ def calc_max_permitted_velocity(
 
 def calc_c2_stop_suffix(entry_velocity, peak_deceleration):
     """Calculate the duration and distance of a C2-continuous stop from cruise.
+
+    C2 means position, speed, and acceleration stay continuous. Braking peaks halfway through, so
+    the average braking force is lower than if the brakes applied full force immediately.
 
     Parameters
     ----------
@@ -242,7 +266,8 @@ def _scurve_stop_si(v, a, j):
     """Duration (s) and distance (m) of a jerk-limited stop, SI magnitudes."""
     if v <= 0.0:
         return 0.0, 0.0
-    if v >= a * a / j:
+    # The ramps alone remove speed a * (a / j), the area under both triangles.
+    if at_most(a * a / j, v):
         # Trapezoidal acceleration: ramp to a in a/j, hold, ramp back to zero.
         t = v / a + a / j
     else:
@@ -266,6 +291,9 @@ def _scurve_si_inputs(entry_velocity, max_deceleration, max_jerk):
 def calc_scurve_stop_distance(entry_velocity, max_deceleration, max_jerk):
     """Distance of a jerk-limited S-curve stop entered from zero-acceleration cruise.
 
+    Jerk limits how quickly the brakes can build and release force. The ramps mirror each other,
+    so the average speed is half the entry speed even when the brakes never reach full force.
+
     Parameters
     ----------
     entry_velocity : Quantity
@@ -284,11 +312,10 @@ def calc_scurve_stop_distance(entry_velocity, max_deceleration, max_jerk):
     -----
     Equation:
 
-    The stop drives acceleration from zero to -a at the jerk limit j, holds
-    -a, and returns acceleration to zero at the jerk limit as velocity reaches
-    zero (trapezoidal acceleration, the "double S" velocity profile). The
-    profile is C2: position, velocity, and acceleration are continuous and
-    jerk is piecewise constant.
+    The brakes build and release force at the jerk limit. At high speed they hold the
+    deceleration limit between ramps. At low speed they start releasing before reaching
+    that limit. Position, velocity, and acceleration stay continuous (C2) while jerk
+    changes in steps. The distance in each regime is::
 
         if v >= a^2 / j:   d = (v / 2) * (v / a + a / j)
                              = v^2 / (2 a) + v * a / (2 j)
@@ -309,8 +336,7 @@ def calc_scurve_stop_distance(entry_velocity, max_deceleration, max_jerk):
     Biagiotti, L. and Melchiorri, C., Trajectory Planning for Automatic
     Machines and Robots, Springer (2008; DOI 10.1007/978-3-540-85629-0),
     ch. 3, trajectory with double S velocity profile, specialized here to a
-    stop from v to rest with zero boundary accelerations. Formula re-derived and
-    checked against a discretized minimum-distance linear program.
+    stop from v to rest with zero boundary accelerations.
 
     Derivation: Integrate symmetric jerk ramps with an optional constant-deceleration plateau;
     symmetry makes distance v T/2.
@@ -328,6 +354,10 @@ def calc_scurve_stop_distance(entry_velocity, max_deceleration, max_jerk):
 
 def calc_scurve_stop_time(entry_velocity, max_deceleration, max_jerk):
     """Duration of the jerk-limited S-curve stop of calc_scurve_stop_distance.
+
+    At high speed the brakes hold full force between ramps. At low speed the ramps alone remove
+    all the speed, and the controller must start releasing the brakes before they reach full
+    force.
 
     Parameters
     ----------
@@ -347,7 +377,7 @@ def calc_scurve_stop_time(entry_velocity, max_deceleration, max_jerk):
     -----
     Equation:
 
-    if v >= a^2 / j:   T = v / a + a / j
+        if v >= a^2 / j:   T = v / a + a / j
         else:              T = 2 * sqrt(v / j)
 
     Assumptions: The stop has the same nonnegative entry speed, positive limits, and zero
@@ -361,8 +391,10 @@ def calc_scurve_stop_time(entry_velocity, max_deceleration, max_jerk):
     Biagiotti and Melchiorri (2008), ch. 3, double S velocity profile;
     see calc_scurve_stop_distance.
 
-    Derivation: Sum the two jerk-ramp durations and the plateau, when present; otherwise solve
-    the triangular acceleration area for duration.
+    Derivation: The area under the deceleration curve is the speed lost. Each full ramp
+    lasts a/j and has average deceleration a/2. Together they remove a^2/j of speed.
+    Above that speed the brakes hold a for the difference divided by a. Below it, the
+    triangle has height j times its half-duration, so its area gives T = 2 sqrt(v/j).
 
     Examples
     --------
@@ -386,6 +418,10 @@ def calc_scurve_max_permitted_velocity(
 ):
     """Highest cruise speed whose delayed S-curve stop fits the clearance.
 
+    The robot coasts during the delay and slows during the stop. An approaching obstacle keeps
+    moving at its full speed throughout both intervals. If it can use up the clearance during the
+    delay alone, the function returns zero even though standing still may leave too little room.
+
     Parameters
     ----------
     d_clear : Quantity
@@ -393,20 +429,20 @@ def calc_scurve_max_permitted_velocity(
     total_latency : Quantity
         Pre-brake delay tau (e.g. ms).
     max_deceleration : Quantity
-        Stop limits a_max (m/s^2) and j_max (m/s^3).
+        Maximum braking deceleration in m/s^2.
     max_jerk : Quantity
-        Stop limits a_max (m/s^2) and j_max (m/s^3).
+        Maximum rate of change of acceleration in m/s^3.
     loc_margin : Quantity, optional
-        Localization bound and protective clearance subtracted from d_clear.
+        Distance reserved for position uncertainty.
     physical_margin : Quantity, optional
-        Localization bound and protective clearance subtracted from d_clear.
+        Required separation after stopping.
     approach_velocity : Quantity, optional
         Speed at which the obstacle closes during delay and stop (e.g. m/s).
 
     Returns
     -------
     Quantity
-        Speed ceiling in m/s (zero if the margins consume the clearance).
+        Speed ceiling in m/s. Zero can also mean that no speed fits.
 
     Notes
     -----
@@ -420,9 +456,12 @@ def calc_scurve_max_permitted_velocity(
     (calc_scurve_stop_distance, calc_scurve_stop_time) and v_h is an optional
     obstacle approach speed (zero for a static obstacle). The left side is
     continuous and monotonically increasing in v, so bisection finds the root.
-    Because d_S is not a single quadratic in v, no one closed form covers both
-    stop regimes; for v_h = 0 in the trapezoidal regime the result equals
-    calc_max_permitted_velocity with delay tau + a / (2 j).
+    The same search works across the transition between triangular and trapezoidal
+    braking. For a stationary obstacle in the trapezoidal regime,
+    ``calc_max_permitted_velocity`` gives the same limit with delay tau + a / (2 j).
+
+    The function returns zero when margins and obstacle travel during the delay use
+    all the clearance. If they exceed it, zero also signals that no speed fits.
 
     Assumptions: Clearance, delay, margins, and obstacle approach speed are nonnegative;
     deceleration and jerk limits are positive and the obstacle approaches at constant speed.
@@ -442,7 +481,8 @@ def calc_scurve_max_permitted_velocity(
     --------
     >>> from mlsysim.physics.robotics.stopping import calc_scurve_max_permitted_velocity
     >>> from mlsysim.core.units import ureg
-    >>> calc_scurve_max_permitted_velocity(ureg('0 m'), ureg('0 s'), ureg('1 m/s**2'), ureg('1 m/s**3')) == ureg('0 m/s')
+    >>> calc_scurve_max_permitted_velocity(ureg('0 m'), ureg('0 s'), ureg('1 m/s**2'),
+    ...     ureg('1 m/s**3')) == ureg('0 m/s')
     True
     """
     validate_nonnegative(d_clear, "d_clear")
@@ -486,6 +526,9 @@ def calc_scurve_max_permitted_velocity(
 def calc_scurve_rest_to_rest_time(distance, max_acceleration, max_jerk):
     """Calculate the duration of a jerk-limited rest-to-rest move with no cruise phase.
 
+    The robot reaches peak speed halfway through the move. On a short move it must start reducing
+    acceleration before reaching the acceleration limit so it can begin braking at the midpoint.
+
     Parameters
     ----------
     distance : Quantity
@@ -493,7 +536,7 @@ def calc_scurve_rest_to_rest_time(distance, max_acceleration, max_jerk):
     max_acceleration : Quantity
         Positive acceleration limit in distance-units per second squared.
     max_jerk : Quantity
-        Positive jerk bound in m/s^3.
+        Positive jerk limit in m/s^3 for linear motion or rad/s^3 for rotation.
 
     Returns
     -------
@@ -506,7 +549,8 @@ def calc_scurve_rest_to_rest_time(distance, max_acceleration, max_jerk):
 
     A symmetric double-S profile that accelerates, then immediately decelerates.
     With t_j = a/j and x the time from the start of the jerk ramp to the end of
-    the constant-acceleration plateau (peak speed ``a*x``):
+    the constant-acceleration plateau (peak speed ``a*x``), the two cases are below.
+    For a short move, tau is the duration of each equal jerk ramp.
 
         plateau reached (x >= t_j):  D = a * x * (x + t_j),  T = 2 (x + t_j)
         no plateau (D < 2 a^3 / j^2): D = 2 j tau^3,           T = 4 tau
@@ -531,7 +575,8 @@ def calc_scurve_rest_to_rest_time(distance, max_acceleration, max_jerk):
     --------
     >>> from mlsysim.physics.robotics.stopping import calc_scurve_rest_to_rest_time
     >>> from mlsysim.core.units import ureg
-    >>> calc_scurve_rest_to_rest_time(ureg('1 m'), ureg('1 m/s**2'), ureg('1 m/s**3'))['duration'].check('[time]')
+    >>> calc_scurve_rest_to_rest_time(ureg('1 m'), ureg('1 m/s**2'),
+    ...     ureg('1 m/s**3'))['duration'].check('[time]')
     True
     """
     validate_positive(distance, "distance")
@@ -544,9 +589,10 @@ def calc_scurve_rest_to_rest_time(distance, max_acceleration, max_jerk):
     a = max_acceleration.to(d_unit / t_unit**2).magnitude
     j = max_jerk.to(d_unit / t_unit**3).magnitude
 
+    # Try a full ramp first. The plateau lasts x - t_j, so x below t_j rules it out.
     t_j = a / j
     x = (-t_j + math.sqrt(t_j**2 + 4 * d / a)) / 2
-    if x >= t_j:
+    if at_most(t_j, x):
         duration = 2 * (x + t_j)
         v_peak = a * x
         plateau = True
@@ -573,6 +619,9 @@ def calc_latch_contact_stopping_profile(
 ):
     """Calculate force rise and required braking after latch contact.
 
+    The latch keeps compressing after the force sensor trips. Each moment spent waiting for the
+    brakes leaves less spring travel to absorb the same approach speed.
+
     Parameters
     ----------
     approach_velocity : Quantity, optional
@@ -594,17 +643,19 @@ def calc_latch_contact_stopping_profile(
     Returns
     -------
     dict
+
         - "f_at_brake_onset": Contact force at physical brake onset (Quantity in N).
         - "x_remaining": Remaining allowable displacement (Quantity in mm).
         - "a_arm_needed": Required arm deceleration to honor force limit (Quantity in m/s^2).
         - "t_arm_stop": Arm stopping duration (Quantity in ms).
-        - "df_dt": Force rate of rise during contact (Quantity in N/s).
+        - "df_dt": Force rise rate at the approach speed before braking (Quantity in N/s).
 
     Notes
     -----
     Equation:
 
     When a robot manipulator contacts a compliant latch or strike plate:
+
     1. Force accumulation rate: df/dt = k_latch * v_approach
     2. Contact force at physical brake onset (tripwire force + accumulation during response time):
        f_onset = f_tripwire + k_latch * v_approach * t_response
@@ -630,7 +681,8 @@ def calc_latch_contact_stopping_profile(
     --------
     >>> from mlsysim.physics.robotics.stopping import calc_latch_contact_stopping_profile
     >>> from mlsysim.core.units import ureg
-    >>> calc_latch_contact_stopping_profile(ureg('1 m/s'), ureg('1 N'), ureg('1 N/m'), ureg('1 s'), ureg('10 N'))['a_arm_needed'].check('[length]/[time]**2')
+    >>> calc_latch_contact_stopping_profile(ureg('1 m/s'), ureg('1 N'), ureg('1 N/m'),
+    ...     ureg('1 s'), ureg('10 N'))['a_arm_needed'].check('[length]/[time]**2')
     True
     """
     if scenario is not None:
@@ -668,7 +720,7 @@ def calc_latch_contact_stopping_profile(
 
     df_dt = (k * v).to(ureg.newton / ureg.second)
     f_cmd = calc_tripwire_contact_force_accumulation(f_trip, k, v, t_resp).to(ureg.newton)
-    if f_cmd >= f_lim:
+    if at_most(f_lim, f_cmd):
         raise ValueError(f"Brake onset force {f_cmd} already exceeds or meets limit {f_lim}")
 
     x_rem = ((f_lim - f_cmd) / k).to(ureg.millimeter)
@@ -685,11 +737,11 @@ def calc_latch_contact_stopping_profile(
     }
 
 
-# --- Elementary stopping budget terms (added 2026-10-20) --------------------
-
-
 def calc_stopping_crossover_speed(total_latency, max_deceleration):
     """Speed at which travel during the pre-brake delay equals braking travel.
+
+    Delay travel grows in proportion to speed. Braking travel grows faster because increasing the
+    speed also extends the time spent braking.
 
     Parameters
     ----------
@@ -781,6 +833,9 @@ def calc_braking_time(velocity, max_deceleration):
 def calc_travel_between_speeds(start_velocity, end_velocity, duration):
     """Distance covered while speed changes uniformly between two recorded values.
 
+    With a uniform change in speed, the average of the endpoint speeds is also the average over
+    the whole interval.
+
     Parameters
     ----------
     start_velocity : Quantity
@@ -831,7 +886,11 @@ def calc_travel_between_speeds(start_velocity, end_velocity, duration):
 
 
 def calc_smoothstep_braking_blend(entry_velocity, deceleration, window):
-    """Exit speed and travel of a fixed-endpoint smoothstep blend from cruise into braking.
+    """Final velocity and displacement as a smoothstep blends cruise into braking.
+
+    The brakes build force gradually across the window. Braking late removes speed but saves
+    little distance because the robot has already covered most of the window at close to cruise
+    speed.
 
     Parameters
     ----------
@@ -845,7 +904,7 @@ def calc_smoothstep_braking_blend(entry_velocity, deceleration, window):
     Returns
     -------
     dict
-        ``exit_speed`` (m/s) and ``travel`` (m).
+        ``exit_speed`` is signed velocity (m/s) and ``travel`` is signed displacement (m).
 
     Notes
     -----
@@ -855,15 +914,14 @@ def calc_smoothstep_braking_blend(entry_velocity, deceleration, window):
         d_blend = v0 T - a_b T^2 / 7     (the integral of (1 - s) alpha over [0, 1] is 1/7)
 
     The quintic smoothstep has zero first and second derivatives at both ends,
-    so the commanded deceleration rises from zero to a_b with continuous jerk
-    (added 2026-10-20).
+    so the commanded deceleration rises from zero to a_b with continuous jerk.
 
     Assumptions: Entry speed is nonnegative; positive deceleration rises through a quintic
     smoothstep over a positive window. The intended regime avoids reversing before the window
     ends.
 
-    Excludes: A zero-speed clamp and subsequent stop. An overlong window can return a negative
-    exit speed.
+    Excludes: A stop at zero velocity. A long window lets the robot reverse and can
+    even give negative displacement.
 
     References
     ----------
@@ -874,7 +932,8 @@ def calc_smoothstep_braking_blend(entry_velocity, deceleration, window):
     --------
     >>> from mlsysim.physics.robotics.stopping import calc_smoothstep_braking_blend
     >>> from mlsysim.core.units import ureg
-    >>> calc_smoothstep_braking_blend(ureg('1 m/s'), ureg('1 m/s**2'), ureg('1 s'))['exit_speed'].check('[length]/[time]')
+    >>> calc_smoothstep_braking_blend(ureg('1 m/s'), ureg('1 m/s**2'),
+    ...     ureg('1 s'))['exit_speed'].check('[length]/[time]')
     True
     """
     validate_nonnegative(entry_velocity, "entry_velocity")
@@ -886,7 +945,11 @@ def calc_smoothstep_braking_blend(entry_velocity, deceleration, window):
 
 
 def calc_blend_reserve_use(entry_velocity, deceleration, max_jerk, window, tick):
-    """Largest growth, over a smoothstep blend's ticks, of travel plus the resident stop.
+    """Largest growth, over a smoothstep blend's ticks, of travel plus the backup stop.
+
+    At each tick, imagine starting the backup stop (the resident stop). Add the distance
+    already traveled to the distance that stop would take from the current speed. The largest
+    increase over stopping at the start estimates the extra clearance needed at those ticks.
 
     Parameters
     ----------
@@ -919,12 +982,13 @@ def calc_blend_reserve_use(entry_velocity, deceleration, max_jerk, window, tick)
         use = max_i [ x(u_i) + d_S(v(u_i)) ] - d_S(v0)
 
     where d_S is the resident jerk-limited stop (``calc_scurve_stop_distance``).
-    The resident stop from each blended speed is charged from zero
-    acceleration, which overstates it while the blend is already decelerating,
-    so the bound is conservative (added 2026-10-20).
+    At each tick the backup stop starts at the current speed but assumes zero acceleration.
+    If the robot is already braking, it may have too little speed left to release the brakes
+    within the jerk limit without reversing. The calculation skips that check. Once the
+    blend reaches zero speed, later ticks use the same stopping point.
 
     Assumptions: Positive window and tick define a finite permission grid; positive deceleration
-    and jerk define the resident stop, and blended speed stays nonnegative.
+    and jerk define the resident stop. Travel ends when the robot first comes to rest.
 
     Excludes: Between-tick maxima, acceleration-aware resident stopping, tracking error, and
     safety certification.
@@ -938,7 +1002,8 @@ def calc_blend_reserve_use(entry_velocity, deceleration, max_jerk, window, tick)
     --------
     >>> from mlsysim.physics.robotics.stopping import calc_blend_reserve_use
     >>> from mlsysim.core.units import ureg
-    >>> calc_blend_reserve_use(ureg('1 m/s'), ureg('1 m/s**2'), ureg('1 m/s**3'), ureg('0.1 s'), ureg('0.01 s')).check('[length]')
+    >>> calc_blend_reserve_use(ureg('1 m/s'), ureg('1 m/s**2'), ureg('1 m/s**3'), ureg('0.1 s'),
+    ...     ureg('0.01 s')).check('[length]')
     True
     """
     validate_positive(window, "window")
@@ -950,6 +1015,7 @@ def calc_blend_reserve_use(entry_velocity, deceleration, max_jerk, window, tick)
 
     u_stop = None
     x_stop = None
+    # If the full blend would reverse motion, find the first zero of v(u) by bisection.
     if a1_stop < 0.5:
         lo, hi = 0.0, 1.0
         for _ in range(60):
@@ -962,7 +1028,7 @@ def calc_blend_reserve_use(entry_velocity, deceleration, max_jerk, window, tick)
         a2_stop = u_stop**7 / 7.0 - u_stop**6 / 2.0 + u_stop**5 / 2.0
         x_stop = (v0 * window * u_stop - deceleration * window**2 * a2_stop).to(ureg.meter)
 
-    n = math.ceil((window / tick).to("").magnitude - 1e-9)
+    n = ceil_count((window / tick).to("").magnitude)
     worst = 0.0
     for i in range(n + 1):
         u = min((i * tick / window).to("").magnitude, 1.0)

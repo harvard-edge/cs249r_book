@@ -1,6 +1,6 @@
 ---
 title: "API stability"
-subtitle: "Public interfaces and numerical reproducibility in the 0.3 series."
+subtitle: "Public interfaces and numerical reproducibility in the 0.4 series."
 ---
 
 A calculation that must reproduce a published result needs an exact package
@@ -12,11 +12,11 @@ can change an estimate.
 
 | Series | Scope |
 | --- | --- |
-| `0.3.x` | Compatible interfaces, registry additions, and corrections to models and data. |
-| `0.4.0` and later minor releases before 1.0 | Public interfaces may change. Each release documents changes in its changelog. |
+| `0.4.x` | Compatible interfaces, registry additions, and corrections to models and data. |
+| `0.5.0` and later minor releases before 1.0 | Public interfaces may change. Each release documents changes in its changelog. |
 | `1.0.0` and later | Breaking changes to stable interfaces require a major version change under [Semantic Versioning](https://semver.org/). |
 
-## Stable interfaces in the 0.3 series
+## Stable interfaces in the 0.4 series
 
 ### Core Engine
 
@@ -53,7 +53,7 @@ from mlsysim import (
     Systems,
 )
 
-gpu = Hardware.Cloud.H100            # All current entries in 0.3.x are stable
+gpu = Hardware.Cloud.H100            # All current entries in 0.4.x are stable
 gpu = Hardware.Cloud.A100
 gpu = Hardware.Edge.JetsonOrinNX
 model = Models.Language.Llama3_70B
@@ -62,7 +62,7 @@ model = Models.Language.GPT2
 
 New entries may be *added* in patch releases across these registries
 (plus `Literature` and `ReferenceStats`), but existing canonical entries will not be
-removed or renamed within `0.3.x`.
+removed or renamed within `0.4.x`.
 
 ### Registry paths
 
@@ -129,10 +129,10 @@ engine use this registry.
 
 ---
 
-## Experimental API (may change in v0.4.0)
+## Experimental API (may change in v0.5.0)
 
 These interfaces work today and are covered by the test suite, but may evolve in
-minor releases (`0.4.0`). Pin to `mlsysim ~= 0.3.0` (or `== 0.3.3` for exact value
+minor releases (`0.5.0`). Pin to `mlsysim ~= 0.4.0` (or `== 0.4.0` for exact value
 reproducibility) when building automated grading or CI pipelines against them.
 
 ### Individual Solver Classes
@@ -162,40 +162,41 @@ The `is_training` flag on `Engine.solve()` may be complemented or replaced by de
 
 Use `Pipeline.register_callback` to observe the stages in a pipeline. The
 `on_stage_end` callback receives `stage_name` and `result` as keyword arguments.
-Callback signatures may change in `0.4.0`.
+Callback signatures may change in `0.5.0`.
 
 ### Design Space Exploration (DSE) API
 
 The `DSE`, `SynthesisSolver`, and `SensitivitySolver` search/sweep APIs are
-actively expanding; parameter names and result schemas may evolve in `0.4.0`.
+actively expanding; parameter names and result schemas may evolve in `0.5.0`.
 
 ### CLI Commands and Flags
 
 `mlsysim` CLI command names, subcommands, and flags may gain options or refine output
 tables across minor releases. Shell scripts that parse CLI output should pass `--output json`
-and pin to `~= 0.3.0`.
+and pin to `~= 0.4.0`.
 
 ### Solver-Specific Result Fields
 
 Fields on specialized result types (`DistributedResult`, `ServingResult`, etc.)
 beyond the six core `PerformanceProfile` fields listed above may be extended or
-reorganized in `0.4.0`.
+reorganized in `0.5.0`.
 
 ---
 
-## Deprecated (scheduled for removal in v0.4.0)
+## Deprecated (scheduled for removal in v0.5.0)
 
-Interfaces listed here still work in `0.3.x` with deprecation warnings and are
+Names listed here still work in `0.4.x` and are
 scheduled for removal in the next minor release.
 
-No public import path is deprecated in `0.3.3`. Deprecations will be listed here
-and in the changelog before `0.4.0`.
+| Deprecated name | Use instead |
+|---|---|
+| `Systems.Fabrics.InfiniBand_GXDR` | `Systems.Fabrics.InfiniBand_GDR` |
 
 ---
 
 ## How to Protect Downstream Code
 
-1. **Pin the dependency:** `mlsysim ~= 0.3.0` (allows `0.3.x` patches, blocks `0.4.0`), or `mlsysim == 0.3.3` in course autograders that assert exact numerical outputs.
+1. **Pin the dependency:** `mlsysim ~= 0.4.0` (allows `0.4.x` patches, blocks `0.5.0`), or `mlsysim == 0.4.0` in course autograders that assert exact numerical outputs.
 2. **Use `Engine.solve()` as the primary single-node interface.** It is the most stable entry point.
 3. **Import domain solvers from `mlsysim.solvers`.** Keep solver imports explicit.
 4. **Run with warnings enabled** (`python3 -W default`) to catch deprecation notices early.

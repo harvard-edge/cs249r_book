@@ -11,7 +11,7 @@ from ....infrastructure.registry import Infrastructure as _Infrastructure
 from ... import scenario_types as _st
 
 
-# --- Trajectory curation: triage, splits, admission, denominators, staging (added 2026-10-20) ---
+# --- Trajectory curation: triage, splits, admission, denominators, staging ---
 RepairAgentFailureTriage = _st.FailureTriageScenario(
     name="A maintenance agent's month of failures, triaged by counterfactual probes",
     description="50,000 trajectories at 6 percent failing; probes attribute 70 percent to a tool schema that "

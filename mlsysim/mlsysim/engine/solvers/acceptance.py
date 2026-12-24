@@ -1,13 +1,12 @@
-"""Agent evaluation solvers: what a set of graded trials supports about a configuration.
+"""How much evidence a set of graded tasks gives for choosing a configuration.
 
-Domain implementations behind ``mlsysim.solvers`` (added 2026-10-20). Each
-model is arithmetic on stated trial counts, verdicts, and costs: Wald and
-Wilson binomial intervals; the task counts a precision or detection target
-needs; a paired candidate-against-baseline comparison (Newcombe's method 10,
-McNemar's exact test, and the variance pairing removes); repeated runs of one
-task against new tasks; and batch versus sequential selection under one
-candidate cap. Repeated-run consistency over ``k`` recurrences is horizon
-compounding (``HorizonCompoundingModel``).
+Read ``BinomialIntervalsModel`` first to see how uncertain a pass rate is. Use
+``ProportionPlanningModel`` to budget independent trials or ``PairedComparisonModel`` when
+both configurations attempt the same tasks.
+
+The unit of a trial matters. ``TaskMixConsistencyModel`` shows what changes when a task
+repeats. ``CappedSelectionCostModel`` charges the cost of failed candidates to the tasks that
+pass.
 """
 
 from __future__ import annotations
@@ -37,6 +36,7 @@ from ...physics.statistics import (
     calc_wilson_interval,
 )
 from .base import ForwardModel
+from mlsysim.core._rounding import ceil_count, exceeds
 
 
 def z_for_confidence(confidence: float) -> float:
@@ -75,12 +75,17 @@ def z_for_confidence(confidence: float) -> float:
 
 class BinomialIntervalsModel(ForwardModel):
     """
-    Wald and Wilson intervals for several success counts out of ``trials``.
+    Wald and Wilson confidence intervals for a pass rate.
 
-    Wald collapses to zero width at ``x = 0`` and leaves [0, 1] near the
-    boundaries; Wilson keeps a nonzero width and stays inside, and the two
-    nearly coincide near one half. The Wilson upper limit at ``x = 0`` is
-    ``z^2 / (n + z^2)``.
+    How much can we infer when no trial succeeds? Wald estimates the noise from the observed rate,
+    so an unbroken string of failures gives zero width. Wilson tries each possible underlying
+    rate and uses that rate to estimate the noise. It keeps the rates for which the observed
+    count falls within the expected range.
+
+    **A worked case.** With no successes in 100 trials, both Wald limits are zero. At the
+    default confidence level, Wilson still allows a pass rate as high as 3.70%. Both methods
+    assume independent trials with a common rate. Repeated attempts on the same difficult
+    task may tell you much less about performance on fresh tasks.
     """
 
     requires = ()
@@ -105,16 +110,20 @@ class BinomialIntervalsModel(ForwardModel):
 
         See Also
         --------
-        mlsysim.physics.statistics.calc_wald_interval : Uncorrected normal interval for a binomial rate.
-        mlsysim.physics.statistics.calc_wilson_interval : Score interval that handles boundary success counts.
+        mlsysim.physics.statistics.calc_wald_interval
+            Uncorrected normal interval for a binomial rate.
+        mlsysim.physics.statistics.calc_wilson_interval
+            Score interval that handles boundary success counts.
 
         Notes
         -----
-        Equation: Wald uses p +/- z sqrt(p(1-p)/n); Wilson inverts the binomial score test. The normal quantile z is shared by both.
+        Equation: Wald uses p +/- z sqrt(p(1-p)/n); Wilson inverts the binomial score test. The
+        normal quantile z is shared by both.
 
         Assumptions: Each count represents independent trials with a common success probability.
 
-        Excludes: Repeated-task dependence, multiple-comparison correction, and exact coverage guarantees for the Wald approximation.
+        Excludes: Repeated-task dependence, multiple-comparison correction, and exact coverage
+        guarantees for the Wald approximation.
 
         References
         ----------
@@ -138,14 +147,15 @@ class BinomialIntervalsModel(ForwardModel):
 
 class ProportionPlanningModel(ForwardModel):
     """
-    How many independent tasks a precision or a detection target needs.
+    How many independent tasks a precision or detection target needs.
 
-    One rate: the normal half-width ``z sqrt(p (1 - p) / n)`` shrinks as
-    ``1 / sqrt(n)``, and ``ceil(z^2 p (1 - p) / h^2)`` tasks reach a half-width
-    ``h``. Two independent arms at average rate ``p``: about
-    ``2 (z_alpha + z_beta)^2 p (1 - p) / delta^2`` tasks per arm detect a
-    difference ``delta``, so halving ``delta`` quadruples the count. The
-    detection quantiles are the rounded planning values the caller states.
+    How many trials will reveal a difference between configurations? Sampling noise falls as the
+    inverse square root of the task count. A small improvement can take many more trials to detect
+    than a large one.
+
+    For a single rate, solve the normal interval formula for the count and round up. For separate
+    groups, both rates contribute noise. The solver returns an unrounded count per group using the
+    supplied detection thresholds. Pairing changes that calculation.
     """
 
     requires = ()
@@ -183,19 +193,26 @@ class ProportionPlanningModel(ForwardModel):
         Returns
         -------
         ProportionPlanningResult
-            Dimensionless interval widths and integer sample counts, including counts per arm.
+            Dimensionless interval widths, an integer sample count for the target
+            half-width, and unrounded sample sizes per arm.
 
         See Also
         --------
-        mlsysim.physics.statistics.calc_proportion_half_width : Normal standard-error half-width for one proportion.
-        mlsysim.physics.statistics.calc_samples_for_half_width : Invert a requested one-rate interval half-width.
-        mlsysim.physics.statistics.calc_two_proportion_sample_size : Equal-arm normal-approximation detection planning.
+        mlsysim.physics.statistics.calc_proportion_half_width
+            Normal standard-error half-width for one proportion.
+        mlsysim.physics.statistics.calc_samples_for_half_width
+            Invert a requested one-rate interval half-width.
+        mlsysim.physics.statistics.calc_two_proportion_sample_size
+            Equal-arm normal-approximation detection planning.
 
         Notes
         -----
-        Equation: h = z sqrt(p(1-p)/n); n_target = ceil(z^2 p(1-p)/h^2). Two-arm planning uses ceil(2(z_alpha+z_beta)^2 p(1-p)/delta^2).
+        Equation: h = z sqrt(p(1-p)/n); n_target = ceil(z^2 p(1-p)/h^2). Two-arm planning uses
+        2(z_alpha+z_beta)^2 p(1-p)/delta^2 per arm, unrounded.
 
-        Assumptions: Independent Bernoulli tasks; the planning rate is supplied, not estimated by this solver. The Wilson comparison rounds rate times planning_tasks to a whole success count.
+        Assumptions: Independent Bernoulli tasks; the planning rate is supplied, not estimated by
+        this solver. The Wilson comparison rounds rate times planning_tasks to a whole success
+        count.
 
         Excludes: Clustered tasks, paired-arm gains, attrition, and exact power calculations.
 
@@ -224,17 +241,22 @@ class ProportionPlanningModel(ForwardModel):
 
 class PairedComparisonModel(ForwardModel):
     """
-    A candidate against a baseline, one trial of each on the same tasks.
+    The pass-rate difference and its uncertainty when both systems attempt the same tasks.
 
-    Only discordant pairs move the difference; Newcombe's method 10 gives its
-    interval, and a noninferiority gate needs the lower limit above
-    ``-tolerance``. Lower half-widths shrink as ``1 / sqrt(n)``, so the pairs
-    that center the expected lower limit on the margin are
-    ``n [(delta - lower) / (delta + tolerance)]^2`` (even odds of clearing),
-    and a true gain of zero needs the half-width inside the tolerance itself.
-    The paired outcome has variance ``d - delta^2`` per pair against
-    ``p_c (1 - p_c) + p_b (1 - p_b)`` for two independent arms. McNemar's
-    exact test answers the separate equality question.
+    **The question.** Can we rule out an unacceptable loss, and can we claim a gain?
+
+    **The method.** Subtract baseline-only wins from candidate-only wins and divide by all pairs.
+    Ties cancel in the difference but still count toward the sample size. Compare the lower
+    confidence limit with the largest allowed drop for noninferiority and with zero for
+    superiority.
+
+    **A worked case.** In the example below the candidate passes 70% of tasks and the baseline
+    passes 60%. The lower limit is -0.77 percentage points. It clears the allowed loss of 5
+    percentage points but still permits a small loss.
+
+    **Planning another run.** The projections assume the distance to the lower limit shrinks with
+    the inverse square root of the count. They give no guarantee of passing. McNemar's test
+    separately checks whether either side wins disproportionately often among disagreements.
     """
 
     requires = ()
@@ -269,30 +291,42 @@ class PairedComparisonModel(ForwardModel):
         Returns
         -------
         PairedComparisonResult
-            Rates, interval endpoints, p-value, variance ratios, Boolean gates, and
-            approximate pair counts. If the observed difference is at or below the
-            noninferiority margin, no finite count can clear the gate at that same
-            difference, so pairs_if_gain_holds is None.
+            Pass rates, interval limits, p-value, variance ratios, decisions and estimated total
+            pairs. If the difference stays at or below ``-tolerance``, no sample size can clear
+            that boundary, so ``pairs_if_gain_holds`` is None. Zero paired variance makes
+            ``independent_multiple`` undefined (None). Zero independent variance does the same for
+            ``paired_share``.
 
         See Also
         --------
-        mlsysim.physics.statistics.calc_newcombe_paired_difference : Paired difference with the method-10 score interval.
-        mlsysim.physics.statistics.calc_mcnemar_exact_two_sided : Exact equality test using discordant pair counts.
+        mlsysim.physics.statistics.calc_newcombe_paired_difference
+            Paired difference with the method-10 score interval.
+        mlsysim.physics.statistics.calc_mcnemar_exact_two_sided
+            Exact equality test using discordant pair counts.
 
         Notes
         -----
-        Equation: delta = (candidate_only - baseline_only)/n; paired variance = discordant_fraction - delta^2. Newcombe method 10 supplies the interval. Planning scales n by squared current-width/target-width ratios.
+        Equation: Score a candidate-only win as one, a baseline-only win as negative one and a tie
+        as zero. The mean score is the rate difference. Squaring the scores counts disagreements,
+        so the variance per pair is the disagreement fraction minus the squared mean. Newcombe
+        method 10 combines Wilson limits for both rates using their correlation. Multiply the pair
+        count by the squared ratio of current to desired distance from the estimate to the lower
+        limit.
 
-        Assumptions: Independent task pairs and stable population rates. Both methods observe the same tasks. The projected sample counts use inverse-square-root interval-width scaling.
+        Assumptions: Independent task pairs and stable population rates. Both methods observe the
+        same tasks. The projected sample counts use inverse-square-root interval-width scaling.
 
-        Excludes: Sequential testing, task clusters, zero-variance degenerate cases, and a power guarantee for the projected pair counts.
+        Excludes: Sequential testing, task clusters, and a power guarantee for the projected pair
+        counts.
 
         References
         ----------
         Newcombe (1998), Improved confidence intervals for the difference between
         binomial proportions based on paired data.
         https://doi.org/10.1002/(SICI)1097-0258(19981130)17:22%3C2635::AID-SIM954%3E3.0.CO;2-C
-        The additional sample projection is a solver approximation, not the interval method.
+        The projections estimate total pairs at which the lower limit reaches the boundary. A tie
+        still fails. In the example, the projected 52 pairs at the observed gain are already
+        covered by the sample.
 
         Examples
         --------
@@ -306,6 +340,7 @@ class PairedComparisonModel(ForwardModel):
         n = both + candidate_only + baseline_only + neither
         delta, lower, upper = calc_newcombe_paired_difference(both, candidate_only, baseline_only, neither, z)
         lower_width = delta - lower
+        # The lower limit can fall this far from the estimate before it hits the margin.
         clear_width = delta + tolerance
         pc, pb = (both + candidate_only) / n, (both + baseline_only) / n
         discordant = (candidate_only + baseline_only) / n
@@ -318,30 +353,30 @@ class PairedComparisonModel(ForwardModel):
             difference=delta,
             lower=lower,
             upper=upper,
-            noninferior=lower > -tolerance,
+            noninferior=exceeds(lower, -tolerance),
             superior=lower > 0,
             exact_p=calc_mcnemar_exact_two_sided(baseline_only, candidate_only),
             lower_width=lower_width,
             clear_width=clear_width,
-            pairs_if_gain_holds=math.ceil(n * (lower_width / clear_width) ** 2) if clear_width > 0 else None,
-            pairs_if_no_gain=math.ceil(n * (lower_width / tolerance) ** 2),
+            pairs_if_gain_holds=ceil_count(n * (lower_width / clear_width) ** 2) if clear_width > 0 else None,
+            pairs_if_no_gain=ceil_count(n * (lower_width / tolerance) ** 2),
             discordant_fraction=discordant,
             paired_variance=var_paired,
             independent_variance=var_independent,
-            paired_share=var_paired / var_independent,
+            paired_share=var_paired / var_independent if var_independent > 0 else None,
             paired_half_width=z * math.sqrt(var_paired / n),
-            independent_multiple=var_independent / var_paired,
+            independent_multiple=var_independent / var_paired if var_paired > 0 else None,
         )
 
 
 class TaskMixConsistencyModel(ForwardModel):
     """
-    All-pass probability of ``k`` runs: one task repeated against ``k`` new tasks.
+    The chance of passing every run on a repeated task or on fresh draws.
 
-    Repeating one randomly drawn task passes every run with ``E[p_i^k]``;
-    ``k`` independently drawn tasks all pass with ``(E[p_i])^k``, which
-    Jensen's inequality places at or below it (with inequality when task
-    difficulty varies and ``k >= 2``). Task types are equally weighted.
+    Why does repeating a task favor a perfect record? An easy draw stays easy throughout the
+    repeats. Raise each task's pass probability to the run count before averaging. With fresh
+    draws, average first and then raise that mean to the run count. The gap disappears for equally
+    difficult tasks. Both calculations assume independent runs given the tasks.
     """
 
     requires = ()
@@ -366,9 +401,11 @@ class TaskMixConsistencyModel(ForwardModel):
         -----
         Equation: same_task_all = mean(p_i^k); new_tasks_all = mean(p_i)^k.
 
-        Assumptions: Task types have equal weight; runs are independent conditional on their task type. New tasks are sampled independently with replacement.
+        Assumptions: Task types have equal weight; runs are independent conditional on their task
+        type. New tasks are sampled independently with replacement.
 
-        Excludes: State carried across runs, correlated failures, and empirical uncertainty in task rates.
+        Excludes: State carried across runs, correlated failures, and empirical uncertainty in task
+        rates.
 
         References
         ----------
@@ -390,14 +427,15 @@ class TaskMixConsistencyModel(ForwardModel):
 
 class CappedSelectionCostModel(ForwardModel):
     """
-    Batch against sequential selection of up to ``cap`` candidates under an exact checker.
+    Cost per accepted task when candidates run together or stop at the first pass.
 
-    Both policies return a passing candidate with ``q = 1 - (1 - p)^cap``.
-    The batch generates and checks all ``cap``; sequential selection stops at
-    the first pass and starts ``q / p`` candidates on average. Charging every
-    initiated trial to the accepted ones gives ``cap c / q`` against
-    ``(c / p)``, where ``c`` is generation plus checking: sequential cost per
-    accepted task does not depend on the cap, and only ``p`` lowers it.
+    What does it cost to start the whole batch at once? Both policies fail only if every candidate
+    fails. A batch pays for every candidate even when the first passes. Sequential selection pays
+    for another attempt only after a failure.
+
+    Divide expected spend by the chance of acceptance to include tasks that exhaust the cap. For
+    independent attempts at a constant price, sequential cost per acceptance reduces to price per
+    attempt divided by pass rate. This gives no credit for finishing sooner in parallel.
     """
 
     requires = ()
@@ -417,24 +455,30 @@ class CappedSelectionCostModel(ForwardModel):
         generation_cost : Quantity
             Nonnegative generation cost per candidate, convertible to USD.
         check_cost : Quantity
-            Nonnegative exact-checker cost per candidate, convertible to USD; total unit cost must be positive.
+            Nonnegative exact-checker cost per candidate, convertible to USD; total unit cost must
+            be positive.
 
         Returns
         -------
         CappedSelectionCostResult
-            Dimensionless availability and counts; trial and accepted-task costs in USD.
+            Availability, counts and costs in USD per trial and per acceptance.
+            ``batch_premium`` is the fractional increase over sequential cost.
 
         See Also
         --------
-        mlsysim.physics.agents.calc_independent_success : Probability that at least one independent candidate passes.
+        mlsysim.physics.agents.calc_independent_success
+            Probability that at least one independent candidate passes.
 
         Notes
         -----
-        Equation: q = 1 - (1-p)^cap; E[N_sequential] = q/p; batch cost per acceptance = ``cap*c/q`` and sequential cost per acceptance = c/p.
+        Equation: q = 1 - (1-p)^cap; E[N_sequential] = q/p; batch cost per acceptance = ``cap*c/q``
+        and sequential cost per acceptance = c/p.
 
-        Assumptions: Independent identically distributed candidates, an exact checker, constant generation/check costs, and immediate stopping after acceptance.
+        Assumptions: Independent identically distributed candidates, an exact checker, constant
+        generation/check costs, and immediate stopping after acceptance.
 
-        Excludes: Parallel latency, checker errors, correlated candidates, and a feasible interpretation of the doubled-rate counterfactual when 2p exceeds one.
+        Excludes: Parallel latency, checker errors, correlated candidates, and a feasible
+        interpretation of the doubled-rate counterfactual when 2p exceeds one.
 
         References
         ----------

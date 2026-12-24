@@ -2,8 +2,7 @@
 
 Per-instance specs (capacity, bandwidth, TDP, price, counts) live as YAML data
 under ``hardware/data/<tier>/<Chip>.yaml`` and are loaded + validated against the
-``HardwareNode`` schema at import (see ``core/loader.py`` and
-the project MLSysIM rules → *Canonical organization* / *Storage format*).
+``HardwareNode`` schema at import (see ``core/loader.py``).
 Technology-class facts that are ~constant across a generation (access latency,
 per-op/byte energy, generic bandwidth) live in ``hardware/tech.py`` and are
 exposed as ``Hardware.Tech``; instances reference them via ``@tech:`` markers in

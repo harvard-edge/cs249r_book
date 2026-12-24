@@ -19,7 +19,7 @@ class Quadrupeds(Registry):
     Spot = EmbodiedPlatform(
         name="Boston Dynamics Spot",
         archetype="Class 1: Mobility",
-        mass=32.7 * ureg.kg,
+        mass=32.5 * ureg.kg,
         payload_capacity=14.0 * ureg.kg,
         max_velocity=1.6 * (ureg.meter / ureg.second),
         max_acceleration=2.0 * (ureg.meter / ureg.second**2),
@@ -62,12 +62,12 @@ class Humanoids(Registry):
         mass=47.0 * ureg.kg,
         payload_capacity=30.0 * ureg.kg,
         max_velocity=3.3 * (ureg.meter / ureg.second),
-        dofs=18,  # 5 per leg + 4 per arm, per the cited product page (was 19; fixed 2026-09-29)
+        dofs=18,  # 5 per leg + 4 per arm, per the cited product page
         control_frequency=1000.0 * ureg.Hz,
         nominal_power=800.0 * ureg.watt,
         transmission="High-torque M107 joint motors (360 N·m)",
         compute_soc=Hardware.Edge.JetsonAGXOrin,
-        com_height=sourced_qty(  # illustrative estimate, not a datasheet value (added 2026-09-29)
+        com_height=sourced_qty(  # illustrative estimate, not a datasheet value
             0.9 * ureg.meter, pc.UNITREE_H1_COM_HEIGHT_ESTIMATE,
             name="Unitree H1 standing center-of-mass height (estimate)",
         ),
@@ -93,7 +93,7 @@ class Manipulators(Registry):
         nominal_power=300.0 * ureg.watt,
         transmission="Harmonic drive with integrated joint torque sensors",
         compute_soc=Hardware.Edge.JetsonAGXOrin,
-        # Kinematic chain and control-interface limits (2026-09-29), Franka docs
+        # Kinematic chain and control-interface limits, Franka docs
         # "Limits for Franka Emika Robot (FER)" and the Panda DH table.
         upper_arm_length=sourced_qty(0.316 * ureg.meter, pc.FRANKA_FER_CONTROL_LIMITS, name="Panda DH d3"),
         forearm_length=sourced_qty(0.384 * ureg.meter, pc.FRANKA_FER_CONTROL_LIMITS, name="Panda DH d5"),
@@ -307,8 +307,7 @@ class MobileManipulators(Registry):
         # decoding its 7 action tokens autoregressively. Latency is computed by
         # the intent_inference_latency property (compute-bound prefill plus six
         # bandwidth-bound decode sweeps), about 336 ms; the rate is the largest
-        # whole-hertz rate whose period covers it (2026-09-28, M2; was a
-        # stipulated 5 Hz / 160 ms that priced only one weight sweep).
+        # whole-hertz rate whose period covers it.
         intent_rate=2.0 * ureg.Hz,                             # chosen, <= 1 / computed latency
         intent_weight_bytes_per_param=0.5 * (ureg.byte / ureg.param),  # chosen: INT4 weights
         intent_input_tokens=288,                               # 256 image patches (224 px, P = 14) + 32 prompt tokens, illustrative
@@ -319,10 +318,9 @@ class MobileManipulators(Registry):
             name="OpenVLA-7B INT4 per-frame latency, Jetson AGX Orin 64GB",
         ),
         # Chunk policy: the ACT architecture (chunk_model), one CVAE-decoder pass
-        # per chunk, no iterative denoising; this is the one deployed chunk
-        # policy every chapter uses (2026-09-28, M5). Its renewal period must
+        # per chunk, no iterative denoising. The renewal period must
         # be a whole number of setpoint steps (validated): 50 ms = 2 x 25 ms.
-        # The step was 20 ms (2.5 steps per renewal); 25 ms keeps the 50 ms
+        # A 25 ms step preserves the 50 ms
         # renewal that the 60 ms lease rule and every lease-dependent budget
         # use, and keeps H = 16 longer than the conveyor evidence horizon.
         chunk_rate=20.0 * ureg.Hz,                             # chosen
@@ -339,14 +337,14 @@ class MobileManipulators(Registry):
         permission_rail_load=70.0 * ureg.watt,                 # illustrative permission-path load
         spring_brake_engage_min=30.0 * ureg.millisecond,       # illustrative spring-brake engage, fast end
         spring_brake_engage_max=80.0 * ureg.millisecond,       # illustrative spring-brake engage, slow end
-        # Braking drivetrain (2026-09-28, M6): two driven 10-inch hub motors.
+        # Braking drivetrain: two driven 10-inch hub motors.
         drive_unit=Actuators.HubMotor.ZLTECH_ZLLG10ASM800,
         drive_wheel_count=2,
         drive_current_limit=Actuators.HubMotor.ZLTECH_ZLLG10ASM800.peak_current,  # chosen: the motor's datasheet peak (the ZLAC8030L driver allows 60 A)
         drive_wheel_load_share=None,   # needs source: corner-scale weighing of the loaded machine
         cg_height=None,                # needs source: tilt-table or corner-scale CoG measurement, loaded
         tip_arm_stowed=None,           # needs source: CoG to leading support line, arm stowed
-        # 48 V drive bus (2026-09-28, M6): MiR250-class Li-NMC pack envelope.
+        # 48 V drive bus: MiR250-class Li-NMC pack envelope.
         drive_bus_full_charge=sourced_qty(
             54.0 * ureg.volt, pc.MIR250_BATTERY, name="48 V-class AMR pack, maximum voltage",
         ),
@@ -390,18 +388,18 @@ class SiteScenarios(Registry):
         t_isp=2.5 * ureg.millisecond,                          # illustrative
         t_backbone=22.0 * ureg.millisecond,                    # illustrative
         t_ipc=0.5 * ureg.millisecond,                          # illustrative
-        yaw_rate_turn=0.5 * (ureg.radian / ureg.second),     # illustrative (base turning into the aisle; added 2026-10-20)
-        clock_conversion_bound=0.2 * ureg.millisecond,         # illustrative (capture-to-MCU clock conversion; added 2026-10-20)
+        yaw_rate_turn=0.5 * (ureg.radian / ureg.second),     # illustrative (base turning into the aisle)
+        clock_conversion_bound=0.2 * ureg.millisecond,         # illustrative (capture-to-MCU clock conversion)
         heartbeat_rate=100.0 * ureg.Hz,                        # chosen
         heartbeat_timeout=30.0 * ureg.millisecond,             # chosen
         mcu_self_watchdog=5.0 * ureg.millisecond,              # chosen
         enforcer_unloaded=135.0 * ureg.microsecond,            # illustrative
         enforcer_wcet=250.0 * ureg.microsecond,                # chosen (declared)
         enforcer_deadline=400.0 * ureg.microsecond,            # chosen
-        enforcer_blocking=50.0 * ureg.microsecond,             # illustrative (scenario bound; promoted from Ch4/Ch13 cells 2026-09-30)
-        enforcer_interference=40.0 * ureg.microsecond,         # illustrative (scenario bound; promoted from Ch4/Ch13 cells 2026-09-30)
-        # Dispatch-to-admission stages after inference (2026-09-29; were literals in
-        # three chapter cells). All illustrative allowances; the total is the
+        enforcer_blocking=50.0 * ureg.microsecond,             # illustrative (scenario bound)
+        enforcer_interference=40.0 * ureg.microsecond,         # illustrative (scenario bound)
+        # Dispatch-to-admission stages after inference. These allowances are illustrative.
+        # The total is the
         # t_dispatch_to_admission property (63.31 ms).
         chunk_wire_bytes=4096 * ureg.byte,                     # illustrative (chunk + header + evidence epoch)
         board_link_clock=25.0 * ureg.megahertz,                # illustrative (SPI, one bit per clock)
@@ -430,8 +428,8 @@ class SiteScenarios(Registry):
         a_conveyor_slip=0.50 * (ureg.meter / ureg.second**2),
         grasp_tolerance=15.0 * ureg.millimeter,
         grasp_initial_error=3.0 * ureg.millimeter,
-        # Coworker hand body model (2026-09-29): ISO/TS 15066:2016 Annex A hand and
-        # fingers, carried into ISO 10218-2:2025. Replaces an illustrative 15 N/mm.
+        # Coworker hand body model: ISO/TS 15066:2016 Annex A hand and
+        # fingers, carried into ISO 10218-2:2025.
         k_contact_human=sourced_qty(
             75_000.0 * (ureg.newton / ureg.meter), pc.ISO_TS_15066_HAND_BODY_MODEL,
             name="ISO/TS 15066 hand and fingers effective spring constant",
@@ -442,8 +440,7 @@ class SiteScenarios(Registry):
         ),
         f_contact_criterion=50.0 * ureg.newton,                # chosen
         v_handover=0.10 * (ureg.meter / ureg.second),          # chosen coworker handover TCP speed
-        # Remote takeover (2026-09-28, M4; replaces an illustrative 150 ms in-loop
-        # and 2.0 s out-of-loop takeover). The design totals are properties:
+        # Remote takeover. The design totals are properties:
         # t_takeover_in_loop = slow-bound simple reaction + video + handshake;
         # t_takeover_out_of_loop = p90 condition-mean take-over time + video + handshake.
         t_human_perceptual=sourced_qty(
@@ -505,12 +502,10 @@ class SiteScenarios(Registry):
         t_handshake_request=10.0 * ureg.millisecond,           # chosen protocol budget
         t_handshake_acknowledge=5.0 * ureg.millisecond,        # chosen protocol budget
         t_handshake_confirm=15.0 * ureg.millisecond,           # chosen protocol budget
-        # The in-loop slow-down is now derived (2026-09-29): the Delta_da-charged
+        # The in-loop speed uses the Delta_da-charged
         # in-loop ceiling (0.797 m/s) rounded down to this chosen resolution, 0.75 m/s.
-        # Was a chosen 0.8 m/s, which missed its deadline by 5.0 ms once Delta_da
-        # was charged (and 1.2 m/s before M4).
         v_takeover_resolution=0.05 * (ureg.meter / ureg.second),  # chosen
-        v_takeover_out_of_loop=0.15 * (ureg.meter / ureg.second),  # chosen crawl, under the sourced out-of-loop ceiling (was 0.3)
+        v_takeover_out_of_loop=0.15 * (ureg.meter / ureg.second),  # chosen crawl, under the sourced out-of-loop ceiling
         i_rail_transient=70.0 * ureg.ampere,                   # illustrative coincident inference + drive transient
         metadata=Metadata(
             provenance=pc.WAREHOUSE_AISLE_SCENARIO,

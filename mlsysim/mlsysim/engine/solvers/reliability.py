@@ -1,11 +1,20 @@
-"""Reliability and checkpoint-interval solvers.
+"""How much training survives when any worker can stop the job?
 
-Domain implementations behind ``mlsysim.solvers`` (the public import
-path, derived from ``engine.solvers.__init__``); kept per-domain so the logic stays reviewable.
+Start with ReliabilityModel for a fleet. A checkpoint saves the state needed to resume
+training. After a failure the workers reload that state and repeat any steps they took
+since the save.
+
+Follow the calculation in smaller pieces with these solvers.
+
+- FailureIntervalModel counts interruptions among identical parts.
+- SeriesFailureModel combines parts with different lifetimes.
+- CheckpointIntervalModel balances time spent saving against time spent repeating steps.
+- RecoveryBudgetModel counts the time all devices wait for a restart.
 """
 
 from __future__ import annotations
 
+import warnings
 
 from ..results import (
     CheckpointIntervalResult,
@@ -26,17 +35,33 @@ from ...core.types import Quantity
 from ...systems.reliability import Reliability
 from ...systems.types import Fleet
 from .base import ForwardModel
+from mlsysim.core._rounding import ceil_count
 
 class ReliabilityModel(ForwardModel):
-    """
-    Calculates Mean Time Between Failures (MTBF) and optimal checkpointing intervals.
+    """How often a fleet should save its work, and how much training time it keeps.
 
-    This model handles the reliability modeling of massive clusters, helping
-    determine the 'Goodput' of long-running training jobs. It identifies
-    the probability of a job failure before completion and calculates the
-    Young-Daly optimal interval to minimize wasted compute time.
+    **The tension.** Synchronous workers wait for each other. Adding nodes gives the job
+    more ways to stop. Saving more often protects recent steps, but every save pauses all
+    the workers.
+
+    **The method.** Add the failure rates of the parts that can stop a node, then add the
+    rates across nodes. The reciprocal gives the mean time between failures (MTBF). A fleet
+    can supply its own MTBF instead. The run length determines the chance of an
+    interruption. The Young-Daly interval balances writes against repeated work. Each failure
+    also costs a restart, so the time share spent restarting is the mean restart delay divided
+    by MTBF.
+
+    **A worked case.** On ``Systems.Clusters.Research_256`` the MTBF is 146.5 hours. A
+    24-hour run has a 15.1% chance of at least one interruption. With the default write and
+    recovery times, saving every 132.6 minutes leaves 98.4% of wall time for useful training
+    in the long run.
+
+    **How to read it.** A job can resume after an interruption. The probability says how
+    often a run needs that protection. Goodput averages losses over many saves and can
+    mislead for a job shorter than the save interval.
 
     Literature Source:
+
     1. Young (1974), "A First-Order Approximation to the Optimum Checkpoint
        Interval."
     2. Daly (2006), "A Higher Order Estimate of the Optimum Checkpoint
@@ -70,12 +95,15 @@ class ReliabilityModel(ForwardModel):
         See Also
         --------
         mlsysim.physics.reliability.calc_mtbf_node : Sum independent component failure rates.
-        mlsysim.physics.reliability.calc_young_daly_interval : Balance checkpoint writing and lost work.
+        mlsysim.physics.reliability.calc_young_daly_interval : Balance saves and rework.
 
         Notes
         -----
         Equation: lambda_node = n_gpu / MTBF_gpu + n_nic / MTBF_nic + n_psu / MTBF_psu; M = 1 /
-        (fleet.count * lambda_node); P(failure) = 1 - exp(-job_duration / M);
+        (fleet.count * lambda_node), or ``fleet.mtbf_hours`` when the fleet declares it;
+        P(failure) = 1 - exp(-job_duration / M). A job of duration T expects T/M failures.
+        At a constant failure rate, exp(-T/M) is the chance of surviving the entire run.
+        Subtract it from one to get the chance of at least one failure.
         ``tau = sqrt(2 * checkpoint_time * M)``. Steady-state Young-Daly goodput is
         ``max(0, 1 - checkpoint_time / tau - tau / (2 * M) - recovery_time / M)``.
 
@@ -101,17 +129,18 @@ class ReliabilityModel(ForwardModel):
         >>> 0 <= r.failure_probability <= 1 and r.fleet_mtbf.m_as("hour") > 0
         True
         """
-        # Series-system reliability: any single component failure stalls the
-        # whole synchronous job, so failure rates ADD — first across a node's
-        # GPUs, NICs, and non-redundant PSUs, then across all nodes. Fleet MTBF therefore shrinks
-        # roughly as 1/N with cluster size.
         validate_nonnegative(avg_recovery_time_s, "avg_recovery_time_s")
+        # A redundant supply can fail without stopping the node. Count only series PSUs.
         node_mtbf = calc_mtbf_node(
             gpu_mtbf_h=Reliability.Gpu.mttf_hours, n_gpus=fleet.node.accelerators_per_node,
             nic_mtbf_h=Reliability.Nic.mttf_hours, n_nics=fleet.node.nics_per_node,
             psu_mtbf_h=Reliability.Psu.mttf_hours, n_psus=fleet.node.series_psus,
         )
-        fleet_mtbf = calc_mtbf_cluster(node_mtbf, fleet.count)
+        # A measured fleet MTBF on the Fleet replaces the component estimate.
+        fleet_mtbf = (
+            fleet.mtbf_hours.to("hour") if fleet.mtbf_hours is not None
+            else calc_mtbf_cluster(node_mtbf, fleet.count)
+        )
 
         job_dur_q = Q_(job_duration_hours, "hour")
         prob_fail = calc_failure_probability(fleet_mtbf, job_dur_q)
@@ -119,9 +148,8 @@ class ReliabilityModel(ForwardModel):
         ckpt_time_q = Q_(checkpoint_time_s, "second")
         optimal_interval = calc_young_daly_interval(ckpt_time_q, fleet_mtbf.to("second"))
 
-        # First-order Young-Daly steady-state goodput: subtract checkpoint write
-        # overhead (C / tau), expected lost rework since the last checkpoint
-        # (tau / (2 * M)), and restart recovery overhead (R / M).
+        # A failure falls halfway through a save interval on average. Restart adds
+        # a separate delay even if the job had just finished saving.
         interval_s = optimal_interval.m_as(ureg.second)
         cluster_mtbf_s = fleet_mtbf.m_as(ureg.second)
         if interval_s > 0 and cluster_mtbf_s > 0:
@@ -142,18 +170,17 @@ class ReliabilityModel(ForwardModel):
 
 
 class FailureIntervalModel(ForwardModel):
-    """
-    Interval between failures across identical, independent components.
+    """How long until any member of a group of identical parts fails.
 
-    With N components that each fail on average once per MTBF, some component
-    fails on average every MTBF / N (the minimum of N exponentials). Over a run
-    of a given length the expected failure count is the run length divided by
-    that interval.
+    Each component has the same chance of failing in the next short interval. Independent
+    failure rates add, so doubling the population halves the mean wait. Divide the run
+    length by that wait to estimate the number of failures. This assumes the population
+    stays in service. A shared power outage can take many parts down together.
     """
     requires = ("component_mtbf", "n_components")
     produces = FailureIntervalResult
 
-    def solve(self, component_mtbf: Quantity, n_components: int, run_duration: Quantity):
+    def solve(self, component_mtbf: Quantity, n_components: int, run_duration: Quantity) -> FailureIntervalResult:
         """Calculate the failure interval of independent identical components.
 
         Parameters
@@ -210,26 +237,29 @@ class FailureIntervalModel(ForwardModel):
 
 
 class SeriesFailureModel(ForwardModel):
-    """
-    Failure interval of a synchronous job built from heterogeneous components.
+    """How often a synchronous job stops, and which parts stop it.
 
-    Any single component failure stops the job, so failure rates add (a series
-    system with independent, exponentially distributed failures). Each
-    component is stated per node, with its MTTF and its count per node; its
-    share per device is ``count / devices_per_node / MTTF``. A redundant part
-    that cannot fail the node singly (an N+M power supply) enters with count 0.
-    Added 2026-10-20.
+    Divide each part count by its mean time to failure to get failures per node per hour.
+    Split that rate among the devices on the node, then scale by the job's device count. A
+    network adapter shared by the whole node thus contributes only once on a full node.
+
+    Count only parts whose loss alone stops training. A spare power supply can mask a
+    failure. On a partly occupied node the job still depends on the entire adapter, so
+    dividing its rate among all devices can overstate the time between interruptions.
     """
     requires = ("n_devices", "devices_per_node", "component_mttf", "per_node")
     produces = SeriesFailureResult
 
-    def solve(self, n_devices: int, devices_per_node: int, component_mttf: dict, per_node: dict):
+    def solve(self, n_devices: int, devices_per_node: int, component_mttf: dict, per_node: dict) -> SeriesFailureResult:
         """Aggregate heterogeneous component hazards for a synchronous job.
 
         Parameters
         ----------
         n_devices : int
-            Positive accelerator count in the job.
+            Positive accelerator count in the job. Use a whole number of nodes. A job on
+            part of a node is charged only that part of the node's NIC and other shared
+            components, which understates its risk. The solver warns when the missing part
+            of the last node exceeds a tenth of the job.
         devices_per_node : int
             Positive accelerator count per node.
         component_mttf : dict of str to Quantity
@@ -269,6 +299,13 @@ class SeriesFailureModel(ForwardModel):
         from ..results import SeriesFailureResult
         validate_positive(n_devices, "n_devices")
         validate_positive(devices_per_node, "devices_per_node")
+        nodes = n_devices / devices_per_node
+        if ceil_count(nodes) > 1.1 * nodes:
+            warnings.warn(
+                f"n_devices ({n_devices}) does not fill whole nodes of {devices_per_node}. Components shared by a "
+                "node are charged by the fraction of the node in use, so the MTBF is an upper estimate.",
+                stacklevel=2,
+            )
         if component_mttf.keys() != per_node.keys():
             raise ValueError("component_mttf and per_node must specify the same component classes")
         rates = {}
@@ -290,18 +327,24 @@ class SeriesFailureModel(ForwardModel):
 
 
 class CheckpointIntervalModel(ForwardModel):
-    """
-    Young-Daly checkpoint interval and the share of wall time it wastes.
+    """The best time between checkpoints, and the share of time it still costs.
 
-    ``tau* = sqrt(2 * write_time * MTBF)`` balances the write share
-    ``write_time / tau`` against the rework share ``tau / (2 * MTBF)``; at the
-    optimum the two are equal. Literature: Young (1974); Daly (2006).
-    Added 2026-10-20.
+    Short intervals cost more writes per hour. Long intervals cost more repeated steps
+    because a failure erases half an interval of work on average. At the Young-Daly minimum
+    the time shares for writing and repeating work match. A restart delay that costs the
+    same at every failure cannot shift that balance. This approximation assumes writes are short
+    compared with the MTBF. If the proposed interval is shorter than a write, the schedule
+    cannot work.
+
+    Use the pause visible to training as the write cost. Charging the entire transfer
+    overstates the loss when storage writes continue alongside training.
+
+    Literature: Young (1974); Daly (2006).
     """
     requires = ("write_time", "mtbf")
     produces = CheckpointIntervalResult
 
-    def solve(self, write_time: Quantity, mtbf: Quantity):
+    def solve(self, write_time: Quantity, mtbf: Quantity) -> CheckpointIntervalResult:
         """Balance checkpoint write time against expected rework.
 
         Parameters
@@ -319,7 +362,7 @@ class CheckpointIntervalModel(ForwardModel):
 
         See Also
         --------
-        mlsysim.physics.reliability.calc_young_daly_interval : Balance checkpoint writing and lost work.
+        mlsysim.physics.reliability.calc_young_daly_interval : Balance saves and rework.
         mlsysim.physics.reliability.calc_checkpoint_waste : Sum write and rework overhead fractions.
 
         Notes
@@ -357,19 +400,19 @@ class CheckpointIntervalModel(ForwardModel):
 
 
 class RecoveryBudgetModel(ForwardModel):
-    """
-    Cold-restart budget for one failure, and its cost per day at a failure interval.
+    """The GPU-hours a job loses each day while its workers restart.
 
-    The budget is detection + restart + checkpoint load + warmup
-    (``RecoveryProfile.cold_restart_time``); a job that fails every
-    ``failure_interval`` pays it ``1 day / failure_interval`` times a day, on
-    every one of its ``n_devices``. Rework since the last save is charged to
-    checkpoint waste, not here. Added 2026-10-20.
+    The job must detect the failure, restart workers, reload the checkpoint, and warm up.
+    Multiply that delay by the expected daily failures to get wall time lost. Every GPU
+    waits, so the cost in GPU-hours grows with the allocation.
+
+    The model uses write bandwidth for reloads. Slower reads stretch the outage. The clock
+    stops when training resumes, even if the next steps repeat work lost since the save.
     """
     requires = ("checkpoint_bytes", "recovery", "failure_interval", "n_devices")
     produces = RecoveryBudgetResult
 
-    def solve(self, checkpoint_bytes: Quantity, recovery, failure_interval: Quantity, n_devices: int):
+    def solve(self, checkpoint_bytes: Quantity, recovery, failure_interval: Quantity, n_devices: int) -> RecoveryBudgetResult:
         """Price serial cold-restart phases at a given failure frequency.
 
         Parameters
@@ -387,7 +430,8 @@ class RecoveryBudgetModel(ForwardModel):
         -------
         RecoveryBudgetResult
             Phase and total restart times, failures/day, lost minutes/day, dimensionless day
-            share, and device-hours lost per day.
+            share, and device-hours lost per day. A day share above one means the estimated
+            restart periods cannot fit into the day.
 
         Notes
         -----
@@ -395,7 +439,7 @@ class RecoveryBudgetModel(ForwardModel):
         warmup; failures_per_day = one_day / failure_interval; daily_loss = total *
         failures_per_day.
 
-        Assumptions: All phases execute serially, their durations are fixed, and the whole job
+        Assumptions: All phases execute serially, their durations stay constant, and the whole job
         waits for recovery.
 
         Excludes: Rework since the checkpoint, concurrent recovery, retry failures, and

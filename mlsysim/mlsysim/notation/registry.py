@@ -34,7 +34,8 @@ class NotationRegistry:
             raise RuntimeError(f"no notation data files found in {data_dir}")
         for path in files:
             with open(path, "r", encoding="utf-8") as f:
-                data = yaml.safe_load(f) or {}
+                # libyaml parses these files about eight times faster than the Python loader.
+                data = yaml.load(f, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader)) or {}
             domain = path.stem
             for item in data.get("symbols", []) or []:
                 item = dict(item)

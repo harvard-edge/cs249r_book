@@ -9,7 +9,7 @@ from ..agents.context import RepairContextBudget, RepairPrefixLayoutBill
 from ..agents.deliberation import ProbeVsGeneratedExplanation
 
 
-# --- Tool calling (added 2026-10-20) -------------------------------------
+# --- Tool calling ---
 # One mediated call, its retry, its observation, and its catalog. Loss
 # rates, sizes, counts, and prices are teaching assumptions; the window is
 # the repair harness's, and the input price and cached share are the ones

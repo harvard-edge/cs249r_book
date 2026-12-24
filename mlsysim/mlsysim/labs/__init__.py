@@ -73,6 +73,7 @@ __all__ = [
     "DesignLedger",
     "LedgerState",
     "experiments",
-    *sorted(_UI_EXPORTS),
+    # Without marimo, `from mlsysim.labs import *` still gives the rest.
+    *(sorted(_UI_EXPORTS) if _UI_AVAILABLE else ()),
 ]
 

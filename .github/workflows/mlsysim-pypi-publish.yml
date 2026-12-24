@@ -56,10 +56,10 @@ on:
         type: boolean
         default: false
 
+# Tests and builds run third-party packages, so they get read access only.
+# Each job below that needs more asks for it.
 permissions:
-  contents: write    # needed to create the GitHub Release
-  id-token: write    # needed for Trusted Publishing (OIDC)
-  actions: write     # needed to dispatch mlsysim-publish-live.yml
+  contents: read
 
 concurrency:
   group: mlsysim-pypi-${{ github.ref }}
@@ -86,7 +86,7 @@ jobs:
         id: extract
         run: |
           TAG="${GITHUB_REF_NAME}"
-          if [[ ! "$TAG" =~ ^mlsysim-v[0-9]+\.[0-9]+\.[0-9]+(.*)?$ ]]; then
+          if [[ ! "$TAG" =~ ^mlsysim-v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             echo "::error::Tag '$TAG' does not match expected pattern 'mlsysim-vX.Y.Z'"
             exit 1
           fi
@@ -176,20 +176,29 @@ jobs:
 
       - name: 📦 Install package with dev extras
         working-directory: mlsysim
-        run: pip install ".[dev,viz,labs]"
+        run: pip install ".[dev,viz,labs,opt]"
 
       - name: 🧪 Run tests
         working-directory: mlsysim
         run: |
-          python -m ruff check mlsysim scripts
+          python -m ruff check mlsysim scripts tests
           python scripts/calibration_report.py --check
           python scripts/check_modeling_docs.py
-          python -m pytest tests/ -v --tb=short
+          python -m mlsysim.tools.audit_provenance --scope all --strict
+          python -m pytest tests/ -v -rs --tb=short
 
       - name: Verify publication values and evidence
         if: matrix.python-version == '3.12'
         working-directory: mlsysim
         run: make publication-check PYTHON=python
+
+      # The same guard as the dev validation, on the exact commit being released.
+      - name: 📚 Run textbook calculation guards
+        if: matrix.python-version == '3.12'
+        run: |
+          pip install pandas ipython
+          MPLBACKEND=Agg python mlsysim/scripts/downstream_impact.py snapshot \
+            --package mlsysim --workers 4 --output "$RUNNER_TEMP/book-guards.json"
 
   # ===========================================================================
   # Stage 3: Build wheel + sdist (reproducible, clean)
@@ -221,6 +230,13 @@ jobs:
       - name: 🔍 twine check
         working-directory: mlsysim
         run: twine check dist/*
+
+      - name: 📦 Try the bare wheel
+        run: |
+          python -m venv "$RUNNER_TEMP/bare"
+          "$RUNNER_TEMP/bare/bin/pip" install mlsysim/dist/*.whl
+          cp mlsysim/scripts/smoke_test.py mlsysim/examples/yaml/test_plan.yaml "$RUNNER_TEMP/"
+          cd "$RUNNER_TEMP" && bare/bin/python smoke_test.py test_plan.yaml
 
       - name: Test the unpacked source distribution
         working-directory: mlsysim
@@ -256,6 +272,8 @@ jobs:
   # ===========================================================================
   publish-pypi:
     name: '📦 Publish to PyPI'
+    permissions:
+      id-token: write    # Trusted Publishing (OIDC)
     needs: [verify, test, build]
     if: ${{ github.event_name != 'workflow_dispatch' || !inputs.skip_pypi }}
     runs-on: ubuntu-latest
@@ -350,8 +368,10 @@ jobs:
   # ===========================================================================
   github-release:
     name: '🏷️ GitHub Release'
-    needs: [verify, build, publish-pypi]
-    if: ${{ always() && needs.build.result == 'success' && (needs.publish-pypi.result == 'success' || (github.event_name == 'workflow_dispatch' && inputs.skip_pypi)) }}
+    permissions:
+      contents: write    # create the GitHub Release
+    needs: [verify, build, publish-pypi, verify-pypi]
+    if: ${{ always() && needs.build.result == 'success' && (needs.verify-pypi.result == 'success' || (github.event_name == 'workflow_dispatch' && inputs.skip_pypi)) }}
     runs-on: ubuntu-latest
     timeout-minutes: 20  # longest successful run 1.8 min over 2 runs (measured 2026-12-05)
     steps:
@@ -474,8 +494,10 @@ jobs:
   # ===========================================================================
   docs-redeploy:
     name: '📚 Trigger Docs Redeploy'
-    needs: [verify, publish-pypi]
-    if: ${{ always() && needs.verify.result == 'success' && (needs.publish-pypi.result == 'success' || (github.event_name == 'workflow_dispatch' && inputs.skip_pypi)) }}
+    permissions:
+      actions: write     # dispatch mlsysim-publish-live.yml
+    needs: [verify, github-release]
+    if: ${{ always() && needs.github-release.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20  # longest successful run 0.1 min over 1 runs (measured 2026-12-05)
     steps:

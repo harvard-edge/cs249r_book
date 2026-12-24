@@ -16,7 +16,7 @@ from ....infrastructure.registry import Infrastructure as _Infrastructure
 from ... import scenario_types as _st
 
 
-# --- Distributed training (added 2026-10-20) ----------------------------
+# --- Distributed training ---
 # The 175B reference model on the 1,024-GPU reference cluster, laid out
 # four ways. All share one step: 2M tokens per update at 6 FLOPs per
 # parameter per token, H100 FP8 peak at 50 percent, FP16 gradients over one

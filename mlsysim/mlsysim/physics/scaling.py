@@ -1,4 +1,12 @@
-"""Scaling-law arithmetic: power-law price lists and compute-optimal allocation."""
+"""How much more training a smaller loss requires under a power law.
+
+Start with ``calc_power_law_factor`` to see what fraction of a loss term remains after a
+resource increase. The halving and loss reduction functions run that calculation backward. A
+loss floor stays out of both calculations.
+
+To spend a compute budget, choose a token count per parameter or supply a fitted growth
+exponent. The allocation functions use those choices without fitting them.
+"""
 
 from __future__ import annotations
 
@@ -12,6 +20,9 @@ from ._units import _ensure_unit
 
 def calc_halving_multiple(exponent):
     """Find the resource multiple that halves a power-law loss term.
+
+    A small exponent makes the loss fall slowly. Halving the term then takes a large increase in
+    the resource.
 
     Parameters
     ----------
@@ -47,6 +58,9 @@ def calc_halving_multiple(exponent):
 def calc_compute_optimal_allocation(budget_flops, tokens_per_param, flops_per_param_token):
     """Allocate a compute budget at a fixed tokens-per-parameter ratio.
 
+    A larger model costs more per token. Holding tokens per parameter constant also makes it
+    train on more tokens, so work grows with the square of model size.
+
     Parameters
     ----------
     budget_flops : Quantity or float
@@ -64,7 +78,7 @@ def calc_compute_optimal_allocation(budget_flops, tokens_per_param, flops_per_pa
 
     Notes
     -----
-    Equation: N = ``sqrt(C/(k*r))``; D = ``r*N``, from C=``k*N*D``.
+    Equation: N = ``sqrt(C/(k*r))``; D = ``r*N``, from C = ``k*N*D``.
 
     Assumptions: The supplied ratio is the chosen allocation rule and work is
         parameter dominated. The function does not estimate the optimal ratio.
@@ -76,7 +90,7 @@ def calc_compute_optimal_allocation(budget_flops, tokens_per_param, flops_per_pa
     ----------
     Hoffmann et al. (2022), "Training Compute-Optimal Large Language Models."
     https://arxiv.org/abs/2203.15556 (bibliography key: hoffmann2022chinchilla).
-    Derivation: substitute the assumed D=``r*N`` into the work budget C=``k*N*D``.
+    Derivation: substitute the assumed D = ``r*N`` into the work budget C = ``k*N*D``.
 
     Examples
     --------
@@ -93,6 +107,9 @@ def calc_compute_optimal_allocation(budget_flops, tokens_per_param, flops_per_pa
 
 def calc_allocation_growth(compute_multiple, exponent):
     """Calculate fractional allocation growth under a compute power law.
+
+    The power law gives the ratio of new to old. A ratio of unity means no change, so
+    subtracting unity gives the fractional growth.
 
     Parameters
     ----------
@@ -117,8 +134,8 @@ def calc_allocation_growth(compute_multiple, exponent):
 
     References
     ----------
-    Derivation: divide X_new=``A*C_new**exponent`` by X_old=``A*C_old**exponent``
-        and subtract one.
+    Derivation: divide X_new = ``A*C_new**exponent`` by X_old = ``A*C_old**exponent``
+    and subtract one.
 
     Examples
     --------
@@ -131,6 +148,9 @@ def calc_allocation_growth(compute_multiple, exponent):
 
 def calc_power_law_factor(multiple, exponent):
     """Calculate the remaining fraction of a resource-dependent power-law term.
+
+    The unknown scale cancels when you divide the new loss term by the old one. An additive loss
+    floor would survive that division.
 
     Parameters
     ----------
@@ -168,6 +188,9 @@ def calc_power_law_factor(multiple, exponent):
 
 def calc_loss_reduction_compute_multiple(exponent, loss_reduction):
     """Find the compute multiple for a fractional power-law loss reduction.
+
+    The remaining fraction sets the target. As it approaches zero, the compute needed to reach
+    it grows without bound.
 
     Parameters
     ----------

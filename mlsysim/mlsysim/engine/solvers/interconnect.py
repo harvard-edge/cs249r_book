@@ -1,8 +1,17 @@
-"""Interconnect solvers: transfer bounds across link tiers, alpha-beta messages,
-bisection cuts, incast, and fits to measured collectives.
+"""How much of a training step goes into moving data between devices?
 
-Domain implementations behind ``mlsysim.solvers`` (the public import
-path, derived from ``engine.solvers.__init__``); kept per-domain so the logic stays reviewable.
+Start with ``TransferLadderModel``. It sends the same bytes over different links. Then follow the
+data through a training step. Workers that split a layer must combine partial answers before the
+next layer can use them. Workers that split a batch must combine gradients before updating their
+copies of the weights.
+
+- ``TensorParallelCommModel`` counts the exchanges inside the layers.
+- ``GradientSyncModel`` prices the exchange after local training in time and energy.
+- ``CommunicationIntensityModel`` compares the bytes sent with the arithmetic each worker does.
+
+A link can be fast and still leave workers waiting. Read ``AlphaBetaModel`` for the delay before a
+message gets through, ``BisectionModel`` for traffic between halves of a cluster, and
+``IncastModel`` for a burst aimed at a single output port.
 """
 
 from __future__ import annotations
@@ -18,16 +27,21 @@ from ...models.types import TransformerWorkload
 from ...physics.communication import calc_ring_allreduce_data_factor
 from ...physics.quantities import transfer_time
 from .base import ForwardModel
+from .distributed import TP_ALLREDUCES_PER_LAYER_TRAINING
 
 
 class TransferLadderModel(ForwardModel):
     """
-    Moves one payload over each tier of a bandwidth hierarchy.
+    The shortest transfer time for the same payload on each link.
 
-    The time on each tier is the bandwidth-only lower bound, ``bytes /
-    bandwidth``; per-message startup latency (the alpha term) is excluded.
-    The ratios between tiers are the bandwidth staircase that decides where
-    each kind of parallel traffic may run.
+    **The question.** How long would this exchange take on each link at full bandwidth?
+
+    **The bound.** Divide the bytes to send by the bytes each link can carry per second. Each link
+    carries the entire payload in a separate comparison. At 1 GB/s, a 1 MB message takes 1 ms on the
+    wire.
+
+    A short message may spend just as long getting started. See ``AlphaBetaModel`` before using
+    these times for many small transfers.
     """
     requires = ("payload", "links")
     produces = TransferLadderResult
@@ -46,7 +60,6 @@ class TransferLadderModel(ForwardModel):
         -------
         TransferLadderResult
             Payload bytes, bandwidths, and transfer times in milliseconds per link.
-            Bounds are conditional on the stated assumptions, not deployment guarantees.
 
         Notes
         -----
@@ -58,15 +71,16 @@ class TransferLadderModel(ForwardModel):
 
         References
         ----------
-        Derivation: t_i = payload / bandwidth_i. This combines the supplied quantities by conservation
-        of traffic or residence time; it is an analytical accounting model.
+        Derivation: A link carrying bandwidth bytes per second needs payload divided by bandwidth
+        seconds to transmit the entire message.
 
         Examples
         --------
         >>> from mlsysim import Models
         >>> from mlsysim.core.units import Q_
         >>> from mlsysim.solvers import TransferLadderModel
-        >>> TransferLadderModel().solve(Q_('1 GB'), {'link': Q_('1 GB/s')}).times['link'].to('s').magnitude == 1
+        >>> TransferLadderModel().solve(Q_('1 GB'),
+        ...     {'link': Q_('1 GB/s')}).times['link'].to('s').magnitude == 1
         True
         """
         times = {name: transfer_time(payload, bw).to("millisecond") for name, bw in links.items()}
@@ -75,15 +89,28 @@ class TransferLadderModel(ForwardModel):
 
 class TensorParallelCommModel(ForwardModel):
     """
-    Activation AllReduces of one tensor-parallel training step.
+    Bytes sent per device and time spent combining partial results in a training step.
 
-    Each Transformer layer sums an activation-sized partial result across the
-    tensor-parallel group once in the forward pass and once in the backward
-    pass. A ring AllReduce over N devices moves ``2(N-1)/N`` times the payload
-    per device. The bound is bandwidth-only and assumes no overlap with the
-    stated compute time, so the fractions are a diagnostic, not a forecast.
+    **The question.** If several devices share a layer, how much time do they spend agreeing on its
+    output?
+
+    **Why the exchanges repeat.** Each device computes part of a sum. An AllReduce adds the parts
+    and gives every device the result. The default counts a sum after attention and another after
+    the feedforward block, with the same count on the backward pass.
+
+    **The ring.** Split the activation into equal pieces. Each device forwards pieces around the
+    ring until it holds a complete sum for its piece. A second trip distributes those sums. In each
+    phase it sends all but one piece, giving ``2(N-1)/N`` payloads per device across both phases.
+
+    **A worked case.** Split Llama 3 8B across 2 devices and train on a single sequence of 2,048
+    tokens. Each exchange sends 16.78 MB per device. At 100 GB/s the 128 exchanges take 21.47 ms in
+    total.
+
+    The estimate adds all transfers to compute time. Overlap can hide some of that time, while
+    startup can dominate for short sequences.
 
     Literature Source:
+
     1. Shoeybi et al. (2019), "Megatron-LM" (two AllReduces per layer per pass).
     2. Patarasuk and Yuan (2009), ring AllReduce bandwidth factor.
     """
@@ -92,7 +119,7 @@ class TensorParallelCommModel(ForwardModel):
 
     def solve(self, model: TransformerWorkload, tp_size: int, microbatch: int,
               link_bandwidth: Quantity, compute_time: Quantity, seq_len: int = None,
-              collectives_per_layer: int = 2) -> TensorParallelCommResult:
+              collectives_per_layer: int = TP_ALLREDUCES_PER_LAYER_TRAINING) -> TensorParallelCommResult:
         """Account for repeated activation collectives in a tensor-parallel step.
 
         Parameters
@@ -106,38 +133,42 @@ class TensorParallelCommModel(ForwardModel):
         link_bandwidth : Quantity
             Positive link bandwidth in byte/s.
         compute_time : Quantity
-            Nonnegative local compute time, convertible to seconds.
+            Nonnegative local compute time, convertible to seconds. If communication
+            takes no time, compute time must be positive to define the step fractions.
         seq_len : int
-            Positive tokens per sequence; None uses model context length.
+            Positive tokens per sequence. None uses model context length.
         collectives_per_layer : int
-            Nonnegative collectives per layer per modeled step.
+            Nonnegative collectives per layer per modeled step. Default 4, two
+            forward and two backward.
 
         Returns
         -------
         TensorParallelCommResult
-            Payload and per-rank traffic in bytes; per-collective, communication,
-            compute, and total step times in milliseconds; dimensionless time shares.
-            Bounds are conditional on the stated assumptions, not deployment guarantees.
+            Payload and per-rank traffic in bytes. Per-collective, communication,
+            compute, and total step times in milliseconds. Dimensionless time shares.
 
         Notes
         -----
-        Equation: payload = microbatch * sequence * hidden_dim * FP16_bytes; traffic = 2(N-1)/N * payload; step = compute + layers * collectives_per_layer * traffic / bandwidth.
+        Equation: payload = microbatch × sequence × hidden_dim × FP16_bytes. Traffic = 2(N-1)/N ×
+        payload. Step = compute + layers × collectives_per_layer × traffic / bandwidth.
 
-        Assumptions: FP16 activations and serialized bandwidth-only ring collectives; the caller chooses collective count.
+        Assumptions: FP16 activations and serialized bandwidth-only ring collectives. The caller
+        chooses collective count.
 
         Excludes: Startup latency, collective overlap, contention, and model residency.
 
         References
         ----------
-        Derivation: payload = microbatch * sequence * hidden_dim * FP16_bytes; traffic = 2(N-1)/N * payload; step = compute + layers * collectives_per_layer * traffic / bandwidth. This combines the supplied quantities by conservation
-        of traffic or residence time; it is an analytical accounting model.
+        Derivation: Each token contributes a hidden vector. Multiply its byte count by the token
+        count, the ring traffic factor and the number of exchanges before dividing by bandwidth.
 
         Examples
         --------
         >>> from mlsysim import Models
         >>> from mlsysim.core.units import Q_
         >>> from mlsysim.solvers import TensorParallelCommModel
-        >>> TensorParallelCommModel().solve(Models.Language.Llama3_8B, 2, 1, Q_('100 GB/s'), Q_('1 s'), seq_len=8).communication_time.magnitude > 0
+        >>> TensorParallelCommModel().solve(Models.Language.Llama3_8B, 2, 1, Q_('100 GB/s'),
+        ...     Q_('1 s'), seq_len=8).communication_time.magnitude > 0
         True
         """
         seq = seq_len if seq_len is not None else model.context_length
@@ -165,12 +196,18 @@ class TensorParallelCommModel(ForwardModel):
 
 class GradientSyncModel(ForwardModel):
     """
-    One data-parallel step: local compute, then a ring AllReduce of the gradients.
+    Step time and energy per worker for synchronizing gradients across different links.
 
-    Each worker sends about ``2x`` the gradient bytes per step (the ring factor
-    for large N). With no overlap the step is compute plus transfer, so the
-    compute fraction shows how much of the step the accelerator works. Energy
-    charges each transferred bit once at the fabric's energy per bit.
+    **The question.** How much of a faster worker's advantage survives the wait for gradients?
+
+    **What stays the same.** Each worker trains a copy of the model on different examples. Faster
+    arithmetic shortens local training but leaves the same gradient to exchange. In a large ring
+    each worker sends nearly a gradient's worth of bytes to form sums and nearly as much to share
+    them.
+
+    Add the transfer time after local work. Charge each bit sent at the supplied energy rate.
+    Without a rate, the reported zero means energy was left unpriced. Starting transfers as layers
+    finish can hide some of the wait.
     """
     requires = ("workload", "links")
     produces = GradientSyncResult
@@ -183,8 +220,8 @@ class GradientSyncModel(ForwardModel):
         ----------
         model : object
             Workload with parameter count, dimensions, and weight size.
-        precision : str
-            Weight or KV precision name; gradient synchronization also accepts bytes per element.
+        precision : str or Quantity
+            Precision name or byte quantity per gradient element.
         links : object
             Mapping of path names to positive bandwidth quantities in byte/s.
         compute_time : object
@@ -201,31 +238,33 @@ class GradientSyncModel(ForwardModel):
         GradientSyncResult
             Synchronization bytes, transfer and step times in seconds per link,
             compute fractions, and per-step and total energy in joules.
-            Bounds are conditional on the stated assumptions, not deployment guarantees.
 
         Notes
         -----
-        Equation: sync_bytes = ring_factor * model_bytes; step_i = compute_time / speedup + sync_bytes / bandwidth_i; energy = sync_bits * energy_per_bit.
+        Equation: sync_bytes = ring_factor × model_bytes. step_i = compute_time / speedup +
+        sync_bytes / bandwidth_i. Energy = sync_bits × energy_per_bit.
 
-        Assumptions: The registry ring factor approximates large groups; transfers serialize after compute.
+        Assumptions: The registry ring factor approximates large groups. Transfers serialize after
+        compute.
 
         Excludes: Finite-rank correction, overlap, reduction compute, and network retransmission.
 
         References
         ----------
-        Derivation: sync_bytes = ring_factor * model_bytes; step_i = compute_time / speedup + sync_bytes / bandwidth_i; energy = sync_bits * energy_per_bit. This combines the supplied quantities by conservation
-        of traffic or residence time; it is an analytical accounting model.
+        Derivation: The ring sends pieces first to add gradients and then to distribute the sums.
+        Divide the resulting traffic by bandwidth and add the shortened compute interval.
 
         Examples
         --------
         >>> from mlsysim import Models
         >>> from mlsysim.core.units import Q_
         >>> from mlsysim.solvers import GradientSyncModel
-        >>> GradientSyncModel().solve(Models.Language.Llama3_8B, 'fp16', {'link': Q_('100 GB/s')}, Q_('1 s')).transfer_times['link'].magnitude > 0
+        >>> GradientSyncModel().solve(Models.Language.Llama3_8B, 'fp16', {'link': Q_('100 GB/s')},
+        ...     Q_('1 s')).transfer_times['link'].magnitude > 0
         True
         """
         from ...literature.registry import Literature
-        sync = (float(Literature.Communication.RingAllreduceFactor) * model.size_in_bytes(precision)).to("byte")
+        sync = (float(Literature.Communication.RingAllreduceFactor) * model._training_bytes(precision)).to("byte")
         comp = (compute_time / compute_speedup).to("second")
         transfer = {k: transfer_time(sync, bw).to("second") for k, bw in links.items()}
         step = {k: (comp + t).to("second") for k, t in transfer.items()}
@@ -239,11 +278,17 @@ class GradientSyncModel(ForwardModel):
 
 class CommunicationIntensityModel(ForwardModel):
     """
-    Communication intensity of one data-parallel worker step against fabric balance.
+    Network bytes per local operation and the rate the link can sustain at peak compute.
 
-    CI is bytes sent over the network per FLOP done locally. The fabric's
-    balance point is link bandwidth over peak arithmetic rate: below it the
-    step is set by compute, above it by the network.
+    **The question.** Could the link move a worker's gradients in the time its arithmetic takes?
+
+    **Compare like units.** Divide bytes sent by floating-point operations to get the demand per
+    operation. Divide link bandwidth by peak operations per second to get the supply. When demand
+    exceeds supply, the transfer takes longer than arithmetic at peak.
+
+    More local sequences add arithmetic while the gradient stays the same size. If the worker falls
+    short of peak, it has more time to move those bytes. The comparison alone cannot tell how much
+    work overlaps.
     """
     requires = ("workload", "link_bandwidth", "peak_flops")
     produces = CommunicationIntensityResult
@@ -270,33 +315,38 @@ class CommunicationIntensityModel(ForwardModel):
         CommunicationIntensityResult
             Local tokens, sent bytes, training FLOPs, byte/FLOP intensity and
             balance magnitudes, and ideal compute time in seconds.
-            Bounds are conditional on the stated assumptions, not deployment guarantees.
 
         Notes
         -----
-        Equation: tokens = sequences_per_worker * context_length; intensity = ring_factor * model_bytes / training_FLOPs; balance = bandwidth / peak_FLOPs.
+        Equation: tokens = sequences_per_worker × context_length. Intensity = ring_factor ×
+        model_bytes / training_FLOPs. Balance = bandwidth / peak_FLOPs.
+        The denominator counts forward and backward work on local tokens using
+        active parameters. More local tokens spread the same transfer over more work.
 
-        Assumptions: Parameter-dominated training and the registry ring factor. Sparse workloads execute their active parameters and synchronize the full gradient replica.
+        Assumptions: Parameter-dominated training and the registry ring factor. Sparse workloads
+        execute their active parameters and synchronize the full gradient replica.
 
         Excludes: Attention work, collective startup, overlap, and achieved compute efficiency.
 
         References
         ----------
-        Derivation: tokens = sequences_per_worker * context_length; intensity = ring_factor * model_bytes / training_FLOPs; balance = bandwidth / peak_FLOPs. This combines the supplied quantities by conservation
-        of traffic or residence time; it is an analytical accounting model.
+        Derivation: Divide the time for transfer by the time for arithmetic at peak. The ratio
+        equals bytes per operation divided by the link's bytes per peak operation.
 
         Examples
         --------
         >>> from mlsysim import Models
         >>> from mlsysim.core.units import Q_
         >>> from mlsysim.solvers import CommunicationIntensityModel
-        >>> CommunicationIntensityModel().solve(Models.Language.Llama3_8B, 1, Q_('100 GB/s'), Q_('100 TFLOP/s')).intensity > 0
+        >>> CommunicationIntensityModel().solve(Models.Language.Llama3_8B, 1, Q_('100 GB/s'),
+        ...     Q_('100 TFLOP/s')).intensity > 0
         True
         """
         from ...literature.registry import Literature
         from ...physics.transformer import calc_transformer_training_flops
         tokens = sequences_per_worker * model.context_length
-        sent = (float(Literature.Communication.RingAllreduceFactor) * model.size_in_bytes(precision)).to("byte")
+        sent = (float(Literature.Communication.RingAllreduceFactor) * model._training_bytes(precision)).to("byte")
+        # Sparse routing can skip arithmetic while the worker still sends the full gradient.
         compute_params = getattr(model, "effective_compute_parameters", model.parameters)
         flops = calc_transformer_training_flops(compute_params, tokens)
         return CommunicationIntensityResult(
@@ -309,12 +359,20 @@ class CommunicationIntensityModel(ForwardModel):
 
 class AlphaBetaModel(ForwardModel):
     """
-    Point-to-point message time under the alpha-beta model on several paths.
+    Message time on each path and the size at which transmission takes as long as startup.
 
-    Each message of ``n`` bytes pays a fixed startup ``alpha`` (NIC, switch
-    hops, error correction, software) plus ``n / beta`` on the wire. The two
-    terms are equal at ``n* = alpha * beta``: below it a lower alpha helps,
-    above it only a higher beta does.
+    **The question.** Would a shorter startup or a faster link help more for these messages?
+
+    **Where time goes.** Every message pays a startup delay, alpha, even if it carries very little
+    data. The bytes then take time in proportion to their size. Multiply alpha by bandwidth to find
+    how many bytes could travel during startup.
+
+    **A worked case.** At 1 GB/s a 1 MB message spends 1 ms on the wire. With 1 ms of startup the
+    total is 2 ms. Larger messages still pay the same startup, but transmission accounts for more of
+    the delay.
+
+    The model assigns each path a constant startup and bandwidth. A queue at a busy switch can
+    change both.
 
     Literature Source: Hockney (1994), "The communication challenge for MPP".
     """
@@ -338,27 +396,27 @@ class AlphaBetaModel(ForwardModel):
         -------
         AlphaBetaResult
             Per-path message times and wire times in seconds, with crossover bytes.
-            Bounds are conditional on the stated assumptions, not deployment guarantees.
 
         Notes
         -----
-        Equation: time = alpha + message_bytes / bandwidth; crossover_bytes = alpha * bandwidth.
+        Equation: time = alpha + message_bytes / bandwidth. crossover_bytes = alpha × bandwidth.
 
-        Assumptions: Every alpha path has a bandwidth entry; both terms are constant per path.
+        Assumptions: Every alpha path has a bandwidth entry. Both terms are constant per path.
 
         Excludes: Congestion, packetization, and throughput variation.
 
         References
         ----------
-        Derivation: time = alpha + message_bytes / bandwidth; crossover_bytes = alpha * bandwidth. This combines the supplied quantities by conservation
-        of traffic or residence time; it is an analytical accounting model.
+        Derivation: Set transmission time equal to startup time and multiply both sides by bandwidth
+        to obtain the crossover size.
 
         Examples
         --------
         >>> from mlsysim import Models
         >>> from mlsysim.core.units import Q_
         >>> from mlsysim.solvers import AlphaBetaModel
-        >>> AlphaBetaModel().solve({'p': Q_('1 ms')}, {'p': Q_('1 GB/s')}, {'m': Q_('1 MB')}).times['p']['m'].to('ms').magnitude == 2
+        >>> AlphaBetaModel().solve({'p': Q_('1 ms')}, {'p': Q_('1 GB/s')},
+        ...     {'m': Q_('1 MB')}).times['p']['m'].to('ms').magnitude == 2
         True
         """
         from ...physics.communication import calc_alpha_beta_crossover, calc_point_to_point_time
@@ -374,15 +432,23 @@ class AlphaBetaModel(ForwardModel):
 
 class BisectionModel(ForwardModel):
     """
-    A ring AllReduce whose every edge crosses the bisection, on a full and an oversubscribed cut.
+    How much training throughput a ring loses when links between cluster halves are scarce.
 
-    With ranks placed alternately in the two halves, each of the ``N/2`` ring
-    edges in one direction crosses the cut and carries ``2(N-1)/N`` times the
-    per-device payload (ReduceScatter then AllGather). The cut carries ``N/2``
-    links, divided by the oversubscription ratio. Only the communication
-    fraction of the step stretches, so relative throughput is
-    ``1 / ((1 - f) + f r)``; the lost share of a cluster's capital cost is its
-    equivalent idle capacity. This placement is the worst case.
+    **The question.** Can a narrow path between racks slow a step even when every device has a fast
+    link?
+
+    **A demanding placement.** Divide the cluster into equal halves and alternate ring neighbors
+    between them. Every send crosses the divide. Count the devices sending in one direction and
+    multiply by the bytes each sends. Compare that traffic with the combined bandwidth in the same
+    direction.
+
+    **From transfer to step.** Oversubscription means the shared links carry less than the sum of
+    the device link rates. Stretch only the communication part of the step by that ratio. The
+    reciprocal of the new relative step time gives relative throughput. The lost share of cluster
+    cost represents equivalent idle capacity.
+
+    A ring that visits nearby workers together crosses the divide less often. This placement can
+    overstate the penalty for such a ring.
     """
     requires = ("n_devices", "link_bandwidth", "oversubscription_ratio")
     produces = BisectionResult
@@ -399,7 +465,8 @@ class BisectionModel(ForwardModel):
         link_bandwidth : Quantity
             Positive link bandwidth in byte/s.
         oversubscription_ratio : float
-            Positive full-cut to available-cut bandwidth ratio.
+            Full-cut bandwidth divided by available bandwidth. Use one for a full
+            cut and larger ratios for slower cuts. Faster cuts give negative idle costs.
         payload_per_device : Quantity
             Positive collective payload per device in bytes.
         communication_fraction : float
@@ -412,27 +479,30 @@ class BisectionModel(ForwardModel):
         BisectionResult
             Cut bandwidths, crossing GB, communication seconds, slowdown and
             throughput ratios, and idle-equivalent capital cost.
-            Bounds are conditional on the stated assumptions, not deployment guarantees.
 
         Notes
         -----
-        Equation: crossing = floor(N/2) * payload * ring_factor; cut_bandwidth = floor(N/2) * link_bandwidth / oversubscription; throughput = 1 / ``(1-f+f*r)``.
+        Equation: crossing = floor(N/2) × payload × ring_factor. cut_bandwidth = floor(N/2) ×
+        link_bandwidth / oversubscription. Throughput = 1 / (1-f+f × r).
 
-        Assumptions: Even device groups with alternating placement across the cut and positive traffic.
+        Assumptions: Even device groups with alternating placement across the cut and positive
+        traffic.
 
-        Excludes: Alternative rank placement, overlap changes, and monetary accounting beyond idle-capacity equivalence.
+        Excludes: Alternative rank placement, overlap changes, and monetary accounting beyond
+        idle-capacity equivalence.
 
         References
         ----------
-        Derivation: crossing = floor(N/2) * payload * ring_factor; cut_bandwidth = floor(N/2) * link_bandwidth / oversubscription; throughput = 1 / ``(1-f+f*r)``. This combines the supplied quantities by conservation
-        of traffic or residence time; it is an analytical accounting model.
+        Derivation: Each sender on one side contributes its ring traffic to the cut. Divide those
+        bytes by the shared rate. Only the communication share of the step slows down.
 
         Examples
         --------
         >>> from mlsysim import Models
         >>> from mlsysim.core.units import Q_
         >>> from mlsysim.solvers import BisectionModel
-        >>> BisectionModel().solve(4, Q_('100 GB/s'), 2, Q_('1 GB'), 0.5, Q_('100 USD')).slowdown == 2
+        >>> BisectionModel().solve(4, Q_('100 GB/s'), 2, Q_('1 GB'), 0.5,
+        ...     Q_('100 USD')).slowdown == 2
         True
         """
         from ...physics.communication import calc_bisection_bandwidth, calc_oversubscription_effect
@@ -440,6 +510,7 @@ class BisectionModel(ForwardModel):
         full = calc_bisection_bandwidth(side, link_bandwidth)
         over = calc_bisection_bandwidth(side, link_bandwidth, oversubscription_ratio=oversubscription_ratio)
         factor = calc_ring_allreduce_data_factor(n_devices)
+        # Count one direction because the cut bandwidth also describes one direction.
         crossing = side * payload_per_device * factor
         t_full = (crossing / full).to("second")
         t_over = (crossing / over).to("second")
@@ -454,13 +525,21 @@ class BisectionModel(ForwardModel):
 
 class IncastModel(ForwardModel):
     """
-    Many senders converge on one egress port (incast).
+    How quickly a burst fills a switch buffer and how long the buffer takes to drain.
 
-    The offered load is the senders' combined rate; the buffer fills at the
-    offered load less what the egress drains, and a full buffer holds
-    ``buffer / egress`` of waiting. The bandwidth-delay product is the data in
-    flight on the egress link during one feedback round trip, which is what
-    end-to-end congestion control must absorb before it can react.
+    **The question.** Will the buffer fill before the senders can react?
+
+    **What accumulates.** The output port keeps transmitting during the burst. Only the excess input
+    fills the buffer. If the port keeps up, the fill time is infinite. Once arrivals stop, a full
+    buffer drains at the output rate.
+
+    **A worked case.** With 2 senders at 1 GB/s each and an output at 1 GB/s, the queue grows at 1
+    GB/s. An empty 1 MB buffer fills in 1 ms. With a feedback round trip of 1 ms, that leaves no
+    time to spare.
+
+    The bandwidth-delay product counts bytes the output can send during that round trip. The
+    estimate assumes sustained arrivals until the buffer fills. It does not predict drops or a
+    sender's response.
     """
     requires = ("n_senders", "sender_bandwidth", "egress_bandwidth", "buffer")
     produces = IncastResult
@@ -487,27 +566,28 @@ class IncastModel(ForwardModel):
         IncastResult
             Offered and net fill bandwidths, dimensionless oversubscription,
             fill/drain microseconds, and bandwidth-delay product in KB.
-            Bounds are conditional on the stated assumptions, not deployment guarantees.
 
         Notes
         -----
-        Equation: offered = senders * sender_bandwidth; fill_time = buffer / (offered-egress); drain_time = buffer / egress; BDP = egress * RTT.
+        Equation: offered = senders × sender_bandwidth. For positive net input, fill_time = buffer /
+        (offered-egress). drain_time = buffer / egress. BDP = egress × RTT.
 
-        Assumptions: Offered load exceeds positive egress bandwidth; constant rates during the burst.
+        Assumptions: The buffer starts empty. Rates stay constant and the output rate is positive.
 
         Excludes: Congestion control reactions, dropped packets, and finite burst termination.
 
         References
         ----------
-        Derivation: offered = senders * sender_bandwidth; fill_time = buffer / (offered-egress); drain_time = buffer / egress; BDP = egress * RTT. This combines the supplied quantities by conservation
-        of traffic or residence time; it is an analytical accounting model.
+        Derivation: During every second of the burst the queue gains the arriving bytes less those
+        transmitted. Divide the available space by that net rate when it is positive.
 
         Examples
         --------
         >>> from mlsysim import Models
         >>> from mlsysim.core.units import Q_
         >>> from mlsysim.solvers import IncastModel
-        >>> IncastModel().solve(2, Q_('1 GB/s'), Q_('1 GB/s'), Q_('1 MB'), Q_('1 ms')).oversubscription == 2
+        >>> IncastModel().solve(2, Q_('1 GB/s'), Q_('1 GB/s'), Q_('1 MB'),
+        ...     Q_('1 ms')).oversubscription == 2
         True
         """
         offered = n_senders * sender_bandwidth

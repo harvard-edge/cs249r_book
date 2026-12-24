@@ -51,7 +51,7 @@ class Nodes(Registry):
         accelerators_per_node=8,
         intra_node_bw=Hardware.Cloud.H100.nvlink.bandwidth_per_direction,
         nics_per_node=8,
-        # Power (added 2026-09-29): pc.DGX_H100_USER_GUIDE_POWER -- six 3.3 kW PSUs in
+        # Power: pc.DGX_H100_USER_GUIDE_POWER -- six 3.3 kW PSUs in
         # 4+2 redundancy, 10.2 kW max. nics_per_node counts the eight compute
         # ConnectX-7 IB cards; the two dual-port storage/in-band Ethernet cards are excluded.
         psus_per_node=6,
@@ -62,7 +62,7 @@ class Nodes(Registry):
         host_cpu="Dual Intel Xeon Platinum 8480C",
         host_cpu_cores=112,
         host_memory_bw=614 * (GB / ureg.second),
-        # Physical composition (added 2026-09-28): pc.DGX_H100_USER_GUIDE_PHYSICAL
+        # Physical composition: pc.DGX_H100_USER_GUIDE_PHYSICAL
         # -- four NVSwitch chips, 18 NVLink links per GPU, 287.6 lb (130.45 kg).
         nvswitch_count=4,
         nvlink_links_per_accelerator=18,
@@ -82,7 +82,7 @@ class Nodes(Registry):
         host_memory=1.5 * TiB,
         host_cpu="Dual AMD EPYC 9654",
         host_cpu_cores=192,
-        host_memory_bw=460 * (GB / ureg.second),
+        host_memory_bw=921.6 * (GB / ureg.second),  # two sockets x 12 channels x DDR5-4800
         metadata=Metadata(
             provenance=pc.HGX_H100_EPYC_SYSTEM_SPEC,
             description="High-density agent evaluation node: 8x H100 SXM5, Dual AMD EPYC 9654 (192 cores).",
@@ -109,7 +109,7 @@ class Nodes(Registry):
         accelerators_per_node=8,
         intra_node_bw=Hardware.Cloud.A100.nvlink.bandwidth_per_direction,
         nics_per_node=8,
-        # Power (added 2026-09-29): pc.DGX_A100_USER_GUIDE_POWER -- six 3 kW PSUs in
+        # Power: pc.DGX_A100_USER_GUIDE_POWER -- six 3 kW PSUs in
         # 3+3 redundancy, 6.5 kW max.
         psus_per_node=6,
         psu_redundancy=3,
@@ -126,7 +126,7 @@ class Nodes(Registry):
         accelerators_per_node=8,
         intra_node_bw=Hardware.Cloud.B200.nvlink.bandwidth_per_direction,
         nics_per_node=8,
-        # Power (added 2026-09-29): pc.DGX_B200_USER_GUIDE_POWER -- six 3.3 kW PSUs in
+        # Power: pc.DGX_B200_USER_GUIDE_POWER -- six 3.3 kW PSUs in
         # 5+1 redundancy, 14.3 kW max.
         psus_per_node=6,
         psu_redundancy=1,
@@ -215,12 +215,13 @@ class Fabrics(Registry):
         name="IB XDR", bandwidth=_INFINIBAND_XDR_BW, latency=Q_(IB_NDR_LATENCY_US, "us"),
         metadata=Metadata(provenance=_FABRIC_PROV["xdr"], description="800 Gb/s InfiniBand XDR fabric (latency assumed equal to NDR; not specified)."),
     )
-    # IBTA names the 1.6 Tb/s generation GDR (renamed from "GXDR" 2026-12-17).
+    # IBTA names the 1.6 Tb/s generation GDR. InfiniBand_GXDR is its former name here
+    # and stays as an alias through 0.4.x.
     InfiniBand_GDR = NetworkFabric(
         name="IB GDR", bandwidth=_INFINIBAND_GDR_BW, latency=Q_(IB_NDR_LATENCY_US, "us"),
         metadata=Metadata(provenance=_FABRIC_PROV["gdr"], description="1.6 Tb/s InfiniBand GDR fabric (IBTA roadmap; latency assumed equal to NDR; not specified)."),
     )
-    # --- Added 2026-09-28 ---
+    InfiniBand_GXDR = InfiniBand_GDR
     InfiniBand_EDR = NetworkFabric(
         name="IB EDR", bandwidth=100 * Gbps,
         metadata=Metadata(provenance=pc.INFINIBAND_SPEC, description="EDR InfiniBand, 100 Gb/s per port (latency not modeled)."),
@@ -281,9 +282,8 @@ class Clusters(Registry):
         fabric=Fabrics.InfiniBand_HDR,
         metadata=Metadata(provenance=_TIER_PROV, description="Mid cluster tier (1024 GPUs)."),
     )
-    # Added 2026-11-03 (add-only). Volume II describes its 1,024- and 2,048-GPU
-    # reference clusters on NDR InfiniBand; Training_1K and Production_2K stay on
-    # HDR because Volume I and other chapters read them unchanged.
+    # The 1,024- and 2,048-GPU variants use NDR InfiniBand.
+    # Training_1K and Production_2K use HDR.
     Training_1K_NDR = Fleet(
         name="Training Cluster (1024 GPUs, NDR InfiniBand)",
         node=Nodes.DGX_H100,
@@ -349,7 +349,6 @@ class Clusters(Registry):
         fabric=Fabrics.InfiniBand_NDR,
         metadata=Metadata(provenance=_TIER_PROV, description="Mega cluster tier (100k GPUs)."),
     )
-    # --- Added 2026-09-28 ---
     Lab_64_A100 = Fleet(
         name="Lab Cluster (64 A100 GPUs)",
         node=Nodes.DGX_A100,
@@ -411,10 +410,12 @@ class Clusters(Registry):
         name="Meta Llama 3 cluster (16,384 H100)",
         node=Nodes.DGX_H100,
         count=2048,
-        fabric=Fabrics.InfiniBand_NDR,
+        # Dubey et al. (2024), Sec. 3.3.1: the 405B model trained on RoCE; InfiniBand
+        # carried the smaller models. DGX_H100 stands in for Meta's Grand Teton server.
+        fabric=Fabrics.RoCE_400G,
         metadata=Metadata(
             provenance=pc.DUBEY_LLAMA3_2024,
-            description="Meta 16K-GPU Llama 3 405B training cluster on 400 Gb/s InfiniBand NDR.",
+            description="Meta 16K-GPU Llama 3 405B training cluster on 400 Gb/s RoCE. DGX H100 nodes stand in for Grand Teton servers, and the 1:7 oversubscription of the top switch layer is not modeled.",
         ),
     )
 
@@ -431,7 +432,7 @@ class Pods(Registry):
             description="Reference TPU pod envelope for cloud-scale system models.",
         ),
     )
-    # Added 2026-09-28. Chips-only envelope: memory and power are the per-chip
+    # Chips-only envelope: memory and power are the per-chip
     # registry values times 8,960 (no host, network, or cooling overhead).
     TPUv5p_8960 = PodEnvelope(
         name="Cloud TPU v5p Pod (8960 chips)",
@@ -453,8 +454,7 @@ class Racks(Registry):
         node=Nodes.DGX_H100,
         nodes_per_rack=4,
         non_accelerator_power=11.1 * kilowatt,
-        # Breakdown of the 11.1 kW (added 2026-09-28; the components already
-        # enumerated in pc.DGX_H100_RACK_REFERENCE). The schema validator
+        # Breakdown of the 11.1 kW in pc.DGX_H100_RACK_REFERENCE. The schema validator
         # guards that the five parts sum to non_accelerator_power.
         host_power=3.2 * kilowatt,
         switch_power=1.6 * kilowatt,
@@ -479,7 +479,7 @@ class SwitchFabric(Registry):
         name="NDR leaf downlink ports", description="Reference downlinks per 64-port leaf switch.")
     NdrLeafUplinkPorts = sourced(32, pc.NDR_LEAF_SPINE_64_PORT_SPLIT,
         name="NDR leaf uplink ports", description="Reference uplinks per 64-port leaf switch.")
-    SwitchAsic51T2 = sourced_qty(51_200 * Gbps, pc.NVIDIA_QUANTUM2_QM97XX_SWITCH,
+    SwitchAsic51T2 = sourced_qty(51_200 * Gbps, pc.SWITCH_OPTICS_REFERENCE,
         name="Switch ASIC 51.2T", description="Single-ASIC switch capacity (51.2 Tb/s class).")
     SwitchAsic102T4 = sourced_qty(102_400 * Gbps, pc.SWITCH_OPTICS_REFERENCE,
         name="Switch ASIC 102.4T", description="Single-ASIC switch capacity (102.4 Tb/s class).")
@@ -531,15 +531,12 @@ class NetworkEnergy(Registry):
 
     Per5gMb = sourced_qty(100 * ureg.millijoule / MB, pc.NETWORK_ENERGY_ANCHORS,
         name="5G transfer energy per MB", description="Approximate radio-access energy to move 1 MB over 5G.")
-    # (2026-06-10 audit: Per1Kb deleted — zero consumers, and its 1,000
-    # pJ/byte contradicted Hardware.Tech.Movement.Network's canonical
-    # 10,000 pJ/byte 10x. Datacenter-network movement energy lives in
-    # Hardware.Tech.Movement; do not re-add a competing anchor here.)
+    # Hardware.Tech.Movement.Network specifies 10,000 pJ/byte for datacenter networks.
     NvlinkEnergyPerBit = sourced_qty(7.5 * pJ / bit, pc.NETWORK_ENERGY_ANCHORS,
         name="NVLink energy per bit", description="Representative midpoint of a 5--10 pJ/bit NVLink transfer envelope.")
     InfiniBandEnergyPerBit = sourced_qty(35 * pJ / bit, pc.NETWORK_ENERGY_ANCHORS,
         name="InfiniBand energy per bit", description="Representative midpoint of a 20--50 pJ/bit switched-network transfer envelope.")
-    # Added 2026-10-20: short-range radio transmit envelope for the edge-versus-radio comparison.
+    # Short-range radio transmit envelope for the edge-versus-radio comparison.
     RadioBitLow = sourced_qty(100_000 * pJ / bit, pc.NETWORK_ENERGY_ANCHORS,
         name="Short-range radio energy per bit (low)", description="Low end of an order-of-magnitude Bluetooth/Wi-Fi transmit envelope per bit.")
     RadioBitHigh = sourced_qty(500_000 * pJ / bit, pc.NETWORK_ENERGY_ANCHORS,
@@ -698,7 +695,6 @@ class Storage(Registry):
             description="4x local enterprise PCIe Gen5 NVMe SSDs in RAID 0 per node.",
         ),
     )
-    # --- Added 2026-09-28 ---
     LocalNvmeGen4_7T68 = StorageSubsystem(
         name="Local NVMe SSD (Gen4, 7.68 TB)",
         storage_tech=Hardware.Tech.Storage.NvmeGen4,

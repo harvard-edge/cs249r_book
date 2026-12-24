@@ -158,7 +158,7 @@ class LifecycleImpact:
     """Training, inference, and incremental embodied emissions over a horizon."""
 
     horizon: Any
-    inference_requests: int
+    inference_requests: float  # expected count; a rare request can be a fraction
     training_facility_energy: Any
     inference_facility_energy: Any
     total_facility_energy: Any
@@ -201,7 +201,6 @@ def calculate_lifecycle(
     pue = _scalar(pue, "pue", minimum=1.0)
 
     request_quantity = (requests_per_time * horizon).to("count")
-    request_count = int(round(float(request_quantity.magnitude)))
     inference_it_energy = (inference_it_energy_per_request * request_quantity).to("joule")
     training_facility_energy = (training_it_energy * pue).to("joule")
     inference_facility_energy = (inference_it_energy * pue).to("joule")
@@ -210,7 +209,7 @@ def calculate_lifecycle(
     total_emissions = (operational_emissions + additional_manufacturing_emissions).to("kilogram")
     return LifecycleImpact(
         horizon=horizon,
-        inference_requests=request_count,
+        inference_requests=float(request_quantity.magnitude),
         training_facility_energy=training_facility_energy.to("kilowatt_hour"),
         inference_facility_energy=inference_facility_energy.to("kilowatt_hour"),
         total_facility_energy=total_facility_energy,

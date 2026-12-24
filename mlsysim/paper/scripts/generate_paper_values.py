@@ -581,7 +581,7 @@ def section_anchors(V: Values) -> None:
     V.num("AnchorThreeBatch", ps.A3_CONFIG["batch_size"], "paper_scenarios.A3_CONFIG (sequences per step)")
     V.num("AnchorThreeMicrobatches", ps.A3_CONFIG["microbatch_count"], "paper_scenarios.A3_CONFIG")
     V.num("AnchorThreeVstages", ps.A3_V_STAGES, "paper_scenarios.A3_V_STAGES")
-    V.num("AnchorThreeFabricGbps", fleet.fabric.bandwidth.m_as(Gbps), "Systems.Fabrics.InfiniBand_NDR.bandwidth")
+    V.num("AnchorThreeFabricGbps", fleet.fabric.bandwidth.m_as(Gbps), "Systems.Fabrics.RoCE_400G.bandwidth")
     V.num("AnchorThreeOverlap", ps.A3_CONFIG["overlap_efficiency"], "paper_scenarios.A3_CONFIG", nd=2)
     V.num("AnchorThreeEta", ps.A3_ETA, "paper_scenarios.A3_ETA", nd=2)
     V.pct("AnchorThreeScalingEffPct", d.scaling_efficiency, src + ".scaling_efficiency")
@@ -798,19 +798,19 @@ def section_walls(V: Values) -> None:
 
     # Wall 10: bisection fraction.
     ndr = Systems.Fabrics.InfiniBand_NDR
-    for n, word in ((27, "Small"), (64, "Large")):
+    for n, word in ((512, "Small"), (4096, "Large")):
         t = TopologyModel().solve(ndr, topology="torus_3d", num_nodes=n)
         src = f"TopologyModel().solve(Systems.Fabrics.InfiniBand_NDR, topology='torus_3d', num_nodes={n})"
         V.num(f"WallTenTorusNodes{word}", n, "scenario input")
         V.num(f"WallTenTorusBeta{word}", t.bisection_bw_fraction, src + ".bisection_bw_fraction", nd=2)
         V.num(f"WallTenTorusEffGbps{word}", t.effective_bw.m_as(Gbps), src + ".effective_bw")
-    ft = TopologyModel().solve(ndr, topology="fat_tree", num_nodes=27)
-    df = TopologyModel().solve(ndr, topology="dragonfly", num_nodes=27)
-    small = TopologyModel().solve(ndr, topology="torus_3d", num_nodes=27)
+    ft = TopologyModel().solve(ndr, topology="fat_tree", num_nodes=512)
+    df = TopologyModel().solve(ndr, topology="dragonfly", num_nodes=512)
+    small = TopologyModel().solve(ndr, topology="torus_3d", num_nodes=512)
     V.num("WallTenLinkGbps", ndr.bandwidth.m_as(Gbps), "Systems.Fabrics.InfiniBand_NDR.bandwidth")
     V.num("WallTenFatTreeBeta", ft.bisection_bw_fraction, "TopologyModel().solve(InfiniBand_NDR, 'fat_tree').bisection_bw_fraction", nd=1)
     V.num("WallTenDragonflyBeta", df.bisection_bw_fraction, "TopologyModel().solve(InfiniBand_NDR, 'dragonfly').bisection_bw_fraction", nd=2)
-    V.num("WallTenFatTreeAdvantageSmall", ft.bisection_bw_fraction / small.bisection_bw_fraction, "fat-tree beta / 27-node torus beta", nd=1)
+    V.num("WallTenFatTreeAdvantageSmall", ft.bisection_bw_fraction / small.bisection_bw_fraction, "fat-tree beta / 512-node torus beta", nd=1)
 
     # Wall 13: INT4 compression ratios.
     comp = CompressionModel().solve(llama70, H100, method="quantization", target_bitwidth=4)

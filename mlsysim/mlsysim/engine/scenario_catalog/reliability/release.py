@@ -12,7 +12,7 @@ from ....core.units import BYTES_INT8 as _BYTES_INT8
 from ... import scenario_types as _st
 
 
-# --- ML operations, part 1 (added 2026-10-20) ------------------------------
+# --- ML operations, part 1 ---
 # The ranking service (DLRM tables on H100s) and the keyword spotter
 # (DS-CNN on an ESP32-S3) as release, rebuild, and parity scenarios.
 RankingServiceAccuracyDrift = _st.AccuracyDecayScenario(

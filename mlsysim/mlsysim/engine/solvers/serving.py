@@ -1,12 +1,52 @@
-"""LLM serving, batching, tail-latency, and inference-scaling solvers.
+"""How fast one accelerator answers LLM requests, and how many accelerators a service needs.
 
-Domain implementations behind ``mlsysim.solvers`` (the public import
-path, derived from ``engine.solvers.__init__``); kept per-domain so the logic stays reviewable.
+Start with ``ServingModel``. It counts two large uses of device memory.
+Requests share the trained weights. Each request builds a *KV cache* of keys
+and values from earlier tokens in each attention layer. Attention compares a
+query with the keys and uses the scores to weight the values. The cache grows
+with the sequence. Each request keeps its own cache,
+except for a common opening that a server may keep once (prefix caching).
+
+A request is answered in two phases that stress different parts of the chip.
+
+*Prefill* reads the prompt, normally in one pass. Every token brings its own
+arithmetic, but all of them share one read of the weights, so a prompt of more
+than a few hundred tokens keeps the arithmetic units busy. It ends with the first
+output token, and the time it takes is the TTFT, time to first token.
+
+*Decode* writes the remaining tokens one at a time. Each needs very little
+arithmetic, yet the weights are too large to keep next to the arithmetic units, so
+the chip reads them from memory again for every token. Llama 3 8B in FP16 (two
+bytes per parameter) holds 16.06 GB of weights. An H100 reads them in 4.79 ms at
+3.35 TB/s and does the arithmetic for one token in about 0.03 ms. Even instant
+arithmetic would leave the weight read on the critical path. The time between
+successive tokens is the ITL, or inter-token latency.
+
+Most of LLM serving follows from that gap. Batching shares one weight read among
+many requests. Quantization makes the read shorter. Speculative decoding gets
+several tokens from one read. Paged KV allocation makes room for a larger batch.
+
+Four of the models build on one another. A P99 is the time that 99 of 100
+requests beat; a replica is one copy of the model on its own device.
+
+    ServingModel              one batch on one device: TTFT, ITL, and memory
+    ContinuousBatchingModel   how many requests fit in memory together
+    TailLatencyModel          response time including the wait in line
+    ServingCapacityModel      the three above: replicas for a rate and a P99
+
+Three more answer related questions.
+
+    BatchingOptimizer         the largest batch for a fixed number of replicas
+    InferenceScalingModel     what hidden reasoning tokens cost
+    WeightStreamingModel      a wafer-scale chip that streams its weights
+
+Import them from ``mlsysim.solvers``.
 """
 
 from __future__ import annotations
 
 import math
+import warnings
 from numbers import Integral
 from typing import Optional
 
@@ -25,7 +65,7 @@ from ...core.types import Quantity
 from ...models.types import TransformerWorkload
 from ...physics.transformer import calc_transformer_decode_flops
 from ...physics.serving import calc_speculative_expected_tokens
-from ...physics.memory import _storage_bytes
+from ...physics.memory import calc_capped_exponential_scale, _storage_bytes
 from ...hardware.types import HardwareNode
 from .base import BaseOptimizer, ForwardModel
 from ._decode import decode_step as _decode_step
@@ -35,13 +75,14 @@ from ...core._validation import (
     validate_positive,
     validate_range,
 )
+from mlsysim.core._rounding import exceeds, floor_count
 
 
 def _request_latency(ttft: Quantity, itl: Quantity, output_tokens: int) -> Quantity:
     """Return elapsed request time at a fixed inter-token latency.
 
-    TTFT includes the first output. A one-token response ends at TTFT. The
-    zero-output reasoning case charges prefill alone.
+    Prefill already produces the first output token, so N tokens need N - 1
+    decode steps. With zero output tokens, only prefill remains.
     """
     return ttft + max(0, output_tokens - 1) * itl
 
@@ -59,13 +100,24 @@ def _prefill_time(
     cached_prefix_len: int = 0,
     chunk_size: Optional[int] = None,
 ) -> tuple[Quantity, Quantity]:
-    """Sum serial chunk times and return the longest chunk for the stall estimate."""
+    """Return the total prefill time and the time of its longest chunk.
+
+    A chunk costs whichever takes longer, its arithmetic or one read of the
+    weights and of the KV cache already built for earlier tokens. For a short prompt the read wins, and a few more tokens add no time: on an
+    H100, Llama 3 8B takes 4.8 ms for 16 tokens and the same 4.8 ms for 128.
+    From a few hundred tokens on, the arithmetic wins and time grows with length.
+
+    Splitting a prompt repeats the weight read and the dispatch for each chunk.
+    It buys short pauses: requests that are already decoding wait for one chunk
+    instead of for the whole prompt.
+    """
     peak = hardware.peak_for_precision(precision)
     validate_positive(peak, "prefill peak FLOP/s")
     validate_positive(hardware.memory.bandwidth, "prefill memory bandwidth")
     active = model.effective_compute_parameters
-    # Across tokens, an MoE may use more distinct experts than a single token.
-    # Its active share of the resident bytes is a lower bound under uniform storage.
+    # A mixture-of-experts token reads only the experts it is routed to. Different
+    # tokens may pick different experts, so one token's share is a lower bound on
+    # what a chunk reads.
     if active < model.parameters:
         weights = weights * (active / model.parameters).m_as("")
     weight_read = (weights / hardware.memory.bandwidth).to("ms")
@@ -76,11 +128,21 @@ def _prefill_time(
     offset = cached_prefix_len
     while offset < seq_len:
         queries = min(chunk_size, seq_len - offset)
+        # A causal token attends to everything before it: the finished chunks in
+        # full, and on average half of its own chunk.
         keys = offset + queries / 2 if causal else seq_len
         linear = calc_transformer_decode_flops(active, queries) * batch_size
         attention = model.attention_matmul_flops(queries, keys, batch_size)
         compute = ((linear + attention) / (peak * efficiency)).to("ms")
-        duration = max(compute, weight_read) + hardware.dispatch_tax
+        # New tokens attend to every earlier token, so the chunk also reads the
+        # keys and values already in the cache. A first chunk finds none.
+        read = weight_read
+        if offset:
+            earlier = model.get_kv_cache_size(seq_len=offset, batch_size=batch_size, precision=precision)
+            read = read + (earlier / hardware.memory.bandwidth).to("ms")
+        # Reading and computing overlap, so take the longer. Launching the work
+        # does not overlap with either, so add it.
+        duration = max(compute, read) + hardware.dispatch_tax
         total += duration
         longest = max(longest, duration)
         offset += queries
@@ -89,25 +151,43 @@ def _prefill_time(
 
 class ServingModel(ForwardModel):
     """
-    Analyzes the two-phase LLM serving lifecycle: Pre-fill vs. Decoding.
+    Time to first token, time per token, and memory for one batch on one device.
 
-    LLM inference is not a single mathematical operation; it is a stateful
-    process with two phases. Prefill compares compute time with the time to
-    read active weights. Decode additionally accounts for KV-cache reads.
+    **The question.** Will this model answer quickly enough on this device, and
+    does it fit?
 
-    Literature Source:
-    1. Pope et al. (2023), "Efficiently Scaling Transformer Inference."
-    2. Agrawal et al. (2024), "Sarathi-Serve" (chunked prefill scheduling).
-    3. Patel et al. (2024), "Splitwise" and Zhong et al. (2024),
-       "DistServe" (prefill/decode disaggregation).
+    **The limit.** Each phase waits for the slower of two things: the arithmetic,
+    or moving bytes out of memory. That is the roofline model (Williams et al.,
+    2009). The two phases usually wait for opposite things, so it is applied twice.
 
-    Formula contract:
-    - Each prefill pass costs the larger of compute time and one active-weight
-      read, plus dispatch. TTFT sums the passes and any disaggregated KV transfer.
-    - ITL is max(decode compute time, weight/KV memory time), plus the
-      configured framework layer tax. Efficiency derates compute only.
-    - KV memory always covers the full sequence, even when prompt caching skips
-      part of the prefill computation.
+    - *Prefill* usually waits for arithmetic. TTFT, the time to first token, then
+      grows with the prompt length and with the batch.
+    - *Decode* usually waits for memory. ITL, the time between tokens, is close to
+      (weights + KV cache) / memory bandwidth.
+
+    **A worked case.** Llama 3 8B in FP16 on an H100, with 2,048 tokens of context:
+
+    | Batch | KV cache | ITL     | Tokens per s |
+    |:------|:---------|:--------|:-------------|
+    | 1     | 0.27 GB  | 4.87 ms | 205          |
+    | 64    | 17.18 GB | 9.92 ms | 6,450        |
+
+    Sixty-four requests share one read of the 16.06 GB of weights, so throughput
+    rises 31 times while each user waits only twice as long per token. The cost is
+    the KV cache, which every request brings along and every step must read.
+
+    **What it leaves out.** Queueing (see ``TailLatencyModel``), network time inside
+    a multi-GPU replica, and the memory a serving engine reserves for itself. The
+    model lets reads and arithmetic overlap perfectly and lets memory reach its
+    datasheet bandwidth. Expect a real system to be slower.
+
+    **When to doubt it.** If the measured ITL is far above the estimate at batch 1,
+    look at launch overhead per layer (``layer_overhead_ms``). If it is far above
+    only at large batches, compare the KV cache in use with ``kv_cache_size``.
+
+    See Pope et al. (2023) for the two phases, Agrawal et al. (2024) for chunked
+    prefill, and Patel et al. (2024) and Zhong et al. (2024) for running the phases
+    on separate devices.
     """
 
     requires = ("workload", "hardware")
@@ -130,7 +210,7 @@ class ServingModel(ForwardModel):
         causal: bool = True,
         layer_overhead_ms: float = cal.FRAMEWORK_LAYER_TAX_MS,
     ) -> ServingResult:
-        """Solve for LLM serving performance.
+        """Estimate first-token time, inter-token latency, and memory for one batch.
 
         Parameters
         ----------
@@ -163,13 +243,15 @@ class ServingModel(ForwardModel):
         prefill_chunk_tokens : int, optional
             If provided, split new prefill tokens into chunks of at most this size. This estimates
             a Sarathi-Serve-style chunked-prefill stall proxy: total TTFT keeps the same compute
-            work, with one weight read and dispatch per chunk. decode_stall_bound reports the slowest
-            single chunk that can interfere with ongoing decode iterations. It is not a full
-            scheduler simulation.
+            work, with one weight read, one read of the earlier KV cache and one dispatch
+            per chunk. ``decode_stall_bound`` reports the slowest
+            single chunk that can interfere with ongoing decode iterations, or zero when decode
+            has its own device. It is not a full scheduler simulation.
         causal : bool, default: True
             Apply causal triangular self-attention masking during prefill
             (``2 * L * d_attn * B * S^2`` at zero cached prefix) rather than full
-            bidirectional ``S^2`` attention.
+            bidirectional attention. Cached prefixes and chunks require causal masking
+            because later tokens must leave earlier keys and values unchanged.
         layer_overhead_ms : float, default: cal.FRAMEWORK_LAYER_TAX_MS
             Nonnegative extra time per layer in milliseconds, for work that the
             compute and memory terms do not cover: host launch overhead in eager
@@ -187,8 +269,8 @@ class ServingModel(ForwardModel):
         Notes
         -----
         Equation: T_step = max(F_step / (eta * peak), (W + KV) / BW)
-        + T_layer. F_step includes linear work and both attention matrix
-        products; W is resident weight storage and KV covers all requests.
+        + layers * layer_overhead_ms in milliseconds. F_step includes linear work and both
+        attention matrix products. W counts resident weight bytes and KV covers all requests.
         The helper shared with ContinuousBatchingModel implements this bound.
 
         Assumptions: peak memory bandwidth, one weight read per decode step,
@@ -207,7 +289,9 @@ class ServingModel(ForwardModel):
         bandwidth, shared across the batch. For MoE, one token's active share
         of resident weight bytes bounds the traffic from below; distinct
         routes can read more experts. The model assumes no on-chip retention
-        across chunks and omits activation and KV-cache traffic during prefill.
+        across chunks. A chunk also reads the KV cache of the tokens before it, once.
+        Activation traffic and writes of new KV entries are left out, and so is the
+        draft model's own prefill, which would add to TTFT.
 
         References
         ----------
@@ -233,7 +317,15 @@ class ServingModel(ForwardModel):
         """
         precision, bpp = resolve_precision(precision)
 
-        # An encoder pass over a reference sequence cannot price a decode token.
+        # Decode needs the work of one token. An entry that lists the work of a whole
+        # reference sequence would be charged once per token and be wildly high.
+        limit = getattr(model, "context_length", None)
+        if limit and seq_len > limit:
+            warnings.warn(
+                f"seq_len ({seq_len}) exceeds the {limit}-token context of {model.name}. "
+                "The time and memory are extrapolated, and the model was not trained for this length.",
+                stacklevel=2,
+            )
         for decoder in (model, draft_model):
             if decoder is not None and decoder.inference_flops is not None and decoder.inference_flops_tokens != 1:
                 raise ValueError(f"{decoder.name}: autoregressive serving requires per-token inference_flops")
@@ -241,6 +333,11 @@ class ServingModel(ForwardModel):
         validate_count(batch_size, f"batch_size ({batch_size})")
         validate_range(efficiency, 1e-9, 1.0, "efficiency")
         validate_count(cached_prefix_len, "cached_prefix_len", minimum=0)
+        if not causal and (cached_prefix_len or prefill_chunk_tokens is not None):
+            raise ValueError(
+                "cached and chunked prefill need causal attention: with bidirectional attention, "
+                "every token's state depends on the tokens after it"
+            )
         if cached_prefix_len >= seq_len:
             raise ValueError(f"cached_prefix_len ({cached_prefix_len}) must be < seq_len ({seq_len})")
         validate_range(draft_acceptance_rate, 0.0, 1.0, "draft_acceptance_rate")
@@ -251,7 +348,7 @@ class ServingModel(ForwardModel):
         validate_positive((decode_hardware or hardware).memory.capacity, "decode memory capacity")
         validate_nonnegative(layer_overhead_ms, "layer_overhead_ms")
 
-        # Prefill reads the active weights on the prefill node once per chunk.
+        # Phase 1: prefill, on ``hardware``.
         model_weights_bytes = model.size_in_bytes(bpp)
         t_prefill, longest_chunk = _prefill_time(
             model,
@@ -269,16 +366,18 @@ class ServingModel(ForwardModel):
         prefill_chunk_time = decode_stall_bound = None
         if prefill_chunk_tokens is not None:
             prefill_chunks = math.ceil((seq_len - cached_prefix_len) / prefill_chunk_tokens)
-            prefill_chunk_time = decode_stall_bound = longest_chunk
+            prefill_chunk_time = longest_chunk
+            # On its own device, decode keeps running while a prompt is processed.
+            decode_stall_bound = longest_chunk if decode_hardware is None else 0 * longest_chunk
 
-        # KV-cache covers the full sequence (cached prefix + new tokens)
+        # A cached prefix saves arithmetic, not memory: decode still attends to it,
+        # so its keys and values stay resident.
         kv_cache_bytes = model.get_kv_cache_size(seq_len=seq_len, batch_size=batch_size, precision=bpp)
 
-        # 2. Disaggregated Serving (KV-Cache Transfer)
-        # Splitwise/DistServe style: prefill and decode run on different nodes, so
-        # the prompt's KV cache must cross the network before decoding can start.
-        # That transfer lands on TTFT (the first token waits for it); decode then
-        # reads from the decode node's own HBM.
+        # Prefill wants arithmetic and decode wants bandwidth, so some systems give
+        # each phase its own device. The price is moving the KV cache between them.
+        # The model charges that move to the first token, as if the decode device
+        # delivers it.
         if decode_hardware:
             t_transfer = (kv_cache_bytes / network_bandwidth).to("ms")
             t_prefill += t_transfer
@@ -286,10 +385,9 @@ class ServingModel(ForwardModel):
         else:
             decode_hw = hardware
 
-        # 3. Decode Phase
-        # Per decode step: load weights once (W) + load KV cache for all B requests.
-        # kv_cache_bytes already includes batch_size from get_kv_cache_size().
-        # Per-token ITL = step_time (each step produces 1 token per request).
+        # Phase 2: decode. One step reads the weights once for the whole batch, reads
+        # every request's KV cache, and gives each request one token. The step time
+        # is therefore the time between tokens.
         step = _decode_step(
             model,
             decode_hw,
@@ -304,12 +402,12 @@ class ServingModel(ForwardModel):
         t_decode_per_token = step.latency
         draft_kv_cache = Q_("0 byte")
 
-        # 5. Speculative Decoding
-        # A small draft model proposes K tokens cheaply; the target model verifies
-        # them in one parallel pass. The win comes from amortizing the target's
-        # memory-bound weight load over several accepted tokens per step.
+        # Decode wastes arithmetic while it waits for weights. Speculation spends that
+        # idle arithmetic: a small draft model guesses K tokens, and the large model
+        # checks all of them during a single read of its weights. It pays when the
+        # draft is much smaller than the target and guesses well.
         if draft_model:
-            # Time to generate 1 token with draft model (uses draft model's own KV cache, not target's)
+            # The draft model keeps a KV cache of its own.
             draft_kv_cache = draft_model.get_kv_cache_size(seq_len=seq_len, batch_size=batch_size, precision=bpp)
             t_draft_token = _decode_step(
                 draft_model,
@@ -323,13 +421,12 @@ class ServingModel(ForwardModel):
                 layer_overhead_ms=layer_overhead_ms,
             ).latency
 
-            # Speculative decoding batches K draft tokens (e.g., K=4)
+            # The K guesses depend on each other, so the draft makes them one at a time.
             K = cal.SPECULATIVE_GAMMA
             t_draft_phase = t_draft_token * K
 
-            # Verification evaluates K proposed tokens and the bonus-token
-            # distribution (Leviathan et al., Algorithm 1: p_1 ... p_(K+1)).
-            # One weight read, but K+1 queries worth of compute work.
+            # Checking K guesses takes K + 1 positions. The extra one gives the token
+            # that follows if every guess is right (Leviathan et al., Algorithm 1).
             t_verify = _decode_step(
                 model,
                 decode_hw,
@@ -345,11 +442,12 @@ class ServingModel(ForwardModel):
 
             expected_tokens = calc_speculative_expected_tokens(draft_acceptance_rate, K)
 
-            # Effective ITL
+            # A wrong guess discards the ones after it, so divide by the number of
+            # tokens expected to survive, not by K + 1.
             t_decode_per_token = (t_draft_phase + t_verify) / expected_tokens
 
-        # Memory-wall feasibility on the decode node: weights + full-sequence KV
-        # (+ draft weights and KV when speculating on the decode device).
+        # Does it fit? Each device needs the weights and the KV cache of the full
+        # batch. The times above are reported either way, so read ``feasible`` first.
         total_memory_required = model_weights_bytes + kv_cache_bytes
         if draft_model:
             total_memory_required += draft_model.size_in_bytes(bpp) + draft_kv_cache
@@ -406,11 +504,33 @@ class ServingModel(ForwardModel):
 
 class ServingCapacityModel(ForwardModel):
     """
-    Sizes an LLM serving deployment from a QPS and tail-latency target.
+    How many replicas a service needs to meet a traffic rate and a P99 latency.
 
-    ``ContinuousBatchingModel`` bounds the active batch by the KV budget.
-    ``ServingModel`` prices each candidate batch through prefill and decode.
-    ``TailLatencyModel`` adds queue wait to find the minimum replica count.
+    **The question.** Requests arrive at some rate, and 99 of every 100 must
+    finish within a deadline. How many accelerators does that take?
+
+    **The tension.** Sharing a weight read can raise throughput until arithmetic
+    or cache traffic limits each step. Larger batches can also take longer to run,
+    leaving less of the deadline for waiting in line.
+
+    **The method.** Memory caps the batch (``ContinuousBatchingModel``). For each
+    batch size under that cap, ``ServingModel`` gives the run time and
+    ``TailLatencyModel`` gives the wait for a number of replicas. The answer is
+    the fewest replicas that meet the deadline, and among those the largest batch.
+
+    **A worked case.** Llama 3 8B on H100s, 20 requests per second, 2,048 tokens of
+    context, 256 of them generated, and a P99 target of 5 s: three replicas at batch 32.
+    The estimated run time is 3.79 s and the P99 queue wait is 0.79 s. The replicas
+    are 79% busy; the idle fifth is what keeps the wait short.
+
+    **The server it describes.** Continuous batching: a request starts as soon as
+    any slot is free, and every request runs at the speed of a full batch.
+    A server that admits requests only at batch boundaries can miss this
+    deadline because a late arrival may wait for the entire batch.
+
+    **What it leaves out.** Traffic that varies over the day, imperfect load
+    balancing, and the pauses that new prompts cause for requests already
+    decoding. Size for the peak rate, not for the daily average.
     """
 
     requires = ("workload", "hardware")
@@ -438,14 +558,16 @@ class ServingCapacityModel(ForwardModel):
 
         1. ``ContinuousBatchingModel`` determines how many requests fit on each
            replica using paged KV allocation over the request-length distribution.
-        2. ``ServingModel`` (at each candidate batch and the mean request length) gives
-           TTFT/ITL. The batch emits its first tokens at TTFT and its last after
+        2. ``ServingModel`` gives TTFT for the prompt and ITL at the mean request
+           length, for each candidate batch. The batch emits its first tokens at TTFT and its last after
            another ``output_tokens - 1`` intervals.
         3. ``TailLatencyModel`` (M/M/c) adds the P99 queue wait at each
            candidate replica count.
 
-        Estimated P99 = base request latency + P99 queue wait. Per-replica
-        QPS capacity = active batch size / batch completion time in seconds.
+        Estimated P99 = run time at the 99th-percentile length + P99 queue wait.
+        This sum approximates the response percentile. The longest requests need
+        not be the ones that wait longest. Per-replica capacity in requests per
+        second is the active batch size divided by batch time in seconds.
 
         Parameters
         ----------
@@ -458,9 +580,11 @@ class ServingCapacityModel(ForwardModel):
         target_p99_latency_ms : float
             End-to-end P99 latency target in milliseconds.
         max_seq_len : int
-            Upper bound on resident context tokens per request for KV admission.
+            Longest request, prompt plus output, in KV tokens. One such request must
+            fit on a replica, or the result is infeasible.
         mean_request_tokens : float, optional
-            Mean KV tokens a request fills, in ``(0, max_seq_len]``. ``None``
+            Mean KV tokens a request fills, prompt plus output, in
+            ``[output_tokens, max_seq_len]``. ``None``
             means every request fills ``max_seq_len``. Shorter requests raise
             paged concurrency in ``ContinuousBatchingModel``.
         output_tokens : int
@@ -494,13 +618,20 @@ class ServingCapacityModel(ForwardModel):
         -----
         Equation: T = TTFT + (output_tokens - 1) * ITL. A replica completes
         one active batch of requests in T seconds, giving capacity B/T.
-        Candidate P99 adds the queue wait to T. The plan minimizes replicas
-        across admitted batch sizes, preferring the larger batch on ties.
+        Candidate P99 adds the queue wait to the run time of a request at the
+        99th percentile of length, which equals T when every request is alike. That run
+        time assumes a batch in which every request is as long, so it is an upper estimate; such
+        a batch need not fit in memory. The plan minimizes replicas across admitted batch
+        sizes, preferring the larger batch on ties.
 
-        Assumptions: identical replicas, capped exponential request lengths,
+        Assumptions: identical replicas, continuous batching, replies of one length, prompts of
+        capped exponential length,
         Poisson arrivals, and the service-variability approximation in TailLatencyModel.
-        Prefill and decode occupy the same replica in sequence. The mean length
-        sets the prompt and fixed decode context used to price this batch.
+        Prefill and decode run in sequence. Prefill charges at least one token
+        after subtracting the reply from the request length. The tail estimate
+        puts long requests together. Shorter neighbors would reduce cache traffic.
+        Every step reads the final context, which can overstate early decode time
+        when a long reply accounts for most of the cache.
         Excludes: phase overlap, routing overhead, growing contexts, admission transients,
         and runtime workspace. Feasibility is conditional on these assumptions;
         reaching max_replicas without meeting the SLA returns feasible=False.
@@ -509,7 +640,7 @@ class ServingCapacityModel(ForwardModel):
         ----------
         Derivation: a batch completes B requests in T seconds, including prefill.
         The queue uses T/B seconds of service per request. Each request in that
-        batch experiences the full T seconds plus its estimated queue wait.
+        batch experiences its own run time plus its estimated queue wait.
 
         Examples
         --------
@@ -537,51 +668,94 @@ class ServingCapacityModel(ForwardModel):
         validate_range(efficiency, 1e-9, 1.0, "efficiency")
         validate_nonnegative(service_time_cv, "service_time_cv")
 
+        for name, length in (("max_seq_len", max_seq_len), ("mean_request_tokens", mean_request_tokens)):
+            if length is not None and length < output_tokens:
+                raise ValueError(
+                    f"{name} ({length:g}) must be at least output_tokens ({output_tokens}): "
+                    "every request holds the KV of its own output."
+                )
+
         batching = ContinuousBatchingModel().solve(
             model=model,
             hardware=hardware,
             max_seq_len=max_seq_len,
             mean_request_tokens=mean_request_tokens,
+            fixed_request_tokens=output_tokens if mean_request_tokens is not None else 0,
             max_batch_size=max_batch_size,
             precision=precision,
             efficiency=efficiency,
         )
-        # Flooring the mean length keeps the latency workload within the
-        # admission budget, which charges at least the mean length in pages.
+        # Round the mean length down, so the batch priced here is one that was admitted.
         seq_len = max(1, int(batching.mean_request_tokens))
+        # One request in a hundred is longer than this. With no mean given, all are max_seq_len.
+        # The reply length is fixed, so only the prompt varies.
+        tail_len, mean_prompt = seq_len, batching.mean_request_tokens - output_tokens
+        if mean_prompt > 0:
+            longest_prompt = max_seq_len - output_tokens
+            scale = calc_capped_exponential_scale(mean_prompt, longest_prompt)
+            tail_len = max(seq_len, output_tokens + math.ceil(min(longest_prompt, scale * math.log(100))))
 
-        def price_batch(batch: int) -> tuple[ServingResult, Quantity]:
-            serving = ServingModel().solve(
-                model=model,
-                hardware=hardware,
-                seq_len=seq_len,
-                batch_size=batch,
-                precision=precision,
-                efficiency=efficiency,
-            )
-            return serving, _request_latency(serving.ttft, serving.itl, output_tokens).to("ms")
+        def price_batch(batch: int) -> tuple[ServingResult, Quantity, Quantity]:
+            def phases(length: int) -> ServingResult:
+                return ServingModel().solve(
+                    model=model,
+                    hardware=hardware,
+                    seq_len=length,
+                    batch_size=batch,
+                    precision=precision,
+                    efficiency=efficiency,
+                )
+
+            # Prefill reads only the prompt: the reply does not exist yet. Decode
+            # and memory are priced at the full length, where both are largest.
+            def run(length: int) -> tuple[ServingResult, Quantity]:
+                prompt = max(1, length - output_tokens)
+                serving = phases(length).model_copy(update={"ttft": phases(prompt).ttft})
+                return serving, _request_latency(serving.ttft, serving.itl, output_tokens).to("ms")
+
+            serving, base = run(seq_len)
+            return serving, base, base if tail_len == seq_len else run(tail_len)[1]
 
         active_batch = max(1, batching.max_active_requests)
-        serving, base_request_latency = price_batch(active_batch)
-        # Unqueued time and KV usage are nondecreasing with batch width.
-        # Trim a wide cap before enumerating the remaining queueing tradeoffs.
-        if active_batch > 1 and (not serving.feasible or base_request_latency.magnitude > target_p99_latency_ms):
+        serving, base_request_latency, tail_latency = price_batch(active_batch)
+        # Run time and memory only grow with the batch, so bisection finds the
+        # largest batch that could meet the deadline with no line at all.
+        if active_batch > 1 and (not serving.feasible or tail_latency.magnitude > target_p99_latency_ms):
             low, high = 1, active_batch - 1
             while low < high:
                 mid = (low + high + 1) // 2
-                phase, latency = price_batch(mid)
+                phase, _, latency = price_batch(mid)
                 if phase.feasible and latency.magnitude <= target_p99_latency_ms:
                     low = mid
                 else:
                     high = mid - 1
             active_batch = low
-            serving, base_request_latency = price_batch(active_batch)
+            serving, base_request_latency, tail_latency = price_batch(active_batch)
 
-        if not serving.feasible or not batching.feasible:
+        # More replicas cannot help a request that outgrows one of them.
+        longest = ServingModel().solve(
+            model=model,
+            hardware=hardware,
+            seq_len=max_seq_len,
+            batch_size=1,
+            precision=precision,
+            efficiency=efficiency,
+        )
+        # Memory is handed out in whole pages, so the request must fit after rounding up.
+        longest_paged = ContinuousBatchingModel().solve(
+            model=model,
+            hardware=hardware,
+            max_seq_len=max_seq_len,
+            precision=precision,
+            efficiency=efficiency,
+        )
+        if not (serving.feasible and batching.feasible and longest.feasible and longest_paged.feasible):
             return ServingCapacityResult(
                 feasible=False,
                 constraint_trace=[
-                    "Serving Capacity: infeasible before queueing because the model does not fit or has no token capacity."
+                    f"Serving Capacity: infeasible before queueing. One {max_seq_len}-token request needs "
+                    f"{longest.total_memory_required:~.1f} with the weights, in whole pages; {hardware.name} holds "
+                    f"{hardware.memory.capacity.to('GB'):~.1f}."
                 ],
                 required_replicas=max_replicas,
                 qps_target=qps,
@@ -591,6 +765,7 @@ class ServingCapacityModel(ForwardModel):
                 target_p99_latency=Q_(target_p99_latency_ms, "ms"),
                 estimated_p99_latency=Q_(float("inf"), "ms"),
                 base_request_latency=base_request_latency,
+                tail_request_latency=tail_latency,
                 queue_wait_p99=Q_(float("inf"), "ms"),
                 active_batch_size=0,
                 ttft=serving.ttft,
@@ -598,11 +773,14 @@ class ServingCapacityModel(ForwardModel):
                 bottleneck="Memory",
             )
 
-        def size_batch(batch: int, phase: ServingResult, base: Quantity, limit: int) -> ServingCapacityResult:
-            # The queue sees a request every T/B seconds of service. A request
-            # in the batch experiences the full T seconds plus its queue wait.
+        def size_batch(
+            batch: int, phase: ServingResult, base: Quantity, longest_run: Quantity, limit: int
+        ) -> ServingCapacityResult:
+            # The queue sees a request every T/B seconds of service, at the mean
+            # length. The P99 belongs to a long request, which runs longer than T.
             per_replica_qps = batch / base.m_as("s")
             service_ms = base.magnitude / batch
+            run_ms = longest_run.magnitude
 
             def wait_ms(replicas: int) -> float:
                 tail = TailLatencyModel().solve(
@@ -613,28 +791,28 @@ class ServingCapacityModel(ForwardModel):
                 )
                 return max(0.0, tail.p99_latency.m_as("ms") - service_ms) if tail.is_stable else math.inf
 
-            # Bracket the minimum before bisection so a large deployment limit
-            # costs no extra queue evaluations when a few replicas suffice.
+            # The wait only falls as replicas are added. Double until it is short
+            # enough, then bisect.
             low = high = limit
-            if base.magnitude <= target_p99_latency_ms:
+            if run_ms <= target_p99_latency_ms:
                 low = high = 1
-                while high < limit and base.magnitude + wait_ms(high) > target_p99_latency_ms:
+                while high < limit and run_ms + wait_ms(high) > target_p99_latency_ms:
                     low = high + 1
                     high = min(2 * high, limit)
                 while low < high:
                     mid = (low + high) // 2
-                    if base.magnitude + wait_ms(mid) <= target_p99_latency_ms:
+                    if run_ms + wait_ms(mid) <= target_p99_latency_ms:
                         high = mid
                     else:
                         low = mid + 1
             replicas = low
             wait = wait_ms(replicas)
-            p99 = base.magnitude + wait
+            p99 = run_ms + wait
             capacity = replicas * per_replica_qps
             feasible = p99 <= target_p99_latency_ms
             if feasible:
                 bottleneck = "Feasible"
-            elif base.magnitude > target_p99_latency_ms:
+            elif run_ms > target_p99_latency_ms:
                 bottleneck = "Base Latency"
             else:
                 bottleneck = "Capacity" if math.isinf(wait) else "Tail Latency"
@@ -644,7 +822,7 @@ class ServingCapacityModel(ForwardModel):
                 constraint_trace=[
                     f"Serving Capacity: {replicas} replicas at batch {batch} provide {capacity:.2f} QPS "
                     f"for target {qps:.2f} QPS at utilization {qps / capacity:.2%}.",
-                    f"Tail Latency: base request latency {base:~P}; estimated P99 {p99:.3f} ms "
+                    f"Tail Latency: run time {base:~P} at the mean length, {longest_run:~P} at the 99th percentile; estimated P99 {p99:.3f} ms "
                     f"vs target {target_p99_latency_ms:g} ms.",
                 ],
                 required_replicas=replicas,
@@ -655,6 +833,7 @@ class ServingCapacityModel(ForwardModel):
                 target_p99_latency=Q_(target_p99_latency_ms, "ms"),
                 estimated_p99_latency=Q_(p99, "ms"),
                 base_request_latency=base,
+                tail_request_latency=longest_run,
                 queue_wait_p99=Q_(wait, "ms"),
                 active_batch_size=batch,
                 ttft=phase.ttft,
@@ -662,15 +841,14 @@ class ServingCapacityModel(ForwardModel):
                 bottleneck=bottleneck,
             )
 
-        best = size_batch(active_batch, serving, base_request_latency, max_replicas)
+        best = size_batch(active_batch, serving, base_request_latency, tail_latency, max_replicas)
         for batch in range(active_batch - 1, 0, -1):
             if best.feasible and best.required_replicas == 1:
                 break
             # Larger batches win ties. A smaller batch must use fewer replicas
             # to improve on a feasible plan.
             limit = best.required_replicas - 1 if best.feasible else max_replicas
-            phase, latency = price_batch(batch)
-            plan = size_batch(batch, phase, latency, limit)
+            plan = size_batch(batch, *price_batch(batch), limit)
             if plan.feasible or (not best.feasible and plan.estimated_p99_latency < best.estimated_p99_latency):
                 best = plan
         return best
@@ -678,43 +856,45 @@ class ServingCapacityModel(ForwardModel):
 
 class ContinuousBatchingModel(ForwardModel):
     """
-    Compares static KV reservation with PagedAttention under continuous batching.
+    How many requests fit in memory together, and what that does to throughput.
 
-    Decode is memory-bound, so the number of requests sharing a step is the
-    throughput lever, and the KV-cache allocator decides how many fit. A static
-    allocator reserves a contiguous slot of ``max_seq_len`` tokens for every
-    request; PagedAttention hands out fixed-size blocks on demand. This model
-    sizes both from the same KV budget and a request-length distribution, then
-    compares memory-bound decode throughput at each allocator's concurrency.
+    **The question.** How many requests can share a weight read before their
+    caches fill memory? Each extra request adds arithmetic and cache reads,
+    so throughput can level off before memory fills.
 
-    Kwon et al. (2023) profile contiguous pre-allocation (their Orca baselines)
-    and find that only 20.4% to 38.2% of KV-cache memory holds actual token
-    states (Fig. 2). The rest is reserved slots for future tokens, internal
-    fragmentation from over-provisioning for the maximum sequence length, and
-    external fragmentation from the memory allocator (Sec. 3.1, Fig. 3). vLLM
-    limits each request's waste to one block (Sec. 4.2) and reaches 96.3%
-    token-state usage (Fig. 2).
+    **The two allocators.** A server does not know how long an answer will be. A
+    *static* allocator plans for the worst and reserves ``max_seq_len`` tokens for
+    every request. *Paged* allocation (Kwon et al., 2023) hands out small blocks as
+    a request grows, so it wastes at most part of one block per request.
 
-    Scope and assumptions:
+    **A worked case.** Llama 3 8B in FP16 on an H100, with requests of 1,024 tokens
+    on average and at most 8,192, and ``max_batch_size`` raised to 1,024 so that
+    memory sets the limit:
 
-    - The static baseline is max-length reservation, like Kwon's "Orca (Max)".
-      It is modeled with no external fragmentation because every slot has the
-      same size, although Kwon et al. still attribute 8.9% of Orca (Max) KV
-      memory to external fragmentation and other overhead. Exact-size and
-      power-of-two contiguous allocators, which trade reservation waste for
-      external fragmentation, are not modeled.
-    - Both allocators are sized with every admitted request at its full length
-      (peak occupancy). A request mid-generation holds fewer paged blocks, so
-      paged capacity is conservative, while static reserves ``max_seq_len``
-      for the whole request lifetime either way.
-    - Request lengths are exponential, cut off at ``max_seq_len``, with mean
-      ``mean_request_tokens`` (``calc_capped_exponential_scale``).
+    | Allocator | Requests | Reserved unused | Tokens per s |
+    |:----------|:---------|:----------------|:-------------|
+    | Static    | 65       | 87.5%           | 8,786        |
+    | Paged     | 516      | 0.8%            | 20,261       |
 
-    Literature Source:
-    1. Kwon et al. (2023), "Efficient Memory Management for Large Language Model
-       Serving with PagedAttention," SOSP '23.
-    2. Yu et al. (2022), "ORCA: A Distributed Serving System for
-       Transformer-Based Generative Models."
+    Paging admits 7.9 times as many requests but yields only 2.3 times the
+    throughput. By then the step spends most of its time reading KV cache, which
+    requests do not share, rather than weights, which they do.
+
+    **Measured systems** show the same gap on other workloads. Kwon et al. found that 20.4% to 38.2% of KV memory
+    held actual tokens under contiguous allocators, and 96.3% under vLLM (Fig. 2).
+
+    **What it leaves out.**
+
+    - Fragmentation between slots. Kwon et al. attribute 8.9% of memory to it and
+      other overhead in the static case ("Orca (Max)"), so the static count here is
+      optimistic.
+    - Growth over time. We budget the average page count at completion.
+      Growing requests may use fewer pages, but long ones can exceed the budget.
+    - The scheduler. Lengths follow an exponential distribution cut off at
+      ``max_seq_len`` (``calc_capped_exponential_scale``), not a recorded trace.
+
+    Continuous batching lets requests join and leave between steps (Yu et al. (2022)).
+    This calculation counts slots without simulating those decisions.
     """
 
     requires = ("workload", "hardware")
@@ -732,6 +912,7 @@ class ContinuousBatchingModel(ForwardModel):
         efficiency: float = 0.5,
         causal: bool = True,
         layer_overhead_ms: float = cal.FRAMEWORK_LAYER_TAX_MS,
+        fixed_request_tokens: int = 0,
     ) -> ContinuousBatchingResult:
         """Compare static max-length KV reservation with paged allocation.
 
@@ -745,7 +926,8 @@ class ContinuousBatchingModel(ForwardModel):
           blocks and a request of ``S`` tokens holds ``ceil(S / p)`` of them, so
           ``N_paged = floor(pool / E[ceil(S / p)])``. The unused share is the
           expected tail of each request's last block
-          (``calc_expected_paged_kv_tokens``), which grows with page size.
+          (``calc_expected_paged_kv_tokens``). Larger pages usually waste more, but a
+          page size that divides the request length wastes nothing.
         - Both counts are capped by ``max_batch_size``. When the cap binds for
           both allocators, allocation policy cannot change throughput.
         - **Throughput**: each step streams weights plus filled KV tokens
@@ -753,11 +935,11 @@ class ContinuousBatchingModel(ForwardModel):
           of compute and memory time, plus the layer tax, using the same
           accounting as ServingModel. Tokens/s is ``N / t_step``; paging's
           throughput gain can saturate at the compute ceiling.
-        - **TTFT** is the worst-case prefill of a full scheduler batch
-          (``max_batch_size`` prompts of ``max_seq_len`` tokens): linear
-          ``2*P_active*S`` plus causal attention ``2*L*H*d*S^2`` FLOPs (or
-          ``4*L*H*d*S^2`` when ``causal=False``). Time is the larger of
-          the compute time and one active-weight read, plus dispatch.
+        - **TTFT** prices B = ``max_batch_size`` prompts of S = ``max_seq_len`` tokens.
+          Linear work is ``2*P_active*B*S`` FLOPs. For L layers and H query heads
+          of width d, causal attention adds ``2*L*H*d*B*S^2`` FLOPs. With
+          ``causal=False`` it adds ``4*L*H*d*B*S^2`` instead. Time is the larger
+          of compute time and one active-weight read, plus dispatch.
 
         Parameters
         ----------
@@ -790,6 +972,9 @@ class ContinuousBatchingModel(ForwardModel):
             execution, and GPU time that compiled graphs do not remove. The 0.0
             default gives a lower bound. The solver charges this once per layer
             per decode step.
+        fixed_request_tokens : int, default: 0
+            Tokens that every request holds, such as a reply of one length. Only the rest
+            of the request varies in length.
 
         Returns
         -------
@@ -848,7 +1033,7 @@ class ContinuousBatchingModel(ForwardModel):
 
         precision, bpp = resolve_precision(precision)
         model_weights_bytes = model.size_in_bytes(bpp)
-        # The configured largest batch and context define this prefill scenario.
+        # Prefill is priced for the largest batch and the longest prompt, the worst case.
         t_prefill, _ = _prefill_time(
             model,
             hardware,
@@ -884,30 +1069,27 @@ class ContinuousBatchingModel(ForwardModel):
                 speedup_vs_static=1.0,
             )
 
-        # KV bytes one token occupies (K and V across all layers, MLA-aware), and
-        # the KV budget expressed in tokens.
+        # Count memory in tokens: how many tokens' keys and values fit beside the weights?
         kv_bytes_per_token = model.get_kv_cache_size(seq_len=1, batch_size=1, precision=bpp)
         budget_tokens = (max_memory_for_kv / kv_bytes_per_token).to_base_units().magnitude
 
-        # Static reservation: a contiguous max_seq_len slot per request, sized for
-        # the worst case whatever the request actually uses. Floors are deliberate:
-        # a partially fitting request cannot be admitted.
-        static_capacity = int(budget_tokens // max_seq_len)
+        # Static: every request takes a full-length slot, used or not. Round down,
+        # because part of a slot admits nobody.
+        static_capacity = floor_count(budget_tokens / max_seq_len)
         static_requests = min(static_capacity, max_batch_size)
         static_frag = 1.0 - mean_request_tokens / max_seq_len
 
-        # Paged allocation: a pool of fixed-size blocks, each request holding
-        # ceil(S/p) blocks, averaged over the request-length distribution.
+        # Paged: a request takes whole blocks for the tokens it has, so only its last
+        # block is partly empty.
         paged_tokens_per_request, paged_frag = calc_expected_paged_kv_tokens(
-            mean_request_tokens, max_seq_len, page_size_tokens=page_size
+            mean_request_tokens, max_seq_len, page_size_tokens=page_size, fixed_tokens=fixed_request_tokens
         )
-        pool_blocks = int(budget_tokens // page_size)
-        paged_capacity = math.floor(pool_blocks * page_size / paged_tokens_per_request)
+        pool_blocks = floor_count(budget_tokens / page_size)
+        paged_capacity = floor_count(pool_blocks * page_size / paged_tokens_per_request)
         active_requests = min(paged_capacity, max_batch_size)
 
         def decode_step(n_requests: int) -> Quantity:
-            # Reserved-but-empty KV slots are not read. Both allocators use
-            # the same roofline and layer tax as ServingModel.
+            # An empty slot costs space, not time: only filled entries are read.
             filled_kv = kv_bytes_per_token * (n_requests * mean_request_tokens)
             return _decode_step(
                 model,
@@ -921,8 +1103,7 @@ class ContinuousBatchingModel(ForwardModel):
                 layer_overhead_ms=layer_overhead_ms,
             ).latency
 
-        # One step emits one token per active request, so tokens/s is the batch
-        # size over the step time.
+        # Each step gives every request one token.
         t_decode_per_token = decode_step(active_requests) if active_requests else Q_(math.inf, "ms")
         throughput = (active_requests / t_decode_per_token).to("1/s").magnitude if active_requests > 0 else 0.0
         static_throughput = (
@@ -949,13 +1130,20 @@ class ContinuousBatchingModel(ForwardModel):
 
         if mean_request_tokens >= max_seq_len:
             lengths = f"every request fills max_seq_len={max_seq_len}"
+        elif mean_request_tokens == fixed_request_tokens:
+            lengths = f"every request holds {mean_request_tokens:,.0f} tokens"
+        elif fixed_request_tokens:
+            lengths = (
+                f"mean {mean_request_tokens:,.0f} tokens, of which {fixed_request_tokens:,} in every request "
+                f"and the rest exponential up to max_seq_len={max_seq_len}"
+            )
         else:
             lengths = f"mean {mean_request_tokens:,.0f} tokens, exponential up to max_seq_len={max_seq_len}"
         speedup_str = "unbounded (static fits no request)" if math.isinf(speedup) else f"{speedup:.2f}x"
         constraint_trace.append(
             f"Batching Wall: request lengths {lengths}. Static max-length reservation fits "
             f"{static_requests} requests ({static_frag:.1%} of each reservation unused); "
-            f"{page_size}-token pages fit {active_requests} ({paged_frag:.1%} unused in last blocks); "
+            f"{page_size}-token pages fit {active_requests} ({paged_frag:.1%} of the space in them unused); "
             f"decode throughput vs static {speedup_str} (Kwon et al., 2023)."
         )
         if 0 < active_requests == static_requests == max_batch_size:
@@ -984,17 +1172,28 @@ class ContinuousBatchingModel(ForwardModel):
 
 class WeightStreamingModel(ForwardModel):
     """
-    Analyzes Wafer-Scale inference (e.g., Cerebras CS-3) using Weight Streaming.
+    Inference on a wafer-scale chip that keeps activations and streams the weights.
 
-    Instead of holding weights in HBM and streaming activations (the GPU Memory Wall),
-    this architecture holds massive activation batches on-wafer (SRAM) and streams
-    the model weights from external MemoryX nodes.
+    **The question.** A GPU keeps the weights in memory. A wafer-scale system such
+    as the Cerebras CS-3 can instead keep the KV cache in on-chip SRAM and send in
+    the weights, one layer at a time, from external storage. What limits it then?
 
-    The bottleneck shifts from Memory Bandwidth to Injection Interconnect Bandwidth.
+    **The limit.** Each layer waits for both weight delivery and computation,
+    including dispatch. The estimate assumes on-chip memory can supply activations
+    and cached keys and values fast enough to keep up.
 
-    Literature Source:
-    1. Lie et al. (2022), "Cerebras Architecture Deep Dive: First Look Inside
-       the Hardware/Software Co-Design for Deep Learning."
+    **A worked case.** Llama 3 70B in FP16 with 2,048 tokens of context uses
+    the Cerebras wafer's sparse FP16 peak for arithmetic. A layer's
+    weights take 11.8 ms to arrive, and the wafer needs 0.00003 ms of arithmetic per
+    request plus 0.001 ms to launch the layer.
+    At batch 1 that gives 1.1 tokens per second. Four requests share the same
+    stream and give 4.2. Only a batch of hundreds of thousands would keep the
+    arithmetic busy (``optimal_batch_size``), and SRAM fills up long before that.
+
+    **What it leaves out.** Decode attention arithmetic and link contention.
+    If the link falls short of its rated bandwidth, weight delivery takes longer.
+
+    See Lie et al. (2022), "Cerebras Architecture Deep Dive."
     """
 
     requires = ("workload", "hardware")
@@ -1034,8 +1233,7 @@ class WeightStreamingModel(ForwardModel):
         compute_precision : str, optional
             Registry rate key for the compute ceiling when it differs from the
             storage format, e.g. ``"fp16_sparse"`` for a device that publishes
-            only a sparse rate. Default: ``precision`` (added 2026-12-17, SSOT
-            audit, so the ceiling is chosen explicitly instead of by fallback).
+            only a sparse rate. Default: ``precision``.
 
         Returns
         -------
@@ -1046,8 +1244,10 @@ class WeightStreamingModel(ForwardModel):
 
         Notes
         -----
-        Equation: T_layer = max(W_layer/BW_inject, ``F_layer/(eta*peak)+dispatch)``.
-        T_step = ``layers*T_layer``. Decode F_layer = ``2P_layer*B``. Prefill adds
+        Equation: ``T_layer = max(W_layer/BW_inject, F_layer/(eta*peak)+dispatch)``.
+        T_step = ``layers*T_layer``. Divide all weight bytes by the layer count for
+        W_layer, but only active parameters by the layer count for P_layer.
+        Decode uses ``2P_layer*B`` FLOPs. Prefill adds
         ``H_query*S^2*(d_qk+d_v)*B`` to ``2P_layer*S*B`` for causal projected
         attention. Resident storage is 1.1 times the model's declared cache
         layout, including compressed MLA state. The extra tenth is an activation
@@ -1078,8 +1278,7 @@ class WeightStreamingModel(ForwardModel):
         precision, bpp = resolve_precision(precision)
         if compute_precision is not None:
             # An explicit ceiling must name a rate the device registers: no proxy,
-            # so a misspelled key fails instead of silently using another rate
-            # (final audit 2026-12-18).
+            # so a misspelled key fails instead of silently using another rate.
             peak_flops = hardware.peak_for_precision(compute_precision, strict=True)
             if peak_flops is None:
                 raise ValueError(
@@ -1088,8 +1287,7 @@ class WeightStreamingModel(ForwardModel):
         else:
             peak_flops = hardware.peak_for_precision(precision)
         # model_copy(update=...) skips the schema check, so a hand-built
-        # device can still carry a zero, negative or nonfinite rate
-        # (2026-12-18, Codex re-audit N11).
+        # device can still carry a zero, negative, or nonfinite rate.
         if not (math.isfinite(peak_flops.magnitude) and peak_flops.magnitude > 0):
             raise ValueError(f"{hardware.name} has no finite positive compute rate ({peak_flops:~P})")
 
@@ -1100,23 +1298,18 @@ class WeightStreamingModel(ForwardModel):
         validate_positive(efficiency, "efficiency")
         validate_range(efficiency, 0.0, 1.0, "efficiency")
 
-        # 1. SRAM Capacity Constraint
-        # Entire batch's KV Cache must fit in the 44GB on-wafer SRAM
-        # Working set (activations for the current layer) must also fit, but KV cache dominates
+        # The KV cache of the whole batch has to stay on the wafer.
         total_kv_bytes = model.get_kv_cache_size(seq_len, batch_size, bpp)
 
-        # 10% headroom for the current layer's activation working set — small next
-        # to KV at these batch sizes, but not free.
+        # Add a tenth for the activations of the layer being computed.
         total_memory_required = (total_kv_bytes * 1.1).to("GB")
 
-        # Compare whole byte counts (11 x KV <= 10 x capacity): rounding the
-        # requirement through decimal GB rejected a batch that exactly fills a
-        # binary capacity (CS-3 R1 batch 128 of 44 GiB; fixed 2026-12-18).
+        # Compare whole bytes (11 x KV <= 10 x capacity). In decimal GB, rounding
+        # rejects a batch that exactly fills a binary capacity such as 44 GiB.
         kv_bytes = total_kv_bytes.to("byte").magnitude
         capacity_bytes = hardware.memory.capacity.to("byte").magnitude
         feasible = 11 * round(kv_bytes) <= 10 * round(capacity_bytes)
-        # Convert to dimensionless before reading the magnitude: GB / GiB left
-        # unreduced overstated utilization by 2^30 / 10^9 = 7.4% (fixed 2026-09-15).
+        # Reduce GB / GiB before reading the magnitude; the ratio is off by 7.4% otherwise.
         utilization = (
             (total_memory_required / hardware.memory.capacity).to("dimensionless").magnitude
             if hardware.memory.capacity.magnitude > 0
@@ -1133,16 +1326,14 @@ class WeightStreamingModel(ForwardModel):
                 f"SRAM Wall: FAILED. Required {total_memory_required.to('GB'):~P} (KV + 10% Overhead) > Available {hardware.memory.capacity.to('GB'):~P} on {hardware.name}."
             )
 
-        # 2. Injection Bottleneck vs Compute Bottleneck per Layer
-        # Weight streaming injects all layer parameters across the wafer link,
-        # while arithmetic executes only active parameters per token (for MoE).
+        # A mixture-of-experts layer sends in every expert but computes with only
+        # the ones each token is routed to.
         layer_params = model.parameters / model.layers
         layer_active_params = model.effective_compute_parameters / model.layers
         layer_weight_bytes = layer_params.to(ureg.count).magnitude * bpp.magnitude * ureg.byte
 
-        # Injection time (MemoryX -> WSE). Fall back to a calibrated default when
-        # the registry entry is missing or zero — a zero injection bandwidth would
-        # otherwise make the division below blow up.
+        # Time to bring one layer onto the wafer. A device without a listed link
+        # gets a default speed.
         inj_bw = (
             hardware.interconnect.bandwidth_per_direction
             if hardware.interconnect
@@ -1167,8 +1358,7 @@ class WeightStreamingModel(ForwardModel):
             layer_flops += model.attention_matmul_flops(seq_len, seq_len / 2, batch_size) / model.layers
         layer_compute_time = (layer_flops / (peak_flops * efficiency)).to("ms") + hardware.dispatch_tax
 
-        # True layer time is bounded by the slowest process: weight streaming
-        # overlaps injection with compute, so per-layer latency is max(), not sum.
+        # The next layer arrives while this one computes, so take the longer, not the sum.
         if layer_compute_time >= layer_injection_time:
             bottleneck = "Compute-Bound"
             layer_time = layer_compute_time
@@ -1180,20 +1370,20 @@ class WeightStreamingModel(ForwardModel):
         tokens_produced = batch_size * tokens_per_request
         tps = (tokens_produced / total_token_time).to("1/s").magnitude if total_token_time.magnitude > 0 else 0.0
 
-        # 3. Linear-work crossover in requests per batch, before attention and dispatch.
+        # The batch at which arithmetic takes as long as delivery. Past it, more
+        # requests no longer ride along for free.
         optimal_batch = (layer_injection_time * peak_flops * efficiency) / linear_work_per_request
-        # A finite but extreme rate (1e-320 or 1e308 TFLOP/s) still overflows
-        # these in float arithmetic; refuse it rather than report inf or crash
-        # (2026-12-18, Codex second re-audit F11).
+        # A finite but extreme rate (1e-320 or 1e308 TFLOP/s) overflows here.
+        # Refuse it rather than report infinity.
         derived = (layer_compute_time.m_as("ms"), optimal_batch.to_base_units().magnitude)
         if not all(math.isfinite(v) for v in derived):
             raise ValueError(
                 f"{hardware.name}'s compute rate {peak_flops:~P} overflows the weight-streaming model; "
                 "use a physically plausible rate"
             )
-        optimal_batch_int = max(1, int(optimal_batch.to_base_units().magnitude))
+        optimal_batch_int = max(1, floor_count(optimal_batch.to_base_units().magnitude))
 
-        # Short-circuit: if infeasible (SRAM overflow), report zero throughput
+        # A batch that does not fit produces nothing.
         if not feasible:
             tps = 0.0
 
@@ -1211,21 +1401,37 @@ class WeightStreamingModel(ForwardModel):
 
 class TailLatencyModel(ForwardModel):
     """
-    Analyzes queueing delays and P99 tail latency for deployed inference models.
+    Median and P99 response times for requests sharing a queue.
 
-    Models inference servers as M/M/c queues to determine if the deployment
-    can sustain the target arrival rate while meeting strict SLA latency bounds.
+    **The question.** A server can handle 10 requests per second and receives 9.
+    It keeps up, so why are some users waiting four seconds?
 
-    Approximations (deliberate, pedagogical):
-    - ``p50_latency``/``p99_latency`` add the WAIT-time quantile to the MEAN
-      service time. The true quantile of sojourn time (wait + service) is
-      generally larger, because service time has its own variance.
-    - Kingman's ``(cv^2 + 1)/2`` factor is derived for the MEAN wait (M/G/1);
-      applying it to the P50/P99 wait quantiles is a further heuristic.
-    Quote these fields as model estimates, not exact M/G/c percentiles.
+    **The limit.** Requests do not arrive evenly. When several arrive together, the
+    later ones wait, and a busy server has little spare time to clear the line.
+    The mean wait with one server grows as utilization / (1 - utilization), so the last few percent of
+    utilization cost the most. With one server and 100 ms of service:
 
-    Literature Source:
-    1. Dean & Barroso (2013), "The Tail at Scale."
+    | Utilization | P99     |
+    |:------------|:--------|
+    | 50%         | 0.88 s  |
+    | 80%         | 2.29 s  |
+    | 90%         | 4.60 s  |
+    | 99%         | 46.05 s |
+
+    **Pooling helps.** Ten servers sharing one line at the same 90% reach a P99 of
+    0.52 s instead of 4.60 s, because a request waits only when all ten are busy.
+
+    **How far to trust it.** This is the M/M/c queue: random (Poisson) arrivals, c
+    servers, one line. Two shortcuts keep it simple, and both are approximations:
+
+    - The P50 and P99 add a quantile of the *wait* to the *mean* service time. When
+      service times vary, the true P99 is usually higher.
+    - Kingman's factor (cv^2 + 1) / 2 adjusts for service times that vary more or
+      less than exponential ones. It is derived for the mean wait and applied here
+      to the quantiles as well.
+
+    Bursts beyond those predicted by Poisson arrivals can lengthen waits. Dean and
+    Barroso (2013), "The Tail at Scale," explain why the tail matters.
     """
 
     requires = ("arrival_rate_qps", "service_latency_ms")
@@ -1234,7 +1440,7 @@ class TailLatencyModel(ForwardModel):
     def solve(
         self, arrival_rate_qps: float, service_latency_ms: float, num_replicas: int = 1, service_time_cv: float = 1.0
     ) -> TailLatencyResult:
-        """Solve for P50 and P99 tail latencies under variable load.
+        """Estimate median and P99 response times, including mean service time.
 
         Parameters
         ----------
@@ -1291,36 +1497,34 @@ class TailLatencyModel(ForwardModel):
         validate_nonnegative(service_time_cv, "service_time_cv")
         from ...physics import calc_queue_latency_mmc
 
-        # Queueing theory works in rates: mean service time (ms) -> per-server
-        # service rate mu (requests/s).
+        # Queueing formulas work in rates: a 100 ms request is 10 requests per second.
         service_rate_hz = 1000.0 / service_latency_ms if service_latency_ms > 0 else 0.0
 
         rho, p50_w, p99_w = calc_queue_latency_mmc(arrival_rate_qps, service_rate_hz, num_replicas)
 
-        # Kingman's formula correction for M/G/c approximation:
-        # W_q(M/G/c) ≈ W_q(M/M/c) * (cv² + 1) / 2
-        # When cv=1 (exponential), the factor is 1.0 (no correction).
+        # Regular service times shorten the line. By this estimate, identical
+        # requests (cv = 0) wait half as long as exponential ones (cv = 1).
         if service_time_cv != 1.0:
             kingman_factor = (service_time_cv**2 + 1) / 2
             p50_w = p50_w * kingman_factor
             p99_w = p99_w * kingman_factor
 
-        is_stable = rho < 1.0
+        is_stable = exceeds(1.0, rho)
 
-        # P99 wait time exceeding 5x service latency signifies severe SLA risk
+        # Rule of thumb: a P99 wait beyond five service times is a service in trouble.
         slo_threshold = service_latency_ms * 5
 
         p99_w_ms = p99_w.m_as(ureg.millisecond)
         p50_w_ms = p50_w.m_as(ureg.millisecond)
 
-        # SLO headroom: ratio of P99 wait to SLO threshold.
-        # Values > 1.0 indicate SLO violation. This is a ratio, not a probability.
+        # Above 1.0, the wait exceeds that rule. This is a ratio, not a probability.
         slo_headroom_ratio = p99_w_ms / slo_threshold
 
         return TailLatencyResult(
             p50_latency=Q_(p50_w_ms + service_latency_ms, "ms"),
             p99_latency=Q_(p99_w_ms + service_latency_ms, "ms"),
-            queue_utilization=rho,
+            # The offered load, which passes one when requests outrun the replicas.
+            queue_utilization=arrival_rate_qps * service_latency_ms / 1000 / num_replicas,
             is_stable=is_stable,
             slo_headroom_ratio=slo_headroom_ratio,
         )
@@ -1328,19 +1532,28 @@ class TailLatencyModel(ForwardModel):
 
 class InferenceScalingModel(ForwardModel):
     """
-    Models inference-time compute scaling (Wall 12: Reasoning/CoT Cost).
+    The time and energy a model spends when it reasons before it answers.
 
-    This model quantifies the cost of 'System-2 thinking' — inference-time
-    compute scaling via chain-of-thought (CoT) reasoning, where the model
-    generates K intermediate reasoning steps before producing the final answer.
-    Each step incurs the full cost of autoregressive decoding.
+    **The question.** A reasoning model writes intermediate steps that the user may
+    never see. What does that thinking cost?
 
-    Literature Source:
-    1. Wei et al. (2022), "Chain-of-Thought Prompting Elicits Reasoning in
-       Large Language Models."
-    2. Snell et al. (2024), "Scaling LLM Test-Time Compute Optimally Can Be
-       More Effective Than Scaling Model Parameters."
-    3. OpenAI (2024), "Learning to Reason with LLMs." (o1 reasoning model.)
+    **The limit.** Every hidden token is decoded one at a time, like a visible one.
+    Each step after the first therefore adds the same amount, and the prompt soon
+    stops mattering. For Llama 3 8B on an H100 with a 2,048-token prompt and 50
+    tokens per step:
+
+    | Steps | Time   | Energy  |
+    |:------|:-------|:--------|
+    | 0     | 0.07 s | 48 J    |
+    | 8     | 2.01 s | 1,409 J |
+    | 32    | 7.86 s | 5,504 J |
+
+    **What it leaves out.** Whether the answer improves. Energy is the rated board
+    power (TDP) times the run time, so it is an estimate and not a measurement. The
+    context is held fixed, although real reasoning lengthens it with every step.
+
+    See Wei et al. (2022) on chain-of-thought prompting and Snell et al. (2024) on
+    when extra inference compute beats a larger model.
     """
 
     requires = ("workload", "hardware")
@@ -1355,7 +1568,7 @@ class InferenceScalingModel(ForwardModel):
         precision: str = "fp16",
         efficiency: float = 0.5,
     ) -> InferenceScalingResult:
-        """Solve for inference-time reasoning cost.
+        """Estimate time and energy for a reasoning budget after one prompt.
 
         Parameters
         ----------
@@ -1395,9 +1608,9 @@ class InferenceScalingModel(ForwardModel):
 
         References
         ----------
-        Derivation: multiply a supplied step count by an assumed token budget
-        and per-token latency, then add one prefill. Energy uses a TDP-time proxy;
-        neither token budget nor power is a measured workload trace.
+        Derivation: Steps times tokens per step gives the reasoning budget.
+        Prefill supplies the first token. Only later tokens add decode intervals.
+        A zero budget still pays for prefill. Energy assumes rated power throughout.
 
         Examples
         --------
@@ -1410,7 +1623,6 @@ class InferenceScalingModel(ForwardModel):
         True
         """
         validate_count(reasoning_steps, "reasoning_steps", minimum=0)
-        # Use ServingModel internally to get per-step latency
         serving = ServingModel()
         serving_result = serving.solve(
             model=model,
@@ -1421,25 +1633,21 @@ class InferenceScalingModel(ForwardModel):
             efficiency=efficiency,
         )
 
-        # Inter-token latency (ITL) is the cost per generated token
         itl = serving_result.itl
 
-        # Average tokens per reasoning step (heuristic — see core/calibration.py)
+        # An assumed step length, set in engine/calibration.py.
         tokens_per_step = cal.TOKENS_PER_REASONING_STEP
         total_tokens = reasoning_steps * tokens_per_step
 
-        # At zero reasoning steps, retain the prompt-only prefill cost.
+        # Without reasoning steps the model still has to read the prompt.
         ttft = serving_result.ttft
         t_step = tokens_per_step * itl
         total_reasoning_time = _request_latency(ttft, itl, total_tokens)
 
-        # Cost estimate (based on hardware TDP and time)
         if hardware.tdp is not None:
             energy_j = (hardware.tdp * total_reasoning_time.to("s")).to("J")
         else:
-            # Unknown power is not zero energy. NaN matches Engine and
-            # DistributedModel, and the formatters refuse to print it
-            # (red-team audit, 2026-12-10: TPUv7 reported 0 J per query).
+            # Unknown power is not zero energy. The formatters refuse to print NaN.
             energy_j = Q_(float("nan"), "J")
 
         return InferenceScalingResult(
@@ -1457,10 +1665,25 @@ class InferenceScalingModel(ForwardModel):
 
 class BatchingOptimizer(BaseOptimizer):
     """
-    Finds the maximum batch size that satisfies a P99 latency SLA.
+    The largest batch that still meets a P99 latency target.
 
-    Searches the continuous batching design space using an M/M/c queueing
-    model to find the optimal balance between throughput and tail latency.
+    **The question.** For a fixed number of replicas and a known request rate, how
+    far can the batch grow before the slowest 1% of requests miss the deadline?
+
+    **The method.** Try every batch size. Each one gives a run time
+    (``ServingModel``) and a wait (``TailLatencyModel``). Keep the largest whose sum
+    meets the deadline and whose KV cache fits. For Llama 3 8B on one H100 with
+    512-token prompts, 512-token replies, 5 requests per second, and a 5 s target,
+    the answer is 54.
+
+    ``seq_len`` is both the prompt and the reply length. Decode and memory are priced
+    with the KV cache of the finished request, which is the most it will hold.
+
+    Run time is that of a full batch, the slowest case. At a low request rate the
+    batch is often part empty and requests finish sooner. ``max_throughput`` is the
+    offered load, not the most the replicas could serve.
+
+    Use ``ServingCapacityModel`` when the number of replicas is the unknown.
     """
 
     requires = ("workload", "hardware", "sla_latency_ms")
@@ -1481,11 +1704,12 @@ class BatchingOptimizer(BaseOptimizer):
         """Determine the maximum batch size that satisfies a P99 latency SLA.
 
         Exhaustively scans batch sizes 1..``max_search_batch``. For each
-        candidate ``b``, the per-batch service latency is
-        ``TTFT + ITL * (seq_len - 1)`` from ``ServingModel``, and the batch arrival
-        rate is ``arrival_rate_qps / b`` (requests are grouped into batches).
+        candidate ``b``, a request takes ``T = TTFT + ITL * (seq_len - 1)`` from
+        ``ServingModel`` once admitted, and a replica completes one request every
+        ``T / b``, the convention of ``ServingCapacityModel``. ``b`` caps concurrent
+        requests; the replica does not wait for a batch to fill.
         A candidate is feasible when the model fits in memory, the M/M/c
-        queue is stable, and the queueing P99 meets the SLA. Among feasible
+        queue is stable, and ``T`` plus the P99 wait meets the SLA. Among feasible
         candidates the largest batch wins by the chosen objective; this is not
         a separate optimization of saturation throughput.
 
@@ -1496,7 +1720,7 @@ class BatchingOptimizer(BaseOptimizer):
         hardware : HardwareNode
             The serving accelerator.
         seq_len : int
-            Tokens generated per request, including the first output at TTFT.
+            Prompt tokens per request, and also the number of tokens generated.
         sla_latency_ms : float
             P99 latency SLA in milliseconds.
         arrival_rate_qps : float
@@ -1513,27 +1737,29 @@ class BatchingOptimizer(BaseOptimizer):
         Returns
         -------
         BatchingOptimizerResult
-            Best batch size, resulting throughput (tokens/s), P99 latency,
-            and SLO headroom; ``is_feasible=False`` if no batch size works.
+            Largest feasible batch, offered output tokens per second, and estimated P99.
+            ``slo_headroom_ratio`` divides P99 queue wait by five request run times.
+            If no batch meets the deadline, ``is_feasible`` is false.
 
         See Also
         --------
         ServingModel.solve : Candidate service and capacity calculation.
-        TailLatencyModel.solve : Queueing estimate for grouped arrivals.
+        TailLatencyModel.solve : Queueing estimate.
+        ServingCapacityModel.solve : Replica count for the same queue.
 
         Notes
         -----
-        Equation: service_time(b) = TTFT(b) + ``(seq_len - 1)*ITL(b)``, with batch
-        arrival rate qps/b. Search maximizes b among memory-feasible, stable
+        Equation: T(b) = TTFT(b) + ``(seq_len - 1)*ITL(b)``; P99 = T(b) + W99, where W99
+        is the M/M/c wait at arrival rate qps and service time T(b)/b. Search maximizes b among memory-feasible, stable
         candidates whose estimated P99 is within sla_latency_ms.
 
         Assumptions: nonnegative arrivals, positive SLA and sequence length,
-        positive integer replica count and search cap, fixed context and grouped arrivals. seq_len is used as
-        both prompt/context length and generated token count in this scenario.
-        Excludes: time spent forming batches, growing KV contexts, and dynamic
+        positive integer replica count and search cap, and T priced at the full cap b. Prefill covers seq_len tokens; decode and
+        memory use the finished context of ``2*seq_len``.
+        Excludes: growing KV contexts and dynamic
         scheduling. Returned max_throughput is offered ``qps*seq_len``, not a measured
         or independently optimized saturation capacity. No feasible candidate
-        returns is_feasible=False and batch zero.
+        returns is_feasible=False, batch zero, and an infinite P99.
 
         References
         ----------
@@ -1559,6 +1785,24 @@ class BatchingOptimizer(BaseOptimizer):
         serving_model = ServingModel()
         tail_model = TailLatencyModel()
 
+        def p99_ms(b: int) -> tuple[float, float]:
+            """P99 request latency and the wait's share of five request times."""
+            prompt, phase = (
+                serving_model.solve(
+                    model, hardware, seq_len=length, batch_size=b, precision=precision, efficiency=efficiency
+                )
+                for length in (seq_len, 2 * seq_len)  # the prompt alone, then with its reply
+            )
+            if not phase.feasible:
+                return math.inf, math.inf
+            # The queue sees a request every T/b of service; the request itself takes T.
+            request_ms = _request_latency(prompt.ttft, phase.itl, seq_len).m_as("ms")
+            tail = tail_model.solve(arrival_rate_qps, request_ms / b, num_replicas)
+            if not tail.is_stable:
+                return math.inf, math.inf
+            wait_ms = max(0.0, tail.p99_latency.m_as("ms") - request_ms / b)
+            return request_ms + wait_ms, wait_ms / (5 * request_ms)
+
         def objective(b_array):
             """Prefer the largest feasible batch.
 
@@ -1566,21 +1810,10 @@ class BatchingOptimizer(BaseOptimizer):
             unstable, or SLA-violating ones.
             """
             b = int(b_array[0])
-            res = serving_model.solve(
-                model, hardware, seq_len=seq_len, batch_size=b, precision=precision, efficiency=efficiency
-            )
-            if not res.feasible:
-                return 1e12  # Infeasible due to memory
+            if p99_ms(b)[0] > sla_latency_ms:
+                return 1e12  # Does not fit, unstable queue, or SLA violation
 
-            service_latency = _request_latency(res.ttft, res.itl, seq_len)
-            # Requests are grouped b-at-a-time, so the queue sees batches arriving
-            # at qps/b — larger batches mean fewer, slower queue customers.
-            tail_res = tail_model.solve(arrival_rate_qps / b, service_latency.m_as("ms"), num_replicas)
-
-            if not tail_res.is_stable or tail_res.p99_latency.m_as("ms") > sla_latency_ms:
-                return 1e12  # Infeasible due to queueing instability or SLA violation
-
-            # We want to maximize batch size (which maximizes valid throughput), so minimize -b
+            # The backend minimizes, so negate.
             return -b
 
         backend = OptimizationRegistry.get_backend("exhaustive")
@@ -1593,8 +1826,8 @@ class BatchingOptimizer(BaseOptimizer):
                 best_config={"max_batch_size": 0},
                 best_batch_size=0,
                 max_throughput=0.0,
-                p99_latency=Q_("0 ms"),
-                slo_headroom_ratio=0.0,
+                p99_latency=Q_(math.inf, "ms"),
+                slo_headroom_ratio=None,
                 is_feasible=False,
                 total_searched=max_search_batch,
             )
@@ -1602,20 +1835,15 @@ class BatchingOptimizer(BaseOptimizer):
         best_b = int(opt_res.best_configuration["optimal_variable"])
         max_tps = arrival_rate_qps * seq_len
 
-        # Resolve final exact metrics for the optimal batch size
-        res = serving_model.solve(
-            model, hardware, seq_len=seq_len, batch_size=best_b, precision=precision, efficiency=efficiency
-        )
-        service_latency = _request_latency(res.ttft, res.itl, seq_len)
-        tail_res = tail_model.solve(arrival_rate_qps / best_b, service_latency.m_as("ms"), num_replicas)
+        best_p99, wait_ratio = p99_ms(best_b)
 
         return BatchingOptimizerResult(
             objective_value=max_tps,
             best_config={"max_batch_size": best_b},
             best_batch_size=best_b,
             max_throughput=max_tps,
-            p99_latency=tail_res.p99_latency,
-            slo_headroom_ratio=tail_res.slo_headroom_ratio,
+            p99_latency=Q_(best_p99, "ms"),
+            slo_headroom_ratio=wait_ratio,
             is_feasible=True,
             total_searched=max_search_batch,
         )

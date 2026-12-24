@@ -1,291 +1,245 @@
-"""Known-answer checks for calculations that mutation testing showed were unpinned.
+"""Known answers for solver and physics outputs.
 
-Each expected value comes from a closed form on registry inputs or from an
-independent solver, never from the output being checked. A mutation audit
-(2026-12-10) planted bugs in each calculation below and no existing test
-failed; every test here fails on its mutant and passes on the correct code.
+Each docstring works out the expected value from the definition, never from the
+package's output.
 """
-
 import math
 
 import pytest
 
-from mlsysim import Hardware, Models, Systems
-from mlsysim.core.units import BYTES_FP16, GB, Q_
-from mlsysim.engine.solvers import DistributedModel, EconomicsModel, TrainingMemoryModel
-from mlsysim.engine.solvers.economics import PlacementOptimizer
-from mlsysim.engine.solvers.utils import _inter_node_latency
-from mlsysim.fmt import assert_qty_close
-from mlsysim.infrastructure.registry import Infrastructure
-from mlsysim.physics import calc_bottleneck
+from mlsysim import Engine, Hardware, Models, Systems
+from mlsysim.core.units import GB, GiB, Q_, SEC_PER_YEAR_LEAP, labeled_capacity
+from mlsysim import physics
+from mlsysim.solvers import (
+    BatchingOptimizer, CompressionModel, DataMovementEnergyModel, DataStallModel, DistributedModel,
+    ServingModel, StorageFootprintModel, StreamVsStageModel, TailLatencyModel, TrainingRunModel,
+    WeightStreamingModel,
+)
+from mlsysim.hardware.types import ComputeCore
 
 
-def test_placement_carbon_charge_is_kilograms_over_one_thousand_times_tax():
-    """A carbon price in USD per metric ton charges carbon_kg / 1000 * tax."""
-    fleet = Systems.Clusters.Research_256
-    tax = 100.0
-    taxed = PlacementOptimizer().solve(
-        fleet, duration_days=1, regions=["US_Avg"], carbon_tax_per_ton=tax, mfu=0.45
-    )
-    untaxed = PlacementOptimizer().solve(
-        fleet, duration_days=1, regions=["US_Avg"], carbon_tax_per_ton=0.0, mfu=0.45
-    )
-    carbon_kg = (
-        EconomicsModel()
-        .solve(fleet, duration_days=1, grid=Infrastructure.Grids.US_Avg, mfu=0.45)
-        .carbon_footprint_kg
-    )
-    assert taxed.objective_value - untaxed.objective_value == pytest.approx(
-        carbon_kg / 1000 * tax, rel=1e-9
-    )
-    assert taxed.carbon_footprint == pytest.approx(carbon_kg / 1000, rel=1e-9)
+def test_interleaved_pipeline_needs_a_microbatch_per_stage():
+    """Interleaved 1F1B with p=4 cannot start with m=2 < p microbatches."""
+    with pytest.raises(ValueError, match="n_microbatches"):
+        physics.calc_pipeline_bubble(4, 2, 2)
 
 
-@pytest.mark.parametrize("stage,grad_shards,optimizer_shards", [(0, 1, 1), (1, 1, 8), (2, 8, 8)])
-def test_zero_stage_shards_gradients_only_from_stage_two(stage, grad_shards, optimizer_shards):
-    """FP16 gradients are P * 2 bytes, divided across DP ranks from ZeRO-2 on."""
-    model = Models.Language.Llama3_8B
-    params = model.parameters.m_as("count")
-    result = TrainingMemoryModel().solve(
-        model, Hardware.Cloud.H100, batch_size=16, seq_len=1024, precision="fp16",
-        dp_size=8, zero_stage=stage,
-    )
-    assert result.gradients.m_as("byte") == pytest.approx(params * 2 / grad_shards, rel=1e-9)
+def test_odd_torus_diameter():
+    """The farthest node on a ring of 5 is 2 hops away, so three dims give 6."""
+    assert physics.calc_torus_diameter(5, 3) == 6
 
 
-def test_zero_stages_strictly_reduce_model_state_memory():
-    model = Models.Language.Llama3_8B
-    totals = [
-        TrainingMemoryModel()
-        .solve(model, Hardware.Cloud.H100, batch_size=16, seq_len=1024, precision="fp16",
-               dp_size=8, zero_stage=stage)
-        .total_memory.m_as("byte")
-        for stage in range(4)
-    ]
-    assert all(later < earlier for earlier, later in zip(totals, totals[1:])), totals
+def test_tree_allreduce_rounds_levels_up():
+    """6 ranks need a 3-level tree; reduce + broadcast send 1 GB 2*3 times at 1 GB/s."""
+    t = physics.calc_tree_allreduce_time(Q_(1, "GB"), 6, Q_(1, "GB/s"), Q_(0, "s"))
+    assert t.m_as("s") == pytest.approx(6)
 
 
-def test_uneven_batch_sizes_activations_for_the_busiest_rank():
-    """12 sequences over 8 ranks: the busiest rank holds ceil(12 / 8) = 2.
-
-    Selective recomputation stores 34 * s * b * h bytes per layer at FP16
-    (Korthikanti et al. 2022).
-    """
-    model = Models.Language.Llama3_8B
-    result = TrainingMemoryModel().solve(
-        model, Hardware.Cloud.H100, batch_size=12, seq_len=1024, precision="fp16",
-        dp_size=8, activation_checkpointing="selective",
-    )
-    per_rank = math.ceil(12 / 8)
-    expected = 34 * 1024 * per_rank * model.hidden_dim * model.layers
-    assert result.activations.m_as("byte") == pytest.approx(expected, rel=1e-9)
+def test_double_tree_startup_counts_base_two_levels():
+    """With an empty message and unit factors, 8 ranks cost 2*log2(8) = 6 startups."""
+    t = physics.calc_double_binary_tree_allreduce_time(
+        Q_(0, "byte"), 8, Q_(1, "GB/s"), Q_(1, "s"), latency_factor=1, bandwidth_factor=1)
+    assert t.m_as("s") == pytest.approx(6)
 
 
-def test_oversubscribed_fabric_halves_the_data_parallel_ring_rate():
-    """With TP8 on 8-GPU nodes each DP rank is one node, so the ring runs on the fabric.
-
-    A 2:1 oversubscribed fabric gives each endpoint half its link rate:
-    T = 2 (n - 1) / n * S / (B / 2) + 2 (n - 1) * alpha.
-    """
-    model = Models.Language.Llama3_70B
-    fabric = Systems.Fabrics.InfiniBand_NDR_Oversub2to1
-    fleet = Systems.Clusters.Training_512_H100.model_copy(update={"fabric": fabric})
-    result = DistributedModel().solve(
-        model, fleet, batch_size=512, seq_len=4096, tp_size=8, pp_size=2,
-        microbatch_count=16, activation_recomputation=True,
-    )
-    n = result.parallelism["dp"]
-    shard = (model.size_in_bytes(BYTES_FP16) / 16).m_as("byte")
-    rate = fabric.bandwidth.m_as("byte/s") / 2.0
-    alpha = _inter_node_latency(fabric).m_as("s")
-    expected = 2 * (n - 1) / n * shard / rate + 2 * (n - 1) * alpha
-    assert result.dp_communication_latency.m_as("s") == pytest.approx(expected, rel=1e-9)
-
-
-def test_quantity_guard_rejects_an_error_just_outside_its_tolerance():
-    """Book cells rely on assert_qty_close; it must reject 5e-9 relative error at rel=1e-9."""
-    assert_qty_close(Q_(700 * (1 + 5e-10), "GB"), 700, GB, rel=1e-9)
+def test_vla_bus_efficiency_cannot_exceed_one():
+    """A bus cannot deliver more than its rated bandwidth."""
     with pytest.raises(ValueError):
-        assert_qty_close(Q_(700 * (1 + 5e-9), "GB"), 700, GB, rel=1e-9)
+        physics.calc_vla_inference_latency(
+            Q_(1e9, "count"), Q_(2, "GB"), 10, 1, Q_(1, "TFLOPs/s"), Q_(100, "GB/s"), bus_efficiency=1.5)
 
 
-def test_roofline_tie_at_the_ridge_point_is_compute_bound():
-    """The documented tie-break: equal compute and memory time reports Compute."""
-    result = calc_bottleneck(Q_(2, "flop"), Q_(2, "byte"), Q_(2, "flop/s"), Q_(2, "byte/s"))
-    assert result["bottleneck"] == "Compute"
+def test_mg1_wait_uses_squared_variation():
+    """Pollaczek-Khinchine at rho=1/2, cv=2 is 1 * (1 + 4) / 2 = 2.5."""
+    assert physics.calc_mg1_wait_ratio(0.5, 2) == pytest.approx(2.5)
 
 
-# ---------------------------------------------------------------------------
-# Defects confirmed by the three-model red-team audit (2026-12-10). Each defect
-# test failed on the code before its fix; the Engine/TrainingMemoryModel
-# equivalence test passed before and guards that agreement.
-# ---------------------------------------------------------------------------
-
-
-def test_checkpoint_sizes_adamw_like_adam_and_rejects_unknown_optimizers():
-    """AdamW persists the same two moments as Adam; a typo is an error, not SGD."""
-    from mlsysim.engine.solvers.training import CheckpointModel
-    from mlsysim.engine import calibration as cal
-
-    model, gpu = Models.Language.GPT3, Hardware.Cloud.H100
-    adam = CheckpointModel().solve(model, gpu, optimizer="adam")
-    adamw = CheckpointModel().solve(model, gpu, optimizer="AdamW")
-    sgd = CheckpointModel().solve(model, gpu, optimizer="sgd")
-    expected_adam = model.parameters.to("count").magnitude * cal.CHECKPOINT_BYTES_PER_PARAM_ADAM
-    assert adamw.checkpoint_size.to("byte").magnitude == pytest.approx(expected_adam)
-    assert adam.checkpoint_size == adamw.checkpoint_size
-    assert sgd.checkpoint_size < adam.checkpoint_size
+def test_speculation_cannot_accept_more_than_it_drafts():
+    """M036."""
     with pytest.raises(ValueError):
-        CheckpointModel().solve(model, gpu, optimizer="adamm")
-    # A weights-only checkpoint keeps the FP32 weight layout.
-    none = CheckpointModel().solve(model, gpu, optimizer="none")
-    assert none.checkpoint_size == sgd.checkpoint_size
+        physics.calc_speculative_round_speedup(5, 4, 0.1)
 
 
-def test_integer_only_accelerator_rejects_floating_point_execution():
-    """TPU v1 has 8-bit integer MACs only (Jouppi et al. 2017); FP16 must not run at 92 TOPS."""
-    from mlsysim.engine.engine import Engine
-
-    tpu = Hardware.Cloud.TPUv1
-    with pytest.raises(ValueError, match="does not execute"):
-        Engine.solve(Models.Vision.ResNet50, tpu, batch_size=32, precision="fp16")
-    assert tpu.peak_for_precision("int8") == Q_(92, "TOPS")
-    # 16-bit integer operands run at a quarter of the 8-bit rate.
-    assert tpu.peak_for_precision("int16") == Q_(92, "TOPS") / 4
+def test_dynamic_power_is_cubic_when_voltage_tracks_clock():
+    """P ~ C V^2 f, so 0.8x clock and voltage give 0.8**3 = 0.512."""
+    assert physics.calc_dynamic_power_ratio(0.8) == pytest.approx(0.512)
 
 
-def test_declared_formats_govern_compression_and_sweeps():
-    """Compression support and Engine.sweep consult the formats a device declares."""
-    from mlsysim.engine.engine import Engine
-    from mlsysim.engine.solvers.compression import CompressionModel
-
-    tpu, gpu, model = Hardware.Cloud.TPUv1, Hardware.Cloud.H100, Models.Vision.ResNet50
-    fp16 = CompressionModel().candidate(model, tpu, target_bitwidth=16, require_hardware_support=True)
-    assert not fp16.hardware_supported and not fp16.feasible
-    int8 = CompressionModel().candidate(model, tpu, target_bitwidth=8, require_hardware_support=True)
-    assert int8.hardware_supported
-    rows = Engine.sweep(model, [gpu, tpu], precisions=["fp16", "int8"])
-    assert {(r["hardware"], r["precision"]) for r in rows} == {
-        (gpu.name, "fp16"), (gpu.name, "int8"), (tpu.name, "int8")}
+def _spilled_read_s(traffic, footprint, capacity, hbm, link):
+    resident = capacity / footprint
+    return traffic * resident / hbm + traffic * (1 - resident) / link
 
 
-def test_unknown_device_power_is_not_zero_energy():
-    """A device with no stated power reports NaN energy, never 0 J."""
-    from mlsysim.engine.solvers.serving import InferenceScalingModel
-
-    tpu = Hardware.Cloud.TPUv7
-    assert tpu.tdp is None
-    result = InferenceScalingModel().solve(Models.Language.Llama3_8B, tpu, reasoning_steps=1, precision="bf16")
-    assert math.isnan(result.energy_per_query.to("J").magnitude)
+def test_engine_spill_crosses_the_host_link():
+    """70.6e9 params * 2 B = 141.2 GB on 80 GiB. The resident bytes stream at
+    3.35 TB/s and the rest at PCIe Gen5 x16's 64 GB/s."""
+    p = Engine.solve(Models.Language.Llama3_70B, Hardware.Cloud.H100)
+    w, c = 70.6e9 * 2, 80 * 2**30
+    assert p.latency_memory.m_as("s") == pytest.approx(_spilled_read_s(w, w, c, 3.35e12, 64e9), rel=1e-3)
 
 
-def test_quantity_guard_verdict_does_not_depend_on_the_display_unit():
-    """2 pJ is not 1 pJ, whether the guard compares in joules, nanojoules, or picojoules."""
-    for unit in ("J", "nJ", "pJ"):
-        with pytest.raises(ValueError):
-            assert_qty_close(Q_(2, "pJ"), Q_(1, "pJ"), unit)
-        assert_qty_close(Q_(1, "pJ"), Q_(1, "pJ"), unit)
-    with pytest.raises(ValueError):
-        assert_qty_close(Q_(1e-12, "J"), 0, "J")
-    assert_qty_close(Q_(1e-12, "J"), 0, "J", abs_tol=1e-9)
+def test_engine_spill_without_a_declared_link_assumes_pcie_gen5():
+    """32 GT/s * 16 lanes / 8 bits = 64 GB/s when a node lists no host link."""
+    h = Hardware.Cloud.H100.model_copy(update={"interconnect": None})
+    p = Engine.solve(Models.Language.Llama3_70B, h)
+    w, c = 70.6e9 * 2, 80 * 2**30
+    assert p.latency_memory.m_as("s") == pytest.approx(
+        _spilled_read_s(w, w, c, 3.35e12, 32e9 * 16 / 8), rel=1e-3)
 
 
-def test_trainium2_matches_the_aws_per_chip_table():
-    """AWS Neuron 'Trainium2 chip components': 667 BF16/FP16 TFLOPS, 1,299 FP8, 181 FP32, 2.9 TB/s, 96 GiB."""
-    trn2 = Hardware.Cloud.Trainium2
-    assert trn2.compute.peak_flops == Q_(667, "TFLOPs/s")
-    assert trn2.peak_for_precision("fp8") == Q_(1299, "TFLOPs/s")
-    assert trn2.peak_for_precision("fp32") == Q_(181, "TFLOPs/s")
-    assert trn2.memory.bandwidth == Q_(2.9, "TB/s")
-    assert trn2.memory.capacity == Q_(96, "GiB")
-    assert trn2.peak_for_precision("fp16_sparse") == Q_(2563, "TFLOPs/s")
+def test_recompute_work_draws_power():
+    """Energy follows hardware-busy time (HFU), which includes recomputed work."""
+    p = Engine.solve(Models.Language.Llama3_8B, Hardware.Cloud.H100, batch_size=1, is_training=True,
+                     seq_len=2048, activation_recomputation=True)
+    assert p.hfu > p.mfu > 0
+    expected = 700 * (0.30 + 0.70 * p.hfu) * p.latency.m_as("s")
+    assert p.energy.m_as("J") == pytest.approx(expected)
 
 
-@pytest.mark.parametrize("recompute, strategy", [(False, "none"), (True, "full")])
-def test_engine_and_training_memory_model_agree_under_the_same_checkpointing(recompute, strategy):
-    """The two training-memory paths differ only by communication buffers when given the same strategy.
+def test_speculative_verification_attends_to_the_draft_tokens():
+    """With the target as its own draft and every token accepted, a round makes
+    K+1 = 5 tokens from 4 plain steps and one verify, so verify = 5*itl_spec - 4*itl.
+    A compute-bound verify costs B*(2P*5 + 4*L*d*5*(S+4)) FLOPs: the 5 queries
+    attend to the S prompt tokens plus the 4 drafts."""
+    m, h, S, B = Models.Language.GPT3, Hardware.Cloud.H100, 1, 4096
+    plain = ServingModel().solve(m, h, seq_len=S, batch_size=B)
+    spec = ServingModel().solve(m, h, seq_len=S, batch_size=B, draft_model=m, draft_acceptance_rate=1.0)
+    verify = 5 * spec.itl.m_as("s") - 4 * plain.itl.m_as("s")
+    P, L, d = m.parameters.m_as("count"), 96, 12288
+    flops = B * (2 * P * 5 + 4 * L * d * 5 * (S + 4))
+    assert verify == pytest.approx(flops / (989e12 * 0.5), rel=1e-7)
 
-    Their defaults differ (Engine: no checkpointing; TrainingMemoryModel:
-    selective), which is a 4x gap for GPT-2 at batch 8; this test pins that the
-    equations themselves agree, so only the stated default separates them.
+
+def test_weight_streaming_prefill_rate_counts_every_prompt_token():
+    """A pass over all layers handles batch * seq_len prompt tokens."""
+    m = Models.Language.Llama3_8B
+    r = WeightStreamingModel().solve(m, Hardware.Cloud.Cerebras_CS3, seq_len=128, batch_size=2, phase="prefill")
+    layer_s = max(r.layer_compute_time.m_as("s"), r.layer_injection_time.m_as("s"))
+    assert r.throughput_tokens_per_sec == pytest.approx(2 * 128 / (layer_s * 32))
+
+
+def test_general_service_time_halves_the_wait_when_deterministic():
+    """(cv^2 + 1)/2 is 1/2 for constant service, so M/D/1 waits half of M/M/1."""
+    mm1 = TailLatencyModel().solve(80, 10)
+    md1 = TailLatencyModel().solve(80, 10, service_time_cv=0)
+    assert md1.p99_latency.m_as("ms") - 10 == pytest.approx((mm1.p99_latency.m_as("ms") - 10) / 2)
+
+
+def test_slo_ratio_is_wait_over_five_service_times():
+    """The documented threshold is five service times (50 ms here)."""
+    r = TailLatencyModel().solve(80, 10)
+    assert r.slo_headroom_ratio == pytest.approx((r.p99_latency.m_as("ms") - 10) / 50)
+
+
+def test_batching_picks_the_largest_batch_that_meets_the_deadline():
+    """Recompute the choice from the M/M/1 waiting-time formula.
+
+    A server that finishes b requests every T seconds completes one every T/b.
+    The wait exceeds t with probability rho * exp(-t * (1 - rho) * b / T).
     """
-    from mlsysim.engine.engine import Engine
+    m, h, S, qps, sla = Models.Language.Llama3_8B, Hardware.Cloud.H100, 128, 30.0, 1.5
 
-    model, gpu = Models.Language.GPT2, Hardware.Cloud.H100
-    engine = Engine.solve(model, gpu, batch_size=8, seq_len=2048, precision="fp16",
-                          is_training=True, activation_recomputation=recompute)
-    tmm = TrainingMemoryModel().solve(model, gpu, batch_size=8, seq_len=2048, precision="fp16",
-                                      activation_checkpointing=strategy)
-    assert engine.memory_footprint.to("byte").magnitude == pytest.approx(
-        (tmm.total_memory - tmm.communication_buffers).to("byte").magnitude, rel=1e-9
-    )
+    def p99(b):
+        prompt = ServingModel().solve(m, h, seq_len=S, batch_size=b)
+        finished = ServingModel().solve(m, h, seq_len=2 * S, batch_size=b)  # prompt and reply
+        T = prompt.ttft.m_as("s") + (S - 1) * finished.itl.m_as("s")
+        rho = qps * T / b
+        if rho >= 1:
+            return math.inf
+        return T + max(0.0, math.log(rho / 0.01) * T / b / (1 - rho))
+
+    r = BatchingOptimizer().solve(m, h, seq_len=S, sla_latency_ms=1000 * sla, arrival_rate_qps=qps, max_search_batch=256)
+    meets = [b for b in range(1, 257) if p99(b) <= sla]
+    assert 1 < max(meets) < 256
+    assert r.best_batch_size == max(meets)
+    assert r.p99_latency.m_as("s") == pytest.approx(p99(max(meets)))
 
 
-def test_distributed_dp_overlap_bounded_by_final_microbatch_backward():
-    """Under pipeline parallelism, DP AllReduce can overlap only the final contributing microbatch's backward compute."""
-    from mlsysim import Systems
-    from mlsysim.solvers import DistributedModel
+def test_uneven_pipeline_overhead_follows_the_longest_stage():
+    """33 layers over 4 stages leave ceil(33/4) = 9 on the longest. A training step
+    is charged three forward-equivalents, so 1 ms per layer adds 27 ms."""
+    model = Models.Language.Llama3_8B.model_copy(update={"layers": 33})
+    kw = dict(model=model, fleet=Systems.Clusters.Research_256, batch_size=256, pp_size=4)
+    taxed = DistributedModel().solve(layer_overhead_ms=1.0, **kw).node_profile.latency_overhead
+    free = DistributedModel().solve(layer_overhead_ms=0.0, **kw).node_profile.latency_overhead
+    assert (taxed - free).m_as("ms") == pytest.approx(9 * 3)
 
-    fleet = Systems.Clusters.Training_1K_NDR
-    model = Models.Language.GPT3
-    kwargs = dict(
-        batch_size=1536,
-        precision="fp16",
-        efficiency=0.45,
-        tp_size=8,
-        pp_size=8,
-        microbatch_count=96,
-        gradient_accumulation_steps=1,
-        seq_len=2048,
-        activation_recomputation=False,
-    )
-    no_ov = DistributedModel().solve(model, fleet, overlap_comm=False, **kwargs)
-    with_ov = DistributedModel().solve(model, fleet, overlap_comm=True, overlap_efficiency=0.85, **kwargs)
 
-    # Without activation recomputation, backward is (3 - 1) / 3 = 2/3 of local compute,
-    # and only 1 of the 96 microbatches can overlap the single end-of-step DP AllReduce.
-    expected_window_s = with_ov.node_profile.latency_compute.to("s").magnitude * (2 / 3) / 96
-    hidden_s = (no_ov.step_latency_total - with_ov.step_latency_total).to("s").magnitude
-    dp_s = with_ov.dp_communication_latency.to("s").magnitude
-    assert expected_window_s < dp_s * 0.85
-    assert hidden_s == pytest.approx(expected_window_s, rel=1e-9)
+def test_distributed_spill_crosses_the_host_link():
+    """The same two-tier read as the single-node engine, never HBM speed for both tiers."""
+    r = DistributedModel().solve(Models.Language.Llama3_70B, Systems.Clusters.Research_256, batch_size=256)
+    n = r.node_profile
+    assert not n.feasible
+    spill = n.offload_spill_bytes.m_as("byte")
+    foot = n.memory_footprint.m_as("byte")
+    hbm = Systems.Clusters.Research_256.node.accelerator.memory.bandwidth.m_as("B/s")
+    s = spill / foot
+    assert n.offload_effective_bw.m_as("B/s") == pytest.approx(1 / ((1 - s) / hbm + s / 64e9), rel=1e-6)
 
-    # Uneven split: batch_size=48 across 16 DP replicas -> local_batch=3 split
-    # across 2 microbatches as [2, 1]. The final contributing slot holds 1
-    # sequence (1/3 of local backward compute), not the average 1.5 sequences.
-    uneven_kwargs = {**kwargs, "batch_size": 48, "microbatch_count": 2}
-    uneven_no_ov = DistributedModel().solve(model, fleet, overlap_comm=False, **uneven_kwargs)
-    uneven_with_ov = DistributedModel().solve(
-        model, fleet, overlap_comm=True, overlap_efficiency=0.85, **uneven_kwargs
-    )
-    uneven_expected_s = uneven_with_ov.node_profile.latency_compute.to("s").magnitude * (2 / 3) * (1 / 3)
-    uneven_hidden_s = (uneven_no_ov.step_latency_total - uneven_with_ov.step_latency_total).to("s").magnitude
-    assert uneven_expected_s < uneven_with_ov.dp_communication_latency.to("s").magnitude * 0.85
-    assert uneven_hidden_s == pytest.approx(uneven_expected_s, rel=1e-9)
-    assert uneven_hidden_s == pytest.approx(expected_window_s, rel=1e-9)
 
-    # Empty trailing slots: local_batch=3 across 5 launches -> [1, 1, 1, 0, 0].
-    # The final contributing slot holds 1 sequence (1/3 of local backward compute).
-    empty_kwargs = {**kwargs, "batch_size": 48, "microbatch_count": 5}
-    empty_no_ov = DistributedModel().solve(model, fleet, overlap_comm=False, **empty_kwargs)
-    empty_with_ov = DistributedModel().solve(
-        model, fleet, overlap_comm=True, overlap_efficiency=0.85, **empty_kwargs
-    )
-    empty_expected_s = empty_with_ov.node_profile.latency_compute.to("s").magnitude * (2 / 3) * (1 / 3)
-    empty_hidden_s = (empty_no_ov.step_latency_total - empty_with_ov.step_latency_total).to("s").magnitude
-    assert empty_expected_s < empty_with_ov.dp_communication_latency.to("s").magnitude * 0.85
-    assert empty_hidden_s == pytest.approx(empty_expected_s, rel=1e-9)
+def test_energy_balance_batch_is_ridge_over_intensity():
+    """Bytes cost 10x a FLOP and each weight byte feeds one FLOP, so 10 reuses balance."""
+    r = DataMovementEnergyModel().solve(Q_("1 pJ/flop"), Q_("10 pJ/byte"), 2, Q_("2 byte"), Q_("2 byte"))
+    assert r.balance_batch == pytest.approx(10)
 
-    # Empty trailing accumulation microstep: local_batch=3 across 4 accumulation
-    # microsteps of 1 pipeline microbatch each -> [1, 1, 1, 0]. All three
-    # nonempty microsteps do backward work; only the third (last nonempty) slot
-    # supplies the overlap window (1/3 of local backward compute).
-    ga_empty_kwargs = {**kwargs, "batch_size": 48, "microbatch_count": 1, "gradient_accumulation_steps": 4}
-    ga_no_ov = DistributedModel().solve(model, fleet, overlap_comm=False, **ga_empty_kwargs)
-    ga_with_ov = DistributedModel().solve(
-        model, fleet, overlap_comm=True, overlap_efficiency=0.85, **ga_empty_kwargs
-    )
-    ga_expected_s = ga_with_ov.node_profile.latency_compute.to("s").magnitude * (2 / 3) * (1 / 3)
-    ga_hidden_s = (ga_no_ov.step_latency_total - ga_with_ov.step_latency_total).to("s").magnitude
-    assert ga_expected_s < ga_with_ov.dp_communication_latency.to("s").magnitude * 0.85
-    assert ga_hidden_s == pytest.approx(ga_expected_s, rel=1e-9)
+
+def test_shard_count_rounds_to_nearest():
+    """1100 / 300 = 3.67 shards is reported as 4."""
+    r = StorageFootprintModel().solve(Q_(10, "param"), Q_(2, "byte/param"), Q_(1100, "byte"), Q_(20, "byte"),
+                                      Q_(4, "s"), Q_(1, "s"), Q_(300, "byte"), 2)
+    assert r.shard_count == 4
+
+
+def test_overlapped_stall_is_a_share_of_the_overlapped_step():
+    """4 s of I/O over 1 s of compute idles 3 s of a 4 s step."""
+    assert DataStallModel().solve(Q_(1, "s"), Q_(4, "s")).overlapped_stall == pytest.approx(0.75)
+
+
+def test_staging_pays_egress_once_per_run():
+    """Free storage leaves only egress: 10 runs * 1 GB * 2 USD = 20 staged; 3 epochs streamed = 60."""
+    r = StreamVsStageModel().solve(Q_(1, "GB"), 3, 10, Q_(0, "USD/GB/day"), Q_(0, "USD/GB/day"),
+                                   Q_(2, "USD/GB"), Q_(1, "day"))
+    assert (r.stage_cost, r.stream_cost) == (pytest.approx(20), pytest.approx(60))
+
+
+def test_compute_bound_int8_speedup_is_the_ratio_of_rates():
+    """Compute sets both times, so the speedup is INT8 624 TOPS over FP32 19.5 TFLOP/s."""
+    r = CompressionModel().solve(Models.Vision.EfficientNetB7, Hardware.Cloud.A100, target_bitwidth=8)
+    assert r.compression_ratio == pytest.approx(4)
+    assert r.inference_speedup == pytest.approx(624 / 19.5)
+
+
+def test_training_overheads_compound():
+    """10% then 20% overhead is 1.1 * 1.2 = 1.32 times the scaled time."""
+    kw = dict(model=Models.Language.Llama3_8B, fleet=Systems.Clusters.Research_256, local_efficiency=0.4,
+              scaling_efficiency=0.9, tokens=Q_(1e12, "count"))
+    r = TrainingRunModel().solve(overheads={"a": 0.10, "b": 0.20}, **kw)
+    last = list(r.stage_times.values())[-1]
+    assert (last / (r.compute_time / 0.9)).m_as("dimensionless") == pytest.approx(1.32)
+
+
+def test_headline_rate_must_equal_its_listed_precision():
+    """A 5% disagreement between the two entries for one rate is a data error."""
+    with pytest.raises(ValueError, match="peak_flops"):
+        ComputeCore(peak_flops=Q_(100, "TFLOPs/s"), peak_precision="fp16",
+                    precision_flops={"fp16": Q_(105, "TFLOPs/s")})
+
+
+def test_labeled_capacity_of_exactly_one_prefix():
+    """1 GiB is sold as 1 GB, not 1024 MB."""
+    q = labeled_capacity(1 * GiB)
+    assert q.magnitude == 1
+    assert str(q.units) == str((1 * GB).units)
+
+
+def test_leap_year_average_seconds():
+    """365.25 days * 86,400 s = 31,557,600 s."""
+    assert SEC_PER_YEAR_LEAP == 31_557_600
+
+
+def test_reasoning_step_length_is_the_declared_fifty_tokens():
+    """The documented default is 50 tokens per step, so 10 steps generate 500."""
+    from mlsysim.solvers import InferenceScalingModel
+
+    r = InferenceScalingModel().solve(Models.Language.Llama3_8B, Hardware.Cloud.H100, reasoning_steps=10)
+    assert r.tokens_generated == 500

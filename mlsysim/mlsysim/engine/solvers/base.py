@@ -1,3 +1,10 @@
+"""How a caller discovers what an analytical component accepts and returns.
+
+Start with BaseResolver.schema to see what a notebook can learn before running a calculation.
+The remaining classes identify the direction of the calculation. A model predicts an outcome,
+a solver works back from an outcome, and an optimizer chooses among designs.
+"""
+
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
@@ -6,36 +13,35 @@ from typing import Any, Dict, Optional, Type
 from ..results import SolverResult
 
 class BaseResolver(ABC):
-    """Base class for all mlsysim analytical components (Models, Solvers, Optimizers).
+    """The inputs, result type and role a calculation declares to its callers.
 
-    Each resolver declares its input requirements and output type.
-    Taxonomic classification lives in ``core/walls.py``.
+    **The question.** How can a notebook describe a calculation without running it?
+
+    The class supplies ``requires`` and ``produces``. Its parent class identifies its role.
+    The schema looks up the resource limits it addresses by class name in ``engine/walls.py``.
+    The schema describes the calculation without validating calls. Even required inputs can be
+    missing or named differently. Read the subclass’s ``solve`` signature for arguments and
+    defaults.
     """
     requires: tuple = ()
     produces: Optional[Type[SolverResult]] = None
 
     @abstractmethod
     def solve(self, *args, **kwargs) -> Any:
-        """
-        Executes the analytical solver.
-
-        Subclasses must implement this method to provide the mathematical
-        resolution of the constraints they govern.
-        """
+        """Run the subclass calculation. The subclass defines the arguments and result type."""
         pass
 
     @classmethod
     def schema(cls) -> dict:
         """Return a machine-readable summary of this resolver's interface.
 
-        Used by the CLI (``mlsysim solvers``) and notebooks to introspect a
-        resolver without instantiating it.
+        Call this on the class before constructing a resolver.
 
         Returns
         -------
         dict
-            Keys: ``resolver`` (class name), ``type`` ('model' / 'solver' /
-            'optimizer'), ``walls`` (the taxonomy walls this resolver
+            Keys: ``resolver`` (class name), ``type`` ('model', 'solver',
+            'optimizer', or 'unknown'), ``walls`` (the taxonomy walls this resolver
             addresses, from ``engine/walls.py``), ``requires`` (declared
             input names), and ``produces`` (result class name, or 'Any').
         """
@@ -59,29 +65,47 @@ class BaseResolver(ABC):
         if issubclass(cls, BaseOptimizer): return "optimizer"
         return "unknown"
 
-    # ── Fallacies and Pitfalls (Patterson & Hennessy tradition) ──
     _fallacies: Dict[str, str] = {}
 
     @classmethod
     def fallacies(cls) -> Dict[str, str]:
         """Return common fallacies and pitfalls for this solver.
 
-        Following the Hennessy & Patterson tradition, each solver declares
-        the misconceptions students most commonly hold about its domain.
-        Call ``solver.fallacies()`` in notebooks for pedagogical discussion.
+        Subclasses can pair common misconceptions with explanations. By default the dictionary is
+        empty.
         """
         return cls._fallacies
 
 class ForwardModel(BaseResolver):
-    """Forward-evaluating mechanistic engine (Y = f(X))."""
+    """The predicted outcome for a specified system and workload.
+
+    **The question.** How will this design perform under the stated load?
+
+    The subclass takes the design as given and computes its consequences. Comparing designs
+    requires separate evaluations. This class only identifies the calculation as a model.
+    """
     pass
 
 class BaseSolver(BaseResolver):
-    """Inverse-design or diagnostic engine (X = f^-1(Y) or grad f)."""
+    """The requirements behind a target or the cause of a performance limit.
+
+    **The question.** What would have to change to reach the target?
+
+    A subclass can work backward from a deadline to the bandwidth it requires, or estimate
+    how much a bandwidth change would help. Several designs may meet the same target.
+    The solver role alone gives no guarantee of a unique answer.
+    """
     pass
 
 class BaseOptimizer(BaseResolver):
-    """Design-space search engine (max f(X) s.t. g(X) < c)."""
+    """A design selected for an objective under stated constraints.
+
+    **The question.** Which feasible design best serves the objective?
+
+    A subclass defines what to vary, which limits rule out a candidate and how to compare
+    the remaining choices. A search that samples only part of the design space can miss a
+    better choice. Check the subclass for the search strategy.
+    """
     pass
 
 __all__ = ["BaseResolver", "ForwardModel", "BaseSolver", "BaseOptimizer"]

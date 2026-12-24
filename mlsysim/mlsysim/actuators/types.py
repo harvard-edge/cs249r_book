@@ -77,7 +77,7 @@ class ActuatorJoint(BaseModel):
 
 
 # ---------------------------------------------------------------------------
-# Wheel hub motors and frameless joint motors (added 2026-09-28, vol4 M6).
+# Wheel hub motors and frameless joint motors.
 # Every field is a datasheet value; fields a datasheet does not publish stay
 # None ("needs source") rather than being estimated.
 # ---------------------------------------------------------------------------
@@ -296,7 +296,7 @@ class FramelessMotor(BaseModel):
     rotor_inertia: Quantity
     pole_pairs: int
     mass: Quantity
-    no_load_speed: Optional[Quantity] = None  # at rated voltage, theoretical (added 2026-10-20)
+    no_load_speed: Optional[Quantity] = None  # at rated voltage, theoretical
     metadata: Metadata = Field(default_factory=Metadata)
 
     @field_validator("rated_voltage", mode="after")

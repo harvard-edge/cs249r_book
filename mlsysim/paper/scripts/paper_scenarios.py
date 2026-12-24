@@ -109,7 +109,7 @@ A7_WIDE_MAX_TP = 64
 
 
 def llama3_16k_fleet() -> Fleet:
-    """Meta Llama 3 405B training fleet: 2,048 DGX H100 nodes on InfiniBand NDR."""
+    """Meta Llama 3 405B training fleet: 2,048 eight-GPU H100 nodes on 400 Gb/s RoCE."""
     return Systems.Clusters.Meta_Llama3_16K_H100
 
 

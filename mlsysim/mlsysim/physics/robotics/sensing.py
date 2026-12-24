@@ -1,7 +1,12 @@
-"""Sensing error scales: stereo triangulation, lever arms, scan sectors, fog, and expansion (added 2026-10-20).
+"""How far a sensor can see and how far its estimate can miss the target.
 
-Each function is one textbook relation with units attached. The solvers in
-``engine/solvers/perception.py`` compose them for one stated machine and site.
+Start with ``calc_stereo_depth_sigma``. A pair of cameras estimates depth along the optical
+axis from the shift of a feature between images. The next functions find the depth at which
+uncertainty reaches a limit and show how a camera spacing error biases the estimate.
+
+The other functions isolate different parts of the measurement. A mounting angle affects
+where the sensor points. The scan angle sets what fits in view, and fog reduces the contrast
+of what lies there. Thermal expansion can change the spacing of cameras on a shared mount.
 """
 
 from __future__ import annotations
@@ -15,10 +20,14 @@ from mlsysim.core._validation import validate_nonnegative, validate_positive
 def calc_stereo_depth_sigma(depth, focal_length_px: float, baseline, disparity_sigma_px: float):
     """Estimate stereo depth uncertainty from disparity noise.
 
+    The image shift, called disparity, shrinks as the target moves away. The same pixel error then
+    represents a larger fraction of the shift. That fraction multiplies a larger depth, so the
+    depth error grows with the square of depth.
+
     Parameters
     ----------
     depth : Quantity
-        Positive target range in length units.
+        Positive distance along the optical axis.
     focal_length_px : float
         Positive rectified focal length in pixels.
     baseline : Quantity
@@ -39,20 +48,13 @@ def calc_stereo_depth_sigma(depth, focal_length_px: float, baseline, disparity_s
 
     Excludes: Calibration bias, correlated image errors, occlusions, and a safety bound.
 
-    Equation:
-        z = f b / d  =>  sigma_z = z^2 sigma_d / (f b)
-
-    First-order propagation of disparity noise through triangulation; the
-    error grows with the square of range.
-
     Source: Hartley and Zisserman, Multiple View Geometry, 2nd ed. (2003),
     Sec. 12.6; Gallup et al., CVPR 2008, eq. 2.
 
     References
     ----------
     Derivation: Differentiate z = ``f*b/d`` and multiply the magnitude of its derivative by
-    disparity standard deviation; the existing Hartley-Zisserman attribution describes the
-    stereo geometry.
+    disparity standard deviation.
 
     Examples
     --------
@@ -72,6 +74,9 @@ def calc_stereo_depth_sigma(depth, focal_length_px: float, baseline, disparity_s
 def calc_stereo_range_for_sigma(depth_sigma, focal_length_px: float, baseline, disparity_sigma_px: float):
     """Invert the stereo depth-uncertainty relation.
 
+    Wider camera spacing makes the shift easier to measure. Since depth uncertainty grows
+    with the square of depth, the depth limit grows only as the square root of the spacing.
+
     Parameters
     ----------
     depth_sigma : Quantity
@@ -86,7 +91,7 @@ def calc_stereo_range_for_sigma(depth_sigma, focal_length_px: float, baseline, d
     Returns
     -------
     Quantity
-        Range in meters where the modeled uncertainty reaches the allowance.
+        Depth in meters where the modeled uncertainty reaches the allowance.
 
     Notes
     -----
@@ -96,11 +101,7 @@ def calc_stereo_range_for_sigma(depth_sigma, focal_length_px: float, baseline, d
 
     Excludes: A deterministic clearance guarantee, calibration bias, and occlusion.
 
-    Equation:
-        z* = sqrt(C f b / sigma_d)
-
-    The inverse of ``calc_stereo_depth_sigma``: the range wall beyond which
-    one sigma alone spends a clearance C.
+    Beyond this depth, the predicted standard deviation exceeds the allowance.
 
     References
     ----------
@@ -124,14 +125,18 @@ def calc_stereo_range_for_sigma(depth_sigma, focal_length_px: float, baseline, d
 def calc_stereo_baseline_bias(depth, baseline, baseline_change):
     """Propagate a baseline calibration change into depth bias.
 
+    Enter a camera spacing larger than the actual spacing and the estimated depth grows
+    by the same percentage. Moving the cameras also changes the image shift, so updating
+    the calibration to match their new spacing avoids this bias.
+
     Parameters
     ----------
     depth : Quantity
-        Positive target range in length units.
+        Positive distance along the optical axis.
     baseline : Quantity
-        Positive calibrated stereo baseline in length units.
+        Actual distance between camera centers.
     baseline_change : Quantity
-        Nonnegative magnitude of the baseline change in length units.
+        Magnitude of the error in the spacing used for reconstruction.
 
     Returns
     -------
@@ -140,17 +145,11 @@ def calc_stereo_baseline_bias(depth, baseline, baseline_change):
 
     Notes
     -----
-    Equation: delta_z = z * delta_b / b.
+    Equation: ``|dz| = z |db| / b``.
 
-    Assumptions: Disparity and focal length remain fixed as the baseline changes.
+    Assumptions: The same images and focal length are used with an incorrect baseline.
 
     Excludes: Other intrinsic/extrinsic calibration changes and random disparity noise.
-
-    Equation:
-        |dz| = z |db| / b
-
-    z = f b / d is linear in b at fixed disparity, so a relative baseline
-    error becomes the same relative depth error.
 
     References
     ----------
@@ -172,6 +171,9 @@ def calc_stereo_baseline_bias(depth, baseline, baseline_change):
 def calc_lever_arm_error(distance, angle):
     """Estimate signed lateral error from a small angular error.
 
+    A small rotation sweeps the end of the arm through an arc. Near alignment, almost all of that
+    motion is sideways.
+
     Parameters
     ----------
     distance : Quantity
@@ -192,12 +194,8 @@ def calc_lever_arm_error(distance, angle):
 
     Excludes: Higher-order trigonometric terms and translational calibration error.
 
-    Equation:
-        Delta_y = d theta   (small angle; d sin(theta) and d tan(theta) differ
-                             from it by under 0.01 percent at one degree)
-
-    An attitude, mount, or extrinsic angle error grows with range: the same
-    angle that moves a near point millimeters moves a far one decimeters.
+    For small angles, both sine and tangent are close to the angle in radians.
+    Doubling the lever arm doubles the sideways error for the same rotation.
 
     References
     ----------
@@ -219,6 +217,9 @@ def calc_lever_arm_error(distance, angle):
 def calc_scan_sector_angle(width, distance):
     """Compute the full scan angle needed to span a width.
 
+    The sightline to either edge forms a right triangle with the centerline. Its opposite side
+    spans half the width, so the arctangent gives half the scan angle.
+
     Parameters
     ----------
     width : Quantity
@@ -238,9 +239,6 @@ def calc_scan_sector_angle(width, distance):
     Assumptions: A centered planar width perpendicular to the viewing direction.
 
     Excludes: Lens distortion, occlusion, sampling density, and off-axis coverage.
-
-    Equation:
-        phi = 2 atan((w / 2) / d)
 
     References
     ----------
@@ -262,6 +260,9 @@ def calc_scan_sector_angle(width, distance):
 
 def calc_contrast_visibility_range(extinction, contrast_threshold: float):
     """Invert exponential contrast attenuation for a black target.
+
+    Each equal stretch of fog removes the same fraction of the remaining contrast. Taking a
+    logarithm turns that repeated loss into distance.
 
     Parameters
     ----------
@@ -295,8 +296,7 @@ def calc_contrast_visibility_range(extinction, contrast_threshold: float):
 
     References
     ----------
-    Derivation: Solve C(d) = ``exp(-beta*d)`` for d at C = contrast_threshold; the existing
-    Koschmieder/WMO attribution motivates this attenuation model.
+    Derivation: Solve ``C(d) = exp(-beta*d)`` for d at the specified contrast threshold.
 
     Examples
     --------
@@ -314,6 +314,9 @@ def calc_contrast_visibility_range(extinction, contrast_threshold: float):
 
 def calc_thermal_expansion(coefficient, length, temperature_rise):
     """Compute a member's signed linear thermal expansion.
+
+    Each segment of a uniformly heated bar expands by the same fraction. Adding those changes
+    makes the total expansion proportional to the original length.
 
     Parameters
     ----------
@@ -337,9 +340,6 @@ def calc_thermal_expansion(coefficient, length, temperature_rise):
 
     Excludes: Thermal gradients, bending, constraints, and temperature-dependent
     coefficients.
-
-    Equation:
-        dL = alpha L dT
 
     References
     ----------

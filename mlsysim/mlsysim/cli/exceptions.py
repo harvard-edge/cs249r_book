@@ -1,5 +1,6 @@
 from enum import IntEnum
 import sys
+import warnings
 from contextlib import contextmanager
 
 class ExitCode(IntEnum):
@@ -23,8 +24,10 @@ def error_shield(output_format: str = "text"):
     """
     from mlsysim.core.exceptions import OOMError, SLAViolation
     from pydantic import ValidationError
-    from mlsysim.cli.renderers import print_error
+    from mlsysim.cli.renderers import captured_warnings, print_error, print_warning
     
+    raised = warnings.catch_warnings(record=True)
+    captured_warnings.set(seen := raised.__enter__())
     try:
         yield
     except OOMError as e:
@@ -35,7 +38,7 @@ def error_shield(output_format: str = "text"):
         exit_with_code(ExitCode.SLA_FAIL)
     except ValidationError as e:
         # Format Pydantic errors cleanly
-        msg = "\n".join([f"- {err['msg']} (Input: {err.get('input')})" for err in e.errors()])
+        msg = "\n".join([f"- {'.'.join(map(str, err['loc'])) or 'plan'}: {err['msg']} (Input: {err.get('input')})" for err in e.errors()])
         print_error("Schema Validation Error", msg, output_format=output_format)
         exit_with_code(ExitCode.BAD_INPUT)
     except ValueError as e:
@@ -44,3 +47,8 @@ def error_shield(output_format: str = "text"):
     except Exception as e:
         print_error("Evaluation Error", str(e), output_format=output_format)
         exit_with_code(ExitCode.BAD_INPUT)
+    finally:
+        raised.__exit__(None, None, None)
+        captured_warnings.set([])
+        for message in dict.fromkeys(str(item.message) for item in seen):
+            print_warning(message)

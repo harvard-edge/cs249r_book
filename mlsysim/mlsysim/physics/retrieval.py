@@ -1,17 +1,17 @@
-"""
-Retrieval from long-term memory: the equations behind a read and its index.
+"""How much data a search can read and how much of the result fits in a prompt.
 
-Pure arithmetic (added 2026-10-20). A read stages whole serialized records
-inside a token allowance; a lexical index ranks candidates with BM25; an
-exact vector scan streams every eligible vector, so bandwidth sets its floor;
-a typed traversal grows with depth; and similarity between two texts counts
-shared words, which is all a similarity-first deduplicator sees. The solvers
-in engine/solvers/retrieval.py compose these.
+Start with calc_vectors_in_budget for a scan that reads every vector. The interface
+calculation gives a peak transfer rate. The bandwidth fit estimates what scans sustain.
+At the other end, calc_records_that_fit counts results after paying for the text around them.
+
+The other functions describe how candidates enter the result. BM25 scores documents by
+the words they contain. A tree counts the nodes reached by following links. Word overlap
+compares sets directly, while MinHash samples agreements to find likely duplicates.
 """
 
 import math as _math
 
-# Reciprocal rank fusion offset (added 2026-12-20). Fusion scores a candidate
+# Reciprocal rank fusion offset. Fusion scores a candidate
 # as the sum over ranked lists of 1 / (k + rank); k damps the weight of the top
 # ranks. Source: Cormack, Clarke and Buettcher (2009), SIGIR, which fixes k = 60.
 RRF_RANK_OFFSET = 60
@@ -19,6 +19,9 @@ RRF_RANK_OFFSET = 60
 
 def calc_records_that_fit(allowance: int, envelope: int, record: int) -> int:
     """Count whole serialized records within a token allowance.
+
+    The surrounding text consumes tokens once. Any space left after the last whole record goes
+    unused.
 
     Parameters
     ----------
@@ -57,6 +60,12 @@ def calc_records_that_fit(allowance: int, envelope: int, record: int) -> int:
 def calc_bm25_idf(documents: int, matching_documents: int) -> float:
     """Calculate the nonnegative BM25 inverse document frequency variant.
 
+    A word found in almost every document does little to narrow a search. The logarithm keeps a
+    rare word's weight from growing as quickly as the ratio of document counts.
+
+    The ratio compares documents without the word to those with it. Adding half a count
+    to each group keeps the ratio finite and positive even when one group is empty.
+
     Parameters
     ----------
     documents : int
@@ -93,6 +102,9 @@ def calc_bm25_idf(documents: int, matching_documents: int) -> float:
 
 def calc_bm25_length_normalizer(length: float, average_length: float, k1: float, b: float) -> float:
     """Calculate the document-length term in the BM25 denominator.
+
+    Long documents have more chances to contain a word by accident. Increasing b makes a match
+    in a longer than average document count less at the same frequency.
 
     Parameters
     ----------
@@ -136,6 +148,9 @@ def calc_bm25_term_score(
 ) -> float:
     """Calculate one query term's BM25 contribution to a document score.
 
+    Each occurrence increases both the numerator and the denominator. Once the count dominates
+    the length term, another match adds little to the score.
+
     Parameters
     ----------
     idf : float
@@ -160,8 +175,10 @@ def calc_bm25_term_score(
     -----
     Equation: score = IDF * f * (k1 + 1) /
     (f + k1 * (1 - b + b * length / average_length)).
-    Assumptions: a fixed corpus, a supplied IDF, and the denominator produced by
-    ``calc_bm25_length_normalizer``. A zero frequency contributes zero.
+    Assumptions: a fixed corpus, a supplied IDF, and the length term from
+    ``calc_bm25_length_normalizer``. An absent term scores zero if the normalizer is
+    positive. For an empty document with ``b = 1``, both terms in the denominator
+    vanish and the division raises ``ZeroDivisionError``.
     Excludes: query-term repetition weights, field boosts, and ranking evaluation.
 
     References
@@ -182,6 +199,9 @@ def calc_bm25_term_score(
 def calc_full_tree_nodes(children: int, depth: int) -> int:
     """Count nodes in a full tree through a specified depth.
 
+    Each level multiplies the previous level's population by the branching factor. With a single
+    child per node the tree is a chain.
+
     Parameters
     ----------
     children : int
@@ -196,8 +216,8 @@ def calc_full_tree_nodes(children: int, depth: int) -> int:
 
     Notes
     -----
-    Equation: nodes = ``sum(c**j`` for j in range(d + 1)); equivalently
-    ``(c**(d`` + 1) - 1) / (c - 1) for c != 1, and d + 1 for c = 1.
+    Equation: nodes = ``sum(c**j for j in range(d + 1))``, or
+    ``(c**(d + 1) - 1) / (c - 1)`` for c != 1, and d + 1 for c = 1.
     Assumptions: every branch expands fully through the same depth.
     Excludes: shared graph nodes, cycles, deduplication, pruning, and traversal cost.
 
@@ -220,6 +240,9 @@ def calc_full_tree_nodes(children: int, depth: int) -> int:
 def calc_vectors_in_budget(budget, bandwidth, dimension: int, bytes_per_value):
     """Calculate the bandwidth-only vector count for an exact scan.
 
+    The memory interface can deliver only so many bytes before the deadline. Wider vectors use
+    more of those bytes per comparison.
+
     Parameters
     ----------
     budget : Quantity
@@ -241,8 +264,9 @@ def calc_vectors_in_budget(budget, bandwidth, dimension: int, bytes_per_value):
     -----
     Equation: vectors = budget * bandwidth / (dimension * bytes_per_value).
     Assumptions: every eligible vector is streamed once at the supplied bandwidth.
-    Treat this as an achievable count only when scan arithmetic remains below the
-    hardware's Roofline ridge point; otherwise it is a traffic-only upper bound.
+    This count only checks the byte budget. Divide peak operations per second by sustained
+    bytes per second to find how many operations the processor can do per byte arriving
+    from memory. If the distance calculation needs more, arithmetic limits the scan.
     Excludes: distance-computation time, metadata, cache effects, and transfer startup.
 
     References
@@ -261,6 +285,9 @@ def calc_vectors_in_budget(budget, bandwidth, dimension: int, bytes_per_value):
 
 def calc_bandwidth_fit_through_origin(bytes_streamed, seconds) -> float:
     """Fit bandwidth from paired scan bytes and elapsed times.
+
+    Fit elapsed time against bytes read. The slope tells how long each byte takes, so its
+    reciprocal gives bytes per second. Startup time can distort the fit for short scans.
 
     Parameters
     ----------
@@ -285,7 +312,7 @@ def calc_bandwidth_fit_through_origin(bytes_streamed, seconds) -> float:
 
     References
     ----------
-    Derivation: minimize sum((t_i - ``a*x_i)**2)`` over a = 1/B. Setting its
+    Derivation: minimize ``sum((t_i - a*x_i)**2)`` over a = 1/B. Setting its
     derivative to zero gives a = ``sum(x_i*t_i)/sum(x_i**2)``.
 
     Examples
@@ -300,6 +327,9 @@ def calc_bandwidth_fit_through_origin(bytes_streamed, seconds) -> float:
 
 def calc_interface_bandwidth(width, transfer_rate):
     """Calculate peak bandwidth from interface width and per-pin transfer rate.
+
+    The pins carry bits in parallel. The transfer rate already counts transfers on each active
+    clock edge.
 
     Parameters
     ----------
@@ -341,6 +371,9 @@ def _words(text: str):
 def calc_word_overlap(first: str, second: str):
     """Count distinct-word intersection and union after simple normalization.
 
+    Repeated words disappear when each text becomes a set. Dividing the shared count by the
+    union size gives Jaccard similarity when the union is nonempty.
+
     Parameters
     ----------
     first : str
@@ -356,9 +389,9 @@ def calc_word_overlap(first: str, second: str):
 
     Notes
     -----
-    Equation: result = (|A intersection B|, |A union B|, |A|, |B|).
-    Assumptions: words are lowercased and stripped of leading/trailing characters
-    in ``.,;:!?"'()``; internal punctuation is retained and duplicates count once.
+    Equation: ``result = (len(A & B), len(A | B), len(A), len(B))``.
+    Assumptions: Split on whitespace, strip characters in ``.,;:!?"'()`` from both ends,
+    lowercase the words and discard empty strings. Internal punctuation stays in place.
     Excludes: stemming, stop-word removal, Unicode normalization, semantics, and a
     definition of Jaccard similarity for two empty texts.
 
@@ -376,11 +409,14 @@ def calc_word_overlap(first: str, second: str):
     return len(a & b), len(a | b), len(a), len(b)
 
 
-# --- MinHash banding for near-duplicate search (added 2026-10-20) ---
+# --- MinHash banding for near-duplicate search ---
 
 
 def calc_lsh_candidate_probability(similarity: float, bands: int, rows: int) -> float:
     """Calculate the ideal MinHash banding candidate probability.
+
+    Each row compares a hash of the sets. All rows in a band must agree, but any matching band
+    admits the pair. More rows make admission harder and more bands give the pair more chances.
 
     Parameters
     ----------
@@ -398,7 +434,7 @@ def calc_lsh_candidate_probability(similarity: float, bands: int, rows: int) -> 
 
     Notes
     -----
-    Equation: candidate_probability = 1 - (1 - ``s**r)**b``.
+    Equation: candidate_probability = ``1 - (1 - s**r)**b``.
     Assumptions: independent ideal MinHash collisions, each with probability s;
     any matching band admits a candidate.
     Excludes: hash dependence, finite bucket collisions, candidate verification,
@@ -422,6 +458,10 @@ def calc_lsh_candidate_probability(similarity: float, bands: int, rows: int) -> 
 def calc_lsh_threshold(bands: int, rows: int) -> float:
     """Estimate the transition similarity of a MinHash banding curve.
 
+    At this similarity a pair matches one band on average. With several bands, some pairs
+    still miss them all. With a single band, the estimate gives similarity one and a
+    match is certain.
+
     Parameters
     ----------
     bands : int
@@ -438,8 +478,8 @@ def calc_lsh_threshold(bands: int, rows: int) -> float:
     -----
     Equation: threshold = ``b**(-1/r)``.
     Assumptions: ideal independent MinHash banding. This rule sets the expected
-    number of matching bands ``b*s**r`` to one; it is not the exact maximum-slope
-    location or a deterministic acceptance boundary.
+    number of matching bands ``b*s**r`` to one. The steepest part of the probability
+    curve can lie elsewhere.
     Excludes: a specified recall target, hash dependence, and candidate verification.
 
     References
@@ -458,6 +498,9 @@ def calc_lsh_threshold(bands: int, rows: int) -> float:
 
 def calc_minhash_standard_error(similarity: float, hashes: int) -> float:
     """Calculate standard error of an ideal MinHash similarity estimate.
+
+    Each hash casts a yes or no vote for agreement. The vote varies most when either outcome is
+    equally likely. Averaging independent votes reduces that noise.
 
     Parameters
     ----------

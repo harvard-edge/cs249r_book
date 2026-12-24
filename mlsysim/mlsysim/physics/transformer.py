@@ -1,4 +1,21 @@
-"""Transformer FLOP accounting identities."""
+"""How much work a Transformer does and when reading its weights takes longer.
+
+Start with ``calc_transformer_decode_flops``. Each token uses the same dense weights,
+so this part of the work grows in proportion to the number of tokens. Attention also
+compares tokens with each other. A longer prompt brings both more queries and more
+keys for each query to visit.
+
+- ``calc_transformer_prefill_flops`` combines those costs for a prompt.
+  ``calc_attention_matmul_flops`` handles unequal query and key lengths.
+- ``calc_transformer_training_flops`` adds gradient work and optional recomputation
+  to the dense estimate.
+- ``calc_weight_only_step_time`` and ``calc_vla_inference_latency`` compare arithmetic
+  time with the time to read the weights.
+- ``calc_attention_crossover`` compares attention work with dense work in a block.
+  ``calc_score_matrix_intensity`` counts work per byte of score traffic.
+  ``calc_online_softmax`` shows how a streaming kernel can process scores in blocks.
+  This example takes the full row and records each block's progress.
+"""
 
 from __future__ import annotations
 
@@ -11,6 +28,10 @@ from ._units import _ensure_unit
 
 def calc_transformer_training_flops(n_params, n_tokens, activation_checkpointing: bool = False):
     """Estimate parameter-dominated Transformer training work.
+
+    The forward pass multiplies inputs by weights. The backward pass needs a product for the
+    weight gradients and another to carry gradients back to the inputs. Checkpointing saves
+    memory by repeating forward work to recover discarded activations.
 
     Parameters
     ----------
@@ -65,6 +86,10 @@ def calc_transformer_training_flops(n_params, n_tokens, activation_checkpointing
 def calc_transformer_decode_flops(n_params, n_tokens=1):
     """Estimate parameter-dominated forward work for generated tokens.
 
+    Each dense weight multiplies an input and contributes the result to a sum. Generating a
+    token uses the same weights however long the prompt was. Reading and attending to the
+    growing cache costs extra.
+
     Parameters
     ----------
     n_params : Quantity or int
@@ -106,6 +131,10 @@ def calc_transformer_decode_flops(n_params, n_tokens=1):
 
 def calc_attention_matmul_flops(n_layers, hidden_dim, query_tokens, key_tokens, batch_size=1, *, value_dim=None):
     """Count work in both rectangular attention matrix products.
+
+    Each query takes a dot product with each key to score the match. After softmax, each score
+    weights a value vector. The widths add because the dot product and the weighted sum can use
+    different vector lengths.
 
     Parameters
     ----------
@@ -174,6 +203,10 @@ def calc_transformer_prefill_flops(
 ):
     """Estimate projection and attention work for one prompt.
 
+    In a causal prompt, each token can see itself and earlier tokens. A kernel that skips future
+    positions visits roughly half the square of query and key pairs. The projections still run
+    for every token.
+
     Parameters
     ----------
     n_params : Quantity or int
@@ -181,8 +214,7 @@ def calc_transformer_prefill_flops(
     seq_len : Quantity or int
         Nonnegative prompt length S in tokens, represented as a count.
     n_layers : int, optional
-        Nonnegative layer count L. Attention work is omitted if this or
-        hidden_dim is None.
+        Nonnegative layer count L. Supply it together with hidden_dim or omit both.
     hidden_dim : int, optional
         Nonnegative model width H, summed across attention heads.
     causal : bool, optional
@@ -196,7 +228,7 @@ def calc_transformer_prefill_flops(
     Notes
     -----
     Equation: F = 2 P S + a L H ``S**2``, where a is 2 for causal attention and
-    4 for bidirectional attention. If either attention dimension is omitted,
+    4 for bidirectional attention. If both attention dimensions are omitted,
     only 2 P S is returned.
     Assumptions: two matrix products for attention, two FLOPs per multiply-add,
     and head widths summing to H. Causal attention uses half of the square
@@ -253,6 +285,10 @@ def calc_vla_inference_latency(
 ):
     """Bound one vision-language-action evaluation by compute and weight traffic.
 
+    A serial decoder reads the weights again for each action token after the first. A parallel
+    decoder puts placeholders for all actions in the prompt. They share a weight read, but the
+    longer prompt costs more arithmetic.
+
     Parameters
     ----------
     n_params : Quantity or int
@@ -286,6 +322,8 @@ def calc_vla_inference_latency(
         t_weight_sweep, t_prefill, t_decode_step, t_decode, and t_total;
         frequency f_max in hertz; integer prefill_tokens and decode_steps;
         and prefill_bound identifying the larger prefill resource time.
+        ``t_decode_step`` estimates a serial step even when no such step runs. Only t_decode
+        counts the time spent on serial steps.
 
     Notes
     -----
@@ -298,6 +336,8 @@ def calc_vla_inference_latency(
     and one full weight sweep per pass. Efficiency factors are caller inputs,
     not predictions. Weight-only quantization changes weight_memory; callers
     must still supply compute capacity at the activation execution precision.
+    Total time must be positive to compute f_max. With no attention term, supply
+    a positive parameter count or a positive weight size.
     Excludes: a separately timed vision encoder, KV-cache traffic and decode
     attention products, launch/framework overhead, and other bus clients.
     A weight-dominated pass often binds on bandwidth, but the maximum also
@@ -347,7 +387,7 @@ def calc_vla_inference_latency(
     prefill_tokens = s_in + d if parallel_decode else s_in
     decode_steps = 0 if parallel_decode else d - 1
 
-    # Bidirectional attention under parallel decoding doubles the S^2 term.
+    # Parallel actions attend across the full (S+D) square. Serial prefill uses half of S².
     prefill_flops = calc_transformer_prefill_flops(
         n,
         prefill_tokens,
@@ -381,6 +421,9 @@ def calc_vla_inference_latency(
 
 def calc_weight_only_step_time(n_params, n_tokens, sustained_rate, weight_read_time):
     """Bound forward-pass time using weight traffic and linear computation.
+
+    Tokens in a pass share a read of the weights. If the chip can multiply while it reads, extra
+    tokens can use idle arithmetic units until the arithmetic takes longer than the read.
 
     Parameters
     ----------
@@ -429,11 +472,14 @@ def calc_weight_only_step_time(n_params, n_tokens, sustained_rate, weight_read_t
     return max(weight_read_time, compute)
 
 
-# --- Decoder-block counting rules (added 2026-10-20) --------------------------
+# --- Decoder-block counting rules --------------------------
 
 
 def calc_transformer_block_weights(width, ffn_multiple=4, attention_projections=4):
     """Count attention and feed-forward weights in a dense decoder block.
+
+    Each projection connects every input feature to every output feature. The feed-forward
+    network pays for the wider hidden layer on the way in and again on the way out.
 
     Parameters
     ----------
@@ -481,6 +527,9 @@ def calc_transformer_block_weights(width, ffn_multiple=4, attention_projections=
 def calc_attention_score_macs(seq_len, width):
     """Count multiply-adds in both full attention matrix products.
 
+    Each pair of positions contributes both a match score and a weighted contribution to the
+    output. Doubling the sequence length doubles both dimensions of the score matrix.
+
     Parameters
     ----------
     seq_len : int
@@ -503,9 +552,9 @@ def calc_attention_score_macs(seq_len, width):
 
     References
     ----------
-    Derivation: QK-transpose computes ``S**2`` dot products of width H across all
-    heads. Multiplying the resulting attention matrix by V requires the same
-    number of multiply-adds, giving two equal terms.
+    Derivation: Each head takes a dot product for every query and key pair. The head
+    widths sum to H, so the scores cost ``S**2`` H multiply-adds. Applying the attention
+    weights to the values costs the same again.
 
     Examples
     --------
@@ -518,6 +567,10 @@ def calc_attention_score_macs(seq_len, width):
 
 def calc_attention_crossover(width, ffn_multiple=4, attention_projections=4):
     """Find where full attention and dense block multiply-add counts match.
+
+    Each new token uses the same set of dense weights. In full attention it also adds a row and
+    a column to the score matrix. Eventually the work on token pairs overtakes the work on
+    weights.
 
     Parameters
     ----------
@@ -563,6 +616,10 @@ def calc_attention_crossover(width, ffn_multiple=4, attention_projections=4):
 def calc_online_softmax(scores, values, block_size: int):
     """Accumulate softmax normalization and weighted values in score blocks.
 
+    Subtracting the largest score keeps exponentials from overflowing. If a later block raises
+    that maximum, the old weights must shrink. Scaling both running sums by the same factor
+    saves a second visit to earlier scores.
+
     Parameters
     ----------
     scores : sequence of float
@@ -583,8 +640,8 @@ def calc_online_softmax(scores, values, block_size: int):
     -----
     Equation: for new maximum m, rescale old sums by exp(m_old-m), then add
     sum(exp(x-m)) and ``sum(exp(x-m)*v)`` for the current block.
-    Assumptions: finite scalar logits and scalar values; each block uses its
-    maximum to avoid overflow from exponentiating large positive logits.
+    Assumptions: finite scalar logits and scalar values; each block uses the
+    maximum seen so far to avoid overflow from exponentiating large positive logits.
     Excludes: vector values, attention masking, normalization of the returned
     output, GPU execution, and memory-traffic timing. In exact arithmetic,
     output/sum agrees with full-row softmax; floating-point rounding can differ.
@@ -614,6 +671,7 @@ def calc_online_softmax(scores, values, block_size: int):
         xs = scores[start : start + block_size]
         vs = values[start : start + block_size]
         m_new = max(m, max(xs))
+        # exp(x - m_new) = exp(x - m) * exp(m - m_new) for every earlier score x.
         rescale = _m.exp(m - m_new) if m != -_m.inf else 0.0
         ell = ell * rescale + sum(_m.exp(x - m_new) for x in xs)
         out = out * rescale + sum(_m.exp(x - m_new) * v for x, v in zip(xs, vs))
@@ -624,6 +682,9 @@ def calc_online_softmax(scores, values, block_size: int):
 
 def calc_score_matrix_intensity(head_dim, bytes_per_value):
     """Compute arithmetic intensity for materialized attention scores.
+
+    A wider head takes more arithmetic to produce a score, but the score still occupies the same
+    number of bytes. The number of scores cancels because each adds the same work and traffic.
 
     Parameters
     ----------

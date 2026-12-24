@@ -1,16 +1,17 @@
-"""Failure-recovery solvers: what the runtime does once an effect has failed (added 2026-10-20).
+"""What a failed operation costs and how much extra work recovery can send downstream.
 
-Domain implementations behind ``mlsysim.solvers``. Each model is arithmetic on
-stated inputs: one bounded repair priced against unwinding and rebuilding to
-the same endpoint, the expected irreversible loss of a plan whose checks run
-before or after its pivot, an append-only loop run to its turn ceiling or
-stopped early, retries multiplied through nested layers, a capped dependency
-under one burst of blocking calls, and a retry cohort synchronized or
-jittered. None models a particular framework, provider, or queueing burst
-beyond what it states.
+Start with RepairBreakEvenModel to decide whether to try a local repair. The answer
+depends on what remains possible after failure. IrreversibleLossModel prices damage that
+undoing a change cannot erase. UndetectedLoopModel counts the history an agent keeps
+resending while it tries again.
+
+For a shared service, follow a request down the stack. RetryAmplificationModel counts
+calls at the bottom. RetryJitterModel spreads them over time. BulkheadAdmissionModel
+limits how many can tie up workers if the dependency stops answering.
 """
 
 from __future__ import annotations
+
 
 import math
 
@@ -36,6 +37,8 @@ from ...physics.tool_calls import (
     calc_jitter_expected_arrivals,
     calc_layered_retry_attempts,
 )
+from mlsysim.core._rounding import floor_count
+from mlsysim.core._validation import validate_positive
 
 
 def _tokens_usd(tokens: int, price: Quantity) -> Quantity:
@@ -47,14 +50,20 @@ def _ratio(q) -> float:
 
 
 class RepairBreakEvenModel(ForwardModel):
-    """
-    One bounded repair attempt against compensating and rebuilding to the same endpoint.
+    """How often a local repair must succeed to save time or money.
 
-    The fallback costs the compensation and rebuild times and the rebuild's
-    model tokens; one repair costs its pre-output startup, its output at the
-    decode rate, local validation, and its whole isolated request. If a failed
-    attempt leaves the fallback unchanged, ``E[C] = C_repair + (1 - p) C_fallback``
-    and repair first pays when ``p > p* = C_repair / C_fallback``, per axis.
+    **The question.** Should the runtime try a repair before undoing completed steps and
+    rebuilding?
+
+    **The wager.** Every attempt pays for startup, generation and validation. Success saves
+    the whole fallback. Divide the repair cost by that saving to find the success rate that
+    breaks even. Repeat with token charges because waiting for a tool can cost time without
+    generating tokens.
+
+    **A worked case.** In the example below repair takes 3 s and fallback takes 11 s. The
+    time threshold is 27.27%, while the price threshold is 10.91%. Between them, repair
+    saves money but delays completion on average. This comparison fails if an unsuccessful
+    repair makes rollback harder.
     """
 
     requires = ()
@@ -107,14 +116,18 @@ class RepairBreakEvenModel(ForwardModel):
         Returns
         -------
         RepairBreakEvenResult
-            Repair and fallback costs in USD and seconds, break-even success
-            probabilities per axis, expected costs, and fractional savings.
+            Times, dollar costs, expected savings and repair-to-fallback ratios.
+            A ratio above one means even certain success cannot break even on that
+            measure. ``one_in`` rounds the reciprocal of the larger ratio down to
+            a whole number of attempts per success.
 
         Notes
         -----
         Equation: E[C]=C_repair+(1-p)C_fallback; p_star=C_repair/C_fallback.
 
-        Assumptions: A failed repair leaves the same fallback available; costs are additive.
+        Assumptions: Costs add and failed repair leaves fallback unchanged.
+        Fallback must take time and cost money. Repair must cost time or money
+        so the larger ratio has a reciprocal.
 
         Excludes: Success-rate estimation, retries after repair, and correlated failures.
 
@@ -129,7 +142,9 @@ class RepairBreakEvenModel(ForwardModel):
         Examples
         --------
         >>> from mlsysim.core.units import Q_
-        >>> r = RepairBreakEvenModel().solve(Q_(1,"s"), Q_(10,"s"), 100, 10, 10, 2, Q_(1,"s"), Q_(2,"token/s"), Q_(1,"s"), Q_(1,"USD/token"), Q_(1,"USD/token"), 0.9)
+        >>> r = RepairBreakEvenModel().solve(
+        ...     Q_(1,"s"), Q_(10,"s"), 100, 10, 10, 2, Q_(1,"s"), Q_(2,"token/s"), Q_(1,"s"),
+        ...     Q_(1,"USD/token"), Q_(1,"USD/token"), 0.9)
         >>> r.repair_time < r.fallback_time
         True
         """
@@ -152,19 +167,24 @@ class RepairBreakEvenModel(ForwardModel):
             expected_cost=exp_usd,
             time_saved_fraction=1 - _ratio(exp_t / back_t),
             cost_saved_fraction=1 - _ratio(exp_usd / back_usd),
-            one_in=math.floor(1 / max(p_t, p_usd)),
+            one_in=floor_count(1 / max(p_t, p_usd)),
         )
 
 
 class IrreversibleLossModel(ForwardModel):
-    """
-    Expected irreversible loss of a plan with its check after, or before, the pivot.
+    """How much loss an earlier check can prevent.
 
-    Without a check ahead of the pivot nothing recovers: ``L = P(bad) I``. A
-    check that catches a fraction ``v`` and reverts with fidelity ``rho`` leaves
-    ``P(bad) v I (1 - rho)`` from caught changes and ``P(bad) (1 - v) I`` from
-    missed ones, which sum to ``P(bad) I (1 - v rho)``. Raising ``v`` by one step
-    ``dv`` removes ``P(bad) I rho dv``.
+    **The question.** Does catching a bad change help if the system can undo only part of
+    it?
+
+    **The pivot.** After this step the effect is permanent. Before it, a check can catch the
+    defect and recover some of the impact. Multiply the fraction caught by the fraction
+    recovered to find the share of expected damage avoided.
+
+    **A worked case.** In the example below, checking late leaves an expected loss of $10.
+    Checking early leaves $5 from missed defects and $2.50 from incomplete reversals. Better
+    detection alone cannot eliminate the latter. These are averages over attempts and say
+    little about the worst incident.
     """
 
     requires = ()
@@ -206,7 +226,8 @@ class IrreversibleLossModel(ForwardModel):
         -----
         Equation: L=p I(1-v rho); delta_L=p I rho delta_v.
 
-        Assumptions: Consequence and recovery fidelity are fixed conditional on a defect.
+        Assumptions: Each defect has the same consequence and recovery fraction.
+        The reduction and missed share require positive expected loss after checking.
 
         Excludes: Estimated detection accuracy, correlated harms, and risk certification.
 
@@ -225,6 +246,7 @@ class IrreversibleLossModel(ForwardModel):
         >>> r.loss_with_check < r.loss_without_check
         True
         """
+        validate_positive(defect_probability, "defect_probability")
         p, impact = defect_probability, consequence.to(USD)
         first = calc_expected_irreversible_loss(p, impact, 0)
 
@@ -243,8 +265,9 @@ class IrreversibleLossModel(ForwardModel):
             loss_caught=caught,
             loss_missed=missed,
             loss_with_check=total,
-            reduction=_ratio(first / total),
-            missed_share=_ratio(missed / total),
+            # A check that catches and reverts everything leaves no loss to divide by.
+            reduction=_ratio(first / total) if total.magnitude else math.inf,
+            missed_share=_ratio(missed / total) if total.magnitude else 0.0,
             loss_per_catch_step=per_step,
             raised_catch_rate=raised,
             loss_caught_raised=caught_r,
@@ -257,14 +280,18 @@ class IrreversibleLossModel(ForwardModel):
 
 
 class UndetectedLoopModel(ForwardModel):
-    """
-    An append-only loop run to its turn ceiling, or stopped after an earlier turn.
+    """How much time and token spend an early stop saves in a loop.
 
-    Each turn appends its output and an observation and resends the whole
-    history, so ``h`` turns send ``h s0 + delta h (h - 1) / 2`` input tokens
-    (``calc_append_only_context``) and ``h k_out`` output tokens; every turn
-    takes the same time. The avoided charge is gross: detector cost, false
-    alarms, and cleanup are not debited.
+    **The question.** Why can the bill grow faster than elapsed time?
+
+    **The repeated input.** Each request includes the entire conversation. An observation
+    near the start travels with every later request. Add the growing prompt lengths for
+    input charges and count each generated token once for output charges.
+
+    **A worked case.** The example below sends 25 input tokens through turn 2 and 70 through
+    turn 4. Turn time stays constant by assumption. A server that discounts cached prefixes
+    may charge much less for the repeated input. The savings exclude the cost of detecting a
+    loop and stopping useful work by mistake.
     """
 
     requires = ()
@@ -323,14 +350,16 @@ class UndetectedLoopModel(ForwardModel):
         ----------
         Derivation: prompt lengths form an arithmetic progression beginning
         with first_input and increasing by output_per_turn + observation_per_turn.
-        Summing that progression prices all resent input; multiplying the fixed
-        output count and fixed duration by turns gives output spend and elapsed
-        time. The stopped trajectory truncates the same progression.
+        Sum the progression for input tokens and multiply by the input price.
+        Each turn adds its output count times the output price and takes the same
+        time. Early stopping shortens the sum. The window check still includes the
+        prompt and output at the turn ceiling.
 
         Examples
         --------
         >>> from mlsysim.core.units import Q_
-        >>> r = UndetectedLoopModel().solve(10, 2, 3, Q_(1,"s"), 4, 2, 100, Q_(1,"USD/token"), Q_(1,"USD/token"))
+        >>> r = UndetectedLoopModel().solve(
+        ...     10, 2, 3, Q_(1,"s"), 4, 2, 100, Q_(1,"USD/token"), Q_(1,"USD/token"))
         >>> r.stop_cost < r.ceiling_cost
         True
         """
@@ -343,6 +372,7 @@ class UndetectedLoopModel(ForwardModel):
             return _tokens_usd(sent(h), input_price) + _tokens_usd(h * output_per_turn, output_price)
 
         last, ceiling_in = calc_append_only_context(first_input, grow, ceiling)
+        # The final output must fit, but no later request reads its observation.
         peak = last + output_per_turn
         half = ceiling // 2
         c_cap, c_stop = charge(ceiling), charge(stop_after)
@@ -365,12 +395,18 @@ class UndetectedLoopModel(ForwardModel):
 
 
 class RetryAmplificationModel(ForwardModel):
-    """
-    Attempts one failing logical operation sends when each layer retries on its own allowance.
+    """How many calls reach a failing dependency when several layers retry.
 
-    Every attempt of a layer drives a full set of attempts in the layer below,
-    so ``a`` attempts per layer over ``L`` layers reach the dependency ``a^L``
+    **The question.** How much traffic can one failed request start?
+
+    **The multiplier.** Each layer exhausts its allowance before returning failure.
+    Its caller then starts the whole sequence again. With ``a`` attempts per layer
+    across ``L`` layers, the request reaches the dependency ``a^L``
     times; one retry owner with the same allowance sends ``a`` (Brooker 2019).
+
+    **A worked case.** With 2 attempts at each of 3 layers, the dependency sees 8 calls.
+    Giving one layer the retry budget cuts that to 2. Early success cuts the count.
+    Backoff changes when the calls arrive.
     """
 
     requires = ()
@@ -394,7 +430,7 @@ class RetryAmplificationModel(ForwardModel):
 
         Notes
         -----
-        Equation: A_layered=``a**L``; A_coordinated=a.
+        Equation: ``A_layered = a**L`` and ``A_coordinated = a``.
 
         Assumptions: Every attempt fails and consumes the full downstream allowance.
 
@@ -422,14 +458,17 @@ class RetryAmplificationModel(ForwardModel):
 
 
 class BulkheadAdmissionModel(ForwardModel):
-    """
-    One burst of blocking calls to a stalled dependency, before any completes.
+    """How many workers remain free when a dependency stalls.
 
-    Uncapped, every call takes a worker until the pool is full. Capped, at most
-    ``worker_cap`` occupy workers and ``queue_cap`` wait without one; the rest
-    are rejected at admission, and the cap protects the remaining workers
-    however long the stall lasts. Worker slots only: not CPU, storage, or
-    remote jobs that outlive a timeout.
+    **The question.** Can unrelated requests still find a worker during a burst?
+
+    **Admission.** A blocking call holds a worker until it returns. Once the dependency
+    reaches its worker cap, new calls wait without a worker until the queue fills. The
+    service rejects the rest.
+
+    **A worked case.** In the example below, 3 workers block, 2 calls wait and 5 calls fail
+    immediately. That leaves 5 workers for other traffic. The count assumes no completions
+    during admission. It gives no protection against exhaustion of shared storage.
     """
 
     requires = ()
@@ -490,13 +529,17 @@ class BulkheadAdmissionModel(ForwardModel):
 
 
 class RetryJitterModel(ForwardModel):
-    """
-    A cohort of retries released together: all inside a burst window, or jittered.
+    """How spreading retries over time changes the expected arrival rate.
 
-    Synchronized, the window average is ``N / w``; each drawing its arrival
-    uniformly over the span ``J``, the expected rate is ``N / J`` and a window
-    of length ``w`` expects ``N w / J`` arrivals. Expectations only: one window
-    can still receive every retry, so only an admission rate limiter bounds the peak.
+    **The question.** Will random delays keep retries from arriving together?
+
+    **The window.** Each retry picks a time uniformly. The fraction of the span covered by a
+    window is the chance that any given retry lands there. Multiply by the cohort size for
+    the expected count.
+
+    In the example below the synchronized rate is 10 calls per second. Jitter brings the
+    mean to 1 per second. All the calls could still land together. Use admission control
+    when a hard limit matters.
     """
 
     requires = ()
@@ -508,7 +551,7 @@ class RetryJitterModel(ForwardModel):
         Parameters
         ----------
         retries : int
-            Nonnegative retry count.
+            Positive retry count. The spread ratio divides by the mean retry rate.
         burst_window : Quantity
             Positive observation-window duration.
         jitter_span : Quantity
@@ -547,6 +590,6 @@ class RetryJitterModel(ForwardModel):
         return RetryJitterResult(
             synchronized_rate=sync,
             jittered_mean_rate=mean,
-            spread_ratio=_ratio(sync / mean),
+            spread_ratio=_ratio(jitter_span / burst_window),
             expected_in_window=calc_jitter_expected_arrivals(retries, burst_window, jitter_span),
         )

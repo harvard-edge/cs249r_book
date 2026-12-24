@@ -33,7 +33,7 @@ class TrainingRunOverheads(Registry):
         name="Maintenance overhead",
         description="Rolling upgrade and maintenance-window overhead fraction.",
     )
-    # Added 2026-09-28. Not part of the four-term OVERHEAD_BUDGETS set above: a
+    # Not part of the four-term OVERHEAD_BUDGETS set above: a
     # shared-fleet scheduling/preemption loss for the 100K-GPU case study. With
     # the four fractions above it sums to a 0.60 goodput ratio (1 - 0.40).
     SchedulerPreemption = sourced(
@@ -45,7 +45,7 @@ class TrainingRunOverheads(Registry):
 
 
 class Preemption(Registry):
-    """Cloud preemption-notice windows (added 2026-09-28)."""
+    """Cloud preemption-notice windows."""
 
     AwsSpotNotice = sourced_qty(
         120 * ureg.second,

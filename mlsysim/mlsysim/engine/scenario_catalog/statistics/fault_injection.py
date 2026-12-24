@@ -15,7 +15,7 @@ from ..robotics.stopping_enforcement import (
 )
 
 
-# --- Fault injection at the warehouse rack end: oracles, supply, and campaign statistics (added 2026-10-20) ---
+# --- Fault injection at the warehouse rack end: oracles, supply, and campaign statistics ---
 # The renewal-referenced oracle scores a proposer stall from the last valid
 # lease renewal: onset after the lease path and brake onset (the chunk
 # lease's admission-to-brake-onset), the resident S-curve stop, and the

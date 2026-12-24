@@ -14,7 +14,7 @@ from ... import scenario_types as _st
 from ..training.data_parallel import FourNinesAvailability10K
 
 
-# --- Fault tolerance: failure clocks, checkpoints, recovery, serving (added 2026-10-20) ---
+# --- Fault tolerance: failure clocks, checkpoints, recovery, serving ---
 GpuFailureLadder = _st.FailureIntervalSweepScenario(
     name="GPU-only failure interval from 8 to 25,000 GPUs",
     description="Independent GPU failures at the per-GPU MTTF; the job's interval is MTTF / N.",

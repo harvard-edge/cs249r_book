@@ -11,7 +11,7 @@ from ... import scenario_types as _st
 from ..statistics.fairness import CreditServiceTwoGroups, RecommenderExplorationExposure
 
 
-# --- Responsible engineering: lifecycle cost, carbon accounting, and duties (added 2026-10-20) ---
+# --- Responsible engineering: lifecycle cost, carbon accounting, and duties ---
 RankingServiceLifecycleCost = _st.ServiceLifecycleCostScenario(
     name="Three years of a slow-catalog ranking service: twelve training cycles, unbatched inference, operations",
     description="The exploration-exposure ranking service's traffic at 10 ms of dedicated GPU time per "

@@ -4,13 +4,12 @@ Technology-CLASS properties — access latency, per-operation/per-byte energy, a
 component bandwidth — that are ~constant across parts of a generation. This is the
 counterpart to the per-instance specs on the Hardware.Cloud/Edge/Mobile/Tiny nodes
 (capacity, bandwidth, TDP, price), which materially vary part-to-part.
-See the project MLSysIM rules -> Canonical organization (the instance-vs-tech-class split).
 
 The tier *data* lives as YAML under ``hardware/data/tech/<category>.yaml`` (loaded +
 validated against the tier schemas below); the tier *types*, the ``Tech`` namespace, and
 the instance→tech-class fallback resolver are code. Energy figures are Horowitz (2014),
 45 nm — process-stamped in the names and provenance so a future process node can coexist
-rather than overwrite the teaching anchor (invariant #3).
+rather than overwrite the teaching anchor.
 """
 from __future__ import annotations
 
@@ -49,21 +48,21 @@ class MemoryTier(BaseModel):
     t_rp_min: Optional[Quantity] = None           # per-bank precharge minimum
     t_rpab_min: Optional[Quantity] = None         # all-bank precharge minimum
     channel_width: Optional[Quantity] = None      # data width of one channel (bits)
-    # Added 2026-12-20: bank organization of one channel. ``banks`` and
+    # Bank organization of one channel. ``banks`` and
     # ``bank_groups`` describe bank-group mode; ``banks_8b_mode`` is the bank
     # count of the 8-bank mode, in which pairs of banks act as one.
     banks: Optional[int] = None
     bank_groups: Optional[int] = None
     banks_8b_mode: Optional[int] = None
-    # Added 2026-10-20: data width of the whole device interface, which the
+    # Data width of the whole device interface, which the
     # bandwidth comparison between memory technologies turns on (one HBM stack,
     # one DDR DIMM channel).
     interface_width: Optional[Quantity] = None
-    # Added 2026-10-20: per-pin data rate of a speed grade (one bit per
+    # Per-pin data rate of a speed grade (one bit per
     # transfer, so DDR5-4800 is 4.8 Gb/s per pin). Peak bandwidth is
     # interface_width x pin_data_rate (physics.retrieval.calc_interface_bandwidth).
     pin_data_rate: Optional[Quantity] = None
-    # Added 2026-10-20: a representative range across a technology class, when
+    # A representative range across a technology class, when
     # the class has no single value (on-chip SRAM per accelerator chip).
     capacity_low: Optional[Quantity] = None
     capacity_high: Optional[Quantity] = None
@@ -135,7 +134,7 @@ class InterconnectTier(BaseModel):
     model_config = ConfigDict(arbitrary_types_allowed=True, extra="forbid", frozen=True)
     name: str
     latency: Optional[Quantity] = None
-    # Added 2026-12-20: on-chip bus burst rules (AXI4): the longest incrementing
+    # On-chip bus burst rules (AXI4): the longest incrementing
     # burst in beats, and the address boundary no burst may cross.
     max_incr_burst_beats: Optional[int] = None
     burst_boundary: Optional[Quantity] = None
@@ -205,7 +204,6 @@ class OpEnergy(BaseModel):
     name: str
     energy: Quantity
     # Process node the energy was reported at (Horowitz 2014 uses 45 nm).
-    # Added 2026-12-20 so chapters read the node instead of retyping it.
     process_node: Optional[Quantity] = None
     metadata: Metadata = Field(default_factory=Metadata)
 
@@ -251,8 +249,7 @@ class MovementEnergy(BaseModel):
 class TechTrend(BaseModel):
     """Technology-class scaling cadence: the period over which a quantity doubles.
 
-    Added 2026-12-20 so the transistors-per-chip cadence (Moore) that
-    chapters compare against is one registry value, not a literal per chapter.
+    Moore's law describes the doubling time for transistors per chip.
     """
 
     model_config = ConfigDict(arbitrary_types_allowed=True, extra="forbid", frozen=True)
@@ -270,7 +267,7 @@ class BatteryCell(BaseModel):
     """Standard primary-cell format (technology-class): nominal charge capacity and
     nominal voltage of a cell designation such as CR2032.
 
-    Added 2026-10-30. A standard designation fixes chemistry and size, so capacity
+    A standard designation fixes chemistry and size, so capacity
     and voltage are ~constant across parts of that format; the cited datasheet pins
     one manufacturer's rating. ``energy`` is derived (capacity x voltage)."""
 

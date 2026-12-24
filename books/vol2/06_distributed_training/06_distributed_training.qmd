@@ -5976,12 +5976,12 @@ from mlsysim.core.units import TFLOP, second
 from mlsysim.fmt import check, fmt, fmt_flop_rate, fmt_math, fmt_memory, fmt_memory_capacity, fmt_percent, fmt_time
 from mlsysim.solvers import DistributedModel
 
-def _solve_layout(step, tp, pp, zero_stage=0):
+def _solve_layout(step, tp, pp, zero_stage=0, fleet=None):
     """Solve one layout with every input of the shared reference step except TP and PP."""
     dp = step.fleet.total_accelerators // (tp * pp)
     return DistributedModel().solve(
         step.replica.workload,
-        step.fleet,
+        fleet or step.fleet,
         batch_size=step.global_batch_sequences,
         precision=step.precision,
         efficiency=step.local_efficiency,
@@ -6014,15 +6014,20 @@ class HybridConfigFeasibility:
     dp_c = n_gpus // (tp_c * pp_c)
     m_c = global_batch // dp_c
     seq_per_replica_a = global_batch / n_gpus  # A: sequences per DP-1024 replica
+    _params = _model.parameters.magnitude
+    _opt_total = _params * optimizer_bytes.to(byte / param).magnitude * byte
+    state = _params * state_bytes
     _ra = _solve_layout(_step, 1, 1)
-    _rb = _solve_layout(_step, tp, 1)
+    # B exceeds HBM. Price its step as if the state fit, or paging weights over PCIe would
+    # add to a comparison of communication and bubble costs.
+    _roomy_memory = _step.fleet.node.accelerator.memory.model_copy(update={"capacity": 2 * state / tp})
+    _roomy_gpu = _step.fleet.node.accelerator.model_copy(update={"memory": _roomy_memory})
+    _roomy_node = _step.fleet.node.model_copy(update={"accelerator": _roomy_gpu})
+    _rb = _solve_layout(_step, tp, 1, fleet=_step.fleet.model_copy(update={"node": _roomy_node}))
     _rc = _solve_layout(_step, tp_c, pp_c)
     _rc_zero1 = _solve_layout(_step, tp_c, pp_c, zero_stage=1)
     _rd = _step.result
     _rd_resolved = _solve_layout(_step, tp, pp_d)  # must reproduce the shared result exactly
-    _params = _model.parameters.magnitude
-    _opt_total = _params * optimizer_bytes.to(byte / param).magnitude * byte
-    state = _params * state_bytes
     gradient_bytes = _model.size_in_bytes(BYTES_FP16)
     config_b_per_gpu = state / tp
     config_c_per_gpu = state / (tp_c * pp_c)

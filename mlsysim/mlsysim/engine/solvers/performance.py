@@ -1,13 +1,23 @@
-"""Single-node, network-roofline, efficiency, and inverse-design solvers.
+"""What sets the time for a machine learning step and which upgrade would shorten it.
 
-Domain implementations behind ``mlsysim.solvers`` (the public import
-path, derived from ``engine.solvers.__init__``); kept per-domain so the logic stays reviewable.
+Start with ``IronLawModel``. Moving bytes and doing arithmetic both take time. When the
+chip can do both together, the slower task sets the pace. A roofline compares the rates
+the chip can sustain under those limits.
+
+``SingleNodeModel`` applies that comparison to a workload. ``EfficiencyModel`` looks
+inside a kernel, ``DecodeBoundModel`` isolates a token step, and ``NetworkRooflineModel``
+compares training with exchanging gradients.
+
+Use ``SensitivitySolver`` to try hardware changes and ``SynthesisSolver`` to work
+backward from a deadline. ``AmdahlModel`` puts a faster stage back into the request that
+uses it.
 """
 
 from __future__ import annotations
 
 import math
 from numbers import Real
+from typing import Optional
 
 from .. import calibration as cal
 from ..engine import Engine, PerformanceProfile
@@ -21,7 +31,7 @@ from ..results import (
 )
 from ...core.units import ureg, Q_, resolve_precision
 from ...core.types import Quantity
-from ...core._validation import validate_positive, validate_range
+from ...core._validation import validate_count, validate_positive, validate_range
 from ...models.types import Workload
 from ...hardware.types import HardwareNode
 from ...systems.types import Fleet
@@ -29,12 +39,18 @@ from .base import BaseSolver, ForwardModel
 
 
 class SingleNodeModel(ForwardModel):
-    """
-    Resolves single-node hardware Roofline bounds and feasibility.
+    """Whether a workload fits on a device and how fast a batch can run.
 
-    This model handles the 'Iron Law' of machine learning systems,
-    calculating whether a model fits in memory and predicting its
-    throughput based on arithmetic intensity.
+    **The question.** Once the weights fit, what makes the chip wait?
+
+    Capacity tells how many bytes can stay on the device. Bandwidth tells how fast the chip
+    can read them. ``Engine.solve`` counts the work and traffic, takes the longer time and
+    adds overhead. A larger batch can share weights but needs room for more intermediate
+    results.
+
+    **A worked case.** With the default settings, Llama 3.1 8B on an H100 takes 4.80 ms. This
+    is a forward step. Use ``ServingModel`` for a request that must read a growing history of
+    tokens.
 
     Literature Source: Williams et al. (2009), "Roofline: An Insightful Visual
     Performance Model for Floating-Point Programs and Multicore Architectures."
@@ -83,8 +99,8 @@ class SingleNodeModel(ForwardModel):
         batch_size : int
             Samples per forward pass (>= 1).
         precision : str
-            Numerical precision ('fp32', 'fp16', 'int8', ...); sets bytes
-            per parameter and selects the hardware's precision FLOPS entry.
+            The format sets bytes per parameter. If the device lacks a matching rate, the lookup
+            can use a fallback peak.
         efficiency : float
             Software efficiency factor in (0, 1] applied to peak FLOPS.
         raise_errors : bool
@@ -164,39 +180,55 @@ class SingleNodeModel(ForwardModel):
 
 
 class NetworkRooflineModel(ForwardModel):
-    """
-    Analyzes the Distributed Performance Bounds (The Network Wall).
+    """Which takes longer in a training step, arithmetic or exchanging gradients.
 
-    This model elevates the single-node Roofline analysis to the fleet scale.
-    It calculates the Communication Intensity (CI) of a workload and identifies
-    if the fleet is Compute-Bound (Wall 1) or Network-Bound (Wall 2).
+    **The question.** Will adding accelerators shorten a step if each must still exchange
+    gradients for the whole model?
+
+    The fleet divides the arithmetic. Each accelerator still sends chunks of the gradient
+    around a ring to sum them and circulate the result. Compare the fleet's arithmetic time
+    with the time a single port takes to send its share. More sequences per step add work
+    without enlarging the gradient.
+
+    Each weight contributes a multiply and an add in the forward pass. Computing gradients
+    for inputs and weights costs about another forward pass each. In a ring, each rank keeps
+    its share of the gradient and sends the rest in chunks to form partial sums. A second
+    trip moves the same amount of data to give every rank the completed sums.
+
+    **A worked case.** For Llama 3.1 8B on ``Research_256`` with the defaults, arithmetic
+    takes 200 ms and exchange takes 2,560 ms. Even perfect overlap leaves the network in
+    charge. Startup delays and incomplete overlap can lengthen the step.
 
     Literature Source:
+
     1. Williams et al. (2009), "Roofline Model." (Theoretical basis)
     2. Ghose et al. (2019), "A Survey of Communication-Efficient Distributed
        Training."
     """
 
     requires = ("workload", "fleet")
-    produces = PerformanceProfile  # Reusing PerformanceProfile for consistency
+    produces = PerformanceProfile
 
     def solve(
-        self, model: Workload, fleet: Fleet, precision: str = "fp16", efficiency: float = 0.5
+        self, model: Workload, fleet: Fleet, precision: str = "fp16", efficiency: float = 0.5,
+        batch_size: Optional[int] = None, seq_len: int = 2048,
     ) -> PerformanceProfile:
         """Solve for the fleet-scale performance bound (network roofline).
 
-        Models one data-parallel training step as two independent ceilings —
-        compute and gradient synchronization — and takes the slower as the
+        Models one data-parallel training step as two independent limits. It times
+        compute and gradient synchronization and takes the slower as the
         binding latency (ideal overlap is assumed, so this is a lower-bound
         model). The conventions used:
 
         - communication intensity ``CI = training_ops / sync_bytes``
-          [FLOP/byte], with ``training_ops = 6 * P`` FLOPs per sample
-          (Kaplan/Chinchilla forward+backward convention) and
-          ``sync_bytes = 2 * P * bytes_per_param`` (ring all-reduce moves
-          roughly 2x the gradient volume);
-        - network ridge ``= fleet_peak_FLOPS / bisection_BW`` [FLOP/byte],
-          the CI above which the fleet is compute-bound.
+          [FLOP/byte], with ``training_ops = 6 * P`` FLOPs per token
+          (Kaplan/Chinchilla forward+backward convention) over the global
+          batch and ``sync_bytes = 2 * (N-1)/N * P * bytes_per_param``, the
+          bytes each of N ranks sends in a ring AllReduce;
+        - network ridge ``= fleet_peak_FLOPS / port_BW`` [FLOP/byte], where
+          ``port_BW`` is one accelerator's fabric bandwidth after
+          oversubscription. At ``efficiency = 1`` the fleet is compute-bound
+          above this CI.
 
         Parameters
         ----------
@@ -206,27 +238,33 @@ class NetworkRooflineModel(ForwardModel):
             The cluster; supplies total accelerators, per-accelerator FLOPS,
             and fabric bandwidth / oversubscription ratio.
         precision : str
-            Numerical precision; sets bytes per parameter and the FLOPS entry.
+            The format sets bytes per parameter. The device may supply a fallback compute rate.
         efficiency : float
             Software efficiency factor in (0, 1] applied to fleet peak FLOPS.
+        batch_size : int, optional
+            Sequences per step across the fleet; None uses one per accelerator.
+        seq_len : int
+            Tokens per sequence (default 2048, as in DistributedModel).
 
         Returns
         -------
         PerformanceProfile
             ``latency_compute`` holds the compute ceiling, ``latency_memory``
-            the network ceiling (both in ms); ``bottleneck`` is 'Network' or
-            'Compute'; ``arithmetic_intensity`` carries CI. This timing model
+            the network ceiling (both in ms); ``throughput`` counts sequences
+            per second across the fleet; ``bottleneck`` is 'Network' or 'Compute';
+            ``arithmetic_intensity`` carries CI. This timing model
             leaves energy unavailable (NaN joules in Python, null in JSON).
 
         Notes
         -----
-        Equation: T = max(6P / (eta * fleet_peak), ``2P*b`` / bisection_BW),
-        where P is parameter count and b is bytes per gradient element.
-        CI = 6P / ``(2P*b)``; the reported ridge uses fleet peak without eta.
+        Equation: T = max(``6P*B*S`` / (eta * fleet_peak), ``2(N-1)/N * P*b`` / port_BW),
+        where P is parameter count, B sequences per step, S tokens per sequence,
+        N accelerators, and b bytes per gradient element. The reported ridge
+        uses fleet peak without eta.
 
-        Assumptions: one normalized training sample, uniform data-parallel
-        replicas, and ideal overlap between the two independent ceilings.
-        Excludes: batch/sequence scaling, ring startup latency, optimizer state,
+        Assumptions: a dense token model, uniform data-parallel replicas, a flat
+        ring over the fabric, and ideal overlap between the two ceilings.
+        Excludes: faster links inside a node, ring startup latency, optimizer state,
         capacity checks, and pipeline bubbles. ``feasible=True`` does not check
         whether training state fits; the stored footprint is sync traffic.
 
@@ -235,13 +273,14 @@ class NetworkRooflineModel(ForwardModel):
         Williams, Waterman, and Patterson (2009), "Roofline."
         https://doi.org/10.1145/1498765.1498785 (bibliography key: williams2009).
         Derivation: replace memory traffic and its rate by gradient traffic and
-        fabric bisection rate; the ``2P*b`` traffic is an approximate ring volume.
+        per-accelerator fabric bandwidth; ring traffic follows Patarasuk and Yuan (2009).
 
         Examples
         --------
         >>> from mlsysim import Models, Systems
         >>> from mlsysim.solvers import NetworkRooflineModel
-        >>> r = NetworkRooflineModel().solve(Models.Language.Llama3_8B, Systems.Clusters.Research_256)
+        >>> r = NetworkRooflineModel().solve(
+        ...     Models.Language.Llama3_8B, Systems.Clusters.Research_256)
         >>> bool(r.latency >= r.latency_compute and r.latency >= r.latency_memory)
         True
         """
@@ -251,39 +290,31 @@ class NetworkRooflineModel(ForwardModel):
         if model.parameters is None:
             raise ValueError("NetworkRooflineModel requires a workload with a parameter count.")
 
-        # 1. Supply (Fleet Capacity)
-        total_flops = (
-            fleet.node.accelerator.peak_for_precision(precision)
-            * fleet.total_accelerators
-        ).to("TFLOPs/s")
-        # Bisection Bandwidth (total data movement capacity per step)
-        bisection_bw = (fleet.fabric.bandwidth / fleet.fabric.oversubscription_ratio).to("GB/s")
+        # 1. Supply: fleet compute, and the fabric bandwidth of one accelerator
+        n_devices = fleet.total_accelerators
+        total_flops = (fleet.node.accelerator.peak_for_precision(precision) * n_devices).to("TFLOPs/s")
+        port_bw = (fleet.fabric.bandwidth / fleet.fabric.oversubscription_ratio).to("GB/s")
 
-        # 2. Demand (Workload Characteristics)
-        # For training, total ops = 6 * parameters * dataset_size_per_step
-        # To normalize per-step, we use 1 sample.
-        # But CI is better defined as Total Ops / Total Sync Bytes.
-        # For Data Parallel sync: Bytes = 2 * Parameters * Precision_Bytes
+        # 2. Demand: 6P FLOPs per token over the global batch, and the bytes each
+        # rank moves in a ring AllReduce of its gradients (zero on one device).
+        if batch_size is None:
+            batch_size = n_devices
+        validate_count(batch_size, "batch_size")
+        validate_count(seq_len, "seq_len")
         precision, prec_bytes = resolve_precision(precision)
-        sync_bytes = (2 * model.parameters.to(ureg.count).magnitude * prec_bytes.to(ureg.byte).magnitude) * ureg.byte
+        n_params = model.parameters.to(ureg.count).magnitude
+        training_ops = 6 * n_params * batch_size * seq_len * ureg.flop
+        # Each rank sends (N-1)/N of the gradient to sum the pieces and
+        # the same amount again to distribute the sums.
+        sync_bytes = 2 * (n_devices - 1) / n_devices * n_params * prec_bytes.to(ureg.byte)
+        ci_value = training_ops.magnitude / sync_bytes.magnitude if n_devices > 1 else math.inf
+        ci = Q_(ci_value, "flop/byte")
+        network_ridge = (total_flops / port_bw.to("byte/s")).to("flop/byte")
 
-        # Total OPS for one training step (approx 6 * P FLOPs per sample)
-        # We assume CI is independent of batch size for basic All-Reduce sync.
-        training_ops = (6 * model.parameters.to(ureg.count).magnitude) * ureg.flop
-
-        # CI = FLOPs / Byte
-        ci = (training_ops / sync_bytes).to("flop/byte")
-
-        # 3. Physics (The Ridge)
-        # Ridge = Peak_FLOPs / Bisection_BW
-        # Convert BW to Byte/s for units to cancel to FLOP/Byte
-        network_ridge = (total_flops / bisection_bw.to("byte/s")).to("flop/byte")
-
-        # 4. Results. Treat this as a one-step training lower-bound model:
-        # compute and network are independent ceilings; the slower one binds.
+        # 3. Compute and network are independent ceilings; the slower one binds.
         effective_flops = total_flops * efficiency
         compute_time = (training_ops / effective_flops).to("ms")
-        network_time = (sync_bytes / bisection_bw).to("ms")
+        network_time = (sync_bytes / port_bw).to("ms")
         is_network_bound = network_time > compute_time
         latency = max(compute_time.to("ms").magnitude, network_time.to("ms").magnitude) * ureg.ms
 
@@ -293,7 +324,7 @@ class NetworkRooflineModel(ForwardModel):
         achieved_rate = (training_ops / latency.to("s")).to(total_flops.units)
         mfu = min((achieved_rate / total_flops).to_base_units().magnitude, 1.0)
         hfu = mfu
-        throughput = (1 / latency.to("s")).to("1/s")
+        throughput = (batch_size / latency.to("s")).to("1/s")
 
         return PerformanceProfile(
             latency=latency,
@@ -307,7 +338,7 @@ class NetworkRooflineModel(ForwardModel):
             energy=Q_(float("nan"), "joule"),
             memory_footprint=sync_bytes,
             peak_flops_actual=effective_flops,
-            peak_bw_actual=bisection_bw,
+            peak_bw_actual=port_bw,
             mfu=mfu,
             hfu=hfu,
             feasible=True,
@@ -319,16 +350,21 @@ class NetworkRooflineModel(ForwardModel):
 
 
 class EfficiencyModel(ForwardModel):
-    """
-    Models the gap between peak and achieved FLOPS (Wall 3: Software Efficiency).
+    """The fraction of peak arithmetic a kernel can sustain.
 
-    This model quantifies the software efficiency of a workload — the fraction
-    of peak hardware FLOPS that the software stack actually converts into useful
-    computation. It decomposes Model FLOPs Utilization (MFU) by workload type,
-    accounting for kernel fusion efficiency, SM occupancy, and memory access
-    patterns.
+    **The question.** Can memory feed the arithmetic units as fast as software can use them?
+
+    Count operations per byte and multiply by memory bandwidth. Divide by peak arithmetic
+    rate and cap the result at the supplied compute efficiency. The reported occupancy loss
+    comes from that input. The solver never counts busy processors.
+
+    **A worked case.** For Llama 3.1 8B attention on an H100 at default sequence length, the
+    estimate rises from 10.2% to 50.0% with FlashAttention. Keeping scores on chip avoids
+    writing and rereading a growing square array. The estimate ignores extra reads when tiles
+    do not fit.
 
     Literature Source:
+
     1. Chowdhery et al. (2022), "PaLM: Scaling Language Modeling with Pathways."
        (First systematic MFU reporting for large Transformers.)
     2. Dao et al. (2022), "FlashAttention: Fast and Memory-Efficient Exact
@@ -364,9 +400,9 @@ class EfficiencyModel(ForwardModel):
             Tile attention in SRAM so HBM traffic avoids ``O(S^2)`` score/softmax
             materialization (applies when ``workload_type == 'attention'``).
         precision : str, default: 'fp16'
-            Registered numerical format controlling element byte width and peak FLOP/s.
+            The format sets element width. A fallback peak does not establish hardware support.
         efficiency : float, default: 0.5
-            Compute-pipe / SM occupancy ceiling ``eta_comp`` (clamped to ``[0, 1]``).
+            Fraction of peak arithmetic throughput attainable with ample bandwidth, in ``[0, 1]``.
         seq_len : int, default: 2048
             Positive sequence length ``S`` for attention and FFN kernel intensity.
         batch_size : int, default: 1
@@ -375,12 +411,13 @@ class EfficiencyModel(ForwardModel):
         Returns
         -------
         EfficiencyResult
-            Roofline-bounded MFU, achievable FLOP/s, peak FLOP/s, and an exact
-            partition of unity ``mfu + occupancy_loss + memory_stall == 1``.
+            MFU, achievable FLOP/s and peak FLOP/s. The assumed compute ceiling accounts for
+            ``occupancy_loss``. Any further shortfall goes to ``memory_stall``. Neither term
+            measures idle cycles.
 
         Notes
         -----
-        Equation: with ``eta_comp = clamp(efficiency, 0, 1)`` and peak ridge
+        Equation: with ``eta_comp = efficiency`` and peak ridge
         point ``I_peak = F_peak / BW_HBM``, ``mfu = min(eta_comp, I_kernel / I_peak)``,
         ``occupancy_loss = 1 - eta_comp``, and ``memory_stall = eta_comp - mfu``.
         Kernel arithmetic intensity ``I_kernel`` at byte width ``b`` is:
@@ -390,10 +427,13 @@ class EfficiencyModel(ForwardModel):
         ``16 * T * H^2 / ((8 * H^2 + 4 * T * H) * b)``;
         convolution/generic ``(B * F_sample) / (W + B * A_sample)``.
 
-        Assumptions: HBM bandwidth is evaluated at peak device rate; ``eta_comp``
-        caps compute throughput; missing Transformer geometry defaults to
-        ``H = 4096`` and ``d_h = 128`` when evaluating attention or FFN kernels
-        on non-Transformer workloads.
+        Assumptions: HBM bandwidth is evaluated at peak device rate. FlashAttention transfers
+        queries, keys, values and outputs once each at a common width, so the width cancels.
+        Unfused attention writes and rereads both scores and probabilities. The FFN counts a
+        multiply and an add per weight per token in each projection. Its activation allowance
+        counts a hidden-width input and output per projection and omits traffic for the expanded
+        intermediate. ``eta_comp`` caps compute throughput. Missing hidden width defaults to 4096.
+        Missing head width uses integer division of hidden width by head count.
 
         Excludes: SRAM tile-size capacity spills for huge head dimensions,
         kernel launch latency, and multi-device communication.
@@ -426,12 +466,15 @@ class EfficiencyModel(ForwardModel):
         bw_bytes_s = hardware.memory.bandwidth.to("byte/second").magnitude
         peak_flops_s = peak_flops.to("flop/second").magnitude
 
-        eta_comp = max(0.0, min(float(efficiency), 1.0))
+        validate_range(efficiency, 0.0, 1.0, "efficiency")
+        eta_comp = float(efficiency)
 
         h_dim = getattr(model, "hidden_dim", None) or 4096
         n_heads = getattr(model, "heads", None) or 32
         d_head = getattr(model, "head_dim", None) or (h_dim // n_heads)
 
+        if workload_type not in ("attention", "ffn", "conv"):
+            raise ValueError(f"workload_type must be 'attention', 'ffn' or 'conv', got {workload_type!r}.")
         if workload_type == "attention":
             if use_flash_attention:
                 # Dao et al. (2022): single HBM pass over Q, K, V, O (4 * S * d_h * b)
@@ -439,7 +482,7 @@ class EfficiencyModel(ForwardModel):
                 kernel_intensity = seq_len / (2.0 * bpp)
             else:
                 # Standard unfused attention materializes S x S score and softmax
-                # matrices in HBM: (4 * S * d_h + 4 * S^2) * b bytes per head.
+                # matrices in HBM: (2 * S * (d_qk + d_v) + 4 * S^2) * b bytes per head.
                 key_width = getattr(model, "qk_head_dim", None) or d_head
                 projected_width = key_width + d_head
                 flops_head = (seq_len ** 2) * projected_width
@@ -453,7 +496,7 @@ class EfficiencyModel(ForwardModel):
         else:
             graph = model.lower(bpp_qty)
             act_bytes = model.activation_traffic_bytes(bpp_qty) * batch_size
-            total_bytes = (graph.weight_bytes + act_bytes).to("byte").magnitude
+            total_bytes = (graph.weight_bytes * graph.weight_passes + act_bytes).to("byte").magnitude
             total_flops = (graph.total_ops * batch_size).to("flop").magnitude
             kernel_intensity = (total_flops / total_bytes) if total_bytes > 0 else 0.0
 
@@ -482,13 +525,21 @@ class EfficiencyModel(ForwardModel):
 
 
 class SensitivitySolver(BaseSolver):
-    """
-    Identifies the binding constraint via numerical sensitivity analysis (Wall 21).
+    """How much latency changes when each hardware resource changes on its own.
 
-    This solver computes numerical partial derivatives of performance
-    with respect to hardware parameters to identify the 'binding constraint.'
+    **The question.** Which upgrade makes the largest difference for this workload?
+
+    Run the same step on separate copies of the device. Change arithmetic rate, memory
+    bandwidth or capacity and report the time change as a fraction of the original time. A
+    negative value means the step finished sooner.
+
+    The largest absolute change wins for a feasible workload unless all changes vanish. If
+    the workload spills out of memory, capacity takes priority. Small upgrades may all look
+    useless until the workload fits. A larger change can cross that boundary and give a
+    different ranking.
 
     Literature Source:
+
     1. Williams et al. (2009), "Roofline Model."
     2. Ofenbeck et al. (2014), "Applying the Roofline Model."
     """
@@ -511,8 +562,7 @@ class SensitivitySolver(BaseSolver):
         single-node Roofline. Each sensitivity is the normalized latency
         response ``(T_perturbed - T_base) / T_base`` (dimensionless; negative
         means the upgrade helps). The binding constraint is the parameter with
-        the largest absolute sensitivity — the resource whose improvement
-        moves latency the most. If no perturbation changes a feasible baseline,
+        the largest absolute sensitivity. If no perturbation changes a feasible baseline,
         the result reports ``none``.
 
         Parameters
@@ -536,8 +586,8 @@ class SensitivitySolver(BaseSolver):
             baseline latency, and ``feasible``. If the baseline does not fit
             in memory, ``feasible`` is False, ``binding_constraint`` is
             ``"memory_capacity"``, and ``constraint_trace`` carries the Memory
-            Wall failure: the offload path pins latency, so the sensitivities
-            (typically all zero) do not rank hardware levers.
+            Wall failure. Capacity takes priority because the workload spills. More capacity can
+            reduce the spill, and faster memory can shorten the resident reads.
 
         See Also
         --------
@@ -545,7 +595,7 @@ class SensitivitySolver(BaseSolver):
 
         Notes
         -----
-        Equation: response_j = ``(T(x_j*(1+p/100))`` - T(x)) / T(x), where p is
+        Equation: response_j = ``(T(x_j*(1+p/100)) - T(x)) / T(x)``, where p is
         ``perturbation_pct``. The reported response is a finite fractional
         change, not a derivative divided by the perturbation size.
 
@@ -576,10 +626,7 @@ class SensitivitySolver(BaseSolver):
         factor = 1.0 + perturbation_pct / 100.0
         sensitivities = {}
 
-        # Registry hardware entries are frozen shared singletons, so each
-        # perturbation builds a modified COPY via model_copy(update=...) rather
-        # than assigning to the node (2026-06-06; the old deepcopy-then-assign
-        # pattern relied on mutability that frozen=True now forbids).
+        # Give each trial its own copy of the shared hardware description.
         hw_flops = hardware.model_copy(
             update={
                 "compute": hardware.compute.model_copy(
@@ -622,11 +669,7 @@ class SensitivitySolver(BaseSolver):
                 f"({sensitivities[binding]:+.4f} latency change for a {perturbation_pct:+g}% resource change)."
             ]
         else:
-            # Infeasible baseline (fixed 2026-09-15): the model spills out of
-            # HBM, Engine.solve prices every byte at the offload bandwidth, and
-            # a small perturbation of FLOPs, HBM bandwidth, or capacity leaves
-            # latency unchanged. max() over those all-zero sensitivities used
-            # to name "peak_flops" as binding. The real constraint is capacity.
+            # Offload can hide local speed changes until the model fits.
             binding = "memory_capacity"
             trace = list(baseline.constraint_trace or []) + [
                 "Sensitivity: infeasible baseline. The model does not fit in memory, so "
@@ -645,13 +688,20 @@ class SensitivitySolver(BaseSolver):
 
 
 class SynthesisSolver(BaseSolver):
-    """
-    Given an SLA, synthesizes the required hardware specs (Wall 22: Inverse Solve).
+    """Minimum weight storage, bandwidth and peak arithmetic rate for a deadline.
 
-    This solver inverts the Roofline model to derive minimum hardware
-    specifications required to meet a target latency SLA.
+    **The question.** What must a device deliver even if reads and arithmetic overlap
+    perfectly?
+
+    Give each task the entire deadline. Divide the weight bytes by that time for bandwidth
+    and the operation count by that time for useful arithmetic rate. Divide again by compute
+    efficiency to get the required peak rate.
+
+    These are lower bounds. A part with just enough storage for weights may have nowhere to
+    put intermediate results. Launch time also leaves less time for useful work.
 
     Literature Source:
+
     1. Williams et al. (2009), "Roofline Model."
     2. Jouppi et al. (2017), "In-Datacenter Performance Analysis of a TPU."
     """
@@ -664,17 +714,10 @@ class SynthesisSolver(BaseSolver):
     ) -> SynthesisResult:
         """Synthesize minimum hardware requirements from a latency SLA.
 
-        Inverts the Roofline model: instead of asking "how fast does this
-        hardware run the model?", asks "what hardware would run the model in
-        ``target_latency``?". Assumes a single full pass that streams every
-        weight once (batch size 1, no weight reuse), so:
-
-        - ``required_bw = weight_bytes / T_target`` [GB/s] — the bandwidth
-          needed if the workload is memory-bound;
-        - ``required_flops = total_ops / (T_target * efficiency)`` [TFLOP/s]
-          — the compute rate needed if it is compute-bound;
-        - ``compute_memory_ratio = required_flops / required_bw`` [FLOP/byte]
-          — the hardware balance point a matching part should sit near.
+        A single pass reads each weight once. Divide the bytes by the deadline
+        for bandwidth and the operations by the deadline and efficiency for peak
+        compute rate. Their ratio in operations per byte describes the balance
+        between compute and memory on a device that just meets both requirements.
 
         Parameters
         ----------
@@ -745,19 +788,21 @@ class SynthesisSolver(BaseSolver):
 
 
 class DecodeBoundModel(ForwardModel):
-    """
-    Weight-streaming bound on one autoregressive decode step.
+    """Arithmetic and weight read times for the next token in each request.
 
-    For dense models, each decode step costs approximately ``2P`` FLOPs per
-    request and streams ``P x bytes_per_param`` of weights. For a mixture of
-    experts, the solver charges active parameters for compute and assumes the
-    device streams the entire resident weight shard. Comparing the two times on
-    one device (one accelerator-equivalent path, capacity assumed) shows which
-    resource binds; the weight-only arithmetic intensity places the step on the
-    roofline. KV-cache reads and launch overhead are excluded (see
-    ``ServingModel`` for those).
+    **The question.** Does the batch spend longer reading weights or doing arithmetic?
+
+    Every request adds work but the batch reads the weights together. Split both evenly
+    across devices. For a mixture of experts only active parameters contribute arithmetic,
+    yet the estimate reads every resident expert.
+
+    **A worked case.** Llama 3.1 8B on an H100 at default batch size takes 0.016 ms for
+    arithmetic and 4.79 ms to read weights. Faster arithmetic alone saves no time under
+    perfect overlap. Long prompts add cache reads and splitting across devices adds
+    communication. Neither appears here.
 
     Literature Source:
+
     1. Williams, Waterman, and Patterson (2009), "Roofline."
     2. Kaplan et al. (2020), the 2P forward-FLOP rule.
     """
@@ -773,7 +818,7 @@ class DecodeBoundModel(ForwardModel):
         batch_size: int = 1,
         peak_flops: Quantity = None,
         tp_size: int = 1,
-    ):
+    ) -> DecodeBoundResult:
         """Compute a weight-only decode Roofline bound per tensor-parallel shard.
 
         Parameters
@@ -798,7 +843,9 @@ class DecodeBoundModel(ForwardModel):
         DecodeBoundResult
             Compute and memory times, weight bytes, work in FLOPs, intensity
             in FLOP/byte, attainable FLOP/s, and the binding resource. No
-            residency or deployment-feasibility check is performed.
+            residency or deployment-feasibility check is performed. ``bound_ratio`` divides read
+            time by compute time. ``memory_share`` divides read time by their sum, as if the work
+            ran in sequence.
 
         See Also
         --------
@@ -838,7 +885,7 @@ class DecodeBoundModel(ForwardModel):
         from ...physics.transformer import calc_transformer_decode_flops
 
         precision, _ = resolve_precision(precision)
-        # tp_size (added 2026-10-20): each device holds a 1/tp_size resident weight
+        # tp_size: each device holds a 1/tp_size resident weight
         # shard while arithmetic executes effective_compute_parameters (active MoE params).
         weights = model.size_in_bytes(precision) / tp_size
         flops = calc_transformer_decode_flops(model.effective_compute_parameters) * batch_size / tp_size
@@ -863,21 +910,22 @@ class DecodeBoundModel(ForwardModel):
         )
 
 
-# ── Single-machine iron law and Amdahl (added 2026-10-20) ─────────────────────
 
 from ...physics.performance import calc_amdahls_speedup  # noqa: E402
 
 
 class IronLawModel(ForwardModel):
-    """
-    The iron law of ML systems on one machine, in its two forms.
+    """Step time before and after an upgrade with sequential or overlapping work.
 
-    Sequential: T = memory + compute + overhead, the safe estimate when the
-    stages run one after another. Overlapped: T >= max(memory, compute) +
-    overhead, the best case when loading and computing overlap perfectly. An
-    upgrade divides the memory term by ``memory_speedup`` (more bandwidth or
-    fewer bytes) and the compute term by ``compute_speedup``; the overhead
-    stays, which is why the sum falls by less than the upgrade.
+    **The question.** Can a faster memory system save time if arithmetic already takes
+    longer?
+
+    When reads finish before arithmetic starts, add both times. When reads run alongside
+    arithmetic, take the longer time. Divide each term by its own speedup before repeating
+    the comparison. Overhead remains in both totals.
+
+    Faster reads save their full time reduction in the sequential case. They save nothing if
+    arithmetic already hides them. Partial overlap requires a schedule.
     """
 
     requires = ("memory_time", "compute_time", "overhead")
@@ -910,7 +958,9 @@ class IronLawModel(ForwardModel):
         -------
         IronLawResult
             Original and upgraded times in overhead's units and the dimensionless
-            sequential-time reduction. These are bounds, with no capacity check.
+            sequential-time reduction. For comparison, ``naive_upgraded_time`` divides the entire
+            serial time by the product of both speedups. That gives each upgrade credit for
+            unrelated work, even the unchanged overhead. The solver skips capacity checks.
 
         Notes
         -----
@@ -954,10 +1004,16 @@ class IronLawModel(ForwardModel):
 
 
 class AmdahlModel(ForwardModel):
-    """
-    Amdahl's law for a sequential request path: one stage made ``speedup``
-    times faster, the others untouched. The untouched time caps the overall
-    speedup at total / untouched, however fast the stage becomes.
+    """End-to-end speedup and its limit when a single stage runs faster.
+
+    **The question.** How much of a faster stage will the user notice?
+
+    Set aside the time spent elsewhere. Divide the chosen stage's time by its speedup and add
+    the untouched time back. Even an instantaneous stage leaves that remainder, which sets
+    the speedup limit.
+
+    This assumes the request visits each stage in sequence. Overlapping stages may hide some
+    of the saving.
     """
 
     requires = ("stages", "stage", "speedup")

@@ -157,3 +157,9 @@ def test_full_stack_input_rate_counts_global_samples_once_per_step():
     assert training.node_profile.feasible
     bytes_per_step = (examples["data_result"].demand_bw * training.step_latency_total).m_as("B")
     assert isclose(bytes_per_step, examples["global_batch"] * examples["seq_len"] * 4)
+
+
+def test_changelog_lines_do_not_start_accidental_lists():
+    """A wrapped line such as ``546) and`` turns the rest of its bullet into a numbered list."""
+    changelog = (Path(__file__).parents[2] / "CHANGELOG.md").read_text(encoding="utf-8")
+    assert not re.findall(r"^\s+\d+[.)] .*", changelog, flags=re.M)

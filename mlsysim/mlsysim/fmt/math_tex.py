@@ -20,10 +20,8 @@ def assert_qty_close(actual, expected, display_unit, *, rel=1e-9, abs_tol=None, 
         expected_mag = expected.to(display_unit).magnitude
     else:
         expected_mag = _numeric_magnitude(expected)
-    # Relative tolerance scales with the expected value itself. The former
-    # floor, rel * max(|expected|, 1), made the verdict depend on the display
-    # unit: 2 pJ passed as 1 pJ when shown in joules (red-team audit,
-    # 2026-12-10). A zero expectation needs an explicit abs_tol. For offset
+    # Relative tolerance scales with the expected value to keep the comparison
+    # independent of display units. A zero expectation needs an explicit abs_tol. For offset
     # units such as degC a relative tolerance has no fixed meaning; compare
     # temperature differences in K or pass abs_tol.
     tol = abs_tol if abs_tol is not None else rel * abs(expected_mag)
@@ -134,8 +132,7 @@ def fmt_text(*parts):
     """
     Compose already formatted Markdown fragments and literal text.
 
-    This is the formatter-owned replacement for LEGO-cell
-    ``MarkdownStr(f"...{fmt(...)}...")`` assembly. It preserves Quarto's raw
+    This helper preserves Quarto's raw
     Markdown rendering hook while keeping scalar formatting in typed helpers.
     """
     out = MarkdownStr("".join(str(part) for part in parts))
