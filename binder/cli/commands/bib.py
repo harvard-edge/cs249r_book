@@ -11,6 +11,7 @@ Subcommands:
     add      — Authenticate, format, and seal a new entry (the reference gateway)
     ingest   — Verify and promote candidate entries from bibs/inbox.bib
     reseal   — Re-verify a house-style-edited entry against its source and re-record it
+    confirm  — Record an entry a person checked by reading its source; list those entries
 """
 
 import argparse
@@ -76,7 +77,7 @@ class BibCommand:
         parser.add_argument(
             "subcommand",
             nargs="?",
-            choices=["list", "mechanical", "clean", "update", "sync", "normalize", "add", "ingest", "reseal"],
+            choices=["list", "mechanical", "clean", "update", "sync", "normalize", "add", "ingest", "reseal", "confirm"],
             help="Subcommand to run",
         )
         parser.add_argument("files", nargs="*", help=".bib file(s) for mechanical fixes")
@@ -99,6 +100,7 @@ class BibCommand:
         parser.add_argument("--url", default=None, help="Add reference by official URL")
         parser.add_argument("--key", default=None, help="Custom citation key for add; the entry to re-seal for reseal")
         parser.add_argument("--note", default=None, help="reseal: what was edited after the gateway seal (required)")
+        parser.add_argument("--quote", default=None, help="confirm: the words the source page shows")
         parser.add_argument("--title", default=None, help="Custom title override for --url")
         parser.add_argument("--author", default=None, help="Custom author override for --url")
         parser.add_argument("--year", default=None, help="Custom year override for --url")
@@ -151,6 +153,11 @@ class BibCommand:
                 dry_run=ns.dry_run,
             )
 
+        if ns.subcommand == "confirm":
+            return self._run_confirm(
+                key=ns.key, url=ns.url, quotation=ns.quote, reason=ns.note, dry_run=ns.dry_run
+            )
+
         if ns.subcommand == "ingest":
             return self._run_ingest(
                 inbox=ns.inbox,
@@ -195,6 +202,7 @@ class BibCommand:
         table.add_row("add", "Authenticate, format, and seal new citation into ledger")
         table.add_row("ingest", "Verify and promote candidate citations from inbox")
         table.add_row("reseal", "Re-verify an edited entry against its source; re-record its manifest hash")
+        table.add_row("confirm", "Record an entry a person checked by reading its source; without --key, list them")
         table.add_row("list", "Show all .bib files with entry counts")
         table.add_row("mechanical", "Apply safe §5 field-level fixes")
         table.add_row("clean", "Remove unused entries from .bib files")
@@ -766,6 +774,32 @@ class BibCommand:
         ok, msg, _ = bib_gateway.reseal_entry(repo, key, resolved, note, dry_run=dry_run)
         style = "green" if ok else "red"
         console.print(f"[{style}]{source_desc}: {msg}[/{style}]")
+        return ok
+
+    def _run_confirm(
+        self,
+        key: Optional[str] = None,
+        url: Optional[str] = None,
+        quotation: Optional[str] = None,
+        reason: Optional[str] = None,
+        dry_run: bool = False,
+    ) -> bool:
+        """Record what a person read at an entry's source, or list the entries checked that way."""
+        from binder.cli.core import bib_confirm
+
+        repo = self.config_manager.root_dir
+        if not key:
+            records = bib_confirm.confirmed_by_hand(repo)
+            for record in records:
+                details = record["details"]
+                console.print(f"{record['key']}  {record['verified_at'][:10]}  {details['url']}", markup=False)
+                console.print(f"    {details['quotation']}", markup=False)
+            console.print(f"{len(records)} entries confirmed by hand.")
+            return True
+        ok, msg = bib_confirm.confirm_entry(
+            repo, key, url or "", quotation or "", reason or "", dry_run=dry_run
+        )
+        console.print(msg, style="green" if ok else "red", markup=False)
         return ok
 
     # ------------------------------------------------------------------

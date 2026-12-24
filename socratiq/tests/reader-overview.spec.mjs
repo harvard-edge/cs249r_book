@@ -127,3 +127,19 @@ test('blocked storage preserves only this page’s activity', async ({page}) => 
   await overview(page).getByText('Chapter checklist').click();
   await expect(overview(page).locator('[data-state=started]')).toContainText('1 section read');
 });
+
+test('the chapter bar is one thin row whose labels never break', async ({page}) => {
+  await page.goto('/vol1/progress/');
+  await page.locator('.sq-overview .sq-activity').evaluate(node => { node.textContent = '1240 XP'; });
+  await page.locator('.sq-overview .sq-streak').evaluate(node => { node.textContent = '12-day streak'; });
+  const bar = page.locator('.sq-overview');
+  for (const [width, tallest] of [[1440, 70], [768, 90], [320, 170]]) {
+    await page.setViewportSize({width, height: 800});
+    expect((await bar.boundingBox()).height).toBeLessThanOrEqual(tallest);
+    expect((await bar.locator('.sq-primary').boundingBox()).height).toBeLessThanOrEqual(44);
+    expect(await bar.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(0);
+  }
+  await expect(bar.locator('.sq-note')).toBeHidden();
+  await bar.locator('.sq-map > summary').click();
+  await expect(bar.locator('.sq-note')).toBeVisible();
+});

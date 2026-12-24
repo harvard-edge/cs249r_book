@@ -58,12 +58,9 @@ Where each project deploys on the `gh-pages` branch. The URL becomes
 
 ## Retired: directory path variables
 
-These variables named repository directories. Workflows on `dev` no longer
-read them, and since the publish to `main` neither do `main`'s; each path is
-written in the workflow instead. `.github/scripts/retire-path-variables.sh`
-confirms that nothing reads them, and deletes them with `--apply`.
-
-Several of the stored values are out of date.
+These variables named repository directories. No workflow reads them any more;
+each path is written in the workflow instead. They were deleted on 2026-12-24.
+The table keeps their last values for anyone reading an old workflow.
 
 | Variable | Stored value | Path the workflows now use |
 |---|---|---|
@@ -79,15 +76,6 @@ Several of the stored values are out of date.
 | `MLSYSIM_ROOT`, `MLSYSIM_DOCS` | `mlsysim`, `mlsysim/docs` | same |
 | `SLIDES_ROOT`, `INSTRUCTORS_ROOT` | `slides`, `instructors` | same |
 | `KITS_ROOT`, `KITS_DOCS`, `LABS_ROOT`, `LABS_DOCS` | `kits`, `kits`, `labs`, `labs` | same |
-
-Once `main` has these workflows, run the checked script. It deletes nothing
-while `origin/main` or `origin/dev` still has a workflow that reads one of the
-variables:
-
-```bash
-.github/scripts/retire-path-variables.sh          # check both branches, list what is still set
-.github/scripts/retire-path-variables.sh --apply  # delete them
-```
 
 ## Cloudflare zone id
 
