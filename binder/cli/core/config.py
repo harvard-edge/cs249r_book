@@ -129,8 +129,14 @@ class ConfigManager:
             # Running from a sibling directory such as binder/ (default fallback)
             self.book_dir = self.root_dir.parent / "books"
         else:
-            # Fallback
+            # Running from deeper in the repository, such as books/_build/pdf-vol1;
+            # outside a repository, use the directory as given.
             self.book_dir = self.root_dir
+            for parent in self.root_dir.resolve().parents:
+                if (parent / "books" / "config").exists():
+                    self.root_dir = parent
+                    self.book_dir = parent / "books"
+                    break
 
         # Commands treat root_dir as the repository root (bibs/, binder/,
         # mlsysim/), so normalize it when binder runs from books/ or binder/.

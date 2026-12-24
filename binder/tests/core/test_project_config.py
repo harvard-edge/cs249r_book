@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from binder.cli.core.config import ConfigManager
 from binder.cli.core.project_config import (
     DEFAULT_BASELINES_DIR,
     DEFAULT_BIBLIOGRAPHY_PATHS,
@@ -98,6 +99,19 @@ def test_normalize_repo_root_climbs_from_books_without_binder_sibling(tmp_path: 
     cfg = load_project_config(books_dir)
     assert cfg.repo_root == tmp_path.resolve()
     assert resolve_baseline_path(books_dir, "bib_lint_baseline.json") == baseline.resolve()
+    clear_project_config_cache()
+
+
+def test_config_manager_finds_the_repository_from_a_build_folder(tmp_path: Path) -> None:
+    """CI checks a finished PDF from inside books/_build/pdf-volN."""
+    clear_project_config_cache()
+    built = tmp_path / "books" / "_build" / "pdf-vol1"
+    built.mkdir(parents=True)
+    (tmp_path / "books" / "config").mkdir()
+
+    manager = ConfigManager(built)
+    assert manager.root_dir == tmp_path.resolve()
+    assert manager.book_dir == tmp_path.resolve() / "books"
     clear_project_config_cache()
 
 
