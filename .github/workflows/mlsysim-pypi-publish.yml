@@ -176,20 +176,28 @@ jobs:
 
       - name: 📦 Install package with dev extras
         working-directory: mlsysim
-        run: pip install ".[dev,viz,labs]"
+        run: pip install ".[dev,viz,labs,opt]"
 
       - name: 🧪 Run tests
         working-directory: mlsysim
         run: |
-          python -m ruff check mlsysim scripts
+          python -m ruff check mlsysim scripts tests
           python scripts/calibration_report.py --check
           python scripts/check_modeling_docs.py
-          python -m pytest tests/ -v --tb=short
+          python -m pytest tests/ -v -rs --tb=short
 
       - name: Verify publication values and evidence
         if: matrix.python-version == '3.12'
         working-directory: mlsysim
         run: make publication-check PYTHON=python
+
+      # The same guard as the dev validation, on the exact commit being released.
+      - name: 📚 Run textbook calculation guards
+        if: matrix.python-version == '3.12'
+        run: |
+          pip install pandas ipython
+          MPLBACKEND=Agg python mlsysim/scripts/downstream_impact.py snapshot \
+            --package mlsysim --workers 4 --output "$RUNNER_TEMP/book-guards.json"
 
   # ===========================================================================
   # Stage 3: Build wheel + sdist (reproducible, clean)
@@ -221,6 +229,13 @@ jobs:
       - name: 🔍 twine check
         working-directory: mlsysim
         run: twine check dist/*
+
+      - name: 📦 Try the bare wheel
+        run: |
+          python -m venv "$RUNNER_TEMP/bare"
+          "$RUNNER_TEMP/bare/bin/pip" install mlsysim/dist/*.whl
+          cp mlsysim/scripts/smoke_test.py mlsysim/examples/yaml/test_plan.yaml "$RUNNER_TEMP/"
+          cd "$RUNNER_TEMP" && bare/bin/python smoke_test.py test_plan.yaml
 
       - name: Test the unpacked source distribution
         working-directory: mlsysim
