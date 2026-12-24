@@ -19,6 +19,8 @@ class Cameras(Registry):
         # exposure_time is a configured setting (category: chosen), not a datasheet
         # property: the sensor supports a range of exposures.
         exposure_time=16.0 * ureg.millisecond,
+        # readout_time is illustrative: the flyer gives the frame rate, not the readout
+        # span, so it is taken as nearly the full 60 Hz frame period.
         readout_time=16.6 * ureg.millisecond,
         nominal_latency=33.3 * ureg.millisecond,
         interface="MIPI CSI-2 (4-lane, 10-bit full-resolution 60 fps mode)",

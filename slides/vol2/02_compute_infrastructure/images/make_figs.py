@@ -180,19 +180,20 @@ ax.spines['left'].set_visible(False)
 ax.set_xlabel('H200 / H100')
 sp.save(fig, out / 'h200_ratio.svg')
 fig, ax = plt.subplots(figsize=(5.4, 2.6))
-rows = [('CPU', 5, 10), ('GPU', 50, 60), ('TPU', 70, 80), ('Custom ASIC', 90, 97)]
-for i, (lab, lo, hi) in enumerate(rows):
+rows = [('CPU', 16, '16 multiply-adds (512-bit vector)'), ('GPU', 32, '32 threads (warp)'), ('TPU v1', 65536, '65,536 MAC units'), ('Custom ASIC', None, 'hardwired dataflow')]
+for i, (lab, v, s) in enumerate(rows):
     y = len(rows) - 1 - i
-    ax.barh(y, lo, 0.6, color=C['compute'])
-    ax.barh(y, hi - lo, 0.6, left=lo, color=C['compute_l'], edgecolor=C['compute'])
-    s = f'{lo} to {hi}%' if lab != 'Custom ASIC' else 'over 90%'
-    ax.text(hi + 2, y, s, va='center', fontsize=16.5, fontweight='bold', color=C['compute'])
-    ax.text(-2, y, lab, ha='right', va='center', fontsize=16.5, fontweight='bold', color=C['text'])
+    if v:
+        ax.barh(y, np.log2(v), 0.6, color=C['compute'])
+    inside = v == 65536
+    ax.text(0.5 if inside or not v else np.log2(v) + 0.4, y, s, va='center', fontsize=13.5, fontweight='bold', color='white' if inside else C['compute'])
+    ax.text(-0.4, y, lab, ha='right', va='center', fontsize=16.5, fontweight='bold', color=C['text'])
 ax.set_yticks([])
-ax.set_xlim(0, 125)
-ax.set_xticks([0, 25, 50, 75, 100])
+ax.set_xlim(0, 17)
+ax.set_ylim(-0.5, 3.5)
+ax.set_xticks([0, 4, 8, 12, 16], ['1', '16', '256', '4,096', '65,536'])
 ax.spines['left'].set_visible(False)
-ax.set_xlabel('Share of die for arithmetic, %', fontsize=15.5)
+ax.set_xlabel('Operations under one instruction (log scale)', fontsize=14)
 ax.tick_params(labelsize=12)
 sp.save(fig, out / 'die_share.svg')
 sys.path.insert(0, str(MLSYSIM))
@@ -243,7 +244,7 @@ for k in (1, 2):
             label(ax, left + v * scale / 2 - (55 if left == 0 else 0), y, lab, 'white', shown, ha='center', va='center', fontsize=10 if left == 0 else 11, linespacing=1.0)
             left += v * scale
         ax.barh(y, act * scale, 0.56, left=left, color=C['data_l'], edgecolor=C['data'], hatch='//', alpha=al)
-        label(ax, left + act * scale / 2, y + 0.33, 'activations', C['data'], shown, ha='center', va='bottom', fontsize=11.5)
+        label(ax, left + act * scale / 2, y + 0.33, 'activations' if y == 1 else 'activations, buffers', C['data'], shown, ha='center', va='bottom', fontsize=11.5)
         label(ax, left + act * scale + 40, y, total, C['text'], shown, va='center', fontsize=14)
         label(ax, -50, y, name, C['text'], shown, ha='right', va='center', fontsize=14, linespacing=1.0)
         lim = 'one node holds 640 GB' if y == 1 else 'one H100 holds 80 GB'

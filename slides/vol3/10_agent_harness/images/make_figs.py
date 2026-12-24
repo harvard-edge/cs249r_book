@@ -275,7 +275,7 @@ def late():
         s.line(400, 50, 400, 160, RED, 2.5, dash=True)
         s.text(410, 150, 'deadline: outcome unknown', 20, ROLE['fault'][2], anchor='start')
         s.text(410, 174, 'epoch becomes 8', 20, ROLE['fault'][2], anchor='start')
-        s.text(20, 396, 'The epoch goes up when the harness stops waiting.', 20, GRAY, anchor='start')
+        s.text(20, 396, 'The epoch goes up when the harness gives up.', 20, GRAY, anchor='start')
         s.add(f'<circle cx="730" cy="80" r="11" fill="{GREEN}"/>')
         s.text(886, 52, 'passed, arrives late', 20, ROLE['memory'][2], anchor='end')
         if k >= 2:

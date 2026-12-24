@@ -67,10 +67,10 @@ def therac(name):
         b += lines(xs[1] + 95, y + 40, ['Software', 'check'], 24)
         if hw:
             b.append(box(xs[2], y, 190, 92, RED_F, RED))
-            b += lines(xs[2] + 95, y + 40, ['Turntable', 'microswitch'], 24, '#991B1B', weight='bold')
+            b += lines(xs[2] + 95, y + 40, ['Hardware', 'interlock'], 24, '#991B1B', weight='bold')
         else:
             b.append(box(xs[2], y, 190, 92, 'white', '#94A3B8', dash='8,6'))
-            b += lines(xs[2] + 95, y + 54, ['removed'], 24, '#64748B')
+            b += lines(xs[2] + 95, y + 40, ['no independent', 'interlock'], 24, '#64748B')
         b.append(box(xs[3], y, 190, 92, SLATE_F, SLATE, rx=0))
         b += lines(xs[3] + 95, y + 40, ['Beam', 'fires'], 24)
         for i in range(3):
@@ -457,7 +457,7 @@ ax.set_ylabel('Base speed (m/s)', fontsize=11)
 ax.tick_params(labelsize=10)
 save(fig, 'stop_sto')
 b = []
-ev = [('Another car strikes a pedestrian', SLATE), ('Robotaxi hits her; emergency stop', SLATE), ('Classifier: side collision', AMBER), ('Pullover; lane read as clear', RED), ('Dragged 6.1 m, up to 3.4 m/s', RED)]
+ev = [('Another car strikes a pedestrian', SLATE), ('Robotaxi brakes, hits her, stops', SLATE), ('Classifier: side collision', AMBER), ('Pullover, clearance not verified', RED), ('Dragged 6.1 m, up to 3.4 m/s', RED)]
 b.append(f'<line x1="30" y1="30" x2="30" y2="{30 + 4 * 66}" stroke="{SLATE}" stroke-width="3"/>')
 for i, (lab, col) in enumerate(ev):
     y = 30 + i * 66

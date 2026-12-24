@@ -564,7 +564,7 @@ class Scenarios(Registry):
     Dense100kLayerJacobianFp32 = _optimization_framework.Dense100kLayerJacobianFp32
     ResNet50Fp32AdamBatch64 = _optimization_framework.ResNet50Fp32AdamBatch64
     ResNet50Fp32AdamBatch64HighActivations = _optimization_framework.ResNet50Fp32AdamBatch64HighActivations
-    ResNet50Fp32AdamBatch512 = _optimization_framework.ResNet50Fp32AdamBatch512
+    ResNet50Fp32AdamBatch1024 = _optimization_framework.ResNet50Fp32AdamBatch1024
     Fp32MillionElementTensorAcrossH100Links = _optimization_framework.Fp32MillionElementTensorAcrossH100Links
     ImageNetBatch64HostFeed = _optimization_framework.ImageNetBatch64HostFeed
     MnistTwoLayerTrainingStepOnH100 = _optimization_framework.MnistTwoLayerTrainingStepOnH100

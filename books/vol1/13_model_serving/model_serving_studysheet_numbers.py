@@ -51,15 +51,15 @@ def numbers() -> dict:
     budget = ms(plan.tail_budget)                          # 50 ms queue-plus-GPU p99 subbudget
     peak = plan.peak_rate.to("1/s").magnitude              # 5,000 req/s
     head = plan.headroom                                   # 1.3
-    rho = round(1 - factor * svc / budget, 3)
-    need = round(peak / rho, -1)
-    per_gpu = round(1000 / svc)
+    rho = plan.max_utilization
+    need = plan.required_rate.to("1/s").magnitude
+    per_gpu = plan.service_rate.to("1/s").magnitude
     raw = need / per_gpu
     gpus = math.ceil(raw)
     final = math.ceil(round(gpus * head, 1))
     assert gpus == plan.accelerators and final == plan.accelerators_planned
     n.update(wservice=f"{svc:.2f}", wbudget=c(budget), wpeak=c(peak), wrho=f"{rho:.3f}",
-             wneed=c(need), wpergpu=c(per_gpu), wraw=f"{raw:.1f}", wgpus=c(gpus), whead=f"{head:.1f}",
+             wneed=f"{need:,.1f}", wpergpu=f"{per_gpu:.1f}", wraw=f"{raw:.1f}", wgpus=c(gpus), whead=f"{head:.1f}",
              wheadpct=f"{(head - 1) * 100:.0f}", wheadraw=f"{gpus * head:.1f}", wfinal=c(final),
              wbudgetmult=f"{budget / svc:.1f}")
     # Curve picture: p99 in service times = 4.6/(1-rho); budget line = budget/svc service times

@@ -343,7 +343,7 @@ def staging():
         ax.text(5, store + 1.0, 'store full: 32 GB', fontsize=13, color=INK)
         ax.plot([t_full], [store], 'o', color=RED, ms=9)
         ax.text(t_full + 6, store + 1.0, '216 s', fontsize=14, color=RED, fontweight='bold', ha='left')
-        ax.text(110, 6, 'verifiers stall: +148 MB/s', fontsize=13, color=RED)
+        ax.text(118, 3, 'verifiers stall, dispatch\nunchanged: +148 MB/s', fontsize=13, color=RED)
         if step == 2:
             ax.axhspan(wm, store, color=AMBER_L)
             ax.axhline(wm, color=AMBER, lw=2, ls='--')
@@ -356,7 +356,7 @@ def staging():
         ax.set_xlim(0, 310)
         ax.set_ylim(0, 37)
         ax.set_xlabel('Seconds after the fixture breaks (hypothetical)', fontsize=12)
-        ax.set_ylabel('Reserved staging (GB)', fontsize=12)
+        ax.set_ylabel('Completed records (GB)', fontsize=12)
         ax.tick_params(labelsize=12)
         ax.grid(color=sp.C['grid'], lw=0.6)
         sp.save(fig, HERE / f'staging_step{step}.svg')

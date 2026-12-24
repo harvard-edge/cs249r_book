@@ -38,13 +38,14 @@ def check_dispatch(proposal, registry, records, task):
     recipient = tool.resolve_recipient(proposal.args)  # host-resolved
     if recipient is None:
         return reject("unresolved_recipient")
-    if not task.grant.permits(tool.name, recipient):
+    if not task.grant.permits(tool.name, recipient, proposal.args):  # and named resource
         return reject("outside_task_grant")
     labels = [proposal.invocation_label]  # all selected model inputs
     for name, value in proposal.args.items():
-        label = records.label_of(task.id, value)  # host metadata only
-        if label is None and proposal.model_wrote(name):
-            label = proposal.invocation_label  # inherits all its inputs
+        if proposal.model_wrote(name) and not tool.is_handle(name):
+            label = proposal.invocation_label  # free text inherits all inputs
+        else:
+            label = records.label_of(task.id, value)  # host metadata only
         if label is None:
             return reject("missing_provenance")
         if tool.is_handle(name):
@@ -98,7 +99,7 @@ class Tool:
 
 
 class Grant:
-    def permits(self, tool, recipient):
+    def permits(self, tool, recipient, args):
         return (tool, recipient) in {("package_search", "search_endpoint"),
                                      ("run_tests", "local_test_runner"),
                                      ("record_test_pass", "acceptance_record")}

@@ -84,3 +84,10 @@ def test_a_mistyped_path_changes_no_file(headings, book, capsys):
 def test_no_subcommand_shows_help(headings, book, arguments, ok):
     assert headings(arguments) is ok
     assert page(book, "vol1").read_text() == WRONG
+
+
+def test_accented_letters_belong_to_the_word(headings, book):
+    text = "# Privacy\n\n### Rényi differential privacy\n\nText.\n"
+    page(book, "vol2").write_text(text)
+    assert headings(["check", "--vol2"])
+    assert page(book, "vol2").read_text() == text

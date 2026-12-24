@@ -50,6 +50,8 @@ _COMMENT_SOURCED = {"eff_conv"}  # MEANWELL_DDR240 typical efficiency
 # Configured settings stored on a datasheet-sourced part: the datasheet bounds
 # the range, but the stored value is chosen, so the row says Chosen (2026-09-29).
 _CONFIGURED_SETTINGS = {"t_exposure"}
+# Assumed by the book because the sourced component's sheet does not state it.
+_ESTIMATED_LEAVES = {"t_readout"}
 # Registry aliases: the sheet lists the scenario's name for the same value.
 _ALIASES = {"RM.fieldbus_cycle": "AISLE.t_bus"}
 
@@ -88,6 +90,9 @@ def test_sourced_leaves_carry_the_category_of_their_provenance():
             continue
         if spec.key in _CONFIGURED_SETTINGS:
             assert spec.category == "Chosen", spec.key
+            continue
+        if spec.key in _ESTIMATED_LEAVES:
+            assert spec.category == "Illustrative", spec.key
             continue
         root, *attrs = spec.field.split(".")
         owner = resolve_field(".".join([root, *attrs[:-1]]), RM, AISLE)

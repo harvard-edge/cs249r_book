@@ -46,10 +46,11 @@ def numbers() -> dict:
     t_sub_ep = round(t_ep * keep, 1)                                  # 12.6 s
     t_score = t_ep / 3                                                # forward only: a third of fwd + bwd
     assert abs(cs.score_time().to("s").magnitude / cs.epoch_time.to("s").magnitude - 1 / 3) < 1e-9
-    full_min = E * t_ep / 60
-    sub_min = E * t_sub_ep / 60
-    static_min = sub_min + t_score / 60
-    resc_min = E * t_score / 60
+    full_min = cs.full_time.to("min").magnitude
+    sub_min = cs.subset_time.to("min").magnitude
+    score_min = cs.score_time().to("min").magnitude
+    static_min = sub_min + score_min
+    resc_min = E * score_min
     dyn_min = resc_min + sub_min
     n.update(wepochs=c(E), wkeep=f"{keep * 100:.0f}", wepoch=c(t_ep), wsubep=f"{t_sub_ep:.1f}", wscore=c(t_score),
              wfull=c(full_min), wsub=c(sub_min), wstatic=f"{static_min:.1f}",

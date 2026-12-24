@@ -89,8 +89,7 @@ def numbers() -> dict:
     # ---- Q1: DLRM tables against one H100 (chapter: conclusion-voice-request-trace)
     h100 = Hardware.Cloud.H100
     n.update(dlrmgb=f"{Models.Recommendation.DLRM.model_size.to('GB').magnitude:.0f}",
-             gpugib=f"{h100.memory.capacity.to('GiB').magnitude:.0f}",
-             gpugb=f"{h100.memory.capacity.to('GB').magnitude:.0f}")
+             gpugb=f"{h100.memory.labeled_capacity.to('GB').magnitude:.0f}")
 
     # ---- Q2: composed request critical path (ASSUMED stage times, ms)
     retr, plan, tool_a, tool_b, gen, ver, orch, deadline = 40, 120, 150, 90, 400, 60, 30, 1000

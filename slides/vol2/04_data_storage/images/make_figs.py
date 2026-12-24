@@ -389,7 +389,7 @@ for k in (1, 2):
         s.text(475, 270, 'the replay overwrites the same row:', 20, V['st_text'], 'bold', anchor='start')
         s.text(475, 298, 'the click counts once', 20, V['st_text'], 'bold', anchor='start')
     s.save(out / f'ackgap_step{k}.svg')
-sp.hbars(out / 'egress.svg', [('Store 100 TB for a year', 24000.0 / 1000, 'neutral', '$24,000'), ('Read it 10 times across regions', 90000.0 / 1000, 'danger', '$90,000')], '$', log=False, size=(3.55, 0.8), xlabel='Thousand US dollars')
+sp.hbars(out / 'egress.svg', [('Store 100 TB for a year', 24000.0 / 1000, 'neutral', '$24,000'), ('Read it 10 times across clouds', 90000.0 / 1000, 'danger', '$90,000')], '$', log=False, size=(3.55, 0.8), xlabel='Thousand US dollars')
 ep = np.linspace(0, 20, 200)
 for k in (1, 2):
     fig, ax = plt.subplots(figsize=(3.9, 2.1))

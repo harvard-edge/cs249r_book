@@ -82,7 +82,7 @@ def save_plot(fig, name):
     plt.close(fig)
 
 def chain():
-    boxes = [('tensor\n(a proposal)', NAVY, 'navy', True), ('permission\npath admits', GREEN, 'green', False), ('position and\ncurrent loops', GREEN, 'green', False), ('register\nwrite', GREEN, 'green', False), ('current in\nthe winding', SLATE, 'slate', False), ('torque moves\nmass', SLATE, 'slate', False)]
+    boxes = [('tensor\n(a proposal)', NAVY, 'navy', True), ('permission\npath admits', GREEN, 'green', False), ('position and\ncurrent loops', GREEN, 'green', False), ('register\nwrite', RED, 'red', False), ('current in\nthe winding', SLATE, 'slate', False), ('torque moves\nmass', SLATE, 'slate', False)]
     W, bw, y0, bh = (404, 60, 40, 40)
     gap = (W - 6 * bw) / 5
     for step in (1, 2, 3):
@@ -95,17 +95,18 @@ def chain():
             s.text(x + bw / 2, y0 + 16, label, size=9)
             if i < n - 1:
                 s.line(x + bw + 1, y0 + bh / 2, x + bw + gap - 1, y0 + bh / 2, color=SLATE, arrow=True)
-        xb = 4 * (bw + gap) - gap / 2
+        xb = 3 * (bw + gap) - gap / 2
+        xr = 3 * (bw + gap) + bw / 2
         s.path(f'M2,{y0 - 8} L2,{y0 - 13} L{xb - 6},{y0 - 13} L{xb - 6},{y0 - 8}', color=GREEN, sw=1.1)
-        s.text((xb - 4) / 2, y0 - 18, 'rewriting a command here costs no physical work', size=9, color=GREEN)
+        s.text((xb - 4) / 2, y0 - 18, 'rewriting here costs no physical work', size=9, color=GREEN)
         if step >= 2:
             s.path(f'M{xb + 6},{y0 - 8} L{xb + 6},{y0 - 13} L{W - 2},{y0 - 13} L{W - 2},{y0 - 8}', color=RED, sw=1.1)
-            s.text((xb + W) / 2, y0 - 18, 'changing it here takes work', size=9, color=RED)
+            s.text((xb + W) / 2, y0 - 18, 'from this write on, undoing takes work', size=9, color=RED)
         if step >= 3:
-            s.line(xb, y0 - 6, xb, y0 + bh + 22, color=RED, sw=1.8, dash='4,2')
-            s.text(xb, y0 + bh + 34, 'causal boundary', size=10, color=RED, weight='bold')
-            s.text(xb - 6, y0 + bh + 16, 'digital', size=9, color=GRAY, anchor='end')
-            s.text(xb + 6, y0 + bh + 16, 'physical', size=9, color=GRAY, anchor='start')
+            s.line(xr, y0 + bh + 2, xr, y0 + bh + 22, color=RED, sw=1.8, dash='4,2')
+            s.text(xr, y0 + bh + 34, 'causal boundary', size=10, color=RED, weight='bold')
+            s.text(xr - 8, y0 + bh + 16, 'digital', size=9, color=GRAY, anchor='end')
+            s.text(xr + 8, y0 + bh + 16, 'physical', size=9, color=GRAY, anchor='start')
         s.save(f'chain_step{step}')
 
 def recovery():

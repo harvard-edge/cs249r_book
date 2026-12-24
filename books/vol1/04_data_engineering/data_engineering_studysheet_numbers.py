@@ -53,7 +53,7 @@ def numbers() -> dict:
     assert abs(fpr - fw.budget / win) < 1e-15
     ev = SC.KeywordSpotterFalseWakeEvidence
     hrs = ev.exposure_needed.to("hour").magnitude                # ~ 3 / (1 per 720 h)
-    mant, ex = f"{fpr:.1e}".split("e")
+    mant, ex = f"{fpr:.2e}".split("e")
     n.update(fwbudgetword=fmt_word(fw.budget).capitalize(), fwbudget=c(fw.budget),
              fwwindowword=fmt_word(fw.window.to("second").magnitude) + "-second")
     n.update(fwwin=c(win), fwfpr=f"{mant}\\times 10^{{{int(ex)}}}", fwhours=c(round(hrs, -1)),

@@ -18,13 +18,15 @@ concept_map:
     - Speculative decoding
     - Serving architecture spectrum
     - Multi-model residency and isolation
+    - Inference server architecture and serialization
+    - Request pipelining and accelerator duty cycle
   claims:
     Serving inverts training: Once a model answers live requests the objective flips from long-run throughput to
       per-request latency at an SLO percentile, batch-one execution exposes weight traffic and launch overhead,
       and the machine target shifts from maximum utilization to headroom.
-    Latency budget: End-to-end latency is a zero-sum budget spent serially on ingress, deserialization, preprocessing,
-      transfer, queueing, inference, postprocessing, and egress and met at a stated quantile, so a faster model
-      yields far less end-to-end gain when host stages dominate.
+    Latency budget: 'End-to-end latency is a zero-sum budget spent serially on ingress, deserialization, preprocessing,
+      queueing, transfer, inference, postprocessing, and egress, so faster inference yields limited
+      end-to-end gains when host stages dominate.'
     Queueing sets headroom: Little's law gives mean concurrency in steady state, the M/M/1 model illustrates why tail latency
       requires spare capacity, and admission control or graceful degradation can protect admitted requests
       on an overloaded node.
@@ -42,12 +44,11 @@ concept_map:
     Cold start and model loading: A new replica pays weight transfer, context creation, graph compilation, allocation,
       and warmup before its first useful request, so autoscaled capacity arrives late, and precompiled engines,
       memory-mapped formats, and warm pools shorten it.
-    Runtime and precision selection: Runtime choice depends on the target platform and supported operations. In the image benchmark,
-      reducing dispatch overhead helps at batch one, while lower precision matters more at large batch
-      and INT8 calibration depends on the quantization scheme.
-    Host-path optimization: Between socket and silicon a request crosses graph-to-kernel, host-to-accelerator, CPU,
-      and storage boundaries, and timeline profiling locates which one limits the request (idle bubbles, launch trains, synchronous
-      copies, OS noise).
+    Runtime and precision selection: 'Runtime selection depends on platform and operator support, and the ResNet-50 profile shows that
+      reducing dispatch overhead drives most batch-one gains while lower precision offers greater
+      large-batch throughput potential and requires scheme-specific preparation.'
+    Host-path optimization: 'Timeline profiling locates stalls at the graph-to-kernel, host-to-accelerator, and CPU execution
+      boundaries of a warmed node, while the storage boundary governs replica startup.'
     Serving economics: Cost per inference is allocated hourly cost over completed inferences that meet the SLO,
       so the cheapest hardware at saturation wins only above a breakeven sustained load and capacity is sized from
       SLO-qualified throughput.
@@ -59,6 +60,11 @@ concept_map:
     Multi-model residency and isolation: Multi-instance GPU partitioning reduces interference between resident models, and meeting each latency
       SLO still depends on scheduling, load, and partition size, with on-demand PCIe swaps at risk of exceeding
       tight deadlines.
+    Inference server architecture and serialization: 'Inference servers separate asynchronous network handling from accelerator scheduling through queues
+      and dynamic batching, while transport protocols and serialization formats determine how much latency
+      and CPU capacity ingress consumes.'
+    Request pipelining and accelerator duty cycle: 'Request pipelining overlaps host preprocessing with accelerator execution to raise duty cycle and
+      steady-state throughput, which the slowest pipeline stage ultimately limits.'
   previews:
     - concept: Safe release and tested rollback
       owner: 14_ml_ops
@@ -188,8 +194,8 @@ concept_map:
       links:
         - relationship: rel.batching.tail-latency
           context: Compared with immediate dispatch, early arrivals wait for the batch to fill. Under load, higher throughput can shorten the queue enough to offset that wait.
-          section: sec-model-serving-batching-tax
-          quote: forces earlier arrivals to sit idle while waiting for subsequent requests to appear.
+          section: sec-model-serving-batching-helps-f1dc
+          quote: "An early arrival can spend nearly the full window waiting, so a percentile deadline requires a separate calculation."
         - relationship: rel.dynamic-batching.tail-latency
           context: Compared with waiting for a full batch, a timeout can let an undersized batch proceed during a lull.
           section: sec-model-serving-static-vs-dynamic-batching-fd0a
@@ -420,9 +426,8 @@ concept_map:
       conditions: Requests wait for a size or timeout trigger; synchronized inputs may arrive together.
       status: draft
       evidence:
-        section: sec-model-serving-batching-tax
-        quote: The throughput gains demonstrated in @tbl-model-serving-batching-throughput-tradeoff incur
-          a deliberate systems cost.
+        section: sec-model-serving-throughput-maximization-strategy-27f5
+        quote: "The batching sweep (@tbl-model-serving-batching-throughput-tradeoff) uses their full precision."
     - id: vol1.serving.relation-9
       source: vol1.serving.batching
       target: vol1.hardware.intensity
@@ -431,9 +436,8 @@ concept_map:
       conditions: Requests reuse a common weight stream; other operand traffic may remain per request.
       status: draft
       evidence:
-        section: sec-model-serving-batching-tax
-        quote: The throughput gains demonstrated in @tbl-model-serving-batching-throughput-tradeoff incur
-          a deliberate systems cost.
+        section: sec-model-serving-throughput-maximization-strategy-27f5
+        quote: "The batching sweep (@tbl-model-serving-batching-throughput-tradeoff) uses their full precision."
     - id: vol1.serving.relation-16
       source: vol1.serving.batching
       target: vol1.serving.bytes
@@ -444,9 +448,8 @@ concept_map:
         same way.
       status: draft
       evidence:
-        section: sec-model-serving-batching-tax
-        quote: The throughput gains demonstrated in @tbl-model-serving-batching-throughput-tradeoff incur
-          a deliberate systems cost.
+        section: sec-model-serving-throughput-maximization-strategy-27f5
+        quote: "The batching sweep (@tbl-model-serving-batching-throughput-tradeoff) uses their full precision."
     - id: vol1.serving.llm-relation-0
       source: vol1.serving.concurrency
       target: vol1.serving.kv
@@ -711,9 +714,9 @@ concept_map:
           machine target shifts from maximum utilization to headroom.
       - chapter: 13_model_serving
         concept: Latency budget
-        quote: End-to-end latency is a zero-sum budget spent serially on ingress, deserialization, preprocessing,
-          transfer, queueing, inference, postprocessing, and egress and met at a stated quantile, so a faster
-          model yields far less end-to-end gain when host stages dominate.
+        quote: 'End-to-end latency is a zero-sum budget spent serially on ingress, deserialization,
+          preprocessing, queueing, transfer, inference, postprocessing, and egress, so faster inference
+          yields limited end-to-end gains when host stages dominate.'
     - source: Latency budget
       predicate: can include runtime cost from
       target:
@@ -725,9 +728,9 @@ concept_map:
       evidence:
       - chapter: 13_model_serving
         concept: Latency budget
-        quote: End-to-end latency is a zero-sum budget spent serially on ingress, deserialization, preprocessing,
-          transfer, queueing, inference, postprocessing, and egress and met at a stated quantile, so a faster
-          model yields far less end-to-end gain when host stages dominate.
+        quote: 'End-to-end latency is a zero-sum budget spent serially on ingress, deserialization,
+          preprocessing, queueing, transfer, inference, postprocessing, and egress, so faster inference
+          yields limited end-to-end gains when host stages dominate.'
       - chapter: 07_frameworks
         concept: Dispatch overhead law
         quote: Each eagerly dispatched operation pays a fixed host cost of microseconds, so a workload of many

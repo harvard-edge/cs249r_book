@@ -18,16 +18,16 @@ experimental obligations:
 
 | Chapter section | Claim to investigate | Lab evidence |
 |---|---|---|
-| Data-Centric Paradigm Shift; ML vs. Traditional Software | Learned behavior can fail with unchanged code and model weights. | Fixed-model quality under two population mixes. |
+| From Code-Defined Logic to Data-Defined Behavior; Silent Degradation in ML Systems | Learned behavior can fail with unchanged code and model weights. | Fixed-model quality under two population mixes. |
 | Defining ML Systems | Diagnosis separates data, algorithm, and machine causes; relaxing a suspected constraint tests the hypothesis. | A controlled change with before/after outcomes. |
 | Iron Law of ML Systems | Sequential execution time includes movement, computation, and overhead; improving one component does not proportionally improve the whole. | Component time bars and end-to-end speedup. |
 | Return on compute | Additional model quality must justify additional resource cost. | Candidate quality alongside memory, time, and energy requirements. |
-| Deployment context shapes the lifecycle | The operating envelope changes which design is acceptable. | A feasible choice, a failed alternative, and an explicit requirement. |
-| Engineering across the ML lifecycle | Deployment produces evidence that can invalidate an earlier decision. | A changed-condition experiment and a reevaluation trigger. |
+| AI Engineering as a Discipline | The operating envelope changes which design is acceptable. | A feasible choice, a failed alternative, and an explicit requirement. |
+| AI Engineering as a Discipline | Deployment produces evidence that can invalidate an earlier decision. | A changed-condition experiment and a reevaluation trigger. |
 
 The historical narrative and the bitter lesson motivate the scaling question in
-Part C. Students do not need a separate history exercise. The five pillars guide
-the final judgment; they are not five extra dashboards.
+Part C. Students do not need a separate history exercise. The dual mandate guides
+the final judgment: can the predictions be trusted, and can the machine deliver them within its limits?
 
 ## Student sequence
 

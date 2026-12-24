@@ -88,9 +88,11 @@ for k in (1, 2):
 
 def train_memory(path, k):
     w = 102.228128
-    lo, hi = (8.408912512, 12.40891251)
-    a_lo, a_hi = (64.0, 96.0)
-    rows = [('ResNet-50 weights', w, w, 'memory', '102.2 MB'), ('Training, batch 64', lo * 1000.0, hi * 1000.0, 'compute', '8.4–12.4 GB in all'), ('Saved activations,\nbatch 512', a_lo * 1000.0, a_hi * 1000.0, 'danger', '64–96 GB')]
+    saved = (5.0, 6.0)
+    lo, hi = (a + 4 * w / 1000.0 for a in saved)
+    large_batch = 1024
+    a_lo, a_hi = (a * large_batch / 64 for a in saved)
+    rows = [('ResNet-50 weights', w, w, 'memory', '102.2 MB'), ('Training, batch 64', lo * 1000.0, hi * 1000.0, 'compute', f'{lo:.1f}–{hi:.1f} GB in all'), (f'Saved activations,\nbatch {large_batch:,}', a_lo * 1000.0, a_hi * 1000.0, 'danger', f'{a_lo:g}–{a_hi:g} GB')]
     fig, ax = plt.subplots(figsize=sp.SIZE)
     n = len(rows)
     for i, (label, lo, hi, ck, text) in enumerate(rows):

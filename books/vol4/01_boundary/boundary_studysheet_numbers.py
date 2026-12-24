@@ -47,6 +47,7 @@ def numbers() -> dict:
     # ---- Front rates of the five-level picture (chapter: LocatorRates)
     n.update(intenthz=fx(robot.intent_rate.to("Hz").magnitude, 0),
              stephz=fx((1 / robot.chunk_step).to("Hz").magnitude, 0),
+             chunkhz=fx((1 / robot.chunk_period).to("Hz").magnitude, 0),
              tickkhz=fx(robot.permission_rate.to("kHz").magnitude, 0))
 
     # ---- Worked example: the elementary stop at the drive limit (Scenarios.WarehouseAisleStopAtDriveLimit)

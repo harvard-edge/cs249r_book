@@ -323,6 +323,8 @@ def fsm():
             b.append(text(fx + W + 14, fy + 60, 'timeout, bad state', 20, RED, anchor='start'))
             b.append(f'<path d="M{fx},{fy + H / 2} C{150},{fy + H / 2} {50},{fy + 10} {50},{74 + H + 4}" fill="none" stroke="{SLATE}" stroke-width="2.5" stroke-dasharray="7,5" marker-end="url(#ah)"/>')
             b.append(text(140, fy + H / 2 + 48, 'reset from rest only', 20, SLATE))
+            b.append(f'<path d="M{fx + W - 26},{fy + H + 2} V368 Q{fx + W - 26},376 {fx + W - 18},376 H656 Q664,376 664,368 V204 Q664,196 672,192 L736,{74 + H + 5}" fill="none" stroke="{SLATE}" stroke-width="2.5" stroke-dasharray="7,5" marker-end="url(#ah)"/>')
+            b.append(text(552, 364, 'reset, then handshake', 20, SLATE))
         if step >= 3:
             b += node('PROTECTIVE')
             px, py = pos['PROTECTIVE']
@@ -480,8 +482,8 @@ def channels():
         else:
             b.append(box(X(0), 238, X(t_in) - X(0), 46, GREEN_F, GREEN, rx=3))
             b.append(text((X(0) + X(t_in)) / 2, 269, 'ARM: MAN   |   BASE: AUTO, MOVING', 23, '#047857', weight='bold'))
-            b.append(text(x0, 326, "Announce every channel's owner, or commit the untransferred", 23, '#047857', anchor='start', weight='bold'))
-            b.append(text(x0, 356, 'channel into a certified hold with the brake on.', 23, '#047857', anchor='start', weight='bold'))
+            b.append(text(x0, 326, "Announce every channel's owner. An unlisted channel loses", 23, '#047857', anchor='start', weight='bold'))
+            b.append(text(x0, 356, 'its policy rights: the base brakes to rest, then holds.', 23, '#047857', anchor='start', weight='bold'))
         svg(f'channels_step{step}', 900, 370, b)
 
 def lh2904():

@@ -419,7 +419,7 @@ def resume():
             if i < 4:
                 s.arrow(x + w + 1, 95, x + w + gap - 1, 95, 'gray')
         cx = [8 + i * (w + gap) + w / 2 for i in range(5)]
-        notes = [('replica lags:', 'say unavailable'), ('after fencing,', 'verify the tail'), ('no model call,', 'no tool call'), ('probe by id,', 'retry only if safe'), ('recheck limits,', 'then prefill')]
+        notes = [('tail unknown:', 'say unavailable'), ('after fencing,', 'verify the tail'), ('no model call,', 'no tool call'), ('probe by id,', 'retry only if safe'), ('recheck limits,', 'then prefill')]
         for i, (a, b) in enumerate(notes):
             if i < show[k]:
                 s.text(cx[i], 200, a, 22, GRAY)

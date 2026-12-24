@@ -227,17 +227,17 @@ for k in (1, 2, 3):
     a2.set_xticklabels(['CPU', 'Acc.'], fontsize=10)
     a2.set_title('End to end', fontsize=11.5, fontweight='bold', alpha=al2)
     al3 = 1.0 if k >= 3 else 0.0
-    ev_ = [1.8, 1.0]
+    ev_ = [9.0, 5.0]
     a3.bar([0, 1], ev_, color=[C['data'], C['compute']], width=0.62, alpha=al3)
-    for x, v in zip([0, 1], ['1.8', '1']):
-        a3.text(x, ev_[x] + 0.06, v, ha='center', fontsize=10.5, fontweight='bold', alpha=al3)
-    a3.set_ylim(0, 2.5)
+    for x, v in zip([0, 1], ['9', '5']):
+        a3.text(x, ev_[x] + 0.3, v, ha='center', fontsize=10.5, fontweight='bold', alpha=al3)
+    a3.set_ylim(0, 12.5)
     a3.set_xlim(-0.6, 1.6)
     a2.set_xlim(-0.7, 1.6)
     a3.set_xticks([0, 1])
     a3.set_xticklabels(['CPU', 'Acc.'], fontsize=10)
     a3.set_title('Energy (mJ)', fontsize=11.5, fontweight='bold', alpha=al3)
-    a3.set_yticks([0, 1, 2])
+    a3.set_yticks([0, 5, 10])
     tag(a1, 'Illustrative (Lighthouse 12.2)', (0.0, -0.33))
     sp.save(fig, out / f'waterfall_step{k}.svg')
 lee_rows = [dict(label='iPhone Xs, TFLite GPU', value=2.3, color='compute', text='2.3 ms', step=1), dict(label='iPhone Xs, Metal (MPSCNN)', value=4.1, color='compute', text='4.1 ms', step=1), dict(label='iPhone Xs, Core ML', value=7.1, color='compute', text='7.1 ms  (3.1×)', step=1), dict(label='Pixel 3, TFLite GPU', value=12.5, color='memory', text='12.5 ms', step=2), dict(label='Pixel 3, TFLite CPU', value=51.7, color='memory', text='51.7 ms  (4.1×)', step=2)]

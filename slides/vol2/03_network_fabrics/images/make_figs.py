@@ -628,7 +628,7 @@ ax.set_xlabel('Message size')
 ax.set_ylabel('Bus bandwidth (GB/s)')
 ax.grid(axis='y', color=C['grid'], lw=0.6)
 sp.save(fig, out / 'nccl_busbw.svg')
-steps = [('1  Utilization vs. timeline', 'nvidia-smi'), ('2  Collective log', 'NCCL_DEBUG=INFO'), ('3  Pairwise RDMA test', 'ib_write_bw'), ('4  Pause, ECN counters', 'switch'), ('5  Symbol errors, CRC', 'port')]
+steps = [('1  Utilization vs. timeline', 'nvidia-smi'), ('2  Collective log', 'NCCL_DEBUG=INFO'), ('3  Pairwise RDMA test', 'ib_write_bw'), ('4  IB credit waits or PFC, ECN', 'switch'), ('5  Link rate, lanes, errors', 'port')]
 b = []
 for i, (title, tool) in enumerate(steps):
     y = 4 + i * 74
