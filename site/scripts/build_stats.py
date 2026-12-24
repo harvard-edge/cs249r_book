@@ -57,6 +57,19 @@ PLUS_STYLE = {"merged_prs", "subscribers"}
 
 GA4_METRICS = ("readers", "countries", "readers_monthly")
 
+# Screen sizes that automated browsers report and readers almost never do. On
+# 2026-11-04 one burst of headless Chrome at 800x600 added 501,685 users in a
+# day. Of the 50 most common sizes from 2023-01-01 to 2026-12-23, these six
+# averaged one second or less of reading per user, and every other size averaged
+# at least eight. Engaged sessions cannot separate them: 22% of the burst's
+# sessions counted as engaged. Judge a new size by the same test before adding it.
+BOT_SCREEN_SIZES = ("800x600", "600x800", "1080x600", "1280x1200", "1400x900", "2560x1600")
+
+# Names the counting rule behind the reader figures. Change it whenever the rule
+# changes, so the drop check restarts from the first reading under the new rule
+# instead of treating the correction as lost readers.
+READER_RULE = "bot-screens-1"
+
 # When set, the figures currently on the live page are read back and used as the
 # fallback and comparison evidence. The scheduled refresh publishes stats.json without
 # committing its cache, so the committed file can be days behind what the site
@@ -138,6 +151,16 @@ def seed_from_published(values: dict, source: dict, published: dict) -> None:
         if live is not None:
             values[key] = live
             source[key] = "published"
+    # The rule travels with the figures it produced. Older published files have
+    # none, and must not inherit one from this checkout's cache.
+    if published_count(published.get("readers")) is not None:
+        rule = published.get("diag_reader_rule")
+        if isinstance(rule, str) and rule:
+            values["diag_reader_rule"] = rule
+            source["diag_reader_rule"] = "published"
+        else:
+            values.pop("diag_reader_rule", None)
+            source.pop("diag_reader_rule", None)
     last_success = published.get("diag_ga4_last_success")
     if isinstance(last_success, str) and last_success:
         values["diag_ga4_last_success"] = last_success
@@ -352,7 +375,7 @@ def fetch_ga4() -> dict:
     try:
         from google.analytics.data_v1beta import BetaAnalyticsDataClient
         from google.analytics.data_v1beta.types import (
-            DateRange, Dimension, Metric, RunReportRequest,
+            DateRange, Dimension, Filter, FilterExpression, Metric, RunReportRequest,
         )
     except ImportError:
         warn("google-analytics-data not installed; keeping cached readership numbers")
@@ -386,12 +409,16 @@ def fetch_ga4() -> dict:
 
     try:
         client = BetaAnalyticsDataClient()
+        without_bots = FilterExpression(not_expression=FilterExpression(filter=Filter(
+            field_name="screenResolution",
+            in_list_filter=Filter.InListFilter(values=list(BOT_SCREEN_SIZES)))))
 
         def run(ranges, dims=(), mets=("totalUsers",), limit=1):
             return client.run_report(RunReportRequest(
                 property=prop, date_ranges=ranges,
                 dimensions=[Dimension(name=d) for d in dims],
                 metrics=[Metric(name=m) for m in mets],
+                dimension_filter=without_bots,
                 limit=limit,
             ))
 
@@ -588,6 +615,9 @@ def main() -> int:
         reference = prior_readers if count_value(prior_readers) else 0
     streak = previous.get("diag_readers_drop_streak")
     streak = streak if count_value(streak) else 0
+    if complete and previous.get("diag_reader_rule") != READER_RULE:
+        reference, streak = 0, 0
+        record("diag_reader_rule", READER_RULE, "derived")
     if complete:
         fresh = ga4["readers"]
         if reference and fresh * 100 < reference * (100 - READER_DROP_PERCENT):

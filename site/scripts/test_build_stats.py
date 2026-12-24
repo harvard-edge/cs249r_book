@@ -10,6 +10,10 @@ from types import SimpleNamespace
 import pytest
 
 
+class ConstructedFilter(dict):
+    InListFilter = dict
+
+
 @pytest.fixture
 def harness(tmp_path, monkeypatch):
     spec = importlib.util.spec_from_file_location("stats_under_test", Path(__file__).with_name("build_stats.py"))
@@ -23,7 +27,8 @@ def harness(tmp_path, monkeypatch):
     state = SimpleNamespace(
         stats=stats,
         report={"readers": 1000, "countries": 211, "readers_monthly": 100},
-        published={"readers": "1,000", "countries": "212", "readers_monthly": "100"},
+        published={"readers": "1,000", "countries": "212", "readers_monthly": "100",
+                   "diag_reader_rule": stats.READER_RULE},
     )
     for key in ("GOOGLE_APPLICATION_CREDENTIALS", "GA4_SERVICE_ACCOUNT_JSON", "REQUIRE_GA4"):
         monkeypatch.delenv(key, raising=False)
@@ -256,6 +261,7 @@ def test_ga4_query_failure_is_reported_without_network_or_secret_access(harness,
     monkeypatch.setitem(sys.modules, "google.analytics.data_v1beta", SimpleNamespace(BetaAnalyticsDataClient=FailingClient))
     monkeypatch.setitem(sys.modules, "google.analytics.data_v1beta.types", SimpleNamespace(
         DateRange=lambda **kw: kw, Dimension=lambda **kw: kw,
+        Filter=ConstructedFilter, FilterExpression=lambda **kw: kw,
         Metric=lambda **kw: kw, RunReportRequest=lambda **kw: kw))
     assert original.fetch_ga4() == {}
     assert any("GA4 query failed" in message for message in original.warnings)
@@ -292,6 +298,9 @@ def test_monthly_readers_are_the_median_of_three_windows(harness, monkeypatch, w
 
     class Client:
         def run_report(self, request):
+            excluded = request["dimension_filter"]["not_expression"]["filter"]
+            assert excluded["field_name"] == "screenResolution"
+            assert excluded["in_list_filter"]["values"] == list(module.BOT_SCREEN_SIZES)
             users = by_start.get(request["date_ranges"][0]["start_date"], 1000)
             rows = [] if users is None else [SimpleNamespace(
                 metric_values=[SimpleNamespace(value=str(users))],
@@ -301,7 +310,31 @@ def test_monthly_readers_are_the_median_of_three_windows(harness, monkeypatch, w
     monkeypatch.setitem(sys.modules, "google.analytics.data_v1beta", SimpleNamespace(BetaAnalyticsDataClient=Client))
     monkeypatch.setitem(sys.modules, "google.analytics.data_v1beta.types", SimpleNamespace(
         DateRange=lambda **kw: kw, Dimension=lambda **kw: kw,
+        Filter=ConstructedFilter, FilterExpression=lambda **kw: kw,
         Metric=lambda **kw: kw, RunReportRequest=lambda **kw: kw))
     result = module.fetch_ga4()
     assert result["readers"] == 1000
     assert result.get("readers_monthly") == expected
+
+
+def test_new_counting_rule_restarts_the_drop_check_once(harness):
+    del harness.published["diag_reader_rule"]
+    harness.published.update(diag_readers_reference="1,000", diag_readers_drop_streak="7")
+    harness.report["readers"] = 360
+    result, cache = harness.run()
+    assert result == 0
+    assert cache["values"]["readers"] == cache["values"]["diag_readers_reference"] == 360
+    assert cache["values"]["diag_readers_drop_streak"] == 0
+
+    harness.report["readers"] = 300
+    result, cache = harness.run()
+    assert cache["values"]["diag_readers_reference"] == 360
+    assert cache["values"]["diag_readers_drop_streak"] == 1
+
+
+def test_failed_report_does_not_claim_the_new_counting_rule(harness):
+    del harness.published["diag_reader_rule"]
+    harness.report = {}
+    _, cache = harness.run()
+    assert cache["values"]["readers"] == 1000
+    assert "diag_reader_rule" not in cache["values"]
