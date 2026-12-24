@@ -66,7 +66,7 @@
       },
       {
         label: 'Zero-copy transpose swaps strides [3, 1] → [1, 3]',
-        description: 'Calling .transpose() on the row-major tensor changes metadata to shape (3, 2) and strides [1, 3] without copying a single element: transposed index (2, 1) resolves to 2×1 + 1×3 = offset 5 (value 6).',
+        description: 'Taking .T of the row-major tensor returns a view with shape (3, 2) and strides [1, 3] without copying a single element: transposed index (2, 1) resolves to 2×1 + 1×3 = offset 5 (value 6). Reading this view row by row, however, visits memory out of sequence; .contiguous() would copy the elements into sequential order.',
         mode: 'transpose',
         evidence: { shape: [3, 2], transposedStrides: [1, 3], copiedElements: 0 }
       }
@@ -135,20 +135,33 @@
           drawRect(rb, '#CB202D', 'rgba(203,32,45,0.10)'),
           drawRect(cb, '#008F45', 'rgba(0,143,69,0.10)')
         );
-        const lc = center(lb);
-        const rc = center(rb);
-        const cc = center(cb);
-        const sx = (s.j === 2 ? lb[0] + lb[2] + 1.8 : lc[0]).toFixed(1);
-        const syR = (s.j === 2 ? lc[1] : (s.i === 0 ? lb[1] + lb[3] + 1.8 : lb[1] - 1.8)).toFixed(1);
-        const syC = (s.j === 2 ? lc[1] : lb[1] + lb[3] + 1.8).toFixed(1);
+        const [lx, ly] = center(lb);
+        const [rx] = center(rb);
+        const [cx] = center(cb);
+        const gapY = (logBox(0, 0)[1] + lb[3] + logBox(1, 0)[1]) / 2;
+        // Bend in the open space between the tensor and the two memory strips.
+        const connect = (start, exitY, laneY, targetX, targetY) =>
+          `${start} H 144 C 172 ${exitY}, 178 ${laneY}, 206 ${laneY} H ${targetX} V ${targetY}`;
+        let rowPath, colPath;
+        if (s.i === 0) {
+          // Pass below the tensor and column headings, which end at y=10.24 and 66.32.
+          rowPath = connect(`M ${lx} ${lb[1]} V 12.5`, 12.5, 5, rx, rb[1]);
+          colPath = connect(`M ${lx} ${lb[1] + lb[3]} V ${gapY}`, gapY, 68.6, cx, cb[1]);
+        } else if (s.j === 0) {
+          rowPath = connect(`M ${lx} ${lb[1]} V ${gapY}`, gapY, 11.8, rx, rb[1]);
+          colPath = connect(`M ${lx} ${lb[1] + lb[3]} V 84`, 84, 60, cx, cb[1]);
+        } else {
+          rowPath = connect(`M ${lb[0] + lb[2]} ${ly - 4}`, ly - 4, -1.5, rx, rb[1]);
+          colPath = connect(`M ${lb[0] + lb[2]} ${ly + 4}`, ly + 4, 53, cx, cb[1]);
+        }
         dynamic.append(
-          svgNode('path', { d: `M ${sx} ${syR} C 185 48, ${rc[0].toFixed(1)} 51, ${rc[0].toFixed(1)} ${(rb[1] + rb[3] + 2.2).toFixed(1)}`, fill: 'none', stroke: '#CB202D', 'stroke-width': 1.8, 'stroke-dasharray': '4 2.5' }),
-          svgNode('path', { d: `M ${sx} ${syC} C 185 101, ${cc[0].toFixed(1)} 104, ${cc[0].toFixed(1)} ${(cb[1] + cb[3] + 2.2).toFixed(1)}`, fill: 'none', stroke: '#008F45', 'stroke-width': 1.8, 'stroke-dasharray': '4 2.5' })
+          svgNode('path', { d: rowPath, fill: 'none', stroke: '#CB202D', 'stroke-width': 1.8, 'stroke-dasharray': '4 2.5' }),
+          svgNode('path', { d: colPath, fill: 'none', stroke: '#008F45', 'stroke-width': 1.8, 'stroke-dasharray': '4 2.5' })
         );
         focusBox.setAttribute('x', '0');
-        focusBox.setAttribute('y', '12');
+        focusBox.setAttribute('y', '-3');
         focusBox.setAttribute('width', '426');
-        focusBox.setAttribute('height', '92');
+        focusBox.setAttribute('height', '107');
         status.textContent = `Index (${s.i}, ${s.j}) = ${s.val}: row-major offset ${s.rOff} vs column-major offset ${s.cOff}.`;
         cards.logical.b.textContent = `shape (2, 3) · query (${s.i}, ${s.j}) = ${s.val}`;
         cards.row.b.textContent = `${s.i}×3 + ${s.j}×1 = offset ${s.rOff}`;
@@ -158,15 +171,15 @@
         [0, 1, 2].forEach(k => dynamic.append(drawRect(rowBox(k), '#008F45', 'rgba(0,143,69,0.12)')));
         [0, 2, 4].forEach(k => dynamic.append(drawRect(colBox(k), '#CB202D', 'rgba(203,32,45,0.10)', '3.5 2')));
         dynamic.append(
-          svgNode('path', { d: 'M 254 41.5 H 316', fill: 'none', stroke: '#008F45', 'stroke-width': 2.2 }),
-          svgNode('text', { x: 285, y: 51.5, 'text-anchor': 'middle', 'font-family': 'system-ui, sans-serif', 'font-size': 7.5, 'font-weight': '700', fill: '#008F45' }, 'contiguous (+1)'),
-          svgNode('path', { d: 'M 254 97.5 Q 285 108 316 97.5 Q 347 108 378 97.5', fill: 'none', stroke: '#CB202D', 'stroke-width': 2, 'stroke-dasharray': '3 2' }),
-          svgNode('text', { x: 316, y: 115, 'text-anchor': 'middle', 'font-family': 'system-ui, sans-serif', 'font-size': 7.5, 'font-weight': '700', fill: '#CB202D' }, 'stride +2 jumps')
+          svgNode('path', { d: 'M 254 52 H 316', fill: 'none', stroke: '#008F45', 'stroke-width': 2.2 }),
+          svgNode('text', { x: 245, y: 54.5, 'text-anchor': 'end', 'font-family': 'system-ui, sans-serif', 'font-size': 7.5, 'font-weight': '700', fill: '#008F45' }, 'contiguous (+1)'),
+          svgNode('path', { d: 'M 254 106.5 Q 285 117 316 106.5 Q 347 117 378 106.5', fill: 'none', stroke: '#CB202D', 'stroke-width': 2, 'stroke-dasharray': '3 2' }),
+          svgNode('text', { x: 316, y: 122, 'text-anchor': 'middle', 'font-family': 'system-ui, sans-serif', 'font-size': 7.5, 'font-weight': '700', fill: '#CB202D' }, 'stride +2 jumps')
         );
-        focusBox.setAttribute('x', '234');
+        focusBox.setAttribute('x', '170');
         focusBox.setAttribute('y', '12');
-        focusBox.setAttribute('width', '192');
-        focusBox.setAttribute('height', '108');
+        focusBox.setAttribute('width', '256');
+        focusBox.setAttribute('height', '114');
         status.textContent = 'Row 0 traversal [1, 2, 3]: unit-stride contiguous in row-major ([0, 1, 2]), strided (+2) in column-major ([0, 2, 4]).';
         cards.logical.b.textContent = 'row 0 scan: (0,0) → (0,1) → (0,2)';
         cards.row.b.textContent = 'offsets [0, 1, 2] · contiguous, unit stride +1';
@@ -176,15 +189,15 @@
         [1, 4].forEach(k => dynamic.append(drawRect(rowBox(k), '#CB202D', 'rgba(203,32,45,0.10)', '3.5 2')));
         [2, 3].forEach(k => dynamic.append(drawRect(colBox(k), '#008F45', 'rgba(0,143,69,0.12)')));
         dynamic.append(
-          svgNode('path', { d: 'M 285 41.5 Q 331.5 53 378 41.5', fill: 'none', stroke: '#CB202D', 'stroke-width': 2, 'stroke-dasharray': '3 2' }),
-          svgNode('text', { x: 331.5, y: 54.5, 'text-anchor': 'middle', 'font-family': 'system-ui, sans-serif', 'font-size': 7.5, 'font-weight': '700', fill: '#CB202D' }, 'stride +3 jump'),
-          svgNode('path', { d: 'M 316 97.5 H 347', fill: 'none', stroke: '#008F45', 'stroke-width': 2.2 }),
-          svgNode('text', { x: 331.5, y: 108, 'text-anchor': 'middle', 'font-family': 'system-ui, sans-serif', 'font-size': 7.5, 'font-weight': '700', fill: '#008F45' }, 'contiguous (+1)')
+          svgNode('path', { d: 'M 285 49.5 Q 331.5 61 378 49.5', fill: 'none', stroke: '#CB202D', 'stroke-width': 2, 'stroke-dasharray': '3 2' }),
+          svgNode('text', { x: 276, y: 54.5, 'text-anchor': 'end', 'font-family': 'system-ui, sans-serif', 'font-size': 7.5, 'font-weight': '700', fill: '#CB202D' }, 'stride +3 jump'),
+          svgNode('path', { d: 'M 316 106.5 H 347', fill: 'none', stroke: '#008F45', 'stroke-width': 2.2 }),
+          svgNode('text', { x: 331.5, y: 117, 'text-anchor': 'middle', 'font-family': 'system-ui, sans-serif', 'font-size': 7.5, 'font-weight': '700', fill: '#008F45' }, 'contiguous (+1)')
         );
-        focusBox.setAttribute('x', '234');
+        focusBox.setAttribute('x', '170');
         focusBox.setAttribute('y', '12');
-        focusBox.setAttribute('width', '192');
-        focusBox.setAttribute('height', '104');
+        focusBox.setAttribute('width', '256');
+        focusBox.setAttribute('height', '114');
         status.textContent = 'Column 1 traversal [2, 5]: stride +3 jump in row-major ([1, 4]), unit-stride contiguous in column-major ([2, 3]).';
         cards.logical.b.textContent = 'col 1 scan: (0,1) → (1,1)';
         cards.row.b.textContent = 'offsets [1, 4] · stride +3 jump';
@@ -192,13 +205,13 @@
       } else if (s.mode === 'transpose') {
         dynamic.append(
           svgNode('rect', { x: 236.5, y: 13.5, width: 190, height: 26.2, rx: 3, fill: 'none', stroke: '#7E317B', 'stroke-width': 2.6 }),
-          svgNode('rect', { x: 236.5, y: 41.4, width: 190, height: 16, rx: 3.5, fill: '#EFE0EF', stroke: '#7E317B', 'stroke-width': 1.5 }),
-          svgNode('text', { x: 331.5, y: 49.9, 'text-anchor': 'middle', 'dominant-baseline': 'middle', 'font-family': 'system-ui, sans-serif', 'font-size': 7.8, 'font-weight': '700', fill: '#5b1f59' }, 'Zero-copy .T view: shape (3, 2), strides [1, 3]')
+          svgNode('rect', { x: 236.5, y: 108, width: 190, height: 16, rx: 3.5, fill: '#EFE0EF', stroke: '#7E317B', 'stroke-width': 1.5 }),
+          svgNode('text', { x: 331.5, y: 116.5, 'text-anchor': 'middle', 'dominant-baseline': 'middle', 'font-family': 'system-ui, sans-serif', 'font-size': 7.8, 'font-weight': '700', fill: '#5b1f59' }, 'Zero-copy .T view: shape (3, 2), strides [1, 3]')
         );
         focusBox.setAttribute('x', '234');
         focusBox.setAttribute('y', '11');
         focusBox.setAttribute('width', '194');
-        focusBox.setAttribute('height', '56');
+        focusBox.setAttribute('height', '115');
         status.textContent = 'Metadata-only transpose: 0 bytes copied; row-major backing buffer [1, 2, 3, 4, 5, 6] stays untouched under strides [1, 3].';
         cards.logical.b.textContent = 'transposed view: shape (3, 2), strides [1, 3]';
         cards.row.b.textContent = 'same buffer [1, 2, 3, 4, 5, 6] · 0 copies';

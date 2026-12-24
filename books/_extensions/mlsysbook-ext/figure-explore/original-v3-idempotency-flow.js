@@ -5,7 +5,7 @@ const spec = {
   "viewBox": "0 0 760 370",
   "asset": "idempotency_nonce_execution_flow.svg",
   "question": "Why does a lost reply need a new attempt, but the same operation ID?",
-  "scope": "The 3 attempts (a1, a2, and a3) share operation ID op_A for caller C and resource R. Within the retention window, the endpoint lookup has 4 possible outcomes (Completed, Still running, Payload differs, and Not found).",
+  "scope": "Attempts a1 and a2 share operation ID op_A for caller C and resource R. A separate request (a3) incorrectly reuses op_A with payload P2. Within the retention window, the endpoint lookup has 4 possible outcomes (Completed, Still running, Payload differs, and Not found).",
   "purpose": "Follow one operation through a committed effect, lost response, safe retry, and rejected payload conflict while preserving identity.",
   "guard": "Deduplication requires the endpoint contract and retention scope. It does not make arbitrary external effects transactional. A timeout leaves the client uncertain; a new attempt is not a new intent. Pending/unresolved branches remain reference alternatives, not extra executed effects.",
   "slots": {
@@ -75,7 +75,7 @@ const spec = {
   "states": [
     {
       "label": "Admit one operation identity",
-      "description": "The runtime admits 1 logical operation identity (op_A) bound to caller C, resource R, and payload P across up to 3 transport attempts (a1, a2, and a3). Attempt IDs identify individual network transmissions, whereas op_A identifies the single intended state transition.",
+      "description": "The runtime admits 1 logical operation identity (op_A) bound to caller C, resource R, and payload P. Transport attempts a1 and a2 carry this same intent. Attempt IDs identify individual network transmissions, whereas op_A identifies the single intended state transition.",
       "text": {
         "intent": "op_A · C / R · payload P",
         "attempt": "No attempt sent",
@@ -233,7 +233,7 @@ const spec = {
       }
     },
     {
-      "label": "Lose the committed reply",
+      "label": "Lose the reply after commit",
       "description": "The endpoint has committed the effect and stored the result, but the response packet for attempt a1 is lost on the network. From the timeout alone, the client cannot tell whether the effect occurred.",
       "text": {
         "intent": "op_A · C / R · payload P",
@@ -348,6 +348,7 @@ const spec = {
     },
     {
       "label": "Return the retained result",
+      "highlight": ["retained"],
       "description": "Endpoint lookup matches (C, R, op_A) with identical payload P in the 1st branch (Completed: same payload) and returns the stored result directly to the runtime without re-executing the external effect.",
       "text": {
         "intent": "op_A · C / R · payload P",
@@ -423,7 +424,8 @@ const spec = {
     },
     {
       "label": "Probe a mismatched payload",
-      "description": "To test conflict handling, a 3rd transport attempt (a3) reuses operation ID op_A under caller C and resource R but substitutes a different payload P2.",
+      "highlight": ["attempt", "request"],
+      "description": "To test conflict handling, a separate request (a3) incorrectly reuses operation ID op_A under caller C and resource R but substitutes a different payload P2.",
       "text": {
         "intent": "op_A · C / R · payload P",
         "attempt": "Attempt a3",
@@ -474,7 +476,7 @@ const spec = {
     },
     {
       "label": "Reject the ID conflict",
-      "description": "Endpoint lookup detects that op_A is already bound to payload P rather than P2 and routes attempt a3 to the 3rd branch (Payload differs), returning a deterministic conflict error while leaving the committed effect and stored result intact.",
+      "description": "Endpoint lookup detects that op_A is already bound to payload P rather than P2 and routes attempt a3 to the 3rd branch (Payload differs), returning a deterministic conflict error while leaving the committed effect and stored result intact. The effect was applied once. This protection requires the endpoint to store the operation ID and result durably, and it lasts only for the retention window. An old ID resubmitted after that window risks being treated as a new request.",
       "text": {
         "intent": "op_A · C / R · payload P",
         "attempt": "Attempt a3",
@@ -504,7 +506,7 @@ const spec = {
         "authorized": true
       },
       "camera": [
-        535,
+        595,
         140
       ],
       "motion": {
@@ -564,7 +566,7 @@ window.MLSysFigureLessons[spec.name]=async(root,context)=>{
   const frame=frames()[i];packet.setAttribute('visibility','hidden');markerLayer.replaceChildren();
   const prevText=i>0?Object.assign({},spec.defaults,frames()[i-1].text):null,currText=Object.assign({},spec.defaults,frame.text),drawnRects=new Set();
   const frameBox=(px,py,color='#0284c7')=>{const hits=baseRects.filter(r=>{const x=+r.getAttribute('x'),y=+r.getAttribute('y'),w=+r.getAttribute('width'),h=+r.getAttribute('height');return px>=x-6&&px<=x+w+6&&py>=y-6&&py<=y+h+6;}).sort((a,b)=>(+a.getAttribute('width')*+a.getAttribute('height'))-(+b.getAttribute('width')*+b.getAttribute('height'))||baseRects.indexOf(b)-baseRects.indexOf(a));if(hits[0]&&!drawnRects.has(hits[0])){drawnRects.add(hits[0]);markerLayer.append(node('rect',{x:hits[0].getAttribute('x'),y:hits[0].getAttribute('y'),width:hits[0].getAttribute('width'),height:hits[0].getAttribute('height'),rx:hits[0].getAttribute('rx')||4,fill:'none',stroke:color,'stroke-width':2.5}));return true;}return false;};
-  for(const [key,b]of Object.entries(bindings)){b.node.innerHTML=b.original;if(b.font)b.node.setAttribute('font-size',b.font);if(b.fill)b.node.setAttribute('fill',b.fill);else b.node.removeAttribute('fill');if(b.weight)b.node.setAttribute('font-weight',b.weight);else b.node.removeAttribute('font-weight');b.node.removeAttribute('opacity');const value=currText[key];if(value!==undefined)b.node.textContent=value;if(spec.slots[key].font)b.node.setAttribute('font-size',spec.slots[key].font);b.node.removeAttribute('textLength');if(spec.slots[key].width&&b.node.getComputedTextLength()>spec.slots[key].width)b.node.setAttribute('textLength',spec.slots[key].width);b.node.setAttribute('lengthAdjust','spacingAndGlyphs');if(prevText&&currText[key]!==prevText[key]&&!(i===2&&key==='retained')){b.node.setAttribute('fill','#0369a1');b.node.setAttribute('font-weight','700');frameBox(spec.slots[key].x,spec.slots[key].y,'#0284c7');}}
+  for(const [key,b]of Object.entries(bindings)){b.node.innerHTML=b.original;if(b.font)b.node.setAttribute('font-size',b.font);if(b.fill)b.node.setAttribute('fill',b.fill);else b.node.removeAttribute('fill');if(b.weight)b.node.setAttribute('font-weight',b.weight);else b.node.removeAttribute('font-weight');b.node.removeAttribute('opacity');const value=currText[key];if(value!==undefined)b.node.textContent=value;if(spec.slots[key].font)b.node.setAttribute('font-size',spec.slots[key].font);b.node.removeAttribute('textLength');if(spec.slots[key].width&&b.node.getComputedTextLength()>spec.slots[key].width)b.node.setAttribute('textLength',spec.slots[key].width);b.node.setAttribute('lengthAdjust','spacingAndGlyphs');if(frame.highlight ? frame.highlight.includes(key) : prevText&&currText[key]!==prevText[key]&&!(i===2&&key==='retained')){b.node.setAttribute('fill','#0369a1');b.node.setAttribute('font-weight','700');frameBox(spec.slots[key].x,spec.slots[key].y,'#0284c7');}}
   for(const c of circles)for(const k of ['fill','stroke','stroke-width']){if(c[k]!==null)c.n.setAttribute(k,c[k]);}
   for(const p of frame.circles||[]){const c=circles.find(c=>Number(c.n.getAttribute('cx'))===p.x&&Number(c.n.getAttribute('cy'))===p.y&&Number(c.n.getAttribute('r'))===(p.r||8));if(!c)throw Error('Original graph node changed');for(const k of ['fill','stroke','stroke-width'])if(p[k])c.n.setAttribute(k,p[k]);}
   for(const m of frame.marks||[]){frameBox(m.x,m.y,m.color||'#0284c7');}
@@ -580,7 +582,7 @@ window.MLSysFigureLessons[spec.name]=async(root,context)=>{
   const width=Math.max(28,Math.min(112,motion.label.length*6+12));packet.querySelector('rect').setAttribute('x',-width/2);packet.querySelector('rect').setAttribute('width',width);packet.querySelector('text').textContent=motion.label;packet.dataset.role=motion.role||'state';packet.setAttribute('visibility','visible');
   onFrame(p=>{let d=total*p,j=0;while(j<lengths.length-1&&d>lengths[j]){d-=lengths[j];j++;}const t=lengths[j]?d/lengths[j]:0,a=route[j],b=route[j+1],x=a[0]+(b[0]-a[0])*t,y=a[1]+(b[1]-a[1])*t;packet.setAttribute('transform',`translate(${x} ${y})`);follow(...(motion.lock_camera?frame.camera:[x,y]));if(p>=1)packet.setAttribute('visibility','hidden');});
  }
- player=window.MLSysOriginalPlayer.create({root,outer:context.outer,layout:'compact',title:spec.question,intro:'Follow 1 logical operation across 3 transport attempts. The endpoint atomically claims the operation ID before execution, commits the effect once, returns the stored result on retry, and rejects a mismatched payload.',scope:spec.scope,steps,render,transition});
+ player=window.MLSysOriginalPlayer.create({root,outer:context.outer,layout:'compact',title:spec.question,intro:'Follow 1 logical operation across 2 transport attempts, then a conflicting request that reuses its operation ID. The endpoint atomically claims the operation ID before execution, commits the effect once, returns the stored result on retry, and rejects a mismatched payload.',scope:spec.scope,steps,render,transition});
  const resize=new ResizeObserver(()=>follow(...active));resize.observe(canvas);const destroy=player.destroy;player.destroy=()=>{resize.disconnect();destroy();};return player;
 };
 })();

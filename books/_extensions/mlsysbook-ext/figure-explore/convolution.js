@@ -48,13 +48,14 @@
       const label = `Position (${row}, ${column})`;
       steps.push(
         {position, index, phase: 'move', label: `${label}: move the window`,
-          description: `The shared 3 × 3 vertical-edge filter slides to input rows ${row}–${row + 2}, columns ${column}–${column + 2}. Only the window coordinates change. The 9 filter weights remain stationary.`},
+          description: `The shared 3 × 3 vertical-edge filter slides to input rows ${row}–${row + 2}, columns ${column}–${column + 2}. The window now covers a different region of the input. The 9 filter weights do not change.`},
         {position, index, phase: 'combine', label: `${label}: combine the inputs`,
-          description: `Each of the 9 active input values is multiplied by its matching filter weight. The three row totals sum to ${totalOf(row_sums)} = ${output}.`},
+          description: `The drawing numbers input columns from right to left, so the rightmost value in each window row takes the left filter weight, -1, and the leftmost value takes the right weight, 1. Each of the 9 active input values is multiplied by its matching filter weight. The three row totals sum to ${totalOf(row_sums)} = ${output}.`},
         {position, index, phase: 'write', pauseAfter: index === 1, label: `${label}: store the output`,
           description: `Output ${output} is stored in cell (${row}, ${column}) of the 5 × 5 output grid (${index + 1} of ${example.positions.length} outputs complete). Adjacent stride-1 windows reuse overlapping input values.`}
       );
     }
+    steps[steps.length - 1].description += ' The completed 5 × 5 feature map holds 25 output values, each requiring 9 multiply-accumulate operations per input channel.';
     return steps;
   }
 
@@ -120,6 +121,7 @@
     const canvas = node('div', '', 'life-art');
     canvas.append(svg);
     const legend = node('div', '', 'life-legend');
+    legend.setAttribute('data-mlsys-keep', '');
     for (const [text, color] of [['Input window', '#ff8000'], ['Input contributions', '#2455d6'], ['Output activations', '#a64ca6']]) {
       const chip = node('span', text);
       chip.style.setProperty('--chip', color);
@@ -127,18 +129,21 @@
     }
     const progressRow = node('div', '', 'life-progress-row');
     const progress = node('p', '', 'life-progress');
+    progress.setAttribute('data-mlsys-keep', '');
     const scanButton = node('button', 'Complete the scan', 'life-scan-btn');
     scanButton.type = 'button';
     scanButton.dataset.control = 'scan';
+    scanButton.setAttribute('data-mlsys-keep', '');
     progressRow.append(progress, scanButton);
     const checkpoint = node('p', 'Two windows show the pattern. Complete the scan applies the same filter at the remaining positions. Next continues the detailed steps.', 'life-checkpoint');
+    checkpoint.setAttribute('data-mlsys-keep', '');
     const takeaway = node('p', 'The same filter weights produce every output. Overlapping windows reuse input values, creating opportunities to reuse data in fast memory. The drawing shows logical computation. The execution schedule determines which data remains on chip.', 'life-takeaway');
 
     const inset = node('div', '', 'life-values');
     const source = node('a', 'Illustrative values from the vertical-line example below', 'life-value-source');
     source.href = '#' + example.source_anchor;
     const calculation = node('section', '', 'life-calculation');
-    calculation.setAttribute('aria-label', 'Calculation linked to the highlighted row');
+    calculation.setAttribute('aria-label', 'Calculation for the selected row');
     const calculationLabel = node('strong');
     const rowControls = node('div', '', 'life-row-controls');
     rowControls.setAttribute('role', 'group');
@@ -157,7 +162,6 @@
       button.addEventListener('click', () => {
         selectedRow = row;
         paintCalculation();
-        paintDiagramValues();
       });
       rowControls.append(button);
       return button;
@@ -203,31 +207,26 @@
         label.textContent = String(content);
         valueLayer.append(label);
       }
-      const pos = current.position;
+      const pos = current.position || {row: 2, column: 2}; // Centered window in the chapter drawing.
       example.inputs.forEach((line, row) => line.forEach((value, col) => {
         const c = center(corners(lower, col, row));
-        const active = windowVisible() && row >= pos.row && row < pos.row + 3 && col >= pos.column && col < pos.column + 3;
+        const active = movingPhase !== 'move' && row >= pos.row && row < pos.row + 3 && col >= pos.column && col < pos.column + 3;
         text(value, c.x, c.y, 4.4, active ? '#161616' : '#475569', {'data-input-row': row, 'data-input-col': col, 'font-weight': active ? '700' : '400', 'paint-order': 'stroke', stroke: active ? '#ff8000' : '#fff', 'stroke-width': .35 * unit});
       }));
       example.positions.slice(0, storedCount()).forEach(({row, column, output}, i) => {
         const c = center(corners(upper, column, row));
         text(output, c.x, c.y, output < 0 ? 3.7 : 4.1, '#fff', {'font-weight': '650', 'data-output-index': i, 'paint-order': 'stroke', stroke: '#6e246e', 'stroke-width': .12 * unit});
       });
-      if (windowVisible()) {
-        const col = pos.column, row = pos.row + selectedRow;
-        const outline = [at(lower, col, row), at(lower, col+3, row), at(lower, col+3, row+1), at(lower, col, row+1)];
-        valueLayer.append(svgNode('polygon', {points: pointList(outline), fill: 'none', stroke: '#185c9e', 'stroke-width': .65 * unit, 'data-focused-row': selectedRow}));
-      }
       const kernelX = 96 * unit, kernelY = top + 10 * unit, cell = 8 * unit;
       text('Shared filter', kernelX + cell * 1.5, kernelY - 5 * unit, 3.6, '#222', {'font-weight': '600', 'data-mlsys-keep': ''});
       example.weights.forEach((row, r) => row.forEach((weight, col) => {
-        valueLayer.append(svgNode('rect', {x: kernelX + col*cell, y: kernelY + r*cell, width: cell, height: cell, fill: pos && r === selectedRow ? '#d9ecff' : '#f4f5f7', stroke: '#7c8490', 'stroke-width': .18 * unit}));
+        valueLayer.append(svgNode('rect', {x: kernelX + col*cell, y: kernelY + r*cell, width: cell, height: cell, fill: '#f4f5f7', stroke: '#7c8490', 'stroke-width': .18 * unit}));
         text(weight, kernelX + (col+.5)*cell, kernelY + (r+.5)*cell, 4.6, '#222', {'data-kernel-row': r, 'data-kernel-col': col});
       }));
       if (sumReady()) {
-        const x = 94 * unit, y = kernelY + cell*3 + 5 * unit;
-        valueLayer.append(svgNode('rect', {x, y, width: 30 * unit, height: 10 * unit, rx: 1.5 * unit, fill: '#eef0ff', stroke: '#7662a2', 'stroke-width': .25 * unit}));
-        text(`Sum = ${pos.output}`, x + 15 * unit, y + 5 * unit, 4.2, '#46236d', {'data-diagram-sum': pos.output, 'font-weight': '600', 'data-mlsys-keep': ''});
+        const x = 101 * unit, y = kernelY + cell*3 + 2 * unit, width = 23 * unit;
+        valueLayer.append(svgNode('rect', {x, y, width, height: 10 * unit, rx: 1.5 * unit, fill: '#eef0ff', stroke: '#7662a2', 'stroke-width': .25 * unit}));
+        text(`Sum = ${pos.output}`, x + width / 2, y + 5 * unit, 4.2, '#46236d', {'data-diagram-sum': pos.output, 'font-weight': '600', 'data-mlsys-keep': ''});
       }
     }
 
@@ -253,7 +252,7 @@
         equation.append(term);
       });
       equation.append(node('strong', ready ? ` = ${pos.row_sums[selectedRow]}` : ' = ?'));
-      total.textContent = ready ? `Add the three row totals: ${totalOf(pos.row_sums)} = ${pos.output}.` : 'The blue outline and blue filter row mark the matching cells. Combine evaluates all three rows.';
+      total.textContent = ready ? `Add the three row totals: ${totalOf(pos.row_sums)} = ${pos.output}.` : 'Combine evaluates all three rows.';
     }
 
     function matrix(title, rows, cls) {

@@ -13,7 +13,7 @@ window.MLSysFigureLessons["original-v1-block-sparse-gemm"]=async(root,{outer,ver
  const anchor=el('figure','v1c-source-anchor'),source=verifiedArtwork.cloneNode(true);source.removeAttribute('width');source.removeAttribute('height');source.setAttribute('role','img');source.setAttribute('aria-label','The original chapter visual scaffold with the current operation layered into its actual objects.');
  const cue=el('figcaption','v1c-source-cue');anchor.append(source,cue);const sourceLayer=sv('g',{'data-live-source-layer':''}),focusGuard=sv('rect',{fill:'none',stroke:'none','data-mlsys-focus':''});source.append(sourceLayer,focusGuard);
  const syncFocus=()=>{const [bx,by,bw,bh]=source.getAttribute('viewBox').split(/\s+/).map(Number);focusGuard.setAttribute('x',bx+bw*.08);focusGuard.setAttribute('y',by+bh*.10);focusGuard.setAttribute('width',bw*.84);focusGuard.setAttribute('height',bh*.80);};syncFocus();
- const cameraOptions=[["whole", "Whole original drawing", "0 0 256.316 209.487"], ["packed", "Packed tiles and block indices", "86 91.877 109 117.61"]];const cameraLabel=el('label','v1c-source-camera','Inspect source '),camera=el('select');camera.setAttribute('aria-label','Inspect source geometry');for(const[v,t]of cameraOptions){const o=el('option','',t);o.value=v;camera.append(o);}cameraLabel.append(camera);camera.addEventListener('change',()=>{controller.pause();if(controller.state.target!==null)controller.go(controller.state.index);source.setAttribute('viewBox',cameraOptions.find(x=>x[0]===camera.value)[2]);syncFocus();});
+ const cameraOptions=[["whole", "Whole original drawing", "0 0 256.316 209.487"], ["packed", "Packed tiles and block indices", "86 91.877 109 126.09"]];const cameraLabel=el('label','v1c-source-camera','Inspect source '),camera=el('select');camera.setAttribute('aria-label','Inspect source geometry');for(const[v,t]of cameraOptions){const o=el('option','',t);o.value=v;camera.append(o);}cameraLabel.append(camera);camera.addEventListener('change',()=>{controller.pause();if(controller.state.target!==null)controller.go(controller.state.index);source.toggleAttribute('data-mlsys-keep',camera.value==='packed');source.setAttribute('viewBox',cameraOptions.find(x=>x[0]===camera.value)[2]);syncFocus();});
  const sourcePaths=[...source.querySelectorAll('path')],byFill=color=>sourcePaths.filter(p=>p.getAttribute('fill')===color);
  const sourceBox=n=>{if(n.tagName==='rect')return{x:+n.getAttribute('x'),y:+n.getAttribute('y'),w:+n.getAttribute('width'),h:+n.getAttribute('height')};const v=n.getAttribute('d').match(/-?\d*\.?\d+(?:e[+-]?\d+)?/gi).map(Number),m=new DOMMatrix(n.getAttribute('transform')||undefined),ps=[0,2,4,6].map(i=>new DOMPoint(v[i],v[i+1]).matrixTransform(m));return{x:Math.min(...ps.map(p=>p.x)),y:Math.min(...ps.map(p=>p.y)),w:Math.max(...ps.map(p=>p.x))-Math.min(...ps.map(p=>p.x)),h:Math.max(...ps.map(p=>p.y))-Math.min(...ps.map(p=>p.y))};};
  const sourceLabel=(b,text,color='#17242b')=>{const g=sv('g'),bg=sv('rect',{x:b.x+.5,y:b.y+.5,width:b.w-1,height:b.h-1,fill:'#e3f2fa'}),t=sv('text',{x:b.x+b.w/2,y:b.y+b.h/2,'dominant-baseline':'middle','text-anchor':'middle','font-family':'sans-serif','font-size':Math.min(5,b.w/3.5),fill:color},text);g.append(bg,t);sourceLayer.append(g);return{g,t,b};};
@@ -24,15 +24,12 @@ window.MLSysFigureLessons["original-v1-block-sparse-gemm"]=async(root,{outer,ver
  if(source.getAttribute('viewBox')!=='0 0 256.316 209.487')throw Error('Review source tile mapping');
  const blueColors=['rgb(32.939148%, 51.371765%, 85.096741%)','rgb(9.020996%, 26.667786%, 58.822632%)','rgb(56.861877%, 69.410706%, 92.939758%)'],blue=sourcePaths.filter(n=>blueColors.includes(n.getAttribute('fill'))),green=byFill('rgb(85.882568%, 99.215698%, 65.098572%)').sort((a,b)=>{const x=sourceBox(a),y=sourceBox(b);return Math.abs(x.y-y.y)>.05?x.y-y.y:x.x-y.x;}),orange=byFill('rgb(98.039246%, 83.137512%, 68.624878%)').sort((a,b)=>{const x=sourceBox(a),y=sourceBox(b);return Math.abs(x.y-y.y)>.05?x.y-y.y:x.x-y.x;}),inputCells=byFill('rgb(91.372681%, 87.057495%, 86.274719%)').sort((a,b)=>{const x=sourceBox(a),y=sourceBox(b);return Math.abs(x.y-y.y)>.05?x.y-y.y:x.x-y.x;});
  if(blue.length!==108||green.length!==36||orange.length!==6||inputCells.length!==36)throw Error('Block source object count changed');
- const dotProduct=sourcePaths.filter(n=>n.getAttribute('stroke')==='rgb(100%, 0%, 0%)');
+ const highlightRed='rgb(100%, 0%, 0%)';
+ const dotProduct=sourcePaths.filter(n=>n.getAttribute('stroke')===highlightRed);
  // The two red glyph groups after the leader spell "Dot Product".
  const leader=dotProduct.find(n=>n.nextElementSibling?.getAttribute('fill')==='rgb(100%, 0%, 0%)');
  for(let g=leader?.nextElementSibling;g?.getAttribute('fill')==='rgb(100%, 0%, 0%)';g=g.nextElementSibling)dotProduct.push(g);
- const otherPackedWeights=[];
- const showDotProduct=visible=>{
-   dotProduct.forEach(n=>n.style.opacity=visible?'1':'0');
-   otherPackedWeights.forEach(n=>n.style.visibility=visible?'hidden':'visible');
- };
+ dotProduct.forEach(n=>n.style.opacity='0');
  const indices=[[1,2],[1,3],[2,3]],blocks=indices.flatMap((row,i)=>row.map(c=>({r:i+1,c}))),a=[[1,2,3],[4,5,6],[7,8,9]],cw=sourceBox(green[0]).w,ch=sourceBox(green[0]).h;
  const indexBounds=orange.map(sourceBox);
  const yTexts=[],srcOuts=[],srcInputs=[];
@@ -40,11 +37,13 @@ window.MLSysFigureLessons["original-v1-block-sparse-gemm"]=async(root,{outer,ver
  green.forEach((n,k)=>{if(k%4)n.style.opacity='.28';});inputCells.forEach((n,k)=>{if(k%4)n.style.opacity='.28';});
  const packed=blue.map(sourceBox).filter(b=>b.x>90),px=Math.min(...packed.map(b=>b.x)),py=Math.min(...packed.map(b=>b.y)),scalarW=packed[0].w,scalarH=packed[0].h,tileW=scalarW*3,tileH=scalarH*3;
  blue.forEach(n=>{const b=sourceBox(n);const label=sv('text',{x:b.x+b.w/2,y:b.y+b.h/2,'dominant-baseline':'middle','text-anchor':'middle','data-source-weight':'1','font-size':4.2,'font-family':'sans-serif',fill:n.getAttribute('fill')===blueColors[1]?'white':'#0a2249'},'1');
-   // The printed outline crosses the next packed row below the dot product.
-   if(b.x>=px && b.y>py+scalarH/2)otherPackedWeights.push(label);
    sourceLayer.append(label);
  });
- const tileHit=blocks.map((_,k)=>{const n=sv('rect',{x:px+(k%2)*tileW,y:py+Math.floor(k/2)*tileH,width:tileW,height:tileH,fill:'transparent'});sourceLayer.append(n);return n;}),focus=sv('rect',{fill:'none',stroke:'#bd4e00','stroke-width':1.1}),indexFocus=sv('rect',{fill:'none',stroke:'#bd4e00','stroke-width':.8}),xFocus=sv('rect',{fill:'none',stroke:'#bd4e00','stroke-width':.9}),yFocus=sv('rect',{fill:'none',stroke:'#bd4e00','stroke-width':.9});sourceLayer.append(focus,indexFocus,xFocus,yFocus);
+ const tileHit=blocks.map((_,k)=>{const n=sv('rect',{x:px+(k%2)*tileW,y:py+Math.floor(k/2)*tileH,width:tileW,height:tileH,fill:'transparent'});sourceLayer.append(n);return n;});
+ // Match the printed red outline in viewBox units and paint above the tile borders.
+ const activeStroke={stroke:highlightRed,'stroke-width':2.087};
+ const [focus,indexFocus,xFocus,yFocus]=Array.from({length:4},()=>sv('rect',{fill:'none',...activeStroke}));
+ sourceLayer.append(focus,indexFocus,xFocus,yFocus);
  const tile=region('W · 3×3',3),xin=region('X · 3×1',1),yout=region('Y · 3×1',1);diagram.classList.add('v1c-block-detail');const weightNodes=Array.from({length:9},()=>{const n=cell('1');tile.append(n);return n;}),xs=Array.from({length:3},()=>{const n=cell('','pink');xin.append(n);return n;}),ys=Array.from({length:3},()=>{const n=cell('0','green');yout.append(n);return n;});
  const magnificationLabel=el('p','v1c-detail-label');
  const operands=({r,c})=>`W(${r},${c}) × X${c}`;
@@ -55,12 +54,13 @@ window.MLSysFigureLessons["original-v1-block-sparse-gemm"]=async(root,{outer,ver
  blocks.forEach(({r,c},k)=>{
    const input=a[c-1];
    partial[r-1]+=sum(input);
-   steps.push({label:`Block row ${r}, index ${c} · ${operands({r,c})}`,description:`Index ${c} selects X${c} = [${input.join(', ')}]. Block row ${r} determines the output block Y${r}. Each row of the blue tile contains three ones, so each outlined output entry gains ${sum(input)} and now holds ${partial[r-1]}.`,evidence:{partial:[...partial],tiles:k+1,r,c,k}});
+   steps.push({label:`Block row ${r}, index ${c} · ${operands({r,c})}`,description:`Index ${c} selects X${c} = [${input.join(', ')}]. Block row ${r} determines the output block Y${r}. Each row of the outlined tile contains three ones, so each outlined output entry gains ${sum(input)} and now holds ${partial[r-1]}.`,evidence:{partial:[...partial],tiles:k+1,r,c,k}});
  });
- steps.push({label:'All output rows complete',description:`All 6 stored tiles have contributed to the first output column. Each row of Y1 now holds ${partial[0]}, each row of Y2 holds ${partial[1]}, and each row of Y3 holds ${partial[2]}. This column required 54 scalar multiply-accumulates instead of 81 because the kernel skips the 3 empty tiles.`,evidence:{partial:[...partial],tiles:6,complete:true}});
+ steps.push({label:'First output column complete',description:`All 6 stored tiles have contributed to the first output column. Each row of Y1 now holds ${partial[0]}, each row of Y2 holds ${partial[1]}, and each row of Y3 holds ${partial[2]}. This column required 54 scalar multiply-accumulates instead of 81 because the kernel skips the 3 empty tiles. The format also stores 6 block-column indices as metadata.`,evidence:{partial:[...partial],tiles:6,complete:true}});
  const outline=(node,b)=>{for(const[k,v]of Object.entries({x:b.x,y:b.y,width:b.w,height:b.h}))node.setAttribute(k,v);};
  function selectBlock(e) {
-   showDotProduct(false);
+   yFocus.setAttribute('stroke',activeStroke.stroke);
+   yFocus.setAttribute('stroke-width',activeStroke['stroke-width']);
    root.dataset.activeBlockCoordinate=e.r+','+e.c;
    outline(focus,sourceBox(tileHit[e.k]));
    outline(indexFocus,indexBounds[e.k]);
@@ -73,14 +73,13 @@ window.MLSysFigureLessons["original-v1-block-sparse-gemm"]=async(root,{outer,ver
    const active = e.k !== undefined;
    if (!active) {
      root.dataset.activeBlockCoordinate = '';
-     showDotProduct(!e.complete);
    }
    [focus, indexFocus, xFocus, yFocus].forEach(n => n.style.visibility = active ? 'visible' : 'hidden');
-   yFocus.setAttribute('stroke', e.complete ? '#1b7f37' : '#bd4e00');
-   yFocus.setAttribute('stroke-width', e.complete ? '1.5' : '.9');
    if (active) {
      selectBlock(e);
    } else if (e.complete) {
+     yFocus.setAttribute('stroke','#1b7f37');
+     yFocus.setAttribute('stroke-width','1.5');
      const first = sourceBox(srcOuts[0]), last = sourceBox(srcOuts[2]);
      outline(yFocus, {x:first.x, y:first.y, w:first.w, h:last.y+last.h-first.y});
      yFocus.style.visibility = 'visible';
@@ -98,8 +97,7 @@ window.MLSysFigureLessons["original-v1-block-sparse-gemm"]=async(root,{outer,ver
      xs.forEach((node, k) => node.textContent = String(a[c-1][k]));
      ys.forEach(node => node.textContent = String(e.partial[r-1]));
      magnificationLabel.textContent = active ? `Completed ${operands(e)} → Y${r}` : 'The first read uses W(1,1), X1 and Y1';
-     cue.textContent = active ? read(e)
-       : 'Red outlines mark the first packed weight row, its indices 1 and 2, the first six entries of the first input column, and the first output cell.';
+     cue.textContent = active ? read(e) : steps[0].description;
      equation.textContent = `The selected tile contributes ${a[c-1].map(v => '1 × '+v).join(' + ')} = ${sum(a[c-1])} per output row.`;
    }
    root.dataset.sourceBlueCells = '108';

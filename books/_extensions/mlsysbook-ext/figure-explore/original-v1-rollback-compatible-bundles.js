@@ -55,7 +55,7 @@ window.MLSysFigureLessons[NAME]=async(root,{outer,verifiedArtwork})=>{
   ['Mixed pairing is refused','Moving R3 to weights 1 while it keeps namespace 2 would score its queries against incompatible vectors. The pairing is invalid, so the move is refused and R3 stays on Bundle 2.'],
   ['Cancellation of R4 is requested','Asking to cancel R4 does not end it. R4 still counts against Bundle 2 until its cancellation is confirmed, so the count stays at 2.'],
   ['R4 cancellation is confirmed','Confirmation ends R4’s use of Bundle 2. The in-flight count drops to 1: R3 is now the last consumer of Bundle 2.'],
-  ['The last pinned request finishes','R3 completes and Bundle 2’s in-flight count reaches 0. Only now may Bundle 2 be released. Bundle 1 serves all traffic.'],
+  ['The last request on Bundle 2 finishes','R3 completes and Bundle 2’s in-flight count reaches 0. Only now may Bundle 2 be released. Bundle 1 serves all traffic.'],
   ['Release Bundle 2; logs stay flagged','Bundle 2 is released, but the R1–R4 records from the degraded window remain in the logs and must be quarantined or repaired before retraining. Cost: both bundles stayed loaded through the drain, and reverting routing repaired no data.']
  ];
  if(text.length!==D.states.length)throw Error('Rollback narration and ledger disagree');
@@ -81,7 +81,7 @@ window.MLSysFigureLessons[NAME]=async(root,{outer,verifiedArtwork})=>{
   // Router target chip: one decision for the whole bundle.
   const cx=L.chip.x[D.states[from].target]+(L.chip.x[D.states[to].target]-L.chip.x[D.states[from].target])*p,tgt=fin?D.states[to].target:D.states[from].target;
   g.append(el('rect',{x:cx-L.chip.w/2,y:L.chip.y-L.chip.h/2,width:L.chip.w,height:L.chip.h,rx:L.chip.h/2,fill:'#1f407a'}),el('text',{x:cx,y:L.chip.y+L.chip.f*.36,'text-anchor':'middle','font-family':FONT,'font-size':L.chip.f,'font-weight':700,fill:'#fff'},'target: Bundle '+tgt));
-  badge(g,L,...L.badge[1],st.b1?`in flight ${st.b1}`:'standby · 0');
+  badge(g,L,...L.badge[1],st.target===2?'standby · 0':`in flight ${st.b1}`);
   badge(g,L,...L.badge[2],st.b2_state==='released'?'released':st.b2===0?'0 · releasable':`in flight ${st.b2}`,st.b2_state==='released'?'released':st.b2===0?'zero':'');
   const[lx,ly,lf]=L.logText;g.append(el('text',{x:lx,y:ly,'text-anchor':'middle','font-family':FONT,'font-size':lf,'font-weight':700,fill:'#a12622'},'logged: '+st.log[0]+'–'+st.log[st.log.length-1]));
   if(st.b2_state==='released'){const[x,y,w,h,f]=L.flag,[bx,by,bw,bh]=L===DESK?[L.log[0],L.log[1],L.log[2]-L.log[0],L.log[3]-L.log[1]]:L.log;g.append(el('rect',{x:bx,y:by,width:bw,height:bh,rx:3,fill:'none',stroke:'#c9302c','stroke-width':L===DESK?1.3:2.6}),el('rect',{x:x-w/2,y:y-h/2,width:w,height:h,rx:h/3,fill:'#a12622'}),el('text',{x,y:y+f*.36,'text-anchor':'middle','font-family':FONT,'font-size':f,'font-weight':700,fill:'#fff'},'still flagged'));}
@@ -95,7 +95,7 @@ window.MLSysFigureLessons[NAME]=async(root,{outer,verifiedArtwork})=>{
    else{const k=b.ghost?0:arrivals.indexOf(id),o=b.ghost?L.slots[b.label]:L.arrowTop[b.bundle],q=b.ghost?Math.min(1,p*1.25):Math.max(0,Math.min(1,(p-.35*k)/.65));if(!b.ghost&&q<=0)continue;token(g,L,id,b,[o[0]+(b.xy[0]-o[0])*q,o[1]+(b.xy[1]-o[1])*q],b.ghost?.35+.65*p:Math.min(1,q*3));}}
  }
  function readout(i){const st=D.states[i];
-  summary.textContent=`Router target: Bundle ${st.target} · Bundle 1 in flight: ${st.b1}${st.b1?'':' (standby)'} · Bundle 2 in flight: ${st.b2} (${st.b2_state}) · Degraded-window records: ${st.log.length} (${st.log.join(', ')}), ${st.b2_state==='released'?'still flagged after rollback':'flagged'}`+(st.refused?` · ${st.refused} → weights 1 + namespace 2: refused`:'');
+  summary.textContent=`Router target: Bundle ${st.target} · Bundle 1 in flight: ${st.b1}${st.target===2?' (standby)':''} · Bundle 2 in flight: ${st.b2} (${st.b2_state}) · Degraded-window records: ${st.log.length} (${st.log.join(', ')}), ${st.b2_state==='released'?'still flagged after rollback':'flagged'}`+(st.refused?` · ${st.refused} → weights 1 + namespace 2: refused`:'');
   body.replaceChildren(...D.requests.map(r=>{const q=st.requests[r],tr=document.createElement('tr');tr.dataset.status=q.status;
    [r,q.admitted?q.admitted+' cutover':'—',q.bundle?'Bundle '+q.bundle:'—',STATUS[q.status]].forEach((v,k)=>{const c=document.createElement(k?'td':'th');if(!k)c.scope='row';c.textContent=v;tr.append(c);});return tr;}));
   root.dataset.ledger=JSON.stringify({target:st.target,b1_in_flight:st.b1,b2_in_flight:st.b2,b2_state:st.b2_state,refused:st.refused,log_records:st.log.length,log_flagged:st.log_flagged,requests:Object.fromEntries(D.requests.map(r=>[r,st.requests[r].status]))});

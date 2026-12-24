@@ -43,10 +43,19 @@
       const value = textAt(Number(r.getAttribute('x')) + Number(r.getAttribute('width')) / 2 + 26, 177, '·');
       overlay.append(value); return value;
     });
-    // These labels sit in the eight existing ring sectors; no replacement diagram.
+    // Enlarge the cloned sectors below the inlet. Their parent translates x by 26.
+    const ringScale = 1.4, ringX = 560 + 26, ringY = 182, slotRadius = 17 * ringScale;
+    const circles = svg.querySelectorAll('circle[cx="560"][cy="172"]');
+    for (const circle of circles) {
+      circle.setAttribute('transform', `translate(560 ${ringY}) scale(${ringScale}) translate(-560 -172)`);
+    }
+    svg.querySelector('path[d^="M579,154"]').setAttribute('d', 'M589,153 A41,41 0 0 1 601,182');
+    for (const label of svg.querySelectorAll('text[x="560"][y="214"], text[x="560"][y="232"]')) {
+      label.setAttribute('y', Number(label.getAttribute('y')) + 18);
+    }
     const ringValues = Array.from({length: 8}, (_, i) => {
       const angle = -Math.PI / 2 + (i + 0.5) * Math.PI / 4;
-      const value = textAt(586 + 17 * Math.cos(angle), 172 + 17 * Math.sin(angle) + 3.3, '·', {class: 'osi-ring-byte', 'data-ring-slot': i});
+      const value = textAt(ringX + slotRadius * Math.cos(angle), ringY + slotRadius * Math.sin(angle) + 4.5, '·', {class: 'osi-ring-byte', 'data-ring-slot': i});
       overlay.append(value); return value;
     });
     // Point to the next write slot from inside the ring so its byte stays readable.
@@ -74,12 +83,12 @@
     for (let i = 0; i < BYTES.length; i++) {
       const n = i + 1, s = snapshots[n], channel = i % 2 ? 'stderr' : 'stdout';
       let description;
-      if (n <= HEAD) description = `The readiness loop reads byte ${n} of 16 (${BYTES[i]}) from ${channel} into head slot ${n - 1} (${s.head.length} / ${HEAD} head slots filled; ${s.head.length + s.tail.length} / 12 total capture slots). Once full, these first ${HEAD} bytes remain fixed.`;
+      if (n <= HEAD) description = `The readiness loop reads byte ${n} of 16 (${BYTES[i]}) from ${channel} into head slot ${n - 1} (${s.head.length} / ${HEAD} head slots filled; ${s.head.length + s.tail.length} / 12 total capture slots). Once the head is full, its ${HEAD} bytes remain fixed.`;
       else if (n <= HEAD + TAIL) description = `The 4-byte head is full, so byte ${n} of 16 (${BYTES[i]}) from ${channel} writes into tail ring slot ${(n - HEAD - 1) % TAIL} (${s.tail.length} / ${TAIL} tail slots filled; ${s.head.length + s.tail.length} / 12 total capture slots; 0 bytes omitted).`;
-      else description = `Byte ${n} of 16 (${BYTES[i]}) from ${channel} writes into tail ring slot ${(n - HEAD - 1) % TAIL}, overwriting oldest tail byte ${snapshots[n - 1].ring[(n - HEAD - 1) % TAIL]}. Retained payload stays at 12 / 12 byte slots while omitted middle bytes increase to ${s.omitted} (${n} read = 4 head + 8 tail + ${s.omitted} omitted).`;
+      else description = `Byte ${n} of 16 (${BYTES[i]}) from ${channel} writes into tail ring slot ${(n - HEAD - 1) % TAIL}, overwriting the oldest tail byte, ${snapshots[n - 1].ring[(n - HEAD - 1) % TAIL]}. Retained payload stays at 12 / 12 byte slots while omitted middle bytes increase to ${s.omitted} (${n} read = 4 head + 8 tail + ${s.omitted} omitted).`;
       steps.push({label: n <= HEAD ? `Read ${BYTES[i]}: fill the head` : n <= HEAD + TAIL ? `Read ${BYTES[i]}: fill the tail` : `Read ${BYTES[i]}: overwrite the oldest tail byte`, description});
     }
-    steps.push({label: 'Stage the bounded observation', description: `The body contains the head ABCD, the notice “${notice}”, and the chronological tail IJKLMNOP. These ASCII fields occupy ${bodyBytes} bytes before framing (${payloadBytes} retained output bytes plus ${bodyBytes - payloadBytes} notice bytes). Allow additional space to encode the exit status and field boundaries. The adapter knows the omission count and has no retained handle.`});
+    steps.push({label: 'Stage the bounded observation', description: `The body contains the head ABCD, the notice “${notice}”, and the chronological tail IJKLMNOP. These ASCII fields occupy ${bodyBytes} bytes before framing (${payloadBytes} retained output bytes plus ${bodyBytes - payloadBytes} notice bytes). Encoding the exit status and field boundaries requires additional space. The notice reports the omission count, but with no retained handle, the omitted bytes E through H cannot be recovered.`});
     const canvas = document.createElement('div'); canvas.className = 'osi-canvas'; canvas.tabIndex = 0; canvas.setAttribute('aria-label', 'Original capture diagram. Scroll sideways to inspect. The view follows the current buffer.'); canvas.append(svg);
     const swipe = document.createElement('p'); swipe.className = 'osi-swipe'; swipe.textContent = 'Swipe the diagram sideways to inspect. The view follows each byte into its buffer.';
     function follow(x) {
@@ -102,13 +111,13 @@
       pipeRects.forEach((r, idx) => {if (!r) return; const active = i >= 1 && !s.staged && (i % 2 === (idx === 0 ? 1 : 0)); r.setAttribute('fill', active ? '#fef3c7' : '#ffffff'); r.setAttribute('stroke', active ? '#d97706' : '#0f172a'); r.setAttribute('stroke-width', active ? '2.5' : '1.5');});
       ringValues.forEach((n, j) => {n.textContent = s.ring[j] || '·'; n.dataset.byte = s.ring[j] || '';});
       const pointerAngle = (s.write + 0.5) * 360 / TAIL;
-      ringPointer.setAttribute('transform', `translate(586 172) rotate(${pointerAngle})`);
+      ringPointer.setAttribute('transform', `translate(${ringX} ${ringY}) rotate(${pointerAngle})`);
       ringPointer.setAttribute('visibility', s.seen.length >= HEAD && !s.staged ? 'visible' : 'hidden');
       countLabel.textContent = byteCount(s.omitted);
       const fieldText = s.staged ? ['status: exited 0', s.head.join(''), notice, s.tail.join(''), 'handle: none'] : ['status', 'head', 'notice: bytes omitted', 'tail', 'handle'];
       stageFields.forEach((n, j) => {n.textContent = fieldText[j]; n.setAttribute('font-size', j === 3 && s.staged ? '11' : '14');});
-      const ringByteBounds = i > HEAD && !s.staged ? ringValues[(i - HEAD - 1) % TAIL].getBBox() : null;
-      const box = s.staged ? [673, 88, 162, 90] : i === 0 ? [215, 137, 432, 134] : i <= HEAD ? [Number(headRects[i - 1].getAttribute('x')) + 25, 159, 19.5, 26] : [ringByteBounds.x - 1, ringByteBounds.y - 1, ringByteBounds.width + 2, ringByteBounds.height + 2];
+      const activeSlot = i > HEAD && !s.staged ? ringValues[(i - HEAD - 1) % TAIL] : null;
+      const box = s.staged ? [673, 88, 162, 90] : i === 0 ? [215, 137, 432, 134] : i <= HEAD ? [Number(headRects[i - 1].getAttribute('x')) + 25, 159, 19.5, 26] : [Number(activeSlot.getAttribute('x')) - 6.5, Number(activeSlot.getAttribute('y')) - 12, 13, 15];
       ['x', 'y', 'width', 'height'].forEach((a, j) => focus.setAttribute(a, box[j]));
       values[0].textContent = current ? `${i % 2 ? 'stdout' : 'stderr'}: ${current}` : s.staged ? 'Capture complete' : 'Waiting';
       values[1].textContent = s.head.join(' ') || 'Empty'; values[2].textContent = s.tail.join(' ') || 'Empty';
@@ -120,7 +129,16 @@
       values[5].textContent = ringPosition;
       root.dataset.streamStep = String(i); root.dataset.streamOmitted = String(s.omitted); root.dataset.streamTail = s.tail.join('');
       root.dataset.streamSeen = String(s.seen.length); root.dataset.streamStaged = String(s.staged);
-      follow(s.staged ? 754 : i === 0 ? 105 : i <= HEAD ? 261 : 586);
+      const center = s.staged ? 754 : i === 0 ? box[0] + box[2] / 2 : i <= HEAD ? 261 : ringX;
+      // Explore mounts off-document. Center the opening box once the canvas has a width.
+      if (i === 0 && !canvas.clientWidth) {
+        const opening = new ResizeObserver(() => {
+          if (!canvas.clientWidth) return;
+          opening.disconnect();
+          if (root.dataset.streamStep === '0') follow(center);
+        });
+        opening.observe(canvas);
+      } else follow(center);
       if (!details.querySelector('.osi-accounting')) {
         const p = document.createElement('p'); p.className = 'osi-accounting';
         p.textContent = 'Capture accounting: bytes read = retained head + retained tail + omitted middle. The payload buffers have their own capacity. The staged body also budgets for the omission notice, and its encoding adds status and framing. Pipe buffers and any separately authorized retained record have their own limits. Bytes and model tokens have different budgets.';

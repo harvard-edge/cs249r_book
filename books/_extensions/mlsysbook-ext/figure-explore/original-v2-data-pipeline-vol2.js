@@ -9,7 +9,7 @@ const L = {
   steps: [
     {
       label: 'Start reading',
-      description: 'In both panel (a) and panel (b), batch 1 begins in the green Storage lane (Read 1). Because B1 has not been read or prepared on the CPU yet, the GPU sits in its 1 initial red dashed GPU idle block.'
+      description: 'In both panel (a) and panel (b), batch 1 begins in the green Storage lane (Read 1). The GPU stays idle, shown by the red dashed block, until batch 1 (B1) has been read and then prepared on the CPU.'
     },
     {
       label: 'Prepare batch 1',
@@ -17,15 +17,15 @@ const L = {
     },
     {
       label: 'Overlap three stages',
-      description: 'At the shaded 3 in flight column of panel (b), B1 is already trained (1 batch complete) while 3 different batches run concurrently across all 3 lanes: GPU runs Train 2 (B2), CPU runs Prep 3 (B3), and Storage runs Read 4 (B4). Meanwhile sequential panel (a) enters its second red GPU idle stall waiting on Read 2.'
+      description: 'Batch 2 was prepared while the GPU trained on batch 1, so Train 2 follows Train 1 without a gap. In the shaded column of panel (b), batch 1 is already trained and three batches are in flight: the GPU runs Train 2, the CPU runs Prep 3, and storage runs Read 4. Meanwhile sequential panel (a) enters its second red GPU idle stall waiting on Read 2.'
     },
     {
       label: 'Drain prepared work',
       description: 'In panel (b), all 4 storage reads (Read 1–Read 4 ✓) and 3 CPU preps (Prep 1–Prep 3 ✓) are complete: the GPU trains B3 while the CPU prepares B4, avoiding the second GPU idle stall that still blocks sequential panel (a) during Prep 2.'
     },
     {
-      label: 'Complete the finite pipeline',
-      description: 'Pipelined Train 4 finishes just after the dashed line marking the end of sequential Train 2. The GPU has trained four batches in roughly the time sequential loading needed for two. Overlap hides storage latency only when delivery keeps pace with GPU computation and the prefetch buffer can absorb variation in delivery time.'
+      label: 'Finish the pipeline',
+      description: 'Pipelined Train 4 finishes just after the gray dashed line, which marks the end of sequential Train 2. The GPU has trained four batches in roughly the time sequential loading needed for two. Overlap hides storage latency only when delivery keeps pace with GPU computation and enough prepared batches sit in host memory to absorb variation in delivery time.'
     }
   ],
   guard: 'Both panels use the same illustrative time scale. A check mark appears when the cursor reaches the end of a stage.'
@@ -93,13 +93,16 @@ window.MLSysFigureLessons['original-v2-data-pipeline-vol2'] = async (root, conte
   ];
   // The cursor spans the operation lanes in each panel and skips the axis labels between them.
   const cursors = [[34, 158], [282, 406]].map(([top, bottom]) => {
-    const line = document.createElementNS(NS, 'line');
+    const line = document.createElementNS(NS, 'path');
     for (const [key, value] of Object.entries({
-      y1: top, y2: bottom, stroke: '#0284c7', 'stroke-width': 1.8, 'stroke-dasharray': '4 3',
+      fill: 'none', stroke: '#0284c7', 'stroke-width': 1.8, 'stroke-dasharray': '4 3',
       'data-motion-object': 'true'
     })) line.setAttribute(key, value);
     overlay.append(line);
-    return line;
+    const labels = bars.map(({text}) => ({
+      x: Number(text.getAttribute('x')), y: Number(text.getAttribute('y'))
+    })).filter(({y}) => y > top && y < bottom).sort((a, b) => a.y - b.y);
+    return {line, top, bottom, labels};
   });
   const cards = ['available', 'queue', 'compute', 'available'].map((kind, index) => {
     const card = make('div', 'v2b-card v2b-' + kind);
@@ -108,9 +111,13 @@ window.MLSysFigureLessons['original-v2-data-pipeline-vol2'] = async (root, conte
   });
 
   function paintAt(x) {
-    for (const cursor of cursors) {
-      cursor.setAttribute('x1', x);
-      cursor.setAttribute('x2', x);
+    for (const {line, top, bottom, labels} of cursors) {
+      let path = `M${x} ${top}`;
+      for (const label of labels) {
+        // Leave the centered 10-unit label clear as the cursor passes through its bar.
+        if (Math.abs(x - label.x) <= 24) path += ` V${label.y - 11} M${x} ${label.y + 4}`;
+      }
+      line.setAttribute('d', path + ` V${bottom}`);
     }
     const active = [], finished = [];
     for (const bar of bars) {
@@ -159,7 +166,10 @@ window.MLSysFigureLessons['original-v2-data-pipeline-vol2'] = async (root, conte
       root.dataset.animationProgress = '1';
       paintAt(cursorXs[index]);
       const scale = art.getBoundingClientRect().width / 680;
-      source.scrollLeft = Math.max(0, cursorXs[index] * scale - source.clientWidth / 2);
+      // The final comparison starts at the left edge of Train 1 in the drawing.
+      source.scrollLeft = index === L.steps.length - 1
+        ? bars.find(bar => bar.label === 'Train 1').start * scale
+        : Math.max(0, cursorXs[index] * scale - source.clientWidth / 2);
     },
     transition({ from, to, onFrame }) {
       if (to !== from + 1) return;

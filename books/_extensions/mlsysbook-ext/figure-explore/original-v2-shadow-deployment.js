@@ -59,13 +59,13 @@ window.MLSysFigureLessons['original-v2-shadow-deployment'] = async (root, contex
 
   const steps = [
     { label: 'Shadow · requests arrive', description: 'In Panel A, a batch of 20 live requests (R0–R19) arrives at the Traffic proxy (0 model invocations scheduled yet; Production v1 remains the sole authority for user responses).' },
-    { label: 'Shadow · copy every request', description: 'The proxy sends all 20 requests to Production v1 and copies each to Candidate v2. Mirroring doubles the number of model invocations to 40. The shadow path needs separate capacity sized for Candidate v2 and isolation to prevent delays in production.' },
+    { label: 'Shadow · copy every request', description: 'The proxy sends all 20 requests to Production v1 and copies each to Candidate v2. The amber ticks mark R19 and its copy. Mirroring doubles the number of model invocations to 40. The shadow path needs separate capacity sized for Candidate v2 and isolation to prevent delays in production.' },
     { label: 'Shadow · production answers', description: 'Production v1 returns all 20 user responses while Candidate v2 writes its 20 shadow predictions only to the log (0 candidate user responses reach live users).' },
     { label: 'Shadow · compare offline', description: 'Both sets of 20 outputs and latency traces meet in the violet Offline diff box. The 40 model invocations can reveal regressions. Users see only v1 responses. Shared resources and external side effects still require isolation.' },
     { label: 'Canary · separate batch', description: 'In Panel B, a separate batch of 20 live requests (R0–R19) arrives at the weighted Traffic splitter, which assigns each request to 1 model rather than mirroring.' },
     { label: 'Canary · weighted split', description: 'At the 5% canary stage, the splitter routes 19 of 20 requests (R0–R18, 95%) to Production v1 and routes 1 request (amber R19, 5%) to Candidate v2, for a total of 20 model invocations.' },
-    { label: 'Canary · both may answer', description: 'Production v1 answers its 19 requests and Candidate v2 returns live response R19′ to the user (1 candidate user response), exposing this request to the candidate. The service can now observe how a user responds to its output.' },
-    { label: 'Evidence gate', description: 'The deployment holds at the 5% stage along the 1%, 5%, 25%, 50%, and 100% progression until online metrics pass the release gate, or triggers an immediate rollback if latency SLO or error metrics drift.' }
+    { label: 'Canary · the candidate answers R19', description: "Production v1 answers its 19 requests, and Candidate v2 returns its response to R19 to the user (1 candidate user response), so this user sees the candidate's output. The service can now observe how the user responds to it." },
+    { label: 'Evidence gate', description: 'For 20 requests, shadow deployment runs 40 model invocations and returns no candidate responses to users; the 5% canary runs 20 invocations and returns 1. The deployment holds at the 5% stage along the 1%, 5%, 25%, 50%, and 100% progression until online metrics pass the release gate, or triggers an immediate rollback if latency SLO or error metrics drift.' }
   ];
 
   const controller = window.MLSysOriginalPlayer.create({
@@ -97,7 +97,7 @@ window.MLSysFigureLessons['original-v2-shadow-deployment'] = async (root, contex
 
       // Softly dim inactive panel so the narrated panel stands out while preserving full source context
       if (index < 4) {
-        overlay.append(el('rect', { x: 8, y: 184, width: 696, height: 170, rx: 4, fill: '#ffffff', 'fill-opacity': 0.56 }));
+        overlay.append(el('rect', { x: 8, y: 176, width: 696, height: 178, rx: 4, fill: '#ffffff', 'fill-opacity': 0.56 }));
       } else {
         overlay.append(el('rect', { x: 8, y: 8, width: 696, height: 166, rx: 4, fill: '#ffffff', 'fill-opacity': 0.56 }));
       }
@@ -108,12 +108,15 @@ window.MLSysFigureLessons['original-v2-shadow-deployment'] = async (root, contex
           el('rect', { x: 307, y: 113, width: 4, height: 14, fill: '#fef3c7', stroke: '#d97706', 'data-request': 'R19', 'data-owner': 'shadow-candidate' })
         );
       }
+      if (index === 5 || index === 6) {
+        overlay.append(el('rect', { x: 256, y: 280, width: 5, height: 16, fill: '#d97706', 'data-request': 'R19', 'data-owner': 'canary-candidate' }));
+      }
       if (index === 0) {
-        overlay.append(hi(16, 70, 72, 36, '#0284c7'), hi(102, 62, 90, 52, '#d97706'), chip(52, 54, '20 reqs (R19)', '#fef3c7', '#d97706', '#7c2d12', { 'data-batch': 'shadow-input' }));
+        overlay.append(hi(16, 70, 72, 36, '#0284c7'), hi(102, 62, 90, 52, '#d97706'), chip(52, 54, '20 requests', '#fef3c7', '#d97706', '#7c2d12', { 'data-batch': 'shadow-input' }));
       } else if (index === 1) {
         overlay.append(
           hi(102, 62, 90, 52, '#d97706'),
-          hi(210, 48, 102, 16, '#0284c7', 1.8),
+          hi(210, 50, 102, 14, '#0284c7', 1.8),
           hi(210, 112, 102, 16, '#7c3aed', 1.8, '3 2'),
           hi(328, 38, 120, 36, '#0284c7'),
           hi(328, 100, 120, 40, '#7c3aed', 2.2, '4 2')
@@ -129,15 +132,14 @@ window.MLSysFigureLessons['original-v2-shadow-deployment'] = async (root, contex
       } else if (index === 3) {
         overlay.append(
           hi(584, 62, 92, 52, '#7c3aed', 2.8),
-          chip(630, 46, '0 v2 replies to users', '#f3e8ff', '#7c3aed', '#4c1d95', { 'data-batch': 'shadow-log-candidate' })
+          chip(528, 154, '0 v2 replies to users', '#f3e8ff', '#7c3aed', '#4c1d95', { 'data-batch': 'shadow-log-candidate' })
         );
       } else if (index === 4) {
-        overlay.append(hi(16, 238, 72, 36, '#0284c7'), hi(102, 230, 90, 52, '#d97706'), chip(52, 222, '20 reqs (R19)', '#fef3c7', '#d97706', '#7c2d12', { 'data-batch': 'canary-input' }));
+        overlay.append(hi(16, 238, 72, 36, '#0284c7'), hi(102, 230, 90, 52, '#d97706'), chip(52, 222, '20 requests', '#fef3c7', '#d97706', '#7c2d12', { 'data-batch': 'canary-input' }));
       } else if (index === 5) {
         overlay.append(
           hi(102, 230, 90, 52, '#d97706'),
-          hi(210, 216, 102, 16, '#0284c7', 1.8),
-          el('rect', { x: 256, y: 280, width: 5, height: 16, fill: '#d97706', 'data-request': 'R19', 'data-owner': 'canary-candidate' }),
+          hi(210, 218, 102, 14, '#0284c7', 1.8),
           hi(328, 206, 120, 36, '#0284c7'),
           hi(328, 268, 120, 40, '#d97706'),
           chip(260, 307, 'R19 (5% canary)', '#fef3c7', '#d97706', '#7c2d12')
@@ -147,7 +149,7 @@ window.MLSysFigureLessons['original-v2-shadow-deployment'] = async (root, contex
           hi(328, 206, 120, 36, '#16a34a'),
           hi(328, 268, 120, 40, '#d97706'),
           chip(388, 192, '19 v1 answers', '#dcfce7', '#16a34a', '#14532d', { 'data-batch': 'canary-user-production' }),
-          chip(388, 326, 'R19′ → user ✓', '#fef3c7', '#d97706', '#7c2d12', { 'data-request': 'R19', 'data-owner': 'canary-user-candidate' })
+          chip(388, 326, 'v2 answers R19 ✓', '#fef3c7', '#d97706', '#7c2d12', { 'data-request': 'R19', 'data-owner': 'canary-user-candidate' })
         );
       } else if (index === 7) {
         overlay.append(
@@ -161,7 +163,7 @@ window.MLSysFigureLessons['original-v2-shadow-deployment'] = async (root, contex
       status.textContent = index < 4
         ? `Shadow: ${index >= 1 ? ids.length * 2 : 0} model invocations scheduled for ${ids.length} inputs. Candidate user responses: 0. Logs do not authorize candidate answers.`
         : `Canary: ${production.length} production / ${candidate.length} candidate requests (${percent}%). ${index >= 6 ? 'R19 receives the candidate response.' : 'R19 is assigned to the candidate only after the split.'} Further rollout is conditional on evidence.`;
-      camera(index === 0 || index === 4 ? 140 : index === 1 || index === 5 ? 360 : 580);
+      camera(index === 0 || index === 4 ? 140 : index === 1 || index === 5 || index === 6 ? 360 : 580);
     },
     transition({ from, to, onFrame }) {
       if (to !== from + 1) return;
@@ -185,7 +187,7 @@ window.MLSysFigureLessons['original-v2-shadow-deployment'] = async (root, contex
         : to === 6
         ? [
             { label: '19 → user', fill: '#dcfce7', stroke: '#16a34a', path: [[448, 224], [495, 224]] },
-            { label: 'R19′ → user', fill: '#fef3c7', stroke: '#d97706', path: [[448, 288], [495, 288]] }
+            { label: 'R19 → user', fill: '#fef3c7', stroke: '#d97706', path: [[448, 288], [495, 288]] }
           ]
         : [];
       status.textContent = 'Transition in progress; destination state is pending. ' + status.textContent;

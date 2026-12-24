@@ -14,13 +14,30 @@ window.MLSysFigureLessons[NAME]=async(root,{outer,verifiedArtwork})=>{
  const overlay=svg('g',{'data-async-overlay':'true'}),cursor=svg('line',{y1:2,y2:120,stroke:'#1f407a','stroke-width':.8,'stroke-dasharray':'2 2','pointer-events':'none'}),dot=svg('circle',{cy:2,r:1.8,fill:'#1f407a','data-motion-object':'true'});
  const rails=[svg('line',{y1:27.5,y2:27.5,stroke:'#008f45'}),svg('line',{y1:64.5,y2:64.5,stroke:'#e67917'}),svg('line',{y1:80.72,y2:80.72,stroke:'#008f45'}),svg('line',{y1:94.87,y2:94.87,stroke:'#e67917'}),svg('line',{y1:117.5,y2:117.5,stroke:'#1f407a'})];
  rails.forEach(n=>{n.setAttribute('stroke-width','1.6');n.setAttribute('stroke-linecap','round');});overlay.append(...rails,cursor,dot);art.append(overlay);
+ // The original SVG stores each word as a group of positioned glyphs.
+ // Pad their bounds in drawing units, even when the desktop SVG is hidden.
+ const halos=svg('g',{'pointer-events':'none'});art.append(halos);
+ const fills=[...art.querySelectorAll(':scope > path[fill-rule][stroke-width="0.3985"]')].map(n=>n.getAttribute('fill'));
+ for(const label of art.querySelectorAll(':scope > g')){
+  if(label.firstElementChild?.localName!=='use')continue;
+  const x=Number(label.firstElementChild.getAttribute('x')),y=Number(label.firstElementChild.getAttribute('y'));
+  const last=Number(label.lastElementChild.getAttribute('x'));
+  const fill=y>14&&y<30&&x>=G.start?(x<G.call?fills[0]:fills[1]):y>49&&y<67&&x>=G.deviceStart?fills[2]:'#fff';
+  halos.append(svg('rect',{x:x-1,y:y-7,width:last-x+7,height:10,fill}));
+  art.append(label);
+ }
  // The narrow view reflows labels, retaining the same horizontal time boundaries.
  const mobile=svg('svg',{viewBox:'0 0 358.388 330',role:'img','aria-label':'Responsive version of the same two-lane timeline and three timing intervals'});mobile.classList.add('async-mobile');
  const text=(x,y,value,extra={})=>{const n=svg('text',{x,y,fill:'#17212b','font-size':14,...extra});n.textContent=value;mobile.append(n);return n;};
  const line=(x1,y1,x2,y2,color='#666',extra={})=>{const n=svg('line',{x1,y1,x2,y2,stroke:color,'stroke-width':1,...extra});mobile.append(n);return n;};
  const block=(x,y,w,h,fill,stroke)=>mobile.append(svg('rect',{x,y,width:w,height:h,fill,stroke,'stroke-width':1}));
- line(G.start,4,340,4);mobile.append(svg('path',{d:'M336,1L340,4L336,7',fill:'none',stroke:'#666'}));text(340,21,'time',{'text-anchor':'end','font-size':12});
- text(10,21,'Host');text(10,113,'Accelerator stream');
+ line(G.start,4,340,4);mobile.append(svg('path',{d:'M336,1L340,4L336,7',fill:'none',stroke:'#666'}));
+ // The cursor already skips the blocks and timer labels. Mask the two exposed labels.
+ const mobileCursor=svg('path',{fill:'none',stroke:'#1f407a','stroke-dasharray':'2 3','stroke-width':.8});
+ mobile.append(mobileCursor,svg('rect',{x:307,y:8,width:36,height:17,fill:'#fff'}),
+  svg('rect',{x:6,y:84,width:G.call-12,height:38,fill:'#fff'}));
+ text(340,21,'time',{'text-anchor':'end','font-size':12});
+ text(10,21,'Host');text(10,100,'Accelerator');text(10,117,'stream');
  line(G.start,56,340,56);line(G.start,148,340,148);
  block(G.start,36,G.call-G.start,40,'#e8fdc5','#008f45');text((G.start+G.call)/2,60,'enqueue',{'text-anchor':'middle','font-size':10});
  block(G.call,36,G.hostStop-G.call,40,'#f3f3f3','#777');text((G.call+G.hostStop)/2,53,'host waits',{'text-anchor':'middle'});text((G.call+G.hostStop)/2,69,'for completion',{'text-anchor':'middle'});
@@ -31,16 +48,15 @@ window.MLSysFigureLessons[NAME]=async(root,{outer,verifiedArtwork})=>{
  text(10,204,'Call timer');text(10,249,'Device events');text(10,294,'Synchronized host');
  const mobileRails=[];[[G.start,G.call,217,'#008f45'],[G.deviceStart,G.deviceStop,262,'#e67917'],[G.start,G.hostStop,307,'#1f407a']].forEach(([a,b,y,c])=>{line(a,y,b,y,c,{'stroke-opacity':.3,'stroke-width':2});mobileRails.push(line(a,y,a,y,c,{'stroke-width':3}));line(a,y-3,a,y+3,c);line(b,y-3,b,y+3,c);});
  const mobileDot=svg('circle',{cy:4,r:2,fill:'#1f407a'});mobile.append(mobileDot);
- const mobileCursor=svg('path',{fill:'none',stroke:'#1f407a','stroke-dasharray':'2 3','stroke-width':.8});mobile.append(mobileCursor);
  source.append(mobile);
  const readout=document.createElement('p');readout.className='async-readout';readout.setAttribute('aria-live','off');
  const states=[
- ['Set the timing boundaries','At the left enqueue boundary, both host timers (green Call timer and blue Synchronized host timer) are ready to start, while the orange Device-event timer waits for the accelerator stream to reach the start event.'],
- ['The host call returns','Once the host finishes enqueueing the kernel into the launch queue, the host call returns and the green Call timer stops—measuring only host-side launch overhead before the accelerator has started executing.'],
+ ['Set the timing boundaries','At the left enqueue boundary, both host timers (green Call timer and Synchronized host timer) are ready to start, while the orange Device-event timer waits for the accelerator stream to reach the start event.'],
+ ['The host call returns','Once the host finishes enqueueing the kernel into the launch queue, the host call returns and the green Call timer stops. It measures only host-side launch overhead; the accelerator has not yet started executing.'],
  ['The stream reaches the start event','The stream reaches the recorded start event just before the bracketed kernel. The orange device-event interval begins here. The blue synchronized host timer already includes enqueue and dispatch, and the host is waiting for completion.'],
- ['The accelerator executes the work','Inside the orange device-work block, the orange Device-event timer and blue Synchronized host timer advance together, whereas the green Call timer stayed frozen when the asynchronous launch returned.'],
+ ['The accelerator executes the work','Inside the orange device-work block, the orange Device-event timer and blue Synchronized host timer advance together, whereas the green Call timer has been stopped since the asynchronous launch returned.'],
  ['The stream reaches the stop event','The stream records the stop event after this kernel. The orange interval measures elapsed time between the two events. Any transfer or other operation placed between those events would also count.'],
- ['The host observes completion','Once the completion signal crosses back to unblock the host barrier, the blue Synchronized host timer stops—measuring full end-to-end host-visible latency (enqueue + stream wait + device work + synchronization).']
+ ['The host observes completion','Once the completion signal crosses back to unblock the host barrier, the blue Synchronized host timer stops. It measures host-visible latency from the start of enqueueing until the barrier returns, covering enqueue, any stream wait, device work, and completion signaling.']
  ];
  const positions=[G.start,G.call,G.deviceStart,G.deviceMid,G.deviceStop,G.hostStop];let committed=0,mounted=false;
  const steps=states.map(([label,description],i)=>({label,get description(){return committed===i?description:'In progress: '+label.toLowerCase()+'. The endpoint is not committed until this action finishes.';}}));

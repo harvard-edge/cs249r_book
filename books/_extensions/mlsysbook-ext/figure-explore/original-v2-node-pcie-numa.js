@@ -19,14 +19,39 @@ window.MLSysFigureLessons["original-v2-node-pcie-numa"]=async(root,context)=>{
  const panHint=document.createElement('p');panHint.className='numa-pan-hint';panHint.textContent='Scroll across the diagram to inspect both sockets.';
  const readout=document.createElement('p');readout.className='mlsys-exp-readout';
  const invariant=document.createElement('p');invariant.className='mlsys-exp-invariant';
- const steps=[{"label": "Inspect the 2 NUMA domains", "description": "The 8-GPU server splits host I/O across 2 NUMA domains: CPU 0 roots GPUs G0–G3 and NICs N0–N3, while CPU 1 roots GPUs G4–G7 and NICs N4–N7."}, {"label": "Route GPU collectives over NVSwitch", "description": "Follow the bottom NVSwitch path from G0 to G6. The GPUs belong to different NUMA domains, but their NVLink traffic bypasses both PCIe roots and the inter-socket link."}, {"label": "Load pinned DRAM inside NUMA 0", "description": "A dataloader pinned to CPU 0 streams batches from Host DRAM 0 through CPU 0's root complex and local PCIe switch into G0, staying inside NUMA domain 0."}, {"label": "Stream GPUDirect RDMA under one switch", "description": "Inter-node AllReduce traffic entering HCA N0 routes peer-to-peer through the shared PCIe switch directly into G0, avoiding host DRAM copies and CPU root traversal."}, {"label": "Trace the remote DRAM read", "description": "When a worker stages G0's batch in Host DRAM 1, the payload crosses the dashed socket link on its way to CPU 0 and G0. It can contend with other traffic on that link."}, {"label": "Align placement to NUMA affinity", "description": "Binding workers, pinned DRAM buffers, HCAs (N0–N3 / N4–N7), and GPUs (G0–G3 / G4–G7) inside each NUMA domain keeps ingestion local while NVSwitch carries GPU-to-GPU collectives."}];
+ const steps=[{"label": "Inspect the 2 NUMA domains", "description": "The 8-GPU server splits host I/O across 2 NUMA domains: CPU 0 roots GPUs G0–G3 and HCAs N0–N3, while CPU 1 roots GPUs G4–G7 and HCAs N4–N7."}, {"label": "Route GPU collectives over NVSwitch", "description": "Follow the bottom NVSwitch path from G0 to G6. The GPUs belong to different NUMA domains, but their NVLink traffic bypasses both PCIe roots and the inter-socket link."}, {"label": "Load from pinned DRAM inside NUMA 0", "description": "A dataloader worker bound to CPU 0 streams batches from a pinned buffer in Host DRAM 0 through CPU 0's root complex and local PCIe switch into G0, staying inside NUMA domain 0."}, {"label": "Stream GPUDirect RDMA under one switch", "description": "Inter-node AllReduce traffic entering HCA N0 routes peer-to-peer through the shared PCIe switch directly into G0, avoiding host DRAM copies and CPU root traversal."}, {"label": "Trace the remote DRAM read", "description": "When a worker stages G0's batch in Host DRAM 1, the payload crosses the dashed socket link on its way to CPU 0 and G0. It can contend with other traffic on that link."}, {"label": "Align placement to NUMA affinity", "description": "Binding workers, pinned DRAM buffers, HCAs (N0–N3 / N4–N7), and GPUs (G0–G3 / G4–G7) inside each NUMA domain keeps ingestion local while NVSwitch carries GPU-to-GPU collectives. Local PCIe paths are still shared with gradient and checkpoint traffic, so the gain in sustained ingestion should be measured."}];
 
  const dom0=add('rect',{x:20,y:44,width:352,height:192,rx:5,fill:'#1F407A','fill-opacity':'.06',stroke:'#1F407A','stroke-width':2,visibility:'hidden'});
  const dom1=add('rect',{x:388,y:44,width:352,height:192,rx:5,fill:'#7C3AED','fill-opacity':'.06',stroke:'#7C3AED','stroke-width':2,visibility:'hidden'});
  const nvswHi=add('rect',{x:34,y:244,width:692,height:28,rx:4,fill:'#16A34A','fill-opacity':'.08',stroke:'#16A34A','stroke-width':2,visibility:'hidden'});
  const pathLine=add('path',{fill:'none',stroke:'#16A34A','stroke-width':3.5,'stroke-linecap':'round','stroke-linejoin':'round','stroke-dasharray':'7 4',visibility:'hidden'});
  const pkt=add('circle',{r:6.5,fill:'#16A34A',stroke:'#fff','stroke-width':2,'data-motion-object':'true',visibility:'hidden'});
- const callout=add('text',{x:385,y:351,'text-anchor':'middle','font-size':10.5,'font-weight':'700',fill:'#1F407A',stroke:'#fff','stroke-width':3.5,'paint-order':'stroke'},'');
+ // The translated legend has a baseline at 334 and uses 13-unit type.
+ const callout=add('text',{x:385,y:356,'text-anchor':'middle','font-size':13,'font-weight':'700',fill:'#1F407A',stroke:'#fff','stroke-width':3.5,'paint-order':'stroke','data-mlsys-keep':''},'');
+ let lastNote;
+ function showNote(note){
+  if(note===lastNote)return;
+  lastNote=note;
+  callout.textContent=note;
+  const limit=W-40;
+  let height=374;
+  if(callout.getComputedTextLength()>limit){
+   callout.textContent='';
+   let line=mk('tspan',{x:385});
+   callout.append(line);
+   for(const word of note.split(' ')){
+    const prev=line.textContent;
+    line.textContent=prev?prev+' '+word:word;
+    if(prev && line.getComputedTextLength()>limit){
+     line.textContent=prev;
+     line=mk('tspan',{x:385,dy:18},word);
+     callout.append(line);
+     height+=18;
+    }
+   }
+  }
+  vb.height=height;
+ }
  // Follow the same link segments as the chapter art, leaving equipment labels clear.
  const topology=svg.querySelector('g[transform]');
  for(const shape of [dom0,dom1,nvswHi,pathLine,pkt]) shape.setAttribute('transform',topology.getAttribute('transform'));
@@ -40,7 +65,7 @@ window.MLSysFigureLessons["original-v2-node-pcie-numa"]=async(root,context)=>{
  const routes={
   1:{pts:[[52.5,222],[52.5,248],[584.5,248],[584.5,222]],links:"M52.5 222V248H584.5V222",color:'#16A34A',label:'NVSwitch path: G0 ↔ NVLink fabric ↔ G6 (0 PCIe / 0 socket hops)'},
   2:{pts:[[84,82],[253,82],[253,122],[114,122],[114,154],[52.5,154],[52.5,209]],links:"M132 82H150 M253 104V122H114V140 M52.5 168V196",color:'#1F407A',label:'Local NUMA 0 ingest: DRAM 0 → CPU 0 → PCIe switch → G0'},
-  3:{pts:[[134.5,209],[134.5,154],[52.5,154],[52.5,209]],links:"M134.5 196V168 M52.5 168V196",color:'#D97706',label:'GPUDirect RDMA: HCA N0 → shared PCIe switch → G0 (bypasses CPU/DRAM)'},
+  3:{pts:[[134.5,209],[134.5,163.5],[52.5,163.5],[52.5,209]],links:"M134.5 196V163.5H52.5V196",color:'#1F407A',label:'GPUDirect RDMA: HCA N0 → shared PCIe switch → G0 (bypasses CPU/DRAM)'},
   4:{pts:[[676,82],[507,82],[253,82],[253,122],[114,122],[114,154],[52.5,154],[52.5,209]],links:"M628 82H610 M253 104V122H114V140 M52.5 168V196",color:'#DC2626',label:'Remote DRAM: DRAM 1 → CPU 1 → Socket link → CPU 0 → PCIe → G0'}
  };
  const readouts=[
@@ -67,11 +92,10 @@ window.MLSysFigureLessons["original-v2-node-pcie-numa"]=async(root,context)=>{
    const q=from!==to&&routes[to]?p:1,[x,y]=routePt(r.pts,q);
    pkt.setAttribute('visibility',moving && !insideEquipment(x,y)?'visible':'hidden');
    pkt.setAttribute('cx',x);pkt.setAttribute('cy',y);
-   callout.setAttribute('fill',r.color);callout.textContent=r.label;
+   showNote(r.label);
   }else{
    pathLine.setAttribute('visibility','hidden');pkt.setAttribute('visibility','hidden');
-   callout.setAttribute('fill','#1F407A');
-   callout.textContent=idx===0?'2 NUMA domains (4 GPUs + 4 HCAs each) above shared 8-GPU NVSwitch':'Local placement: PCIe/DRAM per socket + NVSwitch across all 8 GPUs';
+   showNote(idx===0?'2 NUMA domains (4 GPUs + 4 HCAs each) above shared 8-GPU NVSwitch':'Local placement: PCIe/DRAM per socket + NVSwitch across all 8 GPUs');
   }
   readout.textContent=readouts[idx];
   invariant.textContent='Placement invariant: NVSwitch unifies GPU-to-GPU bandwidth, but host DRAM and NIC paths remain partitioned by CPU socket and PCIe switch.';

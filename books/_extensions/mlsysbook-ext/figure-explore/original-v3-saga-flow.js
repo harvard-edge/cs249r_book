@@ -22,6 +22,10 @@ const spec = {
       "width": 175,
       "font": 12
     },
+    "reply": {
+      "x": 390,
+      "y": 127
+    },
     "unknownhead": {
       "x": 380,
       "y": 157,
@@ -94,20 +98,20 @@ const spec = {
   "states": [
     {
       "label": "Keep cleanup ownership explicit",
-      "description": "At the start of the 10-step saga, the Forward operation lane (top) and Registered cleanup lane (bottom) separate cleanup obligation ownership from the concrete resource identifier, which is unknown until provisioning completes.",
+      "description": "At the start of the 10-step saga, the Forward operation lane (top) and Registered cleanup lane (bottom) separate cleanup obligation ownership from the concrete resource identifier, which is unknown until correlated evidence arrives.",
       "text": {
         "closedhead": "Closure gate",
-        "retainedhead": "Retained, owned",
+        "retainedhead": "Retention branch",
         "unknownhead": "Outcome branch",
         "reg": "not yet registered",
         "dispatch": "not dispatched",
         "bind": "target not yet known",
         "unknown": "no dispatch yet",
-        "test": "not established stopped",
+        "test": "end not confirmed",
         "artifact": "preservation not established",
         "release": "preconditions not yet met",
         "closed": "not closed",
-        "retained": "no obligation registered"
+        "retained": "no release outcome yet"
       },
       "values": [
         "Not registered",
@@ -135,20 +139,20 @@ const spec = {
     },
     {
       "label": "Register the cleanup obligation",
-      "description": "In the top-left purple box (Register obligation), durably record the compensating template release_test_env_r18 before sending any network request. The solid purple link registers the obligation in the bottom cleanup lane with target unbound.",
+      "description": "In the top-left purple box (Register obligation), the runtime durably records the compensating template release_test_env_r18 before sending any network request. The solid purple link registers the obligation in the bottom cleanup lane with target unbound.",
       "text": {
         "closedhead": "Closure gate",
-        "retainedhead": "Retained, owned",
+        "retainedhead": "Retention branch",
         "unknownhead": "Outcome branch",
-        "reg": "release_env: registered, unbound",
+        "reg": "registered, target unbound",
         "dispatch": "not dispatched",
         "bind": "target not yet known",
         "unknown": "no dispatch yet",
-        "test": "not established stopped",
+        "test": "end not confirmed",
         "artifact": "preservation not established",
         "release": "preconditions not yet met",
         "closed": "not closed",
-        "retained": "owned; target unbound"
+        "retained": "no release outcome yet"
       },
       "values": [
         "Registered before dispatch",
@@ -206,17 +210,18 @@ const spec = {
       "description": "Once the cleanup obligation is durably registered, the runtime dispatches provision_test_env_r18 (top-center amber box). Because a remote environment may now be allocating and accruing charges, cleanup ownership remains active.",
       "text": {
         "closedhead": "Closure gate",
-        "retainedhead": "Retained, owned",
+        "retainedhead": "Retention branch",
+        "reply": "awaiting reply",
         "unknownhead": "Awaiting evidence",
-        "reg": "release_env: registered, unbound",
+        "reg": "registered, target unbound",
         "dispatch": "provision_test_env_r18",
         "bind": "target not yet known",
         "unknown": "awaiting provisioning outcome",
-        "test": "not established stopped",
+        "test": "end not confirmed",
         "artifact": "preservation not established",
         "release": "preconditions not yet met",
         "closed": "not closed",
-        "retained": "owned; target unbound"
+        "retained": "no release outcome yet"
       },
       "values": [
         "Registered",
@@ -263,20 +268,20 @@ const spec = {
     },
     {
       "label": "Lose the provisioning reply",
-      "description": "The provisioning call times out along the red reply lost arrow into the dotted red box (Outcome unknown). Because the remote environment may still exist, the runtime keeps the unbound obligation open and owned rather than assuming creation failed.",
+      "description": "The provisioning call times out along the red reply lost arrow into the Provisioning reply lost box. Because the remote environment may still exist, the runtime keeps the unbound obligation open and owned rather than assuming creation failed.",
       "text": {
         "closedhead": "Closure gate",
-        "retainedhead": "Retained, owned",
+        "retainedhead": "Retention branch",
         "unknownhead": "Provisioning reply lost",
-        "reg": "release_env: registered, unbound",
+        "reg": "registered, target unbound",
         "dispatch": "provision_test_env_r18",
         "bind": "target not yet known",
         "unknown": "outcome unknown at timeout",
-        "test": "not established stopped",
+        "test": "end not confirmed",
         "artifact": "preservation not established",
         "release": "preconditions not yet met",
         "closed": "not closed",
-        "retained": "owned; target unbound"
+        "retained": "no release outcome yet"
       },
       "values": [
         "Registered",
@@ -322,17 +327,17 @@ const spec = {
       "description": "The red branch records the earlier timeout. A later authenticated lookup identifies env_r18_01 in the top-right Bind on evidence box. The dashed purple link binds env_r18_01 as the concrete target of release_test_env_r18 in the cleanup lane.",
       "text": {
         "closedhead": "Closure gate",
-        "retainedhead": "Retained, owned",
+        "retainedhead": "Retention branch",
         "unknownhead": "Provisioning reply lost",
         "reg": "registered before dispatch",
         "dispatch": "provision_test_env_r18",
         "bind": "bound: env_r18_01",
         "unknown": "outcome unknown at timeout",
-        "test": "not established stopped",
+        "test": "end not confirmed",
         "artifact": "preservation not established",
         "release": "preconditions not yet met",
         "closed": "not closed",
-        "retained": "owned; env_r18_01"
+        "retained": "no release outcome yet"
       },
       "values": [
         "Registered",
@@ -383,10 +388,10 @@ const spec = {
     },
     {
       "label": "Stop the test consumers",
-      "description": "In the bottom-left cleanup DAG, satisfy the first predecessor node (Test ended or cancel confirmed) so no active integration test still depends on env_r18_01. Release remains blocked until the second predecessor (Artifacts preserved) also settles.",
+      "description": "In the bottom-left cleanup DAG, the first predecessor node (Test ended or cancel confirmed) is satisfied, so no active integration test still depends on env_r18_01. Release remains blocked until the second predecessor (Artifacts preserved) also settles.",
       "text": {
         "closedhead": "Closure gate",
-        "retainedhead": "Retained, owned",
+        "retainedhead": "Retention branch",
         "unknownhead": "Provisioning reply lost",
         "reg": "registered before dispatch",
         "dispatch": "provision_test_env_r18",
@@ -396,7 +401,7 @@ const spec = {
         "artifact": "preservation not established",
         "release": "preconditions not yet met",
         "closed": "not closed",
-        "retained": "owned; env_r18_01"
+        "retained": "no release outcome yet"
       },
       "values": [
         "Registered",
@@ -450,21 +455,21 @@ const spec = {
       }
     },
     {
-      "label": "Preserve external test artifacts",
-      "description": "The runtime preserves the diagnostic artifacts outside the environment. Both arrows into Release now have satisfied predecessors. The owner can seek admission for release_test_env_r18. Scratch removal has no edge into Release.",
+      "label": "Preserve test artifacts externally",
+      "description": "The runtime preserves the diagnostic artifacts outside the environment. Both cleanup predecessors of Release are now satisfied. The owner can seek admission for release_test_env_r18. Scratch removal has no edge into Release.",
       "text": {
         "closedhead": "Closure gate",
-        "retainedhead": "Retained, owned",
+        "retainedhead": "Retention branch",
         "unknownhead": "Provisioning reply lost",
         "reg": "registered before dispatch",
         "dispatch": "provision_test_env_r18",
         "bind": "bound: env_r18_01",
         "unknown": "outcome unknown at timeout",
         "test": "stopped; no remaining consumer",
-        "artifact": "external artifacts preserved",
+        "artifact": "saved outside environment",
         "release": "ready for admission",
         "closed": "not closed",
-        "retained": "owned; env_r18_01"
+        "retained": "no release outcome yet"
       },
       "values": [
         "Registered",
@@ -519,20 +524,20 @@ const spec = {
     },
     {
       "label": "Admit resource release",
-      "description": "With target env_r18_01 bound and both DAG predecessors settled, the coordinator admits and dispatches release_test_env_r18 (bottom-center amber box). Dispatching the compensating step does not close the obligation until postcondition proof arrives.",
+      "description": "With target env_r18_01 bound and both DAG predecessors settled, the coordinator admits release_test_env_r18, durably records its intent, and dispatches it (bottom-center amber box). Dispatching the compensating step does not close the obligation until postcondition proof arrives.",
       "text": {
         "closedhead": "Closure gate",
-        "retainedhead": "Retained, owned",
+        "retainedhead": "Retention branch",
         "unknownhead": "Provisioning reply lost",
         "reg": "registered before dispatch",
         "dispatch": "provision_test_env_r18",
         "bind": "bound: env_r18_01",
         "unknown": "outcome unknown at timeout",
         "test": "stopped; no remaining consumer",
-        "artifact": "external artifacts preserved",
+        "artifact": "saved outside environment",
         "release": "release sent; awaiting proof",
         "closed": "not closed",
-        "retained": "owned; env_r18_01"
+        "retained": "no release outcome yet"
       },
       "values": [
         "Registered",
@@ -589,7 +594,7 @@ const spec = {
         "bind": "bound: env_r18_01",
         "unknown": "outcome unknown at timeout",
         "test": "stopped; no remaining consumer",
-        "artifact": "external artifacts preserved",
+        "artifact": "saved outside environment",
         "release": "timeout / unconfirmed",
         "closed": "not closed",
         "retained": "reconcile release outcome"
@@ -643,20 +648,20 @@ const spec = {
     },
     {
       "label": "Close only after confirmed release",
-      "description": "When authenticated endpoint evidence confirms that env_r18_01 is deallocated, execution follows the upper green arrow to Obligation closed (postcondition shown), establishing semantic equivalence on the declared resource predicates while leaving billing settlement separate.",
+      "description": "When authenticated endpoint evidence confirms that env_r18_01 is deallocated, the coordinator closes the cleanup obligation. The timed-out attempt refunds no quota or execution time, and billing is settled separately.",
       "text": {
         "closedhead": "Obligation closed",
-        "retainedhead": "Ownership record",
+        "retainedhead": "Retention branch",
         "unknownhead": "Provisioning reply lost",
         "reg": "registered before dispatch",
         "dispatch": "provision_test_env_r18",
         "bind": "bound: env_r18_01",
         "unknown": "outcome unknown at timeout",
         "test": "stopped; no remaining consumer",
-        "artifact": "external artifacts preserved",
+        "artifact": "saved outside environment",
         "release": "release confirmed",
-        "closed": "obligation closed",
-        "retained": "closed after evidence"
+        "closed": "postcondition shown",
+        "retained": "no longer retained"
       },
       "values": [
         "Registered",
@@ -738,7 +743,9 @@ window.MLSysFigureLessons[spec.name]=async(root,context)=>{
   const frame=frames()[i];packet.setAttribute('visibility','hidden');markerLayer.replaceChildren();
   const prevText=i>0?Object.assign({},spec.defaults,frames()[i-1].text):null,currText=Object.assign({},spec.defaults,frame.text),drawnRects=new Set();
   const frameBox=(px,py,color='#0284c7')=>{const hits=baseRects.filter(r=>{const x=+r.getAttribute('x'),y=+r.getAttribute('y'),w=+r.getAttribute('width'),h=+r.getAttribute('height');return px>=x-6&&px<=x+w+6&&py>=y-6&&py<=y+h+6;}).sort((a,b)=>(+a.getAttribute('width')*+a.getAttribute('height'))-(+b.getAttribute('width')*+b.getAttribute('height')));if(hits[0]&&!drawnRects.has(hits[0])){drawnRects.add(hits[0]);markerLayer.append(node('rect',{x:hits[0].getAttribute('x'),y:hits[0].getAttribute('y'),width:hits[0].getAttribute('width'),height:hits[0].getAttribute('height'),rx:hits[0].getAttribute('rx')||4,fill:'none',stroke:color,'stroke-width':2.5}));return true;}return false;};
-  for(const [key,b]of Object.entries(bindings)){b.node.innerHTML=b.original;if(b.font)b.node.setAttribute('font-size',b.font);if(b.fill)b.node.setAttribute('fill',b.fill);else b.node.removeAttribute('fill');if(b.weight)b.node.setAttribute('font-weight',b.weight);else b.node.removeAttribute('font-weight');b.node.removeAttribute('opacity');const value=currText[key];if(value!==undefined)b.node.textContent=value;if(spec.slots[key].font)b.node.setAttribute('font-size',spec.slots[key].font);b.node.removeAttribute('textLength');if(spec.slots[key].width&&b.node.getComputedTextLength()>spec.slots[key].width)b.node.setAttribute('textLength',spec.slots[key].width);b.node.setAttribute('lengthAdjust','spacingAndGlyphs');if(prevText&&currText[key]!==prevText[key]){b.node.setAttribute('fill','#0369a1');b.node.setAttribute('font-weight','700');frameBox(spec.slots[key].x,spec.slots[key].y,'#0284c7');}}
+  for(const [key,b]of Object.entries(bindings)){b.node.innerHTML=b.original;if(b.font)b.node.setAttribute('font-size',b.font);if(b.fill)b.node.setAttribute('fill',b.fill);else b.node.removeAttribute('fill');if(b.weight)b.node.setAttribute('font-weight',b.weight);else b.node.removeAttribute('font-weight');b.node.removeAttribute('opacity');const value=currText[key];if(value!==undefined)b.node.textContent=value;if(spec.slots[key].font)b.node.setAttribute('font-size',spec.slots[key].font);b.node.removeAttribute('textLength');if(spec.slots[key].width&&b.node.getComputedTextLength()>spec.slots[key].width)b.node.setAttribute('textLength',spec.slots[key].width);b.node.setAttribute('lengthAdjust','spacingAndGlyphs');
+   const highlight=key!=='reply' && key!=='retainedhead' && !(key==='retained' && frame.facts.closed);
+   if(highlight&&prevText&&currText[key]!==prevText[key]){b.node.setAttribute('fill','#0369a1');b.node.setAttribute('font-weight','700');frameBox(spec.slots[key].x,spec.slots[key].y,'#0284c7');}}
   for(const c of circles)for(const k of ['fill','stroke','stroke-width']){if(c[k]!==null)c.n.setAttribute(k,c[k]);}
   for(const p of frame.circles||[]){const c=circles.find(c=>Number(c.n.getAttribute('cx'))===p.x&&Number(c.n.getAttribute('cy'))===p.y&&Number(c.n.getAttribute('r'))===(p.r||8));if(!c)throw Error('Original graph node changed');for(const k of ['fill','stroke','stroke-width'])if(p[k])c.n.setAttribute(k,p[k]);}
   for(const m of frame.marks||[]){frameBox(m.x,m.y,m.color||'#0284c7');}
@@ -755,6 +762,19 @@ window.MLSysFigureLessons[spec.name]=async(root,context)=>{
   onFrame(p=>{let d=total*p,j=0;while(j<lengths.length-1&&d>lengths[j]){d-=lengths[j];j++;}const t=lengths[j]?d/lengths[j]:0,a=route[j],b=route[j+1],x=a[0]+(b[0]-a[0])*t,y=a[1]+(b[1]-a[1])*t;packet.setAttribute('transform',`translate(${x} ${y})`);follow(...(motion.lock_camera?frame.camera:[x,y]));if(p>=1)packet.setAttribute('visibility','hidden');});
  }
  player=window.MLSysOriginalPlayer.create({root,outer:context.outer,title:spec.question,intro:spec.intro,layout:'compact',viewControls:choice,scope:spec.scope,steps,render,transition});
- const resize=new ResizeObserver(()=>follow(...active));resize.observe(canvas);const destroy=player.destroy;player.destroy=()=>{resize.disconnect();destroy();};return player;
+ // Reserve the strip's height above the phone canvas and keep it clear of the lane heading.
+ const jump=root.querySelector('.mlsys-original-jump');
+ const forwardLane=svg.querySelector('rect[x="20"][y="20"]');
+ const resize=new ResizeObserver(()=>{
+  if(jump){
+   const stage=canvas.parentElement;
+   stage.style.setProperty('--saga-strip-height',jump.getBoundingClientRect().height+'px');
+   forwardLane.toggleAttribute('data-mlsys-keep',getComputedStyle(stage,'::before').content!=='none');
+  }
+  follow(...active);
+ });
+ resize.observe(canvas);
+ if(jump)resize.observe(jump);
+ const destroy=player.destroy;player.destroy=()=>{resize.disconnect();destroy();};return player;
 };
 })();

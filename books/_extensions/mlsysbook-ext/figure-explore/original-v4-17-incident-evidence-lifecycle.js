@@ -32,7 +32,7 @@
       ['Let routine B and C roll off','Stage 5 of 9: routine frames B and C age out of the panel (a) ring buffer on their normal overwrite schedule, yet the retained incident copy of E in panel (b) persists intact on its own retention clock.'],
       ['Review a proposed training use','Stage 6 of 9: a secondary request to use E for model training enters the right branch of panel (b) with a pending review token (?); incident retention never automatically authorizes training reuse without a separate review of consent, eligibility, and the proposed training purpose.'],
       ['Follow an explicitly approved example','Stage 7 of 9: assuming the governance review approves the request, a separate training copy of E (bronze token) is created with its own purpose limitation, access boundary, and expiration schedule independent of the incident record.'],
-      ['Expire the incident copy','Stage 8 of 9: when the declared incident retention window ends without a legal-hold extension, the left-branch incident copy of E is deleted (red slash) while the approved right-branch training copy of E continues under its own lifetime.'],
+      ['Expire the incident copy','Stage 8 of 9: when the declared incident retention window ends without a documented, justified extension, the left-branch incident copy of E is deleted (red slash) while the approved right-branch training copy of E continues under its own lifetime.'],
       ['Expire the training copy separately','Stage 9 of 9: the right-branch training copy of E reaches its own declared expiration and is deleted (red slash), showing that approval never grants indefinite retention or unspecified downstream uses.']
     ].map(([label,description])=>({label,description}));
     const crops = ['0 35 360 145','15 35 350 145','155 40 365 240','15 305 290 205','15 305 290 205','375 305 290 205','375 305 290 205','15 305 290 205','375 305 290 205'];
@@ -43,7 +43,7 @@
     function render(i,{stage,details}) {
       current=i;if(!canvas.isConnected){stage.append(readout,canvas);details.append(legend);}
       overlay.replaceChildren();camera();
-      if(i===0)token('A',95,110);if(i<=3)token('B',230,100);if(i>=2&&i<=3)token('C',415,100);
+      if(i===0)token('A',95,110);if(i<=3)token('B',230,110);if(i>=2&&i<=3)token('C',415,110);
       if(i>=2&&i<=3)token('E',210,247);
       if(i>=3&&i<7)token('E',48,345,'#1A4D3E');
       if(i===5)token('?',408,345,'#B87333');
@@ -55,7 +55,7 @@
       root.dataset.incidentState=JSON.stringify(state);
       readout.textContent=`Routine buffer: ${state.routine.join(', ')||'event frames rolled off'} · Incident copy: ${state.incidentRetained?'E retained':state.incidentDeleted?'deleted':'not retained yet'} · Training copy: ${state.trainingRetained?'E retained':state.trainingDeleted?'deleted':i===5?'not authorized; review pending':'none'}`;
     }
-    const routes={1:[[95,110],[40,110]],2:[[415,100],[415,192],[210,247]],3:[[340,269],[340,295],[160,295],[160,310]],6:[[520,400],[520,425]],7:[[160,400],[160,425]]};
+    const routes={1:[[95,110],[40,110]],2:[[415,110],[415,192],[210,247]],3:[[340,269],[340,295],[160,295],[160,310]],6:[[520,400],[520,425]],7:[[160,400],[160,425]]};
     function transition({from,to,onFrame}) {
       if(to!==from+1||!routes[to])return;
       if(view.value==='follow'){svg.setAttribute('viewBox','0 0 680 525');svg.setAttribute('width','680');svg.setAttribute('height','525');}

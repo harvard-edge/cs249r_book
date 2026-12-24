@@ -9,17 +9,18 @@
   };
   const maxLag = 2;
   const lag = id => records[id].completion - records[id].behavior;
+  const version = offset => offset === 0 ? 'ver' : `ver + ${offset}`;
   const steps = [
-    ['Pin behavior checkpoints', 'Panel (a) shows the synchronous reference. In panel (b), A and C start from behavior version v0 and B starts from v1. Each record retains that version when the rollout releases its slot.'],
+    ['Pin behavior checkpoints', 'Panel (a) shows the synchronous reference. In panel (b), A and C start from behavior version ver and B starts from ver + 1. Each record retains that version when the rollout releases its slot.'],
     ['Release A’s slot', 'Each dark tick in panel (b) marks a trainer update during collection. The tick count gives the lag at rollout completion. A’s slot can serve another request while verification proceeds on the compact record.'],
     ['Record A’s unavailable reward', 'In this example, A’s verifier returns no usable verdict. The record keeps its group ID and its unavailable status. No numeric reward can be assigned.'],
     ['Record B’s resolved failure', 'B finishes with a verified task failure. This is a resolved reward under the task’s scoring rule. Panel (b) shows the full rollout timelines. At B’s finish, C is still running. Its verifier result reaches panel (c) later.'],
     ['Check A and B for freshness', 'A and B each meet the lag bound at rollout completion and enter assembly under their group IDs. A’s planned group must wait because A’s reward is unavailable. B alone cannot establish that its planned group is complete.'],
-    ['Release C’s slot', 'C finishes at trainer version v4. The verifier reports a pass in this example. The record still carries v0 from sampling.'],
-    ['Exclude stale C', 'C already exceeds the lag bound at rollout completion. The collector records the reason for exclusion and the cost. Further trainer updates can increase a record’s lag while it waits for a verdict or for the rest of its group.']
+    ['Release C’s slot', 'C finishes at trainer version ver + 4. The verifier reports a pass in this example. The record still carries ver from sampling.'],
+    ['Exclude stale C', "C already exceeds the lag bound at rollout completion. The collector records the reason for exclusion and the inference and sandbox capacity spent. A planned group that includes C cannot supply this update, even if its other records are fresh. Further trainer updates can increase a record's lag while it waits for a verdict or for the rest of its group."]
   ].map(([label, description]) => ({label, description}));
   const results = [
-    'A, B and C occupy rollout slots. Their behavior versions are fixed at sampling.',
+    'A, B, and C occupy rollout slots. Their behavior versions are fixed at sampling.',
     'A is in verification. Its rollout slot is free.',
     'A’s reward is unavailable. Keep its accounting record.',
     'B has a resolved failure. A still has no usable reward.',
@@ -81,20 +82,17 @@
     }
     function positions(i) {
       const items = [];
-      if (i >= 1) {
-        const ready = i >= 4;
-        items.push(tag('A', ready ? 'group-assembly' : 'record-verification', 0, 11,
-          ready ? `A · lag ${lag('A')} at v${records.A.completion}` : i === 1 ? 'A · verifying' : 'A · unavailable', 'pending', 94));
-      }
-      if (i >= 3) {
-        const ready = i >= 4;
-        items.push(tag('B', ready ? 'group-assembly' : 'record-verification', 0, 31,
-          ready ? `B · lag ${lag('B')} at v${records.B.completion}` : 'B · resolved fail', ready ? 'fresh' : 'pending', 94));
+      if (i >= 4) {
+        items.push(tag('A', 'group-assembly', 28, 20, `A · finish lag ${lag('A')} · ${records.A.verdict}`, 'pending', 168));
+        items.push(tag('B', 'group-assembly', 28, 40, `B · finish lag ${lag('B')} · ${records.B.verdict}`, 'fresh', 126));
+      } else {
+        if (i >= 1) items.push(tag('A', 'record-verification', 0, 11, i === 1 ? 'A · verifying' : 'A · unavailable', 'pending', 94));
+        if (i >= 3) items.push(tag('B', 'record-verification', 0, 31, 'B · resolved fail', 'pending', 94));
       }
       if (i >= 5) {
         items.push(i === 5
           ? tag('C', 'record-verification', 0, 11, 'C · resolved pass', 'fresh', 98)
-          : tag('C', 'record-exclusion', 0, -11, `C · lag ${lag('C')} at v${records.C.completion}`, 'stale', 94));
+          : tag('C', 'record-exclusion', 0, -11, `C · lag ${lag('C')} at ${version(records.C.completion)}`, 'stale', 118));
       }
       return items;
     }
@@ -121,7 +119,11 @@
       const focus = i === 0 ? svg.querySelector('rect[x="101.3"][y="284"]') : stages[focusStage];
       svg.querySelector('[data-mlsys-focus]')?.removeAttribute('data-mlsys-focus');
       focus.setAttribute('data-mlsys-focus', '');
-      for (const [key, node] of Object.entries(stages)) node.style.strokeWidth = i > 0 && key === focusStage ? '3' : '';
+      for (const [key, node] of Object.entries(stages)) {
+        const freshnessCheck = i === 4 && (key === 'record-lag-check' || key === 'group-assembly');
+        if (freshnessCheck) node.setAttribute('data-mlsys-focus', '');
+        node.style.strokeWidth = (i > 0 && key === focusStage) || freshnessCheck ? '3' : '';
+      }
       overlay.replaceChildren();
       const items = positions(i);
       items.forEach(draw);
@@ -129,7 +131,7 @@
       follow(box.x + box.width / 2, box.y + box.height / 2);
       readout.textContent = results[i];
       const checked = i < 4 ? [] : i < 6 ? ['A', 'B'] : ['A', 'B', 'C'];
-      const boxes = checked.map(id => ({id, label: `${id} behavior v${records[id].behavior} | completion v${records[id].completion} | lag ${lag(id)}${lag(id) > maxLag ? ' > ' + maxLag : ''}`, verdict: records[id].verdict}));
+      const boxes = checked.map(id => ({id, label: `${id} behavior ${version(records[id].behavior)} | completion ${version(records[id].completion)} | lag ${lag(id)}${lag(id) > maxLag ? ' > ' + maxLag : ''}`, verdict: records[id].verdict}));
       root.dataset.facts = JSON.stringify({boxes, checked, groupUpdated: false, result: results[i]});
       root.dataset.mechanismState = String(i);
       root.dataset.originalViewBox = svg.getAttribute('viewBox');
@@ -158,7 +160,7 @@
       });
     }
     return window.MLSysOriginalPlayer.create({root, outer: context.outer, title,
-      intro: 'Follow A, B and C from rollout slots to the record lag check. Then inspect the evidence the trainer needs for a group update.',
+      intro: 'Follow A, B, and C from rollout slots to the record lag check.',
       scope: 'The lag values on the tags match the tick counts in panel (b) at rollout completion. Lag can increase before training admission. The verdicts are illustrative. The trainer applies the complete-group rule in panel (c).',
       layout: 'compact', steps, render, transition});
   };

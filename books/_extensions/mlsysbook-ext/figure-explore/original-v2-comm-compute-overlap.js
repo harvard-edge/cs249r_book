@@ -26,6 +26,9 @@ window.MLSysFigureLessons['original-v2-comm-compute-overlap'] = async (root, con
   // Keep highlights and moving gradients in the same coordinates as the lanes.
   const timeline = art.querySelector('g[transform="translate(0,4)"]');
   if (!timeline) throw Error('Timeline geometry changed; review required');
+  // Paint the final green tint beneath the original navy label.
+  const optimizerHighlight = el('rect', { x: 724, y: 54, width: 90, height: 48, rx: 3, 'fill-opacity': '0.35', 'stroke-width': 2.6 });
+  timeline.querySelector('text[x="769"]').before(optimizerHighlight);
   timeline.append(overlay, moving);
   art.append(focusGuard);
 
@@ -34,7 +37,7 @@ window.MLSysFigureLessons['original-v2-comm-compute-overlap'] = async (root, con
     const w = Math.max(30, label.length * 6.8 + 12);
     g.append(
       el('rect', { x: x - w / 2, y: y - 10, width: w, height: 20, rx: 3, fill, stroke, 'stroke-width': 1.5 }),
-      el('text', { x, y: y + 4, 'text-anchor': 'middle', 'font-size': 10.5, 'font-weight': 700, 'font-family': 'sans-serif', fill: textFill }, label)
+      el('text', { x, y: y + 4, 'text-anchor': 'middle', 'font-size': attrs['data-network-gradient'] ? 14 : 10.5, 'font-weight': 700, 'font-family': 'sans-serif', fill: textFill }, label)
     );
     return g;
   };
@@ -67,12 +70,12 @@ window.MLSysFigureLessons['original-v2-comm-compute-overlap'] = async (root, con
 
   const steps = [
     { label: 'Backward L4', description: 'Backpropagation starts at output layer 4 on the Compute lane (Backward L4). None of the 4 layer gradients (g4, g3, g2, g1) are ready yet, so the Network lane is idle and the Optimizer is blocked.' },
-    { label: 'L4 gradient ready', description: 'Backward L4 finishes and writes local gradient g4 into the GPU gradient L4 buffer. The amber slice o4 on the Compute lane shows the nonoverlappable GPU launch overhead for AllReduce L4.' },
+    { label: 'L4 gradient ready', description: 'Backward L4 finishes and writes local gradient g4 into the L4 gradient buffer on the GPU. The amber slice o4 on the Compute lane shows the nonoverlappable GPU launch overhead for AllReduce L4.' },
     { label: 'AllReduce L4 / backward L3', description: 'When the launch overhead o4 ends, AllReduce L4 transfers g4 on the Network lane while the GPU immediately begins Backward L3 on the Compute lane (1 of 3 overlapped transfers now in flight).' },
     { label: 'L4 reduced / L3 ready', description: 'AllReduce L4 completes beneath Backward L3, delivering globally reduced gradient Σg4 (green) while Backward L3 produces local gradient g3. The amber slice o3 on the Compute lane shows the GPU launch overhead for AllReduce L3.' },
     { label: 'AllReduce L3 / backward L2', description: 'After o3 completes, AllReduce L3 communicates g3 on the Network lane concurrently with Backward L2 on the Compute lane (2 of 3 overlapped transfers). Reduced Σg4 remains stored in GPU memory awaiting the end-of-step optimizer update.' },
     { label: 'L3 reduced / L2 ready', description: 'AllReduce L3 finishes during Backward L2, so the GPU now holds 2 globally reduced gradients (Σg4 and Σg3) plus newly computed local gradient g2. The GPU spends the amber interval o2 launching AllReduce L2.' },
-    { label: 'AllReduce L2 / backward L1', description: 'AllReduce L2 is in flight while the GPU computes Backward L1. The gradient ledger shows Σg4 and Σg3 ready. The optimizer still needs the reduced gradients for L2 and L1.' },
+    { label: 'AllReduce L2 / backward L1', description: 'AllReduce L2 is in flight while the GPU computes Backward L1. The status row below the timeline shows that Σg4 and Σg3 are ready. The optimizer still needs the reduced gradients for L2 and L1.' },
     { label: 'L2 reduced / L1 ready', description: 'AllReduce L2 delivers Σg2 and Backward L1 finishes local gradient g1. The GPU incurs launch overhead o1 after all 4 backward compute blocks finish, so no backward computation remains to hide the AllReduce L1 transfer.' },
     { label: 'Exposed AllReduce L1', description: 'The GPU has finished launching AllReduce L1 and now sits idle while the network reduces g1. The launch overhead o1 and the following network transfer both delay the optimizer.' },
     { label: 'All reductions complete', description: 'AllReduce L1 completes and delivers Σg1. All 4 globally reduced gradients (Σg4, Σg3, Σg2, Σg1) are now resident on the GPU, unblocking the Optimizer.' },
@@ -106,7 +109,7 @@ window.MLSysFigureLessons['original-v2-comm-compute-overlap'] = async (root, con
 
       const px = playheadX[index];
       // Dim future timeline region lightly so completed + active work stands out while full artwork stays legible
-      if (index < 10) {
+      if (index < 9) {
         const veilX = index === 0 ? 230 : index % 2 === 1 ? bx((index - 1) / 2) + 124 : bx(index / 2 - 1) + 234;
         if (veilX < 812) {
           overlay.append(el('rect', { x: veilX, y: 50, width: 816 - veilX, height: 124, fill: '#ffffff', 'fill-opacity': '0.58' }));
@@ -134,15 +137,15 @@ window.MLSysFigureLessons['original-v2-comm-compute-overlap'] = async (root, con
         const txt = st === 'reduced' ? `L${l}: Σg${l} ✓` : st === 'consumed' ? `L${l}: applied` : st === 'local' ? `L${l}: local g${l}` : st === 'in flight' ? `L${l}: AllReduce` : `L${l}: pending`;
         overlay.append(
           el('rect', { x: gx, y: 280, width: 162, height: 32, rx: 4, fill, stroke, 'stroke-width': 1.5, 'data-gradient': l, 'data-state': st }),
-          el('text', { x: gx + 81, y: 300, 'text-anchor': 'middle', 'font-size': 11, 'font-weight': 700, 'font-family': 'sans-serif', fill: '#14294e' }, txt)
+          el('text', { x: gx + 81, y: 300, 'text-anchor': 'middle', 'font-size': 14, 'font-weight': 700, 'font-family': 'sans-serif', fill: '#14294e' }, txt)
         );
       });
       if (index === 8) {
         overlay.append(el('rect', { x: 614, y: 54, width: 114, height: 48, rx: 3, fill: 'none', stroke: '#dc2626', 'stroke-width': 2.4, 'stroke-dasharray': '4 3' }));
       }
-      if (index >= 9) {
-        overlay.append(el('rect', { x: 724, y: 54, width: 90, height: 48, rx: 3, fill: index === 10 ? '#dcfce7' : 'none', 'fill-opacity': index === 10 ? '0.35' : '0', stroke: index === 10 ? '#16a34a' : '#1F407A', 'stroke-width': 2.6 }));
-      }
+      optimizerHighlight.setAttribute('display', index >= 9 ? 'inline' : 'none');
+      optimizerHighlight.setAttribute('fill', index === 10 ? '#dcfce7' : 'none');
+      optimizerHighlight.setAttribute('stroke', index === 10 ? '#16a34a' : '#1F407A');
       // Break the time marker around the compute, overhead and transfer labels.
       overlay.append(el('path', {
         d: `M${px},38 V66 M${px},90 V102 M${px},121 V132 M${px},160 V177`,

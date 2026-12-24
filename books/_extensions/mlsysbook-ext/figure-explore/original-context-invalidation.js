@@ -27,7 +27,13 @@
     limitLabel.setAttribute('y', String(Number(limitLabel.getAttribute('y')) + 5));
     const overlay = node('g', {class: 'oci-overlay'}); svg.append(overlay);
     const tokenNodes = groups.map((g, r) => {const cell = node('g', {'data-token-row': r}); cell.append(node('rect', {x: 530, y: rows[r], width: 10, height: 34, fill: 'white', stroke: '#7c3aed', 'stroke-width': 1}), node('text', {x: 535, y: rows[r] + 22, class: 'oci-token', 'text-anchor': 'middle'}, 'T')); g.append(cell); return cell;});
-    groups.forEach((g, r) => [[240, ['u', 'u', 'v'][r], 'trunk-first'], [440, ['a', 'b', 'c'][r], 'leaf-first']].forEach(([x, id, kind]) => {const cell = node('g', {'data-token-kind': kind, 'data-token-id': id}); cell.append(node('rect', {x: x + 1, y: rows[r] + 1, width: 8, height: 32, fill: 'white'}), node('text', {x: x + 5, y: rows[r] + 22, class: 'oci-selected-id', 'text-anchor': 'middle'}, id)); g.append(cell);}));
+    groups.forEach((g, r) => [[240, ['u', 'u', 'v'][r], 'trunk-first'], [440, ['a', 'b', 'c'][r], 'leaf-first']].forEach(([x, id, kind]) => {
+      const cell = node('g', {'data-token-kind': kind, 'data-token-id': id});
+      const box = node('rect', {x: x + 1, y: rows[r] + 1, width: 8, height: 32});
+      zoneRects[r][xs.indexOf(x)].push(box);
+      cell.append(box, node('text', {x: x + 5, y: rows[r] + 22, class: 'oci-selected-id', 'text-anchor': 'middle'}, id));
+      g.append(cell);
+    }));
     const bands = rows.map((y, r) => xs.map((x, z) => {const g = node('g', {'data-kv-row': r, 'data-kv-zone': z}); const box = node('rect', {x, y: y + 40, width: widths[z], height: 13, rx: 2, stroke: '#94a3b8', 'stroke-width': .6}); const label = node('text', {x: x + widths[z] / 2, y: y + 49.5, class: 'oci-kv-label', 'text-anchor': 'middle'}); g.append(box, label); overlay.append(g); return {g, box, label};}));
     const front = node('rect', {class: 'oci-front', visibility: 'hidden', fill: '#38bdf8', 'fill-opacity': .2, stroke: '#0284c7', 'stroke-width': 1}); overlay.append(front);
     const steps = [
@@ -35,13 +41,13 @@
       ['Process the cold input', 'A blue prefill pass sweeps across Root, Trunk (starting at token u), and Leaf (starting at token a) for call n. When prefill finishes, the KV state derived for trailing token T is labeled C0, while the hatched output reserve remains future generation capacity.'],
       ['Stage a new observation', 'Call n+1 stages an identical Root and Trunk r17 sequence (token u) but replaces the dynamic Leaf observation (first leaf token changes from a to b). Trailing token T remains at the exact same token ID and position.'],
       ['Stop the match at the first changed token', 'The prefix comparison scans call n+1 from left to right and stops at the red dashed Leaf cutoff where the first Leaf token changes from a to b. Because causal attention depends on every preceding token, matching tokens after that boundary cannot restart prefix reuse.'],
-      ['Reuse root and trunk KV', 'Green reuse links bind call n+1 to the resident KV from call n across the identical Root and Trunk r17 prefix. Only the changed Leaf suffix (including trailing token T) remains gray and pending recomputation.'],
+      ['Reuse root and trunk KV', 'The green Root and Trunk r17 segments show that call n+1 reuses the resident KV from call n across the identical prefix. Only the changed Leaf suffix (including trailing token T) remains gray and pending recomputation.'],
       ['Recompute the leaf, including T', 'Prefill recomputes the changed leaf through T. Earlier tokens influence T’s hidden state, from which later layers compute its keys and values. T keeps its token ID and position, but its cached state must be rebuilt for this prefix (C1).'],
       ['Refresh the trunk to r18', 'Call n+2 stages a refreshed Trunk r18 (first trunk token changes from u to v) and a new Leaf (starting at token c), while Root and trailing token T remain unchanged. Updating stale trunk state takes priority over keeping a longer warm prefix.'],
-      ['Move the prefix cutoff to the trunk', 'The comparison cursor scans call n+2 and stops earlier at the red dashed Trunk cutoff where token u changes to v. Only the leading Root zone remains an exact serialized prefix match.'],
-      ['Reuse only root KV', 'A single green reuse link binds call n+2 to the resident Root KV from call n. Both the updated Trunk r18 and the trailing Leaf (including token T) must be recomputed under the new prefix.'],
+      ['Move the prefix cutoff to the trunk', 'The prefix comparison scans call n+2 from left to right and stops earlier at the red dashed Trunk cutoff where token u changes to v. Only the leading Root zone remains an exact serialized prefix match.'],
+      ['Reuse only root KV', 'Only the green Root segment of call n+2 reuses the resident KV from call n. Both the updated Trunk r18 and the trailing Leaf (including token T) must be recomputed under the new prefix.'],
       ['Recompute the updated trunk', 'The prefill pass processes the refreshed Trunk r18 starting at token v, generating new trunk KV for call n+2 while the trailing Leaf zone still awaits processing.'],
-      ['Recompute the trailing leaf and T', 'The prefill pass finishes the Leaf zone through token T, deriving KV(T): C2 while historical states C0 and C1 remain visible in rows n and n+1. Placing stable zones before volatile zones maximizes prefix reuse across turns.']
+      ['Recompute the trailing leaf and T', 'Prefill finishes the Leaf zone through token T, deriving KV(T): C2. Call n+1 recomputed only the Leaf, but the trunk refresh forces call n+2 to recompute both the Trunk and the Leaf. Placing stable zones before volatile zones limits this recomputation.']
     ].map(([label, description]) => ({label, description}));
     const model = i => {
       const exists = [true, i >= 2, i >= 6], status = [['pending', 'pending', 'pending'], ['pending', 'pending', 'pending'], ['pending', 'pending', 'pending']];
@@ -55,6 +61,11 @@
     const legend = document.createElement('p'); legend.className = 'oci-band-key'; legend.textContent = 'Letter chips label selected token identities; other tokens are elided. Added KV bands: green = reused; blue = newly processed; gray = pending. C0, C1, and C2 identify the derived KV state of token T from different calls, not numerical K/V contents.';
     const readout = document.createElement('div'); readout.className = 'oci-readout';
     const values = ['Selected trailing input token', 'KV(T) by request · n / n+1 / n+2', 'Reusable leading prefix', 'Historical KV', 'First mismatch'].map(label => {const row = document.createElement('div'), name = document.createElement('span'), value = document.createElement('strong'); name.textContent = label; row.append(name, value); readout.append(row); return value;});
+    const phone = window.matchMedia('(max-width:600px)');
+    function protectOverview() {
+      const step = Number(root.dataset.contextStep);
+      canvas.toggleAttribute('data-mlsys-keep', phone.matches && (step === 0 || step === steps.length - 1));
+    }
     let active = [340, 145];
     function follow(x, y) {active = [x, y]; const scale = svg.getBoundingClientRect().width / 680; if (canvas.scrollWidth > canvas.clientWidth) canvas.scrollLeft = Math.max(0, x * scale - canvas.clientWidth / 2); if (canvas.scrollHeight > canvas.clientHeight) canvas.scrollTop = Math.max(0, y * scale - canvas.clientHeight / 2);}
     const cameras = [[340, 145], [490, 145], [490, 220], [438, 220], [340, 220], [490, 220], [340, 300], [238, 300], [185, 300], [340, 300], [490, 300]];
@@ -77,6 +88,7 @@
       values[3].textContent = 'Prior request history · no allocator action shown';
       values[4].textContent = m.cutoff === 'trunk' ? 'Trunk: u → v' : m.cutoff === 'leaf' ? 'Leaf: a → b' : 'Not compared yet';
       root.dataset.contextStep = String(i); root.dataset.contextStates = JSON.stringify(m.status); root.dataset.contextT = JSON.stringify(m.t); root.dataset.contextCutoff = m.cutoff || '';
+      protectOverview();
       follow(...cameras[i]);
       if (!details.querySelector('.oci-scope-note')) {const p = document.createElement('p'); p.className = 'oci-scope-note'; p.textContent = 'Scope: compatible resident cache, matching model weights, position offsets, and attention configuration are assumed. Actual block alignment and serving policy may shorten reuse. Token letters illustrate identity, not tokenization or token counts. Historical rows do not prescribe physical residency or cleanup. The output reserve remains future capacity. Motion duration is illustrative.'; details.append(p);}
     }
@@ -94,6 +106,7 @@
     }
     const __syncFocusGuard=s=>{const b=(s.getAttribute('viewBox')||'').trim().split(/[\s,]+/).map(Number);if(b.length!==4||!b[2]||!b[3])return;let g=s.querySelector(':scope>[data-mlsys-focus-guard]');if(!g){g=document.createElementNS('http://www.w3.org/2000/svg','path');g.setAttribute('fill','none');g.setAttribute('stroke','none');g.setAttribute('data-mlsys-focus','');g.setAttribute('data-mlsys-focus-guard','');s.append(g);}g.setAttribute('d',`M${(b[0]+b[2]*.1).toFixed(2)},${(b[1]+b[3]*.1).toFixed(2)}h${(b[2]*.8).toFixed(2)}v${(b[3]*.8).toFixed(2)}h-${(b[2]*.8).toFixed(2)}z`);};__syncFocusGuard(svg);
     const player = window.MLSysOriginalPlayer.create({root, outer: context.outer, layout: 'compact', title: 'Why must an unchanged trailing token get new KV state?', intro: 'Follow 3 consecutive calls (n, n+1, and n+2) to see why prefix reuse stops at the first changed token and forces recomputation of trailing token T.', scope: 'Three serialized request bars (n, n+1, and n+2) with 3 input zones (Root, Trunk, and Leaf) and 1 trailing input token T whose derived KV states are labeled C0, C1, and C2 under exact prefix matching.', steps, render, transition});
-    const resize = new ResizeObserver(() => follow(...active)); resize.observe(canvas); const destroy = player.destroy; player.destroy = () => {resize.disconnect(); destroy();}; return player;
+    phone.addEventListener('change', protectOverview);
+    const resize = new ResizeObserver(() => follow(...active)); resize.observe(canvas); const destroy = player.destroy; player.destroy = () => {phone.removeEventListener('change', protectOverview); resize.disconnect(); destroy();}; return player;
   };
 })();

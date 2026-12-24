@@ -40,15 +40,15 @@
     }
     snapshots.push(next); transfers.push(sent);
   }
-  const names = ['Start with local chunks', 'ReduceScatter · round 1', 'ReduceScatter · round 2', 'ReduceScatter · round 3', 'AllGather · round 1', 'AllGather · round 2', 'AllGather · round 3'];
+  const names = ['Start with local chunks', 'ReduceScatter 1', 'ReduceScatter 2', 'ReduceScatter 3', 'AllGather · round 1', 'AllGather · round 2', 'AllGather · round 3'];
   const explanations = [
     'Start on row (a) with 4 GPUs (GPU 0–GPU 3) holding their own local contributions to chunks A–D (1 of 4 rank contributions per tile, 0 of 6 ring rounds completed). Follow amber-outlined chunk A from GPU 0 while B, C, and D step in parallel on the other links.',
     'In ReduceScatter round 1 of 3, every GPU sends 1 chunk (size M/4) clockwise: GPU 0 sends A₀ to GPU 1 (forming partial sum A₀ + A₁, 2/4 fill), while GPU 1 sends B₁→GPU 2, GPU 2 sends C₂→GPU 3, and GPU 3 sends D₃→GPU 0 over the wrap-around link.',
     'In ReduceScatter round 2 of 3, each GPU forwards the partial sum it just updated (2 × M/4 bytes sent per GPU so far): GPU 1 sends A₀ + A₁ to GPU 2, which adds A₂ to hold A₀ + A₁ + A₂ (3 of 4 rank contributions, 3/4 gray fill).',
-    'In ReduceScatter round 3 of 3 (3 × M/4 bytes sent per GPU), GPU 2 sends A₀ + A₁ + A₂ to GPU 3, which adds A₃ to complete green full sum ΣA. All 4 GPUs now own 1 distinct fully reduced shard: ΣB on GPU 0, ΣC on GPU 1, ΣD on GPU 2, and ΣA on GPU 3.',
-    'Row (b) begins AllGather round 1 of 3 (round 4 of 6 overall, 4 × M/4 bytes sent per GPU): each GPU sends its finished green shard 1 hop clockwise without adding again. GPU 3 copies ΣA over the bottom wrap-around link to GPU 0, while ΣB→GPU 1, ΣC→GPU 2, and ΣD→GPU 3.',
-    'In AllGather round 2 of 3 (round 5 of 6 overall, 5 × M/4 bytes sent per GPU), each GPU forwards the finished sum it received in the previous round: GPU 0 copies ΣA to GPU 1 (so GPUs 3, 0, and 1 now hold ΣA) while ΣB, ΣC, and ΣD also advance 1 hop.',
-    'In AllGather round 3 of 3 (round 6 of 6 overall), GPU 1 copies ΣA to GPU 2. Every GPU now holds all 4 green full sums (ΣA, ΣB, ΣC, ΣD) after sending 2(N − 1)/N × M = (6/4)M = 1.5M bytes across the 6 rounds.'
+    'In ReduceScatter round 3 of 3 (3 × M/4 bytes sent per GPU so far), GPU 2 sends A₀ + A₁ + A₂ to GPU 3, which adds A₃ to complete green full sum ΣA. All 4 GPUs now own 1 distinct fully reduced shard: ΣB on GPU 0, ΣC on GPU 1, ΣD on GPU 2, and ΣA on GPU 3.',
+    'Row (b) begins AllGather round 1 of 3 (round 4 of 6 overall, 4 × M/4 bytes sent per GPU so far): each GPU sends its finished green shard 1 hop clockwise without adding again. GPU 3 copies ΣA over the bottom wrap-around link to GPU 0, while ΣB→GPU 1, ΣC→GPU 2, and ΣD→GPU 3.',
+    'In AllGather round 2 of 3 (round 5 of 6 overall, 5 × M/4 bytes sent per GPU so far), each GPU forwards the finished sum it received in the previous round: GPU 0 copies ΣA to GPU 1 (so GPUs 3, 0, and 1 now hold ΣA) while ΣB, ΣC, and ΣD also advance 1 hop.',
+    'In AllGather round 3 of 3 (round 6 of 6 overall), GPU 1 copies ΣA to GPU 2. Every GPU now holds all 4 green full sums (ΣA, ΣB, ΣC, ΣD) after sending 2(N − 1)/N × M = (6/4)M = 1.5M bytes across the 6 rounds. The 6 rounds also pay 2(N − 1) = 6 startup latencies α.'
   ];
   window.MLSysFigureLessons = window.MLSysFigureLessons || {};
   window.MLSysFigureLessons['original-ring-allreduce'] = async (root, context) => {
@@ -81,14 +81,30 @@
     const reading = document.createElement('p'); reading.className = 'original-ring-reading';
     reading.textContent = 'From left to right, the tiles on each link show the chunks sent in steps 1, 2, and 3 of each phase. The same order applies to the return link from GPU 3 to GPU 0. Gray fill rises with the number of GPU contributions already summed. Green marks a full sum. The line below the diagram tracks A’s contributors. The lower row begins after reduction. On narrow screens, use Expand or scroll inside the diagram.';
     let mounted = false, currentIndex=0, mountedStage=null;
+    function pinHeadings() {
+      // Cancel horizontal panning in SVG units, preserving the original inset.
+      const width = art.getBoundingClientRect().width;
+      const offset = width ? mountedStage.scrollLeft * art.viewBox.baseVal.width / width : 0;
+      for (const heading of headings) {
+        if (offset) heading.setAttribute('transform', `translate(${offset},0)`);
+        else heading.removeAttribute('transform');
+      }
+    }
     function centerArrival(index) {
       if (!mountedStage || mountedStage.scrollWidth <= mountedStage.clientWidth) return;
       const rank = index <= 3 ? index : index - 4;
       const scale = art.getBoundingClientRect().width / 840;
-      const center = (82 + rank * 224) * scale;
+      let center = (82 + rank * 224) * scale;
+      if (index === 6) {
+        // Center both GPU cards, keeping the sender’s ΣA in view on narrower phones.
+        const padding = parseFloat(getComputedStyle(mountedStage).paddingLeft);
+        const pairCenter = (82 + (rank - 0.5) * 224) * scale;
+        center = Math.min(padding + pairCenter, cells[1][1][0].x * scale + mountedStage.clientWidth / 2);
+      }
       // Center only at causal boundaries, not on scroll events or every frame:
       // the reader remains free to swipe elsewhere and inspect the whole ring.
       mountedStage.scrollLeft = Math.max(0, center - mountedStage.clientWidth / 2);
+      pinHeadings();
     }
     function updatePanel(panel, values, active) {
       for (let rank = 0; rank < 4; rank++) for (let chunk = 0; chunk < 4; chunk++) {
@@ -107,12 +123,21 @@
     const controller = window.MLSysOriginalPlayer.create({
       root, outer: context.outer, layout: 'compact',
       title: 'How does a partial chunk become a sum on every GPU?',
-      intro: 'Follow chunk A around a 4-GPU ring across 3 ReduceScatter rounds and 3 AllGather rounds to see how 6 steps reduce and distribute all 4 chunks.',
+      intro: 'Follow chunk A around a 4-GPU ring across 3 ReduceScatter rounds and 3 AllGather rounds to see how 6 rounds reduce and distribute all 4 chunks.',
       scope: 'A 4-GPU logical ring (GPU 0 → GPU 1 → GPU 2 → GPU 3 → GPU 0) with a gradient of size M split into 4 equal chunks (A, B, C, D of size M/4). Row (a) executes N − 1 = 3 ReduceScatter rounds (adding disjoint contributions), and row (b) executes N − 1 = 3 AllGather rounds (copying finished sums ΣA–ΣD), totaling 6 rounds and 6 × (M/4) = 1.5M bytes sent per GPU.',
       steps: names.map((label, index) => ({label, get description() { return currentIndex === index ? explanations[index] : explanations[index]; }})),
       render(index, {stage, details}) {
         currentIndex=index;
-        if (!mounted) { mountedStage=stage; stage.classList.add('original-ring-stage'); stage.tabIndex=0; stage.setAttribute('aria-label','Ring diagram; horizontal scrolling is available on narrow screens'); stage.append(art); details.append(cue, reading); mounted = true; }
+        if (!mounted) {
+          mountedStage = stage;
+          stage.classList.add('original-ring-stage');
+          stage.tabIndex = 0;
+          stage.setAttribute('aria-label','Ring diagram; horizontal scrolling is available on narrow screens');
+          stage.addEventListener('scroll', pinHeadings, {passive: true});
+          stage.append(art);
+          details.append(cue, reading);
+          mounted = true;
+        }
         moving.replaceChildren();
         carriers.forEach(node => {
           const y=+node.getAttribute('y'), lower=y>160;
@@ -158,6 +183,9 @@
         }));
       }
     });
-    return {pause: () => controller.pause(), destroy: () => controller.destroy()};
+    return {pause: () => controller.pause(), destroy: () => {
+      mountedStage.removeEventListener('scroll', pinHeadings);
+      controller.destroy();
+    }};
   };
 })();

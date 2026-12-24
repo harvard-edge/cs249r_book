@@ -39,14 +39,22 @@ window.MLSysFigureLessons['original-v2-moe-all-to-all-routing'] = async (root, c
   const origin = i => [54 + (i % 4) * 32, 116 + Math.floor(i / 4) * 90];
   const expert = i => [329 + expertRows[assignment[i]].indexOf(labels[i]) * 32, 116 + assignment[i] * 90];
   const returned = i => [604 + (i % 4) * 32, 116 + Math.floor(i / 4) * 90];
+  // The cloned expert labels sit five SVG units below their slot centers.
+  const expertLabels = labels.map((_, i) => {
+    const [x, y] = expert(i);
+    return art.querySelector(`text[x="${x}"][y="${y + 5}"]`);
+  });
 
   const tile = (x, y, txt, isAmber = false, isDone = false, attrs = {}) => {
     const g = el('g', attrs);
     const fill = isAmber ? '#fef3c7' : isDone ? '#dcfce7' : '#EAF1F8';
     const stroke = isAmber ? '#d97706' : isDone ? '#16a34a' : '#1F407A';
+    const output = txt.startsWith('y_');
+    const label = el('text', { x, y: y + (output ? 2 : 4), 'text-anchor': 'middle', 'font-size': !output && txt.length > 2 ? 8.5 : 10.5, 'font-weight': 700, 'font-family': 'sans-serif', fill: isAmber ? '#7c2d12' : '#14294e' }, output ? 'y' : txt);
+    if (output) label.append(el('tspan', { dy: 2.5, 'font-size': 8.5 }, txt.slice(2)));
     g.append(
       el('rect', { x: x - 12, y: y - 12, width: 24, height: 24, rx: 2, fill, stroke, 'stroke-width': isAmber ? 2.2 : 1.3 }),
-      el('text', { x, y: y + 4, 'text-anchor': 'middle', 'font-size': txt.length > 2 ? 8.5 : 10.5, 'font-weight': 700, 'font-family': 'sans-serif', fill: isAmber ? '#7c2d12' : '#14294e' }, txt)
+      label
     );
     return g;
   };
@@ -69,7 +77,7 @@ window.MLSysFigureLessons['original-v2-moe-all-to-all-routing'] = async (root, c
     { label: 'Dispatch to expert ranks', description: `Dispatch groups tokens by their selected expert. Of the ${labels.length} tokens, ${remoteCount} change ranks. The ${localLabels.length} tokens ${localLabels.join(', ')} stay on their own rank. Token a crosses from rank 0 to expert 2, where it joins h, j, and o.` },
     { label: 'Expert computation', description: 'Expert 2 runs its feed-forward network on its local batch. The amber tile changes from a to a′. Its value has changed, but its recorded destination for the return trip is still the first slot on rank 0.' },
     { label: 'Inverse return', description: `The return exchange restores each output to its original sequence slot. The ${remoteCount} remote outputs cross back, including a′ from expert 2 to rank 0. The ${localLabels.length} outputs whose experts are local stay on their original ranks.` },
-    { label: 'Combine at origin', description: 'The outputs are already in their original slots. In this top-1 example, rank 0 multiplies a′ by the gate weight for expert 2 to produce the first output, yₐ.' }
+    { label: 'Combine at origin', description: `The outputs are already in their original slots. In this top-1 example, rank 0 multiplies a′ by the gate weight for expert 2 to produce the first output, yₐ. Each of the two AllToAll exchanges moved ${remoteCount} of the ${labels.length} tokens between ranks, traffic that stresses the fabric's bisection bandwidth.` }
   ];
 
   const controller = window.MLSysOriginalPlayer.create({
@@ -112,8 +120,9 @@ window.MLSysFigureLessons['original-v2-moe-all-to-all-routing'] = async (root, c
 
       // Render live 16 tokens in their exact verified SVG slots
       labels.forEach((lbl, i) => {
+        expertLabels[i].textContent = index >= 3 ? lbl + '′' : lbl;
         const pos = index === 0 ? origin(i) : index <= 2 ? expert(i) : returned(i);
-        const txt = index === 4 ? 'y' + lbl : lbl + (index >= 2 ? '′' : '');
+        const txt = index === 4 ? 'y_' + lbl : lbl + (index >= 2 ? '′' : '');
         overlay.append(tile(pos[0], pos[1], txt, i === 0, index === 4 && i > 0, {
           'data-live-token': 'true',
           'data-origin': Math.floor(i / 4),

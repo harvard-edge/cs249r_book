@@ -29,15 +29,15 @@
   });
   // The inset shows ReLU, sigmoid, and tanh. The example uses ReLU.
   const steps=[
-   ['Start with 2 floating-point inputs',`Follow a 2-element dot product through the original pipeline: the top branch starts with floating-point activations x = ${vector(d.x)}, and the lower branch starts with floating-point weights w = ${vector(d.w)}.`],
-   ['Quantize the activations',`Divide each activation in x = ${vector(d.x)} by the activation scale ${d.sx} and round to nearest integer, producing INT8 activations ${vector(d.qx)} when the action finishes.`],
-   ['Quantize the weights',`Divide each weight in w = ${vector(d.w)} by the separate weight scale ${d.sw} and round to nearest integer, producing INT8 weights ${vector(d.qw)} on arrival.`],
+   ['Start with 2 floating-point inputs',`Follow a 2-element dot product through the quantized pipeline: the top branch starts with floating-point activations x = ${vector(d.x)}, and the lower branch starts with floating-point weights w = ${vector(d.w)}.`],
+   ['Quantize the activations',`Divide each activation in x = ${vector(d.x)} by the activation scale ${d.sx} and round to nearest integer, producing INT8 activations ${vector(d.qx)}.`],
+   ['Quantize the weights',`Divide each weight in w = ${vector(d.w)} by the separate weight scale ${d.sw} and round to nearest integer, producing INT8 weights ${vector(d.qw)}.`],
    ['Feed the integer operands',`Both INT8 branches (${vector(d.qx)} and ${vector(d.qw)}) feed the integer matrix multiplication unit to compute 1 output from 2 pairs, while the INT32 accumulator initializes to 0.`],
-   ['Accumulate the first product',`Multiply the first integer pair (${d.qx[0]} × ${d.qw[0]} = ${d.products[0]}) and send it to the wide INT32 accumulator (0 + ${d.products[0]} = ${d.products[0]}) because this product already exceeds the largest signed INT8 value (127).`],
+   ['Accumulate the first product',`Multiply the first integer pair (${d.qx[0]} × ${d.qw[0]} = ${d.products[0]}), which already exceeds the largest signed INT8 value (127), and add it to the INT32 accumulator (0 + ${d.products[0]} = ${d.products[0]}). The accumulator is 32 bits wide because the running sum can grow as products are added.`],
    ['Accumulate the second product',`Multiply the second integer pair (${number(d.qx[1])} × ${d.qw[1]} = ${number(d.products[1])}) and add it to the retained partial sum (${d.products[0]} + ${number(d.products[1])} = ${d.accumulator}), completing the reduction. This sum still exceeds the signed INT8 maximum.`],
-   ['Requantize the completed sum',`After both products arrive, rescale the completed INT32 sum ${d.accumulator} by (${d.sx} × ${d.sw} / ${d.sy}), round to nearest, and clamp to [−128, 127] to produce ${d.requantized}.`],
+   ['Requantize the completed sum',`After both products arrive, rescale the completed INT32 sum ${d.accumulator} by (${d.sx} × ${d.sw} / ${d.sy}), the activation scale times the weight scale divided by the output scale, round to nearest, and clamp to [−128, 127] to produce ${d.requantized}.`],
    ['Apply the activation',`Apply ReLU directly to the requantized integer: max(0, ${d.requantized}) = ${d.output}. Negative values clamp to 0; positive values pass through unchanged.`],
-   ['Write the INT8 output',`Write the completed INT8 output ${d.output}, which represents ${d.output} × ${d.sy} = ${d.reconstructed} compared with the floating-point reference ${d.float_reference}.`]
+   ['Write the INT8 output',`Write the completed INT8 output ${d.output}, which represents ${d.output} × ${d.sy} = ${d.reconstructed} compared with the floating-point reference ${d.float_reference}. The difference is the error that quantization introduces.`]
   ].map(([label,description])=>({label,description}));
   const equations=[
    `x = ${vector(d.x)}; w = ${vector(d.w)}`,
@@ -66,7 +66,7 @@
    delete root.dataset.oqPending;
    const pair=p=>`${number(d.qx[p])} × ${number(d.qw[p])}`;
    const values=[vector(d.x),i>=1?vector(d.qx):'—',vector(d.w),i>=2?vector(d.qw):'—',i<3?'—':i===3?`${d.qx.length} pairs`:pair(i===4?0:1),i<3?'not started':i===3?'0':String(i===4?d.products[0]:d.accumulator),i>=6?String(d.requantized):'—',i>=7?String(d.output):'—',i>=8?String(d.output):'—'];
-   cells.forEach((c,j)=>{c.value.textContent=values[j];c.g.classList.toggle('oq-active',j===active[i]);c.g.classList.remove('oq-pending','oq-source');});
+   cells.forEach((c,j)=>{c.value.textContent=values[j];c.g.classList.toggle('oq-active',j===active[i]||(i===0&&j===2));c.g.classList.remove('oq-pending','oq-source');});
    root.dataset.quantizationStep=String(i);
    centerBoxes([active[i]]);
   }

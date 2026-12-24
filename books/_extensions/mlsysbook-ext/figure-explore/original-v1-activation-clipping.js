@@ -30,7 +30,7 @@
     },
     {
       label: 'Clip deep into the bulk (0.50)',
-      description: 'At β = 0.5000, step width reaches Δ = 0.001961, yet 1,150,113 bulk activations saturate (3.4953%) and total RMSE surges to 0.038996—over 24× worse than KL-entropy calibration.'
+      description: 'At β = 0.5000, step width reaches Δ = 0.001961, yet 1,150,113 activations (3.4953%) saturate, many from the dense bulk, and total RMSE rises to 0.038996, more than 24 times the value at the KL-entropy threshold.'
     }
   ];
 
@@ -118,16 +118,22 @@
     sliderInput.setAttribute('aria-label', 'Clip threshold beta');
     const sliderVal = htmlEl('span', 'ac-slider-val', 'β = 2.09');
     sliderLabel.append(sliderInput, sliderVal);
-    toolbar.append(sliderLabel);
+    const badge = htmlEl('div', 'ac-badge');
+    const badgeTitle = htmlEl('div', 'ac-badge-title');
+    const badgeSub = htmlEl('div', 'ac-badge-sub');
+    badge.append(badgeTitle, badgeSub);
+    toolbar.append(sliderLabel, badge);
 
     let ui = null;
-    let customBeta = 1.25;
+    const defaultBeta = 1.25;
+    let customBeta = defaultBeta;
     const customIndex = STEPS.length;
     const steps = [...STEPS, {
       label: 'Try a custom threshold',
       get description() {
         const result = evaluateBeta(customBeta);
-        return `At β = ${result.beta.toFixed(4)}, the step width is ${result.scale.toFixed(6)}, an estimated ${result.clippedPct.toFixed(4)}% saturate, and bin-center RMSE is ${result.rmseTotal.toFixed(6)}. Moving the slider changes how the integer grid aligns with the histogram bins. Use held-out examples to check task accuracy.`;
+        const comparison = customBeta === defaultBeta ? ', the lowest of the thresholds shown' : '';
+        return `At β = ${result.beta.toFixed(4)}, the step width is ${result.scale.toFixed(6)}, an estimated ${result.clippedPct.toFixed(4)}% of activations saturate, and bin-center RMSE is ${result.rmseTotal.toFixed(6)}${comparison}. A higher threshold coarsens the grid, and a lower one increases clipping error. Check task accuracy on held-out examples that include rare inputs.`;
       }
     }];
     const betaAt = index => index === customIndex ? customBeta : STEP_BETAS[index];
@@ -190,29 +196,36 @@
         'stroke-width': (4 * sx).toFixed(1)
       });
 
-      const badgeGroup = svgEl('g', { class: 'ac-badge' });
-      const badgeBg = svgEl('rect', {
-        width: (690 * sx).toFixed(1),
-        height: (136 * sy).toFixed(1),
-        rx: (14 * sx).toFixed(1),
-        fill: '#ffffff',
-        'fill-opacity': '0.96',
-        stroke: '#006395',
-        'stroke-width': (3.5 * sx).toFixed(1)
+      // The PNG flattens the labels and grid together. Redraw these two
+      // regions in source pixels so their white backgrounds mask every line.
+      const labels = svgEl('g', {
+        transform: `scale(${sx} ${sy})`,
+        'font-family': 'Arial, sans-serif',
+        'font-size': 75,
+        fill: '#333333'
       });
-      const badgeTitle = svgEl('text', {
-        'font-family': 'system-ui, -apple-system, sans-serif',
-        'font-size': (42 * sx).toFixed(1),
-        'font-weight': '700',
-        fill: '#006395'
-      });
-      const badgeSub = svgEl('text', {
-        'font-family': 'system-ui, -apple-system, sans-serif',
-        'font-size': (35 * sx).toFixed(1),
-        'font-weight': '600',
-        fill: '#334155'
-      });
-      badgeGroup.append(badgeBg, badgeTitle, badgeSub);
+      const percentile = svgEl('g', { 'data-mlsys-keep': '' });
+      percentile.append(
+        svgEl('rect', { x: 1300, y: 151, width: 504, height: 100, fill: '#fff' }),
+        svgEl('text', {
+          x: 1318, y: 222, textLength: 472, lengthAdjust: 'spacingAndGlyphs',
+          'font-weight': 700, fill: '#008F45'
+        }, '99.99% (1.12)')
+      );
+      const legend = svgEl('g', { 'data-mlsys-keep': '' });
+      legend.append(svgEl('rect', {
+        x: 2229, y: 96, width: 990, height: 249, rx: 14,
+        fill: '#fff', stroke: '#cecece', 'stroke-width': 9
+      }));
+      function legendRow(y, fill, stroke, width, text) {
+        legend.append(
+          svgEl('rect', { x: 2260, y, width: 150, height: 52, fill, stroke, 'stroke-width': 5 }),
+          svgEl('text', { x: 2471, y: y + 52, textLength: width, lengthAdjust: 'spacingAndGlyphs' }, text)
+        );
+      }
+      legendRow(133, '#D1E6F3', '#006395', 718, 'Dense activation bulk');
+      legendRow(246, '#FCE4CC', '#E67817', 584, 'Sparse outlier tail');
+      labels.append(percentile, legend);
 
       const focusBox = svgEl('rect', {
         fill: 'none',
@@ -221,7 +234,7 @@
         'data-mlsys-focus': ''
       });
 
-      overlay.append(tailCurtain, rulerGroup, cursorLine, cursorDot, badgeGroup, focusBox);
+      overlay.append(tailCurtain, rulerGroup, cursorLine, cursorDot, labels, focusBox);
       svg.append(overlay);
       wrap.append(svg);
       stage.append(wrap);
@@ -269,7 +282,7 @@
 
       ui = {
         svg, tailCurtain, rulerTrack, rulerTicks, cursorLine, cursorDot,
-        badgeBg, badgeTitle, badgeSub, focusBox, cards, presetRows
+        focusBox, cards, presetRows
       };
       return ui;
     }
@@ -281,7 +294,7 @@
       const xBeta = xOf(stats.beta);
       const xMax = xOf(PROFILE.markers.max);
       const isTailSevere = stats.rmseClip > stats.rmseQuant;
-      const accent = modeStep === 0 ? '#006395' : (isTailSevere ? '#CB202D' : (Math.abs(stats.beta - 1.394) < 0.03 ? '#7E317B' : '#008F45'));
+      const accent = modeStep === 0 ? '#006395' : modeStep === 1 ? '#CB202D' : (isTailSevere ? '#CB202D' : (Math.abs(stats.beta - 1.394) < 0.03 ? '#7E317B' : '#008F45'));
 
       sliderInput.value = stats.beta.toFixed(4);
       sliderVal.textContent = 'β = ' + stats.beta.toFixed(4);
@@ -307,24 +320,15 @@
       ui.cursorDot.setAttribute('cx', xBeta.toFixed(1));
       ui.cursorDot.setAttribute('fill', accent);
 
-      const bw = 690 * sx;
-      const bh = 136 * sy;
-      const bx = stats.beta > 1.52 ? (xBeta - bw - 26 * sx) : Math.min(X1 - bw - 20 * sx, xBeta + 26 * sx);
-      const by = Y0 + 720 * sy;
-      ui.badgeBg.setAttribute('x', bx.toFixed(1));
-      ui.badgeBg.setAttribute('y', by.toFixed(1));
-      ui.badgeBg.setAttribute('stroke', accent);
-      ui.badgeTitle.setAttribute('x', (bx + 24 * sx).toFixed(1));
-      ui.badgeTitle.setAttribute('y', (by + 56 * sy).toFixed(1));
-      ui.badgeTitle.setAttribute('fill', accent);
-      ui.badgeTitle.textContent = `β = ${stats.beta.toFixed(4)} · Δ = ${stats.scale.toFixed(5)}`;
-      ui.badgeSub.setAttribute('x', (bx + 24 * sx).toFixed(1));
-      ui.badgeSub.setAttribute('y', (by + 108 * sy).toFixed(1));
-      ui.badgeSub.textContent = `RMSE ${stats.rmseTotal.toFixed(5)} (${stats.clippedPct.toFixed(4)}% clipped)`;
+      badge.style.borderColor = accent;
+      badgeTitle.style.color = accent;
+      badgeSub.style.color = modeStep === 1 ? accent : '#334155';
+      badgeTitle.textContent = `β = ${stats.beta.toFixed(4)} · Δ = ${stats.scale.toFixed(5)}`;
+      badgeSub.textContent = `RMSE ${stats.rmseTotal.toFixed(5)} (${stats.clippedPct.toFixed(4)}% clipped)`;
 
-      // Keep interior focus rectangle strictly inside the outer SVG frame (>= 16 px margin)
-      const fLeft = Math.max(X0 + 18 * sx, Math.min(bx, xBeta - 36 * sx));
-      const fRight = Math.min(X1 - 18 * sx, Math.max(bx + bw, xBeta + 36 * sx));
+      // The focus region follows the clip line. The readout is outside the plot.
+      const fLeft = Math.max(X0 + 18 * sx, xBeta - 40 * sx);
+      const fRight = Math.min(X1 - 18 * sx, xBeta + 40 * sx);
       ui.focusBox.setAttribute('x', fLeft.toFixed(1));
       ui.focusBox.setAttribute('y', (Y0 + 24 * sy).toFixed(1));
       ui.focusBox.setAttribute('width', Math.max(80 * sx, fRight - fLeft).toFixed(1));
@@ -357,7 +361,7 @@
       outer,
       layout: 'compact',
       title: 'How does activation clipping trade grid resolution against tail saturation?',
-      intro: 'Move the clip threshold from 2.09 down to 1.39, 1.12, and 0.50, and watch quantization step width trade off against clipped-tail error.',
+      intro: 'Move the clip threshold from 2.09 down to 1.39, 1.12, 0.80, and 0.50, and watch quantization step width trade off against clipped-tail error.',
       scope: 'Computed from the digitized 100-bin ResNet-50 layer1.0.conv2 post-ReLU profile (Wu et al., 2020; 32,904,484 activations) with asymmetric UINT8 quantization on [0, β] (zero-point 0, 256 levels). An asymmetric INT8 encoding with zero-point −128 represents the same levels at the same spacing.',
       viewControls: toolbar,
       steps,

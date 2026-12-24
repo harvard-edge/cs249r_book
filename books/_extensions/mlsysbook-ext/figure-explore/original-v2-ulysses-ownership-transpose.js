@@ -24,7 +24,7 @@ const L = {
     },
     {
       label: 'Inverse AllToAll',
-      description: 'The inverse AllToAll returns the computed output for t0, h2 from R2 to R0. R0 again owns the whole t0 row, now containing attention outputs from all heads for the output projection.',
+      description: 'The inverse AllToAll returns the computed output for t0, h2 from R2 to R0. R0 again owns the whole t0 row, now containing attention outputs from all heads for the output projection. Local attention therefore costs two AllToAll exchanges, one before it and one after.',
       cards: [[2, 't0: h0→R0 h1→R0 h2→R0 h3→R0 | t1: h0→R1 h1→R1 h2→R1 h3→R1 | t2: h0→R2 h1→R2 h2→R2 h3→R2 | t3: h0→R3 h1→R3 h2→R3 h3→R3 · output values', 'available']]
     }
   ],
@@ -59,6 +59,18 @@ window.MLSysFigureLessons['original-v2-ulysses-ownership-transpose'] = async (ro
   source.tabIndex = 0;
   source.setAttribute('aria-label', 'Original diagram with changing values; scroll to inspect on small screens');
   source.append(art);
+  // Hide only labels cut by the horizontal viewport, including during a pan.
+  const cropLabels = art.querySelectorAll('text[y="30"], text[x="340"][y="255"]');
+  function updateCropLabels() {
+    const { left, right } = source.getBoundingClientRect();
+    for (const label of cropLabels) {
+      const box = label.getBoundingClientRect();
+      label.style.visibility = box.left < left || box.right > right ? 'hidden' : '';
+    }
+  }
+  source.addEventListener('scroll', updateCropLabels);
+  const cropResize = new ResizeObserver(updateCropLabels);
+  cropResize.observe(source);
   const overlay = document.createElementNS(NS, 'g');
   const focusGuard = document.createElementNS(NS, 'rect');
   Object.entries({ x: 24, y: 24, width: 632, height: 292, fill: 'none', stroke: 'none', 'data-mlsys-focus': '' }).forEach(([k, v]) => focusGuard.setAttribute(k, v));
@@ -71,7 +83,9 @@ window.MLSysFigureLessons['original-v2-ulysses-ownership-transpose'] = async (ro
     const texts = [...art.querySelectorAll('text')].filter(t => /^R[0-3]$/.test(t.textContent));
     texts.forEach(t => {
       const x = +t.getAttribute('x');
-      t.style.opacity = (index === 0 ? x < 200 : index === 3 ? x > 450 : x > 200 && x < 450) ? '1' : '.22';
+      const active = index === 0 ? x < 200 : index === 3 ? x > 450 : x > 200 && x < 450;
+      const origin = index === 1 && x === 115 && t.getAttribute('y') === '94';
+      t.style.opacity = active || origin ? '1' : '.22';
     });
     art.querySelectorAll('rect[x="275"][y="230"],text[x="340"][y="255"],path[d="M340,195 V230"]').forEach(n => {
       n.style.opacity = index === 2 ? '1' : '.38';
@@ -87,14 +101,15 @@ window.MLSysFigureLessons['original-v2-ulysses-ownership-transpose'] = async (ro
       frame(272, 227, 136, 46, '#16a34a');
       for (let h = 0; h < 4; h++) frame(281 + h * 30, 76, 28, 118, rankStrokes[h]);
       const pill = document.createElementNS(NS, 'rect');
-      Object.entries({ x: 230, y: 282, width: 174, height: 20, rx: 4, fill: '#dcfce7', stroke: '#16a34a', 'stroke-width': 1.4 }).forEach(([k, v]) => pill.setAttribute(k, v));
+      Object.entries({ x: 207, y: 282, width: 197, height: 20, rx: 4, fill: '#dcfce7', stroke: '#16a34a', 'stroke-width': 1.4 }).forEach(([k, v]) => pill.setAttribute(k, v));
       const msg = document.createElementNS(NS, 'text');
-      Object.entries({ x: 317, y: 296, 'text-anchor': 'middle', 'font-size': 9.4, 'font-weight': 700, fill: '#14532d' }).forEach(([k, v]) => msg.setAttribute(k, v));
+      Object.entries({ x: 305.5, y: 296, 'text-anchor': 'middle', 'font-size': 12, 'font-weight': 700, fill: '#14532d' }).forEach(([k, v]) => msg.setAttribute(k, v));
       msg.textContent = '1 head per rank · no exchange';
       overlay.append(pill, msg);
     } else if (index === 3) frame(517, 72, 126, 126, '#16a34a');
     // Keep t0, h2 identifiable across the three ownership grids.
     const gridX = index === 0 ? 40 : index === 3 ? 520 : 280;
+    if (index === 1) frame(102, 77, 26, 26, '#334155');
     frame(gridX + 2 * 30 + 2, 77, 26, 26, '#334155');
 
   }
@@ -152,6 +167,7 @@ window.MLSysFigureLessons['original-v2-ulysses-ownership-transpose'] = async (ro
       endpoint(index);
       const scale = art.getBoundingClientRect().width / 680;
       source.scrollLeft = Math.max(0, [100, 340, 340, 580][index] * scale - source.clientWidth / 2);
+      updateCropLabels();
     },
     transition({ from, to, onFrame }) {
       if (to !== from + 1) return;
@@ -215,6 +231,26 @@ window.MLSysFigureLessons['original-v2-ulysses-ownership-transpose'] = async (ro
       });
     }
   });
-  return { pause: () => player.pause(), destroy: () => player.destroy() };
+  // The shared player rebuilds option text during moves from the full narration titles.
+  const sequence = root.querySelector('.mlsys-original-sequence select');
+  function shortenSelector() {
+    for (const option of sequence.options) {
+      if (option.textContent.endsWith(L.steps[2].label)) {
+        option.textContent = option.textContent.replace(L.steps[2].label, 'Local attention');
+      }
+    }
+  }
+  const menuChanges = new MutationObserver(shortenSelector);
+  shortenSelector();
+  menuChanges.observe(sequence, { childList: true, subtree: true });
+  return {
+    pause: () => player.pause(),
+    destroy() {
+      menuChanges.disconnect();
+      cropResize.disconnect();
+      source.removeEventListener('scroll', updateCropLabels);
+      player.destroy();
+    }
+  };
 };
 })();
