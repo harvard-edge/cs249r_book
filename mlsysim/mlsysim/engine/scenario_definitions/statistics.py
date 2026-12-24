@@ -4055,7 +4055,7 @@ class SubgroupEvaluationBudgetScenario(BaseScenario):
         """Observations per group needed for the chosen margin on the difference.
 
         Equation: Use twice the single-group variance in the sample formula at the chosen gap
-        half-width and round up. A zero or omitted width selects the default.
+        half-width and round up. None uses ``gap_half_width``.
         """
         from ...physics.fairness import calc_gap_samples_per_group
 
@@ -4289,8 +4289,8 @@ class BiasFeedbackScenario(BaseScenario):
     def gap_at(self, cycles: int, factor: Optional[float] = None) -> float:
         """Disparity in percentage points after ``cycles`` under the chosen multiplicative factor.
 
-        Equation: launch gap × chosen factor^cycles. A zero or omitted factor selects the fitted
-        factor.
+        Equation: launch gap × chosen factor^cycles. None uses the fitted
+        factor; zero removes the gap.
         """
         from ...physics.fairness import calc_feedback_disparity
 

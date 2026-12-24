@@ -16,6 +16,7 @@ from mlsysim.solvers import (
     KingmanQueueModel,
     RetryJitterModel,
     StoppingBudgetModel,
+    StorageAmplificationModel,
 )
 
 
@@ -29,10 +30,14 @@ def test_a_missing_measurement_exceeds_nothing():
     assert not type(gripper)(**{**vars(gripper), "part_width": nan * gripper.part_width}).donor_clears
 
 
+@pytest.mark.parametrize("clear", [None, Q_("1 m")])
 @pytest.mark.parametrize("jerk", [None, Q_("5 m/s**3")])
-def test_a_machine_at_rest_needs_no_stopping_distance(jerk):
-    r = StoppingBudgetModel().solve(Q_("0 m/s"), Q_("100 ms"), Q_("1 m/s**2"), jerk=jerk)
+def test_a_machine_at_rest_needs_no_stopping_distance(jerk, clear):
+    r = StoppingBudgetModel().solve(
+        Q_("0 m/s"), Q_("100 ms"), Q_("1 m/s**2"), jerk=jerk, clear_distance=clear
+    )
     assert r.stop_distance.magnitude == 0
+    assert clear is None or r.fits
     assert r.braking_over_delay is None and r.delay_share_of_braking is None
 
 
@@ -92,3 +97,25 @@ def test_operational_load_reports_when_no_count_reaches_capacity():
     sketch = Scenarios.OperationalLoadSketch.model_copy(update={"team_capacity": float("inf")})
     with pytest.raises(ValueError, match="capacity"):
         _ = sketch.crossing_models
+
+
+def test_an_infinite_result_survives_json():
+    r = DutyCycledPowerModel().solve({"x": Q_("1 W")}, {"x": 0}, Q_("1 W"))
+    assert type(r).model_validate_json(r.model_dump_json()).reduction == math.inf
+
+
+@pytest.mark.parametrize("edited, passages", [(1, 1), (5, 2), (10, 3)])
+def test_reindexing_never_embeds_more_passages_than_the_corpus_holds(edited, passages):
+    # Ten files of 100 tokens hold three whole 256-token passages.
+    byte = Q_("1 byte")
+    r = StorageAmplificationModel().solve(
+        10, 100, 400 * byte, byte, 2, 4 * byte, 256, 128, 2 * byte, 8, 4 * byte, edited, 100, 50, 10
+    )
+    assert r.chunks == 3 and r.edited_chunks == passages
+
+
+def test_a_whole_bit_width_may_be_a_float():
+    r = CompressionModel().candidate(
+        Models.Language.Llama3_8B, Hardware.Cloud.H100, target_bitwidth=8.0, require_hardware_support=True
+    )
+    assert r.feasible and r.label == "INT8 quantization"

@@ -149,12 +149,20 @@ class TestServingModel:
 
     @pytest.mark.smoke
     def test_prefill_is_compute_bound(self):
-        """Time-to-first-token (prefill) should be dominated by compute."""
+        """Half the compute doubles the time to the first token; memory bandwidth does not move it."""
         llama = Models.Language.Llama3_8B
         h100 = Hardware.Cloud.H100
-        result = ServingModel().solve(llama, h100, seq_len=2048, batch_size=1)
-        # Prefill latency should be > 0
-        assert result.ttft.magnitude > 0
+        half_compute, full = (
+            ServingModel().solve(llama, h100, seq_len=2048, batch_size=1, efficiency=e).ttft.m_as("ms")
+            for e in (0.25, 0.5)
+        )
+        dispatch = h100.dispatch_tax.m_as("ms")
+        assert half_compute - dispatch == pytest.approx(2 * (full - dispatch))
+        fast_memory = h100.model_copy(
+            update={"memory": h100.memory.model_copy(update={"bandwidth": 2 * h100.memory.bandwidth})}
+        )
+        faster = ServingModel().solve(llama, fast_memory, seq_len=2048, batch_size=1, efficiency=0.5)
+        assert faster.ttft.m_as("ms") == pytest.approx(full)
 
     def test_decode_is_memory_bound(self):
         """Inter-token latency (decode) should be limited by memory bandwidth."""

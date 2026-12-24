@@ -92,7 +92,7 @@ class StoppingBudgetModel(ForwardModel):
         Parameters
         ----------
         speed : Quantity
-            Positive entry speed in m/s. The travel ratios divide by distance.
+            Nonnegative entry speed in m/s. At rest the travel ratios and the delay ceiling are None.
         delay : Quantity
             Pre-braking latency in seconds; nonnegative.
         deceleration : Quantity
@@ -188,7 +188,8 @@ class StoppingBudgetModel(ForwardModel):
         if clear_distance is not None:
             spare = (clear_distance - required).to(m)
             out.update(clear_distance=clear_distance, spare=spare,
-                       fits=at_most(required, clear_distance), clear_over_stop=_ratio(clear_distance, required))
+                       fits=at_most(required, clear_distance),
+                       clear_over_stop=_ratio(clear_distance, required) if required.magnitude > 0 else None)
         # A recorded endpoint fixes travel along one observed trajectory.
         # Constant-speed inverses solve a different distance equation.
         if clear_distance is not None and speed_at_delay_end is None:
@@ -211,17 +212,18 @@ class StoppingBudgetModel(ForwardModel):
                     lead = (delay + deceleration / (2 * jerk)).to(ureg.second)
                     out.update(ceiling_lead_time=lead,
                                ceiling_root=((lead ** 2 + 2 * room / deceleration) ** 0.5).to(ureg.second))
-            if jerk is not None and approach_speed is None:
+            # At rest any delay fits and no braking is needed, so neither limit exists.
+            if jerk is not None and approach_speed is None and moving:
                 ceiling = ((room - braking - ramp) / speed).to(ureg.millisecond)
                 out.update(delay_ceiling=ceiling, delay_spare=(ceiling - delay).to(ureg.millisecond))
-            elif jerk is None and approach_speed is None:
+            elif jerk is None and approach_speed is None and moving:
                 if room > braking:
                     ceiling = calc_watchdog_lease_bound(room, speed, deceleration)["t_total_delay_max"].to(ureg.millisecond)
                 else:
                     ceiling = ((room - braking) / speed).to(ureg.millisecond)
                 out.update(delay_ceiling=ceiling,
                            delay_spare=(ceiling - delay).to(ureg.millisecond))
-            if jerk is not None and approach_speed is None:
+            if jerk is not None and approach_speed is None and moving:
                 # Weakest deceleration whose S-curve stop still fits, jerk
                 # fixed: on the trapezoidal branch v^2/(2a) + v a/(2j) = room - delay travel,
                 # i.e. (v/(2j)) a^2 - R a + v^2/2 = 0; the smaller root is the branch where

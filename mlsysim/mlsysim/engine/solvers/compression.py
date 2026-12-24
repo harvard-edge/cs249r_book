@@ -316,9 +316,8 @@ class CompressionModel(ForwardModel):
             Minimum dimensionless modeled speed ratio relative to baseline precision.
         require_hardware_support : bool, optional
             Require a support check based on device metadata. The default is False. For sparse
-            patterns the check ignores the fraction removed. For widths between eight and
-            sixteen bits, labels and explicit support lists use integer formats while timing
-            uses floating point.
+            patterns the check ignores the fraction removed. Widths below sixteen bits
+            are integer formats.
         baseline_precision : str, optional
             Uncompressed precision key; default fp32. All ratios use this baseline.
         group_size : int, optional
@@ -635,7 +634,7 @@ class CompressionModel(ForwardModel):
 
     @staticmethod
     def _format_key(bits: int) -> str:
-        return f"{'fp' if bits >= 16 else 'int'}{bits}"
+        return f"{'fp' if bits >= 16 else 'int'}{int(bits)}"
 
     @staticmethod
     def _candidate_label(

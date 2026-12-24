@@ -392,8 +392,7 @@ class AnnFootprintModel(ForwardModel):
         centroids : int
             Positive centroid count per subspace.
         code_bytes : Quantity
-            Positive bytes per subspace code, including padding. Choose enough bits to identify
-            every centroid. The solver does not check that they fit.
+            Positive bytes per subspace code, including padding: enough to name every centroid.
         table_entry_bytes : Quantity
             Positive bytes per query-distance lookup entry.
 
@@ -657,9 +656,7 @@ class StorageAmplificationModel(ForwardModel):
 
     Parsing runs at a rate per file and embedding at a rate per passage. The model pools tokens
     before counting passages. If each short file gets its own partial passage, the vector store
-    can be larger than this estimate. The solver counts complete passages separately for edited
-    tokens. An edit shorter than a passage incurs no embedding time even if a stored vector
-    changes.
+    can be larger than this estimate. A partly edited passage is embedded again in full.
     """
 
     requires = ()
@@ -727,7 +724,8 @@ class StorageAmplificationModel(ForwardModel):
         Notes
         -----
         Equation: postings = ``files*tokens_per_file*postings_per_token``;
-        chunks=floor(total_tokens/passage_tokens); graph_layout=postings+edges;
+        chunks=floor(total_tokens/passage_tokens);
+        edited_chunks=min(chunks, ceil(edited_tokens/passage_tokens)); graph_layout=postings+edges;
         dense_layout=postings+vectors+links.
 
         Assumptions: Fixed per-file sizes; serial lexical-plus-parse or lexical-plus-embedding work;
@@ -761,8 +759,8 @@ class StorageAmplificationModel(ForwardModel):
         links = chunks * links_per_node * link_bytes
         aux_a = postings + graph
         aux_b = postings + vectors + links
-        # An edit that ends inside a passage embeds the whole passage again.
-        edited_chunks = ceil_count(edited_files * tokens_per_file / passage_tokens)
+        # An edit that ends inside a passage embeds the whole passage again, up to the stored count.
+        edited_chunks = min(chunks, ceil_count(edited_files * tokens_per_file / passage_tokens))
         t_a = ((edited_files / lexical_rate + edited_files / parse_rate) * second).to(millisecond)
         t_b = ((edited_files / lexical_rate + edited_chunks / embed_rate) * second).to(millisecond)
         return StorageAmplificationResult(

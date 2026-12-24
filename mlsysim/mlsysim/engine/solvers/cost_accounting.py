@@ -1310,9 +1310,9 @@ class ConservedBudgetModel(ForwardModel):
         Equation: budget = settled + reserved + free at every transition. Duplicate delivery of the
         same settlement identity is applied once.
 
-        Assumptions: Both children use the same integer budget units. The solver checks only the
-        parent ledger. Check that each child's charges and commitments fit its allocation and that
-        the late charge fits the pending reservation.
+        Assumptions: Both children use the same integer budget units. The solver rejects
+        a child that settles or reserves more than its allocation, but not a late charge larger
+        than its pending reservation.
 
         Excludes: Distributed durability, concurrent ledger races, and remote billing enforcement.
 

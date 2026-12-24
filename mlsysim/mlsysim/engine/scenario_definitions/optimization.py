@@ -1096,8 +1096,9 @@ class DominantShareScenario(BaseScenario):
 class NodePackingScenario(BaseScenario):
     """A job needs all its GPUs on the same node.
 
-    Packing whole jobs can leave a few slots idle on every node. Compare ``usable_share`` with
-    ``free_share`` before counting on scattered free slots to run another job.
+    Packing whole jobs can leave a few slots idle on every node. ``usable_share`` is the
+    part of the fleet that whole jobs can fill. Give ``free_slots`` to compare it with
+    ``free_share``, the slots idle right now.
 
     Notes
     -----

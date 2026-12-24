@@ -13,7 +13,8 @@ class SolverResult(BaseModel):
 
     __module__ = "mlsysim.engine.results"
 
-    model_config = ConfigDict(arbitrary_types_allowed=True)
+    # JSON has no infinity. Writing it as a string keeps it apart from a missing value.
+    model_config = ConfigDict(arbitrary_types_allowed=True, ser_json_inf_nan="strings")
     constraint_trace: Optional[List[str]] = Field(
         default=None,
         description="A trace of physical constraints evaluated during the solve. If feasible=False, this explains why.",
@@ -25,7 +26,8 @@ class OptimizerResult(BaseModel):
 
     __module__ = "mlsysim.engine.results"
 
-    model_config = ConfigDict(arbitrary_types_allowed=True)
+    # JSON has no infinity. Writing it as a string keeps it apart from a missing value.
+    model_config = ConfigDict(arbitrary_types_allowed=True, ser_json_inf_nan="strings")
     objective_value: float
     best_config: Dict[str, Any]
     total_searched: int
