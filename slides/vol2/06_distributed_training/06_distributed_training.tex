@@ -367,7 +367,7 @@
 \begin{frame}{BSP waits at a barrier; SSP and ASP trade waiting for staleness}
   \centering
   \mlsyssteps[width=0.96\textwidth,height=5.0cm,keepaspectratio]{sync_step}{3}\\[0.1cm]
-  {\normalsize\uncover<2->{Staleness: updates between computing a gradient and applying it.}}
+  {\normalsize\uncover<2->{Staleness: updates between reading weights and applying the gradient.}}
   \mlsyscredit{Distributed Training, \S6.3.1, \S6.4.4, figure 5, tables 2 and 4; Ho et al. 2013; Dutta et al. 2018. Timelines schematic.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
@@ -375,7 +375,7 @@
 
     On the left is bulk synchronous training, or BSP, which we have assumed so far. Everyone stops at the barrier, so everyone moves at W3's pace. In the middle, stale synchronous training, or SSP, lets the fast workers run ahead by a limited number of steps before they must wait. On the right, asynchronous training, or ASP, has no barrier at all.
 
-    The gain is less idle time, and the price is staleness. A worker computes a gradient from one version of the weights, and by the time that gradient is applied, the weights have moved on. Training on such outdated gradients may need more updates and is harder to predict. For this reason, large production runs almost always keep the barrier.
+    The gain is less idle time, and the price is staleness. A worker computes a gradient from one version of the weights, and by the time that gradient is applied, the weights have moved on. Training on such outdated gradients may need more updates and is harder to predict. For this reason, the largest dense-model runs generally keep the barrier.
   }
 \end{frame}
 
@@ -705,7 +705,7 @@ model = FSDP(model, sharding_strategy=
 \begin{frame}{Megatron splits columns, then rows, then reduces once}
   \centering
   \mlsyssteps[width=0.96\textwidth,height=4.9cm,keepaspectratio]{tp_step}{3}\\[0.15cm]
-  {\normalsize\uncover<3->{Two AllReduces per transformer block, inside every layer of every microbatch.}}
+  {\normalsize\uncover<3->{Two AllReduces per transformer block in each pass, for every microbatch.}}
   \mlsyscredit{Distributed Training, \S6.5.3 and figure 16; Shoeybi et al. 2019 (Megatron-LM).}
   \note{%
     \mlsysnotemeta{1.5 min}{Core}%
@@ -735,7 +735,7 @@ model = FSDP(model, sharding_strategy=
     \mlsysnotemeta{1.5 min}{Core}%
     With exchanges in every block, the speed of the link decides whether this cut is worthwhile. The chart takes one layer of the 175B model, divided among eight GPUs. Each GPU computes for 1.9 ms. Over NVLink, inside the node, the exchange takes 0.4 ms, which is small beside the computation. Over one InfiniBand port the same exchange takes 3.5 ms, so the GPUs would spend longer sending than computing, and they would do so in all 96 layers.
 
-    Tensor parallelism therefore stays among GPUs that share NVLink. Pipeline stages can sit on different nodes, because each boundary carries only one set of activations per microbatch.
+    Tensor parallelism therefore stays among GPUs that share NVLink. Pipeline stages can sit on different nodes, because each boundary carries only one set of activations forward and one set of gradients back per microbatch.
 
     \notecue{Watch for}{The limit is the reach of the fast link, which is often one server but need not be. Newer NVLink Switch systems join several servers, and tensor parallelism can extend as far as they do.}
   }
@@ -805,7 +805,7 @@ model = FSDP(model, sharding_strategy=
   \mlsyscredit{Distributed Training, \S6.6 (modeled step on 1,024 H100s in 128 nodes of 8: 1,536 sequences, 7.25 s of compute per GPU; 16 B per parameter).}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
-    We can now compare four plans for the 175B job. In the chapter's model, each GPU computes for 7.25 s per step in every plan, so the plans differ only in memory and in the time they add.
+    We can now compare four plans for the 175B job. In the chapter's model, each GPU computes for 7.25 s per step on average in every plan, so the plans differ only in memory and in the time they add.
 
     Plan A, pure data parallelism, needs the full 2,800 GB on each GPU, so no efficiency is given. Plan B adds a tensor split inside each node. The state drops by a factor of eight, which is still far too much. Plan C adds four pipeline stages and comes close, and it fits once ZeRO-1 divides the optimizer state. Plan D uses eight stages and fits without any sharding.
 
@@ -874,7 +874,7 @@ model = FSDP(model, sharding_strategy=
       Split the model to shrink each gradient.}
     \end{column}
   \end{columns}
-  \mlsyscredit{Scenarios built on Distributed Training, Systems Perspective 6.1, Napkin Math 6.5, \S6.5.2, and the \S6.8 self-check.}
+  \mlsyscredit{Scenarios built on Distributed Training, Systems Perspective 6.1, Napkin Math 6.5, \S6.5.2, and the \S6.8 Parallelism Strategy Decision Framework.}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
     A poor plan leaves traces that a profiler can show. Here are three slow runs. For each one, decide which split is at fault and what should change. The most useful clue is what the network is doing.

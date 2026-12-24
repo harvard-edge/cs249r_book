@@ -310,7 +310,7 @@ def _(
         [a_wait, a_startup, a_discarded], [waterfall(_a), factors(_a), feedback(_a),
             notebook_table([{"Boundary": key, "Baseline capacity-time (execution-unit s)": f"{_a['baseline']['boundaries_s'][key]:.6g}",
                 "Candidate capacity-time (execution-unit s)": f"{_a['result']['boundaries_s'][key]:.6g}"} for key in ("offered", "allocated", "productive", "ideal")]),
-            mo.accordion({"Explain the accounting": mo.md("Each loss is charged once. Wait before complete allocation belongs to scheduling; startup and discarded work consume allocated time without retained execution. Program loss is the gap between retained execution and the fixed ideal. Use the waterfall to distinguish a conditional factor from its share of the original offered capacity.")})],
+            mo.accordion({"Explain the accounting": mo.md("Each loss is charged once. Capacity left idle before a complete allocation belongs to scheduling; a queue wait while other jobs use the devices costs the fleet nothing. Startup and discarded work consume allocated time without retained execution. Program loss is the gap between retained execution and the fixed ideal. Use the waterfall to distinguish a conditional factor from its share of the original offered capacity.")})],
         "Check whether another team's attractive report used the same measurement contract.")
 
     _b = comparisons["B"]

@@ -31,8 +31,8 @@ MobileNetV2CameraTrapBoard = _st.HostAcceleratorBoardScenario(
     accelerator_latency=Q_(2, "ms"),  # scenario assumption: INT8 on the accelerator
     host_end_to_end=Q_(18, "ms"),  # scenario assumption: host CPU, full request path
     accelerator_end_to_end=Q_(6, "ms"),  # scenario assumption: accelerator, full request path
-    host_power=Q_(120, "mW"),  # scenario assumption: host CPU active power
-    accelerator_power=Q_(500, "mW"),  # scenario assumption: accelerator active power
+    host_power=Q_(600, "mW"),  # scenario assumption: host CPU active power
+    accelerator_power=Q_(2500, "mW"),  # scenario assumption: accelerator active power
     frame_rate=Q_(30, "1/second"),  # scenario assumption: 30-frame-per-second camera stream
 )
 

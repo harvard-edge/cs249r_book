@@ -302,8 +302,25 @@ def _(
         "effective_bandwidth": scenario.bandwidth_options[b_bandwidth.value],
         "coordination_per_added_worker": scenario.coordination_options[b_coordination.value],
     }
-    b_baseline_result = evaluate_c3_scaling(**b_baseline_inputs)
-    b_changed_result = evaluate_c3_scaling(**b_result_inputs)
+    from dataclasses import replace as _replace
+
+    def _evaluate_exposed_terms(inputs):
+        result = evaluate_c3_scaling(**inputs)
+        shares = {
+            "compute": (result.compute_time / result.step_time).to_base_units().magnitude,
+            "communication": ((result.communication_time - result.overlapped_time) / result.step_time).to_base_units().magnitude,
+            "coordination": (result.coordination_time / result.step_time).to_base_units().magnitude,
+        }
+        return _replace(
+            result,
+            compute_fraction=shares["compute"],
+            communication_fraction=shares["communication"],
+            coordination_fraction=shares["coordination"],
+            dominant_term=max(shares, key=shares.get),
+        )
+
+    b_baseline_result = _evaluate_exposed_terms(b_baseline_inputs)
+    b_changed_result = _evaluate_exposed_terms(b_result_inputs)
     b_baseline = serialize_evaluation(inputs=b_baseline_inputs, result=b_baseline_result)
     b_result = serialize_evaluation(inputs=b_result_inputs, result=b_changed_result)
 
@@ -683,7 +700,7 @@ def _(
         for label, result in (("One worker", b_baseline_result), ("Changed", b_changed_result)):
             for name, value, color in (
                 ("Compute", result.compute_time, COLORS["BlueLine"]),
-                ("Communication", result.communication_time, COLORS["OrangeLine"]),
+                ("Exposed communication", result.communication_time - result.overlapped_time, COLORS["OrangeLine"]),
                 ("Coordination", result.coordination_time, COLORS["GreenLine"]),
             ):
                 figure.add_bar(

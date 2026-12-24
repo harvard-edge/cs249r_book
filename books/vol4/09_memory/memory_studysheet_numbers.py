@@ -51,7 +51,7 @@ def numbers() -> dict:
     assert abs(tol_abreast) < 1e-9 and fs.horizon_abreast.magnitude == 0.0
     n.update(dloc=f(dloc, 0), dmar=f(dmar, 0), vh=f(vh, 1), dclear=f(dclear / 1e3, 2), dclearmm=f(dclear, 0),
              side=f(side, 0), age=f(age, 1), frame=f(frame, 1), tolahead=f(tol_ahead, 0),
-             tahead=f(t_ahead, 2), eroded=f(eroded, 1), tleft=f(t_left, 2), framesleft=f(fs.frames_bridged, 0),
+             tahead=f(t_ahead, 2), eroded=f(eroded, 1), tleft=f(t_left, 2), framesleft=f(int(fs.frames_bridged), 0),
              tolabreast=f(tol_abreast, 0))
     # picture: to-scale clear distance, 1 mm = 0.19 pt
     sc = 0.19

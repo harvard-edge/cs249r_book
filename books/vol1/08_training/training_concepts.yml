@@ -18,6 +18,8 @@ concept_map:
     - Training checkpoints
     - Batch size and convergence
     - Optimizer state and selection
+    - Learning rate schedules
+    - Physical limits of one machine
   claims:
     Batch size and convergence: At fixed epoch size, a larger global batch reduces updates per epoch, but beyond the critical batch
       size it saves progressively fewer updates to target loss, even with learning-rate scaling and warmup.
@@ -30,10 +32,10 @@ concept_map:
     Training memory at scale: Mixed-precision Adam holds 16 bytes per parameter of static state (eight times the
       FP16 inference weights) before any activation, and only the activation term grows with batch and sequence
       length, which is what pushes a large model past one accelerator's memory.
-    Mixed precision: Running eligible matrix products in FP16 or BF16 raises the attainable peak and halves activation
-      bytes but leaves the 16 B/param static state unchanged, FP16 needs dynamic loss scaling to keep gradients
-      above its normal floor while BF16 usually does not, and the speedup is bounded by the work that stays off
-      the matrix units.
+    Mixed precision: 'Running eligible matrix products in FP16 or BF16 raises peak throughput and halves storage for
+      converted activations while leaving standard Adam static state at 16 bytes per parameter, FP16 often
+      requires loss scaling while BF16 usually does not, and work outside the matrix units limits
+      speedup.'
     Checkpointing and accumulation: With evenly spaced checkpoints, recomputing segment interiors can reduce saved activation memory
       from O(L) to O(sqrt L) for about one extra forward pass, and gradient accumulation can reproduce
       the full-batch gradient when per-example computations and loss weighting remain unchanged.
@@ -61,6 +63,10 @@ concept_map:
     Optimizer state and selection: Optimizers from SGD with momentum through RMSprop, Adam, and AdamW trade
       convergence stability against per-parameter moment buffers, motivating memory-efficient variants such as
       Adafactor, 8-bit optimizers, and low-rank projection methods when optimizer state dominates accelerator RAM.
+    Learning rate schedules: 'Warmup reduces early instability and subsequent learning rate decay helps updates settle near a
+      minimum, while checkpointing the scheduler state preserves the schedule across restarts.'
+    Physical limits of one machine: 'Memory capacity, training deadlines, input supply, and diminishing convergence gains from larger
+      batches determine when adding accelerators helps and when training must extend beyond one node.'
   previews:
     - concept: Selection inequality
       owner: 09_data_selection
@@ -75,8 +81,6 @@ concept_map:
     - concept: Tiling
       owner: 11_hw_acceleration
     - concept: Matching primitives to execution units
-      owner: 11_hw_acceleration
-    - concept: Energy ladder
       owner: 11_hw_acceleration
     - concept: Time to quality target
       owner: 12_benchmarking
@@ -249,10 +253,10 @@ concept_map:
       evidence:
       - chapter: 08_training
         concept: Mixed precision
-        quote: Running eligible matrix products in FP16 or BF16 raises the attainable peak and halves activation
-          bytes but leaves the 16 B/param static state unchanged, FP16 needs dynamic loss scaling to keep gradients
-          above its normal floor while BF16 usually does not, and the speedup is bounded by the work that stays
-          off the matrix units.
+        quote: 'Running eligible matrix products in FP16 or BF16 raises peak throughput and halves storage for
+          converted activations while leaving standard Adam static state at 16 bytes per parameter, FP16
+          often requires loss scaling while BF16 usually does not, and work outside the matrix units limits
+          speedup.'
       - chapter: 11_hw_acceleration
         concept: Matching primitives to execution units
         quote: Learned layers reduce to element-wise vector work, matrix multiply, and special functions, and
@@ -367,8 +371,7 @@ concept_map:
       status: draft
       evidence:
         section: sec-model-training-identifying-bottlenecks-f57f
-        quote: Model FLOPs utilization (MFU)\index{Model FLOPs utilization!origin}[^fn-mfu-hardware-utilization]
-          supplies that comparison by measuring achieved model arithmetic against the hardware's peak rate.
+        quote: 'Model FLOPs utilization (MFU)\index{Model FLOPs utilization!origin}[^fn-mfu-hardware-utilization] quantifies useful work by measuring achieved model arithmetic against the hardware''s peak rate.'
     - id: vol1.field.relation-24
       source: vol1.training.batch
       predicate: does not always shorten

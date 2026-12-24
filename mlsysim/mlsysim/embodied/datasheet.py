@@ -238,7 +238,8 @@ SPECS: tuple[DataSheetSpec, ...] = (
     # ── Sensing and observation age ─────────────────────────────────────────
     _S("t_exposure", SENSING, "Navigation-camera exposure", "RM.nav_camera.exposure_time", CHOSEN,
        "ms", 0, "Configured setting, not a sensor property"),
-    _S("t_readout", SENSING, "Navigation-camera readout", "RM.nav_camera.readout_time", DATASHEET, "ms", 1),
+    _S("t_readout", SENSING, "Navigation-camera readout", "RM.nav_camera.readout_time", ILLUSTRATIVE, "ms", 1,
+       "Taken as nearly the full 60 Hz frame period"),
     _S("t_transport", SENSING, "Sensor transport", "AISLE.t_transport", ILLUSTRATIVE, "ms", 1),
     _S("t_dma", SENSING, "DMA transfer", "AISLE.t_dma", ILLUSTRATIVE, "ms", 1),
     _S("t_isp", SENSING, "Image signal processing", "AISLE.t_isp", ILLUSTRATIVE, "ms", 1),

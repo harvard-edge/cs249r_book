@@ -16,6 +16,8 @@ concept_map:
     - Data-movement energy per boundary
     - Dimension-ordered torus reduction
     - In-network collective reduction
+    - Double binary tree AllReduce
+    - AllToAll schedule selection
   claims:
     Collective contracts: 'A collective is a contract on what each rank holds afterward, not a schedule or a barrier:
       AllReduce = ReduceScatter + AllGather, AllToAll is a distributed transpose, and the right primitive is the
@@ -43,20 +45,21 @@ concept_map:
       transfers hide under remaining backward work, but the last bucket is always exposed and a per-layer reduction
       slower than per-layer backward builds a backlog. LogP sets the limit by separating network latency, which
       independent work can hide, from processor overhead, which stays on the critical path.
-    Collective calibration and backend selection: A collective model is valid only against a benchmark of the same
-      operation, datatype, rank count, size, algorithm, topology, and placement, so effective alpha and beta are
-      refit when any of them changes, and the backend is chosen by measured fit.
+    Collective calibration and backend selection: 'Fit effective alpha and beta across message sizes within a matched collective regime, recalibrate
+      when that regime changes, and select a backend by its memory path, topology awareness, portability,
+      observability, and measured performance.'
     Data-movement energy per boundary: Communication energy equals the sum across boundaries of bits transferred times energy per bit at
       each boundary, so leaving the package or node can raise energy use by orders of magnitude.
     Dimension-ordered torus reduction: Axis-by-axis rings on a multidimensional torus cut startup rounds from 2(N-1)
       to 2 sum(d_k - 1), at extra byte cost unless paired with dimension-wise ReduceScatter followed by reverse
       AllGather.
-    In-network collective reduction: Switch-assisted aggregation (SHARP) moves reduction off endpoints into network
-      switches, cutting schedule depth and endpoint or upper-tier bytes below 2(N-1)M/N subject to datatype and
-      active-tree limits.
+    In-network collective reduction: 'SHARP moves aggregation into switches, shortening the dependency chain and reducing endpoint and
+      upper-tier traffic subject to operator, datatype, and active-tree limits.'
+    Double binary tree AllReduce: 'Two pipelined trees carrying half the tensor each assign complementary interior and leaf roles to
+      balance endpoint work while combining logarithmic startup rounds with near-optimal byte volume.'
+    AllToAll schedule selection: 'Direct exchange suits balanced coarse chunks, hierarchical coalescing amortizes inter-node startup
+      for small chunks, and variable-size exchange avoids padding without eliminating receiver skew.'
   previews:
-    - concept: ML goodput
-      owner: 09_performance_engineering
     - concept: Topology-aware placement
       owner: 08_fleet_orchestration
     - concept: Fleet profiling by hierarchy and sampling
@@ -78,8 +81,6 @@ concept_map:
       owner: 03_network_fabrics
     - concept: Bandwidth hierarchy dictates placement
       owner: 02_compute_infrastructure
-    - concept: RDMA reliable-delivery contract
-      owner: 03_network_fabrics
     - concept: Bisection bandwidth and topology economics
       owner: 03_network_fabrics
     - concept: Traffic-matched topology
@@ -363,13 +364,7 @@ concept_map:
       status: draft
       evidence:
         section: sec-communication-overlap-limits
-        quote: 'The backward pass also has boundary effects\index{Communication-computation overlap!boundary
-          effects}. During the first backward computation, no gradient from this pass is ready to communicate.
-          Once the output-side gradient is ready, however, its communication can overlap with the remaining
-          backward work. At the other end, the input-side gradient has no subsequent backward computation
-          to hide its transfer. More layers create a longer overlap window, but depth alone does not guarantee
-          high coverage: if communication takes longer than each compute interval, a backlog remains even
-          in a deep model.'
+        quote: "The backward pass also has boundary effects\\index{Communication-computation overlap!boundary effects}. During the first backward computation, no gradient from this pass is ready to communicate. Once the output-side gradient is ready, however, its communication can overlap with the remaining backward work. At the other end, the input-side gradient has no subsequent backward computation to hide its transfer. More layers create a longer overlap window, but depth alone does not guarantee high coverage. If communication takes longer than each compute interval, a backlog remains even in a deep model."
     - id: vol2.field.15
       source: vol2.collective.gradient-compression
       predicate: reduces
@@ -410,7 +405,7 @@ concept_map:
           does not undo an AllGather even though it shrinks buffers where AllGather expands them. Full ZeRO
           sharding\index{ZeRO!parameter sharding} and PyTorch FSDP use the pair the same way, gathering
           parameter shards with AllGather before a module needs them and reducing gradients with ReduceScatter
-          after backward so each rank retains only its shard for the optimizer step [@rajbhandari2020].
+          during backward so each rank retains only its shard for the optimizer step [@rajbhandari2020; @zhao2023].
           Sharding parameters, gradients, and optimizer state across workers reduces persistent model-state
           memory roughly by $\DeviceCount\times$, while temporary full-parameter buffers and prefetching
           determine peak memory. That memory saving and the communication schedule sharding adds are developed in @sec-distributed-training-systems-systems-memoryefficient-data-parallelism-zero-fsdp-0e69.
@@ -432,7 +427,7 @@ concept_map:
           does not undo an AllGather even though it shrinks buffers where AllGather expands them. Full ZeRO
           sharding\index{ZeRO!parameter sharding} and PyTorch FSDP use the pair the same way, gathering
           parameter shards with AllGather before a module needs them and reducing gradients with ReduceScatter
-          after backward so each rank retains only its shard for the optimizer step [@rajbhandari2020].
+          during backward so each rank retains only its shard for the optimizer step [@rajbhandari2020; @zhao2023].
           Sharding parameters, gradients, and optimizer state across workers reduces persistent model-state
           memory roughly by $\DeviceCount\times$, while temporary full-parameter buffers and prefetching
           determine peak memory. That memory saving and the communication schedule sharding adds are developed in @sec-distributed-training-systems-systems-memoryefficient-data-parallelism-zero-fsdp-0e69.
@@ -454,7 +449,7 @@ concept_map:
           does not undo an AllGather even though it shrinks buffers where AllGather expands them. Full ZeRO
           sharding\index{ZeRO!parameter sharding} and PyTorch FSDP use the pair the same way, gathering
           parameter shards with AllGather before a module needs them and reducing gradients with ReduceScatter
-          after backward so each rank retains only its shard for the optimizer step [@rajbhandari2020].
+          during backward so each rank retains only its shard for the optimizer step [@rajbhandari2020; @zhao2023].
           Sharding parameters, gradients, and optimizer state across workers reduces persistent model-state
           memory roughly by $\DeviceCount\times$, while temporary full-parameter buffers and prefetching
           determine peak memory. That memory saving and the communication schedule sharding adds are developed in @sec-distributed-training-systems-systems-memoryefficient-data-parallelism-zero-fsdp-0e69.
@@ -475,7 +470,7 @@ concept_map:
           does not undo an AllGather even though it shrinks buffers where AllGather expands them. Full ZeRO
           sharding\index{ZeRO!parameter sharding} and PyTorch FSDP use the pair the same way, gathering
           parameter shards with AllGather before a module needs them and reducing gradients with ReduceScatter
-          after backward so each rank retains only its shard for the optimizer step [@rajbhandari2020].
+          during backward so each rank retains only its shard for the optimizer step [@rajbhandari2020; @zhao2023].
           Sharding parameters, gradients, and optimizer state across workers reduces persistent model-state
           memory roughly by $\DeviceCount\times$, while temporary full-parameter buffers and prefetching
           determine peak memory. That memory saving and the communication schedule sharding adds are developed in @sec-distributed-training-systems-systems-memoryefficient-data-parallelism-zero-fsdp-0e69.

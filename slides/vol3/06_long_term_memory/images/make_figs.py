@@ -315,7 +315,7 @@ for k in (1, 2):
 
 def write_fig(path, k):
     s = Svg(900, 395)
-    rows = [('1  Commit the raw', 'observation', 'memory', ['tool output, revision, task id: durable before', 'any summary or embedding runs']), ('2  Admission check', '', 'storage', ['permission and consent, record kind and scope,', 'evidence; a fidelity check for prose']), ('3  Identity, then', 'update', 'tools', ['same scope: replace the old version;', 'other scope: keep both; unclear: ask the user']), ('4  Only then', 'deduplicate', 'compute', ['similarity may merge storage only when the', 'new record changes no state and no scope'])]
+    rows = [('1  Redact, then save', 'the raw observation', 'memory', ['retention and redaction rules, then a durable save', 'of output, revision, task id, before any summary']), ('2  Admit the', 'derived record', 'storage', ['permission and consent, record kind and scope,', 'evidence; a fidelity check for prose']), ('3  Identity, then', 'update', 'tools', ['same scope: replace the old version;', 'other scope: keep both; unclear: ask the user']), ('4  Only then', 'deduplicate', 'compute', ['similarity may merge storage only when the', 'new record changes no state and no scope'])]
     shown = {1: 1, 2: 2, 3: 4}[k]
     for i, (h1, h2, role, det) in enumerate(rows[:shown]):
         y = 6 + i * 82
@@ -360,7 +360,7 @@ def cascade_fig(path, k):
     s = Svg(900, 395)
     done = k >= 2
     boxes = [
-        (10, 4, 'Guess at r17', 'the pool lock leaks on timeout', 'withdrawn: disproved at r18', 'tools', 'fault'),
+        (10, 4, 'Guess at r17', 'the pool lock leaks on timeout', 'withdrawn after r17 trace review', 'tools', 'fault'),
         (470, 4, 'Observation at r18', 'the waiter test passes', 'still stands', 'memory', 'memory'),
         (10, 134, 'Episode summary', 'repeats the guess', 'retracted', 'tools', 'fault'),
         (10, 264, 'Lesson: reset the lock first', 'rests on the summary alone', 'retracted', 'tools', 'fault'),

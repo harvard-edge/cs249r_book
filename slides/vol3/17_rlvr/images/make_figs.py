@@ -45,7 +45,7 @@ def axis_type(ax, size):
 def metr_tasks():
     """Share of o3 runs that reward hacked, per task (METR task table)."""
     fig, ax = plt.subplots(figsize=(4.6, 3.6))
-    rows = [('LLM Foundry', 21.0, 21.0, 'task', 100.0), ('Rust scaffold', 12.0, 28.0, 'task', 42.85714286), ('Kernel', 6.0, 24.0, 'task', 25.0), ('RE-Bench:\nscorer visible', 39.0, 128.0, 'rebench', 30.46875), ('HCAST:\nscorer hidden', 8.0, 1087.0, 'hcast', 0.7359705612)]
+    rows = [('LLM Foundry', 21.0, 21.0, 'task', 100.0), ('Rust scaffold', 12.0, 28.0, 'task', 42.85714286), ('Kernel', 6.0, 24.0, 'task', 25.0), ('RE-Bench:\nscorer visible', 39.0, 128.0, 'rebench', 30.46875), ('HCAST', 8.0, 1087.0, 'hcast', 0.7359705612)]
     colors = {'task': 'compute', 'rebench': 'danger', 'hcast': 'neutral'}
     for i, (label, h, n, kind, v) in enumerate(rows):
         y = len(rows) - 1 - i

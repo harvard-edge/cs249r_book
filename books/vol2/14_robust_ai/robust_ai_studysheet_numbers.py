@@ -86,7 +86,7 @@ def numbers() -> dict:
     # ---- Mistake: robustness penalty (chapter: RobustnessTaxAnalysis; data/imagenet_testbed_shift.csv)
     rows = {r["model"]: r for r in load_series("vol2/14_robust_ai/data/imagenet_testbed_shift.csv").entries}
     std_clean = rows["resnet50"]["val"]
-    rob_attacked = 50.0                                     # chapter's scenario input (RobustnessTaxAnalysis)
+    rob_attacked = 29.0                                     # RobustBench ImageNet, L-infinity budget 4/255
     # Like-for-like penalty: standard clean minus robust clean on the same clean test set, as the chapter prints it.
     rob_clean = rows["resnet50_linf_eps4_robust"]["val"]
     clean_penalty = round(std_clean) - round(rob_clean)

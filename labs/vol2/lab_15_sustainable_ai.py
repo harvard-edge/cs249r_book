@@ -592,7 +592,7 @@ def _(ACADEMIC_LAB_CSS, LAB_CSS, mo, profile, track):
         track,
         _course_scenario(_course_path('vol2', 15), track=track.value, volume=2),
         mo.md(
-                "All profiles are explicit teaching scenarios, not measurements of branded systems. Each part compares the same useful work before and after one change. Carbon accounting follows physical feasibility; it cannot make an overloaded site operable."
+                "All profiles are explicit teaching scenarios, not measurements of branded systems. Parts A to D compare the same useful work before and after one change. Part E lets the number of requests grow. Carbon accounting follows physical feasibility; it cannot make an overloaded site operable."
             ),
         _course_learning_map(_course_path('vol2', 15))
     ]

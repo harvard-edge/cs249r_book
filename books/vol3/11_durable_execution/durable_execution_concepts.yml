@@ -20,6 +20,8 @@ concept_map:
     - Snapshot representation
     - Content-addressed payload storage
     - Storage engine contract
+    - Log event schema
+    - Log compaction
   claims:
     Failure-domain durability: An acknowledgment is durable only against the faults its storage tier survives, so
       each write's durability is declared against a failure domain rather than assumed.
@@ -33,8 +35,8 @@ concept_map:
     Checkpoint binding: A checkpoint binds the record snapshot, workspace snapshot, artifacts, and reducer versions
       to one committed log position, captured as a consistent cut and published only after the state it references
       is durable.
-    Resume protocol: Resume is an authorized continuation in ordered stages (prove the prefix, acquire ownership
-      with a fencing epoch, restore by fold, reconcile in-doubt operations) rather than a restart.
+    Resume protocol: 'Resume verifies authoritative history and acquires fenced ownership, restores state, reconciles
+      outstanding effects and charges, and checks current admission conditions before continuing.'
     Record and replay: A sampled model reply cannot be regenerated, so reproduction substitutes recorded inputs
       at nondeterministic boundaries, and one recording serves time-travel inspection, harness regression, and counterfactual
       branching.
@@ -47,8 +49,9 @@ concept_map:
       schedules, so retention is derived from the declared recovery and replay promise, not storage convenience.
     Fencing tokens: A monotonically increasing owner epoch checked at the resource rejects writes from a stalled
       holder that outlives its lease, because lease expiry alone is not exclusion.
-    In-doubt action: An admitted operation whose effect cannot be proven present or absent is in doubt and must
-      be reconciled before any re-dispatch, the recovery-side view of an uncertain outcome.
+    In-doubt action: 'An admitted operation with an unresolved outcome is in doubt and may be retried only when the
+      endpoint''s repeat contract permits it or evidence rules out any prior or future effect from the
+      original attempt.'
     Group commit: Coalescing intents into one shared durable acknowledgment divides storage work across the batch
       but not elapsed wait, so every member still waits the full flush and the batch timer must fit the dispatch
       latency budget.
@@ -60,6 +63,11 @@ concept_map:
     Storage engine contract: A durable trajectory store provides semantic ingestion deduplication against conflicting
       retries, admission backpressure, prefix-complete replication, and a strict distinction between physical LSM
       compaction and logical trajectory log compaction.
+    Log event schema: 'Typed event envelopes preserve ordering, provenance, versions, and distinct operation and attempt
+      identities so recovery can reconstruct obligations and correctly route late evidence.'
+    Log compaction: 'An older log prefix can be retired only after a durable published checkpoint preserves required
+      state and unresolved obligations and no remaining replay, audit, or compliance obligation depends on
+      that prefix.'
   previews:
     - concept: Compensation
       owner: 12_failure_recovery
@@ -85,8 +93,6 @@ concept_map:
     - concept: Recorded calls replay, served calls do not
       owner: 02_foundation_model
     - concept: Context compaction
-      owner: 04_context_engineering
-    - concept: Change-rate ordering
       owner: 04_context_engineering
     - concept: Radix prefix cache
       owner: 05_kv_cache
@@ -211,14 +217,7 @@ concept_map:
       status: draft
       evidence:
         section: sec-vol3-durable-execution-effect-reconciliation
-        quote: When the inbox holds no settling record for `test_r18`, the worker queries the tool endpoint
-          directly to recover the job and its execution output by reconciliation, a bounded status query
-          by logical operation identity under the tool's contract. If the endpoint returns a verified completion
-          record, that result confirms the status of `ws_r18` for that specific test run, though it does
-          not imply that the broader repair objective has been met. If the endpoint cannot be reached or
-          returns an ambiguous status, the operation remains in doubt. In that situation, the endpoint retry
-          contract, rather than the absence of a response or a matching identifier, governs whether launching
-          another attempt is safe.
+        quote: 'When the inbox holds no settling record for `test_r18`, the worker queries the tool endpoint directly to recover the job and its execution output by reconciliation, a bounded status query by logical operation identity\index{Reconciliation!endpoint status lookup} under the tool''s contract. If the endpoint returns a verified completion record, that result confirms the status of `ws_r18` for that specific test run, though it does not imply that the broader repair objective has been met. If the endpoint cannot be reached or returns an ambiguous status, the operation remains in doubt. In that situation, the endpoint retry contract, rather than the absence of a response or a matching identifier, governs whether launching another attempt is safe.'
     - id: vol3.field.log.intent
       source: vol3.log
       predicate: persists
@@ -272,17 +271,7 @@ concept_map:
       status: draft
       evidence:
         section: sec-vol3-durable-execution-recovery-boundaries
-        quote: If a runtime snapshots the control record at one instant and copies the workspace directory
-          a few seconds later while a tool is writing files, restoring the pair produces a torn state. In
-          a torn state, the record refers to file bytes that the snapshot lacks, or the reverse.[^fn-consistent-cut-checkpoint]
-          A checkpoint must therefore freeze both halves at an authoritative log position $\CheckpointLogPosition$,
-          mirroring the fold boundary $\LogPositionIndex$, rather than at a loose model turn. A checkpoint
-          manifest serves as the formal contract for this boundary. It binds $\CheckpointLogPosition$ to
-          the record snapshot, the workspace snapshot, references to external artifacts, cryptographic hashes
-          for integrity, and the reducer schema versions required to interpret them. The control record
-          snapshot captures cumulative resource consumption, active budget reservations, approval states,
-          and in-flight operations with their identities and settlement owners. These obligations persist
-          in the record even while a crashed agent awaits replacement.
+        quote: 'If a runtime snapshots the control record at one instant and copies the workspace directory a few seconds later while a tool is writing files, restoring the pair produces a torn state. In a torn state, the record refers to file bytes that the snapshot lacks, or the reverse.[^fn-consistent-cut-checkpoint] A checkpoint must therefore freeze both halves at an authoritative log position $\CheckpointLogPosition$, mirroring the fold boundary $\LogPositionIndex$, rather than at a loose model turn. A checkpoint manifest serves as the formal contract for this boundary. It binds $\CheckpointLogPosition$ to the record snapshot, the workspace snapshot, references to external artifacts, cryptographic hashes for integrity, and the reducer schema versions required to interpret them. The control record snapshot captures cumulative resource consumption, active budget reservations, approval states, and in-flight operations\index{Checkpoint!outstanding obligations} with their identities and settlement owners. These obligations persist in the record even while a crashed agent awaits replacement.'
     - id: vol3.field.checkpoint.settlement
       source: vol3.checkpoint
       predicate: does not replace

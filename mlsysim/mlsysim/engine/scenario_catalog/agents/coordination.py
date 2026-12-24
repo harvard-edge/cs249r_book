@@ -127,14 +127,14 @@ DiffReviewCreditWindow = _st.CreditWindowScenario(
 
 
 MatchedDelegationCohort = _st.DelegationCohortScenario(
-    name="100 migrations, single controller against delegation, under a $20 ceiling",
+    name="100 migrations, single controller against delegation, under a $200 ceiling",
     description="Both accept 80 by the 600 s cutoff; only delegation meets 75 by the 300 s deadline.",
     attempted=100,  # scenario assumption
     accepted_floor=80,  # scenario assumption
     on_time_floor=75,  # scenario assumption
     deadline=Q_(300, "s"),  # scenario assumption
     cutoff=Q_(600, "s"),  # scenario assumption
-    budget=Q_(20, "USD"),  # scenario assumption
+    budget=Q_(200, "USD"),  # scenario assumption
     input_price=SixChildReferencePassing.input_price,
     output_price=Q_(10.00, "USD / Mtoken"),  # scenario assumption: hypothetical output price
     service_price=Q_(0.01, "USD / s"),  # scenario assumption: metered tool and assessment time
@@ -142,22 +142,22 @@ MatchedDelegationCohort = _st.DelegationCohortScenario(
         accepted=80,
         on_time=70,
         median_accepted_time=Q_(240, "s"),  # scenario assumption
-        input_tokens=Q_(2_000_000, "token"),
-        output_tokens=Q_(400_000, "token"),  # scenario assumption
-        service_time=Q_(200, "s"),  # scenario assumption
-        discard_input_tokens=Q_(500_000, "token"),
-        discard_output_tokens=Q_(100_000, "token"),  # scenario assumption
-        discard_service_time=Q_(50, "s"),  # scenario assumption
+        input_tokens=Q_(20_000_000, "token"),
+        output_tokens=Q_(4_000_000, "token"),  # scenario assumption
+        service_time=Q_(2_000, "s"),  # scenario assumption
+        discard_input_tokens=Q_(5_000_000, "token"),
+        discard_output_tokens=Q_(1_000_000, "token"),  # scenario assumption
+        discard_service_time=Q_(500, "s"),  # scenario assumption
     ),
     delegated=_st.CohortArmRecord(
         accepted=80,
         on_time=78,
         median_accepted_time=Q_(180, "s"),  # scenario assumption
-        input_tokens=Q_(3_000_000, "token"),
-        output_tokens=Q_(600_000, "token"),  # scenario assumption
-        service_time=Q_(300, "s"),  # scenario assumption
-        discard_input_tokens=Q_(1_000_000, "token"),
-        discard_output_tokens=Q_(200_000, "token"),  # scenario assumption
-        discard_service_time=Q_(100, "s"),  # scenario assumption
+        input_tokens=Q_(30_000_000, "token"),
+        output_tokens=Q_(6_000_000, "token"),  # scenario assumption
+        service_time=Q_(3_000, "s"),  # scenario assumption
+        discard_input_tokens=Q_(10_000_000, "token"),
+        discard_output_tokens=Q_(2_000_000, "token"),  # scenario assumption
+        discard_service_time=Q_(1_000, "s"),  # scenario assumption
     ),
 )

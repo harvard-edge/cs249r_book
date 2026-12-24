@@ -63,7 +63,7 @@ def bar_steps(stem, rows, steps, size, xmax, xlabel, note=None, vlines=None, log
         if note:
             fig.text(0.99, 0.01, note, ha='right', va='bottom', fontsize=9, color=C['neutral'])
         sp.save(fig, out / f'{stem}_step{k}.svg')
-fig_rows = [('Ranked by predicted cost', 17.7, 'neutral', '17.7%', 1), ('Ranked by health', 46.5, 'danger', '46.5%, 2.6 times as many', 3)]
+fig_rows = [('Rule in use', 17.7, 'neutral', '17.7%', 1), ('Simulated: equal score,\nequal health', 46.5, 'danger', '46.5%, 2.6 times as many', 3)]
 for k in (1, 2, 3):
     fig, ax = plt.subplots(figsize=(5.8, 1.6))
     for i, (label, v, ck, txt, first) in enumerate(fig_rows):
@@ -156,7 +156,7 @@ for k in (1, 2):
     ax.set_axisbelow(True)
     ax.set_xlabel('Error on darker-skinned women (%)')
     sp.save(fig, out / f'raji_step{k}.svg')
-metrics = [('Did not reoffend, but flagged high risk (FPR)', 44.85, 23.45, 1), ('Did reoffend, but flagged low risk (FNR)', 27.99, 47.72, 1), ('Flagged high risk, and did reoffend (PPV)', 63.0, 59.0, 2), ('Reoffended, all defendants (base rate)', 100 * 0.5143398268, 100 * 0.3936430318, 2)]
+metrics = [('Did not reoffend, but flagged medium or high (FPR)', 44.85, 23.45, 1), ('Did reoffend, but flagged low risk (FNR)', 27.99, 47.72, 1), ('Flagged medium or high, and did reoffend (PPV)', 63.0, 59.0, 2), ('Reoffended, all defendants (base rate)', 100 * 0.5143398268, 100 * 0.3936430318, 2)]
 for k in (1, 2):
     fig, ax = plt.subplots(figsize=(5.8, 2.35))
     nm = len(metrics)

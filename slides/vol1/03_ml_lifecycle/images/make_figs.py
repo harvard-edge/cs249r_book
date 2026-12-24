@@ -434,7 +434,7 @@ for s in (1, 2, 3, 4):
 def release_check(step):
     p = svg_open(980, 430)
     p.append('<rect x="8" y="8" width="694" height="414" rx="12" fill="#FAFAFA" stroke="#999999" stroke-width="2"/>')
-    p.append(text(28, 50, 'Release manifest, one model version', 25, C['text'], 'bold', 'start'))
+    p.append(text(28, 50, 'Release checks, one model version', 25, C['text'], 'bold', 'start'))
     p.append(text(430, 92, 'Target', 21, C['neutral'], 'bold', 'start'))
     p.append(text(572, 92, 'Result', 21, C['neutral'], 'bold', 'start'))
     p.append('<line x1="22" y1="104" x2="688" y2="104" stroke="#BBBBBB" stroke-width="2"/>')

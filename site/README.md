@@ -30,6 +30,12 @@ An unavailable or malformed baseline blocks before changing the cache, so an
 older checkout cannot erase published evidence. A first deployment without a
 configured baseline URL can initialize from a fresh report.
 
+Reader figures leave out the screen sizes in `BOT_SCREEN_SIZES`, which automated
+browsers report and readers almost never do. The evidence and the test for adding
+a size are beside that list in `scripts/build_stats.py`. Change `READER_RULE`
+whenever the counting rule changes, so the drop check below restarts from the
+first reading under the new rule.
+
 Reader health is separate from displayed counts. A reader estimate more than
 5% below `diag_readers_reference` increments `diag_readers_drop_streak`; eight
 fresh observations block publication for investigation. These are operational

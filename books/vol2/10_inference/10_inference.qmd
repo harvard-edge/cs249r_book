@@ -39,7 +39,7 @@ How does a fleet answer millions of requests on time and affordably?
 
 ::: {.content-visible unless-format="pdf"}
 ::: {.column-margin}
-![](images/svg/margin_stack.svg){width="100%" fig-alt="Fleet Machine Learning Systems Stack"}
+![](images/svg/margin_stack.svg){width="100%" fig-alt="Eight-layer fleet stack, from top to bottom Governance, Assurance, Operations, Serving, Control, Execution, Fabric, and Facility. Serving is highlighted in full navy as the focus of this chapter."}
 
 *Fleet stack focus for this chapter.*
 :::
@@ -170,7 +170,7 @@ class InferenceSetup:
 
 Once a trained model is deployed to a global user base at thousands of queries per second, its workload shifts from a bounded batch job to a continuous, latency-sensitive service. Every architectural choice in that service must balance the recurring cost of held accelerators against the strict response deadlines of live traffic.
 
-Running that continuous service takes more than an efficient steady-state replica. Fleet efficiency characterizes a replica by three quantities, each averaged over windows of hours to weeks. The first is model bandwidth utilization (MBU), which measures how close the replica's decode steps come to the bandwidth floor, the time needed to stream each step's weight bytes at peak memory bandwidth. The second is how long the replica takes to become ready. The third is the fraction of the time the replica holds its accelerators that it spends doing useful work at the ideal rate the bandwidth floor sets, which combines the runtime and program factors of ML goodput. Serving policy determines how that capacity is shared when requests arrive unevenly and each carries a latency target. A faster decode step supplies a better service rate, but it does not determine how long requests wait to join a batch, which replica receives them, which requests receive scarce cache space, or when the fleet needs another replica. These decisions connect the local execution toolkit to user-visible performance under load.
+Running that continuous service takes more than an efficient steady-state replica, one complete instance of the model on one accelerator or on several that execute it together. Fleet efficiency characterizes a replica by three quantities, each averaged over windows of hours to weeks. The first is model bandwidth utilization (MBU), which measures how close the replica's decode steps come to the bandwidth floor, the time needed to stream each step's weight bytes at peak memory bandwidth. The second is how long the replica takes to become ready. The third is the fraction of the time the replica holds its accelerators that it spends doing useful work at the ideal rate the bandwidth floor sets, which combines the runtime and program factors of ML productivity goodput (MPG), called ML goodput in this chapter. Serving policy determines how that capacity is shared when requests arrive unevenly and each carries a latency target. A faster decode step supplies a better service rate, but it does not determine how long requests wait to join a batch, which replica receives them, which requests receive scarce cache space, or when the fleet needs another replica. These decisions connect the local execution toolkit to user-visible performance under load.
 
 ::: {.column-margin .margin-pointer}
 ↩ The serving replica's program and runtime goodput, its bandwidth floor, and the fusion, graph replay, and compilation levers that shape it are established in @sec-performance-engineering.
@@ -181,7 +181,7 @@ The service contract makes that distinction measurable. Offered load is the work
 An admitted language-model request passes through routing, preprocessing, queueing, batch formation, model execution, and response delivery, crossing from the host CPU to the accelerator and back on the way (@fig-inference-lifecycle). The host manages admission, tokenization, and detokenization, while the GPU executes the prompt prefill pass and iterative KV-cache decode loop. The figure maps noncompute serving overhead against the time-to-first-token (TTFT) and time-per-output-token (TPOT, the average gap between streamed tokens) latency budgets. For an autoregressive model, prefill processes the prompt and builds cached attention keys and values; decode extends that KV cache as it generates subsequent tokens. Waiting before prefill delays the first token, while competition during decode delays the stream. The scheduler must budget both delays alongside execution time. Batching and cache management govern work within a replica, sharding changes the replica's capacity, and routing and autoscaling distribute demand across replicas.
 
 ::: {.column-margin .margin-pointer}
-↩ Prefill's arithmetic-bound regime and decode's bandwidth floor, measured as MBU, are established in @sec-performance-engineering-fleet-efficiency-metric-dff4.
+↩ Prefill's arithmetic-bound regime, decode's weight-streaming floor, and the ratio of that floor to observed decode time (MBU) are established in @sec-performance-engineering-fleet-efficiency-metric-dff4.
 :::
 
 ::: {#fig-inference-lifecycle data-explore="original-v2-inference-lifecycle" data-explore-key="vol2:fig-inference-lifecycle" fig-env="figure" fig-pos="htb" fig-cap="**End-to-End Inference Pipeline**: The load balancer admits a request, and the CPU tokenizes the prompt. On the GPU, prefill processes the prompt in one pass, writes its keys and values to the KV cache, and produces the first output token. Decode then extends the cache one token at a time. The CPU detokenizes each output and streams it to the client. Time to first token ends when the first output reaches the client. Each remaining token adds one inter-token gap to the delivery time. The strip shows these intervals at illustrative widths." fig-alt="Two regions labeled CPU and GPU. In the CPU region, requests flow down through a load balancer and a tokenizer. Token IDs pass right to a prefill box in the GPU region, which writes to a KV cache box. The first token ID branches from prefill to CPU detokenization and GPU decode. The decode box reads from and appends to the KV cache, loops on itself, and returns later token IDs. Both paths lead to detokenization and streaming. A strip below shows routing, tokenization, queueing and batching, prefill and first-token delivery, subsequent token deliveries, and completion. The first bracket marks TTFT. The second spans the remaining token gaps, each taking TPOT on average."}
@@ -435,7 +435,7 @@ The first signal is memory exhaustion, which occurs when model parameters, key-v
 
 Beyond memory constraints, throughput limitations emerge when request volume exceeds single-machine capacity even with optimal batching. Consider a recommendation system serving 100,000 queries per second with a 10 ms latency budget. If single-machine throughput peaks at 10,000 QPS, no amount of optimization on that machine can satisfy demand. Horizontal scaling\index{Horizontal scaling!inference replicas} across multiple replicas becomes mandatory.
 
-Finally, latency requirements can motivate distribution even when memory is sufficient. The FP16 weights of a 70-billion parameter model, approximately `{python} InferenceSetup.llama70b_fp16_gb_str`, exceed a single `{python} InferenceSetup.h100_mem_gb_str` H100-class GPU before KV cache is considered, but quantizing the weights to fewer bits or choosing larger-memory hardware can fit the model on one device. Even when the model fits, that device's execution time may still exceed the request budget. Sharding the model\index{Model sharding!latency reduction} across multiple GPUs can divide computation and weight traffic, but it adds communication and synchronization. A long prompt can expose enough parallel arithmetic to saturate the GPUs. With only a short uncached suffix, prefill may instead wait for weights, as small-batch decode often does. Measure the latency benefit of sharding against each phase's own target.
+Finally, latency requirements can motivate distribution even when memory is sufficient. The FP16 weights of a 70-billion parameter model, approximately `{python} InferenceSetup.llama70b_fp16_gb_str`, exceed a single `{python} InferenceSetup.h100_mem_gb_str` H100-class GPU before KV cache is considered, but quantizing the weights to fewer bits or choosing larger-memory hardware can fit the model on one device. Even when the model fits, that device's execution time may still exceed the request budget. Sharding the model\index{Model sharding!latency reduction} across multiple GPUs can divide computation and weight traffic, but it adds communication and synchronization. Whether sharding repays that cost depends on the phase. A long prompt gives prefill enough parallel arithmetic to keep several GPUs busy, whereas a small-batch decode step processes one new token per sequence and spends most of its time reading weights from memory (@sec-inference-scale-phase-asymmetry). The latency benefit of sharding must therefore be measured against each phase's own target.
 
 | **Constraint** |       **Single-device or single-machine limit**        |                          **Example workload**                         |  **Distribution strategy**  |
 |:---------------|:------------------------------------------------------:|:---------------------------------------------------------------------:|:---------------------------:|
@@ -597,11 +597,11 @@ Once the payload is on the wire, load balancing adds a routing decision and some
 
 When a request fans out to several backend services such as feature stores, retrieval indexes, and ranking models, coordination overhead emerges as the gateway joins their results. Independent feature or model calls can run concurrently, but a dependent ranking stage must wait for the inputs it needs, so the critical path includes exposed coordination and the slowest required branch rather than the sum of every branch's runtime. Finally, queuing delay ($\QueueingLatency$) adds waiting time whenever work arrives while the required resources are busy, even when the average arrival rate remains below average service capacity.
 
-The serving tax\index{Serving tax!latency breakdown} must be measured on the same request boundary as model execution. @Eq-serving-tax decomposes that latency, with each term counting an exposed contribution so concurrent work is not counted twice:
+The serving tax\index{Serving tax!latency breakdown} must be measured on the same request boundary as model execution. Host work such as tokenization and detokenization belongs with serialization, and a deliberate wait to form a batch belongs with queueing. @Eq-serving-tax decomposes that latency, with each term counting an exposed contribution so concurrent work is not counted twice:
 
 $$\EndToEndRequestLatency= \InferenceLatency+ \NetworkLatency+ \SerializationLatency+ \CoordinationLatency+ \QueueingLatency$$ {#eq-serving-tax}
 
-In the `{python} ServingTaxBudget.target_ms_str` request budget above, the four sequential exchanges alone can claim up to `{python} ServingTaxBudget.exchanges_high_ms_str` of the `{python} ServingTaxBudget.outside_ms_str` non-compute slack before any request waits for a busy replica. The measured contribution determines the intervention: co-location removes a network hop, fewer dependent exchanges reduce startup costs, and a faster link shortens large transfers, whereas queueing requires controlling admitted work or increasing usable capacity. Each choice spends resources to recover latency budget, connecting the request-level diagnosis to lifetime serving cost.
+In the `{python} ServingTaxBudget.target_ms_str` request budget above, the four sequential exchanges alone can claim up to `{python} ServingTaxBudget.exchanges_high_ms_str` of the `{python} ServingTaxBudget.outside_ms_str` noncompute slack before any request waits for a busy replica. The measured contribution determines the intervention: colocation removes a network hop, fewer dependent exchanges reduce startup costs, and a faster link shortens large transfers, whereas queueing requires controlling admitted work or increasing usable capacity. Each choice spends resources to recover latency budget, connecting the request-level diagnosis to lifetime serving cost.
 
 ```{python}
 #| echo: false
@@ -765,7 +765,7 @@ For one model version at a fixed query rate and average cost per served query, @
 
 $$\ModelLifetimeCost= \TrainingCost + \ServingCostPerQuery\times \DeploymentDuration\times \ArrivalRate$$ {#eq-total-cost}
 
-where $\TrainingCost$ is the one-time cost to train the model, $\ServingCostPerQuery$ is the cost per query served, $\DeploymentDuration$ is the deployment duration in appropriate time units, and $\ArrivalRate$ is the query rate. The rate must count the same served queries used to estimate unit cost. That cost must include the chosen serving boundary, including idle or reserved capacity when it is billed. Changing traffic mix, fleet size, or price requires evaluating separate intervals rather than treating one unit cost as constant throughout deployment.
+where $\TrainingCost$ is the one-time cost to train the model, $\ServingCostPerQuery$ is the cost per query served, $\DeploymentDuration$ is the deployment duration in appropriate time units, and $\ArrivalRate$ is the query rate. The rate must count the same served queries used to estimate unit cost. When expense is charged to completions that meet the SLO, the rate is SLO goodput, and the expense still includes late, failed, and canceled work. At a constant rate and unit cost, dividing the training expense by the serving expense per unit time gives the deployment duration at which cumulative serving expense equals training expense. The serving expense must cover everything inside the chosen serving boundary, including idle or reserved capacity when it is billed. Changing traffic mix, fleet size, or price requires evaluating separate intervals rather than treating one unit cost as constant throughout deployment.
 
 ```{python}
 #| echo: false
@@ -842,7 +842,7 @@ class InferenceEconomics:
     engineering_mult_str = fmt_multiple(engineering_multiplier, commas=False, precision=0)
 ```
 
-The same leverage can hold across application categories with different cost structures. In the chapter's illustrative recommendation scenario, a DLRM trained for `{python} InferenceEconomics.training_cost_total_usd_str` (`{python} InferenceEconomics.training_hardware_cost_usd_str` hardware for `{python} InferenceEconomics.n_gpu_hours_str` at `{python} InferenceEconomics.cost_per_gpu_hour_usd_str`, plus `{python} InferenceEconomics.engineering_mult_str` additional engineering cost for data and experimentation) and served at `{python} InferenceEconomics.qps_str` for `{python} InferenceEconomics.serve_duration_days_str` days accumulates `{python} InferenceEconomics.lifetime_queries_latex_math` lifetime queries. At the assumed `{python} InferenceEconomics.cost_per_million_queries_usd_str`, those queries cost `{python} InferenceEconomics.serving_cost_total_usd_str` to serve, producing a `{python} InferenceEconomics.leverage_ratio_mult_str` ratio in this scenario. Other workload envelopes span orders of magnitude in both terms, and the sensitivity ranges in @tbl-cost-ratios are illustrative envelopes rather than market-price estimates.
+Serving cost can also dominate in application categories with different cost structures. In the chapter's illustrative recommendation scenario, a DLRM trained for `{python} InferenceEconomics.training_cost_total_usd_str` (`{python} InferenceEconomics.training_hardware_cost_usd_str` hardware for `{python} InferenceEconomics.n_gpu_hours_str` at `{python} InferenceEconomics.cost_per_gpu_hour_usd_str`, plus `{python} InferenceEconomics.engineering_mult_str` additional engineering cost for data and experimentation) and served at `{python} InferenceEconomics.qps_str` for `{python} InferenceEconomics.serve_duration_days_str` days accumulates `{python} InferenceEconomics.lifetime_queries_latex_math` lifetime queries. At the assumed `{python} InferenceEconomics.cost_per_million_queries_usd_str`, those queries cost `{python} InferenceEconomics.serving_cost_total_usd_str` to serve, producing a `{python} InferenceEconomics.leverage_ratio_mult_str` ratio in this scenario. Other workload envelopes span orders of magnitude in both terms, and the sensitivity ranges in @tbl-cost-ratios are illustrative envelopes rather than market-price estimates.
 
 | **Application**               | **Training cost** | **Annual serving cost** |
 |:------------------------------|:------------------|:------------------------|
@@ -894,7 +894,7 @@ class ServingCostCurve:
     single_cross_math = fmt_math(sci_latex(single_cross, precision=0))
 ```
 
-A reduction in cost per completed request yields recurring savings when workload volume and service quality hold steady; lower latency alone does not reduce billed capacity. Unit cost also changes with daily request volume, as the constructed cost curves of @fig-serving-cost-curve illustrate. Against its assumed price of `{python} ServingCostCurve.price_per_k_tokens_usd_str` per 1,000 tokens, the optimized curve crosses near `{python} ServingCostCurve.optimized_cross_math` requests per day and the unbatched single-GPU curve near `{python} ServingCostCurve.single_cross_math` requests. These crossings follow from the assumed curves, not measured profitability, so a deployment needs its own token mix, occupied capacity, and cost boundary to locate its break-even point.
+A reduction in cost per completed request yields recurring savings when workload volume and service quality hold steady; lower latency alone does not reduce billed capacity. Unit cost also falls as daily request volume grows, because reserve capacity, idle hours, and engineering expense are spread over more requests, as the constructed cost curves of @fig-serving-cost-curve illustrate. Against its assumed price of `{python} ServingCostCurve.price_per_k_tokens_usd_str` per 1,000 tokens, the optimized curve crosses near `{python} ServingCostCurve.optimized_cross_math` requests per day and the unbatched curve near `{python} ServingCostCurve.single_cross_math` requests, a volume that only a fleet of such single-GPU replicas could serve. These crossings follow from the assumed curves, not measured profitability, so a deployment needs its own token mix, occupied capacity, and cost boundary to locate its break-even point.
 
 ::: {#fig-serving-cost-curve fig-env="figure" fig-pos="htb" fig-cap="**The Serving Cost Curve**: Constructed unit-cost curves cross an assumed price line at different request volumes. The optimized curve crosses earlier under these assumptions; the crossings do not establish measured profitability or guaranteed savings from quantization and batching." fig-alt="Log-log plot of cost per 1000 tokens vs. daily request volume for single-GPU, multi-GPU, and optimized serving, drawn as three gray lines that grow heavier with optimization, the optimized line darkest, each labeled at its right end. A dashed horizontal line at the assumed price divides a shaded region above it, where cost exceeds price, from a shaded region below it, and an open circle marks where each of the three curves crosses the line."}
 
@@ -1219,7 +1219,7 @@ An optimization tuned for one model family or one layer of the stack can miss th
 
 ### Inference beyond LLMs {#sec-inference-scale-inference-landscape-beyond-llms-9560}
 
-Designing a serving platform around autoregressive token generation alone leaves a fleet unprepared for the workloads that dominate consumer request volume. In large consumer platforms, recommendation and ranking workloads\index{Recommendation system!inference traffic volume} can consume the majority of AI inference cycles and capacity [@gupta2020architectural; @hazelwood2018], stalling on terabyte-scale sparse embedding lookups under sub-10 ms deadlines rather than sequential weight reads. Vision and image processing\index{Vision model!serving characteristics}, NLP and LLM workloads, fraud detection, ads, and other classification tasks create additional serving demands. @Tbl-inference-landscape compares representative pressures: sparse lookup for recommendation, batch efficiency for fixed-shape vision, weight and cache traffic for LLM decode, and incremental deadlines for speech. These are starting points for diagnosis; the active bottleneck still depends on the model, input shape, and deployment.
+Designing a serving platform around autoregressive token generation alone leaves a fleet unprepared for the workloads that dominate consumer request volume. At Facebook, recommendation and ranking workloads\index{Recommendation system!inference traffic volume} accounted for most AI inference cycles [@gupta2020architectural; @hazelwood2018], and embedding-heavy models can spend most of their execution time on sparse embedding lookups rather than sequential weight reads. Vision and image processing\index{Vision model!serving characteristics}, NLP and LLM workloads, fraud detection, ads, and other classification tasks create additional serving demands. @Tbl-inference-landscape compares representative pressures: sparse lookup for recommendation, batch efficiency for fixed-shape vision, weight and cache traffic for LLM decode, and incremental deadlines for speech. These are starting points for diagnosis; the active bottleneck still depends on the model, input shape, and deployment.
 
 Across all of those workload categories, request volume must be derived from application behavior. In a recommendation service, a page load, scroll, or click can trigger ranking or retrieval, so one browsing session can produce many inference requests. A language-model application may likewise issue several model calls for one user action or run background tasks without an explicit query. Capacity planning therefore counts the model work triggered by each interaction rather than treating user count as request rate.
 
@@ -1237,9 +1237,9 @@ Workload structure also determines which techniques can help. Embedding sharding
 
 ### The serving hierarchy {#sec-inference-scale-serving-hierarchy-levels}
 
-Tuning a replica's kernels or cache allocator cannot fix tail latency when requests are waiting inside a router or starving behind a noisy neighbor on a shared cluster. To locate the right control, serving optimizations organize into a four-level serving hierarchy\index{Serving!hierarchy} ordered by scope, where each level owns a distinct bottleneck and measurement boundary. The request level follows one request through preprocessing, batch-formation waiting, response caching, and model execution, where the target is the latency a user sees. The replica level looks inside one model instance, where utilization, KV-cache memory management, and kernel efficiency set the throughput it can deliver before it saturates. The service level turns many replicas of the same model into aggregate capacity through load balancing, request routing, and autoscaling. The platform level decides, across services and tenants, whether a shared serving fleet stays efficient without allowing one workload to degrade another.
+Tuning a replica's kernels or cache allocator cannot fix tail latency when requests are waiting inside a router or starving behind a noisy neighbor on a shared cluster. To help locate the right control, the serving hierarchy\index{Serving!hierarchy} sorts serving optimizations by scope into four levels, each with its own bottleneck and measurement boundary. The request level follows one request through preprocessing, batch-formation waiting, response caching, and model execution, where the target is the latency a user sees. The replica level looks inside one model instance, where utilization, KV-cache memory management, and kernel efficiency set the throughput it can deliver before it saturates. The service level turns many replicas of the same model into aggregate capacity through load balancing, request routing, and autoscaling. The platform level decides, across services and tenants, whether a shared serving fleet stays efficient without allowing one workload to degrade another.
 
-Each level supplies a different measurement boundary. @Tbl-serving-hierarchy associates request latency, replica throughput, aggregate service capacity, and cross-tenant efficiency with the controls most directly responsible for them. Their effects still cross boundaries: batching can increase replica throughput while adding request delay, and replica placement can change both communication cost and service capacity. The hierarchy helps locate the decision without treating its metric in isolation. In C³ terms, batching and cache management improve compute reuse, sharding introduces communication, and routing, isolation, and autoscaling coordinate the resources that make those gains usable.
+@Tbl-serving-hierarchy associates request latency, replica throughput, aggregate service capacity, and cross-tenant efficiency with the controls most directly responsible for them. Their effects still cross boundaries: batching can increase replica throughput while adding request delay, and replica placement can change both communication cost and service capacity. The hierarchy helps locate the decision without treating its metric in isolation. In C³ terms, batching and cache management improve compute reuse, sharding introduces communication, and routing, isolation, and autoscaling coordinate the resources that make those gains usable.
 
 | **Level**    | **Optimization target** | **Key techniques**                   |
 |:-------------|:-----------------------:|:-------------------------------------|
@@ -1261,7 +1261,7 @@ Verify your understanding of where specific optimizations sit within the serving
 
 :::
 
-The serving decisions that follow climb this hierarchy from a single request's wait time up to fleet-wide placement. At the request level, batching sets how long each arrival waits to share execution. Once a batch reaches a replica, KV-cache layout, decode-time policies, and adapter state decide how many concurrent sequences that replica can hold, while the split between prefill and decode decides whether incoming prompts and active streams share a worker or run on separate pools. Weight quantization and model sharding set the memory and compute budget behind those replica limits. In every capacity calculation that follows, precision enters through two distinct budgets: reducing weight precision frees resident memory, whereas reducing KV precision lowers the memory required per active sequence, a trade-off that napkin math \ref{nbk-inference-precision-dividend} compares before sharding divides a replica across devices. At the service and platform levels, routing, isolation, autoscaling, and global placement turn individual replicas into a shared fleet.
+The serving decisions that follow climb this hierarchy from a single request's wait time up to fleet-wide placement. At the request level, batching sets how long each arrival waits to share execution. Once a batch reaches a replica, KV-cache layout, decode-time policies, and adapter state decide how many concurrent sequences that replica can hold, while the split between prefill and decode decides whether incoming prompts and active streams share a worker or run on separate pools. Weight quantization and model sharding set the memory and compute budget behind those replica limits. At the service and platform levels, routing, isolation, autoscaling, and global placement turn individual replicas into a shared fleet.
 
 ## Batching Strategies at Scale {#sec-inference-scale-batching-strategies-scale-6733}
 
@@ -1595,7 +1595,7 @@ class MemoryWallRatios:
     bandwidth_mult_str = fmt_multiple(bandwidth_ratio, precision=1, commas=False)
 ```
 
-In vision models\index{Vision model} processing fixed-size images, arithmetic work grows roughly in proportion to batch size while requests share the weights, so larger batches improve weight reuse until compute, memory, or the latency budget binds. The largest feasible batch is not necessarily the best interactive operating point. By contrast, in LLMs during the decode phase\index{Decode phase!memory bandwidth bound}, small batches perform little computation per byte of active weights loaded, so memory bandwidth binds. Larger batches raise arithmetic intensity until compute, KV-cache traffic, or the latency budget limits further gains. Small-batch decode therefore does not inherit a new accelerator generation's headline compute improvement. From Volta to Blackwell, peak compute climbs `{python} MemoryWallRatios.compute_mult_str` while memory bandwidth expands by only `{python} MemoryWallRatios.bandwidth_mult_str` (@fig-gpu-scaling-trends in @sec-compute-infrastructure-evolution-gpu-architectures-566b), so small-batch decode tracks the slower bandwidth curve whenever weight streaming dominates.
+In vision models\index{Vision model} processing fixed-size images, arithmetic work grows roughly in proportion to batch size while requests share the weights, so larger batches improve weight reuse until compute, memory, or the latency budget sets the limit. The largest feasible batch is not necessarily the best interactive operating point. By contrast, in LLMs during the decode phase\index{Decode phase!memory bandwidth bound}, small batches perform little computation per byte of active weights loaded, so memory bandwidth sets the limit. Larger batches raise arithmetic intensity until compute, KV-cache traffic, or the latency budget limits further gains. Small-batch decode therefore does not inherit a new accelerator generation's headline compute improvement. From Volta to Blackwell, peak compute climbs `{python} MemoryWallRatios.compute_mult_str` while memory bandwidth expands by only `{python} MemoryWallRatios.bandwidth_mult_str` (@fig-gpu-scaling-trends in @sec-compute-infrastructure-evolution-gpu-architectures-566b), so small-batch decode tracks the slower bandwidth curve whenever weight streaming dominates.
 
 ::: {.column-margin .margin-pointer}
 ↩ The accelerator trajectory behind this divergence, with compute outpacing memory bandwidth from one generation to the next, is established in @sec-compute-infrastructure-evolution-gpu-architectures-566b.
@@ -1623,7 +1623,7 @@ The throughput equation describes the system's capacity:
 
 $$\EffectiveServiceRate(\BatchSize) = \frac{\BatchSize}{\BatchServiceTime(\BatchSize)} = \frac{\BatchSize}{\BatchFixedOverheadTime+ \BatchSize\times \MarginalRequestServiceTime}$$
 
-The resulting batching efficiency curve\index{Batching!efficiency curve} shows diminishing returns from amortizing overhead. For small batch sizes ($\BatchSize$), $\BatchFixedOverheadTime$ dominates service time, so increasing $\BatchSize$ shares that cost and raises throughput substantially. As $\BatchSize$ grows, the relative contribution of $\BatchFixedOverheadTime$ shrinks and the model approaches its asymptotic rate $1/\MarginalRequestServiceTime$. This limit alone does not identify whether compute or bandwidth binds on the actual device. The knee of the curve\index{Batching!knee of the curve}, where fixed and variable costs become comparable, is a useful candidate operating point. It is not an optimum independent of the service contract; a tight latency budget may require a smaller batch, while a throughput-oriented workload may benefit from a larger one.
+The resulting batching efficiency curve\index{Batching!efficiency curve} shows diminishing returns from amortizing overhead. For small batch sizes ($\BatchSize$), $\BatchFixedOverheadTime$ dominates service time, so increasing $\BatchSize$ shares that cost and raises throughput substantially. As $\BatchSize$ grows, the relative contribution of $\BatchFixedOverheadTime$ shrinks and the model approaches its asymptotic rate $1/\MarginalRequestServiceTime$. This limit alone does not identify whether compute or bandwidth limits throughput on the actual device. The knee of the curve\index{Batching!knee of the curve}, where fixed and variable costs become comparable, is a useful candidate operating point. It is not an optimum independent of the service contract; a tight latency budget may require a smaller batch, while a throughput-oriented workload may benefit from a larger one.
 
 ::: {.column-margin}
 ```{=latex}
@@ -1845,7 +1845,7 @@ While the analytical batching model locates the knee from each model class's rat
 
 Every frontier in the plot falls as interactivity rises. Batching helps explain the slope. Sharing a decode step among more sequences can raise aggregate output while lengthening the step that each stream waits for. The best B200 configuration delivers about `{python} ServingFrontier.b200_peak_str` output tokens per second per GPU at a median user rate of about `{python} ServingFrontier.b200_peak_tps_user_str` tokens per second. The highest observed per-GPU output falls to about `{python} ServingFrontier.b200_at_high_str` when the minimum median user rate rises to `{python} ServingFrontier.high_tps_user_str`, a `{python} ServingFrontier.b200_span_mult_str` difference in per-GPU output paid for faster streams. Comparing per-GPU output across systems therefore requires a common minimum user rate.
 
-To size for a median of at least `{python} ServingFrontier.target_tps_user_str` tokens per second per user, select the highest observed per-GPU output among configurations on or to the right of the target line for each accelerator. The selected H100 configuration delivers about `{python} ServingFrontier.h100_at_target_str` output tokens per second per GPU at a median user rate of `{python} ServingFrontier.h100_user_rate_str`. The selected GB200 NVL72 configuration delivers about `{python} ServingFrontier.gb200_at_target_str` tokens per second per GPU at `{python} ServingFrontier.gb200_user_rate_str` per user, a `{python} ServingFrontier.gen_mult_str` difference in per-GPU output. Yet the peak dense FP8 rate of a GB200 GPU is only about `{python} ServingFrontier.peak_mult_str` that of an H100. The benchmark does not apportion the gap, but the candidates lie mostly beyond peak arithmetic, in memory bandwidth and capacity per GPU, a `{python} ServingFrontier.domain_str`-GPU NVLink domain that keeps experts and KV state off slower networks, and platform-tuned serving software. These selections meet the benchmark's median streaming-rate target. Establishing request-level SLO goodput also requires the endpoint's acceptance and timing measurements.
+To size for a median of at least `{python} ServingFrontier.target_tps_user_str` tokens per second per user, select the highest observed per-GPU output among configurations on or to the right of the target line for each accelerator. The selected H100 configuration delivers about `{python} ServingFrontier.h100_at_target_str` output tokens per second per GPU at a median user rate of `{python} ServingFrontier.h100_user_rate_str`. The selected GB200 NVL72 configuration delivers about `{python} ServingFrontier.gb200_at_target_str` tokens per second per GPU at `{python} ServingFrontier.gb200_user_rate_str` per user, a `{python} ServingFrontier.gen_mult_str` difference in per-GPU output. Yet the peak dense FP8 rate of a GB200 GPU is only about `{python} ServingFrontier.peak_mult_str` that of an H100. The benchmark does not apportion the gap, but the candidate explanations lie mostly outside peak arithmetic, in memory bandwidth and capacity per GPU, a `{python} ServingFrontier.domain_str`-GPU NVLink domain that keeps experts and KV state off slower networks, and platform-tuned serving software. These selections meet the benchmark's median streaming-rate target. Establishing request-level SLO goodput also requires the endpoint's acceptance and timing measurements.
 
 ::: {#fig-throughput-interactivity fig-env="figure" fig-pos="htb" fig-cap="**Throughput versus Interactivity in Measured LLM Serving**: Each point represents one DeepSeek-R1 FP8 configuration with `{python} ServingFrontier.sequence_length_str`-token prompts and responses. Solid markers show the observed frontier points for each accelerator, faint dots show the remaining configurations, and lines interpolate between the frontier points. A ring marks the highest observed per-GPU output at or above the dashed minimum median user rate. Only measured points provide candidates for sizing. Data from @semianalysis2026inferencex, latest published result per configuration as of October 2026." fig-alt="Scatter plot of median output tokens per second per user against output tokens per second per GPU on a logarithmic vertical axis. Lines connect measured frontier points. Five rings lie just to the right of the dashed vertical target at 50 tokens per second per user. From highest to lowest per-GPU output, the rings mark GB200 NVL72, B200, MI355X, H200, and H100."}
 
@@ -1980,7 +1980,7 @@ class LittlesLawExample:
 
 $$ \RequestConcurrency = \ArrivalRate \cdot \RequestTimeInSystem $$
 
-**Application**: Concurrency planning. This idealized service counts only batch formation, queueing, and execution in its end-to-end latency; routing and response delivery add no delay. Assume the mean latency given below and full execution batches of the stated size. A percentile SLO cannot generally be substituted for the mean in Little's law.
+**Application**: Concurrency planning. This idealized service counts only batch formation, queueing, and execution in its end-to-end latency; routing and response delivery add no delay. Assume the mean latency given below and full execution batches of the stated size, formed from one queue that all replicas share. A percentile SLO cannot generally be substituted for the mean in Little's law.
 
 - **Target Throughput** $(\ArrivalRate)$: `{python} LittlesLawExample.target_throughput_str` requests/sec
 - **Assumed mean latency** $(\RequestTimeInSystem)$: `{python} LittlesLawExample.mean_latency_ms_str` (`{python} LittlesLawExample.mean_latency_s_str`)
@@ -1999,7 +1999,7 @@ Maximum executing positions $=$ `{python} LittlesLawExample.executing_positions_
 
 :::
 
-A load test can locate the stability boundary, where arrivals equal service capacity, only when its load generator keeps offering work at the stated arrival rate. The reproducible measurement contract of @sec-performance-engineering-measurement-contract guards against load that eases off while the replica stalls. A serving measurement therefore holds a fixed external arrival process rather than a fixed concurrency, because response-paced generation can reduce arrivals during a stall and make the system appear to have more headroom than it does.
+A load test can locate the stability boundary, where arrivals equal service capacity, only when its load generator keeps offering work at the stated arrival rate. The reproducible measurement contract (@sec-performance-engineering-measurement-contract) guards against load that eases off while the replica stalls. A serving measurement therefore holds a fixed external arrival process rather than a fixed concurrency, because response-paced generation can reduce arrivals during a stall and make the system appear to have more headroom than it does.
 
 ::: {.column-margin .margin-pointer}
 ↪ The mean queuing delay under a batched M/G/1 surrogate, and how utilization headroom and batch size trade against latency, is developed in @sec-appdx-inference-scale-queuing-theory-batched-inference-bbf0.
@@ -2096,7 +2096,7 @@ class DynamicBatchingResNet50:
 
 ::: {#exmp-dynamic-batching-resnet50 .callout-example title="Dynamic batching for ResNet-50"}
 
-**Scenario**: A vision classification service receives requests at `{python} DynamicBatchingResNet50.arrival_qps_str` with a `{python} DynamicBatchingResNet50.latency_slo_ms_str` p99 latency SLO across `{python} DynamicBatchingResNet50.replicas_str` replicas, so each replica sees `{python} DynamicBatchingResNet50.per_replica_qps_str`. One image served alone takes `{python} DynamicBatchingResNet50.svc_b1_ms_str`. The scenario assumes that a batch of about `{python} DynamicBatchingResNet50.eb_b_str` images executes in `{python} DynamicBatchingResNet50.inf_b_ms_str` and a batch of about `{python} DynamicBatchingResNet50.eb_c_str` in `{python} DynamicBatchingResNet50.inf_c_ms_str`, because a batch shares weight reads and kernel launches across its images.
+**Scenario**: A vision classification service receives requests at `{python} DynamicBatchingResNet50.arrival_qps_str` with a `{python} DynamicBatchingResNet50.latency_slo_ms_str` p99 latency SLO across `{python} DynamicBatchingResNet50.replicas_str` replicas, so each replica sees `{python} DynamicBatchingResNet50.per_replica_qps_str`. One image served alone takes `{python} DynamicBatchingResNet50.svc_b1_ms_str`. For simplicity, the estimate takes the batch size to be the arrival rate times the window and ignores the request that opens the window. The scenario assumes that a batch of about `{python} DynamicBatchingResNet50.eb_b_str` images executes in `{python} DynamicBatchingResNet50.inf_b_ms_str` and a batch of about `{python} DynamicBatchingResNet50.eb_c_str` in `{python} DynamicBatchingResNet50.inf_c_ms_str`, because a batch shares weight reads and kernel launches across its images.
 
 **Diagnosis**: Each utilization below is the per-replica arrival rate multiplied by the service time one request consumes. Option A serves every image alone, which overloads the replica (`{python} DynamicBatchingResNet50.rho_a_eq_math` utilization). Option B holds a `{python} DynamicBatchingResNet50.twindow_b_ms_str` batching window, which collects about `{python} DynamicBatchingResNet50.eb_b_str` requests (arrival rate $\times$ window). Their batch runs in `{python} DynamicBatchingResNet50.inf_b_ms_str`, so each request consumes `{python} DynamicBatchingResNet50.per_req_b_ms_str` of execution, and utilization falls to `{python} DynamicBatchingResNet50.rho_b_eq_math`. The wider `{python} DynamicBatchingResNet50.twindow_c_ms_str` window of Option C collects about `{python} DynamicBatchingResNet50.eb_c_str` requests whose batch runs in `{python} DynamicBatchingResNet50.inf_c_ms_str`, or `{python} DynamicBatchingResNet50.per_req_c_ms_str` each, reaching `{python} DynamicBatchingResNet50.rho_c_eq_math` and a further `{python} DynamicBatchingResNet50.capacity_gain_pct_str` of per-replica capacity. Both options leave service headroom. Whether they also meet the p99 SLO depends on the window plus the queueing delay each utilization implies under the service's real arrival pattern, which utilization alone does not determine.
 
@@ -2679,7 +2679,7 @@ class BatchingWorkedExample:
 
 :::: {#nbk-inference-continuous-batching-worked-example .callout-notebook title="Continuous batching waste calculation"}
 
-**Problem**: Four LLM requests with unequal output lengths share a four-slot batch. Assume fixed decode-iteration time and no queueing. How much of the batch's slot time does fixed membership leave unused, how much of it can continuous admission hand to new requests, and what happens to the original requests' latencies?
+**Problem**: Four LLM requests with unequal output lengths share a four-slot batch. For this slot calculation, count one equal-duration iteration per output token, including the first token that prefill produces. Ignore differences in prefill time and assume no queueing. How much of the batch's slot time does fixed membership leave unused, how much of it can continuous admission hand to new requests, and what happens to the original requests' latencies?
 
 **Variables**:
 
@@ -2689,7 +2689,7 @@ class BatchingWorkedExample:
 
 **Slot accounting under fixed membership**: The batch keeps all four slots until R2, the longest request, finishes.
 
-- Total decode iterations: `{python} BatchingWorkedExample.total_iterations_str`
+- Total iterations, including prefill: `{python} BatchingWorkedExample.total_iterations_str`
 - Total batch time: `{python} BatchingWorkedExample.total_batch_time_calc_math` `{python} BatchingWorkedExample.total_batch_time_ms_str`
 
 The waste ratio in @eq-waste-ratio, one minus the ratio of mean to maximum output length, measures the slot time that finished requests leave idle:
@@ -2720,7 +2720,7 @@ Latencies with immediate release under continuous admission (assuming no queuing
 - R4: `{python} BatchingWorkedExample.r4_lat_calc_math` `{python} BatchingWorkedExample.r4_lat_str` (`{python} BatchingWorkedExample.r4_imp_mult_str` improvement)
 - R2: `{python} BatchingWorkedExample.r2_lat_calc_math` `{python} BatchingWorkedExample.r2_lat_str` (no improvement for longest request)
 
-Average latency comparison
+Average latency comparison:
 
 - Traditional: `{python} BatchingWorkedExample.trad_lat_ms_str` (all requests)
 - Continuous: (`{python} BatchingWorkedExample.r1_lat_ms_str` + `{python} BatchingWorkedExample.r3_lat_str` + `{python} BatchingWorkedExample.r4_lat_str` + `{python} BatchingWorkedExample.r2_lat_str`) / 4 = `{python} BatchingWorkedExample.cont_avg_lat_str`
@@ -2864,7 +2864,7 @@ class ContinuousBatchingBenefit:
 
 : **Continuous Batching Benefit by Workload Type**: For a given $\BatchMaximumDeviationMultiple$, a higher coefficient of variation (CV) of output lengths raises the ceiling on improvement from continuous batching. The $\BatchMaximumDeviationMultiple$ values are assumed, so each $1 + \BatchMaximumDeviationMultiple\cdot \text{CV}$ ceiling is a scenario value, and the speedups are assumed values held below it rather than measurements; the effective-waste column reports the recovered waste fraction those speedups imply, which is smaller than raw static-batch waste. Workloads with predictable output lengths (code completion) have little to recover, while highly variable workloads (RAG with answers of widely varying length) have the most. {#tbl-continuous-batching-benefit}
 
-Continuous batching is most valuable when output lengths are unpredictable, mixed workload types share the same cluster, request volume is high enough to refill vacated slots, and latency SLOs make early completion valuable. It provides minimal benefit when output lengths are uniform, as in classification or embedding generation, when batch sizes are too small for slot reuse to matter, or when request volume is too low to refill vacated slots.
+Continuous batching is most valuable when output lengths are unpredictable, mixed workload types share the same cluster, request volume is high enough to refill vacated slots, and latency targets leave arriving requests little time to wait for a running batch to finish. It provides minimal benefit when output lengths are uniform, as in classification or embedding generation, when batch sizes are too small for slot reuse to matter, or when request volume is too low to refill vacated slots.
 
 Because arrivals, KV-cache admission, prefill scheduling, and scheduler overhead decide how much vacated capacity is actually recovered, serving teams must compare policies under the same arrival trace, latency objective, and memory budget. The published vLLM system, which pairs iteration-level admission with paged KV allocation, reports 2--4$\times$ higher throughput at comparable latency than FasterTransformer and Orca on its evaluated workloads [@kwon2023]. That figure compares whole systems rather than isolating slot reuse, because paged allocation also permits larger active batches.
 
@@ -2977,7 +2977,7 @@ Grouping requests by expected length shrinks the spread of output lengths inside
 
 ### Feature-parallel batching for recommendation systems {#sec-inference-scale-featureparallel-batching-recommendation-systems-2a3f}
 
-A single recommendation request may issue thousands of sparse lookups across embedding tables holding billions of entries before the dense ranking head can score a candidate. Grouping requests solely at the dense MLP therefore leaves the service bottlenecked on scattered memory reads and cross-server transfers. While fixed-shape vision inputs allow simple request grouping and autoregressive generation pairs iteration-level admission with KV-cache management (and with prefill-decode scheduling in @sec-inference-scale-prefill-decode), recommendation systems must also batch around the placement of sparse state. *Sparse embedding lookups* can dominate memory access and communication in an embedding-heavy workload even when *dense matrix multiplications* account for much of the arithmetic. Feature-parallel batching\index{Feature-parallel batching} groups those accesses by feature type and destination, which improves lookup locality at each shard and complements request batching in the dense stages.
+A single recommendation request may issue thousands of sparse lookups across embedding tables holding billions of entries before the dense ranking head can score a candidate. Grouping requests solely at the dense MLP therefore leaves the service bottlenecked on scattered memory reads and cross-server transfers. Fixed-shape vision inputs allow simple request grouping. Autoregressive generation pairs iteration-level admission with KV-cache management and prefill-decode scheduling (@sec-inference-scale-prefill-decode). Recommendation systems, by contrast, must also batch around the placement of sparse state. *Sparse embedding lookups* can dominate memory access and communication in an embedding-heavy workload even when *dense matrix multiplications* account for much of the arithmetic. Feature-parallel batching\index{Feature-parallel batching} groups those accesses by feature type and destination, which improves lookup locality at each shard and complements request batching in the dense stages.
 
 Recommendation batching starts by grouping work around embedding locality rather than request shape. An incoming request splits across user, item, and context feature types to query sharded embedding tables concurrently, after which a gather barrier concatenates the retrieved representations for the dense MLP ranking head (@fig-feature-parallel-pipeline).
 
@@ -3311,7 +3311,7 @@ class SpeechDelay:
 
 A streaming service must sustain the arrival rate while meeting the latency budget for each accepted input. The end-to-end processing path includes:
 
-$$\StreamingEndToEndLatency= \InputCaptureTime+ \TransferTimeForPayload+ \InferenceLatency + \ResultActionTime$$
+$$\StreamingEndToEndLatency= \InputCaptureTime+ \TransferTimeForPayload+ \QueueingLatency+ \BatchFormationDelay+ \InferenceLatency + \ResultActionTime$$
 
 where the sum must fit the end-to-end latency budget. A pipelined implementation must also sustain the input arrival rate; its slowest stage must process frames at least as quickly as they arrive. The end-to-end budget may span several frame intervals. A speech pipeline with 20 ms frames and a 100 ms budget can hold at most `{python} SpeechDelay.frames_word_str` frames of delay, so batching ready frames from independent streams helps only while the added waiting and service time fit that slack.
 
@@ -3405,9 +3405,9 @@ class LogicScaling:
 *Serial reasoning adds its full decode time before the first answer token.*
 :::
 
-Letting a model emit hundreds of serial chain-of-thought (CoT) tokens or sample dozens of candidate solutions per query can turn a 100 ms interactive reply into a multi-second job that pins KV-cache memory and drains replica capacity. Test-time scaling buys answer quality by spending more compute on each query at inference time, which moves the scaling curve out of the training cluster and into the request path. Every increment of quality bought this way is paid on every request for the lifetime of the deployment, the recurring cost that serving cost dominance (principle \ref{pri-serving-cost-dominance}) already prices. Whether extra generated tokens, internal CoT steps, or search branches actually improve quality on a given task is an empirical question. Capability studies describe abilities that appear abruptly with scale [@wei2022emergent], while later analysis finds some apparent jumps to be artifacts of the metric chosen [@schaeffer2023mirage]. A serving budget should therefore rest on measured quality gains for the workload.
+Letting a model emit hundreds of serial chain-of-thought (CoT) tokens or sample dozens of candidate solutions per query can turn a 100 ms interactive reply into a multi-second job that pins KV-cache memory and drains replica capacity. Test-time scaling buys answer quality by spending more compute on each query at inference time, which moves the scaling curve out of the training cluster and into the request path. Every increment of quality bought this way is paid on every request for the lifetime of the deployment, the recurring cost that serving cost dominance (principle \ref{pri-serving-cost-dominance}) already prices. Whether extra generated tokens, internal CoT steps, or search branches actually improve quality on a given task is an empirical question.  A serving budget should therefore rest on measured quality gains for the workload.
 
-From a serving-systems perspective, the relevant shift is the work issued per request. Additional reasoning consumes accelerator time and can extend both latency and KV-cache residency. Increasing test-time work\index{Test-time compute} does not necessarily change the bottleneck of each decode step. It instead requires a **per-request compute budget**\index{Per-request compute budget!definition}, a limit on the generated tokens, candidate solutions, or search steps a request may consume, stated in both latency and capacity. The budget binds when serial reasoning tokens exhaust a request's latency target, or its share of fleet capacity, before additional reasoning stops improving the answer. A harder task may justify more work, but additional work does not guarantee a correct answer. Adaptive batching decides when requests run together; test-time compute allocation decides how much work each request is allowed to issue.
+From a serving-systems perspective, the relevant shift is the work issued per request. Additional reasoning consumes accelerator time and can extend both latency and KV-cache residency. Increasing test-time work\index{Test-time compute} does not necessarily change the bottleneck of each decode step. It instead requires a **per-request compute budget**\index{Per-request compute budget!definition}, a limit on the generated tokens, candidate solutions, or search steps a request may consume, stated in both latency and capacity. The budget binds when serial reasoning tokens exhaust a request's latency target, or its share of fleet capacity, before additional reasoning stops improving the answer. A harder task may justify more work, but additional work does not guarantee a correct answer, and the most effective way to spend test-time compute depends on the difficulty of the prompt [@snell2024scaling]. Adaptive batching decides when requests run together; test-time compute allocation decides how much work each request is allowed to issue.
 
 ::: {.column-margin .margin-pointer}
 ↩ Test-time scaling, the lifecycle regime that spends compute per request rather than per training run, is established alongside the empirical scaling laws in @sec-vol2-intro-resourceconstrained-scaling-regimes-062d.
@@ -3425,13 +3425,13 @@ From a serving-systems perspective, the relevant shift is the work issued per re
 
 :::
 
-Variable work per request closes the batching story: continuous and adaptive batching handle variation the system observes, while test-time compute is variation the system chooses. A serving policy therefore sets each request's budget from task difficulty, latency tolerance, and fleet load rather than applying a fixed decode budget to every prompt. With the batching mechanism and the per-request compute budget both defined, the remaining decision is which combination a given workload should run.
+Variable work per request closes the batching story: continuous and adaptive batching handle variation the system observes, while test-time compute is variation the system chooses. A serving policy therefore sets each request's budget from task difficulty, latency tolerance, and fleet load rather than applying a fixed decode budget to every prompt.
 
 ### Selecting a batching strategy {#sec-inference-scale-quantitative-summary-batching-strategy-selection-d5af}
 
 Each batching mechanism trades scheduler overhead against slot utilization, so a fixed-shape vision classifier needs a different policy than an autoregressive chat endpoint or a sparse recommendation ranker. Selecting a batching strategy starts by matching the mechanism to the model's work shape, traffic variance, and where the request path spends its latency budget.
 
-Noncompute stages such as host serialization, queuing, and network routing consume a substantial fraction of the latency budget traced in @fig-inference-lifecycle, so batch formation and execution must be budgeted across the full pipeline rather than against accelerator runtime alone. The decision tree's first branch names chunked prefill, which splits a long prompt into chunks interleaved with ongoing decode steps (@sec-inference-chunked-prefill). The following questions identify candidate policies; memory admission, arrivals, and the remaining latency budget determine their usable settings:
+Noncompute stages such as host serialization, queuing, and network routing consume a substantial fraction of the latency budget traced in @fig-inference-lifecycle, so batch formation and execution must be budgeted across the full pipeline rather than against accelerator runtime alone. The decision tree below identifies candidate policies, whose usable settings depend on memory admission, arrivals, and the remaining latency budget. Its first branch names chunked prefill, which splits a long prompt into chunks interleaved with ongoing decode steps (@sec-inference-chunked-prefill).
 
 ```
 Is it autoregressive text generation?
@@ -3443,7 +3443,7 @@ Is it autoregressive text generation?
                 `- No → Dynamic batching with adaptive parameters
 ```
 
-Each resulting strategy has a typical batch range, a constraint that binds it, and a parameter it tunes (@tbl-batching-by-model). Vision and long-prompt prefill can emphasize compute utilization, small-batch decode can emphasize weight bandwidth, and sharded recommendation can emphasize embedding access, while speech introduces deadlines tied to the input stream. Each row is a starting point for measurement against both useful throughput and the latency budget, not a fixed bottleneck or batch-size requirement for every model in a category.
+Each resulting strategy has a typical batch range, a constraint that limits batch size, and a parameter the serving team tunes (@tbl-batching-by-model). Vision and long-prompt prefill can emphasize compute utilization, small-batch decode can emphasize weight bandwidth, and sharded recommendation can emphasize embedding access, while speech introduces deadlines tied to the input stream. Each row is a starting point for measurement against both useful throughput and the latency budget, not a fixed bottleneck or batch-size requirement for every model in a category.
 
 | **Model type**    | **Strategy**     |     **Typical batch size**     | **Key constraint** | **Key parameters**               | **Tuning goal**                  |
 |:------------------|:-----------------|:------------------------------:|:-------------------|:---------------------------------|:---------------------------------|
@@ -3464,7 +3464,7 @@ Verify your understanding of different batching mechanics:
 - [ ] **Static vs. continuous**: for a vision service with highly uniform input sizes and predictable traffic, select static batching or continuous batching.
 - [ ] **Waste ratio**: explain when refilling completed slots can eliminate the static-batch padding waste ($1 - \BatchMeanOutputLength/\BatchMaxOutputLength$), and why low arrivals or KV-cache pressure prevent perfect slot reuse.
 - [ ] **Adaptive batching**: explain when shrinking the formation window reduces waiting without sacrificing throughput, and why it cannot resolve overload when arrivals exceed service capacity.
-- [ ] **RecSys bottleneck**: in feature-parallel batching for RecSys, identify whether the primary fleet-stack bottleneck is the GPU's Tensor Cores or the distributed Embedding Store's memory bandwidth.
+- [ ] **RecSys bottleneck**: in feature-parallel batching for RecSys, identify whether the primary fleet-stack bottleneck is the GPU's Tensor Cores or the distributed embedding store's memory bandwidth.
 - [ ] **Test-time compute**: explain how parallel candidate search during test-time reasoning increases a replica's concurrent slot demand even when arrival rate stays fixed.
 
 :::
@@ -4445,13 +4445,13 @@ All three requests reference the same physical blocks for the system prompt, and
 **Without prefix caching**:
 
 - KV cache per user: `{python} PrefixCachingAnalysis.tokens_per_user_eq_math` `{python} PrefixCachingAnalysis.tokens_per_user_str`
-- Total KV cache: `{python} PrefixCachingAnalysis.tokens_per_user_str` `{python} PrefixCachingAnalysis.kv_no_cache_factors_math` `{python} PrefixCachingAnalysis.kv_tb_no_cache_str`
+- Total KV cache: `{python} PrefixCachingAnalysis.tokens_per_user_str` `{python} PrefixCachingAnalysis.kv_no_cache_factors_math` `{python} PrefixCachingAnalysis.kv_tb_no_cache_str`, where 8192 is `{python} KVCacheCalc.heads_str` KV heads times head dimension `{python} KVCacheCalc.dimension_str`
 
 **With prefix caching**:
 
 - Shared prefix: `{python} PrefixCachingAnalysis.system_prompt_tokens_str` tokens (once)
 - Unique per user: `{python} PrefixCachingAnalysis.avg_response_tokens_str` tokens
-- Total: `{python} PrefixCachingAnalysis.total_tokens_cached_eq_math` `{python} PrefixCachingAnalysis.total_tokens_cached_str`
+- Total: `{python} PrefixCachingAnalysis.total_tokens_cached_eq_math` `{python} PrefixCachingAnalysis.total_tokens_cached_str` tokens
 - Memory: `{python} PrefixCachingAnalysis.total_tokens_cached_str` `{python} PrefixCachingAnalysis.kv_cached_factors_math` `{python} PrefixCachingAnalysis.kv_tb_cached_str`
 
 **Result**: Prefix caching yields a `{python} PrefixCachingAnalysis.memory_reduction_pct_str` memory reduction in KV cache, a roughly `{python} PrefixCachingAnalysis.concurrent_mult_str` capacity ratio for this fixed request population. Actual admitted concurrency also depends on other memory use, generation lengths, and latency limits.
@@ -4470,7 +4470,7 @@ All three requests reference the same physical blocks for the system prompt, and
 
 ### KV cache compression and attention layout {#sec-inference-scale-kv-cache-compression-943a}
 
-Even after paged allocation (@sec-inference-scale-pagedattention-3c94) eliminates unused reservations and prefix sharing (@sec-inference-scale-prefix-caching-8e8b) deduplicates shared prompts, unique active tokens still consume enough HBM per token to cap concurrency at small batch sizes. Shrinking that per-token footprint requires reducing either the bytes stored per element or the number of key-value heads cached per layer. The calculation here starts from a 64-KV-head multi-head attention (MHA)\index{Multi-head attention!KV cache overhead} baseline so the grouped query attention subsection can isolate the head-count reduction as a separate architectural lever. For a `{python} KVCacheCalc.parameters_b_str` parameter model with `{python} KVCacheCalc.layers_str` layers, `{python} KVCacheCalc.heads_str` heads, head dimension `{python} KVCacheCalc.dimension_str`, and sequence length `{python} KVCacheCalc.context_str` in FP16, the KV cache requires:
+Even after paged allocation (@sec-inference-scale-pagedattention-3c94) eliminates unused reservations and prefix sharing (@sec-inference-scale-prefix-caching-8e8b) deduplicates shared prompts, unique active tokens still consume enough HBM per token to cap concurrency at small batch sizes. Shrinking that per-token footprint requires reducing either the bytes stored per element or the number of key-value heads cached per layer. The calculation here starts from a 64-KV-head multi-head attention (MHA)\index{Multi-head attention!KV cache overhead} baseline so the grouped-query attention subsection can isolate the head-count reduction as a separate architectural lever. For a `{python} KVCacheCalc.parameters_b_str` parameter model with `{python} KVCacheCalc.layers_str` layers, `{python} KVCacheCalc.heads_str` heads, head dimension `{python} KVCacheCalc.dimension_str`, and sequence length `{python} KVCacheCalc.context_str` in FP16, the KV cache requires:
 
 `{python} KVCacheCalc.kv_fp16_display_math`
 
@@ -4484,7 +4484,7 @@ Cached keys and values also have different distributions from the model weights 
 
 #### Grouped-query attention {#sec-inference-scale-gqa}
 
-Grouped query attention\index{Grouped-query attention!KV cache reduction} [@ainslie2023] changes the number of key-value heads cached per layer, while quantization changes bytes per cached element. GQA is a model architecture choice established through training or checkpoint adaptation, not a serving switch that discards heads from an unchanged model. Holding the other cache dimensions fixed, the representative comparison of `{python} KVCacheCalc.heads_str` KV heads under MHA with `{python} KVCacheCalc.gqa_heads_str` under GQA gives an `{python} KVCacheCalc.head_ratio_mult_str` reduction:
+Grouped-query attention\index{Grouped-query attention!KV cache reduction} [@ainslie2023] changes the number of key-value heads cached per layer, while quantization changes bytes per cached element. GQA is a model architecture choice established through training or checkpoint adaptation, not a serving switch that discards heads from an unchanged model. Holding the other cache dimensions fixed, the representative comparison of `{python} KVCacheCalc.heads_str` KV heads under MHA with `{python} KVCacheCalc.gqa_heads_str` under GQA gives an `{python} KVCacheCalc.head_ratio_mult_str` reduction:
 
 `{python} KVCacheCalc.gqa_kv_fp16_display_math`
 
@@ -4656,7 +4656,7 @@ On a shared time axis (@fig-speculative-decoding), standard decoding uses four t
 
 :::
 
-@Algo-speculative-decoding makes the acceptance test precise. After the single target pass, each drafted token is accepted with probability $\min(1, \TargetModelDistribution/\DraftModelDistribution)$, and a rejection resamples from the normalized positive residual $(\TargetModelDistribution- \DraftModelDistribution)_+$, so the emitted sequence is distributed exactly as the target model would have produced it unaided. That exactness is what lets a serving system trade draft-model compute for latency without changing the output distribution. Approximate verification rules, which accept drafts the target merely ranks highly, do not inherit the guarantee.
+@Algo-speculative-decoding makes the acceptance test precise. After the single target pass, each drafted token is accepted with probability $\min(1, \TargetModelDistribution/\DraftModelDistribution)$, and a rejection resamples from the normalized positive residual $(\TargetModelDistribution- \DraftModelDistribution)_+$, the distribution that keeps only the tokens to which the target assigns more probability than the draft, each in proportion to that excess, so the emitted sequence is distributed exactly as the target model would have produced it unaided. That exactness is what lets a serving system trade draft-model compute for latency without changing the output distribution. Approximate verification rules, which accept drafts the target merely ranks highly, do not inherit the guarantee.
 
 ```pseudocode
 #| label: algo-speculative-decoding
@@ -4760,7 +4760,7 @@ class SpeculativeSpeedup:
     draft_math = fmt_math(rf"\SpeculativeDraftLength= {fmt_int(K)}")
 ```
 
-Those decisions start from how steeply the benefit falls with acceptance. The following calculation assumes `{python} SpeculativeSpeedup.draft_math` draft tokens, a draft step 20$\times$ faster than a target decode step, and a verification pass costing one target decode step, which isolates sensitivity to acceptance. A round then costs $\SpeculativeDraftLength$ draft steps plus one verification step, and the speedup divides the expected tokens emitted per round by that round cost, with the round cost measured in target decode steps:
+Those decisions start from how steeply the benefit falls with acceptance. The following calculation assumes `{python} SpeculativeSpeedup.draft_math` draft tokens, a draft step 20$\times$ faster than a target decode step, and a verification pass costing one target decode step, which isolates sensitivity to acceptance. A round then costs $\SpeculativeDraftLength$ draft steps plus one verification step, and the speedup divides the expected tokens emitted per round by that round cost, with the round cost measured in target decode steps.
 
 High acceptance ($\DraftTokenAcceptanceProbability= 0.9$) yields an expected `{python} SpeculativeSpeedup.et_high_str` per verification round for a `{python} SpeculativeSpeedup.sp_high_mult_str` speedup. Medium acceptance ($\DraftTokenAcceptanceProbability= 0.7$) delivers `{python} SpeculativeSpeedup.et_med_str` per round for a `{python} SpeculativeSpeedup.sp_med_mult_str` speedup. Low acceptance ($\DraftTokenAcceptanceProbability= 0.5$) drops progress to `{python} SpeculativeSpeedup.et_low_str` per round, yielding a modest speedup of `{python} SpeculativeSpeedup.sp_low_mult_str`.
 
@@ -4813,9 +4813,9 @@ The third concern is that both acceptance and load change over time. Batch size 
 
 ### Preemption and the victim policy {#sec-inference-scale-vllm-architecture-9b84}
 
-When active sequences grow their contexts until every free KV-cache page is claimed, a sequence that needs another page cannot advance, and a higher-priority arrival that needs one cannot be admitted, without evicting a sequence that is already running. Iteration-level admission removes the batch-barrier form of head-of-line blocking\index{Head-of-line blocking!FCFS scheduling}, because finished sequences leave and waiting ones join at every iteration boundary. Memory pressure can still produce head-of-line blocking under strict first-come-first-served (FCFS) order\index{First-come-first-served scheduling}, because a waiting request too large for the free KV pages holds back smaller requests that would fit. Once the KV pool fills, admitting a waiting request or giving an active one another page means taking capacity from a running sequence.
+When active sequences grow their contexts until every free KV-cache page is claimed, a sequence that needs another page cannot advance, and a higher-priority arrival that needs one cannot be admitted, without evicting a sequence that is already running. Iteration-level admission removes the batch-barrier form of head-of-line blocking\index{Head-of-line blocking!FCFS scheduling}, because finished sequences leave and waiting ones join at every iteration boundary. Memory pressure can still produce head-of-line blocking under strict first-come, first-served (FCFS) order\index{First-come-first-served scheduling}, because a waiting request too large for the free KV pages holds back smaller requests that would fit. Once the KV pool fills, admitting a waiting request or giving an active one another page means taking capacity from a running sequence.
 
-Preemptive scheduling\index{Preemptive scheduling} allows the system to stop allocating decode iterations to one request so that another can run. Preemption is practical at token boundaries, but it is not free. The scheduler must retain the request's KV pages in HBM, swap them to host memory, or discard them and repeat prefill when the request resumes. A useful victim policy\index{Preemption!victim policy} compares those three costs with the waiting request's remaining deadline rather than preempting at a fixed generation length. Retaining state consumes scarce capacity, swapping consumes interconnect bandwidth, and recomputation consumes prefill compute; under heavy load, rejecting low-priority work can cost less than repeatedly moving or rebuilding its state.
+Preemptive scheduling\index{Preemptive scheduling} allows the system to stop allocating decode iterations to one request so that another can run. Preemption is practical at token boundaries, but it is not free. The scheduler must retain the request's KV pages in HBM, swap them to host memory, or discard them and repeat prefill when the request resumes. A useful victim policy\index{Preemption!victim policy} compares those three costs with the waiting request's remaining deadline rather than preempting at a fixed generation length. Retaining state frees a decode slot but releases no KV pages. When the waiting request needs HBM, the scheduler must reclaim pages by swapping state to host memory or discarding it for later recomputation. Swapping consumes interconnect bandwidth, and recomputation consumes prefill compute. Under heavy load, rejecting low-priority work can cost less than repeatedly moving or rebuilding its state.
 
 ### KV-cache budgeting and eviction {#sec-inference-scale-memory-management-best-practices-67e2}
 
@@ -4828,7 +4828,7 @@ KV pool size = 0.9 * Available  # Leave 10% headroom
 Max concurrent sequences = KV pool size / (avg_seq_length * KV bytes per token)
 ```
 
-That budget estimates how many sequences can coexist, but an average length does not reserve space for future growth. Admission must account for the admitted requests' remaining budgets. LRU eviction\index{Cache eviction!least recently used (LRU)} can reclaim retained prefix blocks that no active request references. Reclaiming an active sequence's state instead requires a preemption decision, made with the victim policy of @sec-inference-scale-vllm-architecture-9b84. What capacity accounting adds is the observation that freeing the most bytes is not necessarily the cheapest recovery, because the largest sequence is also the most expensive to swap or rebuild.
+That budget estimates how many sequences can coexist, but an average length does not reserve space for future growth. Admission must account for the admitted requests' remaining budgets. A least recently used eviction\index{Cache eviction!least recently used (LRU)} policy can reclaim retained prefix blocks that no active request references. Reclaiming an active sequence's state instead requires a preemption decision, made with the victim policy of @sec-inference-scale-vllm-architecture-9b84. Freeing the most bytes is not necessarily the cheapest recovery, because the largest sequence is also the most expensive to swap or rebuild.
 
 ::: {#exmp-inference-kv-cache-memory-hierarchy .callout-example title="KV cache memory hierarchy"}
 
@@ -4842,7 +4842,7 @@ That budget estimates how many sequences can coexist, but an average length does
 
 ### Adapter state and locality {#sec-inference-scale-lora-multi-tenancy}
 
-Deploying a separate copy of a `{python} InferenceSetup.llama70b_fp16_gb_str` base model for each of 10,000 fine-tuned tenants is prohibitive in HBM, yet fetching a tenant's weight delta from host memory on the critical path stalls every decode step. Alongside the KV-cache attention state of concurrent sequences, adapter serving therefore adds a second claim on the replica's memory and bandwidth budget. A low-rank adaptation (LoRA) adapter is a user- or task-specific weight delta that must be available when its request executes. It stores that delta as the product of two thin matrices, so it holds far fewer values than the weight matrix it modifies. LoRA\index{LoRA!multi-tenant serving} modifies a shared base model without copying all of its weights: the serving process keeps the `{python} InferenceSetup.llama70b_fp16_gb_str` base resident once while loading the adapters needed by active requests. Whether adapter storage or transfer becomes limiting depends on the active adapter mix, ranks, and reuse.
+Deploying a separate copy of a `{python} InferenceSetup.llama70b_fp16_gb_str` base model for each of 10,000 fine-tuned tenants is prohibitive in HBM, yet fetching a tenant's weight delta from host memory on the critical path stalls decoding until the transfer completes. Alongside the KV-cache attention state of concurrent sequences, adapter serving therefore adds a second claim on the replica's memory and bandwidth budget. A low-rank adaptation (LoRA) adapter is a user- or task-specific weight delta that must be available when its request executes. It stores that delta as the product of two thin matrices, so it holds far fewer values than the weight matrix it modifies. LoRA\index{LoRA!multi-tenant serving} modifies a shared base model without copying all of its weights: the serving process keeps the `{python} InferenceSetup.llama70b_fp16_gb_str` base resident once while loading the adapters needed by active requests. Whether adapter storage or transfer becomes limiting depends on the active adapter mix, ranks, and reuse.
 
 ::: {#psp-inference-context-switch-machine-learning .callout-perspective title="The context switch of machine learning"}
 
@@ -4874,7 +4874,7 @@ Packing requests with different adapters into one batch lets the base projection
 
 :::
 
-Systems such as Punica\index{Punica!multi-tenant LoRA} [@chen2023punica] and S-LoRA\index{S-LoRA!multi-tenant LoRA} [@lin2023slora] address launch overhead with batched kernels (definition \ref{dfn-inference-multi-lora-bgmv}) and adapter memory with paged storage:
+Punica\index{Punica!multi-tenant LoRA} [@chen2023punica] addresses\index{S-LoRA!multi-tenant LoRA} launch overhead with batched kernels (definition \ref{dfn-inference-multi-lora-bgmv}), and S-LoRA [@lin2023slora] combines such kernels with paged storage for adapter weights.
 
 ##### Batched gather-matrix-vector (BGMV) kernels {#sec-inference-bgmv-kernel}
 
@@ -4886,9 +4886,7 @@ S-LoRA [@lin2023slora] jointly manages adapter weights and KV state in a unified
 
 The published design keeps adapters in host memory and uses the waiting queue to predict which weights the next batch will need. Prefetching overlaps adapter transfers with current execution when sufficient time and free GPU memory are available. A cache miss whose transfer cannot be hidden still delays the affected request.
 
-Across a tensor-parallel group, S-LoRA aligns each adapter with the base layer's column- or row-parallel split (@sec-distributed-training-systems-systems-tensor-parallelism-d76e) and communicates only the $\AdapterRank_k$-dimensional intermediates rather than full $\LayerOutputWidth$-dimensional activations. The layout avoids replicating adapter weights across GPUs at the price of one extra collective on the small rank-$\AdapterRank_k$ intermediate.
-
-Which collective that is depends on the base layer's split. When the base layer is column-parallel, the input $\LayerInputVector$ is already replicated across GPUs, so S-LoRA partitions $\AdapterDownProjectionMatrix_k$ across the rank dimension, uses an AllGather to assemble the full $\AdapterRank_k$-dimensional intermediate on every GPU, and partitions $\AdapterUpProjectionMatrix_k$ along its output dimension to match the base weights. When the base layer is row-parallel across $\TensorParallelDegree$ tensor-parallel GPUs, the input $\LayerInputVector$ arrives partitioned across the input dimension, so S-LoRA splits $\AdapterDownProjectionMatrix_k$ along that same input dimension and partitions $\AdapterUpProjectionMatrix_k$ along the rank dimension ($\AdapterRank_k / \TensorParallelDegree$ per GPU). After summing the partial $\AdapterRank_k$-dimensional vectors and delivering each GPU's $\AdapterRank_k / \TensorParallelDegree$ slice (via ReduceScatter, or slicing after AllReduce) [@lin2023slora], each GPU multiplies only its slice by its local shard of $\AdapterUpProjectionMatrix_k$, so the resulting partial outputs share the base layer's final AllReduce without replicating $\AdapterUpProjectionMatrix_k$ or summing the adapter update $\TensorParallelDegree$ times.
+Across a tensor-parallel group, S-LoRA aligns each adapter with the base layer's column- or row-parallel split (@sec-distributed-training-systems-systems-tensor-parallelism-d76e) and communicates only the $\AdapterRank_k$-dimensional intermediates rather than full $\LayerOutputWidth$-dimensional activations. The layout avoids replicating adapter weights across GPUs at the price of one extra collective per adapted projection on the small rank-$\AdapterRank_k$ intermediate [@lin2023slora].
 
 KV pages and adapter deltas share HBM with the base weights, so every byte freed in one allocation can admit work in another. When a request claims that memory, and how fast it then uses it, depends on the phase it is in: prefill builds a request's cache in one pass, while decode extends it one token at a time.
 
@@ -4988,7 +4986,8 @@ Admitting a 4,096-token prompt onto a worker that is already streaming replies t
 # │ How: Count two operations per weight and prompt token.
 # └─────────────────────────────────────────────────────────────────────────────
 
-from mlsysim import BYTES_FP16
+from mlsysim import BYTES_FP16, Hardware
+from mlsysim.core.units import byte, flop
 from mlsysim.fmt import check, fmt_int
 
 class PrefillIntensity:
@@ -4996,27 +4995,31 @@ class PrefillIntensity:
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     prompt = 1_024  # scenario assumption
+    h100 = Hardware.Cloud.H100
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     intensity = 2 * prompt / BYTES_FP16.to("byte").magnitude
+    ridge = (h100.compute.peak_flops / h100.memory.bandwidth).to(flop / byte).magnitude
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(prompt == 1024 and intensity == 1024, "Prose: 1,024 FLOPs per byte for a 1,024-token prompt")
+    check(80 < ridge < intensity / 3, "Prose: long prefill is well past the ridge and batched decode stays below it")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     prompt_str = fmt_int(prompt)
     intensity_str = fmt_int(intensity)
+    ridge_str = fmt_int(round(ridge))
 ```
 
 That roofline split comes directly from how many tokens each phase feeds through a linear projection at once. During the prefill phase\index{Prefill phase!compute intensity}, the engine computes key-value representations across all prompt tokens ($\PromptLength$) concurrently. Because all prompt tokens are processed in parallel, the linear projection GEMM operations operate on large sequence dimensions ($\GemmRowDimension= \PromptLength$). For a projection layer with hidden dimension $\HiddenDimension$, arithmetic intensity scales with prompt length:
 $$\PrefillArithmeticIntensity\approx \frac{2 \cdot \PromptLength\cdot \HiddenDimension^2}{2 \cdot \HiddenDimension^2} = \PromptLength\quad \left[\frac{\text{FLOPs}}{\text{byte of weights loaded}}\right]$$
-A `{python} PrefillIntensity.prompt_str`-token prompt therefore performs about `{python} PrefillIntensity.intensity_str` FLOPs per byte of FP16 weights, well past an H100's FP16 ridge. Under this weight-traffic-only approximation, increasing $\PromptLength$ beyond the accelerator's ridge point moves the projection's roofline ceiling to the compute limit. With a cached prefix, only the uncached suffix contributes rows to a fresh projection. When few rows share the weight read, memory bandwidth can set the floor even for a request with a long total context. Attention, kernel efficiency, and communication also affect observed prefill time.
+A `{python} PrefillIntensity.prompt_str`-token prompt therefore performs about `{python} PrefillIntensity.intensity_str` FLOPs per byte of FP16 weights, well past an H100's FP16 ridge of about `{python} PrefillIntensity.ridge_str` FLOPs per byte. Under this weight-traffic-only approximation, increasing $\PromptLength$ beyond the accelerator's ridge point moves the projection's roofline ceiling to the compute limit. With a cached prefix, only the uncached suffix contributes rows to a fresh projection. When few rows share the weight read, memory bandwidth can set the floor even for a request with a long total context. Attention, kernel efficiency, and communication also affect observed prefill time.
 
 ::: {.column-margin .margin-pointer}
 ↩ The ridge point that separates compute-bound from bandwidth-bound execution is established in @sec-compute-roofline.
 :::
 
-In contrast, the subsequent decode phase\index{Decode phase!memory bandwidth bottleneck} generates a single token per sequence sequentially, so the GEMM's row dimension is the number of sequences decoding together, not the prompt length. At batch one the intensity is about 1 FLOP per byte of FP16 weights. At the decode batch sizes this chapter considers, from tens of sequences up to the knee near `{python} BatchingEfficiency.bec_llm_knee_str` in napkin math \ref{nbk-inference-batching-efficiency-curve}, the arithmetic intensity $\DecodeArithmeticIntensity\approx \DecodeBatchSize$ stays below the ridge point. This places the weight projections in a memory-bandwidth-bound regime under this approximation. Each decode iteration streams the active weights from HBM and reuses them across the batch, so the cost of each generated token falls as the batch grows until KV-cache capacity stops further admission, which is why batch size is the decode phase's control knob. The approximation omits KV-cache reads, which grow with every sequence's context, so larger batches and longer contexts add bytes to every step and hold decode on the bandwidth slope short of the ridge.
+The decode phase, in contrast, \index{Decode phase!memory bandwidth bottleneck}generates one token per sequence at each step, so the GEMM's row dimension is the number of sequences decoding together, not the prompt length. At batch one the intensity is about 1 FLOP per byte of FP16 weights. At the decode batch sizes this chapter considers, from tens of sequences up to the knee near `{python} BatchingEfficiency.bec_llm_knee_str` in napkin math \ref{nbk-inference-batching-efficiency-curve}, the arithmetic intensity $\DecodeArithmeticIntensity\approx \DecodeBatchSize$ stays below the ridge point. This places the weight projections in a memory-bandwidth-bound regime under this approximation. Each decode iteration streams the active weights from HBM and reuses them across the batch, so the cost of each generated token falls as the batch grows until KV-cache capacity stops further admission, which is why batch size is the decode phase's control knob. The approximation omits KV-cache reads, which grow with every sequence's context, so larger batches and longer contexts add bytes to every step and hold decode on the bandwidth slope short of the ridge.
 
 ::: {.column-margin}
 ![](images/svg/inference_decode_roofline.svg){width="100%" fig-alt="A roofline silhouette: a blue memory-bandwidth-bound slope rising to a dashed ridge, then an orange compute-bound ceiling. A blue dot labeled decode sits low on the slope, well left of the ridge; an orange dot labeled prefill sits on the compute ceiling past the ridge."}
@@ -5058,7 +5061,7 @@ In each iteration, the scheduler constructs a hybrid batch combining active deco
 
 $$\DecodeBatchSize+ \sum_{\PrefillRequestIndex \in \ActivePrefillRequestSet} \PrefillAllocatedTokenCount_{\PrefillRequestIndex} \le \IterationTokenBudget$$ {#eq-chunked-prefill-budget}
 
-where $\DecodeBatchSize$ is the number of active decode tokens and $\PrefillAllocatedTokenCount_{\PrefillRequestIndex}$ is the number of prompt tokens allocated to waiting prefill request $\PrefillRequestIndex$, so every term counts tokens. The simplified loop assumes admission control reserves sufficient KV-cache capacity and a future decode slot for each admitted request, keeping the decode count within the iteration budget even after prefills are promoted. Each waiting request contributes at most one chunk per iteration, with its committed prompt offset unchanged until execution completes. @Algo-chunked-prefill-scheduler formalizes this iteration-level hybrid scheduling loop.
+where $\DecodeBatchSize$ is the number of active decode tokens and $\PrefillAllocatedTokenCount_{\PrefillRequestIndex}$ is the number of prompt tokens allocated to waiting prefill request $\PrefillRequestIndex$, so every term counts tokens. Because prefill is limited mainly by compute and decode mainly by memory bandwidth, a hybrid batch can also keep both resources busier, although the gain shrinks when the two phases contend for the same one. The simplified loop assumes admission control reserves sufficient KV-cache capacity and a future decode slot for each admitted request, keeping the decode count within the iteration budget even after prefills are promoted. Each waiting request contributes at most one chunk per iteration, with its committed prompt offset unchanged until execution completes. @Algo-chunked-prefill-scheduler formalizes this iteration-level hybrid scheduling loop.
 
 ```pseudocode
 #| label: algo-chunked-prefill-scheduler
@@ -5095,11 +5098,11 @@ where $\DecodeBatchSize$ is the number of active decode tokens and $\PrefillAllo
 \end{algorithm}
 ```
 
-The priority order inside @algo-chunked-prefill-scheduler is a deliberate latency trade-off. The scheduler reserves $\DecodeBatchSize$ tokens for active decode requests first and gives waiting prefill chunks only the leftover budget $\IterationTokenBudget - \DecodeBatchSize$, each capped at $\PrefillChunkSize$. This ordering keeps active streams' TBT bounded, but prefill progress slows and TTFT stretches whenever active decode concurrency approaches $\IterationTokenBudget$.
+The priority order inside @algo-chunked-prefill-scheduler is a deliberate latency trade-off. The scheduler reserves $\DecodeBatchSize$ tokens for active decode requests first and gives waiting prefill chunks only the leftover budget $\IterationTokenBudget - \DecodeBatchSize$, each capped at $\PrefillChunkSize$. This ordering advances every active stream in each iteration and limits the prefill work that can lengthen its token gap, but prefill progress slows and TTFT stretches whenever active decode concurrency approaches $\IterationTokenBudget$.
 
 #### Weight-loading amortization via decode piggybacking {#sec-inference-chunked-prefill-piggybacking}
 
-Executing prefill and decode tokens together in shared projection operations amortizes weight loading across both phases, an effect termed **decode piggybacking**\index{Decode piggybacking!definition}\index{Decode piggybacking!weight loading amortization}. Alternating separate prefill and decode operations limits scheduling interference but does not by itself establish this weight reuse.
+Executing prefill and decode tokens together in shared projection operations amortizes weight loading across both phases, an effect termed **decode piggybacking**\index{Decode piggybacking!definition}\index{Decode piggybacking!weight loading amortization} in SARATHI [@agrawal2023sarathi]. Alternating separate prefill and decode operations limits scheduling interference but does not by itself establish this weight reuse.
 
 In a small-batch isolated decode step, streaming the model parameters ($\WeightMemory$ bytes) from HBM to registers achieves low arithmetic intensity\index{Arithmetic intensity!decode phase} because only $\DecodeBatchSize$ tokens share the weight reads. Memory bandwidth then limits how much work the compute units can sustain, leaving arithmetic capacity available for a larger shared projection.
 
@@ -5157,7 +5160,7 @@ class ChunkedPrefillIterations:
 
 Even with chunked prefill, every hybrid step still forces active decode streams to wait while prompt chunks execute on the same GPU, and a single worker pool must compromise between prefill's compute-heavy parallelism and decode's bandwidth- and capacity-heavy layout. Disaggregation removes that compromise by giving each phase its own hardware pool, while the KV-cache sizing of @sec-inference-scale-kv-cache-wall sets the price of separating them. The cache that prefill builds is the exact payload that the network must hand off to the decode pool.
 
-Disaggregation partitions the serving pipeline into specialized physical tiers (@fig-disaggregated-serving). In the illustrated long-prompt, small-decode-batch regime, the compute-bound prefill pool and the bandwidth-bound decode pool are joined by a remote direct memory access (RDMA) KV-cache transfer [@zhong2024distserve]. This keeps the phases from competing on one accelerator and permits independent parallelism and capacity plans. The phase asymmetry tells each pool what to buy. The prefill pool wants arithmetic throughput for its compute-bound GEMMs, while the decode pool wants memory bandwidth and capacity for weight streaming and KV cache, which also makes it the natural home for aggressive weight quantization. The transfer and queueing at each pool still add to request latency, and other batch or context sizes can change which resources bind.
+Disaggregation partitions the serving pipeline into specialized physical tiers (@fig-disaggregated-serving). In the illustrated long-prompt, small-decode-batch regime, the compute-bound prefill pool and the bandwidth-bound decode pool are separated [@zhong2024distserve] and joined by a remote direct memory access (RDMA) KV-cache transfer. This keeps the phases from competing on one accelerator and permits independent parallelism and capacity plans. The phase asymmetry tells each pool what to buy. The prefill pool wants arithmetic throughput for its compute-bound GEMMs, while the decode pool wants memory bandwidth and capacity for weight streaming and KV cache, which also makes it the natural home for aggressive weight quantization. Quantizing the decode pool alone, however, gives the two pools different model states, so output quality must be validated for the pair. The transfer and queueing at each pool still add to request latency, and other batch or context sizes can change which resources bind.
 
 ::: {#fig-disaggregated-serving fig-env="figure" fig-pos="htb" fig-cap="**Disaggregated Serving Architecture**: A long-prompt, small-decode-batch regime separates compute-bound prefill instances from memory-bandwidth-bound decode instances, mediated by RDMA KV-cache transfer. Because prefill sets time to first token and decode sets time per output token, each pool is sized for its own token rate. Other batch and context sizes can change the binding resources." fig-alt="Left to right: a prompt enters a prefill pool labeled compute-bound, sets TTFT, and sized for prompt tokens per second. Each of its three workers, Prefill 0 to 2, shows its work as two wide solid blocks, each a whole-prompt pass. An amber arrow carrying four small KV-cache page tiles, labeled KV cache transfer (RDMA), crosses to a decode pool labeled bandwidth-bound, sets TPOT, and sized for output tokens per second. Each of its three workers, Decode 0 to 2, shows its work as a row of eight narrow cells, each a one-token decode step. The decode pool emits a token stream. A key below names the wide block a whole-prompt pass and the narrow cell a one-token decode step."}
 ![](images/svg/disaggregated-serving.svg)
@@ -5454,7 +5457,7 @@ The disaggregation decision therefore depends on a quantitative contract, not on
 
 $$\KvCacheHandoffTime= \MessageStartupLatency+ \frac{\KvCacheMemory}{\LinkBandwidth},$$ {#eq-prefill-decode-handoff}
 
-where $\MessageStartupLatency$ includes transfer setup and queueing for the operating point being evaluated; it is not a fixed network latency once load changes. The payload term sets the scale. A 128K-token request on the GQA model of napkin math \ref{nbk-inference-kv-cache-capacity-estimator} carries tens of gigabytes of KV state, so moving it over a single `{python} InferenceSetup.nvlink_h100_per_dir_gb_per_s_str` NVLink direction takes on the order of a hundred milliseconds, and an inter-node link takes longer still. Spreading the transfer across a tensor-parallel group divides that time only when each device has its own path to its counterpart in the decode pool. Because $\KvCacheMemory$ grows linearly with prompt length, the long prompts that make disaggregation attractive are also the prompts whose handoff costs most, and that cost lands on TTFT whenever first-token delivery waits for the handoff, or on the next token gap otherwise.
+where $\MessageStartupLatency$ includes transfer setup and queueing for the operating point being evaluated; it is not a fixed network latency once load changes. The payload term sets the scale. A 128K-token request on the GQA model of napkin math \ref{nbk-inference-kv-cache-capacity-estimator} carries tens of gigabytes of KV state, so moving it over a single `{python} InferenceSetup.nvlink_h100_per_dir_gb_per_s_str` NVLink direction takes on the order of a hundred milliseconds, and an inter-node link takes longer still. Spreading the transfer across a tensor-parallel group divides that time only when each device has its own path to its counterpart in the decode pool. Because $\KvCacheMemory$ grows linearly with prompt length, the long prompts that make disaggregation attractive are also the prompts whose handoff costs most, and that cost lands on TTFT whenever first-token delivery waits for the handoff, or on the next token gap otherwise. Sending each layer's keys and values while prefill computes later layers can hide part of the transfer, so that only the portion outlasting prefill delays the request.
 
 @Eq-prefill-decode-handoff therefore makes placement part of the service contract. The prefill pool must sustain the admitted prompt-token rate, the decode pool must sustain the admitted output-token rate, and both pools need headroom for the request-length distribution. Disaggregation justifies its KV-cache transfer cost only when eliminating phase interference and balancing the two pools raises SLO goodput. Otherwise, colocated chunked prefill avoids the additional handoff and pool coordination.
 
@@ -5520,7 +5523,7 @@ Chunking spreads the prompt over at least `{python} SelfCheckPrefillDecode.prefi
 A team splits prefill and decode into separate pools. Each `{python} SelfCheckPrefillDecode.context_k_value_str`K-token prompt leaves about `{python} SelfCheckPrefillDecode.handoff_str` GB of KV state to move over a `{python} InferenceSetup.nvlink_h100_per_dir_gb_per_s_str` link. What per-request cost does the split add?
 
 ::: {.answer}
-A KV handoff: startup latency plus `{python} SelfCheckPrefillDecode.handoff_transfer_time_math` s, about `{python} SelfCheckPrefillDecode.transfer_str` ms of transfer, charged to TTFT when the first token waits for it. The split pays only if removing interference raises SLO goodput. Check that you charged the transfer to TTFT.
+A KV handoff: startup latency plus `{python} SelfCheckPrefillDecode.handoff_transfer_time_math` s, about `{python} SelfCheckPrefillDecode.transfer_str` ms of transfer, charged to TTFT when the first token waits for it. The split pays only if removing interference raises SLO goodput. Check that you priced moving the KV state, not only the extra pool.
 
 *Learning Objective*: Estimate the KV handoff cost that disaggregation must repay.
 :::
@@ -5588,7 +5591,7 @@ class HardwareSetupSharding:
 *INT4 turns a `{python} HardwareSetupSharding.minimum_word_str`-GPU model into a `{python} HardwareSetupSharding.int4_word_str`-GPU candidate.*
 :::
 
-Keeping a 70B model's `{python} InferenceSetup.llama70b_fp16_gb_str` of FP16 weights intact forces every replica across at least `{python} HardwareSetupSharding.minimum_word_str` `{python} InferenceSetup.h100_mem_gb_str` GPUs and makes every decode step wait on streaming `{python} InferenceSetup.llama70b_fp16_gb_str` from HBM. Weight quantization for serving is therefore a bottleneck-selection decision: reducing precision turns that `{python} InferenceSetup.llama70b_fp16_gb_str` FP16 weight payload into a `{python} InferenceSetup.llama70b_int4_gb_str` INT4 payload, allowing a model that previously required multiple GPUs to fit on one. The choice of quantization method then depends on the binding resource and the permitted quality loss (perspective \ref{psp-inference-quantization-serving-constraint}). The ideal payload reduction is `{python} HardwareSetupSharding.payload_mult_str`, although metadata, runtime buffers, and KV state still enter the deployment's memory budget. Because neither quality loss nor speedup is fixed by nominal bit width, both must be measured for the deployed representation and workload.
+Keeping a 70B model's `{python} InferenceSetup.llama70b_fp16_gb_str` of FP16 weights intact forces every replica across at least `{python} HardwareSetupSharding.minimum_word_str` `{python} InferenceSetup.h100_mem_gb_str` GPUs and makes every decode step wait on streaming `{python} InferenceSetup.llama70b_fp16_gb_str` from HBM. Quantizing the weights from FP16 to INT4 reduces the payload from `{python} InferenceSetup.llama70b_fp16_gb_str` to `{python} InferenceSetup.llama70b_int4_gb_str`, allowing a model that previously required multiple GPUs to fit on one. The choice of quantization method depends on the limiting resource and the permitted quality loss (perspective \ref{psp-inference-quantization-serving-constraint}). The ideal payload reduction is `{python} HardwareSetupSharding.payload_mult_str`, although metadata, runtime buffers, and KV state still enter the deployment's memory budget. Because neither quality loss nor speedup is fixed by nominal bit width, both must be measured for the deployed representation and workload.
 
 ::: {#psp-inference-quantization-serving-constraint .callout-perspective title="Quantization as a serving constraint"}
 
@@ -5596,7 +5599,7 @@ In serving systems, quantization changes the binding resource as well as the mod
 
 :::
 
-Once the binding resource is identified, operational constraints further narrow the choice of quantization method: a deployment team may need post-training quantization without the original training corpus, quality must be preserved across diverse inputs, and hardware deployment targets vary from data center GPUs to edge accelerators. Lack of the original corpus does not imply data-free calibration; the methods that follow may still require representative deployment inputs. Production inference therefore starts from a decision model rather than from the methods. @Tbl-serving-quantization-decision-model ties each method family to the serving constraint it relaxes; what changes for each when it is deployed is its calibration cost, kernel path, and the evaluation a serving team must run. Method names such as W4A16 and W8A8 give the bit widths of the weights (W) and of the activations (A).
+Once the limiting resource is identified, operational constraints further narrow the choice of quantization method: a deployment team may need post-training quantization without the original training corpus, quality must be preserved across diverse inputs, and hardware deployment targets vary from data center GPUs to edge accelerators. Lack of the original corpus does not imply data-free calibration; the methods that follow may still require representative deployment inputs. Production inference therefore starts from a decision model rather than from the methods. @Tbl-serving-quantization-decision-model ties each method family to the serving constraint it relaxes. In deployment, the families also differ in their calibration cost, their kernel path, and the evaluation a serving team must run. Method names such as W4A16 and W8A8 give the bit widths of the weights (W) and of the activations (A).
 
 | **Binding serving constraint** | **Representation change**                       | **Method family**       | **Risk to test before rollout**             |
 |:-------------------------------|:------------------------------------------------|:------------------------|:--------------------------------------------|
@@ -5771,7 +5774,7 @@ Quantizing only the weights (W8A16 or W4A16) cuts weight traffic during decode b
 
 : **W8A8 SmoothQuant vs. Weight-Only Quantization**: Ceilings derived from bytes per weight and the H100's INT8-to-FP16 peak ratio, not measured speedups. Both schemes halve weight bytes, so both can at most halve weight traffic in bandwidth-bound decode. Only W8A8 moves prefill onto INT8 Tensor Cores. Realized gains and quality loss depend on kernels, calibration, and the request mix. {#tbl-smoothquant-w8a8}
 
-The distinction is which ceiling binds. Among these configurations, W8A8 enables INT8 matrix multiplication, with the illustrated `{python} W8A8Ceilings.int8_ratio_mult_str` peak ratio providing a compute ceiling rather than a measured prefill speedup. Both quantized schemes halve the weight payload. If weight reads dominate decode, activation quantization does not further reduce that traffic, although it can change other memory and compute costs. Quantization and dequantization also add work. The end-to-end benefit therefore depends on the prompt/output mix, batch sizes, and measured execution path.
+The distinction is which ceiling limits each phase. Among these configurations, W8A8 enables INT8 matrix multiplication, with the illustrated `{python} W8A8Ceilings.int8_ratio_mult_str` peak ratio providing a compute ceiling rather than a measured prefill speedup. Both quantized schemes halve the weight payload. If weight reads dominate decode, activation quantization does not further reduce that traffic, although it can change other memory and compute costs. Quantization and dequantization also add work. The end-to-end benefit therefore depends on the prompt/output mix, batch sizes, and measured execution path.
 
 Hardware and software support decide which of these savings reach the serving workload\index{Quantization!hardware-software co-design}, because the arithmetic format and the resident storage format need not be identical. A common INT4 weight-only kernel reads packed weights and dequantizes them to FP16 on chip during the GEMM, so it cuts weight capacity and read traffic\index{Quantization!weight-only} without any INT4 arithmetic. For batch-one decode dominated by weight reads, throughput then scales roughly as memory bandwidth divided by the model's weight bytes, omitting KV-cache traffic and execution overhead. Leaving the arithmetic in FP16 costs little in that regime because arithmetic is not the limiting term. In the ideal memory-bound case, `{python} HardwareSetupSharding.int4_bits_str`-bit weights cut weight traffic by `{python} HardwareSetupSharding.payload_mult_str`, although realized decode throughput depends on kernel support, dequantization overhead, KV-cache precision, batch shape, and whether HBM bandwidth is truly the bottleneck.
 
@@ -5946,7 +5949,7 @@ Quantizing activations as well as weights moves the arithmetic onto INT8 units, 
 
 ## Model Sharding for Inference {#sec-inference-scale-model-sharding-inference-82b3}
 
-When a deployment must retain a 70B model's `{python} InferenceSetup.llama70b_fp16_gb_str` of FP16 weights in accelerator memory, or when a 175B model's `{python} QuantizedServingCapacity.gpt3_int4_gb_str` INT4 weight payload still exceeds a single `{python} InferenceSetup.h100_mem_gb_str` GPU, no single accelerator can hold the replica. Where quantization shrinks the representation, sharding keeps it intact and divides it across multiple GPUs that execute together as one logical replica. The resulting design adapts tensor and pipeline parallelism from training, but must evaluate their communication and scheduling costs against per-request inference deadlines.
+A 70B model's `{python} InferenceSetup.llama70b_fp16_gb_str` of FP16 weights and a 175B model's `{python} QuantizedServingCapacity.gpt3_int4_gb_str` INT4 weight payload each exceed a single `{python} InferenceSetup.h100_mem_gb_str` GPU. A deployment that must keep either resident on such devices cannot hold the replica on one of them. Where quantization shrinks the representation, sharding keeps it intact and divides it across multiple GPUs that execute together as one logical replica. The resulting design adapts tensor and pipeline parallelism from training, but must evaluate their communication and scheduling costs against per-request inference deadlines.
 
 ### Memory and latency triggers for model sharding {#sec-inference-scale-sharding-becomes-necessary-81d4}
 
@@ -5976,10 +5979,10 @@ Splitting every linear projection independently across GPUs would force an AllRe
 ↩ Column-row tensor partitioning and its two AllReduce operations per transformer block are established in @sec-distributed-training-systems-systems-tensor-parallelism-d76e.
 :::
 
-The attention computation partitions across heads, so with $\AttentionHeadCount$ heads and tensor-parallel degree $\TensorParallelDegree$ each device computes attention for $\AttentionHeadCount/\TensorParallelDegree$ of them when the head count divides evenly. The KV cache is sharded\index{KV cache!tensor parallel sharding} with the heads, so each device stores cache only for its own heads. A multi-head attention layout spreads many KV heads across the group, while grouped-query attention with `{python} KVCacheCalc.gqa_heads_word_str` KV heads leaves `{python} PrecisionDividend.per_device_word_str` per device in an `{python} PrecisionDividend.degree_word_str`-way group.
+The attention computation partitions across heads, so with $\AttentionHeadCount$ heads and tensor-parallel degree $\TensorParallelDegree$ each device computes attention for $\AttentionHeadCount/\TensorParallelDegree$ of them when the head count divides evenly. \index{KV cache!tensor parallel sharding}Grouped-query attention with `{python} KVCacheCalc.gqa_heads_word_str` KV heads leaves `{python} PrecisionDividend.per_device_word_str` per device in an `{python} PrecisionDividend.degree_word_str`-way group. If the tensor-parallel degree exceeds the number of KV heads, implementations commonly replicate KV heads across devices, so a wider split no longer shrinks the cache on each device.
 
 ```
-8-way tensor parallelism, `{python} KVCacheCalc.heads_str` KV heads (MHA):
+8-way tensor parallelism, 64 KV heads (MHA baseline):
 Device 0: KV cache for heads 0-7
 Device 1: KV cache for heads 8-15
 ...
@@ -5992,7 +5995,7 @@ Each device applies its shard of the attention output projection to its local he
 
 $$\TensorParallelLayerTime= \frac{\IronLawComputeTime}{\TensorParallelDegree} + 2 \times \AllReduceCompletionTime(\CollectivePayloadSize)$$ {#eq-tensor-parallel-time}
 
-@Eq-tensor-parallel-time is the per-layer instance of @eq-parallel-time. Here $\IronLawComputeTime$ is now the sequential compute time of one layer, and $\CollectivePayloadSize$ is the full activation payload each rank contributes to each AllReduce, priced by the ring cost model of @sec-communication-collective-operations-collective-operations-ring-allreduce-ffce. Compute divides ideally across ranks, but the reduced activation keeps its full shape, (tokens in the step) $\times$ (hidden width) $\times$ (bytes per element), and the factor of 2 counts the attention and feed-forward collectives (example \ref{exmp-inference-tensor-parallelism-llama-70b}). When a model spans multiple nodes without high-bandwidth NVLink across every rank, those two per-layer collectives become prohibitively expensive, motivating inter-layer pipeline partitioning instead. Even inside one NVLink node, they hold the speedup below the tensor-parallel degree by an amount that depends on how much compute each layer performs.
+@Eq-tensor-parallel-time is the per-layer instance of @eq-parallel-time. Here $\IronLawComputeTime$ is now the sequential compute time of one layer, and $\CollectivePayloadSize$ is the full activation payload each rank contributes to each AllReduce, priced by the ring cost model (@sec-communication-collective-operations-collective-operations-ring-allreduce-ffce). Compute divides ideally across ranks, but the reduced activation keeps its full shape, (tokens in the step) $\times$ (hidden width) $\times$ (bytes per element), and the factor of 2 counts the attention and feed-forward collectives (example \ref{exmp-inference-tensor-parallelism-llama-70b}). When a model spans multiple nodes without high-bandwidth NVLink across every rank, those two per-layer collectives become prohibitively expensive, motivating inter-layer pipeline partitioning instead. Even inside one NVLink node, they hold the speedup below the tensor-parallel degree by an amount that depends on how much compute each layer performs.
 
 ::: {.column-margin .margin-pointer}
 ↩ Hiding tensor-parallel collectives behind compute on one node, and what that overlap can and cannot recover, is established in @sec-performance-engineering-overlap.
@@ -6394,7 +6397,7 @@ The decision starts with capacity feasibility and then compares latency and thro
 
 ### Expert parallelism for MoE models {#sec-inference-scale-expert-parallelism-moe-models-55f6}
 
-An MoE model activates only a small fraction of its parameters per token, yet replicating the entire expert pool on every GPU quickly exhausts device memory.[^fn-moe-expert-serving] Mixture-of-experts (MoE)\index{MoE!mixture-of-experts architecture} models such as DeepSeek-V3 [@deepseek2025v3] and Mixtral [@jiang2024mixtral] replace each feed-forward network with parallel expert sub-networks and a lightweight router that selects a few experts per token, growing parameter capacity without proportionally growing expert arithmetic per token. Routing, shared layers, and communication still add work. Expert parallelism\index{Expert parallelism} places different experts on different GPUs to distribute their storage and execution when the model and workload exceed a single device.
+A mixture-of-experts (MoE) model activates only a small fraction of its parameters per token, yet replicating the entire expert pool on every GPU quickly exhausts device memory.[^fn-moe-expert-serving] MoE\index{MoE!mixture-of-experts architecture} models such as DeepSeek-V3 [@deepseek2025v3] and Mixtral [@jiang2024mixtral] replace some or all feed-forward networks with parallel expert sub-networks and a lightweight router that selects a few experts per token, growing parameter capacity without proportionally growing expert arithmetic per token. Routing, shared layers, and communication still add work. Expert parallelism\index{Expert parallelism} places different experts on different GPUs to distribute their storage and execution when the model and workload exceed a single device.
 
 #### MoE economics and capacity planning {#sec-inference-scale-moe-economics}
 
@@ -6469,7 +6472,7 @@ class MoEEconomics:
 
 [^fn-moe-expert-serving]: **MoE (mixture-of-experts) serving trade-off**\index{MoE!serving}: Only a subset of experts activates per token (`{python} MoEEconomics.mixtral_active_experts_str` of `{python} MoEEconomics.mixtral_experts_str` in Mixtral, `{python} MoEEconomics.deepseek_active_experts_str` of `{python} MoEEconomics.deepseek_experts_str` routed experts in DeepSeek-V3). Keeping all weights accelerator-resident gives a total-to-active weight ratio of roughly `{python} MoEEconomics.mixtral_resident_mult_str` (Mixtral) to `{python} MoEEconomics.deepseek_resident_mult_str` (DeepSeek-V3). Expert parallelism distributes that storage while adding token-routing communication; offloading is an alternative that trades resident capacity for weight transfers.
 
-The following comparison isolates weight-related costs at batch size 1. Streaming all weights of a dense 400B FP16 model moves `{python} MoEEconomics.dense_mem_gb_str` per step. Counting only DeepSeek-V3's `{python} MoEEconomics.moe_active_params_str` active parameters gives approximately `{python} MoEEconomics.moe_decode_gb_str` in FP16, a `{python} MoEEconomics.bw_ratio_mult_str` reduction in weight bytes per token. The proportional estimate of weight-related arithmetic is `{python} MoEEconomics.compute_ratio_mult_str` lower. These are payload and arithmetic comparisons, not equivalent-quality model comparisons or measured speedups; cache traffic, expert placement, routing, and communication affect realized latency.
+The following comparison isolates weight-related costs at batch size 1. Streaming all weights of a dense 400B FP16 model moves `{python} MoEEconomics.dense_mem_gb_str` per step. Counting only DeepSeek-V3's `{python} MoEEconomics.moe_active_params_str` active parameters gives approximately `{python} MoEEconomics.moe_decode_gb_str` in FP16, a `{python} MoEEconomics.bw_ratio_mult_str` reduction in weight bytes per token. The proportional estimate of weight-related arithmetic is `{python} MoEEconomics.compute_ratio_mult_str` lower. These are payload and arithmetic comparisons, not equivalent-quality model comparisons or measured speedups; cache traffic, expert placement, routing, and communication affect realized latency. In a larger batch, the saving depends on how many distinct experts the tokens select. When their selections differ, a step reads more of the expert weights, and each expert's weights serve only the tokens that selected it.
 
 ::: {.column-margin}
 ![](images/svg/vol2_inference_margin_002.svg){width="100%" fig-alt="Linear memory ladder comparing MoE resident weights at `{python} MoEEconomics.moe_mem_gb_str`, dense weights at `{python} MoEEconomics.dense_mem_gb_str` (all resident and all read per step), and MoE active weights read per token at `{python} MoEEconomics.moe_decode_gb_str`. A bracket between the dense and MoE active bars marks the `{python} MoEEconomics.bw_ratio_str` times reduction."}
@@ -6569,7 +6572,7 @@ This comparison uses a conservative decimal budget of `{python} MoECapacityPlan.
 
 #### Expert parallelism and load balancing {#sec-inference-scale-moe-parallelism}
 
-Expert parallelism carries over from training unchanged in mechanism. Each GPU holds a subset of experts, and each token travels to the devices holding the experts its gate selects. What changes in serving is who pays for imbalance, because an overloaded expert now delays live requests rather than a training step. In an MoE layer, a gating network selects $\RoutedExpertCount$ of the $\ExpertCount$ experts for each token and sums their outputs weighted by its gate probabilities. An even expert placement assigns each device $\ExpertCount/\DeviceCount$ experts, where $\DeviceCount$ is the number of expert-parallel devices, and each token then makes the round trip of @fig-moe-all-to-all-routing. One AllToAll dispatches its representation to the ranks hosting its experts, and a second returns their outputs for the weighted sum.
+Expert parallelism carries over from training unchanged in mechanism. Each GPU holds a subset of experts, and each token travels to the devices holding the experts its gate selects. What changes in serving is who pays for imbalance, because an overloaded expert now delays live requests rather than a training step. In an MoE layer, a gating network selects $\RoutedExpertCount$ of the $\ExpertCount$ experts for each token and sums their outputs weighted by its gate probabilities. An even expert placement assigns each device $\ExpertCount/\DeviceCount$ experts, where $\DeviceCount$ is the number of expert-parallel devices, and each token then makes the round trip of @fig-moe-all-to-all-routing in @sec-distributed-training-systems-systems-expert-parallelism-mixture-experts-bc45. One AllToAll dispatches its representation to the ranks hosting its experts, and a second returns their outputs for the weighted sum.
 
 ```{python}
 #| echo: false
@@ -6635,7 +6638,7 @@ class Mixtral8x7BSpec:
 
 :::
 
-The communication pattern differs from tensor parallelism. AllReduce delivers one combined result to every device, so per-link traffic is fixed by the message size. Expert parallelism uses AllToAll\index{AllToAll!expert parallelism} to deliver different routed tokens to different devices, so link and receiver load depend on the router's choices, and the host of a popular expert becomes an incast point whose completion time the other hosts wait on (@sec-collective-communication-moe-dynamic-routing). Balancing the number of stored experts does not balance token traffic.
+The communication pattern differs from tensor parallelism. AllReduce delivers one combined result to every device. For a fixed collective schedule, placement, and network route, the message size determines the traffic on each link. Expert parallelism uses AllToAll\index{AllToAll!expert parallelism} to deliver different routed tokens to different devices, so link and receiver load depend on the router's choices, and the host of a popular expert becomes an incast point whose completion time the other hosts wait on (@sec-collective-communication-moe-dynamic-routing). Balancing the number of stored experts does not balance token traffic.
 
 Serving inherits training's balance controls without their guarantees. The auxiliary balancing loss\index{Auxiliary loss} shapes routing on training data, not on future traffic. The expert capacity factor\index{Capacity factor} caps accepted tokens per expert (1.25$\times$ is an illustrative setting), leaving the server to decide what happens to the excess. Dropping or rerouting it changes the model computation and needs quality validation, while expert buffering\index{Expert buffering} retains it at the cost of latency and queue capacity.
 
@@ -6645,7 +6648,7 @@ Serving inherits training's balance controls without their guarantees. The auxil
 
 #### Routing failure modes {#sec-inference-scale-moe-routing-failures}
 
-Router behavior affects both system performance and model quality. Expert collapse\index{Expert collapse!routing failure} during training concentrates traffic on a few experts, and at serving time a shifted input distribution can create hotspots without any change to the stored model. Token dropping\index{Token dropping!capacity factor overflow} under a capacity limit makes the computation differ from the uncapped model, so its quality impact must be evaluated together with any throughput gain. Because routing selects experts dynamically, the routing pattern becomes a systems workload rather than only a model-internal choice.
+Router behavior affects both system performance and model quality. Expert collapse\index{Expert collapse!routing failure} during training concentrates traffic on a few experts, and at serving time a shifted input distribution can create hotspots without any change to the stored model. \index{Token dropping!capacity factor overflow}Because routing selects experts dynamically, the routing pattern becomes a systems workload rather than only a model-internal choice.
 
 Expert parallelism couples state placement to input-dependent access. Embedding-heavy recommendation models face a related problem: entity popularity determines which stored vectors receive traffic. Their sharding strategy must therefore balance storage and lookup load, just as expert placement must account for both resident weights and routed tokens.
 
@@ -6653,7 +6656,7 @@ Expert parallelism couples state placement to input-dependent access. Embedding-
 
 Production recommendation models carry multi-terabyte embedding tables\index{Embedding table!recommendation scale} that cannot fit on any single server and would stall every ranking query if fetched over thousands of serial network hops. Meta's DLRM reference architecture applies model parallelism to those tables while scaling dense layers separately [@naumov2019deep], and serving inherits the row-wise, column-wise, and hybrid layouts that training uses to shard them (@sec-distributed-training-systems-systems-parameter-servers-embedding-sharding-8821).
 
-What changes at serving time is the constraint the layout answers to. Training shards tables for sparse update throughput, while serving must finish every lookup within a per-request deadline\index{Embedding sharding!lookup deadline}. Popularity skew concentrates lookups on the shards that own hot keys\index{Embedding sharding!hot keys}, and under a latency SLO the slowest of those shards sets the tail of every request that touches it. Serving layouts therefore replicate or column-partition hot entries even at extra storage cost, keep the cold tail row-sharded, and batch lookups by destination shard so that one request does not wait on thousands of sequential round trips.
+What changes at serving time is the constraint the layout answers to. Training shards tables for sparse update throughput, while serving must finish every lookup within a per-request deadline\index{Embedding sharding!lookup deadline}. Popularity skew concentrates lookups on the shards that own hot keys\index{Embedding sharding!hot keys}, and under a latency SLO the slowest of those shards sets the tail of every request that touches it. Serving layouts therefore replicate or column-partition hot entries even at extra storage cost, keep the cold tail row-sharded, and batch lookups by destination shard so that one request does not wait on thousands of sequential round trips. Feature hashing offers another bound on table size by mapping an open-ended set of identifiers into a fixed number of rows, at the cost of collisions that force unrelated entities to share one vector.
 
 ```{python}
 #| echo: false
@@ -6740,7 +6743,7 @@ Illustrative before-and-after assumptions for per-lookup dispatch versus paralle
 
 | **Metric**            |                                 **Without optimization**                                 |         **With optimization**          |
 |:----------------------|:----------------------------------------------------------------------------------------:|:--------------------------------------:|
-| **Dispatch pattern**  | `{python} RecsysLatencyBreakdown.rpc_count_str` Individual RPCs with limited concurrency | One parallel wave; multiple shard RPCs |
+| **Dispatch pattern**  | `{python} RecsysLatencyBreakdown.rpc_count_str` individual RPCs with limited concurrency | One parallel wave; multiple shard RPCs |
 | **Lookup latency**    |                                          50 ms                                           |                  2 ms                  |
 | **Network bandwidth** |                                         10 Gbps                                          |            40 Gbps (burst)             |
 
@@ -6863,55 +6866,6 @@ Every token pays two AllReduces per layer, and decode's small per-layer compute 
 
 Suppose ten model replicas are serving traffic when a request for a 5,000-word document summary arrives. Assigning it to an overloaded replica adds waiting and can increase interference for work already admitted there. The effect depends on admission, batching, and priority policies. Round-robin assignment does not inspect those differences in remaining work. A state-aware router uses memory and queue information to choose a feasible destination, while limiting the cost and staleness of its observations.
 
-::: {#lhs-inference-archetype-b-dlrm-at-scale-tail-at-scale .callout-lighthouse title="Archetype B (DLRM at Scale): The tail at scale"}
-
-```{python}
-#| echo: false
-#| label: archetype-b-tail-at-scale
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ ARCHETYPE B TAIL AT SCALE
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: "The tail at scale" Archetype B lighthouse callout; the P99 target
-# │          is reused in the embedding-heavy recommendation case study.
-# │
-# │ Goal: Show how a platform request rate turns a rare tail event into a
-# │       steady stream of slow requests.
-# │ Show: P99 <= 100 ms; 10^7 QPS; 10^-4 tail events -> 1,000 per second.
-# │ How: ReferenceStats.RecommenderAtScaleProfile P99LatencySlo and PlatformQps;
-# │      the 10^-4 tail probability is a scenario assumption.
-# └─────────────────────────────────────────────────────────────────────────────
-import math
-from mlsysim.fmt import check, fmt_int, fmt_math, fmt_time
-
-class ArchetypeBTailAtScale:
-    """Tail-event rate for Archetype B at platform request rates."""
-
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    profile = ReferenceStats.RecommenderAtScaleProfile
-    p99_slo = profile.P99LatencySlo
-    scenario = Scenarios.RecommenderTailEvents
-    qps = scenario.request_rate.to(count / second).magnitude
-    tail_probability = scenario.event_probability  # rare slow-request event
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    tail_events_per_s = scenario.events_per_second
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(tail_events_per_s >= 100, "Rare tail events should still occur hundreds of times per second")
-    check(p99_slo.to("ms").magnitude > 10, "Prose: end-to-end tail target exceeds ranking budget")
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    p99_slo_ms_str = fmt_time(p99_slo, ms, precision=0, commas=False)
-    p99_slo_math = fmt_math(rf"\text{{p99}} \le {p99_slo.to(ms).magnitude:.0f}\text{{ ms}}")
-    qps_math = fmt_math(rf"10^{{{round(math.log10(qps))}}}")
-    tail_probability_math = fmt_math(rf"10^{{{round(math.log10(tail_probability))}}}")
-    tail_events_per_s_str = fmt_int(round(tail_events_per_s), commas=True)
-```
-
-Archetype B (DLRM at Scale) uses `{python} ArchetypeBTailAtScale.p99_slo_math` as its illustrative latency target. At `{python} ArchetypeBTailAtScale.qps_math` QPS, an event probability of `{python} ArchetypeBTailAtScale.tail_probability_math` implies an expected `{python} ArchetypeBTailAtScale.tail_events_per_s_str` such events per second. This count motivates examining the tail, but does not identify its cause. Two-choice routing can reduce imbalanced queuing delay $\QueueingLatency$; traces must establish whether queueing, inference time $\InferenceLatency$, or another component drives the misses.
-
-:::
-
 Load balancing serves two goals that can conflict: sending each request to the replica that can serve it fastest, and spreading load so that no replica idles or saturates. Because latency-optimal routing can concentrate traffic on fast replicas until they slow down, evaluating a router requires signals for both goals (queue length and estimated remaining work per replica for latency, and utilization spread for balance) alongside the decision overhead of the routing choice itself. All of these signals are judged against completed-request tail latency and admission outcomes rather than balanced request counts.
 
 ### Tail latency under fan-out {#sec-inference-scale-fanout-tail}
@@ -6960,7 +6914,7 @@ class FanoutTailBudget:
     leaf_percentile_str = fmt(leaf_percentile, precision=2)
 ```
 
-Judging routing by completed-request tail latency is hardest when one request must wait on multiple destinations at once. When a serving request fans out to `{python} FanoutTailBudget.leaves_str` backend shards with independent latencies and a common p99 threshold, the assembled response misses that threshold about `{python} FanoutTailBudget.request_slow_pct_str` of the time. Many serving requests are not one call but a set of parallel sub-requests whose results must all return before the response can be assembled. Examples are a ranking query that scores candidates on many shards, a recommendation that looks up embeddings across tables, and a sharded model whose shards must all finish a step. Because the request completes only when its slowest leaf returns, it inherits the tail of every leaf it touches, the way a series system fails when any one component fails. If each of $\SeriesComponentCount$ leaves independently exceeds its own latency threshold with probability $\IndependentEventProbability$, the request exceeds it with probability $1 - (1 - \IndependentEventProbability)^{\SeriesComponentCount}$.
+Judging routing by completed-request tail latency is hardest when one request must wait on multiple destinations at once. When a serving request fans out to `{python} FanoutTailBudget.leaves_str` backend shards with independent latencies and a common p99 threshold, the assembled response misses that threshold about `{python} FanoutTailBudget.request_slow_pct_str` of the time [@dean2013tail]. Many serving requests are not one call but a set of parallel sub-requests whose results must all return before the response can be assembled. Examples are a ranking query that scores candidates on many shards, a recommendation that looks up embeddings across tables, and a sharded model whose shards must all finish a step. Because the request completes only when its slowest leaf returns, it inherits the tail of every leaf it touches, the way a series system fails when any one component fails. If each of $\SeriesComponentCount$ leaves independently exceeds its own latency threshold with probability $\IndependentEventProbability$, the request exceeds it with probability $1 - (1 - \IndependentEventProbability)^{\SeriesComponentCount}$.
 
 Reading the same expression backward turns it into a budgeting rule. To keep the whole request within its p99 target, each of the `{python} FanoutTailBudget.leaves_str` leaves may be slow only about `{python} FanoutTailBudget.leaf_slow_budget_pct_str` of the time, so the leaf target moves from p99 to roughly p`{python} FanoutTailBudget.leaf_percentile_str`. Fan-out width is therefore a tail-latency cost that the service pays per request, and the levers act on different terms. Fewer, larger shards lower $\SeriesComponentCount$. Queue-aware routing and isolation lower $\IndependentEventProbability$ by keeping leaves out of their own queueing tails. A deadline with a partial or default result, as in the search cascade of @sec-inference-scale-google-search-ranking-aab2, caps the damage when a leaf still misses. Hedged requests lower $\IndependentEventProbability$ further at the price of duplicated work. The independence assumption can fail because a shared switch, host, or hot key slows many leaves together, so the measured composed tail is the quantity to budget, not the formula alone.
 
@@ -7028,6 +6982,55 @@ The bound shows that limited probing substantially improves maximum occupancy in
 :::
 
 The mechanism is the suppression of repeated unlucky placement. If $\HighOccupancyBinCount$ of $\ReplicaCount$ bins have occupancy at least $\OccupancyThreshold$, one uniform probe hits that set with probability $\HighOccupancyBinCount/\ReplicaCount$, whereas two independent probes both hit it with probability $(\HighOccupancyBinCount/\ReplicaCount)^2$.
+
+::: {#lhs-inference-archetype-b-dlrm-at-scale-tail-at-scale .callout-lighthouse title="Archetype B (DLRM at Scale): The tail at scale"}
+
+```{python}
+#| echo: false
+#| label: archetype-b-tail-at-scale
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ ARCHETYPE B TAIL AT SCALE
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: "The tail at scale" Archetype B lighthouse callout; the P99 target
+# │          is reused in the embedding-heavy recommendation case study.
+# │
+# │ Goal: Show how a platform request rate turns a rare tail event into a
+# │       steady stream of slow requests.
+# │ Show: P99 <= 100 ms; 10^7 QPS; 10^-4 tail events -> 1,000 per second.
+# │ How: ReferenceStats.RecommenderAtScaleProfile P99LatencySlo and PlatformQps;
+# │      the 10^-4 tail probability is a scenario assumption.
+# └─────────────────────────────────────────────────────────────────────────────
+import math
+from mlsysim.fmt import check, fmt_int, fmt_math, fmt_time
+
+class ArchetypeBTailAtScale:
+    """Tail-event rate for Archetype B at platform request rates."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    profile = ReferenceStats.RecommenderAtScaleProfile
+    p99_slo = profile.P99LatencySlo
+    scenario = Scenarios.RecommenderTailEvents
+    qps = scenario.request_rate.to(count / second).magnitude
+    tail_probability = scenario.event_probability  # rare slow-request event
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    tail_events_per_s = scenario.events_per_second
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(tail_events_per_s >= 100, "Rare tail events should still occur hundreds of times per second")
+    check(p99_slo.to("ms").magnitude > 10, "Prose: end-to-end tail target exceeds ranking budget")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    p99_slo_ms_str = fmt_time(p99_slo, ms, precision=0, commas=False)
+    p99_slo_math = fmt_math(rf"\text{{p99}} \le {p99_slo.to(ms).magnitude:.0f}\text{{ ms}}")
+    qps_math = fmt_math(rf"10^{{{round(math.log10(qps))}}}")
+    tail_probability_math = fmt_math(rf"10^{{{round(math.log10(tail_probability))}}}")
+    tail_events_per_s_str = fmt_int(round(tail_events_per_s), commas=True)
+```
+
+Archetype B (DLRM at Scale) uses `{python} ArchetypeBTailAtScale.p99_slo_math` as its illustrative latency target. At `{python} ArchetypeBTailAtScale.qps_math` QPS, an event probability of `{python} ArchetypeBTailAtScale.tail_probability_math` implies an expected `{python} ArchetypeBTailAtScale.tail_events_per_s_str` such events per second. This count motivates examining the tail, but does not identify its cause. Two-choice routing can reduce imbalanced queuing delay $\QueueingLatency$; traces must establish whether queueing, inference time $\InferenceLatency$, or another component drives the misses.
+
+:::
 
 ### Weighted and adaptive load balancing {#sec-inference-scale-weighted-adaptive-load-balancing-1c03}
 
@@ -7161,7 +7164,7 @@ $$\text{server}(\text{request}) = \operatorname{arg\,min}_{\HashRingServer\in \H
 
 where $\HashRingServerSet$ is the set of servers mapped onto the ring and distance is measured clockwise from the key's hash.
 
-For fixed ring membership, consistent hashing sends the same key to the same server. Membership changes affect only part of the ring, because a server that joins or leaves changes the owner of only the arc of keys next to it. With $\HashRingServerCount = |\HashRingServerSet|$ servers under balanced equal-capacity assignments and uniformly distributed keys, adding a server moves an expected $1/(\HashRingServerCount+1)$ fraction of keys, those in the arc it takes over, while removing one affects its expected $1/\HashRingServerCount$ share. Virtual nodes help smooth uneven ranges, but popular keys can still concentrate traffic even when key counts are balanced. For session-cached LLM serving, affinity increases the chance of reaching reusable state. That benefit must outweigh additional waiting; overload routing, failure, eviction, and remapping can still require repeated prefill. When cached state is user-specific, correct routing alone cannot ensure isolation. The cache client must also associate each returned response with the request that issued it.
+For fixed ring membership, consistent hashing sends the same key to the same server. Membership changes affect only part of the ring, because a server that joins or leaves changes the owner of only the arc of keys next to it. With $\HashRingServerCount = |\HashRingServerSet|$ servers under balanced equal-capacity assignments and uniformly distributed keys, adding a server moves an expected $1/(\HashRingServerCount+1)$ fraction of keys, those in the arc it takes over, while removing one affects its expected $1/\HashRingServerCount$ share. Virtual nodes help smooth uneven ranges, but popular keys can still concentrate traffic even when key counts are balanced. For session-cached LLM serving, affinity increases the chance of reaching reusable state. Affinity pays only when the prefill time it saves exceeds the extra wait at the replica that holds the cached state. Overload routing, failure, eviction, and remapping can still require repeated prefill. When cached state is user-specific, correct routing alone cannot ensure isolation. The cache client must also associate each returned response with the request that issued it.
 
 ::: {#ws-inference-openai-redis-client-bug .callout-war-story title="When cache state crossed users (2023)"}
 
@@ -7185,7 +7188,7 @@ For fixed ring membership, consistent hashing sends the same key to the same ser
 
 Treating individual GPUs inside a sharded model as independent routing targets breaks execution: a tensor-parallel group must run every layer in lockstep across all its ranks, and a pipeline group can admit new requests only at its first stage. A sharded replica is therefore one routing destination even though several devices execute the request. A tensor-parallel group presents one destination whose latency already includes its per-layer collectives (@eq-tensor-parallel-time; @fig-tensor-parallel-split in @sec-distributed-training-systems-systems-tensor-parallelism-d76e). A pipeline group admits requests at its first stage (@fig-pipeline-bubbles), so the router must account for the group's service capacity rather than treat each stage as a replica. In expert-parallel architectures, the gating network (@sec-inference-scale-moe-parallelism) routes tokens across internal expert destinations after the external router has chosen the replica, so expert imbalance and replica imbalance require different controls. The result is a two-tier topology (@fig-shard-group-scaling) in which the external load balancer sees each shard group as one destination and the group's NVLink collectives stay inside it.
 
-::: {#fig-shard-group-scaling fig-env="figure" fig-pos="htb" fig-cap="**Horizontal Scaling with Shard Groups**: The load balancer treats each shard group as a single logical inference server and chooses among groups by round-robin, two-choice, or session-affinity routing. Within a group, `{python} InferenceSetup.node_word_str` GPUs hold the tensor-parallel w`{python} InferenceSetup.node_word_str` shards and join partial results with two NVLink AllReduce operations inside every layer, which the router never sees. Adding ready groups raises aggregate capacity; the group's internal parallelism affects per-request latency." fig-alt="Requests 1, 2, through N feed a violet Load balancer box listing round-robin, two-choice, or session affinity. One arrow per group fans out to Shard group 0, drawn in full detail, and to lighter dashed outlines for Shard groups 1 through N. Shard group 0, labeled one replica, TP = `{python} InferenceSetup.node_size_str`, one node, shows `{python} InferenceSetup.node_word_str` numbered GPU tiles, each attached by a short link to an amber ring labeled NVLink AllReduce every layer; the other groups repeat the same ring in miniature. Beneath group 0 a note reads TP inside the group sets latency, and an arrow beneath the other groups reads add groups: more aggregate throughput."}
+::: {#fig-shard-group-scaling fig-env="figure" fig-pos="htb" fig-cap="**Horizontal Scaling with Shard Groups**: The load balancer treats each shard group as a single logical inference server and chooses among groups by round-robin, two-choice, or session-affinity routing. Within a group, `{python} InferenceSetup.node_word_str` GPUs hold the tensor-parallel weight shards and join partial results with two NVLink AllReduce operations inside every layer, which the router never sees. Adding ready groups raises aggregate capacity; the group's internal parallelism affects per-request latency." fig-alt="Requests 1, 2, through N feed a violet Load balancer box listing round-robin, two-choice, or session affinity. One arrow per group fans out to Shard group 0, drawn in full detail, and to lighter dashed outlines for Shard groups 1 through N. Shard group 0, labeled one replica, TP = `{python} InferenceSetup.node_size_str`, one node, shows `{python} InferenceSetup.node_word_str` numbered GPU tiles, each attached by a short link to an amber ring labeled NVLink AllReduce every layer; the other groups repeat the same ring in miniature. Beneath group 0 a note reads TP inside the group sets latency, and an arrow beneath the other groups reads add groups: more aggregate throughput."}
 ![](images/svg/shard-group-scaling.svg)
 
 <!--
@@ -7511,7 +7514,7 @@ class SelfCheckLoadBalancingRequest:
 ```
 
 ::: {.quiz type="mcq" answer="A"}
-A power-of-two-choices router probes two replicas in an LLM fleet. Which signal should it compare to pick the less loaded one?
+A power-of-two-choices router probes two replicas in an LLM fleet. Which signal best identifies the less loaded one?
 
 a. Estimated remaining decode tokens on each replica
 b. Number of open requests on each replica
@@ -7560,7 +7563,7 @@ A burst from one tenant can delay others through shared KV-cache capacity, netwo
 
 ### Noisy neighbor problems {#sec-inference-scale-noisy-neighbor-problems-1b87}
 
-A noisy neighbor\index{Multi-tenancy!noisy neighbor problem}, the tenant whose consumption of a shared resource slows the others on the same hardware, interferes inside a serving pool through three resources at once, and each is denominated in units a request-level scheduler can meter. Unchecked demand for KV-cache capacity, network egress bandwidth, or accelerator execution time lets one bursty workload erode the headroom of every co-located tenant.
+A noisy neighbor\index{Multi-tenancy!noisy neighbor problem}, the tenant whose consumption of a shared resource slows the others on the same hardware, interferes inside a serving pool through three resources at once, and each is denominated in units a request-level scheduler can meter. Unchecked demand for KV-cache capacity, network egress bandwidth, or accelerator execution time lets one bursty workload erode the headroom of every colocated tenant.
 
 ```{python}
 #| echo: false
@@ -7648,7 +7651,7 @@ GPU memory contention\index{Resource contention!GPU memory} can limit admission 
 
 ### Resource quotas and fair sharing {#sec-inference-scale-resource-quotas-fair-sharing-006c}
 
-Limiting tenants by request count alone fails when one request carries a 20-token query and the next submits a 100,000-token document that monopolizes KV-cache pages and prefill compute. Resource quotas\index{Resource quota!fair sharing} limit what each tenant can consume across every scarce resource, preventing any single tenant from monopolizing shared hardware. Hard quotas turn shared serving into admission control: request rate and concurrency bound arrival pressure, while input tokens, output tokens, KV-cache pages, accelerator time, and egress bytes bound the work performed after admission. @Lst-resource-quotas shows representative gates so a tenant can be throttled at the scarce resource boundary instead of degrading the whole batch.
+Limiting tenants by request count alone fails when one request carries a 20-token query and the next submits a 100,000-token document that monopolizes KV-cache pages and prefill compute. Resource quotas\index{Resource quota!fair sharing} limit what each tenant can consume across every scarce resource, preventing any single tenant from monopolizing shared hardware. Hard quotas turn shared serving into admission control: request rate and concurrency bound arrival pressure, while input tokens, output tokens, KV-cache pages, accelerator time, and egress bytes bound the work performed after admission. @Lst-resource-quotas shows representative checks that identify when a tenant would exceed a resource limit, allowing the service to throttle that tenant before it degrades the whole batch.
 
 ::: {#lst-resource-quotas lst-cap="**Multidimensional Resource Quotas**: A snapshot check compares prospective resource use with tenant limits. Atomic reservation and scheduler enforcement are separate requirements."}
 
@@ -7723,7 +7726,7 @@ class TokenAllocation:
     last_str = fmt_int(last)
 ```
 
-Soft quotas permit borrowing unused capacity while preserving an enforceable share when demand rises. The unit of account matters: equal request counts can hide large differences in prefill work, output length, and retained state. Input and output tokens therefore need separate accounting, with memory and concurrency limits alongside them. The progressive-filling approach in @sec-fleet-orchestration-drf-worked-allocation reduces to max-min fairness\index{Max-min fairness!token allocation} when only one divisible resource constrains the allocation. For three tenants demanding 30,000, 20,000, and 80,000 output tokens/sec from an idealized 100,000-token/sec pool with equal token costs, the allocation is `{python} TokenAllocation.first_str`, `{python} TokenAllocation.second_str`, and `{python} TokenAllocation.last_str`. Coupled prefill, decode, and memory constraints require joint feasibility checks; independent fair allocations do not automatically compose into a feasible service.
+Soft quotas permit borrowing unused capacity while preserving an enforceable share when demand rises. The unit of account matters: equal request counts can hide large differences in prefill work, output length, and retained state. Input and output tokens therefore need separate accounting, with memory and concurrency limits alongside them. The progressive-filling approach in @sec-fleet-orchestration-drf-worked-allocation reduces to max-min fairness\index{Max-min fairness!token allocation} when only one divisible resource constrains the allocation. Max-min fairness meets the smallest demands in full and divides the remaining capacity equally among the tenants still unsatisfied. For three tenants demanding 30,000, 20,000, and 80,000 output tokens/sec from an idealized 100,000-token/sec pool with equal token costs, the allocation is `{python} TokenAllocation.first_str`, `{python} TokenAllocation.second_str`, and `{python} TokenAllocation.last_str`. Coupled prefill, decode, and memory constraints require joint feasibility checks; independent fair allocations do not automatically compose into a feasible service.
 
 ### Priority scheduling {#sec-inference-scale-priority-scheduling-3e37}
 
@@ -8106,7 +8109,7 @@ class WarmPoolCapacity:
     capacity_word_str = fmt_word(capacity)
 ```
 
-Demand forecasts still miss unscheduled traffic spikes, and cold-starting a large model from scratch takes minutes that an interactive SLO cannot spare. Maintaining prewarmed replicas in a warm pool\index{Warm pool!replica management} buys readiness before unexpected demand arrives. Sizing that pool begins with the total capacity needed during the provisioning delay, then subtracts capacity already ready to serve. If peak demand doubles and the chosen headroom factor is `{python} WarmPoolCapacity.headroom_str`, the target is `{python} WarmPoolCapacity.capacity_word_str` times baseline capacity, assuming unchanged per-replica throughput. Partly prepared replicas count only if they can become ready before that capacity is needed. The expression $\text{Pool size} \times \text{GPU cost/hour} \times \text{Idle fraction}$ estimates the hourly cost attributed to idle GPU capacity; it excludes busy capacity and non-GPU resources. Readiness comes in tiers, each trading activation delay against the cost of waiting (@tbl-warm-pool-tiers).
+Demand forecasts still miss unscheduled traffic spikes, and cold-starting a large model from scratch takes minutes that an interactive SLO cannot spare. Maintaining prewarmed replicas in a warm pool\index{Warm pool!replica management} buys readiness before unexpected demand arrives. Sizing that pool begins with the total capacity needed during the provisioning delay, then subtracts capacity already ready to serve. If peak demand doubles and the chosen headroom factor is `{python} WarmPoolCapacity.headroom_str`, the target is `{python} WarmPoolCapacity.capacity_word_str` times baseline capacity, assuming unchanged per-replica throughput. Partly prepared replicas count only if they can become ready before that capacity is needed. The expression $\text{GPUs in the pool} \times \text{cost per GPU-hour} \times \text{Idle fraction}$ estimates the hourly cost attributed to idle GPU capacity; it excludes busy capacity and non-GPU resources. Readiness comes in tiers, each trading activation delay against the cost of waiting (@tbl-warm-pool-tiers).
 
 | **Tier** | **State**                                   | **Activation requirement**           | **Cost while waiting**              |
 |:---------|:--------------------------------------------|:-------------------------------------|:------------------------------------|
@@ -8152,7 +8155,7 @@ class SpotNotice:
     notice_word_str = fmt_word(minutes)
 ```
 
-Revoking a spot GPU replica mid-generation destroys every in-flight sequence's KV cache unless the worker can drain or migrate its active requests inside the provider's interruption notice, which is `{python} SpotNotice.notice_word_str` minutes on some clouds and far shorter on others. Discounted interruptible capacity\index{Spot instances!inference}\index{Spot instance economics} enters serving through the same purchasing tiers that fleet capacity planning uses (@tbl-cloud-capacity-reservation-tiers): reserved capacity for the steady baseline, on-demand capacity for bursts, and spot capacity for work that tolerates revocation. @Eq-fleet-orchestration-spot-cost derives the effective cost of preemptible capacity from its productive fraction. Serving adds a loss that training checkpoints do not cover, because the productive fraction must also pay for draining, rerouting, and rebuilding in-flight KV state without violating the affected requests' SLO. @Lst-spot-termination orders the shutdown path so the replica stops admitting new work and deregisters from the load balancer first, drains in-flight requests inside a bounded timeout, persists recoverable KV state, and then terminates before forced reclamation.
+Revoking a spot GPU replica mid-generation destroys every in-flight sequence's KV cache unless the worker can drain or migrate its active requests inside the provider's interruption notice, which is `{python} SpotNotice.notice_word_str` minutes on some clouds and far shorter on others. Discounted interruptible capacity\index{Spot instances!inference}\index{Spot instance economics} enters serving through the same purchasing tiers that fleet capacity planning uses (@tbl-cloud-capacity-reservation-tiers): reserved capacity for the steady baseline, on-demand capacity for bursts, and spot capacity for work that tolerates revocation. The effective cost of preemptible capacity follows from its productive fraction (@eq-fleet-orchestration-spot-cost). Serving adds a loss that training checkpoints do not cover, because the productive fraction must also pay for draining, rerouting, and rebuilding in-flight KV state without violating the affected requests' SLO. @Lst-spot-termination orders the shutdown path so the replica stops admitting new work and deregisters from the load balancer first, drains in-flight requests inside a bounded timeout, persists recoverable KV state, and then terminates before forced reclamation.
 
 ::: {.column-margin .margin-pointer}
 ↩ Capacity purchasing tiers and the effective cost of interruptible capacity are established in @sec-fleet-orchestration-cost-optimization.
@@ -9036,9 +9039,9 @@ Deploying replicas in multiple regions cuts wide-area latency only if the global
 
 :::
 
-Replication also creates a version-management obligation. Push-based synchronization sends artifacts to each region, while pull-based synchronization lets regions fetch them after notification or polling. Neither mechanism alone guarantees consistent serving versions. Artifact verification, readiness gates, and coordinated activation determine when a region may serve the new version; hybrid synchronization combines push notification with pull verification.
+Replication also creates a version-management obligation. Push-based synchronization sends artifacts to each region, while pull-based synchronization lets regions fetch them after notification or polling. Neither mechanism alone guarantees consistent serving versions. Artifact verification, readiness checks, and coordinated activation determine when a region may serve the new version; hybrid synchronization combines push notification with pull verification.
 
-During a rollout, regions may serve different versions. The application must decide whether that is acceptable and whether a request or session needs version pinning. A region-by-region canary deployment\index{Canary deployment!global rollout} exposes the new version to one region's traffic share at a time, and each expansion passes its own error-rate, latency, and quality gate with compatible prior artifacts retained for rollback.
+During a rollout, regions may serve different versions. The application must decide whether that is acceptable and whether a request or session needs version pinning. A region-by-region canary deployment\index{Canary deployment!global rollout} exposes the new version to one region's traffic share at a time, and each expansion must pass its own error-rate, latency, and quality checks, with compatible prior artifacts retained for rollback.
 
 ::: {.column-margin .margin-pointer}
 ↪ Staged rollout and the canary observation window, sized from the required sample count and the canary's traffic share, are developed in @sec-ml-operations-scale-canary-deployment-3d8b.
@@ -9248,7 +9251,7 @@ Semantic caching[^fn-semantic-cache-tradeoff] (caching based on embedding simila
 
 ### Cross-region model sharding {#sec-inference-scale-pattern-3-cross-region-model-sharding-7a2f}
 
-Splitting a single model replica across data centers puts wide-area network latency directly on the request's execution path: when pipeline stages reside in separate regions, every stage crossing pays a 75–150 ms inter-region transfer against only 1–5 ms of local stage computation. That illustrative gap can slow inference by 10--100$\times$, though the exact penalty depends on the model's stage layout. Such placement needs a reason strong enough to justify that cost, such as unavailable colocated capacity, and must be evaluated against the actual stage layout and deadline. Because cross-region sharding is so costly on the steady-state path, most production designs keep inference co-located and use other regions for resilience. The cross-region question therefore shifts from splitting one request across regions to deciding how quickly traffic can move when a region fails.
+Splitting a single model replica across data centers puts wide-area network latency directly on the request's execution path: when pipeline stages reside in separate regions, every stage crossing pays a 75–150 ms inter-region transfer against only 1–5 ms of local stage computation. That illustrative gap can slow inference by 10--100$\times$, though the exact penalty depends on the model's stage layout. Such placement needs a reason strong enough to justify that cost, such as unavailable colocated capacity, and must be evaluated against the actual stage layout and deadline. Because cross-region sharding is so costly on the steady-state path, most production designs keep inference colocated and use other regions for resilience. The cross-region question therefore shifts from splitting one request across regions to deciding how quickly traffic can move when a region fails.
 
 ::: {.content-visible when-format="pdf"}
 \clearpage
@@ -9477,7 +9480,7 @@ Starting from that baseline budget, the first experiment targets weight-read tra
 
 The second experiment targets\index{Operator fusion!case study} exposed attention, element-wise work, and launch gaps, using the single-replica levers of @sec-performance-engineering-kernel-levers. Assume a validated fused decode-attention kernel, the single-pass kernel over the KV cache of @sec-inference-scale-phase-asymmetry, reduces attention by `{python} ReplicaDecodeBudget.attention_cut_pct_str`, fusion reduces element-wise work to `{python} ReplicaDecodeBudget.fused_elementwise_ms_str`, and graph replay reduces launch and runtime overhead to `{python} ReplicaDecodeBudget.replay_overhead_ms_str`. These are scenario assumptions, and each intervention would be tested separately before the combination is retained. The step becomes `{python} ReplicaDecodeBudget.round2_total_ms_str`, inside the target with almost no slack, still about `{python} ReplicaDecodeBudget.final_over_floor_mult_str` above the baseline FP16 weight-streaming floor (and roughly `{python} ReplicaDecodeBudget.final_over_int4_floor_mult_str` above the `{python} ReplicaDecodeBudget.int4_floor_ms_str` INT4 weight-streaming floor).
 
-Communication remains `{python} ReplicaDecodeBudget.allreduce_ms_str`, unchanged in absolute time even as its share of the shorter step grows, and it costs far more than launch and transfer alone predict. Spread across the `{python} ReplicaDecodeBudget.allreduces_per_step_str` AllReduces of an `{python} ReplicaDecodeBudget.n_layers_str`-layer step, that interval implies about `{python} ReplicaDecodeBudget.allreduce_per_collective_us_str` per collective, against roughly `{python} ReplicaDecodeBudget.collective_estimate_us_str` of launch and transfer, or about `{python} ReplicaDecodeBudget.allreduce_estimate_ms_str` per step. The difference may reflect the protocol and synchronization cost of small collectives that @sec-performance-engineering-overlap flags for measurement, and a trace that attributed it would make communication the next experiment.
+Communication remains `{python} ReplicaDecodeBudget.allreduce_ms_str`, unchanged in absolute time even as its share of the shorter step grows, and it costs far more than launch and transfer alone predict. Spread across the `{python} ReplicaDecodeBudget.allreduces_per_step_str` AllReduces of an `{python} ReplicaDecodeBudget.n_layers_str`-layer step, that interval implies about `{python} ReplicaDecodeBudget.allreduce_per_collective_us_str` per collective, against roughly `{python} ReplicaDecodeBudget.collective_estimate_us_str` for one launch and the link transfer, without the startup of each ring step, or about `{python} ReplicaDecodeBudget.allreduce_estimate_ms_str` per step. The difference may reflect the protocol and synchronization cost of small collectives that @sec-performance-engineering-overlap flags for measurement, and a trace that attributed it would make communication the next experiment.
 
 The third experiment changes how much output each step yields. Assume a draft model proposes $\SpeculativeDraftLength=$ `{python} SpeculativeSpeedup.K_str` tokens in `{python} ReplicaDecodeBudget.draft_ms_str`, verification costs one `{python} ReplicaDecodeBudget.round2_total_ms_str` step from the second experiment, and each candidate is accepted independently with probability $\DraftTokenAcceptanceProbability=$ `{python} SpeculativeSpeedup.alpha_case_str`. @Eq-speculative-expected-tokens gives `{python} ReplicaDecodeBudget.emitted_str` tokens per round, so a `{python} ReplicaDecodeBudget.round_ms_str` round yields `{python} ReplicaDecodeBudget.speculative_ms_str` per emitted token, an amortized `{python} ReplicaDecodeBudget.speedup_str`-fold improvement in TPOT. The tokens, however, arrive in blocks. The gap between blocks is a whole round, `{python} ReplicaDecodeBudget.round_ms_str`, which exceeds the same `{python} ReplicaDecodeBudget.tpot_target_ms_str` if the endpoint also states it as a per-gap TBT target. Speculation thus meets an average-cadence contract with room to spare while missing a per-gap one on every round, which is why the TPOT and TBT targets of @sec-inference-scale-singlemachine-serving-insufficient-3f13 are stated separately. The gain also belongs to batch one; as the speculative-decoding policy in @sec-inference-scale-speculative-decoding-c438 warns, larger batches consume the spare compute that made verification cheap.
 
@@ -9504,7 +9507,7 @@ The hybrid sharding strategy\index{Embedding table!hybrid sharding} in lighthous
 | **Feature processing** |     CPU      |  `{python} RecsysLatencyBreakdown.feature_ms_str`  |                              10M ops/s                               |
 | **Dense ranking**      |     GPU      |  `{python} RecsysLatencyBreakdown.ranking_ms_str`  |                             100K infs/s                              |
 
-: **Illustrative Hybrid CPU/GPU Architecture**: Illustrative hardware-workload mapping for the recommendation scenario. CPU + SSD handles the bandwidth-bound sparse path; CPU handles low-arithmetic-intensity feature processing; GPU handles the compute-dense ranking forward pass. The component budgets exclude queueing and response delivery; their sum alone does not establish the p99 target. {#tbl-meta-dlrm-hybrid-hardware tbl-colwidths="[32,22,16,30]"}
+: **Illustrative Hybrid CPU/GPU Architecture**: Illustrative hardware-workload mapping for the recommendation scenario. CPU servers handle the bandwidth-bound sparse path, where so high a per-shard rate requires most lookups to be answered from DRAM, with SSD holding rarely accessed entries; CPU handles low-arithmetic-intensity feature processing; GPU handles the compute-dense ranking forward pass. The component budgets exclude queueing and response delivery; their sum alone does not establish the p99 target. {#tbl-meta-dlrm-hybrid-hardware tbl-colwidths="[32,22,16,30]"}
 
 The serving lesson is that embedding lookup, rather than dense model inference, is often the largest single component of recommendation latency. Feature-parallel batching and a hybrid CPU-GPU architecture match the hardware to the sparse and dense halves of the workload, which sets up a contrast with GPT-style API serving where request variance and autoregressive state dominate.
 
@@ -9540,7 +9543,7 @@ LLM APIs are governed by variance control. Continuous batching reuses execution 
 
 ### Search ranking under a deadline {#sec-inference-scale-google-search-ranking-aab2}
 
-The search-ranking scenario\index{Search ranking!illustrative cascade} is governed by cascade cost, because each query coordinates many smaller models for query understanding, document relevance, and result ranking under one end-to-end budget rather than serving one large model. The system processes billions of searches per day under a target below $200\text{ ms}$ while evaluating thousands of candidate documents per query, so screening candidates with cheaper models reserves the expensive ranking budget for a smaller set.
+The search-ranking scenario\index{Search ranking!illustrative cascade} is governed by cascade cost, because each query coordinates many smaller models for query understanding, document relevance, and result ranking under one end-to-end budget rather than serving one large model. The system processes billions of searches per day under a target below $200\text{ ms}$ and each query starts from a million candidate documents, so screening candidates with cheaper models reserves the expensive ranking budget for a smaller set.
 
 ```{python}
 #| echo: false
@@ -9615,7 +9618,7 @@ class RankingCascadeCost:
     orders_word_str = fmt_word(orders)
 ```
 
-To meet this latency budget while evaluating thousands of documents, the ranking cascade in @fig-ranking-cascade screens candidate pools across four progressively expressive tiers. Early lexical and approximate-nearest-neighbor (ANN) embedding retrievers discard `{python} RankingCascadeCost.discard_pct_str` of candidates within a 10 ms budget, reserving compute-intensive cross-attention transformers for the final top 100 items. This saving creates a recall constraint. A relevant document discarded upstream cannot be recovered by a more accurate downstream ranker, so each stage's candidate budget must be evaluated for retained relevant items as well as latency.
+To meet this latency budget, the ranking cascade in @fig-ranking-cascade screens candidate pools across four progressively expressive tiers. Early lexical and approximate-nearest-neighbor (ANN) embedding retrievers discard `{python} RankingCascadeCost.discard_pct_str` of candidates within a 10 ms budget, reserving compute-intensive cross-attention transformers for the final top 100 items. This saving creates a recall constraint. A relevant document discarded upstream cannot be recovered by a more accurate downstream ranker, so each stage's candidate budget must be evaluated for retained relevant items as well as latency.
 
 ::: {.column-margin .margin-pointer}
 ↩ The vector indexes behind the L0 retrieval stage, and the storage cost of keeping them fast enough for a serving deadline, are established in @sec-data-storage-retrieval-infrastructure.
@@ -9639,27 +9642,6 @@ The central design decision is progressive refinement through a ranking cascade 
 : **Illustrative Ranking Cascade**: Each stage evaluates fewer candidates with a more expensive model. The final stage has the largest latency allocation in this scenario; candidate reduction makes that expense affordable. {#tbl-google-ranking-cascade}
 
 The cascade reduces final L3 evaluations by `{python} RankingCascadeCost.final_eval_reduction_mult_str` compared to running L3 on all candidates. If the stage budgets are treated as additive model work and L3 cost scales linearly with candidate count, the L3 allocation implies `{python} RankingCascadeCost.l3_per_candidate_ms_str` per candidate. Applying L3 to the full million-candidate set would then consume about `{python} RankingCascadeCost.l3_all_s_str` of model work, while the cascade budget sums to `{python} RankingCascadeCost.cascade_budget_ms_str`. The resulting reduction is roughly `{python} RankingCascadeCost.cost_reduction_rounded_mult_str` under these assumptions. This accounting estimate is not a measured latency speedup; batching and parallel execution can change elapsed time without changing the candidate count.
-
-A deadline-constrained ranking ensemble can use speculative execution when it has a validated fallback-quality policy. Here, speculation means launching candidate ranking work in parallel under a deadline, not draft-token verification for LLM decoding. The final model starts on predicted inputs, such as cached or default scores, in place of the earlier models' outputs, and its speculative result is used only if the actual outputs miss the deadline:
-
-```
-# Instead of sequential:
-#   q1 = model1(query)
-#   q2 = model2(query)
-#   q3 = model3(query, q1, q2)
-
-# Speculative parallel:
-async_q1 = async model1(query)
-async_q2 = async model2(query)
-async_q3 = async model3(query, predicted_q1, predicted_q2)
-
-# If q1 and q2 arrive with enough time left, run model3(query, q1, q2)
-# Otherwise, use the speculative q3
-```
-
-::: {.content-visible when-format="pdf"}
-\newpage
-:::
 
 Each sub-request carries an explicit remaining-time budget, and workers order their local queues by deadline proximity rather than arrival order. When a queued sub-request cannot complete before its budget expires, the worker returns a cached or default score immediately instead of timing out the parent query:
 
@@ -9707,6 +9689,7 @@ The online path below separates candidate generation from a later dense reranker
 User features → CPU preprocessing (1 ms)
              → Embedding lookup (2 ms, CPU+DRAM)
              → User tower (5 ms, GPU)
+             → Candidate retrieval (vector search over cached video embeddings)
              → Dense reranking (10 ms, GPU)
              → Response formatting (1 ms)
 ```
@@ -9728,8 +9711,6 @@ Trying to serve LLM token generation, sparse recommendation ranking, and multimo
 | **State**      |            Stateless            | Request state; optional session cache | Stateless or session features         |
 
 : **Serving Architecture Dimensions by Workload Type**: The rows identify candidate design choices along five architectural dimensions. The workload's state, scheduling, and hardware constraints guide selection; the service contract determines whether a combination supplies useful capacity. {#tbl-serving-architecture-dimensions}
-
-The case studies show why serving architectures must be adapted to their workloads. Applying conventional web-service assumptions to GPU-bound systems creates the fallacies and pitfalls examined next.
 
 ## Fallacies and Pitfalls {#sec-inference-scale-fallacies-pitfalls-55f9}
 
@@ -9938,7 +9919,7 @@ Utilization scales with traffic: `{python} SelfCheckFallaciesPitfalls.saturated_
 :::
 
 ::: {.quiz type="short"}
-A feed-ranking team adopts paged KV caching and continuous batching from LLM serving, yet ranking p99 does not improve. Diagnose the mismatch.
+A feed-ranking team adopts paged KV caching and continuous batching from LLM serving, yet ranking p99, which embedding lookups dominate, does not improve. Diagnose the mismatch.
 
 ::: {.answer}
 Those techniques manage variable-length decode and per-sequence KV memory, which ranking does not have. Ranking calls for feature-parallel batching and embedding sharding instead. Check that you named the workload mismatch.
@@ -9971,9 +9952,11 @@ Keeping spare replicas ready costs money during quiet periods, but replicas that
 * **SLO goodput is the capacity measure**: With the request mix fixed, count completions per second that meet the endpoint's acceptance and latency requirements. A faster batch can raise raw throughput while lowering goodput if more ranked lists arrive after their deadline or more generated streams miss their first-token or token-cadence target.
 * **Batching trades waiting for reuse**: Throughput saturates past a knee set by the ratio of fixed to per-request batch cost, and a batching window caps formation delay but not queueing for a busy replica. Little's law then gives the mean concurrency that a target rate and mean latency imply, while replica throughput and a utilization target set the replica count.
 * **Decode turns memory into capacity**: Long-prompt prefill is often limited by compute, while small-batch decode rereads active weights and expands private KV state token by token (principle \ref{pri-autoregressive-bottleneck}). Continuous batching, PagedAttention, prefix reuse, and KV compression matter because they convert scarce HBM bandwidth and memory into admitted requests.
-* **Prefill and decode compete for a shared worker**: A monolithic long-prompt prefill lands in every active stream's token gap. Chunked prefill bounds that gap by moving the cost into the long prompt's own time to first token, while separate prefill and decode pools remove the interference only when their KV-cache transfer is repaid in SLO goodput.
+* **Prefill and decode compete for a shared worker**: A monolithic long-prompt prefill lands in every active stream's token gap. Chunked prefill limits the prompt work placed between decode steps by moving the cost into the long prompt's own time to first token, while separate prefill and decode pools remove the interference on the worker altogether but are worth their KV-cache transfer only when it is repaid in SLO goodput.
+* **The limiting resource guides the choice of precision**: Weight-only formats cut the bytes that bandwidth-bound decode streams, whereas compute-bound prefill gains arithmetic speed only when activations are quantized as well. A format earns deployment when the runtime keeps the packed weights resident and when quality, measured beside SLO-compliant throughput, still meets the endpoint's requirement.
 * **Model class sets the primitive**: Vision models benefit from predictable static or dynamic batches, recommenders from feature-parallel embedding sharding, and LLMs from iteration-level scheduling. A fleet scheduler must match the workload shape instead of applying one universal batch-size rule.
 * **Distribution always sends a bill**: Sharding, routing, isolation, and failover buy capacity or resilience by spending communication and coordination. Tensor parallelism pays collectives on every generated token, so it is normally kept inside one fast interconnect domain. Power-of-two choices (principle \ref{pri-power-two-choices}) needs only two probes, which for variable-length generation should compare remaining work, with atomic admit-or-reject at the destination because probe results go stale.
+* **Capacity must be ready before demand arrives**: A large-model replica takes minutes to start, so autoscaling acts on outstanding work against each phase's service rate rather than on average utilization, removes replicas more slowly than it adds them, and holds a ready reserve for unforecast bursts. Token and KV-memory quotas contain tenant bursts, while circuit breakers, admission limits, bounded retries, and propagated deadlines keep one slow replica from overloading its neighbors. Across regions, the router filters destinations by placement policy, artifact version, readiness, and capacity before it compares latency or cost.
 
 :::
 

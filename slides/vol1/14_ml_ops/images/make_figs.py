@@ -374,7 +374,7 @@ for k in (1, 2, 3):
     p.append(line(182, 175, 466, 90, C['memory'], 4, 'b'))
     if k == 1:
         p.append(line(182, 215, 466, 300, C['network'], 3, 'n', '9 6'))
-        p.append(text(270, 98, '100% of users', 23, C['memory'], 'bold'))
+        p.append(text(270, 98, '100% of queries', 23, C['memory'], 'bold'))
         p.append(text(300, 296, 'a copy of', 23, C['network'], 'bold'))
         p.append(text(300, 322, 'every request', 23, C['network'], 'bold'))
         p.append(text(712, 296, 'answers logged,', 23, C['neutral'], anchor='start'))
@@ -382,12 +382,12 @@ for k in (1, 2, 3):
         p.append(text(450, 420, 'Shadow: every request scored twice, no user exposed', 24, C['text'], 'bold'))
     else:
         p.append(line(182, 215, 466, 300, C['network'], 4, 'n'))
-        p.append(text(270, 98, '95% of users', 23, C['memory'], 'bold'))
-        p.append(text(300, 308, '5% of users', 23, C['network'], 'bold'))
+        p.append(text(270, 98, '95% of queries', 23, C['memory'], 'bold'))
+        p.append(text(300, 308, '5% of queries', 23, C['network'], 'bold'))
         p.append(text(712, 296, 'compare clicks', 23, C['neutral'], anchor='start'))
         p.append(text(712, 324, 'and p99 with v1', 23, C['neutral'], anchor='start'))
         if k == 2:
-            p.append(text(450, 420, 'Canary: a bounded share of users sees v2', 24, C['text'], 'bold'))
+            p.append(text(450, 420, 'Canary: a bounded share of queries reaches v2', 24, C['text'], 'bold'))
         else:
             xs = [60, 260, 460, 660]
             for i, s_ in enumerate((f"{_VALS[f'ramp_{j}']}%" for j in range(len([0.05, 0.25, 0.5, 1.0])))):
@@ -499,13 +499,13 @@ for k in (1, 2):
     p.append(text(10, 32, '4 MB of flash on the device', 25, C['neutral'], 'bold', 'start'))
     p.append(rect(10, 50, 880, 110, '#F7F7F7', '#888888', 2.5, 8))
     p.append(rect(24, 64, 420, 82, '#E8E8E8', '#999999', 2, 6))
-    p.append(text(234, 113, 'firmware and runtime', 24, C['neutral'], 'bold'))
+    p.append(text(234, 113, 'shared firmware', 24, C['neutral'], 'bold'))
     p.append(rect(460, 64, 200, 82, C['data_l'], C['data'], 3, 6))
     p.append(text(560, 100, 'Bank A', 25, C['data'], 'bold'))
-    p.append(text(560, 130, '200 KB, running', 21, C['data']))
+    p.append(text(560, 130, 'model + runtime', 21, C['data']))
     p.append(rect(674, 64, 200, 82, C['network_l'], C['network'], 3, 6, '8 5'))
     p.append(text(774, 100, 'Bank B', 25, C['network'], 'bold'))
-    p.append(text(774, 130, '200 KB, new', 21, C['network']))
+    p.append(text(774, 130, 'new model + runtime', 19, C['network']))
     if k == 2:
         p.append(rect(560, 220, 330, 80, 'white', C['danger'], 2.5, 8))
         p.append(text(725, 254, 'watchdog and self-test', 24, C['danger'], 'bold'))
@@ -514,6 +514,6 @@ for k in (1, 2):
         p.append(path('M 556 262 C 480 262, 560 200, 560 166', C['danger'], 3, 'r'))
         p.append(text(360, 252, 'fault, hang, or late:', 24, C['danger'], 'bold'))
         p.append(text(360, 284, 'bootloader reverts to A', 24, C['danger'], 'bold'))
-        p.append(text(450, 366, 'No technician needed; the cost is a second 200 KB bank.', 24, C['text'], 'bold'))
+        p.append(text(450, 366, 'No technician needed; the cost is a second 200 KB model and runtime.', 24, C['text'], 'bold'))
     save_svg(p, f'dualbank_step{k}.svg')
 print('Part 1 revision figures written')

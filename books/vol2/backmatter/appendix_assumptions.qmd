@@ -961,7 +961,7 @@ Evaporative cooling towers achieve low PUE by evaporating water to reject heat, 
 
 ### Regional carbon intensity {.unnumbered}
 
-The same training run emits vastly different amounts of CO$_2$ depending on the grid that supplies its electricity. @Tbl-fleet-carbon lists regional grid carbon intensities from IEA and Canadian government emissions-factor data [@iea2024emissionsFactors; @canada2026emissionFactors], rounded for napkin math. These values are central to location-aware scheduling in @sec-sustainable-ai.
+The same training run emits vastly different amounts of CO$_2$ depending on the grid that supplies its electricity. @Tbl-fleet-carbon lists rounded regional grid carbon intensities from EPA eGRID [@patterson2021carbon], the Quebec hydropower estimate in @lacoste2019quantifying, and European electricity-mix data [@iea2023weo]. The sources differ in their treatment of hydropower lifecycle emissions. These values are central to location-aware scheduling in @sec-sustainable-ai.
 
 | **Assumption**                     |                           **Value**                           |                              **Unit**                              |
 |:-----------------------------------|:-------------------------------------------------------------:|:------------------------------------------------------------------:|
@@ -972,11 +972,11 @@ The same training run emits vastly different amounts of CO$_2$ depending on the 
 | Grid carbon intensity (US average) | `{python} SustainabilityConstants.carbon_us_avg_gco2_kwh_str` | `{python} SustainabilityConstants.carbon_us_avg_gco2_kwh_unit_str` |
 | Grid carbon intensity (Poland)     | `{python} SustainabilityConstants.carbon_poland_gco2_kwh_str` | `{python} SustainabilityConstants.carbon_poland_gco2_kwh_unit_str` |
 
-: **Regional Grid Carbon Intensity**: Grid carbon intensity in gCO$_2$/kWh, anchored to emissions-factor data [@iea2024emissionsFactors; @canada2026emissionFactors] and ordered from low (Norway) to high (Poland). Location alone changes carbon intensity by `{python} SustainabilityConstants.carbon_low_high_ratio_mult_str`, often more than an algorithmic change saves. {#tbl-fleet-carbon}
+: **Regional Grid Carbon Intensity**: Grid carbon intensity in gCO$_2$/kWh, rounded from regional reference factors [@patterson2021carbon; @lacoste2019quantifying; @iea2023weo] and ordered from low (Norway) to high (Poland). Location alone changes carbon intensity by `{python} SustainabilityConstants.carbon_low_high_ratio_mult_str`. {#tbl-fleet-carbon}
 
 ### Power density {.unnumbered}
 
-Packing `{python} ClusterConstants.node_gpus_word_str` high-wattage accelerators and their host and network hardware into a server chassis pushes AI racks far past the thermal load of conventional enterprise racks. Whether liquid cooling is required depends on the installed heat-removal capacity, airflow, and server design rather than a universal rack-power threshold, and @tbl-fleet-power-density lists the reference rack power levels used in @sec-compute-infrastructure and @sec-sustainable-ai, anchored to current AI power-and-cooling product disclosures [@dell2026powercool; @schneider2024ai132kw].
+Packing `{python} ClusterConstants.node_gpus_word_str` high-wattage accelerators and their host and network hardware into a server chassis pushes AI racks far past the thermal load of conventional enterprise racks. Whether liquid cooling is required depends on the installed heat-removal capacity, airflow, and server design rather than a universal rack-power threshold. @Tbl-fleet-power-density lists illustrative rack power levels anchored to current AI power-and-cooling product disclosures [@dell2026powercool; @schneider2024ai132kw]. The DGX H100 rack in @sec-compute-infrastructure and @sec-sustainable-ai, whose power @tbl-rack-power itemizes, can still be cooled with air in a facility with sufficient airflow.
 
 | **Assumption**                       |                            **Value**                             |                                **Unit**                               |
 |:-------------------------------------|:----------------------------------------------------------------:|:---------------------------------------------------------------------:|
@@ -1049,7 +1049,7 @@ A multi-week training run on thousands of GPUs or a global serving tier streamin
 | On-premises electricity price   |  `{python} EconomicConstants.onprem_electricity_per_kwh_str`  |  `{python} EconomicConstants.onprem_electricity_per_kwh_unit_str`  |
 | Cloud egress price per GB       |      `{python} EconomicConstants.cloud_egress_per_gb_str`     |     `{python} EconomicConstants.cloud_egress_per_gb_unit_str`      |
 
-: **Fleet-Scale Economic Parameters**: Illustrative GPU-hour, cloud and on-premises electricity, and egress rates for TCO examples (substitute contract pricing for absolute budgets). The fleet GPU-hour reference is the price per in-service accelerator-hour used by this book's fleet cost examples; the cloud rental rates are public list-price anchors for comparison. {#tbl-fleet-economic}
+: **Fleet-Scale Economic Parameters**: Illustrative GPU-hour, cloud and on-premises electricity, and egress rates for TCO examples (substitute contract pricing for absolute budgets). The fleet GPU-hour reference is an assumed internal charge per accelerator-hour and need not recover the full cost of ownership. The cloud rental rates are illustrative comparison rates. {#tbl-fleet-economic}
 
 Pricing an accelerator-hour settles what a cluster allocation costs per unit of wall time, but converting that hourly spend into delivered training progress requires discounting datasheet peak FLOP/s by kernel utilization, multi-node scaling efficiency, and operational downtime.
 
@@ -1083,13 +1083,6 @@ class CapacityConstants:
     replica_gpus = Scenarios.Gpt3SelfContainedReplicaDgxH100.replica_gpus
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    _dedicated_4_sum = (
-        Ops.TrainingRunOverheads.PipelineBubble
-        + Ops.TrainingRunOverheads.Checkpoint
-        + Ops.TrainingRunOverheads.FailureRecovery
-        + Ops.TrainingRunOverheads.Maintenance
-    )
-    _shared_5_sum = _dedicated_4_sum + Ops.TrainingRunOverheads.SchedulerPreemption
     _dedicated_goodput = 1.0 - (Ops.TrainingRunOverheads.Checkpoint + Ops.TrainingRunOverheads.FailureRecovery + Ops.TrainingRunOverheads.Maintenance)
     _shared_goodput = _dedicated_goodput - Ops.TrainingRunOverheads.SchedulerPreemption
     # Peak / effective throughput on a dedicated cluster: best case = high MFU at 32 GPUs, worst = low MFU at 8,192 GPUs
@@ -1097,8 +1090,6 @@ class CapacityConstants:
     _peak_overstate_max = 1 / (Literature.Training.MfuLow * ReferenceStats.TrainingScaleProfiles.Eff8192Gpu * _dedicated_goodput)
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(abs(_dedicated_4_sum - 0.23) < 1e-9, "Dedicated-cluster 4-term overhead budget must sum to 23 percent")
-    check(abs(_shared_5_sum - 0.40) < 1e-9, "Shared-fleet 5-term overhead budget must sum to 40 percent")
     check(abs(_dedicated_goodput - 0.82) < 1e-9, "Dedicated-cluster out-of-step runtime goodput must equal 82 percent")
     check(abs(_shared_goodput - 0.65) < 1e-9, "Shared-fleet out-of-step runtime goodput must equal 65 percent")
     check(0 < Literature.Training.MfuLow < Literature.Training.MfuHigh < 1, "Prose: Training utilization rises from low to high below peak")
@@ -1136,24 +1127,13 @@ class CapacityConstants:
     )
     frontier_8k_nominal_gpus_str = fmt_count(Systems.Clusters.Frontier_8K.total_accelerators)
     replica_gpus_str = fmt_count(replica_gpus)
-    overhead_total_pct_str = fmt_percent(_dedicated_4_sum, precision=0, commas=False, style='prose')
     overhead_pipeline_pct_str = fmt_percent(Ops.TrainingRunOverheads.PipelineBubble, precision=0, commas=False, style='prose')
     overhead_checkpoint_pct_str = fmt_percent(Ops.TrainingRunOverheads.Checkpoint, precision=0, commas=False, style='prose')
     overhead_failure_pct_str = fmt_percent(Ops.TrainingRunOverheads.FailureRecovery, precision=0, commas=False, style='prose')
     overhead_maintenance_pct_str = fmt_percent(Ops.TrainingRunOverheads.Maintenance, precision=0, commas=False, style='prose')
     overhead_scheduler_pct_str = fmt_percent(Ops.TrainingRunOverheads.SchedulerPreemption, precision=0, commas=False, style='prose')
-    overhead_useful_pct_str = fmt_percent(1 - _dedicated_4_sum, precision=0, commas=False, style='prose')
-    overhead_shared_total_pct_str = fmt_percent(_shared_5_sum, precision=0, commas=False, style='prose')
-    overhead_shared_useful_pct_str = fmt_percent(1 - _shared_5_sum, precision=0, commas=False, style='prose')
     dedicated_goodput_pct_str = fmt_percent(_dedicated_goodput, precision=0, commas=False, style='prose')
     shared_goodput_pct_str = fmt_percent(_shared_goodput, precision=0, commas=False, style='prose')
-    overhead_effective_days_str = fmt_time(
-        30 * (1 - _dedicated_4_sum),
-        'day',
-        precision=1,
-        commas=False,
-        style='word',
-    )
 ```
 
 ## Capacity Planning Assumptions {#sec-appdx-fleet-capacity-planning}
@@ -1162,11 +1142,11 @@ Multiplying a dedicated cluster's GPU count by the H100's datasheet peak FLOP/s 
 
 $$ \EffectiveFleetThroughput = \DeviceCount\PeakRate \times \ModelFlopsUtilization \times \ScalingEfficiency \times (1 - \OperationalOverheadFraction) $$
 
-Here $\EffectiveFleetThroughput$ is effective fleet throughput, and $\DeviceCount\PeakRate$ is nominal cluster peak throughput. MFU is the single-device baseline measured over productive steps. $\ScalingEfficiency$ captures the additional in-step losses from distribution, including communication and pipeline bubbles. $\OperationalOverheadFraction$ removes only out-of-step checkpoint, recovery, and maintenance time (giving runtime goodput $\RuntimeGoodput = 1 - \OperationalOverheadFraction$ of `{python} CapacityConstants.dedicated_goodput_pct_str` on a dedicated cluster, or `{python} CapacityConstants.shared_goodput_pct_str` on a shared fleet after also deducting scheduler preemption). These windows must be disjoint: measured fleet-step MFU already includes scaling losses, so it must not be multiplied by scaling efficiency again. The three subsections that follow fix those factors in order.
+Here $\EffectiveFleetThroughput$ is effective fleet throughput, and $\DeviceCount\PeakRate$ is nominal cluster peak throughput. MFU is the single-device baseline measured over productive steps. $\ScalingEfficiency$ captures the additional in-step losses from distribution, including communication and pipeline bubbles. $\OperationalOverheadFraction$ removes only the out-of-step checkpoint, recovery, and maintenance-drain time that a job spends while holding its allocation, not queue waits or out-of-service repairs (giving runtime goodput $\RuntimeGoodput = 1 - \OperationalOverheadFraction$ of `{python} CapacityConstants.dedicated_goodput_pct_str` on a dedicated cluster, or `{python} CapacityConstants.shared_goodput_pct_str` on a shared fleet after also deducting work lost to preemption). These windows must be disjoint: measured fleet-step MFU already includes scaling losses, so it must not be multiplied by scaling efficiency again. The three subsections that follow fix those factors in order.
 
 ### Model FLOPs utilization {.unnumbered}
 
-Even on a single accelerator, memory-bandwidth stalls, kernel launch gaps, and non-matmul operations prevent a model from sustaining datasheet peak throughput. MFU measures useful model FLOP/s divided by hardware peak FLOP/s over a stated measurement window, so an MFU of 0.50 means the workload achieves half of peak FLOP/s; synchronization and idle time within that window lower MFU because they consume time but contribute no model FLOPs. @Tbl-fleet-mfu separates the training assumptions from the inference examples. The training range draws on multi-accelerator runs and therefore already reflects some scaling losses, so multiplying it by $\ScalingEfficiency$ gives a conservative estimate.
+Even on a single accelerator, memory-bandwidth stalls, kernel launch gaps, and non-matmul operations prevent a model from sustaining datasheet peak throughput. MFU measures useful model FLOP/s divided by hardware peak FLOP/s over a stated measurement window, so an MFU of 0.50 means the workload achieves half of peak FLOP/s; synchronization and idle time within that window lower MFU because they consume time but contribute no model FLOPs. @Tbl-fleet-mfu separates the training assumptions from the inference examples. The training range draws on multi-accelerator runs and already reflects scaling losses at the reported device counts. Use measured fleet MFU directly at that scale, or multiply a separately established baseline MFU by the scaling efficiency relative to that baseline.
 
 | **Assumption**               |                       **Value**                        |                           **Unit**                          |
 |:-----------------------------|:------------------------------------------------------:|:-----------------------------------------------------------:|
@@ -1192,17 +1172,17 @@ Expanding a job from one node to hundreds of nodes adds gradient synchronization
 
 ### Overhead budgets {.unnumbered}
 
-Real training jobs spend a fraction of wall time on noncompute activities: pipeline bubble idle time, checkpoint writes, failure recovery, and scheduled maintenance, plus scheduler preemptions on shared multi-tenant fleets. @Tbl-fleet-overhead lists the overhead budgets assumed throughout this book. When measured as nonoverlapping fractions of the same wall-time window, the four dedicated-cluster fractions sum to `{python} CapacityConstants.overhead_pipeline_pct_str` + `{python} CapacityConstants.overhead_checkpoint_pct_str` + `{python} CapacityConstants.overhead_failure_pct_str` + `{python} CapacityConstants.overhead_maintenance_pct_str` = `{python} CapacityConstants.overhead_total_pct_str`, leaving `{python} CapacityConstants.overhead_useful_pct_str` outside these categories (and `{python} CapacityConstants.dedicated_goodput_pct_str` out-of-step runtime goodput once pipeline bubbles are excluded so scaling efficiency $\ScalingEfficiency$ does not double-count them, as in @sec-appdx-fleet-foundations-weak-scaling-fleet). Adding the `{python} CapacityConstants.overhead_scheduler_pct_str` shared-fleet scheduler preemption scenario raises combined overhead to `{python} CapacityConstants.overhead_shared_total_pct_str` (leaving `{python} CapacityConstants.overhead_shared_useful_pct_str` overall and `{python} CapacityConstants.shared_goodput_pct_str` out-of-step runtime goodput, as in @sec-appdx-c3-taxonomy-case-3 and @sec-appdx-c3-taxonomy-effective-flops).
+Real training jobs spend a fraction of wall time on noncompute activities: pipeline bubble idle time, checkpoint writes, failure recovery, and scheduled maintenance, plus scheduler preemptions on shared multi-tenant fleets. @Tbl-fleet-overhead lists the overhead budgets assumed throughout this book. Pipeline bubbles consume `{python} CapacityConstants.overhead_pipeline_pct_str` in the illustrative budget and belong to program goodput through scaling efficiency $\ScalingEfficiency$ (@sec-appdx-fleet-foundations-weak-scaling-fleet). Synchronous checkpoint pauses, failure recovery, and planned maintenance drains consume `{python} CapacityConstants.overhead_checkpoint_pct_str`, `{python} CapacityConstants.overhead_failure_pct_str`, and `{python} CapacityConstants.overhead_maintenance_pct_str` of held allocation time, respectively, leaving `{python} CapacityConstants.dedicated_goodput_pct_str` runtime goodput on the dedicated cluster. The shared-fleet scenario adds `{python} CapacityConstants.overhead_scheduler_pct_str` for preemption losses during held allocation time, leaving `{python} CapacityConstants.shared_goodput_pct_str` runtime goodput (@sec-appdx-c3-taxonomy-case-3 and @sec-appdx-c3-taxonomy-effective-flops).
 
 | **Assumption**                                          |                           **Value**                            |                               **Unit**                              |
 |:--------------------------------------------------------|:--------------------------------------------------------------:|:-------------------------------------------------------------------:|
 | Wall-time overhead (pipeline bubbles)                   |   `{python} CapacityConstants.overhead_pipeline_bubble_str`    |    `{python} CapacityConstants.overhead_pipeline_bubble_unit_str`   |
 | Wall-time overhead (checkpointing)                      |      `{python} CapacityConstants.overhead_checkpoint_str`      |      `{python} CapacityConstants.overhead_checkpoint_unit_str`      |
 | Wall-time overhead (failure recovery)                   |   `{python} CapacityConstants.overhead_failure_recovery_str`   |   `{python} CapacityConstants.overhead_failure_recovery_unit_str`   |
-| Wall-time overhead (scheduled maintenance)              |     `{python} CapacityConstants.overhead_maintenance_str`      |      `{python} CapacityConstants.overhead_maintenance_unit_str`     |
+| Wall-time overhead (planned maintenance drains)         |     `{python} CapacityConstants.overhead_maintenance_str`      |      `{python} CapacityConstants.overhead_maintenance_unit_str`     |
 | Wall-time overhead (scheduler preemption, shared fleet) | `{python} CapacityConstants.overhead_scheduler_preemption_str` | `{python} CapacityConstants.overhead_scheduler_preemption_unit_str` |
 
-: **Overhead Budgets (Fraction of Wall Time)**: Book-convention wall-time fractions for pipeline bubbles, checkpointing, failure recovery, maintenance, and shared-fleet scheduler preemption—engineering targets, not physical constants. The four dedicated-cluster rows sum to `{python} CapacityConstants.overhead_total_pct_str` overhead ($\Rightarrow$ `{python} CapacityConstants.overhead_effective_days_str` of effective work in a 30-day run, and `{python} CapacityConstants.dedicated_goodput_pct_str` out-of-step runtime goodput); adding the shared-fleet preemption scenario brings total listed overhead to `{python} CapacityConstants.overhead_shared_total_pct_str` (`{python} CapacityConstants.shared_goodput_pct_str` runtime goodput). {#tbl-fleet-overhead}
+: **Overhead Budgets (Fraction of Wall Time)**: Book-convention wall-time fractions for pipeline bubbles, checkpointing, failure recovery, maintenance, and shared-fleet scheduler preemption—engineering targets, not physical constants. The checkpointing, failure recovery, and maintenance rows leave `{python} CapacityConstants.dedicated_goodput_pct_str` runtime goodput on a dedicated cluster, and adding shared-fleet preemption lowers it to `{python} CapacityConstants.shared_goodput_pct_str`. Pipeline bubbles belong to program goodput and are already counted in the scaling efficiency. {#tbl-fleet-overhead}
 
 Combining hardware peaks, link rates, reliability intervals, facility power, dollar rates, and utilization fractions in a single calculation requires a consistent set of dimensional prefixes and unit aliases.
 
@@ -1381,20 +1361,11 @@ class AssumptionsSummaryRecap:
         Infrastructure.Grids.Poland.carbon_intensity_g_kwh / Infrastructure.Grids.Norway.carbon_intensity_g_kwh, precision=0, commas=False
     )
     scaling_eff_8192_pct_str = fmt_percent(ReferenceStats.TrainingScaleProfiles.Eff8192Gpu, precision=0, commas=False, style='prose')
-    overhead_total_pct_str = fmt_percent(
-        Ops.TrainingRunOverheads.PipelineBubble
-        + Ops.TrainingRunOverheads.Checkpoint
-        + Ops.TrainingRunOverheads.FailureRecovery
-        + Ops.TrainingRunOverheads.Maintenance,
-        precision=0,
-        commas=False,
-        style='prose',
-    )
 ```
 
 ## Assumption Provenance {#sec-appdx-fleet-assumption-provenance}
 
-The reference tables in this appendix mix H100 datasheet ceilings, empirical failure rates from warehouse-scale fleets, modeled MLSysIM scaling curves, and illustrative cloud rental rates, and treating all four as interchangeable measurements would misstate what an estimate proves. Each section therefore carries an explicit source classification and, where available, primary references in @tbl-fleet-assumption-provenance-catalog, separating empirical hardware measurements from modeled scaling profiles and editorial conventions so a reader can see which numbers change with a hardware generation and which reflect a deployment choice.
+The reference tables in this appendix mix H100 datasheet ceilings, component lifetime planning constants informed by fleet studies, modeled MLSysIM scaling curves, and illustrative cloud rental rates, and treating all four as interchangeable measurements would misstate what an estimate proves. Each section therefore carries an explicit source classification and, where available, primary references in @tbl-fleet-assumption-provenance-catalog, separating empirical hardware measurements from modeled scaling profiles and editorial conventions so a reader can see which numbers change with a hardware generation and which reflect a deployment choice.
 
 | **Appendix section**                                      | **Source type**                                  | **Primary references**                                                                                                                     |
 |:----------------------------------------------------------|:-------------------------------------------------|:-------------------------------------------------------------------------------------------------------------------------------------------|
@@ -1402,12 +1373,12 @@ The reference tables in this appendix mix H100 datasheet ceilings, empirical fai
 | Reference workload (Archetype A)                          | Book convention                                  | GPT-3-class dense model; byte widths from the notation conventions                                                                         |
 | Cluster tiers                                             | Book convention                                  | [@kokolis2025] (scale context)                                                                                                             |
 | Network fabrics                                           | Vendor specs; InfiniBand/Ethernet/RDMA standards | [@nvidia2017gpu; @NVIDIA2020; @choquette2023; @infiniband2000spec; @gangidi2024rdma; @nvidia2026quantumX800; @ethernetAlliance2025roadmap] |
-| Reliability (MTTF)                                        | Fleet studies                                    | [@kokolis2025; @zu2024tpuv4; @barroso2019]                                                                                                 |
+| Reliability (MTTF)                                        | Planning constants informed by fleet studies     | [@kokolis2025; @zu2024tpuv4; @barroso2019]                                                                                                 |
 | Recovery times                                            | Design assumptions                               | Editorial design values; Young-Daly context: [@young1974; @daly2006]                                                                       |
 | Communication ($\MessageStartupLatency$-$\LinkBandwidth$) | Fabric specs; training at scale                  | [@infiniband2000spec; @jiang2024megascale]                                                                                                 |
 | AllReduce model                                           | Algorithm identity                               | [@gibiansky2017baidu]                                                                                                                      |
 | Sustainability (PUE/WUE/rack power)                       | Industry surveys; vendor disclosures             | [@davis2022uptime; @uptime2024pue; @thegreengrid2007pue; @thegreengrid2011wue; @dell2026powercool; @schneider2024ai132kw]                  |
-| Carbon intensity                                          | Grid statistics                                  | [@iea2024emissionsFactors; @canada2026emissionFactors]                                                                                     |
+| Carbon intensity                                          | Rounded regional grid reference factors          | [@patterson2021carbon; @lacoste2019quantifying; @iea2023weo]                                                                               |
 | Cloud and facility economics                              | Illustrative rates                               | Editorial (2024–2025 order of magnitude)                                                                                                   |
 | MFU                                                       | LLM training and inference                       | [@chowdhery2022palm; @narayanan2021; @pope2023efficiently]                                                                                 |
 | Scaling efficiency                                        | MLSysIM model; book convention                   | Context: [@jiang2024megascale; @chowdhery2022palm]                                                                                         |
@@ -1418,4 +1389,4 @@ The reference tables in this appendix mix H100 datasheet ceilings, empirical fai
 
 ## Summary {.unnumbered}
 
-Fleet-scale back-of-envelope estimates stay comparable across chapters only when they draw from a single shared assumption sheet. Every napkin-math calculation in this book that uses a shared fleet constant traces to a row in the reference tables of this appendix, and @tbl-fleet-assumption-provenance-catalog records whether that row comes from a datasheet, a fleet study, an MLSysIM model, an illustrative rate, or a book convention. Reliability rows set the failure clock, with failure already a steady-state condition at the `{python} AssumptionsSummaryRecap.frontier_8k_gpus_str`-GPU tier (@sec-appdx-reliability-foundations models it in depth). Communication rows decide whether synchronous training is viable, and the roughly `{python} AssumptionsSummaryRecap.tcp_ndr_latency_ratio_mult_str` gap between end-to-end kernel TCP latency and single-hop InfiniBand NDR startup latency explains why training clusters favor RDMA fabrics. Sustainability rows expose location as a lever, since grid carbon intensity differs by `{python} AssumptionsSummaryRecap.carbon_low_high_ratio_mult_str` between Norway and Poland. Capacity rows bridge peak hardware to useful throughput. At `{python} AssumptionsSummaryRecap.frontier_8k_gpus_str` GPUs, about `{python} AssumptionsSummaryRecap.scaling_eff_8192_pct_str` of ideal scaling is modeled for the reference job at a fixed batch, and the four dedicated-cluster overhead categories are budgeted at about `{python} AssumptionsSummaryRecap.overhead_total_pct_str` of wall time (before shared-fleet scheduler preemption). When a deployment differs in fabric, region, MFU, or cluster size, substitute its values and re-evaluate the corresponding formulas.
+Fleet-scale back-of-envelope estimates stay comparable across chapters only when they draw from a single shared assumption sheet. Every napkin-math calculation in this book that uses a shared fleet constant traces to a row in the reference tables of this appendix, and @tbl-fleet-assumption-provenance-catalog records whether that row comes from a datasheet, a fleet study, an MLSysIM model, an illustrative rate, or a book convention. Reliability rows set the failure clock, with failure already a steady-state condition at the `{python} AssumptionsSummaryRecap.frontier_8k_gpus_str`-GPU tier (@sec-appdx-reliability-foundations models it in depth). Communication rows decide whether synchronous training is viable, and the roughly `{python} AssumptionsSummaryRecap.tcp_ndr_latency_ratio_mult_str` gap between end-to-end kernel TCP latency and single-hop InfiniBand NDR startup latency explains why training clusters favor RDMA fabrics. Sustainability rows expose location as a lever, since grid carbon intensity differs by `{python} AssumptionsSummaryRecap.carbon_low_high_ratio_mult_str` between Norway and Poland. Capacity rows bridge peak hardware to useful throughput. At `{python} AssumptionsSummaryRecap.frontier_8k_gpus_str` GPUs, about `{python} AssumptionsSummaryRecap.scaling_eff_8192_pct_str` of ideal scaling is modeled for the reference job at a fixed batch, and checkpointing, failure recovery, and maintenance drains leave `{python} CapacityConstants.dedicated_goodput_pct_str` runtime goodput on a dedicated cluster (`{python} CapacityConstants.shared_goodput_pct_str` on a shared fleet after preemption losses). When a deployment differs in fabric, region, MFU, or cluster size, substitute its values and re-evaluate the corresponding formulas.

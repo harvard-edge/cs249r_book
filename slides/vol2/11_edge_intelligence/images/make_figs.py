@@ -108,7 +108,7 @@ def hook():
 def fleetlaw_edge():
     fig, ax = canvas(4.8, 3.5)
     ax.text(2.4, 3.25, '$T_{\\mathrm{round}} = T_{\\mathrm{compute}} + T_{\\mathrm{comm}} + T_{\\mathrm{sync}} - T_{\\mathrm{overlap}}$', ha='center', va='center', fontsize=15, color=TXT)
-    terms = [('Compute', 'training on the slowest\nphone the round awaits\n(not divided by N)', V['c1_l'], V['c1']), ('Communication', 'update upload over\na 1 to 10 Mb/s uplink', V['c2_l'], V['c2']), ('Synchronization', 'wait until enough\nupdates arrive', V['c3_l'], V['c3']), ('Overlap', 'download and training\nthat run concurrently', V['fr_l'], V['fr'])]
+    terms = [('Compute', 'training on the slowest\nphone the round awaits\n(not divided by N)', V['c1_l'], V['c1']), ('Communication', 'model download, then\nupload at 1 to 10 Mb/s', V['c2_l'], V['c2']), ('Synchronization', 'extra wait until\nenough updates arrive', V['c3_l'], V['c3']), ('Overlap', 'download and training\nthat run concurrently', V['fr_l'], V['fr'])]
     w, h = (2.3, 1.4)
     for i, (t, d, f, st) in enumerate(terms):
         x = 0.05 + i % 2 * (w + 0.1)
@@ -345,9 +345,9 @@ def tiny_energy():
     ]
     rows.sort(key=lambda r: r[1])
     fig, ax = plt.subplots(figsize=(5.9, 2.8))
-    t_lo, t_hi = ((lambda q, u: q.to(u).magnitude)(q, 'microjoule') for q in (Q_(2.0, 'J'), Q_(3.0, 'J')))
-    ax.axvspan(t_lo, t_hi, color=C['danger_l'], zorder=0)
-    ax.text(t_lo * 0.7, len(rows) - 1.5, 'one second\nof phone training\n(2 to 3 W)', ha='right', va='center', fontsize=12.5, color=C['danger'], fontweight='bold')
+    t_adapt = (Q_(10.0, 'mW') * Q_(1.0, 's')).to('microjoule').magnitude
+    ax.axvline(t_adapt, color=C['danger'], lw=3, zorder=0)
+    ax.text(t_adapt * 1.25, len(rows) - 1.5, 'one second\nof on-chip training\n(10 mW budget)', ha='left', va='center', fontsize=12.5, color=C['danger'], fontweight='bold')
     for i, (lab, e) in enumerate(rows):
         y = len(rows) - 1 - i
         ax.scatter(e, y, s=70, color=C['compute'], zorder=3)
@@ -355,11 +355,11 @@ def tiny_energy():
         ax.text(e * 1.5, y, txt, va='center', fontsize=12.5, color=C['compute'], fontweight='bold')
         ax.text(12, y, lab, ha='right', va='center', fontsize=12.5, color=TXT)
     ax.set_xscale('log')
-    ax.set_xlim(15, 5000000.0)
+    ax.set_xlim(15, 200000.0)
     ax.set_ylim(-0.6, len(rows) - 0.4)
     ax.set_yticks([])
-    ax.set_xticks([100.0, 10000.0, 1000000.0])
-    ax.set_xticklabels(['100 µJ', '10 mJ', '1 J'], fontsize=12.5)
+    ax.set_xticks([100.0, 1000.0, 10000.0])
+    ax.set_xticklabels(['100 µJ', '1 mJ', '10 mJ'], fontsize=12.5)
     ax.set_xlabel('Energy per inference (log scale)', fontsize=12.5)
     out(fig, 'tiny_energy')
 
@@ -396,7 +396,8 @@ def round_timeline():
             def br(xa, xb, lab, col):
                 ax.plot([xa, xa, xb, xb], [0.42, 0.34, 0.34, 0.42], color=col, lw=1.5)
                 ax.text((xa + xb) / 2, 0.26, lab, ha='center', va='top', fontsize=14, color=col, fontweight='bold')
-            br(x0 + 0.3, x0 + 1.98, 'compute', V['c1'])
+            br(x0, x0 + 0.27, 'comm', V['c2_t'])
+            br(x0 + 0.31, x0 + 1.98, 'compute', V['c1'])
             br(x0 + 2.02, x0 + 2.45, 'comm', V['c2_t'])
             br(x0 + 2.49, deadline, 'sync', V['c3_t'])
         out(fig, f'round_step{step}', tight=False)
@@ -504,7 +505,7 @@ def secagg_drop():
         if step == 1:
             box(ax, 4.15, 1.65, 2.15, 0.55, V['bad_l'], V['bad'], "masks do not cancel;\nsum unreadable", fs=12.0, color=V['bad_t'])
         else:
-            box(ax, 4.15, 1.65, 2.15, 0.55, V['ok_l'], V['ok'], "survivors send shares\nof C's mask seeds", fs=12.3)
+            box(ax, 4.15, 1.65, 2.15, 0.55, V['ok_l'], V['ok'], "survivors send shares\nof C's private key", fs=12.3)
             box(ax, 4.15, 0.55, 2.15, 0.7, V['bad_l'], V['bad'], 'too few survivors:\nround is abandoned', fs=12.3)
             ax.text(5.22, 2.42, "server rebuilds and\nsubtracts C's masks", ha='center', va='center', fontsize=12.3, color=V['ok_t'])
         out(fig, f'secagg_drop_step{step}', tight=False)

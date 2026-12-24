@@ -394,7 +394,7 @@ def gym():
             b.append(text(692, 202, "outside the candidate's reach", 20, GRAY))
         if step >= 3:
             b.append(arrow(640, 225, 640, 275, 'p', PURPLE))
-            b.append(text(632, 258, 'selected tests', 19, PURPLE, anchor='end'))
+            b.append(text(632, 258, 'test inputs', 19, PURPLE, anchor='end'))
             b.append(box(530, 280, 325, 70, RED_L, RED, dash=True))
             b.append(text(692, 309, 'candidate execution, limited', 19, RED, weight='bold'))
             b.append(text(692, 336, 'the remaining attack surface', 20, INK))
