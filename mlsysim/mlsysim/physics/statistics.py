@@ -1366,7 +1366,7 @@ def calc_split_conformal_rank(calibration_count: int, alpha: float) -> int:
     """
     if calibration_count < 1 or not 0.0 < alpha < 1.0:
         raise ValueError("calibration_count must be >= 1 and alpha in (0, 1)")
-    return ceil_count((calibration_count + 1) * (1 - alpha))
+    return ceil_count((int(calibration_count) + 1) * (1 - alpha))
 
 
 def calc_smoothing_radius(noise_sd, top_class_probability):

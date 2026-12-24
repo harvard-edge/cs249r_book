@@ -5,7 +5,7 @@ from typing import Any, Optional
 from mlsysim.cli.context import OUTPUT_FORMAT_HELP, resolve_output_format
 from mlsysim.cli.schemas import EvalNodeSchema, MlsysPlanSchema
 from mlsysim.cli.exceptions import ExitCode, exit_with_code, error_shield
-from mlsysim.cli.renderers import render_scorecard, print_warning, print_error
+from mlsysim.cli.renderers import render_scorecard, print_error, print_json, print_warning
 from mlsysim.engine.evaluation import SystemEvaluator
 
 def evaluate_main(
@@ -95,24 +95,15 @@ def evaluate_main(
                 for k, v in eval_obj.macro.metrics.items():
                     all_metrics[f"macro.{k}"] = v
                     
-                for assertion in schema.constraints.asserts:
-                    metric_val = all_metrics.get(assertion.metric)
-                    if metric_val is None:
-                        assertion_failures.append(f"{assertion.metric} is not available in evaluation metrics")
-                        continue
-                    if assertion.max is not None and metric_val > assertion.max:
-                        assertion_failures.append(f"{assertion.metric} ({metric_val}) exceeds max ({assertion.max})")
-                    if assertion.min is not None and metric_val < assertion.min:
-                        assertion_failures.append(f"{assertion.metric} ({metric_val}) is below min ({assertion.min})")
-            
+                assertion_failures = schema.constraints.violations(all_metrics)
+
             if assertion_failures:
                 msg = "\n".join([f"FAIL: {f}" for f in assertion_failures])
                 if output_format == "json":
-                    import json
                     payload = eval_obj.to_dict()
                     payload["status"] = "sla_failed"
                     payload["violations"] = assertion_failures
-                    print(json.dumps(payload, indent=2, allow_nan=False))
+                    print_json(payload)
                     exit_with_code(ExitCode.SLA_FAIL)
                 render_scorecard(eval_obj, output_format=output_format)
                 print_error("SLA / Constraint Violation", msg, output_format=output_format)

@@ -11,11 +11,13 @@ import sys
 
 # Rounding errors a short chain of divisions and unit conversions can accumulate.
 _ULPS = 16
+# At 10**15 those errors span whole units, and half a unit is then a real difference.
+_MOST = 1e-3
 
 
 def rounding_error(value: float) -> float:
     """Largest difference from ``value`` that floating-point rounding explains."""
-    return _ULPS * sys.float_info.epsilon * max(1.0, abs(value))
+    return min(_MOST, _ULPS * sys.float_info.epsilon * max(1.0, abs(value)))
 
 
 def _snap(value: float) -> float:

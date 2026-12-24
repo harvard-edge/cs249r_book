@@ -77,6 +77,11 @@ Release body. Omit any section that has no entries for a given release.
 - `Engine.solve` checks an execute-in-place MCU's training state against SRAM;
   LoRA keeps the frozen base weights in flash.
 
+- `record_solve` runs a solver and saves the result with its inputs, their
+  sources, and any warnings; `replay_record` runs the saved inputs again.
+- `ParallelismOptimizer.solve(accept=...)` searches only layouts that meet a limit.
+- `DSE` constraints accept a unit, as in `latency <= 50 ms`. A bare threshold
+  raises when candidates report the metric in different units.
 - `Pipeline.run` warns about an input no stage accepts.
 - `NetworkRooflineModel.solve` takes `batch_size` and `seq_len`.
 - `Sourced` values, and the fleets and fabrics that hold them, can be copied
@@ -90,6 +95,12 @@ Release body. Omit any section that has no entries for a given release.
 - `eval` rejects flags that a plan file would override, validation errors name
   the field, and bracketed names print as written.
 - `zoo` fits an 80-column terminal.
+- `optimize parallelism` honors the plan's limits on step latency, throughput,
+  and MFU, and exits with code 3 when no layout meets them.
+- JSON output lists the warnings a command raised, such as a precision that ran
+  at another format's rate.
+- An unknown model or hardware name suggests near matches and a YAML file.
+- `serve -o json` no longer rounds `tokens_per_sec` and `memory_utilization`.
 
 ### Bug Fixes
 
@@ -118,13 +129,26 @@ These corrections change results:
 - `CheckpointModel` caps the stall at the whole interval.
 - `ThermalBurstModel` reports a zero horizon when the soaked start is already
   over the limit, and lidar timing rejects rates in rpm or rad/s.
-- Counts that divide exactly no longer round one short or one over.
+- Counts that divide exactly no longer round one short or one over. This
+  affects thermal off-times, replay-buffer slots, and conformal ranks.
+- `calc_wilson_clean_runs` returns the smallest count that meets its bound.
+- `calc_injection_exposure` and `calc_pass_at_k_unbiased` keep very small
+  probabilities, and exposure accepts arrays. `calc_pass_at_k_unbiased` and
+  `calc_pass_pow_k_unbiased` reject impossible counts.
+- `ReplayBufferModel` rejects rates in rpm or rad/s, and
+  `calc_belief_error_bound` rejects negative allowances.
 - `EconomicsModel` and `CheckpointModel` warn when a price or a storage rate
   is missing from the registry. Unknown regions, compression methods, and
   sparsity types raise.
 - `calc_canfd_frame_bits` charges the CRC delimiter, and a stuff bit that
   follows BRS, at the data rate, where ISO 11898-1:2015 sends them. An 8-byte
   frame is 32 nominal plus 115 data bits (was 34 plus 113), 55.0 us at 1/5 Mbps.
+
+### Documentation
+
+- The input-pipeline tutorial uses ImageNet's average image size (115 KB, was
+  500 KB) and times a training step instead of a forward pass.
+- The CLI reference and engineer guide examples run as written.
 
 ### Deprecations
 

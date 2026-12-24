@@ -8,7 +8,12 @@ import pytest
 
 from mlsysim import Q_
 from mlsysim.core._rounding import ceil_count, floor_count
-from mlsysim.physics.agents import calc_injection_exposure, calc_injection_read_budget, calc_pass_pow_k_unbiased
+from mlsysim.physics.agents import (
+    calc_injection_exposure,
+    calc_injection_read_budget,
+    calc_pass_at_k_unbiased,
+    calc_pass_pow_k_unbiased,
+)
 from mlsysim.physics.robotics.learning import calc_max_decoder_evaluations
 from mlsysim.physics.statistics import (
     calc_samples_for_half_width,
@@ -70,3 +75,21 @@ def test_exposure_accepts_scalars_and_curves():
     assert [calc_injection_exposure(0.01, int(n)) for n in reads] == pytest.approx(expected)
     assert calc_injection_exposure(1.0, 0) == 0 and calc_injection_exposure(1.0, 3) == 1
     assert calc_injection_exposure(1e-18, 10) == pytest.approx(1e-17)
+
+
+def test_exposure_curves_keep_tiny_rates():
+    # 1 - (1 - 1e-9)**1e9 = 1 - 1/e to nine digits.
+    rate = np.array([1e-9], dtype=np.float32)
+    assert calc_injection_exposure(rate, 10**9) == pytest.approx(1 - np.exp(-1), rel=1e-6)
+    assert calc_injection_exposure(np.array([1.0, 0.0]), np.array([0, 5])).tolist() == [0, 0]
+    assert calc_injection_exposure(1.0, np.array([0, 1, 2])).tolist() == [0, 1, 1]
+
+
+def test_a_real_half_unit_is_not_rounding_error():
+    assert ceil_count(10.0**15 + 0.5) == 10**15 + 1
+    assert floor_count(10.0**15 + 0.5) == 10**15
+
+
+def test_small_sampling_probability_and_numpy_ranks():
+    assert calc_pass_at_k_unbiased(10**17, 1, 1) == 1e-17
+    assert calc_split_conformal_rank(np.int8(127), 0.5) == 64

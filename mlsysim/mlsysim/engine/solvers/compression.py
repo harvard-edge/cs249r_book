@@ -151,6 +151,8 @@ class CompressionModel(ForwardModel):
             if value not in allowed:
                 raise ValueError(f"{name} must be one of {', '.join(allowed)}; got {value!r}")
         validate_at_least(target_bitwidth, 1, "target_bitwidth")
+        if float(target_bitwidth).is_integer():
+            target_bitwidth = int(target_bitwidth)  # 8.0 names the same format as 8
         validate_range(sparsity, 0.0, 1.0, "sparsity")
         validate_at_least(scale_bits, 1, "scale_bits")
         if group_size is not None:

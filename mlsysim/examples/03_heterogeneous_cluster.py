@@ -17,7 +17,7 @@ node = Node(
     name="H100 Node",
     accelerator=Hardware.Cloud.H100,
     accelerators_per_node=8,
-    intra_node_bw=Q_("900 GB/s")  # NVLink 4.0
+    intra_node_bw=Q_("450 GB/s")  # NVLink 4.0, one direction
 )
 
 fleet = Fleet(

@@ -28,7 +28,7 @@ where the compute term overtakes the memory term.
 
 ```python
 for bs in [1, 2, 4, 8, 16, 32, 64, 128, 256, 512]:
-    p = Engine.solve(model, hw, batch_size=bs, precision="fp16", efficiency=0.5)
+    p = Engine.solve(model, hw, batch_size=bs, precision="fp16", efficiency=1.0)
     print(f"bs={bs:>4d}  bottleneck={p.bottleneck:<10s}  "
           f"T_compute={p.latency_compute.to('ms'):~P.3f}  "
           f"T_memory={p.latency_memory.to('ms'):~P.3f}  "
@@ -51,15 +51,17 @@ components directly.
 <details>
 <summary><strong>Expected Answer</strong></summary>
 
-ResNet-50 on the A100 at FP16 with `efficiency=0.5` is **already compute-bound at `batch_size=1`** (`T_compute = 0.053 ms` vs. `T_memory = 0.048 ms`, `14,800.8` samples/s) because of its high FLOP count (~`8.2` GFLOPs per image) relative to its small weight footprint (~`51.1` MB at FP16). As `batch_size` grows to `512`, `T_compute` (`26.913 ms`) outpaces `T_memory` (`11.544 ms`) and throughput saturates near `19,013.8` samples/s. Compare with `Models.Language.Llama3_8B` on the same A100, which stays **memory-bound** from `batch_size=1` (`T_compute = 0.103 ms` vs. `T_memory = 7.877 ms`) up through `batch_size=64` and only crosses into the compute-bound regime at `batch_size=128` (`13.177 ms` vs. `7.942 ms`).
+ResNet-50 on the A100 is **memory-bound at batch sizes 1, 2, and 4** and **compute-bound from `batch_size=8`** (`T_compute = 0.210 ms` against `T_memory = 0.205 ms`). The sweep uses `efficiency=1.0`, the A100's peak rate. Every image adds arithmetic, but the batch reads the `51.1` MB of weights only once, so compute time grows faster than memory time. At `batch_size=512` the two are `13.456 ms` and `11.544 ms`.
+
+Now rerun the sweep with `efficiency=0.5`. Compute takes twice as long, and ResNet-50 is compute-bound even at `batch_size=1`: a derated processor hides the transition. `Models.Language.Llama3_8B` reads far more bytes per operation. At `efficiency=1.0` it stays memory-bound through `batch_size=128` and becomes compute-bound at 256.
 
 </details>
 
 ### Discussion
 
 Why does this transition point matter for production deployment? Compare
-ResNet-50 (compute-bound even at batch_size=1) with Llama-3-8B (memory-bound
-at batch_size=1). What hardware characteristic should you optimize for
+ResNet-50 (compute-bound from batch_size=8) with Llama-3-8B (memory-bound
+up to batch_size=128). What hardware characteristic should you optimize for
 in each case: peak FLOP/s or memory bandwidth?
 
 ---
@@ -246,7 +248,7 @@ Why are `TP * PP < 16` splits eliminated outright, and why does `ParallelismOpti
 
 ### Hint
 
-Mixed-precision Adam requires `16 bytes/param` (`2 B` FP16 weights + `2 B` FP16 gradients + `12 B` FP32 master weights and moments), or `~1.03 TiB` (`1,130 GB`) of static training state for a `70.6B` model before activations! Without ZeRO sharding, `TP * PP` must be at least `16` just to fit in `80 GiB` HBM. Meanwhile, `TP` stays within a single DGX node (`TP <= 8` over `900 GB/s` NVLink), while `ParallelismOptimizer` schedules one-sample pipeline microbatches (`M = batch_size // DP`) to shrink the pipeline bubble.
+Mixed-precision Adam requires `16 bytes/param` (`2 B` FP16 weights + `2 B` FP16 gradients + `12 B` FP32 master weights and moments), or `~1.03 TiB` (`1,130 GB`) of static training state for a `70.6B` model before activations! Without ZeRO sharding, `TP * PP` must be at least `16` just to fit in `80 GiB` HBM. Meanwhile, `TP` stays within a single DGX node (`TP <= 8` over NVLink at `450 GB/s` each way), while `ParallelismOptimizer` schedules one-sample pipeline microbatches (`M = batch_size // DP`) to shrink the pipeline bubble.
 
 <details>
 <summary><strong>Expected Answer</strong></summary>
@@ -639,4 +641,4 @@ inform your redundancy strategy? Should you over-provision by N+1 or N+2?
 
 ## Textbook & Curriculum Cross-Links
 
-To pair each exercise above with its corresponding *Machine Learning Systems* textbook chapter, interactive Marimo lab, and lecture slide deck, see the [Cross-Volume Physics & Chapter Map](https://mlsysbook.ai/mlsysim/curriculum-map.html).
+To pair each exercise above with its corresponding *Machine Learning Systems* textbook chapter, study sheet, and lecture slide deck, see the [Cross-Volume Physics & Chapter Map](https://mlsysbook.ai/mlsysim/curriculum-map.html).

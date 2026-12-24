@@ -162,7 +162,6 @@ class Pipeline:
         accepted = {"workload", "model", "duration_days", "raise_errors"}
         for resolver in self.resolvers:
             accepted.update(inspect.signature(resolver.solve).parameters)
-            accepted.update(getattr(resolver.produces, "model_fields", None) or {})
         unknown = sorted(set(kwargs) - accepted)
         if unknown:
             warnings.warn(f"{self.name} ignores {', '.join(unknown)}: no stage accepts it.", stacklevel=2)

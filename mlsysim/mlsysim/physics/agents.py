@@ -701,7 +701,8 @@ def calc_pass_at_k_unbiased(samples: int, passing: int, k: int) -> float:
         )
     if samples - passing < k:
         return 1.0
-    return 1 - _math.comb(samples - passing, k) / _math.comb(samples, k)
+    total, all_fail = _math.comb(samples, k), _math.comb(samples - passing, k)
+    return (total - all_fail) / total  # exact integers until the last step
 
 
 def calc_expected_max_std_normal(n: int, lo: float = -10.0, hi: float = 10.0, steps: int = 40_000) -> float:
@@ -914,8 +915,10 @@ def calc_injection_exposure(payload_fraction: float, reads: float) -> float:
     True
     """
     if np.ndim(payload_fraction) or np.ndim(reads):  # curves
-        return 1 - (1 - np.asarray(payload_fraction)) ** np.asarray(reads)
-    # The scalar form keeps a one-in-a-billion rate from vanishing in 1 - q.
+        q, n = np.asarray(payload_fraction, dtype=float), np.asarray(reads, dtype=float)
+        with np.errstate(divide="ignore", invalid="ignore"):  # log(0) when every item carries one
+            return np.where(n == 0, 0.0, -np.expm1(n * np.log1p(-q)))
+    # Working with log(1 - q) keeps a one-in-a-billion rate from vanishing in 1 - q.
     return calc_independent_success(payload_fraction, reads)
 
 

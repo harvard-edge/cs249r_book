@@ -280,3 +280,52 @@ def test_declared_precision_rates_do_not_fall_back_to_fp16():
         assert fp8 == pytest.approx(2 * Hardware.Cloud.MI325X.compute.peak_flops.m_as("Tflop/s"), rel=1e-3)
         # HGX B300 lists 3 POPS of sparse INT8 for eight GPUs; dense is half.
         assert Hardware.Cloud.B300.peak_for_precision("int8").m_as("Tflop/s") == pytest.approx(3000 / 8 / 2)
+
+
+def test_dse_limits_do_not_depend_on_candidate_order():
+    from mlsysim.engine.dse import DSE
+
+    def seconds(p):
+        return {"t": Q_("1 s") if p["x"] == 1 else Q_("900 ms")}
+
+    for order in ([1, 2], [2, 1]):
+        assert DSE({"x": order}, "maximize: t", ["t <= 950 ms"]).search(seconds)["best_params"] == {"x": 2}
+        with pytest.raises(ValueError, match="write the unit"):
+            DSE({"x": order}, "maximize: t", ["t <= 950"]).search(seconds)
+
+
+def test_thermal_schedule_adds_no_extra_cooling_step():
+    from mlsysim.solvers import ThermalBurstModel
+
+    burst = ThermalBurstModel().solve(
+        Q_("1 A"), Q_("1 ohm"), Q_("1 J/K"), Q_("1 K/W"), Q_(25, "degC"), Q_(27, "degC"), Q_(26, "degC"), 2, Q_("0.1 s")
+    )
+    # 4 W against a 1 W average is a duty of 1/4, so 0.1 s on needs 0.3 s off.
+    assert burst.off_time_scheduled.m_as("s") == pytest.approx(0.3)
+    peak = 298.15 + 4 * (1 - math.exp(-0.1)) / (1 - math.exp(-0.4))
+    assert burst.periodic_peak.m_as("K") == pytest.approx(peak)
+
+
+def test_an_integral_bit_width_means_one_format():
+    speedups = {
+        CompressionModel().solve(Models.Vision.ResNet50, Hardware.Cloud.H100, target_bitwidth=b).inference_speedup
+        for b in (8, 8.0)
+    }
+    assert len(speedups) == 1
+
+
+def test_error_bound_rejects_a_negative_allowance():
+    from mlsysim.physics.robotics.estimation import calc_belief_error_bound
+
+    with pytest.raises(ValueError):
+        calc_belief_error_bound(Q_("1 m"), Q_("1 m/s"), Q_("3 s"), Q_("-2 m/s**2"))
+
+
+def test_pipeline_warns_about_an_input_that_only_names_an_output():
+    from mlsysim.engine.pipeline import Pipeline
+    from mlsysim.solvers import FailureIntervalModel
+
+    with pytest.warns(UserWarning, match="expected_failures"):
+        Pipeline([FailureIntervalModel()]).run(
+            component_mtbf=Q_(100, "h"), n_components=10, run_duration=Q_(20, "h"), expected_failures=9
+        )

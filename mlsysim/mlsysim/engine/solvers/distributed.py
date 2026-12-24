@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import math
 import warnings
-from typing import Optional
+from typing import Callable, Optional
 
 from ...core._validation import (
     validate_at_least, validate_count, validate_nonnegative, validate_positive, validate_range, validate_zero_stage,
@@ -28,6 +28,7 @@ from ...physics import (
     calc_all_to_all_time,
     calc_pipeline_bubble,
 )
+from ...core.exceptions import SLAViolation
 from ...core.units import ureg, Q_, resolve_precision
 from ...models.types import Workload, TransformerWorkload, SparseTransformerWorkload
 from ...systems.types import Fleet, NetworkFabric
@@ -965,7 +966,8 @@ class ParallelismOptimizer(BaseOptimizer):
               precision: str = "fp16", efficiency: float = 0.5,
               max_tp: Optional[int] = None, max_pp: Optional[int] = None,
               overlap_comm: bool = True, seq_len: int = 2048,
-              activation_recomputation: bool = False, use_flash_attention: bool = False) -> ParallelismOptimizerResult:
+              activation_recomputation: bool = False, use_flash_attention: bool = False,
+              accept: Optional[Callable[[dict], bool]] = None) -> ParallelismOptimizerResult:
         """Search for the parallelism split (TP x PP x DP) that maximizes MFU.
 
         Exhaustive sweep over power-of-two TP and PP degrees with
@@ -1004,6 +1006,9 @@ class ParallelismOptimizer(BaseOptimizer):
             Whether replicas recompute activations (full recomputation).
         use_flash_attention : bool, default: False
             Use tiled attention saved-state accounting when testing candidates.
+        accept : callable, optional
+            Limits on the layout. Called with each candidate's ``config``, ``mfu``,
+            ``throughput``, and ``step_time``; the search ranks those it returns True for.
 
         Returns
         -------
@@ -1015,6 +1020,8 @@ class ParallelismOptimizer(BaseOptimizer):
         ------
         ValueError
             If no factorization is memory-feasible for this cluster.
+        SLAViolation
+            If layouts fit in memory but ``accept`` rejects them all.
 
         See Also
         --------
@@ -1105,6 +1112,12 @@ class ParallelismOptimizer(BaseOptimizer):
                 "meets the 90% static-state budget and fits its activations and buffers in accelerator memory. "
                 "Enable activation_recomputation, lower batch_size or seq_len, or add accelerators."
             )
+
+        if accept is not None:
+            total = len(candidates)
+            candidates = [candidate for candidate in candidates if accept(candidate)]
+            if not candidates:
+                raise SLAViolation(f"None of the {total} layouts that fit in memory meets the limits.")
 
         # 2. Find best
         best = max(candidates, key=lambda x: x["mfu"])

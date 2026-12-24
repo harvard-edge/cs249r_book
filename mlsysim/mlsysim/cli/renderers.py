@@ -1,5 +1,7 @@
+from contextvars import ContextVar
 from html import escape
 import json
+import warnings
 from typing import Any
 from rich.console import Console
 from rich.markup import escape as escape_markup
@@ -11,6 +13,9 @@ from mlsysim.engine.evaluation import format_metric
 # Strict I/O Purity (Guideline 1)
 console_err = Console(stderr=True) # All diagnostics, warnings, UI go to stderr
 console_out = Console()            # stdout is reserved for the final payload
+
+# Warnings raised so far by the running command; ``error_shield`` fills it.
+captured_warnings: ContextVar[list[warnings.WarningMessage]] = ContextVar("captured_warnings", default=[])
 
 
 def _json_safe(value: Any) -> Any:
@@ -30,7 +35,14 @@ def _json_safe(value: Any) -> Any:
 
 
 def print_json(payload: Any) -> None:
-    """Print strict JSON that rejects NaN/Infinity."""
+    """Print strict JSON that rejects NaN/Infinity.
+
+    A script that reads only stdout still has to learn that, for example, INT4
+    ran at the FP16 rate, so the command's warnings travel in the payload.
+    """
+    messages = list(dict.fromkeys(str(item.message) for item in captured_warnings.get()))
+    if messages and isinstance(payload, dict):
+        payload = {**payload, "warnings": messages}
     print(json.dumps(_json_safe(payload), indent=2, allow_nan=False))
 
 
@@ -205,14 +217,20 @@ def render_scorecard(eval_obj, output_format: str):
     console_out.print(eval_obj.scorecard(), markup=False, highlight=False)
 
 
-def render_optimization(opt_name: str, opt_result, output_format: str):
-    """Renders the output of any OptimizationResult (engine or core protocol)."""
+def render_optimization(opt_name: str, opt_result, output_format: str, violations: list[str] | None = None):
+    """Renders the output of any OptimizationResult (engine or core protocol).
+
+    ``violations`` lists the plan's limits that the best configuration misses.
+    """
     if output_format == "json":
         if hasattr(opt_result, "model_dump"):
-            print_json(opt_result.model_dump(mode="python"))
+            payload = opt_result.model_dump(mode="python")
         else:
             from dataclasses import asdict, is_dataclass
-            print_json(asdict(opt_result) if is_dataclass(opt_result) else dict(opt_result))
+            payload = asdict(opt_result) if is_dataclass(opt_result) else dict(opt_result)
+        if violations:
+            payload.update(status="sla_failed", violations=violations)
+        print_json(payload)
         return
 
     objective_val = float(

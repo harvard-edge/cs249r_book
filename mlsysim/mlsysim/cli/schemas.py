@@ -1,3 +1,5 @@
+import difflib
+
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator, model_validator
 from typing import Optional, Any, List
 from pathlib import Path
@@ -81,6 +83,19 @@ def _decompose_bundled_hardware(hw: HardwareNode) -> HardwareNode:
     return hw.model_copy(update=hw_updates)
 
 
+def _not_found(kind: str, name: str, registry: Any, entry_type: type) -> str:
+    """Say what to try next: a near match, the listing, or a file of your own."""
+    known = {path[-1] for path, entry in _registry_entries(registry) if isinstance(entry, entry_type)}
+    lowered = {key.lower(): key for key in known}
+    close = [lowered[key] for key in difflib.get_close_matches(name.lower(), lowered, n=3)]
+    guess = f" Did you mean {', '.join(close)}?" if close else ""
+    listing, schema = ("hardware", "hardware") if kind == "Hardware" else ("models", "workload")
+    return (
+        f"{kind} '{name}' not found in the MLSysZoo.{guess} List the names with 'mlsysim zoo {listing}', "
+        f"or pass a YAML file that describes your own ('mlsysim schema --type {schema}' prints its fields)."
+    )
+
+
 def _resolve_hardware(name_or_path: str) -> HardwareNode:
     """Resolves a hardware node from the Zoo or a local YAML file."""
     if name_or_path.endswith((".yaml", ".yml")):
@@ -91,7 +106,7 @@ def _resolve_hardware(name_or_path: str) -> HardwareNode:
 
     h_obj = _find_flat(Hardware, name_or_path)
     if not isinstance(h_obj, HardwareNode):
-        raise ValueError(f"Hardware '{name_or_path}' not found in the MLSysZoo. (Check case and spelling)")
+        raise ValueError(_not_found("Hardware", name_or_path, Hardware, HardwareNode))
     return h_obj
 
 
@@ -130,7 +145,7 @@ def _resolve_model(name_or_path: str) -> Workload:
 
     m_obj = _find_flat(Models, name_or_path)
     if not isinstance(m_obj, Workload):
-        raise ValueError(f"Model '{name_or_path}' not found in the MLSysZoo. (Check case and spelling)")
+        raise ValueError(_not_found("Model", name_or_path, Models, Workload))
     return m_obj
 
 class EvalNodeSchema(BaseModel):
@@ -244,6 +259,20 @@ class ConstraintsConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     asserts: List[AssertionConfig] = Field(default_factory=list, alias="assert")
+
+    def violations(self, metrics: dict[str, float]) -> list[str]:
+        """Describe each bound that ``metrics`` breaks. A metric that is missing breaks its bound."""
+        failures = []
+        for bound in self.asserts:
+            value = metrics.get(bound.metric)
+            if value is None:
+                failures.append(f"{bound.metric} is not available in evaluation metrics")
+                continue
+            if bound.max is not None and value > bound.max:
+                failures.append(f"{bound.metric} ({value}) exceeds max ({bound.max})")
+            if bound.min is not None and value < bound.min:
+                failures.append(f"{bound.metric} ({value}) is below min ({bound.min})")
+        return failures
 
 class MlsysPlanSchema(BaseModel):
     model_config = ConfigDict(arbitrary_types_allowed=True, extra="forbid")

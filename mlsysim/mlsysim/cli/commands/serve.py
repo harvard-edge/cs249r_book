@@ -75,9 +75,9 @@ def serve_main(
                 "feasible": result.feasible,
                 "ttft_ms": float(result.ttft.to("ms").magnitude),
                 "itl_ms": float(result.itl.to("ms").magnitude),
-                "tokens_per_sec": round(tokens_per_sec, 1),
+                "tokens_per_sec": tokens_per_sec,
                 "kv_cache_gb": float(result.kv_cache_size.to("GB").magnitude),
-                "memory_utilization": round(result.memory_utilization, 3),
+                "memory_utilization": result.memory_utilization,
             }
             if result.prefill_chunk_time is not None and result.decode_stall_bound is not None:
                 data.update({

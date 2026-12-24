@@ -1,9 +1,12 @@
+import warnings
+
 import typer
 from pathlib import Path
 from typing import Optional
 import yaml
 from mlsysim.cli.context import OUTPUT_FORMAT_HELP, resolve_output_format
-from mlsysim.cli.schemas import MlsysPlanSchema
+from mlsysim.core.exceptions import SLAViolation
+from mlsysim.cli.schemas import ConstraintsConfig, MlsysPlanSchema
 from mlsysim.cli.exceptions import ExitCode, exit_with_code, error_shield
 from mlsysim.cli.renderers import print_error, render_optimization
 from mlsysim.solvers import ParallelismOptimizer, BatchingOptimizer, PlacementOptimizer
@@ -46,18 +49,46 @@ def optimize_parallelism(
         if schema.fleet_obj is None or schema.total_accelerators <= 1:
             raise ValueError("Parallelism optimization requires a fleet with total accelerators > 1.")
             
-        optimizer = ParallelismOptimizer()
-        result = optimizer.solve(
-            model=schema.model_obj,
-            fleet=schema.fleet_obj,
-            batch_size=schema.workload.batch_size,
-            seq_len=schema.workload.seq_len,
-            precision=schema.hardware.precision,
-            efficiency=schema.hardware.efficiency
-        )
-        
-        render_optimization("3D Parallelism", result, output_format)
-        
+        def metrics(layout: dict) -> dict[str, float]:
+            return {
+                "performance.step_latency": layout["step_time"].m_as("ms"),
+                "performance.fleet_throughput": layout["throughput"].m_as("1/s"),
+                "performance.mfu": layout["mfu"],
+            }
+
+        known = ("performance.step_latency", "performance.fleet_throughput", "performance.mfu")
+        limits = schema.constraints or ConstraintsConfig()
+        unchecked = [bound.metric for bound in limits.asserts if bound.metric not in known]
+        if unchecked:
+            warnings.warn(f"This search does not check {', '.join(unchecked)}; run 'mlsysim eval' on the plan.")
+        checked = limits.model_copy(update={"asserts": [b for b in limits.asserts if b.metric in known]})
+
+        def search(**options):
+            return ParallelismOptimizer().solve(
+                model=schema.model_obj,
+                fleet=schema.fleet_obj,
+                batch_size=schema.workload.batch_size,
+                seq_len=schema.workload.seq_len,
+                precision=schema.hardware.precision,
+                efficiency=schema.hardware.efficiency,
+                **options,
+            )
+
+        violations: list[str] = []
+        try:
+            result = search(accept=lambda layout: not checked.violations(metrics(layout)))
+        except SLAViolation:
+            # Show the best layout anyway, with the limits it misses.
+            result = search()
+            violations = checked.violations(metrics(result.top_candidates[0]))
+
+        render_optimization("3D Parallelism", result, output_format, violations)
+        if violations:
+            if output_format != "json":
+                message = "\n".join(f"FAIL: {v}" for v in violations)
+                print_error("No layout meets the plan", message, output_format)
+            exit_with_code(ExitCode.SLA_FAIL)
+
     exit_with_code(ExitCode.SUCCESS)
 
 @optimize_app.command("batching")

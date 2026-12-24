@@ -193,8 +193,10 @@ def calc_belief_error_bound(initial_error, growth_rate, elapsed, growth_accelera
     """
     validate_nonnegative(elapsed, "elapsed")
     validate_nonnegative(growth_rate, "growth_rate")
+    validate_nonnegative(initial_error, "initial_error")
     e = initial_error + growth_rate * elapsed
     if growth_acceleration is not None:
+        validate_nonnegative(growth_acceleration, "growth_acceleration")
         e = e + growth_acceleration * elapsed**2 / 2
     return e.to(ureg.millimeter)
 

@@ -30,6 +30,7 @@ from ..results import (
     ExponentialRareEventResult,
     DiagnosticCoverageResult,
 )
+from ...core._rounding import ceil_count
 from ...core.types import Quantity
 from ...core.units import ureg
 from ...physics.constants import COPPER_TEMPERATURE_COEFFICIENT, COPPER_COEFFICIENT_REFERENCE_TEMPERATURE
@@ -565,7 +566,7 @@ class ThermalBurstModel(ForwardModel):
             peak = t_inf
         else:
             off = (burst_on * (1 - duty) / duty).to(ureg.second)
-            off_sched = math.ceil(off.magnitude * 10) / 10 * ureg.second  # screening value rounded up to 0.1 s
+            off_sched = ceil_count(off.magnitude * 10) / 10 * ureg.second  # screening value rounded up to 0.1 s
             peak = (
                 amb + calc_periodic_burst_peak_rise(p_burst, thermal_resistance, burst_on, burst_on + off_sched, tau)
             ).to(_K)
