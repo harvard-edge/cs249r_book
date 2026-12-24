@@ -167,7 +167,7 @@ CASES = {
     "opens with a word": (
         "dropcaps", "---\na: b\n---\n" + CHAPTER + "::: {.a}\n`a`\n:::\n\nThe `a`.\n`b`\n", []),
     # json
-    "bad json": ("syntax", '{\n"a": 1,\n}\n', [(2, "json-syntax")]),
+    "bad json": ("syntax", '{\n"a": ,\n}\n', [(2, "json-syntax")]),
     "good json": ("syntax", '{"a": 1}\n', []),
 }
 
