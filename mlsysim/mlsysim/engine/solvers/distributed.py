@@ -902,6 +902,10 @@ class TopologyModel(ForwardModel):
         >>> result.bisection_bw_fraction == 2 / 8
         True
         """
+        known = sorted({"ring", "torus_3d", *self.TOPOLOGY_BETA})
+        if topology not in known:
+            raise ValueError(f"Unknown topology {topology!r}. Choose one of: {', '.join(known)}.")
+
         # Compute bisection bandwidth fraction β.
         # Ring: bisection cuts 2 links out of N, so β = 2/N.
         # 3D torus: bisection cuts 2*N^(2/3) links, so β ≈ 2*N^(-1/3).

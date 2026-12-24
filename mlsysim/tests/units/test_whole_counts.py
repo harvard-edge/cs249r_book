@@ -120,3 +120,16 @@ def test_exposure_rejects_impossible_shares():
 def test_exact_interval_rejects_half_a_success():
     with pytest.raises(ValueError, match="whole"):
         calc_clopper_pearson_interval(0.5, 2, 0.9)
+
+
+def test_read_budget_and_fairness_plan_match_exact_decimals():
+    from mlsysim.physics.fairness import calc_gap_samples_per_group
+
+    for tenths in range(1, 10):
+        q = Fraction(tenths, 10)
+        for reads in range(1, 9):
+            assert calc_injection_read_budget(float(q), float(1 - (1 - q) ** reads)) == reads
+    assert calc_injection_read_budget(0.96, 0.9984) == 2
+    for k in range(1, 1000, 7):
+        p = Fraction(k, 1000)
+        assert calc_gap_samples_per_group(k / 1000, 0.01, 1) == math.ceil(2 * p * (1 - p) * 10**4), k

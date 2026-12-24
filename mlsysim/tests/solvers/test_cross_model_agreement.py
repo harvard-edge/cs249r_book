@@ -39,12 +39,13 @@ LLAMA_8B = Models.Language.Llama3_8B
 
 @pytest.mark.parametrize("utilization", [0.3, 0.6, 0.8])
 def test_batching_optimizer_and_capacity_model_report_one_p99(utilization):
+    # 512 tokens in, 512 out: prefill covers the prompt, and the cache ends at 1,024.
     seq_len, batch = 512, 16
-    phase = ServingModel().solve(LLAMA_8B, H100, seq_len=seq_len, batch_size=batch)
-    request_s = (phase.ttft + (seq_len - 1) * phase.itl).m_as("s")
+    prompt, full = (ServingModel().solve(LLAMA_8B, H100, seq_len=n, batch_size=batch) for n in (512, 1024))
+    request_s = (prompt.ttft + (seq_len - 1) * full.itl).m_as("s")
     qps = utilization * batch / request_s
     capacity = ServingCapacityModel().solve(
-        LLAMA_8B, H100, qps=qps, target_p99_latency_ms=1e9, max_seq_len=seq_len,
+        LLAMA_8B, H100, qps=qps, target_p99_latency_ms=1e9, max_seq_len=2 * seq_len,
         output_tokens=seq_len, max_batch_size=batch, max_replicas=1,
     )
     best = BatchingOptimizer().solve(
@@ -340,3 +341,29 @@ def test_dse_limit_holds_at_the_boundary_in_any_unit():
     for limit in ("t <= 0.35 s", "t <= 350 ms", "t == 0.35 s"):
         assert DSE({"i": [0, 1]}, "maximize: rate", [limit]).search(run)["best_objective"] == 100
     assert DSE({"i": [0, 1]}, "maximize: rate", ["t < 0.35 s"]).search(run)["best_objective"] == 10
+
+
+def test_dse_compares_large_whole_numbers_exactly():
+    from mlsysim.engine.dse import DSE
+
+    grid = {"x": [10**12 - 1, 10**12, 10**12 + 1]}
+    for limit, best in (("x == 1000000000000", 10**12), ("x > 1000000000000", 10**12 + 1)):
+        assert DSE(grid, "minimize: x", [limit]).search(lambda p: p)["best_objective"] == best
+
+
+def test_capacity_charges_prefill_for_the_prompt_only():
+    # 2,048 tokens per request, 256 of them generated: the prompt is 1,792.
+    plan = ServingCapacityModel().solve(LLAMA_8B, H100, 20, 5000, max_seq_len=2048, output_tokens=256)
+    prompt = ServingModel().solve(LLAMA_8B, H100, seq_len=1792, batch_size=plan.active_batch_size)
+    full = ServingModel().solve(LLAMA_8B, H100, seq_len=2048, batch_size=plan.active_batch_size)
+    assert plan.ttft == prompt.ttft
+    assert plan.itl == full.itl
+    assert plan.base_request_latency.m_as("ms") == pytest.approx((prompt.ttft + 255 * full.itl).m_as("ms"))
+    assert plan.required_replicas == 3
+
+
+def test_an_unknown_topology_is_an_error():
+    from mlsysim.solvers import TopologyModel
+
+    with pytest.raises(ValueError, match="torus_3d"):
+        TopologyModel().solve(Systems.Fabrics.InfiniBand_HDR, "torus", 216)

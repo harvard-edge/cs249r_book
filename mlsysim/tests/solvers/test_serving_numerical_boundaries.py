@@ -18,8 +18,9 @@ def test_replica_completions_include_prefill_and_only_inter_token_gaps(output_to
     model, device = Models.Language.Llama3_8B, Hardware.Cloud.H100
     context = 8192
     phase = ServingModel().solve(model, device, seq_len=context, batch_size=batch)
+    prompt = ServingModel().solve(model, device, seq_len=context - output_tokens, batch_size=batch)
     # The first output arrives at TTFT. Count intervals between subsequent arrivals.
-    arrivals = [phase.ttft.m_as("ms") + i * phase.itl.m_as("ms") for i in range(output_tokens)]
+    arrivals = [prompt.ttft.m_as("ms") + i * phase.itl.m_as("ms") for i in range(output_tokens)]
     per_replica = batch * 1000 / arrivals[-1]
     result = ServingCapacityModel().solve(
         model, device, qps=per_replica * 1.5, target_p99_latency_ms=1e6,
@@ -225,10 +226,11 @@ def test_batch_optimizer_rejects_invalid_queue_or_search_inputs(name, bad):
 def test_serving_planner_minimizes_replicas_over_admissible_batches(qps, target_ms, cap, replica_limit):
     model, hardware = Models.Language.Llama3_8B, Hardware.Cloud.H100
     length = 2048
+    prompt = length - 1  # the request's one output token comes from prefill
     params = model.parameters.m_as("count")
     # A one-output request ends at prefill. Count dense linear operations and
     # the two causal attention products, then compare to one read of all weights.
-    ops = 2 * params * length + 2 * model.layers * model.heads * model.head_width * length**2
+    ops = 2 * params * prompt + 2 * model.layers * model.heads * model.head_width * prompt**2
     compute_s = ops / (0.5 * hardware.compute.peak_flops.m_as("flop/s"))
     read_s = 2 * params / hardware.memory.bandwidth.m_as("byte/s")
     candidates = []

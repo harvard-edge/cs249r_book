@@ -5,7 +5,8 @@ are the trained parameters: one copy, shared by every request. The *KV cache* is
 the model's working notes on one request, a key and a value vector for each token
 so far in every layer. Each new token is computed by comparing it with all of
 those notes, so the cache must be read to write the next word, and it grows with
-the text. Requests share the weights; nobody shares a KV cache.
+the text. Requests share the weights. Each has its own KV cache,
+except for a common opening that a server may keep once (prefix caching).
 
 A request is answered in two phases that stress different parts of the chip.
 
@@ -494,9 +495,9 @@ class ServingCapacityModel(ForwardModel):
     the fewest replicas that meet the deadline, and among those the largest batch.
 
     **A worked case.** Llama 3 8B on H100s, 20 requests per second, 2,048 tokens of
-    context, 256 of them generated, and a P99 of 5 s: four replicas at batch 32.
-    Each request runs for 4.08 s, and 99 of 100 wait less than 0.31 s. The replicas are 64% busy;
-    the idle third is what keeps the wait short.
+    context, 256 of them generated, and a P99 of 5 s: three replicas at batch 32.
+    Each request runs for 3.79 s, and 99 of 100 wait less than 0.79 s. The replicas
+    are 79% busy; the idle fifth is what keeps the wait short.
 
     **What it leaves out.** Traffic that varies over the day, imperfect load
     balancing, and requests that join a batch midway. Size for the peak rate, not
@@ -528,8 +529,8 @@ class ServingCapacityModel(ForwardModel):
 
         1. ``ContinuousBatchingModel`` determines how many requests fit on each
            replica using paged KV allocation over the request-length distribution.
-        2. ``ServingModel`` (at each candidate batch and the mean request length) gives
-           TTFT/ITL. The batch emits its first tokens at TTFT and its last after
+        2. ``ServingModel`` gives TTFT for the prompt and ITL at the mean request
+           length, for each candidate batch. The batch emits its first tokens at TTFT and its last after
            another ``output_tokens - 1`` intervals.
         3. ``TailLatencyModel`` (M/M/c) adds the P99 queue wait at each
            candidate replica count.
@@ -591,8 +592,9 @@ class ServingCapacityModel(ForwardModel):
 
         Assumptions: identical replicas, capped exponential request lengths,
         Poisson arrivals, and the service-variability approximation in TailLatencyModel.
-        Prefill and decode occupy the same replica in sequence. The mean length
-        sets the prompt and fixed decode context used to price this batch.
+        Prefill and decode occupy the same replica in sequence. Prefill covers the
+        mean length less ``output_tokens``. Decode uses the mean length throughout,
+        which slightly overstates its early steps.
         Excludes: phase overlap, routing overhead, growing contexts, admission transients,
         and runtime workspace. Feasibility is conditional on these assumptions;
         reaching max_replicas without meeting the SLA returns feasible=False.
@@ -647,16 +649,22 @@ class ServingCapacityModel(ForwardModel):
         )
         # Round the mean length down, so the batch priced here is one that was admitted.
         seq_len = max(1, int(batching.mean_request_tokens))
+        prompt_tokens = max(1, seq_len - output_tokens)
 
         def price_batch(batch: int) -> tuple[ServingResult, Quantity]:
-            serving = ServingModel().solve(
-                model=model,
-                hardware=hardware,
-                seq_len=seq_len,
-                batch_size=batch,
-                precision=precision,
-                efficiency=efficiency,
-            )
+            def phases(length: int) -> ServingResult:
+                return ServingModel().solve(
+                    model=model,
+                    hardware=hardware,
+                    seq_len=length,
+                    batch_size=batch,
+                    precision=precision,
+                    efficiency=efficiency,
+                )
+
+            # Prefill reads only the prompt: the reply does not exist yet. Decode
+            # and memory are priced at the full length, where both are largest.
+            serving = phases(seq_len).model_copy(update={"ttft": phases(prompt_tokens).ttft})
             return serving, _request_latency(serving.ttft, serving.itl, output_tokens).to("ms")
 
         active_batch = max(1, batching.max_active_requests)
@@ -799,7 +807,8 @@ class ContinuousBatchingModel(ForwardModel):
     a request grows, so it wastes at most part of one block per request.
 
     **A worked case.** Llama 3 8B in FP16 on an H100, with requests of 1,024 tokens
-    on average and at most 8,192:
+    on average and at most 8,192, and ``max_batch_size`` raised to 1,024 so that
+    memory sets the limit:
 
     | Allocator | Requests | Reserved unused | Tokens per s |
     |:----------|:---------|:----------------|:-------------|
@@ -1453,7 +1462,8 @@ class InferenceScalingModel(ForwardModel):
     never see. What does that thinking cost?
 
     **The limit.** Every hidden token is decoded one at a time, like a visible one.
-    Each step therefore adds the same amount, and the prompt soon stops mattering. For Llama 3 8B on an H100 with a 2,048-token prompt and 50
+    Each step after the first therefore adds the same amount, and the prompt soon
+    stops mattering. For Llama 3 8B on an H100 with a 2,048-token prompt and 50
     tokens per step:
 
     | Steps | Time   | Energy  |
@@ -1588,7 +1598,10 @@ class BatchingOptimizer(BaseOptimizer):
     (``ServingModel``) and a wait (``TailLatencyModel``). Keep the largest whose sum
     meets the deadline and whose KV cache fits. For Llama 3 8B on one H100 with
     512-token prompts, 512-token replies, 5 requests per second, and a 5 s target,
-    the answer is 84.
+    the answer is 54.
+
+    ``seq_len`` is both the prompt and the reply length. Decode and memory are priced
+    with the KV cache of the finished request, which is the most it will hold.
 
     Run time is that of a full batch, the slowest case. At a low request rate the
     batch is often part empty and requests finish sooner. ``max_throughput`` is the
@@ -1631,7 +1644,7 @@ class BatchingOptimizer(BaseOptimizer):
         hardware : HardwareNode
             The serving accelerator.
         seq_len : int
-            Tokens generated per request, including the first output at TTFT.
+            Prompt tokens per request, and also the number of tokens generated.
         sla_latency_ms : float
             P99 latency SLA in milliseconds.
         arrival_rate_qps : float
@@ -1664,8 +1677,8 @@ class BatchingOptimizer(BaseOptimizer):
         candidates whose estimated P99 is within sla_latency_ms.
 
         Assumptions: nonnegative arrivals, positive SLA and sequence length,
-        positive integer replica count and search cap, fixed context, and T priced at the full cap b. seq_len is used as
-        both prompt/context length and generated token count in this scenario.
+        positive integer replica count and search cap, and T priced at the full cap b. Prefill covers seq_len tokens; decode and
+        memory use the finished context of ``2*seq_len``.
         Excludes: growing KV contexts and dynamic
         scheduling. Returned max_throughput is offered ``qps*seq_len``, not a measured
         or independently optimized saturation capacity. No feasible candidate
@@ -1697,13 +1710,16 @@ class BatchingOptimizer(BaseOptimizer):
 
         def p99_ms(b: int) -> tuple[float, float]:
             """P99 request latency and the wait's share of five request times."""
-            phase = serving_model.solve(
-                model, hardware, seq_len=seq_len, batch_size=b, precision=precision, efficiency=efficiency
+            prompt, phase = (
+                serving_model.solve(
+                    model, hardware, seq_len=length, batch_size=b, precision=precision, efficiency=efficiency
+                )
+                for length in (seq_len, 2 * seq_len)  # the prompt alone, then with its reply
             )
             if not phase.feasible:
                 return math.inf, math.inf
             # The queue sees a request every T/b of service; the request itself takes T.
-            request_ms = _request_latency(phase.ttft, phase.itl, seq_len).m_as("ms")
+            request_ms = _request_latency(prompt.ttft, phase.itl, seq_len).m_as("ms")
             tail = tail_model.solve(arrival_rate_qps, request_ms / b, num_replicas)
             if not tail.is_stable:
                 return math.inf, math.inf

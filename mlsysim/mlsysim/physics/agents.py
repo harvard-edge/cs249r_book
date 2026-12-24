@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import sys
 
 import numpy as np
 
@@ -960,8 +961,11 @@ def calc_injection_read_budget(payload_fraction: float, target_exposure: float) 
     True
     """
     # q = 0.1 and target = 0.19 is exactly two reads.
-    reads = _math.log1p(-target_exposure) / _math.log1p(-payload_fraction)
-    return floor_count(reads)
+    reads = floor_count(_math.log1p(-target_exposure) / _math.log1p(-payload_fraction))
+    # Near certainty the logarithm loses digits, so try one more read directly.
+    if calc_injection_exposure(payload_fraction, reads + 1) <= target_exposure + sys.float_info.epsilon:
+        return reads + 1
+    return reads
 
 
 # --- The agent harness: admission, fair share, and the budget meter (added 2026-10-20) ---

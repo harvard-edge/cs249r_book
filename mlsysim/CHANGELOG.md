@@ -136,6 +136,12 @@ These corrections change results:
 - Counts that divide exactly no longer round one short or one over. This
   affects thermal off-times, replay-buffer slots, and conformal ranks.
 - `calc_wilson_clean_runs` returns the smallest count that meets its bound.
+- `ServingCapacityModel` charges prefill for the prompt only. It used to include
+  the reply, which does not exist yet, and could ask for one replica too many.
+- `BatchingOptimizer` prices decode and memory with the KV cache of the finished
+  request, prompt and reply. It used to stop at the prompt and overstate the batch.
+- `TopologyModel` raises on an unknown topology instead of using fat-tree values.
+- YAML files reject integers such as `01024`, which YAML reads as octal.
 - `calc_periodic_burst_peak_rise` stays correct when switching is much faster
   than the thermal time constant.
 - `calc_clopper_pearson_interval` rejects fractional counts, and

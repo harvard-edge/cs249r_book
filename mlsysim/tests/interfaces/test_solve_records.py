@@ -169,6 +169,7 @@ def test_layout_search_reports_every_layout_it_priced():
         ("max: 1000000.0", "max: 0.0, max: 1000000.0", "duplicate"),
         ("max: 1000000.0", "max: true", "true/false"),
         ("batch_size: 128", "batch_size: true", "true/false"),
+        ("seq_len: 1024", "seq_len: 01024", "YAML does not read"),
     ],
 )
 def test_a_plan_with_a_silent_mistake_is_rejected(tmp_path, old, new, message):

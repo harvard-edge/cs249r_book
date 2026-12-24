@@ -13,6 +13,8 @@ from __future__ import annotations
 
 import math
 
+from ..core._rounding import ceil_count
+
 
 def calc_fpr_from_ppv(base_rate, ppv, fnr):
     """Infer a false-positive rate from prevalence, precision, and false negatives.
@@ -175,4 +177,5 @@ def calc_gap_samples_per_group(rate, half_width, z_critical):
     >>> calc_gap_samples_per_group(0.5, 0.1, 2)
     200
     """
-    return math.ceil(2 * z_critical**2 * rate * (1 - rate) / half_width**2)
+    at_rate_one = 2 * z_critical**2 * rate / half_width**2
+    return ceil_count(at_rate_one * (1 - rate), scale=at_rate_one)

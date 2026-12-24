@@ -52,6 +52,18 @@ def _construct_unique_mapping(loader: _UniqueKeyLoader, node, deep: bool = False
     return mapping
 
 
+def _construct_decimal_int(loader: _UniqueKeyLoader, node):
+    """Reject integers that YAML 1.1 reads in another base.
+
+    It takes ``01024`` as octal (532) and ``1:30`` as base sixty (90).
+    """
+    digits = node.value.lstrip("+-").replace("_", "")
+    if ":" in digits or (len(digits) > 1 and digits.isdigit() and digits.startswith("0")):
+        raise ValueError(f"YAML does not read {node.value!r} as a decimal number; write it without a leading zero or colon")
+    return loader.construct_yaml_int(node)
+
+
+_UniqueKeyLoader.add_constructor("tag:yaml.org,2002:int", _construct_decimal_int)
 _UniqueKeyLoader.add_constructor(
     yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG,
     _construct_unique_mapping,

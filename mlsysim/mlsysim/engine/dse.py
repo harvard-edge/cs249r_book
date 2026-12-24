@@ -248,7 +248,8 @@ class DSE:
                     if val is None:
                         skip = True
                     # 350 ms converts to 0.35000000000000003 s, which still meets "<= 0.35 s".
-                    elif math.isclose(val, threshold, rel_tol=1e-12):
+                    # Without a conversion there is nothing to forgive: compare exactly.
+                    elif val == threshold or (unit is not None and math.isclose(val, threshold, rel_tol=1e-12)):
                         skip = op in ("<", ">")
                     elif op == "==":
                         skip = True
