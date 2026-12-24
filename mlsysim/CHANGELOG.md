@@ -271,8 +271,9 @@ These corrections change results.
   in-node link, though one group in four spans nodes.
 - `ParallelismOptimizer` breaks ties by step time.
 - Compression sweeps label 62.5% pruning as 62.5%, not 62%.
-- Compressing a recommender starts from its table entries at the baseline precision, so
-  its INT8 size no longer depends on that precision.
+- A recommender's weights take its table entries times the bytes of the precision you ask
+  for. `DLRM` used to be 100 GB, its FP32 size, at every precision. Evaluated at the
+  default FP16 it is now 50 GB. Its `model_size` field is unchanged.
 - The dense LLM pretraining scenario leaves spare nodes idle. It used to fail when the
   fleet held more than a whole number of replicas.
 - `CheckpointModel` sizes a recommender from its table entries. It used to fail.

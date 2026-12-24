@@ -204,3 +204,15 @@ def test_a_recommender_has_one_int8_size(baseline):
         Models.Recommendation.DLRM, Hardware.Cloud.H100, baseline_precision=baseline, target_bitwidth=8
     )
     assert result.compressed_size_gb.m_as("GB") == pytest.approx(25)  # 25e9 entries of one byte
+
+
+def test_recommender_storage_and_time_use_the_same_weights():
+    from mlsysim.solvers import CompressionModel
+
+    # 25e6 entries, 5e9 FLOPs, 383e12 operations/s in both formats, 3.2e12 bytes/s.
+    model = Models.Recommendation.DLRM.model_copy(
+        update={"embedding_entries": Q_(25e6, "count"), "model_size": Q_(100, "MB"), "inference_flops": Q_(5e9, "flop")}
+    )
+    result = CompressionModel().solve(
+        model, Hardware.Cloud.MI250X, baseline_precision="fp16", target_bitwidth=8)
+    assert result.inference_speedup == pytest.approx((25e6 * 2 / 3.2e12) / (5e9 / 383e12))

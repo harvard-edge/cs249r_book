@@ -86,18 +86,18 @@ def test_zero_splits_the_state_of_image_models(stages, is_lora, percent_of_weigh
 
 @pytest.mark.parametrize("tp_size", [1, 2])
 def test_recommender_optimizer_state_follows_its_table_entries(tp_size):
-    # 25e9 four-byte entries. Weights and gradients take 100 GB each and Adam 12 bytes an entry.
+    # 25e9 entries, each with two bytes of weight, two of gradient and 12 of Adam state.
     fleet = Systems.Clusters.Lab_64_H100.model_copy(update={"count": 1})
     profile = DistributedModel().solve(
         Models.Recommendation.DLRM, fleet, batch_size=8, tp_size=tp_size, zero_stage=3
     ).node_profile
-    assert profile.memory_footprint.m_as("GB") == pytest.approx((100 + 100 + 25 * 12) / 8)
+    assert profile.memory_footprint.m_as("GB") == pytest.approx(25 * (2 + 2 + 12) / 8)
     assert profile.feasible
     assert any("saved activations" in line for line in profile.constraint_trace)
 
 
 def test_layout_search_keeps_a_recommender_layout_that_fits():
-    # Split eight ways, DLRM's 500 GB of state takes 62.5 GB, under 90% of an H100's 85.9 GB.
+    # Split eight ways, DLRM's 400 GB of state takes 50 GB, under 90% of an H100's 85.9 GB.
     best = ParallelismOptimizer().solve(
         Models.Recommendation.DLRM, Systems.Clusters.Lab_64_H100, batch_size=64, max_pp=1
     )

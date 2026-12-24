@@ -180,7 +180,7 @@ class Workload(BaseModel):
 
         Notes
         -----
-        Equation: W = P * b and I = F / W. F uses inference_flops when supplied; otherwise F = 2 * P. If P is absent but model_size exists, W = model_size, P = 0, and missing FLOPs become zero.
+        Equation: W = P * b and I = F / W. F uses inference_flops when supplied; otherwise F = 2 * P. If P is absent, W follows size_in_bytes, P = 0, and missing FLOPs become zero.
 
         Assumptions: one graph represents the work unit described by the workload family.
         Weight storage follows size_in_bytes, including the declared reference footprint.
@@ -233,12 +233,13 @@ class Workload(BaseModel):
         Notes
         -----
         Equation: W = P * b when parameter count P is available. A supplied
-        model_size takes precedence at FP16/BF16; if P is missing it is used
-        at every precision because there is no count from which to rescale.
+        model_size takes precedence at FP16/BF16. A recommender with no P uses its
+        embedding-table entries, W = E * b. With neither count, model_size is used at
+        every precision because there is nothing to rescale.
 
         Assumptions: all parameters use one element width. An explicit model_size
-        is an authoritative footprint at the default storage format. Without
-        parameters or model_size, the method raises NotImplementedError.
+        is an authoritative footprint at the default storage format. Without any
+        of the three, the method raises NotImplementedError.
 
         Excludes: gradients, optimizer states, activations, KV caches, quantization
         scales, packing alignment, and allocator reserve.
@@ -258,12 +259,14 @@ class Workload(BaseModel):
         True
         """
         width = _element_width(precision)
+        if self.parameters is None and self.embedding_entries is not None:
+            return self.embedding_entries.m_as(ureg.count) * width
         if self.model_size is not None and (self.parameters is None or width == BYTES_FP16):
             return self.model_size
         if self.parameters is not None:
             param_count = self.parameters.to(ureg.count).magnitude
             return param_count * width
-        raise NotImplementedError("Workload must define either parameters or model_size to calculate size in bytes.")
+        raise NotImplementedError("Workload must define parameters, embedding_entries, or model_size to calculate size in bytes.")
 
     @property
     def effective_compute_parameters(self) -> Quantity:
