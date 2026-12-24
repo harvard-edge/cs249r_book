@@ -184,6 +184,13 @@ These corrections change results:
 - `SeriesFailureModel` warns when a job leaves much of a node unused, because it then
   understates the risk from parts that a node shares.
 - `ChunkedPrefillModel` charges no decode step when nothing is decoding.
+- `ServingCapacityModel` sets the P99 by a request at the 99th percentile of length
+  when `mean_request_tokens` says that lengths vary. It used the mean length, which
+  understated the P99. `tail_request_latency` reports that request's run time.
+- `CompressionModel` gives 2:4 pruning its speedup at exactly 50% sparsity only, and
+  sweep labels name the quantization group size.
+- `SequentialCanaryModel` no longer asks for one failure too many when the evidence
+  reaches the boundary exactly.
 - H100 PCIe has FP8 and INT8 rates; both used to return the FP16 rate.
 - `EfficiencyModel` rejects an unknown `workload_type`, `SimulationConfig` rejects
   unknown fields and impossible values, and undefined statistics say why.

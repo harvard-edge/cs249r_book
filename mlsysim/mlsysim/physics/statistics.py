@@ -1744,13 +1744,7 @@ def calc_split_conformal_min_count(alpha: float) -> int:
     """
     if not 0.0 < alpha < 1.0:
         raise ValueError("alpha must be in (0, 1)")
-    count = ceil_count((1 - alpha) / alpha)
-    # For a tiny alpha the quotient loses digits; the rank itself decides.
-    while count > 1 and calc_split_conformal_rank(count - 1, alpha) <= count - 1:
-        count -= 1
-    while calc_split_conformal_rank(count, alpha) > count:
-        count += 1
-    return count
+    return ceil_count((1 - alpha) / alpha)
 
 
 # --- Responsible AI: group gaps as evidence (added 2026-10-20) ---------------

@@ -66,7 +66,7 @@ from ...core.types import Quantity
 from ...models.types import TransformerWorkload
 from ...physics.transformer import calc_transformer_decode_flops
 from ...physics.serving import calc_speculative_expected_tokens
-from ...physics.memory import _storage_bytes
+from ...physics.memory import calc_capped_exponential_scale, _storage_bytes
 from ...hardware.types import HardwareNode
 from .base import BaseOptimizer, ForwardModel
 from ._decode import decode_step as _decode_step
@@ -563,7 +563,7 @@ class ServingCapacityModel(ForwardModel):
         3. ``TailLatencyModel`` (M/M/c) adds the P99 queue wait at each
            candidate replica count.
 
-        Estimated P99 = base request latency + P99 queue wait. Per-replica
+        Estimated P99 = run time at the 99th-percentile length + P99 queue wait. Per-replica
         QPS capacity = active batch size / batch completion time in seconds.
 
         Parameters
@@ -615,13 +615,15 @@ class ServingCapacityModel(ForwardModel):
         -----
         Equation: T = TTFT + (output_tokens - 1) * ITL. A replica completes
         one active batch of requests in T seconds, giving capacity B/T.
-        Candidate P99 adds the queue wait to T. The plan minimizes replicas
+        Candidate P99 adds the queue wait to the run time of a request at the
+        99th percentile of length, which equals T when every request is alike. The plan minimizes replicas
         across admitted batch sizes, preferring the larger batch on ties.
 
         Assumptions: identical replicas, continuous batching, capped exponential request lengths,
         Poisson arrivals, and the service-variability approximation in TailLatencyModel.
         Prefill and decode occupy the same replica in sequence. Prefill covers the
-        mean length less ``output_tokens``. Decode uses the mean length throughout,
+        mean length less ``output_tokens``. A long request runs in a batch of long requests,
+        which overstates its time. Decode uses the mean length throughout,
         which slightly overstates its early steps.
         Excludes: phase overlap, routing overhead, growing contexts, admission transients,
         and runtime workspace. Feasibility is conditional on these assumptions;
@@ -631,7 +633,7 @@ class ServingCapacityModel(ForwardModel):
         ----------
         Derivation: a batch completes B requests in T seconds, including prefill.
         The queue uses T/B seconds of service per request. Each request in that
-        batch experiences the full T seconds plus its estimated queue wait.
+        batch experiences its own run time plus its estimated queue wait.
 
         Examples
         --------
@@ -677,9 +679,11 @@ class ServingCapacityModel(ForwardModel):
         )
         # Round the mean length down, so the batch priced here is one that was admitted.
         seq_len = max(1, int(batching.mean_request_tokens))
-        prompt_tokens = max(1, seq_len - output_tokens)
+        # One request in a hundred is longer than this. With no mean given, all are max_seq_len.
+        scale = calc_capped_exponential_scale(batching.mean_request_tokens, max_seq_len)
+        tail_len = max(seq_len, output_tokens, math.ceil(min(max_seq_len, scale * math.log(100))))
 
-        def price_batch(batch: int) -> tuple[ServingResult, Quantity]:
+        def price_batch(batch: int) -> tuple[ServingResult, Quantity, Quantity]:
             def phases(length: int) -> ServingResult:
                 return ServingModel().solve(
                     model=model,
@@ -692,24 +696,29 @@ class ServingCapacityModel(ForwardModel):
 
             # Prefill reads only the prompt: the reply does not exist yet. Decode
             # and memory are priced at the full length, where both are largest.
-            serving = phases(seq_len).model_copy(update={"ttft": phases(prompt_tokens).ttft})
-            return serving, _request_latency(serving.ttft, serving.itl, output_tokens).to("ms")
+            def run(length: int) -> tuple[ServingResult, Quantity]:
+                prompt = max(1, length - output_tokens)
+                serving = phases(length).model_copy(update={"ttft": phases(prompt).ttft})
+                return serving, _request_latency(serving.ttft, serving.itl, output_tokens).to("ms")
+
+            serving, base = run(seq_len)
+            return serving, base, base if tail_len == seq_len else run(tail_len)[1]
 
         active_batch = max(1, batching.max_active_requests)
-        serving, base_request_latency = price_batch(active_batch)
+        serving, base_request_latency, tail_latency = price_batch(active_batch)
         # Run time and memory only grow with the batch, so bisection finds the
         # largest batch that could meet the deadline with no line at all.
-        if active_batch > 1 and (not serving.feasible or base_request_latency.magnitude > target_p99_latency_ms):
+        if active_batch > 1 and (not serving.feasible or tail_latency.magnitude > target_p99_latency_ms):
             low, high = 1, active_batch - 1
             while low < high:
                 mid = (low + high + 1) // 2
-                phase, latency = price_batch(mid)
+                phase, _, latency = price_batch(mid)
                 if phase.feasible and latency.magnitude <= target_p99_latency_ms:
                     low = mid
                 else:
                     high = mid - 1
             active_batch = low
-            serving, base_request_latency = price_batch(active_batch)
+            serving, base_request_latency, tail_latency = price_batch(active_batch)
 
         # More replicas cannot help a request that outgrows one of them.
         longest = ServingModel().solve(
@@ -736,6 +745,7 @@ class ServingCapacityModel(ForwardModel):
                 target_p99_latency=Q_(target_p99_latency_ms, "ms"),
                 estimated_p99_latency=Q_(float("inf"), "ms"),
                 base_request_latency=base_request_latency,
+                tail_request_latency=tail_latency,
                 queue_wait_p99=Q_(float("inf"), "ms"),
                 active_batch_size=0,
                 ttft=serving.ttft,
@@ -743,11 +753,14 @@ class ServingCapacityModel(ForwardModel):
                 bottleneck="Memory",
             )
 
-        def size_batch(batch: int, phase: ServingResult, base: Quantity, limit: int) -> ServingCapacityResult:
-            # The queue sees a request every T/B seconds of service. A request
-            # in the batch experiences the full T seconds plus its queue wait.
+        def size_batch(
+            batch: int, phase: ServingResult, base: Quantity, longest_run: Quantity, limit: int
+        ) -> ServingCapacityResult:
+            # The queue sees a request every T/B seconds of service, at the mean
+            # length. The P99 belongs to a long request, which runs longer than T.
             per_replica_qps = batch / base.m_as("s")
             service_ms = base.magnitude / batch
+            run_ms = longest_run.magnitude
 
             def wait_ms(replicas: int) -> float:
                 tail = TailLatencyModel().solve(
@@ -761,25 +774,25 @@ class ServingCapacityModel(ForwardModel):
             # The wait only falls as replicas are added. Double until it is short
             # enough, then bisect.
             low = high = limit
-            if base.magnitude <= target_p99_latency_ms:
+            if run_ms <= target_p99_latency_ms:
                 low = high = 1
-                while high < limit and base.magnitude + wait_ms(high) > target_p99_latency_ms:
+                while high < limit and run_ms + wait_ms(high) > target_p99_latency_ms:
                     low = high + 1
                     high = min(2 * high, limit)
                 while low < high:
                     mid = (low + high) // 2
-                    if base.magnitude + wait_ms(mid) <= target_p99_latency_ms:
+                    if run_ms + wait_ms(mid) <= target_p99_latency_ms:
                         high = mid
                     else:
                         low = mid + 1
             replicas = low
             wait = wait_ms(replicas)
-            p99 = base.magnitude + wait
+            p99 = run_ms + wait
             capacity = replicas * per_replica_qps
             feasible = p99 <= target_p99_latency_ms
             if feasible:
                 bottleneck = "Feasible"
-            elif base.magnitude > target_p99_latency_ms:
+            elif run_ms > target_p99_latency_ms:
                 bottleneck = "Base Latency"
             else:
                 bottleneck = "Capacity" if math.isinf(wait) else "Tail Latency"
@@ -789,7 +802,7 @@ class ServingCapacityModel(ForwardModel):
                 constraint_trace=[
                     f"Serving Capacity: {replicas} replicas at batch {batch} provide {capacity:.2f} QPS "
                     f"for target {qps:.2f} QPS at utilization {qps / capacity:.2%}.",
-                    f"Tail Latency: base request latency {base:~P}; estimated P99 {p99:.3f} ms "
+                    f"Tail Latency: run time {base:~P} at the mean length, {longest_run:~P} at the 99th percentile; estimated P99 {p99:.3f} ms "
                     f"vs target {target_p99_latency_ms:g} ms.",
                 ],
                 required_replicas=replicas,
@@ -800,6 +813,7 @@ class ServingCapacityModel(ForwardModel):
                 target_p99_latency=Q_(target_p99_latency_ms, "ms"),
                 estimated_p99_latency=Q_(p99, "ms"),
                 base_request_latency=base,
+                tail_request_latency=longest_run,
                 queue_wait_p99=Q_(wait, "ms"),
                 active_batch_size=batch,
                 ttft=phase.ttft,
@@ -807,15 +821,14 @@ class ServingCapacityModel(ForwardModel):
                 bottleneck=bottleneck,
             )
 
-        best = size_batch(active_batch, serving, base_request_latency, max_replicas)
+        best = size_batch(active_batch, serving, base_request_latency, tail_latency, max_replicas)
         for batch in range(active_batch - 1, 0, -1):
             if best.feasible and best.required_replicas == 1:
                 break
             # Larger batches win ties. A smaller batch must use fewer replicas
             # to improve on a feasible plan.
             limit = best.required_replicas - 1 if best.feasible else max_replicas
-            phase, latency = price_batch(batch)
-            plan = size_batch(batch, phase, latency, limit)
+            plan = size_batch(batch, *price_batch(batch), limit)
             if plan.feasible or (not best.feasible and plan.estimated_p99_latency < best.estimated_p99_latency):
                 best = plan
         return best

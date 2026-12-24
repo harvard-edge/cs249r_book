@@ -278,3 +278,61 @@ def test_capacity_plan_holds_on_a_simulated_continuous_batching_server(qps, dead
         latency.append(start + run - now)
     simulated = sorted(latency[4_000:])[int(0.99 * 36_000)]
     assert run <= simulated <= plan.estimated_p99_latency.m_as("s") <= deadline_s
+
+
+def test_capacity_plan_covers_requests_of_unequal_length():
+    """The slowest one in a hundred is a long request, not an average one that waited."""
+    import heapq
+    import math
+    import random
+    from mlsysim import Hardware, Models
+    from mlsysim.physics.memory import calc_capped_exponential_scale
+    from mlsysim.solvers import ServingCapacityModel, ServingModel
+
+    model, gpu, cap, mean = Models.Language.Llama3_8B, Hardware.Cloud.H100, 8192, 2000
+    plan = ServingCapacityModel().solve(model, gpu, qps=5, target_p99_latency_ms=15_000, max_seq_len=cap,
+                                        mean_request_tokens=mean, output_tokens=1)
+    assert plan.feasible and plan.tail_request_latency > 3 * plan.base_request_latency
+    batch, scale = plan.active_batch_size, calc_capped_exponential_scale(mean, cap)
+    run = {n: ServingModel().solve(model, gpu, seq_len=n, batch_size=batch).ttft.m_as("s") for n in range(64, cap + 1, 64)}
+    slots = [0.0] * (plan.required_replicas * batch)
+    rng, now, latency = random.Random(1), 0.0, []
+    for _ in range(40_000):
+        now += rng.expovariate(5)
+        length = min(cap, rng.expovariate(1 / scale))
+        start = max(heapq.heappop(slots), now)
+        end = start + run[max(64, 64 * math.ceil(length / 64))]
+        heapq.heappush(slots, end)
+        latency.append(end - now)
+    # The simulation rounds lengths up to 64 tokens, hence the 2%.
+    assert sorted(latency)[int(0.99 * 40_000)] <= 1.02 * plan.estimated_p99_latency.m_as("s") <= 1.02 * 15
+
+
+def test_canary_holds_on_the_failure_that_reaches_the_boundary():
+    """Each failure triples the likelihood ratio, and 0.9 / 0.1 = 9 = 3 ** 2."""
+    from mlsysim.core.units import Q_
+    from mlsysim.solvers import SequentialCanaryModel
+
+    r = SequentialCanaryModel().solve(0.9911, 0.9733, 0.1, 0.1, Q_("1/hour"), 1, Q_("0 h"))
+    assert r.failures_to_hold == 2
+
+
+def test_rare_event_calibration_counts():
+    from mlsysim.physics.statistics import calc_split_conformal_min_count
+
+    assert [calc_split_conformal_min_count(a) for a in (0.1, 1e-8, 1e-12)] == [9, 10**8 - 1, 10**12 - 1]
+
+
+def test_sparsity_speedup_needs_the_exact_pattern_and_labels_name_the_group():
+    from mlsysim import Hardware, Models
+    from mlsysim.solvers import CompressionModel
+
+    def speedup(sparsity):
+        return CompressionModel().solve(Models.Language.Llama3_8B, Hardware.Cloud.H100, method="pruning",
+                                        sparsity=sparsity, sparsity_type="n_m").inference_speedup
+
+    assert (speedup(0.46), speedup(0.5)) == (1.0, 2.0)
+    sweep = CompressionModel().sweep(Models.Language.Llama3_8B, Hardware.Cloud.H100,
+                                     [dict(target_bitwidth=4, group_size=g) for g in (32, 128)])
+    assert sweep.best_candidate_label == "INT4 quantization, groups of 128"
+    assert sweep.dominated_labels == ["INT4 quantization, groups of 32"]

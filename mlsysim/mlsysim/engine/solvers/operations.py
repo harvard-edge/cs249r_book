@@ -295,6 +295,8 @@ class SequentialCanaryModel(ForwardModel):
         success_inc, failure_inc = calc_sprt_increments(1 - p_degraded, 1 - p_base)
         success_step, failure_step = -success_inc, -failure_inc
         upper, lower = calc_sprt_boundaries(alpha, beta)
+        # Failure rates near zero lose digits in 1 - p, and the step inherits the loss.
+        step_scale = upper / failure_step / ((1 - p_base) * failure_step)
         drift = p_degraded * success_step + (1 - p_degraded) * failure_step
         terminal = (1 - beta) * upper + beta * lower
         samples = calc_sprt_expected_samples(upper, lower, drift, 1 - beta)
@@ -306,7 +308,7 @@ class SequentialCanaryModel(ForwardModel):
         return SequentialCanaryResult(
             upper=upper, lower=lower, failure_step=failure_step, success_step=success_step,
             drift=drift, terminal=terminal, expected_samples=samples,
-            failures_to_hold=ceil_count(upper / failure_step), candidate_rate=rate,
+            failures_to_hold=ceil_count(upper / failure_step, scale=step_scale), candidate_rate=rate,
             admission_time=admission, decision_time=(admission + label_delay).to("hour"),
             pending=pending, excess_failures=(samples + pending) * gap, full_pending=full_pending,
             full_excess_failures=(samples + full_pending) * gap, exposure_share=fraction)

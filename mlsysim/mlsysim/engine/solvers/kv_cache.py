@@ -269,6 +269,8 @@ class PrefixRebuildModel(ForwardModel):
         Assumptions: Aggregate device bandwidth and compute add ideally; utilization is a declared fraction.
 
         Excludes: Inter-device collectives, suffix attention, scheduler overhead, and capacity validation.
+        The rebuild time is arithmetic only. It leaves out the weight read that the hit time includes, so a
+        prefix of a few tokens can appear cheaper to rebuild than to reuse. Compare long prefixes.
 
         References
         ----------

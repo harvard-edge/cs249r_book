@@ -6,6 +6,7 @@ path, derived from ``engine.solvers.__init__``); kept per-domain so the logic st
 
 from __future__ import annotations
 
+import math
 import warnings
 from typing import Any, Dict, List, Optional
 
@@ -196,7 +197,9 @@ class CompressionModel(ForwardModel):
             if sparsity_type == "structured":
                 inference_speedup = compression_ratio
             elif sparsity_type == "n_m":
-                if abs(sparsity - 0.5) < 0.05:
+                # Two of every four weights are zero: 2:4 hardware skips half the work
+                # at exactly 50% sparsity and nothing at any other level.
+                if math.isclose(sparsity, 0.5):
                     inference_speedup = 2.0
                 else:
                     inference_speedup = 1.0
@@ -387,7 +390,9 @@ class CompressionModel(ForwardModel):
             source_trace.append(f"accuracy_curve={accuracy_curve.name}")
 
         return CompressionCandidate(
-            label=label or self._candidate_label(normalized_method, target_bitwidth, sparsity, normalized_sparsity_type),
+            label=label or self._candidate_label(
+                normalized_method, target_bitwidth, sparsity, normalized_sparsity_type, group_size
+            ),
             method=normalized_method,
             target_bitwidth=target_bitwidth if normalized_method == "quantization" else None,
             sparsity=sparsity,
@@ -589,11 +594,14 @@ class CompressionModel(ForwardModel):
         return True
 
     @staticmethod
-    def _candidate_label(method: str, target_bitwidth: int, sparsity: float, sparsity_type: str) -> str:
+    def _candidate_label(
+        method: str, target_bitwidth: int, sparsity: float, sparsity_type: str, group_size: Optional[int] = None
+    ) -> str:
         if method == "quantization":
             if target_bitwidth >= 16:
                 return f"FP{target_bitwidth} quantization"
-            return f"INT{target_bitwidth} quantization"
+            groups = f", groups of {group_size}" if group_size else ""
+            return f"INT{target_bitwidth} quantization{groups}"
         if method == "pruning":
             return f"{sparsity_type} pruning {sparsity:.0%}"
         return method.replace("_", " ").title()

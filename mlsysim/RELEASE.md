@@ -131,7 +131,8 @@ Run this locally to catch the easy failures before the workflow does:
 - [ ] Version named in prose: `rg -F "<previous version>" mlsysim --glob '!paper/data/**' --glob '!CHANGELOG.md'`
   finds only sentences about that older version (check `README.md`, `docs/api-stability.md` and this file)
 - [ ] Browser-lab wheel rebuilt: `python -m build --wheel mlsysim --outdir labs/wheels`, with the
-  previous version's wheel removed from `labs/wheels/`
+  previous version's wheel removed from `labs/wheels/`. The root `.gitignore` and each lab notebook name
+  the wheel file: `git grep -l 'mlsysim-<previous version>-py3'` lists them
 - [ ] CHANGELOG top entry is the version about to ship
 - [ ] Optional: `mlsysim/RELEASE_NOTES_<version>.md` written for the GH Release body
 - [ ] CLI smoke: `mlsysim eval Llama3_8B H100 --batch-size 32` returns a scorecard
