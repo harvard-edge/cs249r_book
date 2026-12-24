@@ -49,3 +49,18 @@ def test_lora_reads_its_adapters():
         Models.Language.GPT2, Hardware.Cloud.H100, batch_size=1, seq_len=16, is_training=True, is_lora=lora
     ).latency_memory.m_as("ms")
     assert solve(True) - solve(False) == pytest.approx(adapters / 3.35e12 * 1e3, rel=1e-6)
+
+
+def test_lora_costs_do_not_depend_on_the_layout():
+    fleet = Systems.Clusters.Lab_64_H100.model_copy(update={"count": 1})
+    model = Models.Vision.ResNet50
+
+    def profile(stages, lora):
+        return DistributedModel().solve(model, fleet, batch_size=8, pp_size=stages, is_lora=lora).node_profile
+
+    weights = 25_557_032 * 2
+    for stages in (1, 2):
+        # Adapters are 1% of the weights. Their training state gets 10%.
+        extra = profile(stages, True).latency_memory - profile(stages, False).latency_memory
+        assert extra.m_as("ms") == pytest.approx(0.01 * weights / stages / 3.35e12 * 1e3, rel=1e-6)
+        assert profile(stages, True).memory_footprint.m_as("byte") == pytest.approx(1.1 * weights / stages)

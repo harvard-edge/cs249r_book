@@ -26,7 +26,9 @@ from ...core._validation import (
     validate_at_least, validate_count, validate_nonnegative, validate_positive, validate_range, validate_zero_stage,
 )
 from .. import calibration as cal
-from ..engine import Engine, PerformanceProfile, _training_pass_policy, _training_work_per_sample
+from ..engine import (
+    Engine, PerformanceProfile, _LORA_RANK, _lora_adapter_fraction, _training_pass_policy, _training_work_per_sample,
+)
 from ..results import (
     DistributedResult,
     MoERoutingResult,
@@ -56,10 +58,6 @@ from .utils import _inter_node_latency, _intra_node_latency
 # (f operators). Source: Shoeybi et al. (2019), arXiv 1909.08053, p.4.
 TP_ALLREDUCES_PER_LAYER_FORWARD = 2
 TP_ALLREDUCES_PER_LAYER_TRAINING = 2 * TP_ALLREDUCES_PER_LAYER_FORWARD
-
-# LoRA rank used to size the trainable fraction, matching
-# TransformerWorkload.training_memory's default.
-_LORA_RANK = 16
 
 
 def _replica_profile(model: Workload, fleet: Fleet, *, batch_size: int,
@@ -121,7 +119,10 @@ def _replica_profile(model: Workload, fleet: Fleet, *, batch_size: int,
         feasible = memory.feasible
         memory_trace = list(memory.constraint_trace or [])
     else:
-        if sharded_params is not None:
+        if is_lora:
+            # Same allowance as Engine: frozen weights plus 10% for adapters and their state.
+            memory_footprint = (graph.weight_bytes * 1.1 / replica_accelerators).to("GB")
+        elif sharded_params is not None:
             shard_weight_bytes = sharded_params.to(ureg.count).magnitude * bpp.to(ureg.byte).magnitude * ureg.byte
             optimizer_state = sharded_params.to(ureg.count).magnitude * Q_(cal.TRAINING_OPTIMIZER_BYTES_ADAM, "byte")
             memory_footprint = (shard_weight_bytes * 2 + optimizer_state).to("GB")
@@ -134,8 +135,8 @@ def _replica_profile(model: Workload, fleet: Fleet, *, batch_size: int,
         weight_shard = sharded_params.to(ureg.count).magnitude * bpp.to(ureg.byte).magnitude * ureg.byte
     else:
         weight_shard = graph.weight_bytes / replica_accelerators
-    if is_transformer and is_lora:
-        weight_shard = weight_shard * (1 + model._lora_trainable_fraction(_LORA_RANK, tp_size, pp_size, ep_size))
+    if is_lora:
+        weight_shard = weight_shard * (1 + _lora_adapter_fraction(model, tp_size, pp_size, ep_size))
     act_traffic = (
         model.activation_traffic_bytes(bpp, tokens_per_sample=tokens_per_sample, ops_multiplier=ops_multiplier)
         * local_batch
@@ -467,7 +468,8 @@ class DistributedModel(ForwardModel):
         Assumptions: homogeneous accelerators, ideal model partitioning, analytic
         collective traffic, and declared overlap/congestion factors. Transformer LoRA
         synchronizes rank-16 adapters on four square projections per layer, as in
-        the gradient-memory model. Other LoRA workloads synchronize 1% of parameters.
+        the gradient-memory model. Other LoRA workloads read and synchronize
+        adapters equal to 1% of parameters.
         Attention adapters replicate across EP and
         partition across TP and PP. DP synchronization is outside the pipeline schedule.
         Shared weights and adapters synchronize across every DP and EP rank, routed
@@ -553,10 +555,7 @@ class DistributedModel(ForwardModel):
         if is_lora:
             # The FP16/FP32 adapter payload and resident gradient state count
             # the same parameters before ZeRO state partitioning.
-            trainable_fraction = (
-                model._lora_trainable_fraction(_LORA_RANK, tp_size, pp_size, ep_size)
-                if isinstance(model, TransformerWorkload) else 0.01
-            )
+            trainable_fraction = _lora_adapter_fraction(model, tp_size, pp_size, ep_size)
         node_perf = _replica_profile(
             model, fleet, batch_size=batch_size, local_batch=local_batch,
             precision=precision, efficiency=efficiency, seq_len=seq_len,

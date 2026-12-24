@@ -259,7 +259,8 @@ These corrections change results.
 - `DistributedModel` reads the weights once per pipeline microbatch and accumulation
   step, for every kind of model. One read per optimizer step made short-sequence
   pipelines look too fast. `Engine.solve` takes `microbatch_count` for the same purpose.
-- LoRA training counts the adapters among the weights it reads.
+- LoRA training counts the adapters among the weights it reads. Splitting an image
+  model across devices no longer charges it the memory of full training.
 - In the distributed-training lab, full activation checkpointing now costs a forward
   pass, and uneven microbatches no longer retain more samples than the replica holds.
 - `ServingModel` reports no decode stall when decode runs on its own device.

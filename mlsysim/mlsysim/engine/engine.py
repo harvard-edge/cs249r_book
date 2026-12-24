@@ -28,6 +28,17 @@ def _training_pass_policy(activation_recomputation: bool) -> tuple[int, str]:
     return (4, "full") if activation_recomputation else (3, "none")
 
 
+# Adapter rank for Transformers, matching TransformerWorkload.training_memory's default.
+_LORA_RANK = 16
+
+
+def _lora_adapter_fraction(model, tp_size=1, pp_size=1, ep_size=1):
+    """Adapter parameters on each device as a fraction of its base weights."""
+    if isinstance(model, TransformerWorkload):
+        return model._lora_trainable_fraction(_LORA_RANK, tp_size, pp_size, ep_size)
+    return 0.01  # assumed: other models have no adapter geometry to count
+
+
 def _training_work_per_sample(model, reference_ops, seq_len, include_attention_flops):
     """Forward FLOPs and tokens per complete training sample, before partitioning."""
     if isinstance(model, TransformerWorkload):
@@ -283,7 +294,8 @@ class Engine:
             not add distributed execution or communication to this solver.
         is_lora : bool, default: False
             Use the training-memory adapter approximation. The generic
-            non-Transformer fallback uses a separate 1.1-times-weights heuristic.
+            non-Transformer fallback takes adapters as 1% of the weights, and allows 10% of
+            the weight bytes for adapters, their gradients, and optimizer state.
             On an execute-in-place MCU the frozen base weights (this rank's
             shard under ZeRO-3) are checked against flash and the mutable
             state the step writes against SRAM, each reported separately.
@@ -537,9 +549,7 @@ class Engine:
         weight_passes = min(batch_size, microbatch_count) if is_training else graph.weight_passes
         weights_read = graph.weight_bytes
         if is_training and is_lora:
-            # Adapters are weights too. Other models use the 10% allowance from the footprint.
-            adapters = model._lora_trainable_fraction(16, 1, 1, 1) if isinstance(model, TransformerWorkload) else 0.1
-            weights_read = weights_read * (1 + adapters)
+            weights_read = weights_read * (1 + _lora_adapter_fraction(model))
         actual_memory_traffic = weights_read * weight_passes + activation_bytes
 
         # An execute-in-place MCU has no host tier behind its flash and SRAM,
