@@ -1,0 +1,177 @@
+---
+title: "Compare cost per token"
+subtitle: "Which chip serves my load for the least money?"
+description: "Turn an hourly price into dollars per million tokens for your own traffic and deadline, and see when the cheaper chip costs more."
+execute:
+  warning: false
+include-in-header:
+  - text: |
+      <style>.cell:has(.sourceCode.hidden) .code-copy-button { display: none; }</style>
+---
+
+A chip that rents for half the price is no bargain if you need three of them. What you pay for is tokens delivered on time, so compare chips by dollars per million tokens at your traffic and your deadline.
+
+```{python}
+#| label: setup
+#| include: false
+import warnings
+import mlsysim
+from mlsysim import Hardware, Models
+from mlsysim.solvers import ServingCapacityModel
+
+model = Models.Language.Llama3_8B
+prompt, reply = 1500, 300
+
+
+def plan_for(gpu, rate, deadline):
+    return ServingCapacityModel().solve(
+        model, gpu, qps=rate, target_p99_latency_ms=1000 * deadline,
+        max_seq_len=prompt + reply, output_tokens=reply, max_batch_size=64)
+```
+
+## Price one plan
+
+The example is `{python} model.name` with `{python} f"{prompt:,}"`-token prompts, `{python} reply`-token replies, 20 requests per second, and a 10-second P99 deadline. The hourly prices are placeholders. Put in your own quotes.
+
+```{python}
+#| label: price-it
+from mlsysim import Hardware, Models
+from mlsysim.solvers import ServingCapacityModel
+
+# Dollars per GPU-hour. Use your own quotes.
+hourly_price = {"A100": 1.50, "H100": 3.00, "H200": 3.75}
+requests_per_second, reply_tokens = 20, 300
+tokens_per_hour = requests_per_second * reply_tokens * 3600
+
+for name, price in hourly_price.items():
+    plan = ServingCapacityModel().solve(
+        model=Models.Language.Llama3_8B,
+        hardware=getattr(Hardware.Cloud, name),
+        qps=requests_per_second,
+        target_p99_latency_ms=10_000,
+        max_seq_len=1_800,
+        output_tokens=reply_tokens,
+        max_batch_size=64,
+    )
+    if plan.feasible:
+        gpus = plan.required_replicas
+        cost = gpus * price / (tokens_per_hour / 1e6)
+        print(f"{name}: {gpus} GPUs, ${cost:.2f} per million tokens")
+    else:
+        print(f"{name}: misses the deadline at any count")
+```
+
+The bill counts the tokens you send back. The prompt tokens are read on the same GPUs, so their cost is already inside.
+
+## See what the deadline costs
+
+Whole GPUs and waiting lines make cost per token uneven. At low traffic you pay for a GPU that is mostly idle. A tight deadline forces small batches, and the price of every token goes up. Set the traffic, the deadline, and your price for each chip.
+
+```{python}
+#| label: grid
+#| echo: false
+rates, deadlines = (1, 2, 5, 10, 20, 50, 100), (5, 10, 30)
+rows = []
+for name in ("A100", "H100", "H200", "MI300X"):
+    gpu = getattr(Hardware.Cloud, name)
+    for deadline in deadlines:
+        for rate in rates:
+            plan = plan_for(gpu, rate, deadline)
+            hours = plan.required_replicas / (rate * reply * 3600 / 1e6)
+            rows.append(dict(gpu=name, rate=rate, deadline=deadline, busy=round(100 * min(plan.utilization, 1)),
+                             needed=plan.required_replicas if plan.feasible else None,
+                             gpu_hours=hours if plan.feasible else None))
+ojs_define(rows=rows)
+```
+
+```{ojs}
+//| echo: false
+viewof load = Inputs.form({
+  deadline: Inputs.select([5, 10, 30], {value: 10, label: "P99 deadline (s)"}),
+  A100: Inputs.number([0, 100], {value: 1.5, step: 0.05, label: "A100, $ per hour"}),
+  H100: Inputs.number([0, 100], {value: 3, step: 0.05, label: "H100, $ per hour"}),
+  H200: Inputs.number([0, 100], {value: 3.75, step: 0.05, label: "H200, $ per hour"}),
+  MI300X: Inputs.number([0, 100], {value: 2.5, step: 0.05, label: "MI300X, $ per hour"})
+}, {
+  template: fields => html`<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:0.25rem 1.5rem">${Object.values(fields)}</div>`
+})
+```
+
+```{ojs}
+//| echo: false
+//| output: false
+priced = rows.filter(d => d.deadline === load.deadline && d.needed).map(d => ({...d, cost: d.gpu_hours * load[d.gpu]}))
+```
+
+```{ojs}
+//| echo: false
+//| label: fig-cost
+//| fig-cap: "Cost of one million written tokens at each level of traffic. The solver computed the GPU-hours when this page was built, and your price multiplies them."
+Plot.plot({
+  width: Math.min(width, 720),
+  height: 340,
+  marginLeft: 60,
+  marginRight: 70,
+  marginBottom: 45,
+  style: {fontSize: "14px", background: "transparent", color: "currentColor"},
+  ariaLabel: "Line chart of cost per million tokens against requests per second for each accelerator",
+  x: {type: "log", label: "Requests per second", labelAnchor: "center", labelArrow: "none", labelOffset: 40, ticks: [1, 2, 5, 10, 20, 50, 100], tickFormat: "d"},
+  y: {label: "Dollars per million tokens", labelArrow: "none", grid: true, zero: true, tickFormat: d => `$${d.toFixed(2)}`},
+  color: {domain: ["A100", "H100", "H200", "MI300X"], range: ["#0284C7", "#D97706", "#059669", "#9333EA"], legend: true},
+  marks: [
+    Plot.lineY(priced, {x: "rate", y: "cost", stroke: "gpu", strokeWidth: 2}),
+    Plot.dot(priced, {x: "rate", y: "cost", fill: "gpu", r: 4, tip: true,
+      title: d => `${d.gpu}: $${d.cost.toFixed(2)} per million tokens\n${d.needed} GPUs, ${d.busy}% busy\n${d.rate} requests per second`})
+  ]
+})
+```
+
+```{ojs}
+//| echo: false
+html`<table class="table table-sm"><thead><tr><th>At 20 requests per second</th>${["GPUs needed", "Busy", "$ per million tokens"].map(h => html`<th style="text-align:right">${h}</th>`)}</tr></thead>
+<tbody>${rows.filter(d => d.rate === 20 && d.deadline === load.deadline).map(d => html`<tr><td>${d.gpu}</td>${(d.needed ? [d.needed, `${d.busy}%`, `$${(d.gpu_hours * load[d.gpu]).toFixed(2)}`] : ["none", "–", "–"]).map(v => html`<td style="text-align:right">${v}</td>`)}</tr>`)}</tbody></table>`
+```
+
+Look at the left end first. One request per second leaves any of these chips mostly idle, so the cheapest chip that meets the deadline wins. On the right, the chips are busy, and what counts is how many tokens each one delivers for a dollar.
+
+## If you own the hardware
+
+A chip you bought has no hourly price, so work one out. `EconomicsModel` spreads the purchase over three years and adds electricity and maintenance.
+
+```{python}
+#| label: own-it
+#| output: asis
+from mlsysim import Hardware, Systems
+from mlsysim.solvers import EconomicsModel
+
+cluster = Systems.Clusters.Lab_64_H100
+year = EconomicsModel().solve(
+    cluster, duration_days=365, mfu=0.5, infrastructure_multiplier=2.0)
+hours = cluster.total_accelerators * 365 * 24
+print("| Part | Dollars per GPU-hour |")
+print("|:--|--:|")
+parts = {
+    "Purchase, over three years": year.capex_usd,
+    "Electricity": year.opex_energy_usd,
+    "Maintenance": year.opex_maintenance_usd,
+    "**Total**": year.tco_usd,
+}
+for part, cost in parts.items():
+    print(f"| {part} | ${cost / hours:.2f} |")
+print('\n: {tbl-colwidths="[55,45]"}')
+```
+
+The registry's purchase price for this chip is `{python} f"${Hardware.Cloud.H100.unit_cost.m_as('USD'):,.0f}"`, a representative figure and not a quote. `infrastructure_multiplier=2.0` doubles it to cover servers, network, and building. An owned chip costs the same whether it works or not, so divide by the hours you will use.
+
+## What this leaves out
+
+- **Traffic that changes over the day.** You pay for the peak and earn on the average. If your average is half your peak, each token costs twice what this page says, unless you can return the GPUs at night.
+- **Spares, engineers, and network fees.** Add them to the hourly price.
+- **Quality.** A smaller or quantized model is cheaper per token. Whether its answers are good enough is a measurement, not an estimate.
+
+## Next
+
+- [Size a serving deployment](size-a-deployment.qmd) explains the GPU counts used here.
+- [`EconomicsModel`](../api/solvers.EconomicsModel.qmd) lists every cost input.
+
+*Computed with MLSys·im `{python} mlsysim.__version__`.*

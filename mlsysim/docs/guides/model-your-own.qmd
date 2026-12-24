@@ -1,0 +1,149 @@
+---
+title: "Model your own hardware and LLM"
+subtitle: "My chip or my model is not in the list. What do I do?"
+description: "Describe an accelerator from its datasheet and a language model from its config file, and check both before you use them."
+execute:
+  warning: false
+include-in-header:
+  - text: |
+      <style>.cell:has(.sourceCode.hidden) .code-copy-button { display: none; }</style>
+---
+
+The [Zoo](../zoo/index.qmd) holds devices and models with sources. Yours may be newer, private, or only an idea. An accelerator takes six facts and a language model takes seven, and you can read all of them from a datasheet and a config file.
+
+```{python}
+#| label: setup
+#| include: false
+import mlsysim
+```
+
+## Describe the chip
+
+```{python}
+#| label: chip
+from mlsysim.hardware.types import (
+    ComputeCore, HardwareNode, MemoryHierarchy)
+
+chip = HardwareNode(
+    name="My accelerator",
+    release_year=2026,
+    compute=ComputeCore(
+        peak_flops="400 TFLOPs/s",  # dense rate, in the format below
+        peak_precision="fp16",
+        precision_flops={"int8": "800 TFLOPs/s"},
+    ),
+    memory=MemoryHierarchy(capacity="48 GiB", bandwidth="1.2 TB/s"),
+    tdp="300 W",
+)
+```
+
+Datasheets make three of these easy to get wrong.
+
+- **Peak rate.** Vendors often lead with the rate for sparse matrices, which is usually twice the dense one. Use the dense rate, and name its number format in `peak_precision`.
+- **Bandwidth.** Use the memory on the package (HBM, GDDR, or LPDDR), and not the cache or the link between chips.
+- **Capacity.** GB and GiB differ by 7%. Copy the unit that the datasheet uses.
+
+A rate you leave out of `precision_flops` is not guessed quietly. The solver uses the headline rate and warns you.
+
+## Describe the model
+
+Open the model's `config.json` and copy the shape. This is what each field is called there.
+
+| Field here | In `config.json` | Why the solver needs it |
+|:--|:--|:--|
+| `parameters` | (model card) | Bytes to store, and to read for every token |
+| `inference_flops` | twice `parameters`, for a dense model | Arithmetic for one token |
+| `layers` | `num_hidden_layers` | Size of the KV cache |
+| `hidden_dim` | `hidden_size` | Size of the KV cache |
+| `heads` | `num_attention_heads` | Width of one head |
+| `kv_heads` | `num_key_value_heads` | Size of the KV cache |
+| `context_length` | `max_position_embeddings` | Warns when a request is too long |
+
+: {tbl-colwidths="[22,38,40]"}
+
+```{python}
+#| label: llm
+from mlsysim.models.types import TransformerWorkload
+
+llm = TransformerWorkload(
+    name="My 3B model",
+    architecture="Transformer",
+    parameters="3e9 param",
+    inference_flops="6e9 flop",
+    layers=28,
+    hidden_dim=2560,
+    heads=32,
+    kv_heads=8,
+    context_length=32_768,
+)
+```
+
+If the model is on Hugging Face, `mlsysim.models.importer.import_hf_model("org/name")` reads the config file for you and estimates the parameter count from it.
+
+## Ask a question
+
+Your chip and model now work everywhere a registered one does.
+
+```{python}
+#| label: ask
+from mlsysim.solvers import ServingModel
+
+answer = ServingModel().solve(
+    llm, chip, seq_len=4096, batch_size=8, precision="fp16")
+print(f"Fits in memory:      {answer.feasible}")
+print(f"Memory used:         {answer.memory_utilization:.0%}")
+print(f"Time to first token: {answer.ttft.to('ms'):~.0f}")
+print(f"Between tokens:      {answer.itl.to('ms'):~.1f}")
+```
+
+## Check your entry
+
+A slip of a factor of ten looks like a normal number. Compare your entry with a registered one that you would expect to be close.
+
+```{python}
+#| label: check
+#| output: asis
+from mlsysim import Hardware, Models
+
+print("| Model | Chip | Between tokens | Weights |")
+print("|:--|:--|--:|--:|")
+h100, llama = Hardware.Cloud.H100, Models.Language.Llama3_8B
+for m, c in [(llm, chip), (llm, h100), (llama, chip)]:
+    r = ServingModel().solve(m, c, seq_len=4096, batch_size=1)
+    weights = m.size_in_bytes("fp16").to("GB")
+    print(f"| {m.name} | {c.name} | {r.itl:~.1f} | {weights:~.1f} |")
+print('\n: {tbl-colwidths="[28,32,20,20]"}')
+```
+
+```{python}
+#| label: ratios
+#| include: false
+mine = ServingModel().solve(llm, chip, seq_len=4096, batch_size=1).itl
+h100_itl = ServingModel().solve(llm, Hardware.Cloud.H100, seq_len=4096, batch_size=1).itl
+bandwidths = (Hardware.Cloud.H100.memory.bandwidth / chip.memory.bandwidth).m_as("")
+times = (mine / h100_itl).m_as("")
+```
+
+Writing one token means reading all the weights once, so the time between tokens should follow memory bandwidth. The H100 has `{python} f"{bandwidths:.1f}"` times the bandwidth of this chip and is `{python} f"{times:.1f}"` times as fast between tokens. The two ratios are close because a small fixed launch cost for each layer is all that separates them. If yours are far apart, look for a wrong unit.
+
+## Use it from the command line
+
+The same descriptions work as YAML files.
+
+```bash
+mlsysim eval ./my_model.yaml ./my_chip.yaml
+```
+
+The [CLI reference](../cli-reference.qmd#custom-yaml-files) shows both files, and `mlsysim schema --type hardware` lists every field.
+
+## What this leaves out
+
+- **How well your software uses the chip.** The model takes a share of peak arithmetic, `efficiency`, which is 0.5 unless you set it. A new chip with young software may reach less. [Measure it](size-a-deployment.qmd#check-it-against-your-server) once you have one.
+- **Unusual architectures.** Models with experts need `SparseTransformerWorkload`, and models with a compressed KV cache need two more fields. The [data model](../DATA_MODEL.md) describes both.
+
+## Next
+
+- [Size a serving deployment](size-a-deployment.qmd) with your own chip in place of the H100.
+- [Extend the engine](../extending-the-engine.qmd) if you need a new equation, and not only a new device.
+
+*Computed with MLSys·im `{python} mlsysim.__version__`.*

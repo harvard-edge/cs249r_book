@@ -1,0 +1,79 @@
+---
+title: "Assumptions and limits"
+subtitle: "What does this model ignore?"
+description: "What every MLSys·im estimate takes for granted, and a searchable list of what each solver leaves out."
+execute:
+  warning: false
+include-in-header:
+  - text: |
+      <style>.cell:has(.sourceCode.hidden) .code-copy-button { display: none; }</style>
+---
+
+An estimate is useful when you know what it leaves out. Some gaps are common to the whole package. The rest belong to one solver, and the table below lists them.
+
+```{python}
+#| label: setup
+#| include: false
+import inspect
+import re
+from pathlib import Path
+import mlsysim
+from mlsysim import solvers
+```
+
+## What every estimate assumes
+
+- **The machine does steady, average work.** The models use rates and sizes, not a clock that ticks. They do not see one slow request, a cold cache, or a garbage collection pause unless a solver says so.
+- **Software reaches a share of peak that you supply.** `efficiency` stands for kernels, compilers, and drivers. The default of 0.5 is a placeholder and not a measurement. It is the first thing to replace with your own number.
+- **Memory bandwidth is the datasheet's.** Real programs get less. A result limited by memory is therefore a best case.
+- **A plan that fits may still not run.** A fit counts weights, caches, and training state. Allocators and libraries need more, and you should leave them room.
+- **Registry prices are examples.** Prices change monthly and depend on who is buying. Use your quotes.
+
+If one of these decides your question, measure it. [How accurate is it?](accuracy.qmd) shows how to compare a run with an estimate.
+
+## What each solver leaves out
+
+This table is read from the source code when the site is built, so it matches the installed version. Search by name or by topic, such as `network`, `failure`, or `queue`.
+
+```{python}
+#| label: collect
+#| echo: false
+def section(text, name):
+    found = re.search(rf"^[ ]*{name}:(.*?)(?=\n\s*\n|\n[ ]*(?:Equation|Assumptions|Excludes|References|Derivation)\b)", text, re.S | re.M)
+    return re.sub(r"\s+", " ", found[1]).strip().replace("``", "") if found else ""
+
+
+rows = []
+for name in sorted(dir(solvers)):
+    cls = getattr(solvers, name)
+    if inspect.isclass(cls) and hasattr(cls, "solve") and not inspect.isabstract(cls):
+        text = inspect.getdoc(cls.solve) or ""
+        excludes = section(text + "\n\n", "Excludes")
+        if excludes:
+            own_page = Path(f"api/solvers.{name}.qmd").exists()
+            page = f"api/solvers.{name}.html" if own_page else f"api/{cls.__module__.removeprefix('mlsysim.')}.html#{cls.__module__}.{name}"
+            rows.append(dict(solver=name, page=page, area=cls.__module__.rsplit(".", 1)[-1].strip("_").replace("_", " "),
+                             leaves_out=excludes, assumes=section(text + "\n\n", "Assumptions")))
+ojs_define(rows=rows)
+```
+
+```{ojs}
+//| echo: false
+viewof found = Inputs.search(rows, {placeholder: `Search ${rows.length} solvers`, label: "Search"})
+```
+
+```{ojs}
+//| echo: false
+html`<div style="max-height:34rem;overflow:auto"><table class="table table-sm"><thead style="position:sticky;top:0;background:var(--bs-body-bg)"><tr><th>Solver</th><th>Leaves out</th><th>Assumes</th></tr></thead>
+<tbody>${found.map(d => html`<tr><td><a href="${d.page}"><code>${d.solver.replace(/([a-z])([A-Z])/g, "$1\u200b$2")}</code></a></td><td>${d.leaves_out}</td><td>${d.assumes}</td></tr>`)}</tbody></table></div>`
+```
+
+`{python} str(len(rows))` solvers are listed. Physics functions carry the same notes on their own [API pages](api/index.qmd).
+
+## Questions this package cannot answer
+
+- **What will the exact latency of one request be?** Use a load test or a simulator that follows events.
+- **Will the model be accurate enough after quantization?** Accuracy is an input here and not a prediction. Evaluate the model.
+- **Which of two kernels is faster?** The models see operations and bytes, and not instructions. Use a profiler.
+
+*Computed with MLSys·im `{python} mlsysim.__version__`.*
