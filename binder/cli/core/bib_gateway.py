@@ -13,13 +13,21 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from difflib import SequenceMatcher
+from html import unescape
 from pathlib import Path
 from typing import Any
 
 import certifi
 
 from binder.cli.core import bib_parser
+from binder.cli.core.bib_compare import (
+    PDF_LIMIT,
+    clean_str,
+    compare_entry_to_source,
+    declared_site_name,
+    entry_field,
+    pdf_opening_text,
+)
 from binder.cli.core.bib_parser import compute_entry_hash
 from binder.cli.core.project_config import resolve_bib_path
 
@@ -85,18 +93,6 @@ TRUSTED_DOMAINS = {
     "uni-kassel.de", "dlsyscourse.org", "gov.cn", "computerhistory.org",
     "circleci.com", "cloudflare.com", "cnbc.com", "tensorflow.org", "google.dev"
 }
-
-
-def clean_str(s: str) -> str:
-    """Remove LaTeX braces, quotes, and whitespace for fuzzy matching."""
-    s = re.sub(r"[{}\\\'\"\`]", "", s)
-    s = re.sub(r"\s+", " ", s).strip()
-    return s
-
-
-def string_similarity(a: str, b: str) -> float:
-    """Normalized string similarity between 0.0 and 1.0."""
-    return SequenceMatcher(None, clean_str(a).lower(), clean_str(b).lower()).ratio()
 
 
 def derive_citekey(author: str, year: str | int, title: str) -> str:
@@ -175,6 +171,7 @@ def fetch_doi(doi: str, custom_key: str | None = None) -> dict[str, Any] | None:
                     title = titles[0] if titles else ""
                     if not title:
                         return None
+                    subtitle = (data.get("subtitle") or [""])[0]
 
                     # Authors
                     author_list = []
@@ -235,6 +232,7 @@ def fetch_doi(doi: str, custom_key: str | None = None) -> dict[str, Any] | None:
                             "source": "crossref",
                             "doi": clean_doi,
                             "canonical_title": title,
+                            **({"canonical_subtitle": subtitle} if subtitle else {}),
                             "canonical_year": int(year) if year.isdigit() else None,
                             "canonical_authors": author_list,
                             "canonical_venue": container or publisher,
@@ -471,6 +469,8 @@ def fetch_url(
     status_code = None
     page_title = ""
     citation_meta: dict[str, Any] = {}
+    site_name = ""
+    pdf_text = ""
 
     attempts = [(ua, ctx) for ua in (UA, TOOL_UA) for ctx in (SSL_CTX, FALLBACK_SSL_CTX)]
     last_error: Exception | None = None
@@ -482,10 +482,15 @@ def fetch_url(
                 if status_code in (200, 301, 302, 307, 308):
                     # 2026-10-13: read the whole <head> (not 4 KB) so the
                     # citation_* meta tags publishers embed can be checked.
-                    peek = resp.read(262144).decode("utf-8", errors="ignore")
-                    m = re.search(r"<title>(.*?)</title>", peek, re.I | re.S)
+                    start = resp.read(262144)
+                    if start.lstrip().startswith(b"%PDF-"):
+                        pdf_text = pdf_opening_text(start + resp.read(PDF_LIMIT))
+                        break
+                    peek = start.decode("utf-8", errors="ignore")
+                    site_name = declared_site_name(peek)
+                    m = re.search(r"<title\b[^>]*>(.*?)</title>", peek, re.I | re.S)
                     if m:
-                        page_title = re.sub(r"\s+", " ", m.group(1)).strip()
+                        page_title = re.sub(r"\s+", " ", unescape(m.group(1))).strip()
                     citation_meta = parse_citation_meta(peek)
                     if not citation_meta and peek.lstrip().startswith("@"):
                         # A publisher's own BibTeX export (e.g. LBNL, ACM) is a
@@ -550,6 +555,9 @@ def fetch_url(
         "entry_type": "misc",
         "fields": fields,
         "evidence": evidence,
+        # Only compare_entry_to_source reads these; the manifest does not record them.
+        "site_name": site_name,
+        "pdf_text": pdf_text,
     }
 
 
@@ -733,87 +741,6 @@ def add_entry(
 # Re-seal after a house-style edit
 # ----------------------------------------------------------------------
 
-def _surname_token(name: str) -> str:
-    """Last token of an author's family name, casefolded and diacritics-folded."""
-    import unicodedata
-
-    # The bibliography writes accents as LaTeX escapes (M\k{a}dry, J\"{u}rgen,
-    # {\i}); reduce each to its base letter before comparing with source names.
-    name = re.sub(r"\\([a-zA-Z]{1,2})\s*\{\s*([a-zA-Z])\s*\}", r"\2", name)
-    name = re.sub(r"\\[`'^\"~=.]\s*\{?\s*([a-zA-Z])\s*\}?", r"\1", name)
-    name = re.sub(r"\\(ss|ae|oe|aa|o|l|i|j)\b", r"\1", name, flags=re.I)
-    name = clean_str(name)
-    family = name.split(",")[0] if "," in name else (name.split()[-1] if name.split() else "")
-    tokens = family.split()
-    token = tokens[-1] if tokens else ""
-    folded = unicodedata.normalize("NFKD", token).encode("ascii", "ignore").decode("ascii")
-    return folded.casefold()
-
-
-def _entry_field(entry: Any, name: str) -> str:
-    field = entry.get(name)
-    return re.sub(r"\s+", " ", field.value).strip() if field else ""
-
-
-def compare_entry_to_source(entry: Any, resolved: dict[str, Any]) -> tuple[list[str], list[str]]:
-    """Check an edited bib entry's identity fields against freshly resolved source metadata.
-
-    Returns ``(checked, mismatches)``. A field is checked only when the source
-    reports it; the title must always be available. Authors must match the
-    source's list in order by surname (diacritics and particles folded), the
-    year and DOI must match exactly, and pages must match when both sides
-    report them.
-    """
-    evidence = resolved.get("evidence", {})
-    fields = resolved.get("fields", {})
-    checked: list[str] = []
-    mismatches: list[str] = []
-
-    src_title = evidence.get("canonical_title") or evidence.get("page_title") or fields.get("title", "")
-    entry_title = _entry_field(entry, "title")
-    if not src_title:
-        mismatches.append("title: the source reported no title to check against")
-    else:
-        checked.append("title")
-        sim = string_similarity(entry_title, src_title)
-        if sim < 0.9:
-            mismatches.append(f"title: similarity {sim:.2f} < 0.90 ({entry_title!r} vs {src_title!r})")
-
-    src_authors = evidence.get("canonical_authors") or []
-    if src_authors:
-        checked.append("author")
-        entry_authors = [a for a in re.split(r"\s+and\s+", _entry_field(entry, "author")) if a.strip()]
-        ours = [_surname_token(a) for a in entry_authors]
-        theirs = [_surname_token(a) for a in src_authors]
-        if ours != theirs:
-            mismatches.append(f"author: surnames {ours} vs source {theirs}")
-
-    src_year = evidence.get("canonical_year")
-    if src_year:
-        checked.append("year")
-        if _entry_field(entry, "year") != str(src_year):
-            mismatches.append(f"year: {_entry_field(entry, 'year')} vs source {src_year}")
-
-    src_doi = (evidence.get("doi") or fields.get("doi") or "").lower()
-    entry_doi = _entry_field(entry, "doi").lower()
-    if entry_doi and src_doi:
-        checked.append("doi")
-        if entry_doi != src_doi:
-            mismatches.append(f"doi: {entry_doi} vs source {src_doi}")
-    elif entry_doi:
-        mismatches.append("doi: the entry carries a DOI the source did not report")
-
-    src_pages = evidence.get("canonical_pages") or fields.get("pages") or ""
-    entry_pages = _entry_field(entry, "pages")
-    if src_pages and entry_pages:
-        checked.append("pages")
-        norm = lambda p: re.sub(r"\s*[-–]+\s*", "-", p)
-        if norm(entry_pages) != norm(src_pages):
-            mismatches.append(f"pages: {entry_pages} vs source {src_pages}")
-
-    return checked, mismatches
-
-
 def reseal_entry(
     repo_root: Path,
     key: str,
@@ -861,8 +788,8 @@ def reseal_entry(
         "key": key,
         "file": bib_rel,
         "entry_type": entry.entry_type,
-        "title": clean_str(_entry_field(entry, "title")),
-        "year": _entry_field(entry, "year"),
+        "title": clean_str(entry_field(entry, "title")),
+        "year": entry_field(entry, "year"),
         "entry_hash": compute_entry_hash(entry.raw),
         "status": "verified",
         "verified_at": time.strftime("%Y-%m-%d %H:%M:%S"),

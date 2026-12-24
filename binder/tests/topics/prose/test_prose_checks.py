@@ -104,8 +104,7 @@ LINES = {
             "With Data Gravity, computation pulls toward large corpora.",
             "Periodic **Defragmentation** consolidates free accelerators.",
             "A third strategy, **Over-Subscription**, admits excess demand.",
-            '::: {.callout-definition title="Memory Wall"}',
-            '::: {.callout-perspective title="Limits"} The Iron Law and the Iron Law.',
+            '::: {.callout-definition title="Iron Law"}',
         ],
         [
             "Iron Law decomposes performance into three terms.",
@@ -117,7 +116,6 @@ LINES = {
             "### The Bitter Lesson",
             "Earlier discussion \\index{Iron Law!definition} established the framework.",
             '::: {.callout-principle title="The Iron Law of ML Systems"}',
-            '::: {.callout-perspective title="Lifecycle stages and the Iron Law"}',
             "| **Iron Law** | **Memory Wall** | **Power Wall** |",
             "This comes from the Iron Law of Processor Performance [@patterson2021hardware].",
             'Sutton\'s essay "The Bitter Lesson" argues that scale wins.',

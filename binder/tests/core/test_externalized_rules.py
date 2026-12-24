@@ -277,9 +277,11 @@ def test_custom_numbered_blocks_escalates_callout_scopes_end_to_end(
     assert len(by_name["callout-ref-form"]["issues"]) == 1
 
 
-def test_named_terms_take_their_capitals_in_titles() -> None:
+def test_titles_use_the_capitals_of_body_prose() -> None:
     fix = heading_case.transform_sentence_case
-    assert fix("Lighthouse models and the iron law") == "Lighthouse models and the Iron Law"
+    assert fix("Lighthouse models and the Iron Law") == "Lighthouse models and the iron law"
+    assert fix("The Iron Law of ML systems", is_callout=True) == "The iron law of ML systems"
+    assert fix("The fleet law") == "The Fleet Law"
     assert fix("The Roofline model", is_callout=True) == "The Roofline Model"
     assert fix("Scheduled ethernet gates") == "Scheduled Ethernet gates"
     assert fix("The memory wall") == "The memory wall"
