@@ -59,7 +59,8 @@ def validate(root: Path = ROOT) -> dict:
             for ref in item['source_concepts']:
                 path = root / ref['concept_map']
                 source = yaml.safe_load(path.read_text())['concept_map']
-                if ref['concept'] not in source['primary_concepts']:
+                # A lab may still investigate a concept its chapter now lists as secondary.
+                if ref['concept'] not in source['primary_concepts'] + source.get('secondary_concepts', []):
                     errors.append(f'{item["id"]}: unknown source concept {ref["concept"]}')
                 if not path.parent.name.startswith(f'{ref["chapter"]:02d}_'):
                     errors.append(f'{item["id"]}: source chapter mismatch')
@@ -72,10 +73,12 @@ def validate(root: Path = ROOT) -> dict:
         source_path = contract.get('source_chapter_concept_map')
         source_primary = set(yaml.safe_load((root / source_path).read_text())['concept_map']['primary_concepts']) if source_path else set()
         dispositions = {row['concept']: row for row in contract['primary_concept_dispositions']}
-        if set(dispositions) != source_primary:
+        if source_primary - set(dispositions):
             errors.append(f'{prefix}: every primary concept needs a disposition')
         for name, row in dispositions.items():
             actual = [item['id'] for item in items if any(ref['chapter'] == n and ref['concept'] == name for ref in item['source_concepts'])]
+            if row['disposition'] == 'reading_or_open_obligation' and not row['lab_concepts'] and not actual:
+                continue  # Taught by the chapter; no lab part claims it.
             if row['disposition'] != 'interactive' or row['lab_concepts'] != actual or not actual:
                 errors.append(f'{prefix}: disposition for {name} differs from the lab concept mapping')
     tracks = {}
