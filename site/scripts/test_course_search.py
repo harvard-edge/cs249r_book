@@ -151,3 +151,23 @@ def test_an_earlier_pull_request_gives_back_its_maybes_but_not_its_courses():
     text = cs.body(result, 0)
     maybes = cs.section(text, cs.MAYBES)
     assert "https://maybe.edu/x" in maybes and "example.edu/cs1" not in maybes and "blog.example" not in maybes
+
+
+def test_a_pdf_is_read_as_text(monkeypatch):
+    calls = []
+
+    def pdftotext(args, input, **kw):
+        calls.append(kw["env"])
+        return NS(stdout=b"Text Books: Vijay Janapa\n   Reddi, Machine Learning Systems")
+    monkeypatch.setattr(cs.subprocess, "run", pdftotext)
+    monkeypatch.setattr(cs, "fetch", lambda url: cs.pdf_text(b"%PDF-1.7 packed"))
+    assert cs.names_book("https://example.edu/syllabus.pdf") == ""
+    assert set(calls[0]) == {"PATH"}    # the reader never sees the API key
+
+
+def test_a_pdf_that_cannot_be_read_does_not_count(monkeypatch):
+    def broken(*a, **k):
+        raise cs.subprocess.TimeoutExpired("pdftotext", 1)
+    monkeypatch.setattr(cs.subprocess, "run", broken)
+    monkeypatch.setattr(cs, "fetch", lambda url: cs.pdf_text(b"%PDF-1.7"))
+    assert "could not open" in cs.names_book("https://example.edu/syllabus.pdf")

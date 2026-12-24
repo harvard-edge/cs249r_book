@@ -26,7 +26,9 @@ from __future__ import annotations
 import argparse
 import html
 import json
+import os
 import re
+import subprocess
 import sys
 import urllib.error
 import urllib.parse
@@ -132,7 +134,18 @@ def norm(url: str) -> str:
 def fetch(url: str) -> str:
     req = urllib.request.Request(url, headers={"User-Agent": UA})
     with urllib.request.urlopen(req, timeout=30) as r:
-        return r.read(5_000_000).decode("utf-8", errors="replace")
+        data = r.read(30_000_000)
+    return pdf_text(data) if data.startswith(b"%PDF") else data.decode("utf-8", errors="replace")
+
+
+def pdf_text(data: bytes) -> str:
+    """The words in a PDF, which are compressed inside the file, plus any links it holds in the open."""
+    try:
+        done = subprocess.run(["pdftotext", "-", "-"], input=data, capture_output=True, timeout=120, check=True,
+                              env={"PATH": os.environ.get("PATH", "")})
+    except subprocess.SubprocessError as err:
+        raise ValueError("the PDF could not be read") from err
+    return done.stdout.decode("utf-8", errors="replace") + data.decode("latin-1")
 
 
 def known_courses(text: str, published: str) -> list[str]:
