@@ -16,22 +16,22 @@ import verify_rendered_xrefs as vrx  # noqa: E402
 
 def _make_two_volume_project(tmp_path: Path) -> Path:
     books = tmp_path / "books"
-    (books / "vol1" / "backmatter").mkdir(parents=True)
+    (books / "vol1" / "backmatter" / "appendix").mkdir(parents=True)
     (books / "vol1" / "16_conclusion").mkdir(parents=True)
     (books / "vol1" / "frontmatter").mkdir(parents=True)
-    (books / "vol2" / "backmatter").mkdir(parents=True)
+    (books / "vol2" / "backmatter" / "appendix").mkdir(parents=True)
     (books / "vol2" / "17_conclusion").mkdir(parents=True)
     (books / "vol2" / "frontmatter").mkdir(parents=True)
     (books / "shared" / "frontmatter" / "socratiq").mkdir(parents=True)
 
-    (books / "vol1" / "backmatter" / "appendix_dam.qmd").write_text(
+    (books / "vol1" / "backmatter" / "appendix" / "dam.qmd").write_text(
         "# The D·A·M Taxonomy {#sec-appdx-dam-taxonomy}\n\n## Vol1 Only {#sec-vol1-only}\n",
         encoding="utf-8",
     )
     (books / "vol1" / "16_conclusion" / "16_conclusion.qmd").write_text(
         "# Conclusion {#sec-conclusion}\n", encoding="utf-8"
     )
-    (books / "vol2" / "backmatter" / "appendix_dam.qmd").write_text(
+    (books / "vol2" / "backmatter" / "appendix" / "dam.qmd").write_text(
         "# Single-Machine Foundations {#sec-appdx-dam-taxonomy}\n", encoding="utf-8"
     )
     (books / "vol2" / "17_conclusion" / "17_conclusion.qmd").write_text(
@@ -57,7 +57,7 @@ def test_volume_scoped_mapping_prevents_vol1_hijacking_vol2(monkeypatch, tmp_pat
         "  render:\n"
         "    - shared/frontmatter/socratiq/socratiq.qmd\n"
         "    - vol2/frontmatter/about.qmd\n"
-        "    - vol2/backmatter/appendix_dam.qmd\n"
+        "    - vol2/backmatter/appendix/dam.qmd\n"
         "    - vol2/17_conclusion/17_conclusion.qmd\n",
         encoding="utf-8",
     )
@@ -69,7 +69,7 @@ def test_volume_scoped_mapping_prevents_vol1_hijacking_vol2(monkeypatch, tmp_pat
     try:
         # Auto-detected vol2 scope from _quarto.yml
         mapping, titles = rcr.get_mappings()
-        assert mapping["sec-appdx-dam-taxonomy"] == "vol2/backmatter/appendix_dam.html#sec-appdx-dam-taxonomy"
+        assert mapping["sec-appdx-dam-taxonomy"] == "vol2/backmatter/appendix/dam.html#sec-appdx-dam-taxonomy"
         assert titles["sec-appdx-dam-taxonomy"] == "Single-Machine Foundations"
         assert mapping["sec-conclusion"] == "vol2/17_conclusion/17_conclusion.html#sec-conclusion"
         # Foreign vol1-only ID must NOT leak into vol2 build
@@ -82,7 +82,7 @@ def test_volume_scoped_mapping_prevents_vol1_hijacking_vol2(monkeypatch, tmp_pat
         # Switching to vol1 in the same process must not reuse stale vol2 cache
         rcr.set_active_volume("vol1")
         v1_map, v1_titles = rcr.get_mappings()
-        assert v1_map["sec-appdx-dam-taxonomy"] == "vol1/backmatter/appendix_dam.html#sec-appdx-dam-taxonomy"
+        assert v1_map["sec-appdx-dam-taxonomy"] == "vol1/backmatter/appendix/dam.html#sec-appdx-dam-taxonomy"
         assert v1_titles["sec-appdx-dam-taxonomy"] == "The D·A·M Taxonomy"
         assert v1_map["sec-conclusion"] == "vol1/16_conclusion/16_conclusion.html#sec-conclusion"
         assert "sec-vol1-only" in v1_map
@@ -105,7 +105,7 @@ def test_vol2_preface_resolves_local_appendix_and_conclusion(monkeypatch, tmp_pa
         out, fixed, unmapped = rcr.resolve_cross_references(raw, page, build_dir)
         assert fixed == 2
         assert unmapped == []
-        assert "../backmatter/appendix_dam.html#sec-appdx-dam-taxonomy" in out
+        assert "../backmatter/appendix/dam.html#sec-appdx-dam-taxonomy" in out
         assert "Single-Machine Foundations" in out
         assert "../17_conclusion/17_conclusion.html#sec-conclusion" in out
         assert "vol1/" not in out
@@ -150,30 +150,30 @@ def test_math_and_notation_registry_title_normalization(capsys):
 def test_verify_rendered_xrefs_catches_cross_volume_hijack_and_tex_leaks(tmp_path):
     build = tmp_path / "html-vol2"
     (build / "vol2" / "frontmatter").mkdir(parents=True)
-    (build / "vol2" / "backmatter").mkdir(parents=True)
+    (build / "vol2" / "backmatter" / "appendix").mkdir(parents=True)
 
-    (build / "vol2" / "backmatter" / "appendix_dam.html").write_text(
+    (build / "vol2" / "backmatter" / "appendix" / "dam.html").write_text(
         '<html><body><h1 id="sec-appdx-dam-taxonomy">Single-Machine Foundations</h1></body></html>',
         encoding="utf-8",
     )
     (build / "vol2" / "frontmatter" / "about.html").write_text(
         "<html><body>"
         # Valid local crossref
-        '<p><a href="../backmatter/appendix_dam.html#sec-appdx-dam-taxonomy">Single-Machine Foundations</a></p>'
+        '<p><a href="../backmatter/appendix/dam.html#sec-appdx-dam-taxonomy">Single-Machine Foundations</a></p>'
         # Valid cross-volume footer link (no crossref fragment)
         '<footer><a href="../vol1/">Volume I</a></footer>'
         # Hijacked cross-volume crossref (must fail)
-        '<p><a href="../../vol1/backmatter/appendix_dam.html#sec-appdx-dam-taxonomy">The D·A·M Taxonomy</a></p>'
+        '<p><a href="../../vol1/backmatter/appendix/dam.html#sec-appdx-dam-taxonomy">The D·A·M Taxonomy</a></p>'
         # Raw TeX / caret leaks inside resolved anchor text (must fail)
-        '<p><a href="../backmatter/appendix_dam.html#sec-c3">The C^3 Taxonomy</a></p>'
-        '<p><a href="../backmatter/appendix_dam.html#sec-c2">The \\DifferentiabilityClass^2 stop</a></p>'
+        '<p><a href="../backmatter/appendix/dam.html#sec-c3">The C^3 Taxonomy</a></p>'
+        '<p><a href="../backmatter/appendix/dam.html#sec-c2">The \\DifferentiabilityClass^2 stop</a></p>'
         "</body></html>",
         encoding="utf-8",
     )
 
     broken, leaked = vrx.scan_broken_xref_links(build)
     assert len(broken) == 1
-    assert "vol1/backmatter/appendix_dam.html" in broken[0][2]
+    assert "vol1/backmatter/appendix/dam.html" in broken[0][2]
     assert len(leaked) == 2
     leaked_texts = {item[3] for item in leaked}
     assert "The C^3 Taxonomy" in leaked_texts

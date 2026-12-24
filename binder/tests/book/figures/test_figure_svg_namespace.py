@@ -43,7 +43,7 @@ def test_inline_drawings_keep_captured_glyph_clip_and_style_references_local():
         page.add_script_tag(path=str(EXT/'figure-explore.js'))
         page.wait_for_function("[...document.querySelectorAll('[data-mlsys-explore]')].every(n=>n.dataset.mlsysExploreState==='ready')")
         for outer in ('#fig-one','#fig-two'):
-            page.locator(outer+' [role=tab]').filter(has_text='Explore').click()
+            page.locator(outer+' [role=tab]').filter(has_text='Step through').click()
             page.locator(outer+' .mlsys-explore-panel button').click()
         results=page.evaluate('''() => [...document.querySelectorAll('.mlsys-explore-panel svg')].map(svg=>{
           const target=svg.querySelector('path');

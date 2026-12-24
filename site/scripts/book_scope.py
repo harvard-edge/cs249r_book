@@ -17,7 +17,7 @@ as a quick render gate; the push after merge is the full check.
 
 2026-12-18: written after audits found that selective push builds left the
 other volumes' badges stale, and that the old trigger list missed bibs/,
-shared/config, slides/ and tools/build_notation.py.
+shared/config, slides/ and the notation macro builder.
 """
 
 from __future__ import annotations
@@ -33,7 +33,7 @@ _VOLUME_DIR = re.compile(r"^books/(vol[1-4])/")
 # Paths no volume renders from. Everything else is a book input, so a new or
 # unknown path counts as one. Entries ending in "/" are trees; the rest are
 # single files. (Checked 2026-12-18: the Quarto configs run
-# ../tools/build_notation.py and ../slides/tools/lectures.py, whose manifest of
+# ../binder/tools/notation/build_notation.py and ../slides/tools/lectures.py, whose manifest of
 # slides/ decks every volume embeds, and read mlsysim/, shared/ and bibs/.)
 NON_BOOK = (
     "staffml/", "tinytorch/", "kits/", "labs/", "instructors/", "mlperf-edu/",

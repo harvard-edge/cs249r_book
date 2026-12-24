@@ -95,6 +95,16 @@ SKIP_STEMS = frozenset({"index", "references"})
 
 
 
+def page_name(path: Path) -> str:
+    """Return the name a page is asked for by.
+
+    That is the file stem, except in ``backmatter/appendix/``: those files are
+    named for their topic, which a chapter may share (``10_inference`` and
+    ``appendix/inference``), so they answer to ``appendix_inference``.
+    """
+    return f"appendix_{path.stem}" if path.parent.name == "appendix" else path.stem
+
+
 def _chapters_from_html_sidebar(book_dir: Path, volume: str) -> List[str]:
     """Extract buildable chapter stems from the HTML config sidebar (href entries).
 
@@ -118,7 +128,7 @@ def _chapters_from_html_sidebar(book_dir: Path, volume: str) -> List[str]:
         path_str = m.group(1)
         if f"/{volume}/" not in path_str and not path_str.startswith(f"{volume}/"):
             continue
-        stem = Path(path_str).stem
+        stem = page_name(Path(path_str))
         if stem in SKIP_STEMS or stem in seen:
             continue
         seen.add(stem)
@@ -150,7 +160,7 @@ def get_chapters_from_config(book_dir: Path, volume: str) -> List[str]:
         vol_dir = book_dir / volume
         if vol_dir.is_dir():
             return sorted([
-                p.stem for p in iter_qmd_files(vol_dir)
+                page_name(p) for p in iter_qmd_files(vol_dir)
                 if p.stem not in SKIP_STEMS and not p.name.startswith("_")
             ])
         return []
@@ -375,7 +385,7 @@ class ChapterDiscovery:
                        p.relative_to(search_dir if volume and self._get_volume_from_path(p)
                                      else self.contents_dir).as_posix().removesuffix(".qmd") == name]
             return choose(matches)
-        exact = [p for p in candidates if p.stem.lower() == name.lower()]
+        exact = [p for p in candidates if page_name(p).lower() == name.lower()]
         if exact:
             return choose(exact)
         if not allow_fuzzy:
@@ -384,7 +394,7 @@ class ChapterDiscovery:
         query = self._normalized_name(name)
         if not query:
             return None
-        names = {p: (self._normalized_name(p.stem),
+        names = {p: (self._normalized_name(page_name(p)),
                      self._normalized_name(self._chapter_title(p))) for p in candidates}
         exact = [p for p, aliases in names.items() if query in aliases]
         if exact:
@@ -441,7 +451,7 @@ class ChapterDiscovery:
 
             # Extract chapter info
             chapter_info = {
-                "name": qmd_file.stem,
+                "name": page_name(qmd_file),
                 "path": qmd_file,
                 "relative_path": rel_path,
                 "directory": qmd_file.parent.name,

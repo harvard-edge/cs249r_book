@@ -34,7 +34,7 @@ def is_chapter_qmd(path: Path) -> bool:
     """Exclude Quarto scaffolding and partials within the manuscript tree."""
     if path.stem in {"index", "404"}:
         return False
-    if path.parent.name in VOLUME_DIRS or "_shelved" in path.name:
+    if (path.parent.name in VOLUME_DIRS and path.stem != "studysheets") or "_shelved" in path.name:
         return False
     # A checkout may itself live under an underscored build or review folder.
     for part in reversed(path.parts[:-1]):

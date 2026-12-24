@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import itertools
 import re
-from pathlib import PurePath
 from typing import Iterator, Optional
 
 from binder.topics.check import Check, Finding, Page
@@ -18,7 +17,7 @@ _QUESTION = re.compile(r"_.*\?_")
 
 def find(page: Page) -> Iterator[Finding]:
     """Report an appendix that opens like a chapter, or not with exactly one paragraph."""
-    if not PurePath(page.path).name.startswith("appendix_"):
+    if "/backmatter/appendix/" not in "/" + page.path:
         return
     title, paragraphs, heading = _opening(page)
     if heading and page.lines[heading - 1].startswith("## ") and "Purpose" in _at(page, heading):

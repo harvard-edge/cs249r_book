@@ -280,7 +280,7 @@ POINTERS = {
 VOLUME = [
     Page("vol1/01_a/01_a.qmd", "# A {#sec-one}\n"),
     Page("vol1/03_c/03_c.qmd", "# C {#sec-three}\n"),
-    Page("vol1/backmatter/appendix_units.qmd", "# U {#sec-units}\n"),
+    Page("vol1/backmatter/appendix/units.qmd", "# U {#sec-units}\n"),
 ]
 
 

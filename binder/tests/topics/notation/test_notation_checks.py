@@ -129,7 +129,7 @@ def test_symbols_that_look_alike_collide_only_within_a_section():
     assert results("collisions", {CHAPTER: f"## A\n\n$\\{one}$\n\n## B\n\n$\\{two}$\n"}) == []
     derivations = f"## A\n\n### D\n\n$\\{one}$\n\n### E\n\n$\\{two}$\n"
     assert len(results("collisions", {CHAPTER: derivations})) == 1
-    assert results("collisions", {"vol1/backmatter/appendix_a.qmd": derivations}) == []
+    assert results("collisions", {"vol1/backmatter/appendix/a.qmd": derivations}) == []
 
 
 def test_pairs_in_the_vocabulary_may_look_alike():

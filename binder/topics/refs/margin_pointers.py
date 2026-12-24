@@ -82,7 +82,7 @@ def _home(page: Page) -> _Home:
     path = PurePosixPath(page.path)
     if chapter := _CHAPTER.match(path.parent.name):
         return int(chapter[1])
-    return "appendix" if "appendix" in path.name or path.parent.name == "appendices" else "front"
+    return "appendix" if path.parent.name == "appendix" else "front"
 
 
 def _nested_pointers(page: Page) -> set[int]:

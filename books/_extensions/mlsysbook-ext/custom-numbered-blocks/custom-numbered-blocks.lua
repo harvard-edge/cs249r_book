@@ -196,9 +196,9 @@ end
 -- Foundations" sat directly above "napkin math 18.1". Numbering callouts by
 -- appendix letter puts the two back in agreement.
 --
--- Appendices are identified by the `appendix_` stem prefix, which matches every
+-- Appendices are identified by their `backmatter/appendix/` folder, which holds every
 -- entry of the `appendices:` block in config/_quarto-pdf-vol*.yml. Trailing
--- entries in that block (glossary, references) are not `appendix_*` and carry no
+-- entries in that block (glossary, references) are outside it and carry no
 -- numbered callouts, so skipping them does not shift the letters.
 local function appendix_index(book, fname)
   if not book or not book.render then return nil end
@@ -206,7 +206,7 @@ local function appendix_index(book, fname)
   for _, v in ipairs(book.render) do
     if str(v.type) == "chapter" then
       local stem = pandoc.path.split_extension(str(v.file))
-      if pandoc.path.filename(stem):find("^appendix_") then
+      if stem:find("backmatter/appendix/", 1, true) then
         table.insert(stems, stem)
       end
     end
@@ -233,7 +233,7 @@ local function appendix_header_index(book)
     if str(v.type) == "chapter" then
       local fpath = str(v.file)
       local stem = pandoc.path.split_extension(fpath)
-      if pandoc.path.filename(stem):find("^appendix_") then
+      if stem:find("backmatter/appendix/", 1, true) then
         ano = ano + 1
         local fh = io.open(fpath, "r")
         if fh then

@@ -34,6 +34,10 @@ def node(expr: str):
     ("/contents/labs/raspi/llm/llm.html", "/kits/"),
     ("/vol1/ml_systems/ml_systems.html", "/vol1/02_system_paradigms/02_system_paradigms.html"),
     ("/tinytorch/intro.html", "/tinytorch/preface.html"),
+    ("/vol1/backmatter/appendix_dam.html", "/vol1/backmatter/appendix/dam.html"),
+    ("/vol2/vol2/backmatter/appendix_c3.html", "/vol2/backmatter/appendix/c3.html"),
+    ("/vol3/appendices/app_b_tool_design.html", "/vol3/backmatter/appendix/tool_design.html"),
+    ("/vol4/backmatter/studysheets.html", "/vol4/studysheets.html"),
 ])
 def test_old_address_moves(old, new):
     assert node(f"r.resolve({json.dumps(old)})") == new

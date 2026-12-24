@@ -85,7 +85,7 @@ def numbers(tex: Path) -> None:
 
 def ensure_macros() -> None:
     macros = INCLUDES / "_macros.tex"
-    builder = ROOT / "tools" / "build_notation.py"
+    builder = ROOT / "binder" / "tools" / "notation" / "build_notation.py"
     yaml_dir = ROOT / "mlsysim" / "mlsysim" / "notation" / "data"
     inputs = [builder, *yaml_dir.glob("*.yaml")]
     stale = (not macros.exists()) or any(p.exists() and p.stat().st_mtime > macros.stat().st_mtime for p in inputs)

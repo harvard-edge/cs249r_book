@@ -3,8 +3,8 @@
 This repository holds the ML Systems textbook and everything built around it:
 the book sources, the toolchain that builds and checks them, the companion
 software, the teaching materials, the StaffML interview-prep product, and the
-sites that publish all of it. Each area has one home, and no directory is
-reached through a symlink.
+sites that publish all of it. Each area has one home. The only symlinks are
+single files shared between projects, mostly links to `bibs/references.bib`.
 
 ## Map
 
@@ -59,10 +59,27 @@ books/
     frontmatter/  backmatter/  _includes/  assets/  tex/  filters/
     scripts/  publish/  calc/  media/  studysheet/
   config/             _quarto-{html,pdf,epub}-vol{1..4}.yml, binder/, taxonomy-scope.yml, and shared YAML fragments
+  _step-through-figures/  lessons and review records for the website's step-through figures
   _extensions/        Quarto extensions (they must sit at the project root)
   references.bib      volume bibliography (canonical master lives in bibs/references.bib)
   _build/             render output; gitignored and disposable
 ```
+
+Every volume has the same folders:
+
+```
+volN/
+  index.qmd  README.md
+  studysheets.qmd     web page listing every chapter's study sheet
+  frontmatter/        about, author note, acknowledgements, AI use, dedication, notation
+  parts/              one *_principles.qmd per part, plus summaries.yml
+  NN_chapter/         NN_chapter.qmd, chapter_concepts.yml, chapter_studysheet.tex,
+                      chapter_studysheet_numbers.py, images/; data/ and chapter_pins.yml if needed
+  backmatter/         appendix/ (one page per topic, with its images/ and data/), glossary/, references.qmd
+  covers/  styles/  tex/
+```
+
+`binder/tests/repo/test_volume_layout.py` fails when a volume departs from this.
 
 Paths inside `books/config/*.yml` are relative to `books/`. Quarto reads only
 `books/_quarto.yml`, so the binder copies the chosen config there before each

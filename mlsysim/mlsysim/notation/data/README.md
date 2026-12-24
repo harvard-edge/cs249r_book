@@ -110,7 +110,7 @@ from the name, and find the name from the meaning.
 3. **Write the entry** with every required field, name it by the rules above,
    and keep the file's existing grouping (entries sit under `# --- group ---`
    comment headings).
-4. **Compile and check.** `python3 tools/build_notation.py`, then
+4. **Compile and check.** `python3 binder/tools/notation/build_notation.py`, then
    `./binder/binder check notation --scope registry`. The registry check rejects
    a missing field, a name that breaks the rules, a duplicate meaning, and a
    `kind` that does not match the LaTeX.

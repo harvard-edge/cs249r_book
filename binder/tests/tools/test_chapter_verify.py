@@ -18,10 +18,10 @@ CONFIG = """book:
         - vol1/02_training/02_training.qmd
         - file: vol1/01_intro/01_intro.qmd
   appendices:
-    - vol1/backmatter/appendix_math.qmd
+    - vol1/backmatter/appendix/math.qmd
     - vol1/backmatter/glossary.qmd
 """
-CHAPTERS = ["02_training/02_training", "01_intro/01_intro", "backmatter/appendix_math"]
+CHAPTERS = ["02_training/02_training", "01_intro/01_intro", "backmatter/appendix/math"]
 
 
 @pytest.fixture
@@ -257,7 +257,7 @@ def test_a_pdf_whose_text_cannot_be_read_fails(repo, monkeypatch):
 @pytest.mark.parametrize("module", [chapter_html_verify, chapter_pdf_verify])
 def test_what_stops_an_audit_early(repo, monkeypatch, module):
     verify = module.verify_chapter
-    assert verify("vol1", "backmatter/appendix_math").status == "skip"  # it has no file
+    assert verify("vol1", "backmatter/appendix/math").status == "skip"  # it has no file
     assert verify("vol1", "01_intro/01_intro", skip_build=True).status == "pending"
     builds(monkeypatch, {})
     result = verify("vol1", "01_intro/01_intro")

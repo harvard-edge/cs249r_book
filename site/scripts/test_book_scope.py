@@ -22,7 +22,7 @@ WORKFLOW = Path(__file__).resolve().parents[2] / ".github/workflows/book-validat
     ("binder/topics/refs/x.py", True),
     ("mlsysim/mlsysim/hardware/data/x.yaml", True),
     ("taxonomy/src/book/concept_graph.py", True),
-    ("tools/build_notation.py", True),
+    ("binder/tools/notation/build_notation.py", True),
     ("slides/tools/lectures.py", True),
     ("slides/vol1/deck.tex", True),
     ("some/new/top/level/file.txt", True),

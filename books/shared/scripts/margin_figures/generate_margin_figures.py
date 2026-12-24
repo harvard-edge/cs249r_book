@@ -12,7 +12,7 @@ Both kinds use the chapter's model values. The drawing functions provide a
 reference plot and the tokens that must appear in the published description.
 A redrawn illustration can show a different subset of a calculation. In that
 case the tokens describe the published version. The shared chapter opener
-belongs to tools/generate_stack_margin_figures.py.
+belongs to binder/tools/scripts/generate_stack_margin_figures.py.
 
 Usage (from the repository root, with the MLSysIM venv on PATH):
 
@@ -1904,7 +1904,7 @@ def check(specs) -> int:
                         if tok not in alt:
                             problems.append(f"ALT      {qmd}: fig-alt of {spec.name} lacks {tok!r}")
     # Chapter openers share a navigation diagram produced separately by
-    # tools/generate_stack_margin_figures.py. Only the LEGO figures live here.
+    # binder/tools/scripts/generate_stack_margin_figures.py. Only the LEGO figures live here.
     other_generators = {"margin_stack"}
     for name in sorted(_referenced_margin_svgs() - set(REGISTRY) - other_generators):
         why = DROPPED.get(name, "not registered")

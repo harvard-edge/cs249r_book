@@ -4,10 +4,10 @@ Post-render notice: name the interactive plots that changed since their review.
 
 WHY THIS EXISTS
 ---------------
-Some matplotlib figures have an "Explore" player that draws on top of the plot. The player
+Some matplotlib figures have a "Step through" player that draws on top of the plot. The player
 uses a stored copy of the plot, kept in ``figure-explore/reviewed-plots``, because the same
 code draws slightly different pictures on macOS and on the Linux machine that publishes the
-site. If someone then edits the plot, the Diagram tab shows the new one and the Explore tab
+site. If someone then edits the plot, the Diagram tab shows the new one and the Step through tab
 still shows the old one. The commit hook reads only the chapter, so it cannot see this.
 
 This script compares each plot in the build with the one that was reviewed. On macOS, where

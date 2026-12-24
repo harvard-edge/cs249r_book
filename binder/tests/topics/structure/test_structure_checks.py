@@ -68,15 +68,15 @@ CASES = {
         [(1, "purpose_hook_missing")]),
 
     "appendix paragraph": (
-        "appendix-opening", "appendix_a.qmd", "# A\n\nOne\nparagraph.\n\n## B\n\nMore.\n", []),
+        "appendix-opening", "vol1/backmatter/appendix/a.qmd", "# A\n\nOne\nparagraph.\n\n## B\n\nMore.\n", []),
     "appendix purpose": (
-        "appendix-opening", "appendix_a.qmd", "# A\n\nOne.\n\n## Purpose\n",
+        "appendix-opening", "vol1/backmatter/appendix/a.qmd", "# A\n\nOne.\n\n## Purpose\n",
         [(5, "appendix_opening_shape")]),
     "appendix question": (
-        "appendix-opening", "appendix_a.qmd", "# A\n\n_Why?_\n\nOne.\n\n## B\n",
+        "appendix-opening", "vol1/backmatter/appendix/a.qmd", "# A\n\n_Why?_\n\nOne.\n\n## B\n",
         [(7, "appendix_opening_shape")]),
     "two paragraphs": (
-        "appendix-opening", "appendix_a.qmd", "# A\n\nOne.\n\nTwo.\n\n::: {.x}\n",
+        "appendix-opening", "vol1/backmatter/appendix/a.qmd", "# A\n\nOne.\n\nTwo.\n\n::: {.x}\n",
         [(1, "appendix_opening_shape")]),
     "chapter with two paragraphs": ("appendix-opening", "01_a.qmd", "# A\n\nOne.\n\nTwo.\n", []),
 

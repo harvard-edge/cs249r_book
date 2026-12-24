@@ -70,7 +70,7 @@ createServer(async (request, response) => {
     return;
   }
   if (pathname === '/vol1/macros/') {
-    // Mirrors tools/build_notation.py: hidden \newcommand definitions in every page.
+    // Mirrors binder/tools/notation/build_notation.py: hidden \newcommand definitions in every page.
     response.setHeader('Content-Type', 'text/html');
     response.end(`<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Macro fixture</title>
   <script src="/reader.js" data-volume="vol1" defer></script></head><body>

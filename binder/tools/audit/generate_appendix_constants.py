@@ -22,9 +22,9 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 MLSYSIM_ROOT = REPO_ROOT / "mlsysim"
-VOL1_APPENDIX_PATH = REPO_ROOT / "books/vol1/backmatter/appendix_assumptions.qmd"
+VOL1_APPENDIX_PATH = REPO_ROOT / "books/vol1/backmatter/appendix/assumptions.qmd"
 APPENDIX_PATHS = sorted(
-    (REPO_ROOT / "books").glob("vol*/backmatter/appendix_assumptions.qmd")
+    (REPO_ROOT / "books").glob("vol*/backmatter/appendix/assumptions.qmd")
 )
 
 CELL_START = re.compile(r"^```\{python\}\s*$")

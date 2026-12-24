@@ -1,6 +1,6 @@
 // Book notation macros are expanded to standard TeX before a passage is sent
 // and are available to the answer renderer. Definitions here mirror the format
-// that tools/build_notation.py emits into every book page.
+// that binder/tools/notation/build_notation.py emits into every book page.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import katex from 'katex';

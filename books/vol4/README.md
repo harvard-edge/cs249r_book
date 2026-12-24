@@ -20,10 +20,11 @@ This volume follows the content layout shared by all four volumes:
 ```
 vol4/
 ├── index.qmd              volume home page
+├── studysheets.qmd        list of the chapters' study sheets
 ├── frontmatter/           author note, about, prerequisites, notation
 ├── parts/                 part openers and part summaries
 ├── NN_chapter/            one directory per chapter: NN_chapter.qmd plus its images and data
-└── backmatter/            references, appendices, glossary
+└── backmatter/            appendix/, glossary/, references
 ```
 
 Chapter order comes from `books/config/_quarto-pdf-vol4.yml`, and `books/shared/STRUCTURE.md` lists it for every volume.
