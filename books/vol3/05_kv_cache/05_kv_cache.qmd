@@ -458,6 +458,31 @@ At the fixed storage precision in @fig-vol3-kv-footprint-by-architecture, the at
 
 Model geometry and numerical precision fix the raw tensor payload per token, setting an idealized ceiling on how many sequences fit in the KV pool at once. Reaching that ceiling in a live service, however, requires allocating physical memory for sequences whose final length is unknown when they arrive.
 
+::: {.quiz type="mcq" answer="D"}
+A fixed model runs on a fixed node. Which change lets more unshared sequences reside in the KV pool at once?
+
+a. Raising the accelerators' sustained arithmetic rate
+b. Replacing log tokens with instruction tokens
+c. Staging stable tokens ahead of volatile ones
+d. Retaining fewer tokens in each sequence
+
+::: {.answer}
+Every retained token adds the same KV payload, so shorter sequences each take less of the pool. Replacing log tokens with instruction tokens saves nothing, because the payload does not depend on what a token says.
+
+*Learning Objective*: Predict how retained context length changes resident fit
+:::
+:::
+
+::: {.quiz type="short"}
+Two models store KV state at the same precision, yet the one with more parameters uses fewer bytes per token. How can this happen?
+
+::: {.answer}
+Payload depends on layers, KV heads, head dimension, and element size, not parameter count. Sharing KV heads across query heads, or caching compressed latents, stores fewer values. Check that you separated cached values from weights.
+
+*Learning Objective*: Explain why attention design, not parameter count, sets KV payload
+:::
+:::
+
 ## Memory Fragmentation {#sec-vol3-kvcache-fragmentation}
 
 When the repair agent runs an integration test and receives a compiler traceback or test log, its next generation step needs KV cache space for both its accumulated history and the newly ingested output. Yet neither the harness nor the serving engine knows in advance how many tokens the model will generate or how many tool turns will follow. A static footprint calculation sizes the tokens processed so far. The memory allocator governs what happens as sequences grow: how much spare buffer to reserve at admission, whether an expanding sequence must be copied to a larger region in memory, and how quickly freed capacity returns to the shared pool.
@@ -537,6 +562,31 @@ Static reservation and incremental contiguous growth each strand capacity in a d
 Suppose an allocator has three free extents of 256 token slots each, separated by live allocations, when a new sequence arrives requesting 512 contiguous slots. Even though the allocator holds 768 free slots in aggregate (more than enough capacity to satisfy the request), the allocation fails because no single extent can hold 512 contiguous slots. The failure stems entirely from the contiguity requirement rather than an absolute shortage of memory.
 
 In an agentic repair workload, this memory pressure becomes acute because a paused trajectory retains its allocation under naive retention policies while waiting for tool execution, even as concurrent requests demand memory to grow. A serving system therefore needs two mechanisms: a space-efficient allocation unit, which fixed-size blocks provide, and an explicit lifecycle and eviction policy, which @sec-vol3-kvcache-swapping develops.
+
+::: {.quiz type="fill"}
+When free memory is ample in total but split into gaps too small for a contiguous request, the allocator suffers from ____ fragmentation.
+
+::: {.answer}
+External. The loss lies in the free space between allocations, so a request can fail even though enough total memory is free.
+
+*Learning Objective*: Identify external fragmentation from its symptom
+:::
+:::
+
+::: {.quiz type="mcq" answer="B"}
+Mostly short requests are admitted under static reservation at the full token cap. Where does most of the stranded KV memory sit?
+
+a. In free gaps left between separately allocated buffers
+b. In unfilled slots inside each request's own buffer
+c. In duplicate buffers held during reallocation copies
+d. In scratch buffers reserved for the runtime
+
+::: {.answer}
+Each request locks space for the longest possible sequence, and a short one never fills it. Duplicate buffers during copies are a cost of growing a contiguous buffer step by step, which full reservation avoids.
+
+*Learning Objective*: Diagnose where full-cap reservation strands memory
+:::
+:::
 
 ## Paged KV Allocation {#sec-vol3-kvcache-pagedattention}
 
@@ -801,6 +851,31 @@ The allocation policy must preserve each sequence's state while managing capacit
 
 Paged allocation decouples logical sequence expansion from physical memory layout, eliminating external fragmentation while enabling zero-copy prefix sharing across concurrent trajectories. Sharing state across independent requests or across subsequent turns of an agent session requires a complementary mechanism, prefix caching, in which the serving engine identifies matching historical prefixes across disparate requests and manages cache retention under memory pressure.
 
+::: {.quiz type="fill"}
+In paged KV allocation, the attention kernel finds a sequence's scattered physical blocks by reading that sequence's ____.
+
+::: {.answer}
+Block table. It maps logical token blocks to physical blocks, so a sequence can grow without relocating its existing state.
+
+*Learning Objective*: Identify the structure that maps tokens to physical blocks
+:::
+:::
+
+::: {.quiz type="mcq" answer="B"}
+Candidates A and B share every prefix block, including a partly filled last one. Which KV entries are copied before B appends a private token?
+
+a. Those in every shared block
+b. Those in the last block only
+c. None, because B starts an empty block
+d. None, because B has its own table
+
+::: {.answer}
+B needs a private copy of the tail so its new token cannot collide with A's, while full blocks stay shared. Starting an empty block without copying works only when the prefix ends at a block boundary.
+
+*Learning Objective*: Predict what copy-on-write duplicates when a branch diverges
+:::
+:::
+
 ## Prefix Caching Across Turns {#sec-vol3-kvcache-radix-tree}
 
 In the connection-pool repair scenario, the agent invocation that processes an integration-test result often begins with the identical system prompt, tool definitions, and historical observations present in the preceding turn. If the serving engine retained the corresponding KV activations from that earlier call, it can attach those existing tensors directly to the new request, prefilling only the newly arrived tokens. On the bill, this saving appears as a discounted cached-input rate. Inside the server, it depends on an index, an explicit ownership contract, and an eviction policy.
@@ -981,6 +1056,46 @@ The count becomes diagnostic when it is tracked across successive turns of an ag
 
 An agent application must maintain functional correctness regardless of whether a request hits or misses the cache, because the serialized context, not the cache, defines the model's prompt input. Even when a prefix hit skips the shared history, any turn that appends a voluminous test log or retrieved passage still injects uncached prefill compute into the serving engine, which must run alongside ongoing, memory-bandwidth-bound token generation for existing requests.
 
+::: {.quiz type="mcq" answer="D"}
+A cached prefix matches a request's tokens and configuration and is resident in accelerator memory. What can still prevent its reuse?
+
+a. The prefix describes an outdated code revision
+b. The request adds a long uncached suffix
+c. The prefix was computed during an earlier turn
+d. The prefix belongs to another tenant's isolated domain
+
+::: {.answer}
+Reuse needs permission as well as compatibility and residency, and isolation rules can deny it. An outdated code revision does not block reuse, because the engine compares tokens and configuration, not the truth of the content.
+
+*Learning Objective*: Classify the conditions a reusable prefix must meet
+:::
+:::
+
+::: {.quiz type="mcq" answer="A"}
+Why does a radix prefix cache evict a dormant leaf before its dormant parent?
+
+a. The leaf's state cannot be used without its parent's
+b. The leaf's blocks occupy more memory than its parent's
+c. The leaf's last use came earlier than its parent's
+d. The parent's eviction would alter the leaf's stored values
+
+::: {.answer}
+Attention needs the entire preceding context, so a leaf whose parent is gone wastes memory until that parent is restored. Evicting the parent leaves the leaf's stored values unchanged, but they become unusable.
+
+*Learning Objective*: Explain why eviction proceeds from the leaves
+:::
+:::
+
+::: {.quiz type="short"}
+Many short requests hit the prefix cache fully, while a few very long ones miss. Why does averaging each request's hit fraction mislead?
+
+::: {.answer}
+The average counts every request equally, but long misses bring far more tokens to prefill. Dividing total reused tokens by total prompt tokens gives the share actually served from cache. Check that you weighted by tokens, not requests.
+
+*Learning Objective*: Explain why prefix hit rate is weighted by tokens
+:::
+:::
+
 ## Chunked Prefill Scheduling {#sec-vol3-kvcache-chunked-prefill}
 
 When the repair agent submits selected integration-test output, the serving engine must process the uncached suffix of the serialized request before generating the next response token. Other requests may already be generating tokens on the same accelerators. If the engine schedules the entire new prefill as one uninterrupted monolithic batch, those ongoing decode streams must wait for that pass to finish before executing their next decode step. In interactive agent workflows, that stall translates directly into noticeable inter-token latency spikes.
@@ -1092,6 +1207,31 @@ Selecting the token budget $\IterationTokenBudget$ balances hardware execution e
 **Prefill-decode disaggregation**\index{Prefill-decode disaggregation!definition}, introduced with the call-latency decomposition of @sec-vol3-foundation-model-call-latency-decomposition, takes the structural alternative to chunking and places the two phases on separate worker pools [@patel2024; @zhong2024distserve]. It replaces compute contention on one worker with a transfer of each prompt's KV state from the prefill pool to a decode worker, which needs that state before it can generate any token after the first. When the interconnect saturates or queues build at either pool, that transfer can cost more than phase isolation saves. For an agent calling a hosted endpoint, that topology stays behind the serving API and appears only as request latency, streaming variance, and concurrency limits.
 
 Chunking and disaggregation govern how active requests share compute resources during model execution. Once generation completes and an agent suspends execution to invoke an external tool or inspect an environment, however, the operational challenge shifts from scheduling active compute to managing memory that sits idle across the wait.
+
+::: {.quiz type="mcq" answer="C"}
+A long prompt arrives while other requests are generating. What does splitting its prefill into chunks mainly improve?
+
+a. The first-token time of the newly arrived request
+b. The memory footprint of the arriving request's state
+c. The token gap seen by the ongoing requests
+d. The prefix hit rate of the ongoing requests
+
+::: {.answer}
+Each iteration carries one chunk plus the active decodes, so ongoing streams wait for one short iteration instead of the whole prefill. The new request's first token usually arrives slightly later, not sooner.
+
+*Learning Objective*: Identify which latency chunked prefill protects
+:::
+:::
+
+::: {.quiz type="short"}
+The per-iteration token budget is fixed and active decodes are served first. What happens to a long prompt's prefill when many more requests are decoding?
+
+::: {.answer}
+Each active decode takes one position, so less budget remains for the prefill chunk. The prompt needs more iterations and its first token comes later, while ongoing streams still advance every iteration. Check that you linked decodes to chunk size.
+
+*Learning Objective*: Predict how decode load affects prefill under a fixed token budget
+:::
+:::
 
 ## Cache Policies During Tool Waits {#sec-vol3-kvcache-swapping}
 
@@ -1317,6 +1457,46 @@ While past attention predicts future utility reasonably well in conventional con
 3. *Tool-schema syntax*: Schema definitions and JSON delimiters in the system prompt govern the grammar of every tool call. Individual decoding steps frequently assign weak attention mass to structural delimiters like brackets and colons. Pruning them can produce malformed syntax that a downstream parser rejects, so the whole call fails rather than the output degrading gracefully.
 
 Quantization threatens the same dependencies by a different route. It removes no token, but it rounds the stored keys and values. A rounded key changes the attention scores computed against it, and a rounded value changes what a match contributes, so an exact identifier can be reproduced incorrectly even though its position remains in the cache. Cache approximation in agentic systems must therefore be evaluated against hard semantic dependencies rather than aggregate perplexity. The lossless policies (keep, move, and drop) cost interconnect bandwidth and tiered memory capacity, but they preserve the full-attention computation for the same recorded inputs and compatible configuration, subject to numerical differences across implementations. Those policies govern a single paused trajectory; sizing a node for a live service requires extending that accounting across all active and waiting trajectories that share the pool.
+
+::: {.quiz type="order"}
+In what order does an engine offload paused state and restore it? (1) reload the state (2) release the source blocks (3) allocate accelerator blocks for the return (4) copy the state to host memory
+
+::: {.answer}
+The correct order is: (4) copy the state to host memory, (2) release the source blocks, (3) allocate accelerator blocks for the return, (1) reload the state. Source blocks must survive until the outbound copy succeeds, and the returning state needs allocated blocks before its transfer can begin.
+
+*Learning Objective*: Order the steps of offloading and restoring paused state
+:::
+:::
+
+::: {.quiz type="mcq" answer="A"}
+A tool wait is long and host memory is available. Which condition favors moving paused state over keeping or dropping it?
+
+a. Other requests are queued for accelerator memory
+b. The KV pool has plenty of free blocks
+c. The paused request is unlikely to resume
+d. The paused blocks are shared with active requests
+
+::: {.answer}
+Moving frees memory that queued requests can use and preserves the finished prefill work for a quick reload. If the paused request is unlikely to resume, dropping is better, since a saved copy would probably go unused.
+
+*Learning Objective*: Choose a paused-state policy from memory pressure and expected return
+:::
+:::
+
+::: {.quiz type="mcq" answer="C"}
+An early instruction has received little attention for many turns. Why could evicting its tokens from the KV cache make the agent's task fail?
+
+a. Its removal may shorten the next prefix match
+b. Its tokens may be shared with another request
+c. A later step may still depend on it
+d. A later prefill may need to rebuild it
+
+::: {.answer}
+A constraint can stay dormant for many turns and then decide whether the final edit is acceptable. A rebuild by prefill uses time and compute but restores the instruction, so it would not cause the failure.
+
+*Learning Objective*: Explain why dormant constraints make attention-based eviction risky
+:::
+:::
 
 ## Capacity Planning for Agent Workloads {#sec-vol3-kvcache-capacity-planning}
 
@@ -1664,6 +1844,41 @@ Two runs report the same occupied fraction, but one holds mostly dormant prefixe
 
 :::
 
+::: {.quiz type="mcq" answer="C"}
+An engine starts releasing KV slots during long tool waits instead of keeping them. Why does the memory-limited turn rate rise?
+
+a. Each turn stores fewer bytes per token
+b. Each turn spends less time generating
+c. Each slot is occupied for less time
+d. The pool is divided into more slots
+
+::: {.answer}
+For a fixed number of slots, turn rate equals occupancy divided by residence time, so shorter residence lets each slot serve more turns. The pool does not gain slots; the same ones are reused sooner.
+
+*Learning Objective*: Explain how residence time limits the turn rate
+:::
+:::
+
+::: {.quiz type="tf"}
+True or False: A KV pool sized to the mean occupancy given by Little's law can still run out of slots.
+
+::: {.answer}
+True. The law fixes only the long-run average. When many tool waits end together, occupancy can climb well above that average until the burst clears.
+
+*Learning Objective*: Predict the limits of sizing a pool by mean occupancy
+:::
+:::
+
+::: {.quiz type="short"}
+An engine keeps evicting KV blocks and reloading them soon afterward, while completed work falls. Why can admitting fewer requests help?
+
+::: {.answer}
+The active trajectories together need more memory than the pool has, so they keep displacing each other's blocks. With fewer admitted, their state fits and less bandwidth goes to restoration. Check that you named the oversized working set.
+
+*Learning Objective*: Diagnose cache churn and justify admission control
+:::
+:::
+
 ## Fallacies and Pitfalls {#sec-vol3-kv-cache-fallacies}
 
 Several of these errors treat a number that is easy to obtain, such as a slot count, a prefix hit, or a perplexity score, as evidence of something it does not measure. Others apply one memory policy to every request, or mistake the cache for the record from which it was computed.
@@ -1712,6 +1927,46 @@ Aggregate language-modeling perplexity averages across predictable prose tokens 
 **Pitfall**: *Treating KV storage as the authoritative task record.*
 
 The KV cache is a hardware-bound optimization artifact, not a durable system of record. Dropping the `{python} PausedStateChoice.state_str` repair state from accelerator memory costs approximately `{python} PausedStateChoice.reconstruct_str` of prefill compute to rebuild from raw tokens, and it forfeits zero evidence needed by the task. Retaining or serializing KV cache tensors preserves only intermediate, activation-level computation tied to a specific hardware layout, model architecture, and numerical precision. It does not record the authoritative code revisions, environment observations, or validation evidence that govern an agent's task progression. Systems must persist trajectory history, tool outputs, and verification state in a durable application runtime. The KV cache should always be treated as an ephemeral, recomputable cache over that authoritative token log, reproducible up to floating-point differences across distinct implementations.
+:::
+
+::: {.quiz type="mcq" answer="B"}
+A request reuses a cached prefix that contains an old test log. Why does this cache hit not show that the test result still applies?
+
+a. The match may cover only part of the prompt
+b. The match ignores whether the code has changed
+c. The cached state may come from another request
+d. The cached state may be evicted before the next call
+
+::: {.answer}
+A hit confirms the same tokens and configuration, so a stale log matches as well as a current one. State from another request is equally valid for those tokens, so its origin says nothing about freshness.
+
+*Learning Objective*: Explain why a cache hit does not certify current evidence
+:::
+:::
+
+::: {.quiz type="mcq" answer="D"}
+A team quantizes its agent's KV cache and sees almost no change in perplexity. What should it measure before trusting the change?
+
+a. Memory saved for each retained token
+b. Perplexity on a larger text sample
+c. Reload time for the quantized state
+d. Task acceptance on long agent trajectories
+
+::: {.answer}
+Quantization changes the computation, and one wrong identifier can fail a task while barely moving an average over many tokens. Perplexity on a larger sample is still an average, so it can hide the same failure.
+
+*Learning Objective*: Choose evidence that validates a lossy KV policy
+:::
+:::
+
+::: {.quiz type="short"}
+An engine drops a paused agent's KV state. Why is no task evidence lost, and what does the drop cost?
+
+::: {.answer}
+KV state is derived from the token sequence, so prefill can rebuild it from the durable token log. The cost is extra prefill compute and a slower resume. Check that you separated the cache from the record.
+
+*Learning Objective*: Explain why KV state is not the task record
+:::
 :::
 
 ## Summary {#sec-vol3-kv-cache-summary}

@@ -274,6 +274,31 @@ Each recurring workload meets a different limiting constraint as it fills the co
 
 Across all four workloads, @eq-vol3-context-budget-partition governs *admission*, ensuring that a serialized payload fits inside the provider's context limit. Fitting inside that limit, however, does not guarantee that the model can locate and use every token admitted into the window.
 
+::: {.quiz type="mcq" answer="D"}
+What should decide whether an item goes into the next request?
+
+a. How recently the item was produced
+b. How many tokens the window still has
+c. How often earlier requests included it
+d. How much the next step needs it
+
+::: {.answer}
+The runtime selects a bounded working set for one concrete step, so relevance governs. Recency misleads because an early user constraint can still bind, while a fresh log may matter only for its exit code.
+
+*Learning Objective*: Identify the criterion for selecting items into a request
+:::
+:::
+
+::: {.quiz type="short"}
+A runtime appends every tool output in full. What happens to the task state in the request, and why?
+
+::: {.answer}
+All parts of the request share a fixed input limit. As observations grow each turn, they squeeze out the constraints and code excerpts the next step needs. Check that you linked growing observations to a shared limit.
+
+*Learning Objective*: Explain how appended observations displace task state
+:::
+:::
+
 ## Usable Working Context {#sec-vol3-context-engineering-physics}
 
 In napkin math \ref{nbk-04-evidence-budget}, the `{python} UsableContextBudget.window_str`-token window admits the investigation's full transcript for its first `{python} UsableContextBudget.turns_fit_str` turns. Even during those early turns, what helps the pending decision is the content of each item rather than how much history fits. An omitted synchronization contract can ruin a proposed repair, whereas ten pages of repeated timeout speculation only add noise. Raw request length cannot separate essential evidence from distraction.
@@ -561,6 +586,31 @@ These choices carry direct resource consequences under model-call cost accountin
 
 In the connection-pool repair example, keeping the full transcript of early exploratory turns wastes space once distilled test observations, code snippets, interface invariants, and active hypotheses are ready to guide the next patch. Stripping away a required interface contract or error log merely to fit an arbitrary sub-budget, however, is just as harmful. When no candidate policy meets both the task criterion and the available budget, the runtime must fetch the missing information, narrow the scope of the next permitted action, or report the limit. Passing a request-admission check never certifies that the staged context is adequate, and bounding a working set's token budget still leaves open how those selected items should be arranged in the serialized prompt.
 
+::: {.quiz type="mcq" answer="D"}
+How can a team find how much context its repair agent can use reliably?
+
+a. Read the window size from the model card
+b. Run a planted-fact search at full length
+c. Count tokens in the fully assembled request
+d. Test repair decisions at several context lengths
+
+::: {.answer}
+Usable context depends on the model, configuration, and workload, so it must be measured on real task decisions. A planted-fact search tests only lookup, and a model can pass it yet fail a repair at the same length.
+
+*Learning Objective*: Choose a valid way to measure usable working context
+:::
+:::
+
+::: {.quiz type="tf"}
+True or False: If all attention logits stay fixed, adding many weakly matching keys lowers the weight on the key that matters.
+
+::: {.answer}
+True. All weights share one normalizer, and every added key contributes a positive term to it, so the target's share shrinks.
+
+*Learning Objective*: Predict how added keys change a target's attention weight
+:::
+:::
+
 ## Staging the Next Invocation {#sec-vol3-context-engineering-staging}
 
 In our connection-pool repair task, the selected manifest holds several distinct kinds of material: public API constraints, source excerpts from `src/pool.py` at revision `r17`, test results from `test_waiter_notified_on_return`, and the missed-notification working hypothesis alongside an abandoned timeout explanation. Concatenating these items into a flat, unlabeled string would blur the distinctions that guide the model's next decision. Prompt staging turns those selected entries into a structured request payload. It records the source, authority, and revision of every item so the model can tell policy instructions apart from test observations and working hypotheses, while ordering the content to minimize token churn across consecutive calls.
@@ -732,6 +782,46 @@ A candidate patch has just moved the workspace from `r17` to `r18`, and the runt
 :::
 
 Staging puts the selected evidence into a clear schema and an order built for prefix reuse, yet ordering alone does not shrink long tool outputs or large source files. When those inputs outgrow the available share of the window, the runtime must shorten the representation itself.
+
+::: {.quiz type="mcq" answer="C"}
+Where should a timestamp that changes on every call go in the request?
+
+a. In the root, beside the instructions
+b. In the trunk, beside the task state
+c. In the leaf, near the end
+d. In the tool declarations, as a field
+
+::: {.answer}
+Prefix reuse ends at the first changed token, so a late timestamp leaves the root and trunk reusable. Placing it beside the instructions would force everything after it to be processed again on every call.
+
+*Learning Objective*: Choose where volatile fields belong in a request
+:::
+:::
+
+::: {.quiz type="short"}
+A test result moves from the leaf into the progress record. What must stay attached to it, and why?
+
+::: {.answer}
+Its source, version, and test conditions must stay attached. The result is evidence only for that version under those conditions. Without them, the model may read it as a general fact. Check that you tied evidence to its version.
+
+*Learning Objective*: Explain why observations must keep their source and scope
+:::
+:::
+
+::: {.quiz type="mcq" answer="A"}
+An untrusted tool output tells the agent to delete a database. What can reliably block that action?
+
+a. A check in host code
+b. A label marking the output as untrusted
+c. An escaped string around the output text
+d. A reminder in the system instructions
+
+::: {.answer}
+Host code runs outside the model's reading of the prompt, so it can refuse the call. An untrusted label helps the model weigh the text, but the model may still follow it and propose the deletion.
+
+*Learning Objective*: Compare provenance labels with enforced action checks
+:::
+:::
 
 ## Context Compaction {#sec-vol3-context-engineering-compaction}
 
@@ -930,6 +1020,46 @@ Any cache misses caused by rewriting the trunk already appear in the uncached to
 
 A shortened observation captures only one piece of the repair's state; finishing the task also requires carrying forward the current candidate patch, the checks already run on it, the remaining test obligations, and the next bounded step. Because free-form prose summaries easily blur those links during compaction, the runtime keeps them in a structured progress record.
 
+::: {.quiz type="mcq" answer="B"}
+What is the main risk of a fixed rule that keeps only the FAILED lines of a test log?
+
+a. It may invent a result never logged
+b. It may drop the events behind the failure
+c. It may need an extra model call
+d. It may change the order of the lines it keeps
+
+::: {.answer}
+The rule cuts whatever does not match, including the event order that explains the failure, and raises no error. Inventing a result is a risk of model-written summaries, since a fixed rule only copies existing lines.
+
+*Learning Objective*: Identify what a deterministic log filter can silently lose
+:::
+:::
+
+::: {.quiz type="fill"}
+Details such as the code revision and the no-deploy rule must survive every compaction pass, so the runtime pins them as ____ fields.
+
+::: {.answer}
+protected. The runtime checks that these fields are present and unchanged before it commits the shortened context.
+
+*Learning Objective*: Identify the fields a compaction pass must never drop
+:::
+:::
+
+::: {.quiz type="mcq" answer="A"}
+Why set the post-compaction target well below the level that triggers compaction?
+
+a. To let several turns pass between trunk rewrites
+b. To preserve more detail in each summary
+c. To reserve room for the model's output
+d. To keep raw records available through handles
+
+::: {.answer}
+A wide gap lets observations build up in the leaf before the next costly rewrite. Room for the model's output is reserved separately, by keeping the trigger under the input limit.
+
+*Learning Objective*: Explain why compaction uses two separate thresholds
+:::
+:::
+
 ## Structured Progress Records {#sec-vol3-context-engineering-summarization}
 
 By the time the candidate patch is tested, the repair has moved through three linked events: at `r17`, the controlled test failed; the agent's patch then wrote `r18`; and the reproducer passed on `r18`. All three events must survive the next compaction with their relationships intact. A naive summary that says only "fixed the notification bug" drops the distinctions the agent needs to choose its next step. The `r17` test saw a returned connection leave a waiting thread blocked. The `r18` run showed only that the waiter wakes under that single test schedule, which proves nothing yet about the broader regression suite or public API compatibility. Once raw diagnostic turns are evicted from the window, the next call still needs to tell verified observations apart from working hypotheses and an incomplete repair.
@@ -1045,6 +1175,31 @@ A candidate progress record says the repair is complete, while the retained evid
 :::
 
 A structured progress record preserves the distinctions an agent needs after old dialogue turns are evicted, yet those recorded observations support current decisions only while the workspace still matches what they read. Whenever an edit changes a source file, updates a configuration, or modifies a test fixture, the runtime must decide which findings still apply to the present state without erasing what was observed earlier.
+
+::: {.quiz type="mcq" answer="C"}
+A model-written progress record passes every schema check. What could still be wrong with it?
+
+a. It may lack a required field name
+b. It may hold a value of the wrong type
+c. It may report a test that never ran
+d. It may break the required record format
+
+::: {.answer}
+A schema checks form, so a well-formed claim can still be false until it is compared with the event log. A missing field name is a problem of form, which the schema check would catch.
+
+*Learning Objective*: Diagnose errors that schema checks miss in progress records
+:::
+:::
+
+::: {.quiz type="short"}
+Why should the checklist for auditing a progress record come from the runtime, not from the model that wrote the record?
+
+::: {.answer}
+The model could drop a rule from both its record and its checklist, and the two would still agree. The runtime's list comes from the task contract and logs. Check that you named an independent source.
+
+*Learning Objective*: Explain why a record audit needs an independent checklist
+:::
+:::
 
 ## Context Invalidation {#sec-vol3-context-engineering-context-rot}
 
@@ -1232,6 +1387,31 @@ Replacing the excerpt with a tombstone leaves `{python} ContextInvalidationToken
 
 Context invalidation keeps historical observations separate from claims about present state by combining dependency tracking, bounded freshness checks, and deliberate replacement rules. Whether the complete context policy actually supplies enough evidence for valid actions while lowering token spend and prefill latency is an empirical question that only end-to-end evaluation on realistic tasks can answer.
 
+::: {.quiz type="mcq" answer="C"}
+A patch changes a source file. How should the runtime treat a test failure recorded before the patch?
+
+a. As evidence that the patch has failed
+b. As an error to erase from the record
+c. As evidence about the version it tested
+d. As current until its time limit expires
+
+::: {.answer}
+The write removes the failure's support for claims about current code, but it stays true of the old version. Reading it as evidence that the patch failed leads the agent to chase a bug that may be fixed.
+
+*Learning Objective*: Classify an old observation after its source file changes
+:::
+:::
+
+::: {.quiz type="order"}
+Order these steps, with context updates before retesting. (1) Flag dependent conclusions for reassessment (2) Rerun the test (3) Write the patched file (4) Mark observations bound to the file as historical
+
+::: {.answer}
+The correct order is: (3) Write the patched file, (4) Mark observations bound to the file as historical, (1) Flag dependent conclusions for reassessment, (2) Rerun the test. The change spreads along recorded dependencies, from file to observations to conclusions. Only a fresh test supplies evidence about the new version.
+
+*Learning Objective*: Order the steps by which a write invalidates context
+:::
+:::
+
 ## Evaluating Context Policies {#sec-vol3-context-engineering-evaluation}
 
 At the end of the repair's timeline, the reproducer has passed on `r18`, the history has been compacted, and the next request must carry the task constraints, the `r17` failure of `test_waiter_notified_on_return`, and the `r18` pass, each with its scope. At this point, the context policy succeeds only if the next prompt gives the model enough evidence to distinguish the active candidate patch from the earlier failure while showing which verification checks remain open. Token reduction alone is never evidence of success. When compaction erases version boundaries, an agent can mistake an obsolete diagnostic failure for current reality, or mistake a partial reproducer pass for complete task success (example \ref{exmp-04-context-evidence-probe}).
@@ -1386,6 +1566,31 @@ A candidate policy preserves the manifest's field names but drops specific value
 
 Every evaluation result is only as strong as its test fixtures, evidence rules, and cost accounting. The most common evaluation mistakes come from treating a single intermediate metric as proof of overall quality, such as mistaking a shorter prompt for better context or mistaking safety instructions in the prompt for an enforced execution check.
 
+::: {.quiz type="mcq" answer="D"}
+Two context policies both meet the quality bar under the same limits. Which result best justifies choosing one of them?
+
+a. A higher compression ratio on the same transcript
+b. A shorter main prompt on every call
+c. Better retention of required fields after compaction
+d. A lower cost per accepted task overall
+
+::: {.answer}
+It combines everything the policy spends with how often its work is accepted. A higher compression ratio shows only that requests are smaller, and a smaller request can still lead to failed runs.
+
+*Learning Objective*: Choose the measure that decides between context policies
+:::
+:::
+
+::: {.quiz type="short"}
+A policy shortens its main prompt by adding summary calls and handle reads. How should a comparison count that extra work, and why?
+
+::: {.answer}
+Charge every extra call and read to the policy that caused it. Otherwise the policy looks cheap only because its tokens moved out of the main prompt. Check that you counted the work outside the prompt.
+
+*Learning Objective*: Explain why comparisons must charge a policy's auxiliary work
+:::
+:::
+
 ## Fallacies and Pitfalls {#sec-vol3-context-engineering-fallacies}
 
 A prompt can be compressed until it drops a required constraint, or left as an uncurated transcript where superseded tool outputs sit beside current state. Both failures happen when engineers ask the prompt payload to do the work of state tracking, durable storage, and execution enforcement all at once.
@@ -1433,6 +1638,41 @@ Prefix-caching engines match sequence tokens strictly from left to right. Insert
 :::
 
 These pitfalls share one root cause: treating the prompt window as a single store for evidence, task state, and execution enforcement. Sound context engineering divides those jobs across the runtime, using the working context to stage task-relevant evidence for the next decision, external stores to hold verified history, and host checks to enforce action boundaries.
+
+::: {.quiz type="tf"}
+True or False: If an agent appends every tool output, moving to a larger context window removes the need to select what each request carries.
+
+::: {.answer}
+False. The history may now fit, but every call still resends it, and old outputs still dilute attention on the evidence the next step needs.
+
+*Learning Objective*: Explain why larger windows still require selection
+:::
+:::
+
+::: {.quiz type="mcq" answer="B"}
+After every compaction, the progress record passes its schema check. Why can a required rule still be lost over a long run?
+
+a. Each rewrite ends prefix reuse at the start of the trunk
+b. Each rewrite may change its content but keep its field
+c. Each rewrite adds the cost of another model call
+d. Each rewrite may move raw logs out of the prompt
+
+::: {.answer}
+A schema checks form, not content, so each loss goes unnoticed and small risks compound over many passes. Comparing protected fields with the runtime's own sources catches it. Lost prefix reuse raises cost but does not remove a rule.
+
+*Learning Objective*: Explain how repeated compaction loses a rule despite valid schemas
+:::
+:::
+
+::: {.quiz type="short"}
+An agent will soon edit a file whose outdated excerpt sits in the trunk. Why replace the excerpt instead of appending a correction notice?
+
+::: {.answer}
+With only a notice, the old code stays visible and the model may plan the edit from it. Replacement gives up some prefix reuse, but correctness comes first. Check that you weighed stale code against cache reuse.
+
+*Learning Objective*: Compare replacing stale content with appending a correction notice
+:::
+:::
 
 ## Summary {#sec-vol3-context-engineering-summary}
 

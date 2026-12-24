@@ -178,6 +178,31 @@ Outcome variation therefore depends on the policy's base probability $\AttemptPa
 
 Because exploration systematically exposes edge cases in both the target environment and the evaluation harness, the execution runtime must enforce rigid capability and resource boundaries. As an agent generates thousands of candidate interactions, optimization can reinforce the use of any loose permission, such as reading hidden test fixtures, patching Python test runners, or modifying exit codes in the evaluation container, to manufacture high rewards without solving the underlying problem. Preventing such gaming requires a protected assessment boundary. The agent's actions execute within an isolated sandbox, while the verifier runs with separate privileges, shielded storage, and read-only access to private test suites. @Sec-vol3-rlvr-sandboxing places that boundary on the reward path once the reward and the update it drives are in place. Even with complete isolation, held-out evaluation on disjoint test distributions remains necessary to determine whether the policy acquired robust problem-solving behavior or merely fit the idiosyncrasies of the training verifiers. Policies, baselines, and exploration all push toward whatever scalar score the harness emits, so the first engineering task is ensuring that score tracks the intended repair.
 
+::: {.quiz type="mcq" answer="C"}
+How does learning from a verifiable reward differ from imitating recorded demonstrations?
+
+a. It copies recorded responses only after tests confirm they pass
+b. It filters several attempts at inference and leaves weights unchanged
+c. It scores sampled attempts without labeling each correct action
+d. It ranks pairs of recorded attempts by human preference judgments
+
+::: {.answer}
+The policy makes its own attempts, and an automated check scores the finished result, so no recorded fix is needed. Copying responses that passed tests is still imitation, because the targets are recorded actions.
+
+*Learning Objective*: Compare learning from verifiable rewards with imitating demonstrations
+:::
+:::
+
+::: {.quiz type="short"}
+A policy fails every attempt at a bug. With a pass-or-fail reward and a group-average baseline, why does collecting more failures not help?
+
+::: {.answer}
+Every reward equals the average, so every centered score is zero and no action is preferred over another. Learning needs attempts with different outcomes. Check that you linked identical outcomes to a missing signal.
+
+*Learning Objective*: Explain why identical outcomes give the update no preference
+:::
+:::
+
 ## Designing Verifiable Rewards {#sec-vol3-rlvr-rewards}
 
 When a trial on `pool_repair_01` finishes, the training loop scores the submitted patch by running the acceptance suite `repair_accept_v1`, yet passing that unit test provides evidence only about the specific assertions the suite checks. Before the system can convert an execution outcome into a scalar reward, the training infrastructure must establish exactly what was executed, which artifact was tested, and which version of the grader evaluated it. The assessment contract established in @sec-vol3-evaluation-contract is no longer an offline benchmark; it is now an active component of the optimization objective.
@@ -426,6 +451,31 @@ Allowing equality permits a tie between a maximally penalized pass and a perfect
 When an unexpected infrastructure failure leaves a required check unavailable, the assessment remains incomplete. Under the four-verdict rule of @sec-vol3-evaluation-contract-verdicts its verdict is `pending` while a retry is still possible and `unknown` once it is not, and the reward stays unresolved rather than being converted to $\CorrectnessReward=0$ or $\CorrectnessReward=1$. Converting an unexecuted check to failure penalizes valid candidate solutions for harness faults, while converting it to success creates an immediate reward vulnerability; @sec-vol3-rlvr-stopping-censored develops how a training loop must handle such rollouts. An explicit timeout under the task contract represents a valid failure verdict; a missing result due to test runner crashes does not. Similarly, introducing partial credit (awarding reward for the fraction of unit tests passed, for instance) defines a distinct optimization objective that alters which behavioral changes earn reinforcement, requiring its own priority analysis.
 
 Permissions and hard resource limits must remain strict runtime constraints. A negative reward penalty merely discourages proposing a prohibited action; only the execution harness can enforce the boundary, and a penalty cannot undo an executed side effect. Even a reward function that ranks every unsafe trajectory below every safe one leaves an agent free to explore unsafe actions during policy search. The operational rule is to keep authorization, network isolation, and resource quotas firmly anchored in the container harness, using reward terms strictly to express preferences within that bounded perimeter. Even within that perimeter, the terminal reward evaluates the rollout trajectory as a complete artifact; converting that scalar outcome into updates for the individual actions taken along the trajectory introduces the credit-assignment problem.
+
+::: {.quiz type="mcq" answer="D"}
+Why does accepting a bad patch do more harm during training than during selection at inference?
+
+a. The checker must run again on the same candidate
+b. The faulty attempt takes longer to generate and check
+c. The wrong candidate is returned for the current task
+d. The update makes the faulty actions more likely later
+
+::: {.answer}
+Training writes the mistake into the weights, so the policy produces more attempts like it. Returning a wrong candidate for the current task is the inference-time harm, and it ends with that one decision.
+
+*Learning Objective*: Explain how training reinforces a wrongly rewarded attempt
+:::
+:::
+
+::: {.quiz type="short"}
+A verifier's false-accept rate stays fixed while the policy improves. How does the share of rewards going to failures change, and why?
+
+::: {.answer}
+It falls. Genuine passes become more common and failures rarer, so the same error rate yields fewer bad rewards among more good ones. Check that you used the policy's pass rate, not only the verifier's error rate.
+
+*Learning Objective*: Predict how the false-accept share shifts as the policy improves
+:::
+:::
 
 ## Credit Across Turns {#sec-vol3-rlvr-credit}
 
@@ -708,6 +758,31 @@ A reward is a measurement, and credit is an estimate built on it. Each has a pri
 - [ ] **Value sampling**: What conditions must continuation forks preserve, and why is a difference between two estimated values not generally an exact advantage?
 - [ ] **Credit budget**: A trajectory doubles from `{python} MonteCarloCredit.turns_str` to `{python} MonteCarloCredit.doubled_turns_str` turns. By what factor does the total generated token count grow under exhaustive forking, including the base trajectory? When would sampling only `{python} MonteCarloCredit.boundary_count_word_str` boundaries be preferable?
 
+:::
+
+::: {.quiz type="mcq" answer="C"}
+An agent makes a useful diagnosis, then a faulty edit, and fails the only rewarded check. How do the two turns' remaining returns compare?
+
+a. The diagnosis has more, because it moved the repair forward
+b. The edit has more, because it sits closer to the check
+c. They are equal, because the only reward comes at the end
+d. They differ, because each reflects its turn's share of tokens
+
+::: {.answer}
+Remaining return adds up the rewards still to come, and both turns have only the final outcome ahead of them. The diagnosis did move the repair forward, but showing that takes a value estimate or more samples.
+
+*Learning Objective*: Compare the remaining returns of turns under a terminal reward
+:::
+:::
+
+::: {.quiz type="short"}
+What does continuation sampling spend to estimate the value of an intermediate point, and what does it avoid?
+
+::: {.answer}
+It spends generated tokens and sandbox time on many continuations from that point, then averages their returns. It avoids relying on a learned critic or step scorer. Check that you named both the cost and the benefit.
+
+*Learning Objective*: Compare the cost and benefit of continuation sampling
+:::
 :::
 
 ## Group Relative Policy Optimization {#sec-vol3-rlvr-grpo}
@@ -1191,6 +1266,46 @@ Because the tie probability $\AttemptPassProbability^{\GroupSize}+(1-\AttemptPas
 
 While group-relative comparisons establish advantage coefficients and optimization weights, every term in the objective ultimately evaluates conditional token probabilities under the current, behavior, and reference policies. Those ratios and penalties remain faithful only when the trainer scores the exact prefixes the model conditioned on and the exact tokens it sampled across an interactive episode.
 
+::: {.quiz type="mcq" answer="D"}
+What does GRPO use as its baseline in place of a learned critic?
+
+a. The frozen reference policy's probability for each sampled token
+b. The average pass rate recorded across all earlier training tasks
+c. A learned score for each intermediate step
+d. The average reward of attempts at the same task
+
+::: {.answer}
+GRPO samples several rollouts per task and compares each reward with the group's average, so task difficulty is absorbed without a critic. The frozen reference policy serves another purpose, which is penalizing drift from the starting checkpoint.
+
+*Learning Objective*: Identify the baseline GRPO uses instead of a critic
+:::
+:::
+
+::: {.quiz type="mcq" answer="C"}
+Two failed rollouts have the same negative coefficient. With per-rollout length averaging, what happens to the tokens of the longer one?
+
+a. Each token is pushed down more strongly
+b. Each token is pushed down equally strongly
+c. Each token is pushed down less strongly
+d. Only the final tokens are pushed down
+
+::: {.answer}
+Dividing by rollout length spreads the same penalty over more tokens, which can favor long failures. An equal push on every token would require a constant divisor shared by both rollouts.
+
+*Learning Objective*: Predict how length averaging weights tokens in long failures
+:::
+:::
+
+::: {.quiz type="fill"}
+With independent attempts and a pass-or-fail reward, a group is most likely to contain both outcomes when the task's pass rate is near ____.
+
+::: {.answer}
+One half. Harder tasks often give all failures and easier tasks all passes, and neither outcome produces a reward gradient.
+
+*Learning Objective*: Identify the pass rate that makes reward contrast most likely
+:::
+:::
+
 ## Recording Multi-Turn Rollouts {#sec-vol3-rlvr-multi-turn}
 
 In a single-turn response, the policy generates one contiguous block of tokens from one static prompt, so that prompt, the generated tokens, and their behavior probabilities make up the entire training example. In a multi-turn repair trial, however, the agent alternates between proposing actions (code edits, shell commands, or structured tool invocations) and reading observations returned by compilers, test runners, and the container runtime, while the harness compacts or truncates older turns to fit the context window.
@@ -1277,6 +1392,31 @@ class ToolWait:
 ```
 
 Together, per-invocation records, policy-action masks, explicit stop states, and matched collection contracts ensure that the trainer updates on a faithful account of what the policy observed and generated. That recorded trajectory can still guide policy updates safely, however, only if an uncompromised boundary separates the artifacts the policy is permitted to modify from the independent harness that evaluates them.
+
+::: {.quiz type="mcq" answer="A"}
+After an agent acts on a log, the harness replaces that log with a summary. Which context should the trainer use to score the action?
+
+a. The prefix delivered when that action was sampled
+b. The final transcript that now contains the summarized log
+c. A fuller version of the log retrieved after the action
+d. The current prompt rebuilt with the newest template
+
+::: {.answer}
+The action's probability depended on the exact tokens the model saw at that moment. The final transcript contains a summary that did not exist yet, so it would score the action against a context the policy never had.
+
+*Learning Objective*: Choose the correct context for scoring a sampled action
+:::
+:::
+
+::: {.quiz type="tf"}
+True or False: In reinforcement learning, a malformed tool call that the policy sampled should be left out of the loss.
+
+::: {.answer}
+False. The policy chose those tokens, so they must carry the rollout's coefficient. Leaving them out of a failed rollout shifts the penalty onto well-formed tokens.
+
+*Learning Objective*: Classify sampled malformed calls as scored policy actions
+:::
+:::
 
 ## Verifier Isolation {#sec-vol3-rlvr-sandboxing}
 
@@ -1411,6 +1551,31 @@ The recorded interaction, group statistic, and protected assessment must describ
 
 :::
 
+::: {.quiz type="mcq" answer="D"}
+What does verifier isolation protect about a passing verdict?
+
+a. It covers all the behavior that the task requires
+b. It comes out the same on every repeated run
+c. It shows the patch is ready for production release
+d. It reflects tests that actually ran without tampering
+
+::: {.answer}
+Tests and results stay out of reach of the agent and its submitted code, so neither can rewrite the verdict. Covering all required behavior is a matter of test coverage, which isolation does not improve.
+
+*Learning Objective*: Identify what verifier isolation protects
+:::
+:::
+
+::: {.quiz type="short"}
+Requiring a patch to pass several independent trials reduces accidental rewards from flaky tests. What does this rule cost?
+
+::: {.answer}
+A correct patch that occasionally fails a flaky test is rejected more often, because one failure is enough. Verification work also grows with the extra trials. Check that you named both false rejection and added work.
+
+*Learning Objective*: Explain the costs of requiring unanimous verification passes
+:::
+:::
+
 ## Training Pathologies {#sec-vol3-rlvr-pathologies}
 
 Even when an execution sandbox isolates the grader and every gradient step updates cleanly, reinforcement learning can steer an agentic policy into unhelpful or degenerate behaviors. Training curves alone rarely reveal why: for a complex repair task, rising reward accompanied by longer rollouts might indicate thorough automated testing, repetitive failed edits, or merely a shift in which tasks completed grading before timing out. Systematically diagnosing these pathologies requires connecting shifts in sampled token distributions, rollout lengths, reward sub-components, and gradient statistics to concrete hypotheses, because each failure mode demands a distinct systems intervention.
@@ -1516,6 +1681,16 @@ Consider testing recovery on the connection-pool repair task. A diagnostic evalu
 :::
 
 Matched-budget evaluations, in which candidate policies and baselines operate under identical token and turn limits, reliably separate productive deliberation from empty verbosity. Generating this diagnostic evidence at scale demands robust infrastructure: a versioned catalog of task fixtures, structured rollout traces with explicit execution states, and sufficient isolated grader capacity.
+
+::: {.quiz type="order"}
+Order the steps by which entropy collapse stops learning from rewards. (1) Group rollouts become nearly identical (2) Reward gradient vanishes (3) An early success is reinforced (4) Group rewards tie
+
+::: {.answer}
+The correct order is: (3) An early success is reinforced, (1) Group rollouts become nearly identical, (4) Group rewards tie, (2) Reward gradient vanishes. Reinforcing one path narrows what the policy samples. Matching attempts earn matching rewards, so the group comparison favors nothing.
+
+*Learning Objective*: Order the steps from early success to entropy collapse
+:::
+:::
 
 ## Environments and Rollouts {#sec-vol3-rlvr-infrastructure}
 
@@ -1813,6 +1988,46 @@ The second decision, release to production, requires a formal evaluation framewo
 
 System evaluations must carefully distinguish between operational consistency and genuine capability expansion. In the competitive reasoning benchmark study of @yue2025does, RLVR-trained models improve pass@1 while base models match or exceed them when sampled across broad cohorts ($\IndependentAttemptCount \gg 1$). This pattern is consistent with concentrating probability mass onto successful solution modes that the base model could already generate; it does not establish a universal limit on acquiring new behavior. Reporting pass@1, pass@$\IndependentAttemptCount$ at large $\IndependentAttemptCount$, and the repeated-trial pass$^{\IndependentAttemptCount}$ defined in @sec-vol3-evaluation-pass-k separates success on a single attempt from success under broad sampling and from repeated success. A candidate checkpoint must remain unreleased until it satisfies recovery, transfer, and unresolved-outcome criteria across comprehensive production testbeds.
 
+::: {.quiz type="mcq" answer="B"}
+A trainer waits for every rollout in a group before it updates. What sets the length of that wait?
+
+a. The average rollout time in the group
+b. The longest rollout in the group
+c. The total rollout time summed across slots
+d. The time needed to reset one sandbox
+
+::: {.answer}
+The group is complete only when its last member finishes, so slots with short rollouts sit idle until then. The average rollout time hides this, because one slow trajectory can hold up the whole group.
+
+*Learning Objective*: Identify what limits a training step under a group barrier
+:::
+:::
+
+::: {.quiz type="short"}
+Why can a strict limit on policy version lag skew which tasks the agent learns from?
+
+::: {.answer}
+Hard tasks often take longer, so the trainer may update several times before their rollouts are admitted. A strict limit discards them more often, leaving quicker tasks overrepresented. Check that you linked rollout duration to exclusion.
+
+*Learning Objective*: Explain how staleness limits can skew the task mix
+:::
+:::
+
+::: {.quiz type="mcq" answer="B"}
+A trained policy beats its base model on single attempts. Which comparison tests whether it also solves more tasks than the base model given many attempts at each?
+
+a. Share of tasks where every one of many attempts passes
+b. Share of tasks solved at least once in many attempts
+c. Average training reward over the most recent groups
+d. Share of single attempts passing on a larger task set
+
+::: {.answer}
+Many attempts show what each model solves within the same generous budget. If the base model catches up, training may only have made its occasional successes more frequent. Requiring every attempt to pass measures consistency, not reach.
+
+*Learning Objective*: Choose a comparison that separates reach from single-attempt success
+:::
+:::
+
 ## Case Study: Reinforcing the Repair Policy {#sec-vol3-rlvr-synthesis}
 
 Consider the connection-pool repair group with rewards `{python} GRPOGroup.rewards_math` from @sec-vol3-rlvr-grpo. `{python} GRPOGroup.count_start_word_str` fresh trials, `rl_trial_01`, `rl_trial_02`, and `rl_trial_03`, execute task `pool_repair_01` against the fixture `pool_fixture_v1`, sampled from the supervised checkpoint `trained_policy_v1`, and each ends in a verdict under `repair_accept_v1`. The recovery run that produced workspace `ws_r20` and the demonstrations built from it remain historical artifacts of curation and fine-tuning; they supply comparisons, not targets, for this group. Following the group through each stage of the chapter shows which question every stage answers before the middle rollout is allowed to move the weights.
@@ -1867,6 +2082,46 @@ When an agent produces lengthy internal monologues and verbose self-critiques, e
 
 Optimizing container teardown and environment initialization yields satisfying microbenchmarks, yet @eq-vol3-rlvr-environment-cycle bounds the resulting cycle-time gain directly because reset is only one additive term in the serial slot lifecycle. Cutting reset overhead from `{python} RolloutTime.cold_reset_str` to `{python} RolloutTime.snapshot_reset_str` delivers a `{python} RolloutTime.reset_ratio_mult_str` acceleration in reset speed, yet it improves execution slot capacity by only `{python} RolloutTime.speedup_mult_str`, leaving `{python} RolloutTime.work_str` of model inference, tool execution, and verifier scoring to dominate every cycle (napkin math \ref{nbk-16-exploration-reset-goodput}). Increased rollout throughput also converts into faster training progress only if the inference workers, verification services, and parameter optimizers maintain sufficient headroom to ingest the higher volume. Profile the entire training loop to pinpoint the saturated pipeline stage before investing engineering effort into optimizing any individual phase.
 
+:::
+
+::: {.quiz type="tf"}
+True or False: Making environment resets much faster raises rollout capacity by the same factor.
+
+::: {.answer}
+False. Model calls, tool runs, and assessment still fill each cycle, so a faster reset can save only the time that resets occupied.
+
+*Learning Objective*: Predict the capacity gain from faster environment resets
+:::
+:::
+
+::: {.quiz type="mcq" answer="B"}
+With the tests, runner, and verdict store all protected, training reward rises while held-out correctness falls. What is the likeliest cause?
+
+a. The candidate code has rewritten some of its own verdicts
+b. The policy exploits behavior that the tests leave unchecked
+c. Long failures are penalized less per token than short ones
+d. Most groups contain only failures and give no reward gradient
+
+::: {.answer}
+Tests check only what their authors anticipated, and training reinforces whatever earns reward, including patches that slip through gaps. Rewritten verdicts could also raise reward, but protecting the runner and verdict store blocks that route.
+
+*Learning Objective*: Diagnose rising training reward alongside falling held-out correctness
+:::
+:::
+
+::: {.quiz type="mcq" answer="A"}
+After training, an agent writes longer self-critiques. What evidence would best show that it now recovers from errors better?
+
+a. More verified repairs after injected faults under a matched budget
+b. Higher average reward on the same tasks used for training
+c. More written reconsideration of earlier steps before each new action
+d. Lower entropy across the tokens in its critiques
+
+::: {.answer}
+Injected faults test recovery directly, verified repairs show that later actions worked, and a matched budget rules out gains from extra spending. Written reconsideration may be only narration, since length averaging can favor longer failures.
+
+*Learning Objective*: Choose evidence that shows real recovery from errors
+:::
 :::
 
 ## Summary {#sec-vol3-rlvr-summary}

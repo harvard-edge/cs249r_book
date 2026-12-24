@@ -85,6 +85,21 @@ In the harness, trajectory-level encapsulation takes the form of two working rul
 
 The record described in this chapter lives in host memory, while making its guarantees survive host failure is the work of durable execution (@sec-vol3-durable-execution). Within a live host, the harness develops in the order these supervisory decisions arise across a repair turn: separating the control path from the bare execution loop (@sec-vol3-controlplane-need), maintaining an authoritative account of the trajectory (@sec-vol3-controlplane-acb), and enforcing guarded rules for how that account may change (@sec-vol3-controlplane-statemachine). Operators then need a way to stop or redirect active work (@sec-vol3-controlplane-signals), while long tool jobs and human reviews need waits that keep supervision intact (@sec-vol3-controlplane-yielding, @sec-vol3-controlplane-hitl). Across concurrent trajectories, shared model service must be divided fairly (@sec-vol3-controlplane-scheduling), and across many turns, cumulative consumption must be bounded (@sec-vol3-controlplane-accounting).
 
+::: {.quiz type="mcq" answer="A"}
+A model honors a pause rule with the same high probability on each turn, independently. What happens to the chance of compliance throughout a run?
+
+a. It shrinks as the number of turns grows
+b. It matches the probability for a single turn
+c. It improves as the model sees more reminders
+d. It levels off after the first few turns
+
+::: {.answer}
+Every turn is another chance to break the rule, so the per-turn probabilities multiply and the overall chance falls. The single-turn probability describes one step and says little about a long run.
+
+*Learning Objective*: Predict how per-turn compliance changes over a long trajectory
+:::
+:::
+
 ## The Loop and the Harness {#sec-vol3-controlplane-need}
 
 When the `r18` repair agent runs inside a bare execution loop, an operator pause during the test suite or an unconstrained retry cycle immediately exposes the lack of an external control plane. A control plane is a path, separate from the one that performs model calls and tool work, that decides whether that work may proceed. An unmanaged loop treats model completions as direct execution instructions; a harness treats them as untrusted proposals, evaluating every action against explicit admission policies, budget constraints, and external supervisory signals.
@@ -138,6 +153,21 @@ In a single turn of the `r18` repair workflow, the harness mediates every step f
 Three features of the trace recur through the rest of the chapter. First, every row that admits work reserves before it sends. Affordability cannot be judged from settled charges alone, because the running test job may still bill and the proposed call may generate up to its full output allowance. The harness therefore reserves each operation's worst-case liability at admission and reconciles reported usage afterward. Napkin math \ref{nbk-10-bounded-liability-admission} later prices a call that a check of settled spend admits and this reservation test refuses. Second, the pause and the test result are independent events. The pause stops new admission without stopping the job, and the job's result settles the job's outstanding charge without resuming the turn. Third, the reply's content never acts on its own. A truncated or canceled reply yields nothing to dispatch, a claim of completion triggers an independent check rather than ending the task, and an action that policy requires a human to review waits in a dedicated hold with its own expiry. Each of these needs runtime state that the message list does not have.
 
 The trace also separates the decision to continue from the resources an agent holds. While the repair trajectory sits in `PAUSED` or `WAITING_TOOL`, it keeps its workspace, its cached repository state, and its running test job, but it does not hold a worker thread or a place in the queue for model calls. Because the harness, not the repair loop, decides when the trajectory next calls the model, an interactive trajectory can take the next model-call slot without waiting for the repair to give it up. Which resources a wait releases, and which it keeps, is the subject of supervised waiting (@sec-vol3-controlplane-yielding); how model calls are divided among trajectories is the subject of scheduling (@sec-vol3-controlplane-scheduling). Before the harness can enforce any of these transitions, waits, or schedules, however, it needs an authoritative data structure where that operational state lives.
+
+::: {.quiz type="mcq" answer="C"}
+An operator tries to pause a bare execution loop during a long test run. Why does the request have no effect?
+
+a. The model overlooks pause text in a long context
+b. The running test holds a lock on the workspace
+c. The loop has no separate control path
+d. The message list records the request too late
+
+::: {.answer}
+A bare loop keeps its state in the message list and call stack, so an outside request has nowhere to land. A model overlooking pause text is a real risk, but enforcement should not depend on the model reading anything.
+
+*Learning Objective*: Explain why a bare loop cannot accept operator control
+:::
+:::
 
 ## The Trajectory Record {#sec-vol3-controlplane-acb}
 
@@ -207,6 +237,31 @@ When incoming observations demonstrate that a strategy is failing, the model may
 Now consider what happens if a plan revision modifies the source code while the targeted test for candidate `r18` is still running in the background. The active container job is testing candidate `r18`, not the new revision. Relabeling the step in the plan cannot convert those eventual test results into evidence for the modified code. Deleting the step from the plan likewise does not abort the remote job, reverse its external side effects, or automatically refund its compute reservation. Instead, the harness keeps the active operation in the operation table under its original settlement owner, blocks downstream steps whose prerequisites are no longer satisfied, and evaluates the replacement work through a fresh admission check. Undoing an external effect requires compensation, a later action that offsets the earlier one (@sec-vol3-failure-recovery-semantic-compensation), not a retroactive edit to plan text.
 
 Maintaining an explicit, dependency-tracked live plan allows the trajectory record to delineate what the agent has proposed, what the harness has admitted to the execution plane, and what obligations remain outstanding. The harness must therefore govern how this record evolves, so that it stays consistent across concurrent tool events, asynchronous worker callbacks, and operator interruptions. It does so by binding all lifecycle mutations to formal, guarded state transitions.
+
+::: {.quiz type="mcq" answer="D"}
+A model's reply states that the test step passed and should be marked complete. How should the harness treat this statement?
+
+a. As an update to the step in the live plan
+b. As a test result once the reply parses correctly
+c. As a signal to release the test's reservation
+d. As a proposal to check against recorded evidence
+
+::: {.answer}
+Only the harness writes the trajectory record, and a step completes when it is linked to verified evidence. Updating the live plan directly would let a mistaken reply mark an unrun test as finished.
+
+*Learning Objective*: Classify a model's progress claim under the harness's write authority
+:::
+:::
+
+::: {.quiz type="short"}
+The harness stops waiting for a remote test job and bars its late result from the model. Why must the job's budget reservation remain?
+
+::: {.answer}
+Losing eligibility only keeps the result away from the model. The remote job may still run and bill, so its reservation stays until authenticated evidence settles the charge. Check that you separated eligibility from obligation.
+
+*Learning Objective*: Explain why withdrawing a result does not settle its operation
+:::
+:::
 
 ## Trajectory States {#sec-vol3-controlplane-statemachine}
 
@@ -390,6 +445,36 @@ All terminal states (`COMPLETED`, `FAILED`, and `CANCELED`) are strictly absorbi
 
 Guarded transitions keep every update to the record causally consistent under network delays, tool timeouts, and concurrent interventions. They describe pause entry, however, only from the record's side. An operator who presses pause needs more: an authenticated way to register the request, a bound on how long it takes effect while a model call is still generating, and a distinction between a pause, a cancellation, and a kill that leaves outstanding work owned in each case.
 
+::: {.quiz type="tf"}
+True or False: A model reply claiming that the task is finished moves the trajectory directly to `COMPLETED`.
+
+::: {.answer}
+False. The claim leads to `FINALIZING`, where an independent check decides the outcome and every remaining obligation must be settled or transferred before the run ends.
+
+*Learning Objective*: Identify what must happen before a trajectory reaches a terminal state
+:::
+:::
+
+::: {.quiz type="fill"}
+When a wait deadline withdraws a turn's claim on outstanding results, the harness advances the ____ so that late results cannot enter the current turn.
+
+::: {.answer}
+control epoch. Each call keeps the epoch from its registration, so a late result carries an old value and is not staged.
+
+*Learning Objective*: Identify the counter that fences late results from the current turn
+:::
+:::
+
+::: {.quiz type="order"}
+Order the steps for admitting a tool call. (1) Recheck controls and release request (2) Reserve liability and register attempt (3) Commit state change and unlock (4) Check guards under the lock
+
+::: {.answer}
+The correct order is: (4) Check guards under the lock, (2) Reserve liability and register attempt, (3) Commit state change and unlock, (1) Recheck controls and release request. Registering before sending lets an immediate reply find its record, and unlocking first keeps slow sends from blocking a pause.
+
+*Learning Objective*: Order the steps that admit and send a tool call
+:::
+:::
+
 ## Control Actions {#sec-vol3-controlplane-signals}
 
 The test job for candidate `r18` is still executing when an operator requests a pause. The harness must halt the repair loop's forward progress without losing the job's tracking identity, its allocated budget reservation, or the diagnostic evidence it might return. Delaying the pause until the test finishes strips the operator of interactive control over potentially runaway execution. Conversely, declaring the job canceled merely because the trajectory state transitions to `PAUSED` fabricates an execution outcome the runtime has not yet observed.
@@ -481,6 +566,31 @@ Finalization therefore records confirmed termination separately from unresolved 
 
 External control actions keep a trajectory interruptible at every turn boundary and during active generation, while the settlement rule preserves an owner for any work already in flight. Even without an operator intervention, however, a trajectory spends much of its wall-clock lifetime waiting on external test suites and remote tool jobs rather than generating tokens. Keeping the runtime responsive during those idle intervals requires a waiting discipline that suspends continuation without pinning execution threads.
 
+::: {.quiz type="mcq" answer="B"}
+A harness checks for a pause only after a model reply ends. What sets the longest generation delay before the pause takes effect?
+
+a. The prompt length times the prefill time per token
+b. The output allowance times the decode time per token
+c. The number of turns left before the task deadline
+d. The time left on the running tool job
+
+::: {.answer}
+The reply may use its whole allowance, and each generated token takes decode time, so the wait grows with both. Prompt length affects prefill, but it does not set how long generation can continue.
+
+*Learning Objective*: Predict what bounds pause latency when control waits for generation
+:::
+:::
+
+::: {.quiz type="short"}
+How do a pause and a kill differ in their effect on the trajectory and on local work already running?
+
+::: {.answer}
+A pause holds the trajectory for a possible resume and may let running work finish. A kill forcibly stops local work and sends the trajectory to finalization. Check that you covered both the trajectory and the running work.
+
+*Learning Objective*: Compare how pause and kill affect continuation and running work
+:::
+:::
+
 ## Supervised Waiting {#sec-vol3-controlplane-yielding}
 
 When the agent dispatches the integration test for candidate `r18`, the model generates nothing for as long as the test runs, which is tens of seconds for the integration test priced in @sec-vol3-kv-workload-dynamics, and minutes for a broader suite. If the worker thread that dispatched the job blocks until the result returns, it cannot service any other trajectory in the interim, and the runtime becomes unresponsive to operator pauses or high-priority interactive requests. The repair trajectory requires no token generation while the test executes. What it requires instead is an external supervisor: a control entity that tracks the in-flight job, holds the execution continuation, and buffers incoming evidence without tying up a worker thread in a synchronous wait.
@@ -553,6 +663,21 @@ A workspace lease guarantees the availability of candidate source edits and test
 :::
 
 A wait is therefore a supervised interval characterized by retained evidence, active resource leases, and pending obligations. When that interval concludes, the harness transitions the continuation to an eligible state only if the record's guards explicitly approve. Human-in-the-loop approval operates under this identical supervisory discipline: rather than waiting on an external computation, the harness suspends execution before dispatch, waiting for an authorization decision that may arrive late, be denied, or expire entirely.
+
+::: {.quiz type="mcq" answer="B"}
+A trajectory begins an asynchronous wait for a long test job. What does this step free by itself?
+
+a. The workspace lease that holds the candidate
+b. The worker thread that dispatched the job
+c. The budget reservation for the running test
+d. The attention state cached for the next call
+
+::: {.answer}
+The trajectory record now holds the pending state, so the thread can serve other work. The workspace lease follows its own lifetime policy, and the resumed trajectory may still need those files.
+
+*Learning Objective*: Identify what an asynchronous wait releases
+:::
+:::
 
 ## Approval Gates {#sec-vol3-controlplane-hitl}
 
@@ -741,6 +866,31 @@ The internal-review submission for `r18` is held while the task approaches its d
 
 The approval gate now has a bounded lifetime and an explicit handoff from held proposal to admitted work. Human agreement is one condition in that handoff, alongside current authority, resource bounds, and action-time preconditions. Multiple trajectories can satisfy those conditions while competing for the same execution capacity, so the harness next needs a policy for sharing that capacity without bypassing their individual checks.
 
+::: {.quiz type="mcq" answer="A"}
+A reviewer never answers, and the approval request reaches its expiry. What happens to the held action?
+
+a. It stays unsent, and the expiry is recorded
+b. It is sent under the policy that held it
+c. It is logged as a denial by the reviewer
+d. It stays held until the reviewer returns
+
+::: {.answer}
+Silence never counts as approval, so the request closes without dispatch. Logging a denial would also block the action, but it would record a human decision that nobody made.
+
+*Learning Objective*: Predict the outcome when an approval request expires
+:::
+:::
+
+::: {.quiz type="short"}
+A reviewer approves a submission, but it waits an hour for capacity. Why must the harness repeat the full admission check before sending it?
+
+::: {.answer}
+Approval meets one precondition and does not order execution. During the wait, credentials can expire, the budget can shrink, or the target can change. Check that you treated approval as one condition among several.
+
+*Learning Objective*: Explain why approved actions are rechecked at dispatch
+:::
+:::
+
 ## Scheduling Concurrent Trajectories {#sec-vol3-controlplane-scheduling}
 
 When the test suite for candidate `r18` finishes and the repair trajectory returns to `READY`, it rarely has the serving cluster to itself: an interactive user session and a backlog of repository maintenance tasks may already be waiting to query the model. If the harness simply dispatches requests as soon as tasks generate them, aggressive retry loops will monopolize model capacity; if it unconditionally favors interactive requests, large maintenance jobs can wait indefinitely. Concurrency alone does not solve resource allocation, so the harness needs an explicit scheduling policy to arbitrate among eligible calls.
@@ -873,6 +1023,31 @@ Local execution resources impose a second set of checks. A tool call that compil
 Selection by the scheduler is a nomination, not an execution grant. Between the scheduler picking a candidate and committing its dispatch, an operator can pause the trajectory, a grant can expire, or a concurrent step can consume the remaining budget. The nominated call therefore still passes the atomic admission check, which records every quota and capacity reservation before the request leaves the host. Because the record lock covers only one trajectory, a shared allocator grants quota and capacity, so that two trajectories cannot claim the same free unit. If two scheduler workers nominate the same candidate, the `record_version` check lets at most one commit. A model call blocked by insufficient credit or an exhausted rate limit leaves its trajectory in `READY`; that delay is backpressure, not task failure. Once a call is sent, its reservations follow the settlement rule. An HTTP timeout after transmission keeps them outstanding, because the provider may have processed and billed the request, and provider-quota refunds follow the provider's own accounting contract.
 
 Fair sharing decides which eligible trajectory is served next, while quota and capacity checks decide whether shared infrastructure can run that call now. Because both operate one call at a time, neither caps the cumulative work a single trajectory can accumulate across dozens of turns.
+
+::: {.quiz type="tf"}
+True or False: Once the fairness scheduler selects a model call, the harness can send it without further checks.
+
+::: {.answer}
+False. Selection is only a nomination. Provider quota, local capacity, operator controls, and the trajectory's own budget can each still block the call.
+
+*Learning Objective*: Explain why scheduler selection does not grant execution
+:::
+:::
+
+::: {.quiz type="mcq" answer="A"}
+Two always-busy classes have equal weights under deficit round-robin with ample capacity and full credit carryover. One sends larger calls. What long-run split results?
+
+a. Equal token charge but unequal numbers of calls
+b. Equal numbers of calls but unequal token charge
+c. Equal token charge and equal numbers of calls
+d. Unequal token charge and unequal numbers of calls
+
+::: {.answer}
+Equal weights give both classes the same credit, and carryover lets each spend it all. Larger calls use credit faster, so fewer are admitted. Equal numbers of calls would result from simple turn-taking, which ignores request size.
+
+*Learning Objective*: Predict how request size affects calls admitted under equal weights
+:::
+:::
 
 ## Budgets and Ceilings {#sec-vol3-controlplane-accounting}
 
@@ -1520,6 +1695,46 @@ Bounded-liability admission completes the harness's supervisory control plane: t
 ↪ Progress evidence for detecting a trajectory that loops without advancing is developed in @sec-vol3-failure-recovery-progress-evidence.
 :::
 
+::: {.quiz type="mcq" answer="C"}
+An agent keeps retrying a failing fix, and each call is well formed and within its own limits. What reliably ends the loop?
+
+a. A prompt notice showing the remaining allowance
+b. A tighter output limit on every model call
+c. A cumulative budget enforced outside the model
+d. A lower scheduling weight for the trajectory's class
+
+::: {.answer}
+No single call breaks a rule, so the bound must cover the whole trajectory and refuse calls that no longer fit. A prompt notice may encourage restraint, but the model can keep retrying anyway.
+
+*Learning Objective*: Choose a control that stops a runaway retry loop
+:::
+:::
+
+::: {.quiz type="short"}
+Settled spend leaves room for the next call at its maximum cost, yet the budget check refuses it. What else is being counted?
+
+::: {.answer}
+The harness also counts reservations for work that has not settled and the protected finalization reserve. Adding these to settled spend and the new call can exceed the allowance. Check that you named both withheld amounts.
+
+*Learning Objective*: Diagnose why a seemingly affordable call fails budget admission
+:::
+:::
+
+::: {.quiz type="mcq" answer="B"}
+Two budget ceilings both meet the required acceptance fraction and leave similar unresolved work. Which measure should decide between them?
+
+a. Cost of accepted attempts per accepted task
+b. Cost of all attempts per accepted task
+c. Cost of all attempts per attempted task
+d. Share of failed attempts that stop early
+
+::: {.answer}
+Failed and halted runs also cost money, so their cost must be spread over the tasks that were accepted. Counting only accepted attempts hides that waste and makes a tight ceiling look cheaper than it is.
+
+*Learning Objective*: Choose the cost measure for comparing budget ceilings
+:::
+:::
+
 ## Fallacies and Pitfalls {#sec-vol3-agent-harness-fallacies}
 
 Architectural failures in agent systems rarely stem from exotic distributed bugs; they occur when engineers mistake a convenient implementation mechanism or an agreeable language model for an authoritative supervisory guarantee. The harness must enforce safety, resource bounds, and lifecycle invariants externally, regardless of how cooperative the model appears.
@@ -1598,6 +1813,47 @@ Stopping a wait after a timeout is not equivalent to settling the underlying res
 
 Natural-language prompt instructions communicate semantic intent to the model, but they cannot enforce runtime security boundaries. Suppose a model honors a freeze with probability `{python} InstructionHold.p_follow_pct_str` per turn and the outcomes are independent. The probability that the freeze holds for all turns of a `{python} InstructionHold.turns_str`-turn trajectory is `{python} InstructionHold.p_hold_pct_str` (@eq-vol3-horizon-compounding). Under those assumptions, the probability of at least one violation is `{python} InstructionHold.p_break_pct_str`. The production outage in war story \ref{ws-10-replit-code-freeze-2025} shows the missing piece: the freeze existed only as prompt text, and nothing at the dispatch boundary enforced it. The incident report gives neither the turn count nor the compliance rate needed to estimate that probability for this outage. An authoritative policy guard must sit at the dispatch boundary, evaluating the proposed action deterministically on every turn regardless of what the prompt requested.
 :::
+
+::: {.quiz type="mcq" answer="D"}
+A model call is canceled mid-stream, but its buffer already holds a complete, valid JSON tool call. What should the harness do with it?
+
+a. Validate its arguments, then dispatch the call
+b. Hold it for approval before dispatching it
+c. Dispatch it if the budget still covers it
+d. Keep it for diagnosis and dispatch nothing
+
+::: {.answer}
+Cancellation ended the reply's right to produce an action, so any later call must come from a fresh turn. Validating the arguments shows only that the structure is sound, not that the reply may still act.
+
+*Learning Objective*: Choose the correct handling of output from a canceled reply
+:::
+:::
+
+::: {.quiz type="mcq" answer="D"}
+A team rewrites its agent loop with coroutines so that waits no longer block threads. What does the loop still need to become a harness?
+
+a. A way to serve other trajectories during waits
+b. A way to receive tool results out of order
+c. A model that follows pause requests more reliably
+d. A runtime-owned record with guarded admission
+
+::: {.answer}
+Coroutines free threads, but they do not decide whether work may proceed or track what is still owed. Serving other trajectories during waits is what the rewrite already makes possible.
+
+*Learning Objective*: Compare nonblocking execution with supervisory control
+:::
+:::
+
+::: {.quiz type="short"}
+A code freeze must hold for an entire agent run. Where should it be enforced, and why is a prompt instruction not enough?
+
+::: {.answer}
+Enforce it at the dispatch boundary, where the runtime checks every proposed action. A prompt only makes violations less likely, and that risk builds across turns. Check that your control works even when the model ignores the freeze.
+
+*Learning Objective*: Explain where a code freeze must be enforced
+:::
+:::
+
 ## Summary {#sec-vol3-agent-harness-summary}
 []{#sec-vol3-controlplane-summary}
 

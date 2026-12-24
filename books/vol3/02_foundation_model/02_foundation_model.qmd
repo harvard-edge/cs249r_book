@@ -181,6 +181,31 @@ The gap between a proposal and an observation is where the fail-plausible fault 
 
 The request and response records fix the boundary around a model call: messages supply context, tool definitions specify what the model may propose, and the runtime mediates every effect on external state. Before the service can run that call, however, the runtime must verify that the assembled request fits the model's context budget.
 
+::: {.quiz type="mcq" answer="A"}
+A model returns `read_file("src/pool.py")`. What is this output before the runtime acts on it?
+
+a. A candidate action awaiting runtime checks
+b. A record of what the file contained
+c. An operation already run in the workspace
+d. A permission granted by the tool definition
+
+::: {.answer}
+Model output is a proposal with no authority of its own, so nothing has been read yet. A record of the file's contents is an observation, which exists only after the runtime authorizes and runs the tool.
+
+*Learning Objective*: Classify a returned tool request as a proposal
+:::
+:::
+
+::: {.quiz type="order"}
+Order the steps from proposal to observation: (1) Run the tool (2) Check arguments against the schema (3) Add result to history (4) Check permission for the path (5) Model requests a tool
+
+::: {.answer}
+The correct order is: (5) Model requests a tool, (2) Check arguments against the schema, (4) Check permission for the path, (1) Run the tool, (3) Add result to history. Both checks precede execution because a request carries no authority. The actual result then becomes the observation.
+
+*Learning Objective*: Order the runtime steps that turn a proposal into an observation
+:::
+:::
+
 ## Tokenizing the Request {#sec-vol3-foundation-model-tokenization}
 
 Once the repair agent appends the `src/pool.py` excerpt and the stack trace of a failing test to its message history, every piece of the request (role delimiters, tool schemas, system instructions, file paths, and source lines) serializes into a single sequence of discrete tokens before entering the model. Whether the next call fits the context window depends on the token count of that fully assembled sequence, plus the output room reserved for the reply, measured strictly against the target model's tokenizer and wire format.
@@ -321,6 +346,31 @@ The repair agent is about to add a source excerpt and a diagnostic image to its 
 :::
 
 Token accounting checks upfront that the full request fits with room reserved for the reply. Admission, however, covers only starting capacity. Once decoding begins, token-by-token autoregressive generation determines how that reserved headroom is spent and whether the call finishes cleanly or stops mid-stream.
+
+::: {.quiz type="mcq" answer="C"}
+What should the runtime count to measure a request's input length?
+
+a. Characters in the serialized request, scaled by a fixed ratio
+b. Tokens in the visible messages, using the target model's tokenizer
+c. Tokens in the serialized request, using the target model's tokenizer
+d. Tokens in the serialized request, using another model family's tokenizer
+
+::: {.answer}
+The model receives one sequence that includes role markers and tool schemas, split by its own vocabulary. Counting only the visible messages misses that added framing, so a request that seems to fit may be rejected.
+
+*Learning Objective*: Identify what must be counted to measure input length
+:::
+:::
+
+::: {.quiz type="fill"}
+Before sending a prompt, the runtime sets aside part of the context window for the model's reply. This reserved room is called ____.
+
+::: {.answer}
+output headroom. Without it, a prompt could fit the window yet leave a tool call unfinished. Hidden reasoning tokens use it too.
+
+*Learning Objective*: Identify the window space reserved for a complete reply
+:::
+:::
 
 ## Autoregressive Generation {#sec-vol3-foundation-model-autoregressive}
 
@@ -523,6 +573,31 @@ Incidents like this one set the logging baseline for an agent runtime. The runti
 
 Autoregressive decoding therefore delivers a stream of candidate tokens shaped by the sampling configuration and ended by a specific stop condition. Before asking whether a `read_file` proposal names an existing, permitted path, the runtime needs an explicit contract that records how generation ended alongside the bytes it returned.
 
+::: {.quiz type="fill"}
+Lowering the ____ sharpens the next-token distribution toward the top-scoring tokens while leaving every token possible, and without guaranteeing a correct choice.
+
+::: {.answer}
+temperature. It rescales the logits, which reflect learned patterns, not checked facts. Top-k and top-p instead remove tokens from consideration.
+
+*Learning Objective*: Identify the control that concentrates probability without improving correctness
+:::
+:::
+
+::: {.quiz type="mcq" answer="C"}
+Engineers want to retest how the runtime handled a past reply, without any new model variation. What should they do?
+
+a. Resend the recorded request with the temperature at zero
+b. Resend the recorded request with the same random seed
+c. Pass the recorded response through the runtime again
+d. Resend the recorded request to the same model version
+
+::: {.answer}
+A recorded response is fixed, so only the runtime's logic is being tested. Resending at temperature zero removes sampling randomness, but small numerical differences in the serving system can still change the reply.
+
+*Learning Objective*: Choose a method for reproducing downstream runtime behavior
+:::
+:::
+
 ## The Invocation Contract {#sec-vol3-foundation-model-contract}
 
 When a repair call hits its output token limit after emitting the shell command `cat src/pool` instead of `cat src/pool.py`, or when a local deadline expires while the remote server keeps decoding and billing tokens, raw reply text cannot tell the runtime what happened. Both strings parse as valid commands, and an empty socket says nothing about remote execution. The runtime therefore needs a record that connects the limits placed on each call to the way the call actually ended.
@@ -681,6 +756,31 @@ The skipped-step count shown is an upper bound that requires provider cooperatio
 
 Nonstreaming calls apply the same status check once the whole response arrives; streaming simply moves prefix rejection earlier in a single call without relaxing the rule that incomplete prefixes never run. Either way, `COMPLETED` status establishes only that a whole candidate arrived from the service, leaving open whether its contents are valid, permitted, or true.
 
+::: {.quiz type="mcq" answer="B"}
+A reply is cut off at its output limit, but the partial text parses as a valid command. What should the runtime do?
+
+a. Check its permissions and run it if allowed
+b. Withhold it and log it for diagnosis
+c. Append the missing text and validate the result
+d. Treat it as complete because its syntax is valid
+
+::: {.answer}
+Only a `COMPLETED` reply may enter the candidate path, because a shortened command can mean something the model never intended. Checking permissions is not enough, since a permitted fragment can still be the wrong command.
+
+*Learning Objective*: Choose the correct handling for a truncated reply that parses
+:::
+:::
+
+::: {.quiz type="short"}
+A local deadline expires before a model reply arrives. What does the runtime know about the call, and what remains unknown?
+
+::: {.answer}
+It knows that no completed reply arrived in time. It does not know whether the service is still generating, has finished, or has billed the tokens. Check that you separated the local wait from the remote work.
+
+*Learning Objective*: Explain what a local timeout leaves unknown
+:::
+:::
+
 ## Checking Candidate Outputs {#sec-vol3-foundation-model-continuations}
 
 Once a completed proposal enters the candidate path, neither high token probability nor schema conformance shows that the runtime can safely act on it. A well-formed `read_file("src/pool.py")` request can still target a missing or unauthorized path (@sec-vol3-foundation-model-proposals-observations), and a connection-pool patch emitted on the next turn can parse cleanly, satisfy a static type checker, and pass a sequential unit test while leaving the underlying race condition untouched. Because each verification step answers a narrow question rather than certifying overall task satisfaction, the runtime must track what each check actually proves and what it leaves open.
@@ -791,6 +891,31 @@ Consider how this pipeline handles an inspection request versus a patch. After t
 
 Every layer in @tbl-verification-layers inspects tokens the model has already emitted. Even when a streaming monitor aborts a broken response early, the offending token has already been chosen, leaving open whether the first layer's structural rules can be enforced during generation itself.
 
+::: {.quiz type="mcq" answer="C"}
+A completed file-reading request passes schema validation. What has that check established about the request?
+
+a. It names a file that exists on disk
+b. It falls within the task's permission grant
+c. It has the declared fields and value types
+d. It targets the file the repair needs
+
+::: {.answer}
+A schema validator compares the request's structure with the declared rules and looks at nothing else. Permission is a separate property, settled by checking the requested path against the task's grant.
+
+*Learning Objective*: Identify the property that schema validation certifies
+:::
+:::
+
+::: {.quiz type="short"}
+A model's patch rests on a mistaken assumption about a lock. Why is the same model's approval of the patch weak evidence?
+
+::: {.answer}
+The review uses the same weights and incomplete context, so it is likely to repeat the mistake. A concurrent test can supply new evidence. Check that you explained why the review is not independent.
+
+*Learning Objective*: Explain why self-review is not independent evidence
+:::
+:::
+
 ## Grammar-Constrained Decoding {#sec-vol3-foundation-model-grammar-constrained}
 
 If the repair agent's `read_file("src/pool.py")` call omits the closing quotation mark before emitting an end-of-turn token, the schema validator in @tbl-verification-layers catches the malformed JSON and blocks dispatch, but recovering still costs another full round of queueing, prompt processing (prefill), and decoding. Because the request already declares the tool schema ahead of time, the inference engine does not need to wait for an illegal token to reach the parser. Instead, it can mask out every vocabulary token that would violate the required syntax at each decode step, preventing a syntax error from being sampled in the first place.
@@ -880,6 +1005,31 @@ A repair agent uses constrained decoding for file-reading proposals. Its runtime
 :::
 
 Constrained decoding removes one class of syntax failure before dispatch, but a structurally valid invocation still needs enough budget to finish and external evidence to justify execution. Whether a mask pays for itself, and what any call costs at all, depends on how prompt processing and token generation consume time on the serving hardware.
+
+::: {.quiz type="mcq" answer="A"}
+How does grammar-constrained decoding prevent syntax errors in a tool request?
+
+a. It blocks illegal tokens before they can be sampled
+b. It rejects malformed replies after generation has finished
+c. It trains the model to prefer the required format
+d. It adds missing delimiters before the reply is parsed
+
+::: {.answer}
+At each step, a mask gives zero probability to any token that would break the grammar. Rejecting malformed replies afterward also stops bad requests, but the error has already been generated and recovery costs another call.
+
+*Learning Objective*: Explain how a grammar mask prevents syntax errors
+:::
+:::
+
+::: {.quiz type="short"}
+The prompt gives no clue which file matters, but the schema requires a path. What goes wrong under masking, and what schema change helps?
+
+::: {.answer}
+The mask permits only outputs that contain a path, so the model must guess one. Adding an explicit `unknown` or error option lets it report the missing information. Check that you linked the guess to the required field.
+
+*Learning Objective*: Diagnose how a rigid schema forces a guess
+:::
+:::
 
 ## The Cost of a Model Call {#sec-vol3-foundation-model-cost}
 
@@ -1277,6 +1427,41 @@ A call's token count and its elapsed execution time quantify distinct facets of 
 
 Breaking down a call's cost shows two main sources of waste: generating unchanged output tokens that the tool interface does not need, and recomputing prompt prefixes that the server could reuse. A shorter output can lower the latency of the call even when the edit cannot be applied. Whether it lowers the cost of an accepted repair depends on how often the runtime can apply the edit and how often the resulting candidates pass the task's checks.
 
+::: {.quiz type="mcq" answer="B"}
+In unbatched decoding, why does each output token take much longer than a prompt token?
+
+a. It needs far more arithmetic than a prompt token
+b. It needs its own full read of the weights
+c. It needs the whole prompt to be processed again
+d. It needs to be streamed across the network
+
+::: {.answer}
+Prefill shares one weight read across many prompt tokens, while unbatched decoding repeats that read for each generated token. The arithmetic per token is about the same in both phases, so memory bandwidth sets the pace.
+
+*Learning Objective*: Explain why output tokens dominate unbatched call latency
+:::
+:::
+
+::: {.quiz type="short"}
+An agent resends its full history every turn, and each turn adds similar amounts of text. How does total submitted input grow, and why?
+
+::: {.answer}
+It grows roughly with the square of the number of turns. Each prompt is longer than the last by a steady amount, and the total adds up all those growing prompts. Check that you summed prompts across turns.
+
+*Learning Objective*: Predict how resent history grows with trajectory length
+:::
+:::
+
+::: {.quiz type="tf"}
+True or False: When an agent resends an append-only history, prefix reuse reduces the number of prompt tokens it submits.
+
+::: {.answer}
+False. The agent still submits the whole history. Reuse only spares the service from processing the unchanged prefix again, which lowers fresh prefill.
+
+*Learning Objective*: Compare submitted prompt tokens with fresh prefill under prefix reuse
+:::
+:::
+
 ## Comparing Output Interfaces {#sec-vol3-foundation-model-interface-design}
 
 When the repair agent proposes a fix to the connection-pool locking logic in `src/pool.py`, its output payload does not need to repeat the entire source file. The model could emit a fully rewritten file, or it could target a specific code block and emit only the replacement text. Emitting a localized edit consumes far fewer generation tokens because it omits unchanged code, but the runtime must then locate the exact place in the file where the edit belongs. The interface therefore determines both the computational cost of generating a candidate and the conditions that must hold before the runtime can apply it.
@@ -1362,6 +1547,36 @@ The repair interface must be reassessed whenever the workspace state or resource
 
 Interface benchmarking joins the call contract to the cost of the call. The request specifies the context and output allowances; the normalized response confirms whether the model delivered a completed payload before the deadline; and the staged measurements show whether the proposed edit reliably solves the task within its resource limits. Assuming that a valid schema implies an applicable patch, or that a fast diff implies defect-free code, collapses these stages into one and hides which of them failed.
 
+::: {.quiz type="mcq" answer="D"}
+Why can a localized edit meet a deadline that a whole-file replacement misses?
+
+a. It needs far less repository context in the prompt
+b. It applies cleanly even after the file changes
+c. It avoids the cost of JSON framing
+d. It generates far less unchanged code
+
+::: {.answer}
+Output tokens are slow to generate, and a whole-file reply spends most of them repeating lines that did not change. JSON framing is a separate choice, since either kind of edit can be wrapped in JSON.
+
+*Learning Objective*: Explain how edit granularity affects meeting a deadline
+:::
+:::
+
+::: {.quiz type="mcq" answer="D"}
+Two edit formats are compared under the same deadline. How should a call that misses the deadline be counted?
+
+a. As a missing result excluded from the comparison
+b. As a free retry for the same format
+c. As an accepted repair if the late patch passes
+d. As an initiated trial with no accepted repair
+
+::: {.answer}
+A late call used part of the budget and delivered no usable repair, so it stays in the denominator. Excluding it as a missing result would make a slow format look more reliable than it is.
+
+*Learning Objective*: Choose how to count missed deadlines in interface comparisons
+:::
+:::
+
 ## Fallacies and Pitfalls {#sec-vol3-foundation-model-fallacies}
 
 A code repair request can return promptly yet name the wrong file, or return the right patch long after its latency budget has expired. Engineers who build autonomous loops frequently confuse inference time with total round-trip latency, syntactic validity with semantic correctness, and transport success with task completion.
@@ -1401,6 +1616,46 @@ Greedy selection fixes the token choice for a given logit vector, but the servin
 :::
 
 Each of these traps blurs runtime records that answer different questions. Token usage measures spend, completion status tracks whether generation finished, schema validation checks form, and acceptance tests check the result. Keeping those records separate lets higher-level loops compose single model calls without mistaking a clean response envelope for a working repair.
+
+::: {.quiz type="mcq" answer="A"}
+A log shows that a repair call ended `COMPLETED`. Which second fact must be recorded to show whether the repair itself succeeded?
+
+a. Whether the patch passed the required independent checks
+b. Whether the model reported that the bug was fixed
+c. Whether the patch applied cleanly to the current file
+d. Whether the reply satisfied the declared output schema
+
+::: {.answer}
+`COMPLETED` says only that generation finished normally, so success needs its own record, based on evidence from outside the model. A patch that applies cleanly has found its place in the file but may still leave the bug.
+
+*Learning Objective*: Identify the evidence that separates task success from call completion
+:::
+:::
+
+::: {.quiz type="mcq" answer="D"}
+A reply was truncated at its output limit. Which retry addresses the cause of that failure?
+
+a. Retry after a short backoff delay
+b. Retry with the identical request
+c. Retry after rereading the source file
+d. Retry with a more compact output format
+
+::: {.answer}
+The reply needed more tokens than its limit allowed, so a shorter format gives it a better chance to finish. A backoff delay suits temporary service faults, but waiting does not change the limit or the reply's length.
+
+*Learning Objective*: Choose a retry that fits a truncated reply
+:::
+:::
+
+::: {.quiz type="short"}
+What are two distinct causes that can make a served model answer an unchanged request differently, even with greedy decoding?
+
+::: {.answer}
+Different batching can change rounding enough to flip nearly tied logits, even on a healthy service. The serving path can also change, such as through misrouting or a faulty update. Check that you separated rounding from serving changes.
+
+*Learning Objective*: Identify two causes of differing served replies under greedy decoding
+:::
+:::
 
 ## Summary {#sec-vol3-foundation-model-summary}
 

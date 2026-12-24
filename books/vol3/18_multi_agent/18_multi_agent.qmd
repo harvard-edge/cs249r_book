@@ -226,6 +226,31 @@ class DelegationScreen:
 
 A reduction in modeled makespan does not automatically justify a multi-agent architecture. Production systems optimize under varied constraints: one automated migration service may seek to maximize accepted pull requests prior to a nightly release window subject to a strict token budget, whereas another prioritizes minimizing the total cost per accepted migration. Spending more computation to reduce latency is justified only against an explicit, pre-declared optimization objective, and the decision framework of @sec-vol3-multiagent-evaluation charges that objective for retries and failed executions as well. Before sizing a worker pool, an engineer must map the causal dependency graph of the workload to see which subtasks can run concurrently and what evidence each downstream join requires. Those dependencies govern the coordination topology.
 
+::: {.quiz type="mcq" answer="D"}
+What does handing a subtask to a delegated worker add that a capable single controller does not already have?
+
+a. Concurrent searches and test runs launched in one trajectory
+b. Retrieval and compaction that keep the working context lean
+c. Sandboxed execution of tools under a scoped authority grant
+d. A child trajectory with its own context and lifecycle
+
+::: {.answer}
+Delegation creates a separately managed trajectory, which brings new boundaries to coordinate. Concurrent searches and tests are tempting because they look like teamwork, but one controller can already launch them inside its own trajectory.
+
+*Learning Objective*: Identify what delegation adds beyond a capable single controller
+:::
+:::
+
+::: {.quiz type="short"}
+Why can adding one more worker make a fixed task finish later, even when much of its work is parallel?
+
+::: {.answer}
+Each added worker saves less parallel time than the one before, but still adds coordination overhead. Once that added overhead exceeds the shrinking saving, elapsed time rises. Check that you compared the saving with the overhead.
+
+*Learning Objective*: Explain why coordination overhead limits the useful worker count
+:::
+:::
+
 ## Coordination Topologies {#sec-vol3-multiagent-topologies}
 
 In the authentication migration (`migration_task_01`), the interface worker and the caller worker can inspect the baseline snapshot (`repo_base_01`) in parallel, yet the caller's patch still depends on the interface definitions that its peer is actively modifying. Routing both workers through a single supervisor does not eliminate that underlying causal dependency. A runtime architecture that naively treats the supervisor's message-routing graph as the true dependency graph will prematurely accept and publish a caller patch built on stale interface assumptions.
@@ -476,6 +501,46 @@ Under either policy, an agentic restart must never continue from the failed work
 
 A coordination topology fixes how work, messages, and lifecycle ownership cross agent boundaries, yet routing, precedence, and supervision still leave the content of each handoff unspecified. Even in a well-formed graph, a worker dispatched with a loose prompt can read stale inputs, touch files outside its scope, or return a long narrative in place of verifiable evidence. Governing what crosses each boundary requires an explicit runtime contract on every handoff.
 
+::: {.quiz type="mcq" answer="B"}
+Two workers communicate only through a supervisor, but one worker's patch relies on the other's interface. Which structure records that reliance?
+
+a. The communication topology
+b. The dependency graph
+c. The supervision tree
+d. The shared blackboard
+
+::: {.answer}
+The dependency graph records which results must be ready before other work can safely proceed. The communication topology is tempting, but it shows only how messages travel, and routing through a supervisor does not remove the reliance.
+
+*Learning Objective*: Classify a relationship between workers by the structure that records it
+:::
+:::
+
+::: {.quiz type="mcq" answer="D"}
+A schedule already finishes in exactly the time of its critical path. Which change could make it finish sooner?
+
+a. Adding worker slots for tasks that are already ready
+b. Speeding up a task on a branch with slack
+c. Moving short tasks into slots that would sit idle
+d. Shortening a task shared by every longest dependency chain
+
+::: {.answer}
+The longest chain must run in sequence, so no schedule can finish sooner unless that chain gets shorter. Adding worker slots helps when ready tasks are waiting for capacity, but this schedule is limited by dependencies.
+
+*Learning Objective*: Choose a change that could shorten a dependency-limited schedule
+:::
+:::
+
+::: {.quiz type="short"}
+Each child is allotted less than its parent's remaining budget. Why must the runtime still reserve each child's maximum liability before starting it?
+
+::: {.answer}
+Siblings started together can each fit the remaining budget yet jointly exceed it. Reserving each maximum atomically makes the next admission see what is already committed. Check that you considered the siblings together.
+
+*Learning Objective*: Explain why spawning requires reservations before children start
+:::
+:::
+
 ## Typed Task Envelopes {#sec-vol3-multiagent-contracts}
 
 A message asking `worker_caller_01` to "update the callers" leaves key operational boundaries unspecified: the target interface version, the files permitted to change, the resource budget, and the acceptance criteria for completion. If the worker fills those gaps from its own interpretation of the prompt, that interpretation becomes the de facto contract. While a workflow dependency edge dictates when a child task may start, a typed action contract (principle \ref{pri-vol3-strict-action-abi}) must extend across the agent boundary to define what that child may read, modify, spend, and return, much as a typed remote procedure call fixes argument types, return values, and failure semantics before execution begins [@birrell1984rpc].
@@ -643,6 +708,31 @@ class RefPassing:
 :::
 
 Once execution concludes, the receipt hands the parent coordinator an isolated candidate, its base version, and runtime-recorded evidence. That check report certifies the candidate only against the snapshot the worker started from, however, not against changes that sibling workers have landed in the meantime. Integrating concurrent candidates without locking the repository across multi-turn trajectories requires a concurrency protocol at publication.
+
+::: {.quiz type="fill"}
+A task receipt keeps the worker's own claims separate from evidence fields that are filled in by the ____.
+
+::: {.answer}
+runtime. Evidence recorded outside the worker's control lets the parent check what happened without trusting the worker's account of it.
+
+*Learning Objective*: Identify who supplies the trusted evidence in a task receipt
+:::
+:::
+
+::: {.quiz type="mcq" answer="C"}
+A worker edits the budget reference in its own copy of the task envelope. What keeps it from gaining more budget?
+
+a. The return limits cap how many bytes the worker's receipt may hold
+b. The dispatch identifier ties the assignment to its durable intent record
+c. The runtime resolves the reservation from records outside the worker's control
+d. The grant reference restricts which caller files the worker may edit
+
+::: {.answer}
+Envelope fields point to authoritative records that the runtime resolves before dispatch, so editing a copy changes nothing. The grant reference is also enforced, but it limits what the worker may touch, not what it may spend.
+
+*Learning Objective*: Explain why a worker cannot widen its own envelope
+:::
+:::
 
 ## Optimistic Concurrency Control {#sec-vol3-multiagent-concurrency}
 
@@ -842,6 +932,26 @@ Checking lease validity inside the runtime before dispatching a command is not e
 :::
 
 Guarded publication serializes concurrent changes to shared state. OCC checks structural and dependency consistency but cannot establish semantic correctness. If multiple workers inherit the same flawed assumptions from a shared planner, each worker can satisfy every step of the guarded publication protocol and cleanly commit a flawed patch to the repository.
+
+::: {.quiz type="tf"}
+True or False: If two workers edit different files and their patches merge without conflict, the combined change is known to work.
+
+::: {.answer}
+False. A clean merge shows only that the edits did not collide as text. One patch may still rely on an interface the other changed.
+
+*Learning Objective*: Diagnose what a clean merge leaves unchecked
+:::
+:::
+
+::: {.quiz type="order"}
+Put the steps for integrating a worker's patch in order. (1) Check the exact candidate (2) Publish if the head is unchanged (3) Revalidate dependencies against the current head (4) Build the candidate
+
+::: {.answer}
+The correct order is: (3) Revalidate dependencies against the current head, (4) Build the candidate, (1) Check the exact candidate, (2) Publish if the head is unchanged. Stale work is caught before anything is built on it, and the checks cover the exact version to be published.
+
+*Learning Objective*: Order the steps of guarded publication
+:::
+:::
 
 ## Correlated Ensemble Failures {#sec-vol3-multiagent-consensus}
 
@@ -1082,6 +1192,31 @@ Consensus among worker agents does not confer authority to act. Reviewer agreeme
 :::
 
 Guarded integration checks prevent reviewer approval alone from authorizing publication, yet asynchronous workers continue consuming resources and submitting results while those checks and upstream plans evolve. Whenever an upstream orchestrator rejects an intermediate candidate patch, hits a deadline, or abandons a speculative branch, downstream worker agents may still have model calls, tool jobs, and candidate patches in flight. Keeping those trailing trajectories from publishing superseded work or leaking untracked charges requires runtime bounds on in-flight execution.
+
+::: {.quiz type="mcq" answer="C"}
+Why does a panel of reviewers built on the same model give less assurance than a panel with independent errors?
+
+a. Its members use more tokens than a single reviewer
+b. Its members lack the authority to publish approved changes
+c. Its members tend to be fooled by the same candidates
+d. Its members judge each candidate instead of running it
+
+::: {.answer}
+Voting helps when one reviewer's mistake is outvoted by others who avoid it. Shared blind spots make reviewers err together. Lacking authority to publish is also true, but it would apply equally to independent reviewers.
+
+*Learning Objective*: Explain why shared blind spots weaken majority review
+:::
+:::
+
+::: {.quiz type="short"}
+Some invalid candidates fool each similar reviewer more often than not. Why does adding such reviewers fail to drive majority false approval to zero?
+
+::: {.answer}
+On those candidates, each reviewer is more likely to approve than reject, so a larger panel makes a wrong majority more certain. Their share of invalid candidates remains as a floor. Check that you separated these candidates from easier ones.
+
+*Learning Objective*: Explain the error floor of a growing reviewer panel
+:::
+:::
 
 ## Bounding In-Flight Work {#sec-vol3-multiagent-backpressure}
 
@@ -1327,6 +1462,31 @@ Exhausting data credits, however, must never starve control-plane traffic. Signa
 
 Together, cancellation trees and credit windows bound the volume and financial exposure of in-flight work while keeping control paths responsive, and the credit window sets mean residence under the stated service rate. Neither control, however, decides which operations a child is allowed to propose while it runs or prevents descendants from widening permissions or double-spending a shared budget. Governing those boundaries across multiple hops requires an explicit authority and allowance model at each node.
 
+::: {.quiz type="mcq" answer="D"}
+A caller patch passes all its checks, but its parent task's cancellation commits before publication. What should the runtime do with the patch?
+
+a. Publish it because its required checks have already passed
+b. Publish it once the worker confirms it has stopped
+c. Hold it until the supervisor's other children have finished
+d. Reject it because its task is no longer eligible
+
+::: {.answer}
+Cancelling a parent removes its descendants' eligibility to publish, and the runtime rechecks eligibility at the moment of publication. Passing the checks speaks to the patch's quality, not to whether its task may still change shared state.
+
+*Learning Objective*: Predict how a parent's cancellation affects a child's finished result
+:::
+:::
+
+::: {.quiz type="short"}
+A fast worker produces patches faster than a reviewer can handle them. How does a credit window keep submitted patches from waiting ever longer?
+
+::: {.answer}
+The producer needs a credit to send a patch, and credits return only as patches are reviewed. Without one it pauses, so the queue stays bounded although the reviewer is no faster. Check that you said the producer pauses.
+
+*Learning Objective*: Explain how a credit window limits waiting between stages
+:::
+:::
+
 ## Capability Delegation {#sec-vol3-multiagent-authority}
 
 Suppose `worker_caller_01`, an agent authorized only to update selected caller functions, spawns a new child task to inspect upstream source code and designates the root orchestrator as that child's parent. If the runtime naively resolves authority from the client-supplied parent identifier, the inspection child inherits the root's global authority, including publication credentials intended exclusively for the release integration service. By resolving authority from a parent identifier the requester chose for itself, the delegation tree (the supervision tree's parent-child edges, along which grants now flow) manufactures a confused deputy (@sec-vol3-tool-calling-discovery-authority). Similarly, two sibling workers dispatched concurrently might both observe the parent's uncommitted budget before either issues an external call, overdrawing the task's shared financial or token allowance. Task cancellation exposes a matching temporal hazard: a descendant grant that was perfectly valid when minted must admit no further work once the runtime revokes an ancestor in its lineage.
@@ -1381,6 +1541,36 @@ Delegation changes where the request goes and what the recheck must cover. The w
 :::
 
 Delegation controls conserve authority and spending, distinguish cancellation from completed cleanup, and separate administrative approval from verified success. These safeguards make task decomposition governable. Whether splitting a task across multiple agents is actually useful, however, remains a separate empirical question, answerable only by measurement against a strong single-agent baseline.
+
+::: {.quiz type="mcq" answer="B"}
+A parent can share read access with several children. Why must its token allowance be divided among them instead?
+
+a. Children usually need fewer tokens than the parent needs to finish
+b. Tokens are used up by spending, while permissions are not
+c. Read access can be revoked later, while tokens cannot
+d. Token limits are set by the runtime, not the parent
+
+::: {.answer}
+Reading does not use up the right to read, but each token can be spent only once, so copying an allowance would let siblings overspend it. Children may well need fewer tokens, but that does not prevent double spending.
+
+*Learning Objective*: Compare how permissions and consumable budgets are delegated
+:::
+:::
+
+::: {.quiz type="mcq" answer="A"}
+An ancestor's generation counter advances. How does this block its descendants' new requests before those workers hear about it?
+
+a. Admission compares each grant's recorded generations with the current ones
+b. The runtime rewrites each descendant's grant with the new number
+c. The runtime stops every worker process in the affected subtree
+d. Each descendant's grant reaches its expiry time soon afterward
+
+::: {.answer}
+Each grant records its ancestors' generations, so one advance makes every descendant grant mismatch at its next admission check. Rewriting each grant is tempting, but avoiding that work is the benefit of checking lineage at admission.
+
+*Learning Objective*: Explain how lineage checks revoke a whole subtree
+:::
+:::
 
 ## Benchmarking Against a Single Agent {#sec-vol3-multiagent-evaluation}
 
@@ -1768,6 +1958,31 @@ Whichever configuration the matched trial favors, a single capable controller or
 ↪ Pricing delegation alongside deterministic code, fixed workflows, bounded loops, human fallback, and weight adaptation under one acceptance contract is developed in @sec-vol3-agent-economics-selection.
 :::
 
+::: {.quiz type="mcq" answer="A"}
+Which baseline gives a fair test of whether delegation itself helps?
+
+a. A single controller with the same tools, concurrency, and budget
+b. A single controller that runs its tools one at a time
+c. A single prompt to the same model without any tools
+d. A smaller fleet given the same tools and total budget
+
+::: {.answer}
+Matching tools, concurrency, and budget leaves the delegation design as the difference being tested. A controller that runs tools one at a time is handicapped, so the fleet would get credit for parallelism that one controller can also use.
+
+*Learning Objective*: Choose a fair baseline for evaluating delegation
+:::
+:::
+
+::: {.quiz type="fill"}
+If delegation multiplies the spend per attempt, the acceptance rate must rise by an even larger factor to lower the ____.
+
+::: {.answer}
+cost per accepted task. It divides spend by acceptance, so it falls only when acceptance grows proportionally more than spend.
+
+*Learning Objective*: Identify the measure that weighs added spend against added acceptance
+:::
+:::
+
 ## Fallacies and Pitfalls {#sec-vol3-multi-agent-fallacies}
 
 Every pitfall in this section comes from treating a delegation boundary as a guarantee that the runtime never actually enforced. Splitting work across agents does not by itself speed up completion, prevent semantic conflicts, decorrelate reviewer errors, or settle in-flight operations when a parent stops. Each of those assumptions carries a measurable cost in latency, token spend, or broken repository state.
@@ -1810,6 +2025,41 @@ A committed cancellation closes admission for new subtasks at every gateway that
 
 When workers finish independently and each has the same chance of meeting a fixed deadline, the probability that all finish on time falls exponentially with the number of workers. With an individual on-time probability of `{python} FanoutCompletion.admissible_pct_str` per worker, a fan-out of `{python} FanoutCompletion.workers_str` workers completes within the deadline only `{python} FanoutCompletion.all_pct_str` of the time, and barrier success falls below even odds once the fleet reaches `{python} FanoutCompletion.even_odds_workers_str` workers (@sec-vol3-multiagent-backpressure). If any `{python} FanoutCompletion.required_str` of the `{python} FanoutCompletion.workers_str` results suffice, the probability rises to `{python} FanoutCompletion.enough_pct_str`. If every result is necessary, the orchestrator can narrow the fan-out or improve each worker's chance of meeting the deadline.
 
+:::
+
+::: {.quiz type="tf"}
+True or False: If each of `{python} FanoutCompletion.workers_str` independent workers has a `{python} FanoutCompletion.admissible_pct_str` chance of finishing on time, all of them will probably finish on time.
+
+::: {.answer}
+False. All `{python} FanoutCompletion.workers_str` must be on time together. Each worker multiplies the joint chance by `{python} FanoutCompletion.admissible_pct_str`, which brings it below one half.
+
+*Learning Objective*: Predict how fan-out size affects meeting a deadline
+:::
+:::
+
+::: {.quiz type="mcq" answer="B"}
+A caller patch merges cleanly, and several similar reviewers approve it. What evidence should the runtime still require before publishing?
+
+a. Unanimous approval from a larger panel of similar reviewers
+b. A passing protected test of the exact combined candidate
+c. A second merge confirming that no edited lines conflict
+d. A detailed summary from the worker that wrote the patch
+
+::: {.answer}
+A protected test runs the caller against the interface it will actually meet, which neither merging nor voting does. A larger panel is tempting, but similar reviewers can share the same mistaken assumption about that interface.
+
+*Learning Objective*: Choose evidence that supports publishing a combined change
+:::
+:::
+
+::: {.quiz type="short"}
+A parent cancels a task and immediately releases its budget reservation. What can go wrong?
+
+::: {.answer}
+Work admitted earlier, such as a remote test job, can keep running and adding charges. With the reservation gone, those charges fall outside any budget and have no owner. Check that you separated cancellation from settlement.
+
+*Learning Objective*: Diagnose the harm of releasing reservations before work settles
+:::
 :::
 
 ## Summary {#sec-vol3-multi-agent-summary}

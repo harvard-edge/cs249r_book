@@ -135,6 +135,31 @@ The admission check governs what the runtime may do next. Every candidate operat
 
 A naive undo stack, such as a reversed list of tool invocations that maps server creation to server deletion, is too brittle to satisfy either the settlement rule or the admission check. In-flight operations fail asynchronously, remote endpoints drop responses, and partial writes leave external resources in states that cannot be resolved by replaying inverse functions with original arguments. Coordinating recovery under those two rules requires a durable record that tracks correlation identifiers, parent-child causal links, parameter snapshots, timeout thresholds, and settlement state across independent tool calls.
 
+::: {.quiz type="mcq" answer="B"}
+Evidence confirms that a test environment was released after a failed run. What did this compensation achieve?
+
+a. The environment's full state before provisioning has been restored
+b. The declared conditions, such as no active allocation, now hold
+c. The provisioning charges and logs have been removed from record
+d. The provisioning step and teardown have committed as one transaction
+
+::: {.answer}
+Compensation is a new forward operation that establishes acceptable conditions after an effect has committed. It does not restore the full earlier state, because charges, logs, and past network traffic remain.
+
+*Learning Objective*: Identify what a successful compensation does and does not restore
+:::
+:::
+
+::: {.quiz type="short"}
+Why can an agent runtime usually not wrap its external tool calls in one two-phase commit?
+
+::: {.answer}
+External services control their own commits and rarely offer a prepare phase. Even cooperating services would hold locks through slow model calls, tests, or human reviews, stalling other work. Check that the answer covers both missing cooperation and long-held locks.
+
+*Learning Objective*: Explain why two-phase commit does not fit agent tool workflows
+:::
+:::
+
 ## The Trajectory Saga Pattern {#sec-vol3-sagas-architecture}
 
 When the repair worker dispatches its request to provision the temporary test environment, the remote service may allocate the virtual machine and start billing even if a network partition drops the return acknowledgment before it reaches the runtime. That lost reply breaks the binary assumption of a classical database saga, which coordinates a long-lived transaction across independent services by assuming that each local step either commits cleanly or aborts cleanly and reports which one happened. In an agent trajectory, the runtime can be left with an active cleanup obligation for a remote resource whose endpoint-assigned identifier has not yet arrived. A record of completed steps alone would contain no entry for that outstanding obligation.
@@ -268,6 +293,31 @@ Compensation is registered before dispatch and settled by evidence afterward. Ea
 :::
 
 While semantic compensation systematically remediates partial effects, unwinding external work is not always the right response to a fault. When earlier steps have already built healthy, reusable state and a subsequent step fails before touching it, tearing those resources down wastes time and budget that a bounded in-place fix could preserve. Deciding whether to unwind or repair in place requires comparing the expected cost of forward correction against the expense of backward unwinding and rebuilding.
+
+::: {.quiz type="mcq" answer="D"}
+A worker crashes before the reply to its provisioning request arrives. What tells the replacement worker that cleanup may be owed?
+
+a. The environment identifier returned by the provisioning service
+b. A workspace snapshot restored from the last checkpoint
+c. An empty lookup for the environment at the service
+d. A cleanup template logged before the request was sent
+
+::: {.answer}
+Registering cleanup before dispatch leaves a durable obligation even when the reply is lost. The environment identifier cannot serve this purpose, because it is known only after evidence arrives and is bound to the template then.
+
+*Learning Objective*: Explain why cleanup is registered before the forward step is dispatched
+:::
+:::
+
+::: {.quiz type="short"}
+A test may still be running. Which cleanup can proceed now, releasing its environment or deleting a scratch folder it never used, and why?
+
+::: {.answer}
+Deleting the folder can proceed once it passes admission, because an unresolved step blocks only cleanups that depend on it. Releasing the environment must wait for the test to end. Check that the answer uses dependencies, not creation order.
+
+*Learning Objective*: Predict which cleanup operations an unresolved node blocks
+:::
+:::
 
 ## Forward Recovery {#sec-vol3-sagas-forward-vs-backward}
 
@@ -466,6 +516,46 @@ A disciplined recovery strategy evaluates evidence class first, verifies admissi
 :::
 
 The break-even analysis in @sec-vol3-failure-recovery-repair-vs-rebuild assumed that compensation remains an available fallback pathway throughout repair. Certain external commitments, however, irreversibly alter outside state, permanently foreclosing compensation and demanding different safety guarantees.
+
+::: {.quiz type="mcq" answer="B"}
+The runtime's own validator rejects a proposed test configuration. What does this establish that a timeout would not?
+
+a. A revised configuration will pass the next check
+b. The proposed action never reached the executor
+c. The endpoint can safely accept a repeated request
+d. The remaining budget covers another repair attempt
+
+::: {.answer}
+Local validation runs before anything is sent, so the action had no effect that a repair could duplicate. It does not show that a revised configuration will pass, so the revision still needs validation and admission.
+
+*Learning Objective*: Compare the evidence left by a local rejection and a timeout
+:::
+:::
+
+::: {.quiz type="order"}
+Put these recovery decision steps in order: (1) Rank the surviving actions by expected cost (2) Record the failure evidence (3) Remove actions that fail admission (4) Classify the outcome from the evidence
+
+::: {.answer}
+The correct order is: (2) Record the failure evidence, (4) Classify the outcome from the evidence, (3) Remove actions that fail admission, (1) Rank the surviving actions by expected cost. Evidence determines which actions exist, and admission removes those not permitted. Cost comes last because a cheap action may still be unsafe or unauthorized.
+
+*Learning Objective*: Order the checks used to choose a recovery action
+:::
+:::
+
+::: {.quiz type="mcq" answer="A"}
+Repair cost stays fixed while unwinding and rebuilding becomes cheaper. What happens to the success probability needed to justify repairing first?
+
+a. It rises, because a successful repair now saves less
+b. It falls, because a failed repair now costs less
+c. It stays fixed, because the repair cost has not changed
+d. It stays fixed, because past spending is a sunk cost
+
+::: {.answer}
+The threshold is repair cost divided by fallback cost, so a cheaper fallback raises it. A failed repair does cost less overall, but success also avoids less, and immediate fallback becomes more attractive.
+
+*Learning Objective*: Predict how fallback cost changes the repair break-even probability
+:::
+:::
 
 ## Irreversible Commitments {#sec-vol3-sagas-pivot}
 
@@ -675,6 +765,41 @@ When normal task execution ends, whether by completing its primary plan, hitting
 When automated finalization fails to establish the required postconditions, the runtime writes a complete handoff record to durable storage. This record captures all verified state changes, indeterminate external operations, active resource leases, unreleased reservations, and the next responsible owner. The runtime then initiates a formal, acknowledged handoff. When an on-call engineer acknowledges the escalation page, that response transfers operational custody of the incident but settles none of the underlying external operations, which stay open until correlated evidence establishes their outcomes.
 
 Commitment regions and finalization contracts bound what a trajectory can damage. They do not bound what it can waste. A repair loop whose every call is admissible can consume its budget without moving the task toward completion, and no error ever announces it.
+
+::: {.quiz type="fill"}
+The single irreversible step in a commitment region, after which the region's earlier state can no longer be restored, is the ____ action.
+
+::: {.answer}
+pivot. Compensable preparation comes before it, and follow-up duties that still need an owner come after it.
+
+*Learning Objective*: Identify the irreversible step that divides a commitment region
+:::
+:::
+
+::: {.quiz type="mcq" answer="A"}
+A plan publishes a package, checks its signature, and then notifies users. Which change most directly reduces expected irreversible loss?
+
+a. Check the signature before the package is published
+b. Register a cleanup step for the temporary files
+c. Stage the notification before the package is published
+d. Retry the notification until its delivery is confirmed
+
+::: {.answer}
+A check before publication can stop a defective package while nothing public exists. Staging the notification early is useful preparation, but it does not detect the defect, and published copies cannot be recalled.
+
+*Learning Objective*: Choose where to place a check around an irreversible step
+:::
+:::
+
+::: {.quiz type="short"}
+Why should the runtime fix deadlines and escalation targets before an irreversible commitment instead of waiting for a follow-up step to fail?
+
+::: {.answer}
+The commitment cannot be undone, and an outage may outlast the execution window. Limits and owners fixed in advance turn unfinished duties into a durable handoff, not endless retries. Check that the answer names a limit and an owner.
+
+*Learning Objective*: Explain why a finalization contract precedes an irreversible commitment
+:::
+:::
 
 ## Semantic Watchdogs {#sec-vol3-sagas-watchdogs}
 
@@ -891,6 +1016,36 @@ A watchdog turns fallible progress evidence into an enforced hold. Test both hal
 :::
 
 Progress signals and admission holds keep a single looping trajectory from burning through its allowance, because the runtime enforces stagnation bounds outside the model. Every watchdog signal, however, observes one trajectory in isolation. When an upstream database, package repository, or authentication service degrades across a cluster, thousands of trajectories that each stay within their individual turn budgets can still overload the shared dependency together.
+
+::: {.quiz type="mcq" answer="A"}
+Why does a heartbeat check miss an agent that alternates between two failing edits?
+
+a. Its calls keep succeeding, so it looks active and healthy
+b. Its keepalives stop whenever it waits for a tool
+c. Its total spending is still below the budget ceiling
+d. Its repeated state falls outside the retained history window
+
+::: {.answer}
+A heartbeat detects missing activity, while this agent is busy without making progress. The retained history window belongs to a semantic watchdog, which compares task state. A heartbeat does not examine task state at all.
+
+*Learning Objective*: Explain why process liveness does not show task progress
+:::
+:::
+
+::: {.quiz type="mcq" answer="C"}
+An agent cycles through distinct states, and the cycle is longer than the watchdog's retained digest window. What does the recurrence check report?
+
+a. A match after the first complete pass through the cycle
+b. A match once the grace period ends
+c. No match, however long the cycle continues
+d. No match until the cycle has run twice
+
+::: {.answer}
+By the time a state returns, its earlier digest has left the window, so nothing matches. Completing the first pass would reveal the cycle only if the window were long enough to retain that digest.
+
+*Learning Objective*: Predict how window size limits the cycles a watchdog detects
+:::
+:::
 
 ## Tool Circuit Breakers {#sec-vol3-sagas-containment}
 
@@ -1151,6 +1306,36 @@ Breakers, caps, and jitter each bound a different quantity. Name the quantity be
 
 Breakers, retry ownership, and bulkheads protect a shared dependency from the agents that use it. When the suspect component is a trajectory itself, the question changes from how much load to admit to what may proceed at all.
 
+::: {.quiz type="mcq" answer="D"}
+Calls to one stalled tool are filling the shared worker pool. Which control directly limits how many workers they can hold?
+
+a. Random jitter added to the delay before each retry
+b. A single owner for every retry of a call
+c. A generation counter on the breaker's probe requests
+d. A cap on concurrent calls to that dependency
+
+::: {.answer}
+This cap is a bulkhead, which keeps workers free for other tasks however long the stall lasts. Jitter spreads retry arrivals over time, but it sets no limit on how many workers are occupied.
+
+*Learning Objective*: Choose the control that bounds worker occupancy for one dependency
+:::
+:::
+
+::: {.quiz type="mcq" answer="B"}
+Which outcome should a circuit breaker count as a failure of the dependency?
+
+a. A schema error returned for badly formed arguments
+b. A connection dropped while the service handled a call
+c. A permission denial returned for an unauthorized request
+d. A proposal rejected by local validation before dispatch
+
+::: {.answer}
+A dropped connection suggests that the service could not handle work. A returned schema error shows that the endpoint responded to a bad request, so counting it could block healthy callers because of one faulty agent.
+
+*Learning Objective*: Classify call outcomes as dependency failures or caller errors
+:::
+:::
+
 ## Incident Containment {#sec-vol3-sagas-quarantine}
 
 Suppose the automated repair agent attempts to send private test fixture data through an external package-search tool. The disclosure guard rejects the invocation before dispatch and places the trajectory on hold, shifting the runtime's problem from protecting a failing dependency to protecting every downstream system, shared memory store, and artifact pipeline that the suspect trajectory has touched or might touch next. The immediate systems challenge is determining what may safely proceed while the control plane assesses the affected state.
@@ -1310,6 +1495,31 @@ Containment restricts future actions while preserving the historical record of p
 
 Each mechanism so far has answered one kind of failure in isolation. Real incidents arrive together, and the test of the design is whether state reconstruction, saga compensation, progress watchdogs, dependency controls, and containment compose into one protocol that can be audited and validated against injected faults.
 
+::: {.quiz type="mcq" answer="D"}
+An incident hold stops all model-directed work. How can registered cleanup still run safely?
+
+a. The model keeps its grant until the cleanup finishes
+b. Cleanup calls skip admission because they reduce exposure
+c. Restoring a checkpoint releases the external resources instead
+d. Trusted handlers run it under a separate, narrow grant
+
+::: {.answer}
+Cleanup was registered in advance, so the runtime can run it without consulting the suspect model. Skipping admission would be unsafe, because a cleanup call can still hit the wrong resource or break a dependency.
+
+*Learning Objective*: Explain how cleanup continues while a suspect model is held
+:::
+:::
+
+::: {.quiz type="short"}
+A guard blocks a forbidden call before dispatch and the trajectory is held. What does the block prove, and what remains open?
+
+::: {.answer}
+It proves only that the blocked call had no external effect. Operations sent earlier may still be running or unresolved, so they keep their owners until evidence settles them. Check that the answer separates the blocked call from earlier work.
+
+*Learning Objective*: Diagnose which obligations remain after a forbidden call is blocked
+:::
+:::
+
 ## Combining the Recovery Mechanisms {#sec-vol3-sagas-case-study}
 
 A single turbulent hour during an automated connection-pool repair can exercise every recovery mechanism introduced across this chapter. In rapid succession, a cloud environment provisioning reply drops over the network, the executing worker node crashes along with its ephemeral local storage, the integration testing service throttles under load, and a malformed or adversarial repository document steers the agent's next patch proposal. At each boundary the runtime establishes three facts: what durable evidence it holds, which state transition that evidence permits, and which unfulfilled obligations remain with an accountable owner.
@@ -1375,6 +1585,16 @@ A fair comparison of recovery policies requires the same benchmark tasks, inject
 ↪ Paired comparison of two systems on the same sampled tasks under matched criteria and allowances is developed in @sec-vol3-evaluation-paired.
 :::
 
+::: {.quiz type="short"}
+In a fault test, the task passes but its cloud environment is still running with no owner. Why would a single pass rate mislead here?
+
+::: {.answer}
+It would record success and hide the orphaned environment. Task completion and cleanup are different outcomes, so each needs its own measure, checked against the external service. Check that the answer separates finishing the task from settling its effects.
+
+*Learning Objective*: Explain why recovery tests report task and cleanup outcomes separately
+:::
+:::
+
 ## Fallacies and Pitfalls {#sec-vol3-failure-recovery-fallacies}
 
 Recovery errors in agentic architectures arise when engineers treat evidence gathered at one system boundary as an absolute guarantee about the state across another. Each of the following fallacies and pitfalls mistakes a local record, a timeout, or an intermediate guard for settled external reality.
@@ -1413,6 +1633,41 @@ While a cumulative financial ceiling caps catastrophic expenditure, an agent tra
 **Pitfall**: *Letting every layer retry on its own allowance.*
 
 When a client library, an API gateway, and a trajectory-level recovery orchestrator each independently permit `{python} RetryLayers.attempts_str` attempts, retries multiply across the system stack. A single failing logical operation can barrage downstream services with `{python} RetryLayers.downstream_str` requests instead of the intended `{python} RetryLayers.coordinated_str`, amplifying load precisely when an already degraded dependency is least able to absorb it. System designers must assign the retry allowance for each logical operation to a single authoritative owner that coordinates attempts across all `{python} RetryLayers.layers_str` layers (@sec-vol3-sagas-containment).
+:::
+
+::: {.quiz type="tf"}
+True or False: If every turn resends the full history plus a fixed addition, a loop's total input tokens grow linearly with its turns.
+
+::: {.answer}
+False. Each prompt is longer than the last, so the total grows quadratically. A budget ceiling stops the loop late; early detection avoids the costliest turns.
+
+*Learning Objective*: Predict how a loop's total input grows with its turns
+:::
+:::
+
+::: {.quiz type="mcq" answer="C"}
+A client library, gateway, and agent loop each retry a failing call on separate allowances. At most, how many attempts can reach the service?
+
+a. The sum of the layers' attempt allowances
+b. The largest attempt allowance among the layers
+c. The product of the layers' attempt allowances
+d. The attempt allowance of the layer nearest the service
+
+::: {.answer}
+Each attempt by an outer layer triggers a full set of attempts in the layer beneath it, so allowances multiply. Adding them misses this nesting. A single retry owner removes the multiplication.
+
+*Learning Objective*: Predict the load created by independent retry layers
+:::
+:::
+
+::: {.quiz type="tf"}
+True or False: After a package is published successfully, the runtime may close the cleanup record for a temporary environment whose release call timed out.
+
+::: {.answer}
+False. Publication says nothing about the environment, which may still be running. Its cleanup stays recorded and owned until evidence confirms the release.
+
+*Learning Objective*: Explain why cleanup duties survive a successful pivot
+:::
 :::
 
 ## Summary {#sec-vol3-sagas-summary}

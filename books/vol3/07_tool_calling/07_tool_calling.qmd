@@ -173,6 +173,26 @@ The runtime can also govern whether the model proposes an action. Using serving-
 
 Across single calls, concurrent batches, and forced selections, complete mediation keeps proposal, authorization, and observation distinct. Enforcing that separation in code requires a machine-checkable specification for each tool, separating what static schema checks can verify at the host from the preconditions that must hold when the effect executes.
 
+::: {.quiz type="order"}
+Order the runtime's stages for one permitted tool call, from the model's proposal to the next turn: (1) Dispatch with outcome tracking (2) Argument validation (3) Observation shaping (4) Policy authorization
+
+::: {.answer}
+The correct order is: (2) Argument validation, (4) Policy authorization, (1) Dispatch with outcome tracking, (3) Observation shaping. The runtime checks the call's structure and then its permission before anything runs. Only after dispatch is there a result to track, bound, and match to the call.
+
+*Learning Objective*: Order the runtime stages that mediate one tool call
+:::
+:::
+
+::: {.quiz type="short"}
+An agent has a file adapter that checks every path, plus an unrestricted shell. Why does the adapter no longer protect the files?
+
+::: {.answer}
+Protection requires every access to pass through the enforced checks. The shell reaches the same files without going through the adapter, so a proposed command can skip the path check. Check that you identified the route that bypasses mediation.
+
+*Learning Objective*: Explain why one unchecked route defeats complete mediation
+:::
+:::
+
 ## Tool Interface Schemas {#sec-vol3-tool-calling-schemas}
 
 When the repair agent finishes inspecting revision `r17` of `src/pool.py` and proposes a patch to produce `r18`, the host runtime must resolve four questions before modifying the workspace: which tool operation the model selected, what its arguments mean, whether the current task has the authority to apply the change, and whether `src/pool.py` still matches the revision `r17` on which the model based its proposal. A well-formed JSON payload satisfies syntax, but syntax alone cannot answer these operational questions.
@@ -264,6 +284,36 @@ Receiving a successful `r18` confirmation verifies that the file modification co
 When a structure, permission, or version check instead rejects a tool call and returns only `"Error: operation failed"`, the model guesses blindly on its next turn. If a permission denial dumps the host directory tree and environment variables to explain why a path was refused, the error message itself leaks unauthorized state. A rejection must therefore return a structured, bounded diagnostic that isolates the failure condition without leaking information beyond the task's authorized grants. A structural rejection should identify the missing `expected_version` property, and a concurrency conflict should state that revision `r17` has been superseded. Permission rejections, by contrast, must refuse access cleanly without exposing directory structures or path hints that an agent might probe. The runtime logs whether a rejection originated locally during client-side schema validation or remotely at the service endpoint, allowing downstream decision logic to distinguish between an unattempted proposal and a failed remote mutation. Clear, bounded diagnostics give the model the exact evidence needed to synthesize a valid revision, which must then traverse the same validation pipeline.
 
 The descriptor, its layered checks, and its bounded diagnostics together define one tool's contract. Every check so far, however, has assumed that the runtime already holds that contract and knows where the tool runs, leaving open both how the runtime discovers descriptors from external services and, separately, how many of them it stages on each turn (@sec-vol3-tool-calling-toolkit-design).
+
+::: {.quiz type="mcq" answer="B"}
+A proposed file edit passes schema validation. What has the runtime established about it?
+
+a. The task's grants cover the file being edited
+b. The required fields are present with the declared types
+c. The file still matches the version the model read
+d. The replacement text is a correct repair for the bug
+
+::: {.answer}
+A schema describes the structure of a request, so passing it settles only fields, types, and declared constraints. Whether the file still matches the version the model read depends on current state, which the arguments alone cannot show.
+
+*Learning Objective*: Identify what schema validation establishes about a proposed call
+:::
+:::
+
+::: {.quiz type="mcq" answer="A"}
+Another process may edit a file while the model writes its patch. Where must the version check happen to prevent a silent overwrite?
+
+a. In the endpoint, as one step with the write
+b. In the host, just before it dispatches the call
+c. In the model's context, when the file is read
+d. In a dry run, shortly before the live write
+
+::: {.answer}
+When the endpoint checks the version and writes atomically, no other writer can slip in between. A host check just before dispatch still leaves a gap in which the file can change before the write lands.
+
+*Learning Objective*: Choose where to enforce a precondition that depends on current state
+:::
+:::
 
 ## Interoperable Tool Discovery {#sec-vol3-tool-calling-mcp}
 
@@ -361,6 +411,31 @@ A repository server advertises a schema-valid `apply_patch` tool whose descripti
 :::
 
 Discovery establishes how to address an operation, and authorization determines whether a given task may attempt it. Neither mechanism, however, settles what happened when an authorized mutation loses its connection or times out before a reply arrives.
+
+::: {.quiz type="tf"}
+True or False: If an authenticated server describes its tool as approved for all workspaces, the runtime may allow its use in any workspace.
+
+::: {.answer}
+False. A description is untrusted input, even from a server with a verified identity. Permission comes from the task's grants, checked on every call.
+
+*Learning Objective*: Explain why a discovered tool description grants no permission
+:::
+:::
+
+::: {.quiz type="mcq" answer="C"}
+A task covers a public repository. Planted issue text steers the agent to a private repository its token also reaches. Which check refuses the read?
+
+a. Validating the call's arguments against the tool's schema
+b. Confirming that the user's token is valid and current
+c. Comparing the target repository with the task's grants
+d. Authenticating the server that lists the tool
+
+::: {.answer}
+The runtime becomes a confused deputy when it lends its broad authority to an attacker's request. Checking each target against the task's grants prevents this. Confirming the token would not help, because it is valid for both repositories.
+
+*Learning Objective*: Diagnose the missing check in a confused deputy attack
+:::
+:::
 
 ## Retrying Uncertain Actions {#sec-vol3-tool-calling-idempotency}
 
@@ -588,6 +663,41 @@ Under these conditions, the only sound engineering decision is to classify the a
 
 Whether an operation ends completed, pending, or permanently ambiguous, that disposition must reach the next model call as a concise, accurate observation, so the agent plans from what is known rather than from an invented outcome. Getting any result back into the model, even the unremarkable output of a test run that did finish, raises a resource problem of its own.
 
+::: {.quiz type="mcq" answer="C"}
+Each call below timed out, and no other process writes to its target. Which is safe to repeat without learning whether it ran?
+
+a. Append a line to a log file
+b. Restart a container on a staging server
+c. Set a configuration field to a fixed value
+d. Increase a stored counter by one
+
+::: {.answer}
+Setting a field to the same value again leaves the same state, so the operation is idempotent. Restarting a container may look equally harmless, but each execution is a new event that can interrupt healthy workers.
+
+*Learning Objective*: Classify operations by whether repeating them is safe
+:::
+:::
+
+::: {.quiz type="fill"}
+When the runtime retries an unanswered call for the same intended effect, it creates a new attempt ID but reuses the original ____.
+
+::: {.answer}
+operation ID. The unchanged ID lets an endpoint that deduplicates recognize the repeat and return the earlier result or a pending status.
+
+*Learning Objective*: Identify the identifier that stays fixed across retries
+:::
+:::
+
+::: {.quiz type="short"}
+After a restart request times out, a probe shows the container unchanged. Why could sending another restart still cause a duplicate?
+
+::: {.answer}
+The probe shows only the present state. The original request may still be delayed or running, so it can take effect after the new one does. Check that you separated "not yet observed" from "cannot still happen."
+
+*Learning Objective*: Predict how a delayed attempt can duplicate an effect
+:::
+:::
+
 ## Tool Output Truncation {#sec-vol3-tool-calling-streaming}
 
 When the repair agent runs a test suite, the child process can exit with a definitive status code yet write a log far too large to fit within the next model request. Conversely, a remote network operation can time out with an uncertain execution state while its local connection layer still captures diagnostic output that explains the stall. The runtime must therefore keep two return-path decisions separate, recording what is known about the execution outcome and selecting which slice of output enters the prompt, rather than collapsing both into a single success or failure string.
@@ -777,6 +887,31 @@ A **stateless cursor**\index{Stateless cursor!definition} avoids that server-sid
 
 Bounded capture and disciplined staging keep tool output within its memory and context budgets without deadlocking the child. Fitting the bytes into a budget, however, says nothing about whether they faithfully represent what the program displayed or what the process actually did. A terminal log can be garbled by its own redraws, and a clean-looking log can come from a run that checked nothing.
 
+::: {.quiz type="mcq" answer="A"}
+Why is a head-and-tail excerpt of a long test log usually more useful than an opening excerpt of the same size?
+
+a. Failures and summary verdicts usually appear near the end
+b. Commands and compiler flags usually appear near the start
+c. The middle of a log rarely contains useful warnings
+d. The last lines of a log usually take fewer tokens
+
+::: {.answer}
+Test tools tend to print assertion failures and final verdicts last, so keeping the tail preserves the evidence needed for a repair. Commands and flags do appear near the start, but an opening excerpt already keeps them.
+
+*Learning Objective*: Explain why bounded observations keep the end of a log
+:::
+:::
+
+::: {.quiz type="short"}
+An agent receives a shortened log that shows no error. Why should the observation state what was omitted and whether it can be retrieved?
+
+::: {.answer}
+Without the notice, the agent could mistake a missing error for no error. Knowing whether the rest is stored tells it whether to request a slice or rerun a narrower test. Check that you covered both facts.
+
+*Learning Objective*: Explain how an omission notice guides the next action
+:::
+:::
+
 ## Terminal Output Normalization {#sec-vol3-tool-calling-observation-parsing}
 
 When a command-line tool executes interactively, it redraws progress indicators with carriage returns and styles diagnostics with terminal escape sequences. Captured directly at the byte level, standard output does not represent the clean visual layout a human engineer sees on a terminal screen. Wherever possible, tool adapters should invoke command-line utilities in noninteractive or batch modes (for example, `--batch` or `--no-color`), or ideally request structured machine-readable outputs such as JSON or JUnit XML. Structured reports provide discrete test identifiers, execution timings, and explicit assertions, eliminating the brittle heuristics required to parse colored progress logs. Even so, structured formatting is a transport convention; receiving a syntactically valid JSON payload does not guarantee that the tool performed all required checks or that its outputs can be trusted without schema validation and memory bounds.
@@ -849,6 +984,16 @@ Each block in @lst-vol3-observation-sanitization answers a separate question so 
 :::
 
 Synchronous tool execution assumes the adapter can resolve process status, normalize terminal streams, and package evidence within the span of a single model turn. When operations run longer than conversational deadlines allow, asynchronous dispatch extends this same return-path contract to running jobs, tracking process lifecycles and staging bounded observations without mistaking dispatch for completion.
+
+::: {.quiz type="tf"}
+True or False: Deleting the carriage returns from captured terminal output leaves the same text that an operator would have seen on the screen.
+
+::: {.answer}
+False. A carriage return moves the cursor back so new text overwrites old text. Deleting it joins both, producing a line that never appeared.
+
+*Learning Objective*: Predict the effect of stripping control characters from terminal output
+:::
+:::
 
 ## Asynchronous Tool Dispatch {#sec-vol3-tool-calling-async}
 
@@ -1041,6 +1186,36 @@ Even when process termination is confirmed, stopping an execution does not roll 
 
 An asynchronous interface thus carries the tool contract across time. It acknowledges queued work without stalling the trajectory, keeps resource limits and supervision in force while the model waits, returns bounded observations, and never reports a requested state as a confirmed one. Every mechanism so far has treated one tool at a time and taken that tool's presence for granted. The remaining decisions concern the whole set: which tools the model sees on a given turn, and how much work each one performs.
 
+::: {.quiz type="mcq" answer="D"}
+An agent submits a long test suite to a background executor, which immediately returns a job handle. What does that reply establish?
+
+a. The test process has started running
+b. The tests have finished without failures
+c. The same job can be resubmitted safely
+d. The executor has queued the work
+
+::: {.answer}
+An immediate handle acknowledges that the work was accepted and names it for later status checks. The test process may not have started, because an accepted job can still be waiting in the queue.
+
+*Learning Objective*: Identify what an asynchronous acknowledgment confirms
+:::
+:::
+
+::: {.quiz type="mcq" answer="C"}
+A background job was running at the last check, but the executor cannot be reached now. Which status should the runtime report?
+
+a. Job failed, executor not responding
+b. Still running, no failure reported
+c. Last observed running, current status unavailable
+d. Job canceled, executor out of reach
+
+::: {.answer}
+The runtime should report its last evidence and admit that the present state is unknown. Reporting failure confuses an unreachable executor with a failed job and could make the agent roll back a patch while its tests still run.
+
+*Learning Objective*: Choose an accurate status for a job that cannot be reached
+:::
+:::
+
 ## Designing the Active Toolkit {#sec-vol3-tool-calling-toolkit-design}
 
 Across the `src/pool.py` repair, the agent has needed to inspect source files, apply candidate patches, run test suites, and read diagnostics, and how the runtime packages those capabilities into a toolkit can fail at either extreme. If each tool exposes too little functionality per invocation, the model must coordinate low-level state across dozens of turns. If the runtime instead exposes an unconstrained catalog, the context window fills with irrelevant tool schemas that consume input capacity and bloat prefill latency on every turn, and each extra descriptor is one more candidate the model must rule out. Whether those candidates lower selection accuracy for a given model and catalog is an empirical question that catalog evaluation (@sec-vol3-tool-calling-catalog-evaluation) measures rather than assumes. The goal of toolkit design is to expose operations so that the model can choose an appropriate next step without carrying unnecessary definitions or managing avoidable intermediate state.
@@ -1230,6 +1405,31 @@ Because a recovered selection error costs extra inference turns and latency wher
 
 A well-designed active catalog matches its contracts to the workload and keeps execution costs and failure modes visible. Designers use these cost and reliability metrics to evaluate static staging, on-demand selection, task-level abstractions, and expressive command runners. The trade-offs grow sharpest when the only available interface is a graphical display.
 
+::: {.quiz type="mcq" answer="A"}
+On-demand staging shrinks the prompt by showing the model only selected tools. What new risk does it introduce?
+
+a. Omitting a descriptor that the next step needs
+b. Granting a tool more authority than the task has
+c. Carrying unused descriptors on every model call
+d. Making the model manage file handles and cursors
+
+::: {.answer}
+A selector can leave out a needed tool, and the agent then spends extra turns finding it. Carrying unused descriptors on every call is the cost of static staging, which on-demand selection is meant to reduce.
+
+*Learning Objective*: Compare the risks of on-demand and static tool staging
+:::
+:::
+
+::: {.quiz type="short"}
+Why is a single patch tool usually better for a small edit than separate open, seek, write, and close tools?
+
+::: {.answer}
+Separate tools cost a model call each and make the model track the handle, cursor, and cleanup. The patch tool handles that work inside one call. Check that you named both extra calls and extra state.
+
+*Learning Objective*: Explain how a deep tool interface reduces model work
+:::
+:::
+
 ## Computer Use Through Graphical Interfaces {#sec-vol3-tool-calling-visual-actuation}
 
 Consider the staging-container restart scenario when an administrative web dashboard provides no programmatic API. A **computer-use tool**\index{Computer-use tool!definition} bridges this interface gap by rendering visual screenshots to the model and translating model-generated targets into synthetic mouse clicks, keystrokes, or scrolling gestures, the low-level input space pioneered in early web-agent research [@shi2017world]. Operating on raw pixels does not relax system invariants. While the model proposes an interaction based on an observed frame, the execution runtime retains responsibility for validating arguments, enforcing authorization, dispatching OS events, and interpreting observations. A coordinate within display boundaries merely confirms that an event can reach the window manager, offering no assurance about the state mutation that the event will trigger.
@@ -1271,6 +1471,21 @@ A dashboard changes after the model observes a staging restart dialog. The adapt
 
 Visual actuation replaces server-enforced resource identifiers and atomic preconditions with screen coordinates and pixel frames, requiring affine coordinate mappings, pre-dispatch focus checks, and hierarchical frame budgets to bound risk and token cost. Even without endpoint atomicity, the runtime must keep separate what the model proposed, what the interface accepted, and what the environment actually did.
 
+::: {.quiz type="mcq" answer="D"}
+Just before a click is sent, the adapter finds that a different dialog now covers the chosen coordinates. What should it do?
+
+a. Send the click, since the coordinates remain valid
+b. Move the click to the nearest matching button
+c. Send the click, then check the resulting screen
+d. Abort the click and request a fresh screenshot
+
+::: {.answer}
+The proposal was based on a dialog that is no longer in front, so its precondition is stale. Valid coordinates show only that a click can land there, not that it will reach the intended resource.
+
+*Learning Objective*: Choose a safe response when a click target changes
+:::
+:::
+
 ## Fallacies and Pitfalls {#sec-vol3-tool-calling-fallacies}
 
 The tool boundary fails when evidence about one stage is treated as a guarantee about another. These misconceptions recur across structured, terminal, and visual interfaces.
@@ -1309,6 +1524,46 @@ Descriptors add up, and they recur on every call. In napkin math \ref{nbk-07-mem
 **Pitfall**: *Letting the model poll a long-running job.*
 
 Each "still running" answer is a full model call. In napkin math \ref{nbk-07-token-cost-and-inference-overhead}, a `{python} PollingBudget.job_s_str` job checked every `{python} PollingBudget.interval_s_str` costs `{python} PollingBudget.pending_calls_str` extra model calls and `{python} PollingBudget.extra_cost_usd_str` in tokens that change no decision. Runtime polling or a completion notification detects the change without inference and wakes the model only when the result can alter the next action (@sec-vol3-tool-calling-async-resumption).
+:::
+
+::: {.quiz type="mcq" answer="B"}
+A test runner itself exits normally with status zero, yet none of the patched code was tested. Which event could explain this?
+
+a. The runner was killed by a signal before finishing
+b. The runner found no tests that matched its filter
+c. The log was shortened before it reached the model
+d. The runner sent its test results to standard error
+
+::: {.answer}
+Exit status follows the program's own convention, and a runner with nothing to run can still end normally. A shortened log changes what the model sees, not which tests ran.
+
+*Learning Objective*: Diagnose a clean exit status that proves too little
+:::
+:::
+
+::: {.quiz type="mcq" answer="B"}
+A request to append a log entry times out. What would keep an authorized retry from adding a second entry?
+
+a. A probe showing that the log has not changed yet
+b. An endpoint that still deduplicates by the reused operation ID
+c. A longer wait before the retry is sent
+d. A fresh operation ID created for the retry
+
+::: {.answer}
+Appending adds an entry on every execution, so the endpoint must recognize the retry as the same operation. An unchanged log is tempting evidence, but the original request may still arrive and append its entry later.
+
+*Learning Objective*: Choose the safeguard that prevents a retry from duplicating an effect
+:::
+:::
+
+::: {.quiz type="short"}
+Why should the runtime, rather than the model, check whether a long-running job has finished?
+
+::: {.answer}
+Each check by the model is a full inference call that usually changes no decision. The runtime can poll or receive a notification without inference, then wake the model when a result matters. Check that you compared inference costs.
+
+*Learning Objective*: Compare model polling with runtime detection of job completion
+:::
 :::
 
 ## Summary {#sec-vol3-tool-calling-summary}

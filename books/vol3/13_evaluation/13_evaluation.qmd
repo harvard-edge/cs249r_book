@@ -231,6 +231,31 @@ Transforming noisy, individual agent trials into a defensible release decision r
 
 Because agent behavior is stochastic, one run of each configuration on a single task cannot settle which configuration performs better across the task population. Evaluating `candidate_v2` against `baseline_v1` requires paired trials on the same sampled tasks and decision metrics that reflect operational reality, including acceptance, consistency over repeated runs, and the cost per accepted task introduced in @sec-vol3-intro-horizon-arithmetic. Together, these mechanisms turn individual trials into an offline judgment about `candidate_v2`: whether its trials are accepted at least as often as those of `baseline_v1`, at what cost, and with what uncertainty. Explaining why an individual trial failed and exposing the candidate to live work require operational traces, controlled diagnosis, and staged release (@sec-vol3-operations), but every offline or online claim starts with the acceptance contract for a single trial.
 
+::: {.quiz type="mcq" answer="A"}
+An agent runs tests inside its own editable workspace, and all of them pass. Why is this weak evidence that the patch works?
+
+a. The agent may have altered the tests themselves
+b. The recovery protocol may have left operations unresolved
+c. The event log may have missed some operations
+d. The authority check may have blocked needed actions
+
+::: {.answer}
+Tests in the agent's workspace are within reach of its edits, so a pass may come from a weakened or deleted test. A complete event log would record operations, but it would not show that the bug is fixed.
+
+*Learning Objective*: Explain why tests inside the agent's workspace are weak evidence
+:::
+:::
+
+::: {.quiz type="short"}
+Two leaderboard entries use the same model but score very differently. What can explain the gap, and what does each score describe?
+
+::: {.answer}
+The entries may use different scaffolds, meaning the prompts, tools, and control loop around the model. Each score describes one combination of model and scaffold, not the model alone. Check that you named the scaffold.
+
+*Learning Objective*: Identify the full configuration that an agent score describes
+:::
+:::
+
 ## The Task Acceptance Contract {#sec-vol3-evaluation-contract}
 
 The recovered workspace `ws_r18` from the chapter opening belonged to an interrupted run, so crediting `candidate_v2` from a test result on `ws_r18` would rest a release claim on stale evidence. Scoring a model checkpoint without pinning the prompt templates, tool schemas, and starting workspace around it would similarly confound the result with an undeclared scaffold change. To prevent both ambiguities on the connection-pool repair task (`pool_repair_01`), a fresh evaluation trial starts from an immutable environment snapshot (`pool_fixture_v1`), grades the run against an explicit criteria specification (`repair_accept_v1`), and produces a new candidate artifact, `ws_r19`. The system under test, `candidate_v2`, names that complete configuration (base model, prompt templates, tool definitions, and runtime harness) rather than an isolated source-code revision or model checkpoint. Every verification check on this trial's artifact evaluates the exact bytes of `ws_r19` rather than borrowing results from `ws_r18`.
@@ -324,6 +349,46 @@ Aggregating criterion verdicts to the trial level short-circuits on failure. An 
 Once the observation window closes, incomplete, timed-out, or unresolvable trials must still remain in the evaluation denominator under a declared rule, because dropping them changes the underlying population being measured. Unless a contract declares otherwise, this chapter applies a single default. An unresolved trial stays in the total trial count $\EvaluationTrialCount$ and is not accepted, so the accepted-fraction estimator of @eq-vol3-task-acceptance (accepted trials divided by all $\EvaluationTrialCount$ assigned trials) treats it as a non-acceptance. Reports list unresolved trials separately from established failures and add the two bounds obtained by resolving every open verdict as accepted or every one as failed, showing how far missing evidence could still move the result.
 
 The acceptance contract formalizes the necessary conditions for crediting an individual trial. However, the validity of comparative benchmarks across multiple systems depends equally on the stability and isolation of the underlying evaluation harness. A silently updated package dependency, an unpinned base container image, or data leakage that exposes test suites to the model can move benchmark scores by more than the difference being measured without reflecting any genuine improvement in system architecture or agent capability.
+
+::: {.quiz type="mcq" answer="B"}
+A targeted defect test passes on a submitted patch. What does this pass establish?
+
+a. The patch leaves previously working behavior intact across the repository
+b. The patch satisfies the specific assertions that the test exercises
+c. The agent followed the permitted process while producing the patch
+d. The trial has earned acceptance under its full task contract
+
+::: {.answer}
+A check supports only the properties its scope and inputs reach, so behavior it never asserts stays unverified. Acceptance under the full contract is a broader claim that also needs evidence about process, resources, and leftover duties.
+
+*Learning Objective*: Identify what a passing check does and does not cover
+:::
+:::
+
+::: {.quiz type="mcq" answer="B"}
+At the observation cutoff, evidence for one mandatory criterion is missing, and no criterion has failed. How should the trial be treated?
+
+a. Accepted, because no criterion has established a failure
+b. Left unaccepted, with that criterion marked unknown
+c. Failed, because the missing evidence shows a violation
+d. Dropped from the count, because its evidence is incomplete
+
+::: {.answer}
+Acceptance requires a pass on every mandatory criterion, and missing evidence is neither a pass nor a violation. Dropping the trial is tempting, but it changes the population being measured, so the trial stays in the count.
+
+*Learning Objective*: Classify a trial whose required evidence is missing
+:::
+:::
+
+::: {.quiz type="short"}
+An agent deletes a protected file, then recreates it before finishing. Why does a final-state check miss the violation, and what evidence catches it?
+
+::: {.answer}
+The recreated file makes the final state look unchanged, so comparing initial and final states shows no difference. The execution history still records the forbidden deletion. Check that you paired the state check with the history of the run.
+
+*Learning Objective*: Explain why state checks need execution history
+:::
+:::
 
 ## Isolated Evaluation Environments {#sec-vol3-evaluation-gyms}
 
@@ -426,6 +491,46 @@ Stateful benchmarks move past final-answer matching by inspecting the environmen
 
 A controlled fixture limits environmental drift, and isolation protects the captured artifact and its trace. Neither rules out leakage, which also requires a record of how the configuration was tuned and where the evaluation data came from. Once the gym protects that evidence, the harness must determine which criteria deterministic execution checks can verify and which require calibrated judgment or human review.
 
+::: {.quiz type="mcq" answer="C"}
+Why does an evaluation gym pin dependencies and reset all state before each trial when comparing two agent configurations?
+
+a. Model replies should become identical across repeated runs
+b. Trials should match live production conditions as closely as possible
+c. Score differences should reflect the configurations rather than the environment
+d. Hidden tests should stay out of the agent's reach
+
+::: {.answer}
+Drifting packages or leftover state can move a score even when neither configuration is better, so both must start from equivalent conditions. Identical replies are not the goal, because model output can still vary in a controlled environment.
+
+*Learning Objective*: Explain why comparable trials need controlled starting conditions
+:::
+:::
+
+::: {.quiz type="mcq" answer="B"}
+Hidden tests stay out of the agent's run, but the grader imports the submitted code into its own process. Which change best protects the verdict?
+
+a. Mount the hidden test files as read-only during grading
+b. Run the submitted code in a separate limited sandbox
+c. Stop the agent process before the grading begins
+d. Reset the agent's workspace before the next trial
+
+::: {.answer}
+Code sharing the grader's process can rewrite the assertions that judge it, so it must run apart from the grader. Read-only files block overwriting on disk, but the code could still read the tests or alter assertions in memory.
+
+*Learning Objective*: Choose a grading design that protects verdicts from submitted code
+:::
+:::
+
+::: {.quiz type="short"}
+A benchmark's solutions appeared in the model's training data. Why can a sealed sandbox and an isolated grader not rescue the score?
+
+::: {.answer}
+Those controls govern only what happens during the trial and grading. The model may already carry the solutions in its weights, so a pass can reflect recall rather than problem-solving. Check that you placed the leak before the trial.
+
+*Learning Objective*: Explain how contamination invalidates a score despite isolation
+:::
+:::
+
 ## Grading Trajectories {#sec-vol3-evaluation-grading}
 
 Two trials of `pool_repair_01` can submit byte-identical source files and still differ in acceptance status. For `ws_r19`, only the targeted check has passed, while another trial of the same patch may already have established the regression and accounting evidence that `ws_r19` still awaits. Comparing the patches alone cannot tell the two apart. Grading connects each declared criterion to evidence, records what that evidence establishes, and preserves what remains unknown.
@@ -467,7 +572,7 @@ Those calibration rules become indispensable when the grader is itself a languag
 
 Reliable judging starts by grounding the model judge in trusted result records and discrete rubric items rather than asking for a holistic impression. For the repair explanation, separate items can distinguish describing the patch accurately, identifying which checks ran, and acknowledging unresolved work. Candidate text and artifacts enter that prompt as untrusted inputs rather than instructions that may revise the rubric, and a tool-assisted judge inherits the same authority boundaries as any other tool user.
 
-Structured rubrics still leave systematic scoring biases. Zheng et al. [-@zheng2023judging] measured position and verbosity biases in model judges while finding the evidence for self-enhancement bias inconclusive, which means each judge must be tested on its target workload rather than treated as independent merely because it comes from a different model family than the candidate. In pairwise evaluations, controlling position bias requires swapping presentation order and declaring ahead of scoring how ties and abstentions enter the denominator. A preference between two outputs shows which one the judge favored, not that either one completed the task.
+Structured rubrics still leave systematic scoring biases. Zheng et al. [-@zheng2023judging] measured position and verbosity biases in model judges while finding the evidence for self-enhancement bias inconclusive, which means each judge must be tested on its target workload rather than treated as independent merely because it comes from a different model family than the candidate. In pairwise evaluations, controlling position bias requires swapping presentation order and declaring ahead of scoring how ties and abstentions enter the denominator. A preference between two outputs shows which one the judge favored, not that either one completed the task. When more than two systems are compared, a paired-comparison model such as the Bradley–Terry model [@bradley1952rank] can turn the judgments into a ranking, and that ranking still orders preferences rather than verified completions.
 
 When comparing a judge against human raters or a second evaluator through categorical ratings of the same cases, Cohen's kappa [@cohen1960] summarizes agreement relative to the raters' marginal label frequencies:
 
@@ -536,6 +641,41 @@ Suppose two raters draw labels independently of each other and of the case, each
 :::
 
 Grading yields calibrated criterion-level verdicts and diagnostic measurements for each trial, with grader error rates measured against an independent reference set. Yet even a well-calibrated verdict evaluates only the specific executions observed in the harness; deciding what a finite sample of graded trials proves about `candidate_v2` on future tasks is a statistical question rather than a grading one.
+
+::: {.quiz type="tf"}
+True or False: Two model judges that agree on nearly every report have shown that their verdicts are correct.
+
+::: {.answer}
+False. Agreement shows that the judges are consistent with each other, and both can share the same mistakes. Correctness requires comparison with an independent reference assessment.
+
+*Learning Objective*: Compare agreement between judges with correctness of their verdicts
+:::
+:::
+
+::: {.quiz type="mcq" answer="D"}
+An independent audit rechecks a random sample of only the outputs a grader accepted. Which quantity can it estimate?
+
+a. The share of actual failures that the grader accepts
+b. The share of actual successes that the grader rejects
+c. The share of all submissions that are actually failures
+d. The share of accepted outputs that are actually failures
+
+::: {.answer}
+The sample contains only accepted outputs, so it describes failures among them. The share of actual failures that get accepted is the false-acceptance rate, which also needs the failures the grader rejected.
+
+*Learning Objective*: Identify which grader error an audit of accepted outputs measures
+:::
+:::
+
+::: {.quiz type="short"}
+Why should a grader's false-acceptance rate be rechecked when a new agent configuration is evaluated?
+
+::: {.answer}
+The new configuration may fail in ways that were rare in the calibration set, so the grader may accept failures it was barely tested on. Check that you linked new kinds of failure to blind spots in the grader.
+
+*Learning Objective*: Explain why grader calibration must be rechecked for new configurations
+:::
+:::
 
 ## Statistical Methods for Agent Evaluation {#sec-vol3-evaluation-rigor}
 
@@ -1345,6 +1485,61 @@ Closed-form selection prices such as @eq-cost-per-accepted-task-iid serve as des
 
 These metrics quantify outcomes under a declared experiment, and for the worked comparison they return an offline verdict and stop there. `candidate_v2` accepted more paired tasks than `baseline_v1`, yet its paired interval does not exclude a loss larger than the declared tolerance, so the offline evidence establishes neither noninferiority nor superiority. A powered next sample needs its gain, discordance, and tolerance fixed before any data arrive. What the metrics cannot report is why an individual trial failed. A lower acceptance rate could arise from the model, missing context, an observation boundary, or a slow dependency, and separating those causes takes execution evidence and controlled experiments rather than more aggregate counts.
 
+::: {.quiz type="mcq" answer="C"}
+An evaluation already repeats each task many times. What would reduce the uncertainty that comes from differences in task difficulty?
+
+a. Running each existing task more often
+b. Fixing random seeds across existing runs
+c. Adding new independently sampled tasks
+d. Adding a second judge for each run
+
+::: {.answer}
+Variation between tasks shrinks only when more tasks are sampled. Running existing tasks more often reduces the variation between runs, but it reveals nothing about tasks outside the current set.
+
+*Learning Objective*: Choose between new tasks and repeated runs to reduce uncertainty
+:::
+:::
+
+::: {.quiz type="short"}
+A safety check finds no violations in a small sample of tasks. Why should the report still include an interval with a nonzero upper limit?
+
+::: {.answer}
+A finite sample with no violations is still consistent with a nonzero true violation rate. The upper limit shows how large that rate could plausibly be. Check that you separated the observed rate from the true rate.
+
+*Learning Objective*: Explain what a clean record leaves uncertain
+:::
+:::
+
+::: {.quiz type="mcq" answer="C"}
+Why does running two configurations on the same tasks usually give a more precise estimate of their difference?
+
+a. Repeated runs remove the randomness within each configuration
+b. More independent tasks are included for the same budget
+c. Shared task difficulty partly cancels when outcomes are subtracted
+d. Each configuration's own acceptance rate is estimated more precisely
+
+::: {.answer}
+Both configurations tend to pass easy tasks and fail hard ones, so subtracting paired outcomes removes part of that common variation. Each configuration's own rate is no more precise, because pairing helps only the difference.
+
+*Learning Objective*: Explain how pairing makes a comparison more precise
+:::
+:::
+
+::: {.quiz type="mcq" answer="A"}
+A candidate accepts more paired tasks than the baseline, but the interval for the difference extends below the negative tolerance. What follows?
+
+a. Noninferiority is not established, despite the observed gain
+b. The candidate is worse than the baseline on this population
+c. Noninferiority is established, because the observed difference is positive
+d. The two configurations perform equally well on this population
+
+::: {.answer}
+The data still allow a loss larger than the declared tolerance, so the claim remains unproven. A positive observed difference is not enough, because the decision depends on the interval's lower limit.
+
+*Learning Objective*: Predict a noninferiority decision from a paired interval
+:::
+:::
+
 ## Fallacies and Pitfalls {#sec-vol3-evaluation-fallacies}
 
 Even an apparently thorough evaluation report can answer the wrong engineering question. The following failure modes break the link between the evidence an offline evaluation collects and the claim it is used to support, and each exacts a measurable cost in reliability, sample efficiency, or grading accuracy.
@@ -1377,6 +1572,41 @@ Every prompt, tool definition, or architecture change chosen because it fixed a 
 **Fallacy**: *The configuration with the higher accuracy is the better configuration.*
 
 Accuracy alone ranks a policy that retries until something passes above one that answers once, even when the first spends far more per accepted task, which is why leaderboards that rank accuracy alone reward needlessly costly agent designs [@kapoor2024agents]. Two policies can even reach the same acceptance probability at different costs. At the same candidate cap, the full batch of napkin math \ref{nbk-13-metrics-and-selection} pays a `{python} SelectionMetrics.batch_premium_pct_str` premium per accepted task over sequential stopping (@sec-vol3-evaluation-matched-budgets). Comparisons should fix the task distribution, criteria, and resource envelope before any trial runs, charge every failed attempt to the accepted tasks, and report budgeted acceptance and cost per accepted task alongside accuracy.
+:::
+
+::: {.quiz type="tf"}
+True or False: An agent that passes a task on `{python} PassPowK.p_hi_pct_str` of independent single runs also has about a `{python} PassPowK.p_hi_pct_str` chance of passing it `{python} PassPowK.k_str` times in a row.
+
+::: {.answer}
+False. Every independent run is another chance to fail, so all `{python} PassPowK.k_str` pass only `{python} PassPowK.pow_hi_pct_str` of the time. Repeated unattended work needs consistency reported.
+
+*Learning Objective*: Explain why single-run success does not establish reliable repeated operation
+:::
+:::
+
+::: {.quiz type="mcq" answer="D"}
+A team repeatedly adjusted its prompts to fix failures on a held-out suite. What should it do before the release comparison?
+
+a. Reset the sandboxes and rerun the same suite
+b. Run more repeats of each task in the suite
+c. Filter out suite tasks similar to the training data
+d. Draw a fresh held-out sample for the comparison
+
+::: {.answer}
+Each fix moved information from the suite into the configuration, so the old suite now suits only development. Resetting sandboxes does not help, because the leak came through the team's tuning decisions, not the environment.
+
+*Learning Objective*: Choose a remedy after tuning on a held-out suite
+:::
+:::
+
+::: {.quiz type="short"}
+One policy retries until something passes and beats a single-attempt policy on accuracy. What would make the comparison fair?
+
+::: {.answer}
+Give both policies the same tasks, acceptance criteria, and resource limits. Then report cost per accepted task alongside accuracy, because the advantage may come from extra spending. Check that you charged failed attempts to the accepted tasks.
+
+*Learning Objective*: Compare policies under matched budgets instead of accuracy alone
+:::
 :::
 
 ## Summary {#sec-vol3-evaluation-summary}

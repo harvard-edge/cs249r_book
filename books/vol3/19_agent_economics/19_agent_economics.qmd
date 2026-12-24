@@ -482,6 +482,31 @@ The cohort identity for cost per accepted task holds for any quantity the accoun
 
 Decomposing the dollar account into its cost terms shows where an optimization can act before anyone pays for it. Which term dominates varies across workloads, as @sec-vol3-agent-economics-synthesis shows across all four lighthouses, and for the repair agent the inference bill turns out not to be the largest term. Even so, the levers the runtime controls most directly act on what each turn pays to carry context and how many attempts a task buys, so pricing those two choices comes first.
 
+::: {.quiz type="mcq" answer="D"}
+An agent retries one ticket and ends up with several acceptable patches. How should cohort cost per accepted task treat them?
+
+a. Charge every attempt and count each acceptable patch
+b. Charge only the successful attempts and count one task
+c. Charge only the first successful attempt and count one task
+d. Charge every attempt and count one accepted task
+
+::: {.answer}
+Everything spent on the ticket belongs in the numerator, while the denominator counts distinct accepted tasks. Counting each acceptable patch would make retries look like extra delivered work, although only one ticket was resolved.
+
+*Learning Objective*: Identify what enters the numerator and denominator of cohort cost
+:::
+:::
+
+::: {.quiz type="short"}
+Why can a model with cheaper tokens raise the cost per accepted task even when each of its attempts costs less?
+
+::: {.answer}
+Acceptance can fall by more than attempt cost does, so each accepted task carries more rejected attempts. Sandbox, tool, and checking charges get no token discount. Check that you linked lower acceptance to more rejected work per accepted task.
+
+*Learning Objective*: Explain how lower acceptance can outweigh a token discount
+:::
+:::
+
 ## Context Reuse and Retry Budgets {#sec-vol3-agent-economics-caching}
 
 Across the turns of a repair, the same prompt prefix recurs call after call. Context engineering arranges the request so that the stable part comes first, and the serving system keeps the key-value (KV) attention state of that prefix so the next call need not recompute it. Reuse lowers cost, but it is not free, and it competes with two other purchases the runtime can make: compacting the context, which shortens the prompt but discards reusable state, and buying more attempts, which raises coverage but multiplies the bill. Each must be priced under the same acceptance contract before the runtime can tell which one lowers the cost per accepted task.
@@ -723,6 +748,46 @@ In production workloads, task difficulty varies across inputs (@sec-vol3-test-ti
 
 Generating extra candidate solutions also introduces verification risk. As analyzed in @sec-vol3-test-time-compute-selection-costs, repeated sampling raises the chance of a false acceptance, where a flawed candidate satisfies test assertions without truly solving the underlying task. Passing an automated check provides domain-specific verification evidence rather than an absolute guarantee of correctness. Together, prefix caching, context compaction, and retry policies determine which computations the runtime pays for. Their effect on end-to-end latency depends on where those computations fall on the critical path.
 
+::: {.quiz type="mcq" answer="B"}
+Cached input is discounted but not free. Under ideal prefix reuse, what happens to the quadratic growth in an append-only trajectory's input bill?
+
+a. It becomes linear because only new tokens are billed
+b. It remains but is charged at the cached rate
+c. It remains at the fresh rate until the context is compacted
+d. It disappears once the initial prompt has been cached
+
+::: {.answer}
+Every call still sends the whole history, and the reused part is billed at the lower cached rate. Only the fresh tokens grow linearly, so billing new tokens alone would leave out the repeated cached reads.
+
+*Learning Objective*: Explain what prefix caching changes in a growing input bill
+:::
+:::
+
+::: {.quiz type="mcq" answer="C"}
+Compaction leaves the remaining turns, added tokens, and reply lengths unchanged. Why can doing it late in a trajectory still raise the token bill?
+
+a. The summary may drop a constraint the task still needs
+b. Later calls can no longer reuse any cached prefix
+c. Too few calls remain to recover the upfront cost
+d. The summary must be billed as fresh input on every call
+
+::: {.answer}
+Compaction pays upfront to generate the summary and send the new prompt fresh, then saves a little on each later call. Prefix reuse is not lost for good, because it resumes from the compacted prompt.
+
+*Learning Objective*: Predict when compaction fails to pay back
+:::
+:::
+
+::: {.quiz type="short"}
+Attempts are independent, with fixed cost and acceptance probability. How should a team choose between sequential cheap retries and one stronger call on cost alone?
+
+::: {.answer}
+Divide each configuration's attempt cost by its acceptance probability and choose the lower result. The division charges failed attempts to the accepted ones. Check that you combined cost with acceptance instead of comparing attempt prices alone.
+
+*Learning Objective*: Compare cheap retries with a stronger model on accepted cost
+:::
+:::
+
 ## Critical-Path Latency {#sec-vol3-agent-economics-criticalpath}
 
 Accelerating a model call rarely yields a proportional reduction in end-to-end task time. In realistic agent workflows, container provisioning, repository setup, test suite execution, tool I/O, and consensus validation often dominate total elapsed time. Evaluating an acceleration technique therefore requires an end-to-end view. It must measure how much wall-clock time the proposed change strips from the critical path to a declared endpoint, what compute and memory resources it consumes, and whether the accelerated execution preserves the required acceptance evidence. Tracing exposes where time actually goes, while economic accounting determines whether accelerating that specific span is worth the operational cost.
@@ -963,6 +1028,31 @@ Before routing calls across models, check the account and the clock.
 - [ ] **Compaction payback**: With `{python} PrefixCacheCost.before_str` calls left in napkin math \ref{nbk-vol3-compaction-crossing}, should the runtime compact for price alone? What else could justify compacting anyway?
 - [ ] **Critical-path estimate**: Model calls take `{python} CriticalPath.fraction_pct_str` of the serial episode. Before reading the table again, estimate the largest whole-episode speedup any model acceleration can buy, and decide whether halving the test interval would beat it.
 
+:::
+
+::: {.quiz type="mcq" answer="C"}
+In a fully serial trajectory, what sets the largest overall speedup that faster model calls could ever provide?
+
+a. The acceleration factor of the new serving hardware
+b. The number of model calls in the trajectory
+c. The share of time spent outside model calls
+d. The number of output tokens in each call
+
+::: {.answer}
+Even instant model calls leave tests, sandbox work, and other steps untouched, so that remaining time caps the gain. A larger hardware acceleration factor only moves the trajectory closer to the cap.
+
+*Learning Objective*: Identify what limits the payoff of faster inference
+:::
+:::
+
+::: {.quiz type="tf"}
+True or False: Speculative decoding speeds up generation whenever the target model accepts some of the draft tokens.
+
+::: {.answer}
+False. Drafting takes time too. If too few draft tokens are accepted to repay that time, generation runs slower than ordinary decoding.
+
+*Learning Objective*: Predict when speculative decoding slows generation
+:::
 :::
 
 ## Model Cascades and Routing {#sec-vol3-agent-economics-cascades}
@@ -1278,6 +1368,31 @@ $$
 For direct routing, this decision rule compares two complete end-to-end policies before execution begins. After an initial cheap attempt fails, however, the router compares the remaining escalation policy against stopping or invoking human fallback, treating already incurred spend as a sunk cost. A cheap-then-frontier policy carries its own reach-weighted cost and compound duration, not merely the cheap model's nominal price. In all cases, the decision rule must operate inside remaining budget, deadline, and operational authority limits; positive expected value never licenses spending past a hard limit or substitutes for explicit authorization.
 
 System load further reshapes this comparison. Waiting for an overloaded model tier consumes wall-clock time and holds open active execution environments, such as containerized sandboxes. When the queue for an inexpensive tier backs up, routing a task directly to an idle frontier model can yield lower total cost and lower wall-clock latency, even at a higher nominal inference price. Production routers must therefore incorporate real-time queue depths and resource contention metrics into their execution-cost and completion-time estimates, linking dispatch decisions directly to underlying queueing and service capacity models.
+
+::: {.quiz type="mcq" answer="D"}
+What mainly makes a model cascade cheaper than sending every task directly to a frontier model?
+
+a. Rejected cheap attempts add nothing to the bill
+b. Cheap tiers face a looser acceptance contract
+c. The final tier needs no assessment gate
+d. Many tasks are accepted at the cheap tiers
+
+::: {.answer}
+Each early exit avoids a costly frontier call, and enough of them repay the lower-tier charges. Rejected cheap attempts are not free, since every tier a task reaches charges for its generation and its gate.
+
+*Learning Objective*: Identify the source of a cascade's savings
+:::
+:::
+
+::: {.quiz type="short"}
+Why should a cascade planner not use the frontier model's full-workload acceptance rate for the cascade's final tier?
+
+::: {.answer}
+The final tier sees only tasks that earlier tiers failed, and these tend to be harder than the full workload. Its rate must be measured on those tasks. Check that you described how earlier tiers filter the work.
+
+*Learning Objective*: Explain why later tiers need conditional acceptance rates
+:::
+:::
 
 ## Capacity Planning for Trajectories {#sec-vol3-agent-economics-capacity}
 
@@ -1714,6 +1829,41 @@ Before bounding what an individual trajectory may spend, evaluate the platform c
 
 Capacity planning sizes the collective infrastructure required to sustain admitted workload streams. It says nothing about how much any one trajectory, or the tree of children it delegates to, may spend. That bound needs a different mechanism, a budget account that admits and settles every charge atomically.
 
+::: {.quiz type="mcq" answer="B"}
+A prompt change lowers acceptance, but the goodput target and calls per trajectory stay fixed. What happens to load on the model workers?
+
+a. It falls because rejected trajectories produce no useful output
+b. It rises because more trajectories must be admitted
+c. It stays the same because the goodput target is fixed
+d. It stays the same because rejections affect only cost
+
+::: {.answer}
+Fewer admitted trajectories end in acceptance, so the platform must admit more to deliver the same accepted work, and each one makes model calls. A fixed goodput target fixes the output, not the work needed to reach it.
+
+*Learning Objective*: Predict how falling acceptance changes offered load
+:::
+:::
+
+::: {.quiz type="short"}
+Why is running a shared model pool near saturation especially costly for an agent that makes many serial calls?
+
+::: {.answer}
+Mean queue wait climbs steeply near saturation, and a serial agent pays it on every call while its sandbox stays held. Check that you linked the steep rise in waiting to its repetition across calls.
+
+*Learning Objective*: Explain how queueing delay accumulates across serial calls
+:::
+:::
+
+::: {.quiz type="short"}
+An API lowers its effective token price but still charges more than dedicated capacity's variable cost. Does break-even utilization rise or fall, and why?
+
+::: {.answer}
+It rises. Each token served on dedicated capacity now saves less, so more tokens are needed to recover the fixed hourly cost. Check that you linked the smaller saving per token to the fixed cost.
+
+*Learning Objective*: Predict how a cheaper API shifts break-even utilization
+:::
+:::
+
 ## Spending Governance {#sec-vol3-agent-economics-governance}
 
 When a coordinator admits concurrent sub-agents or child tasks, simple balance checks collapse under race conditions. If two children inspect the remaining free balance simultaneously before either records a reservation, both admission checks succeed, yet their combined liability immediately breaches the authorized task budget. Task cancellation introduces a second concurrency bug: returning a stopped child's allocation to the free pool while its remote service call remains billable allows another worker to spend funds that are already committed to third-party infrastructure. The harness already solved this for one trajectory. Its bounded-liability admission reserves an operation's maximum charge before dispatch and releases it only at settlement (@sec-vol3-agent-harness-reservation-settlement). Trajectory-level encapsulation (principle \ref{pri-vol3-trajectory-encapsulation}) requires the same invariant to hold when the allowance is split across children, and to stay conserved across concurrent dispatch, node crashes, and late settlement.
@@ -1891,6 +2041,31 @@ When an agent enters a non-converging loop, evidenced by repeated execution fail
 :::
 
 Budget reservations, idempotent settlement, and sliding-window admission limits turn spending governance from after-the-fact telemetry into an enforceable bound on cost and residual liability under declared pricing and failure models. Enforcing a ceiling, however, decides only what a design is permitted to spend, not whether that design earns its cost in accepted work.
+
+::: {.quiz type="fill"}
+In a conserved budget account, the allocation always equals settled charges plus reserved funds plus the ____ balance.
+
+::: {.answer}
+Free. New work can draw only on this balance, because settled money is spent and reserved money backs outstanding obligations.
+
+*Learning Objective*: Identify the parts of a conserved budget account
+:::
+:::
+
+::: {.quiz type="mcq" answer="C"}
+Why can a burn-rate alarm on settled charges fail to keep spending under a rate limit?
+
+a. It counts delegated funds in both parent and child
+b. It measures spending over a trailing time window
+c. It reacts only after the money is spent
+d. It blocks the calls needed to finish cleanup
+
+::: {.answer}
+Bills can arrive late, so expensive calls may already be running when the alarm sounds. An admission limit checks charge bounds before dispatch. The trailing window is not the flaw, since admission limits use one too.
+
+*Learning Objective*: Compare spending alarms with admission limits
+:::
+:::
 
 ## Cost Comparison of Agent Architectures {#sec-vol3-agent-economics-selection}
 
@@ -2176,6 +2351,31 @@ The upfront engineering investment entails `{python} WeightBreakEven.c_data_str`
 :::
 
 An adaptation is therefore priced like any other architecture change on the task account, with its one-time engineering cost spread over the volume it serves and its operating saving conditional on unchanged acceptance. The dependency-upgrade and code-review comparisons each priced candidate designs for a single focused task; stepping back to diverse production workloads shows how the same account behaves when different cost terms dominate the numerator.
+
+::: {.quiz type="mcq" answer="B"}
+Tickets that automation rejects go to engineers. Which measure should a team use to find the least costly design overall?
+
+a. Automated spend per ticket that automation accepts
+b. Combined spend per ticket resolved by either route
+c. Automated spend per incoming ticket, including all checks
+d. Engineer spend per ticket that automation rejects
+
+::: {.answer}
+Rejected tickets trigger costly engineer work, so the account must include both routes and everything they resolve. Automated spend per automated acceptance hides that labor and can favor a cheap design that rejects many tickets.
+
+*Learning Objective*: Choose a cost measure that includes human fallback
+:::
+:::
+
+::: {.quiz type="tf"}
+True or False: With a fixed saving per task, higher monthly volume lowers the number of tasks needed to repay an adaptation investment.
+
+::: {.answer}
+False. That number depends only on the investment and the saving per task. Higher volume just reaches it sooner.
+
+*Learning Objective*: Predict how task volume affects adaptation payback
+:::
+:::
 
 ## Cost per Accepted Task by Archetype {#sec-vol3-agent-economics-synthesis}
 
@@ -2516,6 +2716,21 @@ Each archetype exposes a different limiting constraint. Token expenditure domina
 
 The same accounting boundary that ranks candidate designs offline must govern live production reporting, keeping aborted and canceled attempts, idle headroom in shared pools, human review and escalation labor under the contract, and unresolved liabilities at the cutoff on the bill. Keeping that boundary fixed lets a team tell when its architectural ranking has changed. Whenever a provider cuts model prices, a product release shifts incoming task difficulty, or an updated safety policy alters approval steps, the matched comparison must be rerun, and a design that looks cheaper on paper should advance to production only after its sandboxes, test runners, and reviewer pools pass realistic peak admission rates.
 
+::: {.quiz type="mcq" answer="A"}
+Which agent would save the largest share of its cost per accepted task if token prices were halved?
+
+a. A research agent running many searches through parallel sub-agents
+b. A repair agent holding a sandbox across many turns
+c. A remediation agent needing engineer approval for each production change
+d. A support agent handing its failed sessions to human staff
+
+::: {.answer}
+Parallel sub-agents multiply token use, so model charges dominate its bill and a token discount reaches most of it. The repair agent's long trajectory uses many tokens too, but holding its sandbox and tools costs more.
+
+*Learning Objective*: Identify the workload whose cost responds most to token prices
+:::
+:::
+
 ## Fallacies and Pitfalls {#sec-vol3-agent-economics-fallacies}
 
 An economic evaluation can be mathematically precise yet misleading if it tracks the wrong unit of work or quietly shifts the standard of acceptance. In agent systems, these errors typically occur when localized metrics, such as a model's raw token tariff, an isolated inference speedup, or a child agent's premature stopping condition, substitute for the end-to-end cost of completed, accepted tasks.
@@ -2627,6 +2842,46 @@ In distributed multi-agent systems, local process termination does not guarantee
 
 In napkin math \ref{nbk-18-hierarchical-multi-agent-budget-allocation-and}, releasing funds immediately upon local termination appears to free `{python} BudgetAccount.fuzz_apparent_free_usd_str`, whereas only `{python} BudgetAccount.fuzz_free_at_stop_usd_str` is truly uncommitted. When an in-flight tool run posts a late charge of `{python} BudgetAccount.late_charge_usd_str`, it can draw on funds promised to a sibling task if the coordinator has reassigned the released balance. Budget coordinators must therefore hold a stopped child's whole allocation until its outstanding work settles and its account closes. Reliable governance depends on atomic budget reservations and idempotent settlement, which prevent concurrent sibling agents from double-spending unsettled allowances. Retrospective spend alerts cannot prevent these overages (@sec-vol3-agent-economics-governance).
 
+:::
+
+::: {.quiz type="mcq" answer="A"}
+A cascade's cheap first tier starts accepting defective patches. Which cost is missing from the cascade's execution bill?
+
+a. The later cost of repairing accepted defects
+b. The gate charge for each accepted patch
+c. The generation cost of the cheap tier
+d. The cost of escalating the rejected patches
+
+::: {.answer}
+A false accept looks like a cheap success, but the harm appears after the task leaves the cascade and can erase the savings. Escalating rejected patches is already on the bill, because every reached tier is charged.
+
+*Learning Objective*: Diagnose the hidden cost of false accepts in a cascade
+:::
+:::
+
+::: {.quiz type="mcq" answer="A"}
+Prefix caching sharply cuts a long append-only trajectory's token bill. Why can cached reads still make up much of what remains?
+
+a. The low rate applies to a huge token volume
+b. The newest tokens are billed at the fresh rate
+c. The lost prefix must be sent fresh after eviction
+d. The generated replies are billed at the output rate
+
+::: {.answer}
+The discount shrinks the price of each reread token, but every turn rereads a longer history, so the volume keeps climbing. Newest tokens do cost more each, yet each is billed fresh only once.
+
+*Learning Objective*: Explain how a large caching discount leaves cached reads prominent
+:::
+:::
+
+::: {.quiz type="short"}
+A parent gives a canceled child's leftover budget to a sibling while a remote bill is pending. Why can a spending alarm not prevent this?
+
+::: {.answer}
+The alarm sees only settled charges. The sibling can receive the funds before the remote bill appears, so the alarm stays quiet when the money is promised twice. Check that you placed the reassignment before the bill.
+
+*Learning Objective*: Explain why alarms miss budget promised twice after a cancellation
+:::
 :::
 
 ## Summary {#sec-vol3-agent-economics-summary}

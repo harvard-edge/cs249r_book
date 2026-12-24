@@ -314,6 +314,46 @@ In Panel B of @fig-vol3-overlapping-trace-intervals, a timed-out client span lea
 
 Distributed trajectory tracing provides the causal record needed to diagnose why an agent succeeded, failed, or stalled, but capturing that detail costs CPU time, network bandwidth, and persistent storage. In a high-throughput evaluation harness or a production fleet, preserving every token, tool payload, and internal span across thousands of trials is rarely feasible. Engineers must therefore decide not only what to measure but also which capture and retention policies will preserve critical failure evidence without overwhelming the telemetry infrastructure.
 
+::: {.quiz type="mcq" answer="B"}
+Why is a diagnostic trace an unsafe source for rebuilding an agent's state after a worker crash?
+
+a. Its spans may come from hosts with unsynchronized clocks
+b. Its pipeline may legitimately sample, truncate, or drop spans
+c. Its spans may overlap when tool calls run concurrently
+d. Its identifiers grant no authority to run tool calls
+
+::: {.answer}
+Tracing pipelines may shed detail under load, so needed state can be missing. The durable log must keep every acknowledged transition. Unsynchronized clocks complicate timing analysis, but they do not explain why recovery state could be absent.
+
+*Learning Objective*: Explain why diagnostic traces cannot replace the durable recovery log
+:::
+:::
+
+::: {.quiz type="fill"}
+A trace identifier lets services correlate work on the same task, but a worker must not treat it as ____ to act.
+
+::: {.answer}
+authorization. The identifier only links related records. The runtime host must still check permissions and admit each operation.
+
+*Learning Objective*: Identify what a propagated trace identifier does not provide
+:::
+:::
+
+::: {.quiz type="mcq" answer="A"}
+Synthesis waits for two checks that start together. If the slower one is sped up to finish first, how much elapsed time is saved?
+
+a. The original duration gap between the checks
+b. The full reduction in the slower check's duration
+c. The original duration of the faster check
+d. The new duration gap between the checks
+
+::: {.answer}
+Synthesis waits for the last check to finish. Once the sped-up check finishes first, the other check sets the wait. Counting the full reduction overstates the savings because time cut beyond the original gap shortens nothing.
+
+*Learning Objective*: Predict elapsed savings from speeding up one concurrent branch
+:::
+:::
+
 ## Trace Retention and Privacy {#sec-vol3-evaluation-budgets}
 
 If a delayed regression suite for the trial that produced `ws_r19` fails hours after execution concludes, engineers may need the trial's trace to diagnose the failure. By then, the trial's runtime process has terminated and its model and tool spans have closed, so what engineers can learn from the trace depends on what the telemetry system chose to keep. Retention policy must therefore wait on final task verdicts rather than process exit codes or span completion markers, while bounding both storage volume and the sensitive data that retained payloads expose.
@@ -539,6 +579,41 @@ Supporting exact replay under that trade-off requires isolating raw execution pa
 
 Storage budgets determine which runtime observations survive, while privacy policies govern which preserved artifacts an investigator may legally inspect. Every postmortem analysis and regression benchmark operates within the boundary those two constraints set.
 
+::: {.quiz type="fill"}
+Waiting for evidence such as a failed acceptance check before deciding whether to keep a trace is called ____ sampling.
+
+::: {.answer}
+tail. Deciding late lets the system favor failed runs, while head sampling chooses before outcomes are known and easily misses rare failures.
+
+*Learning Objective*: Identify the sampling method that uses outcomes to select traces
+:::
+:::
+
+::: {.quiz type="mcq" answer="D"}
+What keeps pass rates trustworthy when the traces of timed-out trials are lost?
+
+a. A random control sample of ordinary accepted trials
+b. A tail sampler that gives failed trials priority
+c. A staging buffer that holds traces until verdicts
+d. An unsampled accounting record of every admitted trial
+
+::: {.answer}
+Every admitted trial stays in the denominator even when its diagnostic detail disappears. Giving failed trials priority helps diagnosis, but the resulting collection overrepresents failures and can still lose traces, so it cannot supply the population rate.
+
+*Learning Objective*: Choose the record that supports unbiased pass rates
+:::
+:::
+
+::: {.quiz type="short"}
+A trace keeps a redacted tool result and a digest of the original, which has expired. Why is exact replay no longer possible?
+
+::: {.answer}
+Redaction changed the input the model saw, and a digest can verify the original bytes but cannot recreate them. A rerun therefore tests a different input. Check that you separated verifying bytes from recovering them.
+
+*Learning Objective*: Explain how redaction and expiry limit exact replay
+:::
+:::
+
 ## Incident Postmortems {#sec-vol3-evaluation-postmortems}
 
 When verdict-aware retention preserves that failed diagnostic trial of `candidate_v2` on the connection-pool repair (@sec-vol3-operations-introduction), the retained trace shows the search response ending in the middle of a source excerpt with no truncation notice, even though the bounded-observation contract requires one, followed by a model response that proposes replacing a file outside the permitted repair scope. The runtime rejects that proposal before dispatch. While the execution trace pinpoints where the observation was cut short and where the runtime blocked the illegal operation, it cannot reveal whether a complete observation would have produced an accepted repair. An incident postmortem[^fn-blameless-postmortem-evaluation] connects such telemetry to a testable explanation and a scoped corrective change.
@@ -696,6 +771,31 @@ Use the repair experiment to distinguish a localized defect from a release claim
 :::
 
 An incident postmortem finishes its job once it isolates the contributing defects, captures a reproducible regression fixture, and verifies the targeted fix at both the boundary and task levels. A single repaired fixture still leaves open how to test and promote the revised configuration safely toward live traffic.
+
+::: {.quiz type="mcq" answer="D"}
+A search result was silently truncated, and the model then proposed an out-of-scope edit. What tests whether the truncation contributed?
+
+a. Asking the model to explain its proposal afterward
+b. Comparing the raw tool output with the delivered excerpt
+c. Confirming that the runtime refused the proposed edit
+d. Rerunning from the saved state with the interface revised
+
+::: {.answer}
+Changing the interface while holding other conditions fixed shows whether outcomes change. Comparing the raw output with the excerpt confirms the truncation defect, but it cannot show how the model would have acted with a better observation.
+
+*Learning Objective*: Choose an intervention that tests a suspected contributing cause
+:::
+:::
+
+::: {.quiz type="short"}
+An engineer adds a truncation notice and pagination together, and accepted repairs rise. Why does this not show which change helped?
+
+::: {.answer}
+Both changes varied at once, so either one or their interaction could explain the gain. Separate conditions should vary each change while the model, starting state, and acceptance criteria stay fixed. Check that you named the confounded changes.
+
+*Learning Objective*: Diagnose confounding in an experiment with bundled changes
+:::
+:::
 
 ## Staged Releases {#sec-vol3-evaluation-releases}
 
@@ -1029,6 +1129,41 @@ Over an elapsed observation interval of length $\ObservationIntervalLength$, rel
 
 The paired comparison, diagnostic experiment, and sequential monitor answer different questions and cannot substitute for one another. A coherent release record brings them together with their fixtures, limits, and residual obligations so that the resulting decision can be inspected.
 
+::: {.quiz type="order"}
+In what order should a candidate pass through these release steps? (1) Shadow execution on copied inputs (2) Wider release (3) Offline paired comparison (4) Bounded canary on live tasks
+
+::: {.answer}
+The correct order is: (3) Offline paired comparison, (1) Shadow execution on copied inputs, (4) Bounded canary on live tasks, (2) Wider release. Exposure grows only after earlier evidence supports it. Shadow execution reveals behavior changes without assigning live tasks, while a canary shows the consequences of real actions on a limited share.
+
+*Learning Objective*: Order release stages by increasing live exposure
+:::
+:::
+
+::: {.quiz type="mcq" answer="A"}
+A team shrinks a canary's traffic share, while task outcomes keep the same distribution. How does this mainly affect the sequential monitor?
+
+a. It takes longer to collect the labels it needs
+b. It needs fewer labeled tasks to reach a decision
+c. It needs more labeled tasks to reach a decision
+d. It raises more false alarms while labels are arriving
+
+::: {.answer}
+The gap between the hypotheses and the error targets set the expected label count, while the traffic share sets how quickly labels arrive. Needing fewer labels is tempting, but less traffic does not make each label more informative.
+
+*Learning Objective*: Predict how canary allocation affects time to a decision
+:::
+:::
+
+::: {.quiz type="short"}
+Why should the verified dispatch of a forbidden tool call stop a canary immediately instead of waiting for the sequential monitor?
+
+::: {.answer}
+The monitor needs many labels to separate a regression from chance. A verified breach is already definite, and waiting lets it repeat, so a hard tripwire stops new admission. Check that you contrasted gradual evidence with a confirmed breach.
+
+*Learning Objective*: Compare hard tripwires with sequential statistical monitoring
+:::
+:::
+
 ## The Release Decision {#sec-vol3-evaluation-synthesis}
 
 ```{python}
@@ -1170,6 +1305,41 @@ Under the conjunctive promotion rule of @eq-vol3-eval-release-gate, the error be
 
 An agent evaluation pipeline exists to produce an auditable decision, recorded immutably, that identifies the exact configuration under test, establishes what the empirical evidence proves, authorizes the next operational step, and transparently logs every duty that remains open. Skipping any link in that chain turns an operational measurement into a misleading release signal.
 
+::: {.quiz type="tf"}
+True or False: Under a conjunctive release gate, strong goodput and no observed violations can make up for an inconclusive paired acceptance result.
+
+::: {.answer}
+False. Every criterion must be satisfied separately. Strength on one cannot offset missing evidence on another, so the candidate is held.
+
+*Learning Objective*: Predict a conjunctive gate's result when one criterion is inconclusive
+:::
+:::
+
+::: {.quiz type="mcq" answer="C"}
+Tests show that an admission check refuses out-of-scope writes. What must a safety case also assume to claim the agent cannot make such writes?
+
+a. The model seldom proposes writes outside its permitted scope
+b. The candidate completes tasks as reliably as the baseline
+c. Every workspace write passes through that admission check
+d. The diagnostic trace of every refused write is retained
+
+::: {.answer}
+A check can refuse only the writes that reach it, so an unmediated path would break the claim. A model that seldom proposes such writes lowers the number of attempts, but enforcement must hold whatever it proposes.
+
+*Learning Objective*: Identify the assumption on which a scoped safety claim depends
+:::
+:::
+
+::: {.quiz type="short"}
+A candidate misses its release gate, so the team drops the hardest tasks and recomputes. Why can the new result not justify release?
+
+::: {.answer}
+Dropping tasks after seeing results changes the question to performance on an easier workload. A legitimate change needs a revised protocol, declared in advance, and a fresh sample. Check that you linked the later filtering to a changed workload.
+
+*Learning Objective*: Diagnose why changing the task set afterward invalidates release evidence
+:::
+:::
+
 ## Fallacies and Pitfalls {#sec-vol3-operations-fallacies}
 
 Even an apparently thorough operational record can answer the wrong engineering question. The following failure modes break the link between operational evidence and deployment readiness, and each exacts a measurable cost in operational stability, exposure, or diagnostic visibility.
@@ -1202,6 +1372,41 @@ A successful diagnostic run demonstrates stability only within the narrow confin
 **Fallacy**: *A configuration that clears every term of the release gate is safe to release.*
 
 A conjunctive gate enforces exactly the predicates written into it and nothing else (@sec-vol3-evaluation-synthesis-math). A regression in a property no criterion measures can clear every term, and no sequential monitor stops it unless it also moves an outcome that some monitor watches. The sycophancy rollback of war story \ref{ws-vol3-evaluation-gpt4o-sycophancy-2025} followed offline evaluations and an A/B test that both looked good. Zero observed violations in a cohort also bound the violation rate only as tightly as the cohort's size allows. A passed gate supports the scoped claim its predicates state, and the canary's allocation, the hard tripwires, and a recovery owner for every outstanding effect remain the protection against what the gate does not measure.
+:::
+
+::: {.quiz type="tf"}
+True or False: When task verdicts arrive long after spans close, counting cleanly closed spans as accepted tasks becomes more misleading.
+
+::: {.answer}
+True. Clean spans are counted before any late failure is known. The accounting record instead keeps those tasks pending until their verdicts arrive.
+
+*Learning Objective*: Explain why late verdicts make span-based acceptance counts misleading
+:::
+:::
+
+::: {.quiz type="short"}
+An agent changed external records before it was rolled back, and a fix then passed every rerun. Why is the incident still open?
+
+::: {.answer}
+Rollback stops new work but does not undo earlier changes. Reruns test only the fix on one saved failure. An owner must still settle the earlier effects. Check that you separated preventing new harm from repairing old harm.
+
+*Learning Objective*: Explain why rollback and passing reruns do not close an incident
+:::
+:::
+
+::: {.quiz type="mcq" answer="C"}
+An update passes every term of a conjunctive gate, yet a serious regression reaches users. What best explains how the gate missed it?
+
+a. A strong result on one criterion offset a weak one
+b. The criteria were fixed before the release data arrived
+c. No declared criterion measured the behavior that got worse
+d. The shadow run withheld the update's output from users
+
+::: {.answer}
+A gate checks only the properties written into it, so an unmeasured regression can pass every term. A strong result cannot offset a weak one because a conjunctive gate requires each criterion to hold separately.
+
+*Learning Objective*: Diagnose how a regression can pass a complete release gate
+:::
 :::
 
 ## Summary {#sec-vol3-operations-summary}

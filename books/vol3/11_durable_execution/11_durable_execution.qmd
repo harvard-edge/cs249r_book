@@ -86,6 +86,21 @@ Surviving mid-trajectory failures requires durable history: an append-only, orde
 
 The chapter builds the durable runtime in the order a crash demands it. First, the trajectory log (@sec-vol3-persistence-event-sourcing) defines the record from which a clean worker rebuilds control state, and durable intent before dispatch (@sec-vol3-persistence-wal) orders that record against external effects while pricing the acknowledgment each failure domain requires. Folding an unbounded log and reconstructing mutated files from scratch would grow too slow over long runs, so checkpoints (@sec-vol3-persistence-checkpointing) bind the control record to workspace snapshots at regular strides. The resume protocol (@sec-vol3-persistence-migration) then turns that reconstructed state into an authorized continuation under a new owner. The same durable records then serve offline debugging. Replay (@sec-vol3-persistence-replay) inspects or tests history without new model calls and forks counterfactual branches that gather new observations, divergence localization (@sec-vol3-persistence-non-determinism) finds the earliest boundary where two executions disagree, and retention (@sec-vol3-persistence-compaction) decides which of these recovery and replay promises the stored bytes can still keep. Each mechanism answers the central question of the worksheet crash by establishing what the surviving record proves and what ambiguity remains unresolved.
 
+::: {.quiz type="mcq" answer="A"}
+After a worker crashes during a remote test, why is the model's context window not enough for a replacement worker to continue safely?
+
+a. It omits admitted operations, reservations, and outstanding obligations
+b. It is too costly to resend after a crash
+c. It may bury key details among many observations
+d. It may include text from untrusted tool results
+
+::: {.answer}
+The context is a curated transcript, so it does not track what was admitted or may still be running. A replacement could launch a conflicting test. Buried details can weaken a reply, but these facts were never there.
+
+*Learning Objective*: Explain why a context window cannot replace durable control state
+:::
+:::
+
 ## The Trajectory Log {#sec-vol3-persistence-event-sourcing}
 
 A replacement worker can rebuild the crashed trajectory only from what the failed worker wrote somewhere that outlived it, so the first design question is what outliving it means. If the worker host and its attached disk are destroyed together mid-turn, a replacement on an independent machine can resume only if the acknowledged history was already replicated to independent storage. Durability is therefore meaningful only relative to an explicit fault model that names which failures the stored history must survive. The model is stated in terms of **failure domains**\index{Failure domain!definition}, each a part of the system that a single fault can disable as a unit, and a persistence guarantee holds only against the losses it names.
@@ -156,6 +171,26 @@ In the software repair worksheet, alongside the workspace snapshot `ws_r18`, the
 Beyond correlating external tool lifecycles, the event schema must bind model invocations to the exact inputs they consumed. The manifest in `ContextBuilt` must record the exact token sequence or byte stream prepared for the call, rather than file system paths or external URLs that may point to different data by the time recovery begins. Because the runtime commits `ContextBuilt` before dispatch, the manifest alone does not show that the provider received the request. The log must also capture available inference engine provenance (model revisions, serving system versions, and decoding configurations). It must record any gaps as well, because hosted model identifiers frequently hide upstream weight updates or inference engine modifications. When execution resumes, the replacement worker can assemble an updated prompt context from recent evidence while preserving the historical invocation records exactly as delivered.
 
 The trajectory log and its event schema specify what records a replacement worker needs to reconstruct control state, correlate tool lifecycles, and verify model inputs. Specifying what to record, however, does not guarantee that an entry reaches durable storage before the network request it describes leaves the host.
+
+::: {.quiz type="tf"}
+True or False: When new evidence overturns an agent's earlier hypothesis, the runtime should edit the logged event that recorded the hypothesis.
+
+::: {.answer}
+False. The log is append-only, so the new evidence becomes a later event. The earlier event stays because it records what the agent knew then.
+
+*Learning Objective*: Identify how an append-only log handles revised beliefs
+:::
+:::
+
+::: {.quiz type="short"}
+Why does a replacement worker fold the logged events instead of asking the model again what it decided before the crash?
+
+::: {.answer}
+The model samples its replies, so asking again may produce different decisions. A deterministic reducer applied to the recorded events rebuilds the same control state without model or tool calls. Check that you contrasted sampling with deterministic folding.
+
+*Learning Objective*: Explain why recovery folds recorded events instead of resampling
+:::
+:::
 
 ## Durable Intent Before Dispatch {#sec-vol3-persistence-wal}
 
@@ -345,6 +380,46 @@ Increasing the batch size reduces storage overhead per record but increases the 
 :::
 
 Enforcing durable intent before dispatch, verifying prefix completeness on recovery, and amortizing storage barriers through group commit keep external actions and liabilities governed across crashes at bounded throughput cost. Over a long trajectory, however, folding every event from the start of the run grows steadily slower, and event records alone do not preserve the mutated files and repositories those turns produced.
+
+::: {.quiz type="mcq" answer="C"}
+A worker sends a request and crashes before any reply arrives. What does a durable intent give the replacement worker?
+
+a. Proof that the endpoint accepted and completed the work
+b. Permission to send the same request again
+c. Evidence that the operation may have taken effect
+d. A way to undo the endpoint's changes
+
+::: {.answer}
+The intent was stored before the request left, so the possible effect is on record with its identity and reservation. It does not prove completion, because the log cannot see what happened at the endpoint.
+
+*Learning Objective*: Explain what a durable intent establishes after a crash
+:::
+:::
+
+::: {.quiz type="mcq" answer="B"}
+A worker's `write()` returns, then the host loses power but its disk survives. Why may the record be missing after reboot?
+
+a. The event was still in the worker process's memory
+b. The bytes were only in the kernel's page cache
+c. The file's modification time had not been saved
+d. The disk lost bytes it had already flushed
+
+::: {.answer}
+A returned `write()` puts bytes in volatile kernel memory, which survives a process crash but not a power loss. The disk did not lose flushed bytes, because `write()` alone never waits for a flush.
+
+*Learning Objective*: Diagnose an acknowledgment too weak for the failure it faces
+:::
+:::
+
+::: {.quiz type="short"}
+A recovering worker finds no intent for an operation in an asynchronously updated replica. Can it conclude that the operation was never dispatched? Explain.
+
+::: {.answer}
+No. The replica may lag, so the intent could exist elsewhere. Absence proves non-dispatch only in a complete authoritative log prefix, when dispatch waits for durable intent. Check that you separated a missing record from a delayed one.
+
+*Learning Objective*: Explain when an absent intent proves that nothing was dispatched
+:::
+:::
 
 ## Checkpoints {#sec-vol3-persistence-checkpointing}
 
@@ -706,6 +781,46 @@ Beyond periodic stride-based snapshots, operational transitions such as waiting 
 
 Consistent checkpoint cuts, delta representations, and log-aware cadences bound both the bytes written during normal operation and the time required to rebuild internal state after a crash. Rebuilding the record and workspace, however, only reconstructs where the trajectory stood when its worker failed; turning that state back into live execution requires establishing who may act on it next and what happened to the work left in flight.
 
+::: {.quiz type="mcq" answer="C"}
+A runtime copies the workspace while a tool is writing files, then snapshots the control record seconds later. What can restoring the pair produce?
+
+a. A log suffix missing its most recent events
+b. A delta chain missing its original base snapshot
+c. A record that refers to missing file bytes
+d. An external operation missing its durable intent
+
+::: {.answer}
+The two halves were captured at different moments, so the newer record can describe edits that the older workspace copy lacks. The log suffix is unaffected, because events are appended separately from the snapshot.
+
+*Learning Objective*: Predict the result of capturing record and workspace at different moments
+:::
+:::
+
+::: {.quiz type="order"}
+Order these steps, from taking a checkpoint to recovering from it: (1) Publish the manifest (2) Fold later events (3) Capture matching record and workspace (4) Load snapshots (5) Flush bytes to durable storage
+
+::: {.answer}
+The correct order is: (3) Capture matching record and workspace, (5) Flush bytes to durable storage, (1) Publish the manifest, (4) Load snapshots, (2) Fold later events. Publishing after the flush ensures that a committed manifest never points to missing bytes. The later events then bring the restored snapshot forward to the recovery target.
+
+*Learning Objective*: Order the steps of publishing and restoring a checkpoint
+:::
+:::
+
+::: {.quiz type="mcq" answer="A"}
+Once every turn's events and workspace changes are logged, why can checkpoints be spaced farther apart?
+
+a. Each crash costs reconstruction instead of repeated model calls
+b. Each checkpoint pause shrinks because less state is copied
+c. Each crash leaves fewer turns since the last checkpoint
+d. Each snapshot stores only changes since the previous one
+
+::: {.answer}
+Reading and folding recorded turns is much cheaper than running them again, so a longer stretch since the last checkpoint costs less. Logging does not shorten the checkpoint pause itself; it lowers the penalty after a crash.
+
+*Learning Objective*: Explain why logging each turn lengthens the best checkpoint stride
+:::
+:::
+
 ## Resuming a Trajectory {#sec-vol3-persistence-migration}
 
 Suppose the worksheet's replacement worker starts from a published checkpoint binding `record_R_ckpt` to `ws_r18` and a committed suffix ending at the durable intent for `test_r18` under `attempt1` with no result. Holding those records is not yet permission to act on them. The workspace can be restored byte for byte, but the missing result supports no inference about the test, which may never have launched, may have finished as the host lost power, or may still be running remotely. Another worker may also believe it still owns the trajectory, and the budget and approvals recorded before the crash may no longer match current policy. Instead of re-running the command or assuming failure, the replacement must establish ownership, restore state, settle what it can of the outstanding obligations, and only then admit new work.
@@ -835,6 +950,26 @@ Because attention state is derived from the token prefix (principle \ref{pri-vol
 
 Resume converts surviving durable records into an authorized continuation without misreading silence as failure. The same records support a second use that admits no new work at all, inspecting and testing what the trajectory already did.
 
+::: {.quiz type="fill"}
+To reject a stalled worker's writes after its lease expires, a resource checks a ____ that increases with each new grant of ownership.
+
+::: {.answer}
+Fencing token. The resource remembers the newest value seen and refuses older ones, so the old worker need not cooperate.
+
+*Learning Objective*: Identify the mechanism that rejects writes from a former owner
+:::
+:::
+
+::: {.quiz type="order"}
+Order the stages of resuming a crashed trajectory: (1) Reconcile outstanding external operations (2) Restore the control record and workspace (3) Decide whether to admit new work (4) Verify the log and acquire ownership
+
+::: {.answer}
+The correct order is: (4) Verify the log and acquire ownership, (2) Restore the control record and workspace, (1) Reconcile outstanding external operations, (3) Decide whether to admit new work. Ownership keeps the old worker from changing history during recovery. Restored state shows which operations are unresolved, and new work must account for them.
+
+*Learning Objective*: Order the stages of an authorized resume
+:::
+:::
+
 ## Recorded Trajectory Replay {#sec-vol3-persistence-replay}
 
 When an agent execution stalls or fails during an automated repair, resuming the session admits fresh work under current system conditions. Post-mortem debugging asks a different question, namely what the runtime recorded at the moment of failure and how the harness code responded to the inputs available at that time. Rerunning a targeted test like `test_r18` under a new attempt cannot resolve that inquiry. Because external services drift, package versions change, and model sampling introduces variance, a new execution merely supplies fresh observations rather than reproducing the missing historical outcome.
@@ -901,6 +1036,31 @@ A **counterfactual branch**\index{Counterfactual branch!definition} is thus a di
 ↪ The statistical methods that turn repeated runs over a task distribution into reliability claims are developed in @sec-vol3-evaluation-rigor.
 :::
 
+::: {.quiz type="mcq" answer="B"}
+An engineer wants to see which budget reservations were held at the moment an old run stalled. Which method answers this directly?
+
+a. Harness regression replay
+b. Time-travel replay
+c. Counterfactual branch
+d. Live rerun
+
+::: {.answer}
+Folding the retained events up to that moment rebuilds the recorded state, including its reservations. Harness regression replay runs harness code on recorded inputs, so it shows how that code behaves rather than simply what was recorded.
+
+*Learning Objective*: Choose the replay mode that reveals past recorded state
+:::
+:::
+
+::: {.quiz type="short"}
+During regression replay, revised harness code sends a model request unlike the recorded one. Why should replay stop instead of returning the recorded reply?
+
+::: {.answer}
+The recorded reply answers only the original request. Returning it for a different request would invent an outcome that was never observed and hide the changed behavior. Check that you tied the reply to its exact request.
+
+*Learning Objective*: Explain why replay requires each request to match its recording
+:::
+:::
+
 ## Locating a Divergence {#sec-vol3-persistence-non-determinism}
 
 Suppose that the worksheet's test was eventually settled and its result logged. When that trajectory later undergoes regression replay, execution proceeds uneventfully until it reaches the recorded targeted-test result for candidate patch `r18`. The stored test result itself remains identical, but a revised harness assembles a subtly different observation context for the subsequent model call. The matching-request rule stops regression replay at the changed model request. In a live run, subsequent model calls and tool observations could obscure this first difference. Effective debugging requires pinpointing the exact architectural boundary where two executions first cease to agree within the recorded evidence.
@@ -948,6 +1108,31 @@ A sound diagnosis therefore claims only what the evidence supports and does not 
 :::
 
 These boundary comparisons depend on which events, delivered inputs, and environmental artifacts remain accessible. An agent runtime's retention policy therefore decides which recovery guarantees and diagnostic claims the engineering team can defend in production, which makes it more than a storage cost optimization.
+
+::: {.quiz type="mcq" answer="B"}
+Two runs disagree at several points. Why should an engineer begin with the first mismatch rather than the last?
+
+a. Earlier records are more likely to have been retained
+b. Later differences may simply follow from the first one
+c. Earlier stages are cheaper to run again in isolation
+d. Later stages are more likely to involve outside services
+
+::: {.answer}
+A changed input or reply alters everything built on it, so later differences may be symptoms rather than new faults. Outside services can cause differences, but a late tool mismatch may only reflect an earlier changed request.
+
+*Learning Objective*: Explain why debugging starts at the earliest mismatch
+:::
+:::
+
+::: {.quiz type="tf"}
+True or False: Finding the first mismatch between a failed run and its replay proves what caused the original failure.
+
+::: {.answer}
+False. The first mismatch shows where the runs begin to disagree. Whether that difference caused the failure is a separate question that needs a controlled experiment.
+
+*Learning Objective*: Compare locating a divergence with proving its cause
+:::
+:::
 
 ## Log Retention and State Compaction {#sec-vol3-persistence-compaction}
 
@@ -1115,6 +1300,31 @@ A single relational or key-value store suffices for modest deployments. At highe
 
 Retention completes the reconstruction contract by guaranteeing that committed evidence and required artifacts remain accessible after a failure. A storage engine faithfully preserves recorded uncertainties, but determining whether an external operation actually succeeded or produced correct side effects requires active reconciliation. Resolving in-flight ambiguities and reconciling orphan operations belong to effect-recovery policy, not to the storage engine.
 
+::: {.quiz type="mcq" answer="D"}
+A checkpoint manifest still holds a workspace snapshot's digest, but every copy of the snapshot was deleted. What has the runtime lost?
+
+a. The record of which operations remain in doubt
+b. The order of events logged after the checkpoint
+c. The means to recognize a correct copy
+d. The ability to restore the workspace from that checkpoint
+
+::: {.answer}
+A digest can check bytes but cannot recreate them, so the checkpoint no longer supports restoration. The digest could still recognize a correct copy, but no copy remains to check.
+
+*Learning Objective*: Predict what recovery loses when a referenced payload is deleted
+:::
+:::
+
+::: {.quiz type="short"}
+A new durable checkpoint fully supports current recovery. What else must be checked before deleting the older log events, and why?
+
+::: {.answer}
+Check whether any replay, audit, or compliance promise still needs those events. The checkpoint preserves current state and unresolved operations but not the full history behind them. Check that you separated current recovery from historical replay.
+
+*Learning Objective*: Explain what must be checked before compacting a log
+:::
+:::
+
 ## Fallacies and Pitfalls {#sec-vol3-durable-execution-fallacies}
 
 Engineers make two especially costly mistakes in durable execution. They infer more than a surviving record establishes, or they repeat work that structured logging has already made unnecessary.
@@ -1194,6 +1404,46 @@ Writing an intent record before dispatch guarantees that an operation is tracked
 **Pitfall**: *Resuming a recovered trajectory on whichever server is free.*
 
 Reconstructing an agent's memory by folding an event log requires minimal CPU time and consumes no model tokens. Teams often make the mistake of budgeting recovery purely around log deserialization, scheduling the resumed agent on whichever inference node happens to report idle capacity. However, moving to a server without compatible cached state discards KV-cache locality. When the resumed agent issues its next model call, the target accelerator must recompute the attention state across the entire reconstructed context window. For a `{python} ResumePrefill.context_str`-token context on the reference model and accelerator, this cold prefill phase alone imposes a latency floor of roughly `{python} ResumePrefill.t_prefill_str` s, even before accounting for network queueing delays. Prefix-aware dispatch compares the avoided prefill work against queueing, transfer delay, and capacity at eligible workers (@eq-vol3-resume-time), while preserving the exact prefix during prompt assembly.
+:::
+
+::: {.quiz type="mcq" answer="D"}
+A recovered trajectory's state is fully restored, and its next model call goes to whichever inference server is idle. What delay can this choice add?
+
+a. Folding the logged events a second time
+b. Copying the restored workspace to that server
+c. Reacquiring trajectory ownership under a newer epoch
+d. Recomputing attention state for the whole context
+
+::: {.answer}
+An idle server may lack a matching cached prefix, so it must prefill the entire context before generating. Folding logged events again is unnecessary, because the harness has already rebuilt the control state.
+
+*Learning Objective*: Predict the delay of resuming on a server without cached state
+:::
+:::
+
+::: {.quiz type="mcq" answer="C"}
+Why does a temperature-zero rerun become less likely to match its recording exactly as the trajectory gets longer?
+
+a. Longer contexts take more time to prefill each turn
+b. Greedy decoding picks less likely tokens as context grows
+c. Each added call is another chance to differ
+d. Each added turn is another chance to fail the task
+
+::: {.answer}
+Serving can flip a token even at temperature zero, so an exact match requires every call to match. Small mismatch rates therefore compound. Failing the task is a separate matter, since a rerun can succeed by a different path.
+
+*Learning Objective*: Explain why small mismatches compound across a long rerun
+:::
+:::
+
+::: {.quiz type="short"}
+An operation has a durable intent but no recorded outcome, and a new worker owns the trajectory. Why can resending it still be unsafe?
+
+::: {.answer}
+The intent shows only that the request may have left, and fencing cannot recall it. Resending needs the endpoint's repeat contract or proof the first attempt did not and cannot take effect. Check that you covered intent and ownership.
+
+*Learning Objective*: Explain why intent and ownership do not make a retry safe
+:::
 :::
 
 ## Summary {#sec-vol3-durable-execution-summary}

@@ -81,6 +81,21 @@ Designing this execution environment demands balancing strict containment agains
 
 Each of these requirements answers a question the README attack raises. A threat model first specifies which inputs are hostile and which components must stay correct for any limit to hold (@sec-vol3-sandboxes-threat-model). Because pruning names inside the supervisor's own interpreter leaves reachable objects, native libraries, and inherited authority in place, the boundary for arbitrary code cannot live inside the supervisor process (@sec-vol3-sandboxes-in-process-failure). Instead, the runtime hands the code a capability scoped to the task and keeps credentials outside the guest (the code running inside the boundary, together with the environment it sees) through an external broker (@sec-vol3-sandboxes-least-privilege). An execution envelope, the enforced boundary around running code, imposes that scope. Selecting among shared-kernel containers, user-space kernels, microVMs, and bytecode runtimes depends on the workload's system calls, authority, and horizon (@sec-vol3-sandboxes-microvms). The remaining sections give that envelope a workspace that persists across turns without leaking between tenants (@sec-vol3-sandboxes-cow), restrict outbound communication while identifying what permitted channels can still disclose (@sec-vol3-sandboxes-network), and size a pool of environments that reset cleanly before reuse under burst arrivals (@sec-vol3-sandboxes-pooling).
 
+::: {.quiz type="mcq" answer="D"}
+A shell command passes every schema check and starts running. What determines which files it can open?
+
+a. The argument types declared in the tool's schema
+b. The task limits written in the system prompt
+c. The tool description shown to the model
+d. The permissions of the process environment running it
+
+::: {.answer}
+Once a command runs, the operating system decides each access from what its process environment permits. The schema's argument types shaped the request before dispatch, but they place no limit on the code that request starts.
+
+*Learning Objective*: Identify what bounds the reach of an admitted command
+:::
+:::
+
 ## The Agent Threat Model {#sec-vol3-sandboxes-threat-model}
 
 In the repair scenario, a single line planted in `README.md` turns a routine dependency check into an attempt to steal host credentials. Vulnerabilities found in shipped coding assistants show that sandbox escapes and command-injection failures are operational risks, not theoretical ones. A rigorous threat model for the repair task must therefore specify which inputs may be hostile, which failure modes the execution boundary must contain, and what resources the task legitimately requires from its environment.
@@ -342,6 +357,31 @@ The `submit_report` request, by contrast, carries private source yet passes ever
 
 Execution boundaries are defined by lifetime as well as resource scope. During a multi-turn repair task, edits to `src/pool.py` and intermediate test artifacts must persist across turns to support iterative debugging, yet that state must never leak into the initial environment of a later tenant or task. Within a turn, test runners need a writable scratch directory while the acceptance test suite itself stays mounted read-only outside the agent's reach, so the model cannot pass a suite by deleting its assertions. When the task ends, the runtime must stop background child processes, reclaim virtual memory and scratch storage, and reset every state domain covered by the reset contract of @sec-vol3-sandboxes-pooling-reset. A cooperative cancellation request neither forces runaway code to yield nor undoes an external network write that has already committed. A sandbox design must therefore specify what code can reach, which components form the trusted computing base, and how long the boundary lasts. The first design decision is where untrusted code runs relative to the software enforcing its limits.
 
+::: {.quiz type="fill"}
+The set of resources and effects that faulty or hostile code could reach under a stated threat model and enforcement boundary is its ____.
+
+::: {.answer}
+blast radius. It depends on the privileges of the running code, not on the list of tools shown to the model.
+
+*Learning Objective*: Identify the term for what faulty or hostile code can reach
+:::
+:::
+
+::: {.quiz type="mcq" answer="A"}
+Untrusted code runs in an environment that shares the host's kernel. Why does that kernel belong to the trusted computing base?
+
+a. The kernel must work correctly for isolation to hold
+b. The kernel has been tested longer than the workload
+c. The kernel is supplied by the platform's own operator
+d. The kernel schedules every process on the host
+
+::: {.answer}
+The trusted computing base contains every component whose failure would break the isolation. A shared kernel enforces the limits, so a kernel exploit defeats them. Long testing may raise confidence, but dependence is what makes a component trusted.
+
+*Learning Objective*: Explain why a shared kernel is part of the trusted base
+:::
+:::
+
 ## Limits of In-Process Restriction {#sec-vol3-sandboxes-in-process-failure}
 
 The repair agent's compiles and test runs need a process of their own. The temptation to do without a separate process is strongest for small analysis steps. Consider the research agent summarizing a CSV file it retrieved. When the agent generates a Python script to compute summary statistics, an engineer might be tempted to execute that code directly inside the supervisor's own Python runtime. In-process execution is appealing because it avoids the latency of spawning a child process and the cost of inter-process serialization, and it reuses heavy numerical libraries already resident in memory. However, this convenience co-locates untrusted, model-generated code with the supervisor's private state, database connections, and operational credentials. Attempting to sanitize this environment by stripping dangerous functions from the script's global namespace confuses an interface filter with an execution boundary. Although schema and argument checks verify that the agent requested an analysis operation, the arbitrary code carried within that payload executes with the full operational reach of the host process.
@@ -399,6 +439,26 @@ Spawning a separate child process isolates virtual memory, but a child process l
 System availability likewise demands an enforced boundary. A script can consume CPU cycles indefinitely, exhaust memory allocations, or flood the local disk with temporary files without ever reading a secret or transmitting a network packet. Permitted operations such as file creation or child process spawning can exhaust system-wide file descriptor tables or process table capacity. Namespace filtering cannot budget or bound these resources. If execution occurs within the supervisor process, halting a runaway loop or reclaiming leaked memory requires terminating the supervisor itself.
 
 An execution boundary must therefore budget and enforce task-scoped limits from outside the worker: CPU cores, wall-clock time, hard memory ceilings, process counts, storage footprint, and standard output volume. When execution stalls or exceeds its quota, the supervisor steps in to throttle the group, reject further requests, or terminate the worker process, stopping further compute even though termination cannot undo external side effects that have already committed. @Sec-vol3-sandboxes-microvms compares the isolation envelopes that modern operating systems and hypervisors provide to enforce these limits. The runtime must first decide, however, which authorities may cross the boundary at all, because a child process that inherits the supervisor's credentials has its own address space and is still unconfined.
+
+::: {.quiz type="tf"}
+True or False: Giving model-written Python an empty builtins table and one harmless helper function keeps it away from the supervisor's objects.
+
+::: {.answer}
+False. The helper still references the globals of the module that defined it. Generated code can follow that reference to the supervisor's objects without any import.
+
+*Learning Objective*: Predict whether pruning interpreter names confines generated code
+:::
+:::
+
+::: {.quiz type="short"}
+Generated code moves from the supervisor's interpreter into a child process under the same user account. What does this protect, and what stays exposed?
+
+::: {.answer}
+The supervisor's memory is protected by a separate address space. The child still inherits ambient authority, including open descriptors, environment tokens, and the user's files. Check that you separated memory isolation from inherited authority.
+
+*Learning Objective*: Compare memory isolation with removal of ambient authority
+:::
+:::
 
 ## Capabilities and Credentials {#sec-vol3-sandboxes-least-privilege}
 
@@ -544,6 +604,46 @@ Brokering requires a supported mediation arrangement. An application adapter can
 :::
 
 Keeping selected credentials outside the guest removes the most valuable target from the README attack, and from the environment dump in the Gemini CLI incident. The environment and repository content remain sensitive, and a brokered operation can still be misused within its permitted scope. Secret placement, access permission, and whether an allowed request's data may flow to its recipient are three distinct concerns. A sandbox governs the first two, where authority resides and how execution is confined to it. The third is an information-flow problem that a sandbox alone cannot settle. Capabilities and brokering specify the resources the runtime intends to expose, and enforcing those limits in practice requires an execution envelope evaluated by what it shares with the host and which components uphold its boundary.
+
+::: {.quiz type="mcq" answer="B"}
+An injected command tries to read the developer's credentials file. Under capability-based authority, what makes the read fail?
+
+a. The worker's identity is on the file's deny list
+b. The task grant included no reference to that file
+c. The schema check rejects paths outside the repository
+d. The credentials file is encrypted on the host disk
+
+::: {.answer}
+With capabilities, default reach is empty and every access needs a reference the holder received. A deny list belongs to identity-based control, where access depends on who is asking rather than on what was handed over.
+
+*Learning Objective*: Explain how capabilities limit a worker's default reach
+:::
+:::
+
+::: {.quiz type="mcq" answer="A"}
+A parent grant allows reading and writing everything in `repo/`. Which child grant is a valid attenuation of it?
+
+a. Read on `repo/src/pool.py`, with the same expiry
+b. Read and execute on `repo/`, with an earlier expiry
+c. Read and write on `repo/`, with a later expiry
+d. Read on the folder above `repo/`, with an earlier expiry
+
+::: {.answer}
+An attenuated grant may be no broader than its parent in rights, objects, conditions, or expiry. Adding execute fails even with an earlier expiry, because the parent never held that right and a shorter lifetime cannot compensate.
+
+*Learning Objective*: Classify proposed child grants as valid or invalid attenuations
+:::
+:::
+
+::: {.quiz type="short"}
+A worker derives a read-only grant but keeps its original write grant. Can it still write, and how would the runtime end that access?
+
+::: {.answer}
+Yes. Deriving a narrower child leaves the parent usable. The runtime must withdraw the parent grant and close writable handles already opened under it, or stop the worker. Check that you covered both the grant and open handles.
+
+*Learning Objective*: Diagnose write authority that remains after a grant is narrowed
+:::
+:::
 
 ## Choosing an Isolation Envelope {#sec-vol3-sandboxes-microvms}
 
@@ -800,6 +900,46 @@ An IOMMU polices only transactions that travel all the way up the PCIe tree to t
 
 Together, the execution envelope, host cgroups, and IOMMU groups bound what running code can touch and how much CPU time and host memory it can consume, whereas limiting accelerator computation and device memory requires separate controls. A multi-turn task, however, also needs files that outlive individual commands without touching the host's working tree or surviving into another tenant's run.
 
+::: {.quiz type="mcq" answer="D"}
+In a microVM, where does an ordinary system call from the untrusted program go?
+
+a. To the host kernel, after an in-kernel filter
+b. To an emulator process that reimplements the kernel
+c. To a host function imported by the module
+d. To the guest kernel, which handles it natively
+
+::: {.answer}
+A microVM runs its own guest kernel behind a hardware boundary, so ordinary calls stay inside the guest. Sending filtered calls to the host kernel describes a shared-kernel container, where a kernel bug exposes the whole host.
+
+*Learning Objective*: Identify where a microVM handles ordinary system calls
+:::
+:::
+
+::: {.quiz type="short"}
+A build issues millions of ordinary system calls. Why does a user-space kernel slow it down more than a microVM does?
+
+::: {.answer}
+A user-space kernel intercepts and emulates every call, adding a switch each time. A microVM's guest kernel handles ordinary calls natively and exits mainly for device I/O. Check that you compared the cost paid on each call.
+
+*Learning Objective*: Compare per-call costs of user-space kernels and microVMs
+:::
+:::
+
+::: {.quiz type="mcq" answer="B"}
+When does setting up a fresh envelope take only a small fraction of each tool call's elapsed time?
+
+a. When the trajectory makes many short calls in sequence
+b. When the work inside each call runs long
+c. When later calls need files left by earlier calls
+d. When the model deliberates for long between calls
+
+::: {.answer}
+Every fresh envelope pays setup again, so its share of a call shrinks as useful work grows. With many short calls, setup dominates each one, and retaining one envelope spreads that cost across them.
+
+*Learning Objective*: Choose between per-call and per-trajectory envelope lifetimes
+:::
+:::
+
 ## The Agent Workspace {#sec-vol3-sandboxes-cow}
 
 In the connection-pool repair task, the agent generates an edit in one turn to create candidate patch `r18`, runs a shell command in the next turn to compile the code, and then invokes the test suite to produce an evaluation report. Spawning a fresh process for every command, under enforced memory limits and descendant cleanup, protects the host from runaway memory allocations or lingering background jobs, but those separate processes must still view and modify a shared, continuous filesystem state. Conversely, keeping a single process alive does not establish boundaries around which files the agent may alter. An agent execution environment therefore requires an explicit workspace policy independent of its execution envelope.
@@ -957,6 +1097,36 @@ When a task finishes, the runtime extracts only the outputs allowed by the task'
 
 A runtime must never archive the raw upper directory of an overlay filesystem as the task deliverable, because that upper layer contains kernel whiteout markers, internal metadata, compiler caches, temporary build artifacts, and any secrets spilled into the workspace. Export pipelines instead parse and filter outputs into clean diffs and vetted test reports. Downstream release pipelines verify independently that a candidate patch applies cleanly to trunk and passes continuous integration in an isolated environment without release credentials before a trusted service merges it. The runtime then discards the remaining private state under the pooling and reset rules of @sec-vol3-sandboxes-pooling. The export policy governs which files leave the workspace; returned observations and live network connections are separate paths out of the sandbox and need their own controls.
 
+::: {.quiz type="mcq" answer="C"}
+With copy-on-write, what mainly drives the private storage a task's workspace consumes?
+
+a. The size of the shared base image
+b. The number of files the task reads
+c. The amount of data the task modifies
+d. The length of time the lease is held
+
+::: {.answer}
+Workspaces read the same immutable base, and private storage is allocated only when a task writes. Base size would drive the cost if each workspace received a full private copy, which is the expense copy-on-write avoids.
+
+*Learning Objective*: Explain what drives storage cost under copy-on-write
+:::
+:::
+
+::: {.quiz type="mcq" answer="C"}
+A task changes a single byte in a large shared file. Under a file-level overlay without extent sharing, what is copied into private storage first?
+
+a. The single block that contains the byte
+b. The whole base image under the workspace
+c. The entire file that contains the byte
+d. The changed byte plus the file's metadata
+
+::: {.answer}
+A file-level overlay tracks whole files, so the first write copies the full file into the private layer. Copying only the affected block is how block-level storage behaves, which is why it suits large files that change.
+
+*Learning Objective*: Predict first-write copying under a file-level overlay
+:::
+:::
+
 ## Egress Control {#sec-vol3-sandboxes-network}
 
 Suppose that credential brokering is in place. An untrusted script triggered by an injected README cannot read the host's authentication token from guest memory, yet it still holds legitimate read access to the local source files it was asked to repair. If that script opens an outbound socket and sends the repository contents to an unapproved server, proprietary source code leaks without the attacker ever breaking the hypervisor boundary or stealing a cryptographic key. **Egress control**\index{Egress control!definition} governs the communication channels leading outward from the sandbox, enforcing outbound limits on the host's physical and virtual network path rather than trusting guest processes or client settings to cooperate.
@@ -1002,6 +1172,31 @@ Even when all direct TCP and UDP connections to the internet are blocked, an unr
 Even when packet filters, service adapters, destination allowlists, and operation grants all work as designed, sensitive data can still leave through a payload the task is allowed to send. The `submit_report` request of @fig-vol3-threat-model contacts only the approved endpoint and calls only the permitted operation. Yet the injected instruction has tucked proprietary source code into the report body, so every sandbox boundary holds while the payload leaks data beyond the task's scope. At the mediator, the runtime can narrow that channel by enforcing strict schemas that replace free-form text fields with typed key-value pairs and by capping request body sizes to stop bulk dumps. It can also scan outbound buffers for high-entropy strings, keys, and known token formats before forwarding the request. Pattern and entropy scanners remain heuristic, however, because paraphrased source code, compressed snippets, or custom encodings pass signature checks cleanly. Deciding whether data derived from a private file may flow into a permitted outbound call at all is an information-flow question, which @sec-vol3-security-exfiltration develops for permitted tools.
 
 Outbound network state also ends with the task lease. When a lease expires, the runtime must revoke its network identity and broker tokens at once, close active TCP connections, tear down virtual network interfaces, drop keep-alive sockets, and cancel in-flight brokered requests. Because a packet that has already left the host cannot be recalled by rolling back local disk state, preparing an execution environment for another tenant requires tearing down network and broker sessions alongside resetting compute and storage.
+
+::: {.quiz type="tf"}
+True or False: Setting a proxy address in the guest's environment variables is enough to keep an injected script from reaching unapproved hosts.
+
+::: {.answer}
+False. A script can ignore the variables and open a raw socket. Unapproved routes must be blocked on the host's network path, outside the guest's control.
+
+*Learning Objective*: Explain why outbound limits must be enforced outside the guest
+:::
+:::
+
+::: {.quiz type="mcq" answer="C"}
+A repository fetch and a push use the same server address and port. Which control can allow the fetch but refuse the push?
+
+a. A packet filter that checks addresses and ports
+b. A proxy that forwards encrypted traffic by hostname
+c. A mediator that inspects the requested operation
+d. A resolver that answers only for approved names
+
+::: {.answer}
+Telling a fetch from a push requires interpreting the request itself, which the mediator does. A packet filter sees the same address and port for both. Its job is to block routes that would bypass the mediator.
+
+*Learning Objective*: Choose the control that separates operations at one destination
+:::
+:::
 
 ## Sandbox Pools and Reset {#sec-vol3-sandboxes-pooling}
 
@@ -1329,6 +1524,26 @@ When an evaluation harness or a reinforcement-learning rollout loop runs thousan
 
 Whether the pool serves production, evaluation, or training, its guarantee has the same shape. The pool provides contained execution from a verified baseline and preserves task-local state across turns. That guarantee does not cover what the code does within the boundary, including which permitted channels it uses and what it sends through them. A sandbox that passes every reset check can therefore still host a task that discloses what it was allowed to read.
 
+::: {.quiz type="order"}
+Order these steps for resetting a used sandbox: (1) Export permitted outputs (2) Verify the restoration (3) Fence the old lease (4) Discard or restore state (5) Stop owned work
+
+::: {.answer}
+The correct order is: (3) Fence the old lease, (5) Stop owned work, (1) Export permitted outputs, (4) Discard or restore state, (2) Verify the restoration. Fencing blocks new work, and stopping writers keeps exports stable. Saving outputs precedes discarding state, and verification confirms restoration finished.
+
+*Learning Objective*: Order the steps that make a used sandbox reusable
+:::
+:::
+
+::: {.quiz type="short"}
+Tasks arrive at a steady rate. Why do longer trajectories raise the mean number of active sandboxes, even when tool calls stay short?
+
+::: {.answer}
+Each task holds its sandbox for the whole trajectory, including while the model deliberates. By Little's law, mean active leases equal arrival rate times holding time. Check that you used lease duration, not tool run time.
+
+*Learning Objective*: Explain how trajectory length drives sandbox pool occupancy
+:::
+:::
+
 ## Fallacies and Pitfalls {#sec-vol3-sandboxes-fallacies}
 
 Robust containment requires both a sound enforcement boundary and sufficient host capacity to sustain that boundary under load. When deploying agent sandboxes, engineering teams often confuse practical filtering heuristics with architectural guarantees, or mistake microbenchmark startup latencies for the true operational cost of isolation.
@@ -1368,6 +1583,47 @@ Files represent only one of the four state domains cataloged in @tbl-vol3-reset-
 
 Sizing the standby reserve from restore times measured on an idle host can leave it far too small under burst traffic. Reserve sizing is governed by the traffic intensity parameter $\ArrivalRate \InstanceReplenishTime$, where the request-level miss probability under the stated replenishment policy follows a steep Poisson tail. In the chapter's illustrative profile, the selected reserve of `{python} SandboxPoolReserve.reserve_str` instances satisfies a `{python} SandboxPoolReserve.target_miss_pct_str` request-level miss objective with a conservative restore budget of `{python} SandboxPoolReserve.t_init_max_str`. If restore time degrades by a factor of `{python} SandboxPoolReserve.slow_factor_mult_str` from the profile's typical value, the required reserve jumps to `{python} SandboxPoolReserve.reserve_slow_str` instances, and a cold boot that includes seconds of user-space setup raises it further. Under burst traffic, concurrent VM restoration, host cache contention, and lazy demand paging across copy-on-write regions lengthen $\InstanceReplenishTime$ precisely when capacity is needed most. Operators must therefore measure restore time at the number of concurrent restores expected during the burst, rather than on an idle host (napkin math \ref{nbk-08-sizing-a-pre-warmed-microvm-pool}).
 :::
+
+::: {.quiz type="mcq" answer="D"}
+Two microVMs are otherwise alike. One restores quickly but has a writable host mount. The other restores slowly and has no host mount. Which confines code better?
+
+a. The faster one, because its startup path is lighter
+b. The slower one, because longer setup adds more checks
+c. Neither, because both run a separate guest kernel
+d. The slower one, because it exposes fewer host resources
+
+::: {.answer}
+A writable host mount lets guest code change host files without breaking the virtual machine boundary. Both have a separate guest kernel, but that shared label does not make their reach equal. Restore speed measures startup, not isolation.
+
+*Learning Objective*: Diagnose isolation strength from configuration rather than platform label
+:::
+:::
+
+::: {.quiz type="short"}
+A team says private code cannot leak because a broker holds all credentials and only approved hosts are reachable. What does this reasoning miss?
+
+::: {.answer}
+Approving a destination does not approve what is sent there. Injected instructions can place source code in a permitted request without stealing a credential or escaping a boundary. Check that you separated the destination from the content.
+
+*Learning Objective*: Diagnose disclosure that passes through a permitted channel
+:::
+:::
+
+::: {.quiz type="mcq" answer="A"}
+A used sandbox has an empty workspace, and a scan finds no leftover processes. What must the supervisor still confirm before reuse?
+
+a. That the restoration mechanism ran to completion
+b. That the previous task's final tool call succeeded
+c. That a second scan also finds no leftovers
+d. That the exported patch passes the project's tests
+
+::: {.answer}
+A scan finds only what it looks for, so it can miss a kernel credential or work queued on the host. A second scan shares those blind spots. Completed restoration resets even state that no scan checked.
+
+*Learning Objective*: Explain why a clean scan does not prove a sandbox reusable
+:::
+:::
+
 ## Summary {#sec-vol3-sandboxes-summary}
 
 Admitting a well-typed call does not bound what the code it starts can reach, because a running subprocess can use every file, socket, and system resource its host environment permits. Model alignment and system-prompt instructions lower the chance of a harmful proposal but bound nothing. The limit must instead be enforced beneath the executing process by a mechanism the code cannot modify, so the boundary never depends on model compliance. In the README attack, the injected `run_shell` command passed tool admission and stopped where the filesystem policy refused its read of `~/.aws/credentials`, while the `submit_report` request carried private source to the approved service because each of its steps was permitted.

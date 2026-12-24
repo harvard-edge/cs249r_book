@@ -94,6 +94,21 @@ That targeted test, and the decision to revise the patch on its evidence, both h
 
 Each part of that policy raises the next question. The runtime first chooses how to spend extra work across reasoning depth, candidate breadth, and empirical feedback (@sec-vol3-test-time-compute-computation-allocation). Breadth produces a pool, so the runtime must then pick from it without being fooled by a plausible failure (@sec-vol3-test-time-compute-candidate-diversity), and picking well depends on how far a passing check can be trusted (@sec-vol3-test-time-compute-verification). When a check refutes a premise partway through a plan, the runtime should regenerate only what depended on it (@sec-vol3-test-time-compute-planning-revision). Candidates and revisions together form a search whose spending must be tracked, reserved, and stopped (@sec-vol3-test-time-compute-bounded-search), and the complete policy is finally judged against its alternatives under one budget and one deadline (@sec-vol3-test-time-compute-strategy-design).
 
+::: {.quiz type="mcq" answer="D"}
+A short timeout and a missed notification both fit the connection-pool failure. What can show which one actually occurs?
+
+a. A longer reasoning trace over the same code
+b. More patches sampled at a higher temperature
+c. A second model review of the same code
+d. A test that orders waiting and returning threads
+
+::: {.answer}
+Running the test records what the threads really do, which is a new fact. A longer reasoning trace can catch mistakes in logic, but it only reworks information already in the prompt.
+
+*Learning Objective*: Identify which extra work supplies new runtime evidence
+:::
+:::
+
 ## Three Axes of Test-Time Compute {#sec-vol3-test-time-compute-computation-allocation}
 
 Giving a repair agent a four-thousand-token allowance does not determine its latency, memory footprint, or diagnostic reach, because the runtime can spend those same four thousand tokens on one long derivation, four parallel candidate patches, or three edit–test–revise rounds. Although all three options can consume the same number of output tokens, they stress the serving system in different ways. A long derivation generates tokens one after another along a single causal chain. Independent candidate patches can run concurrently across accelerator hardware. An edit–test–revise loop must pause model generation while each diagnostic test runs. Those dependencies determine which operations sit on the critical latency path and how much state the serving engine must hold in memory.
@@ -382,6 +397,46 @@ Internal depth and external breadth work together within a single search policy.
 :::
 
 Allocating a deliberation budget across depth, breadth, and feedback, and routing that spend by task difficulty, determines which candidate paths the runtime explores and at what latency and token cost. Once parallel sampling or iterative revision puts multiple candidates on the table, the outcome hinges on how the runtime chooses among them.
+
+::: {.quiz type="mcq" answer="C"}
+With enough accelerator capacity, what sets the generation time for a pool of candidates sampled in parallel?
+
+a. The sum of all candidate times
+b. The time of the first finished candidate
+c. The time of the longest candidate
+d. The average of all candidate times
+
+::: {.answer}
+Parallel candidates do not wait for one another, so the pool is complete when the slowest one ends. Adding all the times describes candidates forced to run one after another.
+
+*Learning Objective*: Identify the critical path of parallel sampling
+:::
+:::
+
+::: {.quiz type="short"}
+Depth and breadth generate the same number of output tokens. Without cached-prompt discounts, why does breadth cost more?
+
+::: {.answer}
+Each parallel candidate is billed for reading its own copy of the prompt, while depth reads the prompt once. Output charges match, so the extra cost is repeated input. Check that you traced the difference to prompt tokens.
+
+*Learning Objective*: Explain why equal output can produce unequal bills
+:::
+:::
+
+::: {.quiz type="mcq" answer="B"}
+A model almost never solves a certain kind of task, even after many samples. Where should the runtime send such requests?
+
+a. To a wider pool of parallel samples
+b. To a stronger model or a human operator
+c. To a much longer reasoning budget per call
+d. To extra rounds of unchecked revision
+
+::: {.answer}
+Extra deliberation brings out abilities a model already has, so it gains little when success is near zero. A wider pool helps when each sample has a reasonable chance, which is missing here.
+
+*Learning Objective*: Choose a route for tasks with near-zero success
+:::
+:::
 
 ## Selecting from a Candidate Pool {#sec-vol3-test-time-compute-candidate-diversity}
 
@@ -769,6 +824,46 @@ Checker errors also compound as the pool grows, because each extra invalid candi
 
 Candidate diversity, selection rules, and pass@$\CandidatePoolSize$ price what a pool can deliver under a stated check, yet every result in this section has treated the check's verdict as given. Designing a selector that deserves trust requires looking inside the verification checks themselves to see what a passing verdict actually establishes and where it fails.
 
+::: {.quiz type="mcq" answer="B"}
+What does pass@$\IndependentAttemptCount$ measure for a pool of sampled candidates?
+
+a. The chance that the selector returns a passing candidate
+b. The chance that at least one candidate passes
+c. The share of candidates expected to pass
+d. The chance that every candidate passes
+
+::: {.answer}
+It describes whether a passing candidate is available in the pool. Returning that candidate is a separate step, and a weak selector can still miss it.
+
+*Learning Objective*: Identify what pass@$\IndependentAttemptCount$ measures
+:::
+:::
+
+::: {.quiz type="short"}
+As a pool grows, more pools contain a correct answer, yet majority-vote accuracy levels off. Why does voting stop improving?
+
+::: {.answer}
+Voting returns the most common answer, which need not be correct. When the model favors a mistake, extra samples repeat it, so a rare correct answer enters the pool but loses. Check that you separated availability from selection.
+
+*Learning Objective*: Explain why voting plateaus while coverage rises
+:::
+:::
+
+::: {.quiz type="mcq" answer="A"}
+Every patch in a pool fails the required check. Which selection method is designed to return none of them?
+
+a. Independent checking with a required pass
+b. Majority voting over matching program outputs
+c. Learned ranking by predicted patch quality
+d. Pairwise judging that keeps each pair's winner
+
+::: {.answer}
+Each patch must earn its own pass, so when none does, the runtime abstains. Learned ranking only puts patches in order, so the best-looking failure still comes first.
+
+*Learning Objective*: Choose a selection method that can return no candidate
+:::
+:::
+
 ## Verifying Candidates {#sec-vol3-test-time-compute-verification}
 
 In a connection-pool repair, clean compilation confirms only syntax and types, and even a targeted concurrency test exercises only a handful of thread schedules and can miss a race condition. Every verification check answers a bounded question, never the whole question of whether a candidate is safe to ship. Engineers therefore have to decide which checks to run, whether to attach them to finished candidates or to intermediate steps, and how much trust to place in a passing verdict when valid candidates are rare.
@@ -1083,6 +1178,46 @@ Isolating the grader stops tampering, but it does not widen what the test suite 
 
 Outcome and step checks establish only the properties they test, base rates and checker error rates cap the precision of any passing verdict, and search pressure exploits whatever blind spots an evaluator leaves open. Within those limits, a failing check still produces more than a rejection. Its diagnostic observation tells the runtime which assumption failed, raising the question of how to revise the broken part of a candidate without discarding work that still holds.
 
+::: {.quiz type="mcq" answer="A"}
+What is the main benefit of checking a candidate's intermediate steps instead of waiting for the finished result?
+
+a. Failing branches stop before using more generation tokens
+b. Integration bugs show up in the assembled patch
+c. Valid branches face less risk of rejection
+d. The finished patch can skip its final tests
+
+::: {.answer}
+An early check drops a branch as soon as its premise fails, saving the rest of its generation. Integration bugs in the assembled patch are what a check on the finished candidate catches.
+
+*Learning Objective*: Compare step-level checks with outcome checks
+:::
+:::
+
+::: {.quiz type="mcq" answer="B"}
+The checker's error rates and the generator's rate of valid candidates stay fixed. What does a larger independent pool raise?
+
+a. The valid share among passing candidates
+b. The chance of at least one false pass
+c. The checker's pass rate on broken candidates
+d. The valid share of the generator's output
+
+::: {.answer}
+Each added broken candidate gives the checker another chance to err. The valid share among passing candidates stays the same because valid and false passes grow in proportion.
+
+*Learning Objective*: Predict how pool size affects false passes
+:::
+:::
+
+::: {.quiz type="short"}
+A runtime returns the candidate that a noisy scorer rates highest. Why does the winning score tend to overstate the candidate's true quality?
+
+::: {.answer}
+Each score mixes true quality with random error. Taking the maximum favors candidates whose errors happened to be large and positive, and a larger pool offers more such chances. Check that you linked winning to lucky scoring error.
+
+*Learning Objective*: Explain why selecting the top score favors scoring error
+:::
+:::
+
 ## Revising Candidate Plans {#sec-vol3-test-time-compute-planning-revision}
 
 Suppose the repair agent forms a diagnosis, drafts a patch, checks public API constraints, and selects tests for a connection-pool leak, only for a targeted test to refute the initial diagnosis. Throwing away the entire candidate wastes valid work such as the API compatibility check, whereas keeping the candidate unchanged leaves the patch and test selection resting on a disproven premise. Avoiding both waste and stale conclusions requires identifying which parts of the candidate depend on the refuted premise before deciding what the next model call should regenerate.
@@ -1213,6 +1348,26 @@ Even when each scoped revision saves tokens compared with full regeneration, a r
 To prevent thrashing, the runtime enforces hard ceilings on model calls, total tokens, check runs, and wall-clock time. Every revision attempt, including a failed local repair, draws from that allowance, and the same ceilings bound the search as a whole (@sec-vol3-test-time-compute-early-exit). When the budget runs out, the loop stops and reports the task unresolved or escalates to a human operator without merging the unverified patch. Seeing the same or structurally equivalent candidate under unchanged observations also triggers an immediate stop; revisiting an earlier idea is justified only when a new test observation has changed the evidence.
 
 Dependency tracking, provenance-checked invalidation, scoped regeneration, and hard revision caps govern how a runtime updates a single candidate plan as new evidence arrives. Once an allocation policy explores and revises multiple candidate paths at the same time, those per-candidate rules have to fit inside a coordinated search.
+
+::: {.quiz type="fill"}
+When a test refutes a diagnosis in the dependency graph, the runtime invalidates the diagnosis and all of its ____.
+
+::: {.answer}
+Descendants. Everything built on the diagnosis has lost its support, while artifacts on separate branches keep theirs and can be reused.
+
+*Learning Objective*: Identify which artifacts a refuted premise invalidates
+:::
+:::
+
+::: {.quiz type="short"}
+A patch passed a test and was then edited. Why should the runtime not count that pass as evidence for the edited patch?
+
+::: {.answer}
+The pass is a true record about the exact patch that was tested. The edit created a different artifact whose behavior has not been observed, so it needs its own run. Check that you tied the result to one version.
+
+*Learning Objective*: Explain why test evidence binds to one patch version
+:::
+:::
 
 ## Bounded Search {#sec-vol3-test-time-compute-bounded-search}
 
@@ -1564,6 +1719,41 @@ The resource accounts and the stopping policy must count work even when it produ
 
 Search structures, isolated branch workspaces, pre-dispatch reservations, and ordered stopping rules keep an individual search policy bounded across tokens, memory, and time. An engineering team still has to decide whether a multi-step search policy actually outperforms a simpler baseline once both face the same workload, budget, and service deadline.
 
+::: {.quiz type="short"}
+Several model calls will run at once. Why should the runtime reserve each call's maximum output before dispatch instead of counting tokens afterward?
+
+::: {.answer}
+Calls already in flight can all use their full allowance before any usage is recorded, so a later count finds the overrun too late. Reservations limit total spend in advance. Check that you mentioned calls still in flight.
+
+*Learning Objective*: Explain why concurrent calls need reservations before dispatch
+:::
+:::
+
+::: {.quiz type="mcq" answer="D"}
+A step check rejects a fixed share of partial candidates at every level of a search tree. Why can the total saving exceed that share?
+
+a. Later scoring requests read shorter prefixes
+b. Rejected candidates skip their own generation cost
+c. Surviving candidates need fewer steps to finish
+d. A rejected candidate's later extensions are avoided
+
+::: {.answer}
+Rejecting a parent removes the whole subtree that would have grown beneath it, so savings build with depth. The rejected candidate's own generation is still paid, because it must exist before it can be checked.
+
+*Learning Objective*: Explain how pruning savings grow with tree depth
+:::
+:::
+
+::: {.quiz type="order"}
+Order the runtime's steps for deciding whether to continue a search. (1) Weigh expected gain against cost (2) Admit more work (3) Check hard ceilings (4) Check for an acceptable candidate
+
+::: {.answer}
+The correct order is: (3) Check hard ceilings, (4) Check for an acceptable candidate, (1) Weigh expected gain against cost, (2) Admit more work. Ceilings come first so an optimistic estimate cannot break them. Checking candidates next keeps a low expected gain from discarding a passing one.
+
+*Learning Objective*: Order the stopping checks before admitting more work
+:::
+:::
+
 ## Evaluating Deliberation Policies {#sec-vol3-test-time-compute-strategy-design}
 
 An iterative search policy that resolves more connection-pool failures than a single-call baseline can still be the worse choice if it costs more per accepted repair, misses the deadline more often, or returns more broken patches. Judging a deliberation operating point requires charging every deliberation resource to the total, including pruned branches, repeated prompt prefill across turns, verifier runs, and tokens decoded in flight after a cancellation signal. The report then lists false acceptance (returning a broken candidate), abstention or escalation, and deadline exhaustion separately beside $\CostPerAcceptedTask$ (@eq-vol3-cost-per-accepted-task) and the share of tasks finishing before the deadline. To avoid crediting a search for exploiting its own scorer (the Goodhart failure of @sec-vol3-test-time-compute-selection-pressure), evaluators judge final quality with an independent check rather than the internal score that guided the search. The report distinguishes two error measures. The false-acceptance rate $\VerifierFalseAcceptanceRate$ is the share of invalid candidates that a check passes, whereas the false-discovery share $1-\VerifierPrecision$ (@eq-vol3-verifier-precision) is the share of passing candidates that are invalid. @Sec-vol3-evaluation-matched-budgets explains how controlled and system-level comparisons under matched budgets differ and which tasks count in the denominator. @Sec-vol3-evaluation-resampling explains how to estimate performance from repeated trials, and @sec-vol3-evaluation-grading explains how to account for grader error.
@@ -1718,6 +1908,31 @@ No single policy in the three-way repair comparison wins on every axis: the sing
 
 Picking that operating point requires testing under the same limits the service will enforce in production. Substituting a smaller, adjusted pool size into pass@$\CandidatePoolSize$ cannot stand in for such a test, because worker queues, prefix caching, and check runtimes reshape the actual cost and latency. Likewise, the gain from a feedback round depends on how informative the test failure trace actually is, and hard deadlines cut off multi-round searches before their planned final round. Benchmarks must therefore enforce the real worker timeouts, early-exit rules, and admission ceilings rather than extrapolating to a deadline-bound service from curves that allow searches to continue past the deadline.
 
+::: {.quiz type="tf"}
+True or False: If one deliberation policy costs less per accepted task than another, the costlier policy can be ruled out.
+
+::: {.answer}
+False. The costlier policy may pass more tasks or finish sooner. It is ruled out only when another matches or beats it on every measure.
+
+*Learning Objective*: Compare policies on several measures before ruling one out
+:::
+:::
+
+::: {.quiz type="mcq" answer="C"}
+The deadline allows only one generate-and-test round, and spare workers are available. Which policy can still beat a single call's pass rate?
+
+a. Sequential feedback with one planned revision
+b. Independent retry after a failed first attempt
+c. Parallel candidates, each tested as it finishes
+d. One candidate with a stricter test suite
+
+::: {.answer}
+Parallel candidates share the same round, so they add chances to pass without adding rounds. Sequential feedback needs a second round to use what the first test revealed, and the deadline cuts it off.
+
+*Learning Objective*: Predict which policy still helps under a tight deadline
+:::
+:::
+
 ## Fallacies and Pitfalls {#sec-vol3-test-time-compute-fallacies}
 
 The most common mistakes in test-time compute come from treating extra work as proof of progress. Extra tokens, wider pools, and longer searches pay off only when the pool holds diverse hypotheses, the check separates valid repairs from plausible mistakes, and the budget account counts every discarded branch. When any of those pieces is missing, spending more compute only burns budget faster or selects more reliably for checker blind spots.
@@ -1750,6 +1965,41 @@ Pruned branches, repeated prompt prefill, test runs, and scorer calls all consum
 **Fallacy**: *The highest-scoring candidate has completed the task.*
 
 A scorer orders candidates on whatever proxy it was built to measure, and picking the maximum score concentrates positive scoring errors into the winner. With equal true utilities and independent Gaussian noise, the winner among `{python} ArgmaxSelection.n_large_str` candidates has an expected scoring error of about `{python} ArgmaxSelection.shift_large_str` standard deviations (@eq-vol3-argmax-noise), and a checker loophole present in only `{python} ArgmaxSelection.gap_rate_pct_str` of single candidates shows up in `{python} ArgmaxSelection.gap_present_pct_str` of `{python} ArgmaxSelection.n_large_str`-candidate pools. A high relative score is neither a proof nor an authorization for properties the verifier did not test. When the budget runs out without a candidate passing the acceptance check, the top-scoring candidate is still an unverified failure.
+:::
+
+::: {.quiz type="tf"}
+True or False: When the budget runs out and no candidate has passed the acceptance check, the top-scoring candidate becomes an acceptable answer.
+
+::: {.answer}
+False. An empty budget ends the search but adds no evidence of correctness. The runtime should abstain or escalate.
+
+*Learning Objective*: Classify budget exhaustion as a limit, not acceptance evidence
+:::
+:::
+
+::: {.quiz type="mcq" answer="A"}
+A policy samples many patches, tests them, and returns one. Which work should its cost per accepted task include?
+
+a. All patches and tests, including discarded ones
+b. The returned patch and its own tests
+c. All patches that passed, plus their tests
+d. The returned patch plus its prompt tokens
+
+::: {.answer}
+Discarded patches and failed tests used real resources to produce the accepted result. Counting only the returned patch and its tests hides most of the spending and makes wide sampling look cheap.
+
+*Learning Objective*: Identify all work charged to an accepted task
+:::
+:::
+
+::: {.quiz type="short"}
+A workload mixes easy tasks with tasks the model never solves. Why does putting its average pass rate into the pass@$\IndependentAttemptCount$ formula overstate success?
+
+::: {.answer}
+The formula then treats every task as solvable at the average rate, so more samples appear to help them all. Tasks with no chance of passing stay unsolved. Check that you would compute each task separately, then average.
+
+*Learning Objective*: Diagnose the error of averaging pass rates across tasks
+:::
 :::
 
 ## Summary {#sec-vol3-ch3-summary}

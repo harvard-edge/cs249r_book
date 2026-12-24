@@ -141,6 +141,31 @@ Conversational agents meet the same consistency problem in user state. A user wh
 
 The read side comes first, because lifecycle metadata protects the agent only if every read reports it. A retrieval interface must therefore return candidate text alongside the provenance, version, and completeness information on which safe execution depends.
 
+::: {.quiz type="mcq" answer="B"}
+A saved progress note claims that a fix is already in a source file. What should the agent check to validate that claim?
+
+a. The retrieval index entry for that file
+b. The repository file at the relevant revision
+c. The latest session summary mentioning the fix
+d. The passing test log from that session
+
+::: {.answer}
+The repository is the source of record for what the code contains, so a claim about the code is checked there. A passing test log shows how one run behaved, not what the file contains.
+
+*Learning Objective*: Identify the source of record for a stored claim
+:::
+:::
+
+::: {.quiz type="short"}
+Why should a log of one passing test run and the agent's note that the bug is fixed be stored under different record roles?
+
+::: {.answer}
+The log is an observation of what happened in one run under recorded conditions. The note is an agent-written generalization beyond that evidence. Mixing them lets a guess pass as fact. Check that you separated observing from generalizing.
+
+*Learning Objective*: Compare a recorded observation with an agent-written generalization
+:::
+:::
+
 ## The Retrieval Contract {#sec-vol3-persistent-governance}
 
 Diagnosing the connection pool's stalled waiter requires both the current implementation in `src/pool.py` and the test telemetry associated with `test_waiter_notified_on_return`. A search across repository history can easily return both an r17 test failure and an r18 reproducer pass. While both records are genuine, they answer distinct questions: one documents the defect that triggered the investigation, whereas the other evaluates a candidate patch. Before choosing an index structure or a similarity metric, a system must specify what the agent's next decision demands and what guarantees a returned record actually establishes.
@@ -325,6 +350,31 @@ Each question presents a retrieval outcome; decide what operational conclusions 
 
 The retrieval contract establishes the operational bounds, provenance requirements, and payload limits for each read. What remains open is when a retrieval request is issued and whether the runtime or the model formulates the query.
 
+::: {.quiz type="mcq" answer="A"}
+A retrieved code excerpt arrives as bare text with no result envelope. What can the runtime no longer tell?
+
+a. Which source revision the excerpt came from
+b. How many tokens the excerpt text occupies
+c. Whether the excerpt contains the query's words
+d. Whether the excerpt parses as valid code
+
+::: {.answer}
+Old and current versions of a file can look equally plausible, so the revision must travel with the excerpt as provenance. The token count can still be measured from the text itself.
+
+*Learning Objective*: Explain why retrieved items must carry provenance
+:::
+:::
+
+::: {.quiz type="tf"}
+True or False: A search that stops at its deadline with no matches shows that the item is absent from the searched snapshot.
+
+::: {.answer}
+False. The target may sit in a part the search never reached. Only a completed exhaustive search supports absence, and only within its scope and snapshot.
+
+*Learning Objective*: Diagnose when an empty search result establishes absence
+:::
+:::
+
 ## Agentic Retrieval {#sec-vol3-long-term-memory-agentic-retrieval}
 
 Predicting every file the repair agent will need before invoking the model either stuffs the prompt with irrelevant code or misses a helper dependency that becomes visible only after reading the first stack frame. Forcing the model to search interactively for files the task already named, however, wastes an entire inference turn on a predictable lookup. Two retrieval architectures divide this work differently. In a pre-staged architecture, the runtime predicts which artifacts will be necessary (such as candidate source modules, accompanying test files, and a stack trace from a prior run) and injects them directly into the prompt before model execution begins. In an agentic architecture, the runtime equips the model with bounded text search, file reading, and symbol-navigation tools, allowing the agent to locate notification logic, inspect the test harness, and follow cross-file references as intermediate discoveries dictate. Both architectures operate over the same underlying storage systems and share identical security boundaries.
@@ -471,6 +521,31 @@ Whichever component formulates the query, an engineer should benchmark against a
 
 An auxiliary index therefore justifies its memory footprint, construction time, and synchronization overhead only when it measurably amortizes repetitive scanning costs across long trajectories, resolves vocabulary mismatches through semantic embeddings, or accelerates traversal over structural relationships such as call graphs derived from abstract syntax trees (ASTs). An evaluation must charge the cost of building and refreshing the index directly against those query-time savings, and a later comparison of two index designs prices the storage and refresh side (napkin math \ref{nbk-06-storage-amplification}). Each index family answers a different kind of information need, beginning with exact lookup, lexical ranking, and program structure.
 
+::: {.quiz type="mcq" answer="C"}
+A task states the exact files it needs. Which approach supplies them with low latency and few wasted tokens?
+
+a. Pre-staging of the top-ranked records
+b. Model-directed probing across several rounds
+c. A direct read of those paths
+d. A repository-wide search for the filenames
+
+::: {.answer}
+The targets are already known, so nothing needs to be ranked or discovered. Pre-staging top-ranked records adds irrelevant tokens and can still miss a file the task already identified.
+
+*Learning Objective*: Choose a retrieval approach when targets are named
+:::
+:::
+
+::: {.quiz type="short"}
+Each file an agent needs is revealed only by reading the previous one. Why does pre-staging struggle here, and what does probing cost instead?
+
+::: {.answer}
+The runtime cannot predict later files before the earlier ones are read, so a pre-staged set likely misses part of the chain. Probing follows each clue but spends one model round per dependent hop. Check that you named both costs.
+
+*Learning Objective*: Explain the retrieval trade-off for dependent evidence chains
+:::
+:::
+
 ## Lexical and Structural Retrieval {#sec-vol3-persistent-bm25}
 
 When the repair agent investigates its stalled waiter, it faces distinct information needs: locating `tests/test_pool.py`, finding references to `test_waiter_notified_on_return`, and isolating the function enclosing a suspect synchronization statement. A well-designed retrieval contract does not force these varied tasks through a single mechanism. A known file path requires only a direct file read. A specific identifier calls for literal text search or symbol lookup. A broad symptom description requires ranking multiple candidate passages before the agent can decide which source files merit inspection.
@@ -600,6 +675,21 @@ Choosing the evaluation order is a cost-based optimization decision analogous to
 ### Vocabulary mismatch {#sec-vol3-long-term-memory-vocabulary-mismatch}
 
 Early in an investigation, the agent may know only an observed symptom such as “a connection is returned, but another caller keeps waiting,” phrased in words the source code never uses, so exact and structural lookups return nothing. This failure is the **vocabulary mismatch**\index{Vocabulary mismatch!definition} problem, where code authors and users describe identical concepts using distinct vocabularies [@furnas1987vocabulary]. Heuristic techniques like identifier splitting, synonym expansion, or query reformulation can recover some lexical matches. Once an exploratory search identifies a concrete test name, literal lookup is far more direct than further conceptual search. When lexical heuristics still leave the candidate set inadequate, the agent needs a representation that maps descriptive prose to differently worded source implementations without mistaking similarity for verification.
+
+::: {.quiz type="mcq" answer="C"}
+An agent wants the callers of a method, excluding comments and log lines that merely mention it. Which starting point fits best?
+
+a. A literal search for the method's name
+b. A BM25 ranking over the method's name
+c. A structural index of resolved references
+d. A direct read of the file defining the method
+
+::: {.answer}
+A structural index records relationships between definitions and call sites, within its declared coverage. A literal search finds every occurrence of the name, so real calls, comments, and log lines all match alike.
+
+*Learning Objective*: Choose between lexical and structural retrieval for an information need
+:::
+:::
 
 ## Dense and Hybrid Retrieval {#sec-vol3-persistent-dense-retrieval}
 
@@ -1002,6 +1092,36 @@ That joint pass restricts cross-encoders to short candidate pools, because query
 
 Once reranked, top-ranked candidates pass into the staging pipeline (@sec-vol3-persistent-quarantine), where their provenance and authority are verified before injection into the agent's context payload. Even an optimally ranked evidence set, however, provides bounded guarantees. Retrieving the `r18` implementation and a passing reproducer confirms local syntax and isolated test execution, but it cannot prove that all concurrent caller paths remain race-free. Validating broader system properties requires corroborating records, such as runtime execution traces and multi-threaded test outcomes, that no single ranked list assembles on its own.
 
+::: {.quiz type="mcq" answer="A"}
+A bug report describes a symptom in words the code never uses. Why can dense retrieval still surface the relevant code?
+
+a. It compares learned representations of meaning, not shared words
+b. It gives rare identifiers more weight than common repository terms
+c. It follows resolved call edges from tests to code
+d. It searches for exact character sequences across every file
+
+::: {.answer}
+Queries and records become vectors in a shared space, so related meanings can land close together despite different wording. Weighting rare identifiers is how lexical ranking works, and it helps only when query terms appear in the record.
+
+*Learning Objective*: Explain how dense retrieval bridges vocabulary mismatch
+:::
+:::
+
+::: {.quiz type="mcq" answer="D"}
+An HNSW search may step only through records the user can access. It returns too few results although good matches exist. What likely happened?
+
+a. Eligible records ranked below the global top results
+b. Compressed codes blurred the distances between records
+c. The query encoder changed without re-embedding the stored records
+d. Excluded nodes blocked the paths to eligible ones
+
+::: {.answer}
+The search moves along graph links, so masking nodes can cut routes and leave the walk stuck. Eligible records falling below the global top results is the failure of filtering after the search, not during it.
+
+*Learning Objective*: Diagnose recall loss when filtering during graph traversal
+:::
+:::
+
 ## Multi-Hop Retrieval {#sec-vol3-persistent-graphrag}
 
 In the connection-pool repair, no single ranked passage delivers all the evidence the fix requires, because the core implementation in `src/pool.py`, the waiter-notification test, and the recorded test execution logs answer distinct questions. Examining the pool implementation in isolation cannot reveal which execution paths the test actually exercised, and inspecting a passing test log leaves unanswered whether the change preserved wider public interface guarantees. **Multi-hop retrieval**\index{Multi-hop retrieval!definition} addresses this gap by traversing explicit relationships between evidence items, assembling an explanatory chain that no individual passage's retrieval score could justify alone.
@@ -1159,6 +1279,31 @@ Apply these retrieval strategies to the running connection-pool repair.
 
 Deciding whether to retain a detailed path explanation or a high-level subsystem summary is a write-policy decision rather than a search mechanic. That policy dictates the fidelity, staleness, and cost of the evidence that every subsequent agent session can retrieve.
 
+::: {.quiz type="mcq" answer="D"}
+Why should a graph traversal have a depth limit before its nodes are ranked?
+
+a. Deeper nodes are rarely relevant to the query
+b. Deeper links are inferred rather than observed
+c. Ranking scores lose their meaning across edge types
+d. Each added hop can multiply the nodes reached
+
+::: {.answer}
+Each reached node can lead to several more, so the neighborhood can outgrow the search and token budgets before ranking begins. Distance alone does not make a node irrelevant, since a distant record may hold key evidence.
+
+*Learning Objective*: Explain why multi-hop retrieval bounds traversal depth
+:::
+:::
+
+::: {.quiz type="short"}
+Why should a precomputed summary of a code subsystem record which source versions it was built from?
+
+::: {.answer}
+The summary is derived and does not change when its sources do. Recorded dependencies let the runtime find every affected summary after an edit, mark it outdated, and rebuild it. Check that you linked source changes to invalidation.
+
+*Learning Objective*: Explain why derived summaries need recorded dependencies
+:::
+:::
+
 ## The Memory Write Path {#sec-vol3-long-term-memory-write-path}
 
 Retrieval can return only what the system has retained. An assistant that carries the directive “no meetings before 10:00” strictly within its current context window loses that constraint the moment the session terminates. Writing the preference to long-term storage lets it outlive the session, but it introduces the consistency problem previewed in @sec-vol3-persistent-need. When the user later moves the boundary to 11:00, the runtime must ensure the earlier record stops governing new scheduling decisions without corrupting the historical audit trail.
@@ -1292,6 +1437,31 @@ A user changes “no meetings before 10:00” to “no meetings before 11:00” 
 :::
 
 The memory write path establishes what a stored record claims, what evidence supports it, and when its operational validity ends. Those decisions reach the agent, however, only through derived indexes and caches that are rebuilt after the store changes, and until a lagging index catches up it can still answer with the record the write path just retired.
+
+::: {.quiz type="tf"}
+True or False: Retrieving a stored preference in many sessions without complaint confirms that the preference is still current.
+
+::: {.answer}
+False. Repeated retrieval shows only that the record is used. Fresh support comes from new evidence, such as the user confirming the preference again.
+
+*Learning Objective*: Classify repeated retrieval as usage rather than evidence
+:::
+:::
+
+::: {.quiz type="mcq" answer="A"}
+A retracted hypothesis fed a summary. A later lesson rests on that summary and an independent verified run. What should happen to the lesson?
+
+a. Re-derive it from the verified run alone
+b. Delete it along with the retracted summary
+c. Keep it active because one source is verified
+d. Rank it lower until a user confirms it
+
+::: {.answer}
+Invalidation follows provenance links, and this lesson has lost only part of its support. It must be rebuilt on what remains. Keeping it active is tempting, but its current wording may still carry the retracted claim.
+
+*Learning Objective*: Predict how invalidation cascades through partially supported records
+:::
+:::
 
 ## Storage Invalidation {#sec-vol3-persistent-invalidation}
 
@@ -1466,6 +1636,26 @@ Retrieved evidence represents the source state observed at the moment of the rea
 :::
 
 Source-generation checks suppress obsolete records, atomic publication prevents straggling workers from reinstating stale representations, and explicit fallback contracts clarify whether fresh evidence is available. Together, these mechanisms enforce internal storage consistency rather than task success. In accordance with the end-to-end argument [@saltzer1984endtoend], whether the `r18` patch truly resolves the stalled waiter can be established only at the system boundary through integration tests executed against the real runtime environment. What the storage layer guarantees to that boundary is an uncompromised, auditable record of the exact source generation reflected in every retrieved fact.
+
+::: {.quiz type="fill"}
+The version identity an index entry records, which lets the gateway exclude it once its file changes, is called its source ____.
+
+::: {.answer}
+generation. Comparing it with the current one exposes an outdated entry at once, even before a replacement is built.
+
+*Learning Objective*: Identify the metadata that exposes obsolete index entries
+:::
+:::
+
+::: {.quiz type="short"}
+An index excludes outdated entries while replacements are still being built, and a search finds nothing. What should the gateway do, and why?
+
+::: {.answer}
+The changed file may hold the match but have no entry yet. The gateway should read the source directly, wait within the deadline, or report incomplete coverage. Check that you separated excluding old entries from having new ones.
+
+*Learning Objective*: Choose a safe response during an index refresh
+:::
+:::
 
 ## Evaluating Memory Policies {#sec-vol3-persistent-governance-eval}
 
@@ -1685,6 +1875,31 @@ A proposed memory policy raises retrieval scores on a static snapshot. Its autho
 
 :::
 
+::: {.quiz type="mcq" answer="D"}
+Competing memory policies are tested against one shared writable store. What makes the comparison unreliable?
+
+a. Stored vectors may come from different encoders
+b. Retrieval scores from the policies may use quite different scales
+c. Background indexing may slow every policy equally
+d. Records written under one policy can reach another
+
+::: {.answer}
+A policy could benefit from notes it never produced, so its result no longer reflects its own behavior. Different score scales matter less because policies are judged by accepted tasks, not raw retrieval scores.
+
+*Learning Objective*: Diagnose contamination between memory policy trials
+:::
+:::
+
+::: {.quiz type="short"}
+Why must a memory policy's cost per accepted task include index compaction that runs overnight?
+
+::: {.answer}
+Compaction consumes compute to keep the policy's index usable, even though no user waits for it. Leaving it out makes a maintenance-heavy policy look cheaper than it is. Check that you counted work outside user requests.
+
+*Learning Objective*: Explain why background maintenance belongs in memory policy cost
+:::
+:::
+
 ## Fallacies and Pitfalls {#sec-vol3-long-term-memory-fallacies}
 
 Persistent memory systems fail when they grant a stored representation more operational authority than its underlying provenance supports, or when they treat write-time admission as a permanent guarantee of validity. Each fallacy or pitfall that follows is a design shortcut that produces silent state corruption, latency spikes, or decisions made on stale evidence, and most carry a cost that one of the chapter's worked estimates quantifies.
@@ -1723,6 +1938,46 @@ Flat, exact vector scans scale linearly with the number of candidate vectors, bu
 **Pitfall**: *Evaluating memory on a static snapshot.*
 
 Benchmarking a memory subsystem against a static snapshot conceals the operational costs and failure modes that emerge under continuous mutation. Snapshot benchmarks ignore index drift, synchronization lag, compaction overhead, and stale-read anomalies. If each store starts updating immediately and publishes all changes at completion, the edit to `{python} StorageAmplification.edited_str` files in napkin math \ref{nbk-06-storage-amplification} leaves a dense vector store without current entries for `{python} StorageAmplification.t_b_str`, compared with `{python} StorageAmplification.t_a_str` for a lexical and structural store. During that window, a query that needs the edited files must fall back to a direct read or return a partial result. Static tests also miss race conditions such as a delayed worker republishing superseded state or an explicitly deleted user preference persisting inside a rolled-up summary. Evaluate memory architectures using dynamic lifecycle fixtures (@sec-vol3-persistent-governance-eval), measuring end-to-end task completion, synchronization latency, and storage amplification across realistic write-read-delete workloads.
+:::
+
+::: {.quiz type="mcq" answer="B"}
+A pipeline drops new memories whose embeddings closely match stored ones. Which write is most likely to be lost by mistake?
+
+a. A second copy of an unchanged setting
+b. A request to stop alerts the user once wanted
+c. A test log from a different project
+d. A lesson about a defect in an unrelated module
+
+::: {.answer}
+The reversal shares nearly all its wording with the old preference, so similarity treats it as a repeat and the unwanted alerts continue. An unchanged copy would also be dropped, but that loses nothing.
+
+*Learning Objective*: Predict which updates similarity-based deduplication loses
+:::
+:::
+
+::: {.quiz type="mcq" answer="C"}
+Streaming the eligible vectors from memory would fit the search budget. What should decide whether an exact scan actually meets it?
+
+a. The peak arithmetic rate of the host processor
+b. The recall of a competing approximate index
+c. The measured latency of the complete request
+d. The number of vectors in the unfiltered store
+
+::: {.answer}
+Streaming time is only a lower bound, because encoding the query, selecting the top results, and fetching records also take time. A high arithmetic rate is tempting, but memory bandwidth limits a single scan.
+
+*Learning Objective*: Choose the evidence that shows an exact scan meets its budget
+:::
+:::
+
+::: {.quiz type="short"}
+Why can staging more retrieved records lower task success even when recall rises?
+
+::: {.answer}
+Recall only measures how much relevant evidence was returned. Extra weak matches also enter the prompt, where they dilute attention and can push key evidence toward positions the model uses poorly. Check that you separated finding evidence from using it.
+
+*Learning Objective*: Explain why higher recall can accompany lower task success
+:::
 :::
 
 ## Summary {#sec-vol3-long-term-memory-summary}
