@@ -452,7 +452,7 @@ Memory, throughput, and latency triggers all become user-visible once an interac
 Verify your understanding of when to move from single-machine to distributed inference:
 
 - [ ] **Shard vs. replicate**: for a 13B model (`{python} InferenceSetup.llama13b_fp16_gb_str` weights) that fits on a single A100, select model sharding or horizontal replication when throughput requirements double.
-- [ ] **Latency floor**: for a real-time speech-to-text service where TBT is the primary bottleneck, determine whether data-parallel replication reduces this latency.
+- [ ] **Latency floor**: for a real-time speech-to-text service whose token gaps exceed the target even on an otherwise idle replica, determine whether horizontal replication can shorten those gaps.
 - [ ] **Mandatory sharding**: explain why a 175B model requires multiple `{python} InferenceSetup.h100_mem_gb_str` GPUs when all FP16 weights must remain accelerator-resident, regardless of request volume.
 - [ ] **Latency trigger**: identify when a latency target forces model sharding and when added communication and synchronization overhead can erase the benefit.
 
@@ -2013,7 +2013,7 @@ Dynamic batching collects requests for a maximum time window $\BatchingWindow$ o
 
 $$\RequestTimeInSystem = \mathbb{E}[\QueueingLatency] + \mathbb{E}[\BatchFormationDelay] + \mathbb{E}[\BatchServiceTime(\BatchSize)]$$ {#eq-dynamic-batch-latency}
 
-where $\mathbb{E}[\QueueingLatency]$ is the expected queuing delay, $\mathbb{E}[\BatchFormationDelay]$ is mean batch formation delay (up to $\BatchingWindow$), and $\mathbb{E}[\BatchServiceTime(\BatchSize)]$ is mean inference time under the batch-size distribution seen by a randomly chosen request (request-weighted across realized batches, $\mathbb{E}_{\text{batch}}[\BatchSize \cdot \BatchServiceTime(\BatchSize)] / \mathbb{E}_{\text{batch}}[\BatchSize]$, because larger batches contain more requests). Queueing here excludes time already counted as batch formation. The two waiting terms respond differently to load. Under Poisson arrivals the mean inter-arrival gap is $1/\ArrivalRate$, so a higher arrival rate fills a batch faster and reduces formation delay. Queueing for a busy replica can nevertheless grow as arrival rate approaches service capacity; the batching timeout does not cap that queueing delay. Spending a small slice of the latency budget on batch formation can multiply per-GPU capacity while keeping end-to-end latency within target (example \ref{exmp-dynamic-batching-resnet50}).
+where $\mathbb{E}[\QueueingLatency]$ is the expected queuing delay, $\mathbb{E}[\BatchFormationDelay]$ is mean batch formation delay (up to $\BatchingWindow$), and $\mathbb{E}[\BatchServiceTime(\BatchSize)]$ is mean inference time under the batch-size distribution seen by a randomly chosen request (request-weighted across realized batches, $\mathbb{E}_{\text{batch}}[\BatchSize \cdot \BatchServiceTime(\BatchSize)] / \mathbb{E}_{\text{batch}}[\BatchSize]$, because larger batches contain more requests). Queueing here excludes time already counted as batch formation. The two waiting terms respond differently to load. Under Poisson arrivals the mean inter-arrival gap is $1/\ArrivalRate$, so a higher arrival rate fills a batch faster and reduces formation delay. Queueing for a busy replica can nevertheless grow as arrival rate approaches service capacity; the batching timeout does not cap that queueing delay. Spending a small slice of the latency budget on batch formation can multiply per-GPU capacity, provided end-to-end latency stays within target (example \ref{exmp-dynamic-batching-resnet50}).
 
 ```{python}
 #| echo: false
@@ -5992,7 +5992,7 @@ Each device applies its shard of the attention output projection to its local he
 
 $$\TensorParallelLayerTime= \frac{\IronLawComputeTime}{\TensorParallelDegree} + 2 \times \AllReduceCompletionTime(\CollectivePayloadSize)$$ {#eq-tensor-parallel-time}
 
-@Eq-tensor-parallel-time is the per-layer instance of @eq-parallel-time. Here $\IronLawComputeTime$ is now the sequential compute time of one layer, and $\CollectivePayloadSize$ is the full activation payload each rank contributes to each AllReduce, priced by the ring cost model of @sec-communication-collective-operations-collective-operations-ring-allreduce-ffce. Compute divides ideally across ranks, but the reduced activation keeps its full shape, (tokens in the step) $\times$ (hidden width) $\times$ (bytes per element), and the factor of 2 counts the attention and feed-forward collectives (example \ref{exmp-inference-tensor-parallelism-llama-70b}). When a model spans multiple nodes without high-bandwidth NVLink across every rank, those two per-layer collectives become prohibitively expensive, motivating inter-layer pipeline partitioning instead.
+@Eq-tensor-parallel-time is the per-layer instance of @eq-parallel-time. Here $\IronLawComputeTime$ is now the sequential compute time of one layer, and $\CollectivePayloadSize$ is the full activation payload each rank contributes to each AllReduce, priced by the ring cost model of @sec-communication-collective-operations-collective-operations-ring-allreduce-ffce. Compute divides ideally across ranks, but the reduced activation keeps its full shape, (tokens in the step) $\times$ (hidden width) $\times$ (bytes per element), and the factor of 2 counts the attention and feed-forward collectives (example \ref{exmp-inference-tensor-parallelism-llama-70b}). When a model spans multiple nodes without high-bandwidth NVLink across every rank, those two per-layer collectives become prohibitively expensive, motivating inter-layer pipeline partitioning instead. Even inside one NVLink node, they hold the speedup below the tensor-parallel degree by an amount that depends on how much compute each layer performs.
 
 ::: {.column-margin .margin-pointer}
 ↩ Hiding tensor-parallel collectives behind compute on one node, and what that overlap can and cannot recover, is established in @sec-performance-engineering-overlap.
@@ -7035,7 +7035,7 @@ Uniform two-choice probing still assumes that every bin drains work at the same 
 
 $$\Pr(\text{route to server } \ServerIndex) = \frac{\ServerRoutingWeight_i}{\sum_j \ServerRoutingWeight_j}$$
 
-where $\ServerRoutingWeight_i$ is the weight, or capacity, of server $\ServerIndex$. Weighted two-choices applies the same idea to tail control: sample two servers with probability proportional to their weights, compare current load relative to capacity, and route to the lower relative load. The weighted-routing example makes this policy concrete for mixed GPU hardware.
+where $\ServerRoutingWeight_i$ is the weight, or capacity, of server $\ServerIndex$. Weighted two-choices applies the same idea to tail control: sample two servers with probability proportional to their weights, compare current load relative to capacity, and route to the lower relative load. For requests of comparable cost, fixed capacity-proportional shares alone can equalize utilization across mixed GPU types without probing current load (example \ref{exmp-inference-heterogeneous-gpu-cluster}).
 
 ```{python}
 #| echo: false
@@ -7161,7 +7161,7 @@ $$\text{server}(\text{request}) = \operatorname{arg\,min}_{\HashRingServer\in \H
 
 where $\HashRingServerSet$ is the set of servers mapped onto the ring and distance is measured clockwise from the key's hash.
 
-For fixed ring membership, consistent hashing sends the same key to the same server. Membership changes affect only part of the ring, because a server that joins or leaves changes the owner of only the arc of keys next to it. With $\HashRingServerCount = |\HashRingServerSet|$ servers under balanced equal-capacity assignments and uniformly distributed keys, adding a server moves an expected $1/(\HashRingServerCount+1)$ fraction of keys, those in the arc it takes over, while removing one affects its expected $1/\HashRingServerCount$ share. Virtual nodes help smooth uneven ranges, but popular keys can still concentrate traffic even when key counts are balanced. For session-cached LLM serving, affinity increases the chance of reaching reusable state. That benefit must outweigh additional waiting; overload routing, failure, eviction, and remapping can still require repeated prefill. The same stateful routing machinery becomes a correctness boundary when cached state is user-specific.
+For fixed ring membership, consistent hashing sends the same key to the same server. Membership changes affect only part of the ring, because a server that joins or leaves changes the owner of only the arc of keys next to it. With $\HashRingServerCount = |\HashRingServerSet|$ servers under balanced equal-capacity assignments and uniformly distributed keys, adding a server moves an expected $1/(\HashRingServerCount+1)$ fraction of keys, those in the arc it takes over, while removing one affects its expected $1/\HashRingServerCount$ share. Virtual nodes help smooth uneven ranges, but popular keys can still concentrate traffic even when key counts are balanced. For session-cached LLM serving, affinity increases the chance of reaching reusable state. That benefit must outweigh additional waiting; overload routing, failure, eviction, and remapping can still require repeated prefill. When cached state is user-specific, correct routing alone cannot ensure isolation. The cache client must also associate each returned response with the request that issued it.
 
 ::: {#ws-inference-openai-redis-client-bug .callout-war-story title="When cache state crossed users (2023)"}
 
@@ -7934,7 +7934,7 @@ Provisioning can dominate the illustrated budget, making already allocated capac
 
 ### Cold start and predictive scaling {#sec-inference-scale-cold-start-predictive}
 
-When a 70B replica takes nearly `{python} ColdStartTimeline.cold_word_str` minutes to boot and stream its weights from object storage, waiting for a morning traffic ramp to appear in queue metrics risks several minutes of overloaded replicas. A cold start for a 70B replica shows the scale of that delay, and a demand forecast shows how a controller can begin the wait before the traffic arrives.
+When a 70B replica takes nearly `{python} ColdStartTimeline.cold_word_str` minutes to boot and stream its weights from object storage, waiting for a morning traffic ramp to appear in queue metrics risks several minutes of overloaded replicas. The controller must therefore budget for provisioning, artifact fetch, and warmup, and use a demand forecast to begin that wait before the traffic arrives.
 
 ::: {#exmp-inference-cold-start-timeline-llama-70b .callout-example title="Cold start timeline for Llama-70B"}
 
