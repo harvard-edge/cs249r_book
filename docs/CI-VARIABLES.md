@@ -37,6 +37,8 @@ Where each project deploys on the `gh-pages` branch. The URL becomes
 | `DEV_SLIDES_PATH` | `slides` | slides-publish-live |
 | `VOL1_DEPLOY_PATH` | `vol1` | book-publish-live |
 | `VOL2_DEPLOY_PATH` | `vol2` | book-publish-live |
+| `VOL3_DEPLOY_PATH` | `vol3` | book-preview-dev, publish-all-live |
+| `VOL4_DEPLOY_PATH` | `vol4` | book-preview-dev, publish-all-live |
 
 ## Cross-cutting versions and URLs
 
@@ -56,14 +58,9 @@ Where each project deploys on the `gh-pages` branch. The URL becomes
 
 ## Retired: directory path variables
 
-These variables named repository directories. Workflows on `dev` no longer
-read them; each path is written in the workflow instead. `main`'s workflows
-still read them, so leave them in place until the next `dev` → `main` publish
-carries these workflows to `main`, then delete them.
-
-For most of them the stored value already equals the path the workflows use.
-**`BOOK_*`, `STAFFML_ROOT`, `VAULT_DIR`, and `VAULT_CLI_DIR` do not match, and
-changing them before `main` has these workflows breaks `main`'s publishes.**
+These variables named repository directories. No workflow reads them any more;
+each path is written in the workflow instead. They were deleted on 2026-12-24.
+The table keeps their last values for anyone reading an old workflow.
 
 | Variable | Stored value | Path the workflows now use |
 |---|---|---|
@@ -79,15 +76,6 @@ changing them before `main` has these workflows breaks `main`'s publishes.**
 | `MLSYSIM_ROOT`, `MLSYSIM_DOCS` | `mlsysim`, `mlsysim/docs` | same |
 | `SLIDES_ROOT`, `INSTRUCTORS_ROOT` | `slides`, `instructors` | same |
 | `KITS_ROOT`, `KITS_DOCS`, `LABS_ROOT`, `LABS_DOCS` | `kits`, `kits`, `labs`, `labs` | same |
-
-Once `main` has these workflows, run the checked script. It deletes nothing
-while `origin/main` or `origin/dev` still has a workflow that reads one of the
-variables:
-
-```bash
-.github/scripts/retire-path-variables.sh          # check both branches, list what is still set
-.github/scripts/retire-path-variables.sh --apply  # delete them
-```
 
 ## Cloudflare zone id
 
