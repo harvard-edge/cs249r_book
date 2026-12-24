@@ -79,7 +79,7 @@
     const moving = make('g', {'aria-hidden': 'true', class: 'original-ring-moving'}); base.append(moving);
     const cue = document.createElement('p'); cue.className = 'original-ring-provenance'; cue.setAttribute('aria-live', 'polite');
     const reading = document.createElement('p'); reading.className = 'original-ring-reading';
-    reading.textContent = 'Tile fill records how many distinct GPUs contributed. The line below the diagram tracks A’s contributors. The lower row begins after reduction. On narrow screens, use Expand or scroll inside the diagram.';
+    reading.textContent = 'From left to right, the tiles on each link show the chunks sent in steps 1, 2, and 3 of each phase. The same order applies to the return link from GPU 3 to GPU 0. Gray fill rises with the number of GPU contributions already summed. Green marks a full sum. The line below the diagram tracks A’s contributors. The lower row begins after reduction. On narrow screens, use Expand or scroll inside the diagram.';
     let mounted = false, currentIndex=0, mountedStage=null;
     function centerArrival(index) {
       if (!mountedStage || mountedStage.scrollWidth <= mountedStage.clientWidth) return;
@@ -138,7 +138,13 @@
         const packets = transfers[to].map(transfer => {
           const emphasized = transfer.chunk === 0;
           const group = make('g', {opacity: emphasized ? '1' : '.7'});
-          group.append(make('rect', {x: -13, y: -12, width: 26, height: 24, rx: 2, fill: to <= 3 ? '#fef3c7' : '#dcfce7', stroke: emphasized ? '#b45309' : '#d97706', 'stroke-width': emphasized ? 2 : 1}), make('text', {'text-anchor': 'middle', y: 5, 'font-size': 13, 'font-weight': 700, fill: '#14294E'}, (to > 3 ? 'Σ' : '') + letters[transfer.chunk]));
+          const tile = {x: -13, y: -12, width: 26, height: 24, rx: 2};
+          if (to <= 3) {
+            const height = tile.height * transfer.contributors.length / snapshots[0].length;
+            group.append(make('rect', {...tile, fill: '#ffffff'}),
+              make('rect', {...tile, y: tile.y + tile.height - height, height, rx: 0, fill: '#d5dde8'}));
+          }
+          group.append(make('rect', {...tile, fill: to <= 3 ? 'none' : '#dcfce7', stroke: emphasized ? '#b45309' : '#d97706', 'stroke-width': emphasized ? 2 : 1}), make('text', {'text-anchor': 'middle', y: 5, 'font-size': 13, 'font-weight': 700, fill: '#14294E'}, (to > 3 ? 'Σ' : '') + letters[transfer.chunk]));
           moving.append(group);
           const path = transfer.rank === 3 ? [[754,112+y],[754,138+y],[82,138+y],[82,112+y]] : [[144+transfer.rank*224,76+y],[244+transfer.rank*224,76+y]];
           const lengths = path.slice(1).map((point, i) => Math.hypot(point[0]-path[i][0],point[1]-path[i][1]));

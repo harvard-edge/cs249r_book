@@ -3,7 +3,7 @@
 'use strict';
 const L = {
   title: 'How do batches overlap without violating dependencies?',
-  intro: 'Step through 4 batches across Storage, CPU, and GPU lanes to see how pipelined prefetching overlaps 3 batches in flight after 1 initial startup stall.',
+  intro: 'Pipelined loading overlaps storage reads, CPU preparation, and GPU training across successive batches. The shaded column shows three batches in flight.',
   scope: 'Two shared-axis timelines from the chapter diagram: (a) sequential loading completing 2 batches with repeated GPU idle stalls, and (b) pipelined loading with prefetch completing 4 batches (B1–B4) in roughly the same wall-clock span. Every batch obeys the strict Read → Prep → Train dependency order across the 3 hardware lanes (Storage, CPU, GPU).',
   lanes: ['Storage reads', 'CPU preparation', 'GPU training', 'Completed batches'],
   steps: [
@@ -25,7 +25,7 @@ const L = {
     },
     {
       label: 'Complete the finite pipeline',
-      description: 'Pipelined Train 4 finishes just after the dashed line marking the end of sequential Train 2. The GPU has trained four prefetched batches in roughly the time sequential loading needed for two. Pipelined prefetching hides storage and CPU latency behind GPU compute as long as delivery keeps pace.'
+      description: 'Pipelined Train 4 finishes just after the dashed line marking the end of sequential Train 2. The GPU has trained four batches in roughly the time sequential loading needed for two. Overlap hides storage latency only when delivery keeps pace with GPU computation and the prefetch buffer can absorb variation in delivery time.'
     }
   ],
   guard: 'Both panels use the same illustrative time scale. A check mark appears when the cursor reaches the end of a stage.'

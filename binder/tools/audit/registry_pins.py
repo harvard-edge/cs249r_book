@@ -583,8 +583,8 @@ def _svg_glyph_problem(svg: str) -> str | None:
 def _svg_owner_problem(svg: str, pin: dict) -> str | None:
     """Check that a pinned SVG label sits directly below the label it belongs to, or say why not.
 
-    A range label such as "3–30 m" means something only beside its row's
-    name ("AOC"). With ``svg_owner: AOC`` the pinned label must be the
+    A range label such as "1–3 m" means something only beside its row's
+    name ("DAC"). With ``svg_owner: DAC`` the pinned label must be the
     nearest label below the owner at the same x, so swapping two rows'
     positions fails (2026-12-18, Codex gate 22 S2-3).
     """

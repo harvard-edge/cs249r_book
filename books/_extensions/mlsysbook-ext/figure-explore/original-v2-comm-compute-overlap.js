@@ -57,7 +57,7 @@ window.MLSysFigureLessons['original-v2-comm-compute-overlap'] = async (root, con
   status.setAttribute('aria-live', 'polite');
   const note = document.createElement('p');
   note.className = 'v2c-reading';
-  note.textContent = 'Local gℓ and globally reduced Σgℓ are distinct states of the same gradient on the verified chapter timeline. Amber o occupies the GPU before each collective launches.';
+  note.textContent = 'Local gℓ and globally reduced Σgℓ are distinct states of the same gradient on the verified chapter timeline. Each amber slice o marks the time the GPU spends launching an AllReduce. The timeline omits completion overhead.';
   let mounted = false, stageNode = null;
   function camera(x) {
     if (!stageNode || stageNode.clientWidth >= 540) { if (stageNode) stageNode.scrollLeft = 0; return; }
@@ -67,16 +67,16 @@ window.MLSysFigureLessons['original-v2-comm-compute-overlap'] = async (root, con
 
   const steps = [
     { label: 'Backward L4', description: 'Backpropagation starts at output layer 4 on the Compute lane (Backward L4). None of the 4 layer gradients (g4, g3, g2, g1) are ready yet, so the Network lane is idle and the Optimizer is blocked.' },
-    { label: 'L4 gradient ready', description: 'Backward L4 finishes and writes local gradient g4 into the GPU gradient L4 buffer. Before network transfer can begin, the GPU must spend nonoverlappable processor overhead o (amber slice o4) on the Compute lane to initiate the collective.' },
-    { label: 'AllReduce L4 / backward L3', description: 'Once amber overhead slice o4 finishes, AllReduce L4 launches g4 onto the Network lane while the GPU immediately begins Backward L3 on the Compute lane (1 of 3 overlapped transfers now in flight).' },
-    { label: 'L4 reduced / L3 ready', description: 'AllReduce L4 completes beneath Backward L3, delivering globally reduced gradient Σg4 (green) while Backward L3 produces local gradient g3. The GPU now pays amber overhead slice o3 on the Compute lane before launching L3’s collective.' },
+    { label: 'L4 gradient ready', description: 'Backward L4 finishes and writes local gradient g4 into the GPU gradient L4 buffer. The amber slice o4 on the Compute lane shows the nonoverlappable GPU launch overhead for AllReduce L4.' },
+    { label: 'AllReduce L4 / backward L3', description: 'When the launch overhead o4 ends, AllReduce L4 transfers g4 on the Network lane while the GPU immediately begins Backward L3 on the Compute lane (1 of 3 overlapped transfers now in flight).' },
+    { label: 'L4 reduced / L3 ready', description: 'AllReduce L4 completes beneath Backward L3, delivering globally reduced gradient Σg4 (green) while Backward L3 produces local gradient g3. The amber slice o3 on the Compute lane shows the GPU launch overhead for AllReduce L3.' },
     { label: 'AllReduce L3 / backward L2', description: 'After o3 completes, AllReduce L3 communicates g3 on the Network lane concurrently with Backward L2 on the Compute lane (2 of 3 overlapped transfers). Reduced Σg4 remains stored in GPU memory awaiting the end-of-step optimizer update.' },
-    { label: 'L3 reduced / L2 ready', description: 'AllReduce L3 finishes during Backward L2, so the GPU now holds 2 globally reduced gradients (Σg4 and Σg3) plus newly computed local gradient g2. Amber overhead slice o2 occupies the GPU before AllReduce L2 can launch.' },
+    { label: 'L3 reduced / L2 ready', description: 'AllReduce L3 finishes during Backward L2, so the GPU now holds 2 globally reduced gradients (Σg4 and Σg3) plus newly computed local gradient g2. The GPU spends the amber interval o2 launching AllReduce L2.' },
     { label: 'AllReduce L2 / backward L1', description: 'AllReduce L2 is in flight while the GPU computes Backward L1. The gradient ledger shows Σg4 and Σg3 ready. The optimizer still needs the reduced gradients for L2 and L1.' },
-    { label: 'L2 reduced / L1 ready', description: 'AllReduce L2 delivers Σg2 and Backward L1 finishes local gradient g1. All 4 backward compute blocks are now done, leaving 0 remaining backward layers to hide amber overhead slice o1 or AllReduce L1.' },
-    { label: 'Exposed AllReduce L1', description: 'The GPU has finished launching AllReduce L1 and now sits idle while the network reduces g1. The amber o1 slice and the following network transfer both delay the optimizer.' },
+    { label: 'L2 reduced / L1 ready', description: 'AllReduce L2 delivers Σg2 and Backward L1 finishes local gradient g1. The GPU incurs launch overhead o1 after all 4 backward compute blocks finish, so no backward computation remains to hide the AllReduce L1 transfer.' },
+    { label: 'Exposed AllReduce L1', description: 'The GPU has finished launching AllReduce L1 and now sits idle while the network reduces g1. The launch overhead o1 and the following network transfer both delay the optimizer.' },
     { label: 'All reductions complete', description: 'AllReduce L1 completes and delivers Σg1. All 4 globally reduced gradients (Σg4, Σg3, Σg2, Σg1) are now resident on the GPU, unblocking the Optimizer.' },
-    { label: 'Optimizer step', description: 'The Optimizer block on the Compute lane consumes all 4 reduced gradients (Σg4, Σg3, Σg2, Σg1) and updates the model weights. Pipelining hid 3 of the 4 network transfers behind backward compute, leaving the 4 processor overhead slices (o) and 1 final transfer (AllReduce L1) exposed.' }
+    { label: 'Optimizer step', description: 'The Optimizer block on the Compute lane consumes all 4 reduced gradients (Σg4, Σg3, Σg2, Σg1) and updates the model weights. Pipelining hid 3 of the 4 network transfers behind backward compute, leaving the 4 launch overhead slices (o) and 1 final transfer (AllReduce L1) exposed.' }
   ];
 
   const controller = window.MLSysOriginalPlayer.create({
@@ -84,8 +84,8 @@ window.MLSysFigureLessons['original-v2-comm-compute-overlap'] = async (root, con
     outer: context.outer,
     layout: 'compact',
     title: 'When is a gradient ready for communication and for the optimizer?',
-    intro: 'Step through a 4-layer backward pass from L4 to L1 to see how 3 gradient AllReduces hide behind later compute while 1 final transfer stays exposed.',
-    scope: 'A 4-layer backward pass (Backward L4 → L3 → L2 → L1) across 2 timeline lanes (Compute and Network). Each layer produces local gradient gℓ, pays nonoverlappable processor overhead o on the GPU, and launches AllReduce Lℓ on the network to produce globally reduced gradient Σgℓ before 1 final Optimizer step.',
+    intro: 'Step through a 4-layer backward pass from L4 to L1 to see how 3 gradient AllReduces hide behind later compute while 1 final transfer stays exposed. The timeline shows launch overhead in amber and omits completion overhead.',
+    scope: 'A 4-layer backward pass (Backward L4 → L3 → L2 → L1) across 2 timeline lanes (Compute and Network). Each layer produces local gradient gℓ, incurs nonoverlappable launch overhead o on the GPU, and launches AllReduce Lℓ on the network to produce globally reduced gradient Σgℓ before 1 final Optimizer step. The timeline omits completion overhead.',
     steps,
     render(index, { stage, details }) {
       if (!mounted) {
@@ -102,7 +102,7 @@ window.MLSysFigureLessons['original-v2-comm-compute-overlap'] = async (root, con
       root.dataset.modelState = String(index);
       root.dataset.gradients = JSON.stringify(layers.map((_, i) => gradientState(index, i)));
       root.dataset.optimizer = index === 10 ? 'updated' : index >= 9 ? 'ready' : 'blocked';
-      root.dataset.compute = index === 0 ? 'backward L4' : index === 8 ? 'idle' : index === 9 ? 'ready for optimizer' : index === 10 ? 'optimizer' : index % 2 === 0 ? `backward L${4 - index / 2}` : `overhead o${4 - (index - 1) / 2}`;
+      root.dataset.compute = index === 0 ? 'backward L4' : index === 8 ? 'idle' : index === 9 ? 'ready for optimizer' : index === 10 ? 'optimizer' : index % 2 === 0 ? `backward L${4 - index / 2}` : `launch overhead o${4 - (index - 1) / 2}`;
 
       const px = playheadX[index];
       // Dim future timeline region lightly so completed + active work stands out while full artwork stays legible

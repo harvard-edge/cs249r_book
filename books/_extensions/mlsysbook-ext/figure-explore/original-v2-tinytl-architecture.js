@@ -42,7 +42,7 @@ window.MLSysFigureLessons['original-v2-tinytl-architecture'] = async (root, cont
   status.setAttribute('aria-live', 'polite');
   const note = document.createElement('p');
   note.className = 'v2c-reading';
-  note.textContent = 'The counter tracks input records. The neighboring mask tiles represent separate activation state. Depending on the layer, backpropagation also needs saved or recomputed normalization state. Tile widths are schematic.';
+  note.textContent = 'Hatched tiles mark state kept or recomputed for backpropagation. Their widths show relative sizes schematically. The counter tracks only saved inputs. Mask tiles represent separate activation state. Some layers also require normalization state.';
   let mounted = false, stageNode = null;
   function camera(x) {
     if (!stageNode || stageNode.clientWidth >= 540) { if (stageNode) stageNode.scrollLeft = 0; return; }
@@ -56,7 +56,7 @@ window.MLSysFigureLessons['original-v2-tinytl-architecture'] = async (root, cont
 
   const steps = [
     { label: 'Before forward', description: 'Both 3-block architectures hold persistent weights before the forward pass begins (0 live saved-input tiles). Panel A marks backbone weights W trainable, whereas Panel B (TinyTL) freezes backbone weights W and trains only bias b, lite residual side-modules, and the 1 Classifier.' },
-    { label: 'Forward · block 1', description: 'As the forward pass traverses Block 1, Panel A caches full-resolution input tile A1 (needed later for weight gradient ∂L/∂W = (∂L/∂y)xᵀ), while Panel B keeps a smaller input s1 for its lite residual. The neighboring mask still supplies activation state for backward. Each panel has one live input record.' },
+    { label: 'Forward · block 1', description: 'Panel A saves the full input A1 to compute the weight gradient ∂L/∂W = (∂L/∂y)xᵀ. In Panel B, the lite residual module takes a downsampled copy s1 of the Block 1 input and adds its result to the block output. Each panel holds one input record alongside the activation mask.' },
     { label: 'Forward · block 2', description: 'Forward execution advances through Block 2: Panel A retains full input tile A2 alongside A1, while Panel B retains small lite-residual inputs s1 and s2. Each panel now has two live input records in addition to any required activation or normalization state.' },
     { label: 'Forward · block 3', description: 'Block 3 executes in both panels, adding full input tile A3 in Panel A versus compact lite-residual input s3 in Panel B. All 3 block-input records (A1–A3 vs s1–s3) remain live in memory awaiting backpropagation.' },
     { label: 'Classifier forward', description: 'Both classifiers save the same input tile A4. Each panel now holds four input records. The other three are full block inputs A1–A3 in Panel A and compact lite-residual inputs s1–s3 in Panel B.' },
@@ -73,7 +73,7 @@ window.MLSysFigureLessons['original-v2-tinytl-architecture'] = async (root, cont
     layout: 'compact',
     title: 'Why does a frozen backbone still need a backward pass?',
     intro: 'Compare saved activation tiles across 3 blocks and 1 classifier as gradients propagate backward through full fine-tuning and TinyTL.',
-    scope: 'Three-block backbone plus 1 classifier comparing Panel A (Full fine-tuning, updating all weights W) against Panel B (TinyTL, freezing backbone W and training biases b, lite residual modules, and the classifier). Saved-input tile widths (A1–A3 vs s1–s3) are schematic.',
+    scope: 'Three-block backbone plus 1 classifier comparing Panel A (Full fine-tuning, updating all weights W) against Panel B (TinyTL, freezing backbone W and training biases b, lite residual modules, and the classifier). Each lite residual module processes a downsampled copy of its block input and adds its result to the block output. Tile widths illustrate relative size for full inputs A1–A3 and downsampled inputs s1–s3.',
     steps,
     render(index, { stage, details }) {
       if (!mounted) {

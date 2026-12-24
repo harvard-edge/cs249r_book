@@ -4,7 +4,7 @@
 const L = {
   title: 'Which clicks were available to the noon prediction?',
   intro: 'Compare a point-in-time join of 4 pre-noon clicks at 12:00 against a naive midnight join of 10 clicks at 24:00.',
-  scope: 'Ten-click daily timeline from 00:00 to 24:00 (c1–c10). The training example timestamp is fixed at 12:00 (noon), where 4 clicks (c1–c4) have occurred and 6 afternoon clicks (c5–c10) lie in the future until the 24:00 midnight batch job.',
+  scope: 'Ten-click daily timeline from 00:00 to 24:00 (c1–c10). At 12:00 (noon), the training example has 4 logged clicks (c1–c4). The remaining 6 clicks (c5–c10) occur after noon and before the midnight batch job.',
   lanes: ['Available by noon', 'Arrives after noon', 'Noon training feature', 'Midnight batch feature'],
   steps: [
     {
@@ -19,12 +19,12 @@ const L = {
     },
     {
       label: 'Midnight aggregation',
-      description: 'At 24:00, the nightly batch job aggregates all 10 clicks across the full 00:00–24:00 day (4 morning clicks c1–c4 plus 6 afternoon clicks c5–c10) to write total_clicks_today = 10 for midnight.',
+      description: 'At 24:00, the nightly batch job aggregates all 10 clicks across the full 00:00–24:00 day (4 clicks before noon, c1–c4, and 6 after noon, c5–c10) to write total_clicks_today = 10 for midnight.',
       cards: [[0, 'c1 c2 c3 c4', 'available'], [1, 'c5 c6 c7 c8 c9 c10', 'future'], [2, 'total_clicks_today = 4', 'available'], [3, 'c1…c10 → total 10', 'available']]
     },
     {
       label: 'Reject the future join',
-      description: 'A red Naive join that attaches the 24:00 batch value (total_clicks_today = 10) to the 12:00 training example leaks 6 future afternoon clicks (c5–c10), inflating the feature 2.5× (10 vs 4). Enforcing the 12:00 point-in-time boundary blocks this time-travel leakage.',
+      description: 'A red Naive join that attaches the 24:00 batch value (total_clicks_today = 10) to the 12:00 training example leaks 6 clicks recorded after noon (c5–c10), inflating the feature 2.5× (10 vs 4). Enforcing the 12:00 point-in-time boundary blocks this time-travel leakage.',
       cards: [[0, 'c1 c2 c3 c4', 'available'], [1, 'c5 c6 c7 c8 c9 c10', 'future'], [2, 'noon feature = 4 · midnight value 10 invalid for noon', 'warning'], [3, '10 valid at midnight only', 'available']]
     }
   ],
@@ -133,7 +133,7 @@ window.MLSysFigureLessons['original-v2-time-travel'] = async (root, context) => 
       Object.entries({ x: 316, y: 202, width: 288, height: 22, rx: 3, fill: '#fee2e2', stroke: '#dc2626', 'stroke-width': 1.8 }).forEach(([k, v]) => banner.setAttribute(k, v));
       const msg = document.createElementNS(NS, 'text');
       Object.entries({ x: 460, y: 217, 'text-anchor': 'middle', 'font-size': 10.5, 'font-weight': 700, fill: '#991b1b' }).forEach(([k, v]) => msg.setAttribute(k, v));
-      msg.textContent = '✕ Rejected: 6 future afternoon clicks leaked (10 ≠ 4)';
+      msg.textContent = '✕ Rejected: 6 future clicks leaked (10 ≠ 4)';
       overlay.append(frame, banner, msg);
     }
   }
@@ -188,11 +188,18 @@ window.MLSysFigureLessons['original-v2-time-travel'] = async (root, context) => 
         });
         onFrame(p => {
           root.dataset.animationProgress = String(p);
+          let sumX = 0;
           for (const o of moving) {
-            o.copy.setAttribute('cx', String(o.x + (o.dx - o.x) * p));
-            o.copy.setAttribute('cy', String(o.y + (joinRow - o.y) * p));
+            const y = o.y + (joinRow - o.y) * p;
+            // Keep c4 left of the centered noon label until the dashed line resumes.
+            const progressX = to === 2 && o.copy.dataset.copyOf === 'c4'
+              ? Math.max(0, (y - 152) / (joinRow - 152)) : p;
+            const x = o.x + (o.dx - o.x) * progressX;
+            o.copy.setAttribute('cx', String(x));
+            o.copy.setAttribute('cy', String(y));
+            sumX += x;
           }
-          const center = moving.reduce((sum, o) => sum + o.x + (o.dx - o.x) * p, 0) / moving.length;
+          const center = sumX / moving.length;
           source.scrollLeft = Math.max(0, center * art.getBoundingClientRect().width / 680 - source.clientWidth / 2);
         });
         return;

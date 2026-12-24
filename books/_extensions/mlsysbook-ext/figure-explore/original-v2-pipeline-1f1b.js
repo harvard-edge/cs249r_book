@@ -61,10 +61,9 @@
     if (!barHeading) throw Error('1F1B activation bar heading changed');
     barHeading.textContent = 'live / peak';
     const liveKey = texts.find(t => t.textContent === '1F1B live');
-    const comparisonKey = texts.find(t => t.textContent === 'GPipe live');
+    const comparisonKey = texts.find(t => t.textContent === 'GPipe extra');
     liveKey.textContent = 'live now';
     rectangles.find(r => r.getAttribute('x') === '614' && r.getAttribute('y') === '326').setAttribute('fill', '#1F407A');
-    comparisonKey.textContent = 'GPipe peak';
     comparisonKey.setAttribute('x', '908');
     rectangles.find(r => r.getAttribute('x') === '764' && r.getAttribute('y') === '326').setAttribute('x', '886');
     art.append(element('rect', {x: 740, y: 326, width: 12, height: 16, fill: '#C7D7EB', stroke: '#1F407A'}),
@@ -106,7 +105,7 @@
     });
     const proof = document.createElement('p'); proof.className = NAME + '-proof';
     const legend = document.createElement('p'); legend.className = NAME + '-legend';
-    legend.textContent = 'A dashed blue outline on a completed forward cell marks an activation still in memory. In each bar, dark blue shows the current count and pale blue extends to the peak reached so far. The full bar spans the eight activations per stage that GPipe would retain at its peak.';
+    legend.textContent = 'A dashed blue outline on a completed forward cell marks an activation still in memory. In each bar, dark blue shows the current count and pale blue extends to the peak reached so far. Dashed boxes show the additional activations GPipe retains beyond the final 1F1B peak. The full bar represents all eight activations per stage at the GPipe peak.';
     const operationText = slot => cells.filter(c => c.slot === slot).map(c => `GPU ${c.rank}: ${c.kind === 'idle' ? 'idle' : (c.kind === 'F' ? 'save' : 'release') + ' m' + c.micro}`).join('; ');
     const steps = [{label: 'Begin with no saved activations', description: 'No stage holds an activation yet. In each GPU row, a forward pass adds a dashed outline to its cell when it saves an activation. The matching backward pass removes that outline.'}];
     for (let slot = 0; slot < slots; slot++) {
@@ -169,7 +168,6 @@
           peakBars[rank].forEach((bar, b) => {
             bar.setAttribute('fill', b < liveCount ? '#1F407A' : b < peakCount ? '#C7D7EB' : '#f1f5f9');
             bar.setAttribute('stroke', b < peakCount ? '#1F407A' : '#94a3b8');
-            bar.setAttribute('stroke-dasharray', b < peakCount ? 'none' : '3 2');
           });
           peakLabels[rank].textContent = `${liveCount}/${peakCount}`;
           peakLabels[rank].setAttribute('font-size', '13');
