@@ -51,7 +51,7 @@ class OptimizationRegistry:
         
         Args:
             mathematical_class: 'continuous' (for SciPy), 'discrete' (for OR-Tools),
-                                or 'exhaustive' (for SciPy brute-force grid search)
+                                or 'exhaustive' (for a NumPy grid search)
         """
         if mathematical_class not in cls._backend_loaders:
             raise ValueError(f"Unknown optimization class: {mathematical_class}. Valid options: {list(cls._backend_loaders.keys())}")

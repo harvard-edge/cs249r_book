@@ -245,14 +245,15 @@ class ReplayBufferModel(ForwardModel):
         Equation: Slots of a rewind buffer sampled at ``sample_rate`` that reach back ``horizon``: ``ceil(horizon / dt)``.
 
         Assumptions: Periodic sampling at a constant rate and a horizon measured from the
-        newest sample; slot count follows the implemented ceiling convention.
+        newest sample, whose state the estimator holds separately. The slots count past
+        samples only. Add one slot if the newest sample shares the buffer.
 
         Excludes: Per-record byte size, indexing overhead, and scheduling jitter.
 
         References
         ----------
-        Derivation: A sample occupies one period 1/r. Covering horizon H requires
-        ceil(H/(1/r)) slots under this retention convention.
+        Derivation: past samples lie 1, 2, 3, ... periods behind the newest, so reaching
+        back H takes ceil(H * r) of them.
 
         Examples
         --------

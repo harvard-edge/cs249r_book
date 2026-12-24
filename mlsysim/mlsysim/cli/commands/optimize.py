@@ -83,7 +83,7 @@ def optimize_parallelism(
             result = search()
             violations = checked.violations(metrics(result.top_candidates[0]))
 
-        render_optimization("3D Parallelism", result, output_format, violations)
+        render_optimization("3D Parallelism", result, output_format, violations, objective_label="Best MFU (fraction of peak)")
         if violations:
             if output_format != "json":
                 message = "\n".join(f"FAIL: {v}" for v in violations)
@@ -122,11 +122,11 @@ def optimize_batching(
         
         if not result.is_feasible:
             if output_format == "json":
-                render_optimization("Batching vs. SLA", result, output_format)
+                render_optimization("Batching vs. SLA", result, output_format, objective_label="Offered load at the best batch (tokens/s)")
             else:
                 print_error("No feasible batch", "No tested batch fits memory and meets the requested P99 latency.", output_format)
             exit_with_code(ExitCode.SLA_FAIL)
-        render_optimization("Batching vs. SLA", result, output_format)
+        render_optimization("Batching vs. SLA", result, output_format, objective_label="Offered load at the best batch (tokens/s)")
         
     exit_with_code(ExitCode.SUCCESS)
 
@@ -156,6 +156,6 @@ def optimize_placement(
             mfu=schema.hardware.efficiency
         )
         
-        render_optimization(f"Global Placement (Tax: ${carbon_tax}/ton)", result, output_format)
+        render_optimization(f"Global Placement (Tax: ${carbon_tax}/ton)", result, output_format, objective_label="Total cost with carbon tax (USD)")
         
     exit_with_code(ExitCode.SUCCESS)

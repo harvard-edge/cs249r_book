@@ -323,7 +323,7 @@ class SearchAccountsResult(SolverResult):
     output_saving_cost: Quantity
     scorer_cost: Quantity
     input_premium_cost: Quantity
-    breakeven_input_share: float  # input price fraction at which the bills match
+    breakeven_input_share: float  # input price fraction at which the bills match; negative if the beam resends less
 
 
 class DeadlinePolicyResult(SolverResult):

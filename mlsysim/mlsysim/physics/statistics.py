@@ -607,6 +607,8 @@ def calc_cohens_kappa(observed_agreement, chance_agreement):
     """
     if not 0.0 <= chance_agreement < 1.0:
         raise ValueError("chance_agreement must be in [0, 1).")
+    if not 0.0 <= observed_agreement <= 1.0:
+        raise ValueError("observed_agreement must be in [0, 1].")
     return (observed_agreement - chance_agreement) / (1.0 - chance_agreement)
 
 
@@ -1781,6 +1783,8 @@ def calc_two_proportion_z(rate_a, rate_b, n_a, n_b):
     True
     """
     pooled = (n_a * rate_a + n_b * rate_b) / (n_a + n_b)
+    if not 0 < pooled < 1:
+        raise ValueError("The z statistic is undefined when every outcome in both groups is the same.")
     return (rate_a - rate_b) / math.sqrt(pooled * (1 - pooled) * (1 / n_a + 1 / n_b))
 
 
@@ -2933,6 +2937,8 @@ def calc_welch_interval(mean_a, sd_a, n_a, mean_b, sd_b, n_b, confidence):
     if n_a < 2 or n_b < 2:
         raise ValueError("each sample needs at least two values")
     va, vb = sd_a**2 / n_a, sd_b**2 / n_b
+    if va + vb == 0:
+        raise ValueError("The interval is undefined when neither sample varies.")
     se = math.sqrt(va + vb)
     dof = (va + vb) ** 2 / (va**2 / (n_a - 1) + vb**2 / (n_b - 1))
     t = calc_t_critical(dof, confidence)

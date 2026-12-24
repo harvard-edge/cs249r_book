@@ -418,7 +418,7 @@ class Clusters(Registry):
         fabric=Fabrics.RoCE_400G,
         metadata=Metadata(
             provenance=pc.DUBEY_LLAMA3_2024,
-            description="Meta 16K-GPU Llama 3 405B training cluster on 400 Gb/s RoCE.",
+            description="Meta 16K-GPU Llama 3 405B training cluster on 400 Gb/s RoCE. DGX H100 nodes stand in for Grand Teton servers, and the 1:7 oversubscription of the top switch layer is not modeled.",
         ),
     )
 

@@ -22,7 +22,9 @@ Release body. Omit any section that has no entries for a given release.
     ### Python API
     ### Documentation
     ### Packaging & Dependencies
-    ### Bug Fixes
+    - `mlsysim --version` prints the version, and `optimize` names its objective and unit.
+
+### Bug Fixes
     ### Internal
 
     ### Breaking Changes    (only if present)
@@ -158,10 +160,28 @@ These corrections change results:
   follows BRS, at the data rate, where ISO 11898-1:2015 sends them. An 8-byte
   frame is 32 nominal plus 115 data bits (was 34 plus 113), 55.0 us at 1/5 Mbps.
 
+- `DistributedModel` with expert parallelism synchronizes the weights that every
+  expert rank copies (attention, embeddings, LoRA adapters). It used to skip them,
+  which made a single-replica run look free of gradient traffic.
+- `DistributedModel` and `MoERoutingModel` send expert traffic over the node's own
+  links when the group fits in one node. They always used the fabric.
+- `NetworkRooflineModel` reports throughput in sequences per second; it reported
+  steps per second.
+- `ServingModel` reads the KV cache of earlier tokens during prefill, which slows
+  short follow-ups to a long cached prefix and chunked prefill of long prompts. It
+  warns when a request is longer than the model's context.
+- `SeriesFailureModel` warns when a job does not fill whole nodes, because it then
+  understates the risk from parts that a node shares.
+- H100 PCIe has FP8 and INT8 rates; both used to return the FP16 rate.
+- `EfficiencyModel` rejects an unknown `workload_type`, `SimulationConfig` rejects
+  unknown fields and impossible values, and undefined statistics say why.
+
 ### Documentation
 
 - The input-pipeline tutorial uses ImageNet's average image size (115 KB, was
   500 KB) and times a training step instead of a forward pass.
+- New guide, *Size a serving deployment*, with controls for the load.
+- `examples/03_heterogeneous_cluster` is now `03_multi_node_cluster`, which is what it models.
 - The CLI reference and engineer guide examples run as written.
 
 ### Deprecations

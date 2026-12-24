@@ -638,7 +638,7 @@ def calc_canfd_bus_utilization(
     >>> bool(two["t_total_tx"] == 2 * one["t_total_tx"])
     True
     """
-    validate_at_least(num_axes, 1, "num_axes")
+    validate_count(num_axes, "num_axes")
     validate_at_least(frames_per_axis, 1, "frames_per_axis")
 
     baud_arb = (1.0 * (ureg.megabit / ureg.second)) if baud_arbitration is None else baud_arbitration
@@ -730,7 +730,7 @@ def calc_ethercat_cycle_time(
     >>> bool(result["t_cycle_total"] == result["t_tx"] + result["t_forward"])
     True
     """
-    validate_at_least(num_axes, 1, "num_axes")
+    validate_count(num_axes, "num_axes")
     validate_at_least(bytes_per_axis, 1, "bytes_per_axis")
     validate_nonnegative(header_bytes, "header_bytes")
 

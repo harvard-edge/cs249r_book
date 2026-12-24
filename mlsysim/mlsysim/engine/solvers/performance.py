@@ -222,8 +222,8 @@ class NetworkRooflineModel(ForwardModel):
         -------
         PerformanceProfile
             ``latency_compute`` holds the compute ceiling, ``latency_memory``
-            the network ceiling (both in ms); ``bottleneck`` is 'Network' or
-            'Compute'; ``arithmetic_intensity`` carries CI. This timing model
+            the network ceiling (both in ms); ``throughput`` counts sequences
+            per second across the fleet; ``bottleneck`` is 'Network' or 'Compute'; ``arithmetic_intensity`` carries CI. This timing model
             leaves energy unavailable (NaN joules in Python, null in JSON).
 
         Notes
@@ -292,7 +292,7 @@ class NetworkRooflineModel(ForwardModel):
         achieved_rate = (training_ops / latency.to("s")).to(total_flops.units)
         mfu = min((achieved_rate / total_flops).to_base_units().magnitude, 1.0)
         hfu = mfu
-        throughput = (1 / latency.to("s")).to("1/s")
+        throughput = (batch_size / latency.to("s")).to("1/s")
 
         return PerformanceProfile(
             latency=latency,
@@ -432,6 +432,8 @@ class EfficiencyModel(ForwardModel):
         n_heads = getattr(model, "heads", None) or 32
         d_head = getattr(model, "head_dim", None) or (h_dim // n_heads)
 
+        if workload_type not in ("attention", "ffn", "conv"):
+            raise ValueError(f"workload_type must be 'attention', 'ffn' or 'conv', got {workload_type!r}.")
         if workload_type == "attention":
             if use_flash_attention:
                 # Dao et al. (2022): single HBM pass over Q, K, V, O (4 * S * d_h * b)

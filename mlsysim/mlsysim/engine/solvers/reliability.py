@@ -6,6 +6,7 @@ path, derived from ``engine.solvers.__init__``); kept per-domain so the logic st
 
 from __future__ import annotations
 
+import warnings
 
 from ..results import (
     CheckpointIntervalResult,
@@ -233,7 +234,9 @@ class SeriesFailureModel(ForwardModel):
         Parameters
         ----------
         n_devices : int
-            Positive accelerator count in the job.
+            Positive accelerator count in the job. Use a whole number of nodes. A job on
+            part of a node is charged only that part of the node's NIC and other shared
+            components, which understates its risk, so the solver warns.
         devices_per_node : int
             Positive accelerator count per node.
         component_mttf : dict of str to Quantity
@@ -273,6 +276,12 @@ class SeriesFailureModel(ForwardModel):
         from ..results import SeriesFailureResult
         validate_positive(n_devices, "n_devices")
         validate_positive(devices_per_node, "devices_per_node")
+        if n_devices % devices_per_node:
+            warnings.warn(
+                f"n_devices ({n_devices}) does not fill whole nodes of {devices_per_node}. Components shared by a "
+                "node are charged by the fraction of the node in use, so the MTBF is an upper estimate.",
+                stacklevel=2,
+            )
         if component_mttf.keys() != per_node.keys():
             raise ValueError("component_mttf and per_node must specify the same component classes")
         rates = {}

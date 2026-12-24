@@ -217,8 +217,11 @@ def render_scorecard(eval_obj, output_format: str):
     console_out.print(eval_obj.scorecard(), markup=False, highlight=False)
 
 
-def render_optimization(opt_name: str, opt_result, output_format: str, violations: list[str] | None = None):
+def render_optimization(opt_name: str, opt_result, output_format: str, violations: list[str] | None = None,
+                        *, objective_label: str = "Objective value"):
     """Renders the output of any OptimizationResult (engine or core protocol).
+
+    ``objective_label`` names what was optimized and its unit.
 
     ``violations`` lists the plan's limits that the best configuration misses.
     """
@@ -243,7 +246,7 @@ def render_optimization(opt_name: str, opt_result, output_format: str, violation
 
     if output_format == "markdown":
         print(f"## MLSys·im Optimize: {opt_name}")
-        print(f"\n### Objective Value: {objective_val:,.2f}")
+        print(f"\n### {objective_label}: {objective_val:,.2f}")
         print("\n### Best Configuration")
         for k, v in best_cfg.items():
             print(f"- **{k.replace('_', ' ').title()}**: {v}")
@@ -270,7 +273,7 @@ def render_optimization(opt_name: str, opt_result, output_format: str, violation
         <h2>MLSys·im Optimize<br><span style="color:#6b7280; font-size:18px; font-weight:normal;">{escape(opt_name)}</span></h2>
 
         <div class="card" style="border-left: 4px solid #06b6d4; text-align: center;">
-            <h3 style="color:#06b6d4; font-size: 14px; text-transform: uppercase; letter-spacing: 1px;">Objective Value</h3>
+            <h3 style="color:#06b6d4; font-size: 14px; text-transform: uppercase; letter-spacing: 1px;">{escape(objective_label)}</h3>
             <div style="font-size: 32px; font-weight: bold; color: #111827;">{objective_val:,.2f}</div>
         </div>
 
@@ -291,7 +294,7 @@ def render_optimization(opt_name: str, opt_result, output_format: str, violation
 
     table = Table(show_header=False, box=None, padding=(0, 2))
 
-    table.add_row("[bold cyan]Objective Value[/bold cyan]", f"{objective_val:,.2f}")
+    table.add_row(f"[bold cyan]{objective_label}[/bold cyan]", f"{objective_val:,.2f}")
     table.add_row("", "")
 
     table.add_row("[bold green]Best Configuration[/bold green]", "")

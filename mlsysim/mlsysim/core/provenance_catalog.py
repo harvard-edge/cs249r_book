@@ -790,7 +790,7 @@ SONY_IMX296 = _ds(
     "Sony IMX296LLR/LQR Diagonal 6.3 mm (Type 1/2.9) 1.58MP Global Shutter CMOS Sensor",
     "https://www.sony-semicon.com",
     verified="2026-09-18",
-    notes="Global shutter CMOS sensor with 1440x1080 resolution, 60.3 frames/s maximum on one CSI-2 lane. Sony's flyer states no readout time; nominal_latency is an MLSysIM estimate.",
+    notes="Global shutter CMOS sensor with 1440x1080 resolution, 60.3 frames/s maximum on one CSI-2 lane. The link is the maker's home page, not the flyer. Sony's flyer states no readout time; nominal_latency is an MLSysIM estimate.",
 )
 
 INTEL_REALSENSE_D435I = _ds(
@@ -820,9 +820,8 @@ OUSTER_OS1_64 = _ds(
         "accuracy < 1 ms; internal clock 10 ppm drift; power 14-20 W; laser "
         "wavelength 865 nm, Class 1 eye-safe per IEC/EN 60825-1:2014 (re-read "
         "2026-09-29). The Rev7 "
-        "sheet gives range as 170 m (80 percent target) and 90 m (10 percent), so "
-        "the stored 120 m max_range needs source; nominal_power 18 W sits in the "
-        "14-20 W band."
+        "sheet gives range as 170 m (80 percent target) and 90 m (10 percent); max_range "
+        "stores the 90 m figure. nominal_power 18 W sits in the 14-20 W band."
     ),
 )
 
@@ -864,7 +863,7 @@ UNITREE_M107_MOTOR = _ds(
     "Unitree M107 High Torque Joint Motor Technical Specifications",
     "https://www.unitree.com",
     verified="2026-09-18",
-    notes="Planetary/QDD joint motor providing 360 N*m peak torque used in humanoid hip and knee joints; 1.9 kg. Rated torque, gear ratio, inertia, resistance, and current are MLSysIM estimates.",
+    notes="Planetary/QDD joint motor providing 360 N*m peak torque used in humanoid hip and knee joints; 1.9 kg. Rated torque, gear ratio, inertia, resistance, and current are MLSysIM estimates. The link is the maker's home page; we have no data sheet for this motor.",
 )
 
 TMOTOR_AK80_9 = _ds(

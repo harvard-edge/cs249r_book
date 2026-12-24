@@ -152,14 +152,18 @@ def test_prefill_reads_the_weights_once_per_pass_across_a_batch(precision, bpp, 
     read_ms = bytes_per_pass / hardware.memory.bandwidth.m_as("byte/s") * 1000
     passes = math.ceil((length - cached) / (chunk or length))
     per_pass_ms = read_ms + hardware.dispatch_tax.m_as("ms")
+    # Each pass also reads the keys and values of the tokens before it.
+    kv_token_bytes = 2 * model.layers * model.kv_heads * model.head_width * bpp
+    earlier = [cached + i * (chunk or length) for i in range(passes)]
+    kv_ms = [n * kv_token_bytes / hardware.memory.bandwidth.m_as("byte/s") * 1000 for n in earlier]
     for batch in (1, 2):
         result = ServingModel().solve(
             model, hardware, seq_len=length, batch_size=batch, cached_prefix_len=cached,
             prefill_chunk_tokens=chunk, precision=precision,
         )
-        assert result.ttft.m_as("ms") == pytest.approx(passes * per_pass_ms)
+        assert result.ttft.m_as("ms") == pytest.approx(passes * per_pass_ms + batch * sum(kv_ms))
         if chunk is not None:
-            assert result.decode_stall_bound.m_as("ms") == pytest.approx(per_pass_ms)
+            assert result.decode_stall_bound.m_as("ms") == pytest.approx(per_pass_ms + batch * kv_ms[-1])
         if not cached and not chunk:
             batching = ContinuousBatchingModel().solve(
                 model, hardware, max_seq_len=length, max_batch_size=batch, precision=precision,
@@ -200,7 +204,8 @@ def test_mixed_bound_chunks_sum_each_roofline_with_a_short_remainder():
         key_sum = sum(position + 0.5 for position in range(start, stop))
         ops = 2 * model.parameters.m_as("param") * (stop - start)
         ops += 4 * model.layers * model.heads * model.head_width * key_sum
-        expected_times.append(max(ops / rate, weight_time) + hardware.dispatch_tax.m_as("s"))
+        kv_time = start * 2 * model.layers * model.kv_heads * model.head_width * 2 / hardware.memory.bandwidth.m_as("byte/s")
+        expected_times.append(max(ops / rate, weight_time + kv_time) + hardware.dispatch_tax.m_as("s"))
     assert expected_times[0] > expected_times[1]
     result = ServingModel().solve(model, hardware, length, cached_prefix_len=cached, prefill_chunk_tokens=chunk)
     assert result.ttft.m_as("s") == pytest.approx(sum(expected_times))

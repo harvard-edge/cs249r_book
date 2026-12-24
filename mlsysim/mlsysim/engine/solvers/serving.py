@@ -47,6 +47,7 @@ Import them from ``mlsysim.solvers``.
 from __future__ import annotations
 
 import math
+import warnings
 from numbers import Integral
 from typing import Optional
 
@@ -102,7 +103,7 @@ def _prefill_time(
     """Return the total prefill time and the time of its longest chunk.
 
     A chunk costs whichever takes longer, its arithmetic or one read of the
-    weights. For a short prompt the read wins, and a few more tokens add no time: on an
+    weights and of the KV cache already built for earlier tokens. For a short prompt the read wins, and a few more tokens add no time: on an
     H100, Llama 3 8B takes 4.8 ms for 16 tokens and the same 4.8 ms for 128.
     From a few hundred tokens on, the arithmetic wins and time grows with length.
 
@@ -133,9 +134,15 @@ def _prefill_time(
         linear = calc_transformer_decode_flops(active, queries) * batch_size
         attention = model.attention_matmul_flops(queries, keys, batch_size)
         compute = ((linear + attention) / (peak * efficiency)).to("ms")
+        # New tokens attend to every earlier token, so the chunk also reads the
+        # keys and values already in the cache. A first chunk finds none.
+        read = weight_read
+        if offset:
+            earlier = model.get_kv_cache_size(seq_len=offset, batch_size=batch_size, precision=precision)
+            read = read + (earlier / hardware.memory.bandwidth).to("ms")
         # Reading and computing overlap, so take the longer. Launching the work
         # does not overlap with either, so add it.
-        duration = max(compute, weight_read) + hardware.dispatch_tax
+        duration = max(compute, read) + hardware.dispatch_tax
         total += duration
         longest = max(longest, duration)
         offset += queries
@@ -236,7 +243,7 @@ class ServingModel(ForwardModel):
         prefill_chunk_tokens : int, optional
             If provided, split new prefill tokens into chunks of at most this size. This estimates
             a Sarathi-Serve-style chunked-prefill stall proxy: total TTFT keeps the same compute
-            work, with one weight read and dispatch per chunk. decode_stall_bound reports the slowest
+            work, with one weight read, one read of the earlier KV cache and one dispatch per chunk. decode_stall_bound reports the slowest
             single chunk that can interfere with ongoing decode iterations. It is not a full
             scheduler simulation.
         causal : bool, default: True
@@ -280,7 +287,9 @@ class ServingModel(ForwardModel):
         bandwidth, shared across the batch. For MoE, one token's active share
         of resident weight bytes bounds the traffic from below; distinct
         routes can read more experts. The model assumes no on-chip retention
-        across chunks and omits activation and KV-cache traffic during prefill.
+        across chunks. A chunk also reads the KV cache of the tokens before it, once.
+        Activation traffic and writes of new KV entries are left out, and so is the
+        draft model's own prefill, which would add to TTFT.
 
         References
         ----------
@@ -308,6 +317,13 @@ class ServingModel(ForwardModel):
 
         # Decode needs the work of one token. An entry that lists the work of a whole
         # reference sequence would be charged once per token and be wildly high.
+        limit = getattr(model, "context_length", None)
+        if limit and seq_len > limit:
+            warnings.warn(
+                f"seq_len ({seq_len}) exceeds the {limit}-token context of {model.name}. "
+                "The time and memory are extrapolated, and the model was not trained for this length.",
+                stacklevel=2,
+            )
         for decoder in (model, draft_model):
             if decoder is not None and decoder.inference_flops is not None and decoder.inference_flops_tokens != 1:
                 raise ValueError(f"{decoder.name}: autoregressive serving requires per-token inference_flops")
@@ -864,7 +880,8 @@ class ContinuousBatchingModel(ForwardModel):
           blocks and a request of ``S`` tokens holds ``ceil(S / p)`` of them, so
           ``N_paged = floor(pool / E[ceil(S / p)])``. The unused share is the
           expected tail of each request's last block
-          (``calc_expected_paged_kv_tokens``), which grows with page size.
+          (``calc_expected_paged_kv_tokens``). Larger pages usually waste more, but a
+          page size that divides the request length wastes nothing.
         - Both counts are capped by ``max_batch_size``. When the cap binds for
           both allocators, allocation policy cannot change throughput.
         - **Throughput**: each step streams weights plus filled KV tokens

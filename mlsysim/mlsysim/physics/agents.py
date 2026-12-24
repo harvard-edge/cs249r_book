@@ -263,6 +263,8 @@ def calc_cost_per_accepted(attempt_cost, acceptance_probability: float):
     >>> calc_cost_per_accepted(2 * ureg.second, 0.5) == 4 * ureg.second
     True
     """
+    if not 0 < acceptance_probability <= 1:
+        raise ValueError("acceptance_probability must be in (0, 1]; at 0 nothing is ever accepted.")
     return attempt_cost / acceptance_probability
 
 
@@ -960,10 +962,12 @@ def calc_injection_read_budget(payload_fraction: float, target_exposure: float) 
     >>> calc_injection_exposure(0.5, n) <= 0.6 < calc_injection_exposure(0.5, n + 1)
     True
     """
+    if target_exposure == 0:
+        return 0  # any read at all carries some exposure
     # q = 0.1 and target = 0.19 is exactly two reads.
     reads = floor_count(_math.log1p(-target_exposure) / _math.log1p(-payload_fraction))
     # Near certainty the logarithm loses digits, so try one more read directly.
-    if calc_injection_exposure(payload_fraction, reads + 1) <= target_exposure + sys.float_info.epsilon:
+    if calc_injection_exposure(payload_fraction, reads + 1) <= target_exposure * (1 + sys.float_info.epsilon):
         return reads + 1
     return reads
 

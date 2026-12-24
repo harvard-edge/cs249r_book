@@ -29,6 +29,7 @@ from ...physics import (
     calc_pipeline_bubble,
 )
 from ...core.exceptions import SLAViolation
+from ...core.types import Quantity
 from ...core.units import ureg, Q_, resolve_precision
 from ...models.types import Workload, TransformerWorkload, SparseTransformerWorkload
 from ...systems.types import Fleet, NetworkFabric
@@ -215,6 +216,40 @@ def _replica_profile(model: Workload, fleet: Fleet, *, batch_size: int,
         ),
     )
 
+def _node_links(fleet: Fleet) -> tuple[Quantity, Quantity]:
+    """Bandwidth and startup time between accelerators of one node."""
+    return fleet.node.intra_node_bw, _intra_node_latency(fleet.node)
+
+
+def _fabric_links(fleet: Fleet) -> tuple[Quantity, Quantity]:
+    """Bandwidth and startup time between nodes, after oversubscription."""
+    return fleet.fabric.bandwidth / fleet.fabric.oversubscription_ratio, _inter_node_latency(fleet.fabric)
+
+
+def _gradient_sync_time(fleet: Fleet, gradient: Quantity, ranks: int, *, ranks_per_node: int) -> Quantity:
+    """Return the time for ``ranks`` copies of a weight to sum their gradients.
+
+    A group inside one node uses the node's links. A group with one rank on each
+    node uses the fabric. Otherwise the sum runs in two levels, first inside each
+    node and then between nodes.
+    """
+    if ranks == 1 or not gradient.magnitude:
+        return Q_("0 ms")
+    ranks_per_node = max(1, ranks_per_node)
+    # Round up: 12 ranks on nodes of 8 span two nodes and do use the fabric.
+    nodes = math.ceil(ranks / ranks_per_node)
+    local, fabric = _node_links(fleet), _fabric_links(fleet)
+    if nodes == 1:
+        return calc_ring_allreduce_time(gradient, ranks, *local)
+    if ranks_per_node == 1:
+        return calc_ring_allreduce_time(gradient, ranks, *fabric)
+    return calc_hierarchical_allreduce_time(
+        message_bytes=gradient, n_nodes=nodes, gpus_per_node=ranks_per_node,
+        intra_node_bw=local[0], intra_node_lat=local[1],
+        inter_node_bw=fabric[0], inter_node_lat=fabric[1],
+    )
+
+
 class DistributedModel(ForwardModel):
     """
     Resolves fleet-wide communication, synchronization, and pipelining constraints.
@@ -390,6 +425,9 @@ class DistributedModel(ForwardModel):
         synchronizes rank-16 adapters on four square projections per layer, as in
         the gradient-memory model; other LoRA workloads synchronize 1% of parameters. Attention adapters replicate across EP and
         partition across TP and PP. DP synchronization is outside the pipeline schedule.
+        Shared weights and adapters synchronize across every DP and EP rank, routed
+        experts across DP ranks only. An EP group that fits in a node with its TP lanes
+        uses the node's links; a larger one is charged to the fabric in full.
         Each TP lane sends full hidden vectors for its EP rank's tokens, with
         one copy per selected expert. Dispatch and return have equal volume.
         The backward pass reverses both exchanges. Full replay repeats the
@@ -505,51 +543,30 @@ class DistributedModel(ForwardModel):
             gradient_size = model.size_in_bytes(precision_bytes) / (tp_size * pp_size)
         gradient_size = gradient_size * trainable_fraction
 
-        # DP Communication
-        # The ranks of one DP group sit in different replicas. A replica of
-        # tp * pp * ep accelerators leaves accelerators_per_node // replica
-        # ranks of the group on each node (at least one). (Fixed 2026-09-15:
-        # the split counted accelerators rather than DP ranks per node, so a
-        # TP=8 group on 8-GPU nodes still ringed part of its gradients over
-        # NVLink, and one-accelerator nodes ringed over the intra-node link.)
-        if dp_size > 1:
-            replica_size = tp_size * pp_size * ep_size
-            ranks_per_node = max(1, fleet.node.accelerators_per_node // replica_size)
-            nodes_spanned = math.ceil(dp_size / ranks_per_node)
-            inter_node_bw = fleet.fabric.bandwidth / fleet.fabric.oversubscription_ratio
-            if nodes_spanned == 1:
-                # Whole DP group inside one node: intra-node ring.
-                t_comm_dp = calc_ring_allreduce_time(
-                    gradient_size,
-                    dp_size,
-                    fleet.node.intra_node_bw,
-                    _intra_node_latency(fleet.node)
-                )
-            elif ranks_per_node == 1:
-                # One rank per node: every ring hop crosses the fabric.
-                t_comm_dp = calc_ring_allreduce_time(
-                    gradient_size,
-                    dp_size,
-                    inter_node_bw,
-                    _inter_node_latency(fleet.fabric)
-                )
-            else:
-                # Several ranks per node across several nodes: ring within
-                # each node, then across nodes.
-                t_comm_dp = calc_hierarchical_allreduce_time(
-                    message_bytes=gradient_size,
-                    # ceil, not floor: 12 ranks on 8-rank nodes span 2 nodes;
-                    # flooring to 1 modeled ZERO inter-node traffic (audit
-                    # fix 2026-06-06).
-                    n_nodes=nodes_spanned,
-                    gpus_per_node=ranks_per_node,
-                    intra_node_bw=fleet.node.intra_node_bw,
-                    intra_node_lat=_intra_node_latency(fleet.node),
-                    inter_node_bw=inter_node_bw,
-                    inter_node_lat=_inter_node_latency(fleet.fabric)
-                )
-        else:
-            t_comm_dp = Q_("0 ms")
+        # Every copy of a weight must see the same gradient. Without expert
+        # parallelism the copies sit in the DP replicas. With it, each expert still
+        # has one copy per replica, but attention and the other shared weights have
+        # a copy on every EP rank too, and each rank saw different tokens.
+        shared_gradient = Q_("0 byte")
+        if ep_size > 1:
+            shared_gradient = gradient_size  # LoRA adapters sit on attention only
+            if not is_lora:
+                # Expert parallelism shrinks only the routed part of a rank's weights.
+                unsplit = model.sharded_parameter_count(tp_size=tp_size, pp_size=pp_size, ep_size=1)
+                routed = (unsplit - sharded_p) / (ep_size - 1)
+                shared_gradient = gradient_size * (1 - routed / sharded_p).m_as("")
+        experts_share_node = tp_size * ep_size <= fleet.node.accelerators_per_node
+        t_comm_dp = _gradient_sync_time(
+            fleet, gradient_size - shared_gradient, dp_size,
+            ranks_per_node=fleet.node.accelerators_per_node // (tp_size * pp_size * ep_size),
+        )
+        if ep_size > 1:
+            shared_ranks_per_node = fleet.node.accelerators_per_node // (tp_size * pp_size)
+            if experts_share_node:
+                shared_ranks_per_node = max(shared_ranks_per_node, ep_size)
+            t_comm_dp += _gradient_sync_time(
+                fleet, shared_gradient, dp_size * ep_size, ranks_per_node=shared_ranks_per_node,
+            )
 
         # The longest pipeline stage processes every microbatch. Split the
         # replica's tokens over EP ranks and launches, charging startup each time.
@@ -569,12 +586,8 @@ class DistributedModel(ForwardModel):
 
         if tp_size > 1:
             # Select bandwidth: NVLink if TP fits within a node, IB if it spans nodes
-            if tp_size <= fleet.node.accelerators_per_node:
-                tp_bw = fleet.node.intra_node_bw
-                tp_lat = _intra_node_latency(fleet.node)
-            else:
-                tp_bw = fleet.fabric.bandwidth / fleet.fabric.oversubscription_ratio
-                tp_lat = _inter_node_latency(fleet.fabric)
+            tp_in_node = tp_size <= fleet.node.accelerators_per_node
+            tp_bw, tp_lat = _node_links(fleet) if tp_in_node else _fabric_links(fleet)
             collectives_per_layer = TP_ALLREDUCES_PER_LAYER_TRAINING
             if activation_recomputation:
                 collectives_per_layer += TP_ALLREDUCES_PER_LAYER_FORWARD
@@ -596,11 +609,13 @@ class DistributedModel(ForwardModel):
             routing_passes = 3 if activation_recomputation else 2
             # Imbalance cannot route a token to more experts than the model has.
             experts_hit = min(top_k * moe_routing_imbalance_factor, getattr(model, 'experts', None) or math.inf)
+            # Experts that share a node exchange tokens over its own links.
+            ep_bw, ep_lat = _node_links(fleet) if experts_share_node else _fabric_links(fleet)
             exchange = calc_all_to_all_time(
                 message_bytes=activation_bytes * experts_hit,
                 n_gpus=ep_size,
-                bandwidth_bytes_s=fleet.fabric.bandwidth / fleet.fabric.oversubscription_ratio,
-                latency_s=_inter_node_latency(fleet.fabric)
+                bandwidth_bytes_s=ep_bw,
+                latency_s=ep_lat,
             )
             t_comm_ep = exchange * 2 * routing_passes * launches * n_layers if hidden_dim else Q_("0 ms")
         else:
@@ -731,8 +746,9 @@ class MoERoutingModel(ForwardModel):
             >= 1.0; 1.0 is perfectly balanced routing, larger values
             approximate hot experts.
         fleet : Fleet, optional
-            If given (and ep_size > 1), prices the all-to-all exchange over
-            the fleet fabric (bandwidth deflated by oversubscription).
+            If given (and ep_size > 1), prices the all-to-all exchange. A group
+            that fits in one node uses the node's links; a larger one uses the
+            fabric, with bandwidth divided by oversubscription.
 
         Returns
         -------
@@ -797,11 +813,13 @@ class MoERoutingModel(ForwardModel):
 
         all_to_all_latency = None
         if fleet is not None and ep_size > 1:
+            in_node = ep_size <= fleet.node.accelerators_per_node
+            bandwidth, latency = _node_links(fleet) if in_node else _fabric_links(fleet)
             all_to_all_latency = calc_all_to_all_time(
                 message_bytes=routing_payload_bytes / ep_size,  # calc_all_to_all_time takes one rank's send buffer
                 n_gpus=ep_size,
-                bandwidth_bytes_s=fleet.fabric.bandwidth / fleet.fabric.oversubscription_ratio,
-                latency_s=_inter_node_latency(fleet.fabric),
+                bandwidth_bytes_s=bandwidth,
+                latency_s=latency,
             )
 
         trace = [
