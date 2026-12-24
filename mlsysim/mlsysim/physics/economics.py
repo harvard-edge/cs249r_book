@@ -1,4 +1,13 @@
-"""Fleet economics and cloud cost models."""
+"""What does it cost to run a fleet and keep its predictions useful?
+
+Start with ``calc_fleet_tco``. Buying a device costs money once. Running it adds
+to the bill every hour. The rental comparisons hold either usage or the planning
+period constant and solve for the other. Network traffic adds a separate bill.
+
+A model can also lose value while the hardware runs normally. The skew and detection
+functions price errors and delays. For gradual drift, start with ``calc_staleness_slope``
+and use it to compare retraining schedules.
+"""
 
 from __future__ import annotations
 
@@ -10,6 +19,9 @@ from ._units import _ensure_unit
 
 def calc_monthly_egress_cost(bytes_per_sec, cost_per_gb):
     """Calculate the monthly cloud egress cost for sustained bandwidth usage.
+
+    The provider bills for bytes sent. Even a modest stream can move a large payload if it
+    runs all month.
 
     Parameters
     ----------
@@ -51,8 +63,8 @@ def calc_monthly_egress_cost(bytes_per_sec, cost_per_gb):
 def calc_fleet_tco(unit_cost, power_w, quantity, years, kwh_price):
     """Total Cost of Ownership (CapEx + energy OpEx) for a hardware fleet.
 
-    Calculates the combined capital expenditure (hardware purchase) and
-    operational expenditure (electricity) over a given lifespan.
+    Each device adds its purchase price once. Its electricity bill grows with the hours it
+    draws power, including idle hours if it stays on.
 
     Parameters
     ----------
@@ -63,10 +75,8 @@ def calc_fleet_tco(unit_cost, power_w, quantity, years, kwh_price):
     quantity : int
         The total number of units in the fleet.
     years : Quantity or float
-        The total operating lifespan to cost out (NOT annualized — full CapEx
-        is charged up front, no straight-line amortization). Bare floats are
-        years of 365 days (8,760 hours, the convention every book LEGO cell
-        uses). A Pint duration retains its physical length in any time unit.
+        Operating duration. The full purchase price applies even for a short run.
+        Bare numbers denote years of 365 days. A Pint duration retains its physical length.
     kwh_price : Quantity
         The local cost of electricity (e.g., $/kWh).
 
@@ -82,7 +92,8 @@ def calc_fleet_tco(unit_cost, power_w, quantity, years, kwh_price):
     Assumptions: All devices draw the supplied average power throughout the duration.
     A bare planning year has 365 days. A Pint year uses the unit registry's definition.
 
-    Excludes: PUE, cooling, maintenance, discounting, and amortization. Use EconomicsModel for facility accounting.
+    Excludes: PUE, cooling, maintenance, discounting, and amortization. Use EconomicsModel for
+    facility accounting.
 
     References
     ----------
@@ -104,8 +115,7 @@ def calc_fleet_tco(unit_cost, power_w, quantity, years, kwh_price):
     else:
         time = _ensure_unit(years, ureg.year, "years")
         validate_nonnegative(time, "years")
-        # Explicit 365-day year (8,760 h), matching DAYS_PER_YEAR/HOURS_PER_YEAR
-        # and every book call site — NOT Pint's default Julian year (8,766 h).
+        # A planning year uses DAYS_PER_YEAR even if the registry defines a longer year.
         hours = time.m_as(ureg.year) * float(DAYS_PER_YEAR) * 24.0 * ureg.hour
     fleet_capex = u_cost * quantity
     total_energy = p_w * quantity * hours
@@ -116,7 +126,7 @@ def calc_fleet_tco(unit_cost, power_w, quantity, years, kwh_price):
 def calc_payback_period(upfront_cost, annual_savings):
     """Calculate the time for running-cost savings to repay an up-front cost.
 
-    ``t = C_upfront / (savings per year)``, undiscounted (added 2026-10-20).
+    Each year of savings pays down the same share of the purchase price.
 
     Parameters
     ----------
@@ -155,11 +165,11 @@ def calc_payback_period(upfront_cost, annual_savings):
     return (cost / savings).to(ureg.year)
 
 
-# ── Owning against renting accelerator capacity (added 2026-10-20) ───────────
-
-
 def calc_rent_crossover(upfront_cost, owned_cost_rate, rent_cost_rate):
     """Time at which cumulative rent overtakes owning: ``t = C_up / (r_rent - r_own)``.
+
+    Owning still costs money while the device runs. Only the difference between the rental
+    rate and the running cost pays back the purchase.
 
     Parameters
     ----------
@@ -181,7 +191,8 @@ def calc_rent_crossover(upfront_cost, owned_cost_rate, rent_cost_rate):
 
     Assumptions: Both cost rates are constant and use compatible time units.
 
-    Excludes: Discounting and variable utilization; no crossover is returned when the rate gap is nonpositive.
+    Excludes: Discounting and variable utilization; no crossover is returned when the rate gap is
+    nonpositive.
 
     References
     ----------
@@ -189,7 +200,8 @@ def calc_rent_crossover(upfront_cost, owned_cost_rate, rent_cost_rate):
 
     Examples
     --------
-    >>> calc_rent_crossover(100 * ureg.dollar, 2 * ureg.dollar / ureg.hour, 12 * ureg.dollar / ureg.hour).m_as("hour")
+    >>> calc_rent_crossover(100 * ureg.dollar, 2 * ureg.dollar / ureg.hour,
+    ...     12 * ureg.dollar / ureg.hour).m_as("hour")
     10.0
     """
     gap = rent_cost_rate - owned_cost_rate
@@ -202,6 +214,9 @@ def calc_ownership_breakeven_utilization(
     upfront_cost, fixed_cost_per_year, rent_per_year_full, years, use_cost_per_year_full=0.0
 ):
     """Sustained utilization at which owning and renting cost the same over ``years``.
+
+    The owner pays for idle hardware. Each busy hour avoids rent but adds usage costs. The
+    remaining savings must cover both the purchase and the recurring fixed costs.
 
     Parameters
     ----------
@@ -225,7 +240,8 @@ def calc_ownership_breakeven_utilization(
     -----
     Equation: u = (C + Y * F) / (Y * (R - E)).
 
-    Assumptions: Constant sustained utilization, positive duration, and a nonzero rent-minus-use-cost gap.
+    Assumptions: Constant sustained utilization, positive duration, and a nonzero
+    rent-minus-use-cost gap.
 
     Excludes: Discounting and capacity constraints; a result outside [0, 1] is not clipped.
 
@@ -241,11 +257,11 @@ def calc_ownership_breakeven_utilization(
     return (upfront_cost + years * fixed_cost_per_year) / (years * (rent_per_year_full - use_cost_per_year_full))
 
 
-# ── Training-serving skew cost (added 2026-10-20) ───────────────────────────
-
-
 def calc_skew_cost(skew_rate, query_rate, cost_per_error):
     """Cost rate of training-serving skew: ``Rate_skew * Q * C_error``.
+
+    Count only errors caused by a difference between training and serving, such as a feature
+    computed differently online.
 
     Parameters
     ----------
@@ -283,11 +299,11 @@ def calc_skew_cost(skew_rate, query_rate, cost_per_error):
     return skew_rate * query_rate * cost_per_error
 
 
-# ── Detection delay and the retraining interval (added 2026-10-20) ───────────
-
-
 def calc_detection_delay_loss(annual_value, quality_drop, delay, year_length=None):
     """Value lost while a quality drop goes undetected: ``V_year * drop * (delay / year)``.
+
+    The delay determines how much of the year's value is at risk. The quality drop tells
+    you what fraction of that amount is lost.
 
     Parameters
     ----------
@@ -331,6 +347,9 @@ def calc_detection_delay_loss(annual_value, quality_drop, delay, year_length=Non
 def calc_staleness_slope(query_rate, value_per_query, initial_accuracy, decay_rate):
     """Growth of value lost per unit time since the last retraining run: ``Q V A0 gamma``.
 
+    The loss rate starts at zero and rises as accuracy falls. The slope tells you how much
+    faster money is being lost with each passing unit of time.
+
     Parameters
     ----------
     query_rate : float or Quantity
@@ -351,7 +370,8 @@ def calc_staleness_slope(query_rate, value_per_query, initial_accuracy, decay_ra
     -----
     Equation: s = query_rate * value_per_query * initial_accuracy * decay_rate.
 
-    Assumptions: Exponential accuracy decay is linearized near zero age, where decay_rate * age is small.
+    Assumptions: Exponential accuracy decay is linearized near zero age, where decay_rate * age is
+    small.
 
     Excludes: Long-horizon nonlinear decay and changing query volume.
 
@@ -369,6 +389,9 @@ def calc_staleness_slope(query_rate, value_per_query, initial_accuracy, decay_ra
 
 def calc_retraining_cost_rate(interval, run_cost, staleness_slope):
     """Cost per unit time of retraining every ``interval``: ``C / T + (1/2) s T``.
+
+    Waiting longer spreads the cost of a run over more time. The loss rate rises steadily from
+    zero, so its average is half its value just before retraining.
 
     Parameters
     ----------
@@ -388,7 +411,8 @@ def calc_retraining_cost_rate(interval, run_cost, staleness_slope):
     -----
     Equation: rate = run_cost / interval + staleness_slope * interval / 2.
 
-    Assumptions: Positive cycle length, constant training cost, and linear staleness growth reset after each run.
+    Assumptions: Positive cycle length, constant training cost, and linear staleness growth reset
+    after each run.
 
     Excludes: Training downtime, discrete scheduling, and nonlinear drift.
 
@@ -407,10 +431,13 @@ def calc_retraining_cost_rate(interval, run_cost, staleness_slope):
 def calc_optimal_retraining_interval(run_cost, staleness_slope):
     """Interval that minimizes ``calc_retraining_cost_rate``: ``T* = sqrt(2 C / s)``.
 
+    At the minimum, the average loss from stale predictions equals the cost of training per
+    unit time. A more expensive run favors a longer interval.
+
     Parameters
     ----------
     run_cost : float or Quantity
-        Positive currency cost of one retraining run.
+        Nonnegative cost per run. A free run gives a limiting interval of zero.
     staleness_slope : float or Quantity
         Positive growth of loss rate, in currency/time squared.
 
@@ -423,13 +450,14 @@ def calc_optimal_retraining_interval(run_cost, staleness_slope):
     -----
     Equation: T = sqrt(2 * run_cost / staleness_slope).
 
-    Assumptions: Positive run cost and slope; training restores the reference quality each cycle.
+    Assumptions: An interior minimum requires positive cost and slope. Each run resets quality.
 
     Excludes: Operational scheduling constraints, downtime, and nonlinear drift.
 
     References
     ----------
-    Derivation: Set the derivative of C/T + sT/2 to zero; the positive stationary point minimizes the cost.
+    Derivation: Set the derivative of C/T + sT/2 to zero; the positive stationary point minimizes
+    the cost.
 
     Examples
     --------

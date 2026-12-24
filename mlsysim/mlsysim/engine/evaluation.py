@@ -1,3 +1,11 @@
+"""Will a workload fit, how fast will it run, and what will the fleet cost?
+
+Start with SystemEvaluator.evaluate to see which machine runs the step.
+Each EvaluationLevel records a verdict and the numbers behind it. Read the
+levels together in SystemEvaluation.scorecard or use to_dict for a table
+with one row per configuration.
+"""
+
 import warnings
 
 from pydantic import BaseModel, ConfigDict
@@ -6,9 +14,9 @@ from typing import Optional, Dict, Any
 from ..core.units import resolve_precision
 
 class EvaluationLevel(BaseModel):
-    """A single tier in the Hierarchy of Constraints."""
+    """A verdict, its explanation, and the metrics for one part of a scorecard."""
     level_name: str
-    status: str = "PASS" # PASS, FAIL, WARNING
+    status: str = "PASS"
     summary: str
     metrics: Dict[str, Any] = {}
 
@@ -53,21 +61,22 @@ class SystemEvaluation(BaseModel):
     scenario_name: str
     """Display name of the evaluated configuration."""
     
-    # Level 1: Feasibility (The "Will it run?" check)
     feasibility: EvaluationLevel
-    """Capacity status for one accelerator. Overflow fails. A distributed fit leaves full fleet feasibility SKIPPED. Scenario.evaluate also tests any declared input data rate."""
+    """Capacity status for one accelerator. Overflow fails. A distributed fit leaves full fleet
+    feasibility SKIPPED. Scenario.evaluate also tests any declared input data rate."""
     
-    # Level 2: Performance (The "Is it fast enough?" check)
     performance: EvaluationLevel
-    """Batch or fleet-step latency (ms), throughput (samples/s), and utilization fractions. SystemEvaluator reports plain numbers. Scenario retains unit-bearing latency and throughput and compares any latency target."""
+    """Batch or fleet-step latency (ms), throughput (samples/s), and utilization fractions.
+    SystemEvaluator reports plain numbers. Scenario retains unit-bearing latency and throughput
+    and compares any latency target."""
     
-    # Level 3: Macro (The "Is it worth it?" check)
     macro: EvaluationLevel
-    """Costs in USD over the modeled operating period. SystemEvaluator skips this level without a fleet and duration and reports carbon in metric tons. Scenario uses one year and reports carbon_kg in kilograms."""
+    """Costs in USD over the modeled operating period. SystemEvaluator skips this level without a
+    fleet and duration and reports carbon in metric tons. Scenario uses one year and reports
+    carbon_kg in kilograms."""
 
     def scorecard(self) -> str:
         """Generates a human-readable summary for students."""
-        # Visual styling for the scorecard
         border = "═" * 60
         lines = [
             f"╔{border}╗",
@@ -113,35 +122,57 @@ class SystemEvaluation(BaseModel):
         Returns
         -------
         bool
-            True when every level has status PASS or SKIPPED; false for WARNING, FAIL, or any other status. True does not certify that feasibility was evaluated.
+            True when every level has status PASS or SKIPPED; false for WARNING, FAIL, or any
+        other status. True does not certify that feasibility was evaluated.
 
         Notes
         -----
-        Equation: passed_all = all(level.status in {PASS, SKIPPED} for feasibility, performance, macro).
+        Equation: passed_all = all(level.status in {PASS, SKIPPED} for feasibility, performance,
+        macro).
 
-        Assumptions: Status strings use the scorecard conventions; each producer is responsible for the checks behind its status.
+        Assumptions: Status strings use the scorecard conventions; each producer is responsible
+        for the checks behind its status.
 
-        Excludes: Recomputing model results, checking omitted constraints, or converting skipped feasibility into evidence of capacity.
+        Excludes: Recomputing model results, checking omitted constraints, or converting skipped
+        feasibility into evidence of capacity.
 
         References
         ----------
-        Derivation: This is the conjunction of the accepted status predicate across the three scorecard levels.
+        Derivation: This is the conjunction of the accepted status predicate across the three
+        scorecard levels.
 
         Examples
         --------
         >>> level = EvaluationLevel(level_name="example", summary="not evaluated", status="SKIPPED")
-        >>> report = SystemEvaluation(scenario_name="example", feasibility=level, performance=level, macro=level)
+        >>> report = SystemEvaluation(scenario_name="example", feasibility=level,
+        ...     performance=level, macro=level)
         >>> report.passed_all
         True
         """
         return all(l.status in {"PASS", "SKIPPED"} for l in [self.feasibility, self.performance, self.macro])
 
 class SystemEvaluator:
-    """Evaluate memory capacity, performance, and operating costs for a system.
+    """Memory fit, step performance, and optional fleet costs for one configuration.
 
-    Call evaluate with a workload and accelerator for a single-device profile.
-    Supplying a fleet and selecting multiple nodes models a distributed training
-    step. Both paths return a SystemEvaluation.
+    **The question.** Can the accelerator hold the workload whose speed we
+    are quoting?
+
+    **The method.** Compare the bytes that must stay on each accelerator
+    with its capacity. A single device runs a forward pass. With a fleet and
+    multiple nodes selected, the estimate covers a training step. Time spent
+    exchanging gradients reduces the fraction of peak arithmetic the fleet
+    delivers. That fraction also enters the power estimate when the caller
+    supplies a fleet and an operating period.
+
+    **A worked case.** ResNet50 on an H100 at fp16 and 0.5 efficiency passes
+    the memory check with 0.051 GB of weights. A batch of 16 images takes
+    0.275 ms and uses 48.2% of peak arithmetic throughput. With no fleet,
+    the cost level reads SKIPPED.
+
+    **How to read a pass.** Performance can pass even if a batch takes longer
+    than your deadline. Compare the reported time with the deadline yourself.
+    A distributed footprint that fits earns SKIPPED for feasibility because
+    temporary buffers can still exhaust memory.
     """
     @staticmethod
     def evaluate(
@@ -224,7 +255,6 @@ class SystemEvaluator:
         from .solvers import SingleNodeModel, DistributedModel, EconomicsModel
         from .pipeline import Pipeline
 
-        # Compose the pipeline dynamically based on the inputs
         resolvers = []
         if nodes == 1 or fleet_obj is None:
             resolvers.append(SingleNodeModel())
@@ -236,7 +266,6 @@ class SystemEvaluator:
 
         pipeline = Pipeline(resolvers, name=f"Eval_{scenario_name}")
         
-        # Execute the pipeline
         results = pipeline.run(
             model=model_obj,
             batch_size=batch_size,
@@ -247,9 +276,10 @@ class SystemEvaluator:
             **placement,
         )
 
-        # 1. Evaluate Feasibility & Performance
         if "SingleNodeModel" in results:
             profile = results["SingleNodeModel"]
+            # A forward pass can fit even when generation would fill memory
+            # with keys and values saved from earlier tokens.
             if seq_len and hasattr(model_obj, "get_kv_cache_size"):
                 kv = model_obj.get_kv_cache_size(seq_len, batch_size, resolve_precision(precision)[1])
                 if profile.feasible and profile.memory_footprint + kv > hardware_obj.memory.capacity:
@@ -281,8 +311,8 @@ class SystemEvaluator:
             )
         elif "DistributedModel" in results:
             dist_res = results["DistributedModel"]
-            # Fleet-level MFU compounds two losses: per-node software efficiency
-            # (node MFU) and the distributed tax (communication + bubbles).
+            # Communication and idle pipeline slots leave only a fraction
+            # of each node’s useful arithmetic rate available to the fleet.
             effective_mfu = dist_res.node_profile.mfu * dist_res.scaling_efficiency
             feasibility = _distributed_memory_level(dist_res.node_profile, fleet_obj.node.accelerator.memory.capacity)
             performance_summary = f"Scaling Efficiency: {dist_res.scaling_efficiency:.1%}"
@@ -304,7 +334,6 @@ class SystemEvaluator:
         else:
             raise RuntimeError("Pipeline failed to produce a valid performance model result.")
 
-        # 2. Evaluate Macro / Economics
         macro = EvaluationLevel(level_name="Macro", status="SKIPPED", summary="No Ops config provided", metrics={})
         if fleet_obj is not None and duration_days is not None:
             # A distributed step includes time spent on communication and bubbles.

@@ -1,4 +1,14 @@
-"""Quantity-first formula helpers for LEGO cells — return Pint quantities, never strings."""
+"""How much time, energy, and memory does a workload need?
+
+Start with ``transfer_time`` for bytes in motion or ``compute_time`` for arithmetic.
+If the device draws a known average power over the elapsed time, pass that time
+to ``energy_from_power`` and the resulting energy to ``carbon_from_energy``.
+
+Each function takes and returns Pint quantities. Keep the units attached as you
+combine steps. A weight size from ``memory_from_params``, for instance, can serve
+directly as the payload of a transfer. Use ``token_throughput`` to report the work
+completed over the interval.
+"""
 
 from __future__ import annotations
 
@@ -38,6 +48,9 @@ def _require_quantity(value, *, name: str, unit=None) -> pint.UnitRegistry.Quant
 
 def transfer_time(payload, bandwidth):
     """Calculate streaming duration from payload and bandwidth.
+
+    A larger payload keeps the link busy longer. Use the bandwidth this transfer can sustain
+    when other traffic shares the link.
 
     Parameters
     ----------
@@ -79,6 +92,9 @@ def transfer_time(payload, bandwidth):
 
 def compute_time(work, throughput):
     """Calculate duration from operation count and sustained rate.
+
+    Use the rate the device sustains for this kind of operation. A peak rate assumes the
+    arithmetic units stay busy throughout the interval.
 
     Parameters
     ----------
@@ -157,6 +173,10 @@ def energy_from_power(power, duration):
 def carbon_from_energy(energy, carbon_intensity):
     """Convert energy consumption to emissions mass.
 
+    When the grid mix varies, weight each interval's intensity by the energy consumed in that
+    interval. A time average can understate emissions if the device draws more power during
+    dirtier hours.
+
     Parameters
     ----------
     energy : Quantity
@@ -200,6 +220,9 @@ def carbon_from_energy(energy, carbon_intensity):
 def memory_from_params(parameters, bytes_per_param):
     """Convert parameter count and storage width to weight bytes.
 
+    The result covers one copy of the weights. A batch can share that copy even when each
+    request needs separate working memory.
+
     Parameters
     ----------
     parameters : Quantity
@@ -239,6 +262,9 @@ def memory_from_params(parameters, bytes_per_param):
 
 def token_throughput(tokens, duration):
     """Calculate average token rate over an interval.
+
+    Counting tokens across a batch gives the device's aggregate rate. A user sees only the
+    tokens generated for their own request.
 
     Parameters
     ----------

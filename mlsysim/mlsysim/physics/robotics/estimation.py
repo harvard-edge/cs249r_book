@@ -1,4 +1,13 @@
-"""State estimation and belief expiry: scalar fusion, inertial coasting, and error-bound growth (added 2026-10-20)."""
+"""How long can a robot rely on its last position estimate?
+
+Start with ``calc_scalar_kalman_update`` to see how a sensor reading reduces
+uncertainty. Between readings, ``calc_inertial_coast_errors`` tracks how noise and
+bias accumulate as the robot estimates motion from its own sensors.
+
+A standard deviation does not bound every possible error. If you have bounds on
+unobserved motion, ``calc_belief_error_bound`` gives the error allowance at a chosen
+time. ``calc_quadratic_invalidation_horizon`` finds when that allowance runs out.
+"""
 
 from __future__ import annotations
 
@@ -10,6 +19,10 @@ from mlsysim.core._validation import validate_nonnegative, validate_positive
 
 def calc_scalar_kalman_update(prior_variance, measurement_variance):
     """Compute scalar Kalman gain and posterior variance.
+
+    The gain tells the robot how far to move its estimate toward the reading. A noisy sensor
+    changes a precise estimate very little. A precise reading can nearly replace an uncertain
+    estimate.
 
     Parameters
     ----------
@@ -33,8 +46,7 @@ def calc_scalar_kalman_update(prior_variance, measurement_variance):
     Excludes: State propagation, cross-covariance, bias, and covariance consistency
     checks.
 
-    The gain is the fraction of the innovation applied to the estimate. The
-    implementation converts both variances to the prior's unit and evaluates
+    The implementation converts both variances to the prior's unit and evaluates
     the posterior as P R / (P + R), scaled by the larger variance. This retains
     the smaller uncertainty even when the computed gain rounds to one.
 
@@ -70,6 +82,10 @@ def calc_scalar_kalman_update(prior_variance, measurement_variance):
 def calc_inertial_coast_errors(gyro_noise_density, gyro_bias, accel_noise_density, accel_bias, duration):
     """Estimate open-loop inertial error components over a duration.
 
+    A gyroscope measures turn rate, so a constant bias adds the same heading error each
+    second. An accelerometer bias changes velocity first. That velocity error keeps growing,
+    so the position error grows faster still.
+
     Parameters
     ----------
     gyro_noise_density : Quantity
@@ -86,8 +102,8 @@ def calc_inertial_coast_errors(gyro_noise_density, gyro_bias, accel_noise_densit
     Returns
     -------
     dict
-        Heading_noise and heading_bias in degrees; position_noise and position_bias in
-        millimeters.
+        Heading errors (``heading_noise`` and ``heading_bias``) in degrees and position errors
+        (``position_noise`` and ``position_bias``) in millimeters.
 
     Notes
     -----
@@ -103,16 +119,6 @@ def calc_inertial_coast_errors(gyro_noise_density, gyro_bias, accel_noise_densit
     Excludes: Gravity projection from attitude errors, bias drift, cross-axis coupling,
     and sensor fusion.
 
-    Equations:
-        heading from white rate noise   = N_g sqrt(T)
-        heading from a constant offset  = b_g T
-        position from white accel noise = N_a sqrt(T^3 / 3)
-        position from a constant offset = b_a T^2 / 2
-
-    Noise grows with the square root of time (a random walk, integrated once
-    more for position); an offset grows with time, or its square for
-    position, so offsets limit how long a robot can coast between fixes.
-
     Source: Woodman, "An introduction to inertial navigation," University of
     Cambridge Computer Laboratory Tech. Rep. UCAM-CL-TR-696 (2007), Secs. 4.2
     and 4.3.
@@ -127,12 +133,16 @@ def calc_inertial_coast_errors(gyro_noise_density, gyro_bias, accel_noise_densit
     --------
     >>> from mlsysim.physics.robotics.estimation import calc_inertial_coast_errors
     >>> from mlsysim.core.units import ureg
-    >>> errors = calc_inertial_coast_errors(0 * ureg.radian / ureg.second**0.5, 0 * ureg.radian / ureg.second, 0 * ureg.meter / ureg.second**1.5, 1 * ureg.meter / ureg.second**2, 2 * ureg.second)
+    >>> errors = calc_inertial_coast_errors(0 * ureg.radian / ureg.second**0.5,
+    ...     0 * ureg.radian / ureg.second, 0 * ureg.meter / ureg.second**1.5,
+    ...     1 * ureg.meter / ureg.second**2, 2 * ureg.second)
     >>> assert errors["position_bias"] == 2 * ureg.meter
     """
     validate_positive(duration, "duration")
     t = duration.to(ureg.second)
     root_t = t.magnitude**0.5 * ureg.second**0.5
+    # An acceleration error at time u affects position for T - u seconds.
+    # Integrating the squared weight (T - u)^2 gives T^3 / 3 for the variance factor.
     return {
         "heading_noise": (gyro_noise_density * root_t).to(ureg.degree),
         "heading_bias": (gyro_bias * t).to(ureg.degree),
@@ -143,6 +153,9 @@ def calc_inertial_coast_errors(gyro_noise_density, gyro_bias, accel_noise_densit
 
 def calc_belief_error_bound(initial_error, growth_rate, elapsed, growth_acceleration=None):
     """Propagate a scalar error allowance without new evidence.
+
+    Start with the uncertainty already present at the last reading. Allow for motion you could
+    have missed since then, including any increase in speed.
 
     Parameters
     ----------
@@ -170,9 +183,6 @@ def calc_belief_error_bound(initial_error, growth_rate, elapsed, growth_accelera
     Excludes: Measurement updates, correlated error cancellation, and proof that supplied
     allowances are bounds.
 
-    Equation:
-        E(dt) = E_0 + v dt + a dt^2 / 2
-
     ``v`` bounds the unobserved velocity and ``a`` the disturbance
     acceleration; a growth law bounded by a speed alone has ``a = 0``.
 
@@ -188,7 +198,8 @@ def calc_belief_error_bound(initial_error, growth_rate, elapsed, growth_accelera
     --------
     >>> from mlsysim.physics.robotics.estimation import calc_belief_error_bound
     >>> from mlsysim.core.units import ureg
-    >>> bound = calc_belief_error_bound(1 * ureg.millimeter, 1 * ureg.millimeter / ureg.second, 2 * ureg.second)
+    >>> bound = calc_belief_error_bound(1 * ureg.millimeter, 1 * ureg.millimeter / ureg.second,
+    ...     2 * ureg.second)
     >>> assert bound == 3 * ureg.millimeter
     """
     validate_nonnegative(elapsed, "elapsed")
@@ -203,6 +214,9 @@ def calc_belief_error_bound(initial_error, growth_rate, elapsed, growth_accelera
 
 def calc_quadratic_invalidation_horizon(initial_error, growth_rate, growth_acceleration, error_limit):
     """Find when a growing error allowance reaches its limit.
+
+    The robot can tolerate only the gap between its initial error and the limit. A growing
+    speed error consumes that gap sooner than a constant speed error would.
 
     Parameters
     ----------
@@ -230,9 +244,6 @@ def calc_quadratic_invalidation_horizon(initial_error, growth_rate, growth_accel
     Excludes: Stochastic confidence interpretation and validation of the disturbance
     envelope.
 
-    Equation:
-        a dt^2 / 2 + v dt + (E_0 - E_max) = 0 ;  T_inv = the positive root
-
     With ``a = 0`` this is ``calc_linear_invalidation_horizon``. A zero result
     means the initial error already spends the limit.
 
@@ -248,7 +259,8 @@ def calc_quadratic_invalidation_horizon(initial_error, growth_rate, growth_accel
     --------
     >>> from mlsysim.physics.robotics.estimation import calc_quadratic_invalidation_horizon
     >>> from mlsysim.core.units import ureg
-    >>> horizon = calc_quadratic_invalidation_horizon(0 * ureg.meter, 1 * ureg.meter / ureg.second, 0 * ureg.meter / ureg.second**2, 1 * ureg.meter)
+    >>> horizon = calc_quadratic_invalidation_horizon(0 * ureg.meter,
+    ...     1 * ureg.meter / ureg.second, 0 * ureg.meter / ureg.second**2, 1 * ureg.meter)
     >>> assert horizon == 1 * ureg.second
     """
     from .perception import calc_linear_invalidation_horizon

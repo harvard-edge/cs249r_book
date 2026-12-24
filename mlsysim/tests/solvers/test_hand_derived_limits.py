@@ -458,3 +458,16 @@ def test_ties_count_as_ties():
     budget = StoppingBudgetModel().solve(v, Q_("100 ms"), a, jerk=j)
     assert budget.ramp_delay.m_as("ms") == pytest.approx(187.5)
     assert JerkLimitedStopModel().solve(v, a, j).ramp_delay.m_as("ms") == pytest.approx(187.5)
+
+
+def test_inputs_outside_the_model_are_rejected():
+    from mlsysim.core.units import Q_
+    from mlsysim.physics.memory import calc_expected_paged_kv_tokens
+    from mlsysim.physics.robotics.actuation import calc_passive_compliance_stiffness_bound
+    from mlsysim.physics.robotics.perception import calc_octree_depth
+
+    with pytest.raises(ValueError):
+        calc_expected_paged_kv_tokens(12, 8, fixed_tokens=12)
+    with pytest.raises(ValueError):
+        calc_passive_compliance_stiffness_bound(Q_("10 N"), Q_("1 N"), Q_("1 m/s"), Q_("-1 s"), Q_("1 m/s**2"))
+    assert calc_octree_depth(Q_("1 m"), Q_("4 m")) == 0

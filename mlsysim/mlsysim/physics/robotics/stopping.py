@@ -1,4 +1,16 @@
-"""Stopping envelopes, S-curve trajectories, and velocity bounds for Physical AI."""
+"""How much room a robot needs to stop and how fast it can enter that space.
+
+Start with ``calc_safe_stopping_distance``. The robot travels at cruise speed until the
+brakes respond. It then slows at a constant rate. ``calc_max_permitted_velocity`` works
+backward from the available space to the highest speed that fits.
+
+A motor takes time to build braking force. The smooth stop and S-curve functions describe
+that transition. The S-curve limits jerk, the rate at which acceleration changes. Use its
+speed limit when an obstacle can also move toward the robot during braking.
+
+The latch model converts a contact force limit into room to stop. The blend functions
+track how much of the stopping margin a controller spends as it eases into braking.
+"""
 
 from __future__ import annotations
 
@@ -18,6 +30,10 @@ def calc_safe_stopping_distance(
     physical_margin=None,
 ):
     """Calculate dynamic stopping distance under non-zero control latency.
+
+    During the delay, each extra second costs a full second of cruise travel. Once braking starts,
+    a faster robot takes longer to stop and travels faster throughout the stop. That makes braking
+    distance grow with speed squared.
 
     Parameters
     ----------
@@ -91,6 +107,9 @@ def calc_max_permitted_velocity(
     physical_margin=None,
 ):
     """Calculate the forward-velocity ceiling in the delayed stopping model.
+
+    Set aside the margins first. The remaining distance must cover both the delay and the stop.
+    Only the larger root of the resulting quadratic can describe forward motion.
 
     Parameters
     ----------
@@ -169,6 +188,9 @@ def calc_max_permitted_velocity(
 def calc_c2_stop_suffix(entry_velocity, peak_deceleration):
     """Calculate the duration and distance of a C2-continuous stop from cruise.
 
+    C2 means position, speed, and acceleration stay continuous. Braking peaks halfway through, so
+    the average braking force is lower than if the brakes applied full force immediately.
+
     Parameters
     ----------
     entry_velocity : Quantity
@@ -243,6 +265,7 @@ def _scurve_stop_si(v, a, j):
     """Duration (s) and distance (m) of a jerk-limited stop, SI magnitudes."""
     if v <= 0.0:
         return 0.0, 0.0
+    # The ramps alone remove speed a * (a / j), the area under both triangles.
     if v >= a * a / j:
         # Trapezoidal acceleration: ramp to a in a/j, hold, ramp back to zero.
         t = v / a + a / j
@@ -266,6 +289,9 @@ def _scurve_si_inputs(entry_velocity, max_deceleration, max_jerk):
 
 def calc_scurve_stop_distance(entry_velocity, max_deceleration, max_jerk):
     """Distance of a jerk-limited S-curve stop entered from zero-acceleration cruise.
+
+    Jerk limits how quickly the brakes can build and release force. The ramps mirror each other,
+    so the average speed is half the entry speed even when the brakes never reach full force.
 
     Parameters
     ----------
@@ -330,6 +356,10 @@ def calc_scurve_stop_distance(entry_velocity, max_deceleration, max_jerk):
 def calc_scurve_stop_time(entry_velocity, max_deceleration, max_jerk):
     """Duration of the jerk-limited S-curve stop of calc_scurve_stop_distance.
 
+    At high speed the brakes hold full force between ramps. At low speed the ramps alone remove
+    all the speed, and the controller must start releasing the brakes before they reach full
+    force.
+
     Parameters
     ----------
     entry_velocity : Quantity
@@ -348,7 +378,7 @@ def calc_scurve_stop_time(entry_velocity, max_deceleration, max_jerk):
     -----
     Equation:
 
-    if v >= a^2 / j:   T = v / a + a / j
+        if v >= a^2 / j:   T = v / a + a / j
         else:              T = 2 * sqrt(v / j)
 
     Assumptions: The stop has the same nonnegative entry speed, positive limits, and zero
@@ -386,6 +416,10 @@ def calc_scurve_max_permitted_velocity(
     approach_velocity=None,
 ):
     """Highest cruise speed whose delayed S-curve stop fits the clearance.
+
+    The robot coasts during the delay and slows during the stop. An approaching obstacle keeps
+    moving at its full speed throughout both intervals. If it can use up the clearance during the
+    delay alone, the function returns zero even though standing still may leave too little room.
 
     Parameters
     ----------
@@ -443,7 +477,8 @@ def calc_scurve_max_permitted_velocity(
     --------
     >>> from mlsysim.physics.robotics.stopping import calc_scurve_max_permitted_velocity
     >>> from mlsysim.core.units import ureg
-    >>> calc_scurve_max_permitted_velocity(ureg('0 m'), ureg('0 s'), ureg('1 m/s**2'), ureg('1 m/s**3')) == ureg('0 m/s')
+    >>> calc_scurve_max_permitted_velocity(ureg('0 m'), ureg('0 s'), ureg('1 m/s**2'),
+    ...     ureg('1 m/s**3')) == ureg('0 m/s')
     True
     """
     validate_nonnegative(d_clear, "d_clear")
@@ -486,6 +521,9 @@ def calc_scurve_max_permitted_velocity(
 
 def calc_scurve_rest_to_rest_time(distance, max_acceleration, max_jerk):
     """Calculate the duration of a jerk-limited rest-to-rest move with no cruise phase.
+
+    The robot reaches peak speed halfway through the move. On a short move it must start reducing
+    acceleration before reaching the acceleration limit so it can begin braking at the midpoint.
 
     Parameters
     ----------
@@ -532,7 +570,8 @@ def calc_scurve_rest_to_rest_time(distance, max_acceleration, max_jerk):
     --------
     >>> from mlsysim.physics.robotics.stopping import calc_scurve_rest_to_rest_time
     >>> from mlsysim.core.units import ureg
-    >>> calc_scurve_rest_to_rest_time(ureg('1 m'), ureg('1 m/s**2'), ureg('1 m/s**3'))['duration'].check('[time]')
+    >>> calc_scurve_rest_to_rest_time(ureg('1 m'), ureg('1 m/s**2'),
+    ...     ureg('1 m/s**3'))['duration'].check('[time]')
     True
     """
     validate_positive(distance, "distance")
@@ -545,6 +584,7 @@ def calc_scurve_rest_to_rest_time(distance, max_acceleration, max_jerk):
     a = max_acceleration.to(d_unit / t_unit**2).magnitude
     j = max_jerk.to(d_unit / t_unit**3).magnitude
 
+    # Try a full ramp first. The plateau lasts x - t_j, so x below t_j rules it out.
     t_j = a / j
     x = (-t_j + math.sqrt(t_j**2 + 4 * d / a)) / 2
     if x >= t_j:
@@ -574,6 +614,9 @@ def calc_latch_contact_stopping_profile(
 ):
     """Calculate force rise and required braking after latch contact.
 
+    The latch keeps compressing after the force sensor trips. Each moment spent waiting for the
+    brakes leaves less spring travel to absorb the same approach speed.
+
     Parameters
     ----------
     approach_velocity : Quantity, optional
@@ -595,6 +638,7 @@ def calc_latch_contact_stopping_profile(
     Returns
     -------
     dict
+
         - "f_at_brake_onset": Contact force at physical brake onset (Quantity in N).
         - "x_remaining": Remaining allowable displacement (Quantity in mm).
         - "a_arm_needed": Required arm deceleration to honor force limit (Quantity in m/s^2).
@@ -606,6 +650,7 @@ def calc_latch_contact_stopping_profile(
     Equation:
 
     When a robot manipulator contacts a compliant latch or strike plate:
+
     1. Force accumulation rate: df/dt = k_latch * v_approach
     2. Contact force at physical brake onset (tripwire force + accumulation during response time):
        f_onset = f_tripwire + k_latch * v_approach * t_response
@@ -631,7 +676,8 @@ def calc_latch_contact_stopping_profile(
     --------
     >>> from mlsysim.physics.robotics.stopping import calc_latch_contact_stopping_profile
     >>> from mlsysim.core.units import ureg
-    >>> calc_latch_contact_stopping_profile(ureg('1 m/s'), ureg('1 N'), ureg('1 N/m'), ureg('1 s'), ureg('10 N'))['a_arm_needed'].check('[length]/[time]**2')
+    >>> calc_latch_contact_stopping_profile(ureg('1 m/s'), ureg('1 N'), ureg('1 N/m'),
+    ...     ureg('1 s'), ureg('10 N'))['a_arm_needed'].check('[length]/[time]**2')
     True
     """
     if scenario is not None:
@@ -686,11 +732,11 @@ def calc_latch_contact_stopping_profile(
     }
 
 
-# --- Elementary stopping budget terms (added 2026-10-20) --------------------
-
-
 def calc_stopping_crossover_speed(total_latency, max_deceleration):
     """Speed at which travel during the pre-brake delay equals braking travel.
+
+    Delay travel grows in proportion to speed. Braking travel grows faster because increasing the
+    speed also extends the time spent braking.
 
     Parameters
     ----------
@@ -782,6 +828,9 @@ def calc_braking_time(velocity, max_deceleration):
 def calc_travel_between_speeds(start_velocity, end_velocity, duration):
     """Distance covered while speed changes uniformly between two recorded values.
 
+    With a uniform change in speed, the average of the endpoint speeds is also the average over
+    the whole interval.
+
     Parameters
     ----------
     start_velocity : Quantity
@@ -834,6 +883,10 @@ def calc_travel_between_speeds(start_velocity, end_velocity, duration):
 def calc_smoothstep_braking_blend(entry_velocity, deceleration, window):
     """Exit speed and travel of a fixed-endpoint smoothstep blend from cruise into braking.
 
+    The brakes build force gradually across the window. Braking late removes speed but saves
+    little distance because the robot has already covered most of the window at close to cruise
+    speed.
+
     Parameters
     ----------
     entry_velocity : Quantity
@@ -856,8 +909,7 @@ def calc_smoothstep_braking_blend(entry_velocity, deceleration, window):
         d_blend = v0 T - a_b T^2 / 7     (the integral of (1 - s) alpha over [0, 1] is 1/7)
 
     The quintic smoothstep has zero first and second derivatives at both ends,
-    so the commanded deceleration rises from zero to a_b with continuous jerk
-    (added 2026-10-20).
+    so the commanded deceleration rises from zero to a_b with continuous jerk.
 
     Assumptions: Entry speed is nonnegative; positive deceleration rises through a quintic
     smoothstep over a positive window. The intended regime avoids reversing before the window
@@ -875,7 +927,8 @@ def calc_smoothstep_braking_blend(entry_velocity, deceleration, window):
     --------
     >>> from mlsysim.physics.robotics.stopping import calc_smoothstep_braking_blend
     >>> from mlsysim.core.units import ureg
-    >>> calc_smoothstep_braking_blend(ureg('1 m/s'), ureg('1 m/s**2'), ureg('1 s'))['exit_speed'].check('[length]/[time]')
+    >>> calc_smoothstep_braking_blend(ureg('1 m/s'), ureg('1 m/s**2'),
+    ...     ureg('1 s'))['exit_speed'].check('[length]/[time]')
     True
     """
     validate_nonnegative(entry_velocity, "entry_velocity")
@@ -887,7 +940,11 @@ def calc_smoothstep_braking_blend(entry_velocity, deceleration, window):
 
 
 def calc_blend_reserve_use(entry_velocity, deceleration, max_jerk, window, tick):
-    """Largest growth, over a smoothstep blend's ticks, of travel plus the resident stop.
+    """Largest growth, over a smoothstep blend's ticks, of travel plus the backup stop.
+
+    At each tick, the controller could start its backup stop (the resident stop). Add the distance
+    already traveled to the distance that stop would take from the current speed. The largest
+    increase over stopping at the start is the extra clearance the blend needs at those ticks.
 
     Parameters
     ----------
@@ -922,7 +979,8 @@ def calc_blend_reserve_use(entry_velocity, deceleration, max_jerk, window, tick)
     where d_S is the resident jerk-limited stop (``calc_scurve_stop_distance``).
     The resident stop from each blended speed is charged from zero
     acceleration, which overstates it while the blend is already decelerating,
-    so the bound is conservative (added 2026-10-20).
+    so the estimate allows extra room at those ticks. If speed reaches zero inside
+    the window, travel stays at the stopping point for all later ticks.
 
     Assumptions: Positive window and tick define a finite permission grid; positive deceleration
     and jerk define the resident stop, and blended speed stays nonnegative.
@@ -939,7 +997,8 @@ def calc_blend_reserve_use(entry_velocity, deceleration, max_jerk, window, tick)
     --------
     >>> from mlsysim.physics.robotics.stopping import calc_blend_reserve_use
     >>> from mlsysim.core.units import ureg
-    >>> calc_blend_reserve_use(ureg('1 m/s'), ureg('1 m/s**2'), ureg('1 m/s**3'), ureg('0.1 s'), ureg('0.01 s')).check('[length]')
+    >>> calc_blend_reserve_use(ureg('1 m/s'), ureg('1 m/s**2'), ureg('1 m/s**3'), ureg('0.1 s'),
+    ...     ureg('0.01 s')).check('[length]')
     True
     """
     validate_positive(window, "window")
@@ -951,6 +1010,7 @@ def calc_blend_reserve_use(entry_velocity, deceleration, max_jerk, window, tick)
 
     u_stop = None
     x_stop = None
+    # If the full blend would reverse motion, find the first zero of v(u) by bisection.
     if a1_stop < 0.5:
         lo, hi = 0.0, 1.0
         for _ in range(60):

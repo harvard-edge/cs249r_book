@@ -51,8 +51,8 @@ Release body. Omit any section that has no entries for a given release.
   TensorCores per TPU v4 chip, compute dies per B200, and the DGX H100 height
   in rack units.
 
-- Corrected from vendor documents: DRIVE Thor memory bandwidth 273 GB/s (was
-  546) and 256 GB storage; HGX H100 EPYC host memory bandwidth 921.6 GB/s for
+- Corrected from vendor documents: DRIVE Thor memory bandwidth 273 GB/s
+  (was 546) and 256 GB storage; HGX H100 EPYC host memory bandwidth 921.6 GB/s for
   two sockets (was one); Harmonic Drive CSG-17-50 peak torque 44 N·m,
   CSG-20-100 rated torque 52 N·m, and the CSG input inertias; AK80-9 inertia,
   resistance, and peak current; Spot mass; Ouster OS1-64 range on a 10% target.
@@ -197,6 +197,9 @@ These corrections change results:
 - `StoppingBudgetModel` reports the right ramp delay when the robot stops before it
   reaches full deceleration.
 - `calc_first_horizon_below` no longer returns the step that only equals the threshold.
+- `calc_expected_paged_kv_tokens` rejects a mean longer than the context,
+  `calc_passive_compliance_stiffness_bound` rejects a negative delay, and
+  `calc_octree_depth` no longer returns a negative depth.
 - `calc_earliest_schedule` handles long dependency chains given in any order.
 - `CompressionModel` gives 2:4 pruning its speedup at exactly 50% sparsity only, and
   sweep labels name the quantization group size.

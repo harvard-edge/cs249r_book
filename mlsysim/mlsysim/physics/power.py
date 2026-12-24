@@ -1,4 +1,13 @@
-"""Power delivery: load steps on a supply rail and their voltage droop."""
+"""How a change in chip power affects the supply rail.
+
+Start with ``calc_rail_current_step``. When a kernel starts, the extra power it
+draws must reach the chip as current. Pass that change in current and its rise
+time to ``calc_inductive_droop`` to estimate the voltage lost across the supply loop.
+
+For a clock change, ``calc_dynamic_power_ratio`` compares switching power at the
+old and new operating points. A ratio alone gives neither the change in watts
+nor the time the current takes to rise.
+"""
 
 from __future__ import annotations
 
@@ -10,6 +19,9 @@ from ._units import _ensure_unit
 
 def calc_rail_current_step(power_step, rail_voltage):
     """Convert a power step into a rail-current step.
+
+    Each unit of charge delivers energy in proportion to the rail voltage. A lower voltage
+    therefore requires more charge per second for the same increase in power.
 
     Parameters
     ----------
@@ -48,6 +60,9 @@ def calc_rail_current_step(power_step, rail_voltage):
 def calc_inductive_droop(inductance, current_step, rise_time):
     """Estimate loop-inductance voltage during a linear current ramp.
 
+    The supply loop resists changes in current. A faster rise takes more voltage across the
+    loop inductance and leaves less at the chip.
+
     Parameters
     ----------
     inductance : Quantity or float
@@ -85,9 +100,13 @@ def calc_inductive_droop(inductance, current_step, rise_time):
     return (l_loop * di / dt).to(ureg.volt)
 
 
-# --- Dynamic CMOS power under clock scaling (added 2026-10-20) ---------------
+# Dynamic CMOS power under clock scaling
 def calc_dynamic_power_ratio(frequency_ratio, voltage_tracks_frequency=True):
     """Estimate the dynamic-power ratio after clock scaling.
+
+    A faster clock switches the circuit more often. Raising the voltage also moves more charge
+    per switch and costs more energy per unit of charge. Together those effects give the
+    squared voltage term.
 
     Parameters
     ----------

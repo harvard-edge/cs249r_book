@@ -1,7 +1,12 @@
-"""Sensing error scales: stereo triangulation, lever arms, scan sectors, fog, and expansion (added 2026-10-20).
+"""How far a sensor can see and how far its estimate can miss the target.
 
-Each function is one textbook relation with units attached. The solvers in
-``engine/solvers/perception.py`` compose them for one stated machine and site.
+Start with ``calc_stereo_depth_sigma``. A pair of cameras estimates range from the shift of a
+feature between images. The next functions turn a depth tolerance into a range limit and
+show how an error in the camera spacing changes the estimated depth.
+
+The other functions isolate different parts of the measurement. A mounting angle affects
+where the sensor points. The scan angle sets what fits in view, and fog reduces the contrast
+of what lies there. Thermal expansion can change the spacing of cameras on a shared mount.
 """
 
 from __future__ import annotations
@@ -14,6 +19,10 @@ from mlsysim.core._validation import validate_nonnegative, validate_positive
 
 def calc_stereo_depth_sigma(depth, focal_length_px: float, baseline, disparity_sigma_px: float):
     """Estimate stereo depth uncertainty from disparity noise.
+
+    The image shift, called disparity, shrinks as the target moves away. The same pixel error then
+    represents a larger fraction of the shift. That fraction multiplies a larger depth, so the
+    depth error grows with the square of range.
 
     Parameters
     ----------
@@ -72,6 +81,9 @@ def calc_stereo_depth_sigma(depth, focal_length_px: float, baseline, disparity_s
 def calc_stereo_range_for_sigma(depth_sigma, focal_length_px: float, baseline, disparity_sigma_px: float):
     """Invert the stereo depth-uncertainty relation.
 
+    Wider camera spacing makes the shift easier to measure. Since depth uncertainty grows
+    quadratically with range, the usable range grows only as the square root of the spacing.
+
     Parameters
     ----------
     depth_sigma : Quantity
@@ -124,6 +136,9 @@ def calc_stereo_range_for_sigma(depth_sigma, focal_length_px: float, baseline, d
 def calc_stereo_baseline_bias(depth, baseline, baseline_change):
     """Propagate a baseline calibration change into depth bias.
 
+    Keep the images unchanged and enter a larger camera spacing. The same shift now places the
+    target farther away by the same percentage. The result gives the magnitude of that bias.
+
     Parameters
     ----------
     depth : Quantity
@@ -172,6 +187,9 @@ def calc_stereo_baseline_bias(depth, baseline, baseline_change):
 def calc_lever_arm_error(distance, angle):
     """Estimate signed lateral error from a small angular error.
 
+    A small rotation sweeps the end of the arm through an arc. Near alignment, almost all of that
+    motion is sideways.
+
     Parameters
     ----------
     distance : Quantity
@@ -219,6 +237,9 @@ def calc_lever_arm_error(distance, angle):
 def calc_scan_sector_angle(width, distance):
     """Compute the full scan angle needed to span a width.
 
+    The sightline to either edge forms a right triangle with the centerline. Its opposite side
+    spans half the width, so the arctangent gives half the scan angle.
+
     Parameters
     ----------
     width : Quantity
@@ -262,6 +283,9 @@ def calc_scan_sector_angle(width, distance):
 
 def calc_contrast_visibility_range(extinction, contrast_threshold: float):
     """Invert exponential contrast attenuation for a black target.
+
+    Each equal stretch of fog removes the same fraction of the remaining contrast. Taking a
+    logarithm turns that repeated loss into distance.
 
     Parameters
     ----------
@@ -314,6 +338,9 @@ def calc_contrast_visibility_range(extinction, contrast_threshold: float):
 
 def calc_thermal_expansion(coefficient, length, temperature_rise):
     """Compute a member's signed linear thermal expansion.
+
+    Each segment of a uniformly heated bar expands by the same fraction. Adding those changes
+    makes the total expansion proportional to the original length.
 
     Parameters
     ----------

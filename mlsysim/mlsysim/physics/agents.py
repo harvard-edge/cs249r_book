@@ -1,4 +1,21 @@
-"""Agentic ML systems physics and memory accounting formulas (Volume III)."""
+"""How much work an agent does to finish a task and how often the result passes a check.
+
+Start with ``calc_append_only_context``. Over 4 calls, a prompt that starts at 100 tokens
+and grows by 20 tokens between calls reaches 160 tokens. Sending the whole prompt each
+time puts 520 tokens on the wire. With full prefix reuse, the server needs to compute
+keys and values for only 160 prompt tokens in all. The client can still send every token.
+
+Follow the task from there.
+
+- Each unchecked step can spoil the result. Start with ``calc_unchecked_success``.
+- A retry can rescue a task. Compare ``calc_independent_success`` with
+  ``calc_cost_per_accepted`` to see what the extra chances cost.
+- A checker can accept a defective answer. Use ``calc_pass_posterior`` to see how often
+  that happens among the answers the user receives.
+
+The remaining functions cover token sampling, search, exposure to untrusted text,
+spending limits, recovery, and the selection of runs for training.
+"""
 
 from __future__ import annotations
 
@@ -20,6 +37,10 @@ def calc_kv_cache_bytes_per_token(
     bytes_per_elem=2,
 ):
     """Calculate the key/value cache footprint per token.
+
+    Each attention layer saves a key to match against future queries and a value to read on a
+    match. Heads that share this pair need only one copy. With no dimension overrides, a model
+    can supply its own storage rule for compressed state.
 
     Parameters
     ----------
@@ -98,14 +119,14 @@ def calc_kv_cache_bytes_per_token(
     return calc_kv_cache_size(layers, kv_heads, d_head, 1, 1, bytes_per_elem)
 
 
-# --- Trajectory reliability and cost per accepted task (added 2026-10-20) ----
-# Horizon compounding, cost per accepted task, independent retries, and the
-# input an append-only trajectory resends. Each is the closed form of a
-# recurring agent calculation; the solvers in engine/solvers/agents.py use them.
+# Trajectory reliability and cost per accepted task
 
 
 def calc_unchecked_success(step_success: float, horizon: float) -> float:
     """Calculate unchecked task success from per-step success.
+
+    A task survives only if every step succeeds. Each new step keeps the same fraction of the
+    tasks that survived the last one.
 
     Parameters
     ----------
@@ -145,6 +166,9 @@ def calc_unchecked_success(step_success: float, horizon: float) -> float:
 def calc_step_error_for_target(target_success: float, horizon: float) -> float:
     """Find the per-step error rate allowed by a task success target.
 
+    The task target sets a lower bound on the product of the step success rates. Taking the root
+    spreads that requirement evenly across the steps.
+
     Parameters
     ----------
     target_success : float
@@ -178,11 +202,15 @@ def calc_step_error_for_target(target_success: float, horizon: float) -> float:
     """
     if target_success in (0, 1):
         return 1.0 - target_success
+    # expm1 preserves small error rates when the step success rounds to unity.
     return -math.expm1(math.log(target_success) / horizon)
 
 
 def calc_first_horizon_below(step_success: float, threshold: float) -> int:
     """Find the first whole horizon below a success threshold.
+
+    Taking logs turns repeated multiplication into a count of steps. A task that lands on the
+    threshold still meets it, so the count must advance past a tie.
 
     Parameters
     ----------
@@ -200,7 +228,8 @@ def calc_first_horizon_below(step_success: float, threshold: float) -> int:
     -----
     Equation: n = floor(log(threshold) / log(step_success)) + 1.
 
-    Assumptions: Identical independent step success and exact open-interval inequality ``p**n < threshold``.
+    Assumptions: Steps succeed independently at the same rate. The comparison treats
+    differences within rounding tolerance as ties.
 
     Excludes: Step-to-step error correlations and adaptive recovery.
 
@@ -231,6 +260,9 @@ def calc_first_horizon_below(step_success: float, threshold: float) -> int:
 def calc_cost_per_accepted(attempt_cost, acceptance_probability: float):
     """Calculate expected cost per accepted task.
 
+    Rejected attempts still use the device. Divide the bill for all attempts by the number that
+    pass to see what each accepted result costs.
+
     Parameters
     ----------
     attempt_cost : Quantity or float
@@ -248,7 +280,7 @@ def calc_cost_per_accepted(attempt_cost, acceptance_probability: float):
     -----
     Equation: C_accepted = C_attempt / p_accept.
 
-    Assumptions: Attempts repeat until acceptance with fixed expected cost and success
+    Assumptions: Attempts repeat until acceptance with constant expected cost and success
     probability.
 
     Excludes: Retry limits, dependencies between attempts, and changes in cost after
@@ -271,6 +303,9 @@ def calc_cost_per_accepted(attempt_cost, acceptance_probability: float):
 
 def calc_break_even_acceptance(acceptance_probability: float, cut: float, share: float) -> float:
     """Find the acceptance rate equivalent to a component price cut.
+
+    A cheaper component saves only its share of the bill times the price cut. Better acceptance
+    saves the cost of whole retries, including the parts whose prices stayed the same.
 
     Parameters
     ----------
@@ -324,6 +359,9 @@ def _log_independent_miss(acceptance_probability: float, attempts: int) -> float
 def calc_independent_miss(acceptance_probability: float, attempts: int) -> float:
     """Calculate the probability that every independent attempt misses.
 
+    Every attempt must fail for the pool to miss. Multiplying the failure probabilities counts
+    just that outcome.
+
     Parameters
     ----------
     acceptance_probability : float
@@ -360,6 +398,9 @@ def calc_independent_miss(acceptance_probability: float, attempts: int) -> float
 def calc_independent_success(acceptance_probability: float, attempts: int) -> float:
     """Calculate the chance that at least one independent attempt passes.
 
+    Adding the success probabilities would count a pool with several passes several times.
+    Subtracting the chance of no passes counts each successful pool once.
+
     Parameters
     ----------
     acceptance_probability : float
@@ -394,6 +435,10 @@ def calc_independent_success(acceptance_probability: float, attempts: int) -> fl
 
 def calc_append_only_context(initial_tokens, tokens_per_turn, turns: int):
     """Count final and cumulative input tokens in an append-only trajectory.
+
+    The first prompt travels on every call. The first addition travels on every call after the
+    first, and each later addition appears in fewer calls. That shrinking count gives the triangular
+    term in the total.
 
     Parameters
     ----------
@@ -436,11 +481,7 @@ def calc_append_only_context(initial_tokens, tokens_per_turn, turns: int):
     return last_call, cumulative
 
 
-# --- Model calls and agent trajectories (added 2026-10-20) -------------------
-# Equations behind one model call (admission, sampling, a fallible check) and
-# behind a trajectory of calls (horizon compounding, cost per accepted task, and
-# resent history live above). Pure arithmetic on stated inputs; the solvers in
-# engine/solvers/model_call.py compose them.
+# Model calls and agent trajectories
 
 import math as _math
 
@@ -456,6 +497,10 @@ def _scaled_logit_gap(value, peak, temperature):
 
 def calc_tempered_softmax(logits, temperature: float = 1.0) -> list:
     """Normalize temperature-scaled logits into sampling probabilities.
+
+    A logit is a score for a possible next token. Dividing by a low temperature widens score
+    gaps, so the leading token gets a larger share. Subtracting the largest score keeps the
+    exponentials finite without changing their ratios.
 
     Parameters
     ----------
@@ -482,7 +527,8 @@ def calc_tempered_softmax(logits, temperature: float = 1.0) -> list:
 
     References
     ----------
-    Derivation: Shift scaled logits by their maximum and normalize the positive exponential weights by their sum.
+    Derivation: Shift scaled logits by their maximum and normalize the positive
+    exponential weights by their sum.
 
     Examples
     --------
@@ -505,6 +551,10 @@ def calc_tempered_softmax(logits, temperature: float = 1.0) -> list:
 def calc_nucleus(probabilities, top_p: float):
     """Select and renormalize the top-p probability nucleus.
 
+    A confident model can reach the target mass with very few tokens. When many tokens look
+    equally likely, the sampler needs a longer list. Dividing by the mass kept makes the
+    remaining probabilities sum to one.
+
     Parameters
     ----------
     probabilities : iterable of float
@@ -521,7 +571,8 @@ def calc_nucleus(probabilities, top_p: float):
     Notes
     -----
     Equation: Keep the smallest prefix k with sum_{i=1}^k p_sorted_i >= top_p; return
-    p_i / retained_mass.
+    p_i / retained_mass. Below full mass, the comparison allows for rounding in the
+    inputs. At full mass the sampler keeps every positive probability.
 
     Assumptions: The input is a probability distribution and highest-probability tokens
     are retained first.
@@ -575,6 +626,10 @@ def calc_nucleus(probabilities, top_p: float):
 def calc_pass_posterior(defect_rate: float, false_accept_rate: float, valid_accept_rate: float) -> float:
     """Calculate the defective share of passing candidates.
 
+    Both good and defective answers can pass. The denominator counts both routes into the
+    accepted pool, so even a small false acceptance rate can matter when most candidates are
+    defective.
+
     Parameters
     ----------
     defect_rate : float
@@ -594,7 +649,7 @@ def calc_pass_posterior(defect_rate: float, false_accept_rate: float, valid_acce
     -----
     Equation: P(defect | pass) = q f / (q f + (1 - q) v).
 
-    Assumptions: Binary validity and fixed conditional checker rates.
+    Assumptions: Binary validity and constant conditional checker rates.
 
     Excludes: Distribution shift, uncertainty in checker estimates, and zero-pass
     populations.
@@ -614,7 +669,10 @@ def calc_pass_posterior(defect_rate: float, false_accept_rate: float, valid_acce
 
 
 def calc_reused_prefix_prompt_tokens(turns: int, first_prompt: int, appended: int) -> int:
-    """Count newly prefetched tokens with full prefix reuse.
+    """Count prompt tokens that need prefill with full prefix reuse.
+
+    The server computes the opening prompt once. Later calls add keys and values only for the
+    new suffix, even if the client sends the whole conversation again.
 
     Parameters
     ----------
@@ -628,7 +686,7 @@ def calc_reused_prefix_prompt_tokens(turns: int, first_prompt: int, appended: in
     Returns
     -------
     int
-        Total newly prefetched prompt tokens across requests.
+        Total prompt tokens that need prefill across requests.
 
     Notes
     -----
@@ -653,17 +711,14 @@ def calc_reused_prefix_prompt_tokens(turns: int, first_prompt: int, appended: in
     return first_prompt + (turns - 1) * appended
 
 
-# --- Test-time deliberation: pools, checks, and search (added 2026-10-20) ----
-# The closed forms behind spending more work on one decision with the weights
-# fixed: the unbiased pass@k estimate, the expected winner's error under
-# argmax selection, and the size of a search tree that a step check prunes.
-# The solvers in engine/solvers/deliberation.py compose them; pass@k for a
-# known rate is calc_independent_success above, and passing-set precision is
-# one minus calc_pass_posterior.
+# Test-time deliberation: pools, checks, and search
 
 
 def calc_pass_at_k_unbiased(samples: int, passing: int, k: int) -> float:
     """Estimate the probability that a size-k sample contains a pass.
+
+    Draw a subset from the recorded runs without replacement. Only subsets drawn entirely from
+    failures miss, so counting those subsets avoids guessing a success rate for the next run.
 
     Parameters
     ----------
@@ -683,7 +738,7 @@ def calc_pass_at_k_unbiased(samples: int, passing: int, k: int) -> float:
     -----
     Equation: pass_at_k = 1 - C(n - c, k) / C(n, k), or 1 if n - c < k.
 
-    Assumptions: Exchangeable independent draws from a fixed task distribution.
+    Assumptions: Exchangeable independent draws from an unchanging task distribution.
 
     Excludes: Dependence among samples, uncertainty intervals, and changing graders.
 
@@ -713,6 +768,10 @@ def calc_pass_at_k_unbiased(samples: int, passing: int, k: int) -> float:
 
 def calc_expected_max_std_normal(n: int, lo: float = -10.0, hi: float = 10.0, steps: int = 40_000) -> float:
     """Integrate the expected maximum of independent standard normals.
+
+    For a particular score to win at x, it must fall near x while every other score falls below
+    it. The power of the cumulative probability accounts for those other scores. Any candidate
+    can be the winner.
 
     Parameters
     ----------
@@ -763,6 +822,9 @@ def calc_expected_max_std_normal(n: int, lo: float = -10.0, hi: float = 10.0, st
 
 def calc_pruned_tree_nodes(branching: int, rejection_rate: float, depth: int):
     """Count proposed search nodes with and without independent pruning.
+
+    The model has already generated a node when the checker rejects it. Pruning saves the work
+    of generating its descendants, so only earlier levels contribute survival factors.
 
     Parameters
     ----------
@@ -848,6 +910,9 @@ def calc_setup_share(setup, work):
 def calc_work_for_setup_cap(setup, cap: float):
     """Find useful work needed to cap the setup share.
 
+    A longer call spreads the same setup time over more useful work. The cap applies to the
+    whole call, which includes setup itself.
+
     Parameters
     ----------
     setup : Quantity or float
@@ -881,13 +946,14 @@ def calc_work_for_setup_cap(setup, cap: float):
     return setup * (1 - cap) / cap
 
 
-# --- Injection exposure (added 2026-10-20) -----------------------------------
-# How often a task meets attacker text: the complement of every untrusted read
-# being clean. The same form counts turns when the per-turn chance is known.
+# Injection exposure
 
 
 def calc_injection_exposure(payload_fraction: float, reads: float) -> float:
     """Calculate exposure probability across independent untrusted reads.
+
+    A single item carrying a payload exposes the task. Counting the chance that every read
+    avoids a payload also handles tasks that encounter several copies.
 
     Parameters
     ----------
@@ -898,7 +964,7 @@ def calc_injection_exposure(payload_fraction: float, reads: float) -> float:
 
     Returns
     -------
-    float
+    float or array
         Probability of encountering at least one payload, not probability of compromise.
 
     Notes
@@ -924,7 +990,7 @@ def calc_injection_exposure(payload_fraction: float, reads: float) -> float:
         raise ValueError(f"payload_fraction must lie in [0, 1], got {payload_fraction}")
     if not np.all(np.greater_equal(reads, 0)):
         raise ValueError(f"reads must be nonnegative, got {reads}")
-    if np.ndim(payload_fraction) or np.ndim(reads):  # curves
+    if np.ndim(payload_fraction) or np.ndim(reads):
         q, n = np.asarray(payload_fraction, dtype=float), np.asarray(reads, dtype=float)
         with np.errstate(divide="ignore", invalid="ignore"):  # log(0) when every item carries one
             return np.where(n == 0, 0.0, -np.expm1(n * np.log1p(-q)))
@@ -934,6 +1000,10 @@ def calc_injection_exposure(payload_fraction: float, reads: float) -> float:
 
 def calc_injection_read_budget(payload_fraction: float, target_exposure: float) -> int:
     """Find the largest read budget within an exposure limit.
+
+    Each read multiplies the chance of avoiding a payload by the same factor. Logs turn that
+    product into a count, which must round down. Near certainty, the rounding tolerance can
+    admit an extra read above the limit.
 
     Parameters
     ----------
@@ -945,7 +1015,7 @@ def calc_injection_read_budget(payload_fraction: float, target_exposure: float) 
     Returns
     -------
     int
-        Largest whole read count satisfying the modeled exposure limit.
+        Estimated whole read limit, subject to floating-point tolerance.
 
     Notes
     -----
@@ -967,7 +1037,7 @@ def calc_injection_read_budget(payload_fraction: float, target_exposure: float) 
     """
     if target_exposure == 0:
         return 0  # any read at all carries some exposure
-    # q = 0.1 and target = 0.19 is exactly two reads.
+    # Snap a ratio just below a whole count when the shortfall is rounding noise.
     reads = floor_count(_math.log1p(-target_exposure) / _math.log1p(-payload_fraction))
     # Near certainty the logarithm loses digits, so try one more read directly.
     if calc_injection_exposure(payload_fraction, reads + 1) <= target_exposure * (1 + sys.float_info.epsilon):
@@ -975,15 +1045,14 @@ def calc_injection_read_budget(payload_fraction: float, target_exposure: float) 
     return reads
 
 
-# --- The agent harness: admission, fair share, and the budget meter (added 2026-10-20) ---
-# Closed forms the harness evaluates before it admits work: the most one model
-# call can bill, the long-run call rate a weighted deficit round-robin gives a
-# backlogged class, and an allowance's used fraction. The solvers in
-# engine/solvers/harness.py compose them.
+# The agent harness: admission, fair share, and the budget meter
 
 
 def calc_bounded_liability(input_tokens, output_allowance, input_price, output_price):
     """Calculate the largest token bill allowed for one model call.
+
+    The prompt length is known before generation starts. Reserving enough to pay for the entire
+    output allowance covers even a call that runs to its limit.
 
     Parameters
     ----------
@@ -1025,6 +1094,9 @@ def calc_bounded_liability(input_tokens, output_allowance, input_price, output_p
 def calc_drr_calls_per_round(weight: float, quantum: float, charge: float) -> float:
     """Calculate the long-run call rate under deficit round-robin credit.
 
+    The scheduler carries unused credit into the next round. A class that earns less than the
+    cost of a call can still run after saving enough credit, which explains a fractional rate.
+
     Parameters
     ----------
     weight : float
@@ -1043,7 +1115,7 @@ def calc_drr_calls_per_round(weight: float, quantum: float, charge: float) -> fl
     -----
     Equation: calls_per_round = weight * quantum / charge.
 
-    Assumptions: A continuously backlogged class, fixed per-call charge, and unspent
+    Assumptions: A continuously backlogged class, constant per-call charge, and unspent
     credit carried across rounds.
 
     Excludes: Transient integer admissions, variable call sizes, and latency guarantees.
@@ -1101,16 +1173,14 @@ def calc_used_fraction(used, allowance) -> float:
     return float(ratio.to("").magnitude) if hasattr(ratio, "to") else float(ratio)
 
 
-# --- Failure recovery: repair, irreversible loss, cleanup order (added 2026-10-20) ---
-# Closed forms the runtime evaluates when an effect has failed or must be
-# undone: the break-even success rate of one bounded repair attempt, the
-# expected cost of trying repair first, the expected irreversible loss of a
-# plan whose checks precede or follow its pivot, and the elapsed time of a
-# cleanup graph. The solvers in engine/solvers/recovery.py compose them.
+# Failure recovery: repair, irreversible loss, cleanup order
 
 
 def calc_repair_break_even(repair_cost, fallback_cost):
     """Find the repair success rate that breaks even with fallback.
+
+    A successful repair saves the fallback cost. The expected saving must cover the repair bill,
+    which the caller pays even when the repair fails.
 
     Parameters
     ----------
@@ -1189,6 +1259,9 @@ def calc_repair_first_expected_cost(repair_cost, fallback_cost, success_probabil
 def calc_expected_irreversible_loss(defect_probability: float, consequence, recoverable_fraction: float):
     """Calculate expected loss remaining after recovery.
 
+    Recovery reduces the damage when a defect occurs. Weight the part that remains by the chance
+    of the defect.
+
     Parameters
     ----------
     defect_probability : float
@@ -1227,6 +1300,9 @@ def calc_expected_irreversible_loss(defect_probability: float, consequence, reco
 
 def calc_cleanup_critical_path(durations, depends_on):
     """Calculate elapsed cleanup time under unlimited parallelism.
+
+    Independent cleanup operations can run together. A dependent operation waits for its last
+    prerequisite, so only the longest chain sets the elapsed time.
 
     Parameters
     ----------
@@ -1279,6 +1355,9 @@ def calc_cleanup_critical_path(durations, depends_on):
 def calc_pass_pow_k_unbiased(samples: int, passing: int, k: int) -> float:
     """Estimate the chance that every run in a size-k sample passes.
 
+    Here a single failure spoils the group. Count subsets drawn entirely from the passing runs
+    and divide by the number of possible subsets.
+
     Parameters
     ----------
     samples : int
@@ -1297,7 +1376,7 @@ def calc_pass_pow_k_unbiased(samples: int, passing: int, k: int) -> float:
     -----
     Equation: pass_pow_k = C(c, k) / C(n, k), or 0 if c < k.
 
-    Assumptions: Exchangeable independent draws from a fixed task distribution.
+    Assumptions: Exchangeable independent draws from an unchanging task distribution.
 
     Excludes: Sample dependence, grader uncertainty, and confidence intervals.
 
@@ -1323,11 +1402,14 @@ def calc_pass_pow_k_unbiased(samples: int, passing: int, k: int) -> float:
     return _math.comb(passing, k) / _math.comb(samples, k)
 
 
-# --- Trajectory curation: split leakage, attempt-group contrast, ordered checks (added 2026-10-20) ---
+# Trajectory curation: split leakage, attempt-group contrast, ordered checks
 
 
 def calc_split_straddle(train_fraction: float, attempts: int) -> float:
     """Calculate the chance that repeated task runs straddle a split.
+
+    A task leaks across the split unless all its runs land in training or all land outside it.
+    Splitting by task keeps those runs together.
 
     Parameters
     ----------
@@ -1367,6 +1449,9 @@ def calc_split_straddle(train_fraction: float, attempts: int) -> float:
 def calc_mixed_outcome_fraction(pass_probability: float, attempts: int) -> float:
     """Calculate the probability that a group contains both outcomes.
 
+    A group offers a pass and a failure to compare unless every attempt passes or every attempt
+    fails. Those cases are disjoint for a nonempty group.
+
     Parameters
     ----------
     pass_probability : float
@@ -1405,6 +1490,9 @@ def calc_mixed_outcome_fraction(pass_probability: float, attempts: int) -> float
 def calc_cost_per_rejection(check_cost, pass_probability: float):
     """Calculate checking cost per rejected record.
 
+    The checker spends time on records it keeps as well as records it discards. When almost
+    everything passes, many checks pay for each rejection.
+
     Parameters
     ----------
     check_cost : Quantity or float
@@ -1421,7 +1509,7 @@ def calc_cost_per_rejection(check_cost, pass_probability: float):
     -----
     Equation: C_rejection = C_check / (1 - p_pass).
 
-    Assumptions: Identically distributed records and fixed per-record check cost.
+    Assumptions: Identically distributed records and constant per-record check cost.
 
     Excludes: Dependence between checks and selectivity changes after earlier checks.
 
@@ -1441,6 +1529,9 @@ def calc_cost_per_rejection(check_cost, pass_probability: float):
 def calc_short_circuit_cost(pass_probabilities, check_costs):
     """Calculate the cost and survival share of ordered checks.
 
+    A record reaches a check only if it passed every earlier check. Weight each cost by that
+    chance before applying the current check's pass rate.
+
     Parameters
     ----------
     pass_probabilities : sequence of float
@@ -1459,7 +1550,7 @@ def calc_short_circuit_cost(pass_probabilities, check_costs):
     -----
     Equation: E[C] = sum_i c_i product_{j<i} p_j; P_pass = product_i p_i.
 
-    Assumptions: Each check has fixed conditional pass probability given earlier passes;
+    Assumptions: Each check has constant conditional pass probability given earlier passes;
     independent checks may use their marginal probabilities.
 
     Excludes: Reordering optimization and input-dependent costs. Inputs must

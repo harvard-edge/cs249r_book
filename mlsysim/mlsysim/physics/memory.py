@@ -1,4 +1,20 @@
-"""Model and activation memory accounting."""
+"""How much memory a model needs and how many bytes move during a training step.
+
+Start with ``model_memory``. The weights occupy space even when the device is idle.
+What else has to fit depends on the work the device does.
+
+- Training keeps optimizer state and saves intermediate results for the backward pass.
+  Read ``calc_activation_memory`` to see which results the device can recompute.
+- Generation keeps keys and values for the tokens each request has seen. Start with
+  ``calc_kv_cache_size``, then follow the page and prefix functions to count requests
+  that fit when the allocator rounds up or requests share an opening.
+- A low-rank update trains a small set of extra weights. Sparse storage saves space
+  by dropping zeros but spends some of the savings on indices.
+
+Capacity counts each resident tensor once. ``calc_update_step_traffic`` counts it
+again each time the device reads or writes it. A checkpoint on disk has a separate
+budget in ``calc_checkpoint_size``.
+"""
 
 from __future__ import annotations
 
@@ -13,6 +29,9 @@ from ._units import _ensure_unit
 
 def optimizer_state_bytes(optimizer: str):
     """Return optimizer storage per trainable parameter, excluding gradients.
+
+    The optimizer carries information from step to step. Adam keeps a higher-precision weight
+    for small updates and tracks both the gradient and its square through moving averages.
 
     Parameters
     ----------
@@ -117,7 +136,7 @@ def model_memory(params, bytes_per_param, unit=MB):
 # The score term saves three copies of every attention entry: the softmax
 # probabilities (2 B), the dropout mask (1 B), and the probabilities after
 # dropout (2 B), 5 B per entry, so it is 5*a*s^2*b. Full recomputation keeps
-# only each layer's 16-bit input, 2 B per element. (Named 2026-10-20.)
+# only each layer's 16-bit input, 2 B per element.
 KORTHIKANTI_PER_TOKEN_BYTES = 34
 SCORE_SOFTMAX_BYTES = 2
 SCORE_DROPOUT_MASK_BYTES = 1
@@ -139,6 +158,10 @@ def calc_activation_memory(
     use_flash_attention=False,
 ):
     """Estimate saved Transformer training activations per device.
+
+    Dense attention stores a probability for each query and key pair. That table grows
+    with the square of sequence length. Tiled attention saves statistics for each row
+    so the backward pass can reconstruct probabilities as it recomputes the scores.
 
     Parameters
     ----------
@@ -169,7 +192,8 @@ def calc_activation_memory(
 
     Notes
     -----
-    Equation: M = L * (b/2) * A. At FP16, A = ``34*S*B*H`` + ``5*N_heads*S**2*B`` for none,
+    Equation: For dense attention, M = L * (b/2) * A. At FP16,
+    A = ``34*S*B*H`` + ``5*N_heads*S**2*B`` for none,
     ``34*S*B*H`` for selective, and ``2*S*B*H`` for full.
 
     Assumptions: Equal layer shapes and the FP16 saved-tensor convention of Korthikanti
@@ -234,6 +258,9 @@ def calc_activation_memory(
 def calc_checkpoint_memory_units(n_layers: int, checkpoints: int) -> float:
     """Estimate evenly spaced checkpoint memory in layer-equivalent units.
 
+    More checkpoints keep more layer inputs alive. They also shorten the stretch of layers
+    whose intermediate results must fit together during replay.
+
     Parameters
     ----------
     n_layers : int
@@ -274,6 +301,9 @@ def calc_checkpoint_memory_units(n_layers: int, checkpoints: int) -> float:
 
 def calc_checkpoint_size(n_params, bytes_per_param=14):
     """Calculate persistent training-checkpoint storage.
+
+    A restart needs enough state to resume the optimizer. The next forward pass can rebuild
+    activations, so they need no space on disk.
 
     Parameters
     ----------
@@ -323,6 +353,9 @@ def calc_kv_cache_size(
     key_head_dim=None,
 ):
     """Calculate resident key/value cache storage.
+
+    Each new token brings a key for later queries to match and a value for them to retrieve.
+    Query heads that share a key and value read the same stored vectors.
 
     Parameters
     ----------
@@ -394,6 +427,10 @@ def calc_mla_cache_size(
 ):
     """Calculate resident Multi-Head Latent Attention cache storage.
 
+    The heads reconstruct keys and values from a shared compressed vector. The cache also
+    keeps the part of the key that encodes position, so compression alone cannot shrink the
+    whole entry.
+
     Parameters
     ----------
     n_layers : int
@@ -458,6 +495,9 @@ def calc_paged_kv_cache_size(
 ):
     """Calculate page-rounded KV storage and internal fragmentation.
 
+    A request owns its last page even when it uses only the first slot. The unused slots still
+    occupy device memory.
+
     Parameters
     ----------
     n_layers : int
@@ -514,9 +554,6 @@ def calc_paged_kv_cache_size(
     validate_at_least(batch_size, 1, "batch_size")
     validate_at_least(page_size_tokens, 1, "page_size_tokens")
     bpe = _ensure_unit(bytes_per_elem, ureg.byte, "bytes_per_elem")
-    # Allocation is page-granular: round the sequence up to whole pages. The
-    # slack in the final partially-filled page is the only waste PagedAttention
-    # leaves (internal fragmentation), bounded by one page per sequence.
     padded_seq_len = math.ceil(seq_len / page_size_tokens) * page_size_tokens
     internal_frag = max(0, padded_seq_len - seq_len)
     frag_pct = internal_frag / padded_seq_len if padded_seq_len > 0 else 0.0
@@ -526,6 +563,9 @@ def calc_paged_kv_cache_size(
 
 def calc_capped_exponential_scale(mean_tokens, max_tokens):
     """Solve for the exponential scale of a context-capped length model.
+
+    Clipping long requests at the context limit lowers the mean. The uncapped distribution
+    therefore needs a larger mean to give the requested average after clipping.
 
     Parameters
     ----------
@@ -585,6 +625,10 @@ def calc_capped_exponential_scale(mean_tokens, max_tokens):
 def calc_expected_paged_kv_tokens(mean_request_tokens, max_seq_len, page_size_tokens=16, fixed_tokens=0):
     """Estimate page allocation under a capped exponential request model.
 
+    Rounding the mean length up to a page loses the distinction between requests that cross a
+    page boundary and those that stop just short. Instead, add the probability that each page
+    is needed.
+
     Parameters
     ----------
     mean_request_tokens : float
@@ -600,19 +644,19 @@ def calc_expected_paged_kv_tokens(mean_request_tokens, max_seq_len, page_size_to
     Returns
     -------
     tuple
-        Expected allocated tokens per request and expected unused fraction of that
-        allocation, both floats.
+        Mean allocated tokens per request and the fraction of all allocated slots
+        that go unused across requests, both floats.
 
     Notes
     -----
-    Equation: E[pages] = ``sum(exp(-j*p/mu)``, j=0..K-1) = ``(1-r**K)/(1-r)``, with
-    r=exp(-p/mu), K=ceil(S_max/p). Allocation is ``p*E``[pages], and waste is
+    Equation: Without a constant prefix, ``E[pages] = (1-r**K)/(1-r)``, with
+    r=exp(-p/mu), K=ceil(S_max/p). Allocation is ``p*E[pages]``, and waste is
     1-mean/allocation. With F fixed tokens, the exponential describes the rest of the
     request, and a page that starts before token F is always allocated.
 
-    Assumptions: Resident length is min(X, S_max), with an exponential X calibrated only
-    to the supplied capped mean. At the fixed-length limit, allocate ``ceil(S_max/p)*p``
-    tokens.
+    Assumptions: Resident length is ``F + min(X, S_max - F)``. Fit the exponential tail X
+    to the mean beyond F. When the mean equals F, round F up to whole pages.
+    When the mean reaches the cap, every request fills the context.
 
     Excludes: External fragmentation, block metadata, time-varying occupancy, prefix
     sharing, and departures from the assumed length distribution.
@@ -632,6 +676,7 @@ def calc_expected_paged_kv_tokens(mean_request_tokens, max_seq_len, page_size_to
     True
     """
     validate_at_least(page_size_tokens, 1, "page_size_tokens")
+    validate_range(mean_request_tokens, 0, max_seq_len, "mean_request_tokens")
     validate_range(fixed_tokens, 0, mean_request_tokens, "fixed_tokens")
     max_blocks = math.ceil(max_seq_len / page_size_tokens)
     sure_blocks = math.ceil(fixed_tokens / page_size_tokens)
@@ -645,6 +690,7 @@ def calc_expected_paged_kv_tokens(mean_request_tokens, max_seq_len, page_size_to
             s = page_size_tokens / mu
             # The first uncertain page is used when the varying part reaches past the sure pages.
             reach = math.exp(-(sure_blocks * page_size_tokens - fixed_tokens) / mu)
+            # Each later page multiplies reach by exp(-s), up to the context cap.
             # expm1 keeps the geometric series accurate when p << mu (r close to 1).
             expected_blocks = sure_blocks + reach * math.expm1(-(max_blocks - sure_blocks) * s) / math.expm1(-s)
     allocated_tokens = page_size_tokens * expected_blocks
@@ -652,11 +698,14 @@ def calc_expected_paged_kv_tokens(mean_request_tokens, max_seq_len, page_size_to
     return allocated_tokens, internal_frag
 
 
-# --- Decoder weight matrices (added 2026-10-20) ------------------------------
+# Decoder weight matrices
 
 
 def calc_decoder_matmul_weights(layers, hidden_dim, vocab_size, mlp_ratio=4):
     """Count GPT-style decoder matrix weights by location.
+
+    Fusing the query, key and value projections reduces the matrix count but keeps all their
+    weights. The output projection needs a row for each vocabulary item.
 
     Parameters
     ----------
@@ -677,7 +726,7 @@ def calc_decoder_matmul_weights(layers, hidden_dim, vocab_size, mlp_ratio=4):
 
     Notes
     -----
-    Equation: block = ``L*(4*d**2`` + ``2*r*d**2)``; block_matrices = ``4*L``; output = ``V*d``.
+    Equation: block = ``L*(4*d**2 + 2*r*d**2)``; block_matrices = ``4*L``; output = ``V*d``.
 
     Assumptions: Each block has one fused QKV matrix, one attention output matrix, and
     two MLP matrices. The output projection is reported separately.
@@ -703,11 +752,14 @@ def calc_decoder_matmul_weights(layers, hidden_dim, vocab_size, mlp_ratio=4):
     return {"block": layers * per_block, "block_matrices": 4 * layers, "output": vocab_size * d}
 
 
-# --- KV cache residency: fit, blocks, sharing (added 2026-10-20) -------------
+# KV cache residency: fit, blocks, sharing
 
 
 def calc_kv_attention_design(heads, kv_heads=None, kv_lora_rank=None) -> str:
     """Classify a cache geometry as MLA, GQA, or MHA.
+
+    A latent rank takes priority because the cache stores compressed vectors. Otherwise, fewer
+    key/value heads than query heads means several queries reuse the same entry.
 
     Parameters
     ----------
@@ -850,6 +902,9 @@ def calc_kv_block_count(tokens: int, block_tokens: int) -> int:
 def calc_shared_prefix_fit(pool_blocks: int, shared_blocks: int, private_blocks: int) -> int:
     """Count requests that share one physical prefix allocation.
 
+    Reserve the common opening before dividing the pool. Each additional request then pays
+    only for its own continuation.
+
     Parameters
     ----------
     pool_blocks : int
@@ -891,6 +946,9 @@ def calc_shared_prefix_fit(pool_blocks: int, shared_blocks: int, private_blocks:
 def calc_sharing_gain_limit(shared_fraction: float) -> float:
     """Calculate the asymptotic residency gain from prefix sharing.
 
+    As the group grows, the prefix cost per request falls toward zero. The private fraction
+    sets the remaining cost per request relative to a separate copy of the whole sequence.
+
     Parameters
     ----------
     shared_fraction : float
@@ -925,11 +983,14 @@ def calc_sharing_gain_limit(shared_fraction: float) -> float:
     return 1 / (1 - shared_fraction)
 
 
-# --- On-device training: update traffic and parameter-efficient updates (added 2026-10-20) ---
+# On-device training: update traffic and parameter-efficient updates
 
 
 def calc_update_step_traffic(weights, gradients, optimizer_state, activations):
     """Account for tensor traffic in one full-update training step.
+
+    The forward pass, backward pass and optimizer each read the weights. Only the optimizer
+    writes them back, so total weight traffic exceeds the read count.
 
     Parameters
     ----------
@@ -981,6 +1042,9 @@ def calc_update_step_traffic(weights, gradients, optimizer_state, activations):
 def calc_low_rank_update_params(in_dim: int, out_dim: int, rank: int) -> int:
     """Count trainable weights in a low-rank matrix update.
 
+    The update maps the input through a narrow intermediate vector. Training the projections
+    on either side avoids storing a trainable coefficient for every input and output pair.
+
     Parameters
     ----------
     in_dim : int
@@ -1022,6 +1086,9 @@ def calc_low_rank_update_params(in_dim: int, out_dim: int, rank: int) -> int:
 def calc_residual_adapter_params(width: int, bottleneck: int) -> int:
     """Count weights and biases in a bottleneck residual adapter.
 
+    Each projection has a bias for each output unit. The return projection restores
+    the full input width so the adapter can add its output to the input.
+
     Parameters
     ----------
     width : int
@@ -1058,7 +1125,7 @@ def calc_residual_adapter_params(width: int, bottleneck: int) -> int:
     return 2 * width * bottleneck + bottleneck + width
 
 
-# --- Sparse storage formats (added 2026-10-20) --------------------------------
+# Sparse storage formats
 
 
 def calc_sparse_bytes_per_nonzero(value_bytes, index_bytes, indices: int = 1):
@@ -1104,6 +1171,9 @@ def calc_sparse_bytes_per_nonzero(value_bytes, index_bytes, indices: int = 1):
 def calc_sparse_breakeven_zero_share(dense_bytes_per_value, bytes_per_nonzero) -> float:
     """Find the zero fraction at which sparse and dense storage tie.
 
+    Each surviving value must pay for its location. The bytes saved by omitting zeros must
+    cover that cost before sparse storage helps.
+
     Parameters
     ----------
     dense_bytes_per_value : Quantity or float
@@ -1141,6 +1211,9 @@ def calc_sparse_breakeven_zero_share(dense_bytes_per_value, bytes_per_nonzero) -
 
 def calc_csr_bytes(nonzeros: int, rows: int, value_bytes, index_bytes):
     """Calculate compressed sparse row matrix storage.
+
+    Each row starts where the preceding row ends. A final pointer marks the end of the last
+    row, so adjacent pointers give the length even for an empty row.
 
     Parameters
     ----------

@@ -1,9 +1,13 @@
-"""Policy training physics: discounting, trial campaigns, iterative decoders, and contact models.
+"""How far a robot looks ahead, how long it takes to act, and how fast contact unfolds.
 
-Added 2026-10-20. Each function is one equation a robot-learning argument rests on: how far a
-discount reaches in decisions, what a hardware trial campaign costs in wall-clock time, how long an
-iterative action decoder takes, and how a soft simulated contact and a compliant arm in series with
-a stiff plate set the peak force of an unbraked impact.
+Start with calc_discounted_weight. It measures delay in decisions. To relate decisions
+to time, compare the latency of the action decoder with the controller's deadline. The
+trial campaign uses a longer clock that includes resetting the rig between attempts.
+
+During contact the arm can compress before the controller issues another action. Use
+calc_series_stiffness to combine the arm and the surface, then calc_contact_timescale
+to compare their motion with the time between actions. The impact calculations work
+backward from a force or penetration limit to a spring stiffness.
 """
 
 from __future__ import annotations
@@ -16,6 +20,10 @@ from mlsysim.core._rounding import floor_count
 
 def calc_discount_effective_horizon(discount):
     """Sum the infinite sequence of discount weights.
+
+    The current reward has full weight. Each later reward gets the same fraction of the
+    preceding weight. The sum gives an equivalent number of full-weight rewards, with no sharp
+    cutoff.
 
     Parameters
     ----------
@@ -59,6 +67,9 @@ def calc_discount_effective_horizon(discount):
 def calc_discounted_weight(discount, decisions):
     """Calculate the discount weight of a future reward.
 
+    Each step multiplies the weight again, so the same delay in seconds matters more at a faster
+    decision rate for the same discount.
+
     Parameters
     ----------
     discount : float
@@ -75,7 +86,8 @@ def calc_discounted_weight(discount, decisions):
     -----
     Equation: w = ``gamma**decisions``.
 
-    Assumptions: A stationary multiplicative discount; Python treats zero to the zeroth power as one.
+    Assumptions: A stationary multiplicative discount; Python treats zero to the zeroth power as
+    one.
 
     Excludes: Reward magnitudes, finite-episode truncation, and policy quality.
 
@@ -96,6 +108,9 @@ def calc_discounted_weight(discount, decisions):
 
 def calc_discount_for_retained_weight(decisions, retained_weight):
     """Invert a retained reward weight to find the discount.
+
+    Spreading the same total loss of weight over more decisions requires a discount closer to
+    unity.
 
     Parameters
     ----------
@@ -138,6 +153,9 @@ def calc_discount_for_retained_weight(decisions, retained_weight):
 def calc_trial_campaign_wall_time(trials, rollout, reset, rigs=1):
     """Calculate ideally parallelized rollout and reset time.
 
+    A rig cannot start the next attempt while it resets. Extra rigs let those cycles run side by
+    side but leave the total work unchanged.
+
     Parameters
     ----------
     trials : float
@@ -159,16 +177,17 @@ def calc_trial_campaign_wall_time(trials, rollout, reset, rigs=1):
     Equation:
         T_wall = N (t_rollout + t_reset) / N_rig
 
-    Rigs divide the calendar; they do not divide the trials, so the wear the
-    campaign puts on drivetrains is the same for any rig count.
+    The model charges a reset even after the last rollout on each rig.
 
     Assumptions: Identical independent trials and perfectly balanced work among rigs.
 
-    Excludes: Integer assignment rounding, queueing, failures, maintenance, and hardware wear reduction.
+    Excludes: Integer assignment rounding, queueing, failures, maintenance, and hardware wear
+    reduction.
 
     References
     ----------
-    Derivation: Add serial rollout/reset time for each trial and divide total work by parallel capacity.
+    Derivation: Add serial rollout/reset time for each trial and divide total work by parallel
+    capacity.
 
     Examples
     --------
@@ -186,6 +205,9 @@ def calc_trial_campaign_wall_time(trials, rollout, reset, rigs=1):
 
 def calc_iterative_decoder_latency(encode, per_evaluation, evaluations):
     """Sum one encoding pass and serial decoder evaluations.
+
+    The encoder reads the observation once. Each refinement uses the preceding result, so the
+    decoder must wait for every pass in turn.
 
     Parameters
     ----------
@@ -216,8 +238,10 @@ def calc_iterative_decoder_latency(encode, per_evaluation, evaluations):
 
     Examples
     --------
-    >>> base = calc_iterative_decoder_latency(2 * ureg.millisecond, 3 * ureg.millisecond, 0)
-    >>> more = calc_iterative_decoder_latency(2 * ureg.millisecond, 3 * ureg.millisecond, 2)
+    >>> base = calc_iterative_decoder_latency(
+    ...     2 * ureg.millisecond, 3 * ureg.millisecond, 0)
+    >>> more = calc_iterative_decoder_latency(
+    ...     2 * ureg.millisecond, 3 * ureg.millisecond, 2)
     >>> bool(more - base == 2 * 3 * ureg.millisecond)
     True
     """
@@ -229,6 +253,9 @@ def calc_iterative_decoder_latency(encode, per_evaluation, evaluations):
 
 def calc_max_decoder_evaluations(budget, encode, per_evaluation):
     """Count complete serial decoder evaluations that fit a budget.
+
+    Only the time left after encoding can pay for refinements. A zero count can mean that even
+    the encoder misses the deadline.
 
     Parameters
     ----------
@@ -247,20 +274,26 @@ def calc_max_decoder_evaluations(budget, encode, per_evaluation):
     Notes
     -----
     Equation:
-        N_max = floor((t_budget - t_encode) / t_eval)
+        N_max = floor((t_budget - t_encode) / t_eval), with a lower limit of zero.
 
-    Assumptions: Equal serial evaluation duration with the encoder charged once; budget and encoding durations are nonnegative and per_evaluation is positive.
+    Assumptions: Equal serial evaluation duration with the encoder charged once; budget and
+    encoding durations are nonnegative and per_evaluation is positive.
 
-    Excludes: Transport, contention, stochastic latency, and feasibility of encoding when zero is returned.
+    Excludes: Transport, contention, stochastic latency, and feasibility of encoding when zero
+    is returned.
 
     References
     ----------
-    Derivation: Subtract fixed work, divide remaining time by per-evaluation time, then retain only complete evaluations.
+    Derivation: Subtract fixed work, divide remaining time by per-evaluation time, then retain
+    only complete evaluations.
 
     Examples
     --------
-    >>> count = calc_max_decoder_evaluations(10 * ureg.millisecond, 2 * ureg.millisecond, 3 * ureg.millisecond)
-    >>> bool(calc_iterative_decoder_latency(2 * ureg.millisecond, 3 * ureg.millisecond, count) <= 10 * ureg.millisecond)
+    >>> count = calc_max_decoder_evaluations(
+    ...     10 * ureg.millisecond, 2 * ureg.millisecond, 3 * ureg.millisecond)
+    >>> bool(calc_iterative_decoder_latency(
+    ...     2 * ureg.millisecond, 3 * ureg.millisecond, count)
+    ...     <= 10 * ureg.millisecond)
     True
     """
     validate_nonnegative(budget, "budget")
@@ -272,6 +305,9 @@ def calc_max_decoder_evaluations(budget, encode, per_evaluation):
 
 def calc_series_stiffness(stiffness_a, stiffness_b):
     """Combine two linear springs carrying the same force.
+
+    The arm and the surface feel the same force, but each moves. Their displacements add, so the
+    combination is softer than either spring alone.
 
     Parameters
     ----------
@@ -313,6 +349,9 @@ def calc_series_stiffness(stiffness_a, stiffness_b):
 
 def calc_complementary_series_stiffness(series_stiffness, stiffness_a):
     """Find the second spring for a specified series stiffness.
+
+    Subtract the known spring's displacement per unit force from the total. The remaining
+    displacement must be positive for a finite spring to supply it.
 
     Parameters
     ----------
@@ -357,6 +396,9 @@ def calc_complementary_series_stiffness(series_stiffness, stiffness_a):
 def calc_impact_stiffness_for_force(force_limit, contact_velocity, effective_mass):
     """Invert the ideal undamped impact peak-force relation.
 
+    A stiffer spring stops the mass over a shorter distance and raises the peak force. At a
+    given force limit, a faster approach therefore requires a softer spring.
+
     Parameters
     ----------
     force_limit : Quantity
@@ -378,17 +420,21 @@ def calc_impact_stiffness_for_force(force_limit, contact_velocity, effective_mas
     Equation (inverse of F_peak = v sqrt(k m)):
         k* = (F_lim / v)^2 / m
 
-    Assumptions: An undamped linear spring absorbs all initial kinetic energy without active braking.
+    Assumptions: An undamped linear spring absorbs all initial kinetic energy without active
+    braking.
 
-    Excludes: Damping, plastic deformation, ongoing actuation, injury thresholds, and safety certification.
+    Excludes: Damping, plastic deformation, ongoing actuation, injury thresholds, and safety
+    certification.
 
     References
     ----------
-    Derivation: Equate mass kinetic energy and spring energy, then use force = stiffness times compression.
+    Derivation: Equate mass kinetic energy and spring energy, then use force = stiffness times
+    compression.
 
     Examples
     --------
-    >>> k = calc_impact_stiffness_for_force(10 * ureg.newton, 1 * ureg.meter / ureg.second, 1 * ureg.kilogram)
+    >>> k = calc_impact_stiffness_for_force(
+    ...     10 * ureg.newton, 1 * ureg.meter / ureg.second, 1 * ureg.kilogram)
     >>> import math
     >>> force = (k * 1 * ureg.kilogram)**0.5 * (1 * ureg.meter / ureg.second)
     >>> math.isclose(force.m_as('newton'), 10.0, rel_tol=1e-12)
@@ -402,6 +448,10 @@ def calc_impact_stiffness_for_force(force_limit, contact_velocity, effective_mas
 
 def calc_penalty_stiffness_from_penetration(effective_mass, contact_velocity, penetration):
     """Calculate a linear contact stiffness from impact penetration.
+
+    The spring must store the incoming kinetic energy by the time it reaches the allowed
+    penetration. A smaller distance requires a stiffer contact because stored energy grows with
+    compression squared.
 
     Parameters
     ----------
@@ -419,18 +469,20 @@ def calc_penalty_stiffness_from_penetration(effective_mass, contact_velocity, pe
 
     Notes
     -----
-    Equation: k = effective_mass ``contact_velocity**2`` / ``penetration**2``.
+    Equation: k = ``effective_mass * contact_velocity**2 / penetration**2``.
 
     Equation (kinetic energy equals spring strain energy at maximum penetration):
         k_pen = m v^2 / delta^2
 
     Assumptions: All initial kinetic energy becomes elastic energy at maximum compression.
 
-    Excludes: Damping, nonlinear tissue/material response, continued drive work, and safety certification.
+    Excludes: Damping, nonlinear tissue/material response, continued drive work, and safety
+    certification.
 
     References
     ----------
-    Derivation: Set one-half mass times speed squared equal to one-half stiffness times compression squared.
+    Derivation: Set one-half mass times speed squared equal to one-half stiffness times
+    compression squared.
 
     Examples
     --------
@@ -448,6 +500,9 @@ def calc_penalty_stiffness_from_penetration(effective_mass, contact_velocity, pe
 
 def calc_contact_timescale(effective_mass, contact_stiffness):
     """Calculate the characteristic time of a mass-spring contact.
+
+    A heavier body takes longer to reverse direction. A stiffer spring speeds the reversal. This
+    time sets the scale of the motion, not the full oscillation period.
 
     Parameters
     ----------
@@ -471,7 +526,8 @@ def calc_contact_timescale(effective_mass, contact_stiffness):
 
     References
     ----------
-    Derivation: The natural angular frequency is sqrt(k/m); its reciprocal is the characteristic time.
+    Derivation: The natural angular frequency is sqrt(k/m); its reciprocal is the characteristic
+    time.
 
     Examples
     --------

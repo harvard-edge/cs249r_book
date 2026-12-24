@@ -1,4 +1,27 @@
-"""Statistical and workflow propagation helpers."""
+"""How much evidence a benchmark or a stream of requests gives about the system.
+
+Start with ``calc_standard_error``. Run times vary even when the program stays the same.
+Averaging independent runs makes the mean more precise. Repeating a task tells us more
+about that task, but it tells us little about the mix of tasks the next user will send.
+
+Choose the calculation by what varies from one observation to the next.
+
+- For run times, use ``calc_mean_half_width`` or compare independent runs with
+  ``calc_welch_interval``.
+- For pass rates, start with ``calc_wilson_interval``. When both models see the same
+  tasks, keep the pairs together in ``calc_newcombe_paired_difference``.
+- For a change in traffic, compare bin shares with ``calc_population_stability_index``
+  or cumulative shares with ``calc_ks_critical_value`` as the cutoff.
+- For rare failures, start with ``calc_monte_carlo_sample_size``. If ordinary draws
+  seldom reach the failure threshold, ``calc_importance_sampling_exponential`` shows
+  what happens when the sampler draws long delays more often.
+- For a pool of spare machines, ``calc_poisson_tail`` gives the chance of exhausting
+  the pool. ``calc_poisson_reserve`` works backward from that risk to a pool size.
+
+The same distinction runs through the planning functions. An interval describes the
+uncertainty left after collecting data. A sample size starts with the uncertainty or
+effect size you can tolerate and tells you how much data to collect.
+"""
 
 from __future__ import annotations
 
@@ -13,6 +36,10 @@ from mlsysim.core._rounding import ceil_count, floor_count
 
 def calc_population_stability_index(expected, actual, epsilon=1e-12):
     """Measure drift between two aligned binned distributions.
+
+    A bin that gains traffic has a positive change in share and a positive log ratio. A bin that
+    loses traffic reverses both signs, so the changes cannot cancel. The floor keeps an empty
+    bin from making the logarithm infinite.
 
     Parameters
     ----------
@@ -33,13 +60,6 @@ def calc_population_stability_index(expected, actual, epsilon=1e-12):
     Assumptions: Both distributions use identical bins; flooring does not renormalize them.
 
     Excludes: Bin selection, uncertainty intervals, and automatic drift-threshold decisions.
-
-    Measures distribution drift between a reference ("expected") and an
-    observed ("actual") binned distribution:
-    ``PSI = sum_i (actual_i - expected_i) * ln(actual_i / expected_i)``
-    (the symmetrized KL divergence). Interpretation thresholds live in
-    ``Ops.Monitoring`` (the single source of truth the book follows:
-    0.10 warn / 0.20 review / 0.25 critical) — do not restate bands here.
 
     References
     ----------
@@ -64,6 +84,13 @@ def calc_population_stability_index(expected, actual, epsilon=1e-12):
 def calc_two_proportion_sample_size(baseline_rate, detectable_lift, z_alpha=1.96, z_beta=0.84, pooled=False):
     """Estimate per-arm sample size for a two-proportion comparison.
 
+    Each arm sees a different sample of requests. Their rates fluctuate independently, so their
+    variances add even though we subtract the rates. A smaller lift needs more requests to stand
+    out above that noise.
+
+    At the baseline rate in the example below, a lift of 0.02 takes 9,800 requests per arm.
+    A lift of 0.01 takes 39,200. The required count grows with the inverse square of the lift.
+
     Parameters
     ----------
     baseline_rate : float
@@ -71,7 +98,8 @@ def calc_two_proportion_sample_size(baseline_rate, detectable_lift, z_alpha=1.96
     detectable_lift : float
         Positive absolute probability difference delta; pooled mode also requires p + delta < 1.
     z_alpha : float, optional
-        Positive normal significance quantile; default 1.96 is the usual rounded two-sided 5-percent value.
+        Positive normal significance quantile; default 1.96 is the usual rounded two-sided
+        5-percent value.
     z_beta : float, optional
         Normal power quantile; default 0.84 is the usual rounded 80-percent value.
     pooled : bool, optional
@@ -84,17 +112,14 @@ def calc_two_proportion_sample_size(baseline_rate, detectable_lift, z_alpha=1.96
 
     Notes
     -----
-    Equation: n = ``2*(z_alpha+z_beta)^2*p*(1-p)/delta^2`` by default. Pooled mode uses ``(z_alpha*sqrt(2*p_bar*(1-p_bar))`` + ``z_beta*sqrt(p*(1-p)+(p+delta)*(1-p-delta)))^2/delta^2``.
+    Equation: By default, ``n = 2*(z_alpha+z_beta)^2*p*(1-p)/delta^2``. In pooled mode,
+    let q = p + delta, m = (p + q)/2 and V(x) = x(1-x). Then
+    ``n = (z_alpha*sqrt(2*V(m)) + z_beta*sqrt(V(p)+V(q)))^2/delta^2``.
 
     Assumptions: Independent Bernoulli outcomes, equal allocation, and a normal approximation.
 
-    Excludes: Sequential monitoring, multiple-testing adjustment, clustering, and exact small-sample power.
-
-    Standard normal-approximation power formula:
-    ``n = 2 * (z_alpha + z_beta)^2 * p(1-p) / delta^2``, using the baseline
-    rate's variance for both arms (a common simplification valid for small
-    lifts). Defaults correspond to a two-sided 5% significance level
-    (z = 1.96) and 80% power (z = 0.84).
+    Excludes: Sequential monitoring, multiple-testing adjustment, clustering, and exact
+    small-sample power.
 
     References
     ----------
@@ -130,6 +155,9 @@ def calc_two_proportion_sample_size(baseline_rate, detectable_lift, z_alpha=1.96
 def calc_monte_carlo_sample_size(failure_probability, relative_error):
     """Estimate independent draws for a relative standard-error target.
 
+    Most draws tell us only that the system did not fail. The expected number of failures,
+    ``N*p``, sets the precision of a rare failure rate.
+
     Parameters
     ----------
     failure_probability : float
@@ -149,12 +177,6 @@ def calc_monte_carlo_sample_size(failure_probability, relative_error):
     Assumptions: Independent Bernoulli trials with known planning probability p.
 
     Excludes: Confidence quantiles, correlated draws, and model misspecification.
-
-    Equation:
-        N = (1 - p) / (p * r^2)
-
-    The binomial estimator p_hat = k/N has relative standard error
-    sqrt((1 - p) / (N p)); solving for N at a target ``r`` gives the count.
 
     Source: Owen, *Monte Carlo Theory, Methods and Examples* (2013): the
     variance of a sample mean of Bernoulli draws, as used for rare events in
@@ -179,6 +201,10 @@ def calc_monte_carlo_sample_size(failure_probability, relative_error):
 def calc_importance_sampling_exponential(threshold, operational_mean, proposal_mean):
     """Compute exponential-tail importance-sampling moments.
 
+    A sampler with a longer mean delay crosses the failure threshold more often. To recover the
+    operating failure rate, each crossing counts in proportion to how likely that delay was
+    under normal operation divided by how likely it was under the sampler.
+
     Parameters
     ----------
     threshold : float or Quantity
@@ -191,15 +217,19 @@ def calc_importance_sampling_exponential(threshold, operational_mean, proposal_m
     Returns
     -------
     dict of str to float
-        Dimensionless failure_probability, second_moment, relative_variance, ess_per_draw, and proposal_failure_share.
+        Dimensionless failure_probability, second_moment, relative_variance, ess_per_draw, and
+        proposal_failure_share.
 
     Notes
     -----
-    Equation: For lambda=1/m0 and eta=1/mq, P=``exp(-lambda*gamma)`` and M2=``lambda^2*exp(-(2*lambda-eta)*gamma)/(eta*(2*lambda-eta))``; relative_variance=M2/P^2-1.
+    Equation: For lambda=1/m0 and eta=1/mq, P=``exp(-lambda*gamma)`` and
+    M2=``lambda^2*exp(-(2*lambda-eta)*gamma)/(eta*(2*lambda-eta))``; relative_variance=M2/P^2-1.
 
-    Assumptions: Exponential operational and proposal densities; likelihood-ratio weighting and finite second moment.
+    Assumptions: Exponential operational and proposal densities; likelihood-ratio weighting and
+    finite second moment.
 
-    Excludes: Random draws, parameter fitting, proposal adaptation, and non-exponential tail behavior.
+    Excludes: Random draws, parameter fitting, proposal adaptation, and non-exponential tail
+    behavior.
 
     Operational model p = Exp(mean m0), failure when D > gamma, proposal
     q = Exp(mean m_q) with likelihood ratio w = p/q. Writing lam = 1/m0 and
@@ -259,6 +289,9 @@ def calc_importance_sampling_exponential(threshold, operational_mean, proposal_m
 def calc_optimal_exponential_proposal_mean(threshold, operational_mean):
     """Minimize the exponential importance-sampling second moment.
 
+    A short proposal mean wastes draws below the threshold. A very long mean misses many delays
+    just above it, where most failures occur. The best mean balances those costs.
+
     Parameters
     ----------
     threshold : float or Quantity
@@ -273,9 +306,11 @@ def calc_optimal_exponential_proposal_mean(threshold, operational_mean):
 
     Notes
     -----
-    Equation: With lambda=1/m0, solve ``gamma*eta^2-(2+2*lambda*gamma)*eta+2*lambda``=0 for the smaller root, then return 1/eta.
+    Equation: With lambda=1/m0, solve ``gamma*eta^2-(2+2*lambda*gamma)*eta+2*lambda=0`` for the
+    smaller root, then return 1/eta.
 
-    Assumptions: The proposal family is exponential and minimizes the same tail-estimator second moment as calc_importance_sampling_exponential.
+    Assumptions: The proposal family is exponential and minimizes the same tail-estimator second
+    moment as calc_importance_sampling_exponential.
 
     Excludes: Optimization over other proposal families and finite-sample adaptation costs.
 
@@ -313,6 +348,10 @@ def calc_optimal_exponential_proposal_mean(threshold, operational_mean):
 def calc_cross_entropy_exponential_proposal(threshold, operational_mean, elite_share):
     """Trace population cross-entropy updates for an exponential tail.
 
+    Each round keeps the longest delays and uses their cutoff to plan the next round. For an
+    exponential delay, the expected wait remaining after the cutoff still equals the original
+    mean. That is why the new mean adds the cutoff to the operating mean.
+
     Parameters
     ----------
     threshold : float or Quantity
@@ -325,15 +364,18 @@ def calc_cross_entropy_exponential_proposal(threshold, operational_mean, elite_s
     Returns
     -------
     dict
-        Levels contains thresholds in input units, n_levels is their count, and proposal_mean is the final mean in input units.
+        ``levels`` lists the cutoffs in threshold units. ``n_levels`` counts them.
+        ``proposal_mean`` gives the final mean in threshold units.
 
     Notes
     -----
-    Equation: level_k = min(gamma, ``-m_k*log(beta))``; m_(k+1) = level_k + m0, until level_k reaches gamma.
+    Equation: ``level_k = min(gamma, -m_k*log(beta))``. Set the next mean to level_k + m0.
 
-    Assumptions: Population expectations replace empirical elites; the initial proposal mean equals the operational mean.
+    Assumptions: Population expectations replace empirical elites; the initial proposal mean equals
+    the operational mean.
 
-    Excludes: Sampling variability, weight degeneracy, finite-sample stopping, and non-exponential families.
+    Excludes: Sampling variability, weight degeneracy, finite-sample stopping, and non-exponential
+    families.
 
     From q_0 = p = Exp(m0), each round sets the level to the (1 - beta)
     quantile of the current proposal, level = -m_k ln(beta) (capped at the
@@ -343,9 +385,6 @@ def calc_cross_entropy_exponential_proposal(threshold, operational_mean, elite_s
     threshold + m0. If a = -ln(beta) < 1, the uncapped levels approach
     ``a*m0/(1-a)`` from below. A target at or above this limit is unreachable
     and raises ValueError.
-
-    Returns a dict with ``levels`` (list, in the units of ``threshold``),
-    ``n_levels``, and ``proposal_mean``.
 
     Source: Rubinstein and Kroese, *The Cross-Entropy Method* (Springer, 2004),
     multilevel rare-event algorithm; the exponential refit is in closed form.
@@ -396,6 +435,9 @@ def _same_units(*values):
 def calc_conjunctive_confidence(premise_confidences):
     """Combine independent premise probabilities by conjunction.
 
+    Every premise must hold. Each independent check keeps only its share of the cases that
+    passed the earlier checks, so adding a premise cannot raise confidence.
+
     Parameters
     ----------
     premise_confidences : sequence of float
@@ -413,12 +455,6 @@ def calc_conjunctive_confidence(premise_confidences):
     Assumptions: Independent premise events, each necessary for the conclusion.
 
     Excludes: Common-cause dependence and validation of supplied confidence judgments.
-
-    Equation:
-        P(claim) = prod_i p_i
-
-    The conjunction is no stronger than its weakest premise and, with more
-    than one premise below 1, weaker than every individual premise.
 
     Source: probability of the intersection of independent events, as applied
     to conjunctive assurance arguments in Bloomfield and Littlewood 2003,
@@ -443,6 +479,9 @@ def calc_conjunctive_confidence(premise_confidences):
 def calc_multilegged_confidence(leg_confidences):
     """Combine independent supporting legs by disjunction.
 
+    Any supporting argument can carry the claim on its own. The claim loses all support only
+    when every argument fails, so multiply the failure probabilities and take the complement.
+
     Parameters
     ----------
     leg_confidences : sequence of float
@@ -460,12 +499,6 @@ def calc_multilegged_confidence(leg_confidences):
     Assumptions: Each leg suffices alone and their failures are independent.
 
     Excludes: Common-cause dependence and evidential calibration of the input probabilities.
-
-    Equation:
-        P(claim) = 1 - prod_i (1 - p_i)
-
-    Holds only if the legs fail independently; common-cause dependence
-    requires a joint probability model instead of this product.
 
     Source: Bloomfield and Littlewood 2003 (DSN), multi-legged arguments under
     the independence assumption.
@@ -485,9 +518,13 @@ def calc_multilegged_confidence(leg_confidences):
     return 1.0 - math.prod(1.0 - p for p in ps)
 
 
-# --- Exponential growth fit (added 2026-10-20) -------------------------------
+# Exponential growth fit
 def fit_exponential_growth(xs, ys, period=1.0):
     """Fit a constant multiplicative growth trend in log space.
+
+    If memory bandwidth grows by the same factor each year, its logarithm rises by the same
+    amount each year. Fit a line there and convert its rise over the requested period back to a
+    multiplier.
 
     Parameters
     ----------
@@ -505,11 +542,14 @@ def fit_exponential_growth(xs, ys, period=1.0):
 
     Notes
     -----
-    Equation: Fit log10(y)=``intercept+slope*x`` by ordinary least squares; factor=``10**(slope*period)``.
+    Equation: Fit log10(y)=``intercept+slope*x`` by ordinary least squares;
+    factor=``10**(slope*period)``.
 
-    Assumptions: Positive responses and a linear trend in logarithmic response; all points receive equal weight.
+    Assumptions: Positive responses and a linear trend in logarithmic response; all points receive
+    equal weight.
 
-    Excludes: Uncertainty intervals, heteroskedastic weights, structural breaks, and causal interpretation.
+    Excludes: Uncertainty intervals, heteroskedastic weights, structural breaks, and causal
+    interpretation.
 
     Returns ``(factor, slope, intercept)`` where ``log10(y) = intercept + slope * x``
     and ``factor = 10 ** (slope * period)``. Trend lines on log-scale technology
@@ -533,9 +573,13 @@ def fit_exponential_growth(xs, ys, period=1.0):
     return 10 ** (slope * period), slope, my - slope * mx
 
 
-# --- Inter-annotator agreement (added 2026-10-20) ----------------------------
+# Inter-annotator agreement
 def calc_chance_agreement(class_shares):
     """Compute chance agreement from a shared label distribution.
+
+    For a given label, each annotator picks it with the same probability. Squaring that share
+    gives the chance that both pick it independently. The matching labels are mutually
+    exclusive, so their probabilities add.
 
     Parameters
     ----------
@@ -576,6 +620,10 @@ def calc_chance_agreement(class_shares):
 def calc_cohens_kappa(observed_agreement, chance_agreement):
     """Normalize observed agreement relative to chance agreement.
 
+    If almost every record has the same label, even random guesses can agree often. Kappa
+    measures how much of the gap from chance agreement to perfect agreement the annotators
+    close.
+
     Parameters
     ----------
     observed_agreement : float
@@ -612,9 +660,13 @@ def calc_cohens_kappa(observed_agreement, chance_agreement):
     return (observed_agreement - chance_agreement) / (1.0 - chance_agreement)
 
 
-# --- Two-sample drift statistics (added 2026-10-20) ---------------------------
+# Two-sample drift statistics
 def calc_ks_critical_value(coefficient, n_reference, n_current):
     """Scale a two-sample Kolmogorov-Smirnov critical coefficient.
+
+    Each sample contributes noise to the fraction of observations below a cutoff. The smaller
+    sample contributes more, so collecting more reference data helps little when the current
+    window is short.
 
     Parameters
     ----------
@@ -661,6 +713,9 @@ def calc_ks_critical_value(coefficient, n_reference, n_current):
 def calc_ks_normal_location_shift(shift_sd):
     """Compute the CDF distance for an equal-variance normal shift.
 
+    The cumulative curves separate until their slopes match, halfway between the means. Swapping
+    the means reverses the sign of the gap but leaves its size unchanged.
+
     Parameters
     ----------
     shift_sd : float
@@ -679,9 +734,6 @@ def calc_ks_normal_location_shift(shift_sd):
 
     Excludes: Empirical sampling noise, variance changes, and significance testing.
 
-    The CDF gap is largest midway between the means: ``2 * Phi(shift_sd / 2) - 1``,
-    which equals ``erf(shift_sd / (2 * sqrt(2)))``.
-
     References
     ----------
     Derivation: equal-density crossings occur at the midpoint of the means; evaluate the two normal CDFs there and use ``2*Phi(z)-1``=erf(z/sqrt(2)).
@@ -694,9 +746,13 @@ def calc_ks_normal_location_shift(shift_sd):
     return math.erf(abs(shift_sd) / (2 * math.sqrt(2)))
 
 
-# --- Correlated samples and imitation-learning cost bounds (added 2026-10-20) --
+# Correlated samples and imitation-learning cost bounds
 def calc_effective_sample_size(n_records, lag1_correlation):
     """Approximate the independent sample count of an AR(1) mean.
+
+    Consecutive readings from a busy server tend to rise together. Positive correlation leaves
+    fewer independent observations than the record count suggests. Negative correlation can help
+    because neighboring errors tend to cancel.
 
     Parameters
     ----------
@@ -714,7 +770,8 @@ def calc_effective_sample_size(n_records, lag1_correlation):
     -----
     Equation: N_eff = ``N*(1-rho)/(1+rho)``.
 
-    Assumptions: A stationary AR(1) autocorrelation ``rho**k`` and enough records for the infinite-lag approximation.
+    Assumptions: A stationary AR(1) autocorrelation ``rho**k`` and enough records for the
+    infinite-lag approximation.
 
     Excludes: Finite-sample edge corrections, nonstationary drift, and arbitrary dependence.
 
@@ -723,7 +780,7 @@ def calc_effective_sample_size(n_records, lag1_correlation):
 
     References
     ----------
-    Derivation: sum ``1+2*sum(rho**k``, k>=1)=(1+rho)/(1-rho) as the variance inflation of the sample mean; divide N by that inflation.
+    Derivation: sum ``1+2*sum(rho**k, k>=1)=(1+rho)/(1-rho)`` as the variance inflation of the sample mean; divide N by that inflation.
 
     Examples
     --------
@@ -737,6 +794,9 @@ def calc_effective_sample_size(n_records, lag1_correlation):
 
 def calc_behavior_cloning_cost_bound(horizon_steps, per_step_error):
     """Evaluate quadratic horizon growth of imitation excess cost.
+
+    An early mistake can send the policy into states it never saw in training. The horizon
+    enters twice because an error can occur at any step and can affect every remaining step.
 
     Parameters
     ----------
@@ -754,9 +814,11 @@ def calc_behavior_cloning_cost_bound(horizon_steps, per_step_error):
     -----
     Equation: Excess cost bound = ``S**2*epsilon``.
 
-    Assumptions: Supervised imitation on expert states, bounded per-step cost, and possible persistent state-distribution shift after an error.
+    Assumptions: Supervised imitation on expert states, bounded per-step cost, and possible
+    persistent state-distribution shift after an error.
 
-    Excludes: Task-specific recovery, learned-policy guarantees, and finite-data estimation of epsilon.
+    Excludes: Task-specific recovery, learned-policy guarantees, and finite-data estimation of
+    epsilon.
 
     Ross and Bagnell (2010), Theorem 2.1: a policy trained only on the
     demonstrator's states compounds a per-step error ``eps`` quadratically.
@@ -775,6 +837,10 @@ def calc_behavior_cloning_cost_bound(horizon_steps, per_step_error):
 
 def calc_dagger_cost_bound(horizon_steps, per_step_error, recoverability=1.0):
     """Evaluate linear horizon growth under recoverable imitation.
+
+    Training on states the policy visits can teach it to recover. If each mistake costs at most
+    ``recoverability`` in future performance, only the number of chances to make a mistake grows
+    with the horizon.
 
     Parameters
     ----------
@@ -796,7 +862,8 @@ def calc_dagger_cost_bound(horizon_steps, per_step_error, recoverability=1.0):
 
     Assumptions: Expert labels on learner-visited states and a bounded recoverability constant u.
 
-    Excludes: Finite-iteration regret terms, policy optimization, and proof that a given system satisfies the assumptions.
+    Excludes: Finite-iteration regret terms, policy optimization, and proof that a given system
+    satisfies the assumptions.
 
     Ross, Gordon, and Bagnell (2011), Theorem 3.2: linear in the horizon while
     the recoverability constant ``u`` stays bounded.
@@ -813,7 +880,7 @@ def calc_dagger_cost_bound(horizon_steps, per_step_error, recoverability=1.0):
     return recoverability * horizon_steps * per_step_error
 
 
-# --- Poisson reserve sizing (added 2026-10-20) ---
+# Poisson reserve sizing
 def _gamma_deviate(delta: float) -> float:
     """Signed sqrt(2*(delta-log1p(delta))) across its removable zero."""
     if abs(delta) < 0.01:
@@ -845,7 +912,7 @@ def _log_gamma_lower_series(a: float, x: float) -> float:
 
 
 def _reg_gamma_pair(a: float, x: float) -> tuple[float, float]:
-    """Return regularized incomplete gamma (P(a, x), Q(a, x)) without overflow/underflow."""
+    """Return regularized incomplete gamma (P(a, x), Q(a, x)) with separate tail evaluations."""
     if x <= 0.0:
         return 0.0, 1.0
     if a >= 1e6:
@@ -862,6 +929,8 @@ def _reg_gamma_pair(a: float, x: float) -> tuple[float, float]:
         c1 = -1 / 540 - eta / 288
         correction = math.exp(-z * z) / (math.sqrt(2 * math.pi) * math.sqrt(a)) * (c0 + c1 / a)
         return 0.5 * math.erfc(-z) - correction, 0.5 * math.erfc(z) + correction
+    # The series gives the lower tail directly. Above the switch, use a continued
+    # fraction for the upper tail to avoid subtracting nearly equal numbers.
     if x < a + 1.0:
         p_val = min(1.0, math.exp(_log_gamma_lower_series(a, x)))
         return p_val, 1.0 - p_val
@@ -905,6 +974,9 @@ def _poisson_count(value, name):
 def calc_poisson_tail(mean, at_least):
     """Compute the probability of at least a specified event count.
 
+    Each request for a spare starts a replacement. A new request finds the pool empty if enough
+    earlier requests arrived during the replacement time to use every spare.
+
     Parameters
     ----------
     mean : float
@@ -920,17 +992,12 @@ def calc_poisson_tail(mean, at_least):
 
     Notes
     -----
-    Equation: P(N>=s) = ``1-sum(exp(-mean)*mean**k/k``!, k=0,...,s-1).
+    Equation: ``P(N>=s) = 1-sum(exp(-mean)*mean**k/k!, k=0,...,s-1)`` for positive s.
 
     Assumptions: Poisson counts in a fixed exposure interval.
 
     Excludes: Overdispersion and nonstationary intensity. Tails smaller than
     the floating-point range may round to zero.
-
-    The chance that at least ``s`` events fall in an interval whose expected
-    count is ``mean``; 1 for ``s <= 0``. A pool with ``s`` standby instances
-    and a constant replenishment lead time misses a request exactly when at
-    least ``s`` earlier replacements are still outstanding.
 
     References
     ----------
@@ -951,11 +1018,15 @@ def calc_poisson_tail(mean, at_least):
         return 0.0
     if at_least == 1:
         return -math.expm1(-mean)
+    # The Poisson upper tail equals the lower gamma ratio at the count threshold.
     return _reg_gamma_p(float(at_least), float(mean))
 
 
 def calc_poisson_reserve(mean, target):
     """Find the smallest reserve satisfying a Poisson tail target.
+
+    Each extra spare moves the failure threshold up by a request. The tail shrinks at every step
+    for a positive mean, so a search can skip whole ranges of pool sizes.
 
     Parameters
     ----------
@@ -991,6 +1062,7 @@ def calc_poisson_reserve(mean, target):
         raise ValueError(f"mean must be finite and nonnegative, got {mean}")
     if not 0.0 < target < 1.0:
         raise ValueError(f"target must be in (0, 1), got {target}")
+    # Keep lo on the failing side. Equality still leaves too much risk.
     lo, hi = 0, max(1, math.ceil(mean))
     while calc_poisson_tail(mean, hi) >= target:
         lo, hi = hi, 2 * hi
@@ -1005,6 +1077,9 @@ def calc_poisson_reserve(mean, target):
 
 def calc_poisson_mean_for_reserve(reserve, target, iterations=60):
     """Find a mean-count boundary for a fixed Poisson reserve.
+
+    More arrivals during replenishment make it more likely that all spares are in use. This lets
+    us search for the arrival count at which the pool reaches its risk limit.
 
     Parameters
     ----------
@@ -1025,7 +1100,8 @@ def calc_poisson_mean_for_reserve(reserve, target, iterations=60):
     -----
     Equation: Solve P(Poisson(mean)>=reserve)=target by expanding the upper bracket then bisecting.
 
-    Assumptions: The Poisson upper tail increases monotonically with its mean; valid reserve and target guarantee a crossing.
+    Assumptions: The Poisson upper tail increases monotonically with its mean; valid reserve and
+    target guarantee a crossing.
 
     Excludes: Exact root arithmetic and non-Poisson demand.
 
@@ -1095,6 +1171,9 @@ def calc_poisson_mean_for_reserve(reserve, target, iterations=60):
 def calc_cdf_quantile(values, cumulative, fraction):
     """Select the first value attaining a supplied cumulative fraction.
 
+    A discrete distribution jumps at each observed value. If a jump takes the cumulative share
+    past the requested fraction, that value is the quantile.
+
     Parameters
     ----------
     values : sequence
@@ -1107,18 +1186,16 @@ def calc_cdf_quantile(values, cumulative, fraction):
     Returns
     -------
     object
-        First support value at or above the fraction; last value when the supplied CDF never reaches it.
+        First value whose cumulative share reaches the fraction, or the last value if none does.
 
     Notes
     -----
-    Equation: Return values[min{i : cumulative[i]>=fraction}], or the final value if no crossing exists.
+    Equation: Return values[min{i : cumulative[i]>=fraction}], or the final value if no crossing
+    exists.
 
     Assumptions: Caller supplies aligned ordered CDF data; no interpolation is performed.
 
     Excludes: CDF estimation, input normalization, interpolation, and uncertainty intervals.
-
-    ``values`` ascend with ``cumulative`` (a released CDF); past the end the
-    last value is returned.
 
     References
     ----------
@@ -1137,6 +1214,9 @@ def calc_cdf_quantile(values, cumulative, fraction):
 
 def calc_sample_collection_time(samples, request_rate, traffic_share):
     """Estimate collection time for a fixed traffic allocation.
+
+    Only requests routed to the new version count toward its sample. Reducing its traffic share
+    stretches the observation window in inverse proportion to that share.
 
     Parameters
     ----------
@@ -1160,9 +1240,6 @@ def calc_sample_collection_time(samples, request_rate, traffic_share):
 
     Excludes: Burstiness, dropped observations, dependence, and ramp-up scheduling.
 
-    A canary stage that receives ``traffic_share`` of ``request_rate`` gathers
-    its planned guardrail sample in ``t = n / (r p)``.
-
     References
     ----------
     Derivation: observation count equals effective rate times elapsed time; solve for elapsed time.
@@ -1175,9 +1252,12 @@ def calc_sample_collection_time(samples, request_rate, traffic_share):
     return samples / (request_rate * traffic_share)
 
 
-# --- Drift tests, conformal ranks, and certified radii (added 2026-10-20) ------
+# Drift tests, conformal ranks, and certified radii
 def calc_ks_coefficient(significance):
     """Compute an asymptotic two-sample KS critical coefficient.
+
+    The test looks for the largest gap in either direction between cumulative distributions. A
+    smaller false alarm budget requires a larger gap before the test signals drift.
 
     Parameters
     ----------
@@ -1217,6 +1297,10 @@ def calc_ks_coefficient(significance):
 def calc_standard_error(sd, n_samples):
     """Compute the standard error of an independent sample mean.
 
+    Independent timing errors sometimes cancel. The variance of their sum grows with the run
+    count, but the mean divides that sum by the run count. Taking the square root gives the
+    slower decline in standard error.
+
     Parameters
     ----------
     sd : float or Quantity
@@ -1254,6 +1338,10 @@ def calc_standard_error(sd, n_samples):
 def calc_gaussian_kl_terms(mean_p, sd_p, mean_q, sd_q):
     """Decompose the KL divergence between scalar normal distributions.
 
+    A draw from P can land far from the center of Q because P is wide or because the centers
+    differ. The expected squared distance adds those contributions. Q sets the scale for judging
+    that distance.
+
     Parameters
     ----------
     mean_p : float
@@ -1268,11 +1356,12 @@ def calc_gaussian_kl_terms(mean_p, sd_p, mean_q, sd_q):
     Returns
     -------
     tuple of float
-        Log ratio (dimensionless), ratio numerator (squared input unit), and ratio denominator (squared input unit); the final -1/2 term is separate.
+        Log ratio (dimensionless), ratio numerator (squared input unit), and ratio denominator
+        (squared input unit); the final -1/2 term is separate.
 
     Notes
     -----
-    Equation: ln(sd_q/sd_p) + ``(sd_p**2`` + ``(mean_p-mean_q)**2)/(2*sd_q**2)`` - 1/2.
+    Equation: ln(sd_q/sd_p) + ``(sd_p**2 + (mean_p-mean_q)**2)/(2*sd_q**2)`` - 1/2.
 
     Assumptions: P and Q are univariate normal distributions with positive standard deviations.
 
@@ -1280,7 +1369,7 @@ def calc_gaussian_kl_terms(mean_p, sd_p, mean_q, sd_q):
 
     References
     ----------
-    Derivation: Substitute the two normal density functions into E_P[log(p/q)] and use E_P[``(X-mean_q)**2``] = ``sd_p**2`` + ``(mean_p-mean_q)**2``.
+    Derivation: Substitute the two normal density functions into E_P[log(p/q)] and use E_P[``(X-mean_q)**2``] = ``sd_p**2 + (mean_p-mean_q)**2``.
 
     Examples
     --------
@@ -1295,6 +1384,10 @@ def calc_gaussian_kl_terms(mean_p, sd_p, mean_q, sd_q):
 
 def calc_gaussian_kl(mean_p, sd_p, mean_q, sd_q):
     """Compute the KL divergence between scalar normal distributions.
+
+    This is the average extra cost in nats of describing draws from P with Q. A narrow Q assigns
+    very little probability to distant draws, so reversing the distributions can change the
+    cost.
 
     Parameters
     ----------
@@ -1314,7 +1407,7 @@ def calc_gaussian_kl(mean_p, sd_p, mean_q, sd_q):
 
     Notes
     -----
-    Equation: ln(sd_q/sd_p) + ``(sd_p**2`` + ``(mean_p-mean_q)**2)/(2*sd_q**2)`` - 1/2.
+    Equation: ln(sd_q/sd_p) + ``(sd_p**2 + (mean_p-mean_q)**2)/(2*sd_q**2)`` - 1/2.
 
     Assumptions: The scalar inputs describe normal distributions, and logarithms are natural.
 
@@ -1322,7 +1415,7 @@ def calc_gaussian_kl(mean_p, sd_p, mean_q, sd_q):
 
     References
     ----------
-    Derivation: Substitute the two normal density functions into E_P[log(p/q)] and use E_P[``(X-mean_q)**2``] = ``sd_p**2`` + ``(mean_p-mean_q)**2``.
+    Derivation: Substitute the two normal density functions into E_P[log(p/q)] and use E_P[``(X-mean_q)**2``] = ``sd_p**2 + (mean_p-mean_q)**2``.
 
     Examples
     --------
@@ -1335,6 +1428,9 @@ def calc_gaussian_kl(mean_p, sd_p, mean_q, sd_q):
 
 def calc_split_conformal_rank(calibration_count: int, alpha: float) -> int:
     """Find the finite-sample split-conformal calibration rank.
+
+    The next score could occupy any position among the calibration scores and itself. Including
+    that extra position protects coverage even when the next score exceeds every observed score.
 
     Parameters
     ----------
@@ -1352,7 +1448,8 @@ def calc_split_conformal_rank(calibration_count: int, alpha: float) -> int:
     -----
     Equation: rank = ceil((n + 1) * (1 - alpha)).
 
-    Assumptions: Calibration scores and the new score are exchangeable; the scoring rule is fixed independently of calibration.
+    Assumptions: Calibration scores and the new score are exchangeable; the scoring rule is fixed
+    independently of calibration.
 
     Excludes: Conditional coverage, distribution shift, and constructing the prediction set itself.
 
@@ -1376,10 +1473,15 @@ def calc_split_conformal_rank(calibration_count: int, alpha: float) -> int:
 def calc_smoothing_radius(noise_sd, top_class_probability):
     """Compute the binary Gaussian randomized-smoothing radius.
 
+    The normal quantile measures how far the winning class lies from a tie in units of noise
+    standard deviation. Multiplying by the noise scale puts the certified distance back in input
+    units.
+
     Parameters
     ----------
     noise_sd : float or Quantity
-        Nonnegative Gaussian noise standard deviation, in the input norm unit; the function does not validate its sign.
+        Nonnegative Gaussian noise standard deviation, in the input norm unit; the function does
+        not validate its sign.
     top_class_probability : float
         Certified lower probability bound for the top class, between 0.5 and one.
 
@@ -1392,9 +1494,11 @@ def calc_smoothing_radius(noise_sd, top_class_probability):
     -----
     Equation: R = noise_sd * ``Phi**(-1)(top_class_probability)``.
 
-    Assumptions: Isotropic Gaussian smoothing and a valid probability lower bound; the binary complement bounds the competing class.
+    Assumptions: Isotropic Gaussian smoothing and a valid probability lower bound; the binary
+    complement bounds the competing class.
 
-    Excludes: Estimation of the probability bound, nonspherical noise, and certification of an unsmoothed classifier.
+    Excludes: Estimation of the probability bound, nonspherical noise, and certification of an
+    unsmoothed classifier.
 
     References
     ----------
@@ -1415,6 +1519,9 @@ def calc_smoothing_radius(noise_sd, top_class_probability):
 
 def calc_linf_corner_l2(linf_budget, coordinates):
     """Convert an infinity-norm corner radius to its Euclidean norm.
+
+    At a corner every coordinate changes by the full budget. The squared changes add, so
+    distance grows with the square root of the coordinate count.
 
     Parameters
     ----------
@@ -1448,9 +1555,13 @@ def calc_linf_corner_l2(linf_budget, coordinates):
     return linf_budget * math.sqrt(coordinates)
 
 
-# --- Sequential tests, exact two-arm tests, and Poisson intervals (added 2026-10-20) ---
+# Sequential tests, exact two-arm tests, and Poisson intervals
 def calc_sprt_increments(p_unacceptable, p_acceptable):
     """Compute Bernoulli SPRT log-likelihood increments.
+
+    A sequential probability ratio test adds evidence after each trial. A success favors the
+    lower failure rate and raises the running score. A failure lowers it. Logs turn
+    multiplication of likelihood ratios into addition.
 
     Parameters
     ----------
@@ -1492,6 +1603,9 @@ def calc_sprt_increments(p_unacceptable, p_acceptable):
 def calc_sprt_boundaries(alpha, beta):
     """Compute Wald stopping boundaries for a log-likelihood ratio.
 
+    Crossing the upper boundary favors the alternative. Crossing the lower boundary favors the
+    null. Between them, the test needs another observation.
+
     Parameters
     ----------
     alpha : float
@@ -1508,7 +1622,8 @@ def calc_sprt_boundaries(alpha, beta):
     -----
     Equation: upper = ln((1-beta)/alpha); lower = ln(beta/(1-alpha)).
 
-    Assumptions: Wald simple-hypothesis sequential test; alpha + beta < 1 gives the usual separated boundaries.
+    Assumptions: Wald simple-hypothesis sequential test; alpha + beta < 1 gives the usual separated
+    boundaries.
 
     Excludes: Discrete overshoot correction and validation that alpha + beta is below one.
 
@@ -1531,10 +1646,15 @@ def calc_sprt_boundaries(alpha, beta):
 def calc_fisher_exact_two_sided(a, b, c, d):
     """Compute a two-sided Fisher exact contingency-table p-value.
 
+    Once the row and column totals are known, the first cell determines the entire table. Either
+    direction of association counts, so the sum includes tables on both sides that are no more
+    likely than the observed table, up to rounding tolerance.
+
     Parameters
     ----------
     a, b, c, d : int
-        Nonnegative cell counts of [[a, b], [c, d]], with nonzero total; callers must supply valid integer counts.
+        Nonnegative cell counts of [[a, b], [c, d]], with nonzero total; callers must supply valid
+        integer counts.
 
     Returns
     -------
@@ -1543,11 +1663,13 @@ def calc_fisher_exact_two_sided(a, b, c, d):
 
     Notes
     -----
-    Equation: sum_x P(X=x) for P(X=x) <= P(X=``a)*(1+1e-9)``, with X hypergeometric.
+    Equation: Sum P(X=x) where ``P(X=x) <= P(X=a)*(1+1e-9)`` for hypergeometric X.
 
-    Assumptions: Fixed row and column margins and independent observations under the null odds ratio of one.
+    Assumptions: Fixed row and column margins and independent observations under the null odds
+    ratio of one.
 
-    Excludes: Alternative two-sided definitions, confidence intervals, and automatic input-domain checks.
+    Excludes: Alternative two-sided definitions, confidence intervals, and automatic input-domain
+    checks.
 
     References
     ----------
@@ -1571,6 +1693,10 @@ def calc_fisher_exact_two_sided(a, b, c, d):
 
 def calc_cohens_h(p_high, p_low):
     """Compute the signed arcsine effect size for two proportions.
+
+    A proportion varies less near either endpoint than near the middle. The transformation
+    stretches those ends so that equal changes on the transformed scale have roughly comparable
+    sampling noise.
 
     Parameters
     ----------
@@ -1608,6 +1734,9 @@ def calc_cohens_h(p_high, p_low):
 def calc_arcsine_two_arm_sample_size(effect_h, alpha=0.05, power=0.80):
     """Plan equal arm sizes using an arcsine effect size.
 
+    After the arcsine transformation, the variance of each rate depends mainly on the sample
+    count. Both arms contribute to the noise in the difference.
+
     Parameters
     ----------
     effect_h : float
@@ -1626,9 +1755,11 @@ def calc_arcsine_two_arm_sample_size(effect_h, alpha=0.05, power=0.80):
     -----
     Equation: n = ``ceil(2*((Phi**(-1)(1-alpha/2)+Phi**(-1)(power))/h)**2)``.
 
-    Assumptions: Independent equal-size arms and the large-sample variance approximation for transformed proportions.
+    Assumptions: Independent equal-size arms and the large-sample variance approximation for
+    transformed proportions.
 
-    Excludes: Exact binomial power, unequal allocation, multiple testing, and input-domain validation.
+    Excludes: Exact binomial power, unequal allocation, multiple testing, and input-domain
+    validation.
 
     References
     ----------
@@ -1658,6 +1789,9 @@ def _poisson_cdf(k, mu):
 def calc_poisson_exact_interval(events, alpha=0.05):
     """Invert Poisson tails to bound an event-count mean.
 
+    A mean below the lower limit would seldom produce so many events. A mean above the upper
+    limit would seldom produce so few. With no events, the lower limit stays at zero.
+
     Parameters
     ----------
     events : int
@@ -1672,9 +1806,10 @@ def calc_poisson_exact_interval(events, alpha=0.05):
 
     Notes
     -----
-    Equation: P_mu(N >= k) = alpha/2 at lower; P_mu(N <= k) = alpha/2 at upper.
+    Equation: At the upper limit, P_mu(N <= k) = alpha/2. At the lower limit,
+    P_mu(N >= k) = alpha/2 for positive k. Otherwise the lower limit is zero.
 
-    Assumptions: A homogeneous Poisson count and sufficiently moderate counts for direct probability recurrence.
+    Assumptions: A homogeneous Poisson count over a known exposure.
 
     Excludes: Overdispersion and exposure uncertainty.
 
@@ -1698,6 +1833,7 @@ def calc_poisson_exact_interval(events, alpha=0.05):
 
     lower = 0.0 if k == 0 else calc_poisson_mean_for_reserve(k, half_alpha)
 
+    # A larger mean makes the observed count or fewer less likely.
     lo, hi = float(k), max(10.0, 2.0 * (k + 1.0))
     while _poisson_cdf(k, hi) > half_alpha:
         hi *= 2.0
@@ -1714,6 +1850,9 @@ def calc_poisson_exact_interval(events, alpha=0.05):
 def calc_split_conformal_min_count(alpha: float) -> int:
     """Find the minimum calibration count for a finite conformal rank.
 
+    Even the largest calibration score can fall below the next score. The sample must be large
+    enough that this last rank fits inside the allowed error probability.
+
     Parameters
     ----------
     alpha : float
@@ -1728,7 +1867,8 @@ def calc_split_conformal_min_count(alpha: float) -> int:
     -----
     Equation: n_min = ceil((1-alpha)/alpha).
 
-    Assumptions: The split-conformal rank is ``ceil((n+1)*(1-alpha))``; arithmetic is evaluated in floating point.
+    Assumptions: The split-conformal rank is ``ceil((n+1)*(1-alpha))``; arithmetic is evaluated in
+    floating point.
 
     Excludes: Conditional coverage, score construction, and guarantees under nonexchangeable data.
 
@@ -1748,11 +1888,14 @@ def calc_split_conformal_min_count(alpha: float) -> int:
     return ceil_count((1 - alpha) / alpha)
 
 
-# --- Responsible AI: group gaps as evidence (added 2026-10-20) ---------------
+# Responsible AI: group gaps as evidence
 
 
 def calc_two_proportion_z(rate_a, rate_b, n_a, n_b):
     """Compute a pooled two-proportion z statistic.
+
+    Under the hypothesis of equal rates, both groups estimate the same probability. Pooling
+    their successes gives the rate used to estimate noise in the gap.
 
     Parameters
     ----------
@@ -1768,7 +1911,8 @@ def calc_two_proportion_z(rate_a, rate_b, n_a, n_b):
 
     Notes
     -----
-    Equation: p = ``(n_a*rate_a+n_b*rate_b)/(n_a+n_b)``; z = ``(rate_a-rate_b)/sqrt(p*(1-p)*(1/n_a+1/n_b))``.
+    Equation: p = ``(n_a*rate_a+n_b*rate_b)/(n_a+n_b)``; z =
+    ``(rate_a-rate_b)/sqrt(p*(1-p)*(1/n_a+1/n_b))``.
 
     Assumptions: Independent Bernoulli groups, a common rate under the null, and pooled p in (0, 1).
 
@@ -1792,6 +1936,9 @@ def calc_two_proportion_z(rate_a, rate_b, n_a, n_b):
 def calc_proportion_gap_interval(rate_a, rate_b, n_a, n_b, z_critical):
     """Bound a proportion difference using its unpooled standard error.
 
+    An interval must allow for unequal rates. Each group supplies its own estimate of sampling
+    noise, unlike the pooled test of equal rates.
+
     Parameters
     ----------
     rate_a, rate_b : float
@@ -1808,11 +1955,13 @@ def calc_proportion_gap_interval(rate_a, rate_b, n_a, n_b, z_critical):
 
     Notes
     -----
-    Equation: interval = (rate_a-rate_b) +/- ``z_critical*sqrt(rate_a*(1-rate_a)/n_a`` + ``rate_b*(1-rate_b)/n_b)``.
+    Equation: interval = (rate_a-rate_b) +/- z_critical times the standard error from
+    ``calc_proportion_gap_se``.
 
     Assumptions: Independent groups and adequate sample counts for a normal approximation.
 
-    Excludes: Paired observations, exact small-count coverage, and restricting endpoints to the feasible interval.
+    Excludes: Paired observations, exact small-count coverage, and restricting endpoints to the
+    feasible interval.
 
     References
     ----------
@@ -1832,6 +1981,9 @@ def calc_proportion_gap_interval(rate_a, rate_b, n_a, n_b, z_critical):
 def calc_proportion_gap_se(rate_a, rate_b, n_a, n_b):
     """Estimate the standard error of two independent proportions.
 
+    An upward fluctuation in either group changes the gap. Independence makes the variances add
+    even though the rates enter with opposite signs.
+
     Parameters
     ----------
     rate_a, rate_b : float
@@ -1846,9 +1998,10 @@ def calc_proportion_gap_se(rate_a, rate_b, n_a, n_b):
 
     Notes
     -----
-    Equation: se = ``sqrt(rate_a*(1-rate_a)/n_a`` + ``rate_b*(1-rate_b)/n_b)``.
+    Equation: se = ``sqrt(rate_a*(1-rate_a)/n_a + rate_b*(1-rate_b)/n_b)``.
 
-    Assumptions: Each group is an independent Bernoulli sample; plug-in observed rates estimate its variance.
+    Assumptions: Each group is an independent Bernoulli sample; plug-in observed rates estimate its
+    variance.
 
     Excludes: Paired covariance, clustering, finite-population corrections, and input validation.
 
@@ -1866,6 +2019,9 @@ def calc_proportion_gap_se(rate_a, rate_b, n_a, n_b):
 
 def calc_equal_n_for_z(rate_a, rate_b, z_critical):
     """Solve the equal-group size for a specified pooled z statistic.
+
+    With equal group sizes, each rate contributes equally to the pooled estimate. The noise in
+    their difference falls with the square root of group size.
 
     Parameters
     ----------
@@ -1885,7 +2041,8 @@ def calc_equal_n_for_z(rate_a, rate_b, z_critical):
 
     Assumptions: Equal-size independent Bernoulli groups and fixed hypothesized rates.
 
-    Excludes: Power beyond reaching a z threshold, rate-estimation uncertainty, and input validation.
+    Excludes: Power beyond reaching a z threshold, rate-estimation uncertainty, and input
+    validation.
 
     References
     ----------
@@ -1904,6 +2061,10 @@ def calc_equal_n_for_z(rate_a, rate_b, z_critical):
 def calc_chi2_gate(confidence, dof):
     """Compute a chi-square consistency-test threshold.
 
+    After accounting for the expected spread of each independent Gaussian error, the sum of
+    their squares follows a chi-square distribution. The gate sets how often ordinary noise
+    alone crosses it.
+
     Parameters
     ----------
     confidence : float
@@ -1920,9 +2081,11 @@ def calc_chi2_gate(confidence, dof):
     -----
     Equation: gate = ``F_chi2(dof)**(-1)(confidence)``.
 
-    Assumptions: The normalized squared statistic has a central chi-square distribution with the specified degrees of freedom.
+    Assumptions: The normalized squared statistic has a central chi-square distribution with the
+    specified degrees of freedom.
 
-    Excludes: Verification of Gaussian residuals or covariance calibration, repeated-testing corrections, and bias modeling.
+    Excludes: Verification of Gaussian residuals or covariance calibration, repeated-testing
+    corrections, and bias modeling.
 
     References
     ----------
@@ -1945,6 +2108,9 @@ def calc_chi2_gate(confidence, dof):
 def calc_chi2_mean_band(n_samples, dof, confidence):
     """Bound the mean of independent chi-square consistency statistics.
 
+    Adding independent chi-square statistics adds their degrees of freedom. Divide the limits
+    for the sum by the sample count to get limits for the average.
+
     Parameters
     ----------
     n_samples : int
@@ -1961,11 +2127,13 @@ def calc_chi2_mean_band(n_samples, dof, confidence):
 
     Notes
     -----
-    Equation: band = (chi2_ppf((1-c)/2, ``N*d)``, chi2_ppf((1+c)/2, ``N*d))/N``.
+    Equation: ``band = (chi2_ppf((1-c)/2, N*d)/N, chi2_ppf((1+c)/2, N*d)/N)``.
 
-    Assumptions: Independent central chi-square statistics with a common dimension d; their sum has ``N*d`` degrees of freedom.
+    Assumptions: Independent central chi-square statistics with a common dimension d; their sum has
+    ``N*d`` degrees of freedom.
 
-    Excludes: Serially correlated residuals, estimated effective sample size, and noncentral alternatives.
+    Excludes: Serially correlated residuals, estimated effective sample size, and noncentral
+    alternatives.
 
     References
     ----------
@@ -1991,6 +2159,9 @@ def calc_chi2_mean_band(n_samples, dof, confidence):
 def calc_noncentral_gate_detection(gate, dof, noncentrality):
     """Compute the probability that a biased statistic crosses a gate.
 
+    A persistent offset shifts the squared error toward larger values. The area above the gate
+    is the chance that the test flags the offset on a trial.
+
     Parameters
     ----------
     gate : float
@@ -2011,7 +2182,8 @@ def calc_noncentral_gate_detection(gate, dof, noncentrality):
 
     Assumptions: Gaussian residuals with fixed covariance and fixed normalized bias.
 
-    Excludes: Time-varying bias, multiple-update detection time, and uncertainty in covariance or bias.
+    Excludes: Time-varying bias, multiple-update detection time, and uncertainty in covariance or
+    bias.
 
     References
     ----------
@@ -2033,6 +2205,10 @@ def calc_noncentral_gate_detection(gate, dof, noncentrality):
 def calc_chi_square_quantile(degrees_of_freedom: int, coverage: float) -> float:
     """Compute a Gaussian confidence region's squared Mahalanobis radius.
 
+    Measuring distance in units of the spread along each independent direction turns the
+    Gaussian region into a sphere. Its squared radius is a cutoff on the sum of squared
+    standardized coordinates.
+
     Parameters
     ----------
     degrees_of_freedom : int
@@ -2043,15 +2219,18 @@ def calc_chi_square_quantile(degrees_of_freedom: int, coverage: float) -> float:
     Returns
     -------
     float
-        Dimensionless squared Mahalanobis radius; the physical semiaxes are sqrt(radius_squared) times covariance-axis standard deviations.
+        Dimensionless squared Mahalanobis radius; the physical semiaxes are sqrt(radius_squared)
+        times covariance-axis standard deviations.
 
     Notes
     -----
     Equation: r_squared = ``F_chi2(k)**(-1)(coverage)``.
 
-    Assumptions: A Gaussian vector with known mean and nonsingular covariance; the whitened squared norm is chi-square.
+    Assumptions: A Gaussian vector with known mean and nonsingular covariance; the whitened squared
+    norm is chi-square.
 
-    Excludes: Uncertainty from covariance estimation, non-Gaussian coverage, and physical axis conversion.
+    Excludes: Uncertainty from covariance estimation, non-Gaussian coverage, and physical axis
+    conversion.
 
     References
     ----------
@@ -2070,16 +2249,7 @@ def calc_chi_square_quantile(degrees_of_freedom: int, coverage: float) -> float:
     return float(chi2.ppf(coverage, degrees_of_freedom))
 
 
-# --- Acceptance rates: binomial intervals and paired comparison (added 2026-10-20) ---
-# A benchmark score is a binomial proportion of accepted tasks. These are the
-# closed forms an evaluation reports with it: the Wald and Wilson intervals,
-# the normal half-width and the task count it implies, the two-level variance
-# of a task-averaged estimate, and the paired comparison of two
-# configurations on the same tasks (Newcombe's method 10 and McNemar's exact
-# test). The solvers in engine/solvers/acceptance.py compose them.
-
-
-# --- Agent operations: score intervals, paired differences, drift, sequential samples (added 2026-10-20) ---
+# Agent operations: score intervals, paired differences, drift, sequential samples
 def _check_count(successes, trials):
     if not isinstance(successes, Integral) or not isinstance(trials, Integral) or not 0 <= successes <= trials or trials <= 0:
         raise ValueError("Require integer counts 0 <= successes <= trials and trials > 0")
@@ -2087,6 +2257,9 @@ def _check_count(successes, trials):
 
 def calc_wald_interval(successes, trials, z_critical):
     """Compute an unclipped Wald interval for a binomial proportion.
+
+    The observed rate sets the estimated noise. If every task passes, that estimate vanishes and
+    the interval collapses even though the next task could fail.
 
     Parameters
     ----------
@@ -2106,9 +2279,11 @@ def calc_wald_interval(successes, trials, z_critical):
     -----
     Equation: p_hat +/- ``z_critical*sqrt(p_hat*(1-p_hat)/trials)``, p_hat = successes/trials.
 
-    Assumptions: Independent identically distributed Bernoulli trials and a normal plug-in approximation.
+    Assumptions: Independent identically distributed Bernoulli trials and a normal plug-in
+    approximation.
 
-    Excludes: Boundary corrections and reliable small-count coverage; zero or all successes produce zero width.
+    Excludes: Boundary corrections and reliable small-count coverage; zero or all successes produce
+    zero width.
 
     References
     ----------
@@ -2129,6 +2304,9 @@ def calc_wald_interval(successes, trials, z_critical):
 def calc_wilson_interval(successes, trials, z_critical):
     """Compute a Wilson score interval for a binomial proportion.
 
+    Wilson tests each candidate rate using the noise that rate predicts. Even if every task
+    passes, some lower rates could plausibly have produced that result.
+
     Parameters
     ----------
     successes : int
@@ -2147,7 +2325,8 @@ def calc_wilson_interval(successes, trials, z_critical):
     -----
     Equation: center=``(x+z**2/2)/(n+z**2)``; half=``z*sqrt(x*(n-x)/n+z**2/4)/(n+z**2)``.
 
-    Assumptions: Independent identically distributed Bernoulli trials and score-test inversion with a nonnegative critical value.
+    Assumptions: Independent identically distributed Bernoulli trials and score-test inversion with
+    a nonnegative critical value.
 
     Excludes: Exact binomial coverage, clustering, and uncertainty from adaptive sample selection.
 
@@ -2171,6 +2350,9 @@ def calc_wilson_interval(successes, trials, z_critical):
 
 def calc_proportion_half_width(rate, n_samples, z_critical):
     """Estimate the normal interval half-width for a proportion.
+
+    A pass rate near the middle of its range varies more across samples than a rate near either
+    end. At the same sample size it gets a wider interval.
 
     Parameters
     ----------
@@ -2209,7 +2391,8 @@ def calc_proportion_half_width(rate, n_samples, z_critical):
 def calc_samples_for_half_width(rate, half_width, z_critical):
     """Plan independent Bernoulli draws for a target half-width.
 
-    Independent draws for a normal-approximation half-width at ``rate``: ``ceil(z^2 p (1 - p) / h^2)``.
+    The half-width shrinks with the square root of the draw count. Solving for the count squares
+    the requested precision term, and rounding up keeps the planned width within the target.
 
     Parameters
     ----------
@@ -2253,7 +2436,8 @@ def calc_samples_for_half_width(rate, half_width, z_critical):
 def calc_within_task_variance(mean_rate, between_task_variance):
     """Recover within-task Bernoulli variance from task heterogeneity.
 
-    Mean within-task run variance ``E[p_i (1 - p_i)] = mean (1 - mean) - Var(p_i)``.
+    Some tasks pass more often than others. Subtracting that variation from the overall
+    pass-or-fail variance leaves the variation across runs of the same task.
 
     Parameters
     ----------
@@ -2336,7 +2520,8 @@ def calc_task_averaged_variance(between_task_variance, within_task_variance, tas
 def calc_wilson_clean_runs(target_upper: float, z: float) -> int:
     """Find the clean-run count for a Wilson upper bound.
 
-    Fewest consecutive clean runs whose Wilson upper limit on the failure rate falls below ``target_upper``.
+    Even a run of successes can hide a small failure rate. The upper limit must fall below the
+    target, so an exact tie calls for another successful run.
 
     With zero failures in ``n`` runs the upper limit is ``z^2 / (n + z^2)``,
     which is below ``t`` once ``n > z^2 (1 - t) / t``.
@@ -2384,19 +2569,20 @@ def calc_newcombe_paired_difference(both, first_only, second_only, neither, z_cr
 
     The four cells count the tasks both configurations accept, only the first,
     only the second, and neither. Returns ``(delta, low, high)`` for the first
-    configuration's rate minus the second's. Each marginal Wilson interval is
-    combined through the continuity-corrected phi of the 2x2 table, so
-    positive within-pair dependence narrows the interval.
+    configuration's rate minus the second's. The phi coefficient is the correlation
+    between the paired pass indicators.
+    The code reduces positive phi toward zero before combining the Wilson widths.
+    A remaining positive correlation narrows the interval.
 
     Parameters
     ----------
-    both : float
+    both : int
         Nonnegative integer count of jointly accepted pairs.
-    first_only : float
+    first_only : int
         Nonnegative integer count accepted only by the first configuration.
-    second_only : float
+    second_only : int
         Nonnegative integer count accepted only by the second configuration.
-    neither : float
+    neither : int
         Nonnegative integer count accepted by neither configuration.
     z_critical : float
         Positive dimensionless normal quantile.
@@ -2434,6 +2620,7 @@ def calc_newcombe_paired_difference(both, first_only, second_only, neither, z_cr
         (both + first_only) * (second_only + neither) * (both + second_only) * (first_only + neither)
     )
     numerator = both * neither - second_only * first_only
+    # Reduce positive association toward zero. Negative association keeps its full weight.
     if numerator > 0:
         numerator = max(numerator - n / 2, 0)
     rho = numerator / denominator if denominator else 0.0
@@ -2446,6 +2633,9 @@ def calc_newcombe_paired_difference(both, first_only, second_only, neither, z_cr
 def calc_mcnemar_exact_two_sided(first_only, second_only):
     """Compute the exact conditional McNemar p-value.
 
+    Tasks where the models agree tell us nothing about which wins more often. Among
+    disagreements, equally successful models should each win as often as the other.
+
     Exact two-sided McNemar p from the discordant counts (McNemar 1947).
 
     Conditional on ``d = first_only + second_only`` discordant pairs, wins are
@@ -2454,9 +2644,9 @@ def calc_mcnemar_exact_two_sided(first_only, second_only):
 
     Parameters
     ----------
-    first_only : float
+    first_only : int
         Nonnegative integer count accepted only by the first configuration.
-    second_only : float
+    second_only : int
         Nonnegative integer count accepted only by the second configuration.
 
     Returns
@@ -2466,7 +2656,7 @@ def calc_mcnemar_exact_two_sided(first_only, second_only):
 
     Notes
     -----
-    Equation: p = min(1, ``2*P``[Binomial(b+c, 0.5) <= min(b,c)]).
+    Equation: p = ``min(1, 2*P[Binomial(b+c, 0.5) <= min(b,c)])``.
 
     Assumptions: Independent matched pairs and exchangeable discordant labels under the null.
 
@@ -2490,6 +2680,9 @@ def calc_mcnemar_exact_two_sided(first_only, second_only):
 
 def calc_paired_difference_variance(discordant_fraction, difference):
     """Calculate variance of a signed paired outcome.
+
+    Squaring the signed outcome turns every disagreement into a unit contribution and every
+    agreement into zero. Subtract the squared mean to get the variance.
 
     Per-pair variance of a paired candidate-minus-baseline outcome in {-1, 0, +1}: ``d - delta^2``.
 
@@ -2527,6 +2720,10 @@ def calc_paired_difference_variance(discordant_fraction, difference):
 
 def calc_jensen_shannon_divergence(p, q) -> float:
     """Measure divergence between aligned probability distributions.
+
+    Each distribution pays a penalty for using their shared average. The average gives positive
+    probability to every outcome seen on either side, so even an empty bin on one side leaves a
+    finite penalty.
 
     Jensen-Shannon divergence between two aligned distributions, in nats.
 
@@ -2621,20 +2818,12 @@ def calc_sprt_expected_samples(upper: float, lower: float, drift: float, upper_p
     return (upper_probability * upper + (1 - upper_probability) * lower) / drift
 
 
-# ── Per-group detection: frames to a reliable detection, exact intervals (added 2026-10-20) ──
+# Per-group detection: frames to a reliable detection, exact intervals
 def calc_consecutive_detection_frames(per_frame_detection: float, all_miss_probability: float) -> int:
     """Find the frame count for an all-miss probability target.
 
-    Consecutive frames a person must be in view before detection may be counted on.
-
-    Equation:
-        N = ceil( ln p_miss / ln(1 - p_frame) )
-
-    the fewest frames for which the chance of missing the person in every one,
-    (1 - p_frame)^N, is at most ``all_miss_probability``, with misses
-    independent from frame to frame (the best case; correlated misses need
-    more frames). At an integer boundary, use the decimal inputs to check
-    whether one fewer frame would still meet the target.
+    To miss a person throughout a clip, the detector must miss every frame. Independent miss
+    probabilities multiply. A persistent obstruction can make extra frames much less useful.
 
     Parameters
     ----------
@@ -2671,7 +2860,7 @@ def calc_consecutive_detection_frames(per_frame_detection: float, all_miss_proba
         raise ValueError(f"per_frame_detection must be in (0, 1), got {p}")
     if not 0.0 < q < 1.0:
         raise ValueError(f"all_miss_probability must be in (0, 1), got {q}")
-    # A fixed tolerance can round a count below the required minimum. Keep
+    # A rounding tolerance can round a count below the required minimum. Keep
     # enough digits to represent 1 - p even for very small detection rates.
     with localcontext() as context:
         detection = Decimal(str(p))
@@ -2687,7 +2876,8 @@ def calc_consecutive_detection_frames(per_frame_detection: float, all_miss_proba
 def calc_clopper_pearson_interval(successes: int, trials: int, confidence: float = 0.95):
     """Compute a two-sided exact binomial confidence interval.
 
-    Exact two-sided Clopper-Pearson interval for ``successes`` out of ``trials``.
+    The limits come from the binomial tails. With no successes the lower limit stays at zero,
+    and with no failures the upper limit stays at one.
 
     Equation (beta quantiles, alpha = 1 - confidence):
         lower = B^{-1}(alpha/2; k, n - k + 1)       (0 when k = 0)
@@ -2698,9 +2888,9 @@ def calc_clopper_pearson_interval(successes: int, trials: int, confidence: float
 
     Parameters
     ----------
-    successes : float
+    successes : int
         Integer successes from zero through trials.
-    trials : float
+    trials : int
         Positive integer trial count.
     confidence : float
         Central confidence probability in (0, 1).
@@ -2742,14 +2932,12 @@ def calc_clopper_pearson_interval(successes: int, trials: int, confidence: float
     return lo, hi
 
 
-# --- Detectable lift and exponential decay rate (added 2026-10-20) ------------
+# Detectable lift and exponential decay rate
 def calc_two_proportion_detectable_lift(baseline_rate, n_per_variant, z_alpha=1.96, z_beta=0.84):
     """Invert the common-variance two-arm planning formula.
 
-    Smallest absolute lift a two-arm test with ``n_per_variant`` per arm can detect.
-
-    The common-variance sample-size formula of ``calc_two_proportion_sample_size``
-    solved for the effect: ``delta = sqrt(2 (z_alpha + z_beta)^2 p (1 - p) / n)``.
+    At a given sample size, the noise in the rate difference sets the lift needed for the chosen
+    power. Smaller effects can still be detected by chance.
 
     Parameters
     ----------
@@ -2758,9 +2946,9 @@ def calc_two_proportion_detectable_lift(baseline_rate, n_per_variant, z_alpha=1.
     n_per_variant : float
         Positive observation count per arm.
     z_alpha : float
-        Dimensionless normal significance quantile; default 1.96 where specified.
+        Dimensionless normal significance quantile; default 1.96 for this calculation.
     z_beta : float
-        Dimensionless normal power quantile; default 0.84 where specified.
+        Dimensionless normal power quantile; default 0.84 for this calculation.
 
     Returns
     -------
@@ -2795,6 +2983,9 @@ def calc_two_proportion_detectable_lift(baseline_rate, n_per_variant, z_alpha=1.
 def calc_exponential_decay_rate(initial, later, elapsed):
     """Fit an exponential rate through two readings.
 
+    Equal time intervals multiply the reading by the same factor. Taking the log of the ratio
+    removes the starting scale. A rise over positive elapsed time gives a negative decay rate.
+
     Rate ``gamma`` of ``A(t) = A0 exp(-gamma t)`` through two readings:
     ``gamma = ln(A0 / A1) / t``. ``elapsed`` may be a Quantity (the rate is then
     per its unit) or a plain number.
@@ -2805,7 +2996,7 @@ def calc_exponential_decay_rate(initial, later, elapsed):
         Positive initial reading, in the same units as later.
     later : float
         Positive later reading, in the same units as initial.
-    elapsed : float
+    elapsed : float or Quantity
         Nonzero elapsed time, as a float or Pint quantity.
 
     Returns
@@ -2835,19 +3026,11 @@ def calc_exponential_decay_rate(initial, later, elapsed):
     return math.log(initial / later) / elapsed
 
 
-# --- Benchmark run statistics: Welch intervals, run counts, paired gaps, calibration (added 2026-10-20) ---
-# Repeated benchmark runs are a small sample of a noisy measurement. These are
-# the closed forms a benchmark comparison reports: the Student t critical value
-# for few runs, Welch's interval on a difference of means with unequal spreads,
-# the half-width of a mean of n runs, the runs a two-sample comparison needs at
-# a stated power, the largest disagreement count at which McNemar's test flags
-# a fixed net gap, and the expected calibration error of binned predictions.
-
-
 def calc_t_critical(degrees_of_freedom, confidence):
     """Return a two-sided Student t critical value.
 
-    Two-sided Student t critical value: the ``(1 + confidence) / 2`` quantile (2.78 at 4 dof, 0.95).
+    A handful of runs gives an uncertain estimate of the spread. The heavier tails of the t
+    distribution widen the interval to allow for that uncertainty.
 
     Non-integer degrees of freedom (Welch-Satterthwaite) are allowed.
 
@@ -2889,6 +3072,9 @@ def calc_t_critical(degrees_of_freedom, confidence):
 
 def calc_welch_interval(mean_a, sd_a, n_a, mean_b, sd_b, n_b, confidence):
     """Construct a Welch interval for two independent means.
+
+    Each benchmark contributes its own uncertainty to the difference. If a small, noisy sample
+    dominates, the effective degrees of freedom stay low even when the other sample is large.
 
     Welch's interval on ``mean_a - mean_b`` for two samples with unequal spreads (Welch 1947).
 
@@ -2950,7 +3136,8 @@ def calc_welch_interval(mean_a, sd_a, n_a, mean_b, sd_b, n_b, confidence):
 def calc_mean_half_width(sd, n_samples, confidence):
     """Calculate a Student t interval half-width for a mean.
 
-    Half-width of a ``confidence`` interval on a mean of ``n_samples`` values: ``t_{n-1} sd / sqrt(n)``.
+    Averaging runs reduces the standard error. More runs also give a better estimate of the
+    spread, so the t multiplier falls as well.
 
     Parameters
     ----------
@@ -2991,11 +3178,8 @@ def calc_mean_half_width(sd, n_samples, confidence):
 def calc_samples_per_arm_for_difference(sd, difference, z_alpha, z_beta):
     """Plan equal-arm observations for a mean difference.
 
-    Samples per arm for a two-sided two-sample test of a mean difference: ``2 (z_a + z_b)^2 sd^2 / d^2``.
-
-    The normal-approximation power formula; ``z_alpha`` is the two-sided
-    critical value (1.96 at 95 percent) and ``z_beta`` the power quantile
-    (0.84 at 80 percent power). Not rounded up.
+    Both groups contribute noise to the difference. The planned gap must cover the threshold for
+    declaring a difference and leave enough room to reach the requested power.
 
     Parameters
     ----------
@@ -3004,9 +3188,9 @@ def calc_samples_per_arm_for_difference(sd, difference, z_alpha, z_beta):
     difference : float
         Mean difference on the outcome scale; nonzero for sample planning.
     z_alpha : float
-        Dimensionless normal significance quantile; default 1.96 where specified.
+        Dimensionless normal significance quantile.
     z_beta : float
-        Dimensionless normal power quantile; default 0.84 where specified.
+        Dimensionless normal power quantile.
 
     Returns
     -------
@@ -3038,10 +3222,11 @@ def calc_samples_per_arm_for_difference(sd, difference, z_alpha, z_beta):
 def calc_mcnemar_max_discordant(net_gap, critical):
     """Bound discordance for an uncorrected McNemar threshold.
 
-    Largest disagreement count ``b + c`` at which McNemar's statistic still exceeds ``critical``.
+    Only disagreements count. For the same net lead, more disagreements mean that wins are more
+    evenly split. The statistic falls until it reaches the cutoff, where equality still counts.
 
     The statistic (no continuity correction) is ``(b - c)^2 / (b + c)``; with
-    the net gap ``b - c`` fixed, it exceeds the 1-dof chi-square critical value
+    the net gap ``b - c`` held constant, it meets or exceeds the 1-dof chi-square cutoff
     only when ``b + c <= floor(gap^2 / critical)`` (McNemar 1947).
 
     Parameters
@@ -3081,7 +3266,8 @@ def calc_mcnemar_max_discordant(net_gap, critical):
 def calc_expected_calibration_error(bins):
     """Compute count-weighted absolute calibration error.
 
-    Expected calibration error of binned predictions: ``sum |B_i| / n * |acc_i - conf_i|``.
+    A large bin represents more predictions, so its gap carries more weight. Taking absolute
+    values keeps overconfidence in one bin from canceling underconfidence in another.
 
     ``bins`` is a sequence of ``(count, confidence, accuracy)``; the weight of
     each bin is its share of the predictions (Pakdaman Naeini et al. 2015;
@@ -3122,6 +3308,9 @@ def calc_expected_calibration_error(bins):
 
 def calc_spearman_rank_correlation(xs, ys):
     """Correlate paired observations through their average ranks.
+
+    Ranks keep the order and discard the size of the gaps. Two machines can agree on which
+    workloads run fastest even when their run times differ greatly.
 
     Spearman's rank correlation: Pearson correlation of the average ranks (ties share a rank).
 
@@ -3176,16 +3365,12 @@ def calc_spearman_rank_correlation(xs, ys):
     return cov / math.sqrt(sum((a - mx) ** 2 for a in rx) * sum((b - my) ** 2 for b in ry))
 
 
-# --- Confirming an accuracy drop (added 2026-10-20) ---------------------------
+# Confirming an accuracy drop
 def calc_one_proportion_sample_size(null_rate, alternative_rate, z_alpha, z_beta):
     """Plan a one-sample binomial comparison of two rates.
 
-    Outcomes a one-sample binomial test needs to tell ``alternative_rate`` from ``null_rate``.
-
-    Normal approximation with the variance of each hypothesis on its own side:
-    ``n = ((z_alpha sqrt(p0 (1 - p0)) + z_beta sqrt(p1 (1 - p1))) / (p0 - p1))^2``.
-    The count grows as one over the squared gap, so halving the gap needs about
-    four times the outcomes.
+    The null rate sets the threshold for flagging a change. The alternative rate sets how often
+    the observed result crosses that threshold when the change is present.
 
     Parameters
     ----------
@@ -3194,9 +3379,9 @@ def calc_one_proportion_sample_size(null_rate, alternative_rate, z_alpha, z_beta
     alternative_rate : float
         Distinct alternative Bernoulli probability in (0, 1).
     z_alpha : float
-        Dimensionless normal significance quantile; default 1.96 where specified.
+        Dimensionless normal significance quantile.
     z_beta : float
-        Dimensionless normal power quantile; default 0.84 where specified.
+        Dimensionless normal power quantile.
 
     Returns
     -------

@@ -1,3 +1,10 @@
+"""Which of the proposed designs performs best within the stated limits?
+
+Start with DSE.search and its example. SearchSpace lists the choices for
+each setting. A Constraint rules out a design even if it wins on speed or
+cost. The Objective names the metric that orders the remaining designs.
+"""
+
 from typing import Dict, Any, List, Optional, Callable
 from pydantic import BaseModel, Field
 import itertools
@@ -41,11 +48,25 @@ class Constraint(BaseModel):
 
 
 class DSE:
-    """
-    Declarative Design Space Exploration (DSE) Engine.
+    """The best configuration on a finite grid and its closest competitors by score.
 
-    A unified interface for navigating ML system trade-offs through an exhaustive grid
-    search over a defined parameter space, filtering by constraints and ranking by objective.
+    **The question.** Which batch delivers the most images per second while
+    keeping each batch within a deadline?
+
+    **The method.** Try every combination of the supplied choices. The caller
+    supplies a function that scores one combination. Discard failed feasibility
+    checks, unusable scores, and designs that miss any limit. Rank the rest by
+    the objective. Equal scores keep the order in which the designs were tried.
+
+    **A worked case.** Use SystemEvaluator for ResNet50 on an H100 at fp16
+    and 0.5 efficiency. Try batches of 1, 16, and 64. Maximize
+    ``performance.metrics.throughput`` with ``performance.metrics.latency <= 1``.
+    This scorecard reports milliseconds. Batch 64 takes 1.071 ms, so batch 16
+    wins at 58,115 images per second.
+
+    **What it leaves out.** A batch between the listed sizes could do better.
+    The search also accepts SKIPPED feasibility. Check what the evaluator
+    tested before treating the winning design as one that will fit.
     """
 
     def __init__(self, space: Dict[str, List[Any]], objective: str, constraints: Optional[List[str]] = None):
@@ -104,7 +125,7 @@ class DSE:
         return None if math.isnan(value := float(value)) else value
 
     def _extract_raw_metric(self, evaluation: Any, metric_path: str) -> Optional[float]:
-        """Extract a numeric metric via dotted path, returning None when missing/non-numeric."""
+        """Read a score by path. An unknown path raises even if other scores are usable."""
         current = self._lookup(evaluation, metric_path)
         if current is None or isinstance(current, bool):
             return None
@@ -149,7 +170,8 @@ class DSE:
         evaluator_fn : callable
             Function receiving one parameter dictionary and returning a result object or
             dictionary. Objective and constraint paths must resolve to comparable numeric
-            scalars; Pint values are converted to the unit of the first candidate.
+            scalars. Scores with units use the first such score’s unit. Limits use
+            the unit written in the constraint when supplied.
 
         Returns
         -------
@@ -170,7 +192,8 @@ class DSE:
         feasibility rule. Sort objective magnitudes
         ascending for minimize and descending for maximize.
 
-        The evaluator uses identical metric meaning and units for every candidate. Constraint
+        Use quantities throughout a metric or plain numbers throughout. The search
+        compares bare numbers directly with converted magnitudes if mixed. Constraint
         expressions have the form ``<metric> <op> <number> [unit]``, separated by spaces.
 
         The method does not provide continuous optimization, uncertainty, or causal
@@ -179,7 +202,7 @@ class DSE:
         constraints, unsupported operators, and non-finite thresholds raise ValueError
         before any candidate is evaluated. Supported operators are <, >, <=, >=, and ==.
         An unknown objective or constraint metric path raises ValueError on the first
-        feasible result that lacks it.
+        feasible result where the search tries to read it and cannot find it.
 
         Examples
         --------
@@ -240,7 +263,6 @@ class DSE:
                 continue
             obj_val = raw_obj
 
-            # Evaluate constraints
             if self.constraints:
                 skip = False
                 for metric_path, op, threshold, unit in parsed_constraints:
@@ -248,7 +270,7 @@ class DSE:
                     if val is None:
                         skip = True
                     # 350 ms converts to 0.35000000000000003 s, which still meets "<= 0.35 s".
-                    # Without a conversion there is nothing to forgive: compare exactly.
+                    # Only explicit units enable tolerance for rounding at the boundary.
                     elif val == threshold or (unit is not None and math.isclose(val, threshold, rel_tol=1e-12)):
                         skip = op in ("<", ">")
                     elif op == "==":

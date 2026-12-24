@@ -1,8 +1,13 @@
-"""Number formats: the range a binary floating-point or two's-complement format holds.
+"""Which numbers a machine can store and which updates disappear when it rounds.
 
-The limits follow from the bit layout alone (IEEE 754-2019 for binary floating
-point; two's complement for signed integers), so they are computed here rather
-than stored (added 2026-10-20).
+Start with ``calc_float_range`` for the endpoints and ``calc_float_spacing`` for the gaps.
+A floating-point grid spreads out as the exponent grows. Follow ``calc_repeated_add``
+to see how a growing sum can stop changing even as the additions continue.
+
+Integer quantization uses equally spaced points within each block. Start with
+``calc_affine_scale`` to set the spacing and ``calc_zero_point`` to place zero.
+Then follow a value through ``calc_quantize`` and ``calc_dequantize``. The last helpers
+count the storage for a shared scale and the products an accumulator can hold.
 """
 
 from __future__ import annotations
@@ -14,6 +19,9 @@ from mlsysim.core._validation import validate_at_least
 
 def calc_float_range(exponent_bits: int, fraction_bits: int):
     """Compute the finite range of a binary floating-point format.
+
+    The exponent moves the binary point. At the bottom of the range, subnormal values drop the
+    implicit leading bit and use the smallest normal spacing to reach zero.
 
     Parameters
     ----------
@@ -29,20 +37,12 @@ def calc_float_range(exponent_bits: int, fraction_bits: int):
 
     Notes
     -----
-    Equation: Bias b = ``2**(e-1)-1``; limits are ``(2-2**(-f))*2**b``, ``2**(1-b)``, and ``2**(1-b-f)``.
+    Equation: Bias b = ``2**(e-1)-1``. The limits are
+    ``(2-2**(-f))*2**b``, ``2**(1-b)``, and ``2**(1-b-f)``.
 
     Assumptions: Biased exponent, implicit leading bit for normals, reserved top exponent.
 
     Excludes: Alternative exponent encodings; host overflow for extremely wide formats.
-
-    Largest finite, smallest normal, and smallest subnormal magnitude of a binary float.
-
-        bias              = 2^(e-1) - 1
-        largest finite    = (2 - 2^-f) 2^bias
-        smallest normal   = 2^(1 - bias)
-        smallest subnormal= 2^(1 - bias - f)
-
-    Returns ``(largest, smallest_normal, smallest_subnormal)``.
 
     References
     ----------
@@ -62,6 +62,9 @@ def calc_float_range(exponent_bits: int, fraction_bits: int):
 
 def calc_float_round(value: float, exponent_bits: int, fraction_bits: int) -> float:
     """Round a scalar to the modeled binary floating-point format.
+
+    Dividing by the local spacing turns the input into a count of steps from zero. Rounding that
+    count selects the nearest stored value.
 
     Parameters
     ----------
@@ -84,8 +87,6 @@ def calc_float_round(value: float, exponent_bits: int, fraction_bits: int) -> fl
     Assumptions: Subnormal spacing is fixed; Python round supplies ties-to-even.
 
     Excludes: Exception flags, directed rounding, and exact host-independent arithmetic.
-
-    ``value`` stored in a binary float format, rounded to nearest (ties to even).
 
     A magnitude below half the smallest subnormal flushes to zero (underflow);
     one that rounds above the largest finite value becomes infinity (overflow).
@@ -131,11 +132,9 @@ def calc_int_max(bits: int) -> int:
 
     Excludes: Saturating arithmetic and unsigned encodings.
 
-    Largest value of a signed two's-complement integer of ``bits`` bits, ``2^(n-1) - 1``.
-
     References
     ----------
-    Derivation: The positive half of the binary code space contains zero and ``2**(bits-1)-1`` positive values.
+    Derivation: The nonnegative codes include zero and ``2**(bits-1)-1`` positive values.
 
     Examples
     --------
@@ -148,6 +147,9 @@ def calc_int_max(bits: int) -> int:
 
 def calc_float32_bit_flip(value: float, bit: int):
     """Flip one bit of a stored binary32 value.
+
+    A fraction bit changes the digits of the number. An exponent bit changes the scale of every
+    digit and can even turn a finite value into infinity.
 
     Parameters
     ----------
@@ -168,8 +170,6 @@ def calc_float32_bit_flip(value: float, bit: int):
     Assumptions: struct packs the input to binary32 before corruption.
 
     Excludes: Fault probabilities, error correction, and arithmetic after corruption.
-
-    ``value`` stored as an IEEE 754 binary32 word, read back after bit ``bit`` flips.
 
     Bit 31 is the sign, bits 30 to 23 the exponent, bits 22 to 0 the fraction.
     Returns ``(stored, corrupted)``: the value as stored, and the value after
@@ -210,6 +210,9 @@ def calc_float32_bit_flip(value: float, bit: int):
 def calc_float_spacing(value: float, exponent_bits: int, fraction_bits: int) -> float:
     """Compute the magnitude-binade spacing of a binary float.
 
+    A binade is the interval between consecutive powers of two. Each normal binade holds the
+    same number of fraction patterns, so doubling its width doubles the gap between values.
+
     Parameters
     ----------
     value : float
@@ -226,15 +229,15 @@ def calc_float_spacing(value: float, exponent_bits: int, fraction_bits: int) -> 
 
     Notes
     -----
-    Equation: step = ``2**(max(floor(log2(abs(value)))``, emin)-fraction_bits).
+    Equation: step = ``2**(max(floor(log2(abs(value))), emin)-fraction_bits)`` for nonzero
+    inputs. At zero use the smallest normal exponent ``emin``.
 
-    Assumptions: Finite nonzero input; fixed spacing below the smallest normal.
+    Assumptions: Finite input. Subnormal spacing extends through zero.
 
-    Excludes: Zero input and directional neighbor differences at binade boundaries
-    for either sign.
+    Excludes: Directional distances to neighbors at binade boundaries.
 
-    A number in the binade ``[2^E, 2^(E+1))`` has neighbors ``2^(E - f)`` apart;
-    below the smallest normal the spacing stays at the subnormal step. A
+    A positive normal number in the binade ``[2^E, 2^(E+1))`` has spacing ``2^(E - f)``.
+    Below the smallest normal the spacing stays at the subnormal step. A
     perturbation smaller than half the distance to the neighbor in that
     direction rounds back to an exactly representable value under nearest
     rounding, away from midpoint ties. At a binade boundary the upward and
@@ -260,6 +263,9 @@ def calc_float_spacing(value: float, exponent_bits: int, fraction_bits: int) -> 
 
 def calc_repeated_add(start: float, update: float, repeats: int, exponent_bits: int, fraction_bits: int):
     """Trace repeated additions with format rounding after each step.
+
+    If an update moves a weight less than halfway to the next stored value, rounding erases the
+    update. Repeating it never builds up the missing change.
 
     Parameters
     ----------
@@ -287,11 +293,7 @@ def calc_repeated_add(start: float, update: float, repeats: int, exponent_bits: 
 
     Excludes: Fused or higher-precision accumulation and stochastic rounding.
 
-    ``start`` after adding ``update`` ``repeats`` times, rounding to the format after every add.
-
-    Returns the stored value after each add, starting with ``start`` itself
-    (``repeats + 1`` values). This is how a weight kept in a narrow format
-    accumulates small optimizer updates (added 2026-10-20).
+    The trace begins with the rounded starting value and includes each rounded sum.
 
     References
     ----------
@@ -315,6 +317,9 @@ def calc_repeated_add(start: float, update: float, repeats: int, exponent_bits: 
 def calc_float_decimal_digits(fraction_bits: int) -> float:
     """Estimate decimal precision from binary significand width.
 
+    A normal value starts with a known leading binary digit. The format gets that digit of
+    precision without storing it.
+
     Parameters
     ----------
     fraction_bits : int
@@ -334,7 +339,7 @@ def calc_float_decimal_digits(fraction_bits: int) -> float:
     Excludes: Decimal serialization guarantees and subnormal precision loss.
 
     Decimal digits a binary float keeps: ``(f + 1) log10 2`` for ``f`` stored fraction bits
-    plus the implicit leading bit (about 7.2 for FP32, 3.3 for FP16, 2.4 for BF16; added 2026-10-20).
+    plus the implicit leading bit (about 7.2 for FP32, 3.3 for FP16, 2.4 for BF16).
 
     References
     ----------
@@ -349,11 +354,14 @@ def calc_float_decimal_digits(fraction_bits: int) -> float:
     return (fraction_bits + 1) * math.log10(2)
 
 
-# --- Quantization: integer grids, scales, and stored-value grids (added 2026-10-20) ---
+# --- Quantization: integer grids, scales, and stored-value grids ---
 
 
 def calc_float_values(exponent_bits: int, fraction_bits: int, ieee: bool = True):
     """Enumerate nonnegative finite values of a binary format.
+
+    The largest exponent need not be reserved entirely for special values. Allowing finite
+    numbers there extends the range without adding any bits.
 
     Parameters
     ----------
@@ -373,11 +381,9 @@ def calc_float_values(exponent_bits: int, fraction_bits: int, ieee: bool = True)
     -----
     Equation: Normals are ``(1+f/2**F)*2**(e-bias)``; subnormals are ``(f/2**F)*2**(1-bias)``.
 
-    Assumptions: Small field widths suitable for exhaustive enumeration; ieee selects the special-value encoding.
+    Assumptions: Field widths are small enough to enumerate every code.
 
     Excludes: Negative values, infinities, NaNs, and practical enumeration of wide formats.
-
-    Every non-negative finite value of a binary float format, sorted (zero included).
 
     ``ieee=True`` reserves the top exponent for infinities and NaNs (IEEE 754,
     and FP8 E5M2). ``ieee=False`` is the "finite" layout of FP8 E4M3
@@ -428,8 +434,6 @@ def calc_int_levels(bits: int) -> int:
 
     Excludes: Reserved codes and the interpretation of sign.
 
-    Distinct codes of a ``bits``-bit integer, ``2^b``.
-
     References
     ----------
     Derivation: Multiply two choices for each bit.
@@ -445,6 +449,8 @@ def calc_int_levels(bits: int) -> int:
 
 def calc_affine_scale(alpha: float, beta: float, bits: int) -> float:
     """Compute the step of an affine integer quantization grid.
+
+    Each end of the range takes a code. That leaves one fewer gap than there are codes.
 
     Parameters
     ----------
@@ -468,9 +474,6 @@ def calc_affine_scale(alpha: float, beta: float, bits: int) -> float:
 
     Excludes: Calibration of clipping thresholds and quantization error distributions.
 
-    Step of an asymmetric (affine) integer grid over the clipping range ``[alpha, beta]``:
-    ``s = (beta - alpha) / (2^b - 1)``.
-
     References
     ----------
     Derivation: Divide endpoint span by the number of intervals between ``2**bits`` codes.
@@ -488,6 +491,9 @@ def calc_affine_scale(alpha: float, beta: float, bits: int) -> float:
 
 def calc_symmetric_scale(max_abs: float, bits: int) -> float:
     """Compute the step of a symmetric signed quantization grid.
+
+    Signed integers reach farther below zero than above it. Leaving the most negative code
+    unused gives both ends the same magnitude.
 
     Parameters
     ----------
@@ -509,9 +515,6 @@ def calc_symmetric_scale(max_abs: float, bits: int) -> float:
 
     Excludes: Asymmetric clipping and selection of max_abs from data.
 
-    Step of a symmetric signed grid that reaches ``max_abs``: ``s = max_abs / (2^(b-1) - 1)``
-    (zero-point 0; the code ``-2^(b-1)`` goes unused).
-
     References
     ----------
     Derivation: Map the largest positive signed code to max_abs.
@@ -526,6 +529,9 @@ def calc_symmetric_scale(max_abs: float, bits: int) -> float:
 
 def calc_zero_point(alpha: float, scale: float, qmin: int = 0):
     """Locate the integer code representing zero on an affine grid.
+
+    Count the steps from the lower clipping limit to zero. Rounding that distance puts zero on a
+    code but can shift the represented endpoints.
 
     Parameters
     ----------
@@ -549,8 +555,6 @@ def calc_zero_point(alpha: float, scale: float, qmin: int = 0):
 
     Excludes: Clamping the zero point to a valid code interval.
 
-    Integer that stands for exact zero on an affine grid: ``qmin + round(-alpha / s)``.
-
     Returns ``(exact, zero_point)``: the unrounded ``-alpha / s`` and the stored
     integer. Rounding is to nearest, ties to even, as Python and PyTorch round.
 
@@ -569,6 +573,9 @@ def calc_zero_point(alpha: float, scale: float, qmin: int = 0):
 
 def calc_quantize(x: float, scale: float, zero_point: int, qmin: int, qmax: int) -> int:
     """Encode a scalar by rounding and clipping to integer codes.
+
+    Rounding picks the nearest grid point. Clipping sends every value beyond an endpoint to the
+    same code, however far it lies outside the range.
 
     Parameters
     ----------
@@ -595,8 +602,6 @@ def calc_quantize(x: float, scale: float, zero_point: int, qmin: int, qmax: int)
     Assumptions: Positive scale and ordered code bounds; ties round to even.
 
     Excludes: Scale calibration, stochastic rounding, and tensor broadcasting.
-
-    Code for ``x``: ``clamp(round(x / s + z), qmin, qmax)`` (ties to even).
 
     References
     ----------
@@ -635,8 +640,6 @@ def calc_dequantize(code: int, scale: float, zero_point: int) -> float:
 
     Excludes: Recovering information lost through rounding or clipping.
 
-    Scalar value a code decodes to: ``s (q - z)``.
-
     References
     ----------
     Derivation: Translate the zero code to zero and multiply code distance by grid spacing.
@@ -651,6 +654,9 @@ def calc_dequantize(code: int, scale: float, zero_point: int) -> float:
 
 def calc_block_bits_per_weight(block_weights: int, code_bits: int, scale_bits: int) -> float:
     """Amortize a shared scale over a block of weight codes.
+
+    A larger block spreads the cost of the scale across more weights. A single large weight can
+    then force a coarser spacing on more of its neighbors.
 
     Parameters
     ----------
@@ -674,10 +680,8 @@ def calc_block_bits_per_weight(block_weights: int, code_bits: int, scale_bits: i
 
     Excludes: Padding, alignment, headers, and incomplete final blocks.
 
-    Stored bits per weight of a block format: ``(scale_bits + n code_bits) / n``.
-
-    One shared scale per block of ``n`` codes (llama.cpp's Q4_0: 32 four-bit
-    codes and one 16-bit scale, 4.5 bits per weight).
+    In llama.cpp's Q4_0, 32 four-bit codes share a 16-bit scale. Each weight costs
+    4.5 bits on average.
 
     References
     ----------
@@ -693,7 +697,11 @@ def calc_block_bits_per_weight(block_weights: int, code_bits: int, scale_bits: i
 
 
 def calc_accumulator_headroom(operand_bits: int, accumulator_bits: int) -> int:
-    """Estimate worst-case positive-product accumulator headroom.
+    """Estimate accumulator headroom for products of maximum positive operands.
+
+    The estimate divides the distance to the sign bit by the product of the largest positive
+    operands. The most negative operand has greater magnitude, so its square can exhaust the
+    register sooner.
 
     Parameters
     ----------
@@ -711,13 +719,9 @@ def calc_accumulator_headroom(operand_bits: int, accumulator_bits: int) -> int:
     -----
     Equation: headroom = ``2**(accumulator_bits-1)`` // ``(2**(operand_bits-1)-1)**2``.
 
-    Assumptions: Products use the largest positive signed operands; numerator uses the power-of-two boundary.
+    Assumptions: The budget extends to the power of two just above the signed maximum.
 
-    Excludes: Negative minimum operands, bias terms, and an exact overflow-safe count at the signed maximum.
-
-    About how many worst-case products of two signed ``operand_bits`` codes fit in a
-    signed ``accumulator_bits`` register: ``2^(a-1) // (2^(b-1) - 1)^2`` (127 times 127
-    at INT8; about 133,000 in INT32).
+    Excludes: Negative minimum operands, bias terms, and an exact overflow-safe count.
 
     References
     ----------

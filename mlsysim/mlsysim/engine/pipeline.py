@@ -1,12 +1,9 @@
-"""Pipeline composer for chaining mlsysim analytical models and solvers.
+"""How does one solver supply the inputs to the next?
 
-Layer C of the composition architecture: a transparent Pipeline that
-chains resolvers (models and solvers), validates compatibility, and 
-shows students the full Demand → Supply → Consequence data flow.
-
-The Pipeline is NOT a black box — it is an analytical tool that makes
-the resolver DAG visible. Students use `explain()` to see what flows
-between each stage and `run()` to execute the chain.
+Start with the example below. ScalingModel chooses a parameter count from a
+training budget. SingleNodeModel needs a workload, so Pipeline builds one
+from that count. Read Pipeline.explain for the declared inputs and outputs,
+then Pipeline.run for the rules that pass values between stages.
 
 Example
 -------
@@ -33,7 +30,25 @@ class CompositionError(Exception):
 
 
 class Pipeline:
-    """A transparent chain of models and solvers for macro-level analysis.
+    """The results of an ordered chain of solvers, indexed by solver class name.
+
+    **The question.** Given a budget for training, will the resulting model
+    fit on the accelerator chosen for inference?
+
+    **The method.** Each solver sees the inputs whose names appear in its
+    solve method. Its result fields join the inputs for later stages. If a
+    stage supplies a new value under the same name, later stages see that
+    value. The original results remain available by class name.
+
+    **A worked case.** In the module example, a budget of 1e18 FLOPs gives
+    91,287,093 parameters after rounding. With no model supplied, the pipeline
+    builds a dense workload. SingleNodeModel reports 182.6 MB of weights on
+    the A100. This checks inference capacity. Training would also need space
+    for gradients and optimizer state.
+
+    **What to check.** The pipeline matches names. It cannot tell whether a
+    batch count means images or sequences. Check the meaning and units at
+    each handoff, especially when a stage replaces a value you supplied.
 
     Parameters
     ----------
@@ -51,26 +66,23 @@ class Pipeline:
         self.callbacks = []
 
     def register_callback(self, callback: Any):
-        """Register a callback middleware to intercept pipeline execution."""
+        """Register an observer whose on_stage_end method receives each result."""
         self.callbacks.append(callback)
 
     def explain(self) -> str:
-        """Show the resolver DAG: what each stage requires, produces, and where gaps exist.
+        """List the stages in order and flag inputs missing from earlier outputs.
 
-        Returns a human-readable string describing the pipeline flow.
-        This is the analytical entry point — engineers call this to
-        understand how models and solvers compose.
+        The first stage takes its inputs from the caller. Later warnings compare
+        declared names only. They cannot check the values passed to run.
         """
         lines = [f"═══ {self.name} ═══", ""]
 
         from .walls import walls_for_resolver, Domain
 
-        # Collect what has been produced so far
         produced_concepts = set()
 
         for i, resolver in enumerate(self.resolvers):
             cls = resolver.__class__
-            # Look up walls from the taxonomy (single source of truth)
             resolver_walls = walls_for_resolver(cls.__name__)
             tag = ", ".join(f"Wall {w.number}: {w.name}" for w in resolver_walls) or "?"
             produces_name = cls.produces.__name__ if cls.produces else "Any"
@@ -80,13 +92,11 @@ class Pipeline:
             lines.append(f"    requires: {cls.requires}")
             lines.append(f"    produces: {produces_name}")
 
-            # Check for unmet requirements
             missing = set(cls.requires) - produced_concepts
             if missing and i > 0:
                 lines.append(f"    ⚠ needs {missing} — must be provided at run()")
 
-            # Update produced set with both the result class name, its fields,
-            # and canonical pipeline aliases (e.g. ScalingResult -> workload/model).
+            # Include names that run can supply even without a matching field.
             if cls.produces:
                 produced_concepts.add(produces_name)
                 if hasattr(cls.produces, "model_fields"):
@@ -102,7 +112,6 @@ class Pipeline:
         lines.append("")
         lines.append(f"  Flow: {' → '.join(s.__class__.__name__ for s in self.resolvers)}")
 
-        # Domain coverage summary
         domain_order = list(Domain)
         covered = set()
         for resolver in self.resolvers:
@@ -142,9 +151,10 @@ class Pipeline:
         synthesize a Workload with forward work 2P FLOPs. A required absent
         duration_days defaults to 30.
 
-        The method does not provide automatic dependency sorting, unit reconciliation, callback rollback, or exception
-        suppression. An input no stage accepts is ignored with a warning. Missing required inputs and solver/callback errors propagate; a
-        raise_errors keyword does not change that behavior.
+        The caller chooses stage order and compatible units. Unknown keywords
+        trigger a warning unless reserved by the pipeline. Missing arguments
+        and solver or callback exceptions propagate. The pipeline does not
+        undo callbacks or catch exceptions when given ``raise_errors=False``.
 
         Examples
         --------
@@ -186,26 +196,24 @@ class Pipeline:
                 elif param_name == "duration_days" and param.default is inspect.Parameter.empty:
                     valid_kwargs["duration_days"] = accumulated.get("duration_days", 30.0)
                 elif param.default is inspect.Parameter.empty:
-                    # Required parameter not provided — let it fail naturally
+                    # Let Python identify the missing argument in the solver call.
                     pass
 
             result = resolver.solve(**valid_kwargs)
 
-            # Store result under class name
             stage_name = cls.__name__
             stage_results[stage_name] = result
 
-            # Invoke callbacks
             for callback in self.callbacks:
                 if hasattr(callback, "on_stage_end"):
                     callback.on_stage_end(stage_name=stage_name, result=result)
 
-            # Make result fields available to subsequent stages
             result_type = type(result)
             if hasattr(result_type, "model_fields"):
                 for field_name in result_type.model_fields:
                     accumulated[field_name] = getattr(result, field_name)
                 if "optimal_parameters" in result_type.model_fields and "model" not in accumulated:
+                    # Each dense weight contributes a multiply and an add.
                     synth = Workload(
                         name="ScalingOptimalWorkload",
                         architecture="Dense",

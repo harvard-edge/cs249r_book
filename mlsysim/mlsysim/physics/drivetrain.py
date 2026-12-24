@@ -1,10 +1,12 @@
-"""Braking-drive physics for a wheeled mobile base (Volume IV, added 2026-09-28, M6).
+"""How hard can a wheeled robot brake before it slips, tips, or runs out of torque?
 
-A credible deceleration is admissible only if three independent ceilings
-exceed it: tire-floor traction, tip-over about the leading support, and the
-torque the drives can deliver at their configured current limit. A fourth
-check asks whether the drive keeps current control at speed, which requires
-the motor's back-EMF to stay below the bus.
+Start with ``calc_braking_limits``. The lowest limit caps deceleration.
+The tires need enough grip, the rear supports must stay on the floor, and the motors
+must slow both the moving chassis and the spinning parts. Without the geometry the
+function reports the other limits but cannot confirm a pass.
+
+Check ``calc_drive_voltage_headroom`` separately. A spinning motor generates a voltage
+that can leave the controller too little room to regulate current at speed.
 
 Sources: Coulomb friction and the tipping moment balance are freshman
 rigid-body equilibrium (OpenStax, University Physics Volume 1, Secs. 6.2 and 12.2); the
@@ -25,6 +27,9 @@ _MPS2 = ureg.meter / ureg.second**2
 
 def calc_traction_deceleration_limit(friction_coefficient: float, drive_load_share: float = 1.0):
     """Calculate the tire-friction braking ceiling.
+
+    A caster carries weight but supplies no braking force here. Shifting weight onto it
+    reduces the force the braked tires can transmit.
 
     Parameters
     ----------
@@ -68,6 +73,8 @@ def calc_traction_deceleration_limit(friction_coefficient: float, drive_load_sha
 def calc_required_friction(deceleration, drive_load_share: float = 1.0) -> float:
     """Invert the traction ceiling to obtain required tire friction.
 
+    With less weight on the braked wheels, the same stop demands more grip from each tire.
+
     Parameters
     ----------
     deceleration : Quantity
@@ -107,12 +114,16 @@ def calc_required_friction(deceleration, drive_load_share: float = 1.0) -> float
 def calc_tipover_deceleration_limit(cg_height, tip_arm):
     """Calculate the rigid-body braking ceiling before forward tip-over.
 
+    As the base slows, the load tends to pitch forward about the front support. Raising the
+    load increases that turning effect. Moving it back gives gravity more leverage.
+
     Parameters
     ----------
     cg_height : Quantity
         Positive center-of-gravity height h above the floor, in meters.
     tip_arm : Quantity
-        Positive horizontal distance d from the center of gravity to the leading support line, in meters.
+        Positive horizontal distance d from the center of gravity to the leading support line, in
+        meters.
 
     Returns
     -------
@@ -146,6 +157,9 @@ def calc_tipover_deceleration_limit(cg_height, tip_arm):
 
 def calc_max_cg_height_ratio(deceleration) -> float:
     """Invert the tip-over ceiling to bound the height-to-arm ratio.
+
+    A taller robot can tolerate the same deceleration if its center of gravity lies
+    proportionally farther behind the front support.
 
     Parameters
     ----------
@@ -187,6 +201,10 @@ def calc_drive_torque_deceleration_limit(
 ):
     """Calculate the braking ceiling from available wheel torque.
 
+    The brakes must remove the energy of the spinning parts as well as the chassis. The extra
+    mass represents the translating load that would store the same energy at the same road
+    speed.
+
     Parameters
     ----------
     wheel_torque_max : Quantity
@@ -198,12 +216,14 @@ def calc_drive_torque_deceleration_limit(
     mass : Quantity
         Positive translating mass, in kilograms.
     rotating_equivalent_mass : Quantity, optional
-        Nonnegative sum of reflected rotational inertia divided by wheel radius squared, in kilograms; None means zero.
+        Nonnegative sum of reflected rotational inertia divided by wheel radius squared, in
+        kilograms; None means zero.
 
     Returns
     -------
     dict
-        Force in newtons under force, effective mass in kilograms under m_eff, and deceleration in meter/second squared under a_max.
+        Force in newtons under force, effective mass in kilograms under m_eff, and deceleration in
+        meter/second squared under a_max.
 
     Notes
     -----
@@ -222,7 +242,8 @@ def calc_drive_torque_deceleration_limit(
 
     Examples
     --------
-    >>> result = calc_drive_torque_deceleration_limit(1 * ureg.N * ureg.m, 1 * ureg.m, 1, 1 * ureg.kg)
+    >>> result = calc_drive_torque_deceleration_limit(1 * ureg.N * ureg.m, 1 * ureg.m, 1,
+    ...     1 * ureg.kg)
     >>> result['a_max'] == 1 * ureg.m / ureg.s**2
     True
     """
@@ -240,6 +261,10 @@ def calc_drive_torque_deceleration_limit(
 
 def calc_drive_voltage_headroom(back_emf_constant, velocity, wheel_radius, bus_voltage, current, line_resistance):
     """Evaluate direct-drive motor terminal voltages during drive and braking.
+
+    The spinning motor generates a voltage called back EMF. Driving requires extra voltage to
+    push current through the windings. Braking reverses the current, so the resistive term
+    changes sign.
 
     Parameters
     ----------
@@ -259,7 +284,8 @@ def calc_drive_voltage_headroom(back_emf_constant, velocity, wheel_radius, bus_v
     Returns
     -------
     dict
-        Wheel speed omega in rpm; e_bemf, v_drive, v_brake, and headroom in volts. Headroom is bus voltage minus back-EMF, not the loaded drive margin.
+        Wheel speed omega in rpm; e_bemf, v_drive, v_brake, and headroom in volts. Headroom is bus
+        voltage minus back-EMF, not the loaded drive margin.
 
     Notes
     -----
@@ -280,7 +306,8 @@ def calc_drive_voltage_headroom(back_emf_constant, velocity, wheel_radius, bus_v
 
     Examples
     --------
-    >>> result = calc_drive_voltage_headroom(1 * ureg.V / ureg.rpm, 0 * ureg.m / ureg.s, 1 * ureg.m, 24 * ureg.V, 0 * ureg.A, 1 * ureg.ohm)
+    >>> result = calc_drive_voltage_headroom(1 * ureg.V / ureg.rpm, 0 * ureg.m / ureg.s,
+    ...     1 * ureg.m, 24 * ureg.V, 0 * ureg.A, 1 * ureg.ohm)
     >>> result['headroom'] == 24 * ureg.V
     True
     """
@@ -317,6 +344,9 @@ def calc_braking_limits(
 ):
     """Compare a requested deceleration with independent braking ceilings.
 
+    More torque cannot shorten a stop once the tires start to slip. The binding limit tells
+    you which constraint must change before a harder stop becomes possible.
+
     Parameters
     ----------
     mass : Quantity
@@ -343,7 +373,9 @@ def calc_braking_limits(
     Returns
     -------
     dict
-        Individual ceilings a_traction, a_torque, a_tip and a_admissible in meter/second squared; force in newtons; m_eff in kilograms; dimensionless mu_required and cg_ratio_max; binding label and Boolean passes.
+        Individual ceilings a_traction, a_torque, a_tip and a_admissible in meter/second squared;
+        force in newtons; m_eff in kilograms; dimensionless mu_required and cg_ratio_max; binding
+        label and Boolean passes.
 
     Notes
     -----
@@ -364,7 +396,9 @@ def calc_braking_limits(
 
     Examples
     --------
-    >>> result = calc_braking_limits(1 * ureg.kg, 1 * ureg.m / ureg.s**2, wheel_torque_max=1 * ureg.N * ureg.m, wheel_radius=1 * ureg.m, n_driven_wheels=1, friction_coefficient=0.5)
+    >>> result = calc_braking_limits(1 * ureg.kg, 1 * ureg.m / ureg.s**2,
+    ...     wheel_torque_max=1 * ureg.N * ureg.m, wheel_radius=1 * ureg.m, n_driven_wheels=1,
+    ...     friction_coefficient=0.5)
     >>> result['a_tip'] is None and result['passes'] is False
     True
     """
