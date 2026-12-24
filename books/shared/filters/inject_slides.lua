@@ -1,10 +1,9 @@
 -- inject_slides.lua
 --
--- Adds one quiet line under the chapter title linking to the chapter's
--- teaching materials:
---   "For this chapter: Lecture slides · Study sheet (PDF)"
---   "For this chapter: Lecture slides (Part 1, Part 2) · Study sheet (PDF)"
--- Either item is left out when the chapter does not have it.
+-- Adds one row of buttons under the chapter title for the chapter's materials:
+--   [Study sheet] [Slides, part 1] [Slides, part 2] [Self-check questions]
+-- An item is left out when the chapter does not have it. The last one jumps to
+-- the chapter's first self-check. The row is styled in _base-styles.scss.
 --
 -- The links come from two JSON manifests written at pre-render time (see
 -- project.pre-render in _quarto-html-volN.yml):
@@ -58,40 +57,36 @@ local function entry_for(name, vol, chapter)
   return manifest and manifest[vol] and manifest[vol][chapter] or nil
 end
 
--- Append a word (or punctuation) and the space after it.
-local function sep(inlines, text)
-  table.insert(inlines, pandoc.Str(text))
-  table.insert(inlines, pandoc.Space())
+-- The id of the chapter's first self-check callout; quizzes.lua runs first and
+-- writes them.
+local function first_quiz(doc)
+  local id
+  doc:walk({ Div = function(div)
+    if not id and div.classes:includes("callout-quiz-question") and div.identifier ~= "" then
+      id = div.identifier
+    end
+  end })
+  return id
 end
 
-local function materials_line(slides, sheet)
-  local inlines = { pandoc.Str("For"), pandoc.Space(), pandoc.Str("this"), pandoc.Space(),
-                    pandoc.Str("chapter:"), pandoc.Space() }
+local function materials_row(slides, sheet, quiz)
+  local items = pandoc.List({})
+  local function add(label, url)
+    items:insert({ pandoc.Plain({ pandoc.Link(label, url) }) })
+  end
+  if sheet then add(sheet.draft and "Study sheet (draft)" or "Study sheet", sheet.url) end
   if slides then
     local lectures = slides.lectures or {}
     if #lectures > 1 then
-      -- "Lecture slides (Part 1, Part 2)"
-      sep(inlines, "Lecture")
-      sep(inlines, "slides")
-      table.insert(inlines, pandoc.Str("("))
-      for i, lec in ipairs(lectures) do
-        if i > 1 then sep(inlines, ",") end
-        table.insert(inlines, pandoc.Link(lec.label, lec.url))
+      for _, lec in ipairs(lectures) do
+        add("Slides, " .. lec.label:gsub("^Part", "part"), lec.url)
       end
-      table.insert(inlines, pandoc.Str(")"))
     else
-      table.insert(inlines, pandoc.Link("Lecture slides", slides.slides_url))
+      add("Slides", slides.slides_url)
     end
   end
-  if sheet then
-    if slides then
-      table.insert(inlines, pandoc.Space())
-      sep(inlines, "·")
-    end
-    table.insert(inlines, pandoc.Link(sheet.draft and "Study sheet (draft PDF)" or "Study sheet (PDF)", sheet.url))
-  end
-  return pandoc.Div({ pandoc.Para(inlines) },
-    pandoc.Attr("", { "chapter-slides", "text-muted", "small" }))
+  if quiz then add("Self-check questions", "#" .. quiz) end
+  return pandoc.Div({ pandoc.BulletList(items) }, pandoc.Attr("", { "chapter-slides" }))
 end
 
 local function inject_slides(doc)
@@ -101,6 +96,7 @@ local function inject_slides(doc)
   local slides = entry_for(SLIDES_MANIFEST, vol, chapter)
   local sheet = entry_for(SHEETS_MANIFEST, vol, chapter)
   if not slides and not sheet then return nil end
+  local row = materials_row(slides, sheet, first_quiz(doc))
 
   -- Directly under the chapter's level-1 header. In the website build that
   -- header sits inside a wrapper Div, not at the top level of the body, so
@@ -115,7 +111,7 @@ local function inject_slides(doc)
         local nxt = blocks[i + 1]
         local has_subtitle = nxt and nxt.t == "Div"
           and nxt.classes:includes("chapter-subtitle")
-        blocks:insert(i + (has_subtitle and 2 or 1), materials_line(slides, sheet))
+        blocks:insert(i + (has_subtitle and 2 or 1), row)
         return true
       end
       if block.t == "Div" and after_h1(block.content) then
@@ -129,7 +125,7 @@ local function inject_slides(doc)
     for i, block in ipairs(blocks) do
       if block.t == "Div" then
         if block.classes:includes("chapter-subtitle") then
-          blocks:insert(i + 1, materials_line(slides, sheet))
+          blocks:insert(i + 1, row)
           return true
         end
         if after_subtitle(block.content) then
@@ -140,7 +136,7 @@ local function inject_slides(doc)
     return false
   end
   if not after_subtitle(doc.blocks) and not after_h1(doc.blocks) then
-    doc.blocks:insert(1, materials_line(slides, sheet))
+    doc.blocks:insert(1, row)
   end
   io.stderr:write("[Slides Filter] Linked " .. (slides and "slides" or "")
     .. (slides and sheet and " + " or "") .. (sheet and "study sheet" or "")
