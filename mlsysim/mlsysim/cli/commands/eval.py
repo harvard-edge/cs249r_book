@@ -1,4 +1,5 @@
 import typer
+import warnings
 from pathlib import Path
 import yaml
 from typing import Any, Optional
@@ -69,6 +70,13 @@ def evaluate_main(
             assert raw_data is not None
             schema = MlsysPlanSchema.model_validate(raw_data)
             
+            if schema.total_accelerators == 1:
+                warnings.warn(
+                    "This plan has one accelerator, so the scorecard covers one forward pass, not a training "
+                    "step. For training on one accelerator, use SingleNodeModel with is_training=True.",
+                    stacklevel=2,
+                )
+
             # Use SystemEvaluator to decouple orchestration from CLI
             eval_obj = SystemEvaluator.evaluate(
                 scenario_name=schema.name,
@@ -116,6 +124,9 @@ def evaluate_main(
 
         # Branch 2: Quick Evaluation (CLI Flags)
         else:
+            if raw_data and ("hardware" in raw_data or ("workload" in raw_data and not hardware)):
+                missing = "workload" if "hardware" in raw_data else "hardware"
+                raise ValueError(f"{target} has no '{missing}' block. A plan needs both 'workload' and 'hardware'.")
             if not hardware:
                 raise ValueError("Hardware argument is required when not providing a YAML file. Example: mlsysim eval Llama3_8B H100")
                 

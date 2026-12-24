@@ -271,6 +271,8 @@ These corrections change results.
   in-node link, though one group in four spans nodes.
 - `ParallelismOptimizer` breaks ties by step time.
 - Compression sweeps label 62.5% pruning as 62.5%, not 62%.
+- `mlsysim serve` reports no token rate for a batch that does not fit in memory. A plan with
+  one accelerator warns that it covers a forward pass, and a plan with a missing block names it.
 - Training estimates count one weight and one gradient value per parameter, even when a
   model also declares a stored size. Solvers used to disagree for such models.
 - A recommender's weights take its table entries times the bytes of the precision you ask

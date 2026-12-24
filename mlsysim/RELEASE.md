@@ -10,8 +10,8 @@ no PyPI API token is stored in the repo or in GitHub Secrets.
 Run every command in this guide from the root of a full MLSysBook checkout. The
 tests and the site read files outside `mlsysim/`. Prepare release changes in an
 isolated worktree. Align `pyproject.toml`,
-`mlsysim/__init__.py`, `CITATION.cff`, and the top `CHANGELOG.md` entry. Install
-the packages that the release workflow tests with:
+`mlsysim/__init__.py`, `CITATION.cff`, and the top `CHANGELOG.md` entry. This
+environment covers the tests, the paper and the site:
 
 ```bash
 python3 -m venv mlsysim/.venv && source mlsysim/.venv/bin/activate
@@ -98,7 +98,7 @@ Run this locally to catch the easy failures before the workflow does:
   rg '^version:' mlsysim/CITATION.cff
   rg -m 1 '^## v[0-9]' mlsysim/CHANGELOG.md
   ```
-- [ ] Version named in prose: `rg -F "<previous version>" mlsysim --glob '!paper/data/**' --glob '!CHANGELOG.md'`
+- [ ] Version named in prose: `rg -F "<previous version>" mlsysim --glob '!mlsysim/paper/data/**' --glob '!CHANGELOG.md'`
   finds only sentences about that older version (check `README.md`, `docs/api-stability.md` and this file)
 - [ ] Browser-lab wheel rebuilt: `python -m build --wheel mlsysim --outdir labs/wheels`, with the
   previous version's wheel removed from `labs/wheels/`. The root `.gitignore` and each lab notebook name
@@ -145,11 +145,16 @@ From there, the workflow does everything:
    `RELEASE_NOTES_<version>.md` as the body if present, or the changelog section.
 7. **Docs redeploy** — dispatches `mlsysim-publish-live.yml` on `dev` so the
    docs site reflects the new version. The site always builds from the current
-   `dev`, so hold other MLSys·im merges until it finishes.
+   `dev`, so hold other MLSys·im merges from the moment you tag until it finishes.
 
-If a step after the upload fails, fix the cause and run the workflow by hand on
-the release tag with `skip_pypi` enabled. It repeats the tests and the build, then
-creates the GitHub Release and starts the docs build.
+If a step after the upload fails, what to do depends on the step:
+
+- **Verify from PyPI.** Install the published version yourself and find out why it
+  failed. If the package is broken, follow Rollback. If PyPI was slow, rerun the job.
+- **GitHub Release.** Rerun the failed jobs of the same run. They attach the files that
+  went to PyPI. Starting a new run with `skip_pypi` builds new files, so use it only when
+  the old run can no longer be rerun, and compare the hashes with those on PyPI.
+- **Docs redeploy.** Start `mlsysim-publish-live.yml` alone, with `site_only` enabled.
 
 Monitor the run: <https://github.com/harvard-edge/cs249r_book/actions/workflows/mlsysim-pypi-publish.yml>
 
@@ -231,11 +236,11 @@ PyPI token is the required credential path here). Fix the workflow in a
 follow-up PR; don't normalize the manual path.
 
 ```bash
-# From a clean checkout of the tagged commit. Write RELEASE_NOTES_X.Y.Z.md first,
-# or copy the version's section from CHANGELOG.md into it.
+# From the root of a clean checkout of the tagged commit. Write
+# mlsysim/RELEASE_NOTES_X.Y.Z.md first, or copy the version's changelog section into it.
 cd mlsysim
 make clean && make build
-twine check dist/*
+twine check dist/*                   # then repeat the wheel and source archive tests above
 twine upload dist/*                  # requires ~/.pypirc with scoped token
 gh release create mlsysim-vX.Y.Z \
   --repo harvard-edge/cs249r_book \
