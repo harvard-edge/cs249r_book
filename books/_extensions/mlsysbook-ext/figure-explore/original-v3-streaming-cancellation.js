@@ -4,7 +4,7 @@
 const spec = {
   "viewBox": "0 0 720 362",
   "asset": "streaming_token_cancellation.svg",
-  "question": "What does local rejection stop—and what needs provider cooperation?",
+  "question": "What does local rejection stop, and what requires provider cooperation?",
   "scope": "Two separate outcomes on the original stream/parser/cancellation diagram. The source example rejects token 96 under a 4,096-token allowance. Up to 4,000 later steps can be avoided only when cancellation is honored. Partial proposals never reach a tool.",
   "purpose": "Separate immediate local refusal from conditional provider stop and later KV release.",
   "guard": "A cancel request is not proof of cancellation. Remote KV may be reclaimed only when its consumers have stopped. No latency or realized saving is inferred from token allowance. The two cases are alternatives, not successive outcomes for one request.",
@@ -345,7 +345,7 @@ const spec = {
         },
         {
           "label": "Send cancellation upstream",
-          "description": "The runtime sends a cancellation request. The unused allowance is 4,000 tokens, an upper bound on the work the service could skip if it stops here.",
+          "description": "The runtime sends a cancel request. The service can skip at most 4,000 decode steps because it may continue decoding while the request is in transit.",
           "text": {
             "service": "Stop unconfirmed",
             "budget": "allowance: 4,096 tokens",
@@ -466,7 +466,7 @@ const spec = {
         },
         {
           "label": "Observe the provider outcome",
-          "description": "When the provider honors cancellation at step 96, remote decoding stops, avoiding up to 4,000 decode steps, and the request leaves the continuous batch.",
+          "description": "The provider honors the cancel request when it arrives. Decoding stops, and the request leaves the continuous batch. The provider can skip up to 4,000 decode steps.",
           "text": {
             "service": "Decode stopped",
             "budget": "allowance: 4,096 tokens",
@@ -482,7 +482,7 @@ const spec = {
             "local1": "partial proposal never dispatched",
             "local2": "rejection recorded",
             "local3": "error offered next turn",
-            "remote1": "decode stops at step 96",
+            "remote1": "decoding stops when cancel arrives",
             "remote2": "request leaves batch",
             "remote3": "KV held until consumers stop"
           },
@@ -540,7 +540,7 @@ const spec = {
         },
         {
           "label": "Resolve remote resource ownership",
-          "description": "Only after decoding and all device consumers stop at step 96 may the provider release KV cache memory; when release finishes, the request relinquishes those blocks.",
+          "description": "The provider releases the request's KV cache blocks only after decoding stops and all device consumers finish using the blocks.",
           "text": {
             "service": "Decode stopped",
             "budget": "allowance: 4,096 tokens",
@@ -556,7 +556,7 @@ const spec = {
             "local1": "partial proposal never dispatched",
             "local2": "rejection recorded",
             "local3": "error offered next turn",
-            "remote1": "decode stops at step 96",
+            "remote1": "decoding stops when cancel arrives",
             "remote2": "request leaves batch",
             "remote3": "KV blocks released"
           },
@@ -829,7 +829,7 @@ const spec = {
         },
         {
           "label": "Send cancellation upstream",
-          "description": "The runtime sends a cancel signal along the dashed upstream control path to the model service. Sending the request marks cancel as sent (unconfirmed) without yet proving that remote decoding stopped.",
+          "description": "The red arrow shows the cancel request from the runtime to the model service. Sending the request does not confirm that remote decoding has stopped.",
           "text": {
             "service": "Stop unconfirmed",
             "budget": "allowance: 4,096 tokens",
@@ -950,7 +950,7 @@ const spec = {
         },
         {
           "label": "Observe the provider outcome",
-          "description": "In this provider case, cancellation at step 96 is not honored: remote decoding may continue toward the 4,096-token allowance, so the 4,000 skipped decode steps are not established.",
+          "description": "The provider does not honor the cancel request. Remote decoding may continue up to the 4,096-token allowance, so local rejection alone does not guarantee any savings.",
           "text": {
             "service": "Decode active",
             "budget": "allowance: 4,096 tokens",
@@ -1143,7 +1143,7 @@ window.MLSysFigureLessons[spec.name]=async(root,context)=>{
   const width=Math.max(28,Math.min(112,motion.label.length*6+12));packet.querySelector('rect').setAttribute('x',-width/2);packet.querySelector('rect').setAttribute('width',width);packet.querySelector('text').textContent=motion.label;packet.dataset.role=motion.role||'state';packet.setAttribute('visibility','visible');
   onFrame(p=>{let d=total*p,j=0;while(j<lengths.length-1&&d>lengths[j]){d-=lengths[j];j++;}const t=lengths[j]?d/lengths[j]:0,a=route[j],b=route[j+1],x=a[0]+(b[0]-a[0])*t,y=a[1]+(b[1]-a[1])*t;packet.setAttribute('transform',`translate(${x} ${y})`);follow(...(motion.lock_camera?frame.camera:[x,y]));if(p>=1)packet.setAttribute('visibility','hidden');});
  }
- player=window.MLSysOriginalPlayer.create({root,outer:context.outer,layout:'compact',title:spec.question,intro:'Trace how rejecting an invalid schema key at token 96 under a 4,096-token allowance stops local dispatch immediately and skips up to 4,000 remote decode steps when honored.',scope:spec.scope,viewControls:choice,steps,render,transition});
+ player=window.MLSysOriginalPlayer.create({root,outer:context.outer,layout:'compact',title:spec.question,intro:'At step 96, the runtime rejects the proposal and blocks tool dispatch. If the service honors the cancel request, decoding stops when the request arrives.',scope:spec.scope,viewControls:choice,steps,render,transition});
  const resize=new ResizeObserver(()=>follow(...active));resize.observe(canvas);const destroy=player.destroy;player.destroy=()=>{resize.disconnect();destroy();};return player;
 };
 })();

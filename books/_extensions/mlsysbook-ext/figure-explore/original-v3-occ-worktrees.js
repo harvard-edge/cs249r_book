@@ -8,7 +8,7 @@ const spec = {
   "intro": "Trace 12 guarded publication steps across private worktrees to see why stale dependencies and concurrent head updates require revalidation and fresh candidate checks.",
   "scope": "The caller starts from h0 while an interface change advances the shared head to h1. Panel (b) illustrates why two textually compatible edits can still disagree. Panel (c) follows the protected publication attempts for the revised caller commit c2 and the later merge candidate c3.",
   "purpose": "Make semantic staleness, exact-candidate evidence, and failed compare-and-swap visible before successful revalidation and publication.",
-  "guard": "Textual merge success does not establish semantic correctness. Checks apply to the exact candidate they examined. Atomic publication must compare the captured target head; a moved head requires revalidation. Worktrees isolate files, not tool execution authority or external effects.",
+  "guard": "Textual merge success does not establish semantic correctness. Checks apply to the exact candidate they examined. If the publication guard fails, the service withdraws the task. The atomic update requires the target head to match the captured head. A moved head requires revalidation. If the update outcome is uncertain, the service reconciles it against the repository log before retrying. Worktrees isolate files, not tool execution authority or external effects.",
   "slots": {
     "shared": {
       "x": 180,
@@ -507,8 +507,8 @@ const spec = {
       }
     },
     {
-      "label": "Reject compare-and-swap at h1",
-      "description": "At Panel (c) Gate 4 (4 atomic update), update-ref compares expected head h1 against current target head h2, sees h1 != h2, and aborts publication so c2 cannot overwrite h2.",
+      "label": "Return to validation after the head moves",
+      "description": "At Gate 4, the publication guard holds, but the compare-and-swap finds h2 instead of the expected head h1. The target remains at h2, and the service returns to Gate 1 to revalidate dependencies.",
       "text": {
         "shared": "shared target: h2",
         "interface": "interface revision h2",
@@ -520,7 +520,7 @@ const spec = {
         "revalidate": "revalidated h1",
         "build": "c2 on h1",
         "checks": "checks(c2) retained",
-        "cas": "CAS expects h1: reject",
+        "cas": "expected h1, found h2",
         "published": "not published",
         "loop": "head moved: revalidate"
       },
@@ -529,7 +529,7 @@ const spec = {
         "c2",
         "h1",
         "h2",
-        "Rejected at Gate 4 (CAS h1 != h2); loop to step 1",
+        "Head moved at Gate 4. Return to Gate 1.",
         "Private worktree; separate sandbox"
       ],
       "facts": {
@@ -537,8 +537,8 @@ const spec = {
         "checked_candidate": "c2",
         "expected_head": "h1",
         "target_head": "h2",
-        "compared_head": null,
-        "guard": false,
+        "compared_head": "h2",
+        "guard": true,
         "published": false,
         "head_moved": true,
         "textually_clean": true,
@@ -549,7 +549,7 @@ const spec = {
         180
       ],
       "motion": {
-        "label": "CAS reject",
+        "label": "head moved",
         "route": [
           [
             364,
