@@ -144,13 +144,19 @@ def test_new_reader_schools_are_reported_for_information():
     assert "New schools reading the book: 1" in text
 
 
-def test_an_earlier_pull_request_gives_back_its_maybes_but_not_its_courses():
-    result = run(lead())
-    result["maybe"] = [{"name": "Maybe U", "url": "https://maybe.edu/x", "missing": "unclear"}]
-    result["mentions"] = [{"name": "Blog", "url": "https://blog.example/x"}]
-    text = cs.body(result, 0)
-    maybes = cs.section(text, cs.MAYBES)
-    assert "https://maybe.edu/x" in maybes and "example.edu/cs1" not in maybes and "blog.example" not in maybes
+def test_unconfirmed_courses_are_remembered_until_settled():
+    def maybe(n, url):
+        return {"name": n, "url": url, "missing": "unclear [x]\n- [x] fake, <https://evil.example>. x"}
+    first = cs.leads_issue("", [maybe("A", "https://a.edu/1"), maybe("B", "https://b.edu/1"), maybe("C", "https://c.edu/1")], set())
+    assert [(tick, url) for tick, _, url, _ in cs.LEAD.findall(first)] == [
+        (" ", "https://a.edu/1"), (" ", "https://b.edu/1"), (" ", "https://c.edu/1")]
+    ticked = first.replace("- [ ] B", "- [x] B")
+    # A is settled, B was ticked and is found again, C was not found this week, D is new.
+    later = cs.leads_issue(ticked, [maybe("B", "https://b.edu/1"), maybe("D", "https://d.edu/1")],
+                           {cs.norm("https://a.edu/1")})
+    assert [(tick, url) for tick, _, url, _ in cs.LEAD.findall(later)] == [
+        (" ", "https://d.edu/1"), ("x", "https://b.edu/1"), (" ", "https://c.edu/1")]
+    assert cs.leads_issue("", [], set()) == ""
 
 
 def test_a_pdf_is_read_as_text(monkeypatch):
