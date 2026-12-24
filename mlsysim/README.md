@@ -46,7 +46,7 @@ each one.
 
 MLSys·im is a first-principles estimator. Each answer follows from a short
 formula and the published specifications of the model and the hardware, so a
-student can redo it by hand. Its estimates are best-case bounds. They leave out
+student can redo it by hand. Its estimates are idealized. They are bounds when `efficiency` is 1, and the default of 0.5 is a placeholder. They leave out
 the time a server waits to fill a batch, the software overhead of a real
 framework, and scheduling.
 

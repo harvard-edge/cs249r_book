@@ -41,8 +41,7 @@ class DataModel(ForwardModel):
     Literature Source:
 
     1. Janapa Reddi et al. (2025), "Machine Learning Systems," Chapter 4 (Data Engineering).
-    2. Beitzel et al. (2024), "The Data Wall: Scaling Laws for Data Ingestion in AI."
-    3. Mohan et al. (2022), "Analyzing and Mitigating Data Bottlenecks in Deep Learning Training."
+    2. Mohan et al. (2021), "Analyzing and Mitigating Data Stalls in DNN Training."
     """
     requires = ("workload_data_rate", "hardware")
     produces = DataResult
@@ -140,8 +139,8 @@ class TransformationModel(ForwardModel):
 
     Literature Source:
 
-    1. Mohan et al. (2022), "Analyzing and Mitigating Data Bottlenecks in
-       Deep Learning Training."
+    1. Mohan et al. (2021), "Analyzing and Mitigating Data Stalls in DNN
+       Training."
     2. Murray et al. (2021), "tf.data: A Machine Learning Data Processing
        Framework." (Pipeline stall analysis.)
     3. NVIDIA DALI Documentation (2024). (GPU-accelerated preprocessing.)

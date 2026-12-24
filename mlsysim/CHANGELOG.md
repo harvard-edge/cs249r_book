@@ -63,6 +63,14 @@ each change that can alter a number.
   DGX Spark 140 W (GB10 chip TDP); STM32F4 capacity is its 1 MiB flash;
   iPhone 15 Pro battery 12.7 Wh. Pixel 8 and Snapdragon 8 Gen 3 NPU rates are
   marked as estimates.
+- Corrected against opened sources in the release audit: `Hardware.Tech.Memory.DDR4_3200`
+  is one 64-bit channel at 25.6 GB/s (was 51.2, two channels); RoboTaxi storage
+  is 256 GB (was 256 GiB); B300 lists NVLink 5.0 at 1,800 GB/s bidirectional.
+- AlexNet `feature_map_elements` is 932,264, from the channel widths of the
+  cited paper (was 733,032, the TorchVision variant). AlexNet estimates limited
+  by memory traffic rise by up to 26%.
+- GPT-2 Small records its 1,024-token context and cites the OpenAI release
+  report for 124M parameters.
 - Added the A100 80 GB PCIe card, per-stack HBM1, HBM3E, and HBM4 interfaces,
   TensorCores per TPU v4 chip, compute dies per B200, and the DGX H100 height
   in rack units.

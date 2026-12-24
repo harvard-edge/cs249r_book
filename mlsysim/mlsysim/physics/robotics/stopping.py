@@ -340,12 +340,14 @@ def calc_scurve_stop_distance(entry_velocity, max_deceleration, max_jerk):
     Biagiotti, L. and Melchiorri, C., Trajectory Planning for Automatic
     Machines and Robots, Springer (2008; DOI 10.1007/978-3-540-85629-0),
     ch. 3, trajectory with double S velocity profile, specialized here to a
-    stop from v to rest with zero boundary accelerations.
+    stop from v to rest with zero boundary accelerations. This book was not
+    opened in the source review.
     Zollner (2025), "A New Perspective on Double-S Curve Motions of Higher Order and
     Optimal Motion Planning." https://arxiv.org/abs/2511.12615, Eq. (6), gives T = s/v + v/a
     for a move with bounded acceleration. It is an analog one derivative order up:
     replacing (s, v, a) with (v, a, j) gives the stop time v/a + a/j used here. That
-    substitution and the stop distance are this package's.
+    substitution is this package's. Eq. (23) of the same paper, with t1 = a/j and
+    t2 = v/a, gives the stop distance ``v*a/(2j) + v^2/(2a)``.
 
     Derivation: Integrate symmetric jerk ramps with an optional constant-deceleration plateau;
     symmetry makes distance v T/2.

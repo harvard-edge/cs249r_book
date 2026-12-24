@@ -140,8 +140,8 @@ class PerformanceProfile(BaseModel):
     The magnitude is NaN when device power is unavailable."""
     memory_footprint: Quantity
     """Resident bytes on one accelerator. Inference counts weights. Training uses the workload’s
-    training_memory method when available. The fallback omits saved activations, so a larger
-    batch can appear to fit even when those activations would fill the device."""
+    training_memory method when available. An image model adds one copy of its feature maps per
+    sample. A model with neither has no estimate for saved activations, and its trace says so."""
     peak_flops_actual: Quantity
     """Compute ceiling in FLOP/s after applying the selected precision and assumed efficiency."""
     peak_bw_actual: Quantity
@@ -359,8 +359,10 @@ class Engine:
             Count one forward pass and approximate backpropagation as two more,
             one for input gradients and one for weight gradients. Enable recomputation
             to rebuild discarded activations with another forward pass.
-            Models other than Transformers have no estimate for saved activations, so
-            their footprint is training state alone and the trace says so.
+            An image model keeps one copy of its feature maps per sample for the
+            backward pass, with or without recomputation. A model that lists neither
+            a training memory method nor feature maps has no estimate for saved
+            activations, so its footprint is training state alone and the trace says so.
         activation_bytes_per_sample : Quantity, optional
             Explicit per-sample forward activation read+write bytes, overriding
             ``model.activation_traffic_bytes``. Scaled by pass count in training.

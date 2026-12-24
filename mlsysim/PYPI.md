@@ -38,7 +38,7 @@ for batch in (1, 32):
 The example prints `1 Memory` and `32 Compute`. For one image, moving data
 takes longer than the arithmetic. For 32 images, the arithmetic takes longer.
 These estimates use the A100’s peak FP16 throughput and memory bandwidth, so
-they are best-case bounds. The [accuracy page](https://mlsysbook.ai/mlsysim/accuracy.html)
+they are idealized, and they are bounds only when `efficiency` is 1. The [accuracy page](https://mlsysbook.ai/mlsysim/accuracy.html)
 compares estimates with published measurements and reports the error in each case.
 
 ## What it is and is not

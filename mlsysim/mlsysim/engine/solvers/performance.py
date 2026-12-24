@@ -203,8 +203,6 @@ class NetworkRooflineModel(ForwardModel):
 
     1. Williams et al. (2009), "Roofline: An Insightful Visual Performance
        Model for Multicore Architectures." (Theoretical basis)
-    2. Ghose et al. (2019), "A Survey of Communication-Efficient Distributed
-       Training."
     """
 
     requires = ("workload", "fleet")
