@@ -57,7 +57,8 @@ class ServingResult(SolverResult):
     prefill_chunk_time: Optional[Quantity] = None
     """Milliseconds for the longest prefill chunk, including dispatch. None when chunking is disabled."""
     decode_stall_bound: Optional[Quantity] = None
-    """Longest single-chunk interference with ongoing decode, in milliseconds. None when chunking is disabled."""
+    """Longest single-chunk interference with ongoing decode, in milliseconds. Zero when decode has
+    its own device. None when chunking is disabled."""
 
 
 class ServingCapacityResult(SolverResult):

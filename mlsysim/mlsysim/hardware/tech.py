@@ -4,13 +4,12 @@ Technology-CLASS properties — access latency, per-operation/per-byte energy, a
 component bandwidth — that are ~constant across parts of a generation. This is the
 counterpart to the per-instance specs on the Hardware.Cloud/Edge/Mobile/Tiny nodes
 (capacity, bandwidth, TDP, price), which materially vary part-to-part.
-See the project MLSysIM rules -> Canonical organization (the instance-vs-tech-class split).
 
 The tier *data* lives as YAML under ``hardware/data/tech/<category>.yaml`` (loaded +
 validated against the tier schemas below); the tier *types*, the ``Tech`` namespace, and
 the instance→tech-class fallback resolver are code. Energy figures are Horowitz (2014),
 45 nm — process-stamped in the names and provenance so a future process node can coexist
-rather than overwrite the teaching anchor (invariant #3).
+rather than overwrite the teaching anchor.
 """
 from __future__ import annotations
 

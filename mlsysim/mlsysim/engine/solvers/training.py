@@ -1,5 +1,4 @@
-"""How much work a training run needs, where the bytes go, and how long the fleet stays
-busy.
+"""How much work a training run needs, where the bytes go, and how long the fleet runs.
 
 Start with TrainingStateModel. A training device keeps a working copy of the weights for
 the forward pass and a more precise copy for updates. It also saves intermediate results

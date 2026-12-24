@@ -162,7 +162,8 @@ def test_every_result_type_survives_json():
         text = result.model_dump_json()
         again = type(result).model_validate_json(text).model_dump_json()
         # A whole-number magnitude may come back as a float: "60 ms" and "60.0 ms" are equal.
-        assert re.sub(r"\.0\b", "", again) == re.sub(r"\.0\b", "", text), source
+        whole = re.compile(r'(?<=")(-?\d+)\.0(?= )')
+        assert whole.sub(r"\1", again) == whole.sub(r"\1", text), source
     assert len(checked) > 200
 
 

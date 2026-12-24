@@ -138,7 +138,10 @@ def _replica_profile(model: Workload, fleet: Fleet, *, batch_size: int,
         * local_batch
         / replica_accelerators
     )
-    memory_traffic = weight_shard + act_traffic
+    # Each microbatch passes through every layer in turn, so the weights leave memory once
+    # for each. One read covers forward and backward, as in Engine. Empty slots read nothing.
+    weight_reads = min(local_batch, microbatch_count * gradient_accumulation_steps)
+    memory_traffic = weight_shard * weight_reads + act_traffic
 
     offload_spill = None
     offload_bw = None
@@ -304,7 +307,8 @@ class DistributedModel(ForwardModel):
     - Local step time is one model-parallel replica's training step on the
       per-DP local batch (``_replica_profile``): step FLOPs shared across the
       replica's TP * PP * EP accelerators, with per-accelerator sharded
-      training state deciding feasibility.
+      training state deciding feasibility. Each nonempty microbatch reads the
+      weight shard from memory once.
     - Exposed communication = unhidden DP gradient time + TP activation
       collectives (2 forward and 2 backward AllReduces per layer per
       microbatch, plus 2 for full forward recomputation) + EP dispatch and
@@ -378,7 +382,8 @@ class DistributedModel(ForwardModel):
         microbatch_count : int
             Pipeline schedule slots per replica. More slots reduce the modeled
             pipeline bubble. Each slot incurs TP and EP collective startup,
-            including slots beyond the number of local samples.
+            including slots beyond the number of local samples. Each slot that holds a
+            sample also reads the weights again.
         topology_override : str, optional
             Reserved for topology selection. Supplying this parameter currently
             leaves the collective calculation unchanged.

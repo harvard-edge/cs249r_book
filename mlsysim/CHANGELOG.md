@@ -256,6 +256,9 @@ These corrections change results.
 - `calc_injection_exposure` and `calc_pass_at_k_unbiased` keep very small
   probabilities, and exposure accepts arrays. `calc_pass_at_k_unbiased` and
   `calc_pass_pow_k_unbiased` reject impossible counts.
+- `DistributedModel` reads the weights once per pipeline microbatch and accumulation
+  step. One read per optimizer step made short-sequence pipelines look too fast.
+- `ServingModel` reports no decode stall when decode runs on its own device.
 - `TailLatencyModel` returns an infinite wait for a queue exactly at capacity and
   reports how far demand exceeds it; utilization used to stop at one.
 - `KingmanQueueModel` reports no wait ratio when nobody waits.

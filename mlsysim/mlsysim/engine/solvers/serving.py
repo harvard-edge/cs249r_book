@@ -245,8 +245,8 @@ class ServingModel(ForwardModel):
             a Sarathi-Serve-style chunked-prefill stall proxy: total TTFT keeps the same compute
             work, with one weight read, one read of the earlier KV cache and one dispatch
             per chunk. ``decode_stall_bound`` reports the slowest
-            single chunk that can interfere with ongoing decode iterations. It is not a full
-            scheduler simulation.
+            single chunk that can interfere with ongoing decode iterations, or zero when decode
+            has its own device. It is not a full scheduler simulation.
         causal : bool, default: True
             Apply causal triangular self-attention masking during prefill
             (``2 * L * d_attn * B * S^2`` at zero cached prefix) rather than full
@@ -366,7 +366,9 @@ class ServingModel(ForwardModel):
         prefill_chunk_time = decode_stall_bound = None
         if prefill_chunk_tokens is not None:
             prefill_chunks = math.ceil((seq_len - cached_prefix_len) / prefill_chunk_tokens)
-            prefill_chunk_time = decode_stall_bound = longest_chunk
+            prefill_chunk_time = longest_chunk
+            # On its own device, decode keeps running while a prompt is processed.
+            decode_stall_bound = longest_chunk if decode_hardware is None else 0 * longest_chunk
 
         # A cached prefix saves arithmetic, not memory: decode still attends to it,
         # so its keys and values stay resident.
