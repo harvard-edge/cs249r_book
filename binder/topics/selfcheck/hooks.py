@@ -30,6 +30,7 @@ _BINDER = re.compile(r"\s*\.?/?binder\b")
 # Hooks that may run something else, with the reason.
 ALLOWED = {
     "taxonomy-check": "The taxonomy is a project of its own, with its own command.",
+    "instructors-volume-maps-current": "It checks the Instructor Hub pages that quote the chapters.",
 }
 
 

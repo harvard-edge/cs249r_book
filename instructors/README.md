@@ -54,7 +54,10 @@ instructors/
 ├── tinyml-syllabus.qmd      # TinyML course syllabus
 ├── edge-ai-syllabus.qmd     # Edge AI reading list
 ├── agentic-syllabus.qmd     # Agentic AI reading list
+├── volN-map.qmd            # Volume maps, one per volume (list written by tools/volume_maps.py)
 ├── vol4/                    # Physical AI syllabus (index.qmd) and forwarding stub
+├── tools/                   # Generator for the volume maps
+├── styles.css               # Styles for the volume maps
 └── assets/                  # Styles and images
 ```
 
