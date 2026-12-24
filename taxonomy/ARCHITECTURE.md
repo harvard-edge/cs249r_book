@@ -154,7 +154,7 @@ its statements describe the selected direction.
 
 Coverage is measured separately from pass/fail. A green suite does not imply every branch was exercised. Historical evaluation and release verification need their own fixtures and evidence; report their coverage separately from routine editorial operations.
 
-The working tree's refactor validation receipts are under `taxonomy/reviews/refactor/`. Those receipts identify the tested implementation and the limits of the checks. Public release approval remains separate from code organization and test success.
+Public release approval remains separate from code organization and test success.
 
 ## Reading conditional relationships in RDF
 
