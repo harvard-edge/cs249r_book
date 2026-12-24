@@ -271,6 +271,8 @@ These corrections change results.
   in-node link, though one group in four spans nodes.
 - `ParallelismOptimizer` breaks ties by step time.
 - Compression sweeps label 62.5% pruning as 62.5%, not 62%.
+- Compressing a recommender starts from its table entries at the baseline precision, so
+  its INT8 size no longer depends on that precision.
 - The dense LLM pretraining scenario leaves spare nodes idle. It used to fail when the
   fleet held more than a whole number of replicas.
 - `CheckpointModel` sizes a recommender from its table entries. It used to fail.
@@ -281,8 +283,8 @@ These corrections change results.
   zero undefined.
 - In the distributed-training lab, full activation checkpointing now costs a forward
   pass, and uneven microbatches no longer retain more samples than the replica holds.
-  Its helpers name the right link when groups span nodes, and reject fleets their
-  layouts cannot fill.
+  Its helpers name the right link when groups span nodes, and reject fleets too small
+  for one pipeline or with an unpaired node.
 - `ServingModel` reports no decode stall when decode runs on its own device.
 - `TailLatencyModel` returns an infinite wait for a queue exactly at capacity and
   reports how far demand exceeds it; utilization used to stop at one.

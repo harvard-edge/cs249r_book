@@ -194,3 +194,13 @@ def test_a_compression_sweep_names_the_candidate_that_fits():
     assert [(c.label, c.feasible) for c in result.candidates] == [
         ("structured pruning 62%", False), ("structured pruning 62.5%", True)]
     assert result.best_candidate_label == "structured pruning 62.5%"
+
+
+@pytest.mark.parametrize("baseline", ["fp16", "fp32"])
+def test_a_recommender_has_one_int8_size(baseline):
+    from mlsysim.solvers import CompressionModel
+
+    result = CompressionModel().solve(
+        Models.Recommendation.DLRM, Hardware.Cloud.H100, baseline_precision=baseline, target_bitwidth=8
+    )
+    assert result.compressed_size_gb.m_as("GB") == pytest.approx(25)  # 25e9 entries of one byte

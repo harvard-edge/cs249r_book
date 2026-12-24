@@ -190,6 +190,9 @@ class CompressionModel(ForwardModel):
         baseline_precision, baseline_bytes = resolve_precision(baseline_precision)
         baseline_bits = baseline_bytes.to("byte").magnitude * BITS_PER_BYTE
         original_size = model.size_in_bytes(baseline_bytes)
+        if model.parameters is None and model.embedding_entries is not None:
+            # A recommender's declared size is for one storage format. Its entries fit any.
+            original_size = model.embedding_entries.m_as("count") * baseline_bytes
         inference_speedup = 1.0
         reported_delta = float(accuracy_delta)
 

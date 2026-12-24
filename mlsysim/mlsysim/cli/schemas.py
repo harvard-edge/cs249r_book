@@ -289,12 +289,12 @@ class ConstraintsConfig(BaseModel):
         failures = []
         for bound in self.asserts:
             value = metrics.get(bound.metric)
-            if value is None:
+            if value is None or value != value:  # NaN is not equal to itself
                 failures.append(f"{bound.metric} is not available in evaluation metrics")
                 continue
-            if bound.max is not None and not value <= bound.max:
+            if bound.max is not None and value > bound.max:
                 failures.append(f"{bound.metric} ({value}) exceeds max ({bound.max})")
-            if bound.min is not None and not value >= bound.min:
+            if bound.min is not None and value < bound.min:
                 failures.append(f"{bound.metric} ({value}) is below min ({bound.min})")
         return failures
 

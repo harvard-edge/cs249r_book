@@ -423,7 +423,10 @@ def get_capacity_dimensions(fleet: Fleet) -> dict[str, int]:
 
 
 def get_pipeline_dimensions(fleet: Fleet) -> dict[str, int]:
-    """Return default parallelism dimensions for the 8-stage pipeline schedule."""
+    """Return default parallelism dimensions for the 8-stage pipeline schedule.
+
+    Accelerators beyond the last whole 8-node replica stay idle.
+    """
 
     per_node = fleet.node.accelerators_per_node
     dp_size = fleet.total_accelerators // (8 * per_node)
