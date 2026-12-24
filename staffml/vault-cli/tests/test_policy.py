@@ -1,8 +1,7 @@
 """Tests for the release-policy filter.
 
-Critical invariant (REVIEWS.md H-21): every exporter must call the SAME
-policy.filter_questions function. This test is the runtime analogue; CI's
-import-graph check is the static-analysis complement.
+Critical invariant: every exporter must call the SAME
+policy.filter_questions function.
 """
 
 from __future__ import annotations

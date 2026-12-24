@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """Pre-commit hook guarding vault/corpus.json from direct edits.
 
-Per ARCHITECTURE.md §11.1 (fixes C-2): YAML is the sole authoring surface from
-Day 1 of Phase 1. ``corpus.json`` is generated-only; this hook refuses any
+YAML is the sole authoring surface (staffml/ARCHITECTURE.md). ``corpus.json`` is generated-only; this hook refuses any
 commit that touches it unless the commit carries the override trailer.
 
 Install via::
@@ -63,7 +62,7 @@ def main() -> int:
         return 0
     sys.stderr.write(
         f"[error] Refusing to commit direct edit of {GUARDED_PATH}.\n"
-        f"This file is GENERATED from vault/questions/ YAML per ARCHITECTURE.md §11.1.\n"
+        f"This file is GENERATED from vault/questions/ YAML (see staffml/ARCHITECTURE.md).\n"
         f"If you really need to hand-edit, add this trailer to your commit message:\n\n"
         f"    {OVERRIDE_TRAILER}: <one-line justification>\n\n"
         f"Otherwise: edit the underlying YAML and regenerate with `vault build --local-json`.\n"

@@ -1,4 +1,4 @@
-"""Tests for the hardened YAML loader (REVIEWS.md H-7)."""
+"""Tests for the hardened YAML loader."""
 
 from __future__ import annotations
 

@@ -3,7 +3,7 @@
 /**
  * Pre-reveal chain indicator — the single Phase-5 intervention.
  *
- * ARCHITECTURE.md §8 (v2.1): chain discoverability ships as ONE intervention +
+ * Chain discoverability ships as ONE intervention +
  * instrumentation. Further UX (sidebar filter, /chains browse, tooltip,
  * dashboard) only if measured engagement clears the gates (>15% CTR,
  * 1.5× within-chain completion).

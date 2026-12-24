@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """CI check: `vault promote --reviewed-by` cannot be spoofed.
 
-Closes Gemini R5-H-3. ARCHITECTURE.md §13 requires the reviewer identity in
-a promotion PR to match the committer email; without this check, any
+The reviewer identity in a promotion PR must
+match the committer email; without this check, any
 contributor can promote drafts claiming to be someone else.
 
 Runs in CI on every PR touching vault/questions/. For each question newly
@@ -71,7 +71,7 @@ def _changed_yaml_paths(base: str) -> list[Path]:
 def _commit_author_emails_for_path(path: Path, base: str) -> set[str]:
     """Return commit AUTHOR emails (not committer) for commits touching path.
 
-    Chip R7-L-6: git log %ae is author email. Maintainers rebasing/squashing
+    Git log %ae is author email. Maintainers rebasing/squashing
     on behalf of contributors preserve author but change committer — so we
     intentionally key on author to keep the chain intact.
     """

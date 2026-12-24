@@ -127,7 +127,7 @@ The declared baseline is ANSI/NISO Z39.19-2005 (R2010), ISO 25964-1:2011, ISO 25
 
 The [MeSH comparison](reviews/adoption.md) records candidate mappings and counterexamples. For each external mapping, record both vocabulary versions, source and target identifiers, mapping type, evidence, reviewer, and disposition. Check definitions and scope before choosing exact, close, broader, narrower, or related mapping. Review mappings again when either vocabulary changes. This is the project's proposed implementation of interoperability guidance, not a completed ISO audit.
 
-The [editorial dispositions](reviews/dispositions.md) record compound-entry decisions, typed search terms, withdrawn unsupported relationships, and remaining evidence limits. The [historical inventory](reviews/inventory.json) describes an earlier revision. Follow the [human-review protocol](reviews/human-review.md) to freeze a new inventory and record the scope of independent judgments.
+The [editorial dispositions](reviews/dispositions.md) record compound-entry decisions, typed search terms, withdrawn unsupported relationships, and remaining evidence limits. Follow the [human-review protocol](reviews/human-review.md) to freeze a new inventory and record the scope of independent judgments.
 
 ## Publication and maintenance decisions
 

@@ -4,7 +4,7 @@ Cloudflare Worker serving the StaffML vault API over D1.
 
 The deployed service is `staffml-vault` (`staffml-vault-staging` for staging). The private npm package is `staffml-vault-worker`. See the [Cloudflare service inventory](../CLOUDFLARE.md) for resource identities and environment isolation notes.
 
-Implements ARCHITECTURE.md §10 with v2.1 refinements.
+See [`../ARCHITECTURE.md`](../ARCHITECTURE.md) for how it fits with the site and vault.
 
 ## Deploy (user action — requires Cloudflare account + authenticated wrangler)
 
@@ -45,13 +45,13 @@ All responses carry `ETag` + `X-Vault-Release` + appropriate
 If the schema-fingerprint check fails at cold start, the worker returns
 responses with `X-Vault-Degraded: schema-fingerprint-mismatch` header. Site
 reads this header to render an operator banner. The worker continues serving
-from D1 read-only rather than failing all requests (Chip N-H1 fix).
+from D1 read-only rather than failing all requests.
 
 ## Local dev — use `vault api` instead
 
 The vault-cli provides a Python shim that mirrors this Worker's endpoint
 surface from a local `vault.db`. Contributors without a Cloudflare account use
-that instead — see `staffml/CONTRIBUTING.md` (H-17 resolution).
+that instead — see `staffml/CONTRIBUTING.md`.
 
 ## Phase-4 gates
 
