@@ -8,7 +8,8 @@ const frame = text => `data: ${JSON.stringify({choices:[{delta:{content:text}}]}
 const originalFetch = globalThis.fetch;
 const originalStorage = globalThis.localStorage;
 const originalWindow = globalThis.window;
-test.afterEach(() => {globalThis.fetch = originalFetch; globalThis.localStorage = originalStorage; globalThis.window = originalWindow;});
+// Node 22 has no sessionStorage, so the reader keeps the service in memory; clear it between tests.
+test.afterEach(() => {delete globalThis.__SOCRATIQ_BYOK_MEMORY__; globalThis.fetch = originalFetch; globalThis.localStorage = originalStorage; globalThis.window = originalWindow;});
 const settings = config => {globalThis.localStorage = {getItem: () => JSON.stringify(config)};};
 test('legacy Gemini quizzes route to Gemini with its configured model', async () => {
   let request;
