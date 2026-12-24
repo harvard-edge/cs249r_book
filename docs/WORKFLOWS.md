@@ -25,7 +25,6 @@ repository. Ours follow one naming pattern, so each project's jobs sit together:
 | 🔧 Infra · 🧪 Check Workflows | Checks the workflow files themselves |
 | 🔧 Infra · 🔒 Check Dependencies Resolve | Checks that the Python packages we list can be installed together |
 | 💬 SocratiQ · 🔒 Check Bundle Is Current | Checks that the built SocratiQ files were rebuilt after a code change |
-| ⏱️ MLPerf EDU · ✅ Validate (Full Benchmark) | Runs the benchmarks themselves, once a week |
 
 ## Entries GitHub adds
 
