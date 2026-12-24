@@ -137,14 +137,14 @@ def numbers() -> dict:
     # Q1: choose a policy (chapter's DeadlineBoundRepairPolicies spends and pass rates; ASSUMED 60 percent target)
     target = 0.60
     spend = {k: r(getattr(s, f"{k}_cost").to("USD").magnitude, 5) for k in ("a", "b", "c")}
-    pacc = {"a": r(s.a_pass, 3), "b": r(s.b_pass, 3), "c": r(s.c_pass, 3)}
+    pacc = {"a": r(s.a_pass, 3), "b": r(s.b_pass, 4), "c": r(s.c_pass, 3)}
     ceff = {k: spend[k] / pacc[k] for k in spend}
     for k in ceff:
         near(ceff[k], getattr(s, f"{k}_cost_per_pass").to("USD").magnitude, 0.0002)
     assert pacc["a"] < target <= pacc["c"] < pacc["b"] and ceff["c"] < ceff["b"]
     n.update(qtarget=pct(target), qaspend=fx(spend["a"], 5), qbspend=fx(spend["b"], 5), qcspend=fx(spend["c"], 5),
-             qapass=pct(pacc["a"], 0), qbpass=pct(pacc["b"], 1), qcpass=pct(pacc["c"], 0),
-             qbpassfrac=fx(pacc["b"], 3), qapassfrac=fx(pacc["a"], 2), qcpassfrac=fx(pacc["c"], 2),
+             qapass=pct(pacc["a"], 0), qbpass=pct(pacc["b"], 2), qcpass=pct(pacc["c"], 0),
+             qbpassfrac=fx(pacc["b"], 4), qapassfrac=fx(pacc["a"], 2), qcpassfrac=fx(pacc["c"], 2),
              qaeff=fx(ceff["a"], 4), qbeff=fx(ceff["b"], 4), qceff=fx(ceff["c"], 4),
              qcabstain=pct(1 - pacc["c"]), qbovercs=fx(r(ceff["b"], 4) / r(ceff["c"], 4), 1),
              qmaxsec=fx(s.max_c_time.to("s").magnitude, 0))
