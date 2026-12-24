@@ -39,14 +39,17 @@ NON_BOOK = (
     "staffml/", "tinytorch/", "kits/", "labs/", "instructors/", "mlperf-edu/",
     "socratiq/", "courses/", "site/", "mlsysim/docs/", "mlsysim/vscode-ext/",
     "binder/vscode-ext/", "binder/postBuild", "binder/requirements.txt",
-    ".github/",
+    ".github/", "docs/",
     "CONTRIBUTING.md", "CODE_OF_CONDUCT.md", "SECURITY.md", "CITATION.cff",
 )
-# Book inputs inside the trees above (prefixes): the book workflows and their
-# scripts, this module and the badge publisher, and the TinyTorch requirements
+# Book inputs inside the trees above (prefixes): the workflows that build the
+# book and their scripts (book-registry-pins and book-reviewed-figure-assets
+# are small checks that test themselves), this module and the badge publisher, and the TinyTorch requirements
 # the validation job installs for repository-wide pre-commit.
 BOOK_EXCEPTIONS = (
-    ".github/workflows/book-", ".github/scripts/", "tinytorch/requirements.txt",
+    ".github/workflows/book-validate-dev.yml", ".github/workflows/book-build-container.yml",
+    ".github/workflows/book-preview-dev.yml", ".github/workflows/book-publish-live.yml",
+    ".github/scripts/", "tinytorch/requirements.txt",
     "site/scripts/book_scope.py", "site/scripts/test_book_scope.py",
     "site/scripts/update_volume_status.py", "site/scripts/test_volume_status.py",
 )
