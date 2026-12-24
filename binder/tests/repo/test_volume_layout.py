@@ -12,8 +12,8 @@ FRONTMATTER = {"about.qmd", "acknowledgements.qmd", "ai_use.qmd", "author_note.q
                "notation.qmd", "images/svg/chapter_dependency_map.svg", "images/tikz/chapter_dependency_map.tex"}
 BACKMATTER = {"glossary/glossary.qmd", "references.qmd"}
 STYLES = {"dark-mode.scss", "epub.css", "style.scss"}
-# Files outside the shared layout, each used by one volume.
-EXTRA = {"vol4": {"image-sources.yml"}, "vol3": {"SEMINAL_PAPERS_COMPENDIUM.md", "images"}}
+# Files outside the shared layout, used by one volume.
+EXTRA = {"vol4": {"image-sources.yml"}}
 CHAPTER = re.compile(r"(\d\d)_(\w+)")
 
 

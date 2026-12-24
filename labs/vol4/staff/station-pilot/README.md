@@ -1,4 +1,4 @@
-# One-station pilot: bench protocol for Andrea
+# One-station pilot: bench protocol
 
 **Status:** Staff instructions to follow when the kit arrives; no UNO Q/SO-101 integration is claimed to have worked yet. Build **one** station and fill the [work report](report-template.md) after each step. The [feasibility plan](../feasibility-plan.md) connects these tests to the student labs and book principles.
 
@@ -137,7 +137,7 @@ After the matched set, run one trial each for an expired/duplicate proposal, out
 
 ## Step 6: Reproduce as a student would
 
-A second staff member follows only the written instructions, without Andrea's private setup knowledge. Fill the [one-page bench card](bench-card-template.md), then time the full setup, calibration check, episode collection, reset, one baseline trial, one learned disturbed trial, and one refusal test. Count hands-on minutes, queue time, and every intervention by staff. This determines whether a two- or three-student team can finish inside the provisional lab block and how many stations or booking slots are needed. Keep one spare or replay path for other weeks; weeks 6, 10, and 14 still require witnessed physical evidence.
+A second staff member follows only the written instructions, without the station lead's private setup knowledge. Fill the [one-page bench card](bench-card-template.md), then time the full setup, calibration check, episode collection, reset, one baseline trial, one learned disturbed trial, and one refusal test. Count hands-on minutes, queue time, and every intervention by staff. This determines whether a two- or three-student team can finish inside the provisional lab block and how many stations or booking slots are needed. Keep one spare or replay path for other weeks; weeks 6, 10, and 14 still require witnessed physical evidence.
 
 **Save and check:** second-person reproduction log, time per stage, exact station image and files, one-page student bench card, support incidents, and a capacity recommendation. Only then convert the draft lab briefs into runnable student handouts or purchase a class set.
 
