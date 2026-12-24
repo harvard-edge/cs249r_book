@@ -20,16 +20,18 @@ def _eval(tmp_path, body):
 
 def test_a_one_accelerator_plan_says_it_covers_a_forward_pass(tmp_path):
     one = json.loads(_eval(tmp_path, WORKLOAD + HARDWARE % 1).stdout)
-    assert any("one forward pass" in w for w in one["warnings"])
+    assert any("one forward pass" in w and "one token per sample" in w for w in one["warnings"])
     two = json.loads(_eval(tmp_path, WORKLOAD + HARDWARE % 2).stdout)
     assert not any("one forward pass" in w for w in two.get("warnings", []))
 
 
-@pytest.mark.parametrize("body, missing", [(WORKLOAD, "hardware"), (HARDWARE % 1, "workload")])
+@pytest.mark.parametrize("body, missing", [
+    (WORKLOAD, "'hardware'"), (HARDWARE % 1, "'workload'"), ("", "'workload' or 'hardware'"),
+])
 def test_a_plan_with_a_missing_block_names_it(tmp_path, body, missing):
     result = _eval(tmp_path, body)
     assert result.exit_code == 1
-    assert f"no '{missing}' block" in json.loads(result.stdout)["reason"]
+    assert f"no {missing} block" in json.loads(result.stdout)["reason"]
 
 
 def test_a_batch_that_does_not_fit_has_no_token_rate():
