@@ -1,24 +1,16 @@
-"""University affiliations of the repository's GitHub stargazers.
+"""Match the name of a school as people write it to a university.
 
-A stargazer's profile "company" field is free text ("Harvard University",
-"@stanford", "PhD student at IIT Madras"). This module fetches every
-stargazer's company and maps it to a university in the Hipo world university
-list, so build_adopters.py can report where readers study or work.
-
-Only per-school counts leave this module. Logins are used to fetch profiles
-and are never written out.
+Maps free text ("Harvard University", "@stanford", "PhD student at IIT Madras")
+to a school in the Hipo world university list. The course sources and the
+reader list use it to name and place schools.
 """
 
 from __future__ import annotations
 
-import json
 import os
 import re
 import subprocess
 import unicodedata
-import urllib.request
-from collections import Counter
-from concurrent.futures import ThreadPoolExecutor
 
 REPO = os.environ.get("GITHUB_REPOSITORY", "harvard-edge/cs249r_book")
 
@@ -86,6 +78,14 @@ IIT_SHORT = {"iitb": "bombay", "iitd": "delhi", "iitm": "madras", "iitk": "kanpu
 DISPLAY = {
     "ucas.ac.cn": ("University of Chinese Academy of Sciences", "China"),
     "vinuni.edu.vn": ("VinUniversity", "Vietnam"),
+    "pucesi.edu.ec": ("Pontifical Catholic University of Ecuador, Ibarra", "Ecuador"),
+    "uit.edu.vn": ("University of Information Technology, VNU-HCM", "Vietnam"),
+    "tec.ac.cr": ("Costa Rica Institute of Technology", "Costa Rica"),
+    "iiitkottayam.ac.in": ("IIIT Kottayam", "India"),
+    "kart.edu.ua": ("Ukrainian State University of Railway Transport", "Ukraine"),
+    "bitspilani-digital.edu.in": ("BITS Pilani Digital", "India"),
+    "kic.ac.jp": ("Kobe Institute of Computing", "Japan"),
+    "sii.edu.cn": ("Shanghai Innovation Institute", "China"),
     "ethz.ch": ("ETH Zurich", None),
     "polimi.it": ("Politecnico di Milano", None),
     "ucl.ac.uk": ("University College London", None),
@@ -120,10 +120,6 @@ def norm(s: str) -> str:
     return re.sub(r"\s+", " ", s)
 
 
-# --------------------------------------------------------------------------
-# Fetch
-# --------------------------------------------------------------------------
-
 def _token() -> str | None:
     tok = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
     if tok:
@@ -133,58 +129,6 @@ def _token() -> str | None:
                               timeout=10).stdout.strip() or None
     except (OSError, subprocess.TimeoutExpired):
         return None
-
-
-# Why the latest request failed, for the message when a fetch comes back short.
-last_error: list[str] = []
-
-
-def _api(token: str, url: str, body: dict | None = None) -> dict | list | None:
-    req = urllib.request.Request(
-        url, data=json.dumps(body).encode() if body else None,
-        headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
-                 "User-Agent": "mlsysbook-adopters"})
-    for _ in range(3):
-        try:
-            with urllib.request.urlopen(req, timeout=60) as resp:
-                return json.loads(resp.read())
-        except Exception as exc:  # noqa: BLE001 - retried, then treated as a missing page
-            last_error[:] = [str(exc)]
-    return None
-
-
-def fetch_companies(workers: int = 8) -> list[str]:
-    """Company strings of every stargazer that has one."""
-    # The scheduled job's own token gets no stargazers back, so prefer the
-    # personal token the course discovery uses.
-    token = os.environ.get("DISCOVERY_TOKEN") or _token()
-    if not token:
-        raise RuntimeError("no GitHub token (GITHUB_TOKEN or gh auth)")
-    meta = _api(token, f"https://api.github.com/repos/{REPO}") or {}
-    pages = (int(meta.get("stargazers_count", 0)) + 99) // 100
-    if not pages:
-        raise RuntimeError("could not read the stargazer count")
-
-    def page(n: int) -> list[str]:
-        rows = _api(token, f"https://api.github.com/repos/{REPO}/stargazers?per_page=100&page={n}")
-        return [r["login"] for r in rows or []]
-
-    with ThreadPoolExecutor(workers) as ex:
-        logins = list(dict.fromkeys(l for ls in ex.map(page, range(1, pages + 1)) for l in ls))
-
-    def batch(chunk: list[str]) -> list[str]:
-        q = "query{" + " ".join(f'u{i}: user(login:{json.dumps(l)}){{company}}'
-                                for i, l in enumerate(chunk)) + "}"
-        data = (_api(token, "https://api.github.com/graphql", {"query": q}) or {}).get("data") or {}
-        return [v["company"] for v in data.values() if v and v.get("company")]
-
-    chunks = [logins[i:i + 100] for i in range(0, len(logins), 100)]
-    with ThreadPoolExecutor(workers) as ex:
-        companies = [c for cs in ex.map(batch, chunks) for c in cs]
-    if len(logins) < 0.9 * pages * 100 - 100:
-        raise RuntimeError(f"only {len(logins)} stargazers fetched of ~{pages * 100}"
-                           + (f"; last error: {last_error[0]}" if last_error else ""))
-    return companies
 
 
 # --------------------------------------------------------------------------
@@ -263,7 +207,3 @@ class Matcher:
         country = country or u.get("country", "")
         return {"domain": domain, "name": name or u.get("name", domain),
                 "country": COUNTRY.get(country, country)}
-
-
-def count_schools(companies: list[str], matcher: Matcher) -> Counter:
-    return Counter(d for d in (matcher.match(c) for c in companies) if d)
