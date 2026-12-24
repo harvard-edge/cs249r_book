@@ -7,6 +7,7 @@ path, derived from ``engine.solvers.__init__``); kept per-domain so the logic st
 from __future__ import annotations
 
 import math
+import warnings
 from typing import Optional
 
 from ...core._validation import (
@@ -386,7 +387,7 @@ class DistributedModel(ForwardModel):
         Assumptions: homogeneous accelerators, ideal model partitioning, analytic
         collective traffic, and declared overlap/congestion factors. Transformer LoRA
         synchronizes rank-16 adapters on four square projections per layer, as in
-        the gradient-memory model. Attention adapters replicate across EP and
+        the gradient-memory model; other LoRA workloads synchronize 1% of parameters. Attention adapters replicate across EP and
         partition across TP and PP. DP synchronization is outside the pipeline schedule.
         Each TP lane sends full hidden vectors for its EP rank's tokens, with
         one copy per selected expert. Dispatch and return have equal volume.
@@ -394,8 +395,11 @@ class DistributedModel(ForwardModel):
         forward pair. Saved activation memory retains the conservative replica
         batch estimate from ``TrainingMemoryModel``.
         Excludes: measured kernel scheduling, interleaved activation deallocation,
-        and network contention traces. ``topology_override`` is currently accepted
-        but does not alter the calculation. Inspect ``node_profile.feasible``;
+        network contention traces, and point-to-point activation transfers between
+        pipeline stages. ``fabric.bandwidth`` is read as the share of one accelerator;
+        ``node.nics_per_node`` does not divide it, so pass a fabric with the shared
+        bandwidth when accelerators share a NIC.
+        ``topology_override`` is reserved: it warns and does not alter the calculation. Inspect ``node_profile.feasible``;
         a latency returned for spilled state is not an in-HBM deployment claim.
 
         References
@@ -450,12 +454,14 @@ class DistributedModel(ForwardModel):
             )
         dp_size = n_accelerators // parallel_group_size
 
+        if topology_override is not None:
+            warnings.warn("topology_override is reserved and does not change the result.", stacklevel=2)
+
         # 2. Replica Performance (Computation)
         # Global batch is divided by DP size (TP/PP/EP split the model, not the batch).
         # Synchronous DP is gated by the largest local batch when the split is uneven.
         local_batch = math.ceil(batch_size / dp_size)
         if batch_size < dp_size:
-            import warnings
             warnings.warn(
                 f"batch_size ({batch_size}) < dp_size ({dp_size}): "
                 f"some ranks will be idle. Using local_batch=1.",
@@ -550,7 +556,14 @@ class DistributedModel(ForwardModel):
         total_layers = getattr(model, 'layers', None) or pp_size
         n_layers = math.ceil(total_layers / pp_size)
         launches = microbatch_count * gradient_accumulation_steps
-        hidden_dim = getattr(model, 'hidden_dim', 4096) or 4096
+        hidden_dim = getattr(model, 'hidden_dim', None)
+        if hidden_dim is None:
+            if tp_size > 1 or ep_size > 1:
+                warnings.warn(
+                    f"'{model.name}' has no hidden_dim, so its tensor- and expert-parallel communication is priced at zero.",
+                    stacklevel=2,
+                )
+            hidden_dim = 0  # no activation collectives to price
         activation_bytes = local_batch * seq_len * hidden_dim * precision_bytes / (ep_size * launches)
 
         if tp_size > 1:
@@ -570,6 +583,8 @@ class DistributedModel(ForwardModel):
                 tp_bw,
                 tp_lat
             ) * launches * collectives_per_layer * n_layers
+            if not hidden_dim:
+                t_comm_tp = Q_("0 ms")  # nothing to exchange, so no startup cost either
         else:
             t_comm_tp = Q_("0 ms")
 
@@ -578,13 +593,15 @@ class DistributedModel(ForwardModel):
             # Dispatch and return occur once each in forward, backward and any replay.
             top_k = getattr(model, 'active_experts_per_token', 1)
             routing_passes = 3 if activation_recomputation else 2
+            # Imbalance cannot route a token to more experts than the model has.
+            experts_hit = min(top_k * moe_routing_imbalance_factor, getattr(model, 'experts', None) or math.inf)
             exchange = calc_all_to_all_time(
-                message_bytes=activation_bytes * top_k * moe_routing_imbalance_factor,
+                message_bytes=activation_bytes * experts_hit,
                 n_gpus=ep_size,
                 bandwidth_bytes_s=fleet.fabric.bandwidth / fleet.fabric.oversubscription_ratio,
                 latency_s=_inter_node_latency(fleet.fabric)
             )
-            t_comm_ep = exchange * 2 * routing_passes * launches * n_layers
+            t_comm_ep = exchange * 2 * routing_passes * launches * n_layers if hidden_dim else Q_("0 ms")
         else:
             t_comm_ep = Q_("0 ms")
 
@@ -731,6 +748,8 @@ class MoERoutingModel(ForwardModel):
         the declared active count already covers every expert. The parameter
         multiplier is effective active parameters divided by nominal active parameters.
         Assumptions: equal-size routed experts and uniform placement.
+        The batch is split evenly over the EP ranks; latency covers one dispatch
+        of one layer, while the dispatch volume totals the whole group.
         Excludes: per-expert queues, token dropping, capacity-factor admission,
         and measured routing distributions. No fleet means latency is unset,
         not a zero-cost exchange.
@@ -778,7 +797,7 @@ class MoERoutingModel(ForwardModel):
         all_to_all_latency = None
         if fleet is not None and ep_size > 1:
             all_to_all_latency = calc_all_to_all_time(
-                message_bytes=routing_payload_bytes,
+                message_bytes=routing_payload_bytes / ep_size,  # calc_all_to_all_time takes one rank's send buffer
                 n_gpus=ep_size,
                 bandwidth_bytes_s=fleet.fabric.bandwidth / fleet.fabric.oversubscription_ratio,
                 latency_s=_inter_node_latency(fleet.fabric),

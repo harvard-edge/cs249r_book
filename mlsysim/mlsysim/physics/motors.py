@@ -202,6 +202,8 @@ def calc_periodic_burst_peak_rise(power, thermal_resistance, on_time, period, ti
     """
     on = (on_time / time_constant).to("").magnitude
     cyc = (period / time_constant).to("").magnitude
+    if not 0 <= on <= cyc or cyc == 0:
+        raise ValueError(f"on_time must lie in [0, period], got on_time={on_time}, period={period}")
     return (power * thermal_resistance * (1 - math.exp(-on)) / (1 - math.exp(-cyc))).to(ureg.kelvin)
 
 

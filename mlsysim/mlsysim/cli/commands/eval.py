@@ -55,6 +55,12 @@ def evaluate_main(
             # only a workload falls through to the quick single-node path.
             if raw_data and "hardware" in raw_data and "workload" in raw_data:
                 is_cluster_yaml = True
+                given = [flag for name, flag in (
+                    ("hardware", "HARDWARE"), ("batch_size", "--batch-size"),
+                    ("precision", "--precision"), ("efficiency", "--efficiency"),
+                ) if ctx.get_parameter_source(name).name == "COMMANDLINE"]
+                if given:
+                    raise ValueError(f"{', '.join(given)} cannot override a plan file; edit {config_file} instead.")
 
         # Branch 1: Deep Evaluation (YAML / IaC Cluster Plan)
         if is_cluster_yaml:

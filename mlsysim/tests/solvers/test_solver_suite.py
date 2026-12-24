@@ -1309,9 +1309,15 @@ class TestEfficiencyModel:
         assert result_flash.mfu > result_std.mfu
 
     @pytest.mark.parametrize("wtype", ["ffn", "attention", "conv"])
-    @pytest.mark.parametrize("eff", [0.1, 0.5, 1.0, 2.0])
+    def test_efficiency_above_one_raises(self, wtype):
+        """An efficiency above 1 is an input error, not a value to clamp."""
+        with pytest.raises(ValueError, match="efficiency"):
+            EfficiencyModel().solve(Models.Vision.ResNet50, Hardware.Cloud.H100, workload_type=wtype, efficiency=2.0)
+
+    @pytest.mark.parametrize("wtype", ["ffn", "attention", "conv"])
+    @pytest.mark.parametrize("eff", [0.1, 0.5, 1.0])
     def test_mfu_bounded_zero_one(self, wtype, eff):
-        """MFU must be clamped to [0, 1] for all workload types and efficiency levels."""
+        """MFU stays in [0, 1] for all workload types and efficiency levels."""
         solver = EfficiencyModel()
         result = solver.solve(Models.Vision.ResNet50, Hardware.Cloud.H100, workload_type=wtype, efficiency=eff)
         assert 0.0 <= result.mfu <= 1.0
@@ -1894,10 +1900,13 @@ class TestWeightStreamingModel:
         cs3 = Hardware.Cloud.Cerebras_CS3
         kv = model.get_kv_cache_size(2048, 128, 2).to("byte").magnitude
         assert 11 * kv == 10 * cs3.memory.capacity.to("byte").magnitude
-        solve = lambda b: WeightStreamingModel().solve(
-            model, cs3, seq_len=2048, batch_size=b, precision="fp16",
-            efficiency=0.4, compute_precision=cs3.compute.peak_precision,
-        )
+
+        def solve(batch_size):
+            return WeightStreamingModel().solve(
+                model, cs3, seq_len=2048, batch_size=batch_size, precision="fp16",
+                efficiency=0.4, compute_precision=cs3.compute.peak_precision,
+            )
+
         assert solve(128).feasible is True
         assert solve(129).feasible is False
 

@@ -7,6 +7,7 @@ path, derived from ``engine.solvers.__init__``); kept per-domain so the logic st
 from __future__ import annotations
 
 import math
+import warnings
 from typing import Optional
 
 from ..results import (
@@ -51,7 +52,8 @@ class CheckpointModel(ForwardModel):
             Workload whose parameter count sets the checkpoint payload.
         hardware : HardwareNode
             Device with storage bandwidth in bytes/second. Missing or zero storage
-            bandwidth uses the declared fallback in ``engine.calibration``.
+            bandwidth uses the declared fallback in ``engine.calibration``, with
+            a warning and a ``constraint_trace`` entry.
         optimizer : str, optional
             ``"adam"`` and ``"adamw"`` select mixed-precision Adam checkpoint
             bytes; ``"sgd"`` and ``"none"`` (weights only) select the FP32
@@ -107,6 +109,9 @@ class CheckpointModel(ForwardModel):
         """
         from ...physics import calc_checkpoint_size
 
+        validate_count(n_writers, "n_writers")
+        validate_positive(filesystem_limit_gbs, "filesystem_limit_gbs")
+
         # Calculate size based on optimizer states
         # Mixed-precision Adam: 14 bytes/param (FP32 master + FP32 momentum + FP32 variance + FP16 weights)
         # Gradients are ephemeral and not checkpointed.
@@ -127,11 +132,13 @@ class CheckpointModel(ForwardModel):
 
         ckpt_size = calc_checkpoint_size(model.parameters, bytes_per_param=bytes_per_param)
 
-        storage_bw = getattr(hardware.storage, 'bandwidth', Q_(cal.FALLBACK_STORAGE_BANDWIDTH_GB_S, "GB/s")) if hardware.storage else Q_(cal.FALLBACK_STORAGE_BANDWIDTH_GB_S, "GB/s")
-        # Fallback to network or standard disk speed if undefined — a zero
-        # bandwidth would make the write time below divide by zero.
-        if storage_bw.magnitude == 0:
+        trace = None
+        storage_bw = getattr(hardware.storage, "bandwidth", None)
+        if storage_bw is None or storage_bw.magnitude == 0:
             storage_bw = Q_(cal.FALLBACK_STORAGE_BANDWIDTH_GB_S, "GB/s")
+            fallback = f"{hardware.name} declares no storage bandwidth; assuming {storage_bw:~P} per writer."
+            trace = [fallback]
+            warnings.warn(fallback, stacklevel=2)
 
         # Distributed writing: per-writer bandwidth scales linearly until the
         # shared filesystem's aggregate ceiling binds (FSDP-style sharded writes
@@ -144,13 +151,17 @@ class CheckpointModel(ForwardModel):
         # MFU penalty: the fraction of each checkpoint interval the cluster spends
         # blocked on the synchronous write (training stalls while state drains).
         interval_s = Q_(checkpoint_interval_hours, "hour").to("second")
-        if interval_s.magnitude > 0:
+        if interval_s > t_write:
             penalty_pct = (t_write / interval_s).to_base_units().magnitude
         else:
-            # Degenerate zero interval: checkpointing continuously, no useful work.
+            # The next write is due before this one ends: no time is left to train.
             penalty_pct = 1.0
+            trace = (trace or []) + [
+                f"Checkpointing: a {t_write:~.1f} write does not finish within the {interval_s:~.1f} interval."
+            ]
 
         return CheckpointResult(
+            constraint_trace=trace,
             checkpoint_size=ckpt_size.to("GB"),
             write_time_seconds=t_write,
             max_bandwidth_required=storage_bw,
@@ -365,7 +376,11 @@ class TrainingMemoryModel(ForwardModel):
         if pp_size > 1:
             # Pipeline boundary activations: one send + one receive buffer, each
             # holding a microbatch's worth of hidden states at the stage boundary.
+            # Sequence parallelism splits them over the TP ranks, as it does
+            # the stored activations.
             pipeline_buffer = 2 * largest_microbatch * seq_len * (model.hidden_dim or 4096) * precision_bytes
+            if sequence_parallel:
+                pipeline_buffer = pipeline_buffer / tp_size
         communication_buffers = grad_bucket + pipeline_buffer
 
         total_memory = (weights + gradients + optimizer_state + activations + communication_buffers).to("GB")
@@ -524,7 +539,7 @@ class TrainingRunModel(ForwardModel):
     produces = TrainingRunResult
 
     def solve(self, model: Workload, fleet, local_efficiency: float, scaling_efficiency: float,
-              overheads: dict, precision: str = "fp8", tokens: Quantity = None):
+              overheads: dict, precision: str = "fp16", tokens: Quantity = None):
         """Compose compute, scaling, and operational factors into training time.
 
         Parameters

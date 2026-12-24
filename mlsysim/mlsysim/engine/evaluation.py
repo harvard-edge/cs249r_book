@@ -22,6 +22,22 @@ def _distributed_memory_level(profile, capacity) -> EvaluationLevel:
                  "memory_utilization": (footprint / capacity).m_as("")},
     )
 
+def format_metric(k: str, v: Any) -> str:
+    """Attach the units used by the evaluators to human-readable results."""
+    if not isinstance(v, (float, int)):
+        return str(v)
+    if k in {"mfu", "node_mfu", "scaling_efficiency", "memory_utilization"}:
+        return f"{v:.1%}"
+    units = {
+        "latency": " ms", "step_latency": " ms", "comm_overhead": " ms",
+        "throughput": " samples/s", "fleet_throughput": " samples/s",
+        "memory_used_gb": " GB", "memory_capacity_gb": " GB",
+        "capex": " USD", "energy_cost": " USD", "tco_usd": " USD",
+        "carbon_footprint": " t CO₂e",
+    }
+    return f"{v:,.2f}{units.get(k, '')}"
+
+
 class SystemEvaluation(BaseModel):
     """Feasibility, performance, and economics for one modeled configuration.
 
@@ -65,6 +81,8 @@ class SystemEvaluation(BaseModel):
         for idx, (name, level) in enumerate(levels):
             lines.append(f"║ Level {idx+1}: {name} [{level.status}]")
             lines.append(f"║ ↳ {level.summary}")
+            if level is self.performance:
+                lines += [f"║   {k.replace('_', ' ')}: {format_metric(k, v)}" for k, v in level.metrics.items()]
             
             if idx < 2:
                 lines.append(f"╟{'-'*60}╢")
@@ -206,8 +224,10 @@ class SystemEvaluator:
         resolvers = []
         if nodes == 1 or fleet_obj is None:
             resolvers.append(SingleNodeModel())
+            placement = {"hardware": hardware_obj}
         else:
             resolvers.append(DistributedModel())
+            placement = {"fleet": fleet_obj, "tp_size": 1, "pp_size": 1}
 
 
         pipeline = Pipeline(resolvers, name=f"Eval_{scenario_name}")
@@ -215,15 +235,12 @@ class SystemEvaluator:
         # Execute the pipeline
         results = pipeline.run(
             model=model_obj,
-            hardware=hardware_obj,
             batch_size=batch_size,
             precision=precision,
             efficiency=efficiency,
-            fleet=fleet_obj,
-            tp_size=1,
-            pp_size=1,
             seq_len=seq_len,
-            raise_errors=False
+            raise_errors=False,
+            **placement,
         )
 
         # 1. Evaluate Feasibility & Performance

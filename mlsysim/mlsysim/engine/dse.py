@@ -61,6 +61,7 @@ class DSE:
             raise ValueError(f"Invalid objective format: '{objective}'.")
         self.objective = Objective(direction=direction.lower(), metric=metric)
         self.constraints = [Constraint(expression=c) for c in (constraints or [])]
+        self._units: Dict[str, Any] = {}  # metric path -> unit of its first value in a search
 
     def _extract_raw_metric(self, evaluation: Any, metric_path: str) -> Optional[float]:
         """Extract a numeric metric via dotted path, returning None when missing/non-numeric."""
@@ -79,6 +80,9 @@ class DSE:
         if current is None or isinstance(current, bool):
             return None
         try:
+            # Rank 900 ms ahead of 1 s: hold each metric to its first unit.
+            if hasattr(current, "units"):
+                current = current.to(self._units.setdefault(metric_path, current.units))
             val = getattr(current, "magnitude", current)
             if val is None or isinstance(val, bool):
                 return None
@@ -116,7 +120,7 @@ class DSE:
         evaluator_fn : callable
             Function receiving one parameter dictionary and returning a result object or
             dictionary. Objective and constraint paths must resolve to comparable numeric
-            scalars; Pint values are compared by magnitude without unit normalization.
+            scalars; Pint values are converted to the unit of the first candidate.
 
         Returns
         -------
@@ -136,8 +140,9 @@ class DSE:
         The evaluator uses identical metric meaning and units for every candidate. Constraint
         expressions use a three-token metric/operator/numeric-threshold form.
 
-        The method does not provide continuous optimization, automatic unit conversion, uncertainty, and causal
-        interpretation of rankings. Evaluator exceptions skip candidates. Malformed
+        The method does not provide continuous optimization, uncertainty, or causal
+        interpretation of rankings. Evaluator exceptions skip candidates; if no
+        candidate succeeds, the first one is the cause of the ValueError. Malformed
         constraints, unsupported operators, and non-finite thresholds raise ValueError
         before any candidate is evaluated. Supported operators are <, >, <=, >=, and ==.
         An unknown objective or constraint metric path raises ValueError on the first
@@ -175,6 +180,8 @@ class DSE:
         values = list(self.space.parameters.values())
         logger.info("Space size: %d configurations", math.prod(map(len, values)))
 
+        self._units = {}
+        first_error = None
         top_candidates = []
         maximize = self.objective.direction == "maximize"
         for combo in itertools.product(*values):
@@ -188,6 +195,7 @@ class DSE:
 
             except Exception as e:
                 logger.debug(f"Candidate {params} failed evaluation: {e}")
+                first_error = first_error or e
                 continue
 
             raw_obj = self._extract_raw_metric(result, self.objective.metric)
@@ -224,7 +232,7 @@ class DSE:
             del top_candidates[5:]
 
         if not top_candidates:
-            raise ValueError("No valid configurations found in the search space.")
+            raise ValueError("No valid configurations found in the search space.") from first_error
 
         best = top_candidates[0]
 

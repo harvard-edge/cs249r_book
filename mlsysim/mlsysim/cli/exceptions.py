@@ -35,7 +35,7 @@ def error_shield(output_format: str = "text"):
         exit_with_code(ExitCode.SLA_FAIL)
     except ValidationError as e:
         # Format Pydantic errors cleanly
-        msg = "\n".join([f"- {err['msg']} (Input: {err.get('input')})" for err in e.errors()])
+        msg = "\n".join([f"- {'.'.join(map(str, err['loc'])) or 'plan'}: {err['msg']} (Input: {err.get('input')})" for err in e.errors()])
         print_error("Schema Validation Error", msg, output_format=output_format)
         exit_with_code(ExitCode.BAD_INPUT)
     except ValueError as e:

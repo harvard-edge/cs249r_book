@@ -8,10 +8,10 @@ a stiff plate set the peak force of an unbraked impact.
 
 from __future__ import annotations
 
-import math
 
 from mlsysim.core.units import ureg
 from mlsysim.core._validation import validate_nonnegative, validate_positive
+from mlsysim.core._rounding import floor_count
 
 
 def calc_discount_effective_horizon(discount):
@@ -124,6 +124,7 @@ def calc_discount_for_retained_weight(decisions, retained_weight):
 
     Examples
     --------
+    >>> import math
     >>> gamma = calc_discount_for_retained_weight(2, 0.25)
     >>> math.isclose(calc_discounted_weight(gamma, 2), 0.25)
     True
@@ -266,7 +267,7 @@ def calc_max_decoder_evaluations(budget, encode, per_evaluation):
     validate_nonnegative(encode, "encode")
     validate_positive(per_evaluation, "per_evaluation")
     room = ((budget - encode) / per_evaluation).to("").magnitude
-    return max(0, math.floor(room + 1e-12))
+    return max(0, floor_count(room))
 
 
 def calc_series_stiffness(stiffness_a, stiffness_b):
@@ -433,6 +434,7 @@ def calc_penalty_stiffness_from_penetration(effective_mass, contact_velocity, pe
 
     Examples
     --------
+    >>> import math
     >>> m, v, x = 2 * ureg.kilogram, 1 * ureg.meter / ureg.second, 0.1 * ureg.meter
     >>> k = calc_penalty_stiffness_from_penetration(m, v, x)
     >>> math.isclose((k * x**2 / (m * v**2)).m_as(""), 1.0)

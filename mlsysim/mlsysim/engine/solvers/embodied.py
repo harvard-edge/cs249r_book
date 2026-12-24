@@ -544,7 +544,7 @@ class RailHoldUpModel(ForwardModel):
         deceleration : Quantity
             Available braking magnitude in m/s**2; positive.
         jerk : Quantity
-            Positive acceleration slew limit in m/s**3; None uses constant deceleration.
+            Positive acceleration slew limit in m/s**3; required.
         engage : Quantity
             Holding-brake engagement duration in seconds.
         holdup : Quantity

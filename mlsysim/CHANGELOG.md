@@ -51,8 +51,20 @@ Release body. Omit any section that has no entries for a given release.
   TensorCores per TPU v4 chip, compute dies per B200, and the DGX H100 height
   in rack units.
 
+- Corrected from vendor documents: DRIVE Thor memory bandwidth 273 GB/s (was
+  546) and 256 GB storage; HGX H100 EPYC host memory bandwidth 921.6 GB/s for
+  two sockets (was one); Harmonic Drive CSG-17-50 peak torque 44 N·m,
+  CSG-20-100 rated torque 52 N·m, and the CSG input inertias; AK80-9 inertia,
+  resistance, and peak current; Spot mass; Ouster OS1-64 range on a 10% target.
+- Added FP8, INT8, and FP32 rates for MI325X, INT8 for B300 and A100 PCIe, and
+  TF32 for A100 PCIe. These requests used to return the FP16 rate.
+- `Meta_Llama3_16K_H100` uses RoCE, the network Llama 3 405B trained on.
+
 ### Workload & Model Registry
 
+- Stable Diffusion v1.5 costs 677.4 GFLOP per denoising step (was 20), from
+  the 338.7 GMAC U-Net count in arXiv:2305.15798.
+- Diffusion Policy (Push-T) has 278M parameters (was 16M).
 - Added ResNet-50 ImageNet top-1 accuracy (torchvision V1 weights).
 
 ### Python API
@@ -65,16 +77,59 @@ Release body. Omit any section that has no entries for a given release.
 - `Engine.solve` checks an execute-in-place MCU's training state against SRAM;
   LoRA keeps the frozen base weights in flash.
 
+- `Pipeline.run` warns about an input no stage accepts.
+- `NetworkRooflineModel.solve` takes `batch_size` and `seq_len`.
+- `Sourced` values, and the fleets and fabrics that hold them, can be copied
+  and pickled.
+- Functions that need SciPy name the `mlsysim[opt]` extra when it is missing.
+- `import mlsysim` parses its notation files with libyaml when available.
+
+### CLI
+
+- The text scorecard prints latency, throughput, and utilization.
+- `eval` rejects flags that a plan file would override, validation errors name
+  the field, and bracketed names print as written.
+- `zoo` fits an 80-column terminal.
+
 ### Bug Fixes
 
+These corrections change results:
+
+- `ServingCapacityModel` reports a deployment infeasible when one request at
+  `max_seq_len` does not fit on a replica, and rejects an `output_tokens`
+  longer than the request.
+- `BatchingOptimizer` uses the queue convention of `ServingCapacityModel`, so
+  both report one P99. An infeasible search returns an infinite P99, not 0 ms.
+- `CompressionModel` reports quantization speedup as the ratio of the two
+  Roofline times. It ignored the baseline format's compute rate.
+- Diffusion inference reads the weights once per denoising step in `Engine`,
+  `EfficiencyModel`, and `CompressionModel`.
+- `MoERoutingModel` sends one rank's share of the payload, matching
+  `DistributedModel`, which now caps routing imbalance at the expert count.
+- `TensorParallelCommModel` counts four AllReduces per layer in a training
+  step (two forward, two backward) by default; it counted two.
+- `NetworkRooflineModel` compares a whole batch with its gradient exchange.
+  It compared one token, so every fleet came out network-bound.
+- `TrainingMemoryModel` divides the pipeline buffer over the tensor-parallel
+  ranks under sequence parallelism (0.2 to 0.6% of memory in typical layouts).
+- `ReliabilityModel` uses a fleet's declared `mtbf_hours`.
+- `TrainingRunModel` defaults to FP16, like the other solvers (was FP8).
+- `DSE` converts each metric to one unit before ranking.
+- `CheckpointModel` caps the stall at the whole interval.
+- `ThermalBurstModel` reports a zero horizon when the soaked start is already
+  over the limit, and lidar timing rejects rates in rpm or rad/s.
+- Counts that divide exactly no longer round one short or one over.
+- `EconomicsModel` and `CheckpointModel` warn when a price or a storage rate
+  is missing from the registry. Unknown regions, compression methods, and
+  sparsity types raise.
 - `calc_canfd_frame_bits` charges the CRC delimiter, and a stuff bit that
   follows BRS, at the data rate, where ISO 11898-1:2015 sends them. An 8-byte
   frame is 32 nominal plus 115 data bits (was 34 plus 113), 55.0 us at 1/5 Mbps.
 
-### Breaking Changes
+### Deprecations
 
-- `Systems.Fabrics.InfiniBand_GXDR` is now `Systems.Fabrics.InfiniBand_GDR`,
-  the IBTA name for the 1.6 Tb/s generation.
+- `Systems.Fabrics.InfiniBand_GXDR` is now `InfiniBand_GDR`, the IBTA name for
+  the 1.6 Tb/s generation. The old name stays as an alias through 0.3.x.
 
 ## v0.3.3 (2026-12-18)
 

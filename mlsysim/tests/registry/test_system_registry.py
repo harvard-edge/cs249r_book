@@ -124,7 +124,7 @@ def test_nodes_host_platform_specs():
     hgx = Systems.Nodes.HGX_H100_EPYC
     assert hgx.host_cpu == "Dual AMD EPYC 9654"
     assert hgx.host_cpu_cores == 192
-    assert hgx.host_memory_bw.to(GB / second).magnitude == pytest.approx(460.0)
+    assert hgx.host_memory_bw.to(GB / second).magnitude == pytest.approx(2 * 12 * 4.8 * 8)  # sockets x channels x GT/s x bytes
 
     ws = Systems.Nodes.Workstation_M3Max
     assert ws.host_cpu == "Apple M3 Max 16-Core"

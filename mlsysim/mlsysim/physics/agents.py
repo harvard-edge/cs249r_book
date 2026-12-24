@@ -3,7 +3,11 @@
 from __future__ import annotations
 
 import math
-from mlsysim.core._validation import validate_at_least, validate_nonnegative, validate_range
+
+import numpy as np
+
+from mlsysim.core._validation import validate_at_least, validate_count, validate_nonnegative, validate_range
+from mlsysim.core._rounding import floor_count
 
 
 def calc_kv_cache_bytes_per_token(
@@ -133,6 +137,7 @@ def calc_unchecked_success(step_success: float, horizon: float) -> float:
     >>> calc_unchecked_success(0.5, 3) == 0.5 ** 3
     True
     """
+    validate_range(step_success, 0, 1, "step_success")
     return step_success**horizon
 
 
@@ -690,6 +695,10 @@ def calc_pass_at_k_unbiased(samples: int, passing: int, k: int) -> float:
     >>> calc_pass_at_k_unbiased(4, 2, 1) == 0.5
     True
     """
+    if not 0 <= passing <= samples or not 1 <= k <= samples:
+        raise ValueError(
+            f"need 0 <= passing <= samples and 1 <= k <= samples; got samples={samples}, passing={passing}, k={k}"
+        )
     if samples - passing < k:
         return 1.0
     return 1 - _math.comb(samples - passing, k) / _math.comb(samples, k)
@@ -875,9 +884,9 @@ def calc_injection_exposure(payload_fraction: float, reads: float) -> float:
 
     Parameters
     ----------
-    payload_fraction : float
+    payload_fraction : float or array
         Fraction of independently read items carrying a payload, in [0, 1].
-    reads : float
+    reads : float or array
         Nonnegative number of reads; whole counts describe discrete items.
 
     Returns
@@ -904,7 +913,10 @@ def calc_injection_exposure(payload_fraction: float, reads: float) -> float:
     >>> calc_injection_exposure(0.5, 2) == 1 - 0.5 ** 2
     True
     """
-    return 1 - (1 - payload_fraction) ** reads
+    if np.ndim(payload_fraction) or np.ndim(reads):  # curves
+        return 1 - (1 - np.asarray(payload_fraction)) ** np.asarray(reads)
+    # The scalar form keeps a one-in-a-billion rate from vanishing in 1 - q.
+    return calc_independent_success(payload_fraction, reads)
 
 
 def calc_injection_read_budget(payload_fraction: float, target_exposure: float) -> int:
@@ -928,8 +940,7 @@ def calc_injection_read_budget(payload_fraction: float, target_exposure: float) 
 
     Assumptions: Independent identically distributed payload presence on each read.
 
-    Excludes: Correlated exposure, compromise probability, and floating-point errors
-    near integer boundaries.
+    Excludes: Correlated exposure and compromise probability.
 
     References
     ----------
@@ -941,7 +952,9 @@ def calc_injection_read_budget(payload_fraction: float, target_exposure: float) 
     >>> calc_injection_exposure(0.5, n) <= 0.6 < calc_injection_exposure(0.5, n + 1)
     True
     """
-    return _math.floor(_math.log(1 - target_exposure) / _math.log(1 - payload_fraction))
+    # q = 0.1 and target = 0.19 is exactly two reads.
+    reads = _math.log1p(-target_exposure) / _math.log1p(-payload_fraction)
+    return floor_count(reads)
 
 
 # --- The agent harness: admission, fair share, and the budget meter (added 2026-10-20) ---
@@ -1284,8 +1297,11 @@ def calc_pass_pow_k_unbiased(samples: int, passing: int, k: int) -> float:
     >>> calc_pass_pow_k_unbiased(4, 2, 1) == 0.5
     True
     """
-    if passing < k:
-        return 0.0
+    validate_count(samples, "samples")
+    validate_count(passing, "passing", minimum=0)
+    validate_count(k, "k")
+    if passing > samples or k > samples:
+        raise ValueError(f"passing and k cannot exceed samples={samples}, got passing={passing}, k={k}")
     return _math.comb(passing, k) / _math.comb(samples, k)
 
 

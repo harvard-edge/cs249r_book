@@ -6,15 +6,13 @@ path, derived from ``engine.solvers.__init__``); kept per-domain so the logic st
 
 from __future__ import annotations
 
+import warnings
 from typing import Any, Dict, List, Optional
 
 from ..results import (
     CompressionCandidate,
     CompressionResult,
     CompressionSweepResult,
-)
-from ...physics import (
-    calc_bottleneck,
 )
 from ...core.types import Quantity
 from ...core.units import BITS_PER_BYTE, resolve_precision
@@ -118,9 +116,11 @@ class CompressionModel(ForwardModel):
         ``compression_ratio = 1 / (1 - sparsity)`` (capped at 100x at ``sparsity == 1``).
         ``compressed_bytes = original_bytes / compression_ratio``.
 
-        Assumptions: baseline weight-only Roofline regime determines whether quantization
-        speedup follows bandwidth savings (``compression_ratio``) or low-precision Tensor
-        Core peak ratios; structured and 2:4 ``n_m`` pruning convert sparsity into compute
+        Quantization speedup is ``max(F / R_base, n W / BW) / max(F / R_target, n W_compressed / BW)``,
+        with ``n`` weight reads per inference (the denoising steps of a diffusion model, else 1).
+
+        Assumptions: weight-only Roofline times before and after quantization; a format
+        with no registered rate computes at the device's headline rate (INT4 on most devices); structured and 2:4 ``n_m`` pruning convert sparsity into compute
         speedup while unstructured pruning saves storage only. ``estimated_accuracy_delta``
         echoes ``accuracy_delta`` directly unless ``accuracy_curve`` is supplied, in which
         case the curve is taken to describe this model, method, and task (the solver cannot
@@ -144,6 +144,12 @@ class CompressionModel(ForwardModel):
         True
         """
         from ...core._validation import validate_at_least, validate_range
+        for name, value, allowed in (
+            ("method", method, ("quantization", "pruning", "distillation")),
+            ("sparsity_type", sparsity_type, ("unstructured", "structured", "n_m")),
+        ):
+            if value not in allowed:
+                raise ValueError(f"{name} must be one of {', '.join(allowed)}; got {value!r}")
         validate_at_least(target_bitwidth, 1, "target_bitwidth")
         validate_range(sparsity, 0.0, 1.0, "sparsity")
         validate_at_least(scale_bits, 1, "scale_bits")
@@ -162,22 +168,26 @@ class CompressionModel(ForwardModel):
             )
             compression_ratio = baseline_bits / effective_bits
 
+            # Speedup is the ratio of the two weight-only Roofline times, so it
+            # follows bandwidth until the compute ceiling takes over.
             graph = model.lower(baseline_bytes)
-            roofline = calc_bottleneck(
-                graph.total_ops, graph.weight_bytes,
-                hardware.compute.peak_flops, hardware.memory.bandwidth
+            target_key = f"int{target_bitwidth}" if target_bitwidth <= 8 else f"fp{target_bitwidth}"
+
+            def roofline_time(precision_key, weight_bytes):
+                # A format the device does not list computes at its headline rate.
+                try:
+                    with warnings.catch_warnings():
+                        warnings.simplefilter("ignore")
+                        rate = hardware.peak_for_precision(precision_key)
+                except ValueError:
+                    rate = hardware.compute.peak_flops
+                compute = graph.total_ops / rate
+                read = weight_bytes * graph.weight_passes / hardware.memory.bandwidth
+                return max(compute.m_as("second"), read.m_as("second"))
+
+            inference_speedup = roofline_time(baseline_precision, graph.weight_bytes) / roofline_time(
+                target_key, graph.weight_bytes / compression_ratio
             )
-            if roofline["bottleneck"] == "Memory":
-                inference_speedup = compression_ratio
-            else:
-                prec_key = f"int{target_bitwidth}" if target_bitwidth <= 8 else f"fp{target_bitwidth}"
-                if prec_key in hardware.compute.precision_flops:
-                    hw_speedup = (
-                        hardware.compute.precision_flops[prec_key] / hardware.compute.peak_flops
-                    ).to_base_units().magnitude
-                    inference_speedup = min(hw_speedup, compression_ratio)
-                else:
-                    inference_speedup = 1.0
 
         elif method == "pruning":
             compression_ratio = 1.0 / (1.0 - sparsity) if sparsity < 1.0 else 100.0
@@ -190,9 +200,8 @@ class CompressionModel(ForwardModel):
                     inference_speedup = 1.0
             else:
                 inference_speedup = 1.0
-        else:
+        else:  # distillation: the caller supplies the student as its own workload
             compression_ratio = 1.0
-            reported_delta = float(accuracy_delta)
 
         # The trace is set only with a curve, so a result without one is unchanged in every field.
         curve_fields = {}
@@ -246,7 +255,7 @@ class CompressionModel(ForwardModel):
         label : str, optional
             Display name; defaults to a name derived from the compression configuration.
         method : str, optional
-            Compression branch, ``quantization`` or ``pruning``; other names are no-ops.
+            Compression branch, ``quantization``, ``pruning``, or ``distillation`` (a no-op).
         target_bitwidth : int, optional
             Positive target bits per weight for quantization; default eight.
         sparsity : float, optional

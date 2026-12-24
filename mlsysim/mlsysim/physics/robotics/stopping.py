@@ -7,6 +7,7 @@ import math
 from mlsysim.core.units import ureg
 from mlsysim.core._validation import validate_nonnegative, validate_positive
 from .actuation import calc_tripwire_contact_force_accumulation
+from mlsysim.core._rounding import ceil_count
 
 
 def calc_safe_stopping_distance(
@@ -962,7 +963,7 @@ def calc_blend_reserve_use(entry_velocity, deceleration, max_jerk, window, tick)
         a2_stop = u_stop**7 / 7.0 - u_stop**6 / 2.0 + u_stop**5 / 2.0
         x_stop = (v0 * window * u_stop - deceleration * window**2 * a2_stop).to(ureg.meter)
 
-    n = math.ceil((window / tick).to("").magnitude - 1e-9)
+    n = ceil_count((window / tick).to("").magnitude)
     worst = 0.0
     for i in range(n + 1):
         u = min((i * tick / window).to("").magnitude, 1.0)

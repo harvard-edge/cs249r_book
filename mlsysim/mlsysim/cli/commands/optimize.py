@@ -102,7 +102,7 @@ def optimize_batching(
 def optimize_placement(
     ctx: typer.Context,
     config_file: Path = typer.Argument(..., help="Path to the mlsys.yaml configuration file"),
-    carbon_tax: float = typer.Option(100.0, "--carbon-tax", help="Carbon tax penalty in $/ton"),
+    carbon_tax: float = typer.Option(100.0, "--carbon-tax", min=0.0, help="Carbon tax penalty in $/ton"),
     output: Optional[str] = typer.Option(None, "--output", "-o", help=OUTPUT_FORMAT_HELP),
 ):
     """Find the optimal datacenter region to minimize TCO and carbon footprint."""

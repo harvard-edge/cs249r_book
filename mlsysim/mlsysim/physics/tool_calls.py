@@ -10,9 +10,9 @@ own overhead; a shared protocol turns pairwise adapters into one per party.
 The solvers in engine/solvers/tool_calls.py compose these.
 """
 
-import math as _math
 
 from mlsysim.core._validation import validate_positive
+from mlsysim.core._rounding import ceil_count
 
 
 def calc_timeout_probability(request_loss: float, reply_loss: float) -> float:
@@ -123,7 +123,7 @@ def calc_pending_polls(job_duration, poll_interval) -> int:
     validate_positive(job_duration, "job_duration")
     validate_positive(poll_interval, "poll_interval")
     ratio = (job_duration / poll_interval).to("").magnitude
-    return max(0, _math.ceil(ratio - 1e-12) - 1)
+    return max(0, ceil_count(ratio) - 1)
 
 
 def calc_selection_break_even(selection_overhead: float, descriptor_tokens: float) -> float:

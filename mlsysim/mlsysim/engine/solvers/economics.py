@@ -7,6 +7,7 @@ path, derived from ``engine.solvers.__init__``); kept per-domain so the logic st
 from __future__ import annotations
 
 import math
+import warnings
 from typing import Any, List, Optional
 
 from ..results import (
@@ -250,7 +251,8 @@ class EconomicsModel(ForwardModel):
         duration_days : float
             Operation duration in days.
         kwh_price : float, optional
-            Price of electricity per kWh.
+            Price of electricity per facility kWh, in USD; None uses the registry's
+            single default price for every region.
         datacenter : Datacenter, optional
             A specific datacenter profile.
         grid : GridProfile, optional
@@ -277,7 +279,7 @@ class EconomicsModel(ForwardModel):
         -----
         Equation: TCO = amortized CapEx + energy OpEx + maintenance. Period CapEx = unit_cost * accelerator_count * infrastructure_multiplier * duration_days / (365 * amortization_years). Maintenance uses full CapEx; energy uses SustainabilityModel.
 
-        Assumptions: Constant prices and straight-line amortization over a positive horizon; missing accelerator price is treated as zero and must be supplied for procurement use.
+        Assumptions: Constant prices and straight-line amortization over a positive horizon; missing accelerator price is treated as zero, with a warning and a constraint_trace entry.
         Excludes: Financing, resale, tax, demand charges, and measured fleet billing.
 
         References
@@ -302,23 +304,24 @@ class EconomicsModel(ForwardModel):
 
         price = kwh_price
         if price is None:
-            # Electricity price resolution chain: explicit argument > grid >
-            # datacenter > fleet's own datacenter/region > registry default.
-            # Mirrors how the energy model resolved its grid, so price and
-            # carbon come from the same place when possible.
-            target = grid or datacenter or fleet.datacenter or fleet.region
-            price = getattr(target, "kwh_price", None)
-            if price is None:
-                price = Infrastructure.Pricing.Cloud.ElectricityPerKwh.rate.to("USD/kWh").magnitude
+            # Grid and datacenter profiles carry no electricity price, so every
+            # region is billed the registry default unless the caller sets one.
+            price = Infrastructure.Pricing.Cloud.ElectricityPerKwh.rate.to("USD/kWh").magnitude
         price_val = price.to("USD/kWh").magnitude if hasattr(price, "to") else float(price)
 
         opex_energy = energy_result.total_energy_kwh.to("kWh").magnitude * price_val
 
+        trace = None
         unit_cost = fleet.node.accelerator.unit_cost
         if unit_cost is None:
             # Unknown hardware price should not silently inherit an H100 cost.
             # Registries with sourced pricing populate unit_cost explicitly.
             unit_cost = Q_("0 USD")
+            missing_price = (
+                f"CapEx and maintenance excluded: {fleet.node.accelerator.name} has no unit_cost in the registry."
+            )
+            trace = [missing_price]
+            warnings.warn(f"{missing_price} Set unit_cost to compare its TCO with priced hardware.", stacklevel=2)
         total_capex_hardware = unit_cost.to("USD").magnitude * fleet.total_accelerators
         # Apply infrastructure multiplier for networking, cooling, facility, staff costs
         # Default 1.0 (hardware only). Set 2.0-2.5x for full datacenter TCO.
@@ -334,6 +337,7 @@ class EconomicsModel(ForwardModel):
 
         # Compose economics + sustainability into single result
         return EconomicsResult(
+            constraint_trace=trace,
             capex_usd=capex_for_period,
             opex_energy_usd=opex_energy,
             opex_maintenance_usd=opex_maintenance,
@@ -484,9 +488,9 @@ class PlacementOptimizer(BaseOptimizer):
 
     Sweeps a list of grid regions, runs ``EconomicsModel`` for each, and
     ranks them by the combined objective
-    ``TCO_usd + carbon_tons * carbon_tax_per_ton``. This makes the
-    carbon/cost trade-off explicit: a cheap-but-dirty grid can lose to a
-    pricier low-carbon one once carbon is priced in.
+    ``TCO_usd + carbon_tons * carbon_tax_per_ton``. Every region pays the
+    same electricity price, so regions differ in PUE (energy billed) and in
+    carbon intensity (tax), not in the local cost of power.
     """
 
     requires = ("fleet", "duration_days")
@@ -509,8 +513,8 @@ class PlacementOptimizer(BaseOptimizer):
         duration_days : float
             Operation duration in days.
         regions : List[str]
-            Candidate grid names looked up on ``Infrastructure.Grids``;
-            unknown names are skipped silently.
+            Candidate grid names looked up on ``Infrastructure.Grids``; an
+            unknown name raises ValueError.
         carbon_tax_per_ton : float
             Carbon price in USD per metric ton CO2e (default 100, a common
             mid-range social-cost-of-carbon teaching value).
@@ -526,9 +530,9 @@ class PlacementOptimizer(BaseOptimizer):
 
         Notes
         -----
-        Equation: objective = TCO_USD + carbon_kg / 1000 * carbon_tax_per_ton. Evaluate EconomicsModel independently for each recognized candidate and return the minimum.
+        Equation: objective = TCO_USD + carbon_kg / 1000 * carbon_tax_per_ton. Evaluate EconomicsModel independently for each candidate and return the minimum.
 
-        Assumptions: Identical fleet, duration, and MFU across candidates; at least one region must resolve. The candidate list defines the search space.
+        Assumptions: Identical fleet, duration, and MFU across candidates. The candidate list defines the search space.
         Excludes: Network latency, data sovereignty, capacity availability, and provisioning constraints.
 
         References
@@ -554,14 +558,13 @@ class PlacementOptimizer(BaseOptimizer):
 
         for region_name in regions:
             grid = getattr(Infrastructure.Grids, region_name, None)
-            if not grid:
-                continue
+            if grid is None:
+                raise ValueError(f"Unknown region {region_name!r}: not in Infrastructure.Grids.")
 
             res = econ_model.solve(fleet, duration_days=duration_days, grid=grid, mfu=mfu)
 
             # Objective: TCO + Carbon Tax. Pricing carbon converts the
-            # environmental externality into the same currency as TCO, so a
-            # cheap-but-dirty grid can lose to a pricier low-carbon one.
+            # environmental externality into the same currency as TCO.
             carbon_tons = res.carbon_footprint_kg / 1000.0  # kg -> metric tons
             total_cost = res.tco_usd + (carbon_tons * carbon_tax_per_ton)
 

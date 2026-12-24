@@ -8,6 +8,7 @@ import numpy as np
 from mlsysim.core.types import require_dimensionality
 from mlsysim.core.units import ureg
 from mlsysim.core._validation import validate_at_least, validate_count, validate_nonnegative, validate_positive, validate_range
+from mlsysim.core._rounding import ceil_count
 
 
 CANFD_DATA_FIELD_SIZES = (0, 1, 2, 3, 4, 5, 6, 7, 8, 12, 16, 20, 24, 32, 48, 64)
@@ -186,7 +187,7 @@ def calc_chunk_renewal_schedule(
         raise ValueError(f"inference latency {t_infer:~P} does not finish within the {period:~P} renewal period")
 
     open_loop = (period + t_infer).to(ureg.millisecond)
-    h_min = math.ceil((open_loop / step).to("dimensionless").magnitude - 1e-12)
+    h_min = ceil_count((open_loop / step).to("dimensionless").magnitude)
     if chunk_horizon < h_min:
         raise ValueError(f"chunk horizon {chunk_horizon} is shorter than the {h_min} setpoints one renewal needs")
     span = (chunk_horizon * step).to(ureg.millisecond)
@@ -731,6 +732,7 @@ def calc_ethercat_cycle_time(
     """
     validate_at_least(num_axes, 1, "num_axes")
     validate_at_least(bytes_per_axis, 1, "bytes_per_axis")
+    validate_nonnegative(header_bytes, "header_bytes")
 
     baud = (100.0 * (ureg.megabit / ureg.second)) if baud_rate is None else baud_rate
     t_hop = (0.6 * ureg.microsecond) if hop_delay is None else hop_delay

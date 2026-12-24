@@ -28,7 +28,7 @@ class BaseResolver(ABC):
     def schema(cls) -> dict:
         """Return a machine-readable summary of this resolver's interface.
 
-        Used by the CLI (``mlsysim solvers``) and notebooks to introspect a
+        Used by notebooks to introspect a
         resolver without instantiating it.
 
         Returns

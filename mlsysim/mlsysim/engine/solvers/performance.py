@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import math
 from numbers import Real
+from typing import Optional
 
 from .. import calibration as cal
 from ..engine import Engine, PerformanceProfile
@@ -21,7 +22,7 @@ from ..results import (
 )
 from ...core.units import ureg, Q_, resolve_precision
 from ...core.types import Quantity
-from ...core._validation import validate_positive, validate_range
+from ...core._validation import validate_count, validate_positive, validate_range
 from ...models.types import Workload
 from ...hardware.types import HardwareNode
 from ...systems.types import Fleet
@@ -181,7 +182,8 @@ class NetworkRooflineModel(ForwardModel):
     produces = PerformanceProfile  # Reusing PerformanceProfile for consistency
 
     def solve(
-        self, model: Workload, fleet: Fleet, precision: str = "fp16", efficiency: float = 0.5
+        self, model: Workload, fleet: Fleet, precision: str = "fp16", efficiency: float = 0.5,
+        batch_size: Optional[int] = None, seq_len: int = 2048,
     ) -> PerformanceProfile:
         """Solve for the fleet-scale performance bound (network roofline).
 
@@ -191,12 +193,14 @@ class NetworkRooflineModel(ForwardModel):
         model). The conventions used:
 
         - communication intensity ``CI = training_ops / sync_bytes``
-          [FLOP/byte], with ``training_ops = 6 * P`` FLOPs per sample
-          (Kaplan/Chinchilla forward+backward convention) and
-          ``sync_bytes = 2 * P * bytes_per_param`` (ring all-reduce moves
-          roughly 2x the gradient volume);
-        - network ridge ``= fleet_peak_FLOPS / bisection_BW`` [FLOP/byte],
-          the CI above which the fleet is compute-bound.
+          [FLOP/byte], with ``training_ops = 6 * P`` FLOPs per token
+          (Kaplan/Chinchilla forward+backward convention) over the global
+          batch and ``sync_bytes = 2 * (N-1)/N * P * bytes_per_param``, the
+          bytes each of N ranks sends in a ring AllReduce;
+        - network ridge ``= fleet_peak_FLOPS / port_BW`` [FLOP/byte], where
+          ``port_BW`` is one accelerator's fabric bandwidth after
+          oversubscription. At ``efficiency = 1`` the fleet is compute-bound
+          above this CI.
 
         Parameters
         ----------
@@ -209,6 +213,10 @@ class NetworkRooflineModel(ForwardModel):
             Numerical precision; sets bytes per parameter and the FLOPS entry.
         efficiency : float
             Software efficiency factor in (0, 1] applied to fleet peak FLOPS.
+        batch_size : int, optional
+            Sequences per step across the fleet; None uses one per accelerator.
+        seq_len : int
+            Tokens per sequence (default 2048, as in DistributedModel).
 
         Returns
         -------
@@ -220,13 +228,14 @@ class NetworkRooflineModel(ForwardModel):
 
         Notes
         -----
-        Equation: T = max(6P / (eta * fleet_peak), ``2P*b`` / bisection_BW),
-        where P is parameter count and b is bytes per gradient element.
-        CI = 6P / ``(2P*b)``; the reported ridge uses fleet peak without eta.
+        Equation: T = max(``6P*B*S`` / (eta * fleet_peak), ``2(N-1)/N * P*b`` / port_BW),
+        where P is parameter count, B sequences per step, S tokens per sequence,
+        N accelerators, and b bytes per gradient element. The reported ridge
+        uses fleet peak without eta.
 
-        Assumptions: one normalized training sample, uniform data-parallel
-        replicas, and ideal overlap between the two independent ceilings.
-        Excludes: batch/sequence scaling, ring startup latency, optimizer state,
+        Assumptions: a dense token model, uniform data-parallel replicas, a flat
+        ring over the fabric, and ideal overlap between the two ceilings.
+        Excludes: faster links inside a node, ring startup latency, optimizer state,
         capacity checks, and pipeline bubbles. ``feasible=True`` does not check
         whether training state fits; the stored footprint is sync traffic.
 
@@ -235,7 +244,7 @@ class NetworkRooflineModel(ForwardModel):
         Williams, Waterman, and Patterson (2009), "Roofline."
         https://doi.org/10.1145/1498765.1498785 (bibliography key: williams2009).
         Derivation: replace memory traffic and its rate by gradient traffic and
-        fabric bisection rate; the ``2P*b`` traffic is an approximate ring volume.
+        per-accelerator fabric bandwidth; ring traffic follows Patarasuk and Yuan (2009).
 
         Examples
         --------
@@ -251,39 +260,29 @@ class NetworkRooflineModel(ForwardModel):
         if model.parameters is None:
             raise ValueError("NetworkRooflineModel requires a workload with a parameter count.")
 
-        # 1. Supply (Fleet Capacity)
-        total_flops = (
-            fleet.node.accelerator.peak_for_precision(precision)
-            * fleet.total_accelerators
-        ).to("TFLOPs/s")
-        # Bisection Bandwidth (total data movement capacity per step)
-        bisection_bw = (fleet.fabric.bandwidth / fleet.fabric.oversubscription_ratio).to("GB/s")
+        # 1. Supply: fleet compute, and the fabric bandwidth of one accelerator
+        n_devices = fleet.total_accelerators
+        total_flops = (fleet.node.accelerator.peak_for_precision(precision) * n_devices).to("TFLOPs/s")
+        port_bw = (fleet.fabric.bandwidth / fleet.fabric.oversubscription_ratio).to("GB/s")
 
-        # 2. Demand (Workload Characteristics)
-        # For training, total ops = 6 * parameters * dataset_size_per_step
-        # To normalize per-step, we use 1 sample.
-        # But CI is better defined as Total Ops / Total Sync Bytes.
-        # For Data Parallel sync: Bytes = 2 * Parameters * Precision_Bytes
+        # 2. Demand: 6P FLOPs per token over the global batch, and the bytes each
+        # rank moves in a ring AllReduce of its gradients (zero on one device).
+        if batch_size is None:
+            batch_size = n_devices
+        validate_count(batch_size, "batch_size")
+        validate_count(seq_len, "seq_len")
         precision, prec_bytes = resolve_precision(precision)
-        sync_bytes = (2 * model.parameters.to(ureg.count).magnitude * prec_bytes.to(ureg.byte).magnitude) * ureg.byte
+        n_params = model.parameters.to(ureg.count).magnitude
+        training_ops = 6 * n_params * batch_size * seq_len * ureg.flop
+        sync_bytes = 2 * (n_devices - 1) / n_devices * n_params * prec_bytes.to(ureg.byte)
+        ci_value = training_ops.magnitude / sync_bytes.magnitude if n_devices > 1 else math.inf
+        ci = Q_(ci_value, "flop/byte")
+        network_ridge = (total_flops / port_bw.to("byte/s")).to("flop/byte")
 
-        # Total OPS for one training step (approx 6 * P FLOPs per sample)
-        # We assume CI is independent of batch size for basic All-Reduce sync.
-        training_ops = (6 * model.parameters.to(ureg.count).magnitude) * ureg.flop
-
-        # CI = FLOPs / Byte
-        ci = (training_ops / sync_bytes).to("flop/byte")
-
-        # 3. Physics (The Ridge)
-        # Ridge = Peak_FLOPs / Bisection_BW
-        # Convert BW to Byte/s for units to cancel to FLOP/Byte
-        network_ridge = (total_flops / bisection_bw.to("byte/s")).to("flop/byte")
-
-        # 4. Results. Treat this as a one-step training lower-bound model:
-        # compute and network are independent ceilings; the slower one binds.
+        # 3. Compute and network are independent ceilings; the slower one binds.
         effective_flops = total_flops * efficiency
         compute_time = (training_ops / effective_flops).to("ms")
-        network_time = (sync_bytes / bisection_bw).to("ms")
+        network_time = (sync_bytes / port_bw).to("ms")
         is_network_bound = network_time > compute_time
         latency = max(compute_time.to("ms").magnitude, network_time.to("ms").magnitude) * ureg.ms
 
@@ -307,7 +306,7 @@ class NetworkRooflineModel(ForwardModel):
             energy=Q_(float("nan"), "joule"),
             memory_footprint=sync_bytes,
             peak_flops_actual=effective_flops,
-            peak_bw_actual=bisection_bw,
+            peak_bw_actual=port_bw,
             mfu=mfu,
             hfu=hfu,
             feasible=True,
@@ -380,7 +379,7 @@ class EfficiencyModel(ForwardModel):
 
         Notes
         -----
-        Equation: with ``eta_comp = clamp(efficiency, 0, 1)`` and peak ridge
+        Equation: with ``eta_comp = efficiency`` and peak ridge
         point ``I_peak = F_peak / BW_HBM``, ``mfu = min(eta_comp, I_kernel / I_peak)``,
         ``occupancy_loss = 1 - eta_comp``, and ``memory_stall = eta_comp - mfu``.
         Kernel arithmetic intensity ``I_kernel`` at byte width ``b`` is:
@@ -426,7 +425,8 @@ class EfficiencyModel(ForwardModel):
         bw_bytes_s = hardware.memory.bandwidth.to("byte/second").magnitude
         peak_flops_s = peak_flops.to("flop/second").magnitude
 
-        eta_comp = max(0.0, min(float(efficiency), 1.0))
+        validate_range(efficiency, 0.0, 1.0, "efficiency")
+        eta_comp = float(efficiency)
 
         h_dim = getattr(model, "hidden_dim", None) or 4096
         n_heads = getattr(model, "heads", None) or 32
@@ -453,7 +453,7 @@ class EfficiencyModel(ForwardModel):
         else:
             graph = model.lower(bpp_qty)
             act_bytes = model.activation_traffic_bytes(bpp_qty) * batch_size
-            total_bytes = (graph.weight_bytes + act_bytes).to("byte").magnitude
+            total_bytes = (graph.weight_bytes * graph.weight_passes + act_bytes).to("byte").magnitude
             total_flops = (graph.total_ops * batch_size).to("flop").magnitude
             kernel_intensity = (total_flops / total_bytes) if total_bytes > 0 else 0.0
 

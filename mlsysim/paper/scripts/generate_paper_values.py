@@ -581,7 +581,7 @@ def section_anchors(V: Values) -> None:
     V.num("AnchorThreeBatch", ps.A3_CONFIG["batch_size"], "paper_scenarios.A3_CONFIG (sequences per step)")
     V.num("AnchorThreeMicrobatches", ps.A3_CONFIG["microbatch_count"], "paper_scenarios.A3_CONFIG")
     V.num("AnchorThreeVstages", ps.A3_V_STAGES, "paper_scenarios.A3_V_STAGES")
-    V.num("AnchorThreeFabricGbps", fleet.fabric.bandwidth.m_as(Gbps), "Systems.Fabrics.InfiniBand_NDR.bandwidth")
+    V.num("AnchorThreeFabricGbps", fleet.fabric.bandwidth.m_as(Gbps), "Systems.Fabrics.RoCE_400G.bandwidth")
     V.num("AnchorThreeOverlap", ps.A3_CONFIG["overlap_efficiency"], "paper_scenarios.A3_CONFIG", nd=2)
     V.num("AnchorThreeEta", ps.A3_ETA, "paper_scenarios.A3_ETA", nd=2)
     V.pct("AnchorThreeScalingEffPct", d.scaling_efficiency, src + ".scaling_efficiency")

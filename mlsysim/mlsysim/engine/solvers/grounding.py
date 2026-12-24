@@ -27,6 +27,7 @@ from ...physics.robotics import calc_linear_invalidation_horizon, calc_tracked_e
 from ...physics.robotics.stopping import calc_safe_stopping_distance
 from ...physics.statistics import calc_chi_square_quantile, calc_split_conformal_rank
 from .base import ForwardModel
+from mlsysim.core._rounding import rounding_error
 
 _MM, _MS = ureg.millimeter, ureg.millisecond
 
@@ -461,7 +462,8 @@ class ReferentSetModel(ForwardModel):
         total = sum(scores)
         p = [s / total for s in scores]
         threshold = 1 - threshold_score
-        size = sum(x >= threshold for x in p)
+        # A calibration score is itself a candidate threshold, so exact ties occur.
+        size = sum(1 - x <= threshold_score + rounding_error(1.0) for x in p)
         return ReferentSetResult(
             normalized=p,
             entropy=0.0 - sum(x * math.log(x) for x in p if x > 0),

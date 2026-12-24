@@ -15,6 +15,8 @@ from numbers import Integral
 from sys import float_info
 
 
+from mlsysim.core._optional import import_scipy
+
 def calc_partition_elapsed(workers: int, parallel_fraction: float, overhead_per_extra_worker: float) -> float:
     """Estimate partition elapsed time relative to serial execution.
 
@@ -529,7 +531,7 @@ def calc_beta_tail(mean: float, correlation: float, threshold: float) -> float:
     >>> round(calc_beta_tail(0.5, 0.5, 0.5), 6)
     0.5
     """
-    from scipy.special import betaincc
+    betaincc = import_scipy("special").betaincc
 
     a, b = calc_beta_mixture_shape(mean, correlation)
     if not 0 <= threshold <= 1:

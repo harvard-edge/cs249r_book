@@ -44,6 +44,7 @@ from ...physics.robotics.stopping import (
     calc_smoothstep_braking_blend,
 )
 from .base import ForwardModel
+from mlsysim.core._rounding import ceil_count
 
 _MS = ureg.millisecond
 _MM = ureg.millimeter
@@ -1138,7 +1139,7 @@ class BrakingBlendModel(ForwardModel):
         """
         m, s = ureg.meter, ureg.second
         window = calc_smoothstep_blend_window(deceleration, jerk).to(s)
-        n = math.ceil((window / tick).to("").magnitude - 1e-9)
+        n = ceil_count((window / tick).to("").magnitude)
         blend = calc_smoothstep_braking_blend(speed, deceleration, window)
         v1 = blend["exit_speed"]
         after = (v1 ** 2 / (2 * deceleration)).to(m)
@@ -1156,7 +1157,7 @@ class BrakingBlendModel(ForwardModel):
         )
         if torque_change is not None and torque_rate_limit is not None:
             arm = calc_smoothstep_blend_window(torque_change, torque_rate_limit).to(_MS)
-            k = math.ceil((arm / tick).to("").magnitude - 1e-9)
+            k = ceil_count((arm / tick).to("").magnitude)
             out.update(torque_change=torque_change, torque_rate_limit=torque_rate_limit,
                        arm_window=arm, arm_window_ticks=k, arm_window_budget=(k * tick).to(_MS))
         return BrakingBlendResult(**out)

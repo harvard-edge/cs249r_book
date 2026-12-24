@@ -4,6 +4,7 @@ Public compatibility imports remain in ``mlsysim.engine.scenario_types``.
 """
 
 from __future__ import annotations
+import warnings
 from pydantic import BaseModel, ConfigDict, Field
 
 
@@ -285,9 +286,14 @@ class Scenario(BaseScenario):
 
         # EconomicsModel internally delegates to SustainabilityModel and merges
         # its results, so we only need one call (avoids computing energy twice).
-        econ = EconomicsModel().solve(sim_fleet, duration_days=365)
+        with warnings.catch_warnings():
+            # A missing price is reported in the summary below.
+            warnings.simplefilter("ignore", UserWarning)
+            econ = EconomicsModel().solve(sim_fleet, duration_days=365)
 
         m_summary = f"Annual Carbon: {econ.carbon_footprint_kg:.1f} kg | TCO: ${econ.tco_usd:,.0f}"
+        if econ.constraint_trace:
+            m_summary += f" ({econ.constraint_trace[0]})"
         l3 = EvaluationLevel(
             level_name="Macro",
             status="PASS",

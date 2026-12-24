@@ -19,7 +19,7 @@ class Quadrupeds(Registry):
     Spot = EmbodiedPlatform(
         name="Boston Dynamics Spot",
         archetype="Class 1: Mobility",
-        mass=32.7 * ureg.kg,
+        mass=32.5 * ureg.kg,
         payload_capacity=14.0 * ureg.kg,
         max_velocity=1.6 * (ureg.meter / ureg.second),
         max_acceleration=2.0 * (ureg.meter / ureg.second**2),

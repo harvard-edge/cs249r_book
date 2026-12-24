@@ -379,7 +379,7 @@ BOSTON_DYNAMICS_SPOT = _est(
         "payload. The SDK table and the Spot + Spot Arm Information for Use v1.0 "
         "list net weight 32.5 kg; the current product page "
         "(bostondynamics.com/products/spot) lists 33.8 kg with battery. The "
-        "stored 32.7 kg matches neither. Unsourced MLSysIM estimates: 1000 Hz "
+        "registry stores 32.5 kg. Unsourced MLSysIM estimates: 1000 Hz "
         "control_frequency, 2.0 m/s^2 max_acceleration, and 400 W nominal_power "
         "(the SDK lists 400 W charger power and a 605 Wh battery with 90 minute "
         "typical runtime, about 400 W average draw, but no power rating). The "
@@ -790,7 +790,7 @@ SONY_IMX296 = _ds(
     "Sony IMX296LLR/LQR Diagonal 6.3 mm (Type 1/2.9) 1.58MP Global Shutter CMOS Sensor",
     "https://www.sony-semicon.com",
     verified="2026-09-18",
-    notes="Global shutter CMOS sensor with 1440x1080 resolution, sub-10ms latency profile for robotics.",
+    notes="Global shutter CMOS sensor with 1440x1080 resolution, 60.3 frames/s maximum on one CSI-2 lane. Sony's flyer states no readout time; nominal_latency is an MLSysIM estimate.",
 )
 
 INTEL_REALSENSE_D435I = _ds(
@@ -859,28 +859,20 @@ KEYENCE_SZ_V32 = _ds(
     ),
 )
 
-HARMONIC_DRIVE_CSG = _ds(
-    "prov:harmonic-drive-csg",
-    "Harmonic Drive CSG-25-50-2UH product performance data",
-    "https://www.harmonicdrive.net/products/gear-units/gear-units/csg-2uh/csg-25-50-2uh",
-    verified="2026-09-20",
-    notes="Specific 50:1 gear unit: 51 N m L10 rated torque, 72 N m average limit, 127 N m repeated peak, and 242 N m momentary peak. Registry rotor inertia and electrical fields are teaching assumptions, not product specifications.",
-)
-
 UNITREE_M107_MOTOR = _ds(
     "prov:unitree-m107-motor",
     "Unitree M107 High Torque Joint Motor Technical Specifications",
     "https://www.unitree.com",
     verified="2026-09-18",
-    notes="Planetary/QDD joint motor providing 360 N*m peak torque used in humanoid hip and knee joints.",
+    notes="Planetary/QDD joint motor providing 360 N*m peak torque used in humanoid hip and knee joints; 1.9 kg. Rated torque, gear ratio, inertia, resistance, and current are MLSysIM estimates.",
 )
 
 TMOTOR_AK80_9 = _ds(
     "prov:tmotor-ak80-9",
     "T-Motor AK80-9 Dynamic Actuator Specifications",
-    "https://store.tmotor.com",
-    verified="2026-09-18",
-    notes="9:1 planetary quasi-direct-drive actuator for dynamic legged robotics.",
+    "https://www.cubemars.com/goods.php?id=982",
+    verified="2026-12-24",
+    notes="Product page: 9 N m rated, 18 N m peak, 22.3 A peak, 170 mOhm phase to phase, 485 g. 9:1 planetary quasi-direct-drive actuator for dynamic legged robotics.",
 )
 
 DYNAMIXEL_XM430 = _ds(
@@ -1222,11 +1214,11 @@ FLEET_EVOLUTION_HEURISTIC = Provenance(
     verified="2026-06-06",
 )
 
-CRITICAL_BATCH_SIZE_ESTIMATES = _lit(
+CRITICAL_BATCH_SIZE_ESTIMATES = _est(
     "prov:mccandlish-critical-batch-2018",
     "McCandlish et al. (2018), An Empirical Model of Large-Batch Training",
     url="https://arxiv.org/abs/1812.06162",
-    notes="Order-of-magnitude critical batch size anchors; model-specific entries are rounded for analytical examples.",
+    notes="Order-of-magnitude critical batch size anchors; the BERT, GPT-3, and default entries are MLSysIM estimates for analytical examples, not values from the paper.",
 )
 
 
@@ -1322,7 +1314,7 @@ HGX_H100_EPYC_SYSTEM_SPEC = _ds(
     notes=(
         "High-density agent evaluation node: 8x H100 80GB SXM5 GPUs, Dual AMD EPYC 9654 "
         "processors (192 physical Zen 4 cores / 384 threads total), 1.5 TB DDR5-4800 RAM "
-        "across 24 memory channels (460 GB/s sustained read bandwidth), PCIe Gen5 NVMe arrays."
+        "across 24 memory channels (921.6 GB/s peak, both sockets), PCIe Gen5 NVMe arrays."
     ),
 )
 
@@ -1450,7 +1442,7 @@ SWITCH_OPTICS_REFERENCE = _conv(
 NVIDIA_QUANTUM2_QM97XX_SWITCH = _ds(
     "prov:nvidia-quantum2-qm97xx-switch",
     "NVIDIA QM97XX 1U NDR 400Gbps InfiniBand Switch Systems User Manual",
-    "https://docs.nvidia.com/networking/display/qm97x0um/introduction",
+    "https://networking-docs.nvidia.com/qm97x0hw/introduction",
     verified="2026-06-01",
     notes="QM9700/QM9701/QM9790-class switches: 64 NDR 400 Gb/s ports and 51.2 Tb/s aggregate bidirectional throughput.",
 )
@@ -1880,7 +1872,7 @@ TQ_ROBODRIVE_ILM = _ds(
 
 HARMONIC_DRIVE_CSG_2UH_ENGINEERING = _ds(
     "prov:harmonic-drive-csg-2uh-engineering-data",
-    "Harmonic Drive AG, Engineering Data CSG-2UH Units (1019642, 12/2014), Table 10.2",
+    "Harmonic Drive AG, Engineering Data CSG-2UH Units (1019642, 12/2014), Tables 10.1 and 10.2",
     "https://innodrive.ru/upload/iblock/387/pv21y3bafuu4i675xna8v70s8naalpa2.pdf",
     verified="2026-09-28",
     notes=(
@@ -1888,7 +1880,10 @@ HARMONIC_DRIVE_CSG_2UH_ENGINEERING = _ds(
         "ratings match harmonicdrive.net's CSG-25-50-2UH product page. "
         "CSG-25-2UH, ratio 50: repeatable peak torque 127 N m, average torque 72 N m, "
         "rated torque 51 N m, momentary peak 242 N m; moment of inertia at the input "
-        "0.413e-4 kg m^2; 1.5 kg. Efficiency varies with load, speed, and temperature "
+        "0.413e-4 kg m^2; 1.5 kg. CSG-17-2UH, ratio 50: 44 N m repeatable peak, 21 N m "
+        "rated, 0.079e-4 kg m^2, 0.68 kg. CSG-20-2UH, ratio 100: 107 N m, 52 N m, "
+        "0.193e-4 kg m^2, 0.98 kg. A gear unit has no winding: the registry's "
+        "internal_resistance and max_current are teaching assumptions. Efficiency varies with load, speed, and temperature "
         "(Section 4.4)."
     ),
 )

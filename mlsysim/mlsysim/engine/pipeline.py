@@ -21,6 +21,7 @@ True
 
 from __future__ import annotations
 
+import warnings
 from typing import Any, Dict, List
 from .solvers import BaseResolver
 from .results import DistributedResult
@@ -142,7 +143,7 @@ class Pipeline:
         duration_days defaults to 30.
 
         The method does not provide automatic dependency sorting, unit reconciliation, callback rollback, or exception
-        suppression. Missing required inputs and solver/callback errors propagate; a
+        suppression. An input no stage accepts is ignored with a warning. Missing required inputs and solver/callback errors propagate; a
         raise_errors keyword does not change that behavior.
 
         Examples
@@ -157,6 +158,14 @@ class Pipeline:
         import inspect
         from ..core.units import Q_
         from ..models.types import Workload
+
+        accepted = {"workload", "model", "duration_days", "raise_errors"}
+        for resolver in self.resolvers:
+            accepted.update(inspect.signature(resolver.solve).parameters)
+            accepted.update(getattr(resolver.produces, "model_fields", None) or {})
+        unknown = sorted(set(kwargs) - accepted)
+        if unknown:
+            warnings.warn(f"{self.name} ignores {', '.join(unknown)}: no stage accepts it.", stacklevel=2)
 
         accumulated = dict(kwargs)
         if "workload" in accumulated and "model" not in accumulated:

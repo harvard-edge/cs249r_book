@@ -2,8 +2,11 @@ from html import escape
 import json
 from typing import Any
 from rich.console import Console
+from rich.markup import escape as escape_markup
 from rich.panel import Panel
 from rich.table import Table
+
+from mlsysim.engine.evaluation import format_metric
 
 # Strict I/O Purity (Guideline 1)
 console_err = Console(stderr=True) # All diagnostics, warnings, UI go to stderr
@@ -39,11 +42,11 @@ def print_error(title: str, message: str, output_format: str = "text"):
     elif output_format == "markdown":
         console_err.print(f"**{title}**\n\n{message}")
     else:
-        console_err.print(Panel(message, title=f"[bold red]{title}[/bold red]", border_style="red"))
+        console_err.print(Panel(escape_markup(message), title=f"[bold red]{title}[/bold red]", border_style="red"))
 
 def print_warning(message: str):
     """Warnings ALWAYS go to stderr so they don't break JSON pipes."""
-    console_err.print(f"[bold yellow]WARNING:[/bold yellow] {message}")
+    console_err.print(f"[bold yellow]WARNING:[/bold yellow] {escape_markup(message)}")
 
 def zoo_rows(registry_name: str, items: list) -> list[dict]:
     """Return registry metadata in the CLI's machine-readable format."""
@@ -79,7 +82,7 @@ def render_zoo_table(registry_name: str, items: list, output_format: str):
     elif output_format == "markdown":
         print(f"## The MLSys {registry_name.title()} Zoo\n")
         if items and hasattr(items[0], "compute"):
-            print("| Hardware Name | Peak FLOP/s | HBM Bandwidth | TDP |")
+            print("| Hardware Name | Peak FLOP/s | Memory Bandwidth | TDP |")
             print("|---|---|---|---|")
             for item in items:
                 tdp_str = str(item.tdp) if item.tdp else "N/A"
@@ -94,21 +97,21 @@ def render_zoo_table(registry_name: str, items: list, output_format: str):
                 print(f"| {item.name} | {item.architecture} | {params_str} | {layers_str} |")
         return
 
-    table = Table(title=f"The MLSys {registry_name.title()} Zoo", box=None, padding=(0, 2))
+    table = Table(title=f"The MLSys {registry_name.title()} Zoo", box=None, padding=(0, 1))
 
     if items and hasattr(items[0], "compute"):
-        table.add_column("Hardware Name", style="cyan", no_wrap=True)
-        table.add_column("Peak FLOP/s", justify="right", style="green")
-        table.add_column("HBM Bandwidth", justify="right", style="magenta")
-        table.add_column("TDP", justify="right")
+        table.add_column("Hardware Name", style="cyan", overflow="fold")
+        table.add_column("Peak", justify="right", style="green", no_wrap=True)
+        table.add_column("Memory BW", justify="right", style="magenta", no_wrap=True)
+        table.add_column("TDP", justify="right", no_wrap=True)
         for item in items:
             tdp_str = str(item.tdp) if item.tdp else "N/A"
             table.add_row(item.name, f"{item.compute.peak_flops:~P}", f"{item.memory.bandwidth:~P}", tdp_str)
 
     elif items and hasattr(items[0], "parameters"):
-        table.add_column("Model Name", style="cyan", no_wrap=True)
+        table.add_column("Model Name", style="cyan", overflow="fold")
         table.add_column("Architecture", style="white")
-        table.add_column("Parameters", justify="right", style="green")
+        table.add_column("Parameters", justify="right", style="green", no_wrap=True)
         table.add_column("Layers", justify="right")
         for item in items:
             layers_str = str(getattr(item, 'layers', '-') or '-')
@@ -119,21 +122,6 @@ def render_zoo_table(registry_name: str, items: list, output_format: str):
 
 def render_scorecard(eval_obj, output_format: str):
     """Renders the unified 3-lens SystemEvaluation scorecard."""
-
-    def _format_metric(k: str, v: Any) -> str:
-        """Attach the units used by SystemEvaluator to human-readable results."""
-        if not isinstance(v, (float, int)):
-            return str(v)
-        if k in {"mfu", "node_mfu", "scaling_efficiency", "memory_utilization"}:
-            return f"{v:.1%}"
-        units = {
-            "latency": " ms", "step_latency": " ms", "comm_overhead": " ms",
-            "throughput": " samples/s", "fleet_throughput": " samples/s",
-            "memory_used_gb": " GB", "memory_capacity_gb": " GB",
-            "capex": " USD", "energy_cost": " USD", "tco_usd": " USD",
-            "carbon_footprint": " t CO₂e",
-        }
-        return f"{v:,.2f}{units.get(k, '')}"
 
     if output_format == "json":
         # Machine Mode: stdout gets strict JSON
@@ -148,23 +136,23 @@ def render_scorecard(eval_obj, output_format: str):
         print(f"\n### Performance: {eval_obj.performance.status}")
         print(f"{eval_obj.performance.summary}")
         for k, v in eval_obj.performance.metrics.items():
-            print(f"- **{k.replace('_', ' ').title()}**: {_format_metric(k, v)}")
+            print(f"- **{k.replace('_', ' ').title()}**: {format_metric(k, v)}")
 
         if eval_obj.macro.status != "SKIPPED":
             print(f"\n### Ops & Macro: {eval_obj.macro.status}")
             print(f"{eval_obj.macro.summary}")
             for k, v in eval_obj.macro.metrics.items():
-                print(f"- **{k.replace('_', ' ').title()}**: {_format_metric(k, v)}")
+                print(f"- **{k.replace('_', ' ').title()}**: {format_metric(k, v)}")
         return
     elif output_format == "html":
         # Generate a standalone HTML dashboard.
         f_color = {"PASS": "#10b981", "FAIL": "#ef4444"}.get(eval_obj.feasibility.status, "#6b7280")
 
-        perf_html = "".join([f"<tr><td style='padding:8px; border-bottom:1px solid #eee;'><b>{k.replace('_', ' ').title()}</b></td><td style='padding:8px; border-bottom:1px solid #eee; text-align:right;'>{escape(_format_metric(k, v))}</td></tr>" for k, v in eval_obj.performance.metrics.items()])
+        perf_html = "".join([f"<tr><td style='padding:8px; border-bottom:1px solid #eee;'><b>{k.replace('_', ' ').title()}</b></td><td style='padding:8px; border-bottom:1px solid #eee; text-align:right;'>{escape(format_metric(k, v))}</td></tr>" for k, v in eval_obj.performance.metrics.items()])
 
         macro_html = ""
         if eval_obj.macro.status != "SKIPPED":
-            macro_rows = "".join([f"<tr><td style='padding:8px; border-bottom:1px solid #eee;'><b>{k.replace('_', ' ').title()}</b></td><td style='padding:8px; border-bottom:1px solid #eee; text-align:right;'>{escape(_format_metric(k, v))}</td></tr>" for k, v in eval_obj.macro.metrics.items()])
+            macro_rows = "".join([f"<tr><td style='padding:8px; border-bottom:1px solid #eee;'><b>{k.replace('_', ' ').title()}</b></td><td style='padding:8px; border-bottom:1px solid #eee; text-align:right;'>{escape(format_metric(k, v))}</td></tr>" for k, v in eval_obj.macro.metrics.items()])
             macro_html = f"""
             <div class="card" style="border-left: 4px solid #8b5cf6;">
                 <h3 style="color:#8b5cf6;">Ops & Macro: {eval_obj.macro.status}</h3>
@@ -214,7 +202,7 @@ def render_scorecard(eval_obj, output_format: str):
     # Human Mode: Render the UI Scorecard
     # We use the unified scorecard() method from the core library to ensure
     # the CLI matches the notebook scorecard output exactly.
-    console_out.print(eval_obj.scorecard())
+    console_out.print(eval_obj.scorecard(), markup=False, highlight=False)
 
 
 def render_optimization(opt_name: str, opt_result, output_format: str):
@@ -297,7 +285,7 @@ def render_optimization(opt_name: str, opt_result, output_format: str):
 
     panel = Panel(
         table,
-        title=f"[bold]MLSys·im Optimize: {opt_name}[/bold]",
+        title=f"[bold]MLSys·im Optimize: {escape_markup(opt_name)}[/bold]",
         border_style="cyan",
         expand=False
     )

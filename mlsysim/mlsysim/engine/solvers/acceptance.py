@@ -183,7 +183,8 @@ class ProportionPlanningModel(ForwardModel):
         Returns
         -------
         ProportionPlanningResult
-            Dimensionless interval widths and integer sample counts, including counts per arm.
+            Dimensionless interval widths, an integer sample count for the target
+            half-width, and unrounded sample sizes per arm.
 
         See Also
         --------
@@ -193,7 +194,7 @@ class ProportionPlanningModel(ForwardModel):
 
         Notes
         -----
-        Equation: h = z sqrt(p(1-p)/n); n_target = ceil(z^2 p(1-p)/h^2). Two-arm planning uses ceil(2(z_alpha+z_beta)^2 p(1-p)/delta^2).
+        Equation: h = z sqrt(p(1-p)/n); n_target = ceil(z^2 p(1-p)/h^2). Two-arm planning uses 2(z_alpha+z_beta)^2 p(1-p)/delta^2 per arm, unrounded.
 
         Assumptions: Independent Bernoulli tasks; the planning rate is supplied, not estimated by this solver. The Wilson comparison rounds rate times planning_tasks to a whole success count.
 
@@ -272,7 +273,9 @@ class PairedComparisonModel(ForwardModel):
             Rates, interval endpoints, p-value, variance ratios, Boolean gates, and
             approximate pair counts. If the observed difference is at or below the
             noninferiority margin, no finite count can clear the gate at that same
-            difference, so pairs_if_gain_holds is None.
+            difference, so pairs_if_gain_holds is None. When the arms agree on every
+            task the paired variance is zero and independent_multiple is None;
+            paired_share is also None when neither arm's rate varies.
 
         See Also
         --------
@@ -285,7 +288,7 @@ class PairedComparisonModel(ForwardModel):
 
         Assumptions: Independent task pairs and stable population rates. Both methods observe the same tasks. The projected sample counts use inverse-square-root interval-width scaling.
 
-        Excludes: Sequential testing, task clusters, zero-variance degenerate cases, and a power guarantee for the projected pair counts.
+        Excludes: Sequential testing, task clusters, and a power guarantee for the projected pair counts.
 
         References
         ----------
@@ -328,9 +331,9 @@ class PairedComparisonModel(ForwardModel):
             discordant_fraction=discordant,
             paired_variance=var_paired,
             independent_variance=var_independent,
-            paired_share=var_paired / var_independent,
+            paired_share=var_paired / var_independent if var_independent > 0 else None,
             paired_half_width=z * math.sqrt(var_paired / n),
-            independent_multiple=var_independent / var_paired,
+            independent_multiple=var_independent / var_paired if var_paired > 0 else None,
         )
 
 

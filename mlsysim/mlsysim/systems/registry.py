@@ -82,7 +82,7 @@ class Nodes(Registry):
         host_memory=1.5 * TiB,
         host_cpu="Dual AMD EPYC 9654",
         host_cpu_cores=192,
-        host_memory_bw=460 * (GB / ureg.second),
+        host_memory_bw=921.6 * (GB / ureg.second),  # two sockets x 12 channels x DDR5-4800
         metadata=Metadata(
             provenance=pc.HGX_H100_EPYC_SYSTEM_SPEC,
             description="High-density agent evaluation node: 8x H100 SXM5, Dual AMD EPYC 9654 (192 cores).",
@@ -215,11 +215,13 @@ class Fabrics(Registry):
         name="IB XDR", bandwidth=_INFINIBAND_XDR_BW, latency=Q_(IB_NDR_LATENCY_US, "us"),
         metadata=Metadata(provenance=_FABRIC_PROV["xdr"], description="800 Gb/s InfiniBand XDR fabric (latency assumed equal to NDR; not specified)."),
     )
-    # IBTA names the 1.6 Tb/s generation GDR (renamed from "GXDR" 2026-12-17).
+    # IBTA names the 1.6 Tb/s generation GDR. InfiniBand_GXDR, its name in 0.3.3,
+    # stays as an alias through 0.3.x.
     InfiniBand_GDR = NetworkFabric(
         name="IB GDR", bandwidth=_INFINIBAND_GDR_BW, latency=Q_(IB_NDR_LATENCY_US, "us"),
         metadata=Metadata(provenance=_FABRIC_PROV["gdr"], description="1.6 Tb/s InfiniBand GDR fabric (IBTA roadmap; latency assumed equal to NDR; not specified)."),
     )
+    InfiniBand_GXDR = InfiniBand_GDR
     # --- Added 2026-09-28 ---
     InfiniBand_EDR = NetworkFabric(
         name="IB EDR", bandwidth=100 * Gbps,
@@ -411,10 +413,12 @@ class Clusters(Registry):
         name="Meta Llama 3 cluster (16,384 H100)",
         node=Nodes.DGX_H100,
         count=2048,
-        fabric=Fabrics.InfiniBand_NDR,
+        # Dubey et al. (2024), Sec. 3.3.1: the 405B model trained on RoCE; InfiniBand
+        # carried the smaller models. DGX_H100 stands in for Meta's Grand Teton server.
+        fabric=Fabrics.RoCE_400G,
         metadata=Metadata(
             provenance=pc.DUBEY_LLAMA3_2024,
-            description="Meta 16K-GPU Llama 3 405B training cluster on 400 Gb/s InfiniBand NDR.",
+            description="Meta 16K-GPU Llama 3 405B training cluster on 400 Gb/s RoCE.",
         ),
     )
 
@@ -479,7 +483,7 @@ class SwitchFabric(Registry):
         name="NDR leaf downlink ports", description="Reference downlinks per 64-port leaf switch.")
     NdrLeafUplinkPorts = sourced(32, pc.NDR_LEAF_SPINE_64_PORT_SPLIT,
         name="NDR leaf uplink ports", description="Reference uplinks per 64-port leaf switch.")
-    SwitchAsic51T2 = sourced_qty(51_200 * Gbps, pc.NVIDIA_QUANTUM2_QM97XX_SWITCH,
+    SwitchAsic51T2 = sourced_qty(51_200 * Gbps, pc.SWITCH_OPTICS_REFERENCE,
         name="Switch ASIC 51.2T", description="Single-ASIC switch capacity (51.2 Tb/s class).")
     SwitchAsic102T4 = sourced_qty(102_400 * Gbps, pc.SWITCH_OPTICS_REFERENCE,
         name="Switch ASIC 102.4T", description="Single-ASIC switch capacity (102.4 Tb/s class).")

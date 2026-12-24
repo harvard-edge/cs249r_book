@@ -18,6 +18,7 @@ from ...models.types import TransformerWorkload
 from ...physics.communication import calc_ring_allreduce_data_factor
 from ...physics.quantities import transfer_time
 from .base import ForwardModel
+from .distributed import TP_ALLREDUCES_PER_LAYER_TRAINING
 
 
 class TransferLadderModel(ForwardModel):
@@ -78,8 +79,8 @@ class TensorParallelCommModel(ForwardModel):
     Activation AllReduces of one tensor-parallel training step.
 
     Each Transformer layer sums an activation-sized partial result across the
-    tensor-parallel group once in the forward pass and once in the backward
-    pass. A ring AllReduce over N devices moves ``2(N-1)/N`` times the payload
+    tensor-parallel group twice in the forward pass (after attention and after
+    the MLP) and twice in the backward pass. A ring AllReduce over N devices moves ``2(N-1)/N`` times the payload
     per device. The bound is bandwidth-only and assumes no overlap with the
     stated compute time, so the fractions are a diagnostic, not a forecast.
 
@@ -92,7 +93,7 @@ class TensorParallelCommModel(ForwardModel):
 
     def solve(self, model: TransformerWorkload, tp_size: int, microbatch: int,
               link_bandwidth: Quantity, compute_time: Quantity, seq_len: int = None,
-              collectives_per_layer: int = 2) -> TensorParallelCommResult:
+              collectives_per_layer: int = TP_ALLREDUCES_PER_LAYER_TRAINING) -> TensorParallelCommResult:
         """Account for repeated activation collectives in a tensor-parallel step.
 
         Parameters
@@ -110,7 +111,8 @@ class TensorParallelCommModel(ForwardModel):
         seq_len : int
             Positive tokens per sequence; None uses model context length.
         collectives_per_layer : int
-            Nonnegative collectives per layer per modeled step.
+            Nonnegative collectives per layer per modeled step; default 4, two
+            forward and two backward.
 
         Returns
         -------

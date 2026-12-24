@@ -4,7 +4,6 @@ Public compatibility imports remain in ``mlsysim.engine.scenario_types``.
 """
 
 from __future__ import annotations
-import math as _math
 from typing import Any, Dict, List, Optional
 from ...core.types import Quantity
 from ...core.units import Q_
@@ -14,6 +13,7 @@ from .agents import TrajectoryResendScenario
 from .base import BaseScenario, _usd_per_hour
 from .robotics import SupervisorQueueScenario
 from .serving import BatchingKneeScenario
+from mlsysim.core._rounding import ceil_count
 
 
 class IdleCapacityCostScenario(BaseScenario):
@@ -1638,8 +1638,8 @@ class ServingInstanceCostScenario(BaseScenario):
 
         Most small instances that cost less than one large instance.
 
-        Equation: ``_math.ceil(price_ratio - 1e-12) - 1``."""
-        return _math.ceil(self.price_ratio - 1e-12) - 1
+        Equation: ``ceil(price_ratio) - 1``."""
+        return ceil_count(self.price_ratio) - 1
 
     @property
     def small_fleet_rate(self) -> Quantity:

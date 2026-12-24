@@ -315,7 +315,9 @@ class Engine:
         fractions in ``engine.calibration``. Missing TDP yields a NaN joule
         quantity in Python and null in the serialized energy field.
 
-        Excludes: KV-cache capacity, attention-context work in generic inference,
+        Excludes: gradient and optimizer-state memory traffic in training (see
+        ``physics.calc_update_step_traffic``), which can make a small-batch step
+        memory-bound; KV-cache capacity, attention-context work in generic inference,
         allocator reserve, kernel workspaces, queueing, serving concurrency,
         and communication between devices. Feasibility is a footprint check,
         not a deployment guarantee. The bottleneck label compares compute and
@@ -504,7 +506,9 @@ class Engine:
                     "Supply activation_bytes_per_sample to include this traffic."
                 )
         activation_bytes = per_sample_activation_bytes * batch_size
-        actual_memory_traffic = graph.weight_bytes + activation_bytes
+        # One training step runs the network at one noise level, so only inference repeats the read.
+        weight_passes = 1 if is_training else graph.weight_passes
+        actual_memory_traffic = graph.weight_bytes * weight_passes + activation_bytes
 
         # An execute-in-place MCU has no host tier behind its flash and SRAM,
         # so an infeasible step there gets no PCIe spill estimate; its timing

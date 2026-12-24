@@ -74,8 +74,7 @@ class Sourced(float):
         Any operation on a ``Sourced`` (``x * 2``, ``x / y``, ``-x``,
         ``round(x)`` ...) returns a **plain float** — Python numeric dunders
         construct ``float`` results, and nothing re-attaches
-        ``.provenance``/``.name``/``.description``. (``copy.copy`` raises
-        ``TypeError`` because ``__new__`` requires a provenance argument.)
+        ``.provenance``/``.name``/``.description``. Copying and pickling keep them.
         The audit trail therefore lives only on the registry leaf value
         itself. Derived quantities that need their own audit trail must be
         wrapped explicitly with
@@ -99,6 +98,9 @@ class Sourced(float):
         obj.name = name
         obj.description = description
         return obj
+
+    def __getnewargs_ex__(self):
+        return (float(self), self.provenance), {"name": self.name, "description": self.description}
 
     @property
     def source(self) -> str:

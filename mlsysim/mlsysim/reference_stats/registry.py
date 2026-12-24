@@ -1175,7 +1175,7 @@ class PhysicalAICompute(Registry):
     EdgeMemorySustainedOrin = sourced_qty(140.0 * GB / second, pc.PHYSICAL_AI_NUMBERS,
         name="Jetson AGX Orin sustained bandwidth", description="Achievable sustained DRAM streaming bandwidth (~70% efficiency).")
     VlaParameters7B = sourced(7e9, pc.PHYSICAL_AI_NUMBERS,
-        name="7B VLA parameter count", description="Parameter count for OpenVLA / Octo class models.")
+        name="7B VLA parameter count", description="Parameter count for OpenVLA-class models.")
     VlaChunkHorizon = sourced(16, pc.PHYSICAL_AI_NUMBERS,
         name="Action chunk horizon", description="Typical action chunk sequence length emitted by chunk policies.")
 

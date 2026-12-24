@@ -9,7 +9,6 @@ chapter, a slide deck, and a lab read the same arithmetic.
 
 from __future__ import annotations
 
-import math
 from typing import Optional, Sequence
 
 from ..results import (
@@ -25,7 +24,7 @@ from ..results import (
     SensorBiasDriftResult,
     StaleTransformResult,
 )
-from ...core.types import Quantity
+from ...core.types import Quantity, require_dimensionality
 from ...core.units import ureg
 from ...physics.robotics.estimation import (
     calc_belief_error_bound,
@@ -37,6 +36,7 @@ from ...physics.robotics.perception import calc_free_space_expiry
 from ...physics.robotics.sensing import calc_lever_arm_error
 from ...physics.statistics import calc_chi2_gate, calc_chi2_mean_band, calc_noncentral_gate_detection
 from .base import ForwardModel
+from mlsysim.core._rounding import ceil_count
 
 _MM = ureg.millimeter
 _MS = ureg.millisecond
@@ -262,8 +262,10 @@ class ReplayBufferModel(ForwardModel):
         >>> bool(result.slots == 10)
         True
         """
+        # Pint reads rpm and rad/s as hertz without the 2 pi; require true hertz.
+        require_dimensionality(sample_rate, ureg.hertz, "sample_rate", match_root_units=True)
         period = (1 / sample_rate).to(_MS)
-        return ReplayBufferResult(sample_period=period, slots=math.ceil(_ratio(horizon, period)))
+        return ReplayBufferResult(sample_period=period, slots=ceil_count(_ratio(horizon, period)))
 
 
 class InertialCoastModel(ForwardModel):
@@ -302,7 +304,7 @@ class InertialCoastModel(ForwardModel):
         Returns
         -------
         InertialCoastResult
-            Angular noise and bias in radians, lateral and position errors in
+            Angular noise and bias in degrees, lateral and position errors in
             length units returned by the physics functions, and dimensionless
             position-bias ratios against the reference and noise.
 

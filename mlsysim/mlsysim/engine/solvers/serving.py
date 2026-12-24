@@ -458,9 +458,11 @@ class ServingCapacityModel(ForwardModel):
         target_p99_latency_ms : float
             End-to-end P99 latency target in milliseconds.
         max_seq_len : int
-            Upper bound on resident context tokens per request for KV admission.
+            Longest request, prompt plus output, in KV tokens. One such request must
+            fit on a replica, or the result is infeasible.
         mean_request_tokens : float, optional
-            Mean KV tokens a request fills, in ``(0, max_seq_len]``. ``None``
+            Mean KV tokens a request fills, prompt plus output, in
+            ``[output_tokens, max_seq_len]``. ``None``
             means every request fills ``max_seq_len``. Shorter requests raise
             paged concurrency in ``ContinuousBatchingModel``.
         output_tokens : int
@@ -537,6 +539,13 @@ class ServingCapacityModel(ForwardModel):
         validate_range(efficiency, 1e-9, 1.0, "efficiency")
         validate_nonnegative(service_time_cv, "service_time_cv")
 
+        for name, length in (("max_seq_len", max_seq_len), ("mean_request_tokens", mean_request_tokens)):
+            if length is not None and length < output_tokens:
+                raise ValueError(
+                    f"{name} ({length:g}) must be at least output_tokens ({output_tokens}): "
+                    "every request holds the KV of its own output."
+                )
+
         batching = ContinuousBatchingModel().solve(
             model=model,
             hardware=hardware,
@@ -577,11 +586,22 @@ class ServingCapacityModel(ForwardModel):
             active_batch = low
             serving, base_request_latency = price_batch(active_batch)
 
-        if not serving.feasible or not batching.feasible:
+        # More replicas cannot help a request that outgrows one of them.
+        longest = ServingModel().solve(
+            model=model,
+            hardware=hardware,
+            seq_len=max_seq_len,
+            batch_size=1,
+            precision=precision,
+            efficiency=efficiency,
+        )
+        if not (serving.feasible and batching.feasible and longest.feasible):
             return ServingCapacityResult(
                 feasible=False,
                 constraint_trace=[
-                    "Serving Capacity: infeasible before queueing because the model does not fit or has no token capacity."
+                    f"Serving Capacity: infeasible before queueing. One {max_seq_len}-token request needs "
+                    f"{longest.total_memory_required:~.1f} with the weights; {hardware.name} holds "
+                    f"{hardware.memory.capacity.to('GB'):~.1f}."
                 ],
                 required_replicas=max_replicas,
                 qps_target=qps,
@@ -1481,11 +1501,12 @@ class BatchingOptimizer(BaseOptimizer):
         """Determine the maximum batch size that satisfies a P99 latency SLA.
 
         Exhaustively scans batch sizes 1..``max_search_batch``. For each
-        candidate ``b``, the per-batch service latency is
-        ``TTFT + ITL * (seq_len - 1)`` from ``ServingModel``, and the batch arrival
-        rate is ``arrival_rate_qps / b`` (requests are grouped into batches).
+        candidate ``b``, a request takes ``T = TTFT + ITL * (seq_len - 1)`` from
+        ``ServingModel`` once admitted, and a replica completes one request every
+        ``T / b``, the convention of ``ServingCapacityModel``. ``b`` caps concurrent
+        requests; the replica does not wait for a batch to fill.
         A candidate is feasible when the model fits in memory, the M/M/c
-        queue is stable, and the queueing P99 meets the SLA. Among feasible
+        queue is stable, and ``T`` plus the P99 wait meets the SLA. Among feasible
         candidates the largest batch wins by the chosen objective; this is not
         a separate optimization of saturation throughput.
 
@@ -1519,21 +1540,22 @@ class BatchingOptimizer(BaseOptimizer):
         See Also
         --------
         ServingModel.solve : Candidate service and capacity calculation.
-        TailLatencyModel.solve : Queueing estimate for grouped arrivals.
+        TailLatencyModel.solve : Queueing estimate.
+        ServingCapacityModel.solve : Replica count for the same queue.
 
         Notes
         -----
-        Equation: service_time(b) = TTFT(b) + ``(seq_len - 1)*ITL(b)``, with batch
-        arrival rate qps/b. Search maximizes b among memory-feasible, stable
+        Equation: T(b) = TTFT(b) + ``(seq_len - 1)*ITL(b)``; P99 = T(b) + W99, where W99
+        is the M/M/c wait at arrival rate qps and service time T(b)/b. Search maximizes b among memory-feasible, stable
         candidates whose estimated P99 is within sla_latency_ms.
 
         Assumptions: nonnegative arrivals, positive SLA and sequence length,
-        positive integer replica count and search cap, fixed context and grouped arrivals. seq_len is used as
+        positive integer replica count and search cap, fixed context, and T priced at the full cap b. seq_len is used as
         both prompt/context length and generated token count in this scenario.
-        Excludes: time spent forming batches, growing KV contexts, and dynamic
+        Excludes: growing KV contexts and dynamic
         scheduling. Returned max_throughput is offered ``qps*seq_len``, not a measured
         or independently optimized saturation capacity. No feasible candidate
-        returns is_feasible=False and batch zero.
+        returns is_feasible=False, batch zero, and an infinite P99.
 
         References
         ----------
@@ -1559,6 +1581,21 @@ class BatchingOptimizer(BaseOptimizer):
         serving_model = ServingModel()
         tail_model = TailLatencyModel()
 
+        def p99_ms(b: int) -> tuple[float, float]:
+            """P99 request latency and the wait's share of five request times."""
+            phase = serving_model.solve(
+                model, hardware, seq_len=seq_len, batch_size=b, precision=precision, efficiency=efficiency
+            )
+            if not phase.feasible:
+                return math.inf, math.inf
+            # The queue sees a request every T/b of service; the request itself takes T.
+            request_ms = _request_latency(phase.ttft, phase.itl, seq_len).m_as("ms")
+            tail = tail_model.solve(arrival_rate_qps, request_ms / b, num_replicas)
+            if not tail.is_stable:
+                return math.inf, math.inf
+            wait_ms = max(0.0, tail.p99_latency.m_as("ms") - request_ms / b)
+            return request_ms + wait_ms, wait_ms / (5 * request_ms)
+
         def objective(b_array):
             """Prefer the largest feasible batch.
 
@@ -1566,19 +1603,8 @@ class BatchingOptimizer(BaseOptimizer):
             unstable, or SLA-violating ones.
             """
             b = int(b_array[0])
-            res = serving_model.solve(
-                model, hardware, seq_len=seq_len, batch_size=b, precision=precision, efficiency=efficiency
-            )
-            if not res.feasible:
-                return 1e12  # Infeasible due to memory
-
-            service_latency = _request_latency(res.ttft, res.itl, seq_len)
-            # Requests are grouped b-at-a-time, so the queue sees batches arriving
-            # at qps/b — larger batches mean fewer, slower queue customers.
-            tail_res = tail_model.solve(arrival_rate_qps / b, service_latency.m_as("ms"), num_replicas)
-
-            if not tail_res.is_stable or tail_res.p99_latency.m_as("ms") > sla_latency_ms:
-                return 1e12  # Infeasible due to queueing instability or SLA violation
+            if p99_ms(b)[0] > sla_latency_ms:
+                return 1e12  # Does not fit, unstable queue, or SLA violation
 
             # We want to maximize batch size (which maximizes valid throughput), so minimize -b
             return -b
@@ -1593,8 +1619,8 @@ class BatchingOptimizer(BaseOptimizer):
                 best_config={"max_batch_size": 0},
                 best_batch_size=0,
                 max_throughput=0.0,
-                p99_latency=Q_("0 ms"),
-                slo_headroom_ratio=0.0,
+                p99_latency=Q_(math.inf, "ms"),
+                slo_headroom_ratio=None,
                 is_feasible=False,
                 total_searched=max_search_batch,
             )
@@ -1603,19 +1629,15 @@ class BatchingOptimizer(BaseOptimizer):
         max_tps = arrival_rate_qps * seq_len
 
         # Resolve final exact metrics for the optimal batch size
-        res = serving_model.solve(
-            model, hardware, seq_len=seq_len, batch_size=best_b, precision=precision, efficiency=efficiency
-        )
-        service_latency = _request_latency(res.ttft, res.itl, seq_len)
-        tail_res = tail_model.solve(arrival_rate_qps / best_b, service_latency.m_as("ms"), num_replicas)
+        best_p99, wait_ratio = p99_ms(best_b)
 
         return BatchingOptimizerResult(
             objective_value=max_tps,
             best_config={"max_batch_size": best_b},
             best_batch_size=best_b,
             max_throughput=max_tps,
-            p99_latency=tail_res.p99_latency,
-            slo_headroom_ratio=tail_res.slo_headroom_ratio,
+            p99_latency=Q_(best_p99, "ms"),
+            slo_headroom_ratio=wait_ratio,
             is_feasible=True,
             total_searched=max_search_batch,
         )

@@ -19,7 +19,7 @@ def test_decode_bound_llama70b_h100():
 def test_tensor_parallel_step():
     s = Scenarios.Gpt3TensorParallelStepDgxH100
     r = s.result
-    assert r.collectives_per_step == 192
+    assert r.collectives_per_step == 96 * 2 * 2  # layers x (attention, MLP) x (forward, backward)
     assert (s.variant(link_bandwidth=Scenarios.BufferTransfer10GB.links['PCIe']).result) is not None
 
 def test_memory_interface_widths():

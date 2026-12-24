@@ -44,6 +44,10 @@ class ComputationGraph(BaseModel):
     weight_bytes: Quantity
     arithmetic_intensity: Quantity # Ops/Byte
     
+    # Times the weights are read per inference; a diffusion sampler reads them
+    # once per denoising step while keeping one resident copy.
+    weight_passes: int = 1
+
     # Optional metadata
     layers: Optional[int] = None
 
@@ -1666,7 +1670,7 @@ class DiffusionWorkload(Workload):
 
         Notes
         -----
-        Equation: F = denoising_steps * F_step; F_step is inference_flops when supplied, otherwise 2 * P. W = size_in_bytes(precision) is retained once; I = F / W.
+        Equation: F = denoising_steps * F_step; F_step is inference_flops when supplied, otherwise 2 * P. W = size_in_bytes(precision) is retained once and read every step; I = F / (denoising_steps * W).
 
         Assumptions: every step executes the same declared work and reuses the same weights. inference_flops is per denoising step, unlike a total-generation FLOP count.
 
@@ -1693,7 +1697,8 @@ class DiffusionWorkload(Workload):
             total_ops=total_ops,
             parameter_count=self.parameters,
             weight_bytes=weights,
-            arithmetic_intensity=_weight_intensity(total_ops, weights),
+            weight_passes=self.denoising_steps,
+            arithmetic_intensity=_weight_intensity(total_ops, weights * self.denoising_steps),
             layers=None
         )
 

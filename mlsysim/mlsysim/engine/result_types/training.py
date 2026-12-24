@@ -76,7 +76,7 @@ class CheckpointResult(SolverResult):
     """GB of persistent model and optimizer state in one checkpoint across all writers."""
     write_time_seconds: Quantity
     """Seconds spent synchronously writing one checkpoint at the effective aggregate bandwidth."""
-    max_bandwidth_required: Quantity
+    max_bandwidth_required: Quantity  # per-writer storage bandwidth used (the device's rate or the fallback)
     """Per-writer storage bandwidth in GB/s before applying the aggregate filesystem limit."""
     storage_bottleneck: bool
     """True when one synchronous write lasts more than one minute."""

@@ -245,7 +245,7 @@ class BrakingCeilingsModel(ForwardModel):
 
         Notes
         -----
-        Equation: Per-wheel torque is ``Kt*current_limit``. Effective mass is ``mass+n_wheels*rotating_mass_bound``; torque-limited deceleration is ``n_wheels*torque/(radius*effective_mass)``. Traction limits are ``mu*g*drive_load_share``. Tip-over and voltage checks compose calc_braking_limits and calc_drive_voltage_headroom.
+        Equation: Per-wheel torque is ``Kt*current_limit``. Effective mass is ``mass+n_wheels*rotating_mass_bound``; torque-limited deceleration is ``n_wheels*torque/(radius*effective_mass)``. The dry traction limit uses ``mu*g*drive_load_share``; the inspected-floor limit puts all weight on the driven wheels. Tip-over and voltage checks compose calc_braking_limits and calc_drive_voltage_headroom.
 
         Assumptions: Quasistatic traction and rigid-body torque limits; identical wheel drives.
 
@@ -548,8 +548,13 @@ class ThermalBurstModel(ForwardModel):
         p_burst = (i_burst ** 2 * loss_resistance).to(ureg.watt)
         t_inf = (amb + p_burst * thermal_resistance).to(_K)
         cold = calc_first_order_time_to_temperature(amb, limit, t_inf, tau)
-        hot = calc_first_order_time_to_temperature(t_eq, limit, t_inf, tau)
-        hot_cut = 0.0 if (cold is None or hot is None or cold.magnitude == 0) else 1 - _ratio(hot, cold)
+        if cold is None or cold.magnitude == 0:
+            raise ValueError(
+                f"limit {limit} must lie between ambient {ambient} and the burst asymptote {t_inf:~P}."
+            )
+        # A rated equilibrium at or above the limit leaves no burst time.
+        hot = 0 * ureg.second if t_eq >= limit.to(_K) else calc_first_order_time_to_temperature(t_eq, limit, t_inf, tau)
+        hot_cut = 1 - _ratio(hot, cold)
         p_avg = ((ceiling.to(_K) - amb) / thermal_resistance).to(ureg.watt)
         duty = _ratio(p_avg, p_burst)
         if duty <= 0:

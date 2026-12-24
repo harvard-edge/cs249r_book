@@ -8,6 +8,9 @@ from decimal import Decimal, localcontext
 from numbers import Integral
 
 
+from mlsysim.core._optional import import_scipy
+from mlsysim.core._rounding import ceil_count, floor_count
+
 def calc_population_stability_index(expected, actual, epsilon=1e-12):
     """Measure drift between two aligned binned distributions.
 
@@ -1363,7 +1366,7 @@ def calc_split_conformal_rank(calibration_count: int, alpha: float) -> int:
     """
     if calibration_count < 1 or not 0.0 < alpha < 1.0:
         raise ValueError("calibration_count must be >= 1 and alpha in (0, 1)")
-    return math.ceil((calibration_count + 1) * (1 - alpha))
+    return ceil_count((calibration_count + 1) * (1 - alpha))
 
 
 def calc_smoothing_radius(noise_sd, top_class_probability):
@@ -1926,7 +1929,7 @@ def calc_chi2_gate(confidence, dof):
     >>> calc_chi2_gate(0.99, 2) > calc_chi2_gate(0.95, 2)
     True
     """
-    from scipy.stats import chi2
+    chi2 = import_scipy("stats").chi2
 
     if not 0.0 < confidence < 1.0 or dof < 1:
         raise ValueError("confidence must be in (0, 1) and dof >= 1")
@@ -1970,7 +1973,7 @@ def calc_chi2_mean_band(n_samples, dof, confidence):
     >>> low < 2 < high
     True
     """
-    from scipy.stats import chi2
+    chi2 = import_scipy("stats").chi2
 
     if n_samples < 1 or dof < 1 or not 0.0 < confidence < 1.0:
         raise ValueError("n_samples and dof must be >= 1 and confidence in (0, 1)")
@@ -2014,7 +2017,7 @@ def calc_noncentral_gate_detection(gate, dof, noncentrality):
     >>> calc_noncentral_gate_detection(5.0, 2, 4.0) > calc_noncentral_gate_detection(5.0, 2, 0.0)
     True
     """
-    from scipy.stats import ncx2
+    ncx2 = import_scipy("stats").ncx2
 
     if gate <= 0 or dof < 1 or noncentrality < 0:
         raise ValueError("gate must be positive, dof >= 1, and noncentrality >= 0")
@@ -2056,7 +2059,7 @@ def calc_chi_square_quantile(degrees_of_freedom: int, coverage: float) -> float:
     """
     if degrees_of_freedom < 1 or not 0.0 < coverage < 1.0:
         raise ValueError("degrees_of_freedom must be >= 1 and coverage in (0, 1)")
-    from scipy.stats import chi2
+    chi2 = import_scipy("stats").chi2
 
     return float(chi2.ppf(coverage, degrees_of_freedom))
 
@@ -2072,7 +2075,7 @@ def calc_chi_square_quantile(degrees_of_freedom: int, coverage: float) -> float:
 
 # --- Agent operations: score intervals, paired differences, drift, sequential samples (added 2026-10-20) ---
 def _check_count(successes, trials):
-    if not isinstance(successes, int) or not isinstance(trials, int) or not 0 <= successes <= trials or trials <= 0:
+    if not isinstance(successes, Integral) or not isinstance(trials, Integral) or not 0 <= successes <= trials or trials <= 0:
         raise ValueError("Require integer counts 0 <= successes <= trials and trials > 0")
 
 
@@ -2233,7 +2236,11 @@ def calc_samples_for_half_width(rate, half_width, z_critical):
     >>> calc_samples_for_half_width(0.5, 0.1, 2) > 0
     True
     """
-    return math.ceil(z_critical**2 * rate * (1 - rate) / half_width**2)
+    if not 0 <= rate <= 1:
+        raise ValueError(f"rate must be in [0, 1], got {rate}")
+    if half_width <= 0 or z_critical <= 0:
+        raise ValueError("half_width and z_critical must be positive")
+    return ceil_count(z_critical**2 * rate * (1 - rate) / half_width**2)
 
 
 def calc_within_task_variance(mean_rate, between_task_variance):
@@ -2358,7 +2365,8 @@ def calc_wilson_clean_runs(target_upper: float, z: float) -> int:
     """
     if not 0.0 < target_upper < 1.0:
         raise ValueError("target_upper must be in (0, 1)")
-    return math.floor(z * z * (1 - target_upper) / target_upper) + 1
+    # Strictly more than z^2 (1 - t) / t runs: an exact integer bound needs one more.
+    return floor_count(z * z * (1 - target_upper) / target_upper) + 1
 
 
 def calc_newcombe_paired_difference(both, first_only, second_only, neither, z_critical):
@@ -2711,7 +2719,7 @@ def calc_clopper_pearson_interval(successes: int, trials: int, confidence: float
     >>> calc_clopper_pearson_interval(0, 10)[0] == 0
     True
     """
-    from scipy.stats import beta
+    beta = import_scipy("stats").beta
 
     k, n = int(successes), int(trials)
     if n < 1 or not 0 <= k <= n:
@@ -2864,7 +2872,7 @@ def calc_t_critical(degrees_of_freedom, confidence):
     """
     if degrees_of_freedom <= 0 or not 0.0 < confidence < 1.0:
         raise ValueError("degrees_of_freedom must be positive and confidence in (0, 1)")
-    from scipy.stats import t
+    t = import_scipy("stats").t
 
     return float(t.ppf(0.5 + confidence / 2, degrees_of_freedom))
 

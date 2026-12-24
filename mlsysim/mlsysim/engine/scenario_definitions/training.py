@@ -1799,6 +1799,9 @@ class DenseLayerScenario(BaseScenario):
         * (n + m))``."""
         n, m = self.in_features, self.out_features
         a, w = self._act_bytes, self.bytes_per_weight.to("byte").magnitude
+        limit = 2 * n * m / (a * (n + m))  # intensity as the batch grows without bound
+        if not 0 < target < limit:
+            raise ValueError(f"target must lie in (0, {limit:g}) FLOP/byte, got {target}")
         return target * n * m * w / (2 * n * m - target * a * (n + m))
 
 

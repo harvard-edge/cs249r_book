@@ -194,7 +194,7 @@ def calc_lever_arm_error(distance, angle):
 
     Equation:
         Delta_y = d theta   (small angle; d sin(theta) and d tan(theta) differ
-                             from it by under 0.01 percent at one degree)
+                             from it by about 0.01 percent at one degree)
 
     An attitude, mount, or extrinsic angle error grows with range: the same
     angle that moves a near point millimeters moves a far one decimeters.

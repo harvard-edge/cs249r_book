@@ -13,6 +13,7 @@ from __future__ import annotations
 import math
 from typing import Optional
 
+from ...core.types import require_dimensionality
 from ..results import (
     ClockConversionResult,
     ConformalInsetResult,
@@ -388,6 +389,8 @@ class LidarSweepAgeModel(ForwardModel):
         >>> r.age_streamed < r.age_full and r.sweep_period == Q_("100 ms")
         True
         """
+        # Pint treats rpm and rad/s as hertz without the 2 pi; require true hertz.
+        require_dimensionality(scan_rate, ureg.hertz, "scan_rate", match_root_units=True)
         period = (1 / scan_rate).to(_MS)
         angle = calc_scan_sector_angle(sector_width, sector_distance)
         sector = (period * _ratio(angle, 360 * ureg.degree)).to(_MS)

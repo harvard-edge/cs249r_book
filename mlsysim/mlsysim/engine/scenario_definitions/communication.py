@@ -133,10 +133,10 @@ class TensorParallelScenario(BaseScenario):
     link_bandwidth: Quantity
     compute_time: Quantity  # stated compute per step, not derived
     # Optional (added 2026-10-20): tokens per sequence (default: the model's
-    # context length) and AllReduces per layer per step (default: one forward,
-    # one backward).
+    # context length) and AllReduces per layer per step (default: two forward,
+    # two backward, as in Shoeybi et al. 2019).
     seq_len: Optional[int] = None
-    collectives_per_layer: int = 2
+    collectives_per_layer: int = 4
 
     @property
     def result(self):

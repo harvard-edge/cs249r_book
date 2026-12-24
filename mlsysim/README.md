@@ -65,7 +65,7 @@ mlsysim --output json serve Llama3_8B H100 --seq-len 2048 --batch-size 1
 A YAML plan records a workload and system configuration for repeated
 evaluations. The [CLI reference](https://mlsysbook.ai/mlsysim/cli-reference.html)
 covers its schema, constraints, and optimizer commands. The base package
-includes the CLI. Install `mlsysim[viz]` for plotting or `mlsysim[opt]` for
+includes the CLI. Install `mlsysim[viz]` for plotting or `mlsysim[opt]` for statistical tests and
 the optional optimization backends.
 
 ## How to Cite

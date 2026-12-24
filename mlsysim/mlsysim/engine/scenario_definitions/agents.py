@@ -12,6 +12,7 @@ from ...core.units import Q_
 from ...hardware.types import HardwareNode
 from .base import BaseScenario
 from .serving import DecodeScenario
+from mlsysim.core._rounding import floor_count
 
 
 class HorizonCompoundingScenario(BaseScenario):
@@ -2978,9 +2979,9 @@ class ToolDriftScenario(BaseScenario):
     -----
     Equation: ``divergence`` is the worked quantity; each property below states its equation and units.
 
-    Assumptions: Both probability mappings use the same tool keys; natural logarithms measure divergence in nats.
+    Assumptions: A tool missing from one mapping has probability zero there; natural logarithms measure divergence in nats.
 
-    Excludes: A significance test or handling candidate-only keys absent from the baseline mapping.
+    Excludes: A significance test.
 
     References
     ----------
@@ -3003,15 +3004,15 @@ class ToolDriftScenario(BaseScenario):
 
     @property
     def divergence(self) -> float:
-        """Jensen-Shannon divergence in nats over the baseline tool keys.
+        """Jensen-Shannon divergence in nats over every tool in either mapping.
 
         Equation:
-            keys = list(self.baseline)
-            return calc_jensen_shannon_divergence([self.baseline[k] for k in keys], [self.candidate[k] for k in keys])"""
+            keys = sorted(self.baseline.keys() | self.candidate.keys())
+            return calc_jensen_shannon_divergence([self.baseline.get(k, 0.0) for k in keys], [self.candidate.get(k, 0.0) for k in keys])"""
         from ...physics.statistics import calc_jensen_shannon_divergence
 
-        keys = list(self.baseline)
-        return calc_jensen_shannon_divergence([self.baseline[k] for k in keys], [self.candidate[k] for k in keys])
+        keys = sorted(self.baseline.keys() | self.candidate.keys())
+        return calc_jensen_shannon_divergence([self.baseline.get(k, 0.0) for k in keys], [self.candidate.get(k, 0.0) for k in keys])
 
     @property
     def maximum(self) -> float:
@@ -3907,7 +3908,7 @@ class CreditWindowScenario(BaseScenario):
 
         Equation: ``_math.floor((residence_target * service_rate).to('').magnitude + 1e-09)``.
         """
-        return _math.floor((self.residence_target * self.service_rate).to("").magnitude + 1e-9)
+        return floor_count((self.residence_target * self.service_rate).to("").magnitude)
 
 
 class CohortArmRecord(BaseModel):

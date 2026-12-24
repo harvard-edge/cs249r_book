@@ -4618,12 +4618,12 @@ class QuantizationGridScenario(BaseScenario):
     def zero_point_exact(self) -> float:
         """Unrounded zero-point displacement, or zero for a symmetric grid.
 
-        ``-alpha / s``, before rounding (0 for a symmetric grid).
+        ``qmin - alpha / s``, before rounding (0 for a symmetric grid).
 
         Calculation: ``mlsysim.physics.numerics.calc_zero_point``."""
         from ...physics.numerics import calc_zero_point
 
-        return 0.0 if self.symmetric else calc_zero_point(self.lo, self.scale)[0]
+        return 0.0 if self.symmetric else self.qmin + calc_zero_point(self.lo, self.scale)[0]
 
     @property
     def zero_point(self) -> int:

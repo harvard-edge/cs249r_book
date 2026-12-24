@@ -75,7 +75,7 @@ class ReliabilityModel(ForwardModel):
         Notes
         -----
         Equation: lambda_node = n_gpu / MTBF_gpu + n_nic / MTBF_nic + n_psu / MTBF_psu; M = 1 /
-        (fleet.count * lambda_node); P(failure) = 1 - exp(-job_duration / M);
+        (fleet.count * lambda_node), or ``fleet.mtbf_hours`` when the fleet declares it; P(failure) = 1 - exp(-job_duration / M);
         ``tau = sqrt(2 * checkpoint_time * M)``. Steady-state Young-Daly goodput is
         ``max(0, 1 - checkpoint_time / tau - tau / (2 * M) - recovery_time / M)``.
 
@@ -111,7 +111,11 @@ class ReliabilityModel(ForwardModel):
             nic_mtbf_h=Reliability.Nic.mttf_hours, n_nics=fleet.node.nics_per_node,
             psu_mtbf_h=Reliability.Psu.mttf_hours, n_psus=fleet.node.series_psus,
         )
-        fleet_mtbf = calc_mtbf_cluster(node_mtbf, fleet.count)
+        # A measured fleet MTBF on the Fleet replaces the component estimate.
+        fleet_mtbf = (
+            fleet.mtbf_hours.to("hour") if fleet.mtbf_hours is not None
+            else calc_mtbf_cluster(node_mtbf, fleet.count)
+        )
 
         job_dur_q = Q_(job_duration_hours, "hour")
         prob_fail = calc_failure_probability(fleet_mtbf, job_dur_q)

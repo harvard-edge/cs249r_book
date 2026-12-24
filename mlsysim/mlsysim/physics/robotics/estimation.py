@@ -192,6 +192,7 @@ def calc_belief_error_bound(initial_error, growth_rate, elapsed, growth_accelera
     >>> assert bound == 3 * ureg.millimeter
     """
     validate_nonnegative(elapsed, "elapsed")
+    validate_nonnegative(growth_rate, "growth_rate")
     e = initial_error + growth_rate * elapsed
     if growth_acceleration is not None:
         e = e + growth_acceleration * elapsed**2 / 2

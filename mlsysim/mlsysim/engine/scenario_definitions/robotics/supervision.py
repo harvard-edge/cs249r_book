@@ -6,6 +6,8 @@ from typing import Any, Dict, Optional, Tuple
 from ....core.types import Quantity
 from ..base import BaseScenario
 
+from mlsysim.core._optional import import_scipy
+from mlsysim.core._rounding import floor_count
 
 class TakeoverBudgetScenario(BaseScenario):
     """A machine at ``speed`` at a site asks a person to take over within ``takeover``.
@@ -400,7 +402,7 @@ class SupervisorQueueScenario(BaseScenario):
         """
         if self.utilization_cap is None:
             raise ValueError("utilization_cap is required to compute max_machines.")
-        return _math.floor(self.utilization_cap / (self.request_rate * self.service_time).to("").magnitude)
+        return floor_count(self.utilization_cap / (self.request_rate * self.service_time).to("").magnitude)
 
 
 class DetectionShortfallScenario(BaseScenario):
@@ -576,7 +578,7 @@ class SubgroupSampleScenario(BaseScenario):
         Equation: ``_math.ceil(calc_two_proportion_sample_size(lo, hi - lo, float(norm.ppf(1 -
         significance / 2)), float(norm.ppf(power)), pooled=True))``.
         """
-        from scipy.stats import norm
+        norm = import_scipy("stats").norm
         from ....physics.statistics import calc_two_proportion_sample_size
 
         lo, hi = sorted((self.rate_a, self.rate_b))

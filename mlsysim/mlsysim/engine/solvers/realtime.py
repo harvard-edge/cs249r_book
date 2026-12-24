@@ -36,6 +36,7 @@ from ...physics.robotics.control import (
 )
 from .base import ForwardModel
 from .embodied import StoppingBudgetModel
+from mlsysim.core._rounding import floor_count
 
 _MS = ureg.millisecond
 _US = ureg.microsecond
@@ -281,7 +282,7 @@ class CanFdBusModel(ForwardModel):
                                        baud_arbitration=baud_arbitration, baud_data=baud_data,
                                        cycle_time=cycle, frames_per_axis=frames_per_axis)
         t_frame = r["t_tx"].to(_US)
-        capacity = int(math.floor((cycle / (frames_per_axis * t_frame)).to("").magnitude))
+        capacity = floor_count((cycle / (frames_per_axis * t_frame)).to("").magnitude)
         return CanFdBusResult(
             frame_time=t_frame, nominal_time=r["t_nominal"].to(_US), data_time=r["t_data"].to(_US),
             bits_nominal=r["bits_nominal"], bits_data=r["bits_data"],
@@ -730,6 +731,10 @@ class ThermalThrottleModel(ForwardModel):
         t_trip = calc_first_order_time_to_temperature(quiet, trip, loaded, time_constant)
         rec = calc_first_order_time_to_temperature(trip, clear, quiet, time_constant)
         rec_loaded = calc_first_order_time_to_temperature(loaded, clear, quiet, time_constant)
+        if t_trip is None or rec is None or rec_loaded is None:
+            raise ValueError(
+                f"Unreachable threshold: need quiet {quiet:~P} < clear {clear} < trip {trip} < loaded {loaded:~P}."
+            )
         overrun = (resp_thr - deadline).to(_US)
         return ThermalThrottleResult(
             cycles=cycles, execution=ex, execution_throttled=ex_thr, response=resp,

@@ -6,7 +6,7 @@ import math
 from decimal import Decimal, localcontext
 
 from mlsysim.core.units import ureg
-from mlsysim.core._validation import validate_at_least, validate_positive
+from mlsysim.core._validation import validate_at_least, validate_nonnegative, validate_positive
 
 
 def calc_empirical_testing_exposure(target_hazard_rate, confidence: float = 0.95):
@@ -252,6 +252,7 @@ def calc_shielded_system_hazard_rate(brain_hazard_rate, shield_coverage: float, 
     p_brain = brain_hazard_rate.to(1.0 / ureg.hour)
     p_hw = (0.0 / ureg.hour) if shield_hw_failure_rate is None else shield_hw_failure_rate.to(1.0 / ureg.hour)
 
+    validate_nonnegative(p_hw, "shield_hw_failure_rate")
     p_sys = p_brain * (1.0 - shield_coverage) + p_hw
     return p_sys.to(1.0 / ureg.hour)
 

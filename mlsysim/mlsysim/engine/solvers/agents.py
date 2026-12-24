@@ -295,8 +295,8 @@ class AppendOnlyContextModel(ForwardModel):
         >>> result.cumulative_input_tokens > result.last_call_tokens
         True
         """
-        s0 = int(initial_tokens.to("token").magnitude)
-        delta = int(tokens_per_turn.to("token").magnitude)
+        s0 = round(initial_tokens.to("token").magnitude)
+        delta = round(tokens_per_turn.to("token").magnitude)
         last, total = calc_append_only_context(s0, delta, turns)
         return AppendOnlyContextResult(
             last_call_tokens=Q_(last, "token"),

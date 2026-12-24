@@ -11,6 +11,7 @@ from ...hardware.types import HardwareNode
 from ...models.types import Workload
 from ...systems.types import Fleet
 from .base import BaseScenario
+from mlsysim.core._rounding import ceil_count
 
 
 class StorageFootprintScenario(BaseScenario):
@@ -1535,9 +1536,8 @@ class AcceleratorInputFeedScenario(BaseScenario):
         floating-point tolerance.
 
         Equation: ``return math.ceil(worker_crossing - 1e-09)``."""
-        import math
 
-        return math.ceil(self.worker_crossing - 1e-9)
+        return ceil_count(self.worker_crossing)
 
     @property
     def workers_pooled(self) -> int:
@@ -1545,9 +1545,8 @@ class AcceleratorInputFeedScenario(BaseScenario):
 
         Equation: ``return math.ceil((total_rate / worker_rate).to('').magnitude -
         1e-09)``."""
-        import math
 
-        return math.ceil((self.total_rate / self.worker_rate).to("").magnitude - 1e-9)
+        return ceil_count((self.total_rate / self.worker_rate).to("").magnitude)
 
 
 class FeatureLookupScenario(BaseScenario):

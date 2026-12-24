@@ -16,14 +16,14 @@ class HarmonicDrives(Registry):
         actuator_type="HarmonicDrive",
         gear_ratio=50.0,
         rated_torque=21.0 * (ureg.newton * ureg.meter),
-        peak_torque=54.0 * (ureg.newton * ureg.meter),
-        rotor_inertia=0.19e-4 * (ureg.kg * ureg.meter**2),
-        reflected_inertia=0.0475 * (ureg.kg * ureg.meter**2),  # 50^2 * 0.19e-4
+        peak_torque=44.0 * (ureg.newton * ureg.meter),
+        rotor_inertia=0.079e-4 * (ureg.kg * ureg.meter**2),  # gear unit at its input
+        reflected_inertia=0.01975 * (ureg.kg * ureg.meter**2),  # 50^2 * 0.079e-4
         internal_resistance=0.45 * ureg.ohm,
         max_current=12.0 * ureg.ampere,
         mass=0.68 * ureg.kg,
         metadata=Metadata(
-            provenance=pc.HARMONIC_DRIVE_CSG,
+            provenance=pc.HARMONIC_DRIVE_CSG_2UH_ENGINEERING,
             description="Harmonic Drive CSG-17-50 zero-backlash robotic joint (50:1 gear ratio, 21 N·m rated torque).",
         ),
     )
@@ -32,16 +32,16 @@ class HarmonicDrives(Registry):
         name="Harmonic Drive CSG-20-100",
         actuator_type="HarmonicDrive",
         gear_ratio=100.0,
-        rated_torque=40.0 * (ureg.newton * ureg.meter),
+        rated_torque=52.0 * (ureg.newton * ureg.meter),
         peak_torque=107.0 * (ureg.newton * ureg.meter),
-        rotor_inertia=0.38e-4 * (ureg.kg * ureg.meter**2),
-        reflected_inertia=0.38 * (ureg.kg * ureg.meter**2),  # 100^2 * 0.38e-4
+        rotor_inertia=0.193e-4 * (ureg.kg * ureg.meter**2),  # gear unit at its input
+        reflected_inertia=0.193 * (ureg.kg * ureg.meter**2),  # 100^2 * 0.193e-4
         internal_resistance=0.55 * ureg.ohm,
         max_current=15.0 * ureg.ampere,
         mass=0.98 * ureg.kg,
         metadata=Metadata(
-            provenance=pc.HARMONIC_DRIVE_CSG,
-            description="Harmonic Drive CSG-20-100 zero-backlash robotic joint (100:1 gear ratio, 40 N·m rated torque).",
+            provenance=pc.HARMONIC_DRIVE_CSG_2UH_ENGINEERING,
+            description="Harmonic Drive CSG-20-100 zero-backlash robotic joint (100:1 gear ratio, 52 N·m rated torque).",
         ),
     )
 
@@ -51,13 +51,13 @@ class HarmonicDrives(Registry):
         gear_ratio=50.0,
         rated_torque=51.0 * (ureg.newton * ureg.meter),  # L10 rated, CSG-25-50-2UH
         peak_torque=127.0 * (ureg.newton * ureg.meter),  # repeated peak limit
-        rotor_inertia=1.0e-4 * (ureg.kg * ureg.meter**2),
-        reflected_inertia=0.25 * (ureg.kg * ureg.meter**2),  # 50^2 * 1.0e-4
+        rotor_inertia=0.413e-4 * (ureg.kg * ureg.meter**2),  # gear unit at its input
+        reflected_inertia=0.10325 * (ureg.kg * ureg.meter**2),  # 50^2 * 0.413e-4
         internal_resistance=0.60 * ureg.ohm,
         max_current=18.0 * ureg.ampere,
         mass=1.5 * ureg.kg,
         metadata=Metadata(
-            provenance=pc.HARMONIC_DRIVE_CSG,
+            provenance=pc.HARMONIC_DRIVE_CSG_2UH_ENGINEERING,
             description="Harmonic Drive CSG-25-50 zero-backlash robotic joint (50:1 gear ratio, 51 N·m rated torque).",
         ),
     )
@@ -121,10 +121,10 @@ class QuasiDirectDrives(Registry):
         gear_ratio=9.0,
         rated_torque=9.0 * (ureg.newton * ureg.meter),
         peak_torque=18.0 * (ureg.newton * ureg.meter),
-        rotor_inertia=0.8e-4 * (ureg.kg * ureg.meter**2),
-        reflected_inertia=0.00648 * (ureg.kg * ureg.meter**2),  # 9^2 * 0.8e-4
-        internal_resistance=0.15 * ureg.ohm,
-        max_current=24.0 * ureg.ampere,
+        rotor_inertia=0.607e-4 * (ureg.kg * ureg.meter**2),
+        reflected_inertia=0.0049167 * (ureg.kg * ureg.meter**2),  # 9^2 * 0.607e-4
+        internal_resistance=0.170 * ureg.ohm,  # phase to phase
+        max_current=22.3 * ureg.ampere,
         mass=0.485 * ureg.kg,
         metadata=Metadata(
             provenance=pc.TMOTOR_AK80_9,

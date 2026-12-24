@@ -144,7 +144,7 @@ If the workflow fails with an OIDC error, Trusted Publishing has not been
 configured on pypi.org. Do this once:
 
 1. Sign in to <https://pypi.org/> as a maintainer of the `mlsysim` project.
-2. Go to <https://pypi.org/manage/account/binder/>.
+2. Go to <https://pypi.org/manage/account/publishing/>.
 3. Click **Add a new pending publisher** (or **Manage** for existing ones).
 4. Fill in:
 
@@ -228,5 +228,6 @@ gh release create mlsysim-vX.Y.Z \
   --notes-file RELEASE_NOTES_X.Y.Z.md \
   dist/mlsysim-X.Y.Z-py3-none-any.whl \
   dist/mlsysim-X.Y.Z.tar.gz
-gh workflow run mlsysim-publish-live.yml -R harvard-edge/cs249r_book --ref dev
+gh workflow run mlsysim-publish-live.yml -R harvard-edge/cs249r_book --ref dev \
+  -f confirm=PUBLISH -f site_only=true
 ```

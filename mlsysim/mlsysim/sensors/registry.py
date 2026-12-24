@@ -36,7 +36,6 @@ class Cameras(Registry):
         frame_rate=60.0 * ureg.Hz,
         shutter_type="global",
         exposure_time=5.0 * ureg.millisecond,  # configured setting (category: chosen)
-        readout_time=5.0 * ureg.millisecond,
         nominal_latency=10.0 * ureg.millisecond,
         interface="MIPI CSI-2 (1-lane)",
         nominal_power=0.3 * ureg.watt,
@@ -73,7 +72,7 @@ class LiDARs(Registry):
         name="Ouster OS1-64",
         channels=64,
         scan_rate=20.0 * ureg.Hz,
-        max_range=120.0 * ureg.meter,  # needs source: Rev7 sheet gives 170 m (80% target) and 90 m (10%)
+        max_range=90.0 * ureg.meter,  # Rev7 datasheet, 10% reflective target (170 m at 80%)
         # 2026-09-29: the Rev7 datasheet gives data latency < 10 ms (was 25 ms,
         # unsupported); nominal_latency stores that upper bound.
         nominal_latency=10.0 * ureg.millisecond,
@@ -89,7 +88,7 @@ class LiDARs(Registry):
         nominal_power=18.0 * ureg.watt,
         metadata=Metadata(
             provenance=pc.OUSTER_OS1_64,
-            description="Ouster OS1-64 64-channel digital LiDAR with 120 m range and 20 Hz scan rate.",
+            description="Ouster OS1-64 64-channel digital LiDAR with 90 m range on a 10% target and 20 Hz scan rate.",
         ),
     )
 
