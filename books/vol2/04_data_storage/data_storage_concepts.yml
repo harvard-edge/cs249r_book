@@ -15,10 +15,12 @@ concept_map:
     - Checkpoint storm
     - Hedged reads against storage tail latency
     - Serving-time storage
+    - Data locality and placement
+    - GPUDirect Storage
   claims:
-    I/O wall: Full-corpus training inverts database assumptions (large sequential shard reads, working sets larger
-      than any cache, synchronized burst writes), so storage is provisioned for streaming bandwidth and burst absorption,
-      and faster compute against a fixed input path plateaus at the delivery rate.
+    I/O wall: 'Full-corpus training favors sequential shard reads, offers little reuse within an epoch, and
+      generates synchronized checkpoint bursts, so faster compute against a fixed input path eventually
+      plateaus at the delivery rate.'
     Scoped storage hierarchy: The six storage tiers trade bandwidth for capacity and cost but quote bandwidth at
       different scopes, so a tier ratio is not a feed requirement, and as a cache E[T] = h*T_hot + (1-h)*T_miss
       means a 95 percent hit rate with a 100x slower miss path delivers about one-sixth of the all-hot rate.
@@ -41,13 +43,17 @@ concept_map:
       only when it is separated from communication and barrier time.
     Checkpoint storm: When each replica writes a full copy at once, total checkpoint traffic grows with the replica count.
       Once the shared tier saturates, local staging or staggered flushes can reduce the immediate stall.
-    Hedged reads against storage tail latency: Sharded reads fan out across many servers so the slowest server sets
-      the step's input latency, and a hedged read to another replica shortens that tail only when its trigger
-      sits in the measured tail, its duplicate load fits spare capacity, and the replicas sit in different failure
-      domains.
-    Serving-time storage: Serving reads bulk weights once per replica, turns a model rollout into a fan-out read
-      burst against shared tiers, and makes retrieval a chain of dependent random reads, so serving storage is
-      sized by load time and per-hop latency rather than epoch throughput.
+    Hedged reads against storage tail latency: 'A slow shard read can delay a synchronous step when prefetching fails to hide it, and hedging helps
+      when its trigger falls in the measured tail, spare capacity absorbs duplicate requests, and replicas
+      occupy independent failure domains.'
+    Serving-time storage: 'Weight-resident serving loads weights once per replica and creates a fan-out read burst during
+      rollouts, while disk-backed graph retrieval adds dependent random reads whose latency and IOPS must
+      fit the serving budget.'
+    Data locality and placement: 'Prestaging, on-demand caching, streaming, and locality-aware scheduling trade startup delay, local
+      capacity, and exposure to remote reads while preserving the intended sampling policy.'
+    GPUDirect Storage: 'GPUDirect Storage transfers payloads directly between supported storage devices and GPU memory
+      while retaining CPU control, improving throughput when host copies or the CPU resources they consume
+      limit delivery.'
   previews:
     - concept: Sharded data parallelism
       owner: 06_distributed_training
@@ -209,9 +215,9 @@ concept_map:
       evidence:
       - chapter: 04_data_storage
         concept: I/O wall
-        quote: Full-corpus training inverts database assumptions (large sequential shard reads, working sets
-          larger than any cache, synchronized burst writes), so storage is provisioned for streaming bandwidth
-          and burst absorption, and faster compute against a fixed input path plateaus at the delivery rate.
+        quote: 'Full-corpus training favors sequential shard reads, offers little reuse within an epoch, and
+          generates synchronized checkpoint bursts, so faster compute against a fixed input path eventually
+          plateaus at the delivery rate.'
       - chapter: 04_data_storage
         concept: Input delivery budget
         quote: At a given tier, count each independent batch read once. A pipeline sustains the required input
