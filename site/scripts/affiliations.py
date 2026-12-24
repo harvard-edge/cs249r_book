@@ -135,6 +135,10 @@ def _token() -> str | None:
         return None
 
 
+# Why the latest request failed, for the message when a fetch comes back short.
+last_error: list[str] = []
+
+
 def _api(token: str, url: str, body: dict | None = None) -> dict | list | None:
     req = urllib.request.Request(
         url, data=json.dumps(body).encode() if body else None,
@@ -144,14 +148,16 @@ def _api(token: str, url: str, body: dict | None = None) -> dict | list | None:
         try:
             with urllib.request.urlopen(req, timeout=60) as resp:
                 return json.loads(resp.read())
-        except Exception:  # noqa: BLE001 - retried, then treated as a missing page
-            continue
+        except Exception as exc:  # noqa: BLE001 - retried, then treated as a missing page
+            last_error[:] = [str(exc)]
     return None
 
 
 def fetch_companies(workers: int = 8) -> list[str]:
     """Company strings of every stargazer that has one."""
-    token = _token()
+    # The scheduled job's own token gets no stargazers back, so prefer the
+    # personal token the course discovery uses.
+    token = os.environ.get("DISCOVERY_TOKEN") or _token()
     if not token:
         raise RuntimeError("no GitHub token (GITHUB_TOKEN or gh auth)")
     meta = _api(token, f"https://api.github.com/repos/{REPO}") or {}
@@ -176,7 +182,8 @@ def fetch_companies(workers: int = 8) -> list[str]:
     with ThreadPoolExecutor(workers) as ex:
         companies = [c for cs in ex.map(batch, chunks) for c in cs]
     if len(logins) < 0.9 * pages * 100 - 100:
-        raise RuntimeError(f"only {len(logins)} stargazers fetched of ~{pages * 100}")
+        raise RuntimeError(f"only {len(logins)} stargazers fetched of ~{pages * 100}"
+                           + (f"; last error: {last_error[0]}" if last_error else ""))
     return companies
 
 
