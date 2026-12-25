@@ -478,10 +478,11 @@ def test_round2_review_regressions_scripts_headline_numbers_prefixes_and_schema(
     assert heading_case.heading_changes("### Using LoRa for radio links") == []
     assert heading_case.heading_changes("### Using ``gpu`` in code") == []
 
-    # 2b. Inline `<script>` prose mention, multi-backtick spans, nested list code, braced fig-cap, and multiline fig-cap
+    # 2b. Inline `<script>`, multi-backtick & multiline code/math spans, nested list code, braced/single-quoted/multiline captions
     inline_script_doc = (
         "---\ntitle: Demo\n---\n\n"
-        "The `<script>` tag and ``gpu`` span load code.\n\n"
+        "The `<script>` tag, ``gpu`` span, `title=\"gpu\"` literal, and `multi\ngpu` span load code.\n\n"
+        "$$\n\\gpu + gpu = 1\n$$\n\n"
         "- list item\n\n"
         "        gpu = 1\n\n"
         '::: {#fig-multi\n  fig-cap="A\n  gpu plot"}\nBody.\n:::\n\n'
@@ -491,11 +492,27 @@ def test_round2_review_regressions_scripts_headline_numbers_prefixes_and_schema(
     )
     fixed_multi = prose_format.fix_terms(inline_script_doc)
     assert "``gpu``" in fixed_multi
+    assert '`title="gpu"`' in fixed_multi
+    assert "`multi\ngpu`" in fixed_multi
+    assert "\\gpu + gpu = 1" in fixed_multi
     assert "        gpu = 1" in fixed_multi
     assert "  gpu plot\"}" in fixed_multi
     assert '![A PyTorch diagram](img.svg){fig-cap="Use {x} gpu."}' in fixed_multi
     assert '![A PyTorch diagram](img.svg){fig-cap="A\n  gpu caption"}' in fixed_multi
     assert 'The "PyTorch" and “PyTorch” baselines have nonzero weights.' in fixed_multi
+
+    # Literal `title="gpu"` in backticks must NOT be flagged by spelling_dict, while single-quoted title='Using pytorch' and multiline #| fig-cap: | ARE flagged
+    attr_edge_page = Page(
+        "books/vol1/01_intro/01_intro.qmd",
+        "Write `title=\"gpu\"` in docs.\n"
+        "::: {.callout-note title='Using pytorch'}\nBody.\n:::\n"
+        "```{python}\n#| fig-cap: |\n#|   Using pytorch on a gpu.\nplot()\n```\n",
+    )
+    edge_findings = list(spelling_dict.find(attr_edge_page))
+    assert not any(f.line == 1 for f in edge_findings)
+    assert any(f.line == 2 and f.suggestion == "pytorch → PyTorch" and "Edit manually" in f.message for f in edge_findings)
+    assert any(f.line == 7 and f.suggestion == "pytorch → PyTorch" and "Edit manually" in f.message for f in edge_findings)
+    assert any(f.line == 7 and f.suggestion == "gpu → GPU" and "Edit manually" in f.message for f in edge_findings)
 
     # 2c. Table rows are covered by spelling_dict while compound_prefix checks bold lowercase compounds and skips tables
     tbl_page = Page(

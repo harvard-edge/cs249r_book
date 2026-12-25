@@ -22,7 +22,16 @@ TECH_TERMS_FILE = "terms.yaml"
 
 _QUOTED_ATTR_STR = r'"(?:[^"\\]|\\.)*"|\'(?:[^\'\\]|\\.)*\''
 _UNCLOSED_QUOTE_TAIL = r'"(?:[^"\\]|\\.)*$|\'(?:[^\'\\]|\\.)*$'
-_CODE_SPAN_RE = re.compile(r"(`+)(?!`).*?(?<!`)\1(?!`)")
+_CODE_SPAN_RE = re.compile(r"(`+)(?!`)(?:(?!\n[ \t]*\n).)*?(?<!`)\1(?!`)", re.DOTALL)
+_HTML_COMMENT_DOC_RE = re.compile(r"<!--.*?--!?>", re.DOTALL)
+_DISPLAY_MATH_DOC_RE = re.compile(r"(?<!\\)\$\$.*?(?<!\\)\$\$", re.DOTALL)
+_INLINE_MATH_DOC_RE = re.compile(
+    r"(?<!\\)(?<!\$)\$(?!\$)(?:(?!\n[ \t]*\n)(?:[^$\\]|\\.))+?(?<!\\)\$(?!\$)",
+    re.DOTALL,
+)
+_BRACE_ATTR_BLOCK_RE = re.compile(
+    rf"\{{(?:\s*(?:[#.]|[A-Za-z_][\w-]*=))(?:[^{{}}\"'\\]|\\.|{_QUOTED_ATTR_STR})*\}}"
+)
 
 _NOT_PROSE = (
     _CODE_SPAN_RE,
@@ -39,8 +48,13 @@ _NOT_PROSE = (
     re.compile(r"\bfn-[\w-]+"),
 )
 
-_ATTR_TEXT = re.compile(r'\b(fig-cap|tbl-cap|lst-cap|fig-alt|title)="((?:[^"\\]|\\.)*)"')
-_CHUNK_CAPTION_RE = re.compile(r"^(\s*#\|\s*(?:fig-cap|tbl-cap|lst-cap|fig-alt)\s*:\s*)(.+?)\s*$")
+_ATTR_TEXT = re.compile(
+    r"""\b(?:fig-cap|tbl-cap|lst-cap|fig-alt|title)=(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)')"""
+)
+_CHUNK_CAPTION_RE = re.compile(r"^(\s*#\|\s*(?:fig-cap|tbl-cap|lst-cap|fig-alt)\s*:\s*)(.*?)\s*$")
+_CHUNK_BLOCK_SCALAR_RE = re.compile(r"^[|>][-+]?$")
+_CHUNK_CONT_RE = re.compile(r"^(\s*#\|\s{2,})(?![A-Za-z_][\w-]*\s*:)(.+?)\s*$")
+_CHUNK_EMPTY_RE = re.compile(r"^\s*#\|\s*$")
 _DIV_ATTR_OPEN_RE = re.compile(r"^\s*:::+\s*\{")
 _INLINE_ATTR_UNCLOSED_RE = re.compile(
     rf"\{{(?:\s*(?:[#.]|[A-Za-z_][\w-]*=))(?:[^{{}}\"'\\]|\\.|{_QUOTED_ATTR_STR})*(?:{_UNCLOSED_QUOTE_TAIL})?$"
@@ -49,7 +63,8 @@ _HTML_OPEN_RE = re.compile(r"^\s*<(style|script)\b", re.IGNORECASE)
 _HTML_CLOSE_RE = re.compile(r"</(style|script)\s*>", re.IGNORECASE)
 _ATTR_MASK = (
     _CODE_SPAN_RE,
-    re.compile(r"\$\$?[^$]*\$\$?"),
+    _DISPLAY_MATH_DOC_RE,
+    _INLINE_MATH_DOC_RE,
     re.compile(r"\]\([^)]*\)"),
     re.compile(r"<[A-Za-z][A-Za-z0-9+.-]*://[^>]+>|\b[A-Za-z][A-Za-z0-9+.-]*://\S+"),
     re.compile(r"(?<![\w:])/(?:[\w.-]+/)+[\w.-]*"),
@@ -61,9 +76,9 @@ _LIST_ITEM_RE = re.compile(r"^ *(?:[-*+]|\d+[.)]) +")
 _BULLET_PREFIX_RE = re.compile(r"^(?:[-*+]|\d+[.)])$")
 
 # O(N) single-pass token scanner for O(1) dictionary lookups against terms.yaml.
-# Leading `.` is excluded (e.g. `.safetensors` file extension); trailing `.` is
-# excluded only when followed by an identifier character (e.g. `torch.compile`).
-_WORD_TOKEN = re.compile(r"(?<![.\w-])[A-Za-z0-9][A-Za-z0-9-]*(?!(?:\.\w|[\w-]))")
+# Leading `\` (LaTeX command) and `.` (`.safetensors`) are excluded; trailing `.`
+# is excluded only when followed by an identifier character (e.g. `torch.compile`).
+_WORD_TOKEN = re.compile(r"(?<![\\.\w-])[A-Za-z0-9][A-Za-z0-9-]*(?!(?:\.\w|[\w-]))")
 
 
 class _Rules(NamedTuple):
@@ -141,10 +156,41 @@ def _div_attr_state(lines: Sequence[tuple[int, str]]) -> tuple[bool, bool]:
     return False, quote is not None
 
 
+def _attr_value_span(attr_m: re.Match[str]) -> tuple[int, str]:
+    if attr_m.group(1) is not None:
+        return attr_m.start(1), attr_m.group(1)
+    return attr_m.start(2), attr_m.group(2) or ""
+
+
+def _blank_preserve_newlines(text: str, *patterns: re.Pattern[str]) -> str:
+    """Replace every matched character except ``\\n`` with a space."""
+    for pat in patterns:
+        text = pat.sub(lambda m: re.sub(r"[^\n]", " ", m.group(0)), text)
+    return text
+
+
+def _mask_multiline_protected(
+    lines: Sequence[str], body_start: int, fence_mask: Sequence[bool]
+) -> list[str]:
+    """Blank multiline HTML comments, CommonMark code spans, and ``$$``/``$`` math across lines."""
+    body_only = [
+        " " * len(line) if (idx < body_start - 1 or fence_mask[idx]) else line
+        for idx, line in enumerate(lines)
+    ]
+    doc = _blank_preserve_newlines(
+        "\n".join(body_only),
+        _HTML_COMMENT_DOC_RE,
+        _CODE_SPAN_RE,
+        _DISPLAY_MATH_DOC_RE,
+        _INLINE_MATH_DOC_RE,
+    )
+    return doc.split("\n")
+
+
 def _body_without_code_or_tikz(
     lines: Sequence[str], *, yield_chunk_captions: bool = False
-) -> Iterator[tuple[int, str, str, tuple[tuple[int, str], ...]]]:
-    """Yield ``(number, line, kind, span_lines)`` outside YAML, code, HTML scripts, and TikZ.
+) -> Iterator[tuple[int, str, str, str, tuple[tuple[int, str], ...]]]:
+    """Yield ``(number, raw_line, masked_line, kind, span_lines)`` outside code/TikZ/HTML scripts.
 
     ``kind`` is ``"prose"``, ``"chunk_cap"``, or ``"div_attr"``.
     """
@@ -152,23 +198,44 @@ def _body_without_code_or_tikz(
         return
     _, body_start = extract_frontmatter("\n".join(lines))
     fence_mask = fenced_line_mask(lines)
+    masked_lines = _mask_multiline_protected(lines, body_start, fence_mask)
     in_tikz = False
     in_html_block = False
     in_indented_code = False
+    in_chunk_cap = False
     prev_blank = True
     list_content_indent: int | None = None
     div_buf: list[tuple[int, str]] = []
 
     for idx in range(body_start - 1, len(lines)):
         line = lines[idx]
+        masked_line = masked_lines[idx]
         if fence_mask[idx]:
             div_buf.clear()
             in_indented_code = False
             prev_blank = False
             list_content_indent = None
-            if yield_chunk_captions and _CHUNK_CAPTION_RE.match(line):
-                yield idx + 1, line, "chunk_cap", ()
+            if yield_chunk_captions:
+                cm = _CHUNK_CAPTION_RE.match(line)
+                if cm is not None:
+                    in_chunk_cap = True
+                    raw_val = cm.group(2).strip()
+                    if raw_val and not _CHUNK_BLOCK_SCALAR_RE.match(raw_val):
+                        yield idx + 1, line, line, "chunk_cap", ((cm.start(2), cm.group(2)),)
+                elif in_chunk_cap:
+                    cont_m = _CHUNK_CONT_RE.match(line)
+                    if cont_m is not None:
+                        yield (
+                            idx + 1,
+                            line,
+                            line,
+                            "chunk_cap",
+                            ((cont_m.start(2), cont_m.group(2)),),
+                        )
+                    elif not _CHUNK_EMPTY_RE.match(line):
+                        in_chunk_cap = False
             continue
+        in_chunk_cap = False
         if "\\begin{tikzpicture}" in line:
             div_buf.clear()
             in_tikz = True
@@ -177,12 +244,12 @@ def _body_without_code_or_tikz(
             if "\\end{tikzpicture}" in line:
                 in_tikz = False
             continue
-        if _HTML_OPEN_RE.match(line):
+        if _HTML_OPEN_RE.match(masked_line):
             div_buf.clear()
-            in_html_block = not bool(_HTML_CLOSE_RE.search(line))
+            in_html_block = not bool(_HTML_CLOSE_RE.search(masked_line))
             continue
         if in_html_block:
-            if _HTML_CLOSE_RE.search(line):
+            if _HTML_CLOSE_RE.search(masked_line):
                 in_html_block = False
             continue
         if div_buf:
@@ -196,10 +263,10 @@ def _body_without_code_or_tikz(
             closed, _ = _div_attr_state(div_buf)
             if closed:
                 if yield_chunk_captions:
-                    yield div_buf[0][0], "", "div_attr", tuple(div_buf)
+                    yield div_buf[0][0], "", "", "div_attr", tuple(div_buf)
                 div_buf.clear()
             continue
-        if _DIV_ATTR_OPEN_RE.match(line):
+        if _DIV_ATTR_OPEN_RE.match(masked_line):
             in_indented_code = False
             prev_blank = False
             list_content_indent = None
@@ -207,7 +274,7 @@ def _body_without_code_or_tikz(
             closed, _ = _div_attr_state(candidate)
             if closed:
                 if yield_chunk_captions:
-                    yield idx + 1, line, "div_attr", tuple(candidate)
+                    yield idx + 1, line, masked_line, "div_attr", tuple(candidate)
             else:
                 div_buf = candidate
             continue
@@ -228,10 +295,8 @@ def _body_without_code_or_tikz(
         elif indent_cols == 0:
             list_content_indent = None
         prev_blank = False
-        yield idx + 1, line, "prose", ()
-        unclosed_m = _INLINE_ATTR_UNCLOSED_RE.search(
-            blank(line, _CODE_SPAN_RE, re.compile(r"\$\$?[^$]*\$\$?"))
-        )
+        yield idx + 1, line, masked_line, "prose", ()
+        unclosed_m = _INLINE_ATTR_UNCLOSED_RE.search(masked_line)
         if unclosed_m is not None:
             tail = " " * unclosed_m.start() + line[unclosed_m.start() :]
             closed, _ = _div_attr_state([(idx + 1, tail)])
@@ -253,8 +318,8 @@ def _iter_div_attr_issues(
         offsets.append((pos, pos + len(text), number - 1, text))
         pos += len(text) + 1
     for attr_m in _ATTR_TEXT.finditer(joined):
-        val_start = attr_m.start(2)
-        attr_prose = blank(attr_m.group(2), *exempt, *_ATTR_MASK)
+        val_start, val_raw = _attr_value_span(attr_m)
+        attr_prose = _blank_preserve_newlines(val_raw, *exempt, *_ATTR_MASK)
         for s, e, right in _edits(
             attr_prose,
             rules,
@@ -278,14 +343,12 @@ def iter_term_issues(
     """Yield ``(index, line, start, end, right, auto_fixable)`` for each term mismatch."""
     rules = _rules()
     exempt = rules.exempt
-    for number, line, kind, span_lines in _body_without_code_or_tikz(
+    for number, line, masked_line, kind, span_lines in _body_without_code_or_tikz(
         lines, yield_chunk_captions=include_attributes
     ):
         if kind == "chunk_cap":
-            cm = _CHUNK_CAPTION_RE.match(line)
-            if cm:
-                val_start = cm.start(2)
-                cap_prose = blank(cm.group(2), *exempt, *_ATTR_MASK)
+            for val_start, val_raw in span_lines:
+                cap_prose = blank(val_raw, *exempt, *_ATTR_MASK)
                 for s, e, right in _edits(
                     cap_prose,
                     rules,
@@ -307,23 +370,26 @@ def iter_term_issues(
         prose_edits = [
             (s, e, right, " / " not in right)
             for s, e, right in _edits(
-                blank(line, *exempt, *_NOT_PROSE),
+                blank(masked_line, *exempt, *_NOT_PROSE),
                 rules,
                 include_variants=include_variants,
                 include_spellings=True,
             )
         ]
         if include_attributes:
-            for attr_m in _ATTR_TEXT.finditer(line):
-                val_start = attr_m.start(2)
-                attr_prose = blank(attr_m.group(2), *exempt, *_ATTR_MASK)
-                for s, e, right in _edits(
-                    attr_prose,
-                    rules,
-                    include_variants=include_variants,
-                    include_spellings=False,
-                ):
-                    prose_edits.append((val_start + s, val_start + e, right, False))
+            for brace_m in _BRACE_ATTR_BLOCK_RE.finditer(masked_line):
+                b_start = brace_m.start()
+                for attr_m in _ATTR_TEXT.finditer(brace_m.group(0)):
+                    rel_val_start, val_raw = _attr_value_span(attr_m)
+                    val_start = b_start + rel_val_start
+                    attr_prose = blank(val_raw, *exempt, *_ATTR_MASK)
+                    for s, e, right in _edits(
+                        attr_prose,
+                        rules,
+                        include_variants=include_variants,
+                        include_spellings=False,
+                    ):
+                        prose_edits.append((val_start + s, val_start + e, right, False))
             deduped: list[tuple[int, int, str, bool]] = []
             for item in sorted(prose_edits, key=lambda it: (it[0], it[1])):
                 if not deduped or item[0] >= deduped[-1][1]:
