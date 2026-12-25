@@ -255,8 +255,8 @@ def test_clinic_upload_and_cloud_versus_edge():
 def test_probe_and_allocation_axes():
     assert (Scenarios.ProbeVsGeneratedExplanation.result) is not None
     a = Scenarios.OutputCeilingThreeAllocations.result
-    assert (a.depth_input, a.breadth_input, a.feedback_input) == (4096, 16384, 16380)
-    assert (a.depth_output, a.breadth_output, a.feedback_output) == (4096, 4096, 3072)
+    assert (a.depth_input, a.breadth_input, a.feedback_input) == (4096, 16384, 24568)
+    assert (a.depth_output, a.breadth_output, a.feedback_output) == (4096, 4096, 4096)
     assert a.breadth_premium == 12288 and a.grown_premium == 98304
 
 def test_pools_estimator_and_coverage():
@@ -275,7 +275,7 @@ def test_revision_tree_beam_policies_and_run_cost():
     assert (Scenarios.StepCheckedSearchTree.result) is not None
     b = Scenarios.FlatVsBeamSearch.result
     assert b.frontier_counts == [3, 9, 12, 12] and (b.flat_waves, b.beam_waves) == (2, 7)
-    assert (b.beam_output_tokens, b.beam_prompt_tokens, b.scorer_tokens) == (4608, 156288, 13440)
+    assert (b.beam_output_tokens, b.beam_prompt_tokens, b.scorer_tokens) == (4608, 156288, 160896)
     d = Scenarios.DeadlineBoundRepairPolicies.result
     assert d.rounds == 2
 

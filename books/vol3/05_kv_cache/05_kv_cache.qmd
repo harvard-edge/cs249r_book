@@ -1,7 +1,7 @@
 ---
 number-offset: [4]
 concepts: kv_cache_concepts.yml
-notation-local: [\DecodeRequestSet, \ForwardPassTokenCount, \IterationTokenBudget, \KvBlockTailWaste, \KvPoolHeadroomFraction, \KvRecomputeTime, \KvReloadTime, \MeanSlotOccupancy, \PerDeviceWeightReadTime, \PrefillAllocatedTokenCount, \PromptLength, \ReusedPrefixLength, \SharedPrefixFraction, \SharedPrefixLength, \WorkloadRequestIndex]
+notation-local: [\DecodeRequestSet, \ForwardPassTokenCount, \IterationTokenBudget, \KvBlockTailWaste, \KvPoolHeadroomFraction, \KvRecomputeTime, \KvReloadTime, \MeanSlotOccupancy, \PerDeviceWeightReadTime, \PrefillAllocatedTokenCount, \PromptLength, \ReusedPrefixLength, \SharedPrefixFraction, \SharedPrefixLength, \WeightOnlyStepTime, \WorkloadRequestIndex]
 ---
 
 # KV Cache Management {#sec-vol3-kv-cache}
@@ -695,7 +695,7 @@ class PhysicalBlockSizing:
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     kv_bits_str = fmt_magnitude(kv_width, unit="bit", precision=0)
-    bytes_per_token_str = fmt_memory(bytes_per_token, unit=byte, precision=0)
+    bytes_per_token_str = fmt_memory(bytes_per_token, unit=byte, precision=0, commas=True)
     small_tokens_str = fmt_int(small_tokens)
     large_tokens_str = fmt_int(large_tokens)
     small_block_mb_str = fmt_memory(small_block, unit=MB, precision=2)
@@ -984,21 +984,38 @@ where $\PromptLength^{(\WorkloadRequestIndex)}$ represents the prompt token coun
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: @sec-vol3-kvcache-radix-tree, "Measuring reuse" paragraph.
 # │ Goal: Put a number on the prefill work a prefix hit avoids.
-# │ Show: 1.34 GB of state; ~578 + ~22 trillion operations; ~169 ms at the
-# │       sustained rate; ~5 ms weight-read floor for a short suffix pass.
+# │ Show: 1.34 GB of state; ~578 + ~22 trillion operations; 8-H100 node
+# │       inputs (989 TFLOP/s -> 7,912 TFLOP/s x 45% = 3,560 TFLOP/s;
+# │       8 x 3.35 TB/s = 26.8 TB/s reading 141.2 GB in 5.27 ms ~ 5 ms);
+# │       ~169 ms rebuild vs. ~5 ms ideal weight-read floor.
 # │ How: Registry model/node; linear 2NS plus causal attention 2LdS^2
 # │      (@eq-appdx-prefill-long); sustained rate = node peak x MfuHigh x 0.9.
 # │ Note: ChunkedIteration and PausedStateChoice reuse sustained_rate.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
 from mlsysim.core.units import PRECISION_MAP
-from mlsysim.fmt import check, fmt_int, fmt_memory, fmt_percent, fmt_qty_int, MarkdownStr, fmt_magnitude
+from mlsysim.fmt import (
+    check,
+    fmt_bandwidth,
+    fmt_flop_rate,
+    fmt_int,
+    fmt_magnitude,
+    fmt_memory,
+    fmt_percent,
+    fmt_qty_int,
+    fmt_time,
+    fmt_word,
+)
 
 class PrefixHit:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     _scenario = Scenarios.InvariantPrefixRebuildDgxH100
     model = _scenario.workload
     node = _scenario.node
+    n_acc = node.accelerators_per_node
+    n_layers = model.layers
+    acc_peak_fp16 = node.accelerator.compute.precision_flops["fp16_dense"]
+    acc_hbm_bw = node.accelerator.memory.bandwidth
     prefix_tokens = _scenario.prefix_tokens  # scenario: invariant instructions and tool schemas
     suffix_tokens = _scenario.suffix_tokens  # scenario: short novel suffix appended after a hit
     utilization = _scenario.utilization  # scenario: sustained prefill utilization (MfuHigh x 0.9)
@@ -1008,6 +1025,9 @@ class PrefixHit:
     _r = _scenario.result
     n_params = _r.n_params
     bytes_per_token = PhysicalBlockSizing.bytes_per_token
+    node_peak_fp16 = acc_peak_fp16 * n_acc
+    node_hbm_bw = acc_hbm_bw * n_acc
+    weight_bytes = n_params * precision_width.to(byte)
     state = _r.state
     linear_ops = _r.linear_ops
     attention_ops = _r.attention_ops
@@ -1018,27 +1038,43 @@ class PrefixHit:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(precision_width.to("bit").magnitude == 16, "Prose: peak throughput uses 16-bit precision")
+    check(n_acc == 8, "Prose: DGX H100 node holds eight H100 accelerators")
+    check(n_layers == 80, "Prose: Llama-3.1-70B has 80 transformer layers")
+    check(abs(acc_peak_fp16.to(TFLOP / second).magnitude - 989) < 1e-6, "Per-H100 16-bit dense peak is 989 TFLOP/s")
+    check(abs(node_peak_fp16.to(TFLOP / second).magnitude - 7912) < 1e-6, "Aggregate node 16-bit dense peak is 7,912 TFLOP/s")
+    check(abs(acc_hbm_bw.to(TB / second).magnitude - 3.35) < 1e-6, "Per-H100 HBM bandwidth is 3.35 TB/s")
+    check(abs(node_hbm_bw.to(TB / second).magnitude - 26.8) < 1e-6, "Aggregate node HBM bandwidth is 26.8 TB/s")
+    check(abs(weight_bytes.to(GB).magnitude - 141.2) < 1e-6, "16-bit weights occupy 141.2 GB")
+    check(abs(t_weight_read.to(ms).magnitude - 5.27) < 0.01, "Ideal aggregate weight-read floor is 5.27 ms")
     check(attention_ops < linear_ops, "Weight work must dominate at this prefix length")
     check(t_suffix_ops < t_weight_read, "A short suffix pass must sit below the ridge (weight-read bound)")
     check(150 < t_rebuild.magnitude < 190, "Prose describes roughly 170 ms of avoided prefill")
     check(t_weight_read < t_rebuild / 10, "The suffix floor must be far below the avoided prefill")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    n_acc_word_str = fmt_word(n_acc)
+    n_layers_str = fmt_int(n_layers)
     precision_bits_str = fmt_magnitude(precision_width, unit="bit", precision=0)
+    acc_peak_tflop_per_s_str = fmt_flop_rate(acc_peak_fp16, unit=TFLOP / second, precision=0)
+    node_peak_tflop_per_s_str = fmt_flop_rate(node_peak_fp16, unit=TFLOP / second, precision=0, commas=True)
+    sustained_tflop_per_s_str = fmt_qty_int(sustained_rate, TFLOP / second)
+    acc_hbm_bw_tb_per_s_str = fmt_bandwidth(acc_hbm_bw, unit=TB / second, precision=2)
+    node_hbm_bw_tb_per_s_str = fmt_bandwidth(node_hbm_bw, unit=TB / second, precision=1)
+    weight_bytes_gb_str = fmt_memory(weight_bytes, unit=GB, precision=1)
     prefix_str = fmt_int(prefix_tokens)
     suffix_str = fmt_int(suffix_tokens)
     state_str = fmt_memory(state, unit=GB, precision=2)
     linear_str = fmt_int(linear_ops.to(flop).magnitude / 1e12)
     attention_str = fmt_int(attention_ops.to(flop).magnitude / 1e12)
     utilization_pct_str = fmt_percent(utilization, precision=0, style="prose")
-    rate_str = fmt_int(sustained_rate.to(TFLOPs / second).magnitude)
     rebuild_str = fmt_qty_int(t_rebuild, ms)
+    weight_read_exact_ms_str = fmt_time(t_weight_read, unit=ms, precision=2)
     weight_read_str = fmt_qty_int(t_weight_read, ms)
 ```
 
-A `{python} PrefixHit.prefix_str`-token prefix of invariant system instructions and tool definitions, smaller than the shared zone of the r18 context, already shows the scale of the prefill work a hit avoids. Retaining this sequence in memory occupies `{python} PrefixHit.state_str` of KV activations distributed across the server node. Reconstructing that state from scratch requires roughly `{python} PrefixHit.linear_str` trillion operations for linear projection layers, plus approximately `{python} PrefixHit.attention_str` trillion operations for causal self-attention (derived in @sec-vol3-appendix-inference-roofline). If the node sustains about `{python} PrefixHit.rate_str` trillion operations per second, which is `{python} PrefixHit.utilization_pct_str` of its peak `{python} PrefixHit.precision_bits_str`-bit floating-point throughput, rebuilding that prefix incurs `{python} PrefixHit.rebuild_str` of prefill latency on every cache miss.
+A `{python} PrefixHit.prefix_str`-token prefix of invariant system instructions and tool definitions, smaller than the shared zone of the r18 context, already shows the scale of the prefill work a hit avoids. Retaining this sequence in memory occupies `{python} PrefixHit.state_str` of KV activations distributed across the server node. Reconstructing that state from scratch requires roughly `{python} PrefixHit.linear_str` trillion operations for linear projection layers, plus approximately `{python} PrefixHit.attention_str` trillion operations for causal self-attention (derived in @sec-vol3-appendix-inference-roofline). Under ideal `{python} PrefixHit.n_acc_word_str`-way tensor-parallel scaling across `{python} PrefixHit.n_acc_word_str` H100 accelerators rated at `{python} PrefixHit.acc_peak_tflop_per_s_str` of `{python} PrefixHit.precision_bits_str`-bit dense compute each, the node aggregates `{python} PrefixHit.node_peak_tflop_per_s_str` peak and sustains `{python} PrefixHit.utilization_pct_str` of that ceiling, or about `{python} PrefixHit.sustained_tflop_per_s_str`. At that sustained rate, rebuilding that prefix incurs `{python} PrefixHit.rebuild_str` of prefill latency on every cache miss.
 
-In contrast, a turn that scores a cache hit and appends only a `{python} PrefixHit.suffix_str`-token suffix reuses the stored prefix state. The serving engine still evaluates the suffix, whose queries attend to that state. In general, a weight-only forward pass over\index{Prefill!weight-only latency model} $\ForwardPassTokenCount$ token positions takes $\WeightOnlyStepTime(\ForwardPassTokenCount) = \max\left(\PerDeviceWeightReadTime,\; 2\Parameters \ForwardPassTokenCount/\AttainableComputeRate\right)$, the larger of the time $\PerDeviceWeightReadTime$ to read the weights once from accelerator memory and the time to perform $2\Parameters \ForwardPassTokenCount$ weight operations at the sustained rate $\AttainableComputeRate$. These are the two per-token floors of @eq-vol3-fm-token-floors applied to a whole pass (@sec-vol3-appendix-inference-roofline derives the bound and its assumptions, while the full prefix rebuild adds the quadratic attention term). A `{python} PrefixHit.suffix_str`-token suffix carries so little arithmetic that reading the weights once takes longer, so its pass sits at the weight-read floor\index{Prefill!short suffix latency} of roughly `{python} PrefixHit.weight_read_str`. A resident hit avoids the `{python} PrefixHit.rebuild_str` prefix rebuild. Both hits and misses still require processing the novel suffix. The weight-only estimate for the suffix excludes attention work and KV reads.
+In contrast, a turn that scores a cache hit and appends only a `{python} PrefixHit.suffix_str`-token suffix reuses the stored prefix state. The serving engine still evaluates the suffix, whose queries attend to that state. In general, a weight-only forward pass over\index{Prefill!weight-only latency model} $\ForwardPassTokenCount$ token positions takes $\WeightOnlyStepTime(\ForwardPassTokenCount) = \max\left(\PerDeviceWeightReadTime,\; 2\Parameters \ForwardPassTokenCount/\AttainableComputeRate\right)$, the larger of the time $\PerDeviceWeightReadTime$ to read the weights once from accelerator memory and the time to perform $2\Parameters \ForwardPassTokenCount$ weight operations at the sustained rate $\AttainableComputeRate$. These are the two per-token floors of @eq-vol3-fm-token-floors applied to a whole pass (@sec-vol3-appendix-inference-roofline derives the bound and its assumptions, while the full prefix rebuild adds the quadratic attention term). Aggregating `{python} PrefixHit.n_acc_word_str` H100 accelerators at `{python} PrefixHit.acc_hbm_bw_tb_per_s_str` each gives `{python} PrefixHit.node_hbm_bw_tb_per_s_str` of aggregate HBM bandwidth, reading `{python} PrefixHit.weight_bytes_gb_str` of `{python} PrefixHit.precision_bits_str`-bit weights in `{python} PrefixHit.weight_read_exact_ms_str` (roughly `{python} PrefixHit.weight_read_str`). That ideal weight-read floor sits well below the single-accelerator estimate of @sec-vol3-foundation-model-per-call-work-estimate because tensor parallelism shards the weights across `{python} PrefixHit.n_acc_word_str` memory pools, and it omits inter-GPU tensor-parallel all-reduce collectives across the model's `{python} PrefixHit.n_layers_str` layers. A `{python} PrefixHit.suffix_str`-token suffix carries so little arithmetic that reading the weights once takes longer, so its pass sits at that weight-read floor\index{Prefill!short suffix latency} of roughly `{python} PrefixHit.weight_read_str`. A resident hit avoids the `{python} PrefixHit.rebuild_str` prefix rebuild. Both hits and misses still require processing the novel suffix. The weight-only estimate for the suffix excludes attention work, KV reads, and inter-GPU collectives.
 
 @Eq-hprefix counts the fraction of prompt tokens reused. To translate that fraction into a latency saving\index{Prefix hit rate!end-to-end latency}, the serving engine must account for prefix lengths and the work each hit avoids. End-to-end request latency also includes novel suffix prefill, autoregressive token generation, batch scheduling delays, and memory transfers. Once a hit eliminates prefix compute, any of these can dominate total response time.
 
@@ -1138,13 +1174,16 @@ A common scheduling policy prioritizes ongoing decoding requests by reserving $\
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: @sec-vol3-kvcache-chunked-prefill, paragraph after @eq-kv-token-budget.
 # │ Goal: Show the scale of the decode-gap vs. prompt-completion trade.
-# │ Show: ~5 ms decode-only step; ~162 ms monolithic prefill; ~22 ms per
-# │       512-token chunked iteration; ~173 ms prompt completion; ~8x smaller gap.
+# │ Show: ~5 ms weight-only decode floor (vs. ~344 GB / ~13 ms of batched
+# │       decode KV-cache HBM reads at the 32,768-token r18 length); ~162 ms
+# │       monolithic prefill; ~22 ms per 512-token chunked iteration; ~173 ms
+# │       prompt completion; ~8x smaller gap.
 # │ How: Weight-only step time max(Nb/beta, 2N tokens/pi) (@eq-appdx-batched-step)
-# │      on the node with 16-bit weights; sustained rate from PrefixHit.
+# │      on the node with 16-bit weights; sustained rate and HBM bandwidth from
+# │      PrefixHit; per-stream KV footprint from KvGeometry.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
-from mlsysim.fmt import check, fmt_int, fmt_word, fmt_multiple, fmt_qty_int, MarkdownStr
+from mlsysim.fmt import check, fmt_int, fmt_memory, fmt_multiple, fmt_qty_int, fmt_word
 
 class ChunkedIteration:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -1155,6 +1194,8 @@ class ChunkedIteration:
     n_params = PrefixHit.n_params
     rate = PrefixHit.sustained_rate
     t_weights = PrefixHit.t_weight_read
+    node_hbm_bw = PrefixHit.node_hbm_bw
+    kv_per_stream = KvGeometry.kv_agent
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     _r = _scenario.result
@@ -1165,6 +1206,8 @@ class ChunkedIteration:
     t_iter = _r.chunked_iteration
     t_chunked_done = _r.chunked_done
     gap_ratio = _r.gap_ratio
+    decode_kv_bytes = decodes * kv_per_stream
+    t_decode_kv = (decode_kv_bytes / node_hbm_bw).to(ms)
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(prompt_tokens % chunk_tokens == 0, "Chunks must tile the prompt")
@@ -1173,6 +1216,9 @@ class ChunkedIteration:
     check(t_mono < t_chunked_done < 1.1 * t_mono, "Chunking must delay prompt completion only modestly")
     check(6 < gap_ratio < 9, "Prose claims roughly an eightfold smaller worst gap")
     check(0.9 * PrefixHit.t_rebuild < t_mono < PrefixHit.t_rebuild, "Prose: weight pass slightly below rebuild (within 10%)")
+    check(abs(decode_kv_bytes.to(GB).magnitude - 343.6) < 0.2, "32 r18 decode streams hold roughly 344 GB of KV state")
+    check(abs(t_decode_kv.to(ms).magnitude - 12.82) < 0.1, "Reading 32 r18 KV caches adds roughly 13 ms at aggregate HBM bandwidth")
+    check(t_decode_kv > 2 * t_weights, "Long-context decode KV traffic exceeds the weight-read floor")
     check(decodes == 32, "chunked_prefill_scheduling_timeline.svg draws the ongoing decode count")
     check(prompt_tokens == 4096, "chunked_prefill_scheduling_timeline.svg draws the monolithic prompt length")
     check(n_chunks == 8, "chunked_prefill_scheduling_timeline.svg draws the chunk count")
@@ -1190,11 +1236,14 @@ class ChunkedIteration:
     t_iter_str = fmt_qty_int(t_iter, ms)
     t_done_str = fmt_qty_int(t_chunked_done, ms)
     gap_ratio_mult_str = fmt_multiple(round(gap_ratio))
+    kv_per_stream_gb_str = fmt_memory(kv_per_stream, unit=GB, precision=2)
+    decode_kv_gb_str = fmt_qty_int(decode_kv_bytes, GB)
+    t_decode_kv_ms_str = fmt_qty_int(t_decode_kv, ms)
 ```
 
-The weight-only step-time model $\WeightOnlyStepTime(\ForwardPassTokenCount)$ of the prefix-hit estimate gives the scale of this trade-off, with $\ForwardPassTokenCount$ the token positions that @eq-kv-token-budget admits in one iteration. With `{python} ChunkedIteration.decodes_str` ongoing decodes and nothing else, each step sits at the weight-read floor of about `{python} ChunkedIteration.t_decode_str`. Admitting a `{python} ChunkedIteration.prompt_str`-token prefill as one separate unit inserts about `{python} ChunkedIteration.t_mono_str` of arithmetic before the next decode step runs (weight work only, so slightly below the `{python} PrefixHit.rebuild_str` prefix rebuild, which includes attention). Waiting through that prefill pass and the `{python} ChunkedIteration.t_decode_str` decode pass stretches the gap between output tokens to about `{python} ChunkedIteration.gap_mono_str`.
+The weight-only step-time model $\WeightOnlyStepTime(\ForwardPassTokenCount)$ of the prefix-hit estimate (using the same ideal `{python} PrefixHit.node_hbm_bw_tb_per_s_str` aggregate HBM bandwidth and omitting inter-GPU collectives) gives the scale of this trade-off, with $\ForwardPassTokenCount$ the token positions that @eq-kv-token-budget admits in one iteration. Counting model weights alone, `{python} ChunkedIteration.decodes_str` ongoing decodes sit at the weight-read floor of about `{python} ChunkedIteration.t_decode_str`. That figure is strictly a weight-only floor rather than a complete long-context decode step, because every active decode stream must also read its own resident KV cache from HBM on every iteration: at the `{python} KvGeometry.ctx_agent_str`-token r18 context length (`{python} ChunkedIteration.kv_per_stream_gb_str` per stream), `{python} ChunkedIteration.decodes_str` unshared decode streams stream roughly `{python} ChunkedIteration.decode_kv_gb_str` of KV state per step, adding about `{python} ChunkedIteration.t_decode_kv_ms_str` at `{python} PrefixHit.node_hbm_bw_tb_per_s_str` and exceeding the weight read itself even before any prefill chunk arrives. Admitting a `{python} ChunkedIteration.prompt_str`-token prefill as one separate unit inserts about `{python} ChunkedIteration.t_mono_str` of weight arithmetic before the next decode step runs (weight work only, so slightly below the `{python} PrefixHit.rebuild_str` prefix rebuild, which includes attention). Waiting through that prefill pass and the `{python} ChunkedIteration.t_decode_str` weight-only decode pass stretches the gap between output tokens to about `{python} ChunkedIteration.gap_mono_str`.
 
-Dividing that prompt into `{python} ChunkedIteration.chunk_str`-token chunks reshapes execution by batching one prefill chunk and the `{python} ChunkedIteration.decodes_str` decode tokens into the same forward pass. Each of the `{python} ChunkedIteration.n_chunks_str` iterations now carries `{python} ChunkedIteration.iter_tokens_str` positions, sits in the arithmetic-bound regime, and takes about `{python} ChunkedIteration.t_iter_str`. Because the decodes advance on every iteration, their worst gap between tokens is one `{python} ChunkedIteration.t_iter_str` step, about `{python} ChunkedIteration.gap_ratio_mult_str` smaller than under the monolithic schedule. The new prompt completes after `{python} ChunkedIteration.n_chunks_str` such mixed iterations, or about `{python} ChunkedIteration.t_done_str` instead of `{python} ChunkedIteration.t_mono_str`, because each pass also performs the weight arithmetic for the `{python} ChunkedIteration.decodes_str` co-scheduled decode tokens. Chunking thus buys existing streams a much shorter gap for a modest delay in the new request's first token\index{Time to first token!chunking trade-off}. On one time axis, the monolithic schedule leaves a single long gap between two output tokens, while the chunked schedule places a token at every iteration boundary and finishes the prompt only slightly later (@fig-vol3-chunked-timeline). Both schedules omit attention traffic, which grows with each chunk's context, and per-iteration overhead, so measured iterations run longer and the budget must come from measurement.
+Dividing that prompt into `{python} ChunkedIteration.chunk_str`-token chunks reshapes execution by batching one prefill chunk and the `{python} ChunkedIteration.decodes_str` decode tokens into the same forward pass. Each of the `{python} ChunkedIteration.n_chunks_str` iterations now carries `{python} ChunkedIteration.iter_tokens_str` positions, sits in the arithmetic-bound regime, and takes about `{python} ChunkedIteration.t_iter_str`. Because the decodes advance on every iteration, their worst gap between tokens is one `{python} ChunkedIteration.t_iter_str` step, about `{python} ChunkedIteration.gap_ratio_mult_str` smaller than under the monolithic schedule. The new prompt completes after `{python} ChunkedIteration.n_chunks_str` such mixed iterations, or about `{python} ChunkedIteration.t_done_str` instead of `{python} ChunkedIteration.t_mono_str`, because each pass also performs the weight arithmetic for the `{python} ChunkedIteration.decodes_str` co-scheduled decode tokens. Chunking thus buys existing streams a much shorter gap for a modest delay in the new request's first token\index{Time to first token!chunking trade-off}. On one time axis, the monolithic schedule leaves a single long gap between two output tokens, while the chunked schedule places a token at every iteration boundary and finishes the prompt only slightly later (@fig-vol3-chunked-timeline). Both schedules omit attention and KV-cache HBM traffic (which grows with both each prefill chunk's context and the active concurrency and context lengths of ongoing decode streams), inter-GPU collectives, and per-iteration overhead, so measured iterations run longer and the budget must come from measurement.
 
 ::: {#fig-vol3-chunked-timeline data-explore="original-v3-vol3-chunked-timeline" data-explore-key="vol3:fig-vol3-chunked-timeline" fig-env="figure" fig-pos="htb" fig-cap="**Monolithic vs. Chunked Prefill**: Both timelines use the weight-only estimate, on one time axis, for a `{python} ChunkedIteration.prompt_str`-token prefill arriving while `{python} ChunkedIteration.decodes_str` requests decode. In panel (a), the uninterrupted prefill and the following decode step together separate consecutive output tokens by about `{python} ChunkedIteration.gap_mono_str`. In panel (b), each iteration processes a `{python} ChunkedIteration.chunk_str`-token prefill chunk alongside the ongoing decodes. The gap falls to one iteration of about `{python} ChunkedIteration.t_iter_str`, and the prompt finishes slightly later. Attention traffic and per-iteration overhead, omitted here, would lengthen every bar." fig-alt="Two horizontal timelines on a shared time axis with ticks at 0, 50, 100, and 150 milliseconds. Timeline a has one long prefill bar for `{python} ChunkedIteration.prompt_str` tokens followed by a short decode step, with output-token markers only at the start and the end and a red bracket labeling the gap between decode tokens. Timeline b has `{python} ChunkedIteration.n_chunks_str` equal bars labeled chunk 1 to chunk `{python} ChunkedIteration.last_chunk_str`, with a token marker at every bar boundary and a dark bracket over the first bar. Each timeline marks where the prompt completes."}
 ![](images/svg/chunked_prefill_scheduling_timeline.svg)
@@ -1623,8 +1672,8 @@ class AgentCapacity:
     released_rate_value_str = fmt_magnitude(released_rate, unit=1 / second, precision=1)
     residency_mult_str = fmt_multiple(residency_factor)
     f_shared_pct_str = fmt_percent(f_shared, precision=1, style="prose")
-    share_gain_mult_str = fmt_multiple(share_gain, precision=1)
-    share_bound_mult_str = fmt_multiple(share_bound, precision=1)
+    share_gain_mult_str = fmt_multiple(share_gain, precision=2)
+    share_bound_mult_str = fmt_multiple(share_bound, precision=2)
     share_bound_str = fmt(share_bound, precision=1)
     residency_factor_str = fmt_int(residency_factor)
     common_half_str = fmt_int(common_half)
@@ -1640,7 +1689,7 @@ Napkin math \ref{nbk-05-sizing-hbm-for-multi-turn-agent} grounds these formulati
 
 **Math**: Divide the remaining pool by bytes per block and round down, giving `{python} AgentCapacity.usable_blocks_str` usable blocks. An unshared request occupies `{python} AgentCapacity.unshared_blocks_str` blocks (`{python} AgentCapacity.unshared_bytes_str`). Dividing the usable block count by the block count per request and rounding down gives `{python} AgentCapacity.fit_unshared_str` resident requests. That count is down from the `{python} KvGeometry.conc_agent_str` of @tbl-vol3-kv-payload-fit because each request reserves its output allowance and the node withholds headroom. The prompt and output allowance each fill whole `{python} AgentCapacity.block_tokens_str`-token blocks, so rounding adds no slack in this example. With sharing, subtract the common prefix's `{python} AgentCapacity.common_blocks_str` blocks (`{python} AgentCapacity.common_bytes_str`) once, then divide by `{python} AgentCapacity.private_blocks_str` private blocks per request (`{python} AgentCapacity.private_bytes_str`). Rounding down gives `{python} AgentCapacity.fit_shared_str` resident requests.
 
-**Systems insight**: The common prefix covers `{python} AgentCapacity.f_shared_pct_str` of each request's blocks, and sharing it raises the fit `{python} AgentCapacity.share_gain_mult_str`, close to the large-pool limit\index{Prefix sharing!large-pool capacity gain} $1/(1-\SharedPrefixFraction) \approx$ `{python} AgentCapacity.share_bound_mult_str` for a shared fraction $\SharedPrefixFraction$. In that limit, the gain depends on $\SharedPrefixFraction$ alone, making prompt layout and the scope of sharing the primary architectural levers. A prefix shared only across one deployment's instructions covers far less of each request than one that also spans a common workspace and pre-fork history, as the archetype comparison at the end of @sec-vol3-kv-workload-dynamics illustrates. Within a given scope, keeping invariant tokens at the front of the serialized input, strictly ahead of any volatile turn history, maximizes $\SharedPrefixFraction$. Although sharing does not reduce the decoding work per token or change any request's logical context, it multiplies concurrent capacity. These values are physical fit bounds for the designated memory partition, not runtime admission limits.
+**Systems insight**: The common prefix covers `{python} AgentCapacity.f_shared_pct_str` of each request's blocks, and sharing it raises the fit `{python} AgentCapacity.share_gain_mult_str`, close to the large-pool limit\index{Prefix sharing!large-pool capacity gain} $1/(1-\SharedPrefixFraction) =$ `{python} AgentCapacity.share_bound_mult_str` for a shared fraction $\SharedPrefixFraction$. In that limit, the gain depends on $\SharedPrefixFraction$ alone, making prompt layout and the scope of sharing the primary architectural levers. A prefix shared only across one deployment's instructions covers far less of each request than one that also spans a common workspace and pre-fork history, as the archetype comparison at the end of @sec-vol3-kv-workload-dynamics illustrates. Within a given scope, keeping invariant tokens at the front of the serialized input, strictly ahead of any volatile turn history, maximizes $\SharedPrefixFraction$. Although sharing multiplies concurrent resident capacity from `{python} AgentCapacity.fit_unshared_str` to `{python} AgentCapacity.fit_shared_str` requests, it does not reduce the decoding work per token or change any request's logical context, and serving more concurrent requests also increases aggregate per-step KV HBM read traffic unless the attention kernel coalesces reads of the shared prefix across co-scheduled queries. These values are physical fit bounds for the designated memory partition, not runtime admission limits.
 
 :::
 

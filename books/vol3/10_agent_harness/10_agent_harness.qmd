@@ -432,7 +432,7 @@ While a pause suspends continuation temporarily, ending a run the instant the mo
 
 During finalization, the control plane may block to await pending results, report verification failures, or hand off outstanding cancellation, billing reconciliation, and resource reclamation tasks to an external supervisor. The transition guard into any terminal state requires that every outstanding obligation be either definitively settled or explicitly transferred to an accepting upstream owner\index{Finalization!obligation transfer}. Clearing an unresolved task from a local tracking set violates the guard. To effect a legitimate transfer, the runtime must transmit complete metadata (operation IDs, recorded evidence, and budget reservations), allowing the recipient service to assume supervisory responsibility.
 
-All terminal states (`COMPLETED`, `FAILED`, and `CANCELED`) are strictly absorbing. Once a trajectory enters a terminal state, its continuation terminates permanently. Late-arriving tool results or charge settlements can still update archived historical records through the designated supervisory owner, but no event can transition the continuation back to `READY`. Resuming an investigation or re-attempting a task requires instantiating a fresh trajectory with a new identifier linked back to the prior run. Within this architecture, `COMPLETED` denotes solely that the programmatic completion criteria configured for the harness were met. Whether those criteria demonstrate true task competence is an empirical systems question addressed in @sec-vol3-evaluation-problem. The three terminal lifecycle states also remain distinct from the four task outcomes of @sec-vol3-intro-five-part-contract (accepted, failed, unresolved, and escalated), which the trajectory record separates through its exit reason. A trajectory that stops on an exhausted budget, an expired deadline, or an operator cancellation has not completed the contract, yet its exit reason records an unresolved or escalated outcome rather than a verified failure.
+All terminal states (`COMPLETED`, `FAILED`, and `CANCELED`) are strictly absorbing. Once a trajectory enters a terminal state, its continuation terminates permanently. Late-arriving tool results or charge settlements can still update archived historical records through the designated supervisory owner, but no event can transition the continuation back to `READY`. Resuming an investigation or re-attempting a task requires instantiating a fresh trajectory with a new identifier linked back to the prior run. Within this architecture, `COMPLETED` denotes solely that the programmatic completion criteria configured for the harness were met. Whether those criteria demonstrate true task competence is an empirical systems question addressed in @sec-vol3-evaluation-problem. The three terminal lifecycle states also remain distinct from the four task outcomes of @sec-vol3-intro-five-part-contract (accepted, failed, unresolved, and escalated), which the trajectory record separates through its exit reason. Out of `FINALIZING`, passing the independent contract checks transitions to `COMPLETED` with an `accepted` outcome, whereas a failed completion check or an unrecoverable runtime error transitions to `FAILED` with a `failed` outcome. Budget or deadline exhaustion also transitions to `FAILED` (as drawn in @fig-vol3-harness-trajectory-states), but its `exit_reason` classifies the task outcome as `unresolved` or `escalated` rather than a verified failure. Operator cancellation and kill instead transition to `CANCELED`, likewise recording an `unresolved` or `escalated` task outcome in `exit_reason` alongside any remaining obligations.
 
 ::: {#chk-10-agent-control-block .callout-checkpoint title="Trajectory record and guarded states"}
 
@@ -545,14 +545,14 @@ Stopping local execution differs from terminating remote execution. A host deadl
 
 When an operator pauses the repair trajectory while the `r18` test container is already running, stepping the record from `READY` into `PAUSED` (@sec-vol3-controlplane-statemachine) stops new admissions but leaves a policy choice over the in-flight job itself. One pause policy permits the active `r18` test to finish under its existing budget limits while holding the repair loop's continuation; another requests immediate cancellation and records whatever outcome the executor confirms. A pause policy that permits execution to proceed leaves the workspace live and mutable, and the operator interface must reflect this active state. Any administrative inspection that demands quiescence requires positive confirmation that all concurrent writers have stopped, or else an isolated snapshot taken at a declared boundary\index{Consistent snapshot!inspection during pause}. When the operator resumes the trajectory, execution proceeds along the guarded transitions defined in @sec-vol3-controlplane-statemachine; the pause policy governs only what ran while held, without altering the invariants enforced after resumption. @Tbl-vol3-signal-vocabulary compares these requested changes to continuation.
 
-| Request                         | Required control effect                                                            | Guarded outcome                                                              |
-|:--------------------------------|:-----------------------------------------------------------------------------------|:-----------------------------------------------------------------------------|
-| Cancel                          | Hold new admission; request cancellation and account for owned work                | `FINALIZING`, then a recorded cancellation outcome when finalization permits |
-| Interrupt with new instructions | Hold affected proposals; validate the instruction and revise its task dependencies | `READY` only when the revised continuation is eligible                       |
-| Pause                           | Hold continuation and preserve an owner for outstanding work                       | `READY` to `PAUSED` with no runnable gap                                     |
-| Resume                          | Reconcile evidence and recheck current permission and limits                       | `PAUSED` to `READY`, or remain held if guards fail                           |
-| Kill                            | Stop admission and invoke available enforcement against active work                | `FINALIZING`, with confirmed and unresolved outcomes recorded                |
-| Budget or deadline stop         | Deny further ordinary admission; preserve funded finalization duties               | `FINALIZING`, with the stopping reason and remaining obligations             |
+| Request                         | Required control effect                                                            | Guarded outcome                                                                                             |
+|:--------------------------------|:-----------------------------------------------------------------------------------|:------------------------------------------------------------------------------------------------------------|
+| Cancel                          | Hold new admission; request cancellation and account for owned work                | `FINALIZING`, then `CANCELED` (`unresolved` or `escalated` exit reason) once obligations settle or transfer |
+| Interrupt with new instructions | Hold affected proposals; validate the instruction and revise its task dependencies | `READY` only when the revised continuation is eligible                                                      |
+| Pause                           | Hold continuation and preserve an owner for outstanding work                       | `READY` to `PAUSED` with no runnable gap                                                                    |
+| Resume                          | Reconcile evidence and recheck current permission and limits                       | `PAUSED` to `READY`, or remain held if guards fail                                                          |
+| Kill                            | Stop admission and invoke available enforcement against active work                | `FINALIZING`, then `CANCELED`, with confirmed and unresolved outcomes recorded                              |
+| Budget or deadline stop         | Deny further ordinary admission; preserve funded finalization duties               | `FINALIZING`, then `FAILED` (`unresolved` or `escalated` exit reason), with remaining obligations owned     |
 
 : **Control requests and their enforced scope**: A control action changes admission and continuation through the guarded lifecycle. Cancellation and termination of already admitted work require separate evidence. {#tbl-vol3-signal-vocabulary tbl-colwidths="[22,41,37]"}
 
@@ -1200,16 +1200,20 @@ The harness evaluates this inequality componentwise across all cumulative resour
 
 @Lst-vol3-harness-turn assembles the pieces introduced so far into one turn: the guarded transition of @lst-vol3-guarded-transition, the reservation that admission makes, the status routing of @tbl-vol3-harness-status-routing, the approval hold, and register-before-send for tool calls. The reservation is made inside the guarded transition into `CALLING_MODEL`, so an unaffordable call is refused before any request leaves the host. Usage settles the reservation after the reply, and the reply's status decides the next state before any content can become a tool call. Admission never depends on a charge discovered after the call.
 
-::: {#lst-vol3-harness-turn lst-cap="**One Admitted Turn**: The harness reserves the call's bounded liability inside the guarded transition, settles from reported usage, routes every non-completed status away from dispatch, and reserves and registers tool calls before sending them."}
+::: {#lst-vol3-harness-turn lst-cap="**One Admitted Turn**: The harness freezes the prompt and reserves the call's bounded liability inside the guarded transition, settles from reported usage under the record lock, routes every non-completed status away from dispatch, reserves and registers tool calls before sending them, and exits `CALLING_MODEL` cleanly if tool admission exceeds the remaining budget."}
 ```python
 def run_turn(rec):
     call = new_invocation(rec)
-    liability = bound_call(rec.limits)        # full input + output allowance
-    transition(rec, "CALLING_MODEL", Decision(call.id, rec.record_version),
+    with rec.lock:
+        ctx, seen = rec.context(), rec.record_version
+    liability = bound_call(ctx, rec.limits)   # prompt S + output allowance
+    transition(rec, "CALLING_MODEL", Decision(call.id, seen),
                admit=lambda r: reserve(r, call, liability))  # admission test
-    reply = invoke_model(rec.context(), rec.limits, call.id)  # lock released
-    settle(rec, call, reply.usage)            # missing usage stays reserved
-    nxt = Decision(call.id, rec.record_version)
+    reply = invoke_model(ctx, rec.limits, call.id)           # lock released
+    with rec.lock:
+        settle(rec, call, reply.usage)        # missing usage stays reserved
+        rec.record_version += 1
+        nxt = Decision(call.id, rec.record_version)
     if reply.status != "COMPLETED":           # truncated, canceled, refused, ...
         return transition(rec, route_status(rec, reply), nxt)  # never dispatched
     proposal = validate(rec, reply)           # schema, epoch, authority
@@ -1220,13 +1224,17 @@ def run_turn(rec):
     if needs_approval(rec, proposal):
         return transition(rec, "AWAITING_APPROVAL", nxt,
                           admit=lambda r: hold(r, proposal))
-    transition(rec, "WAITING_TOOL", nxt,
-               admit=lambda r: reserve_and_register(r, proposal.calls))
+    try:
+        transition(rec, "WAITING_TOOL", nxt,
+                   admit=lambda r: reserve_and_register(r, proposal.calls))
+    except BudgetExceeded:
+        return transition(rec, "READY", nxt,  # exit CALLING_MODEL cleanly
+                          admit=lambda r: stage_refusal(r, proposal))
     dispatch(proposal.calls)                  # dispatch release check; already reserved
 ```
 :::
 
-The `reserve` step evaluates @eq-vol3-bounded-liability-admission and aborts the transition if the invocation exceeds available headroom. On success it reserves the liability, registers the model call under the current control epoch, and marks the reply eligible for the current continuation. The `route_status` step maps terminal inference conditions according to @tbl-vol3-harness-status-routing. For clarity, the listing abstracts batched invocation checks, multi-step approval lifecycles, and recovery from a version conflict. When an unrelated update such as a usage report causes `StaleDecision`, the harness rereads the record and repeats the guarded transition for the same reply\index{Optimistic concurrency control!reply processing retry}, without calling the model or settling its usage a second time. Its `invoke_model` and `dispatch` helpers also run the dispatch release check. They verify the admitted operation against current controls before release, retain ownership and liability if release is withheld, and exit through guarded refusal or control handling without returning a fabricated remote reply. These helpers perform no second reservation and keep slow network I/O outside the record lock. This listing describes live-host supervision; crash reconstruction requires the durable evidence developed in @sec-vol3-durable-execution.
+The `reserve` step evaluates @eq-vol3-bounded-liability-admission against the frozen prompt `ctx` and aborts the transition if the invocation exceeds available headroom. On success it reserves the liability, registers the model call under the current control epoch, and marks the reply eligible for the current continuation. After `invoke_model` returns outside the lock, `settle` runs under `rec.lock` alongside the version increment, matching the monitor-lock contract of @lst-vol3-harness-on-result, before the next guarded transition executes. If `reserve_and_register` refuses a proposed tool batch because it exceeds remaining headroom, catching `BudgetExceeded` transitions the record out of `CALLING_MODEL` back to `READY` with a refusal observation (or to `FINALIZING` under a budget-stop policy) rather than leaving the trajectory stranded in `CALLING_MODEL`. The `route_status` step maps terminal inference conditions according to @tbl-vol3-harness-status-routing. For clarity, the listing abstracts batched invocation checks, multi-step approval lifecycles, and recovery from a version conflict. When an unrelated update such as a usage report causes `StaleDecision`, the harness rereads the record and repeats the guarded transition for the same reply\index{Optimistic concurrency control!reply processing retry}, without calling the model or settling its usage a second time. Its `invoke_model` and `dispatch` helpers also run the dispatch release check. They verify the admitted operation against current controls before release, retain ownership and liability if release is withheld, and exit through guarded refusal or control handling without returning a fabricated remote reply. These helpers perform no second reservation and keep slow network I/O outside the record lock. This listing describes live-host supervision; crash reconstruction requires the durable evidence developed in @sec-vol3-durable-execution.
 
 A control action can also commit while `run_turn` is blocked in `invoke_model`, because that call runs outside the lock. The control path then performs the pause entry itself: it withdraws the call's eligibility, cancels the stream if policy says so, and steps the record through `READY` to `PAUSED`. When `invoke_model` returns, `settle` still records the call's usage, but the next `transition` starts from `PAUSED`. Every edge it could request from there fails: the edges to `WAITING_TOOL` and `AWAITING_APPROVAL` are not legal from `PAUSED`, and the guards on the legal ones, to `READY` and `FINALIZING`, admit only the control path's own resume or stop decisions. The transition raises `IllegalTransition`, and the reply is kept only as diagnostic evidence, as a `CANCELED` reply would be. The trajectory may even have resumed and entered `CALLING_MODEL` again before the old reply arrives. Every reply guard must therefore match the decision's call ID against `current_model_call` and check the call's registration epoch against `control_epoch`. A fresh record version alone cannot establish that the reply belongs to the current invocation.
 
@@ -1408,13 +1416,14 @@ import statistics
 import numpy as np
 from mlsysim import load_series
 from operator import itemgetter
-from mlsysim.fmt import check, fmt_int, fmt_percent, fmt_word
+from mlsysim.fmt import check, fmt_int, fmt_percent, fmt_usd, fmt_word
 
 class CeilingEvidence:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     _traj_rows = load_series("vol3/10_agent_harness/data/swe_bench_verified_trajectories.csv").entries
     _osw_rows = load_series("vol3/10_agent_harness/data/osworld_step_budget.csv").entries
     q = 0.90  # scenario assumption: set the ceiling at the accepted runs' 90th percentile
+    sa0_cost_cap = 4.0  # observed per-instance cost ceiling in SWE-agent 0.x archive logs
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     configurations = []
@@ -1439,6 +1448,12 @@ class CeilingEvidence:
                 failed_calls=_bad,
             )
         )
+    _sa0_bad = [r for r in _traj_rows if r["submission"] == "20240620_sweagent_claude3.5sonnet" and not r["resolved"]]
+    sa0_bad_count = len(_sa0_bad)
+    sa0_bad_at_cap = (lambda rows=_sa0_bad, cap=sa0_cost_cap: sum(1 for r in rows if r["rep_cost_usd"] is not None and r["rep_cost_usd"] >= cap))()
+    _oh = [c for c in configurations if c["submission"] == "20250524_openhands_claude_4_sonnet"][0]
+    oh_ok_over = (lambda oh=_oh: sum(x > oh["cap"] for x in oh["accepted_calls"]))()
+    oh_bad_over = (lambda oh=_oh: sum(x > oh["cap"] for x in oh["failed_calls"]))()
     n_tasks = max(c["runs"] for c in configurations)  # a full submission runs every task once
     subsample_tasks = min(c["runs"] for c in configurations)  # one submission runs a 100-task subsample
     fail_halt_lo = min(c["failed_halted"] for c in configurations)
@@ -1471,6 +1486,8 @@ class CeilingEvidence:
     check(n_tasks == 500, "Caption specifies 500 tasks per full submission")
     check(subsample_tasks == 100, "Caption specifies a 100-task subsample")
     check(q == 0.90, "Caption specifies the 90th percentile")
+    check(sa0_bad_count == 332 and sa0_bad_at_cap == 80, "SWE-agent 0.x failed runs at or above $4 ceiling")
+    check(oh_ok_over == 35 and oh_bad_over == 22 and oh_ok_over > oh_bad_over, "OpenHands over-cap base-rate inversion")
     check(abs(fail_halt_lo - 0.14864864864864866) < 1e-12, "Minimum failed-run share above the ceiling changed")
     check(abs(fail_halt_hi - 0.3102409638554217) < 1e-12, "Maximum failed-run share above the ceiling changed")
     check(abs(best_gain - 20.0) < 1e-12, "Largest OSWorld gain must be 20 percentage points")
@@ -1488,7 +1505,7 @@ class CeilingEvidence:
     check((lambda full, sets: sum(ids < full for ids in sets))(_full_ids, _task_sets), "Caption requires one proper subset")
     check(all(len(ids) == c["runs"] for ids, c in zip(_task_sets, configurations)), "Task counts require unique tasks within a submission")
     check(any(2 * c["accepted"] > c["runs"] for c in configurations), "Prose requires an accepted majority somewhere")
-    check(any(0 < f / 2 <= a <= 2 * f for a, f in _over), "Prose requires comparable over-cap counts in at least one panel")
+    check(any(a >= f for a, f in _over), "Prose requires accepted count at or above failed count beyond the ceiling in at least one panel")
     check(
         len({c["model"] for c in configurations if "claude-4-sonnet" in c["submission"] or "claude_4_sonnet" in c["submission"]}) == 1,
         "Compared submissions must report the same model",
@@ -1507,6 +1524,11 @@ class CeilingEvidence:
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     n_tasks_str = fmt_int(n_tasks)
     subsample_tasks_str = fmt_int(subsample_tasks)
+    sa0_cost_cap_usd_str = fmt_usd(sa0_cost_cap, precision=0)
+    sa0_bad_at_cap_str = fmt_int(sa0_bad_at_cap)
+    sa0_bad_count_str = fmt_int(sa0_bad_count)
+    oh_ok_over_str = fmt_int(oh_ok_over)
+    oh_bad_over_str = fmt_int(oh_bad_over)
     q_str = fmt_percent(q, precision=0, style="number")
     ok_halt_hi_str = fmt_int(ok_halt_hi * 100)
     fail_halt_lo_str = fmt_int(fail_halt_lo * 100)
@@ -1528,7 +1550,7 @@ class CeilingEvidence:
     best_gain_str = fmt_int(best_gain)
 ```
 
-Baseline profiling of public repair-agent runs\index{SWE-bench!model-call distributions} shows what such distributions look like. @Fig-vol3-model-calls-resolved-vs-failed plots the distribution of model calls per trajectory for five published agent configurations on SWE-bench Verified, a `{python} CeilingEvidence.n_tasks_str`-task subset of the original repository-repair benchmark [@jimenez2024swebench; @chowdhury2024verified] (four full runs and one `{python} CeilingEvidence.subsample_tasks_str`-task random subsample), split by whether the patch was accepted.
+Public repair-agent archives\index{SWE-bench!model-call distributions} show how these call distributions separate accepted and failed runs, with an important caveat: these published submissions already ran under each configuration's own per-instance cost or step ceilings rather than unconstrained budgets. In SWE-agent 0.x, for example, `{python} CeilingEvidence.sa0_bad_at_cap_str` of the `{python} CeilingEvidence.sa0_bad_count_str` failed runs reached at least `{python} CeilingEvidence.sa0_cost_cap_usd_str`, so the failed-run curves are right-censored and combine genuine failures with budget-stopped runs. @Fig-vol3-model-calls-resolved-vs-failed plots the distribution of model calls per trajectory for five published agent configurations on SWE-bench Verified, a `{python} CeilingEvidence.n_tasks_str`-task subset of the original repository-repair benchmark [@jimenez2024swebench; @chowdhury2024verified] (four full runs and one `{python} CeilingEvidence.subsample_tasks_str`-task random subsample), split by whether the patch was accepted.
 
 ::: {#fig-vol3-model-calls-resolved-vs-failed fig-env="figure" fig-pos="htb" fig-cap="**Model Calls in Accepted and Failed Runs**: Cumulative distribution of model calls per trajectory for five public agent configurations on the repository-repair benchmark (four 500-task runs and one 100-task subsample), accepted runs solid and failed runs dashed. The vertical line marks the accepted runs' 90th percentile, interpolated between observed call counts and therefore not always a whole number, with each panel reporting that call threshold and the share of each group above it. In each configuration a larger share of failed runs exceeds the threshold. Call counts were computed from the trajectory transcripts in the SWE-bench submission archive [@swebench2024experiments]." fig-alt="Five panels, one per agent configuration, each plotting the cumulative fraction of runs from 0 to 1 against model calls per trajectory. The heading for SWE-agent 1.1 with Claude Sonnet 4 identifies a `{python} CeilingEvidence.subsample_tasks_str`-task subsample. The other headings each show `{python} CeilingEvidence.n_tasks_str` tasks. At the vertical gray line in each panel, the solid curve for accepted runs is above the dashed curve for failed runs. Each panel prints the numeric call threshold beside the vertical line and reports the threshold and the percentage of each group beyond that call count below the panel."}
 
@@ -1614,7 +1636,7 @@ plt.close()
 
 :::
 
-Across every configuration in @fig-vol3-model-calls-resolved-vs-failed, failed runs have a higher median call count than accepted runs. Setting each candidate ceiling at the `{python} CeilingEvidence.q_str`th percentile of a configuration's accepted runs leaves at most about `{python} CeilingEvidence.ok_halt_hi_str` percent of accepted runs above that cutoff by construction, while intercepting about `{python} CeilingEvidence.fail_halt_lo_str` to `{python} CeilingEvidence.fail_halt_hi_str` percent of failed runs. Even so, in configurations where accepted runs outnumber failures, the raw counts of accepted and failed runs beyond the ceiling can still be comparable. Those candidate thresholds span about `{python} CeilingEvidence.cap_lo_str` to `{python} CeilingEvidence.cap_hi_str` calls across configurations, and even the two agents built on the same model yield distinct cutoffs (`{python} CeilingEvidence.same_lo_str` and `{python} CeilingEvidence.same_hi_str`). Because an agent that observes its remaining budget can spend its calls differently, these traces identify candidate ceilings rather than final settings; validating a ceiling still requires running the agent with that limit enforced.
+Across every configuration in @fig-vol3-model-calls-resolved-vs-failed, failed runs have a higher median call count than accepted runs. Setting each candidate ceiling at the `{python} CeilingEvidence.q_str`th percentile of a configuration's accepted runs leaves at most about `{python} CeilingEvidence.ok_halt_hi_str` percent of accepted runs above that cutoff by construction, while intercepting about `{python} CeilingEvidence.fail_halt_lo_str` to `{python} CeilingEvidence.fail_halt_hi_str` percent of failed runs. Even so, in configurations where accepted runs outnumber failures, the raw count of accepted runs beyond the ceiling can equal or exceed the count of failed runs (for example, `{python} CeilingEvidence.oh_ok_over_str` accepted runs versus `{python} CeilingEvidence.oh_bad_over_str` failed runs for OpenHands with Claude Sonnet 4), underscoring why ceiling selection must evaluate cost per accepted task under a minimum acceptance constraint rather than per-group shares alone. Those candidate thresholds span about `{python} CeilingEvidence.cap_lo_str` to `{python} CeilingEvidence.cap_hi_str` calls across configurations, and even the two agents built on the same model yield distinct cutoffs (`{python} CeilingEvidence.same_lo_str` and `{python} CeilingEvidence.same_hi_str`). Because an agent that observes its remaining budget can spend its calls differently, these traces identify candidate ceilings rather than final settings; validating a ceiling still requires running the agent with that limit enforced.
 
 A computer-use benchmark illustrates how success rates change under enforced ceilings. Its archive records `{python} CeilingEvidence.n_models_str` frontier models evaluated at all `{python} CeilingEvidence.n_steps_word_str` step limits of `{python} CeilingEvidence.low_steps_str`, `{python} CeilingEvidence.mid_steps_str`, and `{python} CeilingEvidence.high_steps_str` actions [@xie2024osworld; @epochai2026benchmarks], plotted in @fig-vol3-step-ceiling-curves.
 
@@ -1671,7 +1693,7 @@ plt.close()
 
 :::
 
-Among the `{python} CeilingEvidence.n_models_str` models in @fig-vol3-step-ceiling-curves, `{python} CeilingEvidence.n_flat_str` have no increase in reported success rate from `{python} CeilingEvidence.mid_steps_str` to `{python} CeilingEvidence.high_steps_str` steps. Across the full range of ceilings, the largest increase is `{python} CeilingEvidence.best_gain_str` percentage points. To weigh that gain against cost, an operator also needs the number and cost of the actions each run actually takes.
+Among the `{python} CeilingEvidence.n_models_str` models in @fig-vol3-step-ceiling-curves, `{python} CeilingEvidence.n_flat_str` have no increase in reported success rate from `{python} CeilingEvidence.mid_steps_str` to `{python} CeilingEvidence.high_steps_str` steps. A higher limit can show a slight dip across separate benchmark evaluations because of finite-suite sampling variance, prompt-visible budget notices altering how the model plans, or extra turns overwriting an earlier working state. Across the full range of ceilings, the largest increase is `{python} CeilingEvidence.best_gain_str` percentage points. To weigh that gain against cost, an operator also needs the number and cost of the actions each run actually takes.
 
 ::: {.column-margin .margin-pointer}
 ↪ Matched-budget comparison of complete policies under one fixed resource envelope is developed in @sec-vol3-evaluation-matched-budgets.
