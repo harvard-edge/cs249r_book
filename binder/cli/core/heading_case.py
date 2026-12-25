@@ -368,15 +368,36 @@ def _case_hyphenated(
     if len(parts) < 2:
         return None
     new_parts: List[str] = []
-    for i, p in enumerate(parts):
+    n_parts = len(parts)
+    i = 0
+    while i < n_parts:
+        if sep == "-":
+            matched = False
+            for end_i in range(n_parts, i, -1):
+                sub = "-".join(parts[i:end_i])
+                if not sub:
+                    continue
+                strict_sub = _canonical_strict_token(
+                    sub, rules, is_start=(i == 0 and is_start), for_apply=for_apply
+                )
+                if strict_sub is not None:
+                    new_parts.append(strict_sub)
+                    i = end_i
+                    matched = True
+                    break
+            if matched:
+                continue
+        p = parts[i]
         if not p:
             new_parts.append(p)
+            i += 1
             continue
         strict_p = _canonical_strict_token(
             p, rules, is_start=(i == 0 and is_start), for_apply=for_apply
         )
         if strict_p is not None:
             new_parts.append(strict_p)
+            i += 1
             continue
         preserve = False
         if _is_micro_or_greek_unit(p) or "_" in p:
@@ -397,11 +418,13 @@ def _case_hyphenated(
             preserve = True
         if preserve:
             new_parts.append(p)
+            i += 1
             continue
         if i == 0 and is_start:
             new_parts.append(p[0].upper() + p[1:] if len(p) > 1 else p.upper())
         else:
             new_parts.append(p.lower())
+        i += 1
     return sep.join(new_parts)
 
 
@@ -612,19 +635,48 @@ def _headline_word(
             first, rest = w.split(sep, 1)
             return first + sep + _headline_word(rest, True, rules, for_apply=for_apply)
         return w
-    # Single-letter math variable prefix (k-Anonymity, p-Value) vs uppercase S-Curve vs E-Commerce
-    if re.match(r"^[A-Za-z]-[A-Za-z]", w):
-        p0, rest = w.split("-", 1)
-        if p0.isupper() or p0 in _MATH_VAR_HYPHEN_PREFIXES:
-            return p0 + "-" + _headline_word(rest, True, rules, for_apply=for_apply)
-        return p0.upper() + "-" + _headline_word(rest, True, rules, for_apply=for_apply)
     if "-" in w or "–" in w:
         sep = "–" if "–" in w else "-"
         parts = w.split(sep)
+        n_parts = len(parts)
+        if sep == "-":
+            # Check if a multi-part registered strict term (e.g. U-Net, BERT-Base, t-SNE) sits inside w
+            has_multi_strict = any(
+                _canonical_strict_token("-".join(parts[a:b]), rules, is_start=False, for_apply=for_apply)
+                is not None
+                for a in range(n_parts)
+                for b in range(a + 2, n_parts + 1)
+            )
+        else:
+            has_multi_strict = False
+        if not has_multi_strict and re.match(r"^[A-Za-z]-[A-Za-z]", w):
+            p0, rest = w.split("-", 1)
+            if p0.isupper() or p0 in _MATH_VAR_HYPHEN_PREFIXES:
+                return p0 + "-" + _headline_word(rest, True, rules, for_apply=for_apply)
+            return p0.upper() + "-" + _headline_word(rest, True, rules, for_apply=for_apply)
         out_p: List[str] = []
-        for idx, p in enumerate(parts):
+        idx = 0
+        while idx < n_parts:
+            if sep == "-":
+                matched = False
+                for end_idx in range(n_parts, idx, -1):
+                    sub = "-".join(parts[idx:end_idx])
+                    if not sub:
+                        continue
+                    cp_sub = _canonical_strict_token(
+                        sub, rules, is_start=False, for_apply=for_apply
+                    )
+                    if cp_sub is not None:
+                        out_p.append(cp_sub)
+                        idx = end_idx
+                        matched = True
+                        break
+                if matched:
+                    continue
+            p = parts[idx]
             if not p:
                 out_p.append(p)
+                idx += 1
                 continue
             cp = _canonical_strict_token(p, rules, is_start=False, for_apply=for_apply)
             if cp is not None:
@@ -635,10 +687,11 @@ def _headline_word(
                 out_p.append(p)
             elif re.match(r"^[A-Z][a-z]+[A-Z]", p) or (len(p) >= 2 and p.isupper() and p.isalpha()):
                 out_p.append(p)
-            elif 0 < idx < len(parts) - 1 and p.lower() in rules.headline_lower:
+            elif 0 < idx < n_parts - 1 and p.lower() in rules.headline_lower:
                 out_p.append(p.lower())
             else:
                 out_p.append(p[0].upper() + p[1:])
+            idx += 1
         return sep.join(out_p)
     if (len(w) >= 2 and w.isupper() and w.isalpha()) or re.match(r"^[A-Z][a-z]+[A-Z]", w) or "·" in w:
         return w

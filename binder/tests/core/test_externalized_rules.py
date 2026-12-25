@@ -568,7 +568,11 @@ def test_round2_review_regressions_scripts_headline_numbers_prefixes_and_schema(
         "```\n\n"
         "- ```python\n"
         "  gpu = 3\n\n"
-        "Top-level pytorch after unclosed list fence.\n"
+        "Top-level pytorch after unclosed list fence.\n\n"
+        "> - Item\n\n"
+        "    gpu = 4\n"
+        "    print(gpu)\n\n"
+        "A bert-base-based, u-net-based, and t-sne-based pipeline.\n"
         "- list item\n\n"
         "        gpu = 1\n\n"
         '::: {#fig-multi\n  fig-cap="A\n  gpu plot"}\nBody.\n:::\n\n'
@@ -599,6 +603,22 @@ def test_round2_review_regressions_scripts_headline_numbers_prefixes_and_schema(
     assert "    ```\ngpu = 1\n- ```\ngpu = 2" in fixed_multi
     assert "  gpu = 3" in fixed_multi
     assert "Top-level PyTorch after unclosed list fence." in fixed_multi
+    assert "    gpu = 4\n    print(gpu)" in fixed_multi
+    assert "A BERT-Base-based, U-Net-based, and t-SNE-based pipeline." in fixed_multi
+    assert heading_case.heading_changes("### A bert-base-based and t-sne-based pipeline") == [
+        (
+            1,
+            "### A bert-base-based and t-sne-based pipeline",
+            "### A BERT-Base-based and t-SNE-based pipeline",
+        )
+    ]
+    assert heading_case.heading_changes("## A bert-base-based and t-sne-based Pipeline") == [
+        (
+            1,
+            "## A bert-base-based and t-sne-based Pipeline",
+            "## A BERT-Base-Based and t-SNE-Based Pipeline",
+        )
+    ]
 
     # Sentence-start check accepts canonical dotted/hyphenated/slashed lowercase-initial terms
     from binder.topics.prose import sentence_start as ss_mod

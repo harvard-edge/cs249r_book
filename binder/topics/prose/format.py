@@ -241,7 +241,8 @@ def _body_without_code_or_tikz(
     in_indented_code = False
     in_chunk_cap = False
     prev_blank = True
-    list_content_indent: int | None = None
+    prev_q_depth = 0
+    list_stack: list[tuple[int, int]] = []
     div_buf: list[tuple[int, str]] = []
 
     for idx in range(body_start - 1, len(lines)):
@@ -251,7 +252,7 @@ def _body_without_code_or_tikz(
             div_buf.clear()
             in_indented_code = False
             prev_blank = False
-            list_content_indent = None
+            list_stack.clear()
             if yield_chunk_captions:
                 cm = _CHUNK_CAPTION_RE.match(line)
                 if cm is not None:
@@ -290,7 +291,7 @@ def _body_without_code_or_tikz(
         if _DIV_ATTR_OPEN_RE.match(masked_line):
             in_indented_code = False
             prev_blank = False
-            list_content_indent = None
+            list_stack.clear()
             candidate = [(idx + 1, line)]
             closed, _ = _div_attr_state(candidate)
             if closed:
@@ -299,15 +300,29 @@ def _body_without_code_or_tikz(
             else:
                 div_buf = candidate
             continue
-        if not line.strip() or (
-            _BLOCKQUOTE_LEAD_RE.match(line)
-            and not _BLOCKQUOTE_LEAD_RE.sub("", line).strip()
-        ):
+        if not line.strip():
             prev_blank = True
+            list_stack = [(qd, li) for qd, li in list_stack if qd == 0]
+            if prev_q_depth > 0:
+                in_indented_code = False
+            prev_q_depth = 0
             continue
-        _, base_col, _, extra_indent, marker_indents = strip_markdown_containers(line)
+        if _BLOCKQUOTE_LEAD_RE.match(line) and not _BLOCKQUOTE_LEAD_RE.sub("", line).strip():
+            q_only, _, _, _, _ = strip_markdown_containers(line)
+            prev_blank = True
+            list_stack = [(qd, li) for qd, li in list_stack if qd <= q_only]
+            if q_only < prev_q_depth:
+                in_indented_code = False
+            prev_q_depth = q_only
+            continue
+        q_depth, base_col, _, extra_indent, marker_indents = strip_markdown_containers(line)
+        if q_depth < prev_q_depth:
+            in_indented_code = False
+        prev_q_depth = q_depth
+        list_stack = [(qd, li) for qd, li in list_stack if qd <= q_depth]
         if marker_indents:
-            list_content_indent = marker_indents[-1]
+            for mi in marker_indents:
+                list_stack.append((q_depth, mi))
             if extra_indent >= 4:
                 in_indented_code = True
                 prev_blank = False
@@ -315,9 +330,15 @@ def _body_without_code_or_tikz(
             in_indented_code = False
         else:
             indent_cols = base_col + extra_indent
-            if list_content_indent is not None and indent_cols < list_content_indent:
-                list_content_indent = None
-            code_threshold = (list_content_indent + 4) if list_content_indent is not None else 4
+            list_stack = [
+                (qd, li)
+                for qd, li in list_stack
+                if qd < q_depth or indent_cols >= li
+            ]
+            active_list_indent = next(
+                (li for qd, li in reversed(list_stack) if qd == q_depth), None
+            )
+            code_threshold = (active_list_indent + 4) if active_list_indent is not None else 4
             if indent_cols >= code_threshold and (in_indented_code or prev_blank):
                 in_indented_code = True
                 prev_blank = False
@@ -509,22 +530,35 @@ def _edits(
                     found, word, allowed, prose, s, e, include_variants=include_variants
                 )
             elif "-" in word:
+                parts = word.split("-")
+                n_parts = len(parts)
                 offset = s
-                for part_idx, part in enumerate(word.split("-")):
-                    if part:
-                        part_allowed = tmap.get(part.lower())
-                        if part_allowed is not None:
+                idx_p = 0
+                while idx_p < n_parts:
+                    matched_span = 0
+                    for end_p in range(n_parts, idx_p, -1):
+                        sub = "-".join(parts[idx_p:end_p])
+                        if not sub:
+                            continue
+                        sub_allowed = tmap.get(sub.lower())
+                        if sub_allowed is not None:
                             _record_term_mismatch(
                                 found,
-                                part,
-                                part_allowed,
+                                sub,
+                                sub_allowed,
                                 prose,
                                 offset,
-                                offset + len(part),
+                                offset + len(sub),
                                 include_variants=include_variants,
-                                allow_initial_cap=(part_idx == 0),
+                                allow_initial_cap=(idx_p == 0),
                             )
-                    offset += len(part) + 1
+                            offset += len(sub) + 1
+                            idx_p = end_p
+                            matched_span = 1
+                            break
+                    if not matched_span:
+                        offset += len(parts[idx_p]) + 1
+                        idx_p += 1
     return _dedup_edits(found)
 
 
