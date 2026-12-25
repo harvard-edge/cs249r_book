@@ -114,8 +114,8 @@ alt-text       (error)   A picture the deck shows has no description for
 lecture-map    (error)   The goals and minutes in lecture_map.yml differ from
                          the slides (tools/mapsync.py fixes this).
 presenter      (error)   The deck sets presenter, affiliation, or instlogo. A
-                         released deck names no presenter and carries no
-                         institution logo; an instructor adds their own.
+                         released deck keeps the theme's placeholder and carries
+                         no institution logo; an instructor adds their own.
 
 What it cannot see: anything on the rendered page (run fitcheck.py and look),
 whether a number is right, and whether a slide teaches its idea.
@@ -1611,8 +1611,9 @@ def _book_chapter_sections(vol, vol_name, ch_num):
 
 
 def rule_presenter(deck, vol, out):
-    # 2026-12-25: the released decks are taught at many schools, so they name
-    # no presenter and carry no institution logo; an instructor sets their own.
+    # 2026-12-25: the released decks are taught at many schools, so they show the
+    # theme's placeholder for the presenter and carry no institution logo; an
+    # instructor sets their own.
     start = deck.src.find("\\mlsyssetup{")
     if start == -1:
         return
@@ -1621,7 +1622,7 @@ def rule_presenter(deck, vol, out):
         m = re.search(rf"(?<![A-Za-z]){key}\s*=", setup)
         if m:
             out("presenter", "error", None, deck.src.count("\n", 0, start + m.start()) + 1,
-                f"the deck sets {key}; a released deck names no presenter and has no institution logo")
+                f"the deck sets {key}; a released deck keeps the placeholder and has no institution logo")
 
 
 def rule_section_refs(deck, vol, out):
