@@ -86,6 +86,8 @@ slides/
 
 Each volume automatically wears its canonical print accent via `\mlsyssetup{volume={Volume I..IV}}` in `beamerthememlsys.sty` (Harvard Crimson `#A51C30`, ETH Zurich Blue `#1F407A`, Royal Amethyst `#581C87`, Emerald Pine `#1A4D3E`), kept in parity with `books/` and `studysheets/` through `shared/config/volume-themes.yml`. All decks share a common API (`\mlsystitle`, `\mlsysfocus`, `\mlsyscard`, etc.).
 
+The released decks name no presenter and carry no institution logo; the title slide and footer credit the book and its author. An instructor adds their own with `\mlsyssetup{presenter={...}, affiliation={...}, instlogo={...}}`.
+
 Adopting instructors who want a different look can create their own variant by copying `beamerthememlsys.sty` and adjusting the color definitions. The API stays the same, so no `.tex` files need to change.
 
 ## Contributing
