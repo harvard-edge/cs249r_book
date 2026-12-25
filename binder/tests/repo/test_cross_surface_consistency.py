@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import importlib.util
 import re
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -157,6 +158,19 @@ def test_beamer_theme_preserves_standalone_deck_compilation() -> None:
         assert (ROOT / "slides" / expected_rel).exists()
 
 
+def _tracked_subdirs(rel_dir: str, pattern: str) -> list[str]:
+    prefix = f"{rel_dir.rstrip('/')}/"
+    out = subprocess.run(
+        ["git", "ls-files", prefix],
+        cwd=ROOT,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.splitlines()
+    rx = re.compile(pattern)
+    return sorted({line.removeprefix(prefix).split("/", 1)[0] for line in out if "/" in line.removeprefix(prefix) and rx.match(line.removeprefix(prefix).split("/", 1)[0])})
+
+
 @pytest.mark.parametrize("vol", VOLUMES)
 def test_canonical_chapter_order_across_books_studysheets_and_slides(vol: str) -> None:
     canon = _canonical_pdf_chapters(vol)
@@ -164,7 +178,7 @@ def test_canonical_chapter_order_across_books_studysheets_and_slides(vol: str) -
     assert [int(ch.split("_", 1)[0]) for ch in canon] == list(range(1, len(canon) + 1))
 
     # 1. books/volN/ directories, HTML render list, and EPUB chapter list
-    book_dirs = sorted(p.name for p in (ROOT / "books" / vol).iterdir() if p.is_dir() and re.match(r"^\d+_", p.name))
+    book_dirs = _tracked_subdirs(f"books/{vol}", r"^\d+_")
     assert book_dirs == canon
 
     html_cfg = yaml.safe_load((ROOT / f"books/config/_quarto-html-{vol}.yml").read_text(encoding="utf-8"))
@@ -177,7 +191,7 @@ def test_canonical_chapter_order_across_books_studysheets_and_slides(vol: str) -
     assert epub_chapters == canon
 
     # 2. studysheets/volN/ 1:1 chapter directories, book_order(), \sheetvolume, and \sheetchapter
-    sheet_dirs = sorted(p.name for p in (ROOT / "studysheets" / vol).iterdir() if p.is_dir() and re.match(r"^\d+_", p.name))
+    sheet_dirs = _tracked_subdirs(f"studysheets/{vol}", r"^\d+_")
     assert sheet_dirs == canon
     ordered_sheets = studysheet_build.book_order(vol)
     assert [t.parent.name for t in ordered_sheets] == canon
@@ -189,7 +203,7 @@ def test_canonical_chapter_order_across_books_studysheets_and_slides(vol: str) -
         assert m_ch and int(m_ch.group(1)) == idx, f"{tex}: \\sheetchapter must equal {idx}"
 
     # 3. slides/volN/ alignment (00_course_overview + 1:1 base chapters + optional NNb_* Part-2 splits)
-    deck_dirs = sorted(p.name for p in (ROOT / "slides" / vol).iterdir() if p.is_dir() and re.match(r"^\d+b?_", p.name))
+    deck_dirs = _tracked_subdirs(f"slides/{vol}", r"^\d+b?_")
     seen_chapters: list[str] = []
     for d in deck_dirs:
         deck_path = ROOT / "slides" / vol / d
