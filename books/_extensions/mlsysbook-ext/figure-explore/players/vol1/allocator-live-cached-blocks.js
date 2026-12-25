@@ -61,7 +61,7 @@
     const phone = window.matchMedia('(max-width:600px)');
     const wholeView = '-12 -10 365 301';
     // Include the title and counts in each row band, with padding above and below.
-    const phoneViews = ['-12 -8 365 78', '-12 69 365 77', '-12 145 365 77', '-12 145 365 120'];
+    const phoneViews = ['-12 -8 365 78', '-12 69 365 77', '-12 145 365 77', '-12 140 365 135'];
     let rowView = phoneViews[0];
     function updateView() {
       svg.setAttribute('viewBox', phone.matches ? rowView : wholeView);
@@ -145,10 +145,10 @@
       activeFrame.setAttribute('height', String(fh));
       activeFrame.setAttribute('stroke', i === 4 ? '#CB202D' : (i === 2 ? '#E67817' : '#006395'));
 
-      focusBox.setAttribute('x', '0');
-      focusBox.setAttribute('y', String(Math.max(4, fy - 4)));
-      focusBox.setAttribute('width', '341');
-      focusBox.setAttribute('height', String(fh + 8));
+      focusBox.setAttribute('x', '4');
+      focusBox.setAttribute('y', String(Math.max(6, fy - 2)));
+      focusBox.setAttribute('width', '333');
+      focusBox.setAttribute('height', String(fh + 4));
 
       vals.reserved.textContent = '12 units';
       vals.live.textContent = `${s.live} units`;

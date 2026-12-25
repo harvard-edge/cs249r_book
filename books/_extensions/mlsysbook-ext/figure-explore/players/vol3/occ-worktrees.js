@@ -935,7 +935,7 @@ window.MLSysFigureLessons[spec.name]=async(root,context)=>{
      svg.setAttribute('viewBox',spec.viewBox);
      height=vb.height;
    }
-   for(const [attr,value] of Object.entries({x:10,y:vb.y+10,width:width-20,height:height-20}))
+   for(const [attr,value] of Object.entries({x:15,y:vb.y+15,width:width-30,height:height-30}))
      focus.setAttribute(attr,value);
    if(small)follow(width/2,-height/2);
    else follow(...frames()[i].camera);

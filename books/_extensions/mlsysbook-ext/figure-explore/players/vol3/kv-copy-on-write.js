@@ -37,7 +37,7 @@
     const copyLabel = at(texts, {x: 568, y: 479});
     const overlay = node('g', {class: 'okv-overlay'}); svg.append(overlay);
     const inlet = node('g', {class: 'okv-inlet'});
-    inlet.append(node('rect', {x: 630, y: 488, width: 84, height: 33, rx: 3, fill: '#dcfce7', stroke: '#16a34a'}), node('text', {x: 672, y: 501, 'text-anchor': 'middle'}, 'newly computed'), node('text', {x: 672, y: 514, 'text-anchor': 'middle'}, 'KV @ position 10'));
+    inlet.append(node('rect', {x: 626, y: 488, width: 82, height: 33, rx: 3, fill: '#dcfce7', stroke: '#16a34a'}), node('text', {x: 667, y: 501, 'text-anchor': 'middle'}, 'newly computed'), node('text', {x: 667, y: 514, 'text-anchor': 'middle'}, 'KV @ position 10'));
     overlay.append(inlet);
     overlay.append(node('text', {x: 625, y: 395, class: 'okv-local-label', 'text-anchor': 'middle'}, 'A table'), node('text', {x: 625, y: 569, class: 'okv-local-label', 'text-anchor': 'middle'}, 'B table'));
     const focus = node('rect', {class: 'okv-focus', fill: 'none', rx: 2, 'stroke-width': 2}); overlay.append(focus);
@@ -70,7 +70,7 @@
     // Protect the visible rows from the floating bar, excluding offscreen artwork.
     const phoneRegions = {
       0: 'M20,44 H453 V149 H20 Z',
-      9: 'M480,374 H714 V580 H480 Z'
+      9: 'M480,374 H708 V580 H480 Z'
     };
     let active = [404, 130], frame;
     function frameCorner() {
@@ -147,7 +147,7 @@
       if (to === 5) {animate(privateOutline, [{stroke: '#94a3b8'}, {stroke: '#16a34a'}], {}); return;}
       if (to === 6 || to === 7) {const x = to === 6 ? 544 : 568; route = [[x, 445], [556, 458], [556, 492], [x, 505]]; label = `KV@${to === 6 ? 8 : 9}`; kind = 'payload';}
       if (to === 8) {route = [[580, 505], [580, 552], [580, 564]]; label = 'ID 14';}
-      if (to === 9) {inlet.setAttribute('visibility', 'visible'); route = [[672, 505], [628, 505], [592, 505]]; label = 'KV@10'; kind = 'payload';}
+      if (to === 9) {inlet.setAttribute('visibility', 'visible'); route = [[667, 505], [628, 505], [592, 505]]; label = 'KV@10'; kind = 'payload';}
       if (!route) return;
       packet.dataset.kind = kind; packet.querySelector('text').textContent = label; packet.setAttribute('visibility', 'visible');
       const lengths = route.slice(1).map((p, i) => Math.hypot(p[0] - route[i][0], p[1] - route[i][1])); const total = lengths.reduce((a, b) => a + b, 0);
@@ -156,7 +156,7 @@
     const __syncFocusGuard=s=>{const b=(s.getAttribute('viewBox')||'').trim().split(/[\s,]+/).map(Number);if(b.length!==4||!b[2]||!b[3])return;let g=s.querySelector(':scope>[data-mlsys-focus-guard]');if(!g){g=document.createElementNS('http://www.w3.org/2000/svg','path');g.setAttribute('fill','none');g.setAttribute('stroke','none');g.setAttribute('data-mlsys-focus','');g.setAttribute('data-mlsys-focus-guard','');s.append(g);}g.setAttribute('d',`M${(b[0]+b[2]*.1).toFixed(2)},${(b[1]+b[3]*.1).toFixed(2)}h${(b[2]*.8).toFixed(2)}v${(b[3]*.8).toFixed(2)}h-${(b[2]*.8).toFixed(2)}z`);};__syncFocusGuard(svg);
     const guard = svg.querySelector('[data-mlsys-focus-guard]');
     const fullRegion = guard.getAttribute('d');
-    const player = window.MLSysOriginalPlayer.create({root, outer: context.outer, layout: 'compact', title: 'How can B append without changing the cached prefix of A?', intro: 'Trace how a block table with 4-token blocks maps position 9 to physical block 9, slot 1, and how B copies slots 0 and 1 into block 14 before appending position 10.', scope: 'Two-panel PagedAttention model with 4-token blocks and a 10-token prefix (positions 0 through 9) mapped to physical blocks [3, 7, 9], tracing floor(9/4)=2, 9 mod 4=1, and partial-tail copy-on-write into block 14 for position 10.', steps: stages, render, transition});
+    const player = window.MLSysOriginalPlayer.create({root, outer: context.outer, layout: 'compact', title: 'How can B append without changing the cached prefix of A?', intro: 'Trace how 4-token blocks map position 9 to physical block 9, slot 1, and how B copies slots 0 and 1 into block 14 before appending position 10.', scope: 'Two-panel PagedAttention model with 4-token blocks and a 10-token prefix (positions 0 through 9) mapped to physical blocks [3, 7, 9], tracing floor(9/4)=2, 9 mod 4=1, and partial-tail copy-on-write into block 14 for position 10.', steps: stages, render, transition});
     const resize = new ResizeObserver(frameStep); resize.observe(canvas);
     const destroy = player.destroy;
     player.destroy = () => {cancelAnimationFrame(frame); resize.disconnect(); destroy();};

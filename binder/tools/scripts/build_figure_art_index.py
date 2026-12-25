@@ -73,16 +73,39 @@ def main():
                 images.append({'src': src, 'path': str(path)})
             if images:
                 candidates[key] = {'html': str(html), 'images': images, 'origin': 'rendered-html'}
+    reviewed_dir = repo / 'books/_extensions/mlsysbook-ext/figure-explore/reviewed-plots'
     for key, figure in lookup.items():
-        if key in candidates:
-            continue
         source = repo / figure['source']
-        images = []
-        for asset in figure.get('assets', []):
+        reviewed_plot = reviewed_dir / f'vol{figure["volume"]}' / f'{figure["figure_id"]}.png'
+        if reviewed_plot.is_file():
+            candidates[key] = {
+                'images': [{'src': str(reviewed_plot.relative_to(repo)), 'path': str(reviewed_plot.resolve())}],
+                'origin': 'reviewed-plot',
+                'html': None,
+            }
+            continue
+        asset_rels = list(figure.get('assets', []))
+        if not asset_rels and source.is_file():
+            sys_root = str(repo)
+            if sys_root not in os.sys.path:
+                os.sys.path.insert(0, sys_root)
+            from binder.cli.core.explore_figures import figure_svg_paths
+
+            try:
+                asset_rels = figure_svg_paths(source.read_text(), figure['figure_id'])
+            except ValueError:
+                asset_rels = []
+        source_images = []
+        for asset in asset_rels:
             path = (source.parent / asset).resolve()
             if path.is_file() and path.suffix.lower() in {'.svg', '.png', '.jpg', '.jpeg', '.gif', '.webp'}:
-                images.append({'src': asset, 'path': str(path)})
-        candidates[key] = {'images': images, 'origin': 'source-asset', 'html': None}
+                source_images.append({'src': asset, 'path': str(path)})
+        if len(source_images) == 1 and Path(source_images[0]['path']).suffix.lower() == '.svg':
+            candidates[key] = {'images': source_images, 'origin': 'source-asset', 'html': None}
+            continue
+        if key in candidates:
+            continue
+        candidates[key] = {'images': source_images, 'origin': 'source-asset', 'html': None}
 
     def materialize(item):
         key, candidate = item

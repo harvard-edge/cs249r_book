@@ -47,12 +47,12 @@ window.MLSysFigureLessons["original-v4-14-authority-handshake-fsm"]=async(root,c
  ['Evolve the enforcer-owned profile','The green bar shows normalized blend progress of 0.50. The enforcer alone drives the profile between the latched endpoints. An invalid state or a lease lapse sends the channel to Fallback.'],
  ['Complete with a live manual lease','When the blend reaches normalized progress 1.00 with a valid manual lease, the channel enters MAN (Human-Manual). The operator now holds the only proposal token. The local enforcer still checks each command before dispatch.'],
  ['Fallback on manual lease lapse or enabling loss','If the manual lease lapses or the enabling signal is lost, the channel enters Fallback, revokes the manual token, and executes its validated local hold or stop without waiting for network consensus.'],
- ['Remain in fallback while moving','Motion or an active fault blocks the reset to AUTO. The hardwired protective input can still preempt FALLBACK.'],
- ['Reset from rest and re-admit','Once standstill is verified, faults are cleared, and a fresh authenticated re-admission handshake completes, the channel follows the dashed FALLBACK → AUTO reset edge and the policy regains its proposal token.'],
+ ['Remain in fallback while moving','Motion or an active fault blocks both dashed resets out of FALLBACK (to AUTO or MAN). The hardwired protective input can still preempt FALLBACK.'],
+ ['Reset from rest and re-admit','Once standstill is verified, faults are cleared, and a fresh authenticated re-admission handshake completes, the channel follows FALLBACK → AUTO so the policy regains its proposal token (or FALLBACK → MAN under the same reset guard when re-admitting the operator).'],
  ['Hardwired input preempts every protocol state','A hardwired protective input or a qualified critical fault preempts the protocol and places the channel in PROTECTIVE. The independent safety circuit commands the validated protective response. No proposer holds a token.']
  ].map(([label,description])=>({label,description}));
  const paths={1:[[190,90],[263,90]],3:[[415,90],[488,90]],5:[[610,128],[610,188]],6:[[490,222],[417,222]],8:[[265,238],[80,238],[80,130]],9:[[340,282],[340,316]]};
- const barBounds={x:500,y:123.5,height:2.5};
+ const barBounds={x:500,y:124,height:2.2};
  const track=add('rect',{...barBounds,width:130,fill:'#BBD4CB'});
  const bar=add('rect',{...barBounds,width:0,fill:'#1A4D3E','data-motion-object':'true'});
  const badgeGroup=add('g',{'data-step-callout':'true'});
@@ -68,11 +68,16 @@ window.MLSysFigureLessons["original-v4-14-authority-handshake-fsm"]=async(root,c
   } else if(i===7){
    const r=document.createElementNS(ns,'rect');for(const[k,v]of Object.entries({x:98.5,y:230,width:148,height:16,rx:4,fill:'#fff5f5',stroke:'#A51C30','stroke-width':1.8}))r.setAttribute(k,String(v));
    const t=document.createElementNS(ns,'text');for(const[k,v]of Object.entries({x:172.5,y:241.5,'text-anchor':'middle','font-size':9.5,'font-weight':700,fill:'#A51C30'}))t.setAttribute(k,String(v));t.textContent='✕ Reset blocked while moving';
-   badgeGroup.append(r,t);
+   const r2=document.createElementNS(ns,'rect');for(const[k,v]of Object.entries({x:469,y:250.5,width:18,height:13,rx:3,fill:'#fff5f5',stroke:'#A51C30','stroke-width':1.6}))r2.setAttribute(k,String(v));
+   const t2=document.createElementNS(ns,'text');for(const[k,v]of Object.entries({x:478,y:260.5,'text-anchor':'middle','font-size':9,'font-weight':700,fill:'#A51C30'}))t2.setAttribute(k,String(v));t2.textContent='✕';
+   badgeGroup.append(r,t,r2,t2);
+  } else if(i===8){
+   const p2=document.createElementNS(ns,'path');for(const[k,v]of Object.entries({d:'M 390 248 V 260 H 565 V 250',fill:'none',stroke:'#5B4B8A','stroke-width':2,'stroke-dasharray':'5,3'}))p2.setAttribute(k,String(v));
+   badgeGroup.append(p2);
   }
   root.dataset.authority=state;root.dataset.proposalOwner=authority[state].proposer;root.dataset.actuatorController=authority[state].controller;root.dataset.acknowledged=String(i>=2&&i<=7);root.dataset.committed=String(i>=3&&i<=7);root.dataset.policyToken=String(i<=2||i===8);root.dataset.blend=i<3?'pending':i===3?'0':i===4?'0.5':'1';
   readout.textContent=`${state} · Proposal token: ${authority[state].proposer} · Actuator controller: ${authority[state].controller}`;
-  equation.textContent=i===2?'The checks pass in PEND. The policy still holds the token.':i===3||i===4?'Commit → enforcer owns fixed-endpoint profile; normalized progress '+(i===3?'0.00':'0.50')+'.':i===7?'Motion blocks the reset from FALLBACK to AUTO.':i===8?'Reset guard: standstill ∧ faults cleared ∧ fresh authenticated re-admission.':'One per-channel authority state; all proposals remain subject to permission checks.';
+  equation.textContent=i===2?'The checks pass in PEND. The policy still holds the token.':i===3||i===4?'Commit → enforcer owns fixed-endpoint profile; normalized progress '+(i===3?'0.00':'0.50')+'.':i===7?'Motion or an active fault blocks reset from FALLBACK to AUTO or MAN.':i===8?'Reset guard (AUTO or MAN): standstill ∧ faults cleared ∧ fresh authenticated re-admission.':'One per-channel authority state; all proposals remain subject to permission checks.';
  }
  function render(i,{stage,details}){root.dataset.lessonCommittedIndex=String(i);mount(stage,details);frame(i);
   const [x,y]=coords[states[i]];
@@ -83,6 +88,6 @@ window.MLSysFigureLessons["original-v4-14-authority-handshake-fsm"]=async(root,c
  }
  function transition({from,to,onFrame}){if(to!==from+1)return;const path=paths[to];onFrame(p=>{if(path)route(token,path,p);if(to===4){bar.setAttribute('width',65*p);readout.textContent=`BLEND · Proposal token: none · Actuator controller: enforcer blend profile · progress ${(p*.5).toFixed(2)}`;equation.textContent='Fixed checked endpoints; live manual proposals do not write the blend.';}root.dataset.animationProgress=String(p);});}
 
- const player=window.MLSysOriginalPlayer.create({root,outer:context.outer,layout:'compact',title:"When does the proposal token change owner?",intro:"Follow the channel state dot through a policy-initiated handover, fallback, and hardwired protection to see who may propose and who controls the actuator.",scope:"Per-channel authority finite-state machine across 6 states (Autonomous, Handover-Pending, Blend, Human-Manual, Fallback, and Protective) illustrated in 10 steps. The policy or operator can hold a proposal token. During Blend, Fallback, and Protective, no proposer holds one. The local enforcer or independent safety circuit controls the actuator according to the state; normalized blend progress (0.00 → 0.50 → 1.00) is illustrative.",steps,render,transition});
+ const player=window.MLSysOriginalPlayer.create({root,outer:context.outer,layout:'compact',title:"When does the proposal token change owner?",intro:"Follow the channel state dot through a policy-initiated handover, fallback, and hardwired protection to see who may propose and who controls the actuator.",scope:"Per-channel authority finite-state machine across 6 states (Autonomous, Handover-Pending, Blend, Human-Manual, Fallback, and Protective) illustrated in 10 steps. The policy or operator can hold a proposal token, and leaving Fallback for either AUTO or MAN requires the same standstill and fresh re-admission guard. During Blend, Fallback, and Protective, no proposer holds one. The local enforcer or independent safety circuit controls the actuator according to the state; normalized blend progress (0.00 → 0.50 → 1.00) is illustrative.",steps,render,transition});
  const destroy=player.destroy;player.destroy=()=>{disposed=true;cameraResize?.disconnect();cancelAnimationFrame(resizeFrame);destroy();};return player;
 };})();

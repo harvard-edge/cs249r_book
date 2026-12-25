@@ -3,7 +3,7 @@
 'use strict';
 const L = {
   title: 'What changes ownership in Ulysses AllToAll?',
-  intro: 'Trace how 2 AllToAll transposes switch 16 token-head tiles across 4 ranks from sequence-sharded rows to head-sharded columns and back.',
+  intro: 'Trace how two AllToAll transposes switch sixteen token-head tiles across four ranks from sequence-sharded rows to head-sharded columns and back.',
   scope: 'DeepSpeed Ulysses distributes S = 4 tokens (t0–t3) and N_heads = 4 attention heads (h0–h3) across c = 4 ranks (R0–R3). Each of the 16 tiles has a token index t and a head index h. AllToAll changes the shape on each rank from [S/c, N_heads, d_head] (1 token × 4 heads) to [S, N_heads/c, d_head] (4 tokens × 1 head). The inverse exchange restores the original shape. The grids omit the feature dimension d_head within each head. This example assumes that c divides both S and N_heads and that no KV heads are replicated.',
   lanes: ['Sequence-sharded input', 'Head-sharded attention', 'Sequence-sharded output'],
   steps: [
@@ -18,7 +18,7 @@ const L = {
       cards: [[1, 't0: h0→R0 h1→R1 h2→R2 h3→R3 | t1: h0→R0 h1→R1 h2→R2 h3→R3 | t2: h0→R0 h1→R1 h2→R2 h3→R3 | t3: h0→R0 h1→R1 h2→R2 h3→R3', 'available']]
     },
     {
-      label: 'Local attention per head',
+      label: 'Local attention',
       description: 'R2 now has the queries, keys, and values for every token in head h2. It can compute attention for that head without another exchange. Each other rank does the same for its own column.',
       cards: [[1, 't0: h0→R0 h1→R1 h2→R2 h3→R3 | t1: h0→R0 h1→R1 h2→R2 h3→R3 | t2: h0→R0 h1→R1 h2→R2 h3→R3 | t3: h0→R0 h1→R1 h2→R2 h3→R3 · attention computed', 'compute']]
     },
@@ -231,22 +231,9 @@ window.MLSysFigureLessons['original-v2-ulysses-ownership-transpose'] = async (ro
       });
     }
   });
-  // The shared player rebuilds option text during moves from the full narration titles.
-  const sequence = root.querySelector('.mlsys-original-sequence select');
-  function shortenSelector() {
-    for (const option of sequence.options) {
-      if (option.textContent.endsWith(L.steps[2].label)) {
-        option.textContent = option.textContent.replace(L.steps[2].label, 'Local attention');
-      }
-    }
-  }
-  const menuChanges = new MutationObserver(shortenSelector);
-  shortenSelector();
-  menuChanges.observe(sequence, { childList: true, subtree: true });
   return {
     pause: () => player.pause(),
     destroy() {
-      menuChanges.disconnect();
       cropResize.disconnect();
       source.removeEventListener('scroll', updateCropLabels);
       player.destroy();
