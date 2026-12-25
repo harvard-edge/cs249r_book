@@ -1079,7 +1079,7 @@ def test_pins_live_beside_their_content():
 # 2026-12-19: pins on gitignored study-sheet number files passed in a rendered
 # worktree and failed in a fresh checkout, because the path check required the
 # generated file to exist. The path check now validates the tracked generator.
-STUDYSHEET = "books/vol1/09_data_selection/data_selection_studysheet_numbers.tex"
+STUDYSHEET = "studysheets/vol1/09_data_selection/data_selection_studysheet_numbers.tex"
 
 
 def test_absent_studysheet_numbers_file_checks_its_generator():
@@ -1090,4 +1090,4 @@ def test_absent_studysheet_numbers_file_checks_its_generator():
 
 def test_studysheet_numbers_file_needs_an_exact_generator_path():
     assert rp._path_problem(STUDYSHEET.replace("data_selection_studysheet", "Data_selection_studysheet")) is not None
-    assert rp._path_problem("books/vol1/09_data_selection/nosuch_studysheet_numbers.tex") is not None
+    assert rp._path_problem("studysheets/vol1/09_data_selection/nosuch_studysheet_numbers.tex") is not None

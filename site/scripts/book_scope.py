@@ -28,7 +28,7 @@ import subprocess
 import sys
 from collections.abc import Callable, Iterable
 
-_VOLUME_DIR = re.compile(r"^books/(vol[1-4])/")
+_VOLUME_DIR = re.compile(r"^(?:books|studysheets)/(vol[1-4])/")
 
 # Paths no volume renders from. Everything else is a book input, so a new or
 # unknown path counts as one. Entries ending in "/" are trees; the rest are
@@ -53,6 +53,9 @@ BOOK_EXCEPTIONS = (
     "site/scripts/book_scope.py", "site/scripts/test_book_scope.py",
     "site/scripts/update_volume_status.py", "site/scripts/test_volume_status.py",
 )
+# Subtrees under BOOK_EXCEPTIONS that remain non-book inputs (for example,
+# contributor table generators under .github/scripts/contributors/).
+NON_BOOK_SUBTREES = (".github/scripts/contributors/",)
 # File names that are never book inputs, in any folder. The contributors bot
 # rewrites READMEs and .all-contributorsrc in [skip ci] commits; counting them
 # would make a finished run's badges look stale with no new run coming.
@@ -63,6 +66,8 @@ NON_BOOK_NAMES = ("README.md", ".all-contributorsrc")
 
 def is_book_input(path: str) -> bool:
     if path.rsplit("/", 1)[-1] in NON_BOOK_NAMES:
+        return False
+    if path.startswith(NON_BOOK_SUBTREES):
         return False
     if path.startswith(BOOK_EXCEPTIONS):
         return True
@@ -90,6 +95,7 @@ def trigger_patterns() -> list[str]:
     # GitHub applies the patterns in order and the last match wins, so the
     # name exclusions come after the re-included exceptions.
     return (["**"] + ["!" + glob(p) for p in NON_BOOK] + [p + "**" for p in BOOK_EXCEPTIONS]
+            + ["!" + glob(p) for p in NON_BOOK_SUBTREES]
             + ["!**/" + name for name in NON_BOOK_NAMES])
 
 

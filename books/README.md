@@ -2,12 +2,12 @@
 
 *Principles and Practices of Engineering Artificially Intelligent Systems*
 
-[![Build](https://img.shields.io/github/actions/workflow/status/harvard-edge/cs249r_book/book-validate-dev.yml?branch=dev&label=Build&logo=githubactions)](https://github.com/harvard-edge/cs249r_book/actions/workflows/book-validate-dev.yml)
-[![Website](https://img.shields.io/badge/Read-mlsysbook.ai-blue)](https://mlsysbook.ai/book/)
-[![PDF](https://img.shields.io/badge/Download-PDF-red)](https://mlsysbook.ai/pdf/)
-[![EPUB](https://img.shields.io/badge/Download-EPUB-green)](https://mlsysbook.ai/pdf/)
+[![Build](https://img.shields.io/github/actions/workflow/status/harvard-edge/cs249r_book/book-validate-dev.yml?branch=dev&event=push&label=Build&logo=githubactions)](https://github.com/harvard-edge/cs249r_book/actions/workflows/book-validate-dev.yml)
+[![Website](https://img.shields.io/badge/Read-mlsysbook.ai-blue)](https://mlsysbook.ai)
+[![Volume I](https://img.shields.io/badge/Volume_I-mlsysbook.ai%2Fvol1-A51C30)](https://mlsysbook.ai/vol1/)
+[![Volume II](https://img.shields.io/badge/Volume_II-mlsysbook.ai%2Fvol2-1F407A)](https://mlsysbook.ai/vol2/)
 
-**[Read Online](https://mlsysbook.ai/book/)** | **[Volume I](https://mlsysbook.ai/vol1/)** | **[Volume II](https://mlsysbook.ai/vol2/)** | **[Binder CLI Reference](../binder/docs/BINDER.md)** | **[Architecture](../binder/docs/ARCHITECTURE.md)** | **[Build Guide](../binder/docs/BUILD.md)**
+**[Textbook Home](https://mlsysbook.ai)** | **[Volume I](https://mlsysbook.ai/vol1/)** | **[Volume II](https://mlsysbook.ai/vol2/)** | **[Binder CLI Reference](../binder/docs/BINDER.md)** | **[Architecture](../binder/docs/ARCHITECTURE.md)** | **[Build Guide](../binder/docs/BUILD.md)**
 
 ---
 

@@ -31,7 +31,26 @@ import shutil
 import subprocess
 from pathlib import Path
 
-ACCENT = {1: "#A51C30", 2: "#1F407A", 3: "#581C87", 4: "#1A4D3E"}
+def _load_volume_accents() -> dict[int, str]:
+    """Read canonical print accents from shared/config/volume-themes.yml (standalone fallback)."""
+    default = {1: "#A51C30", 2: "#1F407A", 3: "#581C87", 4: "#1A4D3E"}
+    themes = Path(__file__).resolve().parents[3] / "shared" / "config" / "volume-themes.yml"
+    if not themes.exists():
+        return default
+    try:
+        import yaml
+        vols = (yaml.safe_load(themes.read_text()) or {}).get("volumes") or {}
+        loaded = {
+            int(v["number"]): f"#{str(v['print_accent']).lstrip('#').upper()}"
+            for v in vols.values()
+            if "number" in v and "print_accent" in v
+        }
+        return {**default, **loaded}
+    except Exception:
+        return default
+
+
+ACCENT = _load_volume_accents()
 
 C = {
     "BlueLine": "#006395", "BlueL": "#D1E6F3",

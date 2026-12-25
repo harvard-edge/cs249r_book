@@ -36,6 +36,8 @@ SYNC_MAP=(
   "shared/styles/_brand.scss|books/shared/assets/styles/_brand.scss"
   "shared/styles/themes/_theme-harvard.scss|books/shared/assets/styles/themes/_theme-harvard.scss"
   "shared/styles/themes/_theme-eth.scss|books/shared/assets/styles/themes/_theme-eth.scss"
+  "shared/styles/themes/_theme-amethyst.scss|books/shared/assets/styles/themes/_theme-amethyst.scss"
+  "shared/styles/themes/_theme-malachite.scss|books/shared/assets/styles/themes/_theme-malachite.scss"
 )
 
 # Mirrors that are intentionally NOT synced (different content per subsite):

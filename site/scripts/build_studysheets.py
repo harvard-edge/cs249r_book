@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Write the chapter list for the Study Sheets page (site/studysheets/index.qmd).
 
-The list comes from the study-sheet manifest (books/shared/studysheet/build.py --manifest),
+The list comes from the study-sheet manifest (studysheets/build.py --manifest),
 so the page lists exactly the volumes and chapters published to the studysheets-latest
 release. Only LIVE_VOLUMES appear. Output: site/studysheets/_sheets.md.
 
@@ -11,6 +11,7 @@ pre-render runs, so a clean checkout without the file fails to render (2026-11-2
 
 from __future__ import annotations
 
+import argparse
 import html
 import json
 import os
@@ -23,7 +24,7 @@ import yaml
 
 SITE = Path(__file__).resolve().parents[1]
 REPO = SITE.parent
-BUILD = REPO / "books/shared/studysheet/build.py"
+BUILD = REPO / "studysheets/build.py"
 LECTURES = REPO / "slides/tools/lectures.py"
 OUT = SITE / "studysheets/_sheets.md"
 ROMAN = {"vol1": "I", "vol2": "II", "vol3": "III", "vol4": "IV"}
@@ -34,7 +35,12 @@ def volume_title(vol: str) -> str:
     return config["website"]["title"]
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--check", action="store_true",
+                        help="fail if site/studysheets/_sheets.md is out of date")
+    args = parser.parse_args(argv)
+
     live = subprocess.run([sys.executable, str(BUILD), "--live-volumes"], check=True,
                           capture_output=True, text=True).stdout.split()
     with tempfile.TemporaryDirectory() as tmp:
@@ -72,10 +78,19 @@ def main() -> None:
                              for label, url in links)
             lines.append(f'<tr><th scope="row"><span>{n}</span> {title}</th><td>{cells}</td></tr>')
         lines += ["</tbody>", "</table>", "```", ""]
-    OUT.write_text("\n".join(lines))
+    rendered = "\n".join(lines)
+    if args.check:
+        current = OUT.read_text() if OUT.exists() else ""
+        if current != rendered:
+            print(f"Out of date: {OUT.relative_to(REPO)}. Run python3 site/scripts/build_studysheets.py")
+            return 1
+        print(f"build_studysheets.py: {OUT.relative_to(REPO)} up to date")
+        return 0
+    OUT.write_text(rendered)
     print(f"build_studysheets.py: {', '.join(live)} -> {OUT.relative_to(REPO)}")
+    return 0
 
 
 if __name__ == "__main__":
     if os.environ.get("TAXONOMY_ONLY") != "1":
-        main()
+        sys.exit(main())

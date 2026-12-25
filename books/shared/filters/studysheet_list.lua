@@ -8,7 +8,7 @@
 --   :::
 --
 -- and this filter replaces its contents from the manifest that
--- books/shared/studysheet/build.py --manifest writes at pre-render time
+-- studysheets/build.py --manifest writes at pre-render time
 -- (_build/studysheets/manifest.json, key "_volume"). The same manifest feeds
 -- the line under each chapter title (inject_slides.lua) and the slides site,
 -- so the three can never list different files.
