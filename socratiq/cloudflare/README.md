@@ -116,7 +116,7 @@ In `socratiq/`, `npm run test:gateway` runs the first two. None of them contacts
 an AI provider. `WORKER_TEST_PORT` changes the local port. The workflow uses
 Wrangler `4.80.0`.
 
-To try a real provider locally, put a key in an ignored `.dev.vars` file beside
+To try a live provider locally, put a key in an ignored `.dev.vars` file beside
 `wrangler.toml` and run `wrangler dev --local --config
 socratiq/cloudflare/wrangler.toml`. These requests count against that key's
 quota.
@@ -186,7 +186,7 @@ The gateway passes on whatever the browser sends it: the selected passage with
 nearby text, the conversation, the reader's preferences and the text that Study
 tools work on. **Analyze my Progress** sends quiz results with answers and scores,
 and the previous AI evaluation. The
-[README](../README.md#data-and-service-boundaries) has the full list. Groq's terms
+[README](../README.md#5-data-privacy-backups-and-student-updates) has the full list. Groq's terms
 decide how long it keeps them.
 
 References:

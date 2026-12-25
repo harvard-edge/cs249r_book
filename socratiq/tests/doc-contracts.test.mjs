@@ -1,15 +1,32 @@
 // Self-verifying documentation and architecture contracts.
 //
-// Rather than maintaining a separate static architecture document that drifts,
-// these checks ensure README.md, docs/*.md, cloudflare/README.md, wrangler.toml,
-// package.json scripts, and scripts/sync-taxonomy.mjs stay synchronized with the
-// live codebase whenever modules, model names, gateway limits, teaching configs,
-// or public APIs change.
+// Rather than scattering design docs across separate files that drift out of
+// sync, SocratiQ uses socratiq/README.md as its single source of architecture,
+// tutor governance, storage, testing, embedding, and release documentation
+// (with cloudflare/README.md beside the Worker and CHANGELOG.md for history).
+//
+// These checks verify:
+// 1. No separate socratiq/docs/ directory reappears, and every local Markdown
+//    link and GitHub-style #heading-anchor across README.md, CHANGELOG.md, and
+//    cloudflare/README.md resolves on disk.
+// 2. Every Mermaid diagram in README.md carries accTitle + accDescr metadata,
+//    avoids raw HTML tags or unquoted parenthetical labels, and renders cleanly
+//    in headless Chromium at GitHub's 880px README column width.
+// 3. Every `-` context/removal line in README.md's worked tutor-config.mjs diff
+//    exists verbatim in src/shared/tutor-config.mjs so the example cannot drift.
+// 4. README.md's Code Map resolves every linked path on disk and covers every
+//    file in src/shared/, top-level src/reader/, and scripts/.
+// 5. Documented npm scripts, Node engine requirement, prompt assembly outputs,
+//    Reader input limits, gateway LIMITS, wrangler.toml quotas, BYOK providers,
+//    and window.SocratiqStudy members match live code.
+// 6. scripts/sync-taxonomy.mjs matches src/shared/taxonomy-map.js.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { dirname, posix, resolve } from 'node:path';
+import { createRequire } from 'node:module';
+import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { chromium } from '@playwright/test';
 import { SHARED_PROVIDER, SOCRATIQ_API_BASE, MAX_OUTPUT_TOKENS } from '../src/shared/provider-config.js';
 import { BYOK_PROVIDERS } from '../src/shared/byok-provider.js';
 import {
@@ -19,13 +36,21 @@ import {
   TEACHING_PRINCIPLES,
   TUTOR_IDENTITY,
 } from '../src/shared/tutor-config.mjs';
-import { HINT_LADDER_ATTEMPTS, TUTOR_MODES } from '../src/shared/tutor-policy.mjs';
+import {
+  HINT_LADDER_ATTEMPTS,
+  TUTOR_MODES,
+  buildStudySystemPrompt,
+  buildTutorSystemPrompt,
+} from '../src/shared/tutor-policy.mjs';
 import { formatChapterTaxonomyPrompt } from '../src/shared/taxonomy-map.js';
 import { LIMITS, GROQ_URL, SCOPE_POLICY } from '../cloudflare/worker.mjs';
 
+const require = createRequire(import.meta.url);
 const root = fileURLToPath(new URL('../', import.meta.url));
 const read = relPath => readFileSync(resolve(root, relPath), 'utf8');
 
+// Matches GitHub's heading-anchor slugifier (preserving double hyphens when
+// punctuation like `&` is stripped between spaces).
 function headingSlugs(markdownText) {
   const slugs = new Set();
   const inFence = { active: false };
@@ -40,25 +65,24 @@ function headingSlugs(markdownText) {
     const slug = match[1]
       .replace(/`([^`]*)`/g, '$1')
       .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
-      .toLowerCase()
-      .replace(/[^\w\s-]/g, '')
       .trim()
-      .replace(/\s+/g, '-');
+      .toLowerCase()
+      .replace(/[^\w -]/g, '')
+      .replace(/ /g, '-');
     if (slug) slugs.add(slug);
   }
   return slugs;
 }
 
-const markdownDocs = () => [
-  'README.md',
-  'CHANGELOG.md',
-  'cloudflare/README.md',
-  ...readdirSync(resolve(root, 'docs'))
-    .filter(name => name.endsWith('.md'))
-    .map(name => `docs/${name}`),
-];
+const markdownDocs = () => ['README.md', 'CHANGELOG.md', 'cloudflare/README.md'];
 
-test('every local file link and heading anchor across README.md, docs/*.md, and cloudflare/README.md resolves on disk', () => {
+test('documentation stays consolidated (no separate socratiq/docs/ directory) and every link + heading anchor resolves', () => {
+  assert.equal(
+    existsSync(resolve(root, 'docs')),
+    false,
+    'socratiq/docs/ is retired so socratiq/README.md remains the single source of documentation',
+  );
+
   const broken = [];
   const linkPattern = /\[[^\]]+\]\(([^)]+)\)/g;
 
@@ -85,58 +109,113 @@ test('every local file link and heading anchor across README.md, docs/*.md, and 
   assert.deepEqual(broken, []);
 });
 
-test('README.md Code map resolves every listed path (including shorthand siblings) and covers every src/shared module', () => {
+test('README.md Mermaid diagrams carry accTitle/accDescr and render cleanly in Chromium at 880px width', { timeout: 30000 }, async t => {
   const readme = read('README.md');
-  const codeMapSection = readme.split('## Code map')[1] || '';
-  assert.ok(codeMapSection.length > 0, 'README.md includes ## Code map');
+  const mermaidBlocks = [...readme.matchAll(/```mermaid\n([\s\S]+?)\n```/g)].map(m => m[1]);
+  assert.ok(mermaidBlocks.length >= 4, 'README.md includes at least 4 Mermaid architecture, routing, pedagogy, and release diagrams');
 
-  const resolvedEntries = [];
-  for (const line of codeMapSection.split('\n')) {
-    if (!line.trim().startsWith('|') || line.includes('---') || line.includes('| Location |')) continue;
-    const firstCell = line.split('|')[1] || '';
-    const tokens = [...firstCell.matchAll(/`([^`]+)`/g)].map(m => m[1]);
-    if (!tokens.length) continue;
-    let baseDir = '';
-    for (const token of tokens) {
-      const stripped = token.replace(/\/$/, '');
-      let candidate = stripped;
-      if (stripped.includes('/')) {
-        baseDir = posix.dirname(stripped);
-      } else if (existsSync(resolve(root, stripped))) {
-        baseDir = stripped;
-      } else if (baseDir) {
-        candidate = `${baseDir}/${stripped}`;
-      }
-      resolvedEntries.push(candidate);
-      assert.equal(existsSync(resolve(root, candidate)), true, `Code map entry exists on disk: ${candidate}`);
+  for (const [idx, block] of mermaidBlocks.entries()) {
+    assert.match(
+      block.trim(),
+      /^(?:flowchart|graph|sequenceDiagram|stateDiagram(?:-v2)?)\b/,
+      `Mermaid diagram #${idx + 1} uses a GitHub-supported diagram header`,
+    );
+    assert.match(block, /^\s*accTitle:\s*\S+/m, `Mermaid diagram #${idx + 1} includes accTitle`);
+    assert.match(block, /^\s*accDescr:\s*\S+/m, `Mermaid diagram #${idx + 1} includes accDescr`);
+    assert.equal(
+      /<\/?[a-z][^>]*>/i.test(block),
+      false,
+      `Mermaid diagram #${idx + 1} avoids raw HTML tags inside labels`,
+    );
+    for (const line of block.split('\n')) {
+      if (/^\s*acc(?:Title|Descr):/.test(line)) continue;
+      const strippedQuotes = line.replace(/"[^"]*"/g, '""');
+      assert.equal(
+        /\[[^\]]*[()][^\]]*\]|\{[^}]*[()][^}]*\}/.test(strippedQuotes),
+        false,
+        `Mermaid diagram #${idx + 1} quotes labels with parentheses: ${line.trim()}`,
+      );
     }
   }
-  assert.ok(resolvedEntries.length >= 25, 'Code map resolves all primary and sibling entries');
 
-  // Every module inside src/shared/ must be explicitly documented in README.md Code map.
-  const sharedFiles = readdirSync(resolve(root, 'src/shared'))
-    .filter(name => /\.(?:js|mjs)$/.test(name))
-    .map(name => `src/shared/${name}`);
-  for (const sharedPath of sharedFiles) {
+  const mermaidBundle = readFileSync(require.resolve('mermaid/dist/mermaid.min.js'), 'utf8');
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 880, height: 1000 } });
+  await page.setContent(
+    '<!doctype html><html><body style="margin:0;width:880px;background:#fff;"><div id="root" style="width:880px;"></div></body></html>',
+  );
+  await page.addScriptTag({ content: mermaidBundle });
+  await page.evaluate(() =>
+    window.mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', theme: 'default' }),
+  );
+
+  for (let i = 0; i < mermaidBlocks.length; i += 1) {
+    const metrics = await page.evaluate(
+      async ({ code, idx }) => {
+        const { svg } = await window.mermaid.render(`readme_m_${idx}`, code);
+        const rootEl = document.getElementById('root');
+        rootEl.innerHTML = svg;
+        const svgEl = rootEl.querySelector('svg');
+        const rect = svgEl.getBoundingClientRect();
+        const titleText = svgEl.querySelector('title')?.textContent?.trim() || '';
+        return { width: rect.width, height: rect.height, titleText };
+      },
+      { code: mermaidBlocks[i], idx: i + 1 },
+    );
+    assert.ok(metrics.width > 100 && metrics.width <= 880, `Diagram #${i + 1} fits 880px column (${metrics.width}px)`);
+    assert.ok(metrics.height > 80, `Diagram #${i + 1} has non-empty height (${metrics.height}px)`);
+    assert.ok(metrics.titleText.length > 0, `Diagram #${i + 1} renders accessible <title>`);
+  }
+});
+
+test('README.md worked tutor-config.mjs diff applies cleanly against live tutor-config.mjs lines', () => {
+  const readme = read('README.md');
+  const tutorConfigSource = read('src/shared/tutor-config.mjs');
+  const diffBlock = readme.match(/```diff\n([\s\S]+?)\n```/)?.[1] || '';
+  assert.ok(diffBlock.includes('tutor-config.mjs'), 'README.md includes worked diff for tutor-config.mjs');
+
+  const sourceLines = new Set(tutorConfigSource.split('\n'));
+  const removedLines = diffBlock
+    .split('\n')
+    .filter(line => line.startsWith('-') && !line.startsWith('---'))
+    .map(line => line.slice(1));
+  assert.ok(removedLines.length >= 3, 'Worked diff checks at least 3 live source lines');
+  for (const line of removedLines) {
     assert.ok(
-      resolvedEntries.includes(sharedPath),
-      `README.md Code map documents shared module ${sharedPath}`,
+      sourceLines.has(line),
+      `Worked diff "-" line matches src/shared/tutor-config.mjs verbatim: ${line}`,
     );
   }
+});
 
-  // Verify docs/study-tools.md src/study/js/ table entries resolve on disk.
-  const studyDoc = read('docs/study-tools.md');
-  const studyTable = (studyDoc.split('| File in `src/study/js/` |')[1] || '').split('\n\n')[0] || '';
-  for (const line of studyTable.split('\n')) {
-    if (!line.trim().startsWith('|') || line.includes('---')) continue;
-    const firstCell = line.split('|')[1] || '';
-    for (const match of firstCell.matchAll(/`([^`]+)`/g)) {
-      const studyPath = `src/study/js/${match[1]}`;
-      assert.equal(existsSync(resolve(root, studyPath)), true, `docs/study-tools.md entry exists: ${studyPath}`);
+test('README.md Code Map resolves every listed path and covers all src/shared, top-level src/reader, and scripts files', () => {
+  const readme = read('README.md');
+  const codeMapSection = (readme.split('## 6. Code Map')[1] || '').split('\n## 7.')[0] || '';
+  assert.ok(codeMapSection.length > 0, 'README.md includes ## 6. Code Map section');
+
+  const linkedPaths = [...codeMapSection.matchAll(/\[`([^`]+)`\]\(([^)]+)\)/g)].map(([_, label, target]) => ({
+    label: label.replace(/\/$/, ''),
+    target: target.replace(/\/$/, ''),
+  }));
+  assert.ok(linkedPaths.length >= 45, 'Code Map links all task and module inventory entries');
+
+  const resolvedSet = new Set();
+  for (const { label, target } of linkedPaths) {
+    assert.equal(label, target, `Code Map link label matches relative path: ${label}`);
+    assert.equal(existsSync(resolve(root, target)), true, `Code Map target exists on disk: ${target}`);
+    resolvedSet.add(target);
+  }
+
+  for (const dir of ['src/shared', 'src/reader', 'scripts']) {
+    const files = readdirSync(resolve(root, dir), { withFileTypes: true })
+      .filter(entry => entry.isFile() && /\.(?:js|mjs|py|sh)$/.test(entry.name))
+      .map(entry => `${dir}/${entry.name}`);
+    for (const relPath of files) {
+      assert.ok(resolvedSet.has(relPath), `README.md Code Map links ${relPath}`);
     }
   }
 
-  assert.ok(readme.includes('src/shared/tutor-config.mjs'), 'README documents administrator tutor-config.mjs');
   for (const sectionName of [
     'TUTOR_IDENTITY',
     'TEACHING_PRINCIPLES',
@@ -150,8 +229,9 @@ test('README.md Code map resolves every listed path (including shorthand sibling
   assert.ok(Object.isFrozen(LEARNER_CALIBRATION) && Object.isFrozen(READER_MODES) && Object.isFrozen(STUDY_TASKS));
 });
 
-test('documented npm scripts, shared models, gateway limits, wrangler rate limits, and Study API match live code', () => {
+test('documented npm scripts, Node engine, prompt outputs, Reader caps, gateway limits, wrangler quotas, and Study API match live code', () => {
   const pkg = JSON.parse(read('package.json'));
+  assert.ok(pkg.engines?.node?.includes('22'), 'package.json declares Node 22+ engine requirement');
   const scripts = pkg.scripts || {};
   for (const relFile of markdownDocs()) {
     const content = read(relFile);
@@ -161,12 +241,35 @@ test('documented npm scripts, shared models, gateway limits, wrangler rate limit
     }
   }
 
+  const readerPreview = buildTutorSystemPrompt({ mode: 'explain', level: 'advanced', volume: 'vol2' });
+  const studyPreview = buildStudySystemPrompt({ task: 'sectionQuiz', level: 'advanced', volume: 'vol2' });
+  assert.ok(
+    readerPreview.includes(`at most ${READER_MODES.wordLimits.explain} words`),
+    'buildTutorSystemPrompt reflects READER_MODES.wordLimits.explain',
+  );
+  assert.ok(
+    studyPreview.includes(`Write ${STUDY_TASKS.sectionQuiz.questionCount} multiple-choice questions`),
+    'buildStudySystemPrompt reflects STUDY_TASKS.sectionQuiz.questionCount',
+  );
+  assert.ok(
+    STUDY_TASKS.noQuizzesMessage.includes(`(${STUDY_TASKS.sectionQuiz.questionCount} questions`),
+    'STUDY_TASKS.noQuizzesMessage dynamically reflects sectionQuiz.questionCount',
+  );
+
   const readme = read('README.md');
+  const readerTransportSource = read('src/reader/transport.mjs');
+  const readerUiSource = read('src/reader/ui.js');
   const gatewayDoc = read('cloudflare/README.md');
   const wranglerToml = read('cloudflare/wrangler.toml');
-  const tutorDoc = read('docs/tutor.md');
-  const studyDoc = read('docs/study-tools.md');
   const studyIndexSource = read('src/study/js/index.js');
+
+  // Verify Reader input limits & auto-retry constants match README tables.
+  assert.ok(readerTransportSource.includes('INPUT_CHARACTER_BUDGET = 18_000') && readme.includes('18,000 characters'));
+  assert.ok(readerTransportSource.includes('question: 2_000') && readme.includes('2,000 characters'));
+  assert.ok(readerTransportSource.includes('quote: 8_000') && readme.includes('8,000 characters'));
+  assert.ok(readerTransportSource.includes('context: 12_000') && readme.includes('12,000 characters'));
+  assert.ok(readerTransportSource.includes('timeoutMs = 45_000') && readme.includes('45 seconds'));
+  assert.ok(readerUiSource.includes('MAX_AUTO_RETRY_SECONDS = 120') && readme.includes('120 seconds'));
 
   assert.equal(TUTOR_IDENTITY.gatewayScopePolicy, SCOPE_POLICY);
   assert.ok(readme.includes(SOCRATIQ_API_BASE));
@@ -177,28 +280,38 @@ test('documented npm scripts, shared models, gateway limits, wrangler rate limit
   assert.equal(SHARED_PROVIDER.target, GROQ_URL);
   assert.equal(MAX_OUTPUT_TOKENS, LIMITS.maxTokens);
 
+  const escapeRegExp = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const fmtInt = n => n.toLocaleString('en-US');
-  for (const expectedLimit of [
-    fmtInt(LIMITS.bodyBytes),
-    String(LIMITS.messages),
-    fmtInt(LIMITS.messageCharacters),
-    fmtInt(LIMITS.totalCharacters),
-    fmtInt(LIMITS.maxTokens),
-    fmtInt(LIMITS.outputBytes),
-    `${LIMITS.bodyTimeoutMs / 1000} seconds`,
-    `${LIMITS.requestTimeoutMs / 1000} seconds`,
+  for (const [rowLabel, expectedVal] of [
+    ['Request size', `${fmtInt(LIMITS.bodyBytes)} bytes`],
+    ['Messages', String(LIMITS.messages)],
+    ['Characters in one message', fmtInt(LIMITS.messageCharacters)],
+    ['Characters in all messages', fmtInt(LIMITS.totalCharacters)],
+    ['Output tokens', fmtInt(LIMITS.maxTokens)],
+    ['Response size', `${fmtInt(LIMITS.outputBytes)} bytes`],
+    ['Time to read the request', `${LIMITS.bodyTimeoutMs / 1000} seconds`],
+    ['Time for the whole request', `${LIMITS.requestTimeoutMs / 1000} seconds`],
   ]) {
-    assert.ok(gatewayDoc.includes(expectedLimit), `cloudflare/README.md documents limit ${expectedLimit}`);
+    assert.match(
+      gatewayDoc,
+      new RegExp(`\\|\\s*${escapeRegExp(rowLabel)}\\s*\\|\\s*${escapeRegExp(expectedVal)}\\s*\\|`),
+      `cloudflare/README.md table row "${rowLabel}" matches LIMITS (${expectedVal})`,
+    );
   }
 
-  // Verify wrangler.toml rate-limit namespaces and per-minute quotas match cloudflare/README.md.
-  for (const [ns, limit] of [['2001', '10'], ['2002', '120']]) {
+  for (const [limiterName, ns, limit] of [
+    ['AI_RATE_LIMITER', '2001', '10'],
+    ['GLOBAL_RATE_LIMITER', '2002', '120'],
+  ]) {
     assert.ok(wranglerToml.includes(`namespace_id = "${ns}"`), `wrangler.toml has namespace ${ns}`);
     assert.ok(wranglerToml.includes(`limit = ${limit}`), `wrangler.toml has limit ${limit}`);
-    assert.ok(gatewayDoc.includes(ns), `cloudflare/README.md documents namespace ${ns}`);
+    assert.match(
+      gatewayDoc,
+      new RegExp(`\\|\\s*\`${limiterName}\`\\s*\\|\\s*${limit}\\s*\\|[^|]+\\|\\s*\`${ns}\`\\s*\\|`),
+      `cloudflare/README.md row for ${limiterName} matches limit=${limit} and namespace=${ns}`,
+    );
   }
 
-  // Verify all 5 window.SocratiqStudy API members in src/study/js/index.js are documented in docs/study-tools.md.
   for (const [codeCheck, docToken] of [
     ['async open()', 'open()'],
     ['close()', 'close()'],
@@ -207,17 +320,14 @@ test('documented npm scripts, shared models, gateway limits, wrangler rate limit
     ['version:', 'version'],
   ]) {
     assert.ok(studyIndexSource.includes(codeCheck), `src/study/js/index.js defines ${docToken}`);
-    assert.ok(studyDoc.includes(`\`${docToken}\``), `docs/study-tools.md documents window.SocratiqStudy.${docToken}`);
+    assert.ok(readme.includes(`\`${docToken}\``), `README.md documents window.SocratiqStudy.${docToken}`);
   }
 
-  assert.ok(tutorDoc.includes('src/shared/tutor-config.mjs'));
   assert.equal(HINT_LADDER_ATTEMPTS, READER_MODES.check.hintRungs.length);
   assert.equal(TUTOR_MODES.length, 11);
   for (const provider of Object.values(BYOK_PROVIDERS)) {
-    assert.ok(
-      provider.shortLabel.split(' ').some(word => readme.includes(word)),
-      `README mentions BYOK provider ${provider.shortLabel}`,
-    );
+    const labelToMatch = provider.id === 'anthropic' ? 'Anthropic Claude' : provider.shortLabel;
+    assert.ok(readme.includes(labelToMatch), `README mentions BYOK provider ${labelToMatch}`);
   }
 });
 
