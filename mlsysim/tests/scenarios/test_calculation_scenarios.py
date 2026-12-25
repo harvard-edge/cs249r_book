@@ -1790,13 +1790,13 @@ def test_dev_review_wave1_upstream_fixes():
     assert dp4.communication_time.m_as("ms") == pytest.approx(3611.67, abs=1.0)
     assert dp4.efficiency == pytest.approx(1800.0 / (1800.0 + 3611.67), abs=1e-3)
 
-    # V2-09-F1: Llama2_70BFleetMfu128 maintains exact constant integer tokens per GPU (277)
+    # V2-09-F1: Llama2_70BFleetMfu128 maintains exact constant integer tokens per GPU (2,840) on one full optimizer step
     mfu = Scenarios.Llama2_70BFleetMfu128
-    assert mfu.node_tokens == 277 * mfu.node_devices
+    assert mfu.node_tokens == 2_840 * mfu.node_devices
     assert mfu.fleet_tokens == mfu.node_tokens * (mfu.fleet_devices // mfu.node_devices)
-    assert mfu.node_step_time.m_as("ms") == pytest.approx(181.0)
-    assert mfu.fleet_step_time.m_as("ms") == pytest.approx(245.0)
-    assert mfu.scaling_efficiency == pytest.approx(181.0 / 245.0, rel=1e-9)
+    assert mfu.node_step_time.m_as("ms") == pytest.approx(1_855.0)
+    assert mfu.fleet_step_time.m_as("ms") == pytest.approx(2_511.0)
+    assert mfu.scaling_efficiency == pytest.approx(1_855.0 / 2_511.0, rel=1e-9)
     assert round(mfu.node_mfu, 2) == pytest.approx(0.65)
     assert round(mfu.fleet_mfu, 2) == pytest.approx(0.48)
 

@@ -1,6 +1,28 @@
 #!/usr/bin/env bash
-# Both publishers use a fresh destination checkout. Only taxonomy/ is staged.
-# Recheck archives after a contested push to keep releases added concurrently.
+# =============================================================================
+# deploy-taxonomy.sh — Publish taxonomy/ subtree with checksum & archive guards
+# =============================================================================
+#
+# Called by:
+#   - .github/workflows/taxonomy-preview-dev.yml (`main`)
+#   - .github/workflows/taxonomy-publish-live.yml (`gh-pages`)
+#   - .github/scripts/test_taxonomy_delivery.py (integration tests)
+#
+# Args / Env:
+#   - $1 (<branch>): target branch ("main" for dev mirror, "gh-pages" for live)
+#   - GITHUB_WORKSPACE (required): workspace containing dist/ and destination/
+#   - GITHUB_SHA (required for commit message): source commit SHA
+#
+# Writes / Exit:
+#   - Validates standalone-site.zip checksum and edition content_revision parity,
+#     retains prior taxonomy archives, rsyncs dist/ into destination/taxonomy/,
+#     commits, and pushes with up to 3 reset-and-retry attempts
+#   - Exit 0 on deploy or no-op; exit 1 on validation/push failure or bad args
+#
+# Rationale:
+#   Both publishers use a fresh destination checkout. Only taxonomy/ is staged.
+#   Recheck archives after a contested push to keep releases added concurrently.
+# =============================================================================
 set -euo pipefail
 branch=${1:?Expected main for the dev mirror or gh-pages for production}
 case "$branch" in main|gh-pages) ;; *) echo "Unexpected branch: $branch" >&2; exit 1 ;; esac

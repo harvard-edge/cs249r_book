@@ -2,7 +2,7 @@
 number-offset: [1]
 concepts: compute_infrastructure_concepts.yml
 engine: jupyter
-notation-local: [\IronLawMemoryTime]
+notation-local: [\AdamFirstMoment, \CoolantHeatLoad, \CoolantMassFlowRate, \CoolantTemperature, \IronLawMemoryTime, \MicroUnitPrefix, \SpecificHeatCapacity]
 ---
 
 # Compute Infrastructure {#sec-compute-infrastructure}
@@ -257,13 +257,13 @@ The progression begins with the accelerator, because every wall above it is meas
 
 General-purpose CPUs allocate silicon to caches and control logic as well as arithmetic. Branch predictors, reorder buffers, and instruction decoders support code with irregular control flow and data access. Matrix multiplication has a more regular schedule, so some of that flexibility contributes little to its dominant computation. The generality tax\index{Generality tax!accelerator design} (principle \ref{pri-generality-tax}) is the area and energy devoted to capabilities outside the dominant workload.
 
-Specialized accelerators reduce this tax by replacing general-purpose control with a dataflow matched to the workload. @Fig-accelerator-spectrum compares how much arithmetic one instruction controls. A 512-bit vector instruction on a CPU performs 16 single-precision multiply-adds, and a GPU instruction runs across a group of 32 threads called a warp. A matrix instruction on the first Tensor Processing Unit (TPU) can activate up to 65,536 8-bit multiply-accumulate units per cycle [@jouppi2017]. An application-specific integrated circuit (ASIC) built around one dataflow fetches no instructions for its main computation. These counts describe control rather than speed, because operand widths and clock rates differ. Removing control also does not turn the whole die into arithmetic: the first TPU devoted more of its area to data buffers than to computation. The selection question is how much of the complete workload can use the specialized hardware.
+Specialized accelerators reduce this tax by replacing general-purpose control with a dataflow matched to the workload. @Fig-accelerator-spectrum compares how much arithmetic one instruction controls. A 512-bit vector instruction on a CPU performs 16 single-precision multiply-adds, and a scalar GPU warp instruction runs across a group of 32 threads on CUDA cores. Modern GPU Tensor Cores (starting with Volta, detailed in @sec-compute-matrix-units) instead issue warp- and warpgroup-level matrix instructions—for example, a $16{\times}8{\times}16$ BF16 tile totaling 2,048 multiply-accumulates per warp instruction, and larger tiles on Hopper—that close much of the instruction-amortization gap while preserving thread-level programmability for non-matrix code. A matrix instruction on the first Tensor Processing Unit (TPU) can activate up to 65,536 8-bit multiply-accumulate units per cycle [@jouppi2017]. An application-specific integrated circuit (ASIC) built around one dataflow fetches no instructions for its main computation. These counts describe control rather than speed, because operand widths and clock rates differ. Removing control also does not turn the whole die into arithmetic: the first TPU devoted more of its area to data buffers than to computation. The selection question is how much of the complete workload can use the specialized hardware.
 
 :::
 
 Along the spectrum of @fig-accelerator-spectrum, GPUs retain substantial programmability and provide 10--100$\times$ the matrix throughput of CPUs, while custom ASICs at the far end hardwire a specific dataflow for maximum efficiency at the cost of flexibility. The spectrum is not a ranking from "bad" (general-purpose CPU) to "good" (custom ASIC). It is a continuum of trade-offs in which each position is the best match for a different combination of workload characteristics and deployment constraints.
 
-::: {#fig-accelerator-spectrum fig-env="figure" fig-pos="htb" fig-cap="**The Accelerator Spectrum**: Arithmetic set in motion by one instruction on four kinds of processor. Read left to right, each instruction controls more arithmetic, from 16 multiply-adds on a CPU to 65,536 units per cycle on the first TPU, where each small square stands for a block of 16 by 16 units. A custom ASIC wires the dataflow in advance. Each step spreads the cost of fetch, decode, and scheduling over more operations, at the cost of narrowing the range of model architectures the silicon runs well." fig-alt="Four square panels side by side, CPU, GPU, TPU, and custom ASIC, above an arrow running from general purpose to more specialized. In the first three panels an instruction box points to a block of arithmetic units: 16 for a CPU vector instruction, 32 for a GPU warp instruction, and a dense array labeled 65,536 units every cycle for a TPU matrix instruction. The ASIC panel has no instruction box; three groups of arithmetic units are joined by arrows and labeled none fetched, wired in advance."}
+::: {#fig-accelerator-spectrum fig-env="figure" fig-pos="htb" fig-cap="**The Accelerator Spectrum**: Arithmetic set in motion by one instruction on four kinds of processor. Read left to right, each instruction controls more arithmetic, from 16 multiply-adds on a CPU vector instruction to 32 CUDA multiply-accumulates on a scalar GPU warp instruction (with modern GPU Tensor Cores issuing warp- and warpgroup-level matrix instructions of 2,048 or more multiply-accumulates per instruction, detailed in @sec-compute-matrix-units) to 65,536 units per cycle on the first TPU, where each small square stands for a block of 16 by 16 units. A custom ASIC wires the dataflow in advance. Each step spreads the cost of fetch, decode, and scheduling over more operations, at the cost of narrowing the range of model architectures the silicon runs well." fig-alt="Four square panels side by side, CPU, GPU, TPU, and custom ASIC, above an arrow running from general purpose to more specialized. In the first three panels an instruction box points to a block of arithmetic units: 16 multiply-adds for a CPU vector instruction, 32 CUDA multiply-accumulates for a scalar GPU warp instruction with a note that Tensor Core matrix instructions issue 2,048 or more, and a dense array labeled 65,536 units every cycle for a TPU matrix instruction. The ASIC panel has no instruction box; three groups of arithmetic units are joined by arrows and labeled none fetched, wired in advance."}
 ![](images/svg/accelerator-spectrum.svg)
 
 :::
@@ -2114,14 +2114,7 @@ class RooflineInferenceMath:
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     fp8_share_pct_bound_str = fmt_percent((math.floor(fp8_share_pct) + 1) / 100, precision=0, style="prose")
     inf_peak_pct_bound_str = fmt_percent((math.floor(inf_peak_pct) + 1) / 100, precision=0, style="prose")
-    params_b_str = fmt_params(params, scale="B", precision=0, commas=False)
-    h100_bw_tb_per_s_str = fmt_bandwidth(h100_bw, unit=TB / second, precision=2, commas=False)
-    h100_fp16_tflop_per_s_str = fmt_flop_rate(h100_peak, unit=TFLOP / second, precision=0, commas=False)
-    h100_ridge_str = fmt_arithmetic_intensity(ridge_q, unit=flop / byte, precision=1, commas=False)
     inf_intensity_str = fmt_arithmetic_intensity(inf_intensity_q, precision=0, commas=False)
-    inf_peak_pct_str = fmt_percent(inf_peak_pct / 100, precision=2, commas=False, style='prose')
-    batch_size_str = fmt_count(batch_size, precision=0, commas=False)
-    train_intensity_str = fmt_arithmetic_intensity(train_intensity_q, precision=0, commas=True)
 ```
 
 HBM\index{HBM!bandwidth wall} increases that data supply within the package,[^fn-hbm-memory-origin] yet even on-package memory faces a steep delivery-to-compute gap when operand reuse is low. An H100 can execute `{python} MemoryBandwidthCacheRecap.h100_fp8_tflop_per_s_str` of low-precision matrix arithmetic, but the batch-1 weight-streaming example for our `{python} InfraSetup.frontier_params_b_str` model supplies too little reuse to approach that peak. In a bandwidth-floor model its arithmetic units would use well under `{python} RooflineInferenceMath.fp8_share_pct_bound_str` of the matrix peak while the weights stream in. The limiting resource is the speed of *delivery* relative to *multiplication*. Once weights fit through sharding or compression, the serving path must still deliver the active shards at the required rate, and additional arithmetic capacity alone does not raise a ceiling set by bandwidth.
@@ -2353,7 +2346,7 @@ class DataMovementEnergy:
 
 ***HBM***\index{HBM!definition}\index{High-bandwidth memory|see{HBM}} is a 3D-stacked DRAM architecture used by ML accelerators, with through-silicon vias (TSVs) connecting memory dies vertically within each stack and a wide interface across the package interposer connecting the stack to the processor.
 
-1.  **Significance**: HBM3 in the H100 delivers approximately `{python} MemoryBandwidthPitfallRecap.h100_bw_tb_per_s_str` of memory bandwidth (roughly `{python} MemoryBandwidthPitfallRecap.hbm_ddr_ratio_mult_str` DDR5's ~`{python} MemoryBandwidthPitfallRecap.ddr_bw_gb_per_s_str`) at roughly `{python} MemoryBandwidthCacheRecap.hbm2_pj_per_bit_str` pJ/bit for an HBM2-class stack [@oconnor2017fine] vs. roughly `{python} DataMovementEnergy.dram_pj_per_bit_value_str` pJ/bit for off-package DRAM [@horowitz2014]. This bandwidth sets the $\Bandwidth$ term of the single-machine iron law given in @sec-appdx-dam-taxonomy-iron-law-mapping. The H100's FP16 ridge point is approximately `{python} MemoryBandwidthPitfallRecap.ridge_eq_math` FLOP/byte, so an operation that can use the FP16 Tensor Core peak but performs fewer than `{python} MemoryBandwidthPitfallRecap.ridge_flop_per_byte_str` (for example, single-request decode, which performs `{python} DataMovementEnergy.decode_ops_word_str` FLOPs for every `{python} DataMovementEnergy.operand_bytes_word_str`-byte FP16 weight it reads) remains memory-bound even with HBM.
+1.  **Significance**: HBM3 in the H100 delivers approximately `{python} MemoryBandwidthPitfallRecap.h100_bw_tb_per_s_str` of memory bandwidth (roughly `{python} MemoryBandwidthPitfallRecap.hbm_ddr_ratio_mult_str` DDR5's ~`{python} MemoryBandwidthPitfallRecap.ddr_bw_gb_per_s_str`) at roughly `{python} MemoryBandwidthCacheRecap.hbm2_pj_per_bit_str` pJ/bit for an HBM2-class stack [@oconnor2017fine] vs. roughly `{python} DataMovementEnergy.dram_pj_per_bit_value_str` pJ/bit for off-package DRAM [@horowitz2014]. This bandwidth sets the $\Bandwidth$ term of the single-machine iron law given in @sec-appdx-dam-taxonomy-iron-law-mapping. Low-reuse phases such as single-request decode (which performs `{python} DataMovementEnergy.decode_ops_word_str` FLOPs for every `{python} DataMovementEnergy.operand_bytes_word_str`-byte FP16 weight fetched) remain memory-bound even with HBM; @sec-compute-roofline evaluates the H100's exact ridge point.
 2.  **Distinction**: Unlike socketed DDR memory, which communicates across centimeters of printed circuit board (PCB) trace, an HBM stack sits beside the processor on the package. Its micrometer-scale vertical connections can be 1,000$\times$ shorter than board traces, but the complete processor-to-memory path also crosses the interposer. The wide, short on-package interface raises bandwidth without relying on a proportionate increase in per-pin signaling rate.
 3.  **Common pitfall**: A frequent misconception is that HBM solves the memory wall. HBM moves the wall rather than eliminating it. From the V100 (`{python} V100MemoryWallRecap.mem_bw_gb_per_s_str` with `{python} V100MemoryWallRecap.flops_fp16_tflop_per_s_str` FP16) to the H100 (`{python} MemoryBandwidthPitfallRecap.h100_bw_tb_per_s_str` with `{python} MemoryBandwidthPitfallRecap.h100_flops_fp16_tflop_per_s_str` FP16), peak arithmetic $(\PeakRate)$ grew faster than HBM bandwidth.
 
@@ -3107,7 +3100,7 @@ class MemoryBandwidthRooflineFnRecap:
     )
 ```
 
-For an H100 (`{python} MemoryBandwidthRooflineFnRecap.h100_flops_fp16_tflop_per_s_str` FP16, `{python} MemoryBandwidthRooflineFnRecap.h100_bw_tb_per_s_str` HBM), the ridge point is about `{python} MemoryBandwidthPitfallRecap.ridge_flop_per_byte_str`. LLM decode operators at small batch sizes fall well below this threshold, while processing a long prompt in a single pass can rise above it, which is why the roofline remains the first diagnostic tool for identifying whether more compute or more bandwidth will improve performance. The quantity that places a workload on the plot is the arithmetic intensity\index{Arithmetic intensity!FLOP-to-byte ratio} introduced with tiling above, written $\ArithmeticIntensity$ in FLOP/byte.
+For an H100 (`{python} MemoryBandwidthRooflineFnRecap.h100_flops_fp16_tflop_per_s_str` FP16, `{python} MemoryBandwidthRooflineFnRecap.h100_bw_tb_per_s_str` HBM), the ridge point is `{python} MemoryBandwidthPitfallRecap.ridge_eq_math` FLOP/byte (about `{python} MemoryBandwidthPitfallRecap.ridge_flop_per_byte_str`). LLM decode operators at small batch sizes fall well below this threshold, while processing a long prompt in a single pass can rise above it, which is why the roofline remains the first diagnostic tool for identifying whether more compute or more bandwidth will improve performance. The quantity that places a workload on the plot is the arithmetic intensity\index{Arithmetic intensity!FLOP-to-byte ratio} introduced with tiling above, written $\ArithmeticIntensity$ in FLOP/byte.
 
 ::: {.column-margin .margin-pointer}
 ↪ Placing measured kernels on the roofline by arithmetic intensity is developed in @sec-performance-engineering-roofline.
@@ -3405,13 +3398,71 @@ class BatchReuseRecap:
 
 The reuse count behind the table's batching rows also gives a utilization bound at any batch size. For inference serving, batching multiple requests together moves the workload point rightward on the plot, because each weight read is multiplied against more activations. Under the weight-traffic-only bound, batch-1 decode on an H100 can use at most `{python} BatchReuseRecap.frac_b1_pct_str` of the FP16 peak. At batch size `{python} BatchReuseRecap.batch_str`, each weight read from HBM serves every request in the batch, the intensity rises to `{python} BatchReuseRecap.batch_intensity_str`, and the bound climbs to about `{python} BatchReuseRecap.frac_batch_pct_str` of peak, a `{python} BatchReuseRecap.gain_mult_str` gain that still leaves the workload below the ridge. The linear growth holds only in this approximation; key-value cache traffic, which batching does not amortize, activation traffic, and capacity limits lower both figures in practice. The gain has a cost. Waiting to assemble a batch can introduce queuing latency, although a serving policy can instead dispatch a smaller batch when a latency deadline approaches. Serving systems must carefully balance this trade-off between throughput (larger batches, higher utilization) and latency (smaller batches, faster response per request).
 
-::: {#exmp-compute-infrastructure-roofline-analysis-training-vs-inference .callout-example title="Roofline analysis: Training vs. inference"}
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ PRECISION SHIFT ON THE H100 ROOFLINE
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Example exmp-compute-infrastructure-roofline-analysis-training-vs-inference
+# │          in @sec-compute-roofline.
+# │ Goal:    Compare H100 FP16 and FP8 ridge points on a 512-token prefill pass,
+# │          showing how raising peak FLOP/s without halving HBM weight bytes
+# │          shifts the workload from compute-bound to memory-bound.
+# │ Show:    FP16 and FP8 peaks and ridge points, 512-token prefill intensity
+# │          under 16-bit vs. 8-bit weight storage, bandwidth-capped FP8
+# │          throughput, fraction of FP8 peak, and speedup over FP16.
+# │ How:     Divide Hardware.Cloud.H100 FP16 and FP8 peaks by HBM bandwidth;
+# │          multiply bandwidth by 512 FLOP/byte for 16-bit weight storage.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt_arithmetic_intensity, fmt_flop_rate, fmt_int, fmt_multiple, fmt_percent
 
-**Scenario**: An engineering team evaluates hardware choices for serving (decode batch size 1) vs. training (`{python} RooflineInferenceMath.batch_size_str` local tokens sharing each weight read) a `{python} RooflineInferenceMath.params_b_str` parameter model on an H100 GPU (ridge point `{python} RooflineInferenceMath.h100_ridge_str`).
+class RooflinePrecisionShiftMath:
+    """H100 FP16 vs. FP8 ridge points on a 512-token prefill pass."""
 
-**Diagnosis**: The weight-traffic model gives single-token decode arithmetic intensity $\ArithmeticIntensity=$ `{python} RooflineInferenceMath.inf_intensity_str` $\ll$ `{python} RooflineInferenceMath.h100_ridge_str`, bounding throughput to `{python} RooflineInferenceMath.inf_peak_pct_str` of the selected peak FLOP/s. The assumed training reuse raises intensity to $\ArithmeticIntensity=$ `{python} RooflineInferenceMath.train_intensity_str` $\gg$ `{python} RooflineInferenceMath.h100_ridge_str`, making arithmetic the lower roofline ceiling. This placement identifies the relevant bound without establishing achieved throughput.
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    h100 = Hardware.Cloud.H100
+    bw = h100.memory.bandwidth
+    fp16_peak = h100.compute.peak_flops
+    fp8_peak = h100.compute.precision_flops["fp8"]
+    prefill_tokens = RooflineLandscapeMath.prefill_tokens
+    decode_ops = Literature.Chinchilla.DecodeConstant
 
-**Systems lesson**: Hardware selection starts with the phase's arithmetic intensity and memory footprint. The modeled training phase benefits from arithmetic capacity, while batch-1 decode benefits from bandwidth. Sustained throughput at the required quality and latency determines whether either advantage justifies its cost.
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    ridge_fp16 = (fp16_peak / bw).to(flop / byte)
+    ridge_fp8 = (fp8_peak / bw).to(flop / byte)
+    i_fp16_weights = (prefill_tokens * decode_ops * flop / param / (BYTES_FP16 / param)).to(flop / byte)
+    i_fp8_weights = (prefill_tokens * decode_ops * flop / param / (BYTES_INT8 / param)).to(flop / byte)
+    bw_capped_fp8 = (bw * i_fp16_weights).to(TFLOP / second)
+    fp8_peak_share = (bw_capped_fp8 / fp8_peak).to_base_units().magnitude
+    speedup_fp16_storage = (bw_capped_fp8 / fp16_peak).to_base_units().magnitude
+    ideal_peak_ratio = (fp8_peak / fp16_peak).to_base_units().magnitude
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(ridge_fp16 < i_fp16_weights < ridge_fp8, "512-token prefill with 16-bit weights must lie between the FP16 and FP8 ridges")
+    check(i_fp8_weights > ridge_fp8, "Storing weights in 8-bit format must lift 512-token prefill back above the FP8 ridge")
+    check(bw_capped_fp8 < fp8_peak and speedup_fp16_storage < ideal_peak_ratio, "Bandwidth ceiling caps the speedup below 2x")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    tokens_str = fmt_int(prefill_tokens, commas=False)
+    fp16_peak_str = fmt_flop_rate(fp16_peak, unit=TFLOP / second, precision=0, commas=False)
+    fp8_peak_str = fmt_flop_rate(fp8_peak, unit=TFLOP / second, precision=0, commas=True)
+    ridge_fp16_str = fmt_arithmetic_intensity(ridge_fp16, unit=flop / byte, precision=1, commas=False)
+    ridge_fp8_str = fmt_arithmetic_intensity(ridge_fp8, unit=flop / byte, precision=1, commas=False)
+    i_fp16_weights_str = fmt_arithmetic_intensity(i_fp16_weights, unit=flop / byte, precision=0, commas=False)
+    i_fp8_weights_str = fmt_arithmetic_intensity(i_fp8_weights, unit=flop / byte, precision=0, commas=True)
+    bw_capped_fp8_str = fmt_flop_rate(bw_capped_fp8, unit=TFLOP / second, precision=1, commas=True)
+    fp8_peak_share_pct_str = fmt_percent(round(fp8_peak_share, 2), precision=0, commas=False, style="prose")
+    speedup_mult_str = fmt_multiple(speedup_fp16_storage, precision=1, commas=False)
+    ideal_ratio_mult_str = fmt_multiple(ideal_peak_ratio, precision=1, commas=False)
+```
+
+::: {#exmp-compute-infrastructure-roofline-analysis-training-vs-inference .callout-example title="Roofline analysis: Precision shifts the ridge"}
+
+**Scenario**: A serving team runs a `{python} RooflinePrecisionShiftMath.tokens_str`-token prefill pass on an H100 GPU and switches matrix execution from FP16 Tensor Cores (`{python} RooflinePrecisionShiftMath.fp16_peak_str`, ridge point `{python} RooflinePrecisionShiftMath.ridge_fp16_str`) to FP8 Tensor Cores (`{python} RooflinePrecisionShiftMath.fp8_peak_str`, ridge point `{python} RooflinePrecisionShiftMath.ridge_fp8_str`), initially keeping model weights stored in 16-bit format in HBM and casting them on-chip.
+
+**Diagnosis**: Under the weight-traffic-only model, streaming 16-bit weights across `{python} RooflinePrecisionShiftMath.tokens_str` prompt tokens gives an arithmetic intensity of $\ArithmeticIntensity =$ `{python} RooflinePrecisionShiftMath.i_fp16_weights_str`. At FP16, that sits above the `{python} RooflinePrecisionShiftMath.ridge_fp16_str` ridge, so the prefill pass is compute-bound at the `{python} RooflinePrecisionShiftMath.fp16_peak_str` ceiling. Switching compute alone to FP8 doubles the ridge point to `{python} RooflinePrecisionShiftMath.ridge_fp8_str` without reducing HBM bytes, flipping the exact same workload from compute-bound to memory-bound. The HBM bandwidth slope then caps attainable throughput at `{python} RooflinePrecisionShiftMath.bw_capped_fp8_str`—about `{python} RooflinePrecisionShiftMath.fp8_peak_share_pct_str` of the FP8 ceiling, a `{python} RooflinePrecisionShiftMath.speedup_mult_str` gain rather than the `{python} RooflinePrecisionShiftMath.ideal_ratio_mult_str` peak ratio. Storing the weights themselves in 8-bit format in HBM halves weight traffic and raises intensity to `{python} RooflinePrecisionShiftMath.i_fp8_weights_str`, moving prefill back above the FP8 ridge.
+
+**Systems lesson**: Raising peak arithmetic through lower-precision compute shifts the ridge point rightward, so workloads that were comfortably compute-bound at FP16 can become bandwidth-bound at FP8 unless memory traffic shrinks alongside the compute format.
 
 :::
 
@@ -3933,6 +3984,468 @@ class InfraFrontierNodeBudgetRecap:
     node_hbm_gb_str = fmt_memory_capacity(node_hbm, unit=GiB, precision=0, commas=False)
 ```
 
+### Node memory partitioning {#sec-compute-node-memory}
+
+The node's aggregate HBM must hold far more than the weights, and how that state divides across the node's memory tiers decides which parallelism strategies are possible. Consider the memory budget for training our `{python} InfraFrontierNodeBudgetRecap.frontier_params_b_str` model. The model weights in FP16 require `{python} InfraFrontierNodeBudgetRecap.weights_gb_str`. The Adam optimizer maintains two additional values for every parameter (first and second moments) in FP32 precision, adding `{python} InfraFrontierNodeBudgetRecap.frontier_params_b_value_str` `{python} InfraFrontierNodeBudgetRecap.moments_math` bytes = `{python} InfraFrontierNodeBudgetRecap.optimizer_gb_str`. Gradients require another `{python} InfraFrontierNodeBudgetRecap.gradients_gb_str`. This subtotal is approximately `{python} InfraFrontierNodeBudgetRecap.total_static_tb_str`, far exceeding both a single accelerator's `{python} InfraFrontierNodeBudgetRecap.gpu_hbm_gb_str` HBM and an `{python} H100NvlinkNodeRecap.gpus_per_node_str`-H100 node's `{python} InfraFrontierNodeBudgetRecap.node_hbm_gb_str` aggregate HBM, and it still omits two terms. Activations are the intermediate results the backward pass needs. The FP32 master weights are a full-precision copy of the parameters that the optimizer updates, kept because an update far smaller than a weight would be lost to FP16 rounding; this is the mixed-precision copy introduced with the precision formats in @sec-compute-tensor-cores.
+
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ TRAINING MEMORY BREAKDOWN TABLE
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @tbl-memory-breakdown in @sec-compute-node-memory, and the
+# │          non-weight multiple in the paragraph before it.
+# │ Goal:    Itemize the running model's mixed-precision Adam training memory
+# │          by component.
+# │ Show:    Bytes per parameter and total size for weights, gradients, master
+# │          weights, both Adam moments, the activation range, and the total
+# │          range; the non-weight state and the Adam moments as multiples of
+# │          the FP16 weights.
+# │ How:     Multiply GPT-3 parameters by FP16 or FP32 bytes per component; add
+# │          the scenario activation range.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt, fmt_int, fmt_memory, fmt_multiple, fmt_multiple_range, fmt_qty_range, fmt_range
+
+class InfraFrontierNodeTableRecap:
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    model = Models.Language.GPT3
+    params = model.parameters
+    activation_min = 100 * GB
+    activation_max = 400 * GB
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    weights = model.size_in_bytes(BYTES_FP16)
+    gradients = weights
+    master_weights = params * BYTES_FP32
+    optimizer_m = params * BYTES_FP32
+    optimizer_v = optimizer_m
+    total_min = weights + gradients + master_weights + optimizer_m + optimizer_v + activation_min
+    total_max = weights + gradients + master_weights + optimizer_m + optimizer_v + activation_max
+    non_weight_min_ratio = ((total_min - weights) / weights).to("").magnitude
+    non_weight_max_ratio = ((total_max - weights) / weights).to("").magnitude
+    moments_to_weights = ((optimizer_m + optimizer_v) / weights).to("").magnitude
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(abs(weights.to(GB).magnitude - 350) < 1, "Table lists 350 GB of FP16 weights for 175B parameters")
+    check(optimizer_m > weights, "FP32 optimizer moment must exceed FP16 weights")
+    check(
+        round(non_weight_min_ratio) == 7 and round(non_weight_max_ratio) == 8,
+        f"Prose: non-weight state is about 7-8x the FP16 weights, got {non_weight_min_ratio:.2f}-{non_weight_max_ratio:.2f}",
+    )
+    check(abs(moments_to_weights - 4) < 1e-9, f"Caption: Adam moments are 4x the FP16 weights, got {moments_to_weights}")
+    check(
+        optimizer_m + optimizer_v > max(weights, gradients, master_weights, activation_max) and activation_min < activation_max,
+        "Combined moments strictly outweigh every other row",
+    )
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    frontier_params_b_str = fmt_params(params, scale="B", precision=0, commas=False)
+    bytes_fp16_str = fmt_memory(BYTES_FP16, unit=byte, precision=0, commas=False)
+    bytes_fp32_str = fmt_memory(BYTES_FP32, unit=byte, precision=0, commas=False)
+    weights_gb_str = fmt_memory(weights, unit=GB, precision=0, commas=False)
+    gradients_gb_str = fmt_memory(gradients, unit=GB, precision=0, commas=False)
+    master_weights_gb_str = fmt_memory(master_weights, unit=GB, precision=0, commas=False)
+    optimizer_m_gb_str = fmt_memory(optimizer_m, unit=GB, precision=0, commas=False)
+    optimizer_v_gb_str = fmt_memory(optimizer_v, unit=GB, precision=0, commas=False)
+    activation_range_gb_str = fmt_qty_range(activation_min, activation_max, GB, precision=0, commas=False)
+    total_range_tb_str = fmt_qty_range(total_min, total_max, TB, precision=1, commas=False)
+    non_weight_range_mult_str = fmt_multiple_range(round(non_weight_min_ratio), round(non_weight_max_ratio), precision=0, commas=False)
+    moments_to_weights_mult_str = fmt_multiple(moments_to_weights, precision=0, commas=False)
+```
+
+A common misconception is that a model's memory footprint equals its weight storage. With those two terms included, the FP32 master weights, optimizer moments, gradients, and activations collectively consume about `{python} InfraFrontierNodeTableRecap.non_weight_range_mult_str` the memory of the FP16 parameters alone. These components reside in different tiers of the node's memory hierarchy. For our `{python} InfraSetup.frontier_params_b_str` model, training memory partitions across six distinct components (@tbl-memory-breakdown).
+
+| **Component**                            | **Precision** |                **Memory per parameter**               | **Total for `{python} InfraFrontierNodeTableRecap.frontier_params_b_str` model** |
+|:-----------------------------------------|:-------------:|:-----------------------------------------------------:|:--------------------------------------------------------------------------------:|
+| **Model weights**\index{Model weights}   |      FP16     | `{python} InfraFrontierNodeTableRecap.bytes_fp16_str` |              `{python} InfraFrontierNodeTableRecap.weights_gb_str`               |
+| **Gradients**                            |      FP16     | `{python} InfraFrontierNodeTableRecap.bytes_fp16_str` |             `{python} InfraFrontierNodeTableRecap.gradients_gb_str`              |
+| **Master weights**                       |      FP32     | `{python} InfraFrontierNodeTableRecap.bytes_fp32_str` |           `{python} InfraFrontierNodeTableRecap.master_weights_gb_str`           |
+| **Optimizer (Adam $\AdamFirstMoment$)**  |      FP32     | `{python} InfraFrontierNodeTableRecap.bytes_fp32_str` |            `{python} InfraFrontierNodeTableRecap.optimizer_m_gb_str`             |
+| **Optimizer (Adam $\AdamSecondMoment$)** |      FP32     | `{python} InfraFrontierNodeTableRecap.bytes_fp32_str` |            `{python} InfraFrontierNodeTableRecap.optimizer_v_gb_str`             |
+| **Activations**                          |     Mixed     |                        Variable                       |          `{python} InfraFrontierNodeTableRecap.activation_range_gb_str`          |
+| **Total**                                |               |                                                       |          **`{python} InfraFrontierNodeTableRecap.total_range_tb_str`**           |
+
+: **Training Memory Breakdown for a `{python} InfraSetup.frontier_params_b_str`-Parameter Frontier Model**: The optimizer state alone (first and second moments in FP32) consumes `{python} InfraFrontierNodeTableRecap.moments_to_weights_mult_str` the memory of the model weights, making optimizer memory the dominant component of training memory. This is why memory optimization techniques focus heavily on optimizer state sharding and offloading. {#tbl-memory-breakdown}
+
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ TRAINING FOOTPRINT RANGE
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Paragraph after @tbl-memory-breakdown in @sec-compute-node-memory.
+# │ Goal:    Compute the total training footprint range of the running model.
+# │ Show:    The total footprint range in TB.
+# │ How:     Persistent state = parameters x (2 FP16 + 3 FP32 bytes); add 100
+# │          to 400 GB of activations.
+# │ Note:    TrainingStateReconcile (next cell) reads persistent_state and
+# │          params from this class.
+# └─────────────────────────────────────────────────────────────────────────────
+class InfraFrontierNodeWeightsRecap:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    params = Models.Language.GPT3.parameters
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    persistent_state = params * (2 * BYTES_FP16 + 3 * BYTES_FP32)
+    total_footprint_min = persistent_state + 100 * GB
+    total_footprint_max = persistent_state + 400 * GB
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(total_footprint_min < total_footprint_max, "Footprint range must be ordered")
+    check(
+        (total_footprint_min, total_footprint_max) == (InfraFrontierNodeTableRecap.total_min, InfraFrontierNodeTableRecap.total_max)
+        and persistent_state > InfraFrontierNodeBudgetRecap.total_static,
+        "Recap must reproduce both table limits and extend the subtotal",
+    )
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    total_footprint_tb_str = fmt_qty_range(total_footprint_min, total_footprint_max, TB, precision=1, commas=False)
+```
+
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ TRAINING STATE RECONCILIATION
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Lead paragraph after @tbl-memory-breakdown in
+# │          @sec-compute-node-memory and the "A node aggregates private
+# │          memories" takeaway in @sec-compute-summary.
+# │ Goal:    Reconcile the table's persistent rows with the reference
+# │          workload's per-parameter training state.
+# │ Show:    Persistent mixed-precision Adam state per parameter and in total
+# │          for 175B.
+# │ How:     Divide InfraFrontierNodeWeightsRecap.persistent_state by its
+# │          parameter count; compare with the ReferenceStats mixed-precision
+# │          Adam bytes per parameter.
+# │ Note:    Reads InfraFrontierNodeWeightsRecap; NodeCapacityTrainMemRecap
+# │          (next cell) reads persistent_state from this class.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt_int, fmt_memory
+
+class TrainingStateReconcile:
+    """Persistent mixed-precision Adam state per parameter and in total for 175B."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    persistent_state = InfraFrontierNodeWeightsRecap.persistent_state
+    params = InfraFrontierNodeWeightsRecap.params
+    reference_bytes_per_param = ReferenceStats.MixedPrecisionAdam.TrainingStateBytesPerParameter
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    bytes_per_param = (persistent_state / params).to(byte / param)
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(
+        abs((bytes_per_param - reference_bytes_per_param).to(byte / param).magnitude) < 1e-9,
+        "Table rows should sum to the reference 16 bytes per parameter",
+    )
+    check(
+        persistent_state > Systems.Nodes.DGX_H100.accelerators_per_node * Hardware.Cloud.H100.memory.capacity, "One node cannot fit persistent state"
+    )
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    bytes_per_param_str = fmt_int(round(bytes_per_param.magnitude))
+    persistent_tb_str = fmt_memory(persistent_state, unit=TB, precision=1, commas=False)
+```
+
+The `{python} InfraFrontierNodeWeightsRecap.total_footprint_tb_str` budget of @tbl-memory-breakdown extends the earlier subtotal with the master weights and activations. Its five persistent rows sum to `{python} TrainingStateReconcile.bytes_per_param_str` bytes per parameter, or `{python} TrainingStateReconcile.persistent_tb_str`, under the mixed-precision Adam accounting used in ZeRO [@rajbhandari2020]. This is the persistent training state given for Archetype A (@sec-introduction-archetype-gpt4llama3-b02f). Activations add the rest. The Adam optimizer state in FP32, not the FP16 weights, is the dominant term, and the activation peak, which scales with batch size and sequence length, is the most variable. The lesson for parallelism selection is that the FP16 weights are among the smaller pieces of what the node must hold, so a strategy that only shards weights leaves the largest consumers, the FP32 optimizer moments and master weights, untouched.
+
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ NODE CAPACITY AND TRAINING MEMORY PARTITIONING
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-compute-node-memory, the paragraphs after
+# │          @tbl-memory-breakdown, and the takeaway "A node aggregates private
+# │          memories" in @sec-compute-summary.
+# │ Goal:    Show that the node's private memories force the training state to
+# │          be partitioned, and that the shared reference layout (TP inside
+# │          the node, pipeline stages across nodes) fits it without sharding
+# │          across replicas.
+# │ Show:    350 GB per GPU for ZeRO-3 confined to one node (full 2,800 GB
+# │          persistent state / 8); 43.8 GB per GPU for TP8 x PP8; 87.5 GB at
+# │          four stages; ~42 GB headroom; ~13 GB if the FP32 state is also
+# │          sharded across the 16 data-parallel replicas.
+# │ How:     Per-component bytes from the 16 B/param mixed-precision Adam
+# │          state; layout and per-GPU state from
+# │          Scenarios.DenseLLMPretrainingStep.
+# │ Note:    Reads TrainingStateReconcile.persistent_state (previous cell).
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import fmt_int, fmt_memory, fmt_memory_capacity
+
+import math
+from mlsysim.fmt import fmt, check, fmt_word
+
+class NodeCapacityTrainMemRecap:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    step = Scenarios.DenseLLMPretrainingStep  # shared 175B reference step: TP8 x PP8 x DP16, unsharded state
+    model = step.replica.workload
+    params = model.parameters
+    gpus_per_node = Systems.Nodes.DGX_H100.accelerators_per_node
+    host_dram = Systems.Nodes.DGX_H100.host_memory
+    gpu_hbm = Hardware.Cloud.H100.memory.capacity
+    tp_degree = step.tensor_parallel
+    pp_depth = step.pipeline_depth
+    dp_degree = step.data_parallel
+    persistent_state = TrainingStateReconcile.persistent_state  # 16 B/param, @tbl-memory-breakdown
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    weights = model.size_in_bytes(BYTES_FP16)
+    gradients = weights
+    optimizer = params * BYTES_FP32 * 2
+    node_hbm = gpu_hbm * gpus_per_node
+    zero3_per_gpu = persistent_state / gpus_per_node
+    replica_gpus = tp_degree * pp_depth
+    replica_nodes = replica_gpus // gpus_per_node
+    layers_per_stage = model.layers // pp_depth
+    weights_per_gpu = weights / replica_gpus
+    fp32_state = params * BYTES_FP32 * 3  # master weights plus both Adam moments
+    fp32_per_gpu = fp32_state / replica_gpus
+    state_per_gpu = step.state_per_gpu
+    state_half_pipeline = persistent_state / (tp_degree * (pp_depth // 2))
+    headroom = gpu_hbm - state_per_gpu
+    sharded_per_gpu = (weights + gradients) / replica_gpus + fp32_per_gpu / dp_degree
+    required_stages = (state_per_gpu * pp_depth / gpu_hbm).to("").magnitude
+    min_pipeline = 2 ** math.ceil(math.log2(required_stages))
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(node_hbm < persistent_state, "Node HBM should be insufficient for full training state")
+    check(zero3_per_gpu > 4 * gpu_hbm, "Prose says ZeRO-3 inside one node leaves each GPU above four times its HBM")
+    check(pp_depth == 8, "Prose spells out eight stages and the four-stage alternative")
+    check(tp_degree == gpus_per_node, "Prose says tensor parallelism spans exactly one node")
+    check(
+        abs((persistent_state / replica_gpus - state_per_gpu).to(GB).magnitude) < 1e-6,
+        "Per-GPU state should be the 16 B/param state divided over one TP x PP replica",
+    )
+    check(
+        abs((2 * weights_per_gpu + fp32_per_gpu - state_per_gpu).to(GB).magnitude) < 1e-6,
+        "Weights, gradients, and FP32 state per GPU should sum to the per-GPU state",
+    )
+    check(state_per_gpu < gpu_hbm, "Prose says the reference layout fits one GPU without sharding")
+    check(state_half_pipeline > gpu_hbm, "Prose says four stages would not fit")
+    check(41.5 * GB < headroom < 42.5 * GB, "Prose quotes about 42 GB of headroom against the decimal capacity")
+    check(12.5 * GB < sharded_per_gpu < 13.5 * GB, "Prose quotes about 13 GB with FP32 state sharded across replicas")
+    check(
+        layers_per_stage * pp_depth == model.layers and replica_gpus * dp_degree == step.fleet.total_accelerators,
+        "Equal stages must cover every layer and replicas must cover the fleet",
+    )
+    check(min_pipeline == 8, "Prose: eight stages give the shallowest fitting power of two")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    min_pipeline_word_str = fmt_word(min_pipeline)
+    node_hbm_cap_gb_str = fmt_memory_capacity(node_hbm, unit=GiB, precision=0, commas=False)
+    host_dram_tb_str = fmt_memory_capacity(host_dram, unit=TiB, precision=0, commas=False)
+    gpu_hbm_gb_str = fmt_memory_capacity(gpu_hbm, unit=GiB, precision=0, commas=False)
+    gpu_hbm_decimal_gb_str = fmt_memory(gpu_hbm, unit=GB, precision=1, commas=False)  # 80 GiB nameplate in decimal GB
+    zero3_per_gpu_gb_str = fmt_memory(zero3_per_gpu, unit=GB, precision=0, commas=False)
+    gpus_per_node_str = fmt(gpus_per_node, precision=0, commas=False)
+    tp_degree_str = fmt_int(tp_degree)
+    pp_depth_str = fmt_int(pp_depth)
+    pp_depth_word_str = fmt_word(pp_depth)
+    dp_degree_str = fmt_int(dp_degree)
+    replica_gpus_str = fmt_int(replica_gpus)
+    replica_nodes_str = fmt_int(replica_nodes)
+    layers_str = fmt_int(model.layers)
+    layers_per_stage_str = fmt_int(layers_per_stage)
+    weights_per_gpu_gb_str = fmt_memory(weights_per_gpu, unit=GB, precision=2, commas=False)
+    fp32_per_gpu_gb_str = fmt_memory(fp32_per_gpu, unit=GB, precision=1, commas=False)
+    persistent_gb_str = fmt_memory(persistent_state, unit=GB, precision=0, commas=True)
+    state_per_gpu_gb_str = fmt_memory(state_per_gpu, unit=GB, precision=1, commas=False)
+    state_half_pipeline_gb_str = fmt_memory(state_half_pipeline, unit=GB, precision=1, commas=False)
+    headroom_gb_str = fmt_memory(round(headroom.to(GB).magnitude) * GB, unit=GB, precision=0, commas=False)
+    sharded_per_gpu_gb_str = fmt_memory(round(sharded_per_gpu.to(GB).magnitude) * GB, unit=GB, precision=0, commas=False)
+```
+A DGX H100 node provides `{python} NodeCapacityTrainMemRecap.node_hbm_cap_gb_str` of aggregate HBM across its `{python} NodeCapacityTrainMemRecap.gpus_per_node_str` GPUs, plus `{python} NodeCapacityTrainMemRecap.host_dram_tb_str` of host DDR5 DRAM. With pure data parallelism\index{Data parallelism!pure}, each GPU must hold replicated state, so the `{python} NodeCapacityTrainMemRecap.persistent_gb_str` persistent training state (before activations) cannot fit on an `{python} NodeCapacityTrainMemRecap.gpu_hbm_gb_str` device. Even ZeRO stage 3\index{ZeRO!stage 3}, which shards weights, gradients, FP32 master weights, and optimizer moments across workers, yields `{python} NodeCapacityTrainMemRecap.persistent_gb_str` / `{python} NodeCapacityTrainMemRecap.gpus_per_node_str` = `{python} NodeCapacityTrainMemRecap.zero3_per_gpu_gb_str` per GPU when confined to the `{python} NodeCapacityTrainMemRecap.gpus_per_node_str` GPUs of a single node, still more than four times the available HBM.
+
+Fitting the state into HBM therefore requires expanding across multiple nodes so that a larger pool of accelerators shares the memory footprint. The reference job does so with two partitions whose placement @sec-compute-bandwidth-hierarchy justifies from the interconnect rates. Tensor parallelism inside each node splits the tensors and operations within every layer across its `{python} NodeCapacityTrainMemRecap.tp_degree_str` GPUs, and pipeline parallelism across nodes gives each of `{python} NodeCapacityTrainMemRecap.pp_depth_str` nodes a contiguous block of `{python} NodeCapacityTrainMemRecap.layers_per_stage_str` of the model's `{python} NodeCapacityTrainMemRecap.layers_str` layers. One model replica therefore spans `{python} NodeCapacityTrainMemRecap.replica_gpus_str` GPUs on `{python} NodeCapacityTrainMemRecap.replica_nodes_str` nodes. Splitting the persistent state evenly over those `{python} NodeCapacityTrainMemRecap.replica_gpus_str` GPUs leaves each one `{python} NodeCapacityTrainMemRecap.weights_per_gpu_gb_str` of FP16 weights, the same again of gradients, and `{python} NodeCapacityTrainMemRecap.fp32_per_gpu_gb_str` of FP32 master weights and optimizer moments. Activations do not divide as evenly, so each pipeline stage needs its own estimate.
+
+::: {.column-margin .margin-pointer}
+↪ The running model's parameters, training-state assumptions, and reference cluster are collected for reference in @sec-appdx-fleet-reference-workload.
+:::
+
+Per GPU, the persistent training state comes to `{python} NodeCapacityTrainMemRecap.persistent_gb_str` / `{python} NodeCapacityTrainMemRecap.replica_gpus_str` ≈ `{python} NodeCapacityTrainMemRecap.state_per_gpu_gb_str`, which fits on an `{python} NodeCapacityTrainMemRecap.gpu_hbm_gb_str` device (`{python} NodeCapacityTrainMemRecap.gpu_hbm_decimal_gb_str` in decimal bytes) with about `{python} NodeCapacityTrainMemRecap.headroom_gb_str` left for activations, communication buffers, and workspace. That fit sets the pipeline depth. Four stages would leave `{python} NodeCapacityTrainMemRecap.state_half_pipeline_gb_str` per GPU, more than the device holds, so `{python} NodeCapacityTrainMemRecap.min_pipeline_word_str` is the shallowest power-of-two pipeline that fits. The `{python} NodeCapacityTrainMemRecap.dp_degree_str`-way data parallelism across the rest of the cluster then repeats the whole `{python} NodeCapacityTrainMemRecap.replica_gpus_str`-GPU partition, and no state needs to be sharded across replicas.
+
+The `{python} NodeCapacityTrainMemRecap.state_per_gpu_gb_str` per-GPU subtotal is only the starting point, because the activations on top of it grow with microbatch size and sequence length. If activations and workspace do not fit in the remaining headroom, the next step is to shard the optimizer state across the data-parallel replicas, using the memory-efficient data parallelism developed in @sec-distributed-training-systems-systems-memoryefficient-data-parallelism-zero-fsdp-0e69. Dividing the FP32 master weights and moments among the `{python} NodeCapacityTrainMemRecap.dp_degree_str` replicas would cut the per-GPU state to about `{python} NodeCapacityTrainMemRecap.sharded_per_gpu_gb_str`, and each replica would then update only its own share of the parameters and pass the result to the others. The memory-budget exercise in example \ref{exmp-compute-infrastructure-memory-budget-175b-training-dgx-h_h100} examines a single node without this cross-node partitioning and shows why optimizer offload alone is insufficient there. This arithmetic is why tensor parallelism, pipeline stages, optimizer sharding, activation checkpointing, and memory tiering are used together for large-model training. The node is therefore a high-bandwidth compute and communication unit, not a standalone container for the entire training state.
+
+Partitioning alone can still leave too little room for activations, so it is combined with techniques that shrink the live state. Activation checkpointing\index{Activation checkpointing!memory footprint} stores only a subset of intermediate activations for the backward pass and recomputes the rest from the nearest checkpoint, trading extra forward computation for activation memory [@chen2016training], a trade that @sec-distributed-training-systems-systems-compute-phase-forward-backward develops.
+
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ PCIE BANDWIDTH FOR CPU OFFLOADING
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: CPU offloading paragraph in @sec-compute-node-memory.
+# │ Goal:    Plumb the H100 PCIe Gen5 bandwidth that bounds CPU offloading.
+# │ Show:    The H100's PCIe bandwidth in GB/s.
+# │ How:     Format the Hardware.Cloud.H100 interconnect bandwidth registry
+# │          field.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import fmt_bandwidth
+
+from mlsysim.fmt import check, fmt_range
+
+class BandwidthHierarchyPcieOffloadRecap:
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    read_low = Systems.Storage.LocalNvmeTrainingTypical.bandwidth
+    read_high = Systems.Storage.LocalNvmeGen4.bandwidth
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # No derived values: the output formats a registry field directly.
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(read_low.to("GB/s").magnitude == 5 and read_high.to("GB/s").magnitude == 7, "Prose: sequential reads span 5 to 7 GB/s")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    read_range_str = fmt_range(read_low.to("GB/s").magnitude, read_high.to("GB/s").magnitude, precision=0, unit="GB/s")
+    pcie_bw_gb_per_s_str = fmt_bandwidth(Hardware.Cloud.H100.interconnect.bandwidth, unit=GB / second, precision=0, commas=False)
+```
+
+CPU offloading\index{CPU offloading!optimizer state} stores state in host DDR5 DRAM and may also move optimizer computation to the CPU. The implementation determines which gradients, weights, or optimizer buffers traverse the PCIe Gen5 path at `{python} BandwidthHierarchyPcieOffloadRecap.pcie_bw_gb_per_s_str`. Its cost depends on those bytes, host computation, and the time available to overlap transfers; a short GPU update does not establish cheap offload. NVMe offloading\index{NVMe!offloading} extends storage to SSDs, with the illustrative `{python} BandwidthHierarchyPcieOffloadRecap.read_range_str` sequential read rate introducing a further bandwidth constraint that prefetching can hide only when consumption leaves enough time.
+
+An offloaded configuration uses the node's memory hierarchy as a tiered system sorted by how often each piece of state is touched. HBM holds the weight shards, activations, and accumulating gradients needed on every layer of the forward and backward passes. Host DDR5 absorbs the optimizer moments and master weights, which are read and written only once per step during the parameter update. NVMe extends capacity for the largest models by holding seldom-accessed shards that can be prefetched within the step budget. A configuration with sufficient distributed HBM can instead retain optimizer shards on accelerators. The placement follows the capacity and transfer-time calculation, rather than a fixed assignment of every state type to one tier.
+
+The training framework's memory manager moves state between these tiers much as a cache controller does, prefetching the next layer's offloaded weights into HBM during the current layer's computation and evicting state that will not be needed soon. Prefetch depth sets the balance, because too shallow a prefetch stalls computation on PCIe transfers and too deep a prefetch crowds out the current step's activations and gradients. @Tbl-node-memory quantifies the gaps the manager must bridge, more than two orders of magnitude in bandwidth between HBM and an NVMe drive. For our `{python} InfraSetup.frontier_params_b_str` model, a capacity plan must therefore choose among additional sharding, offload, and reductions in live state, and the next budget tests whether a proposed combination actually fits within one node.
+
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ NODE MEMORY HIERARCHY TABLE
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @tbl-node-memory in @sec-compute-node-memory.
+# │ Goal:    Plumb the capacity, bandwidth, and latency of each DGX H100 memory
+# │          tier.
+# │ Show:    Per-GPU and per-node HBM with H100 bandwidth, host DDR5 capacity
+# │          and PCIe latency, and NVMe bandwidth and latency.
+# │ How:     Read the H100, DGX H100, PCIe Gen5, and NVMe Gen4 registry
+# │          entries; multiply per-GPU HBM by GPUs per node.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt, fmt_bandwidth, fmt_memory_capacity, fmt_time
+
+class MemoryBandwidthNodeTableRecap:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    hbm_per_gpu = Hardware.Cloud.H100.memory.capacity
+    gpus_per_node = Systems.Nodes.DGX_H100.accelerators_per_node
+    host_dram = Systems.Nodes.DGX_H100.host_memory
+    hbm_latency = Hardware.Tech.Memory.HopperGlobalMemory.latency
+    pcie_latency = Hardware.Tech.Interconnect.PCIeGen5.latency
+    nvme = Hardware.Tech.Storage.NvmeGen4
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    node_hbm = hbm_per_gpu * gpus_per_node
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(round(node_hbm.to(GiB).magnitude) == 640, f"Expected 640 GiB node HBM, got {node_hbm}")
+    check(host_dram > node_hbm, "Host DRAM capacity must exceed node HBM capacity")
+    check(hbm_latency < 1 * microsecond, "HBM access stays below the table limit")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    h100_bw_tb_per_s_str = fmt_bandwidth(Hardware.Cloud.H100.memory.bandwidth, unit=TB / second, precision=2, commas=False)
+    hbm_per_gpu_gb_str = fmt_memory_capacity(hbm_per_gpu, unit=GiB, precision=0, commas=False)
+    gpus_per_node_str = fmt(gpus_per_node, precision=0, commas=False)
+    node_hbm_gb_str = fmt_memory_capacity(node_hbm, unit=GiB, precision=0, commas=False)
+    host_dram_tb_str = fmt_memory_capacity(host_dram, unit=TiB, precision=0, commas=False)
+    pcie_latency_us_str = fmt_time(pcie_latency, microsecond, precision=0, commas=False)
+    nvme_bw_gb_per_s_str = fmt_bandwidth(nvme.bandwidth, unit=GB / second, precision=0, commas=False)
+    nvme_latency_us_str = fmt_time(nvme.latency, microsecond, precision=0, commas=False)
+```
+
+| **Memory tier** |                                                                                        **Capacity**                                                                                        |                                 **Bandwidth**                                 |                               **Latency**                               |        **Role**       |
+|:----------------|:------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------:|:-----------------------------------------------------------------------------:|:-----------------------------------------------------------------------:|:---------------------:|
+| **GPU HBM3**    | `{python} MemoryBandwidthNodeTableRecap.hbm_per_gpu_gb_str` $\times$ `{python} MemoryBandwidthNodeTableRecap.gpus_per_node_str` = `{python} MemoryBandwidthNodeTableRecap.node_hbm_gb_str` |     `{python} MemoryBandwidthNodeTableRecap.h100_bw_tb_per_s_str` per GPU     |                   $<1\text{ }\MicroUnitPrefix\text{s}$                  |   Active computation  |
+| **Host DDR5**   |                                                                 `{python} MemoryBandwidthNodeTableRecap.host_dram_tb_str`                                                                  |                           hundreds of GB/s aggregate                          | ~`{python} MemoryBandwidthNodeTableRecap.pcie_latency_us_str` over PCIe |    Optimizer state    |
+| **NVMe SSD**    |                                                                                          8--30 TB                                                                                          | up to `{python} MemoryBandwidthNodeTableRecap.nvme_bw_gb_per_s_str` per drive |      ~`{python} MemoryBandwidthNodeTableRecap.nvme_latency_us_str`      | Overflow, checkpoints |
+
+: **Node Memory Hierarchy**: Each tier trades capacity for bandwidth. Latencies are seen from the GPU, so host DRAM includes the PCIe crossing, and a GPU's own share of host bandwidth is limited by its PCIe link rather than by the aggregate DDR5 figure. The training framework's memory manager must orchestrate data flow across these tiers to fit models whose total state exceeds the aggregate HBM capacity. {#tbl-node-memory tbl-colwidths="[18,25,25,14,18]"}
+
+#### Node-level memory budget {#sec-compute-infrastructure-putting-together-memory-budget-exercise-f357}
+
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ NODE-LEVEL MEMORY BUDGET EXERCISE
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Memory budget scenario, diagnosis, and systems lesson in
+# │          @sec-compute-infrastructure-putting-together-memory-budget-exercise-f357.
+# │ Goal:    Show that a TP-8 slice of the running model's training state
+# │          overflows one H100, even after optimizer offload.
+# │ Show:    Per-GPU master weights, optimizer state, total budget,
+# │          post-offload budget, and weights plus gradients, against the
+# │          H100's HBM.
+# │ How:     Split GPT-3 FP16 weights over eight GPUs; add gradients, FP32
+# │          master weights, Adam moments, and the scenario activation and
+# │          buffer allowances.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import fmt_int, fmt_memory, fmt_memory_capacity, fmt_word
+
+class InfraFrontierNodeModelRecap:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    node_gpus = Systems.Nodes.DGX_H100.accelerators_per_node
+    h100_mem = Hardware.Cloud.H100.memory.capacity
+    host_ddr = Systems.Nodes.DGX_H100.host_memory
+    weight = Models.Language.GPT3.size_in_bytes(BYTES_FP16)
+    act = 20 * GB  # scenario assumption: activation peak WITH checkpointing
+    buf = 5 * GB  # scenario assumption: workspace and communication buffers
+    _state_bytes_per_param = ReferenceStats.MixedPrecisionAdam.TrainingStateBytesPerParameter
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    weight_per_gpu = weight / node_gpus
+    grad = weight_per_gpu
+    # Adam first and second moments in FP32 are 4x the FP16 weights, matching
+    # the per-parameter breakdown in @tbl-memory-breakdown.
+    opt_state = weight_per_gpu * 4
+    master_weights = weight_per_gpu * 2  # separate FP32 master copy, as in tbl-memory-breakdown
+    # The optimizer state is part of what the GPU must hold, so it belongs in
+    # the total. Leaving it out produced a total smaller than the component the
+    # prose blamed for the overflow.
+    total_per_gpu = weight_per_gpu + grad + master_weights + opt_state + act + buf
+    # Offload FP32 master weights and optimizer moments together; retain FP16 gradients.
+    post_offload_per_gpu = total_per_gpu - opt_state - master_weights
+    optimizer_pool = weight * 6  # FP32 master weights and both moments
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(opt_state > weight_per_gpu + grad, "Optimizer state must dominate; the example's diagnosis rests on it.")
+    check(total_per_gpu > h100_mem, "The budget must exceed one GPU's HBM, or there is nothing to diagnose.")
+    check(post_offload_per_gpu > h100_mem, "Offloading the optimizer alone must NOT fit; the systems lesson says so.")
+    check(
+        abs(
+            (total_per_gpu - (weight_per_gpu * (_state_bytes_per_param / (BYTES_FP16 / param)).to_base_units().magnitude + act + buf))
+            .to(GB)
+            .magnitude
+        )
+        < 1e-9,
+        "Persistent mixed-precision Adam state is 16 bytes per parameter",
+    )
+    check(
+        abs((post_offload_per_gpu - (weight_per_gpu + grad + act + buf)).to(GB).magnitude) < 1e-9, "Offload subtracts only master weights and moments"
+    )
+    check(node_gpus == 8, "TP-8 uses eight devices")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    node_gpus_str = fmt_int(node_gpus)
+    node_gpus_word_str = fmt_word(node_gpus)
+    frontier_params_b_str = fmt_params(Models.Language.GPT3.parameters, scale="B", precision=0, commas=False)
+    h100_mem_gb_str = fmt_memory_capacity(h100_mem, unit=GiB, precision=0, commas=False)
+    master_weights_gb_str = fmt_memory(master_weights, unit=GB, precision=1, commas=False)
+    opt_state_gb_str = fmt_memory(opt_state, unit=GB, precision=0, commas=False)
+    total_per_gpu_gb_str = fmt_memory(total_per_gpu, unit=GB, precision=0, commas=False)
+    activation_gb_str = fmt_memory(act, unit=GB, precision=0, commas=False)
+    workspace_gb_str = fmt_memory(buf, unit=GB, precision=0, commas=False)
+    post_offload_per_gpu_gb_str = fmt_memory(post_offload_per_gpu, unit=GB, precision=1, commas=False)
+    weights_grads_per_gpu_gb_str = fmt_memory(weight_per_gpu + grad, unit=GB, precision=1, commas=False)
+```
+
+Combining the memory requirements for weights, gradients, master weights, optimizer moments, activations, and buffers for our `{python} InfraSetup.frontier_params_b_str` model on a single DGX H100 node in example \ref{exmp-compute-infrastructure-memory-budget-175b-training-dgx-h_h100} tests whether moving the largest components to host memory is enough to fit the remaining state in HBM.
+
+::: {#exmp-compute-infrastructure-memory-budget-175b-training-dgx-h_h100 .callout-example title="Memory budget for 175B training on DGX H100"}
+
+**Scenario**: An engineering team calculates the memory budget for training a `{python} InfraFrontierNodeModelRecap.frontier_params_b_str` parameter model using `{python} InfraFrontierNodeModelRecap.node_gpus_str`-way tensor parallelism on an `{python} InfraFrontierNodeModelRecap.node_gpus_str`-GPU DGX H100 node (`{python} InfraFrontierNodeModelRecap.h100_mem_gb_str` HBM per GPU).
+
+**Diagnosis**: Without ZeRO sharding, each GPU's TP-`{python} InfraFrontierNodeModelRecap.node_gpus_str` slice of the optimizer state alone requires `{python} InfraFrontierNodeModelRecap.opt_state_gb_str` per GPU, which is more than the weights and gradients combined (`{python} InfraFrontierNodeModelRecap.weights_grads_per_gpu_gb_str`). A separate FP32 master-weight shard adds `{python} InfraFrontierNodeModelRecap.master_weights_gb_str`. Allowing `{python} InfraFrontierNodeModelRecap.activation_gb_str` for activations and `{python} InfraFrontierNodeModelRecap.workspace_gb_str` for workspace and communication buffers brings the per-GPU budget to `{python} InfraFrontierNodeModelRecap.total_per_gpu_gb_str`, well past the `{python} InfraFrontierNodeModelRecap.h100_mem_gb_str` HBM limit. That budget already assumes activation checkpointing; its activation peak is a scenario input that must be replaced by measurements for the chosen microbatch and sequence length.
+
+**Systems lesson**: Sizing training memory requires budgeting weights, gradients, optimizer states, activations, and buffers together, because relieving one component does not necessarily clear the envelope. Offloading the optimizer moments and master weights to host DDR5 removes those FP32 components and still leaves `{python} InfraFrontierNodeModelRecap.post_offload_per_gpu_gb_str` per GPU, because `{python} InfraFrontierNodeModelRecap.node_gpus_str`-way tensor parallelism keeps a full weight and gradient shard resident on every GPU. Further reductions require offloading or shrinking another live component. Alternatively, adding devices creates an additional data-parallel group across which ZeRO can shard state. The same `{python} InfraFrontierNodeModelRecap.node_gpus_word_str` GPUs cannot supply that group, because together they are already the tensor-parallel group of one replica. With no pipeline stages, the tensor-parallel degree times the data-parallel degree equals the device count, so `{python} InfraFrontierNodeModelRecap.node_gpus_word_str`-way tensor parallelism on `{python} InfraFrontierNodeModelRecap.node_gpus_word_str` GPUs leaves a data-parallel degree of one.
+
+:::
+
 ### Bandwidth hierarchy {#sec-compute-bandwidth-hierarchy}
 
 ```{python}
@@ -4159,7 +4672,7 @@ class InfraFrontierNodeTpRecap:
     ranks_str = fmt_int(step.data_parallel)
 ```
 
-For our `{python} InfraFrontierNodeTpRecap.frontier_params_b_str` model with hidden dimension `{python} InfraFrontierNodeTpRecap.hidden_dim_str` and one sequence of `{python} InfraFrontierNodeTpRecap.seq_len_str` tokens per microbatch, the activation tensor at each stage boundary is approximately `{python} InfraFrontierNodeTpRecap.activation_expr_math` bytes (FP16) $\approx$ `{python} InfraFrontierNodeTpRecap.activation_mb_str`. The full FP16 gradient occupies `{python} InfraFrontierNodeTpRecap.gradient_allreduce_gb_str` across a replica. In the reference configuration, each of eight pipeline stages divides its layers among eight GPUs by tensor parallelism. The resulting `{python} InfraFrontierNodeTpRecap.groups_str` GPUs hold one model replica, and the cluster holds `{python} InfraFrontierNodeTpRecap.ranks_str` replicas. Each GPU therefore contributes about `{python} InfraFrontierNodeTpRecap.gradient_per_rank_str` to an AllReduce with the GPUs that hold the same gradient shard in the other replicas. @Sec-compute-node-memory derives this partition from the memory budget.
+For our `{python} InfraFrontierNodeTpRecap.frontier_params_b_str` model with hidden dimension `{python} InfraFrontierNodeTpRecap.hidden_dim_str` and one sequence of `{python} InfraFrontierNodeTpRecap.seq_len_str` tokens per microbatch, the activation tensor at each stage boundary is approximately `{python} InfraFrontierNodeTpRecap.activation_expr_math` bytes (FP16) $\approx$ `{python} InfraFrontierNodeTpRecap.activation_mb_str`. The full FP16 gradient occupies `{python} InfraFrontierNodeTpRecap.gradient_allreduce_gb_str` across a replica. Under the eight-stage, eight-way tensor-parallel partition derived in @sec-compute-node-memory, `{python} InfraFrontierNodeTpRecap.groups_str` GPUs hold one model replica and `{python} InfraFrontierNodeTpRecap.ranks_str` replicas span the cluster. Each GPU therefore contributes about `{python} InfraFrontierNodeTpRecap.gradient_per_rank_str` to an AllReduce with the GPUs that hold the same gradient shard in the other replicas.
 
 Each microbatch sends an activation forward and its gradient backward across each stage boundary. That per-microbatch cadence is far less frequent than tensor parallelism's AllReduce inside every layer, yet more frequent than data parallelism's gradient exchange, which happens once per step. Small messages at an intermediate frequency let pipeline parallelism tolerate the lower bandwidth of inter-node links, which makes it the natural way to split a model whose layers do not fit in one node.
 
@@ -4443,7 +4956,7 @@ class NodeCapacityDenseRecap:
     h100_fp8_tflop_per_s_str = fmt_flop_rate(Hardware.Cloud.H100.compute.precision_flops['fp8'], unit=TFLOP / second, precision=0, commas=True)
 ```
 
-The result is a node with `{python} NodeCapacityDenseRecap.node_hbm_cap_gb_str` of aggregate HBM capacity and a combined peak compute throughput of `{python} InfraSetup.dgx_gpus_str` $\times$ `{python} NodeCapacityDenseRecap.h100_fp8_tflop_per_s_str`, while each GPU retains private HBM. Training frameworks partition tensors explicitly across those devices, and NVSwitch reduces the communication cost between shards without making placement or collective synchronization transparent. In a separate node scenario, we budget `{python} V100NodePowerRecap.nvswitch_power_w_str` per NVSwitch chip (`{python} V100NodePowerRecap.fabric_power_w_str` total for the NVSwitch fabric), a nontrivial power overhead justified by the bisection bandwidth it provides. This fabric budget alone exceeds the TDP of a previous-generation GPU (the V100 was rated at `{python} V100NodePowerRecap.tdp_w_str`).
+The result is a node with `{python} NodeCapacityDenseRecap.node_hbm_cap_gb_str` of aggregate HBM capacity and a combined peak compute throughput of `{python} InfraSetup.dgx_gpus_str` $\times$ `{python} NodeCapacityDenseRecap.h100_fp8_tflop_per_s_str`, while each GPU retains private HBM. Training frameworks partition tensors explicitly across those devices, and NVSwitch reduces the communication cost between shards without making placement or collective synchronization transparent. Consistent with the rack power model, we budget `{python} V100NodePowerRecap.nvswitch_power_w_str` per NVSwitch chip (`{python} V100NodePowerRecap.fabric_power_w_str` total for the NVSwitch fabric), a nontrivial power overhead justified by the bisection bandwidth it provides. This fabric budget alone exceeds the TDP of a previous-generation GPU (the V100 was rated at `{python} V100NodePowerRecap.tdp_w_str`).
 
 ```{python}
 #| echo: false
@@ -4691,472 +5204,11 @@ In a switch-rich node like the DGX H100, universal any-to-any local exchange is 
 
 Other systems move that boundary. TPU pods use the inter-chip interconnect and a mesh-oriented topology instead of making a central switch the defining component of the node; a TPU v5p chip's aggregate ICI bandwidth is `{python} AlternativeNodeArchitectureRecap.tpu_v5p_ici_gb_per_s_str` per direction (matching the one-direction rate in @tbl-tpu-evolution). The mesh can reduce switch cost and expose a regular structure to the compiler, but it also makes placement more visible, because the runtime must respect neighbor relationships rather than assuming that every chip pair has the same communication path. That is a reasonable trade when the workload is regular enough for the compiler and collective libraries to map communication onto the topology.
 
-The MI300X shifts the pressure point from local switching toward memory capacity. Its package exposes `{python} AlternativeNodeArchitectureRecap.mi300x_hbm_gb_str` of HBM at `{python} AlternativeNodeArchitectureRecap.mi300x_hbm_bw_tb_per_s_str`, compared with `{python} AlternativeNodeArchitectureRecap.h100_hbm_gb_str` on an H100-class accelerator. An `{python} AlternativeNodeArchitectureRecap.node_size_word_str`-accelerator MI300X node would therefore provide `{python} AlternativeNodeArchitectureRecap.mi300x_node_hbm_gb_str` of aggregate HBM, enough to hold the `{python} AlternativeNodeArchitectureRecap.frontier_weights_gb_str` FP16 weight tensor for our `{python} AlternativeNodeArchitectureRecap.frontier_params_b_str` running model. This extra HBM capacity does not eliminate the optimizer, gradient, activation, and fragmentation problem that @sec-compute-node-memory quantifies, but it changes how often the system must spill state into slower memory tiers and how much microbatch headroom remains before offload becomes mandatory.
+The MI300X shifts the pressure point from local switching toward memory capacity. Its package exposes `{python} AlternativeNodeArchitectureRecap.mi300x_hbm_gb_str` of HBM at `{python} AlternativeNodeArchitectureRecap.mi300x_hbm_bw_tb_per_s_str`, compared with `{python} AlternativeNodeArchitectureRecap.h100_hbm_gb_str` on an H100-class accelerator. An `{python} AlternativeNodeArchitectureRecap.node_size_word_str`-accelerator MI300X node would therefore provide `{python} AlternativeNodeArchitectureRecap.mi300x_node_hbm_gb_str` of aggregate HBM, enough to hold the `{python} AlternativeNodeArchitectureRecap.frontier_weights_gb_str` FP16 weight tensor for our `{python} AlternativeNodeArchitectureRecap.frontier_params_b_str` running model. This extra HBM capacity does not eliminate the optimizer, gradient, activation, and fragmentation budget quantified in @sec-compute-node-memory, but it changes how often the system must spill state into slower memory tiers and how much microbatch headroom remains before offload becomes mandatory.
 
 Gaudi takes a different route by integrating RDMA-capable Ethernet into the accelerator and using a more network-centric design for communication. A Gaudi 2 accelerator's 24 integrated 100 GbE ports supply `{python} AlternativeNodeArchitectureRecap.gaudi2_roce_gb_per_s_str` per direction of aggregate RDMA over Converged Ethernet (RoCE) bandwidth, against `{python} AlternativeNodeArchitectureRecap.h100_nvlink_gb_per_s_str` per direction of local exchange per GPU in an H100-class NVLink node. The newer Gaudi 3 keeps that Ethernet-centric design while carrying `{python} AlternativeNodeArchitectureRecap.gaudi3_hbm_gb_str` of HBM per accelerator, so capacity is not the trade being made. The question is whether simplifying the fabric and using Ethernet consistently across node and pod is worth giving up the high local exchange bandwidth of a switch-rich NVLink design. That trade can be attractive when data parallelism, inference serving, or cluster cost dominates, and less attractive when tensor-parallel collectives sit inside every layer.
 
 These alternatives are not a ranking of vendors. They are different placements of scarce resources: switching bandwidth in the node, regular topology in the pod, HBM capacity in the package, or network attachment on the accelerator. For the `{python} AlternativeNodeArchitectureRecap.frontier_params_b_str` model used throughout this chapter, the tensor-parallel portion of training makes local accelerator communication unusually important, so the DGX-style answer is natural. In other regimes, especially memory-heavy recommenders, topology-regular training, or cost-sensitive serving fleets, a different boundary can become the one that matters most. Software ecosystem maturity, supply availability, and total cost of ownership then decide whether the theoretical architectural fit becomes a deployable system.
-
-### Node memory partitioning {#sec-compute-node-memory}
-
-The node's aggregate HBM must hold far more than the weights, and how that state divides across the node's memory tiers decides which parallelism strategies are possible. Consider the memory budget for training our `{python} InfraFrontierNodeBudgetRecap.frontier_params_b_str` model. The model weights in FP16 require `{python} InfraFrontierNodeBudgetRecap.weights_gb_str`. The Adam optimizer maintains two additional values for every parameter (first and second moments) in FP32 precision, adding `{python} InfraFrontierNodeBudgetRecap.frontier_params_b_value_str` `{python} InfraFrontierNodeBudgetRecap.moments_math` bytes = `{python} InfraFrontierNodeBudgetRecap.optimizer_gb_str`. Gradients require another `{python} InfraFrontierNodeBudgetRecap.gradients_gb_str`. This subtotal is approximately `{python} InfraFrontierNodeBudgetRecap.total_static_tb_str`, far exceeding both a single accelerator's `{python} InfraFrontierNodeBudgetRecap.gpu_hbm_gb_str` HBM and an `{python} H100NvlinkNodeRecap.gpus_per_node_str`-H100 node's `{python} InfraFrontierNodeBudgetRecap.node_hbm_gb_str` aggregate HBM, and it still omits two terms. Activations are the intermediate results the backward pass needs. The FP32 master weights are a full-precision copy of the parameters that the optimizer updates, kept because an update far smaller than a weight would be lost to FP16 rounding; this is the mixed-precision copy introduced with the precision formats in @sec-compute-tensor-cores.
-
-```{python}
-#| echo: false
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ TRAINING MEMORY BREAKDOWN TABLE
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: @tbl-memory-breakdown in @sec-compute-node-memory, and the
-# │          non-weight multiple in the paragraph before it.
-# │ Goal:    Itemize the running model's mixed-precision Adam training memory
-# │          by component.
-# │ Show:    Bytes per parameter and total size for weights, gradients, master
-# │          weights, both Adam moments, the activation range, and the total
-# │          range; the non-weight state and the Adam moments as multiples of
-# │          the FP16 weights.
-# │ How:     Multiply GPT-3 parameters by FP16 or FP32 bytes per component; add
-# │          the scenario activation range.
-# └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import check, fmt, fmt_int, fmt_memory, fmt_multiple, fmt_multiple_range, fmt_qty_range, fmt_range
-
-class InfraFrontierNodeTableRecap:
-
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    model = Models.Language.GPT3
-    params = model.parameters
-    activation_min = 100 * GB
-    activation_max = 400 * GB
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    weights = model.size_in_bytes(BYTES_FP16)
-    gradients = weights
-    master_weights = params * BYTES_FP32
-    optimizer_m = params * BYTES_FP32
-    optimizer_v = optimizer_m
-    total_min = weights + gradients + master_weights + optimizer_m + optimizer_v + activation_min
-    total_max = weights + gradients + master_weights + optimizer_m + optimizer_v + activation_max
-    non_weight_min_ratio = ((total_min - weights) / weights).to("").magnitude
-    non_weight_max_ratio = ((total_max - weights) / weights).to("").magnitude
-    moments_to_weights = ((optimizer_m + optimizer_v) / weights).to("").magnitude
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(abs(weights.to(GB).magnitude - 350) < 1, "Table lists 350 GB of FP16 weights for 175B parameters")
-    check(optimizer_m > weights, "FP32 optimizer moment must exceed FP16 weights")
-    check(
-        round(non_weight_min_ratio) == 7 and round(non_weight_max_ratio) == 8,
-        f"Prose: non-weight state is about 7-8x the FP16 weights, got {non_weight_min_ratio:.2f}-{non_weight_max_ratio:.2f}",
-    )
-    check(abs(moments_to_weights - 4) < 1e-9, f"Caption: Adam moments are 4x the FP16 weights, got {moments_to_weights}")
-    check(
-        optimizer_m + optimizer_v > max(weights, gradients, master_weights, activation_max) and activation_min < activation_max,
-        "Combined moments strictly outweigh every other row",
-    )
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    frontier_params_b_str = fmt_params(params, scale="B", precision=0, commas=False)
-    bytes_fp16_str = fmt_memory(BYTES_FP16, unit=byte, precision=0, commas=False)
-    bytes_fp32_str = fmt_memory(BYTES_FP32, unit=byte, precision=0, commas=False)
-    weights_gb_str = fmt_memory(weights, unit=GB, precision=0, commas=False)
-    gradients_gb_str = fmt_memory(gradients, unit=GB, precision=0, commas=False)
-    master_weights_gb_str = fmt_memory(master_weights, unit=GB, precision=0, commas=False)
-    optimizer_m_gb_str = fmt_memory(optimizer_m, unit=GB, precision=0, commas=False)
-    optimizer_v_gb_str = fmt_memory(optimizer_v, unit=GB, precision=0, commas=False)
-    activation_range_gb_str = fmt_qty_range(activation_min, activation_max, GB, precision=0, commas=False)
-    total_range_tb_str = fmt_qty_range(total_min, total_max, TB, precision=1, commas=False)
-    non_weight_range_mult_str = fmt_multiple_range(round(non_weight_min_ratio), round(non_weight_max_ratio), precision=0, commas=False)
-    moments_to_weights_mult_str = fmt_multiple(moments_to_weights, precision=0, commas=False)
-```
-
-A common misconception is that a model's memory footprint equals its weight storage. With those two terms included, the FP32 master weights, optimizer moments, gradients, and activations collectively consume about `{python} InfraFrontierNodeTableRecap.non_weight_range_mult_str` the memory of the FP16 parameters alone. These components reside in different tiers of the node's memory hierarchy. For our `{python} InfraSetup.frontier_params_b_str` model, training memory partitions across six distinct components (@tbl-memory-breakdown).
-
-| **Component**                            | **Precision** |                **Memory per parameter**               | **Total for `{python} InfraFrontierNodeTableRecap.frontier_params_b_str` model** |
-|:-----------------------------------------|:-------------:|:-----------------------------------------------------:|:--------------------------------------------------------------------------------:|
-| **Model weights**\index{Model weights}   |      FP16     | `{python} InfraFrontierNodeTableRecap.bytes_fp16_str` |              `{python} InfraFrontierNodeTableRecap.weights_gb_str`               |
-| **Gradients**                            |      FP16     | `{python} InfraFrontierNodeTableRecap.bytes_fp16_str` |             `{python} InfraFrontierNodeTableRecap.gradients_gb_str`              |
-| **Master weights**                       |      FP32     | `{python} InfraFrontierNodeTableRecap.bytes_fp32_str` |           `{python} InfraFrontierNodeTableRecap.master_weights_gb_str`           |
-| **Optimizer (Adam $\AdamFirstMoment$)**  |      FP32     | `{python} InfraFrontierNodeTableRecap.bytes_fp32_str` |            `{python} InfraFrontierNodeTableRecap.optimizer_m_gb_str`             |
-| **Optimizer (Adam $\AdamSecondMoment$)** |      FP32     | `{python} InfraFrontierNodeTableRecap.bytes_fp32_str` |            `{python} InfraFrontierNodeTableRecap.optimizer_v_gb_str`             |
-| **Activations**                          |     Mixed     |                        Variable                       |          `{python} InfraFrontierNodeTableRecap.activation_range_gb_str`          |
-| **Total**                                |               |                                                       |          **`{python} InfraFrontierNodeTableRecap.total_range_tb_str`**           |
-
-: **Training Memory Breakdown for a `{python} InfraSetup.frontier_params_b_str`-Parameter Frontier Model**: The optimizer state alone (first and second moments in FP32) consumes `{python} InfraFrontierNodeTableRecap.moments_to_weights_mult_str` the memory of the model weights, making optimizer memory the dominant component of training memory. This is why memory optimization techniques focus heavily on optimizer state sharding and offloading. {#tbl-memory-breakdown}
-
-```{python}
-#| echo: false
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ TRAINING FOOTPRINT RANGE
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: Paragraph after @tbl-memory-breakdown in @sec-compute-node-memory.
-# │ Goal:    Compute the total training footprint range of the running model.
-# │ Show:    The total footprint range in TB.
-# │ How:     Persistent state = parameters x (2 FP16 + 3 FP32 bytes); add 100
-# │          to 400 GB of activations.
-# │ Note:    TrainingStateReconcile (next cell) reads persistent_state and
-# │          params from this class.
-# └─────────────────────────────────────────────────────────────────────────────
-class InfraFrontierNodeWeightsRecap:
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    params = Models.Language.GPT3.parameters
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    persistent_state = params * (2 * BYTES_FP16 + 3 * BYTES_FP32)
-    total_footprint_min = persistent_state + 100 * GB
-    total_footprint_max = persistent_state + 400 * GB
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(total_footprint_min < total_footprint_max, "Footprint range must be ordered")
-    check(
-        (total_footprint_min, total_footprint_max) == (InfraFrontierNodeTableRecap.total_min, InfraFrontierNodeTableRecap.total_max)
-        and persistent_state > InfraFrontierNodeBudgetRecap.total_static,
-        "Recap must reproduce both table limits and extend the subtotal",
-    )
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    total_footprint_tb_str = fmt_qty_range(total_footprint_min, total_footprint_max, TB, precision=1, commas=False)
-```
-
-```{python}
-#| echo: false
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ TRAINING STATE RECONCILIATION
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: Lead paragraph after @tbl-memory-breakdown in
-# │          @sec-compute-node-memory and the "A node aggregates private
-# │          memories" takeaway in @sec-compute-summary.
-# │ Goal:    Reconcile the table's persistent rows with the reference
-# │          workload's per-parameter training state.
-# │ Show:    Persistent mixed-precision Adam state per parameter and in total
-# │          for 175B.
-# │ How:     Divide InfraFrontierNodeWeightsRecap.persistent_state by its
-# │          parameter count; compare with the ReferenceStats mixed-precision
-# │          Adam bytes per parameter.
-# │ Note:    Reads InfraFrontierNodeWeightsRecap; NodeCapacityTrainMemRecap
-# │          (next cell) reads persistent_state from this class.
-# └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import check, fmt_int, fmt_memory
-
-class TrainingStateReconcile:
-    """Persistent mixed-precision Adam state per parameter and in total for 175B."""
-
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    persistent_state = InfraFrontierNodeWeightsRecap.persistent_state
-    params = InfraFrontierNodeWeightsRecap.params
-    reference_bytes_per_param = ReferenceStats.MixedPrecisionAdam.TrainingStateBytesPerParameter
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    bytes_per_param = (persistent_state / params).to(byte / param)
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(
-        abs((bytes_per_param - reference_bytes_per_param).to(byte / param).magnitude) < 1e-9,
-        "Table rows should sum to the reference 16 bytes per parameter",
-    )
-    check(
-        persistent_state > Systems.Nodes.DGX_H100.accelerators_per_node * Hardware.Cloud.H100.memory.capacity, "One node cannot fit persistent state"
-    )
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    bytes_per_param_str = fmt_int(round(bytes_per_param.magnitude))
-    persistent_tb_str = fmt_memory(persistent_state, unit=TB, precision=1, commas=False)
-```
-
-The `{python} InfraFrontierNodeWeightsRecap.total_footprint_tb_str` budget of @tbl-memory-breakdown extends the earlier subtotal with the master weights and activations. Its five persistent rows sum to `{python} TrainingStateReconcile.bytes_per_param_str` bytes per parameter, or `{python} TrainingStateReconcile.persistent_tb_str`, under the mixed-precision Adam accounting used in ZeRO [@rajbhandari2020]. This is the persistent training state given for Archetype A (@sec-introduction-archetype-gpt4llama3-b02f). Activations add the rest. The Adam optimizer state in FP32, not the FP16 weights, is the dominant term, and the activation peak, which scales with batch size and sequence length, is the most variable. The lesson for parallelism selection is that the FP16 weights are among the smaller pieces of what the node must hold, so a strategy that only shards weights leaves the largest consumers, the FP32 optimizer moments and master weights, untouched.
-
-```{python}
-#| echo: false
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ NODE CAPACITY AND TRAINING MEMORY PARTITIONING
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: @sec-compute-node-memory, the paragraphs after
-# │          @tbl-memory-breakdown, and the takeaway "A node aggregates private
-# │          memories" in @sec-compute-summary.
-# │ Goal:    Show that the node's private memories force the training state to
-# │          be partitioned, and that the shared reference layout (TP inside
-# │          the node, pipeline stages across nodes) fits it without sharding
-# │          across replicas.
-# │ Show:    ~262 GB per GPU for ZeRO-3 confined to one node; 43.8 GB per GPU
-# │          for TP8 x PP8; 87.5 GB at four stages; ~42 GB headroom; ~13 GB if
-# │          the FP32 state is also sharded across the 16 data-parallel
-# │          replicas.
-# │ How:     Per-component bytes from the 16 B/param mixed-precision Adam
-# │          state; layout and per-GPU state from
-# │          Scenarios.DenseLLMPretrainingStep.
-# │ Note:    Reads TrainingStateReconcile.persistent_state (previous cell).
-# └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import fmt_int, fmt_memory, fmt_memory_capacity
-
-import math
-from mlsysim.fmt import fmt, check, fmt_word
-
-class NodeCapacityTrainMemRecap:
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    step = Scenarios.DenseLLMPretrainingStep  # shared 175B reference step: TP8 x PP8 x DP16, unsharded state
-    model = step.replica.workload
-    params = model.parameters
-    gpus_per_node = Systems.Nodes.DGX_H100.accelerators_per_node
-    host_dram = Systems.Nodes.DGX_H100.host_memory
-    gpu_hbm = Hardware.Cloud.H100.memory.capacity
-    tp_degree = step.tensor_parallel
-    pp_depth = step.pipeline_depth
-    dp_degree = step.data_parallel
-    persistent_state = TrainingStateReconcile.persistent_state  # 16 B/param, @tbl-memory-breakdown
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    weights = model.size_in_bytes(BYTES_FP16)
-    gradients = weights
-    optimizer = params * BYTES_FP32 * 2
-    total_dp = weights + gradients + optimizer
-    node_hbm = gpu_hbm * gpus_per_node
-    zero3_per_gpu = total_dp / gpus_per_node
-    replica_gpus = tp_degree * pp_depth
-    replica_nodes = replica_gpus // gpus_per_node
-    layers_per_stage = model.layers // pp_depth
-    weights_per_gpu = weights / replica_gpus
-    fp32_state = params * BYTES_FP32 * 3  # master weights plus both Adam moments
-    fp32_per_gpu = fp32_state / replica_gpus
-    state_per_gpu = step.state_per_gpu
-    state_half_pipeline = persistent_state / (tp_degree * (pp_depth // 2))
-    headroom = gpu_hbm - state_per_gpu
-    sharded_per_gpu = (weights + gradients) / replica_gpus + fp32_per_gpu / dp_degree
-    required_stages = (state_per_gpu * pp_depth / gpu_hbm).to("").magnitude
-    min_pipeline = 2 ** math.ceil(math.log2(required_stages))
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(node_hbm < total_dp, "Node HBM should be insufficient for full training state")
-    check(zero3_per_gpu > 3 * gpu_hbm, "Prose says ZeRO-3 inside one node leaves each GPU above triple its HBM")
-    check(pp_depth == 8, "Prose spells out eight stages and the four-stage alternative")
-    check(tp_degree == gpus_per_node, "Prose says tensor parallelism spans exactly one node")
-    check(
-        abs((persistent_state / replica_gpus - state_per_gpu).to(GB).magnitude) < 1e-6,
-        "Per-GPU state should be the 16 B/param state divided over one TP x PP replica",
-    )
-    check(
-        abs((2 * weights_per_gpu + fp32_per_gpu - state_per_gpu).to(GB).magnitude) < 1e-6,
-        "Weights, gradients, and FP32 state per GPU should sum to the per-GPU state",
-    )
-    check(state_per_gpu < gpu_hbm, "Prose says the reference layout fits one GPU without sharding")
-    check(state_half_pipeline > gpu_hbm, "Prose says four stages would not fit")
-    check(41.5 * GB < headroom < 42.5 * GB, "Prose quotes about 42 GB of headroom against the decimal capacity")
-    check(12.5 * GB < sharded_per_gpu < 13.5 * GB, "Prose quotes about 13 GB with FP32 state sharded across replicas")
-    check(
-        layers_per_stage * pp_depth == model.layers and replica_gpus * dp_degree == step.fleet.total_accelerators,
-        "Equal stages must cover every layer and replicas must cover the fleet",
-    )
-    check(min_pipeline == 8, "Prose: eight stages give the shallowest fitting power of two")
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    min_pipeline_word_str = fmt_word(min_pipeline)
-    node_hbm_cap_gb_str = fmt_memory_capacity(node_hbm, unit=GiB, precision=0, commas=False)
-    host_dram_tb_str = fmt_memory_capacity(host_dram, unit=TiB, precision=0, commas=False)
-    total_dp_gb_str = fmt_memory(total_dp, unit=GB, precision=0, commas=True)
-    gpu_hbm_gb_str = fmt_memory_capacity(gpu_hbm, unit=GiB, precision=0, commas=False)
-    gpu_hbm_decimal_gb_str = fmt_memory(gpu_hbm, unit=GB, precision=1, commas=False)  # 80 GiB nameplate in decimal GB
-    zero3_per_gpu_gb_str = fmt_memory(zero3_per_gpu, unit=GB, precision=1, commas=False)
-    gpus_per_node_str = fmt(gpus_per_node, precision=0, commas=False)
-    tp_degree_str = fmt_int(tp_degree)
-    pp_depth_str = fmt_int(pp_depth)
-    pp_depth_word_str = fmt_word(pp_depth)
-    dp_degree_str = fmt_int(dp_degree)
-    replica_gpus_str = fmt_int(replica_gpus)
-    replica_nodes_str = fmt_int(replica_nodes)
-    layers_str = fmt_int(model.layers)
-    layers_per_stage_str = fmt_int(layers_per_stage)
-    weights_per_gpu_gb_str = fmt_memory(weights_per_gpu, unit=GB, precision=2, commas=False)
-    fp32_per_gpu_gb_str = fmt_memory(fp32_per_gpu, unit=GB, precision=1, commas=False)
-    persistent_gb_str = fmt_memory(persistent_state, unit=GB, precision=0, commas=True)
-    state_per_gpu_gb_str = fmt_memory(state_per_gpu, unit=GB, precision=1, commas=False)
-    state_half_pipeline_gb_str = fmt_memory(state_half_pipeline, unit=GB, precision=1, commas=False)
-    headroom_gb_str = fmt_memory(round(headroom.to(GB).magnitude) * GB, unit=GB, precision=0, commas=False)
-    sharded_per_gpu_gb_str = fmt_memory(round(sharded_per_gpu.to(GB).magnitude) * GB, unit=GB, precision=0, commas=False)
-```
-A DGX H100 node provides `{python} NodeCapacityTrainMemRecap.node_hbm_cap_gb_str` of aggregate HBM across its `{python} NodeCapacityTrainMemRecap.gpus_per_node_str` GPUs, plus `{python} NodeCapacityTrainMemRecap.host_dram_tb_str` of host DDR5 DRAM. The HBM capacity alone is insufficient for the full training state, as the memory arithmetic for each parallelism strategy shows. With pure data parallelism\index{Data parallelism!pure}, each GPU must hold replicated state, and even the `{python} NodeCapacityTrainMemRecap.total_dp_gb_str` subtotal of weights, gradients, and optimizer moments, before master weights and activations, is physically impossible on an `{python} NodeCapacityTrainMemRecap.gpu_hbm_gb_str` device. Even ZeRO stage 3\index{ZeRO!stage 3}, the form of ZeRO sharding that divides all three components among the workers, yields `{python} NodeCapacityTrainMemRecap.total_dp_gb_str` / `{python} NodeCapacityTrainMemRecap.gpus_per_node_str` ≈ `{python} NodeCapacityTrainMemRecap.zero3_per_gpu_gb_str` per GPU when confined to the `{python} NodeCapacityTrainMemRecap.gpus_per_node_str` GPUs of a single node, still more than triple the available HBM.
-
-Fitting the state into HBM therefore requires expanding across multiple nodes so that a larger pool of accelerators shares the memory footprint. The reference job does so with two partitions that follow the bandwidth hierarchy. Tensor parallelism inside each node splits the tensors and operations within every layer across its `{python} NodeCapacityTrainMemRecap.tp_degree_str` GPUs, and pipeline parallelism across nodes gives each of `{python} NodeCapacityTrainMemRecap.pp_depth_str` nodes a contiguous block of `{python} NodeCapacityTrainMemRecap.layers_per_stage_str` of the model's `{python} NodeCapacityTrainMemRecap.layers_str` layers. One model replica therefore spans `{python} NodeCapacityTrainMemRecap.replica_gpus_str` GPUs on `{python} NodeCapacityTrainMemRecap.replica_nodes_str` nodes. Splitting the persistent state evenly over those `{python} NodeCapacityTrainMemRecap.replica_gpus_str` GPUs leaves each one `{python} NodeCapacityTrainMemRecap.weights_per_gpu_gb_str` of FP16 weights, the same again of gradients, and `{python} NodeCapacityTrainMemRecap.fp32_per_gpu_gb_str` of FP32 master weights and optimizer moments. Activations do not divide as evenly, so each pipeline stage needs its own estimate.
-
-::: {.column-margin .margin-pointer}
-↪ The running model's parameters, training-state assumptions, and reference cluster are collected for reference in @sec-appdx-fleet-reference-workload.
-:::
-
-Per GPU, the persistent training state comes to `{python} NodeCapacityTrainMemRecap.persistent_gb_str` / `{python} NodeCapacityTrainMemRecap.replica_gpus_str` ≈ `{python} NodeCapacityTrainMemRecap.state_per_gpu_gb_str`, which fits on an `{python} NodeCapacityTrainMemRecap.gpu_hbm_gb_str` device (`{python} NodeCapacityTrainMemRecap.gpu_hbm_decimal_gb_str` in decimal bytes) with about `{python} NodeCapacityTrainMemRecap.headroom_gb_str` left for activations, communication buffers, and workspace. That fit sets the pipeline depth. Four stages would leave `{python} NodeCapacityTrainMemRecap.state_half_pipeline_gb_str` per GPU, more than the device holds, so `{python} NodeCapacityTrainMemRecap.min_pipeline_word_str` is the shallowest power-of-two pipeline that fits. The `{python} NodeCapacityTrainMemRecap.dp_degree_str`-way data parallelism across the rest of the cluster then repeats the whole `{python} NodeCapacityTrainMemRecap.replica_gpus_str`-GPU partition, and no state needs to be sharded across replicas.
-
-The `{python} NodeCapacityTrainMemRecap.state_per_gpu_gb_str` per-GPU subtotal is only the starting point, because the activations on top of it grow with microbatch size and sequence length. If activations and workspace do not fit in the remaining headroom, the next step is to shard the optimizer state across the data-parallel replicas, using the memory-efficient data parallelism developed in @sec-distributed-training-systems-systems-memoryefficient-data-parallelism-zero-fsdp-0e69. Dividing the FP32 master weights and moments among the `{python} NodeCapacityTrainMemRecap.dp_degree_str` replicas would cut the per-GPU state to about `{python} NodeCapacityTrainMemRecap.sharded_per_gpu_gb_str`, and each replica would then update only its own share of the parameters and pass the result to the others. The memory-budget exercise in example \ref{exmp-compute-infrastructure-memory-budget-175b-training-dgx-h_h100} examines a single node without this cross-node partitioning and shows why optimizer offload alone is insufficient there. This arithmetic is why tensor parallelism, pipeline stages, optimizer sharding, activation checkpointing, and memory tiering are used together for large-model training. The node is therefore a high-bandwidth compute and communication unit, not a standalone container for the entire training state.
-
-Partitioning alone can still leave too little room for activations, so it is combined with techniques that shrink the live state. Activation checkpointing\index{Activation checkpointing!memory footprint} stores only a subset of intermediate activations for the backward pass and recomputes the rest from the nearest checkpoint, trading extra forward computation for activation memory [@chen2016training], a trade that @sec-distributed-training-systems-systems-compute-phase-forward-backward develops.
-
-```{python}
-#| echo: false
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ PCIE BANDWIDTH FOR CPU OFFLOADING
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: CPU offloading paragraph in @sec-compute-node-memory.
-# │ Goal:    Plumb the H100 PCIe Gen5 bandwidth that bounds CPU offloading.
-# │ Show:    The H100's PCIe bandwidth in GB/s.
-# │ How:     Format the Hardware.Cloud.H100 interconnect bandwidth registry
-# │          field.
-# └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import fmt_bandwidth
-
-from mlsysim.fmt import check, fmt_range
-
-class BandwidthHierarchyPcieOffloadRecap:
-
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    read_low = Systems.Storage.LocalNvmeTrainingTypical.bandwidth
-    read_high = Systems.Storage.LocalNvmeGen4.bandwidth
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    # No derived values: the output formats a registry field directly.
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(read_low.to("GB/s").magnitude == 5 and read_high.to("GB/s").magnitude == 7, "Prose: sequential reads span 5 to 7 GB/s")
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    read_range_str = fmt_range(read_low.to("GB/s").magnitude, read_high.to("GB/s").magnitude, precision=0, unit="GB/s")
-    pcie_bw_gb_per_s_str = fmt_bandwidth(Hardware.Cloud.H100.interconnect.bandwidth, unit=GB / second, precision=0, commas=False)
-```
-
-CPU offloading\index{CPU offloading!optimizer state} stores state in host DDR5 DRAM and may also move optimizer computation to the CPU. The implementation determines which gradients, weights, or optimizer buffers traverse the PCIe Gen5 path at `{python} BandwidthHierarchyPcieOffloadRecap.pcie_bw_gb_per_s_str`. Its cost depends on those bytes, host computation, and the time available to overlap transfers; a short GPU update does not establish cheap offload. NVMe offloading\index{NVMe!offloading} extends storage to SSDs, with the illustrative `{python} BandwidthHierarchyPcieOffloadRecap.read_range_str` sequential read rate introducing a further bandwidth constraint that prefetching can hide only when consumption leaves enough time.
-
-An offloaded configuration uses the node's memory hierarchy as a tiered system sorted by how often each piece of state is touched. HBM holds the weight shards, activations, and accumulating gradients needed on every layer of the forward and backward passes. Host DDR5 absorbs the optimizer moments and master weights, which are read and written only once per step during the parameter update. NVMe extends capacity for the largest models by holding seldom-accessed shards that can be prefetched within the step budget. A configuration with sufficient distributed HBM can instead retain optimizer shards on accelerators. The placement follows the capacity and transfer-time calculation, rather than a fixed assignment of every state type to one tier.
-
-The training framework's memory manager moves state between these tiers much as a cache controller does, prefetching the next layer's offloaded weights into HBM during the current layer's computation and evicting state that will not be needed soon. Prefetch depth sets the balance, because too shallow a prefetch stalls computation on PCIe transfers and too deep a prefetch crowds out the current step's activations and gradients. @Tbl-node-memory quantifies the gaps the manager must bridge, more than two orders of magnitude in bandwidth between HBM and an NVMe drive. For our `{python} InfraSetup.frontier_params_b_str` model, a capacity plan must therefore choose among additional sharding, offload, and reductions in live state, and the next budget tests whether a proposed combination actually fits within one node.
-
-```{python}
-#| echo: false
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ NODE MEMORY HIERARCHY TABLE
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: @tbl-node-memory in @sec-compute-node-memory.
-# │ Goal:    Plumb the capacity, bandwidth, and latency of each DGX H100 memory
-# │          tier.
-# │ Show:    Per-GPU and per-node HBM with H100 bandwidth, host DDR5 capacity,
-# │          and NVMe bandwidth and latency.
-# │ How:     Read the H100, DGX H100, and NVMe Gen4 registry entries; multiply
-# │          per-GPU HBM by GPUs per node.
-# └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import check, fmt, fmt_bandwidth, fmt_memory_capacity, fmt_time
-
-class MemoryBandwidthNodeTableRecap:
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    hbm_per_gpu = Hardware.Cloud.H100.memory.capacity
-    gpus_per_node = Systems.Nodes.DGX_H100.accelerators_per_node
-    host_dram = Systems.Nodes.DGX_H100.host_memory
-    nvme = Hardware.Tech.Storage.NvmeGen4
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    node_hbm = hbm_per_gpu * gpus_per_node
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(round(node_hbm.to(GiB).magnitude) == 640, f"Expected 640 GiB node HBM, got {node_hbm}")
-    check(host_dram > node_hbm, "Host DRAM capacity must exceed node HBM capacity")
-    check(BandwidthHierarchyTableRecap.hbm_latency < 1 * microsecond, "HBM access stays below the table limit")
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    h100_bw_tb_per_s_str = fmt_bandwidth(Hardware.Cloud.H100.memory.bandwidth, unit=TB / second, precision=2, commas=False)
-    hbm_per_gpu_gb_str = fmt_memory_capacity(hbm_per_gpu, unit=GiB, precision=0, commas=False)
-    gpus_per_node_str = fmt(gpus_per_node, precision=0, commas=False)
-    node_hbm_gb_str = fmt_memory_capacity(node_hbm, unit=GiB, precision=0, commas=False)
-    host_dram_tb_str = fmt_memory_capacity(host_dram, unit=TiB, precision=0, commas=False)
-    nvme_bw_gb_per_s_str = fmt_bandwidth(nvme.bandwidth, unit=GB / second, precision=0, commas=False)
-    nvme_latency_us_str = fmt_time(nvme.latency, microsecond, precision=0, commas=False)
-```
-
-| **Memory tier** |                                                                                        **Capacity**                                                                                        |                                 **Bandwidth**                                 |                              **Latency**                               |        **Role**       |
-|:----------------|:------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------:|:-----------------------------------------------------------------------------:|:----------------------------------------------------------------------:|:---------------------:|
-| **GPU HBM3**    | `{python} MemoryBandwidthNodeTableRecap.hbm_per_gpu_gb_str` $\times$ `{python} MemoryBandwidthNodeTableRecap.gpus_per_node_str` = `{python} MemoryBandwidthNodeTableRecap.node_hbm_gb_str` |     `{python} MemoryBandwidthNodeTableRecap.h100_bw_tb_per_s_str` per GPU     |                  $<1\text{ }\MicroUnitPrefix\text{s}$                  |   Active computation  |
-| **Host DDR5**   |                                                                 `{python} MemoryBandwidthNodeTableRecap.host_dram_tb_str`                                                                  |                           hundreds of GB/s aggregate                          | ~`{python} BandwidthHierarchyTableRecap.pcie_latency_us_str` over PCIe |    Optimizer state    |
-| **NVMe SSD**    |                                                                                          8--30 TB                                                                                          | up to `{python} MemoryBandwidthNodeTableRecap.nvme_bw_gb_per_s_str` per drive |     ~`{python} MemoryBandwidthNodeTableRecap.nvme_latency_us_str`      | Overflow, checkpoints |
-
-: **Node Memory Hierarchy**: Each tier trades capacity for bandwidth. Latencies are seen from the GPU, so host DRAM includes the PCIe crossing, and a GPU's own share of host bandwidth is limited by its PCIe link rather than by the aggregate DDR5 figure. The training framework's memory manager must orchestrate data flow across these tiers to fit models whose total state exceeds the aggregate HBM capacity. {#tbl-node-memory tbl-colwidths="[18,25,25,14,18]"}
-
-#### Node-level memory budget {#sec-compute-infrastructure-putting-together-memory-budget-exercise-f357}
-
-```{python}
-#| echo: false
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ NODE-LEVEL MEMORY BUDGET EXERCISE
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: Memory budget scenario, diagnosis, and systems lesson in
-# │          @sec-compute-infrastructure-putting-together-memory-budget-exercise-f357.
-# │ Goal:    Show that a TP-8 slice of the running model's training state
-# │          overflows one H100, even after optimizer offload.
-# │ Show:    Per-GPU master weights, optimizer state, total budget,
-# │          post-offload budget, and weights plus gradients, against the
-# │          H100's HBM.
-# │ How:     Split GPT-3 FP16 weights over eight GPUs; add gradients, FP32
-# │          master weights, Adam moments, and the scenario activation and
-# │          buffer allowances.
-# └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import fmt_int, fmt_memory, fmt_memory_capacity, fmt_word
-
-class InfraFrontierNodeModelRecap:
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    node_gpus = Systems.Nodes.DGX_H100.accelerators_per_node
-    h100_mem = Hardware.Cloud.H100.memory.capacity
-    host_ddr = Systems.Nodes.DGX_H100.host_memory
-    weight = Models.Language.GPT3.size_in_bytes(BYTES_FP16)
-    act = 20 * GB  # scenario assumption: activation peak WITH checkpointing
-    buf = 5 * GB  # scenario assumption: workspace and communication buffers
-    _state_bytes_per_param = ReferenceStats.MixedPrecisionAdam.TrainingStateBytesPerParameter
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    weight_per_gpu = weight / node_gpus
-    grad = weight_per_gpu
-    # Adam first and second moments in FP32 are 4x the FP16 weights, matching
-    # the per-parameter breakdown in @tbl-memory-breakdown.
-    opt_state = weight_per_gpu * 4
-    master_weights = weight_per_gpu * 2  # separate FP32 master copy, as in tbl-memory-breakdown
-    # The optimizer state is part of what the GPU must hold, so it belongs in
-    # the total. Leaving it out produced a total smaller than the component the
-    # prose blamed for the overflow.
-    total_per_gpu = weight_per_gpu + grad + master_weights + opt_state + act + buf
-    # Offload FP32 master weights and optimizer moments together; retain FP16 gradients.
-    post_offload_per_gpu = total_per_gpu - opt_state - master_weights
-    optimizer_pool = weight * 6  # FP32 master weights and both moments
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(opt_state > weight_per_gpu + grad, "Optimizer state must dominate; the example's diagnosis rests on it.")
-    check(total_per_gpu > h100_mem, "The budget must exceed one GPU's HBM, or there is nothing to diagnose.")
-    check(post_offload_per_gpu > h100_mem, "Offloading the optimizer alone must NOT fit; the systems lesson says so.")
-    check(
-        abs(
-            (total_per_gpu - (weight_per_gpu * (_state_bytes_per_param / (BYTES_FP16 / param)).to_base_units().magnitude + act + buf))
-            .to(GB)
-            .magnitude
-        )
-        < 1e-9,
-        "Persistent mixed-precision Adam state is 16 bytes per parameter",
-    )
-    check(
-        abs((post_offload_per_gpu - (weight_per_gpu + grad + act + buf)).to(GB).magnitude) < 1e-9, "Offload subtracts only master weights and moments"
-    )
-    check(node_gpus == 8, "TP-8 uses eight devices")
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    node_gpus_str = fmt_int(node_gpus)
-    node_gpus_word_str = fmt_word(node_gpus)
-    frontier_params_b_str = fmt_params(Models.Language.GPT3.parameters, scale="B", precision=0, commas=False)
-    h100_mem_gb_str = fmt_memory_capacity(h100_mem, unit=GiB, precision=0, commas=False)
-    master_weights_gb_str = fmt_memory(master_weights, unit=GB, precision=1, commas=False)
-    opt_state_gb_str = fmt_memory(opt_state, unit=GB, precision=0, commas=False)
-    total_per_gpu_gb_str = fmt_memory(total_per_gpu, unit=GB, precision=0, commas=False)
-    activation_gb_str = fmt_memory(act, unit=GB, precision=0, commas=False)
-    workspace_gb_str = fmt_memory(buf, unit=GB, precision=0, commas=False)
-    post_offload_per_gpu_gb_str = fmt_memory(post_offload_per_gpu, unit=GB, precision=1, commas=False)
-    weights_grads_per_gpu_gb_str = fmt_memory(weight_per_gpu + grad, unit=GB, precision=1, commas=False)
-```
-
-Combining the memory requirements for weights, gradients, master weights, optimizer moments, activations, and buffers for our `{python} InfraSetup.frontier_params_b_str` model on a single DGX H100 node in example \ref{exmp-compute-infrastructure-memory-budget-175b-training-dgx-h_h100} tests whether moving the largest components to host memory is enough to fit the remaining state in HBM.
-
-::: {#exmp-compute-infrastructure-memory-budget-175b-training-dgx-h_h100 .callout-example title="Memory budget for 175B training on DGX H100"}
-
-**Scenario**: An engineering team calculates the memory budget for training a `{python} InfraFrontierNodeModelRecap.frontier_params_b_str` parameter model using `{python} InfraFrontierNodeModelRecap.node_gpus_str`-way tensor parallelism on an `{python} InfraFrontierNodeModelRecap.node_gpus_str`-GPU DGX H100 node (`{python} InfraFrontierNodeModelRecap.h100_mem_gb_str` HBM per GPU).
-
-**Diagnosis**: Without ZeRO sharding, each GPU's TP-`{python} InfraFrontierNodeModelRecap.node_gpus_str` slice of the optimizer state alone requires `{python} InfraFrontierNodeModelRecap.opt_state_gb_str` per GPU, which is more than the weights and gradients combined (`{python} InfraFrontierNodeModelRecap.weights_grads_per_gpu_gb_str`). A separate FP32 master-weight shard adds `{python} InfraFrontierNodeModelRecap.master_weights_gb_str`. Allowing `{python} InfraFrontierNodeModelRecap.activation_gb_str` for activations and `{python} InfraFrontierNodeModelRecap.workspace_gb_str` for workspace and communication buffers brings the per-GPU budget to `{python} InfraFrontierNodeModelRecap.total_per_gpu_gb_str`, well past the `{python} InfraFrontierNodeModelRecap.h100_mem_gb_str` HBM limit. That budget already assumes activation checkpointing; its activation peak is a scenario input that must be replaced by measurements for the chosen microbatch and sequence length.
-
-**Systems lesson**: Sizing training memory requires budgeting weights, gradients, optimizer states, activations, and buffers together, because relieving one component does not necessarily clear the envelope. Offloading the optimizer moments and master weights to host DDR5 removes those FP32 components and still leaves `{python} InfraFrontierNodeModelRecap.post_offload_per_gpu_gb_str` per GPU, because `{python} InfraFrontierNodeModelRecap.node_gpus_str`-way tensor parallelism keeps a full weight and gradient shard resident on every GPU. Further reductions require offloading or shrinking another live component. Alternatively, adding devices creates an additional data-parallel group across which ZeRO can shard state. The same `{python} InfraFrontierNodeModelRecap.node_gpus_word_str` GPUs cannot supply that group, because together they are already the tensor-parallel group of one replica. With no pipeline stages, the tensor-parallel degree times the data-parallel degree equals the device count, so `{python} InfraFrontierNodeModelRecap.node_gpus_word_str`-way tensor parallelism on `{python} InfraFrontierNodeModelRecap.node_gpus_word_str` GPUs leaves a data-parallel degree of one.
-
-:::
 
 ### Node health and reliability {#sec-compute-infrastructure-node-health-reliability-56a6}
 
@@ -5310,7 +5362,7 @@ class NodeCapacityTransitionRecap:
         Hardware.Cloud.H100.memory.capacity * Systems.Nodes.DGX_H100.accelerators_per_node, unit=GiB, precision=0, commas=False
     )
 ```
-For our `{python} InfraSetup.frontier_params_b_str` model, a single DGX H100 node provides `{python} NodeCapacityTransitionRecap.node_hbm_cap_gb_str` of aggregate HBM, enough to hold the FP16 model weights but not the full Adam training state without sharding and offload. Training also requires processing hundreds of billions of tokens, and a single node would need more than a year of compute to do so (@sec-compute-pod works through the numbers), so completing training in weeks requires tens to hundreds of nodes. Housing those nodes in shared physical cabinets moves the system to the next level of infrastructure: the rack.
+For our `{python} InfraSetup.frontier_params_b_str` model, even beyond the single-node `{python} NodeCapacityTransitionRecap.node_hbm_cap_gb_str` HBM ceiling, training across hundreds of billions of tokens would take more than a year of compute on one DGX H100 node (@sec-compute-pod works through the numbers), so completing training in weeks requires tens to hundreds of nodes. Housing those nodes in shared physical cabinets moves the system to the next level of infrastructure: the rack.
 
 ```{python}
 #| echo: false
@@ -6708,9 +6760,9 @@ For ML training, the calculus differs from traditional enterprise computing. A t
 
 ::: {#chk-compute-infrastructure-infrastructure-physics .callout-checkpoint title="Infrastructure physics"}
 
-A team is planning to deploy `{python} StragglerFailureCost.research_gpus_str` H100 GPUs (`{python} StragglerFailureCost.research_nodes_str` nodes, each drawing about `{python} RackPowerRackRecap.node_power_kw_str` as computed in @sec-compute-rack-design) in an existing air-cooled data center with 250 kW of available facility power, a PUE of 1.5, and a cooling plant that can reject 200 kW of IT heat.
+A team is planning to deploy `{python} StragglerFailureCost.research_gpus_str` H100 GPUs (`{python} StragglerFailureCost.research_nodes_str` nodes, each drawing `{python} RackPowerRackRecap.node_it_power_kw_str` of IT load at rated maximum as established in @sec-compute-rack-design) in an existing air-cooled data center with 250 kW of available facility power, a PUE of 1.5, and a cooling plant that can reject 200 kW of IT heat.
 
-- [ ] **Facility power**: calculate an upper bound on the total power draw by applying the PUE to the node figure, and explain why it overstates the draw when the node figure already includes allocated cooling overhead.
+- [ ] **Facility power**: calculate the total IT load across all `{python} StragglerFailureCost.research_nodes_str` nodes and multiply by the site PUE of 1.5 to obtain the required facility power draw.
 - [ ] **Limiting capacity**: identify whether power capacity or cooling capacity is the limiting constraint.
 - [ ] **Required modifications**: specify what modifications would be needed to support the full deployment.
 
@@ -7183,7 +7235,7 @@ Treating the building as one computer means that a server assigned to a distribu
 
 The first physical consequence is the communication wall at pod scale, where the network can set the scaling ceiling. Within a single node NVLink supplies enough bandwidth for tensor parallelism, but across nodes the fabric must carry gradient tensors, checkpoints, and pipeline stage outputs, so a building-scale machine is only as fast as the wires that bind its cores. The WSC reframing makes the interconnect a first-class architectural component rather than a peripheral.
 
-The second consequence is that *failure is a physical certainty, not an exceptional event*. With independent, exponentially distributed GPU lifetimes, the mean interval between GPU failures is the per-GPU MTTF divided by the GPU count. At a per-GPU MTTF\index{MTTF!cluster scale degradation} of approximately `{python} WscThroughput.gpu_mtbf_hours_str`, a cluster of `{python} WscThroughput.n_gpus_str` GPUs therefore has a mean GPU-only interval of roughly `{python} WscThroughput.wsc_hours_word_str` hours, and the `{python} InfraSetup.fleet_gpus_k_str`-GPU fleet of @fig-three-walls-grid about `{python} WscThroughput.fleet_hours_word_str`. That shrinking interval is the reliability wall. It is an expectation, not a periodic schedule, and serves as an upper bound because non-GPU node components (as counted in the composite node estimate of @sec-compute-infrastructure-node-health-reliability-56a6) and shared power or cooling faults shorten the realized interval further. The node failure estimate of @sec-compute-infrastructure-node-health-reliability-56a6 and the facility controls of @sec-compute-infrastructure-physical-security-environmental-controls-7132 are the same exposure at smaller scope. Redundant infrastructure, such as dual-path power feeds and redundant switch fabrics, can prevent some interruptions; checkpoint storage and recovery capacity limit lost progress when a running job must stop. Both belong in the physical design. Redundancy keeps many component failures from halting the job, and checkpoints bound the work lost when one does.
+The second consequence is that *failure is a physical certainty, not an exceptional event*. With independent, exponentially distributed GPU lifetimes, the mean interval between GPU failures is the per-GPU MTTF divided by the GPU count. At a per-GPU MTTF\index{MTTF!cluster scale degradation} of approximately `{python} WscThroughput.gpu_mtbf_hours_str`, a cluster of `{python} WscThroughput.n_gpus_str` GPUs therefore has a mean GPU-only interval of roughly `{python} WscThroughput.wsc_hours_word_str` hours, and the `{python} InfraSetup.fleet_gpus_k_str`-GPU fleet of @fig-three-walls-grid about `{python} WscThroughput.fleet_hours_word_str`. That shrinking interval is the reliability wall. It is an expectation, not a periodic schedule, and serves as a GPU-only upper bound: including non-GPU node faults (as captured by the `{python} NodeReliabilityScenario.node_mtbf_hours_str` composite node MTBF in @sec-compute-infrastructure-node-health-reliability-56a6) roughly halves the realized cluster-wide interval, and shared power or cooling faults shorten it further. The node failure estimate of @sec-compute-infrastructure-node-health-reliability-56a6 and the facility controls of @sec-compute-infrastructure-physical-security-environmental-controls-7132 are the same exposure at smaller scope. Redundant infrastructure, such as dual-path power feeds and redundant switch fabrics, can prevent some interruptions; checkpoint storage and recovery capacity limit lost progress when a running job must stop. Both belong in the physical design. Redundancy keeps many component failures from halting the job, and checkpoints bound the work lost when one does.
 
 The third consequence is that the building blocks combine differently depending on the workload they must carry. A pod is not assembled from a single canonical part list; the interconnect, the switching, and the memory placement are each chosen against the communication and capacity pattern the dominant workload imposes. Three pod designs show the range (@tbl-pod-comparison). An NVIDIA SuperPOD wires GPUs through an InfiniBand fat-tree for any-to-any flexibility, a Google TPU pod hard-wires chips into a torus for dataflow throughput, and a recommendation pod built for Archetype B arranges the same class of accelerators around embedding memory rather than raw compute.
 
@@ -7414,7 +7466,7 @@ class MoETdpRecap:
     total_params_b_str = fmt_params(total_params, scale="B", precision=1, commas=False)
     active_params_b_str = fmt_params(active_params, scale="B", precision=1, commas=False)
     experts_count_str = fmt_count(experts, label="expert", commas=False)
-    active_experts_count_str = fmt_count(active_experts, label="expert", commas=False)
+    active_experts_count_str = fmt_count(active_experts, commas=False)
 ```
 
 Mixture of experts (MoE)\index{MoE!infrastructure challenge} activates only part of a much larger parameter set for each token [@shazeer2017outrageously]; Mixtral-8x7B [@jiang2024mixtral] has `{python} MoETdpRecap.total_params_b_str` total parameters but only `{python} MoETdpRecap.active_params_b_str` active per token because its router chooses `{python} MoETdpRecap.active_experts_count_str` of `{python} MoETdpRecap.experts_count_str`. The router sends tokens to those experts across devices through the AllToAll collective, so the selection consequence is a fabric with enough bisection bandwidth, together with load balancing, for the theoretical saving to appear in the training trace [@fedus2022switch; @lepikhin2021gshard]. Multimodal models similarly combine phases with different arithmetic intensity and batching behavior, such as vision encoding and text decode. Their relative cost and placement determine whether flexible scheduling, additional memory, or communication capacity changes the critical path; modality count alone does not select an accelerator architecture, so the planner must follow the data exchanged between the actual phases.
@@ -7704,7 +7756,7 @@ class SelfCheckAcceleratorSelection:
     # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
     int8_devices_str = fmt_int(quant.gpus_int8)
     int4_label_str = MarkdownStr(f"{quant.gpus_int4_word_str.capitalize()} GPUs")
-    fp16_label_str = MarkdownStr(f"{quant.gpus_fp16_word_str} the FP16")
+    fp16_label_str = MarkdownStr(f"{quant.gpus_fp16_word_str}")
     int8_ratio_str = fmt(int8_ratio, precision=2)
     int8_bytes_str = fmt_int(BYTES_INT8.to("byte").magnitude)
     capacity_gib_str = fmt_int(capacity_gib)

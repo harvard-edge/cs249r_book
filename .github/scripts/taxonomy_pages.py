@@ -1,8 +1,25 @@
-"""Request a Pages build when necessary and check the public taxonomy.
+"""Request a GitHub Pages build when necessary and verify the public taxonomy.
 
-This repository publishes the root of gh-pages. A GITHUB_TOKEN push alone
-does not guarantee a Pages build. The two downloads identify the book and
-standalone editions independently, even across retries of a release.
+Purpose:
+    Trigger a Pages build via ``gh api`` if the latest build does not match
+    the pushed ``destination`` commit, then poll ``mlsysbook.ai/taxonomy/``
+    until the published page, manifest, checksum, and standalone ZIP match the
+    deployed ``dist/`` bytes (allowing only a bounded Cloudflare analytics
+    beacon in ``index.html``).
+
+Called by:
+    - .github/workflows/taxonomy-publish-live.yml
+    - .github/scripts/test_taxonomy_delivery.py (unit tests)
+
+Inputs / Env:
+    - ``GITHUB_REPOSITORY`` (required): ``owner/repo`` for Pages API calls
+    - Expects ``destination/`` Git checkout and ``dist/`` directory in cwd
+    - Requires authenticated ``gh`` CLI
+
+Outputs / Exit codes:
+    - Prints verification confirmation to stdout
+    - 0: Public taxonomy verified at the destination commit
+    - Non-zero (``SystemExit``): Verification timed out after 600s
 """
 
 import json

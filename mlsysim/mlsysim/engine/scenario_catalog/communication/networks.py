@@ -101,12 +101,13 @@ RailVsLeafSpineHops = _st.HopPathScenario(
 
 
 IncastSuperPodUnit = _st.IncastScenario(
-    name="One SuperPOD scalable unit into one 400 Gb/s egress",
-    description="Deliberate worst case: 256 NDR senders converge on one egress port with a 32 MB buffer.",
-    n_senders=_Clusters.DgxH100SuperPodSU.total_accelerators,
+    name="Radix-64 NDR leaf switch worst-case incast into one 400 Gb/s egress",
+    description="Physically realizable worst-case single-switch fan-in: 63 ingress ports of a radix-64 "
+    "400 Gb/s switch converge on the 64th egress port sharing a 4 MB per-port dynamic buffer allocation.",
+    n_senders=FatTreeNdrSwitch.radix - 1,
     sender_bandwidth=_Fabrics.InfiniBand_NDR.bandwidth,
     egress_bandwidth=_Fabrics.Ethernet_400G.bandwidth,
-    buffer=Q_(32, "MB"),  # scenario assumption: switch egress buffer
+    buffer=Q_(4, "MB"),  # scenario assumption: per-port dynamic share of a 32 MB shared switch buffer
     feedback_rtt=Q_(5, "microsecond"),
 )  # scenario assumption: congestion-feedback round trip
 

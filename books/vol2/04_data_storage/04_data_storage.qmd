@@ -2,7 +2,7 @@
 number-offset: [3]
 concepts: data_storage_concepts.yml
 engine: jupyter
-notation-local: [\DataLoaderWorkerCount, \DatasetShardCount, \HotTierHitProbability, \HotTierServiceTime, \InputPipelineServiceRate, \InputPipelineStageIndex, \InputStageServiceRate, \MinimumPrefetchBufferCount, \MissPathServiceTime, \RequiredInputBandwidth, \ShardReaderCount, \StorageIngestBandwidth, \TailStepIoTime, \TargetComputeTimeFraction, \TieredRequestServiceTime]
+notation-local: [\BatchDataVolume, \BatchIndex, \DataLoaderWorkerCount, \DatasetShardCount, \ErasureDataFragmentCount, \ErasureParityFragmentCount, \HotTierHitProbability, \HotTierServiceTime, \InputPipelineServiceRate, \InputPipelineStageIndex, \InputStageServiceRate, \MicroUnitPrefix, \MinimumPrefetchBufferCount, \MissPathServiceTime, \OperationalTaxonomyDimension, \PrefetchBufferCount, \RequiredInputBandwidth, \ShardReaderCount, \StepIoTime, \StorageIngestBandwidth, \TailStepIoTime, \TargetComputeTimeFraction, \TieredRequestServiceTime, \TrainingStepTime]
 ---
 
 # Storage Systems {#sec-data-storage}
@@ -702,7 +702,7 @@ class StorageHierarchyTable:
 | **Local NVMe SSD**       |                       4--30 TB                       |       `{python} StorageHierarchyTable.nvme_bw_range_str`       |   ~`{python} StorageHierarchyTable.nvme_latency_us_str`    |     `{python} StorageHierarchyTable.nvme_cost_usd_per_month_str` provisioned    |
 | **Parallel File System** |                       100+ PB                        | `{python} StorageHierarchyTable.pfs_bw_tb_str`+ TB/s aggregate |                           ~1 ms                            | `{python} StorageHierarchyTable.pfs_cost_usd_per_month_str` provisioned/service |
 | **Object Storage**       |                   Very large pool                    |    `{python} StorageHierarchyTable.object_bw_str` aggregate    |      ~`{python} StorageHierarchyTable.get_low_str` ms      |      `{python} StorageHierarchyTable.object_cost_usd_per_month_str` service     |
-| **Archive/Cold Storage** |                   Very large pool                    |                             1 GB/s                             |                      Minutes to hours                      |     `{python} StorageHierarchyTable.archive_cost_usd_per_month_str` service     |
+| **Archive Storage**      |                   Very large pool                    |                             1 GB/s                             |                      Minutes to hours                      |     `{python} StorageHierarchyTable.archive_cost_usd_per_month_str` service     |
 
 : **Extended Memory Hierarchy for ML Systems**: HBM bandwidth is per accelerator, host DRAM and local NVMe are per node, and parallel-file-system, object-storage, and archive figures are aggregate service rates. These different scopes are not directly comparable tier ratios; divide shared bandwidth among active clients and account for each client path before sizing prefetching and caching. Memory costs are acquisition dollars per GB, while storage costs are recurring dollars per GB-month; comparing them requires an explicit amortization period and utilization assumption. {#tbl-storage-hierarchy-merged}
 
@@ -1142,6 +1142,8 @@ class TextImageBandwidth:
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     text_bw = text.result.bandwidth
     decoded_image = width * height * channels * channel_bytes
+    decoded_batch = image_batch_per_gpu * decoded_image
+    decoded_batch_fp32 = decoded_batch * 4  # FP32 normalized tensors during CPU augmentation
     image_bw = image.result.bandwidth
     text_bw_mb_s_val = text_bw.to(MB / second).magnitude
     image_bw_gb_s_val = image_bw.to(GB / second).magnitude
@@ -1151,6 +1153,9 @@ class TextImageBandwidth:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(width == height == 224 and channels == 3, "Prose: square ImageNet crop with three channels")
+    check(round(decoded_image.to(KB).magnitude) == 151, "Decoded 224x224x3 8-bit image should be about 151 KB")
+    check(38 < decoded_batch.to(MB).magnitude < 39, "256 decoded 8-bit images should occupy about 39 MB")
+    check(150 < decoded_batch_fp32.to(MB).magnitude < 160, "256 decoded FP32 images should occupy about 154 MB")
     check(167 < text_bw_mb_s_val < 168, "Text bandwidth should be about 168 MB/s")
     check(250 < image_bw_gb_s_val < 350, "Image bandwidth should be about 303 GB/s at the registry mean image size")
     check(1500 < ratio_val < 2100, "Image/text bandwidth ratio should be about 1,800x")
@@ -1173,6 +1178,9 @@ class TextImageBandwidth:
     image_bw_gb_per_s_str = fmt_bandwidth(image_bw, unit=GB / second, precision=1, commas=False)
     ratio_rounded_mult_str = fmt_multiple(ratio_rounded_val, precision=0, commas=True)
     image_size_kb_str = fmt_qty_int(image_bytes, KB, commas=False)
+    decoded_image_kb_str = fmt_qty_int(decoded_image, KB, commas=False)
+    decoded_batch_mb_str = fmt_qty_int(decoded_batch, MB, commas=False)
+    decoded_batch_fp32_mb_str = fmt_qty_int(decoded_batch_fp32, MB, commas=False)
     n_gpus_str = fmt(n_gpus, precision=0, commas=True)
     _n_gpus_tex = fmt(n_gpus, precision=0, commas=True).replace(",", "{,}")
     _tokens_tex = fmt(text_tokens_per_gpu, precision=0, commas=True).replace(",", "{,}")
@@ -1410,7 +1418,7 @@ Recommendation workloads, the regime of Archetype B (DLRM at Scale), place a dif
 ↪ Sharding embedding tables across servers, and the sparse row exchanges that result, is developed in @sec-distributed-training-systems-systems-parameter-servers-embedding-sharding-8821.
 :::
 
-Host DRAM also provides the augmentation workspace\index{Data augmentation!workspace memory} that the CPU pipeline requires. Data augmentation operations (resizing images, applying noise) execute on the CPU and require temporary memory for intermediate results. A training pipeline that applies five augmentations to a 256-image batch at `{python} TextImageBandwidth.image_size_kb_str` per image needs tens of megabytes of working space for each augmentation stage. Although modest per-batch, this memory accumulates when multiple data loader workers run in parallel. GPU-side decoding with libraries such as the NVIDIA Data Loading Library (DALI)\index{NVIDIA Data Loading Library!GPU augmentation}\index{DALI|see{NVIDIA Data Loading Library}} moves decode and augmentation onto the accelerator, so smaller compressed bytes cross the host link and host DRAM bandwidth demand falls. The work then consumes HBM capacity and compute cycles instead, which helps an input-bound job and hurts a compute-bound one.
+Host DRAM also provides the augmentation workspace\index{Data augmentation!workspace memory} that the CPU pipeline requires. Data augmentation operations (resizing images, applying noise) execute on the CPU over decoded pixel arrays rather than compressed bitstreams, requiring temporary memory for intermediate results. For a `{python} TextImageBandwidth.image_batch_per_gpu_str`-image batch cropped to `{python} TextImageBandwidth.tensor_math` pixels (`{python} TextImageBandwidth.decoded_image_kb_str` per 8-bit decoded image, or roughly `{python} TextImageBandwidth.decoded_batch_mb_str` per batch in 8-bit integer form and `{python} TextImageBandwidth.decoded_batch_fp32_mb_str` once cast to FP32, with full-resolution pre-crop images larger still), applying five augmentations requires tens to hundreds of megabytes of working space across intermediate stages. Although modest per batch, this memory accumulates when multiple data loader workers run in parallel. GPU-side decoding with libraries such as the NVIDIA Data Loading Library (DALI)\index{NVIDIA Data Loading Library!GPU augmentation}\index{DALI|see{NVIDIA Data Loading Library}} moves decode and augmentation onto the accelerator, so smaller compressed bytes cross the host link and host DRAM bandwidth demand falls. The work then consumes HBM capacity and compute cycles instead, which helps an input-bound job and hurts a compute-bound one.
 
 The prefetch buffer and the augmentation workspace compete for the same physical DRAM, and embedding tables consume capacity that could otherwise serve as deeper prefetch queues. A node with `{python} DRAMInterconnect.node_dram_gb_str` of DRAM hosting a `{python} DRAMInterconnect.embedding_table_gb_str` embedding table has only `{python} DRAMInterconnect.remaining_dram_gb_str` remaining for prefetching and augmentation. If the data loader uses 8 workers, each maintaining a decode buffer of 1 GB, the effective prefetch capacity drops further. System architects must balance these competing demands by profiling the actual memory consumption of each pipeline stage and provisioning DRAM accordingly.
 
@@ -1696,84 +1704,6 @@ GPU utilization here is the fraction of step time spent in computation. Each ste
 Repeatedly writing staged shards and local snapshots to flash makes SSD endurance a practical concern at this tier\index{SSD endurance!checkpoint write volume}. NAND flash memory can sustain a limited number of write-erase cycles before the cells degrade. Enterprise NVMe drives are rated for 1 to 3 drive writes per day (DWPD) over a 5-year lifespan. For a `{python} NvmeTierContext.nvme_drive_capacity_tb_str` drive at 1 DWPD, this means the drive can absorb `{python} NvmeTierContext.nvme_drive_capacity_tb_str` of writes per day, or roughly `{python} NvmeTierContext.drive_lifetime_writes_pb_str` total over its lifetime.
 
 ML training workloads are predominantly read-heavy (the dataset is written once and read many times), which is favorable for SSD endurance. However, checkpoint writes can be intensive. If each node saves its roughly `{python} NvmeTierContext.ckpt_node_share_gb_str` share of the running example's checkpoint every `{python} NvmeTierContext.checkpoint_interval_str`, that is about `{python} NvmeTierContext.ckpt_node_daily_writes_tb_str` per day of checkpoint writes spread across the node's drives, well within a `{python} StoragePyramidContext.raid0_drives_word_str`-drive node's 1 DWPD budget. The risk emerges when local NVMe is used as a staging buffer for both checkpoint writes and dataset caching. The combined write volume from initial dataset staging plus repeated checkpoint saves must remain within the drive's endurance rating. Within that rating, read-heavy training fleets rarely wear out their drives, so a storage refresh cycle\index{Storage refresh cycle!SSD density} is usually driven by density rather than wear, and its timing belongs to the lifecycle cost analysis of @sec-ml-operations-scale-depreciation.
-
-### Data formats for training {#sec-storage-data-formats}
-
-Local NVMe can stream `{python} NvmeTierContext.raid0_bw_gb_per_s_str` per node, but packaging determines how much of that bandwidth reaches the loader. The same multi-terabyte dataset stored in different formats can yield I/O throughput that differs by over 100$\times$ on identical hardware, because each format charges a different access cost: per-file metadata, unnecessary feature reads, or sequential shard traversal. A directory containing one JPEG per sample pays a separate file open and metadata lookup for every image. At roughly 10 to 50 microseconds per open in the kernel's file-system layer, a node reading 8,000 images per second spends `{python} NvmeTierContext.open_cpu_low_ms_str` to `{python} NvmeTierContext.open_cpu_high_ms_str` of CPU time per second on opens alone, before it decodes a single byte. On a shared file system the same operations also queue at a metadata service, the fleet-scale form of this cost that @sec-storage-tier3-pfs develops as the small file problem. A standard ImageNet training pipeline makes the cost of the wrong format visible.
-
-```{python}
-#| echo: false
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ IMAGENET NVME LATENCY
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: The ImageNet bottleneck analysis callout below @tbl-data-formats in
-# │          @sec-storage-data-formats.
-# │ Goal:    Localize the NVMe random-access latency recap used in the callout.
-# │ Show:    NVMe random-read latency in microseconds.
-# │ How:     Read Hardware.Tech.Storage.NvmeGen4.latency from the registry.
-# └─────────────────────────────────────────────────────────────────────────────
-from mlsysim import Hardware
-from mlsysim.core.units import microsecond
-from mlsysim.fmt import fmt_time
-
-class ImageNetNvmeLatency:
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    nvme_latency = Hardware.Tech.Storage.NvmeGen4.latency
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    # No derived values: the output formats the registry latency directly.
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    # No guard: the value is read directly from the registry.
-    check(nvme_latency.to("second").magnitude * 1000 <= 1, 'Prose: one outstanding request covers 1000 images/s')
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    nvme_latency_us_str = fmt_time(nvme_latency, microsecond, precision=0, commas=False)
-```
-
-::: {#nbk-data-storage-imagenet-bottleneck-analysis .callout-notebook title="The ImageNet bottleneck analysis"}
-
-**Problem**: A ResNet-50 training job on ImageNet\index{ImageNet!bottleneck analysis} (`{python} NVMeTierCalcs.imagenet_images_m_str`, ~`{python} NVMeTierCalcs.imagenet_avg_kb_str` average) targets `{python} NVMeTierCalcs.images_per_s_str`. Can individual JPEG files on an HDD sustain that rate, or does the job need NVMe?
-
-**Math**:
-
-1.  **Raw Bandwidth**: `{python} NVMeTierCalcs.images_per_s_str` $\times$ `{python} NVMeTierCalcs.img_size_kb_str` = `{python} NVMeTierCalcs.raw_bw_mb_per_s_str`.
-2.  **HDD reality**: A 7200 RPM hard disk drive (HDD) delivers `{python} NVMeTierCalcs.hdd_iops_str` at random reads\index{HDD!random IOPS bottleneck}. Sustaining `{python} NVMeTierCalcs.images_per_s_str` requires `{python} NVMeTierCalcs.hdd_slowdown_factor_mult_str` more IOPS than the disk provides.
-3.  **Result**: When every image is a separate random read, shuffling individual files on an HDD will starve the GPU, capping utilization at about `{python} NVMeTierCalcs.hdd_util_ceiling_pct_str` before decode, seek, and file-system overheads.
-
-**Systems insight**: Two fixes work, and they remove different limits. NVMe answers a random read in roughly `{python} ImageNetNvmeLatency.nvme_latency_us_str` rather than the milliseconds of a mechanical seek, so even one outstanding request covers the `{python} NVMeTierCalcs.images_per_s_str` that the HDD's `{python} NVMeTierCalcs.hdd_iops_str` cannot. Alternatively, converting the dataset to a sequential format (TFRecord\index{TFRecord!sequential format}/WebDataset) removes the random reads altogether and turns the HDD problem into a bandwidth one, in which the job needs `{python} NVMeTierCalcs.raw_bw_mb_per_s_str`, within the roughly `{python} NvmeTierContext.hdd_bw_mb_per_s_str` that one HDD streams sequentially.
-
-:::
-
-Avoiding that per-file bottleneck begins with the first format choice, the record layout. Row-oriented formats\index{Row-oriented format!per-sample metadata overhead}, such as CSV or JSON lines, store successive records together and are easy to inspect and debug. They can stream many records from one file, although parsing text and reading unused fields consume CPU cycles and bandwidth.
-
-A second choice solves a different storage problem. Columnar formats\index{Columnar format!feature selection} like Apache Parquet\index{Apache Parquet!columnar storage} and Apache Arrow\index{Apache Arrow!in-memory format} avoid unnecessary reads when tabular features can be selected before transfer. They organize data by column rather than by row, which allows for excellent compression as data within a column is typically of the same type and has lower entropy. Column pruning lets the reader fetch only required features. Predicate pushdown\index{Predicate pushdown!column pruning} applies filters at the storage reader and can skip groups of records using their metadata, further reducing unnecessary I/O. These formats are well-suited for tabular ML tasks and feature engineering, such as the feature tables of Archetype B (DLRM at Scale), but are less natural for unstructured data like images or audio, which are treated as atomic blobs.
-
-A third choice addresses the training access pattern directly. Sequential streaming formats\index{Streaming format!sequential access} reduce per-sample metadata to the cost of opening a shard. TFRecord, Mosaic's MDS format [@mosaicStreamingMainConcepts], and WebDataset[^fn-webdataset-tar-streaming]\index{WebDataset!tar archive format} group many samples into large, contiguous binary files called shards. WebDataset uses standard `tar` archives, in which each sample keeps its image, label, and metadata entries while the loader streams the archive in order. A data loader opens a single shard and streams its contents sequentially, amortizing the open over thousands of samples. The `tar`-based formats have the added advantage of being valid targets for HTTP byte-range requests, making them ideal for streaming data directly from object storage without downloading the entire file first.
-
-[^fn-webdataset-tar-streaming]: **WebDataset**\index{WebDataset!streaming format}: A data format that repurposes standard POSIX tar archives for ML training. The design insight is that tar's sequential header-then-data layout, invented in 1979 for tape backup, maps perfectly onto the streaming access pattern that ML data loaders need.
-
-A key trade-off within streaming formats is the presence of an index\index{Data format!index trade-offs}. TFRecord readers often rely on a separate index file that records each sample's byte offset within a shard, while the scientific array format HDF5 embeds its index in the file itself. Maintaining an offset index enables efficient random access within a shard but introduces a metadata dependency, because the index must be read and held in memory. WebDataset is indexless, because each record in the `tar` archive contains its own header specifying its size, allowing for purely sequential streaming without any external metadata. The trade-off is that indexless formats cannot efficiently seek to an arbitrary sample within a shard, a capability that matters for curriculum learning or active learning workloads that require nonsequential data access.
-
-Compression integration\index{Data format!compression integration} also varies across formats, and it trades storage bytes against CPU decoding work. Parquet integrates compression at the column level, exploiting type homogeneity for high ratios. WebDataset and TFRecord typically leave compression to the individual sample. A WebDataset of images stores already-compressed JPEG files, while a text dataset might apply zstd compression per shard, and the host CPU pays for that decompression.
-
-Consider two illustrative codecs on the same corpus: a lighter codec compresses 3:1 and produces 1.5 GB/s of decoded output per CPU core, while a denser codec compresses 4:1 and produces 0.5 GB/s per core. These are scenario assumptions, not fixed properties of named codec levels. At the `{python} NvmeTierContext.raid0_bw_gb_per_s_str` local NVMe rate, multiplying that read rate by each compression ratio yields potential decoded output rates of `{python} NvmeTierContext.zstd1_eff_bw_gb_per_s_str` and `{python} NvmeTierContext.zstd9_eff_bw_gb_per_s_str`, respectively, provided CPU decoding keeps pace. Dividing each uncompressed output rate by its per-core decoding speed gives `{python} NvmeTierContext.light_decode_cores_str` cores for the lighter codec and `{python} NvmeTierContext.dense_decode_cores_str` for the denser one. The denser codec needs `{python} NvmeTierContext.decode_core_ratio_mult_str` as many cores, because it produces `{python} NvmeTierContext.extra_output_word_str` more uncompressed bytes from the same storage read while decoding each byte at `{python} NvmeTierContext.decode_speed_word_str` the per-core speed.
-
-Running each codec at the drives' full output is the worst case, an upper bound on decode work; a node needs only enough cores to decode its own share of demand. The generic text job of napkin math \ref{nbk-data-storage-text-vs-image-bandwidth} asks the entire cluster for about `{python} TextImageBandwidth.text_bw_mb_per_s_str`, which a single core of either codec covers, so these core counts become the limit only for image and video feeds whose decoded demand per node approaches the drives' rate. With fewer cores than that demand requires, decoding limits delivery before storage saturates, so compression is chosen from the measured corpus, decoder, and available CPU budget rather than from the compression ratio alone.
-
-For the running example, the `{python} StorageFuelLineContext.training_tokens_str` token dataset is stored as roughly `{python} NvmeTierContext.tokenized_shard_count_str` shards of `{python} NvmeTierContext.tokenized_shard_gb_str` each in a custom binary format. Each shard contains a small header (token count, vocabulary size, byte order) followed by a contiguous array of `{python} StorageFuelLineContext.token_bytes_str`-byte token IDs. Storing each training sequence as its own file would require about `{python} NvmeTierContext.corpus_sequences_million_str` million opens per epoch. Opening each shard once instead reduces `open()` calls by a factor of roughly `{python} NvmeTierContext.open_reduction_thousands_str`, which makes streaming from both local NVMe and remote storage feasible at training scale. When staged on storage with the standard Unix (POSIX) file interface, such as local NVMe or a parallel file system, the data loader memory-maps the shard, treating the file as a region of virtual memory, and indexes directly into the token array by position, achieving near-peak read bandwidth with zero per-sample metadata overhead. When the same shards are read directly from object storage, the loader uses HTTP ranged GET streaming and an explicit local buffer rather than memory mapping. The formats differ chiefly in the access cost each one imposes per sample on the storage path (@tbl-data-formats).
-
-| **Format**          |                **Overhead/sample**                | **Random access** | **Streaming** | **Compression** |
-|:--------------------|:-------------------------------------------------:|:-----------------:|:-------------:|:---------------:|
-| Individual files    | $\approx 50\ \MicroUnitPrefix$s (open/stat/close) |        Yes        |      Poor     |     Per-file    |
-| Parquet             |  $\approx 1\ \MicroUnitPrefix$s (row group seek)  |  Yes (row group)  |      Good     |   Column-level  |
-| TFRecord            |  $\approx 0.1\ \MicroUnitPrefix$s (index lookup)  |     With index    |   Excellent   |    Per-record   |
-| WebDataset (`tar`)  |                  ~0 (sequential)                  |         No        |   Excellent   |    Per-sample   |
-| Raw binary (tokens) |                         0                         | Yes (byte offset) |   Excellent   |   None needed   |
-
-: **Data Format Comparison for ML Training**: Per-sample overhead determines whether the storage hardware's bandwidth is realized or wasted on metadata operations. {#tbl-data-formats}
-
-Sequential shard containers therefore align the dataset layout with the underlying drives, turning millions of per-sample metadata lookups into contiguous reads while balancing compression savings against the host CPU cores available for decoding.
 
 ### Tier 3 parallel file systems {#sec-storage-tier3-pfs}
 
@@ -2153,7 +2083,7 @@ The separation between metadata and data paths is how a Lustre-style system reac
 
 [^fn-gpfs-parallel-filesystem]: **GPFS (General Parallel File System)**\index{GPFS!distributed metadata}: First released by IBM in 1998, growing out of IBM Research's earlier Tiger Shark file system, and now sold as IBM Storage Scale. For ML checkpoint writes, its byte-range locking lets writers assigned separate regions of a shared file proceed in parallel.
 
-The data path scales with the number of object storage servers, but every file still begins with a request to the metadata service, and that service has a finite operation rate. That finite rate is the source of the small file problem\index{Small file problem!metadata bottleneck}. The per-open cost that @sec-storage-data-formats charged to one node's CPU now lands on a metadata service shared by the whole fleet. Each `open()` system call requires a metadata lookup, lock acquisition, and attribute fetch. Suppose a dataset of millions of 10 KB images is stored as individual files, and each of 10,000 workers, a fleet several times the running cluster, opens a new file every few samples. The aggregate open rate can then exceed the few hundred thousand operations per second an MDS typically serves. The MDS becomes the serialization point, and delivery collapses to its operation rate long before the data links saturate.
+The data path scales with the number of object storage servers, but every file still begins with a request to the metadata service, and that service has a finite operation rate. That finite rate is the source of the small file problem\index{Small file problem!metadata bottleneck}. Whereas a local file system charges each per-sample file open to one node's CPU, a shared file system routes every open to a metadata service shared by the whole fleet (a per-sample cost that @sec-storage-data-formats quantifies across container formats). Each `open()` system call requires a metadata lookup, lock acquisition, and attribute fetch. Suppose a dataset of millions of 10 KB images is stored as individual files, and each of 10,000 workers, a fleet several times the running cluster, opens a new file every few samples. The aggregate open rate can then exceed the few hundred thousand operations per second an MDS typically serves. The MDS becomes the serialization point, and delivery collapses to its operation rate long before the data links saturate.
 
 ```{=latex}
 \Needspace{15\baselineskip}
@@ -2217,7 +2147,7 @@ class MetadataMeltdownCounts:
 
 :::
 
-Striping\index{Striping!data distribution} and aggregation\index{Aggregation!small-file mitigation} solve different problems. Striping distributes large files across data servers, whereas aggregation, the shard packaging of @sec-storage-data-formats, reduces the number of files the MDS must track. Realized bandwidth then depends on the reader. A read contained within one stripe uses a single server, while enough concurrent reads spanning stripes can draw from several servers at once. Wider striping therefore helps only when read sizes and concurrency exploit those paths, and small files usually need fewer stripes.
+Striping\index{Striping!data distribution} and aggregation\index{Aggregation!small-file mitigation} solve different problems. Striping distributes large files across data servers, whereas aggregation, packing many samples into sequential shards (@sec-storage-data-formats), reduces the number of files the MDS must track. Realized bandwidth then depends on the reader. A read contained within one stripe uses a single server, while enough concurrent reads spanning stripes can draw from several servers at once. Wider striping therefore helps only when read sizes and concurrency exploit those paths, and small files usually need fewer stripes.
 
 Parallel file systems provide a shared namespace and lock management that support coordinated checkpoints\index{Checkpointing!shared namespace coordination} [@schmuck2002gpfs], but the two ML write patterns need different guarantees from them. Immutable training shards remove conflicts with concurrent writers once the dataset version has been published, so readers need only agree on which completed version belongs to the run. A checkpoint needs more. File-system locks coordinate individual writes, and a completed write to one file does not establish that the other shards are complete, so a multi-file generation needs an application-level publication protocol (@sec-fault-tolerance-reliability-checkpoint-coordination-patterns-f670) built on the storage tier's atomic commit primitives, operations that either take effect completely or leave no visible change.
 
@@ -2507,9 +2437,7 @@ Object storage also costs less per byte. At a representative `{python} ObjectSto
 
 Request latency also matters. Design estimates use `{python} StorageHierarchyTable.get_low_str` to `{python} StorageHierarchyTable.get_high_str` ms for an object GET as a representative planning range rather than a universal service guarantee. Much of that delay is the price of the indirection that provides durability. The service looks up the object's location in a distributed metadata index, determines which fragments to read, fetches them from potentially different storage nodes, and reconstructs data when a fragment is unavailable, all on top of the client network path and queueing. Large transfers amortize per-request overhead across more bytes, while small transfers can spend most of their elapsed time on that overhead. Request size and concurrency therefore enter the delivery budget alongside aggregate bandwidth.
 
-The remedy is the shard packaging of @sec-storage-data-formats, applied here to request latency rather than metadata operations. Formats like WebDataset\index{WebDataset!object storage streaming} [@aizman2019] or Mosaic Streaming\index{Mosaic Streaming!object storage streaming} [@mosaicStreamingMainConcepts] bundle many samples into each shard, replacing many small, high-latency requests with fewer large sequential reads. Rather than issuing billions of small GET requests, the data loader issues hundreds of large reads in parallel, each fetching an entire shard that contains thousands of samples. With sufficient parallelism and colocated network capacity, object storage can sustain high aggregate throughput, enough to feed large training clusters for some workloads. The streaming pattern works by assigning each data loader worker a subset of shards and having it read them sequentially. Within each shard, samples are stored contiguously, so the worker decodes them in order and shuffles them in a local buffer. This approach achieves pseudo-random access across the dataset while maintaining sequential I/O at the storage level.
-
-The architecture of a streaming data loader\index{Data loader!object storage streaming} for object storage differs from a local-storage loader in important ways. A local-storage loader can use memory-mapped I/O to treat the dataset as a virtual memory region, relying on the operating system's page fault mechanism to load data on demand. This approach is elegant but incompatible with object storage, which answers HTTP requests rather than offering the POSIX file system interface that memory mapping requires. Instead, an object-storage loader must explicitly manage HTTP connections, issue ranged GET requests for specific byte ranges within shards, handle retries on transient failures, and manage a local buffer pool for decoded samples. Libraries like WebDataset and Mosaic Streaming encapsulate this complexity, presenting a simple iterator interface to the training loop while managing the HTTP transport and buffering internally.
+Large sequential shards amortize that per-request latency just as they amortize parallel-file-system metadata operations (@sec-storage-data-formats). Rather than issuing billions of small GET requests, a streaming data loader\index{Data loader!object storage streaming} (such as WebDataset\index{WebDataset!object storage streaming} [@aizman2019] or Mosaic Streaming\index{Mosaic Streaming!object storage streaming} [@mosaicStreamingMainConcepts]) assigns each worker a subset of multi-megabyte shards, manages HTTP connections and retries on transient failures, and fetches contiguous byte ranges sequentially via HTTP `Range` requests. Combining those sequential shard reads with the two-level shuffle of @sec-storage-workload-inversion preserves random sample mixing while sustaining high aggregate object-store throughput whenever request concurrency and network capacity are provisioned for it.
 
 ```{python}
 #| echo: false
@@ -2617,7 +2545,7 @@ class GlacierCost:
 
 Object storage thus anchors the online hierarchy, combining elastic capacity, a published durability target, the consistency contract documented by the chosen backend, per-object checksums, and policy controls for datasets and checkpoints that jobs or engineers still fetch on demand.
 
-### Tier 5 archive and cold storage {#sec-storage-tier5-archive}
+### Tier 5 archive storage {#sec-storage-tier5-archive}
 
 Archive services such as S3 Glacier preserve rarely accessed lineage (superseded checkpoints, raw source corpora, and training logs) over multi-year horizons so that a deployed model can still be reproduced or audited years after its run ends. At a representative `{python} GlacierCost.glacier_rate_gb_mo_usd_per_month_str`, archive storage is `{python} GlacierCost.s3_glacier_ratio_mult_str` cheaper than the `{python} GlacierCost.s3_rate_gb_mo_usd_per_month_str` object-storage assumption used in @sec-storage-tier4-object, trading that lower capacity rate for retrieval latency measured in minutes to hours and making this tier unsuitable for operational access. The record at stake is training data provenance\index{Data provenance!regulatory compliance}: the link from a deployed model to the exact data versions, hyperparameters, and preprocessing that produced it. The organization's governance policy determines which records to retain and for how long, and the storage design must keep them identifiable and retrievable for that period; archive serves when its retrieval delay meets the requirement, while records needed during frequent investigations may justify a warmer tier.
 
@@ -2656,7 +2584,83 @@ For the `{python} StorageAccessPatternFacts.gpt3_params_b_str` model training ru
 
 Archive storage services offer multiple retrieval speed tiers, each with different pricing. In an S3 Glacier-style service, standard retrieval may complete within hours at moderate cost, expedited retrieval may complete within minutes at a higher cost, and bulk retrieval may trade still more latency for the lowest retrieval price [@awsS3GlacierRetrieval]. The choice of retrieval tier depends on the urgency of the use case. Forensic analysis of a production incident warrants faster retrieval; annual compliance audits can use slower bulk retrieval. Designing the lifecycle policy\index{Lifecycle policy!storage tiering} requires understanding the storage cost, the expected retrieval frequency, and the urgency for each class of data.
 
-The six tiers now have their roles, capacities, and prices, but a role alone does not specify how fast bytes must climb the hierarchy to keep an accelerator fed.
+### Data formats for training {#sec-storage-data-formats}
+
+The six tiers above establish the hardware bandwidth and request latency of every level in the hierarchy, but dataset packaging determines how much of that hardware performance reaches the loader. The same multi-terabyte dataset stored in different formats can yield I/O throughput that differs by over 100$\times$ on identical hardware, because each format charges a different access cost: per-file kernel opens on local NVMe (`{python} NvmeTierContext.raid0_bw_gb_per_s_str` per node), metadata-server lookups on a parallel file system (@sec-storage-tier3-pfs), or high-latency HTTP GET requests on object storage (@sec-storage-tier4-object). A directory containing one JPEG per sample pays a separate file open and metadata lookup for every image. At roughly 10 to 50 microseconds per open in the kernel's file-system layer, a node reading 8,000 images per second spends `{python} NvmeTierContext.open_cpu_low_ms_str` to `{python} NvmeTierContext.open_cpu_high_ms_str` of CPU time per second on opens alone, before it decodes a single byte, and on a shared file system those same opens queue at the metadata service. A standard ImageNet training pipeline makes the cost of the wrong format visible.
+
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ IMAGENET NVME LATENCY
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: The ImageNet bottleneck analysis callout below @tbl-data-formats in
+# │          @sec-storage-data-formats.
+# │ Goal:    Localize the NVMe random-access latency recap used in the callout.
+# │ Show:    NVMe random-read latency in microseconds.
+# │ How:     Read Hardware.Tech.Storage.NvmeGen4.latency from the registry.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import Hardware
+from mlsysim.core.units import microsecond
+from mlsysim.fmt import fmt_time
+
+class ImageNetNvmeLatency:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    nvme_latency = Hardware.Tech.Storage.NvmeGen4.latency
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # No derived values: the output formats the registry latency directly.
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # No guard: the value is read directly from the registry.
+    check(nvme_latency.to("second").magnitude * 1000 <= 1, 'Prose: one outstanding request covers 1000 images/s')
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    nvme_latency_us_str = fmt_time(nvme_latency, microsecond, precision=0, commas=False)
+```
+
+::: {#nbk-data-storage-imagenet-bottleneck-analysis .callout-notebook title="The ImageNet bottleneck analysis"}
+
+**Problem**: A ResNet-50 training job on ImageNet\index{ImageNet!bottleneck analysis} (`{python} NVMeTierCalcs.imagenet_images_m_str`, ~`{python} NVMeTierCalcs.imagenet_avg_kb_str` average) targets `{python} NVMeTierCalcs.images_per_s_str`. Can individual JPEG files on an HDD sustain that rate, or does the job need NVMe?
+
+**Math**:
+
+1.  **Raw Bandwidth**: `{python} NVMeTierCalcs.images_per_s_str` $\times$ `{python} NVMeTierCalcs.img_size_kb_str` = `{python} NVMeTierCalcs.raw_bw_mb_per_s_str`.
+2.  **HDD reality**: A 7200 RPM hard disk drive (HDD) delivers `{python} NVMeTierCalcs.hdd_iops_str` at random reads\index{HDD!random IOPS bottleneck}. Sustaining `{python} NVMeTierCalcs.images_per_s_str` requires `{python} NVMeTierCalcs.hdd_slowdown_factor_mult_str` more IOPS than the disk provides.
+3.  **Result**: When every image is a separate random read, shuffling individual files on an HDD will starve the GPU, capping utilization at about `{python} NVMeTierCalcs.hdd_util_ceiling_pct_str` before decode, seek, and file-system overheads.
+
+**Systems insight**: Two fixes work, and they remove different limits. NVMe answers a random read in roughly `{python} ImageNetNvmeLatency.nvme_latency_us_str` rather than the milliseconds of a mechanical seek, so even one outstanding request covers the `{python} NVMeTierCalcs.images_per_s_str` that the HDD's `{python} NVMeTierCalcs.hdd_iops_str` cannot. Alternatively, converting the dataset to a sequential format (TFRecord\index{TFRecord!sequential format}/WebDataset) removes the random reads altogether and turns the HDD problem into a bandwidth one, in which the job needs `{python} NVMeTierCalcs.raw_bw_mb_per_s_str`, within the roughly `{python} NvmeTierContext.hdd_bw_mb_per_s_str` that one HDD streams sequentially.
+
+:::
+
+Avoiding that per-file bottleneck begins with the first format choice, the record layout. Row-oriented formats\index{Row-oriented format!per-sample metadata overhead}, such as CSV or JSON lines, store successive records together and are easy to inspect and debug. They can stream many records from one file, although parsing text and reading unused fields consume CPU cycles and bandwidth.
+
+A second choice solves a different storage problem. Columnar formats\index{Columnar format!feature selection} like Apache Parquet\index{Apache Parquet!columnar storage} and Apache Arrow\index{Apache Arrow!in-memory format} avoid unnecessary reads when tabular features can be selected before transfer. They organize data by column rather than by row, which allows for excellent compression as data within a column is typically of the same type and has lower entropy. Column pruning lets the reader fetch only required features. Predicate pushdown\index{Predicate pushdown!column pruning} applies filters at the storage reader and can skip groups of records using their metadata, further reducing unnecessary I/O. These formats are well-suited for tabular ML tasks and feature engineering, such as the feature tables of Archetype B (DLRM at Scale), but are less natural for unstructured data like images or audio, which are treated as atomic blobs.
+
+A third choice addresses the training access pattern directly. Sequential streaming formats\index{Streaming format!sequential access} reduce per-sample metadata to the cost of opening a shard. TFRecord, Mosaic's MDS format [@mosaicStreamingMainConcepts], and WebDataset[^fn-webdataset-tar-streaming]\index{WebDataset!tar archive format} group many samples into large, contiguous binary files called shards. WebDataset uses standard `tar` archives, in which each sample keeps its image, label, and metadata entries while the loader streams the archive in order. A data loader opens a single shard and streams its contents sequentially, amortizing the open over thousands of samples. The `tar`-based formats have the added advantage of being valid targets for HTTP byte-range requests, making them ideal for streaming data directly from object storage without downloading the entire file first.
+
+[^fn-webdataset-tar-streaming]: **WebDataset**\index{WebDataset!streaming format}: A data format that repurposes standard POSIX tar archives for ML training. The design insight is that tar's sequential header-then-data layout, invented in 1979 for tape backup, maps perfectly onto the streaming access pattern that ML data loaders need.
+
+A key trade-off within streaming formats is the presence of an index\index{Data format!index trade-offs}. TFRecord readers often rely on a separate index file that records each sample's byte offset within a shard, while the scientific array format HDF5 embeds its index in the file itself. Maintaining an offset index enables efficient random access within a shard but introduces a metadata dependency, because the index must be read and held in memory. WebDataset is indexless, because each record in the `tar` archive contains its own header specifying its size, allowing for purely sequential streaming without any external metadata. The trade-off is that indexless formats cannot efficiently seek to an arbitrary sample within a shard, a capability that matters for curriculum learning or active learning workloads that require nonsequential data access.
+
+Compression integration\index{Data format!compression integration} also varies across formats, and it trades storage bytes against CPU decoding work. Parquet integrates compression at the column level, exploiting type homogeneity for high ratios. WebDataset and TFRecord typically leave compression to the individual sample. A WebDataset of images stores already-compressed JPEG files, while a text dataset might apply zstd compression per shard, and the host CPU pays for that decompression.
+
+Consider two illustrative codecs on the same corpus: a lighter codec compresses 3:1 and produces 1.5 GB/s of decoded output per CPU core, while a denser codec compresses 4:1 and produces 0.5 GB/s per core. These are scenario assumptions, not fixed properties of named codec levels. At the `{python} NvmeTierContext.raid0_bw_gb_per_s_str` local NVMe rate, multiplying that read rate by each compression ratio yields potential decoded output rates of `{python} NvmeTierContext.zstd1_eff_bw_gb_per_s_str` and `{python} NvmeTierContext.zstd9_eff_bw_gb_per_s_str`, respectively, provided CPU decoding keeps pace. Dividing each uncompressed output rate by its per-core decoding speed gives `{python} NvmeTierContext.light_decode_cores_str` cores for the lighter codec and `{python} NvmeTierContext.dense_decode_cores_str` for the denser one. The denser codec needs `{python} NvmeTierContext.decode_core_ratio_mult_str` as many cores, because it produces `{python} NvmeTierContext.extra_output_word_str` more uncompressed bytes from the same storage read while decoding each byte at `{python} NvmeTierContext.decode_speed_word_str` the per-core speed.
+
+Running each codec at the drives' full output is the worst case, an upper bound on decode work; a node needs only enough cores to decode its own share of demand. The generic text job of napkin math \ref{nbk-data-storage-text-vs-image-bandwidth} asks the entire cluster for about `{python} TextImageBandwidth.text_bw_mb_per_s_str`, which a single core of either codec covers, so these core counts become the limit only for image and video feeds whose decoded demand per node approaches the drives' rate. With fewer cores than that demand requires, decoding limits delivery before storage saturates, so compression is chosen from the measured corpus, decoder, and available CPU budget rather than from the compression ratio alone.
+
+For the running example, the `{python} StorageFuelLineContext.training_tokens_str` token dataset is stored as roughly `{python} NvmeTierContext.tokenized_shard_count_str` shards of `{python} NvmeTierContext.tokenized_shard_gb_str` each in a custom binary format. Each shard contains a small header (token count, vocabulary size, byte order) followed by a contiguous array of `{python} StorageFuelLineContext.token_bytes_str`-byte token IDs. Storing each training sequence as its own file would require about `{python} NvmeTierContext.corpus_sequences_million_str` million opens per epoch. Opening each shard once instead reduces `open()` calls by a factor of roughly `{python} NvmeTierContext.open_reduction_thousands_str`, which makes streaming from both local NVMe and remote storage feasible at training scale. How a loader reads those shards depends on the tier interface. When staged on storage with the standard Unix (POSIX) file interface, such as local NVMe or a parallel file system, the data loader can memory-map the shard, treating the file as a region of virtual memory whose pages the operating system loads on demand through page faults, and index directly into the token array by position with zero per-sample metadata overhead. Object storage does not expose a POSIX file interface, so when the same shards are read directly from an object store, the loader instead issues HTTP ranged GET requests into an explicit local buffer pool, an HTTP transport and buffering layer that libraries such as WebDataset and Mosaic Streaming encapsulate behind a standard iterator interface. The formats differ chiefly in the access cost each one imposes per sample on the storage path (@tbl-data-formats).
+
+| **Format**          |                **Overhead/sample**                | **Random access** | **Streaming** | **Compression** |
+|:--------------------|:-------------------------------------------------:|:-----------------:|:-------------:|:---------------:|
+| Individual files    | $\approx 50\ \MicroUnitPrefix$s (open/stat/close) |        Yes        |      Poor     |     Per-file    |
+| Parquet             |  $\approx 1\ \MicroUnitPrefix$s (row group seek)  |  Yes (row group)  |      Good     |   Column-level  |
+| TFRecord            |  $\approx 0.1\ \MicroUnitPrefix$s (index lookup)  |     With index    |   Excellent   |    Per-record   |
+| WebDataset (`tar`)  |                  ~0 (sequential)                  |         No        |   Excellent   |    Per-sample   |
+| Raw binary (tokens) |                         0                         | Yes (byte offset) |   Excellent   |   None needed   |
+
+: **Data Format Comparison for ML Training**: Per-sample overhead determines whether the storage hardware's bandwidth is realized or wasted on metadata operations. {#tbl-data-formats}
+
+Sequential shard containers therefore align the dataset layout across the six tiers, turning per-sample opens, metadata lookups, and small HTTP reads into contiguous transfers while balancing compression savings against the host CPU cores available for decoding. The six tiers and their container formats now have their roles, capacities, and prices, but roles alone do not specify how fast bytes must climb the hierarchy to keep an accelerator fed.
 
 ```{python}
 #| echo: false
@@ -4518,7 +4522,7 @@ Under the resumable mixed-precision Adam\index{Adam optimizer!checkpoint state s
 
 Keeping that burst tractable requires the write-once rule, under which a coordinated save writes each unique byte once, whatever the parallel layout. In the running `{python} StorageFuelLineContext.replica_gpus_digits_str`-GPU replica layout recalled from @sec-compute-node-memory, each node holds the 1/`{python} StorageFuelLineContext.pp_degree_digits_str` of a replica's state that belongs to its pipeline stage, and all `{python} StorageFuelLineContext.run_replicas_str` replicas hold identical copies of it. A coordinated save therefore assigns each replica a disjoint 1/`{python} StorageFuelLineContext.run_replicas_digits_str` of every stage slice, so each of the `{python} StorageFuelLineContext.run_nodes_str` nodes writes about 1/`{python} StorageFuelLineContext.run_nodes_str` of the checkpoint. The third ZeRO stage (ZeRO-3), which partitions the weights as well, makes that even split the natural one, because every rank already owns a distinct slice.
 
-Breaking the write-once rule is a real risk even in the running layout, where a save in which every replica writes the full state it holds would multiply the checkpoint bytes by the replica count. Its cost is clearest in a deliberately extreme thought experiment, a smaller model whose complete resumable state is written once per GPU of the book's reference cluster.
+Breaking the write-once rule is a real risk even in the running layout, where a save in which every replica writes the full state it holds would multiply the checkpoint bytes by the replica count. A deployable 70B-parameter layout on the book's `{python} StorageFuelLineContext.ref_accels_str`-GPU reference cluster makes that multiplier concrete.
 
 ```{python}
 #| echo: false
@@ -4528,13 +4532,14 @@ Breaking the write-once rule is a real risk even in the running layout, where a 
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: Quantitative significance bullet in the Checkpoint Storm definition
 # │          and the checkpoint-storm write-time margin figure above it.
-# │ Goal:    Make the 70B naive-vs-sharded checkpoint arithmetic explicit.
+# │ Goal:    Make the 70B naive-vs-sharded checkpoint arithmetic explicit on a
+# │          deployable 1,024-GPU layout (64 replicas x 16 H100 GPUs).
 # │ Show:    The 70B model's state components, the resumable checkpoint size,
-# │          the sharded and naive totals, and their write times.
+# │          the sharded and naive totals, write times, and pitfall stall share.
 # │ How:     Compute FP16 weights, FP32 master weights, Adam moments, and
-# │          fabric write time at 100 GB/s.
+# │          fabric write time at 100 GB/s from Scenarios.Llama2_70BCheckpointStorm1K.
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import check, fmt, fmt_count, fmt_int, fmt_memory, fmt_params, fmt_time, fmt_bandwidth
+from mlsysim.fmt import check, fmt, fmt_count, fmt_int, fmt_memory, fmt_params, fmt_percent, fmt_time, fmt_bandwidth, fmt_word
 
 class CheckpointStormDefinition:
     """Checkpoint-storm arithmetic for the definition callout."""
@@ -4543,12 +4548,18 @@ class CheckpointStormDefinition:
     storm = Scenarios.Llama2_70BCheckpointStorm1K
     params = storm.workload.parameters
     params_b = params.to(Bparam).magnitude
+    cluster_gpus = Systems.Clusters.Training_1K.total_accelerators
+    gpus_per_node = Systems.Nodes.DGX_H100.accelerators_per_node
     replicas = storm.replicas
     bytes_fp16 = BYTES_FP16
     bytes_fp32 = BYTES_FP32
     fabric_bw = storm.ingest_bandwidth
+    pitfall_step_time = 10 * second  # scenario assumption: 10 s training step in Bullet 3
+    pitfall_interval_steps = 100  # scenario assumption: checkpoint every 100 steps
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    gpus_per_replica = cluster_gpus // replicas
+    nodes_per_replica = gpus_per_replica // gpus_per_node
     weights = memory_from_params(params, bytes_fp16 / param)
     master_weights = memory_from_params(params, bytes_fp32 / param)
     adam_moments = memory_from_params(params, 2 * bytes_fp32 / param)
@@ -4560,19 +4571,27 @@ class CheckpointStormDefinition:
     naive_write = storm.result.storm_time
     naive_write_min = naive_write.to(minute)
     storm_ratio = (naive_write / zero3_write).to("").magnitude
+    pitfall_compute = pitfall_interval_steps * pitfall_step_time
+    pitfall_io_share = (naive_write / (pitfall_compute + naive_write)).to("").magnitude
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(params_b == 70, "Prose: 70B checkpoint example")
+    check(gpus_per_replica == 16 and nodes_per_replica == 2, "Deployable 70B replica spans 16 H100 GPUs (2 nodes)")
+    check(per_replica_state / gpus_per_replica < Hardware.Cloud.H100.memory.capacity, "Each 16-GPU replica must fit its resumable state in H100 HBM")
     check(abs(zero3_total.to(GB).magnitude - 980) < 1e-6, "70B resumable checkpoint should be 980 GB")
     check(abs((weights + master_weights + adam_moments - resumable_state).to(GB).magnitude) < 1e-6, "Components must sum to the resumable state")
     check(abs(storm_ratio - replicas) < 1e-9, f"Caption: one copy per replica takes replica-count times longer, got {storm_ratio}")
-    check(naive_write.to(second).magnitude > 10_000, "Naive full-state write at 100 GB/s should exceed 10,000 s for Training_1K replicas")
-    check(round(naive_write_min.magnitude, 1) == 167.3, 'data_storage_checkpoint_storm_write_time.svg draws 167.3 minutes')
+    check(abs(naive_total.to(TB).magnitude - 62.72) < 1e-6, "Naive 64-replica write should be 62.72 TB")
+    check(round(naive_write_min.magnitude, 1) == 10.5, 'data_storage_checkpoint_storm_write_time.svg draws 10.5 minutes')
     check(round(zero3_write.to(second).magnitude, 1) == 9.8, 'data_storage_checkpoint_storm_write_time.svg draws 9.8 seconds')
-    check(round(storm_ratio) == 1024, 'data_storage_checkpoint_storm_write_time.svg draws 1,024 times')
+    check(round(storm_ratio) == 64, 'data_storage_checkpoint_storm_write_time.svg draws 64 times')
+    check(0.38 < pitfall_io_share < 0.39, f"Pitfall checkpoint I/O share should be ~39%, got {pitfall_io_share:.3f}")
     check(fabric_bw.to("GB/s").magnitude == 100, 'Prose: 100 GB/s of aggregate storage ingest bandwidth')
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    cluster_gpus_str = fmt(cluster_gpus, precision=0, commas=True)
+    gpus_per_replica_str = fmt_count(gpus_per_replica, commas=False, label="GPU")
+    nodes_per_replica_word_str = fmt_word(nodes_per_replica)
     storm_minutes_str = fmt(naive_write_min.magnitude, precision=1)
     single_seconds_str = fmt(zero3_write.to(second).magnitude, precision=1)
     ingest_bw_str = fmt_bandwidth(fabric_bw, unit=GB / second, precision=0, commas=False)
@@ -4583,10 +4602,12 @@ class CheckpointStormDefinition:
     zero3_total_tb_str = fmt_memory(zero3_total, unit=TB, precision=2, commas=False)
     zero3_write_s_str = fmt_time(zero3_write, second, precision=1, commas=False, style='word')
     naive_total_tb_str = fmt_memory(naive_total, unit=TB, precision=1, commas=False)
-    naive_write_s_str = fmt_time(naive_write, second, precision=1, commas=True, style='word')
+    naive_write_s_str = fmt_time(naive_write, second, precision=1, commas=False, style='word')
     naive_write_min_str = fmt_time(naive_write_min, minute, precision=1, commas=False, style='word')
-    replicas_str = fmt_count(replicas, commas=True, label="replica")
+    replicas_str = fmt_count(replicas, commas=False, label="replica")
     storm_ratio_str = fmt_int(round(storm_ratio))
+    storm_ratio_mult_str = fmt_multiple(round(storm_ratio), precision=0, commas=False)
+    pitfall_io_pct_str = fmt_percent(pitfall_io_share, precision=1, commas=False, style='prose')
 ```
 
 ::: {.column-margin}
@@ -4599,9 +4620,9 @@ class CheckpointStormDefinition:
 
 ***Checkpoint storm***\index{Checkpoint storm!definition} is a burst of synchronized network and storage traffic that occurs when all nodes in an ML training fleet save model state simultaneously.
 
-1.  **Significance**: When each replica writes its own full copy, the naive storm takes $\CheckpointWriteTime = \DataParallelDegree \times \text{per-replica state} / \StorageIngestBandwidth$, where $\DataParallelDegree$ is the number of replicas writing at once and $\StorageIngestBandwidth$ is the aggregate rate at which the target storage tier absorbs writes. A coordinated save that writes each unique byte once takes $\text{unique state} / \StorageIngestBandwidth$. Under the chapter's checkpoint contract, a `{python} CheckpointStormDefinition.params_b_str`-parameter model, smaller than the `{python} CheckpointModelIntro.gpt3_params_b_str` running example, stores `{python} CheckpointStormDefinition.weights_gb_str` of FP16 weights, `{python} CheckpointStormDefinition.master_weights_gb_str` of FP32 master weights, and `{python} CheckpointStormDefinition.adam_moments_gb_str` of Adam moments. With vanilla data parallelism across `{python} CheckpointStormDefinition.replicas_str` (one per GPU of the book's reference cluster, rather than the chapter's `{python} StorageFuelLineContext.run_nodes_str`-node fleet), naively writing that complete state from every replica generates `{python} CheckpointStormDefinition.naive_total_tb_str` of simultaneous traffic. No `{python} HbmHeadroomRecap.hbm_capacity_gb_str` device can hold a `{python} CheckpointStormDefinition.zero3_total_tb_str` replica, so the case is a bound on write volume rather than a deployable layout. At `{python} CheckpointStormDefinition.ingest_bw_str` of aggregate storage ingest bandwidth, the write takes roughly `{python} CheckpointStormDefinition.naive_write_s_str`, or about `{python} CheckpointStormDefinition.naive_write_min_str` of training stall. A coordinated checkpoint protocol writes one logical copy. Replicated data parallelism can select one writer; ZeRO-3 instead spreads that copy across the ranks, each writing the slice it owns. In the sharded example the total is roughly `{python} CheckpointStormDefinition.zero3_total_tb_str`, bringing $\CheckpointWriteTime$ down to roughly `{python} CheckpointStormDefinition.zero3_write_s_str`. Gradients do not appear in either total because recovery recomputes them.
+1.  **Significance**: When each replica writes its own full copy, the naive storm takes $\CheckpointWriteTime = \DataParallelDegree \times \text{per-replica state} / \StorageIngestBandwidth$, where $\DataParallelDegree$ is the number of replicas writing at once and $\StorageIngestBandwidth$ is the aggregate rate at which the target storage tier absorbs writes. A coordinated save that writes each unique byte once takes $\text{unique state} / \StorageIngestBandwidth$. Under the chapter's checkpoint contract, a `{python} CheckpointStormDefinition.params_b_str`-parameter model, smaller than the `{python} CheckpointModelIntro.gpt3_params_b_str` running example, stores `{python} CheckpointStormDefinition.weights_gb_str` of FP16 weights, `{python} CheckpointStormDefinition.master_weights_gb_str` of FP32 master weights, and `{python} CheckpointStormDefinition.adam_moments_gb_str` of Adam moments, totaling `{python} CheckpointStormDefinition.zero3_total_tb_str` of resumable state per replica. Because that state exceeds a single `{python} HbmHeadroomRecap.hbm_capacity_gb_str` H100 GPU, a deployable layout on the book's `{python} CheckpointStormDefinition.cluster_gpus_str`-GPU reference cluster shards each replica across `{python} CheckpointStormDefinition.gpus_per_replica_str` (`{python} CheckpointStormDefinition.nodes_per_replica_word_str` nodes), hosting `{python} CheckpointStormDefinition.replicas_str` in data parallel. Naively writing that complete state from every replica generates `{python} CheckpointStormDefinition.naive_total_tb_str` of simultaneous traffic. At `{python} CheckpointStormDefinition.ingest_bw_str` of aggregate storage ingest bandwidth, the write takes roughly `{python} CheckpointStormDefinition.naive_write_s_str`, or about `{python} CheckpointStormDefinition.naive_write_min_str` of training stall. A coordinated checkpoint protocol writes one logical copy. Replicated data parallelism can select one replica as writer; ZeRO-3 instead spreads that single copy across all ranks, each writing the slice it owns. Either coordinated path writes `{python} CheckpointStormDefinition.zero3_total_tb_str`, bringing $\CheckpointWriteTime$ down to roughly `{python} CheckpointStormDefinition.zero3_write_s_str`, a `{python} CheckpointStormDefinition.storm_ratio_mult_str` reduction. Gradients do not appear in either total because recovery recomputes them.
 2.  **Distinction**: Unlike general I/O contention (which is stochastic and unpredictable), a checkpoint storm is synchronous and periodic: every node writes at the same moment because the training orchestrator triggers checkpoint after a fixed step count. Its predictability makes it both more damaging (all nodes compete simultaneously) and more tractable (it can be prevented by design through staggered scheduling or asynchronous serialization).
-3.  **Common pitfall**: A frequent misconception is that checkpointing every 100 steps is "low overhead" whatever the save protocol. Under the naive protocol at `{python} CheckpointStormDefinition.params_b_str` scale, if each training step takes 10 seconds and a checkpoint storm takes `{python} CheckpointStormDefinition.naive_write_s_str`, checkpointing every 100 steps means spending most of the run on checkpoint I/O rather than useful training.
+3.  **Common pitfall**: A frequent misconception is that checkpointing every 100 steps is "low overhead" whatever the save protocol. Under the naive protocol on this deployable `{python} CheckpointStormDefinition.params_b_str` layout, if each training step takes 10 seconds and a checkpoint storm takes `{python} CheckpointStormDefinition.naive_write_s_str`, checkpointing every 100 steps spends roughly `{python} CheckpointStormDefinition.pitfall_io_pct_str` of total wall-clock time stalled on checkpoint I/O rather than useful training.
 
 :::
 
@@ -5462,7 +5483,7 @@ class StreamVsStageEconomics:
 
 ::: {#nbk-data-storage-egress-tax .callout-notebook title="The cost of egress"}
 
-**Problem**: A team trains a vision model on a `{python} StreamVsStageEconomics.dataset_tb_str` image dataset stored in S3. Training runs for `{python} StreamVsStageEconomics.epochs_str` epochs. The decision is whether to stream from S3 each epoch or stage to local NVMe.
+**Problem**: A team trains a vision model on an off-cloud or cross-region compute cluster using a `{python} StreamVsStageEconomics.dataset_tb_str` image dataset stored in S3, where cross-boundary reads incur `{python} StreamVsStageEconomics.egress_rate_gb_usd_str` in egress (same-region S3 reads incur \$0 in egress and instead turn on request charges and tail latency). Training runs for `{python} StreamVsStageEconomics.epochs_str` epochs across `{python} StreamVsStageEconomics.runs_str` runs per year. The decision is whether to stream from S3 each epoch or stage to local NVMe.
 
 **Option A**: Stream from S3
 
@@ -5477,7 +5498,7 @@ class StreamVsStageEconomics:
 - Egress (stage once per training run): `{python} StreamVsStageEconomics.dataset_tb_str` $\times$ `{python} StreamVsStageEconomics.runs_str` runs $\times$ `{python} StreamVsStageEconomics.egress_rate_gb_usd_str` = `{python} StreamVsStageEconomics.stage_egress_annual_usd_str`/year
 - Total: `{python} StreamVsStageEconomics.s3_annual_usd_str` + `{python} StreamVsStageEconomics.nvme_annual_usd_str` + `{python} StreamVsStageEconomics.stage_egress_annual_usd_str` = `{python} StreamVsStageEconomics.stage_total_usd_str`/year
 
-**Systems insight**: Local NVMe caching saves `{python} StreamVsStageEconomics.savings_usd_str`/year at `{python} StreamVsStageEconomics.epochs_str` epochs per run, enough to fund `{python} StreamVsStageEconomics.h100_equiv_str` additional H100 GPUs at list price. Including the `{python} StreamVsStageEconomics.nvme_annual_usd_str`/year provisioned NVMe cost and the once-per-run staging egress, the break-even point is just over `{python} StreamVsStageEconomics.breakeven_floor_str` epochs per run; by the `{python} StreamVsStageEconomics.first_cheaper_epoch_word_str` epoch, local caching is cheaper than streaming from S3 every epoch.
+**Systems insight**: Under off-cloud or cross-region egress pricing, local NVMe caching saves `{python} StreamVsStageEconomics.savings_usd_str`/year at `{python} StreamVsStageEconomics.epochs_str` epochs per run, enough to fund `{python} StreamVsStageEconomics.h100_equiv_str` additional H100 GPUs at list price. Including the `{python} StreamVsStageEconomics.nvme_annual_usd_str`/year provisioned NVMe cost and the once-per-run staging egress, the break-even point is just over `{python} StreamVsStageEconomics.breakeven_floor_str` epochs per run; by the `{python} StreamVsStageEconomics.first_cheaper_epoch_word_str` epoch, local caching is cheaper than streaming from S3 every epoch.
 
 :::
 
@@ -5534,9 +5555,11 @@ class BuildVsBuyStorageEconomics:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     from mlsysim.fmt import check, fmt, fmt_rate, fmt_time_range, fmt_usd
 
-    capex_low = 3_000_000
+    capex_low = 3_000_000  # bandwidth-sized 1 TB/s all-NVMe Lustre (~100 OSS nodes)
     capex_high = 5_000_000
     annual_ops = 500_000
+    pfs_cost = Infrastructure.Pricing.Storage.ParallelFileSystemPerTbMonth.rate
+    pfs_cost_gb_month = pfs_cost.to(USD / (GB * month)).magnitude
     cloud_cost = Infrastructure.Pricing.Storage.S3StandardLowPerTbMonth.rate
     cloud_cost_gb_month = cloud_cost.to(USD / (GB * month)).magnitude
     cloud_egress = Infrastructure.Pricing.Cloud.EgressPerGB.rate
@@ -5545,6 +5568,7 @@ class BuildVsBuyStorageEconomics:
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     dataset_gb = dataset_pb * MILLION
+    pfs_capacity_annual = dataset_gb * pfs_cost_gb_month * 12
     cloud_storage_annual = dataset_gb * cloud_cost_gb_month * 12
     cloud_egress_annual = (dataset_gb * GB * reads_per_year * cloud_egress).to(USD).magnitude
     cloud_total_annual = cloud_storage_annual + cloud_egress_annual
@@ -5553,12 +5577,17 @@ class BuildVsBuyStorageEconomics:
     breakeven_high_years = capex_high / net_annual_savings
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(pfs_capacity_annual == 360_000, "1 PB at Table 4.2's $0.03/GB/month PFS rate should cost $360k/year")
     check(cloud_storage_annual == 240_000, "1 PB at $0.02/GB/month should cost $240k/year")
+    check(cloud_storage_annual < annual_ops, "Same-region cloud storage alone should cost less than on-prem ops")
     check(cloud_egress_annual == 900_000, "Ten full 1 PB reads at $0.09/GB should cost $900k")
     check(4 < breakeven_low_years < 5, "Low-capex break-even should be about 4.7 years")
     check(7 < breakeven_high_years < 8, "High-capex break-even should be about 7.8 years")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    pfs_rate_gb_month_usd_per_month_str = fmt_usd(pfs_cost_gb_month, precision=2, commas=False, per="GB/month")
+    pfs_capacity_annual_usd_str = fmt_usd(pfs_capacity_annual, precision=0)
+    cloud_egress_rate_gb_usd_str = fmt_usd(cloud_egress.to(USD / GB).magnitude, precision=2, commas=False, per="GB")
     cloud_storage_annual_usd_str = fmt_usd(cloud_storage_annual, precision=0)
     cloud_egress_annual_usd_str = fmt_usd(cloud_egress_annual, precision=0)
     cloud_total_annual_usd_str = fmt_usd(cloud_total_annual, precision=0)
@@ -5576,9 +5605,9 @@ class BuildVsBuyStorageEconomics:
     )
 ```
 
-The decision to build vs. buy\index{Build vs. buy!storage economics} storage infrastructure hinges on the trade-off between the high capital expenditure of an on-premises parallel file system and the recurring operational expenditure of cloud object storage. A 1-petabyte Lustre deployment, sized for capacity rather than for the `{python} StoragePyramidContext.pfs_bw_tb_per_s_str` target above, costs roughly \$3--5 million in hardware, plus an additional `{python} BuildVsBuyStorageEconomics.annual_ops_usd_str` per year in operational overhead for power, cooling, and engineering support. Storing 1 PB in a cloud object store at `{python} BuildVsBuyStorageEconomics.cloud_cost_gb_month_usd_per_month_str` costs `{python} BuildVsBuyStorageEconomics.cloud_storage_annual_usd_str` per year for storage alone. Egress fees for accessing the data, however, dominate the total cost. Reading that petabyte at `{python} BuildVsBuyStorageEconomics.reads_per_year_str` adds `{python} BuildVsBuyStorageEconomics.cloud_egress_annual_usd_str` in data transfer fees.
+The decision to build vs. buy\index{Build vs. buy!storage economics} storage infrastructure hinges on the trade-off between the high capital expenditure of an on-premises parallel file system and the recurring operational expenditure of cloud object storage. A bandwidth-sized all-NVMe Lustre deployment delivering the `{python} StoragePyramidContext.pfs_bw_tb_per_s_str` target above (roughly 100 OSS nodes hosting a 1-petabyte active corpus) costs roughly \$3--5 million in hardware, plus an additional `{python} BuildVsBuyStorageEconomics.annual_ops_usd_str` per year in operational overhead for power, cooling, and engineering support. That upfront price sits well above the `{python} BuildVsBuyStorageEconomics.pfs_rate_gb_month_usd_per_month_str` capacity-sized service rate in @tbl-storage-hierarchy-merged (roughly `{python} BuildVsBuyStorageEconomics.pfs_capacity_annual_usd_str` per year per petabyte) because the server count is sized for sustained bandwidth rather than stored capacity. Storing 1 PB in a cloud object store at `{python} BuildVsBuyStorageEconomics.cloud_cost_gb_month_usd_per_month_str` costs `{python} BuildVsBuyStorageEconomics.cloud_storage_annual_usd_str` per year for storage alone. When compute runs outside the storage provider (either on-premises or in another cloud region), egress fees dominate the total cost. Reading that petabyte across a billed boundary at `{python} BuildVsBuyStorageEconomics.cloud_egress_rate_gb_usd_str` and `{python} BuildVsBuyStorageEconomics.reads_per_year_str` adds `{python} BuildVsBuyStorageEconomics.cloud_egress_annual_usd_str` in data transfer fees.
 
-Under these assumptions, annual cloud delivery costs `{python} BuildVsBuyStorageEconomics.cloud_total_annual_usd_str`; after subtracting `{python} BuildVsBuyStorageEconomics.annual_ops_usd_str` of on-premises operations, the net savings are `{python} BuildVsBuyStorageEconomics.net_annual_savings_usd_str` per year. The resulting hardware break-even is roughly `{python} BuildVsBuyStorageEconomics.breakeven_range_str`, and a payback within two years would require a hotter workload with many more full-dataset reads per year, lower capital expense, or non-egress drivers such as checkpoint latency and shared-namespace requirements. For the running example, the `{python} StorageEconomicsCorpus.tokenized_text_tb_str` serialized corpus is much smaller than 1 PB, so the local-storage case is driven more by latency, repeated experiments, and checkpoint staging than by one-year egress savings alone.
+Under these off-cloud or cross-region assumptions, annual cloud delivery costs `{python} BuildVsBuyStorageEconomics.cloud_total_annual_usd_str`; after subtracting `{python} BuildVsBuyStorageEconomics.annual_ops_usd_str` of on-premises operations, the net savings are `{python} BuildVsBuyStorageEconomics.net_annual_savings_usd_str` per year. The resulting hardware break-even is roughly `{python} BuildVsBuyStorageEconomics.breakeven_range_str`, and a payback within two years would require a hotter workload with many more full-dataset reads per year, lower capital expense, or non-egress drivers such as checkpoint latency and shared-namespace requirements. When compute runs in the same cloud region as the object store, by contrast, S3 read egress is \$0, leaving annual cloud storage at `{python} BuildVsBuyStorageEconomics.cloud_storage_annual_usd_str`, below the `{python} BuildVsBuyStorageEconomics.annual_ops_usd_str` operating overhead of the on-premises Lustre cluster alone. In a same-region deployment, a parallel file system cannot pay back on egress savings and must instead be justified by sustained throughput, checkpoint latency, or shared-namespace requirements. For the running example, the `{python} StorageEconomicsCorpus.tokenized_text_tb_str` serialized corpus is much smaller than 1 PB, so the local-storage case is driven more by latency, repeated experiments, and checkpoint staging than by one-year egress savings alone.
 
 ```{python}
 #| echo: false
@@ -5614,7 +5643,7 @@ class StorageTieringCorpus:
 
 Balancing those capacity, transfer, and stall costs across a dataset's lifecycle turns tiering into a placement policy: keep data only as close to the accelerator as its access frequency and latency requirement justify. A tiering strategy\index{Tiering strategy!storage hierarchy} encodes that policy across the hierarchy. Its hot, warm, cold, and archive labels name placement roles for a dataset rather than devices, and they follow the scope brackets of @fig-storage-pyramid. HBM stays outside these labels, because it holds the live batch and model state rather than a stored dataset.
 
-The hot tier\index{Tiered storage!hot tier} is the node-local pair of local NVMe and host DRAM, which holds the data the running job consumes. Earlier sections treated local NVMe as a cache in front of shared storage; in this placement vocabulary the same drives belong to the hot tier. This tier is provisioned per node, so data that multiple jobs or teams need simultaneously cannot live here alone. That shared-access requirement justifies the warm tier\index{Tiered storage!warm tier}, the parallel file system, whose shared namespace and strong consistency serve datasets used by multiple jobs or teams, shared checkpoints for fault recovery, and model artifacts under active development. The cold tier\index{Tiered storage!cold tier} in this placement vocabulary is object storage, not the Tier 5 archive that @tbl-storage-hierarchy-merged also calls cold storage. Object storage is the canonical repository where datasets are authored and versioned and the durable backup for checkpoints staged through the parallel file system. Data that must be retained for compliance or reproducibility but is not expected to be accessed during normal operations drops to the archive tier\index{Tiered storage!archive tier} (Glacier or equivalent).
+The hot tier\index{Tiered storage!hot tier} is the node-local pair of local NVMe and host DRAM, which holds the data the running job consumes. Earlier sections treated local NVMe as a cache in front of shared storage; in this placement vocabulary the same drives belong to the hot tier. This tier is provisioned per node, so data that multiple jobs or teams need simultaneously cannot live here alone. That shared-access requirement justifies the warm tier\index{Tiered storage!warm tier}, the parallel file system, whose shared namespace and strong consistency serve datasets used by multiple jobs or teams, shared checkpoints for fault recovery, and model artifacts under active development. The cold tier\index{Tiered storage!cold tier} is Tier 4 object storage, the canonical repository where datasets are authored and versioned and the durable backup for checkpoints staged through the parallel file system. Data that must be retained for compliance or reproducibility but is not expected to be accessed during normal operations drops to the archive tier\index{Tiered storage!archive tier} (Glacier or equivalent).
 
 Lifecycle policies of the kind shown for the archive tier in @sec-storage-tier5-archive automate both directions of movement. They promote data from cold to warm when a job requests it, demote it when no job has read it for a configured period, and transition cold data to archive after 90 to 365 days since last access.
 
@@ -5850,7 +5879,7 @@ class RolloutFanout:
 
 These load times describe one replica. The model rollout previewed in @sec-storage-workload-inversion asks all `{python} StorageAccessPatternFacts.rollout_replicas_str` replicas to load a new version at once, `{python} StorageAccessPatternFacts.rollout_total_tb_str` of weights in one burst. If every replica reads from object storage at the `{python} InferenceColdStart.object_bw_str` single-client rate, the fleet asks the store for `{python} RolloutFanout.fanout_demand_str`. A store whose aggregate service matches that figure, the `{python} RolloutFanout.object_aggregate_bw_str` of @tbl-storage-hierarchy-merged, finishes the rollout in about `{python} RolloutFanout.t_object_str`, no slower than one replica's cold start; any smaller aggregate share stretches the rollout in proportion. Reading from the `{python} RolloutFanout.pfs_bw_tb_per_s_str` parallel file system instead would take about `{python} RolloutFanout.t_pfs_str`, but only if each replica sustained `{python} RolloutFanout.replica_rate_needed_str`, claiming the whole file system and starving every training job that shares it, the read-side mirror of a checkpoint storm. At the per-node rate of `{python} InferenceColdStart.pfs_share_bw_str` used above, the rollout takes `{python} InferenceColdStart.t_pfs_str` and still draws `{python} RolloutFanout.fanout_share_demand_str` from the shared system. Serving fleets therefore stage the new version on local NVMe at a paced rate ahead of the traffic switch, roll the update across groups of replicas so that the old version keeps serving, or let replicas that have finished loading supply the rest.
 
-Once the weights are resident and requests begin arriving, autoregressive generation keeps a per-request record of the attention keys and values produced by earlier tokens so the server can generate the next token without recomputing the entire prefix. This record, called the key-value cache (KV cache)\index{KV cache!offload working set}, grows with sequence length and can consume significant HBM. For long sequences (128K tokens or more), KV cache offloading to host DRAM or NVMe extends the effective context window at the cost of increased latency per generated token, because cache blocks must be moved back into HBM before attention can use them. After the initial model load, autoregressive inference must also maintain a growing KV cache for each active request. When serving must also retrieve external context to ground that generation, the storage pipeline faces an entirely different access pattern: low-latency random queries into high-dimensional vector indexes.
+Once the weights are resident and requests begin arriving, autoregressive generation keeps a per-request record of the attention keys and values produced by earlier tokens so the server can generate the next token without recomputing the entire prefix. This record, called the key-value cache (KV cache)\index{KV cache!offload working set}, grows with sequence length and can consume significant HBM. For long sequences (128K tokens or more), KV cache offloading to host DRAM or NVMe extends the effective context window at the cost of increased latency per generated token, because cache blocks must be moved back into HBM before attention can use them. When serving must also retrieve external context to ground that generation, the storage pipeline faces an entirely different access pattern: low-latency random queries into high-dimensional vector indexes.
 
 ::: {.column-margin .margin-pointer}
 ↪ KV-cache growth and the HBM capacity wall it creates for serving are developed in @sec-inference-scale-kv-cache-wall.

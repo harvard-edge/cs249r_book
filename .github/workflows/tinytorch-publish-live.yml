@@ -31,7 +31,7 @@ name: '🔥 TinyTorch · 🚀 Publish (Live)'
 #
 # Requires:
 #   - Secrets: GITHUB_TOKEN only
-#   - Vars: none
+#   - Vars: DEV_TINYTORCH_PATH, PRODUCTION_DOMAIN
 #   - Container: ubuntu-latest
 #
 # Related:
@@ -570,6 +570,9 @@ jobs:
     # Holds the cross-site gh-pages-deploy lock; never let a hang block every
     # site's deploy for the 360-minute default (observed: ~2.5 min).
     timeout-minutes: 20
+    environment:
+      name: production
+      url: ${{ vars.PRODUCTION_DOMAIN || 'https://mlsysbook.ai' }}/${{ vars.DEV_TINYTORCH_PATH || 'tinytorch' }}/
     permissions:
       contents: write
     concurrency:
@@ -740,9 +743,14 @@ jobs:
             exit 1
           }
 
+          TINYTORCH_PATH="${{ vars.DEV_TINYTORCH_PATH || 'tinytorch' }}"
+          case "$TINYTORCH_PATH" in
+            ""|.|..|/*|*..*) echo "❌ CRITICAL: unsafe TINYTORCH_PATH '$TINYTORCH_PATH'"; exit 1 ;;
+          esac
+
           preserve_site_only_download() {
             local filename="$1"
-            local source_path="tinytorch/assets/downloads/$filename"
+            local source_path="$TINYTORCH_PATH/assets/downloads/$filename"
             local dest_path="$PRESERVED_DOWNLOADS/$filename"
 
             if [ -f "$source_path" ]; then
@@ -773,27 +781,27 @@ jobs:
           # Replace only the TinyTorch subtree. The previous peaceiris overlay
           # deploy used keep_files=true, which preserved retired Sphinx pages
           # such as /tinytorch/intro.html beside the Quarto site.
-          rm -rf tinytorch
-          mkdir -p tinytorch
-          cp -a "$BUILD_DIR"/. tinytorch/
+          rm -rf "$TINYTORCH_PATH"
+          mkdir -p "$TINYTORCH_PATH"
+          cp -a "$BUILD_DIR"/. "$TINYTORCH_PATH"/
           touch .nojekyll
 
           if [ "${{ needs.validate-inputs.outputs.site_only }}" = "true" ]; then
-            mkdir -p tinytorch/assets/downloads
+            mkdir -p "$TINYTORCH_PATH/assets/downloads"
             for filename in TinyTorch-Book.pdf TinyTorch-Paper.pdf; do
-              if [ ! -f "tinytorch/assets/downloads/$filename" ] && [ -f "$PRESERVED_DOWNLOADS/$filename" ]; then
-                cp "$PRESERVED_DOWNLOADS/$filename" "tinytorch/assets/downloads/$filename"
+              if [ ! -f "$TINYTORCH_PATH/assets/downloads/$filename" ] && [ -f "$PRESERVED_DOWNLOADS/$filename" ]; then
+                cp "$PRESERVED_DOWNLOADS/$filename" "$TINYTORCH_PATH/assets/downloads/$filename"
                 echo "✅ Restored $filename for site-only deploy"
               fi
             done
           fi
 
-          if [ -f tinytorch/intro.html ] || [ -d tinytorch/_sources ] || [ -d tinytorch/_static ]; then
+          if [ -f "$TINYTORCH_PATH/intro.html" ] || [ -d "$TINYTORCH_PATH/_sources" ] || [ -d "$TINYTORCH_PATH/_static" ]; then
             echo "❌ CRITICAL: retired Sphinx TinyTorch artifacts remain after clean deploy staging."
             exit 1
           fi
 
-          git add -A tinytorch .nojekyll
+          git add -A "$TINYTORCH_PATH" .nojekyll
 
           if [ "${{ needs.validate-inputs.outputs.site_only }}" = "true" ]; then
             COMMIT_MESSAGE="🌐 TinyTorch website update - ${MAIN_SHA}"
