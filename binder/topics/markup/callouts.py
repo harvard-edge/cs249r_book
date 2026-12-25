@@ -10,34 +10,22 @@ Learning objectives are the exception on titles: their label is generated.
 from __future__ import annotations
 
 import re
-from functools import lru_cache
 from pathlib import Path
 from typing import Iterator
 
-import yaml
-
+from binder.cli.core.callout_blocks import BLOCKS_FILE, allowed_callout_types
 from binder.cli.core.project_config import default_repo_root
 from binder.cli.core.qmd import lines_outside_code
 from binder.topics.check import Check, Finding, Page
 from binder.topics.markup.markdown import parse_div_opening
 
-BLOCKS_FILE = "books/config/shared/base/custom-numbered-blocks.yml"
-_QUARTO_TYPES = frozenset(
-    f"callout-{name}" for name in ("note", "tip", "warning", "caution", "important")
-)
 _UNTITLED_TYPE = "callout-learning-objectives"
 _TITLE = re.compile(r"\btitle\s*=")
 
 
-@lru_cache(maxsize=None)
 def allowed_types(blocks_file: Path) -> frozenset[str]:
     """Return Quarto's callout types and those the book's configuration adds."""
-    loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
-    config = yaml.load(blocks_file.read_text(encoding="utf-8"), Loader=loader)
-    names = {
-        name for extension in config["filter-metadata"].values() for name in extension["classes"]
-    }
-    return _QUARTO_TYPES | {name for name in names if name.startswith("callout-")}
+    return allowed_callout_types(blocks_file)
 
 
 def find(page: Page) -> Iterator[Finding]:

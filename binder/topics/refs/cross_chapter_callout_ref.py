@@ -13,23 +13,28 @@ from __future__ import annotations
 import re
 from typing import Iterator, Sequence
 
+from binder.cli.core.callout_blocks import BLOCKS_FILE, local_numbered_prefixes
+from binder.cli.core.project_config import resolve_volume_names
 from binder.topics.check import Check, Finding, Page
 
-_ID = r"((?:nbk|ws|chk|lhs|psp|exmp|dfn|thrm)-[\w-]+)"
-_DEFINITION = re.compile(r"\{#" + _ID)
-_REFERENCE = re.compile(r"\\ref\{" + _ID + r"\}")
-_VOLUME = re.compile(r"(?:^|/)(vol[1-4])/")
+
+def _id_pattern() -> str:
+    return rf"((?:{'|'.join(local_numbered_prefixes())})-[\w-]+)"
 
 
 def find_across(pages: Sequence[Page]) -> Iterator[tuple[Page, Finding]]:
     """Report each reference to a callout that another page defines."""
-    defined_in = {m[1]: page.path for page in pages for m in _DEFINITION.finditer(page.text)}
+    id_pat = _id_pattern()
+    definition_re = re.compile(r"\{#" + id_pat)
+    reference_re = re.compile(r"\\ref\{" + id_pat + r"\}")
+    vol_re = re.compile(rf"(?:^|/)({'|'.join(map(re.escape, resolve_volume_names()))})/")
+    defined_in = {m[1]: page.path for page in pages for m in definition_re.finditer(page.text)}
     for page in pages:
-        volume = _VOLUME.search(page.path)
+        volume = vol_re.search(page.path)
         if not volume:
             continue
         for number, line in enumerate(page.lines, 1):
-            for match in _REFERENCE.finditer(line):
+            for match in reference_re.finditer(line):
                 label = match[1]
                 if volume[1] == "vol1" and label.startswith(("dfn-", "thrm-")):
                     continue
@@ -52,4 +57,5 @@ CHECK = Check(
     find_across=find_across,
     note="\\ref{} to a notebook/war-story/checkpoint defined in another file renders raw in "
     "HTML; point to its section instead",
+    rule_file=BLOCKS_FILE,
 )

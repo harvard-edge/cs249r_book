@@ -9,19 +9,29 @@ from __future__ import annotations
 import re
 from typing import Iterator
 
+from binder.cli.core.rule_files import rule_data
 from binder.topics.check import Check, Finding, Page
 
-_BASIC_DEFINITION = re.compile(
-    r"^\[\^(fn-[a-z0-9-]+)\]:\s*(?:\*+[^*]+\*+:)?\s*"
-    r"(?:The|An?)\s+(?:SI\s+unit|basic\s+unit|fundamental\s+unit|standard\s+CS)\b",
-    re.I,
-)
+RULES_FILE = "prose_rules.yaml"
+_DEFAULT_GLOSSES = (r"SI\s+unit", r"basic\s+unit", r"fundamental\s+unit", r"standard\s+CS")
+
+
+def _basic_definition_pattern() -> re.Pattern[str]:
+    raw = rule_data(RULES_FILE).get("footnote_basic_definitions")
+    branches = [str(x) for x in raw if str(x)] if isinstance(raw, list) and raw else list(_DEFAULT_GLOSSES)
+    return re.compile(
+        r"^\[\^(fn-[a-z0-9-]+)\]:\s*(?:\*+[^*]+\*+:)?\s*(?:The|An?)\s+(?:"
+        + "|".join(branches)
+        + r")\b",
+        re.I,
+    )
 
 
 def find(page: Page) -> Iterator[Finding]:
     """Report each definition that opens like a dictionary entry."""
+    pattern = _basic_definition_pattern()
     for number, line in enumerate(page.lines, 1):
-        match = _BASIC_DEFINITION.match(line.strip())
+        match = pattern.match(line.strip())
         if match:
             yield Finding(
                 line=number,
@@ -41,4 +51,5 @@ CHECK = Check(
     description="Footnotes must not open with elementary SI or CS 101 glosses",
     find=find,
     note="no elementary SI or CS 101 gloss definitions",
+    rule_file=RULES_FILE,
 )

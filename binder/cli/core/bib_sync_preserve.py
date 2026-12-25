@@ -200,22 +200,13 @@ def _merge_same_work_entry(orig, new):
     )
 
 
-_REQUIRED_FIELDS: dict[str, tuple[str, ...]] = {
-    "inproceedings": ("author", "title", "booktitle", "publisher", "year"),
-    "article": ("author", "title", "journal", "year"),
-    "book": ("title", "publisher", "year"),
-    "incollection": ("author", "title", "booktitle", "publisher", "year"),
-    "techreport": ("author", "title", "institution", "year"),
-    "phdthesis": ("author", "title", "school", "year"),
-    "mastersthesis": ("author", "title", "school", "year"),
-    "misc": ("title",),
-}
+from binder.cli.core.bib_parser import required_bib_fields
 
 
 def _fallback_entry_error_messages(entry: Any) -> list[str]:
     """Check core §5 error rules without importing ``binder.cli.checks``."""
     errors: list[str] = []
-    for req in _REQUIRED_FIELDS.get(entry.entry_type, ()):
+    for req in required_bib_fields().get(entry.entry_type, ()):
         if entry.has(req):
             continue
         if req == "year" and entry.has("date"):
