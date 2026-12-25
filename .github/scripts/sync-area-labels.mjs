@@ -21,6 +21,8 @@ const RULES = [
   { prefix: 'tools/', label: 'area: tools' },
   { prefix: 'books/', label: 'area: book' },
   { prefix: 'binder/', label: 'area: book' },
+  { prefix: 'slides/', label: 'area: book' },
+  { prefix: 'studysheets/', label: 'area: book' },
   { prefix: 'tinytorch/', label: 'area: tinytorch' },
   { prefix: 'kits/', label: 'area: kits' },
   { prefix: 'labs/', label: 'area: labs' },

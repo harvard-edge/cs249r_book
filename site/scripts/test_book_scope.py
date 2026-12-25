@@ -25,6 +25,8 @@ WORKFLOW = Path(__file__).resolve().parents[2] / ".github/workflows/book-validat
     ("binder/tools/notation/build_notation.py", True),
     ("slides/tools/lectures.py", True),
     ("slides/vol1/deck.tex", True),
+    ("studysheets/build.py", True),
+    ("studysheets/vol1/01_introduction/introduction_studysheet.tex", True),
     ("some/new/top/level/file.txt", True),
     (".github/workflows/book-validate-dev.yml", True),
     (".github/workflows/book-build-container.yml", True),
@@ -58,6 +60,7 @@ def test_book_inputs(path, book):
 
 @pytest.mark.parametrize("paths,target", [
     (["books/vol3/a.qmd"], "vol3"),
+    (["studysheets/vol2/01_introduction/introduction_studysheet.tex"], "vol2"),
     (["books/vol3/a.qmd", "staffml/app/x.ts"], "vol3"),
     (["books/vol1/a.qmd", "books/vol2/b.qmd"], "all"),
     (["books/vol1/a.qmd", "binder/topics/refs/x.py"], "all"),

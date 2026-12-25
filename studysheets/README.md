@@ -7,12 +7,12 @@ answers printed upside down at the foot of the back.
 
 | What | Where |
 |---|---|
-| Shared template (layout, cards, tiles, practice boxes, drawing styles) | `books/shared/studysheet/studysheet.cls` |
-| Build and layout check | `books/shared/studysheet/build.py` |
-| A chapter's sheet (plain LaTeX) | `books/volN/NN_chapter/<stem>_studysheet.tex` |
-| Its numbers, computed from mlsysim | `books/volN/NN_chapter/<stem>_studysheet_numbers.py` |
+| Shared template (layout, cards, tiles, practice boxes, drawing styles) | `studysheets/studysheet.cls` |
+| Build and layout check | `studysheets/build.py` |
+| A chapter's sheet (plain LaTeX) | `studysheets/volN/NN_chapter/<stem>_studysheet.tex` |
+| Its numbers, computed from mlsysim | `studysheets/volN/NN_chapter/<stem>_studysheet_numbers.py` |
 | Generated numbers (not committed) | `<stem>_studysheet_numbers.tex` |
-| PDFs | `books/_build/studysheets/volN/` |
+| PDFs | `studysheets/_build/volN/` |
 
 There is one template for all four volumes. A sheet names its volume with `\sheetvolume{N}`. The
 accent color is the volume's `accentcolor` from `books/volN/tex/theme-colors.tex`, read at build
@@ -32,9 +32,9 @@ stops the build. Inputs a sheet chooses for its own questions are marked assumed
 ## Build
 
 ```bash
-python3 books/shared/studysheet/build.py            # every sheet
-python3 books/shared/studysheet/build.py vol1       # one volume
-python3 books/shared/studysheet/build.py books/vol1/01_introduction/introduction_studysheet.tex
+python3 studysheets/build.py                  # every sheet
+python3 studysheets/build.py vol1             # one volume
+python3 studysheets/build.py studysheets/vol1/01_introduction/introduction_studysheet.tex
 ```
 
 The build regenerates the numbers, runs lualatex, and fails a sheet that is not exactly two pages,
@@ -69,7 +69,7 @@ pre-render (`books/config/_quarto-html-volN.yml`), and `books/shared/filters/inj
 adds the line. The slides site's chapter rows link the same URL through `slides/tools/lectures.py`.
 
 ```bash
-python3 books/shared/studysheet/build.py --stage DIR vol1 vol2   # flat + combined PDFs
-python3 books/shared/studysheet/build.py --manifest PATH         # chapter -> URL map, no LaTeX
-python3 books/shared/studysheet/build.py --live-volumes          # "vol1 vol2"
+python3 studysheets/build.py --stage DIR vol1 vol2   # flat + combined PDFs
+python3 studysheets/build.py --manifest PATH         # chapter -> URL map, no LaTeX
+python3 studysheets/build.py --live-volumes          # "vol1 vol2"
 ```

@@ -28,7 +28,7 @@ import subprocess
 import sys
 from collections.abc import Callable, Iterable
 
-_VOLUME_DIR = re.compile(r"^books/(vol[1-4])/")
+_VOLUME_DIR = re.compile(r"^(?:books|studysheets)/(vol[1-4])/")
 
 # Paths no volume renders from. Everything else is a book input, so a new or
 # unknown path counts as one. Entries ending in "/" are trees; the rest are

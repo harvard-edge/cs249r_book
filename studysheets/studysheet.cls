@@ -34,16 +34,25 @@
 \newcommand{\val}[1]{\ifcsname cs@num@#1\endcsname\csname cs@num@#1\endcsname\else\errmessage{studysheet: number `#1' is not set}\fi}
 
 % ---- colors. The accent is the volume's own `accentcolor` (books/volN/tex/theme-colors.tex);
-% build.py reads it and passes it as \SheetAccent, so the sheet always matches its book.
+% studysheets/build.py reads it and passes it as \SheetAccent, with synced per-volume fallbacks
+% below so standalone lualatex invocations also match each volume's print accent.
 \definecolor{ink}{HTML}{1C2430}
 \definecolor{muted}{HTML}{5B6676}
 \definecolor{rulegray}{HTML}{D9DEE6}
-\newcommand{\cs@setaccent}{%
-  \ifdefined\SheetAccent\else\ClassError{studysheet}{No volume accent. Build with books/shared/studysheet/build.py}{}\def\SheetAccent{000000}\fi
+% --- VOLUME-ACCENTS:START ---
+\newcommand{\cs@defaultaccent}[1]{\ifcase#1\or
+  \def\SheetAccent{A51C30}\or
+  \def\SheetAccent{1F407A}\or
+  \def\SheetAccent{581C87}\or
+  \def\SheetAccent{1A4D3E}\else
+  \ClassError{studysheet}{Unknown volume `#1'; build with studysheets/build.py}{}\def\SheetAccent{000000}\fi}
+% --- VOLUME-ACCENTS:END ---
+\newcommand{\cs@setaccent}[1]{%
+  \ifdefined\SheetAccent\else\cs@defaultaccent{#1}\fi
   \definecolor{accent}{HTML}{\SheetAccent}\colorlet{accentsoft}{accent!8!white}}
 
 % ---- which sheet: \sheetvolume{1} \sheetchapter{1}{Introduction} \sheetsources{...}
-\newcommand{\sheetvolume}[1]{\cs@setaccent\ifcase#1\or
+\newcommand{\sheetvolume}[1]{\cs@setaccent{#1}\ifcase#1\or
   \def\cs@book{Introduction to Machine Learning Systems}\def\cs@roman{I}\or
   \def\cs@book{Scaling Machine Learning Systems}\def\cs@roman{II}\or
   \def\cs@book{Agentic Machine Learning Systems}\def\cs@roman{III}\or

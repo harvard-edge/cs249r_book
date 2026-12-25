@@ -9,14 +9,12 @@ prints beside it, and checked against the unrounded model value.
 Units: energy in kWh (decimal), carbon in kg or t (metric tonnes) of CO2e, grid factors in g/kWh.
 No accelerator memory budget appears on this sheet, so the GiB rule does not arise.
 """
-import csv
 from pathlib import Path
 
 from mlsysim.fmt import fmt_word
-from mlsysim import Hardware, Infrastructure, Systems
+from mlsysim import Hardware, Infrastructure, Systems, load_series
 from mlsysim import Scenarios as SC
 
-HERE = Path(__file__).resolve().parent
 DAYS_PER_YEAR = 365
 HOURS_PER_DAY = 24
 
@@ -34,9 +32,7 @@ def mag(q, unit):
 
 
 def prompt_rows():
-    with open(HERE / "data" / "gemini_prompt_energy.csv") as f:
-        lines = [ln for ln in f if not ln.startswith("#")]
-    return list(csv.DictReader(lines))
+    return load_series("vol2/15_sustainable_ai/data/gemini_prompt_energy.csv").entries
 
 
 def numbers() -> dict:
@@ -105,8 +101,8 @@ def numbers() -> dict:
     # ---- Q1, ASSUMED: two million prompts a day at the chapter's measured per-prompt energy
     # (PromptEnergyBoundary: 0.24 Wh full stack vs 0.10 Wh accelerator only), against the run above.
     rows = prompt_rows()
-    full = sum(float(x["comprehensive_wh"]) for x in rows if x["comprehensive_counted"] == "1")
-    narrow = sum(float(x["existing_wh"]) for x in rows if x["existing_counted"] == "1")
+    full = sum(float(x["comprehensive_wh"]) for x in rows if int(x["comprehensive_counted"]) == 1)
+    narrow = sum(float(x["existing_wh"]) for x in rows if int(x["existing_counted"]) == 1)
     near(full, 0.24, 1e-9)
     near(narrow, 0.10, 1e-9)
     prompts_m = 2                                                       # ASSUMED, millions of prompts per day

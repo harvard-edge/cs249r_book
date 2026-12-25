@@ -1,18 +1,18 @@
 """Build and check chapter study sheets.
 
-A sheet is plain LaTeX on the shared class `studysheet.cls` (this folder), stored next to its
-chapter as `books/volN/NN_chapter/<stem>_studysheet.tex`. Its numbers come from
-`<stem>_studysheet_numbers.py`, which computes them from mlsysim and writes
-`<stem>_studysheet_numbers.tex` (\\setnum lines, generated, not committed).
+A sheet is plain LaTeX on the shared class `studysheet.cls` (this folder), stored under
+`studysheets/volN/NN_chapter/<stem>_studysheet.tex` mirroring `slides/volN/NN_chapter/`.
+Its numbers come from `<stem>_studysheet_numbers.py`, which computes them from mlsysim and
+writes `<stem>_studysheet_numbers.tex` (\\setnum lines, generated, not committed).
 
 The volume's accent color is read from the book itself, `books/volN/tex/theme-colors.tex`
 (`accentcolor`), so a sheet always matches its volume.
 
-    python3 books/shared/studysheet/build.py                  # every sheet
-    python3 books/shared/studysheet/build.py vol1             # one volume
-    python3 books/shared/studysheet/build.py path/to/x_studysheet.tex
-    python3 books/shared/studysheet/build.py --release 0.2.0 vol1   # print the release version
-PDFs go to books/_build/studysheets/volN/. Without --release, a sheet says "development copy".
+    python3 studysheets/build.py                          # every sheet
+    python3 studysheets/build.py vol1                     # one volume
+    python3 studysheets/build.py path/to/x_studysheet.tex
+    python3 studysheets/build.py --release 0.2.0 vol1     # print the release version
+PDFs go to studysheets/_build/volN/. Without --release, a sheet says "development copy".
 
 Publishing (the studysheets-*.yml workflows; no LaTeX needed for --manifest or --live-volumes):
 
@@ -36,10 +36,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-ROOT = HERE.parents[2]
+ROOT = HERE.parent
 BOOKS = ROOT / "books"
 INCLUDES = BOOKS / "shared" / "_includes"
-OUT = BOOKS / "_build" / "studysheets"
+OUT = HERE / "_build"
 MIN_FREE_PT = 24.0            # every column ends with at least this much free space (studysheet.md)
 MAX_IDEA_LINES = 4           # each key idea at most 4 printed lines (studysheet.md)
 
@@ -57,7 +57,7 @@ def sheets(scope: str | None = None) -> list[Path]:
     if scope and scope.endswith(".tex"):
         return [Path(scope).resolve()]
     vols = [scope] if scope else list(VOLUMES)
-    return sorted(p for v in vols for p in (BOOKS / v).glob("*/*_studysheet.tex"))
+    return sorted(p for v in vols for p in (HERE / v).glob("*/*_studysheet.tex"))
 
 
 def volume_of(tex: Path) -> int:
@@ -119,7 +119,7 @@ def release_version(text: str) -> str:
 
 def compile_tex(tex: Path, out: Path, volume: int, release: str | None = None) -> dict:
     out.mkdir(parents=True, exist_ok=True)
-    env = {**os.environ, "TEXINPUTS": f"{tex.parent}//:{HERE}//:{INCLUDES}//:"}
+    env = {**os.environ, "TEXINPUTS": f"{tex.parent}:{HERE}:{INCLUDES}:"}
     draft = r"\def\SheetDraft{}" if is_draft(volume) else ""
     version = (rf"\def\SheetRelease{{{release}}}\def\SheetReleaseDate{{{datetime.now(timezone.utc):%B %Y}}}"
                if release else "")
@@ -176,7 +176,7 @@ def book_order(vol: str) -> list[Path]:
     config = (BOOKS / "config" / f"_quarto-pdf-{vol}.yml").read_text()
     order = []
     for chapter in re.findall(rf"^\s*-\s*{vol}/(\d+_[^/\s]+)/\1\.qmd\s*$", config, flags=re.M):
-        for tex in sorted((BOOKS / vol / chapter).glob("*_studysheet.tex")):
+        for tex in sorted((HERE / vol / chapter).glob("*_studysheet.tex")):
             if tex not in order:
                 order.append(tex)
     missing = [t for t in sheets(vol) if t not in order]
@@ -187,10 +187,11 @@ def book_order(vol: str) -> list[Path]:
 
 def chapter_title(tex: Path) -> str:
     """The chapter's title as the book shows it: front-matter `title:` or its first `# ` heading."""
-    qmd = (tex.parent / f"{tex.parent.name}.qmd").read_text()
+    vol, chapter = tex.parents[1].name, tex.parent.name
+    qmd = (BOOKS / vol / chapter / f"{chapter}.qmd").read_text()
     found = (re.search(r'^title:\s*"?([^"\n]+)"?\s*$', qmd, flags=re.M)
              or re.search(r"^# (.+)$", qmd, flags=re.M))
-    return re.sub(r"\s*\{[^}]*\}", "", found.group(1)).strip() if found else tex.parent.name
+    return re.sub(r"\s*\{[^}]*\}", "", found.group(1)).strip() if found else chapter
 
 
 def book_parts(vol: str) -> dict[str, str]:

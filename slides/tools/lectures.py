@@ -24,7 +24,7 @@ Two outputs, both written at build time:
    (the sections of the book's sidebar in the same HTML config),
    each lecture linking to its PDF, its PowerPoint file, and its source
    folder, and each chapter row linking to the chapter in the book and to
-   its study sheet (books/shared/studysheet/build.py names the sheet URL). Runs as
+   its study sheet (studysheets/build.py names the sheet URL). Runs as
    the slides site's Quarto pre-render, so the page never carries a
    hand-typed deck list.
 
@@ -115,7 +115,7 @@ def book_chapters(vol: str) -> dict:
 def study_sheets(vol: str) -> dict:
     """Map chapter folder -> study-sheet URL, from the sheet build's own manifest logic."""
     spec = importlib.util.spec_from_file_location("studysheet_build",
-                                                  BOOKS / "shared" / "studysheet" / "build.py")
+                                                  ROOT.parent / "studysheets" / "build.py")
     build = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(build)
     return {tex.parent.name: build.sheet_url(tex) for tex in build.sheets(vol)}

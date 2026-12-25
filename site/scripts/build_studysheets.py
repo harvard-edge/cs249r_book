@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Write the chapter list for the Study Sheets page (site/studysheets/index.qmd).
 
-The list comes from the study-sheet manifest (books/shared/studysheet/build.py --manifest),
+The list comes from the study-sheet manifest (studysheets/build.py --manifest),
 so the page lists exactly the volumes and chapters published to the studysheets-latest
 release. Only LIVE_VOLUMES appear. Output: site/studysheets/_sheets.md.
 
@@ -23,7 +23,7 @@ import yaml
 
 SITE = Path(__file__).resolve().parents[1]
 REPO = SITE.parent
-BUILD = REPO / "books/shared/studysheet/build.py"
+BUILD = REPO / "studysheets/build.py"
 LECTURES = REPO / "slides/tools/lectures.py"
 OUT = SITE / "studysheets/_sheets.md"
 ROMAN = {"vol1": "I", "vol2": "II", "vol3": "III", "vol4": "IV"}
