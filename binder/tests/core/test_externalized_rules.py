@@ -479,6 +479,8 @@ def test_round2_review_regressions_scripts_headline_numbers_prefixes_and_schema(
     assert heading_case.heading_changes("## GPU Training \\index{GPU}") == []
     assert heading_case.heading_changes("## GPU Training \\ref{sec-gpu}") == []
     assert heading_case.heading_changes("## Data and GPU {#sec-gpu} <!-- comment -->") == []
+    assert heading_case.heading_changes("## p95 Latency and p50 Tail") == []
+    assert heading_case.heading_changes("## k-Anonymity and k-Center in pJ/MAC") == []
     assert heading_case.heading_changes("## Training on [GPU](guides/(v1)/gpu)") == []
     assert heading_case.heading_changes(
         "## Training on [pytorch](guides/(v1)/gpu)"
@@ -514,7 +516,8 @@ def test_round2_review_regressions_scripts_headline_numbers_prefixes_and_schema(
         "$$\n\\gpu + gpu = 1\n$$\n\n"
         "Index cross-ref\\index{gpu|see{GPU}} in pytorch prose.\n"
         'See <a href="#sec-gpu">pytorch</a> and [guide](guides/(v1)/gpu). Inline <script>const gpu = 1;</script>\n'
-        "Quote `\\begin{tikzpicture}` and single-line \\begin{tikzpicture}\\node{gpu};\\end{tikzpicture} before pytorch.\n\n"
+        "Quote `\\begin{tikzpicture}` and single-line \\begin{tikzpicture}\\node{gpu};\\end{tikzpicture} before pytorch.\n"
+        "Wrapped link [Read](gpu/guide.qmd\n) before pytorch.\n\n"
         "- list item\n\n"
         "        gpu = 1\n\n"
         '::: {#fig-multi\n  fig-cap="A\n  gpu plot"}\nBody.\n:::\n\n'
@@ -536,6 +539,16 @@ def test_round2_review_regressions_scripts_headline_numbers_prefixes_and_schema(
         "Quote `\\begin{tikzpicture}` and single-line \\begin{tikzpicture}\\node{gpu};\\end{tikzpicture} before PyTorch."
         in fixed_multi
     )
+    assert "Wrapped link [Read](gpu/guide.qmd\n) before PyTorch." in fixed_multi
+
+    # Sentence-start check accepts canonical dotted/hyphenated/slashed lowercase-initial terms
+    from binder.topics.prose import sentence_start as ss_mod
+
+    ss_page = Page(
+        "books/vol1/01_intro/01_intro.qmd",
+        "It works. jax.grad returns a function. k-Anonymity and k-Center hold. pJ/MAC and p95 latency drop. nn.Module and torch.compile help.\n",
+    )
+    assert list(ss_mod.find(ss_page)) == []
     assert "        gpu = 1" in fixed_multi
     assert "  gpu plot\"}" in fixed_multi
     assert '![A PyTorch diagram](img.svg){fig-cap="Use {x} gpu."}' in fixed_multi

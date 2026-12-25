@@ -22,7 +22,7 @@ from binder.topics.prose.markdown import paragraph_lines
 ALLOWLIST_FILE = "index_allowlist.yaml"
 TECH_TERMS_FILE = "terms.yaml"
 
-_BREAK = re.compile(r"[.!?][*_]* {1,2}([a-z][\w-]*)")
+_BREAK = re.compile(r"[.!?][*_]* {1,2}([a-z][\w-]*(?:[./][\w-]+)*)")
 _NOT_AN_END = (
     re.compile(
         r"(?:^|[\s(\[])(?:e\.g|i\.e|cf|vs|etc|al|approx|[Ff]ig|[Ee]q|[Ss]ec|[Cc]h|[Nn]o|Dr|Prof"
