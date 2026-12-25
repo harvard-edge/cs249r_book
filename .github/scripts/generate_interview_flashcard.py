@@ -1,3 +1,24 @@
+"""Parse a StaffML contribution issue into a collapsible Markdown flashcard.
+
+Purpose:
+    Extract structured sections (track, difficulty, topic, question, mistake,
+    solution, optional math/equation/link) from a GitHub issue form body and
+    append a formatted ``<details>`` flashcard to the track's ``COMMUNITY.md``.
+
+Called by:
+    - .github/workflows/staffml-auto-pr.yml
+
+Inputs / Env:
+    - ``ISSUE_BODY`` (required env var): raw Markdown body of the GitHub issue
+
+Outputs / Exit codes:
+    - Appends the formatted flashcard to ``staffml/<track>/COMMUNITY.md``
+      (creating the directory and file header if missing; ``data_ops`` maps
+      to ``cloud``)
+    - 0: Flashcard appended successfully
+    - 1: Missing ``ISSUE_BODY`` or missing required issue form fields
+"""
+
 import os
 import re
 import sys
