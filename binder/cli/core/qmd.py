@@ -301,27 +301,38 @@ _LIST_STEP_RE = re.compile(r"^( {0,3})([-*+]|\d+[.)])( +)")
 
 def strip_markdown_containers(
     raw_line: str,
+    *,
+    parent_list_indent: int = 0,
 ) -> tuple[int, int, str, int, list[int]]:
     """Strip CommonMark ``>`` and list markers from *raw_line*.
 
-    Returns ``(q_depth, inner_base_col, stripped, extra_indent, inner_list_indents)``
-    where ``inner_base_col`` and ``inner_list_indents`` are measured relative to the
-    innermost blockquote content column.
+    When *parent_list_indent* > 0 and no new ``>`` marker appears on the line,
+    up to *parent_list_indent* leading spaces belong to the enclosing list item
+    before checking for a nested ``- `` / ``1. `` list marker.
     """
     rest = raw_line.rstrip("\r\n")
     q_depth = 0
     inner_col = 0
     marker_indents: list[int] = []
+    used_parent = False
     while True:
         expanded = rest.expandtabs(4)
         bq = _BQ_STEP_RE.match(expanded)
         if bq is not None:
             q_depth += 1
-            # A new `>` resets inner_col relative to this blockquote level
             inner_col = 0
             marker_indents.clear()
+            used_parent = True
             rest = expanded[len(bq.group(0)) :]
             continue
+        if not used_parent and parent_list_indent > 0:
+            used_parent = True
+            if expanded.startswith(" " * parent_list_indent):
+                candidate = expanded[parent_list_indent:]
+                if _LIST_STEP_RE.match(candidate) is not None:
+                    inner_col += parent_list_indent
+                    rest = candidate
+                    expanded = rest
         lm = _LIST_STEP_RE.match(expanded)
         if lm is not None:
             spaces_after = len(lm.group(3))
@@ -382,8 +393,12 @@ def container_fenced_line_mask(lines: Sequence[str]) -> list[bool]:
                         in_fence = False
                     continue
 
+        q_probe, _, _, _, _ = strip_markdown_containers(raw_line)
+        prior_list_indent = next(
+            (li for qd, li in reversed(list_stack) if qd == q_probe), 0
+        )
         q_depth, inner_col, stripped, extra_indent, marker_indents = strip_markdown_containers(
-            raw_line
+            raw_line, parent_list_indent=prior_list_indent
         )
         list_stack = [(qd, li) for qd, li in list_stack if qd <= q_depth]
         if not marker_indents and stripped:

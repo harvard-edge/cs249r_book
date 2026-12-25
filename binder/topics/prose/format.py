@@ -77,7 +77,7 @@ _NOT_PROSE = (
         r"<[A-Za-z][A-Za-z0-9+.-]*://[^>]+>|<[^>\s]+@[^>\s]+>|\b[A-Za-z][A-Za-z0-9+.-]*://\S+"
     ),
     _HTML_TAG_RE,
-    re.compile(r"(?<![\w:])/(?:[\w.-]+/)+[\w.-]*"),  # absolute filesystem paths (/usr/local/cuda/bin)
+    re.compile(r"(?<![\w:])/(?:[\w.-]+/)+[\w.-]*|\b[\w.-]+(?:/[\w.-]+)+/\w[\w.-]*\.[A-Za-z0-9]{1,6}\b"),
     re.compile(
         rf"\{{(?:[^{{}}\"'\\]|\\.|{_QUOTED_ATTR_STR})*\}}"
         rf"|\{{(?:\s*(?:[#.]|[A-Za-z_][\w-]*=))(?:[^{{}}\"'\\]|\\.|{_QUOTED_ATTR_STR})*(?:{_UNCLOSED_QUOTE_TAIL})?$"
@@ -121,9 +121,13 @@ _LIST_ITEM_RE = re.compile(r"^ *(?:[-*+]|\d+[.)]) +")
 _BULLET_PREFIX_RE = re.compile(r"^(?:[-*+]|\d+[.)])$")
 
 # O(N) single-pass token scanner for O(1) dictionary lookups against terms.yaml.
-# Leading `\` (LaTeX command) and `.` (`.safetensors`) are excluded; trailing `.`
-# is excluded only when followed by an identifier character (e.g. `torch.compile`).
-_WORD_TOKEN = re.compile(r"(?<![\\.\w-])[A-Za-z0-9][A-Za-z0-9-]*(?!(?:\.\w|[\w-]))")
+# Leading `\` (LaTeX command), `.` (`.safetensors`), and internal `snake_case`
+# underscores are excluded while Markdown `_emphasis_` / `__bold__` are matched.
+_WORD_TOKEN = re.compile(
+    r"(?<![\\.A-Za-z0-9-])(?<![A-Za-z0-9]_)(?<![A-Za-z0-9]__)"
+    r"[A-Za-z0-9][A-Za-z0-9-]*"
+    r"(?!(?:\.[A-Za-z0-9]|[A-Za-z0-9-]|_+[A-Za-z0-9]))"
+)
 
 
 class _Rules(NamedTuple):
@@ -236,7 +240,8 @@ def _body_without_code_or_tikz(
     if not lines:
         return
     _, body_start = extract_frontmatter("\n".join(lines))
-    fence_mask = container_fenced_line_mask(lines)
+    body_lines = ["" if idx < body_start - 1 else l for idx, l in enumerate(lines)]
+    fence_mask = container_fenced_line_mask(body_lines)
     masked_lines = _mask_multiline_protected(lines, body_start, fence_mask)
     in_indented_code = False
     in_chunk_cap = False
@@ -315,7 +320,11 @@ def _body_without_code_or_tikz(
                 in_indented_code = False
             prev_q_depth = q_only
             continue
-        q_depth, base_col, _, extra_indent, marker_indents = strip_markdown_containers(line)
+        q_probe, _, _, _, _ = strip_markdown_containers(line)
+        prior_li = next((li for qd, li in reversed(list_stack) if qd == q_probe), 0)
+        q_depth, base_col, _, extra_indent, marker_indents = strip_markdown_containers(
+            line, parent_list_indent=prior_li
+        )
         if q_depth < prev_q_depth:
             in_indented_code = False
         prev_q_depth = q_depth
@@ -335,10 +344,11 @@ def _body_without_code_or_tikz(
                 for qd, li in list_stack
                 if qd < q_depth or indent_cols >= li
             ]
+            # Any 4+-space indented block after a blank line (or 4+ past an active list item) is treated conservatively as code
             active_list_indent = next(
                 (li for qd, li in reversed(list_stack) if qd == q_depth), None
             )
-            code_threshold = (active_list_indent + 4) if active_list_indent is not None else 4
+            code_threshold = min(4, active_list_indent + 4) if active_list_indent is not None else 4
             if indent_cols >= code_threshold and (in_indented_code or prev_blank):
                 in_indented_code = True
                 prev_blank = False

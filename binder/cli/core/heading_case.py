@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Iterable, List, Optional, Tuple
 
 from binder.cli.core.project_config import default_repo_root, resolve_rule_path
-from binder.cli.core.qmd import container_fenced_line_mask
+from binder.cli.core.qmd import container_fenced_line_mask, extract_frontmatter
 from binder.cli.core.rule_files import (
     all_heading_proper_tokens,
     lowercase_initial_terms,
@@ -178,17 +178,18 @@ _LINK_TARGET_PAT = (
     rf"\]\(\s*(?:{_ANGLE_LINK_DEST}|{_BARE_LINK_DEST}){_LINK_TITLE_OPT}\s*\)"
     r"|\]\[[^\]]*\]"
 )
+_NESTED_TEX_BRACES = r"\{(?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*\}"
 _PROTECTED_HEADING_SPAN_RE = re.compile(
-    rf"<!--.*?--!?>|(`+)(?!`).*?(?<!`)\1(?!`)|\$[^$]+\$|{_LINK_TARGET_PAT}|<https?://[^>]+>|<[^>\s]+@[^>\s]+>|</?[A-Za-z][^>\n]*>|https?://\S+|\{{\s*(?:[#.]|[A-Za-z_][\w-]*=)[^}}]*\}}|@[\w:.\-/]+|\[\^[^\]]*\]|\\[A-Za-z]+\{{[^}}]*\}}"
+    rf"<!--.*?--!?>|(`+)(?!`).*?(?<!`)\1(?!`)|\$[^$]+\$|{_LINK_TARGET_PAT}|<https?://[^>]+>|<[^>\s]+@[^>\s]+>|</?[A-Za-z][^>\n]*>|https?://\S+|\{{\s*(?:[#.]|[A-Za-z_][\w-]*=)[^}}]*\}}|\{{\\[A-Za-z]+\b(?:[^{{}}]|\{{[^{{}}]*\}})*\}}|@[\w:.\-/]+|\[\^[^\]]*\]|\\[A-Za-z]+{_NESTED_TEX_BRACES}"
 )
 TOKEN_RE = re.compile(
     r"""
     \x00PROTSPAN\d+\x00
     | (?:[A-Za-z]\.){2,}
-    | (?:[A-Za-zÀ-ÖØ-öø-ɏ\u00b5\u0370-\u03ff_][A-Za-zÀ-ÖØ-öø-ɏ0-9\u00b5\u0370-\u03ff_'’·³²]*
-         (?:[-/\.–][A-Za-zÀ-ÖØ-öø-ɏ0-9\u00b5\u0370-\u03ff_'’·³²]+)*
+    | (?:[A-Za-zÀ-ÖØ-öø-ɏ\u00b5\u0370-\u03ff][A-Za-zÀ-ÖØ-öø-ɏ0-9\u00b5\u0370-\u03ff'’·³²]*
+         (?:(?:_+|[-/\.–])[A-Za-zÀ-ÖØ-öø-ɏ0-9\u00b5\u0370-\u03ff'’·³²]+)*
       )
-    | \d+(?:[-–][A-Za-zÀ-ÖØ-öø-ɏ0-9\u00b5\u0370-\u03ff'_]+)+
+    | \d+(?:[-–][A-Za-zÀ-ÖØ-öø-ɏ0-9\u00b5\u0370-\u03ff']+)+
     | \d+[A-Za-z\u00b5\u0370-\u03ff]*
     | [:—]
     | \s+
@@ -793,7 +794,9 @@ def _capitalize_names(text: str, rules: HeadingRules) -> str:
 
 
 def _strip_ignore(src: str) -> set[int]:
-    """Return line numbers (1-indexed) to skip: CommonMark code fences, HTML comments, YAML front matter."""
+    """Return line numbers (1-indexed) to skip: YAML front matter, CommonMark code fences, HTML comments."""
+    _, body_start = extract_frontmatter(src)
+    skip: set[int] = set(range(1, body_start))
     src_no_html = re.sub(
         r"<!--.*?-->",
         lambda m: "\n" * (m.group(0).count("\n")),
@@ -801,19 +804,9 @@ def _strip_ignore(src: str) -> set[int]:
         flags=re.DOTALL,
     )
     lines = src_no_html.split("\n")
-    fence_mask = container_fenced_line_mask(lines)
-    skip: set[int] = set()
-    in_yaml = False
-    for i, line in enumerate(lines, 1):
-        if i == 1 and line.strip() == "---":
-            in_yaml = True
-            skip.add(i)
-            continue
-        if in_yaml:
-            skip.add(i)
-            if line.strip() == "---":
-                in_yaml = False
-            continue
+    body_lines = ["" if idx < body_start - 1 else l for idx, l in enumerate(lines)]
+    fence_mask = container_fenced_line_mask(body_lines)
+    for i in range(body_start, len(lines) + 1):
         if fence_mask[i - 1]:
             skip.add(i)
     return skip
@@ -826,6 +819,8 @@ def heading_changes(src: str, *, for_apply: bool = False) -> List[Tuple[int, str
     changes: List[Tuple[int, str, str]] = []
     for i, line in enumerate(lines, 1):
         if i in skip:
+            continue
+        if for_apply and "\\index{" in line:
             continue
         m = HEADING_RE.match(line)
         if not m:

@@ -482,7 +482,10 @@ def test_round2_review_regressions_scripts_headline_numbers_prefixes_and_schema(
     assert heading_case.heading_changes("## p95 Latency and p50 Tail") == []
     assert heading_case.heading_changes("## k-Anonymity and k-Center in pJ/MAC") == []
     assert heading_case.heading_changes("## Training on [GPU](guides/(v1)/gpu)") == []
-    assert heading_case.heading_changes("## Using [Examples](<models/gpu examples.md>)") == []
+    assert heading_case.heading_changes("## GPU Transfer \\index{GPU!{PCIe} bandwidth}") == []
+    assert heading_case.heading_changes("### used **GPU** and __cuda__") == [
+        (1, "### used **GPU** and __cuda__", "### Used **GPU** and __CUDA__")
+    ]
     assert heading_case.heading_changes(
         '## Using <span class="gpu">pytorch</span> on <a href="cuda">cuda</a>'
     ) == [
@@ -539,8 +542,9 @@ def test_round2_review_regressions_scripts_headline_numbers_prefixes_and_schema(
 
     # 2b. Inline `<script>`, multi-backtick & multiline code/math spans, nested list code, braced/single-quoted/multiline captions
     inline_script_doc = (
-        "---\ntitle: Demo\n---\n\n"
+        "---\ntitle: |\n  ```\n---\n\n"
         "The `<script>` tag, ``gpu`` span, `title=\"gpu\"` literal, and `multi\ngpu` span load code.\n\n"
+        "Underscore _pytorch_ and __gpu__ vs snake_case gpu_id.\n\n"
         "$$\n\\gpu + gpu = 1\n$$\n\n"
         "Index cross-ref\\index{gpu|see{GPU}} in pytorch prose.\n"
         'See <a href="#sec-gpu">pytorch</a> and [guide](guides/(v1)/gpu). Inline <script>const gpu = 1;</script>\n'
@@ -572,6 +576,13 @@ def test_round2_review_regressions_scripts_headline_numbers_prefixes_and_schema(
         "> - Item\n\n"
         "    gpu = 4\n"
         "    print(gpu)\n\n"
+        "- item\n"
+        "  - example\n\n"
+        "      cuda = 1\n\n"
+        "- item\n"
+        "    - ```python\n"
+        "      cuda = 2\n"
+        "      ```\n\n"
         "A bert-base-based, u-net-based, and t-sne-based pipeline.\n"
         "- list item\n\n"
         "        gpu = 1\n\n"
@@ -603,7 +614,10 @@ def test_round2_review_regressions_scripts_headline_numbers_prefixes_and_schema(
     assert "    ```\ngpu = 1\n- ```\ngpu = 2" in fixed_multi
     assert "  gpu = 3" in fixed_multi
     assert "Top-level PyTorch after unclosed list fence." in fixed_multi
+    assert "Underscore _PyTorch_ and __GPU__ vs snake_case gpu_id." in fixed_multi
     assert "    gpu = 4\n    print(gpu)" in fixed_multi
+    assert "      cuda = 1" in fixed_multi
+    assert "      cuda = 2" in fixed_multi
     assert "A BERT-Base-based, U-Net-based, and t-SNE-based pipeline." in fixed_multi
     assert heading_case.heading_changes("### A bert-base-based and t-sne-based pipeline") == [
         (
