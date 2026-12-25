@@ -3,8 +3,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createWorker,GROQ_URL,SCOPE_POLICY} from '../cloudflare/worker.mjs';
-import {createExplanationRequest} from '../src_reader/transport.mjs';
-import {tryMultipleProvidersStream,callProviderSingle} from '../src_shadow/js/libs/agents/cloudflareAgent.js';
+import {createExplanationRequest} from '../src/reader/transport.mjs';
+import {tryMultipleProvidersStream,callProviderSingle} from '../src/study/js/libs/agents/cloudflareAgent.js';
 const origin='https://constructed-book.invalid';
 const env={ENABLED:'true',ALLOWED_ORIGINS:origin,GROQ_API_KEY:'constructed-credential',AI_RATE_LIMITER:{limit:async()=>({success:true})}};
 const frame='data: '+JSON.stringify({choices:[{delta:{content:'Constructed answer.'},finish_reason:'stop'}]})+'\n\ndata: [DONE]\n\n';

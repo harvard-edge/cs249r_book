@@ -17,35 +17,29 @@ const ar=[.07,.82,.407,.108],br=[.669,.072,.122,.433],cr=[.669,.82,.122,.108],re
 // The step's highlighted regions (outlined, data-mlsys-focus): what the narration names at this endpoint.
 // A reduction term reads one column of staged A and one row of staged B into the resident accumulators.
 function focusOf(s){const ax=ar[0]+s.slab*ar[2]/3,by=br[1]+s.slab*br[3]/3;
- if(s.phase==='start'||s.phase==='released')return[resident];if(s.phase==='A')return[[ax,ar[1],ar[2]/3,ar[3]],aw];if(s.phase==='B')return[[br[0],by,br[2],br[3]/3],bw];
+ if(s.phase==='start')return[resident,cr];if(s.phase==='released')return[resident];if(s.phase==='A')return[[ax,ar[1],ar[2]/3,ar[3]],aw];if(s.phase==='B')return[[br[0],by,br[2],br[3]/3],bw];
  if(s.phase==='mac')return[[aw[0]+(s.term-1)*aw[2]/2,aw[1],aw[2]/2,aw[3]],[bw[0],bw[1]+(s.term-1)*bw[3]/2,bw[2],bw[3]/2],resident];
  if(s.phase==='retire')return[aw,bw];return[resident,cr];}
-// Follow view: the focus regions plus a margin, widened to one fixed aspect so the stage height holds.
-const FOLLOW_PAD=.045,FOLLOW_MIN=.42;
+// Follow view: each step frames the resident accumulators, both staged tiles, and the matrix the step reads.
 function cropOf(s){
- // The write connects opposite corners. Keep the entire C matrix and its source in view.
- if(s.phase==='write'){const h=271.164/254.325;return[0,(1-h)/2,1,h];}
- const f=focusOf(s);
- // Frame the inset through the staged grids, stopping just above A's K label.
- if(f.includes(resident))return[.03,.042,.44,.44*271.164/254.325];
- // A's moving dimension label sits below its highlighted tile at the bottom edge.
- if(s.phase==='A')return[0,.335,.665*254.325/271.164,.665];
- const x0=Math.min(...f.map(r=>r[0]))-FOLLOW_PAD,y0=Math.min(...f.map(r=>r[1]))-FOLLOW_PAD,x1=Math.max(...f.map(r=>r[0]+r[2]))+FOLLOW_PAD,y1=Math.max(...f.map(r=>r[1]+r[3]))+FOLLOW_PAD;
- const side=Math.min(Math.max((x1-x0)*271.164,(y1-y0)*254.325,FOLLOW_MIN*271.164),254.325),w=side/271.164,h=side/254.325;
- const clamp=(lo,len)=>Math.max(0,Math.min(1-len,lo));return[clamp((x0+x1-w)/2,w),clamp((y0+y1-h)/2,h),w,h];}
+ // The first step names both C tiles and the write connects them, so keep the whole drawing.
+ if(s.phase==='start'||s.phase==='write'){const h=271.164/254.325;return[0,(1-h)/2,1,h];}
+ if(s.phase==='A')return[0,.035,.70,.965];
+ if(s.phase==='B')return[.055,.03,.945,.53];
+ return[.03,.042,.44,.44*271.164/254.325];}
 // Compact layout pilot (tall figure). Intro facts: K = 6 in tiles of width 2 gives three K tiles; the
 // inset is labeled Resident C accumulators, the working tiles Staged A/B; the write phase fills C.
 const spec={packetSize:.0175,packetWidth:.055,packetHeight:.026,title:'What stays resident while the K tiles change?',layout:'compact',intro:'Step through three K tiles and watch the Resident C accumulators keep their partial sums while the Staged A and B tiles change, until the completed C tile is written.',scope:'Original A/B/C layout, extended with a resident C-accumulator inset in the unused upper-left space. Toy selected output tile: 2 rows × 2 columns, K=6 split into three K tiles of width 2. Highlight widths are adapted to this declared subproblem; drawing distances are not timing.',guard:'The inset is fast-storage state, not an early write to the original C matrix. Partial sums survive all K tiles and write only after the full reduction. Operand-value and logical-MAC counts describe this toy schedule, not physical HBM traffic, total memory, or achieved speed.',crop:s=>cropOf(s),paint:(s,a)=>{
  a.box(ar,'#f0fbdc','#17242b');a.box(br,'#f4d9d6','#17242b');a.box([.795,.18,.11,.16],'white');a.box([.18,.935,.16,.065],'white');
  const ax=ar[0]+s.slab*ar[2]/3,by=br[1]+s.slab*br[3]/3;
- for(let i=0;i<2;i++)a.cells([ax,ar[1]+i*ar[3]/2,ar[2]/3,ar[3]/2],Array.from({length:2},(_,j)=>A[i][s.slab*2+j]),'#dfffaa',.017);
- for(let k=0;k<2;k++)a.cells([br[0],by+k*br[3]/6,br[2],br[3]/6],Array.from({length:2},(_,j)=>B[s.slab*2+k][j]),'#ebafad',.017);
+ for(let i=0;i<2;i++)a.cells([ax,ar[1]+i*ar[3]/2,ar[2]/3,ar[3]/2],Array.from({length:2},(_,j)=>A[i][s.slab*2+j]),'#dfffaa',.024);
+ for(let k=0;k<2;k++)a.cells([br[0],by+k*br[3]/6,br[2],br[3]/6],Array.from({length:2},(_,j)=>B[s.slab*2+k][j]),'#ebafad',.024);
  a.line([[ax,.95],[ax,.96],[ax+ar[2]/3,.96],[ax+ar[2]/3,.95]],'#17242b',.001);const kLabel=a.tileLabel(ax+ar[2]/6,'K');if(s.phase==='A')a.keep(kLabel);
  a.line([[.669,.519],[.669,.529],[.791,.529],[.791,.519]],'#17242b',.001);a.tileLabel(.73,'N');
  a.text(.25,.075,'Resident C accumulators',.020,'#005f8e');for(let i=0;i<2;i++)a.cells([resident[0],resident[1]+i*resident[3]/2,resident[2],resident[3]/2],s.partial[i].map(v=>s.ledger.residentAccumulator?v:'·'),'#d1f2ff',.022);
  a.text(.25,.35,s.ledger.residentAccumulator?'retained in fast storage':'released after write',.016,'#005f8e');
- a.text(.15,.375,'Staged A'+(s.slab+1),.016);a.text(.35,.375,'Staged B'+(s.slab+1),.016);
- for(let i=0;i<2;i++){a.cells([aw[0],aw[1]+i*aw[3]/2,aw[2],aw[3]/2],Array.from({length:2},(_,j)=>s.ledger.aResident?A[i][s.slab*2+j]:'·'),'#dfffaa',.017);a.cells([bw[0],bw[1]+i*bw[3]/2,bw[2],bw[3]/2],Array.from({length:2},(_,j)=>s.ledger.bResident?B[s.slab*2+i][j]:'·'),'#ebafad',.017);}
+ a.text(.15,.375,'Staged A'+(s.slab+1),.019);a.text(.35,.375,'Staged B'+(s.slab+1),.019);
+ for(let i=0;i<2;i++){a.cells([aw[0],aw[1]+i*aw[3]/2,aw[2],aw[3]/2],Array.from({length:2},(_,j)=>s.ledger.aResident?A[i][s.slab*2+j]:'·'),'#dfffaa',.024);a.cells([bw[0],bw[1]+i*bw[3]/2,bw[2],bw[3]/2],Array.from({length:2},(_,j)=>s.ledger.bResident?B[s.slab*2+i][j]:'·'),'#ebafad',.024);}
 
  a.box(cr,'#d1f2ff','#17242b');for(let i=0;i<2;i++)a.cells([cr[0],cr[1]+i*cr[3]/2,cr[2],cr[3]/2],s.partial[i].map(v=>s.ledger.written?v:'·'),'#d1f2ff',.017);
  focusOf(s).forEach(r=>a.focus(r));

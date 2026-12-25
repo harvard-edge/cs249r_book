@@ -14,7 +14,7 @@ const WHX=HX.map(c=>plate(c-13.31,145.04,26.62,16.05)),WYH=HX.map(c=>plate(c-13.
 // W_hh plates: into h_{t-1} (from the unfold arrow), t-1 -> t, t -> t+1, and leaving h_{t+1}.
 const WHH=[plate(128.84,101.91,21.93,10.96),plate(261.80,99.36,27.03,16.05),plate(397.45,99.36,27.03,16.05),plate(505.96,101.91,21.93,10.96)];
 const INTO=[110.8,227.27,362.92];  // where the horizontal arrow into each hidden node starts
-const WIDE='0 -2 543.78 211',NARROW='170 -2 373.78 211';
+const WIDE='0 -2 543.78 211',NARROW='108 -2 435.78 211';
 const ORANGE='#e67817',ORANGE_DARK='#a34700',BLUE='#006395',GRAY='#5f6b73';
 const SUB=['t−1','t','t+1'],UNI=['ₜ₋₁','ₜ','ₜ₊₁'],H=UNI.map(s=>'h'+s),X=UNI.map(s=>'x'+s);
 const svg=(tag,a={},text)=>{const n=document.createElementNS(NS,tag);for(const[k,v]of Object.entries(a))n.setAttribute(k,v);if(text!=null)n.textContent=text;return n;};
@@ -190,7 +190,7 @@ window.MLSysFigureLessons[NAME]=async(root,{outer,verifiedArtwork})=>{
  function row(name,count,note){const r=html('div','rnn-compare-row');r.dataset.regime=name.toLowerCase();const bar=html('span','rnn-compare-bar');for(let k=0;k<3;k++){const cell=html('span','rnn-compare-cell');cell.dataset.filled=String(k<count);bar.append(cell);}r.append(html('strong','',name),bar,html('span','rnn-compare-note',note));return r;}
 
  const detailReadout=html('p','rnn-detail-readout');
- const player=window.MLSysOriginalPlayer.create({root,outer,layout:'compact',intro:'Compare streaming inference, which keeps 1 hidden state of 128 values across 3 steps, against BPTT training, which retains all 384 values.',title:'Why does training keep every state that inference frees?',
+ const player=window.MLSysOriginalPlayer.create({root,outer,layout:'compact',intro:'Compare streaming inference, which keeps one 128-value hidden state at a time across three steps, against BPTT training, which retains every hidden state until backpropagation.',title:'Why does training keep every state that inference frees?',
   scope:`The figure's three drawn steps are treated as a toy complete sequence (T = ${D.steps_drawn}) entered from an initial state of zeros, with the caption's ${D.hidden_text}-wide hidden state and ${D.input_text}-wide input. Per-step MACs (${D.recurrent_text} recurrent + ${D.input_macs_text} input) come from the chapter's RNNCompute cell in MLSysIM; output projections and backward-pass work are not counted. Counts are hidden states held after each step completes, following the chapter's list h₁ … h_T; inputs and other saved tensors are not counted. During an inference update the old and new state briefly coexist. The ${D.chapter.T_text}-step comparison uses the same MLSysIM scenario. Motion is illustrative and does not encode time.`,
   steps,
   render(i,{stage,details}){

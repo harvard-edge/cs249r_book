@@ -4,7 +4,7 @@ const [left,top,width,height]=svg.getAttribute('viewBox').trim().split(/[\s,]+/)
 if(left!==0||top!==0||![413.442,424.781].includes(width)||height!==108.215)throw Error('Original gradient geometry changed');
 // Only the micro-batch column widens. All subsequent columns move together.
 const shift=width-413.442;
-svg.setAttribute('viewBox',`0 0 ${width} 143`);
+svg.setAttribute('viewBox',`-8 -8 ${width+20} 160`);
 const ns='http://www.w3.org/2000/svg',subs='₀₁₂₃';
 function add(tag,attrs,text){
   const n=document.createElementNS(ns,tag);
@@ -26,7 +26,7 @@ function stamp(x,y,w,h,text,fill,active=false,size=6.3){
   layer.append(g);
   return g;
 }
-const mobile=add('svg',{viewBox:'0 0 300 440',class:'vb-mobile','aria-label':'The same three loss-gradient rows, accumulated once, adapted for a narrow screen'});viewport.append(mobile);
+const mobile=add('svg',{viewBox:'-12 0 324 446',class:'vb-mobile','aria-label':'The same three loss-gradient rows, accumulated once, adapted for a narrow screen'});viewport.append(mobile);
 function mobileDraw(i,live,done,sum){
   mobile.replaceChildren();
   const outline=(active,stroke)=>active?{...highlight,'stroke-width':2.5}:{stroke};
@@ -50,6 +50,7 @@ function mobileDraw(i,live,done,sum){
     add('rect',{'data-mlsys-keep':'',x:20,y:370,width:260,height:50,rx:3,fill:'#e1f4de',...outline(i===7,'#276b35')}),
     add('text',{x:150,y:401,'text-anchor':'middle','font-size':14,fill:'#142832'},i>=7?'θ₁ · updated once':'θ₀ · fixed weights')
   );
+  __syncFocusGuard(mobile);
 }
 const steps=[
   {"label": "Empty accumulator", "description": "Weights start at θ₀ and the persistent gradient accumulator starts at zero. None of the 3 micro-batches have been evaluated yet, and no activations are live.", "menu": "Empty accumulator"},
@@ -89,7 +90,7 @@ function render(i,{stage,details}){steps.forEach((s,j)=>s.description=baseDescri
   stamp(346+shift,50,56,18.7,sum,'#f8d6b2',[2,4,6,8].includes(i));
   // Widen leftward below the artwork, keeping the right edge at the arrow.
   stamp(402+shift-90,128-11,90,22,i>=7?'θ₁ · one update':'θ₀ · fixed','#e1f4de',i===7,10);
-  layer.append(add('path',{d:`M${402.8+shift} 59.4 H${407+shift} V128 H${405+shift}`,fill:'none',stroke:'#64716b','stroke-width':.8}),add('path',{d:`M${402.4+shift} 128 l4 -2.2 v4.4 z`,fill:'#64716b'}));mobileDraw(i,live,done,sum);root.dataset.endpoint=String(i);root.dataset.activations=String(live);root.dataset.contributions=String(n);root.dataset.updates=String(i>=7?1:0);status.textContent=`Saved activations: ${live?'A'+subs[live]+' allocated; released after backward':'none retained'} · persistent accumulator: ${sum} · weights: ${i>=7?'θ₁; one optimizer update':'θ₀; no optimizer update'}`;}
+  layer.append(add('path',{d:`M${402.8+shift} 59.4 H${407+shift} V128 H${405+shift}`,fill:'none',stroke:'#64716b','stroke-width':.8}),add('path',{d:`M${402.4+shift} 128 l4 -2.2 v4.4 z`,fill:'#64716b'}));__syncFocusGuard(svg);mobileDraw(i,live,done,sum);root.dataset.endpoint=String(i);root.dataset.activations=String(live);root.dataset.contributions=String(n);root.dataset.updates=String(i>=7?1:0);status.textContent=`Saved activations: ${live?'A'+subs[live]+' allocated; released after backward':'none retained'} · persistent accumulator: ${sum} · weights: ${i>=7?'θ₁; one optimizer update':'θ₀; no optimizer update'}`;}
 const __syncFocusGuard=s=>{const b=(s.getAttribute('viewBox')||'').trim().split(/[\s,]+/).map(Number);if(b.length!==4||!b[2]||!b[3])return;let g=s.querySelector(':scope>[data-mlsys-focus-guard]');if(!g){g=document.createElementNS('http://www.w3.org/2000/svg','path');g.setAttribute('fill','none');g.setAttribute('stroke','none');g.setAttribute('data-mlsys-focus','');g.setAttribute('data-mlsys-focus-guard','');s.append(g);}g.setAttribute('d',`M${(b[0]+b[2]*.1).toFixed(2)},${(b[1]+b[3]*.1).toFixed(2)}h${(b[2]*.8).toFixed(2)}v${(b[3]*.8).toFixed(2)}h-${(b[2]*.8).toFixed(2)}z`);};[...viewport.querySelectorAll('svg')].forEach(__syncFocusGuard);const player=window.MLSysOriginalPlayer.create({root,outer,layout:'compact',intro:'Step through 3 equal-sized micro-batches in sequence at fixed weights θ₀ to accumulate g₁ + g₂ + g₃ in one buffer while keeping only 1 micro-batch of activations live.',title:'What survives between micro-batches?',scope:"The objective averages over examples. L₁, L₂, and L₃ each equal one third of the corresponding micro-batch’s mean loss. The micro-batches have equal size, so these losses sum to the effective batch mean loss. The example assumes each example’s computation is independent of its batch companions. No parameter update between micro-batches. Saved-activation labels indicate schematic storage, not a complete memory budget.",steps,render,transition:({to,onFrame})=>{pending(to);if(to===8)return;const row=to<=6?Math.ceil(to/2):3,y=29+(row-1)*30.3;const forward=to%2===1&&to<=5,a=to===7?[374+shift,58]:forward?[42+shift/2,y]:[263+shift,y],b=to===7?[374+shift,127]:forward?[125+shift,y]:[374+shift,58];const token=add('g',{});token.append(add('rect',{x:-18,y:-7,width:36,height:14,rx:2,fill:forward?'#d3f2fc':'#f8d6b2',stroke:'#875000','stroke-width':.6}),add('text',{'text-anchor':'middle','dominant-baseline':'middle','font-size':5,fill:'#142832'},to===7?'optimizer':forward?'activations':`add g${subs[row]}`));layer.append(token);const mt=add('circle',{r:7,fill:'#b66016',stroke:'#4d3300'});mobile.append(mt);const ma=to===7?[150,345]:forward?[25,47+(row-1)*78]:[222,47+(row-1)*78],mb=to===7?[150,390]:forward?[115,47+(row-1)*78]:[150,310];onFrame(p=>{token.setAttribute('transform',`translate(${a[0]+(b[0]-a[0])*p} ${a[1]+(b[1]-a[1])*p})`);mt.setAttribute('cx',ma[0]+(mb[0]-ma[0])*p);mt.setAttribute('cy',ma[1]+(mb[1]-ma[1])*p);});}});
 shortenMenu();
 return player;

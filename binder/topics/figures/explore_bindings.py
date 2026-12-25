@@ -21,8 +21,10 @@ from typing import Any, Iterator, Mapping, Sequence
 from binder.cli.core.explore_figures import (
     apply_implementations,
     enrollment_attributes,
+    figure_svg_paths,
     normalized_source,
     sha1,
+    structural_svg,
 )
 from binder.topics.check import Check, Finding, Page
 
@@ -80,6 +82,26 @@ def _stale_plot(key: str, entry: Mapping[str, Any]) -> Iterator[str]:
         yield f"{key} has a stored plot that differs from figure-registry.json"
 
 
+# 2026-12-25: verify direct chapter SVGs against art_structural_sha1 / art_sha1
+# so direct SVG edits without figure-registry recompilation cannot silently fail verifyArtwork().
+def _stale_svg(page: Page, key: str, entry: Mapping[str, Any]) -> Iterator[str]:
+    """Yield a problem with a direct chapter SVG file that a player draws on."""
+    if entry.get("art_kind") != "svg":
+        return
+    paths = figure_svg_paths(page.text, entry["figure_id"])
+    if not paths:
+        return
+    chapter_dir = (BOOKS.parent / entry["source"]).parent
+    expected = entry.get("art_structural_sha1") or entry["art_sha1"]
+    for rel in paths:
+        svg_file = (chapter_dir / rel).resolve()
+        if not svg_file.is_file():
+            yield f"{key} has no chapter SVG at {rel}"
+            continue
+        if structural_svg(svg_file.read_bytes()) != expected:
+            yield f"{key} has a chapter SVG ({rel}) that differs from figure-registry.json"
+
+
 def find_across(pages: Sequence[Page]) -> Iterator[tuple[Page, Finding]]:
     """Report interactive figures whose chapter or player changed after their review."""
     by_file = {page.file.resolve(): page for page in pages}
@@ -105,6 +127,8 @@ def find_across(pages: Sequence[Page]) -> Iterator[tuple[Page, Finding]]:
             for message in _stale(page, digests[page.path], key, registry[key], rebuilt[key]):
                 yield page, _finding(message)
             for message in _stale_plot(key, registry[key]):
+                yield page, _finding(message)
+            for message in _stale_svg(page, key, registry[key]):
                 yield page, _finding(message)
         except ValueError as exc:  # the figure is gone from the chapter, or is there twice
             yield page, _finding(str(exc))

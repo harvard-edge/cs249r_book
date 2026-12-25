@@ -352,7 +352,7 @@ Because incident pressure rarely leaves time to solve the full iron law, quantit
 *   **High accelerator utilization (> 95 percent)**: Treat this as machine bound only if compute units are busy and memory bandwidth is not saturated. If memory bandwidth is saturated, the bottleneck is still on the Data/Machine boundary.
 *   **Batch size of one**: Treat this as a warning that launch or dispatch overhead may dominate; confirm with traces before labeling the algorithm itself the bottleneck.
 *   **Low arithmetic intensity (below ridge point)**: The workload is likely bandwidth-bound (Data/Machine boundary). The precise boundary is $\PeakRate/\Bandwidth$ and depends on hardware and precision.
-*   **Development-production mismatch**: Treat data drift as one hypothesis alongside configuration, load, dependency, and runtime differences.
+*   **Development-production mismatch**: Check for training-serving skew (divergent preprocessing logic or fitted state between training and serving) using request-keyed parity tests before assuming external data drift, and treat both alongside configuration, load, dependency, and runtime differences.
 
 Common industry labels cross these axes because each bottleneck spans more than one component. Bandwidth-bound execution sits on the Data/Machine boundary because both bytes moved and available bandwidth matter, whereas compute-bound execution couples Algorithm work with Machine throughput and overhead-bound execution may reflect algorithmic serial depth, runtime dispatch, synchronization, or queueing. A screened candidate becomes a diagnosis only when a measurement confirms it.
 
@@ -584,12 +584,12 @@ A team moves ResNet-50 training from an A100 to an H100 and sees little change i
 # │ How:     Registry runtime overheads and H100 bandwidth and peak; scenario
 # │          kernel count, lookup count, embedding width, MLP size, candidates.
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim import Hardware, Ops, BYTES_FP32, KB
+from mlsysim import Hardware, Ops, BYTES_FP16, KB, MB
 from mlsysim.core.units import flop, millisecond, microsecond, nanosecond
-from mlsysim.fmt import check, fmt_count, fmt_memory, fmt_time
+from mlsysim.fmt import check, fmt_count, fmt_memory, fmt_multiple, fmt_time
 
 class DamLatencyCliff:
-    """Overhead vs. bytes vs. FLOPs for one batch-one DLRM call on the H100."""
+    """Overhead vs. idealized byte and FLOP floors for one batch-one DLRM call on the H100."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     h100 = Hardware.Cloud.H100
@@ -605,17 +605,25 @@ class DamLatencyCliff:
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     peak = h100.compute.precision_flops["fp16_dense"]
     call_overhead = (kernels * per_kernel).to(millisecond)
-    emb_bytes = (lookups * emb_dim * BYTES_FP32).to(KB)
-    data_time = (emb_bytes / h100.memory.bandwidth).to(nanosecond)
-    mlp_flops = 2 * mlp_layers * mlp_width * mlp_width * flop
+    emb_bytes = (lookups * emb_dim * BYTES_FP16).to(KB)
+    mlp_params = mlp_layers * mlp_width * mlp_width
+    mlp_weight_bytes = (mlp_params * BYTES_FP16).to(MB)
+    emb_time = (emb_bytes / h100.memory.bandwidth).to(nanosecond)
+    mlp_weight_time = (mlp_weight_bytes / h100.memory.bandwidth).to(nanosecond)
+    data_time = emb_time + mlp_weight_time
+    mlp_flops = 2 * mlp_params * flop
     compute_time = (mlp_flops / peak).to(nanosecond)
     overhead_ratio = (call_overhead / (data_time + compute_time)).to("").magnitude
     serial = (candidates * (call_overhead + data_time + compute_time)).to(millisecond)
-    batched = (call_overhead + candidates * (data_time + compute_time)).to(millisecond)
+    # In batched mode, MLP weights are read once per call while embeddings and MLP FLOPs scale with candidates.
+    batched = (call_overhead + mlp_weight_time + candidates * (emb_time + compute_time)).to(millisecond)
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(call_overhead.magnitude - 0.6) < 1e-9, f"Prose says each call pays 0.6 ms of overhead, got {call_overhead}.")
-    check(overhead_ratio > 1e4, f"Prose says overhead exceeds bytes plus FLOPs by four orders of magnitude, got {overhead_ratio:.0f}.")
+    check(
+        900 < overhead_ratio < 1_000,
+        f"Prose says overhead exceeds idealized throughput floors by roughly three orders of magnitude (~940x), got {overhead_ratio:.1f}.",
+    )
     check(119 < serial.magnitude < 121, f"Prose says serial scoring takes about 120 ms, got {serial}.")
     check(serial > budget > batched, "Prose says serial scoring misses the budget and batched scoring meets it.")
     check(0.55 < batched.magnitude < 0.65, f"Prose says batched scoring takes about 0.6 ms, got {batched}.")
@@ -626,15 +634,17 @@ class DamLatencyCliff:
     kernels_str = fmt_count(kernels, precision=0)
     call_overhead_ms_str = fmt_time(call_overhead, unit="millisecond", precision=1)
     emb_kb_str = fmt_memory(emb_bytes, unit=KB, precision=1)
+    mlp_weight_mb_str = fmt_memory(mlp_weight_bytes, unit=MB, precision=1)
     data_time_ns_str = fmt_time(data_time, unit="nanosecond", precision=1)
     compute_time_ns_str = fmt_time(compute_time, unit="nanosecond", precision=1)
+    overhead_ratio_mult_str = fmt_multiple(round(overhead_ratio, -1), precision=0, commas=False)
     candidates_str = fmt_count(candidates, precision=0)
     serial_ms_str = fmt_time(round(serial.magnitude) * millisecond, unit="millisecond", precision=0)
     batched_ms_str = fmt_time(batched, unit="millisecond", precision=1)
     budget_ms_str = fmt_time(budget, unit="millisecond", precision=0)
 ```
 
-A recommendation service on an H100 must rank `{python} DamLatencyCliff.candidates_str` candidate items per request within a `{python} DamLatencyCliff.budget_ms_str` p99 budget. It misses badly while accelerator utilization stays low, because the serving code scores each candidate with its own DLRM call at batch one. Screening flags the batch size, and a trace confirms an overhead-bound regime. Each call issues about `{python} DamLatencyCliff.kernels_str` kernels at about `{python} DamLatencyCliff.per_kernel_us_str` of dispatch and launch apiece, costing `{python} DamLatencyCliff.call_overhead_ms_str` in total per call. By contrast, reading `{python} DamLatencyCliff.emb_kb_str` of embeddings takes only about `{python} DamLatencyCliff.data_time_ns_str` at high-bandwidth memory (HBM) bandwidth, and the multilayer perceptron (MLP) needs only about `{python} DamLatencyCliff.compute_time_ns_str` of arithmetic. Because the $\Latency$ term exceeds the other two by more than four orders of magnitude, scoring candidates one at a time multiplies that fixed tax to about `{python} DamLatencyCliff.serial_ms_str`. A faster accelerator or wider memory bus would shrink only the nanosecond terms. Instead, batching all candidates into one call pays the overhead once to bring the model execution time for a request to about `{python} DamLatencyCliff.batched_ms_str`, while capturing the call as a graph shortens what remains. The scenario assumes embedding tables small enough to sit in HBM. The book's DLRM lighthouse holds more embedding bytes than one H100's memory, which makes it capacity-bound before any time term applies, so once lookups spill to host memory or to other devices the measurements must be repeated. @Sec-model-serving-batching-helps-f1dc develops why batching amortizes this fixed cost, and @sec-model-serving-batching-tax shows where the latency budget stops it.
+A recommendation service on an H100 must rank `{python} DamLatencyCliff.candidates_str` candidate items per request within a `{python} DamLatencyCliff.budget_ms_str` p99 budget. It misses badly while accelerator utilization stays low, because the serving code scores each candidate with its own DLRM call at batch one. Screening flags the batch size, and a trace confirms an overhead-bound regime. Each call issues about `{python} DamLatencyCliff.kernels_str` kernels at about `{python} DamLatencyCliff.per_kernel_us_str` of dispatch and launch apiece, costing `{python} DamLatencyCliff.call_overhead_ms_str` in total per call. By contrast, at idealized peak throughput in FP16, streaming `{python} DamLatencyCliff.emb_kb_str` of embeddings together with `{python} DamLatencyCliff.mlp_weight_mb_str` of four-layer multilayer perceptron (MLP) weights yields a high-bandwidth memory (HBM) throughput floor of only about `{python} DamLatencyCliff.data_time_ns_str`, and the MLP arithmetic has a peak-FLOP/s floor of about `{python} DamLatencyCliff.compute_time_ns_str` (idealized lower bounds rather than actual single-kernel wall-clock durations). Because the $\Latency$ term exceeds those combined throughput floors by roughly three orders of magnitude (about `{python} DamLatencyCliff.overhead_ratio_mult_str`), scoring candidates one at a time multiplies that fixed tax to about `{python} DamLatencyCliff.serial_ms_str`. A faster accelerator or wider memory bus would shrink only the nanosecond throughput floors. Instead, batching all candidates into one call pays the dispatch overhead and reads the MLP weights once to bring the modeled execution time for a request to about `{python} DamLatencyCliff.batched_ms_str`, while capturing the call as a graph shortens what remains. The scenario assumes embedding tables small enough to sit in HBM. The book's DLRM lighthouse holds more embedding bytes than one H100's memory, which makes it capacity-bound before any time term applies, so once lookups spill to host memory or to other devices the measurements must be repeated. @Sec-model-serving-batching-helps-f1dc develops why batching amortizes this fixed cost, and @sec-model-serving-batching-tax shows where the latency budget stops it.
 
 ### Case 3: The compute wall (Machine) {#sec-appdx-dam-taxonomy-case-3-compute-wall-machine-3a0a}
 

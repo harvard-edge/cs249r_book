@@ -10,7 +10,7 @@ per-step ledger, asserts the endpoints, and checks that the constant embedded
 in the browser module matches.
 
 Run from the repository root:
-  python3 books/_extensions/mlsysbook-ext/figure-explore/benchmark-coordinated-omission.calc.py
+  python3 books/_extensions/mlsysbook-ext/figure-explore/players/vol1/benchmark-coordinated-omission.calc.py
 """
 import argparse
 import json
@@ -26,6 +26,7 @@ BP_PER_CM = 72 / 2.54  # TikZ cm -> PostScript points in the dvisvgm output
 
 p = argparse.ArgumentParser()
 p.add_argument('--art-index', default='/tmp/figures-animation-art-current/index.json')
+p.add_argument('--check', action='store_true', help='accepted for parity with sibling calcs; the embedded D is always checked')
 args = p.parse_args()
 
 # ---- LOAD: the figure's TikZ block, verbatim from the chapter ----
@@ -44,9 +45,9 @@ assert axis == [2.9, 12.8], axis
 # ---- LOAD: the verified artwork's transform and per-interval arrowheads ----
 art = json.load(open(args.art_index))[KEY]
 svg = Path(art['asset']).read_text()
-assert art['asset_sha1'] == 'cd6012765d36af7e26a203c202d6ba3e5a00dd28', art['asset_sha1']
-assert 'viewBox="0 0 362.984 186.224"' in svg
-scale, ox, oy = map(float, re.search(r'matrix\(([\d.]+), 0, 0, -[\d.]+, ([\d.]+), ([\d.]+)\)', svg).groups())
+assert art['asset_sha1'] == 'dbd04dd8f77293c8c6dbc97424b73fa2f44d78e2', art['asset_sha1']
+assert 'viewBox="0 0 361.827 186.224"' in svg
+scale, ox, oy = map(float, re.search(r'matrix\(([\d.]+), 0, 0, -[\d.]+, ([-\d.]+), ([-\d.]+)\)', svg).groups())
 body = svg[svg.index('</defs>'):]
 greens = [m.group(0) for m in re.finditer(r'<path[^>]*>', body) if '56.077576%' in m.group(0)]
 heads = [float(re.search(r'matrix\([^,]+, 0, 0, [^,]+, ([\d.]+),', g).group(1)) for g in greens[2:18:3]]
@@ -107,9 +108,9 @@ D = {
     'pause': pause, 'axis': axis, 'scale': scale, 'ox': ox, 'oy': oy, 'cursors': cursors,
     'intervals': [{k: iv[k] for k in ['policy', 'arrival', 'response', 'x0', 'x1', 'sy', 'head']} for iv in intervals],
 }
-module = HERE / f'{NAME}.js'
-if module.exists():
-    actual = json.loads(re.search(r'const D=(\{.*?\});\n', module.read_text()).group(1))
-    assert actual == D, 'module constant D is stale; paste the "D" printed below'
+module = HERE / 'benchmark-coordinated-omission.js'
+assert module.is_file(), f'missing browser module: {module}'
+actual = json.loads(re.search(r'const D=(\{.*?\});\n', module.read_text()).group(1))
+assert actual == D, 'module constant D is stale; paste the "D" printed below'
 print(json.dumps({'units': 'TikZ cm on the schematic time axis; counts of drawn intervals, not measurements',
                   'D': D, 'ledgers': ledgers, 'expected_final': final}, separators=(',', ':')))

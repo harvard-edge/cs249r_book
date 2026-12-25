@@ -1578,6 +1578,14 @@ class TestAuditRepairs:
         assert fmt_unit(Q_(1, "GB")) == "GB"
         assert isinstance(fmt_unit(Q_(1, "GB")), MarkdownStr)
 
+    def test_fmt_unit_normalizes_currency_units(self):
+        from mlsysim.core.units import Q_
+
+        assert fmt_unit(Q_(100, "USD")) == "USD"
+        assert fmt_unit(Q_(0.12, "USD/kWh")) == "USD/kWh"
+        assert fmt_unit(Q_(3.0, "USD/hour")) == "USD/h"
+        assert fmt_unit(Q_(0.09, "USD/GB")) == "USD/GB"
+
     # --- Finding 4: fmt_pp singular grammar on negatives -------------------
 
     def test_fmt_pp_negative_one_is_singular(self):

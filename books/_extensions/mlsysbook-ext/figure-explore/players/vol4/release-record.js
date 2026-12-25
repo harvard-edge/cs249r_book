@@ -102,14 +102,21 @@ window.MLSysFigureLessons["original-v4-16-release-record"]=async(root,context)=>
   tok.setAttribute('cx',x);tok.setAttribute('cy',y);tok.setAttribute('fill',current.color);
   verdict.style.setProperty('fill',current.color,'important');
   verdict.textContent=moving?'Checking case…':`Result: ${current.result}`;
-  readout.textContent=moving?current.description:`${current.description} Gate result: ${current.result}.`;
+  const predicates=[
+   'Case: UNCOND · Auth: PASS · Premises: PASS · COND cover: N/A',
+   'Case: COND · Auth: PASS · Premises: PASS · COND cover: COVERED',
+   'Case: UNCOND/COND · Auth: FAIL · Premises: UNTESTED · COND cover: N/A',
+   'Case: UNCOND · Auth: PASS · Premises: STALE · COND cover: NONE',
+   'Case: COND · Auth: PASS · Premises: STALE · COND cover: COVERED'
+  ];
+  readout.textContent=moving?`${predicates[index]} · Checking gate…`:`${predicates[index]} → Gate result: ${current.result} · Permit: ${current.result==='REFUSE'?'OFF':'ON'}.`;
   root.dataset.values=JSON.stringify({step:index,gate_result:moving?'pending':current.result});
  }
 
  const controller=window.MLSysOriginalPlayer.create({
   root,outer:context.outer,layout:'compact',
   title:"When can stale calibration still reach COND instead of REFUSE?",
-  intro:"The diagram shows how the gate checks cases signed UNCOND or COND. It omits the path for a case signed REFUSE, which always keeps the permit off.",
+  intro:"Step through signed UNCOND and COND cases across authentication, physical premises, and restricted coverage to see when the fail-closed gate grants permission or outputs REFUSE.",
   scope:"Examples from the fail-closed release gate: Signed release case, key/image/fault-record authentication, physical standing check (calibration, brakes, envelope, age), and separate restricted COND coverage.",
   steps:cases,
   render(i,{stage,details}){if(!canvas.isConnected)stage.append(canvas);if(details&&!readout.isConnected)details.append(readout,invariant);root.dataset.sceneStep=String(i);paint(i);},

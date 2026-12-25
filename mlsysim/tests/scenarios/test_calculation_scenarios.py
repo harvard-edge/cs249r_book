@@ -255,8 +255,8 @@ def test_clinic_upload_and_cloud_versus_edge():
 def test_probe_and_allocation_axes():
     assert (Scenarios.ProbeVsGeneratedExplanation.result) is not None
     a = Scenarios.OutputCeilingThreeAllocations.result
-    assert (a.depth_input, a.breadth_input, a.feedback_input) == (4096, 16384, 16380)
-    assert (a.depth_output, a.breadth_output, a.feedback_output) == (4096, 4096, 3072)
+    assert (a.depth_input, a.breadth_input, a.feedback_input) == (4096, 16384, 24568)
+    assert (a.depth_output, a.breadth_output, a.feedback_output) == (4096, 4096, 4096)
     assert a.breadth_premium == 12288 and a.grown_premium == 98304
 
 def test_pools_estimator_and_coverage():
@@ -275,7 +275,7 @@ def test_revision_tree_beam_policies_and_run_cost():
     assert (Scenarios.StepCheckedSearchTree.result) is not None
     b = Scenarios.FlatVsBeamSearch.result
     assert b.frontier_counts == [3, 9, 12, 12] and (b.flat_waves, b.beam_waves) == (2, 7)
-    assert (b.beam_output_tokens, b.beam_prompt_tokens, b.scorer_tokens) == (4608, 156288, 13440)
+    assert (b.beam_output_tokens, b.beam_prompt_tokens, b.scorer_tokens) == (4608, 156288, 160896)
     d = Scenarios.DeadlineBoundRepairPolicies.result
     assert d.rounds == 2
 
@@ -544,7 +544,7 @@ def test_twenty_four_megabyte_log_observation():
 
 def test_model_polling_intervals():
     r = Scenarios.ModelPollingEveryFiveSeconds.result
-    assert r.polls == 59 and r.input_tokens == 1933312 and (r.output_tokens == 2360)
+    assert r.polls == 60 and r.input_tokens == 1966080 and (r.output_tokens == 2400)
 
 def test_fifty_tool_catalog_six_selected():
     r = Scenarios.FiftyToolCatalogSixSelected.result
@@ -1776,12 +1776,12 @@ def test_dev_review_wave1_upstream_fixes():
     assert bw.gain == pytest.approx(16.75)
     assert bw.speedup == pytest.approx(1.0 / (0.20 + 0.80 / 16.75))
 
-    # V2-12-F2: OwnVsRentDgxH100Node uses rack IT power / 4 (no double-counted cooling)
+    # V2-12-F2: OwnVsRentDgxH100Node uses rack IT power / 4 (10.2 kW/node, matching DGX H100 max_power)
     own = Scenarios.OwnVsRentDgxH100Node
     expected_it_node = Systems.Racks.DGX_H100_4Node.it_power / Systems.Racks.DGX_H100_4Node.nodes_per_rack
     assert own.power.m_as("kW") == pytest.approx(expected_it_node.m_as("kW"))
-    assert own.owned_cost_per_year.m_as("USD") == pytest.approx(4155.04, abs=1.0)
-    assert own.breakeven_utilization == pytest.approx(0.4240, abs=1e-3)
+    assert own.owned_cost_per_year.m_as("USD") == pytest.approx(5504.08, abs=1.0)
+    assert own.breakeven_utilization == pytest.approx(0.4267, abs=1e-3)
 
     # V2-06-F1: DataParallelScaleOutModel uses hierarchical M-node inter-node ring (2*(M-1)/M = 1.5)
     dp4 = Scenarios.Gpt2DataParallelFourNodes10GbE.result

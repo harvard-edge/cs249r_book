@@ -2,7 +2,7 @@
 number-offset: [4]
 concepts: nn_computation_concepts.yml
 engine: jupyter
-notation-local: [\AllOnesVector, \BatchLabelComponent, \BatchLabelMatrix, \BatchPredictedProbability, \ChainRuleInput, \ChainRuleIntermediate, \ChainRuleOutput, \CorrectClassIndex, \CorrectClassLogit, \CorrectClassProbability, \CurrentLayerWidth, \CurrentModelParameters, \ExampleIndex, \FinalLayerWidth, \HiddenUnitOutput, \InputFeatureIndex, \MacAccumulator, \ManualReviewCost, \ManualReviewFraction, \MaximumLogit, \MisclassifiedFraction, \NetworkFunction, \NetworkOutput, \NeuronActivation, \NeuronConnectionWeight, \NeuronIndex, \PenultimateLayerWidth, \PreviousLayerWidth, \TrueLabelComponent, \UpdatedModelParameters, \WeightPenaltyStrength]
+notation-local: [\ActivationMatrix, \AllOnesVector, \BatchLabelComponent, \BatchLabelMatrix, \BatchPredictedProbability, \ChainRuleInput, \ChainRuleIntermediate, \ChainRuleOutput, \ClassCount, \ClassIndex, \CorrectClassIndex, \CorrectClassLogit, \CorrectClassProbability, \CurrentLayerWidth, \CurrentModelParameters, \ExampleIndex, \FinalLayerWidth, \HiddenUnitOutput, \InputFeatureIndex, \LayerInputComponent, \LayerWeightEntry, \LayerWidth, \MacAccumulator, \ManualReviewCost, \ManualReviewFraction, \MaximumLogit, \MisclassifiedFraction, \NetworkFunction, \NetworkOutput, \NeuronActivation, \NeuronConnectionWeight, \NeuronIndex, \PenultimateLayerWidth, \PredictedOutputComponent, \PreviousLayerWidth, \SquareGemmDimension, \TrueLabelComponent, \UpdatedModelParameters, \WeightPenaltyStrength]
 ---
 
 # Neural Computation {#sec-neural-computation}
@@ -195,7 +195,7 @@ class MNISTInference:
     )
 ```
 
-A neural network turns an input into a prediction with arithmetic instead of rules. A conventional program that recognizes a handwritten digit might test pixel thresholds and stroke patterns with roughly a hundred rule checks, or extract handcrafted shape features such as histogram of oriented gradients (HOG) in several thousand structured operations, taken as 8,000 in the comparisons of this chapter. In both cases a person decides what to look for. A neural network instead multiplies the pixel values by numbers called weights, adds the products, and learns from labeled examples what those weights should be (@sec-introduction-ai-paradigm-evolution-ae2b; @sec-introduction-datacentric-paradigm-shift-4eca).
+A neural network turns an input into a prediction with arithmetic instead of rules. A conventional program that recognizes a handwritten digit might test pixel thresholds and stroke patterns with roughly a hundred rule checks, or extract handcrafted shape features such as histogram of oriented gradients (HOG) in several thousand structured operations. In both cases a person decides what to look for. A neural network instead multiplies the pixel values by numbers called weights, adds the products, and learns from labeled examples what those weights should be (@sec-introduction-ai-paradigm-evolution-ae2b; @sec-introduction-datacentric-paradigm-shift-4eca).
 
 The arithmetic is built from one small step. Each unit of the network multiplies every input it receives by a weight, adds the products together with a learned constant called a bias, and usually passes the sum through a simple nonlinear function. Multiplying one weight by one input value and adding the product to a running sum is called a multiply-accumulate (MAC), and almost all of the work in the networks studied here consists of this operation. Units that work side by side on the same inputs form a layer, and each layer computes new features from the outputs of the layer before.
 
@@ -215,15 +215,15 @@ Two of those stages leave per-parameter values behind. The backward pass produce
 
 The iron law of ML systems (principle \ref{pri-iron-law}) charges each stage for the bytes it moves, the operations it performs, and its fixed overhead, and @tbl-nn-computation-stage-costs shows how differently the five stages spend those terms. The loss costs almost nothing, yet it is the only signal training receives; the update does little arithmetic but touches every parameter; the backward pass cannot run without the activations (the intermediate values each layer produces) that the forward pass left behind. Training repeats the first four stages for each batch, a group of examples processed together, while serving repeats only the first. That asymmetry produces the chapter's central result, the gap between what training and inference must hold in memory.
 
-| **Stage**         | **Work**                                                                            | **Data moved**                                                                 | **State left behind**                     | **Usually dominant cost**                   |
-|:------------------|:------------------------------------------------------------------------------------|:-------------------------------------------------------------------------------|:------------------------------------------|:--------------------------------------------|
-| **Forward pass**  | One MAC per weight per example (`{python} MNISTInference.total_macs_str` per digit) | Every weight read; each layer's activations written and read                   | Activations, kept until the backward pass | Bytes at small batch, operations at large   |
-| **Loss**          | A few operations per class                                                          | `{python} MNISTInference.classes_initial_str` scores and one label per example | One number per batch                      | Negligible                                  |
-| **Backward pass** | Up to twice the forward pass                                                        | Weights and saved activations read; gradients written                          | Gradients                                 | Operations or bytes, as in the forward pass |
-| **Update**        | A few operations per parameter                                                      | Every weight and optimizer value read and written; every gradient read         | Optimizer state                           | Bytes                                       |
-| **Serving**       | The forward pass alone                                                              | Weights plus two short-lived activation buffers                                | Nothing beyond the weights                | Bytes and fixed overhead at small batch     |
+| **Stage**         | **Work**                                                                            | **Data moved**                                                                       | **Peak state held**                                       | **Usually dominant cost**                   |
+|:------------------|:------------------------------------------------------------------------------------|:-------------------------------------------------------------------------------------|:----------------------------------------------------------|:--------------------------------------------|
+| **Forward pass**  | One MAC per weight per example (`{python} MNISTInference.total_macs_str` per digit) | Every weight read; each layer's activations written and read                         | Activations, kept until the backward pass                 | Bytes at small batch, operations at large   |
+| **Loss**          | A few operations per class                                                          | `{python} MNISTInference.classes_initial_str` scores and one label per example       | One number per batch                                      | Negligible                                  |
+| **Backward pass** | Up to twice the forward pass                                                        | Weights and saved activations read; gradients written                                | Gradients                                                 | Operations or bytes, as in the forward pass |
+| **Update**        | A few operations per parameter                                                      | Every weight and optimizer value read and written; every gradient read               | Optimizer state                                           | Bytes                                       |
+| **Serving**       | The forward pass alone                                                              | Every weight read; each layer's activations written and read, unless cached or fused | Weights resident; peak two short-lived activation buffers | Bytes and fixed overhead at small batch     |
 
-: **Where Each Stage Spends Its Budget**: Work, data movement, and retained state for the five stages in the life of a model, for the running `{python} MNISTInference.arch_dash_str` network. Training repeats the first four stages for every batch, while serving runs only the forward pass. Later sections derive each row, and the summary returns to the table. {#tbl-nn-computation-stage-costs tbl-colwidths="[14,24,24,19,19]"}
+: **Where Each Stage Spends Its Budget**: Work, data movement, and peak state held for the five stages in the life of a model, for the running `{python} MNISTInference.arch_dash_str` network. Training repeats the first four stages for every batch, while serving runs only the forward pass. Later sections derive each row, and the summary returns to the table. {#tbl-nn-computation-stage-costs tbl-colwidths="[14,24,24,19,19]"}
 
 The chapter traces that work across the five stages of @tbl-nn-computation-stage-costs. @Sec-neural-computation-neural-network-fundamentals-07e4 builds a network from single neurons to connected layers. @Sec-neural-computation-learning-process-0b83 derives the batched forward pass, the loss, the backward pass, the optimizer state, and the training memory footprint. @Sec-neural-computation-inference-pipeline-5372 strips that training scaffolding away to expose the leaner serving pass. @Sec-neural-computation-case-study-usps-digit-recognition-97be follows digit recognition into production, where a postal system must also prepare images, weigh its confidence, and refer hard cases to a person. @Sec-neural-computation-deep-learning-ai-triad-09cb then reads the whole computation along the data, algorithm, and machine axes. The account begins with the network primitives, because how a layer combines inputs and weights fixes the operations a machine must execute.
 
@@ -5834,15 +5834,18 @@ FP16's smallest normal value is `{python} SelfCheckDeepLearningAi.minimum_normal
 # │       training-memory examples executable.
 # │ Show: A 20 ms model can miss a 50 ms SLO once 25 ms preprocessing and
 # │       10 ms postprocessing are included; a 99:1 majority class yields 99%
-# │       accuracy from a trivial always-majority predictor; MNIST intensity
-# │       provides a workload value to compare with a matching ridge point.
-# │ How: Sum pipeline latencies, compute the majority-class baseline, and
-# │      locally recompute MNIST arithmetic intensity and memory ratio.
+# │       accuracy from a trivial always-majority predictor; 438 KB MNIST sits
+# │       inside H100's 50 MB L2 cache, whereas a 4,096 x 4,096 batch-32 FP32
+# │       layer (67 MB weights, 15.8 FLOP/byte) exceeds L2 and sits below
+# │       H100's 20 FLOP/byte off-chip FP32 ridge point.
+# │ How: Sum pipeline latencies, compute the majority-class baseline,
+# │      recompute MNIST arithmetic intensity and memory ratio, and evaluate
+# │      the 4,096 x 4,096 dense layer against H100's L2 cache and FP32 ridge.
 # │ Scope: chapter-anchor
 # │
 # └─────────────────────────────────────────────────────────────────────────────
 
-from mlsysim.fmt import fmt_int, fmt, check, MarkdownStr, fmt_time, fmt_arithmetic_intensity
+from mlsysim.fmt import fmt_int, fmt, check, MarkdownStr, fmt_time, fmt_arithmetic_intensity, fmt_qty_int, fmt_memory_capacity, fmt_math
 
 class FallacyQuantExamples:
     """Namespace for fallacy-section numerical examples."""
@@ -5858,6 +5861,9 @@ class FallacyQuantExamples:
     mnist_dims = mnist_net.layer_widths
     mnist_batch_size = mnist_net.batch_size
     bytes_per_element = mnist_net.bytes_per_value
+    h100 = Hardware.Cloud.H100
+    large_dim = 4096  # scenario assumption: 4,096 x 4,096 dense layer from checkpoint
+    large_batch = mnist_batch_size
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     pipeline_total = model_latency + preprocessing_latency + postprocessing_latency
@@ -5876,6 +5882,15 @@ class FallacyQuantExamples:
     mnist_training_total = mnist_counts.training_memory
     mnist_arith_intensity = mnist_counts.intensity.to(flop / byte).magnitude
     training_ratio = mnist_counts.training_memory_ratio
+    h100_l2 = h100.memory.l2_cache
+    h100_fp32_peak = h100.compute.precision_flops["fp32"]
+    h100_hbm_bw = h100.memory.bandwidth
+    h100_fp32_ridge = (h100_fp32_peak / h100_hbm_bw).to(flop / byte)
+    large_weight_bytes = large_dim * large_dim * bytes_per_element
+    large_act_traffic = 2 * large_batch * large_dim * bytes_per_element  # input read + output write
+    large_total_bytes = large_weight_bytes + large_act_traffic
+    large_flops = 2 * large_batch * large_dim * large_dim * flop
+    large_arith_intensity = (large_flops / large_total_bytes).to(flop / byte)
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(pipeline_total > latency_budget, "Pipeline example should miss the latency SLO.")
@@ -5883,6 +5898,11 @@ class FallacyQuantExamples:
     check(11 < mnist_arith_intensity < 13, f"Expected batch-32 MNIST arithmetic intensity near 12 FLOP/byte, got {mnist_arith_intensity:.1f}")
     check(mnist_net.variant(batch_size=1).result.intensity < mnist_counts.intensity, "Prose: lower intensity at batch 1")
     check(mnist_counts.optimizer_bytes > mnist_param_mem, "Prose: optimizer adds multiple FP32 buffers")
+    check(mnist_param_mem < h100_l2 / 100, "Prose: MNIST weights sit more than 100x below H100 L2 cache.")
+    check(large_weight_bytes > h100_l2, "Prose: 4,096 x 4,096 FP32 weights exceed H100 L2 cache.")
+    check(15.5 < large_arith_intensity.to(flop / byte).magnitude < 16.0, f"Expected ~15.8 FLOP/byte, got {large_arith_intensity:.2f}")
+    check(19.5 < h100_fp32_ridge.to(flop / byte).magnitude < 20.5, f"Expected ~20 FLOP/byte H100 FP32 ridge, got {h100_fp32_ridge:.2f}")
+    check(large_arith_intensity < h100_fp32_ridge, "Prose: 4,096 x 4,096 batch-32 FP32 layer sits below H100 off-chip FP32 ridge point.")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     model_latency_ms_str = fmt_time(model_latency, 'millisecond', precision=0, commas=False)
@@ -5893,6 +5913,12 @@ class FallacyQuantExamples:
     imbalance_ratio_str = MarkdownStr(f"{majority_class}:{minority_class}")
     imbalance_majority_acc_pct_str = fmt_percent(round(imbalance_majority_acc / 100, 2), precision=0, commas=False, style='prose')
     mnist_arith_intensity_str = fmt_arithmetic_intensity(mnist_arith_intensity * flop / byte, unit=flop / byte, precision=1, commas=False)
+    mnist_weight_kb_str = fmt_qty_int(mnist_param_mem, KB, commas=False)
+    h100_l2_mb_str = fmt_memory_capacity(h100_l2, unit=MiB, precision=0, commas=False)
+    large_layer_shape_math = fmt_math(rf"{fmt_int(large_dim)}{{\times}}{fmt_int(large_dim)}".replace(",", "{,}"))
+    large_weight_mb_str = fmt_qty_int(large_weight_bytes, MB, commas=False)
+    large_arith_intensity_str = fmt_arithmetic_intensity(large_arith_intensity, unit=flop / byte, precision=1, commas=False)
+    h100_fp32_ridge_str = fmt_arithmetic_intensity(h100_fp32_ridge, unit=flop / byte, precision=0, commas=False)
     training_ratio_mult_str = fmt_multiple(training_ratio, commas=False)
     mnist_batch_size_str = fmt(mnist_batch_size, precision=0, commas=False)
 ```
@@ -5937,7 +5963,7 @@ Production adds constraints absent from research: latency budgets (50–100 ms e
 
 **Fallacy**: *More compute automatically means faster training.*
 
-Teams purchase expensive GPUs expecting proportional speedups, but memory traffic or launch overhead may limit performance instead. Arithmetic intensity\index{Arithmetic intensity!GPU utilization} tests that hypothesis. The MNIST forward pass in @tbl-nn-computation-mnist-flops reaches only about `{python} FallacyQuantExamples.mnist_arith_intensity_str` at batch `{python} FallacyQuantExamples.mnist_batch_size_str` (napkin math \ref{nbk-nn-computation-counting-ops-forward-pass}) and less at batch 1. The ridge point\index{Ridge point!machine balance ratio} $\PeakRate/\Bandwidth$, the intensity a workload needs before peak compute becomes the limit, sits above it for the FP32 arithmetic assumed here on a data-center accelerator such as the H100. A faster chip therefore leaves this workload waiting on memory, or on kernels too small to fill the machine. The Roofline Model in @sec-hardware-acceleration-roofline-model-42ff makes the condition precise, and measured speedup remains the final test.
+Teams purchase expensive GPUs expecting proportional speedups, but memory traffic or launch overhead may limit performance instead. Arithmetic intensity\index{Arithmetic intensity!GPU utilization} tests that hypothesis, provided the comparison uses the right memory boundary. The running MNIST network's `{python} FallacyQuantExamples.mnist_weight_kb_str` of FP32 weights sits more than a hundred times below an H100's `{python} FallacyQuantExamples.h100_l2_mb_str` L2 cache, so on that accelerator its batch-`{python} FallacyQuantExamples.mnist_batch_size_str` forward pass (`{python} FallacyQuantExamples.mnist_arith_intensity_str` in the idealized uncached accounting of napkin math \ref{nbk-nn-computation-counting-ops-forward-pass}, and less at batch 1) remains L2-resident and is limited by kernel-launch overhead and hardware underfill rather than off-chip bandwidth. Off-chip HBM bandwidth becomes the binding limit once a layer outgrows on-chip cache: the `{python} FallacyQuantExamples.large_layer_shape_math` FP32 dense layer from checkpoint \ref{chk-nn-computation-backpropagation} holds about `{python} FallacyQuantExamples.large_weight_mb_str` of weights, exceeding the H100's `{python} FallacyQuantExamples.h100_l2_mb_str` L2 cache, and at batch `{python} FallacyQuantExamples.mnist_batch_size_str` reaches `{python} FallacyQuantExamples.large_arith_intensity_str`. That intensity sits below the H100's `{python} FallacyQuantExamples.h100_fp32_ridge_str` off-chip FP32 ridge point\index{Ridge point!machine balance ratio} $\PeakRate/\Bandwidth$, the intensity a workload needs before peak compute becomes the limit. A faster chip with higher peak compute and similar off-chip bandwidth therefore leaves this layer waiting on memory. The Roofline Model in @sec-hardware-acceleration-roofline-model-42ff makes the condition precise, and measured speedup remains the final test.
 :::
 
 ::: {.fallacy-pitfall}
@@ -5980,7 +6006,7 @@ class SelfCheckFallaciesPitfalls:
     check(model_ms < budget_ms / 2 and total_ms > budget_ms, "Self-check: Inference uses under half the budget but the pipeline exceeds it.")
 
     # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
-    intensity_str = fmt(MnistFlopsCalc.batch_arith_intensity, precision=1)
+    intensity_str = fmt(FallacyQuantExamples.large_arith_intensity.to(flop / byte).magnitude, precision=1)
     swapped_share_pct_str = fmt_int(swapped_share_pct)
     model_ms_value_str = fmt_int(model_ms)
     budget_ms_value_str = fmt_int(budget_ms)
@@ -5994,15 +6020,15 @@ class SelfCheckFallaciesPitfalls:
 ```
 
 ::: {.quiz type="mcq" answer="C"}
-The running network's batch-`{python} MNISTInference.batch_str` forward pass moves to an accelerator with `{python} SelfCheckFallaciesPitfalls.peak_gain_math` the peak FLOP/s and similar memory bandwidth but barely speeds up. Why?
+A `{python} FallacyQuantExamples.large_layer_shape_math` FP32 dense layer at batch `{python} FallacyQuantExamples.mnist_batch_size_str` (about `{python} FallacyQuantExamples.large_weight_mb_str` of weights, exceeding the accelerator's `{python} FallacyQuantExamples.h100_l2_mb_str` L2 cache) moves to an accelerator with `{python} SelfCheckFallaciesPitfalls.peak_gain_math` the peak FP32 FLOP/s and similar off-chip memory bandwidth, yet barely speeds up. Why?
 
 a. It does enough arithmetic per byte to use the extra compute.
 b. Matrix products are under `{python} SelfCheckFallaciesPitfalls.swapped_share_pct_str`% of its operations.
-c. It does too little arithmetic per byte, so memory bandwidth limits it.
+c. It does too little arithmetic per byte, so off-chip memory bandwidth limits it.
 d. The backward pass triples the arithmetic it must perform.
 
 ::: {.answer}
-At `{python} SelfCheckFallaciesPitfalls.intensity_str` FLOP/byte the pass waits on memory bandwidth, so the extra peak FLOP/s sits idle. A workload doing far more arithmetic per byte would gain from the faster chip.
+At `{python} SelfCheckFallaciesPitfalls.intensity_str` FLOP/byte, below the accelerator's `{python} FallacyQuantExamples.h100_fp32_ridge_str` off-chip FP32 ridge point, the layer waits on off-chip memory bandwidth, so the extra peak FLOP/s sits idle. A workload with arithmetic intensity above the ridge point would gain from the faster chip.
 
 *Learning Objective*: Diagnose why more peak compute fails to speed a memory-bound workload.
 :::
@@ -6047,12 +6073,12 @@ Range decides whether learning survives at all. A network has almost no logic to
 # │ Goal: Keep the paradigm-escalation numbers local to the summary that repeats
 # │       them.
 # │ Show: Rule-based digit recognition uses about 100 comparisons and the
-# │       784→128→64→10 MLP 109,184 MACs (~1,100x increase).
-# │ How: Recompute the MLP MACs from layer dimensions and compare to the
+# │       784→128→64→10 MLP performs 109,184 MACs (218,368 FLOPs) per digit.
+# │ How: Recompute the MLP MACs and FLOPs from layer dimensions alongside the
 # │      rule-based baseline.
 # │
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import fmt_int, fmt, fmt_count, check
+from mlsysim.fmt import fmt_count, check
 
 class SummaryParadigmCostRecap:
     """Namespace for local chapter-summary paradigm costs."""
@@ -6060,28 +6086,26 @@ class SummaryParadigmCostRecap:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     paradigms = Scenarios.DigitRecognitionParadigms
     rb_ops = paradigms.rule_comparisons
-    hog_ops_approx = paradigms.feature_operations
     mnist_dims = paradigms.network.layer_widths
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     dl_total_macs = paradigms.network.result.macs_per_example
-    dl_ops_ratio = paradigms.network_to_rule_ratio
+    dl_total_flops = dl_total_macs * 2
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(dl_total_macs == 109_184, f"Expected 109,184 MNIST MACs, got {dl_total_macs}")
-    check(round(dl_ops_ratio) == 1_092, f"Expected 1,092x ratio, got {dl_ops_ratio:.1f}")
-    check(rb_ops < hog_ops_approx < dl_total_macs, "Prose: operation count rises from rules through HOG to the network")
+    check(dl_total_flops == 218_368, f"Expected 218,368 MNIST FLOPs, got {dl_total_flops}")
+    check(rb_ops == 100 and rb_ops < dl_total_macs, "Prose: operation count rises from roughly 100 rule checks to over 100,000 MACs")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     rb_comparisons_str = fmt_count(rb_ops, precision=0, commas=False, label="comparison")
-    hog_ops_approx_str = fmt_count(hog_ops_approx, precision=0, commas=True, label="operation")
     dl_total_macs_str = fmt_count(dl_total_macs, precision=0, commas=True, label="MAC")
-    dl_ops_ratio_mult_str = fmt_multiple(round(dl_ops_ratio, -2), precision=0, commas=True)
+    dl_total_flops_str = fmt_count(dl_total_flops, precision=0, commas=True, label="FLOP")
 ```
 
 ::: {.callout-takeaways title="The math behind the model"}
 
-* **Each paradigm shift changes the systems cost of representation**: In this `{python} MNISTInference.image_math` digit example, the operation count rises from ~`{python} SummaryParadigmCostRecap.rb_comparisons_str` (rule-based) through an assumed `{python} SummaryParadigmCostRecap.hog_ops_approx_str` (HOG and classifier, counting each MAC once) to `{python} SummaryParadigmCostRecap.dl_total_macs_str` (deep learning), a `{python} SummaryParadigmCostRecap.dl_ops_ratio_mult_str` scenario increase that reshapes hardware requirements.
+* **Each paradigm shift changes the systems cost of representation**: In this `{python} MNISTInference.image_math` digit example, moving from roughly `{python} SummaryParadigmCostRecap.rb_comparisons_str` (rule-based logic) or several thousand structured feature operations to a learned dense network replaces branching rules with `{python} SummaryParadigmCostRecap.dl_total_macs_str` (`{python} SummaryParadigmCostRecap.dl_total_flops_str`) per digit, shifting hardware requirements toward memory bandwidth, dense parallelism, and numerical stability.
 * **Layer shapes fix cost before code runs**: A network composes matrix products with element-wise activations, so widths set parameters, operations, and retained activations, and width costs quadratically while depth costs linearly but adds sequential steps. Matrix kernels exceed `{python} MatmulFlopShare.matmul_floor_pct_str` of forward-pass operations in the running network, so specialized matrix hardware pays off only when data reuse raises arithmetic intensity enough to keep its arithmetic units fed.
 * **Activation functions trade gradient flow against hardware cost**: Without a nonlinearity between layers, a stack of affine maps collapses into one affine map. Sigmoid and tanh supply that nonlinearity but saturate and need an exponential evaluation, while ReLU needs only a comparison and has slope one for positive inputs, although its zero slope for negative inputs can leave units inactive.
 * **Batching raises intensity by reusing weights**: A batched dense layer is a matrix-matrix product in which one read of each weight serves every example, raising the running network's arithmetic intensity from ~`{python} MnistFlopsCalc.single_image_arith_intensity_str` at batch 1 to ~`{python} MnistFlopsCalc.batch_arith_intensity_str` at batch `{python} MnistFlopsCalc.batch_size_str`. Memory bandwidth can still limit the workload at that higher intensity.

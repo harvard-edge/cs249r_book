@@ -1,7 +1,7 @@
 // Constructed transport responses and keys: no provider is contacted.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createExplanationRequest } from '../src_reader/transport.mjs';
+import { createExplanationRequest } from '../src/reader/transport.mjs';
 import {
   BYOK_PERSISTED_KEY,
   BYOK_PROVIDERS,
@@ -15,9 +15,9 @@ import {
   parseByokEvent,
   readActiveByokConfig,
   saveByokConfig,
-} from '../src_shared/byok-provider.js';
-import { CustomAPIAdapter } from '../src_shadow/js/libs/agents/custom-api-adapter.js';
-import { serviceName, tryMultipleProvidersSingle, tryMultipleProvidersStream } from '../src_shadow/js/libs/agents/cloudflareAgent.js';
+} from '../src/shared/byok-provider.js';
+import { CustomAPIAdapter } from '../src/study/js/libs/agents/custom-api-adapter.js';
+import { serviceName, tryMultipleProvidersSingle, tryMultipleProvidersStream } from '../src/study/js/libs/agents/cloudflareAgent.js';
 
 const KEY = 'constructed-key';
 const messages = [{ role: 'system', content: 'Policy' }, { role: 'user', content: 'Question' }];

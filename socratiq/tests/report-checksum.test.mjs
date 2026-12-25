@@ -3,8 +3,8 @@
 // Year when the browser's local year and the UTC timestamp's year differ.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { generateContentHash, acceptedContentHashes } from '../src_shadow/js/libs/utils/hashUtils.js';
-import { APP_SECRET, LEGACY_APP_SECRET_PREFIX } from '../src_shadow/configs/env_configs.js';
+import { generateContentHash, acceptedContentHashes } from '../src/study/js/libs/utils/hashUtils.js';
+import { APP_SECRET, LEGACY_APP_SECRET_PREFIX } from '../src/study/configs/env_configs.js';
 
 const content = 'eyJyZXBvcnQiOiJjb25zdHJ1Y3RlZCJ9';
 

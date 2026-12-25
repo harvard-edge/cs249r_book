@@ -56,7 +56,7 @@
     // Views: the whole chain padded so the focus ring (r = 13 around a circle at the art's edge) keeps
     // a margin; Follow is a 145-unit window that puts the focus right of center, so the left neighbor it
     // reads stays in view, and pins the row names in a white column while the art's own names are cropped.
-    const WHOLE='0 -10 352 83.672',FOLLOW_W=145,PIN_W=42,FOCUS_AT=115;
+    const WHOLE='0 -10 358 83.672',FOLLOW_W=145,PIN_W=42,FOCUS_AT=115;
     const pin=make('g',{'data-row-labels':'','aria-hidden':'true'});pin.append(make('rect',{x:0,y:-10,width:PIN_W,height:83.672,fill:'white'}),make('line',{x1:PIN_W,y1:-6,x2:PIN_W,y2:62,stroke:'#c4cbd0','stroke-width':.5}));
     for(const[text,y]of [['Forward Pass',centers[0].y],['Backward Pass',centers[5].y]])pin.append(make('text',{x:PIN_W-2.5,y,'text-anchor':'end','dominant-baseline':'middle','font-size':5.2,'font-family':'sans-serif',fill:'#17242b'},text));
     const viewport=document.createElement('div');viewport.className='checkpoint-viewport';viewport.append(svg);
@@ -69,7 +69,7 @@
     const readoutZone=document.createElement('div');readoutZone.className='checkpoint-readout';
     const gradientBox=document.createElement('div');gradientBox.className='checkpoint-gradients';gradientBox.setAttribute('aria-label','Retained parameter gradients');const gradientNodes=gradients.map((_,i)=>{const n=document.createElement('span');n.dataset.gradient=String(i+1);gradientBox.append(n);return n;});
     const detail=document.createElement('details'),summary=document.createElement('summary'),formula=document.createElement('p');summary.textContent='Inspect the local calculation';detail.append(summary,formula);let current=0;
-    function follow(index){const s=steps[index];let left=0;if(view.value==='whole'||s.kind==='complete')svg.setAttribute('viewBox',WHOLE);else{left=Math.max(0,Math.min(352-FOLLOW_W,centers[s.at].x-FOCUS_AT));svg.setAttribute('viewBox',`${left} -10 ${FOLLOW_W} 83.672`);}
+    function follow(index){const s=steps[index];let left=0;if(view.value==='whole'||s.kind==='complete')svg.setAttribute('viewBox',WHOLE);else{left=Math.max(0,Math.min(358-FOLLOW_W,centers[s.at].x-FOCUS_AT));svg.setAttribute('viewBox',`${left} -10 ${FOLLOW_W} 83.672`);}
       pin.style.display=left>5?'':'none';pin.setAttribute('transform',`translate(${left} 0)`);}
     view.addEventListener('change',()=>follow(current));
     function replayArrow(s){layer.querySelectorAll('[data-replay-arrow]').forEach(n=>n.remove());
@@ -117,7 +117,7 @@
     // (reconstruct(4)), then a1 and a2 from checkpoint a0 (reconstruct(1), reconstruct(2)), each before
     // the backward layer that reads it. Mid-move only the target's title shows under "Next ·".
     return window.MLSysOriginalPlayer.create({root,outer,title:'Which activations must survive until backward?',scope:'The five circles in each row name activation boundaries a0 through a4. The toy chain has four deterministic layers. Save a0 and a3; weights stay fixed. Layers use tanh(w × input), w = 1, input a0 = 0.5, loss L = a4. Colors and counts describe activation lifetime, not total memory or a speedup.',
-      layout:'compact',intro:'Leftward arrows show the order of the backward pass. Recomputation runs forward from the nearest stored checkpoint to the left, first from a3 to a4, then from a0 through a1 to a2.',viewControls:viewLabel,
+      layout:'compact',intro:'Trace leftward backpropagation across activation boundaries a0 through a4 as forward replay recomputes dropped activations from stored checkpoints a0 and a3.',viewControls:viewLabel,
       steps:steps.map(step=>({...step})),render,transition:({from,to,onFrame})=>{const s=steps[to],row=s.phase==='backward'?5:0;follow(to);replayArrow(s);if(s.phase==='backward'&&steps[from].phase==='forward'){paintNodes({...steps[from],phase:s.phase});}if(s.kind==='release'){const old=labels[s.at+row];onFrame(t=>old.group.style.opacity=String(1-t*.8));return;}if(!['compute','recompute','backward'].includes(s.kind))return;const source=s.kind==='backward'?centers[s.at+5]:centers[s.at-1+row],dest=centers[s.kind==='backward'?s.at-1+5:s.at+row];const packet=make('g');packet.append(make('rect',{x:-13,y:-5.5,width:26,height:11,rx:2,fill:s.kind==='backward'?'#e5e9ee':s.kind==='recompute'?'#ffe5cc':'#dff2ff',stroke:'#59656d','stroke-width':.6}),make('text',{'text-anchor':'middle','dominant-baseline':'middle','font-size':4.7,'font-family':'sans-serif',fill:'#17242b'},s.kind==='backward'?'gradient':fmt(values[s.at-1])));motion.append(packet);onFrame(t=>packet.setAttribute('transform',`translate(${source.x+(dest.x-source.x)*t} ${source.y+(dest.y-source.y)*t})`));}});
   };
 })();

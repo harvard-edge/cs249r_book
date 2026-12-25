@@ -27,9 +27,7 @@ window.MLSysFigureLessons["original-v4-03-chunk-supply-horizon"]=async(root,cont
  const D={"period": 50.0, "latency": 40.0, "step": 25.0, "span": 400.0, "replacement": 90.0, "horizon": 219.08902300206645, "slip": 0.5, "initial": 3.0, "tolerance": 15.0, "min_supply": 4};
 
  const X=t=>616+(3478-616)*t/400;
- // Match the other inference bars even when the reviewed PNG omits the last one.
  const lastCapture=200;
- add('rect',{x:X(lastCapture),y:1227,width:X(lastCapture+D.latency)-X(lastCapture),height:183,fill:'#EFE0D2',stroke:'#B87333','stroke-width':8});
  const cursor=add('line',{x1:X(0),x2:X(0),y1:850,y2:2410,stroke:'#007A87','stroke-width':9,'stroke-dasharray':'20 14','data-motion-object':'true'});
  const used=add('line',{x1:X(40),x2:X(40),y1:1720,y2:1720,stroke:'#1A4D3E','stroke-width':22,'data-motion-object':'true'});
  const supply=add('line',{x1:X(0),x2:X(0),y1:2080,y2:2080,stroke:'#B87333','stroke-width':17,'data-motion-object':'true'});
@@ -48,7 +46,7 @@ window.MLSysFigureLessons["original-v4-03-chunk-supply-horizon"]=async(root,cont
  ['Replace chunk 0 with its successor','At t = 90 ms (one 50 ms renewal period plus 40 ms inference), chunk 1 arrives from the t = 50 ms capture and replaces chunk 0, whose tracking error bound is then 5.03 mm, dimming the 12 remaining setpoints in chunk 0.'],
  ['Inspect the old chunk’s still-valid evidence','At t = 200 ms, inference begins for the successor to chunk 3. The tracking error bound for chunk 0 reaches 13.00 mm, still within the 15.0 mm grasp tolerance.'],
  ['Reach the first evidence horizon','At t = 219.1 ms, the tracking error bound reaches the 15.00 mm grasp tolerance (red dashed line), so red slashes mark the 7 already-replaced setpoints from 225 ms to 375 ms that would lack evidence if renewal had stalled.'],
- ['Inspect the supply-only tail','The last of the 16 setpoints in chunk 0 falls at 375 ms. The dotted line at 400 ms marks the end of the final interval, when the tracking error bound would reach 43.00 mm. The hatched tail beyond 219.1 ms buffers delays in renewal without granting permission to execute.']
+ ['Inspect the supply-only tail','The last of the 16 setpoints in chunk 0 falls at 375 ms. The dotted line at 400 ms marks the end of the final interval, when the tracking error bound would reach 43.00 mm. The hatched tail beyond 219.1 ms is predicted supply whose evidence has already expired, so the arm may not execute it even if renewal slips.']
  ].map(([label,description])=>({label,description}));
  function frame(t){const valid=t<D.horizon,first=t<D.latency?'unavailable':t<D.replacement?'in force':'replaced',age=t,error=D.initial+.5*D.slip*(age/1000)**2*1000;
   cursor.style.display=t===D.span?'none':'';

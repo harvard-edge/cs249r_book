@@ -1,8 +1,8 @@
 // Constructed transport responses: no external requests or model quality claims.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {callCloudflareWithLegacyFormat, callProviderStream, tryMultipleProvidersStream, tryMultipleProvidersSingle} from '../src_shadow/js/libs/agents/cloudflareAgent.js';
-import {CustomAPIAdapter} from '../src_shadow/js/libs/agents/custom-api-adapter.js';
+import {callCloudflareWithLegacyFormat, callProviderStream, tryMultipleProvidersStream, tryMultipleProvidersSingle} from '../src/study/js/libs/agents/cloudflareAgent.js';
+import {CustomAPIAdapter} from '../src/study/js/libs/agents/custom-api-adapter.js';
 const collect = async generator => {let result = ''; for await (const chunk of generator) result += chunk; return result;};
 const frame = text => `data: ${JSON.stringify({choices:[{delta:{content:text}}]})}\n`;
 const originalFetch = globalThis.fetch;
@@ -71,7 +71,7 @@ test('custom API nonstream failure never forwards the prompt to the hosted servi
 
 test('DuckAI custom-service answer and flashcard failures do not use a hosted fallback', async () => {
   settings({customAPI:{enabled:true,endpoint:'http://127.0.0.1:11434/api/generate',provider:'ollama'}});
-  const {DuckAI} = await import('../src_shadow/js/libs/agents/duck-ai-cloudflare.js');
+  const {DuckAI} = await import('../src/study/js/libs/agents/duck-ai-cloudflare.js');
   for (const method of ['generateAnswer','generateFlashcards']) {
     const called = [];
     globalThis.fetch = async url => {called.push(url); return new Response('Constructed failure',{status:503});};
@@ -170,7 +170,7 @@ test('session-only custom key reaches Authorization without needing a persisted 
   await collect(tryMultipleProvidersStream({prompt:'Constructed task'}));
   assert.equal(authorization, 'Bearer constructed-session-key');
   assert.equal(JSON.parse(saved).customAPI.apiKey, '');
-  const {DuckAI} = await import('../src_shadow/js/libs/agents/duck-ai-cloudflare.js');
+  const {DuckAI} = await import('../src/study/js/libs/agents/duck-ai-cloudflare.js');
   assert.equal(new DuckAI().getCurrentSettings().customAPI.apiKey, 'constructed-session-key');
 });
 
@@ -183,7 +183,7 @@ test('stale opted-out stored keys are ignored and session disable wins over stor
 });
 
 test('completed flashcards collect all split JSON tokens before returning cards', async () => {
-  const {DuckAI} = await import('../src_shadow/js/libs/agents/duck-ai-cloudflare.js');
+  const {DuckAI} = await import('../src/study/js/libs/agents/duck-ai-cloudflare.js');
   const cards = [{question:'Constructed question',answer:'Constructed answer'}];
   const content = JSON.stringify(cards);
   let request;

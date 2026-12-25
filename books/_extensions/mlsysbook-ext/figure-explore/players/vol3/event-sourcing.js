@@ -5,7 +5,7 @@ const spec = {
   "viewBox": "0 0 760 370",
   "asset": "vol3-event-sourcing.svg",
   "question": "What survives a crash, and what must remain unknown?",
-  "intro": "After a crash, a replacement worker folds the events in 5 log cells through the deterministic reducer to reconstruct trajectory state without calling the model or any tool.",
+  "intro": "Fold 5 surviving log cells after a worker crash through the deterministic reducer to reconstruct trajectory state without repeating model or tool calls.",
   "scope": "A crash erases runtime memory (top panel). The durable append-only log (bottom panel) retains 5 ordered cells from e1 (TaskStarted) through ej (ToolIntent test_r18) at boundary j. The reservation in e2 covers the model call. The reservation in e4 covers test_r18 on workspace ws_r18. The log contains no ToolResult. Each moving packet represents a deterministic fold step R_k = apply(R_{k-1}, e_k) without a network or tool call.",
   "purpose": "Make the durable log survive while volatile state disappears, then rebuild admission, reservation, and unresolved intent without replaying external effects.",
   "guard": "The log is authoritative only within its declared durability and payload-retention contract. Missing outcomes remain unknown. Reducer replay is not a model call or a tool invocation; crash recovery does not release an unresolved reservation.",

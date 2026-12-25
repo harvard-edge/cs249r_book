@@ -73,16 +73,39 @@ def main():
                 images.append({'src': src, 'path': str(path)})
             if images:
                 candidates[key] = {'html': str(html), 'images': images, 'origin': 'rendered-html'}
+    reviewed_dir = repo / 'books/_extensions/mlsysbook-ext/figure-explore/reviewed-plots'
     for key, figure in lookup.items():
-        if key in candidates:
-            continue
         source = repo / figure['source']
-        images = []
-        for asset in figure.get('assets', []):
+        reviewed_plot = reviewed_dir / f'vol{figure["volume"]}' / f'{figure["figure_id"]}.png'
+        if reviewed_plot.is_file():
+            candidates[key] = {
+                'images': [{'src': str(reviewed_plot.relative_to(repo)), 'path': str(reviewed_plot.resolve())}],
+                'origin': 'reviewed-plot',
+                'html': None,
+            }
+            continue
+        asset_rels = list(figure.get('assets', []))
+        if not asset_rels and source.is_file():
+            sys_root = str(repo)
+            if sys_root not in os.sys.path:
+                os.sys.path.insert(0, sys_root)
+            from binder.cli.core.explore_figures import figure_svg_paths
+
+            try:
+                asset_rels = figure_svg_paths(source.read_text(), figure['figure_id'])
+            except ValueError:
+                asset_rels = []
+        source_images = []
+        for asset in asset_rels:
             path = (source.parent / asset).resolve()
             if path.is_file() and path.suffix.lower() in {'.svg', '.png', '.jpg', '.jpeg', '.gif', '.webp'}:
-                images.append({'src': asset, 'path': str(path)})
-        candidates[key] = {'images': images, 'origin': 'source-asset', 'html': None}
+                source_images.append({'src': asset, 'path': str(path)})
+        if len(source_images) == 1 and Path(source_images[0]['path']).suffix.lower() == '.svg':
+            candidates[key] = {'images': source_images, 'origin': 'source-asset', 'html': None}
+            continue
+        if key in candidates:
+            continue
+        candidates[key] = {'images': source_images, 'origin': 'source-asset', 'html': None}
 
     def materialize(item):
         key, candidate = item
@@ -123,8 +146,34 @@ def main():
     # Preserve a usable previous index while freshly built chapters are arriving.
     if index_path.exists():
         index.update(json.loads(index_path.read_text()))
+    previous_index = dict(index)
+
+    def keep_newer_previous(key, candidate):
+        if candidate.get('origin') != 'rendered-html' or len(candidate.get('images', [])) != 1:
+            return None
+        prev = previous_index.get(key)
+        if not isinstance(prev, dict) or prev.get('source') != lookup[key]['source']:
+            return None
+        prev_asset = Path(prev['asset']) if prev.get('asset') else None
+        prev_image = Path(prev['image']) if prev.get('image') else None
+        orig_path = Path(candidate['images'][0].get('path', ''))
+        if (
+            prev_asset
+            and prev_asset.is_file()
+            and (not prev_image or prev_image.is_file())
+            and orig_path.is_file()
+            and prev_asset.stat().st_mtime > orig_path.stat().st_mtime
+        ):
+            return prev
+        return None
+
     with ThreadPoolExecutor(max_workers=8) as pool:
-        futures = [pool.submit(materialize, item) for item in candidates.items()]
+        futures = [
+            pool.submit((lambda k, p: (k, p)), item[0], preserved)
+            if (preserved := keep_newer_previous(*item)) is not None
+            else pool.submit(materialize, item)
+            for item in candidates.items()
+        ]
         for count, future in enumerate(as_completed(futures), 1):
             key, record = future.result()
             index[key] = record

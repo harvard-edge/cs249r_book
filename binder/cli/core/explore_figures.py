@@ -15,6 +15,9 @@ from pathlib import Path
 from typing import Any, Mapping, MutableMapping, Optional
 
 ENROLLMENT = re.compile(r'\s+data-explore(?:-key)?="[^"]*"')
+_SVG_REF = re.compile(
+    r'!\[[^\]]*\]\(([^)\s]+\.svg)(?:\s+"[^"]*")?\)|<img\b[^>]*\bsrc=(["\'])([^"\']+\.svg)\2'
+)
 _PLAYER_FIELDS = {"name", "script", "stylesheet", "bundle", "scope", "question", "shared_player"}
 _SHARED_PLAYER = ("player.js", "player.css")
 
@@ -22,6 +25,28 @@ _SHARED_PLAYER = ("player.js", "player.css")
 def sha1(data: bytes) -> str:
     """Return the digest that the records use."""
     return hashlib.sha1(data).hexdigest()
+
+
+def structural_svg(data: bytes) -> str:
+    """Return the structural SVG digest matching ``figure-explore.js``'s ``normalizeSvg``."""
+    text = data.decode("utf-8")
+    text = re.sub(r"<metadata\b[^>]*>[\s\S]*?</metadata\s*>", "", text)
+    identifiers: dict[str, str] = {}
+
+    def replace_id(match: re.Match[str]) -> str:
+        original = match.group(2)
+        if original in identifiers:
+            raise ValueError(f"Duplicate SVG ID in canonical artwork: {original}")
+        identifiers[original] = f"id{len(identifiers)}"
+        return f"id={match.group(1)}{identifiers[original]}{match.group(1)}"
+
+    text = re.sub(r'\bid=(["\'])([^"\']+)\1', replace_id, text)
+    text = re.sub(
+        r"#([A-Za-z_][\w:.-]*)",
+        lambda match: "#" + identifiers.get(match.group(1), match.group(1)),
+        text,
+    )
+    return sha1(text.encode("utf-8"))
 
 
 def normalized_source(text: str) -> str:
@@ -44,6 +69,33 @@ def enrollment_attributes(text: str, figure: str) -> str:
     """Return the ``data-explore`` attributes, which always come right after the identifier."""
     start = figure_match(text, figure).end()
     return re.match(rf"(?:{ENROLLMENT.pattern})*", text[start:]).group()
+
+
+def figure_svg_paths(text: str, figure: str) -> list[str]:
+    """Return relative ``.svg`` paths directly embedded inside *figure*'s fenced wrapper."""
+    match = figure_match(text, figure)
+    lines = text[match.start() :].splitlines(keepends=True)
+    open_colons = len(re.match(r"^(:{3,})", lines[0]).group(1))
+    depth = 0
+    end = len(text) - match.start()
+    for index, line in enumerate(lines):
+        fence = re.match(r"^(:{3,})\s*(.*)$", line)
+        if fence and len(fence.group(1)) >= open_colons:
+            rest = fence.group(2).strip()
+            if index == 0 or rest.startswith("{") or (rest and not rest.startswith("#")):
+                depth += 1
+            else:
+                depth -= 1
+                if depth <= 0:
+                    end = sum(len(part) for part in lines[: index + 1])
+                    break
+    block = text[match.start() : match.start() + end]
+    paths: list[str] = []
+    for found in _SVG_REF.finditer(block):
+        rel = found.group(1) or found.group(3)
+        if rel and not re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*:", rel):
+            paths.append(rel)
+    return paths
 
 
 def apply_implementations(

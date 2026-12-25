@@ -208,23 +208,23 @@ def test_precision_dividend_is_finite_when_exactly_one_request_fits():
 
 def test_polling_input_price_is_the_fresh_price_without_cache_hits():
     """With no cache hits every polled input token is billed at the fresh input price."""
-    # Polls strictly before completion of a 10 s job at 2 s spacing: 2, 4, 6, 8 s = 4 polls.
-    # Input: 4 polls * 10 tokens * 1 USD/token = 40 USD.
+    # Incremental status-query polls for a 10 s job at 2 s spacing: 2, 4, 6, 8, 10 s = 5 polls.
+    # Input: 5 polls * 10 tokens * 1 USD/token = 50 USD.
     result = solvers.ModelPollingModel().solve(
         Q_(10, "s"), Q_(2, "s"), 10, 1, 0.0, Q_(1, "USD/token"), 0.5, Q_(1, "USD/token")
     )
-    assert result.polls == 4
+    assert result.polls == 5
     assert result.blended_input_price.to("USD/token").magnitude == pytest.approx(1.0)
-    assert result.input_cost.to("USD").magnitude == pytest.approx(40.0)
+    assert result.input_cost.to("USD").magnitude == pytest.approx(50.0)
 
 
 def test_polling_input_price_is_the_cached_price_when_every_poll_hits():
     """With every poll served from cache the input price is the cached fraction of the fresh price."""
-    # Cached price = 0.5 * 1 USD/token; input = 4 polls * 10 tokens * 0.5 = 20 USD.
+    # Cached price = 0.5 * 1 USD/token; input = 5 polls * 10 tokens * 0.5 = 25 USD.
     result = solvers.ModelPollingModel().solve(
         Q_(10, "s"), Q_(2, "s"), 10, 1, 1.0, Q_(1, "USD/token"), 0.5, Q_(1, "USD/token")
     )
-    assert result.input_cost.to("USD").magnitude == pytest.approx(20.0)
+    assert result.input_cost.to("USD").magnitude == pytest.approx(25.0)
 
 
 def test_toolkit_break_even_change_probability_equalizes_cost_per_accepted_task():

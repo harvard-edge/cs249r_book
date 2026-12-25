@@ -1,30 +1,34 @@
 name: '📦 Kits · 👁️ Preview (Dev)'
 
 # =============================================================================
-# Hardware Kits — Dev Preview Deploy
+# Kits — Dev Preview Deploy
 # =============================================================================
 #
-# Builds the Hardware Kits Quarto site with PDF and deploys to the dev
-# preview site via SSH.
+# Validates Hardware Kits via kits-validate-dev.yml (which also builds the
+# Kits-PDF artifact), renders the Quarto HTML site, injects the PDF, rewrites
+# dev URLs and announcement banner, and deploys to the dev preview repo via SSH.
 #
 # Flow:
-#   1. VALIDATE     — kits-validate-dev.yml, which also builds the PDF artifact
-#   2. BUILD_SITE   — Quarto render + inject PDF into site
-#   3. DEPLOY       — Push to dev preview repo via SSH
+#   1. VALIDATE         — Run kits-validate-dev.yml inline (gates deploy & builds Kits-PDF)
+#   2. BUILD_AND_DEPLOY — Render Quarto site, inject Kits-PDF, rewrite dev URLs/banner,
+#                         and push to dev preview repo via SSH
 #
 # Triggers:
-#   - push: dev branch, kits/** paths or this workflow file
-#   - workflow_dispatch: manual
+#   - push (dev): changes under kits/**, shared/{styles,config,release}/**, or workflow files
+#   - workflow_dispatch: manual trigger
 #
-# Deploys to: harvard-edge.github.io/{DEV_REPO}/{DEV_KITS_PATH}/
-# Secrets:    SSH_DEPLOY_KEY
-# Vars:       KITS_ROOT, BOOK_TOOLS, DEV_REPO, DEV_REPO_URL, DEV_KITS_PATH
+# Writes to:
+#   - Dev preview repo via SSH (DEV_KITS_PATH on main branch)
+#
+# Requires:
+#   - Secrets: SSH_DEPLOY_KEY
+#   - Vars: DEV_KITS_PATH, DEV_REPO, DEV_REPO_URL
+#   - Container: ubuntu-latest (PDF validation runs via kits-validate-dev.yml)
 #
 # Related:
-#   - kits-validate-dev.yml  — Content & build validation
+#   - kits-validate-dev.yml  — Gates deploy and produces Kits-PDF artifact
 #   - kits-publish-live.yml  — Production deploy to mlsysbook.ai/kits/
-#   - kits-build-pdfs.yml    — Reusable PDF build
-#
+#   - kits-build-pdfs.yml    — Reusable PDF build invoked by validate
 # =============================================================================
 
 on:
@@ -48,6 +52,9 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # ===========================================================================
+  # Stage 1: VALIDATE — Gate deploy and build Kits-PDF via kits-validate-dev.yml
+  # ===========================================================================
   # Run the full validate-dev workflow inline. Deploy depends on it so
   # Preview can never deploy on a SHA where validate failed (the bug
   # this gating closes is the screenshot pattern of "Preview ✅ but
@@ -56,16 +63,19 @@ jobs:
   # Validate also builds the PDF (its build-pdf job calls
   # kits-build-pdfs.yml) and uploads the Kits-PDF artifact into this
   # run, so deploy downloads that artifact instead of building it again.
-  # 2026-11-23: a second, separate build-pdf job here was cancelled on
+  # 2026-11-23: a second, separate build-pdf job here was canceled on
   # every run since at least 2026-10-24. Inside workflow_call,
   # kits-build-pdfs.yml's concurrency group `${{ github.workflow }}-
   # ${{ github.ref }}` resolves to the caller's name, so both PDF calls
-  # in one Preview run shared a group and one always cancelled the other,
-  # which cancelled the run and skipped the deploy.
+  # in one Preview run shared a group and one always canceled the other,
+  # which canceled the run and skipped the deploy.
   validate:
     name: '✅ Validate (Dev)'
     uses: ./.github/workflows/kits-validate-dev.yml
 
+  # ===========================================================================
+  # Stage 2: BUILD_AND_DEPLOY — Render site, inject PDF, push to dev preview
+  # ===========================================================================
   build-and-deploy:
     name: '📦 Build & Deploy Kits (Dev)'
     runs-on: ubuntu-latest

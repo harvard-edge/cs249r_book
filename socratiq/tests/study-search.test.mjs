@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {generateStableId} from '../src_shadow/js/utils/paragraph-id.mjs';
+import {generateStableId} from '../src/study/js/utils/paragraph-id.mjs';
 
 test('quiz references and fuzzy matches retain earlier paragraph identifiers', () => {
     assert.equal(generateStableId('   ML Systems  '), 'p-1okku7');

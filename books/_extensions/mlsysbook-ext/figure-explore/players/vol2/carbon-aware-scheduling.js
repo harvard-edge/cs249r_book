@@ -37,7 +37,7 @@ window.MLSysFigureLessons[NAME] = async (root, context) => {
   const progress = svg('rect', { x: 261, y: 145, width: 0, height: 22, rx: 2, fill: '#86efac', 'data-motion-object': 'true' });
   job.after(progress);
   const overlay = svg('g', { 'aria-hidden': 'true' });
-  const focusGuard = svg('rect', { x: 24, y: 12, width: 512, height: 244, fill: 'none', stroke: 'none', 'data-mlsys-focus': '' });
+  const focusGuard = svg('rect', { x: 32, y: 18, width: 496, height: 232, fill: 'none', stroke: 'none', 'data-mlsys-focus': '' });
   art.append(overlay, focusGuard);
 
   const settings = document.createElement('div');
@@ -123,7 +123,9 @@ window.MLSysFigureLessons[NAME] = async (root, context) => {
     // Start below the enlarged deadline label in the fitted forecast.
     deadline.setAttribute('y1', overview && i === 0 ? 30 : 14);
     deadline.style.opacity = deadlineText.style.opacity = overview || i >= 2 ? '1' : '.18';
-    art.setAttribute('viewBox', overview ? '0 -8 560 240' : '0 -8 560 284');
+    art.setAttribute('viewBox', overview ? '0 -12 560 296' : '0 -8 560 284');
+    const bgRect = art.querySelector('rect[fill="#ffffff"], rect[fill="#fff"]');
+    if (bgRect) { bgRect.setAttribute('y', '-12'); bgRect.setAttribute('height', '296'); }
     if (overview || stageNode.clientWidth >= 560) {
       stageNode.scrollLeft = 0;
       return;

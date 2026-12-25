@@ -1,7 +1,7 @@
 // Constructed learner details exercise the same draft used by the report dialog.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {profileDraft} from '../src_reader/progress/reports/profile.js';
+import {profileDraft} from '../src/reader/progress/reports/profile.js';
 
 const empty = {name: '', course: '', studentId: ''};
 const learner = {name: 'Ada García', course: 'Systems · Fall', studentId: '00123'};

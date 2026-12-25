@@ -14,10 +14,13 @@ for(let row=0;row<2;row++){
  add(`Write output row ${row+1}`,`All inner-dimension terms for row ${row+1} are complete; write output row ${JSON.stringify(Z[row])} into row ${row+1} of Z.`,7,row,2,row+1);
 }
 add('Reuse weights across the batch','Both input rows reused the same 4 staged weights to produce Z = [[4, 7], [10, 15]] in 8 MACs (2 MACs per fetched weight at B = 2).',8,1,2,2);
-const spec={title:'How does batching reuse the same weights?',scope:'Original neuron → batch → machine figure. Declared B=2, input width 2, output width 2; only the upper-left two-by-two corner of the drawn array participates. Panel arrows explain representations, not physical bus transfers. Machine counters exclude the introductory dot-product preview.',guard:'Weights stay fixed while input rows stream. A fetched weight tile is reused; logical MAC and tile-value counts are not HBM-traffic measurements, peak utilization, or achieved-speed claims. This example omits bias and activation.',crop:s=>s.phase<3?[.005,.16,.225,.57]:s.phase===3?[.295,.17,.33,.57]:[.672,.085,.328,.705],paint:(s,a)=>{
+const spec={title:'How does batching reuse the same weights?',scope:'Original neuron → batch → machine figure. Declared B=2, input width 2, output width 2; only the upper-left two-by-two corner of the drawn array participates. Panel arrows explain representations, not physical bus transfers. Machine counters exclude the introductory dot-product preview.',guard:'Weights stay fixed while input rows stream. A fetched weight tile is reused; logical MAC and tile-value counts are not HBM-traffic measurements, peak utilization, or achieved-speed claims. This example omits bias and activation.',crop:s=>s.phase===0?[0,0,1,1]:s.phase>=7?[.535,.085,.465,.705]:s.phase<3?[.005,.16,.225,.57]:s.phase===3?[.295,.17,.33,.57]:[.672,.085,.328,.705],paint:(s,a)=>{
  a.cells([.0245,.2443,.1326,.0627],X[0],'#d1f2ff',.015);[0,1].forEach(k=>{a.box([.1851,.2443+k*.1958,.0212,.1958],'#dcffad','#008f45');a.text(.1957,.3422+k*.1958,String(Wgt[k][0]),.015);});
  a.text(.0909,.39,s.phase===1?'partial '+X[0][0]*Wgt[0][0]:s.phase>=2?'dot = '+Z[0][0]:'dot pending',.018);
  X.forEach((row,i)=>a.cells([.3138,.2443+i*.1488,.1061,.1488],row,'#d1f2ff',.014));Wgt.forEach((row,i)=>a.cells([.4531,.2443+i*.1958,.0583,.1958],row,'#ddffa2',.014));Z.forEach((row,i)=>a.cells([.5446,.2443+i*.1488,.0583,.1488],row.map(v=>i<s.written?v:'·'),s.phase===8?'#dcfce7':'#ffe8eb',.0135));
+ a.text(.3668,.216,'X (2×2)',.014,'#006395').setAttribute('font-weight','700');
+ a.text(.4822,.216,'W (2×2)',.014,'#008f45').setAttribute('font-weight','700');
+ a.text(.5737,.216,'Z (2×2)',.014,'#a51c30').setAttribute('font-weight','700');
  const outline=r=>a.box(r,'none','#b45100',1).setAttribute('stroke-width','2.2');
  if(s.phase===1||s.phase===2){
   const k=s.phase-1,width=.1326/X[0].length;

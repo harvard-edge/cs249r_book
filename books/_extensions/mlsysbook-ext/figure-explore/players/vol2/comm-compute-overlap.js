@@ -12,7 +12,7 @@ window.MLSysFigureLessons = window.MLSysFigureLessons || {};
 window.MLSysFigureLessons['original-v2-comm-compute-overlap'] = async (root, context) => {
   if (!context.verifiedArtwork || !window.MLSysOriginalPlayer) throw Error('Verified source artwork and shared player required');
   if (context.verifiedArtwork.getAttribute('viewBox') !== '0 0 832 286') throw Error('Source geometry changed; review required');
-  root.classList.add('v2c-lesson');
+  root.classList.add('v2c-overlap');
   const art = context.verifiedArtwork.cloneNode(true);
   art.removeAttribute('width');
   art.removeAttribute('height');
@@ -34,10 +34,12 @@ window.MLSysFigureLessons['original-v2-comm-compute-overlap'] = async (root, con
 
   const chip = (x, y, label, fill = '#fef3c7', stroke = '#d97706', textFill = '#14294e', attrs = {}) => {
     const g = el('g', { 'data-object': label, ...attrs });
+    const isNet = Boolean(attrs['data-network-gradient']);
     const w = Math.max(30, label.length * 6.8 + 12);
+    const h = isNet ? 17 : 20;
     g.append(
-      el('rect', { x: x - w / 2, y: y - 10, width: w, height: 20, rx: 3, fill, stroke, 'stroke-width': 1.5 }),
-      el('text', { x, y: y + 4, 'text-anchor': 'middle', 'font-size': attrs['data-network-gradient'] ? 14 : 10.5, 'font-weight': 700, 'font-family': 'sans-serif', fill: textFill }, label)
+      el('rect', { x: x - w / 2, y: y - h / 2, width: w, height: h, rx: 3, fill, stroke, 'stroke-width': 1.5 }),
+      el('text', { x, y: y + 3.8, 'text-anchor': 'middle', 'font-size': 10.5, 'font-weight': 700, 'font-family': 'sans-serif', fill: textFill }, label)
     );
     return g;
   };
@@ -57,7 +59,6 @@ window.MLSysFigureLessons['original-v2-comm-compute-overlap'] = async (root, con
 
   const status = document.createElement('p');
   status.className = 'v2c-status';
-  status.setAttribute('aria-live', 'polite');
   const note = document.createElement('p');
   note.className = 'v2c-reading';
   note.textContent = 'Local gℓ and globally reduced Σgℓ are distinct states of the same gradient on the verified chapter timeline. Each amber slice o marks the time the GPU spends launching an AllReduce. The timeline omits completion overhead.';
@@ -87,7 +88,7 @@ window.MLSysFigureLessons['original-v2-comm-compute-overlap'] = async (root, con
     outer: context.outer,
     layout: 'compact',
     title: 'When is a gradient ready for communication and for the optimizer?',
-    intro: 'Step through a 4-layer backward pass from L4 to L1 to see how 3 gradient AllReduces hide behind later compute while 1 final transfer stays exposed. The timeline shows launch overhead in amber and omits completion overhead.',
+    intro: 'Step through a 4-layer backward pass from L4 to L1 to see how 3 gradient AllReduces hide behind later compute while 1 final transfer stays exposed.',
     scope: 'A 4-layer backward pass (Backward L4 → L3 → L2 → L1) across 2 timeline lanes (Compute and Network). Each layer produces local gradient gℓ, incurs nonoverlappable launch overhead o on the GPU, and launches AllReduce Lℓ on the network to produce globally reduced gradient Σgℓ before 1 final Optimizer step. The timeline omits completion overhead.',
     steps,
     render(index, { stage, details }) {
@@ -127,7 +128,7 @@ window.MLSysFigureLessons['original-v2-comm-compute-overlap'] = async (root, con
         if (st === 'in flight') {
           overlay.append(
             el('rect', { x: bx(i) + 122, y: 122, width: 114, height: 48, rx: 3, fill: 'none', stroke: '#d97706', 'stroke-width': 2.6 }),
-            chip(bx(i) + 179, 146, `g${l} in flight`, '#fef3c7', '#d97706', '#7c2d12', { 'data-network-gradient': l })
+            chip(bx(i) + 179, 112, `g${l} in flight`, '#fef3c7', '#d97706', '#7c2d12', { 'data-network-gradient': l })
           );
         }
         // Bottom ledger strip at y=282..314
@@ -167,7 +168,6 @@ window.MLSysFigureLessons['original-v2-comm-compute-overlap'] = async (root, con
             { label: `g${layers[(to - 1) / 2]}`, fill: '#EAF1F8', stroke: '#1F407A', path: [[bx((to - 1) / 2) + 55, 78], [201 + ((to - 1) / 2) * 174, 280]] },
             ...(to >= 3 ? [{ label: `Σg${layers[(to - 3) / 2]} ✓`, fill: '#dcfce7', stroke: '#16a34a', path: [[bx((to - 3) / 2) + 179, 146], [201 + ((to - 3) / 2) * 174, 280]] }] : [])
           ];
-      status.textContent = 'Transition in progress; destination state is pending. ' + status.textContent;
       const packets = motions.map(m => {
         const g = chip(0, 0, m.label, m.fill, m.stroke, '#14294e', { 'data-motion-object': 'true' });
         moving.append(g);

@@ -154,7 +154,7 @@ class InfraSetup:
     fp8_peak = _h100.compute.precision_flops["fp8"].to("TFLOP/s").magnitude
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(2.5 < rack_ratio < 3, "infra-walls.svg draws the DGX rack at nearly triple traditional power")
+    check(3.5 < rack_ratio < 4.5, "infra-walls.svg draws the DGX rack at nearly four times traditional power")
     check(_h100.memory.labeled_capacity.to(GB).magnitude == 80, "wse-architecture.svg draws the H100 memory label")
     check(link_gap == 9, "infra-walls.svg draws a ninefold bandwidth gap")
     check(gpu_mttf == 50_000 and training_gpus == 10_000, "infra-walls.svg draws the fleet range and device lifetime")
@@ -176,7 +176,7 @@ class InfraSetup:
     rack_count_str = fmt_int(rack_count)
     training_k_str = fmt_int(training_gpus / 1000)
     fp8_rounded_str = fmt_int(round(fp8_peak, -3))
-    rack_kw_str = fmt_magnitude(rack.total_power, unit=kW, precision=1)
+    rack_kw_str = fmt_magnitude(rack.total_power, unit=kW, precision=0)
     rack_ratio_str = fmt_int(rack_ratio)
     link_gap_str = fmt_int(link_gap)
     fleet_hours_str = fmt_int(_fleet_mtbf.to(hour).magnitude)
@@ -4252,7 +4252,7 @@ The dual-CPU architecture introduces significant non-uniform memory access (NUMA
 # │          GPUs per rack.
 # │ Note:    The static margin figure
 # │          (vol2_compute_infrastructure_margin_002.svg) labels the 12 kW and
-# │          33.5 kW values; both are guarded.
+# │          47 kW values; both are guarded.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import check, fmt, fmt_int, fmt_power, fmt_usd, fmt_word
 
@@ -4284,14 +4284,15 @@ class RackPowerRackRecap:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(rack.node.accelerators_per_node - 1 == 7 and mesh_count == 28, "node-topology-comparison.svg draws seven links per GPU and the full mesh")
-    check(7 * kW < node_power < 11 * kW, "DGX H100 node envelope should land between 7 and 11 kW")
+    check(10 * kW < node_power < 13 * kW, "DGX H100 node cooling-inclusive share should land between 10 and 13 kW")
+    check(abs(node_it_power.to(kilowatt).magnitude - 10.2) < 1e-9, "Per-node IT load should match the 10.2 kW DGX H100 datasheet maximum")
     check(node_it_power < node_power, "Per-node IT and conversion load should sit below the cooling-inclusive share")
     check(racks_for_cluster.is_integer(), "The reference pod must occupy whole racks")
     check(rack.total_power > traditional_rack, "The DGX H100 rack should exceed a traditional enterprise rack")
     check(rack.node.nics_per_node == rack.node.accelerators_per_node == 8, "Prose says eight InfiniBand cables per node, one per GPU")
     # vol2_compute_infrastructure_margin_002.svg draws all three rack power levels.
     check(traditional_rack.to(kilowatt).magnitude == 12, "Margin figure marks a 12 kW traditional rack")
-    check(round(rack.total_power.to(kilowatt).magnitude, 1) == 33.5, "Margin figure marks the DGX rack at 33.5 kW")
+    check(round(rack.total_power.to(kilowatt).magnitude, 1) == 47.0, "Margin figure marks the DGX rack at 47 kW")
     check(round(liquid_rack.to(kW).magnitude) == 100, "Liquid rack must round to the margin label")
     check(rack.nodes_per_rack == 4 and rack.accelerator_count == 32, "infra-walls.svg draws four nodes with 32 devices per rack")
     check(ring_hops == 4, "node-topology-comparison.svg draws a four-hop ring path")
@@ -4308,7 +4309,7 @@ class RackPowerRackRecap:
     remaining_u_str = fmt_int(remaining_u, commas=False)
     nodes_initial_str = fmt_word(rack.nodes_per_rack, capitalize=True)
     nics_per_node_word_str = fmt_word(rack.node.nics_per_node)
-    rack_power_kw_str = fmt_power(rack.total_power, unit=kilowatt, precision=1, commas=False)
+    rack_power_kw_str = fmt_power(rack.total_power, unit=kilowatt, precision=0, commas=False)
     node_power_kw_str = fmt_power(node_power, unit=kilowatt, precision=1, commas=False)
     node_it_power_kw_str = fmt_power(node_it_power, unit=kilowatt, precision=1, commas=False)
     cluster_power_mw_str = fmt_power(cluster_power, unit=MW, precision=1, commas=False)
@@ -6050,12 +6051,12 @@ class RackPowerTdpRecap:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # No guard: RackPowerRackRecap guards this rack power; this recap restates it.
     check(
-        rack.nodes_per_rack == 4 and rack.total_power >= 2.5 * RackPowerRackRecap.traditional_rack,
-        "Four-node draw rounds to at least three conventional racks",
+        rack.nodes_per_rack == 4 and rack.total_power >= 3.5 * RackPowerRackRecap.traditional_rack,
+        "Four-node draw is nearly four conventional racks",
     )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    rack_power_kw_str = fmt_power(rack.total_power, unit=kilowatt, precision=1, commas=False)
+    rack_power_kw_str = fmt_power(rack.total_power, unit=kilowatt, precision=0, commas=False)
 ```
 
 Gains in arithmetic per watt offset only part of the effect of rising TDP on fleet power demand, and a larger capability target can increase total work despite improved efficiency, so facility planning must compare the proposed device count, power envelope, and completion time together. Packing accelerators close together shortens communication paths but concentrates heat. A `{python} InfraSetup.rack_nodes_word_str`-node DGX H100 rack already draws `{python} RackPowerTdpRecap.rack_power_kw_str` including its allocated cooling overhead, several times the load of a conventional server rack. The accelerators of a `{python} PowerPathFigureAnchors.cluster_gpus_str`-GPU cluster, the round fleet size this chapter uses for warehouse-scale examples, alone draw `{python} PowerPathFigureAnchors.gpu_power_mw_str` before hosts, network, and cooling are counted. Rack and pod designs must reconcile that proximity with enough space and infrastructure to deliver power and remove heat across all participating nodes.
@@ -6846,7 +6847,7 @@ class PodScaleInventory:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(scale_up == 8, "Prose says the pod examples step up to eight times the reference cluster")
     check(pod_node_mass.to(metric_ton).magnitude > 130, "Prose says 1,024 nodes weigh over 130 metric tons")
-    check(7 < pod_power.to(MW).magnitude < 10, "Pod rack power should land in the 7-10 MW band")
+    check(11 < pod_power.to(MW).magnitude < 13, "Pod rack power should land near 12 MW")
     check(rack.nodes_per_rack == 4 and nodes % rack.nodes_per_rack == 0, "Pod fills whole four-node racks")
     check(pod_node_mass.to(metric_ton).magnitude > int(pod_node_mass.to(metric_ton).magnitude), "Strictly over the printed integer tonnes")
 
@@ -7182,7 +7183,7 @@ Treating the building as one computer means that a server assigned to a distribu
 
 The first physical consequence is the communication wall at pod scale, where the network can set the scaling ceiling. Within a single node NVLink supplies enough bandwidth for tensor parallelism, but across nodes the fabric must carry gradient tensors, checkpoints, and pipeline stage outputs, so a building-scale machine is only as fast as the wires that bind its cores. The WSC reframing makes the interconnect a first-class architectural component rather than a peripheral.
 
-The second consequence is that *failure is a physical certainty, not an exceptional event*. With independent, exponentially distributed GPU lifetimes, the mean interval between GPU failures is the per-GPU MTTF divided by the GPU count. At a per-GPU MTTF\index{MTTF!cluster scale degradation} of approximately `{python} WscThroughput.gpu_mtbf_hours_str`, a cluster of `{python} WscThroughput.n_gpus_str` GPUs therefore has a mean interval of roughly `{python} WscThroughput.wsc_hours_word_str` hours, and the `{python} InfraSetup.fleet_gpus_k_str`-GPU fleet of @fig-three-walls-grid about `{python} WscThroughput.fleet_hours_word_str`. That shrinking interval is the reliability wall. It is an expectation, not a periodic schedule, and shared power or cooling faults add correlated exposure. The node failure estimate of @sec-compute-infrastructure-node-health-reliability-56a6 and the facility controls of @sec-compute-infrastructure-physical-security-environmental-controls-7132 are the same exposure at smaller scope. Redundant infrastructure, such as dual-path power feeds and redundant switch fabrics, can prevent some interruptions; checkpoint storage and recovery capacity limit lost progress when a running job must stop. Both belong in the physical design. Redundancy keeps many component failures from halting the job, and checkpoints bound the work lost when one does.
+The second consequence is that *failure is a physical certainty, not an exceptional event*. With independent, exponentially distributed GPU lifetimes, the mean interval between GPU failures is the per-GPU MTTF divided by the GPU count. At a per-GPU MTTF\index{MTTF!cluster scale degradation} of approximately `{python} WscThroughput.gpu_mtbf_hours_str`, a cluster of `{python} WscThroughput.n_gpus_str` GPUs therefore has a mean GPU-only interval of roughly `{python} WscThroughput.wsc_hours_word_str` hours, and the `{python} InfraSetup.fleet_gpus_k_str`-GPU fleet of @fig-three-walls-grid about `{python} WscThroughput.fleet_hours_word_str`. That shrinking interval is the reliability wall. It is an expectation, not a periodic schedule, and serves as an upper bound because non-GPU node components (as counted in the composite node estimate of @sec-compute-infrastructure-node-health-reliability-56a6) and shared power or cooling faults shorten the realized interval further. The node failure estimate of @sec-compute-infrastructure-node-health-reliability-56a6 and the facility controls of @sec-compute-infrastructure-physical-security-environmental-controls-7132 are the same exposure at smaller scope. Redundant infrastructure, such as dual-path power feeds and redundant switch fabrics, can prevent some interruptions; checkpoint storage and recovery capacity limit lost progress when a running job must stop. Both belong in the physical design. Redundancy keeps many component failures from halting the job, and checkpoints bound the work lost when one does.
 
 The third consequence is that the building blocks combine differently depending on the workload they must carry. A pod is not assembled from a single canonical part list; the interconnect, the switching, and the memory placement are each chosen against the communication and capacity pattern the dominant workload imposes. Three pod designs show the range (@tbl-pod-comparison). An NVIDIA SuperPOD wires GPUs through an InfiniBand fat-tree for any-to-any flexibility, a Google TPU pod hard-wires chips into a torus for dataflow throughput, and a recommendation pod built for Archetype B arranges the same class of accelerators around embedding memory rather than raw compute.
 
@@ -7981,10 +7982,10 @@ class RackPowerFallaciesRecap:
     check(Systems.Racks.DGX_H100_4Node.nodes_per_rack == 4, "Rack example assumes four systems")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    rack_power_kw_str = fmt_power(rack.total_power, unit=kilowatt, precision=1, commas=False)
+    rack_power_kw_str = fmt_power(rack.total_power, unit=kilowatt, precision=0, commas=False)
 ```
 
-Teams that plan GPU purchases from compute requirements without verifying that the target facility can deliver the required power and cooling run into hard physical limits with long lead times. A single rack of `{python} InfraSetup.rack_nodes_word_str` DGX H100 systems draws the chapter's modeled `{python} RackPowerFallaciesRecap.rack_power_kw_str` with cooling included, and provisioning must also cover the higher rated maximum of each system. Upgrades to a data center's electrical infrastructure (new transformers, switchgear, and UPS capacity) and cooling plant (chillers, piping, pumps) are construction projects that take months and, when they require a large transformer or a new utility connection, can take years. Even seemingly simple changes, such as upgrading the PDU in a single rack from 20 kW to 60 kW, can require new cabling and circuit breaker panels. Organizations that order hardware without confirming facility readiness risk having millions of dollars of GPUs sitting in shipping containers in the parking lot while the building is retrofitted. Accelerators can arrive faster than a facility can be upgraded to power and cool them, which makes this mismatch a practical planning risk.
+Teams that plan GPU purchases from compute requirements without verifying that the target facility can deliver the required power and cooling run into hard physical limits with long lead times. A single rack of `{python} InfraSetup.rack_nodes_word_str` DGX H100 systems draws the chapter's modeled `{python} RackPowerFallaciesRecap.rack_power_kw_str` at rated load with cooling included, and provisioning must also cover site PUE differences and transient margin. Upgrades to a data center's electrical infrastructure (new transformers, switchgear, and UPS capacity) and cooling plant (chillers, piping, pumps) are construction projects that take months and, when they require a large transformer or a new utility connection, can take years. Even seemingly simple changes, such as upgrading the PDU in a single rack from 20 kW to 60 kW, can require new cabling and circuit breaker panels. Organizations that order hardware without confirming facility readiness risk having millions of dollars of GPUs sitting in shipping containers in the parking lot while the building is retrofitted. Accelerators can arrive faster than a facility can be upgraded to power and cool them, which makes this mismatch a practical planning risk.
 
 :::
 

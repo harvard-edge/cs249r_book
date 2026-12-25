@@ -30,8 +30,8 @@ from pathlib import Path
 from mlsysim import Hardware
 from mlsysim.engine.scenarios import Scenarios
 
-ART = Path('/tmp/figures-animation-art-current/assets/vol1--fig-hw-acceleration-h100-roofline-lighthouses-d4348c048b6e.png')
-ART_SHA1 = 'd4348c048b6e857332e172a12bf2b40445b174e9'
+ART = Path(__file__).resolve().parents[2] / 'reviewed-plots/vol1/fig-hw-acceleration-h100-roofline-lighthouses.png'
+ART_SHA1 = 'b4f864c2c31ed269d8509480b027d9e070167cef'
 W, H = 3315, 2476
 X_LIM, Y_LIM = (0.5, 4000.0), (1.0, 6000.0)     # ax.set_xlim / ax.set_ylim in the figure cell
 FRAME = dict(x0=373.0, x1=3256.0, y0=59.0, y1=2138.0)  # spine centres, re-measured below when the art is present

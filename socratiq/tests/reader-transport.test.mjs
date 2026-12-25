@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createExplanationRequest, DEFAULT_ENDPOINT, MAX_TOKENS, INPUT_CHARACTER_BUDGET } from '../src_reader/transport.mjs';
-import { buildTutorSystemPrompt } from '../src_shared/tutor-policy.mjs';
-import { resolveChapterTaxonomy, formatChapterTaxonomyPrompt, TAXONOMY_GROUPS, TAXONOMY_SUBJECTS } from '../src_shared/taxonomy-map.js';
+import { createExplanationRequest, DEFAULT_ENDPOINT, MAX_TOKENS, INPUT_CHARACTER_BUDGET } from '../src/reader/transport.mjs';
+import { buildTutorSystemPrompt } from '../src/shared/tutor-policy.mjs';
+import { resolveChapterTaxonomy, formatChapterTaxonomyPrompt, TAXONOMY_GROUPS, TAXONOMY_SUBJECTS } from '../src/shared/taxonomy-map.js';
 import {
   BYOK_SESSION_KEY,
   BYOK_PERSISTED_KEY,
@@ -15,8 +15,8 @@ import {
   createPkcePair,
   startOpenRouterPKCE,
   completeOpenRouterPKCE,
-} from '../src_shared/byok-provider.js';
-import { CustomAPIAdapter } from '../src_shadow/js/libs/agents/custom-api-adapter.js';
+} from '../src/shared/byok-provider.js';
+import { CustomAPIAdapter } from '../src/study/js/libs/agents/custom-api-adapter.js';
 
 const encoder = new TextEncoder();
 

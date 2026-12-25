@@ -13,7 +13,7 @@ const markdown = 'Constructed shared roundtrip **passage**.\n\n```python\nx = 1\
 
 test('message copy, download, and share preserve multiline Markdown verbatim', {timeout: 60000}, async () => {
   const packageInfo = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
-  const root = fileURLToPath(new URL('../src_shadow', import.meta.url));
+  const root = fileURLToPath(new URL('../src/study', import.meta.url));
   const cacheDir = await mkdtemp(join(tmpdir(), 'socratiq-export-test-'));
   const server = await createServer({
     root, configFile: false, cacheDir,

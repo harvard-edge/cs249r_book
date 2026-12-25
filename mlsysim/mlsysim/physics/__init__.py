@@ -487,6 +487,7 @@ from .tool_calls import (
     calc_jitter_expected_arrivals,
     calc_layered_retry_attempts,
     calc_pending_polls,
+    calc_polling_calls,
     calc_selection_break_even,
     calc_timeout_probability,
 )
@@ -828,6 +829,7 @@ __all__ = [
     "calc_pass_posterior",
     "calc_pass_pow_k_unbiased",
     "calc_pending_polls",
+    "calc_polling_calls",
     "calc_preference_pair",
     "calc_pruned_tree_nodes",
     "calc_ratio_clip_room",

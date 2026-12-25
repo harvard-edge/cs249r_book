@@ -1,37 +1,55 @@
 name: '📚 Book · 🚀 Publish (Live)'
 
 # =============================================================================
-# 🚀 Publish (Live) — Merge dev into main, build, and deploy to production
+# Book — Merge dev into main, build Vol I-IV, and deploy to production
 # =============================================================================
 #
-# The "big red button" production release workflow. Merges a specific (or latest)
-# dev commit into main, triggers a full container build, deploys HTML to gh-pages,
-# creates a versioned Git tag, and publishes a GitHub Release with AI-generated notes.
+# Manual production release pipeline ("big red button"). Verifies dev is green,
+# computes per-volume semantic versions (with no-downgrade guard), updates
+# `books/vol{1,2}/index.qmd` on `dev`, merges into `main`, builds Vol I-IV
+# (HTML, PDF, EPUB) via `book-build-container.yml`, deploys to `gh-pages`,
+# creates per-volume tags, and drafts a GitHub Release with optional Ollama
+# release notes (plus failure/timeout cleanup jobs).
 #
 # Flow:
-#   1. VALIDATE        — Confirm inputs, compute version, run pre-flight checks
-#   2. MERGE           — Fast-forward or merge dev commit into main
-#   3. BUILD           — Trigger book-build-container.yml targeting main
-#   4. DEPLOY          — Download artifacts, push HTML to gh-pages branch
-#   5. RELEASE         — Create Git tag, generate release notes, publish GitHub Release
-#   6. CLEANUP         — On failure or timeout, revert merge and clean up
+#   1. GUARD_AND_VALIDATE — Run `infra-publish-guard.yml`, log context, compute
+#                           per-volume versions, verify Quarto & disk pre-flight
+#   2. VERSION_AND_MERGE  — Bump `books/vol{1,2}/index.qmd` DOIs (unless
+#                           `site_only`), merge `dev` into `main`, push `main`
+#   3. BUILD              — Run `book-build-container.yml` for Vol I-IV on `main`
+#   4. DEPLOY             — Flatten URLs, write redirect stubs, fetch audio,
+#                           emit release manifests, and push to `gh-pages`
+#   5. TAG_AND_RELEASE    — Create `vol1-v*` / `vol2-v*` tags (needs Stage 4
+#                           `download-and-deploy-artifacts`), generate notes,
+#                           draft GitHub Release with PDF/EPUB assets, summarize
+#   6. CLEANUP_AND_GATES  — Clean up failed/timed-out tags & drafts, or handle
+#                           `testing_mode` and invalid-confirmation exits
 #
 # Triggers:
-#   - workflow_dispatch: manual only (requires "PUBLISH" confirmation)
+#   - workflow_dispatch: manual only (`confirm == 'PUBLISH'`, `release_type`,
+#     `deploy_target`, `dev_commit`, `previous_version`, `ai_generated_notes`,
+#     `site_only`, `testing_mode`)
+#   - workflow_call: callable with the same release parameters
 #
-# Deploys to: gh-pages branch (production site)
-# Secrets:    GITHUB_TOKEN
-# Vars:       BOOK_ROOT, BOOK_QUARTO, BOOK_DOCKER, BOOK_TOOLS, BOOK_DEPS,
-#             VOL1_DEPLOY_PATH (top-level gh-pages dir for Vol I, e.g. "vol1"),
-#             VOL2_DEPLOY_PATH (top-level gh-pages dir for Vol II, e.g. "vol2").
-#             Both are read here AND in book-preview-dev.yml so the same
-#             /vol1/ and /vol2/ URLs resolve identically on dev + live.
+# Writes to:
+#   - `dev` branch (version bump commits in `books/vol{1,2}/index.qmd`)
+#   - `main` branch (release merge commit from `dev`)
+#   - `gh-pages` branch (`/vol1/`, `/vol2/`, and Vol III-IV drafts + manifests)
+#   - Git tags (`vol1-v*`, `vol2-v*`), draft GitHub Releases, and workflow
+#     artifacts (`release-assets`, `release-notes`, `git-changes`)
+#
+# Requires:
+#   - Secrets: GITHUB_TOKEN only (pushes branches/tags, deploys `gh-pages`,
+#     creates draft GitHub Releases)
+#   - Vars: PYTHON_VERSION, VOL1_DEPLOY_PATH, VOL2_DEPLOY_PATH
+#   - Container: ubuntu-latest (orchestration/deploy); Linux Quarto container
+#     inside `book-build-container.yml`
 #
 # Related:
-#   - book-build-container.yml — Reusable build matrix called for production builds
-#   - book-validate-dev.yml    — Dev validation (run this first before publishing)
-#   - book-preview-dev.yml     — Dev preview (staging equivalent of this workflow)
-#
+#   - book-build-container.yml — Reusable Vol I-IV matrix build
+#   - book-validate-dev.yml — Dev gate checked by `infra-publish-guard.yml`
+#   - book-preview-dev.yml — Staging preview equivalent on dev pushes
+#   - infra-build-sitemap.yml, infra-cloudflare-purge.yml — Post-deploy steps
 # =============================================================================
 
 # NB: gh-pages-deploy concurrency is declared per-job (on the deploy step
@@ -225,6 +243,9 @@ permissions:
   packages: read
 
 jobs:
+  # ===========================================================================
+  # Stage 1: GUARD_AND_VALIDATE — Verify latest dev validation run is green
+  # ===========================================================================
   # Block publish unless the latest dev validate run for the book is green.
   # See .github/workflows/infra-publish-guard.yml for guard semantics.
   # NB: book has its own elaborate pre-flight; this guard is the cross-cutting
@@ -237,6 +258,9 @@ jobs:
     with:
       validate_workflow: book-validate-dev.yml
 
+  # ===========================================================================
+  # Stage 1: GUARD_AND_VALIDATE — Log inputs, git context, and release history
+  # ===========================================================================
   debug-log:
     name: '📋 Debug & Audit Log'
     runs-on: ubuntu-latest
@@ -366,6 +390,9 @@ jobs:
           echo "\`\`\`" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
 
+  # ===========================================================================
+  # Stage 1: GUARD_AND_VALIDATE — Validate commit and compute per-volume tags
+  # ===========================================================================
   validate-inputs:
     name: '🔍 Validate Inputs'
     runs-on: ubuntu-latest
@@ -681,6 +708,9 @@ jobs:
           check_volume "$NEW_VOL2" || rc=1
           exit "$rc"
 
+  # ===========================================================================
+  # Stage 1: GUARD_AND_VALIDATE — Verify Quarto structure, disk, and Ollama
+  # ===========================================================================
   pre-flight-checks:
     name: '🛫 Pre-Flight Validation'
     runs-on: ubuntu-latest
@@ -831,6 +861,9 @@ jobs:
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "🚀 **Ready to proceed with merge and publication!**" >> $GITHUB_STEP_SUMMARY
 
+  # ===========================================================================
+  # Stage 2: VERSION_AND_MERGE — Bump per-volume DOIs in index.qmd on dev
+  # ===========================================================================
   update-version:
     name: '📝 Update Version Number'
     runs-on: ubuntu-latest
@@ -908,6 +941,9 @@ jobs:
           git push origin dev
           echo "✅ Version commit pushed to dev. merge-to-main will pick it up."
 
+  # ===========================================================================
+  # Stage 2: VERSION_AND_MERGE — Merge dev commit into main and push
+  # ===========================================================================
   merge-to-main:
     name: '🔄 Merge to Main'
     runs-on: ubuntu-latest
@@ -1045,6 +1081,9 @@ jobs:
           echo "✅ Main branch updated successfully!"
           echo "📋 Next step: Monitor production build, then create release tag"
 
+  # ===========================================================================
+  # Stage 3: BUILD — Resolve production main SHA for container build
+  # ===========================================================================
   trigger-production-build:
     name: '🚀 Trigger Production Build'
     runs-on: ubuntu-latest
@@ -1078,6 +1117,9 @@ jobs:
           echo "📌 Current commit SHA: $COMMIT_SHA"
 
   # Matrix-driven production build (clean and simple!)
+  # ===========================================================================
+  # Stage 3: BUILD — Run reusable container matrix build targeting main
+  # ===========================================================================
   call-production-build:
     name: '🚀 Call Production Build Matrix'
     needs: [validate-inputs, merge-to-main, trigger-production-build]
@@ -1102,6 +1144,9 @@ jobs:
       vol2_version: ${{ inputs.site_only && needs.validate-inputs.outputs.previous_vol2_version || needs.validate-inputs.outputs.new_vol2_version }}
 
 
+  # ===========================================================================
+  # Stage 5: TAG_AND_RELEASE — Create per-volume tags (needs download-and-deploy-artifacts; runs after Stage 4 deploy even though defined earlier)
+  # ===========================================================================
   create-tag:
     name: '🏷️ Create Release Tag (Final Step)'
     runs-on: ubuntu-latest
@@ -1171,6 +1216,9 @@ jobs:
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "Description: ${{ inputs.description }}" >> $GITHUB_STEP_SUMMARY
 
+  # ===========================================================================
+  # Stage 4: DEPLOY — Stage Vol I-IV assets, manifests, and push gh-pages (runs before create-tag)
+  # ===========================================================================
   download-and-deploy-artifacts:
     name: '📦 Download Artifacts & Deploy to GitHub Pages'
     runs-on: ubuntu-latest
@@ -1939,6 +1987,9 @@ jobs:
           path: release-assets/
           if-no-files-found: warn
 
+  # ===========================================================================
+  # Stage 5: TAG_AND_RELEASE — Generate release notes via git log / Ollama
+  # ===========================================================================
   generate-release-notes:
     name: '📝 Generate Release Notes'
     runs-on: ubuntu-latest
@@ -2242,6 +2293,9 @@ jobs:
             git_log_summary.txt
             ai_release_notes.md
 
+  # ===========================================================================
+  # Stage 5: TAG_AND_RELEASE — Draft GitHub Release and upload PDF/EPUB assets
+  # ===========================================================================
   create-release:
     name: '📦 Create GitHub Release'
     runs-on: ubuntu-latest
@@ -2387,6 +2441,9 @@ jobs:
             echo "✅ All release assets uploaded successfully"
           fi
 
+  # ===========================================================================
+  # Stage 5: TAG_AND_RELEASE — Write publication summary to step summary
+  # ===========================================================================
   summary:
     name: '📋 Publication Summary'
     runs-on: ubuntu-latest
@@ -2460,6 +2517,9 @@ jobs:
           echo "- 📄 **PDF Assets**: Available at \`/${{ vars.VOL1_DEPLOY_PATH }}/assets/downloads/\` and \`/${{ vars.VOL2_DEPLOY_PATH }}/assets/downloads/\`" >> $GITHUB_STEP_SUMMARY
           echo "- 📚 **EPUB Assets**: Available at \`/${{ vars.VOL1_DEPLOY_PATH }}/assets/downloads/\` and \`/${{ vars.VOL2_DEPLOY_PATH }}/assets/downloads/\`" >> $GITHUB_STEP_SUMMARY
 
+  # ===========================================================================
+  # Stage 6: CLEANUP_AND_GATES — Delete tags and draft releases on failure
+  # ===========================================================================
   cleanup-on-failure:
     name: '🧹 Cleanup Failed Release'
     runs-on: ubuntu-latest
@@ -2558,6 +2618,9 @@ jobs:
           echo "### 🐛 Troubleshooting:" >> $GITHUB_STEP_SUMMARY
           echo "If you continue to have issues, check the workflow logs for the failed step." >> $GITHUB_STEP_SUMMARY
 
+  # ===========================================================================
+  # Stage 6: CLEANUP_AND_GATES — Clean up artifacts and warn on build timeout
+  # ===========================================================================
   cleanup-on-timeout:
     name: '⏰ Cleanup Timed Out Release'
     runs-on: ubuntu-latest
@@ -2687,6 +2750,9 @@ jobs:
           echo "### 🐛 Troubleshooting:" >> $GITHUB_STEP_SUMMARY
           echo "If you continue to have issues, check the workflow logs for the failed step." >> $GITHUB_STEP_SUMMARY
 
+  # ===========================================================================
+  # Stage 6: CLEANUP_AND_GATES — Report dry-run summary in testing_mode=yes
+  # ===========================================================================
   testing-mode-summary:
     name: '🧪 Testing Mode Summary'
     runs-on: ubuntu-latest
@@ -2728,6 +2794,9 @@ jobs:
           echo "👤 Triggered by: ${{ github.actor }}"
           echo "🌐 Branch: ${{ github.ref_name }}"
 
+  # ===========================================================================
+  # Stage 6: CLEANUP_AND_GATES — Fail fast when confirm != 'PUBLISH'
+  # ===========================================================================
   fail-validation:
     name: '❌ Validation Failed'
     runs-on: ubuntu-latest
