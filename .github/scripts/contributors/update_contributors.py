@@ -34,7 +34,7 @@ import pandas as pd
 from absl import app
 from absl import logging
 
-CONTRIBUTORS_FILE = ".all-contributorsrc"
+CONTRIBUTORS_FILE = str(Path(__file__).resolve().parents[3] / ".all-contributorsrc")
 
 EXCLUDED_USERS = {
     "web-flow",

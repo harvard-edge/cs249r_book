@@ -9,7 +9,7 @@ TinyTorch.
 
 ```
 shared/styles/
-├── _brand.scss               # raw brand colours (single source of truth)
+├── _brand.scss               # raw brand colors (single source of truth)
 ├── _ecosystem-base.scss      # light-mode ecosystem defaults
 ├── _ecosystem-base-dark.scss # dark-mode ecosystem defaults (MLSys·im docs)
 ├── _site-dark.scss           # dark-mode rules used by the site (landing/about/etc.)
@@ -35,6 +35,8 @@ shared/styles/
 └── themes/
     ├── _theme-harvard.scss   # Vol I + site (Harvard Crimson)
     ├── _theme-eth.scss       # Vol II (ETH Blue)
+    ├── _theme-amethyst.scss  # Vol III (Royal Amethyst)
+    ├── _theme-malachite.scss # Vol IV web/EPUB (Deep Malachite)
     ├── _theme-labs.scss
     ├── _theme-kits.scss
     ├── _theme-instructors.scss
@@ -97,18 +99,18 @@ with this layering.
 | MLSys·im docs    | [`mlsysim/docs/styles/style.scss`](../../mlsysim/docs/styles/style.scss) | [`mlsysim/docs/styles/dark-mode.scss`](../../mlsysim/docs/styles/dark-mode.scss) |
 | TinyTorch (Guide) | [`tinytorch/guide/assets/styles/style.scss`](../../tinytorch/guide/assets/styles/style.scss) | [`tinytorch/guide/assets/styles/dark-mode.scss`](../../tinytorch/guide/assets/styles/dark-mode.scss) |
 
-The book Vol I / Vol II theme files in [`books/shared/assets/styles/themes/`](../../books/shared/assets/styles/themes/)
-are **symlinks** to the canonical files in [`shared/styles/themes/`](themes/).
+The book Vol I–IV theme files in [`books/shared/assets/styles/themes/`](../../books/shared/assets/styles/themes/)
+are **mirrored real files** kept identical to the canonical files in [`shared/styles/themes/`](themes/) by `bash shared/scripts/sync-mirrors.sh`.
 
 ## Brand palette
 
 See [`BRAND.md`](BRAND.md) for the canonical palette and the list of
 non-SCSS surfaces (HTML configs, plain CSS, SVG, JS, Python) that still
-hardcode colour values.
+hardcode color values.
 
 ## Conventions
 
-- Edit raw colours **only** in [`_brand.scss`](_brand.scss).
+- Edit raw colors **only** in [`_brand.scss`](_brand.scss) (and [`../config/volume-themes.yml`](../config/volume-themes.yml)).
 - New shared component → add to `partials/` and import explicitly from each
   entrypoint that needs it (do not auto-import everything; some subsites
   intentionally skip e.g. callouts).

@@ -27,15 +27,18 @@
 \RequirePackage[hidelinks]{hyperref}
 
 % ---- the book's notation macros (books/shared/_includes/_macros.tex, generated from the registry)
-\InputIfFileExists{_macros.tex}{}{\ClassError{studysheet}{_macros.tex not found; run binder/tools/notation/build_notation.py}{}}
+\InputIfFileExists{_macros.tex}{}{%
+  \InputIfFileExists{../books/shared/_includes/_macros.tex}{}{%
+    \InputIfFileExists{../../../books/shared/_includes/_macros.tex}{}{%
+      \ClassError{studysheet}{_macros.tex not found; run binder/tools/notation/build_notation.py}{}}}}
 
 % ---- numbers: \setnum{key}{value} in the numbers file, \val{key} in the sheet
 \newcommand{\setnum}[2]{\expandafter\gdef\csname cs@num@#1\endcsname{#2}}
 \newcommand{\val}[1]{\ifcsname cs@num@#1\endcsname\csname cs@num@#1\endcsname\else\errmessage{studysheet: number `#1' is not set}\fi}
 
-% ---- colors. The accent is the volume's own `accentcolor` (books/volN/tex/theme-colors.tex);
-% studysheets/build.py reads it and passes it as \SheetAccent, with synced per-volume fallbacks
-% below so standalone lualatex invocations also match each volume's print accent.
+% ---- colors. The accent comes from shared/config/volume-themes.yml (kept in parity with
+% books/volN/tex/theme-colors.tex); studysheets/build.py passes it as \SheetAccent, with synced
+% per-volume fallbacks below so standalone lualatex invocations also match each volume's print accent.
 \definecolor{ink}{HTML}{1C2430}
 \definecolor{muted}{HTML}{5B6676}
 \definecolor{rulegray}{HTML}{D9DEE6}

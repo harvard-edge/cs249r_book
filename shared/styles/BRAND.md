@@ -1,4 +1,4 @@
-# Brand colours and where they live
+# Brand colors and where they live
 
 Single sources of truth:
 - [`shared/config/volume-themes.yml`](../config/volume-themes.yml) — declarative print/TeX and web/EPUB accent registry across Volumes I–IV (enforced by `binder/tests/repo/test_cross_surface_consistency.py`).
@@ -27,7 +27,7 @@ non-SCSS sites listed below.
 
 ## Hardcoded references the SCSS tokens cannot reach
 
-These files cannot `@import` SCSS variables and so duplicate the colour values.
+These files cannot `@import` SCSS variables and so duplicate the color values.
 When rebranding, grep for the hex code and update each:
 
 ### HTML config (`<meta name="theme-color">`)
@@ -64,6 +64,6 @@ independent subsite builds; future cleanup should refactor each to
 ### Other surfaces
 
 - SVG assets (`README/curriculum-map.svg`, `site/about/assets/images/ai-engineering-venn.svg`, `books/shared/assets/images/icons/callouts/icon_callout_chapter_forward.svg`) embed the hex value directly.
-- JS: [`site/neural-bg.js`](../../site/neural-bg.js) hardcodes `#A51C30` in its colour list.
+- JS: [`site/neural-bg.js`](../../site/neural-bg.js) hardcodes `#A51C30` in its color list.
 - Python: [`mlsysim/mlsysim/viz/plots.py`](../../mlsysim/mlsysim/viz/plots.py) defines `crimson = "#A51C30"`.
 - TSX: [`staffml/app/src/components/EcosystemBar.tsx`](../../staffml/app/src/components/EcosystemBar.tsx) uses `#a51c30`.

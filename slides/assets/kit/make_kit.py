@@ -40,7 +40,12 @@ def _load_volume_accents() -> dict[int, str]:
     try:
         import yaml
         vols = (yaml.safe_load(themes.read_text()) or {}).get("volumes") or {}
-        return {int(v["number"]): str(v["print_accent"]).upper() for v in vols.values()}
+        loaded = {
+            int(v["number"]): f"#{str(v['print_accent']).lstrip('#').upper()}"
+            for v in vols.values()
+            if "number" in v and "print_accent" in v
+        }
+        return {**default, **loaded}
     except Exception:
         return default
 

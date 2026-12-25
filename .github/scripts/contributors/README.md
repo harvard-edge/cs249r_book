@@ -21,6 +21,7 @@ reply text — reads from a single config file:
   python3 projects.py aliases          # → tito:tinytorch,interviews:staffml,…
   python3 projects.py dirs-overrides   # → tinytorch:tinytorch
   python3 projects.py update-files     # → newline-separated file list
+  python3 projects.py active-update-files # → existing/tracked subset
   ```
 
 ### Each project entry has
@@ -29,7 +30,7 @@ reply text — reads from a single config file:
   section markers (e.g. `staffml`).
 - **`dir`** — on-disk directory holding `.all-contributorsrc` and
   `README.md` (e.g. `tinytorch`). May differ from the key.
-- **`aliases`** — alternate strings recognised in the trigger comment
+- **`aliases`** — alternate strings recognized in the trigger comment
   (substring-matched, so prefer non-ambiguous tokens).
 - **`section`** — `{emoji, title, marker}` rendered into the root README.
 
@@ -41,7 +42,7 @@ reply text — reads from a single config file:
 | `generate_readme_tables.py` | imports `projects.dirs()` for the path map |
 | `add_contributor.py` | imports `projects.keys()` and `projects.dirs()` to update project configs |
 | `all-contributors-add.yml` | sparse-checkouts the file, runs `projects.py keys/aliases/dirs-overrides`, exports to `$GITHUB_ENV` |
-| `update-contributors.yml` | runs `projects.py update-files` to derive the change-detection and `git add` lists |
+| `update-contributors.yml` | runs `projects.py active-update-files` to derive the change-detection and `git add` lists |
 
 The push trigger in `update-contributors.yml` uses the glob
 `*/.all-contributorsrc`, so adding a new project's config doesn't even need
@@ -55,7 +56,7 @@ Updates the root `.all-contributorsrc` from GitHub API.
 
 ```bash
 # Requires GITHUB_TOKEN environment variable
-python update_contributors.py
+python3 update_contributors.py
 ```
 
 **What it does:**
@@ -69,7 +70,7 @@ python update_contributors.py
 Generates the sectioned contributor table in the main `README.md`.
 
 ```bash
-python generate_main_readme.py [--dry-run]
+python3 generate_main_readme.py [--dry-run]
 ```
 
 **What it does:**
@@ -84,7 +85,7 @@ python generate_main_readme.py [--dry-run]
 Updates per-project README files with contributor tables.
 
 ```bash
-python generate_readme_tables.py [--project PROJECT] [--update]
+python3 generate_readme_tables.py [--project PROJECT] [--update]
 ```
 
 **Options:**
@@ -103,7 +104,7 @@ python generate_readme_tables.py [--project PROJECT] [--update]
 Scans git history to discover contributors (manual/one-time use).
 
 ```bash
-python scan_contributors.py [--project PROJECT] [--output FORMAT] [--update]
+python3 scan_contributors.py [--project PROJECT] [--output FORMAT] [--update]
 ```
 
 **Options:**
@@ -124,7 +125,7 @@ Applies one credit to one or more project contributor configs, then regenerates
 the affected project README tables and the root README contributor sections.
 
 ```bash
-python add_contributor.py \
+python3 add_contributor.py \
   --username username \
   --types '["bug", "code"]' \
   --projects '["book"]'
@@ -253,12 +254,12 @@ Common types: `bug`, `code`, `doc`, `design`, `ideas`, `review`, `test`, `tool`,
 
 Project configs (path = on-disk directory, project key in parens):
 ├── .all-contributorsrc              # Root config (legacy / aggregate)
-├── books/.all-contributorsrc        # book
+├── books/.all-contributorsrc        # book  (directory ≠ project key; also covers studysheets/, binder/, bibs/)
 ├── tinytorch/.all-contributorsrc    # tinytorch
 ├── kits/.all-contributorsrc         # kits
 ├── labs/.all-contributorsrc         # labs
 ├── mlsysim/.all-contributorsrc      # mlsysim
-├── staffml/.all-contributorsrc   # staffml  (directory ≠ project key)
+├── staffml/.all-contributorsrc      # staffml
 ├── slides/.all-contributorsrc       # slides
 └── instructors/.all-contributorsrc  # instructors
 ```

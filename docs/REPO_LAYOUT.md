@@ -112,7 +112,7 @@ three.
 binder/
   binder              CLI entry point; run ./binder/binder from the repository root
   cli/                commands/, core/, layout/, data/
-  topics/             all 18 native check and formatter topic groups
+  topics/             all 18 native check and formatter topic packages
   tools/              audit/, scripts/, figures/, dependencies/, notation/
   tests/              toolchain and cross-repository contract tests
   docker/             Linux and Windows build containers

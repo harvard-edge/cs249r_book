@@ -1,5 +1,8 @@
 # Chapter study sheets
 
+[![Study Sheets](https://img.shields.io/github/actions/workflow/status/harvard-edge/cs249r_book/studysheets-validate-dev.yml?branch=dev&event=push&label=Study%20Sheets&logo=readthedocs)](https://github.com/harvard-edge/cs249r_book/actions/workflows/studysheets-validate-dev.yml)
+[![Browse](https://img.shields.io/badge/Browse-mlsysbook.ai%2Fstudysheets-blue)](https://mlsysbook.ai/studysheets/)
+
 One double-sided sheet per chapter: the front is what to learn, the back is practice, with the
 answers printed upside down at the foot of the back.
 
@@ -15,8 +18,8 @@ answers printed upside down at the foot of the back.
 | PDFs | `studysheets/_build/volN/` |
 
 There is one template for all four volumes. A sheet names its volume with `\sheetvolume{N}`. The
-accent color is the volume's `accentcolor` from `books/volN/tex/theme-colors.tex`, read at build
-time, so a sheet always matches its book. Each sheet's header carries a QR code and a link to its chapter online
+accent color comes from `shared/config/volume-themes.yml` (kept in parity with `accentcolor` in
+`books/volN/tex/theme-colors.tex`), read at build time, so a sheet always matches its book. Each sheet's header carries a QR code and a link to its chapter online
 (`build.py` passes the chapter URL, read from the book's own HTML config, as `\SheetURL`); the
 footer points to the free book and the GitHub repository. Every printed or forwarded copy leads
 back to the book. Math uses the book's notation macros

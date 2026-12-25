@@ -54,10 +54,23 @@ LIVE_TAG, DEV_TAG = "studysheets-latest", "studysheets-dev"
 
 
 def sheets(scope: str | None = None) -> list[Path]:
-    if scope and scope.endswith(".tex"):
-        return [Path(scope).resolve()]
-    vols = [scope] if scope else list(VOLUMES)
-    return sorted(p for v in vols for p in (HERE / v).glob("*/*_studysheet.tex"))
+    if not scope:
+        return sorted(p for v in VOLUMES for p in (HERE / v).glob("*/*_studysheet.tex"))
+    if scope in VOLUMES:
+        return sorted((HERE / scope).glob("*/*_studysheet.tex"))
+    for base in (Path.cwd(), ROOT, HERE):
+        cand = (base / scope).resolve() if not Path(scope).is_absolute() else Path(scope).resolve()
+        if cand.is_file() and cand.name.endswith("_studysheet.tex"):
+            return [cand]
+        if cand.is_dir():
+            found = sorted({
+                *cand.glob("*_studysheet.tex"),
+                *cand.glob("*/*_studysheet.tex"),
+                *cand.glob("*/*/*_studysheet.tex"),
+            })
+            if found:
+                return found
+    raise SystemExit(f"studysheets/build.py: unknown scope or missing sheet: {scope!r}")
 
 
 def volume_of(tex: Path) -> int:
@@ -126,7 +139,9 @@ def release_version(text: str) -> str:
 
 def compile_tex(tex: Path, out: Path, volume: int, release: str | None = None) -> dict:
     out.mkdir(parents=True, exist_ok=True)
-    env = {**os.environ, "TEXINPUTS": f"{tex.parent}:{HERE}:{INCLUDES}:"}
+    sep = os.pathsep
+    existing = os.environ.get("TEXINPUTS", "")
+    env = {**os.environ, "TEXINPUTS": f"{tex.parent}//{sep}{HERE}{sep}{INCLUDES}{sep}{existing}"}
     draft = r"\def\SheetDraft{}" if is_draft(volume) else ""
     version = (rf"\def\SheetRelease{{{release}}}\def\SheetReleaseDate{{{datetime.now(timezone.utc):%B %Y}}}"
                if release else "")
@@ -256,6 +271,9 @@ def stage(dest: Path, vols: list[str], release: str | None = None) -> None:
 
     For a release, every page must print its version, so an old build is never published under it."""
     import shutil
+    unknown = [v for v in vols if v not in VOLUMES]
+    if unknown:
+        raise SystemExit(f"studysheets/build.py: unknown volume(s) for --stage: {unknown}")
     dest.mkdir(parents=True, exist_ok=True)
     for vol in vols:
         pdfs = []

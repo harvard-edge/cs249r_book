@@ -12,6 +12,7 @@ CLI commands (used from workflows that don't import Python directly):
     python3 projects.py keys             # PROJECTS env value
     python3 projects.py aliases          # PROJECT_ALIASES env value
     python3 projects.py dirs-overrides   # PROJECT_DIRS env value
+    python3 projects.py extra-dirs       # PROJECT_EXTRA_DIRS env value
     python3 projects.py update-files     # configured generated files
     python3 projects.py active-update-files
     python3 projects.py json             # pretty-printed config dump
@@ -74,6 +75,15 @@ def dir_overrides() -> list[tuple[str, str]]:
     return [(p["key"], p["dir"]) for p in projects() if p["key"] != p["dir"]]
 
 
+def extra_dir_pairs() -> list[tuple[str, str]]:
+    """List of (extra_top_dir, canonical_key) tuples for multi-dir projects."""
+    out: list[tuple[str, str]] = []
+    for p in projects():
+        for d in p.get("extra_dirs", []):
+            out.append((d, p["key"]))
+    return out
+
+
 def env_projects() -> str:
     return ",".join(keys())
 
@@ -84,6 +94,10 @@ def env_aliases() -> str:
 
 def env_dirs_overrides() -> str:
     return ",".join(f"{k}:{d}" for k, d in dir_overrides())
+
+
+def env_extra_dirs() -> str:
+    return ",".join(f"{d}:{k}" for d, k in extra_dir_pairs())
 
 
 def update_files() -> list[str]:
@@ -125,6 +139,7 @@ _COMMANDS = {
     "keys": lambda: print(env_projects()),
     "aliases": lambda: print(env_aliases()),
     "dirs-overrides": lambda: print(env_dirs_overrides()),
+    "extra-dirs": lambda: print(env_extra_dirs()),
     "update-files": lambda: print("\n".join(update_files())),
     "active-update-files": lambda: print("\n".join(active_update_files())),
     "json": lambda: print(json.dumps(_config(), indent=2)),

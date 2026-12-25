@@ -29,8 +29,13 @@ from projects import projects as _projects_list  # noqa: E402
 
 
 def _project_dir_to_key() -> dict[str, str]:
-    """Map every project's on-disk dir to its canonical key."""
-    return {p["dir"]: p["key"] for p in _projects_list()}
+    """Map every project's on-disk dir (and extra_dirs) to its canonical key."""
+    out: dict[str, str] = {}
+    for p in _projects_list():
+        out[p["dir"]] = p["key"]
+        for extra in p.get("extra_dirs", []):
+            out[extra] = p["key"]
+    return out
 
 
 def detect_projects(files: list[str]) -> list[str]:

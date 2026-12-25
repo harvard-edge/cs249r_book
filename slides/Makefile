@@ -12,7 +12,7 @@
 #   make clean             Remove build artifacts from source dirs
 #
 # Build outputs go to _build/vol{1,2,3,4}/ (source dirs stay clean).
-# PPTX outputs go to _build/vol{1,2}/ alongside PDFs.
+# PPTX outputs go to _build/vol{1,2,3,4}/ alongside PDFs.
 # SVG→PDF conversion happens automatically before LaTeX compilation.
 # =============================================================================
 
@@ -119,8 +119,11 @@ svgs:
 define build-chapter-impl
 	@mkdir -p $(2)
 	@ch_dir="$(1)/$(3)"; \
-	tex_file=$$(ls $$ch_dir/*.tex 2>/dev/null | head -1); \
-	if [ -z "$$tex_file" ]; then \
+	tex_file="$$ch_dir/$(3).tex"; \
+	if [ ! -f "$$tex_file" ]; then \
+		tex_file=$$(ls $$ch_dir/*.tex 2>/dev/null | grep -v -- '-student-src\.tex$$' | head -1); \
+	fi; \
+	if [ -z "$$tex_file" ] || [ ! -f "$$tex_file" ]; then \
 		echo "No .tex file found in $$ch_dir"; exit 1; \
 	fi; \
 	tex_name=$$(basename $$tex_file .tex); \
@@ -224,8 +227,10 @@ check: svgs
 	@fail=0; \
 	for ch_dir in $(VOL1_SRC)/*_*/ $(VOL2_SRC)/*_*/ $(VOL3_SRC)/*_*/ $(VOL4_SRC)/*_*/; do \
 		[ -d "$$ch_dir" ] || continue; \
-		tex_file=$$(ls $$ch_dir/*.tex 2>/dev/null | head -1); \
-		[ -z "$$tex_file" ] && continue; \
+		ch_base=$$(basename "$$ch_dir"); \
+		tex_file="$${ch_dir}$${ch_base}.tex"; \
+		[ -f "$$tex_file" ] || tex_file=$$(ls $$ch_dir/*.tex 2>/dev/null | grep -v -- '-student-src\.tex$$' | head -1); \
+		[ -z "$$tex_file" ] || [ ! -f "$$tex_file" ] && continue; \
 		tex_name=$$(basename $$tex_file .tex); \
 		cd $$ch_dir && \
 		$(LATEX) $(LATEX_FLAGS) $$tex_name.tex > /dev/null 2>&1 && \

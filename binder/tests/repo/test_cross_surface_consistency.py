@@ -41,6 +41,7 @@ studysheet_build = _load_module(ROOT / "studysheets/build.py", "studysheet_build
 slides_lectures = _load_module(ROOT / "slides/tools/lectures.py", "slides_lectures_consistency")
 slides_make_kit = _load_module(ROOT / "slides/assets/kit/make_kit.py", "slides_make_kit_consistency")
 instructor_maps = _load_module(ROOT / "instructors/tools/volume_maps.py", "instructor_maps_consistency")
+site_studysheets = _load_module(ROOT / "site/scripts/build_studysheets.py", "site_studysheets_consistency")
 
 
 def _canonical_pdf_chapters(vol: str) -> list[str]:
@@ -93,8 +94,10 @@ def test_print_theme_accent_parity(vol: str) -> None:
     assert m_color and m_color.group(1).upper() == expected_hex
     assert rf"\mlsys@setaccent{{{beamer_color}}}{{{num}}}" in sty_text
 
-    # 4. slides/assets/kit/make_kit.py
+    # 4. slides/assets/kit/make_kit.py and committed stack.svg kit figure
     assert slides_make_kit.ACCENT[num].lstrip("#").upper() == expected_hex
+    kit_stack = ROOT / f"slides/assets/kit/{vol}/stack.svg"
+    assert kit_stack.exists() and f"#{expected_hex}".lower() in kit_stack.read_text(encoding="utf-8").lower()
 
 
 @pytest.mark.parametrize("vol", VOLUMES)
@@ -125,6 +128,10 @@ def test_web_and_epub_theme_accent_parity(vol: str) -> None:
     assert f"$accent-dark: {brand_dark_var};" in theme_text
     assert "$primary: $accent;" in theme_text
     assert "$link-color: $accent;" in theme_text
+    theme_import_stem = scss_name.lstrip("_").removesuffix(".scss")
+    for entry_scss in ("style.scss", "dark-mode.scss"):
+        entry_text = (ROOT / f"books/{vol}/styles/{entry_scss}").read_text(encoding="utf-8")
+        assert f"themes/{theme_import_stem}" in entry_text, f"books/{vol}/styles/{entry_scss} must import {scss_name}"
 
     # 3. books/config/_quarto-html-volN.yml <meta name="theme-color">
     html_cfg = (ROOT / f"books/config/_quarto-html-{vol}.yml").read_text(encoding="utf-8")
@@ -209,6 +216,7 @@ def test_canonical_chapter_order_across_books_studysheets_and_slides(vol: str) -
 def test_generated_slide_and_instructor_pages_are_current() -> None:
     vols = slides_lectures.volumes()
     assert slides_lectures.write_pages(vols, check=True) == 0
+    assert site_studysheets.main(["--check"]) == 0
     assert instructor_maps.main.__globals__["lectures"] is not None
     # Verify instructor pages directly in-process via --check
     import sys as _sys
