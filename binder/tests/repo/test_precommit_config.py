@@ -124,6 +124,8 @@ def test_which_hooks_there_are_and_the_files_that_start_them() -> None:
         "book-check-figure-print-scale-all",
         "book-check-units-physics",
         "book-check-epub",
+        "slides-lecture-lists-current",
+        "cross-surface-consistency",
     ):
         assert keep_id in hooks_by_id
 

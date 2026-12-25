@@ -5,8 +5,8 @@ A sheet is plain LaTeX on the shared class `studysheet.cls` (this folder), store
 Its numbers come from `<stem>_studysheet_numbers.py`, which computes them from mlsysim and
 writes `<stem>_studysheet_numbers.tex` (\\setnum lines, generated, not committed).
 
-The volume's accent color is read from the book itself, `books/volN/tex/theme-colors.tex`
-(`accentcolor`), so a sheet always matches its volume.
+The volume's accent color is read from `shared/config/volume-themes.yml` (kept in parity
+with `books/volN/tex/theme-colors.tex`), so a sheet always matches its volume.
 
     python3 studysheets/build.py                          # every sheet
     python3 studysheets/build.py vol1                     # one volume
@@ -68,7 +68,14 @@ def volume_of(tex: Path) -> int:
 
 
 def accent(volume: int) -> str:
-    """The volume's accentcolor, as the book defines it (last definition wins, as in LaTeX)."""
+    """The volume's print accentcolor from shared/config/volume-themes.yml (matching books/volN/tex/theme-colors.tex)."""
+    import yaml
+    themes_path = ROOT / "shared" / "config" / "volume-themes.yml"
+    if themes_path.exists():
+        data = yaml.safe_load(themes_path.read_text()) or {}
+        entry = (data.get("volumes") or {}).get(f"vol{volume}") or {}
+        if entry.get("print_accent"):
+            return str(entry["print_accent"]).lstrip("#").upper()
     theme = (BOOKS / f"vol{volume}" / "tex" / "theme-colors.tex").read_text()
     found = re.findall(r"^\s*\\definecolor\{accentcolor\}\{HTML\}\{([0-9A-Fa-f]{6})\}", theme, flags=re.M)
     if not found:
