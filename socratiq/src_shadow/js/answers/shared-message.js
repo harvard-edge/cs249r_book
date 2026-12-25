@@ -13,13 +13,32 @@ import {
 import { saveChatHistory, session } from "../session.js";
 import { removeElementById } from "../components/progress/progress.js";
 
+const MAX_SHARED_MESSAGE_LENGTH = 32768;
+
+function parseSharedPayload(rawParam) {
+  if (typeof rawParam !== "string" || !rawParam || rawParam.length > MAX_SHARED_MESSAGE_LENGTH) {
+    throw new Error("Shared message payload is missing or exceeds size limit.");
+  }
+  let parsed = null;
+  try {
+    parsed = JSON.parse(rawParam);
+  } catch {
+    // Support older double-encoded links produced before URLSearchParams fix.
+    parsed = JSON.parse(decodeURIComponent(rawParam));
+  }
+  if (!parsed || typeof parsed !== "object" || typeof parsed.markdown !== "string") {
+    throw new Error("Invalid shared message format.");
+  }
+  return parsed.markdown.slice(0, MAX_SHARED_MESSAGE_LENGTH);
+}
+
 export async function showSharedMessage() {
   const sharedContent = new URLSearchParams(window.location.search).get("shared_messages");
   if (!sharedContent) return;
   try {
     removeFromAddress('shared_messages');
-    appendNewMessage(JSON.parse(decodeURIComponent(sharedContent)).markdown);
-    await new Promise((resolve) => setTimeout(resolve, 500));
+    const markdown = parseSharedPayload(sharedContent);
+    await appendNewMessage(markdown);
     scrollToBottom(session.root);
   } catch (error) {
     console.error("Error handling shared message:", error);
@@ -27,12 +46,12 @@ export async function showSharedMessage() {
   }
 }
 
-function appendNewMessage(text) {
+async function appendNewMessage(text) {
   const clone = get_message_element(session.root, "ai");
 
   const formattedContent = formatSharedContent(text);
 
-  updateMarkdownPreview(formattedContent, clone);
+  await updateMarkdownPreview(formattedContent, clone);
 
   const ref_buttons_container = get_reference_buttons(session.root, clone, []);
   add_copy_paste_share_buttons(
@@ -42,13 +61,13 @@ function appendNewMessage(text) {
     formattedContent
   );
 
-  removeElementById(clone, "progress");
+  await removeElementById(clone, "progress");
   assignUniqueIdsToElementAndChildren(clone);
   make_links_load_new_page(clone);
   scrollToBottom(session.root);
   replaceElementsWithErrorNotice("skeleton-loader", clone);
-
-  saveChatHistory();
+  // Shared URL messages are displayed for inspection only and do not overwrite
+  // the recipient's saved IndexedDB chat without explicit conversation activity.
 }
 
 function formatSharedContent(text) {

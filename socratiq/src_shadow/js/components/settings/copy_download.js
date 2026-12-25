@@ -113,10 +113,9 @@ export function copy_download(shadowEle, clone) {
                     type: 'ai-message'
                 };
                 
-                const encodedContent = encodeURIComponent(JSON.stringify(shareContent));
-                
-                const params = new URLSearchParams(window.location.search);
-                params.set('shared_messages', encodedContent);
+                // Construct a clean URL containing only shared_messages (never copy private page query params or double-encode).
+                const params = new URLSearchParams();
+                params.set('shared_messages', JSON.stringify(shareContent));
                 
                 const shareURL = `${window.location.origin}${window.location.pathname}?${params.toString()}`;
                 

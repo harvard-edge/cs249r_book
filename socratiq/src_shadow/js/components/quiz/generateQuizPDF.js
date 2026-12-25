@@ -138,11 +138,12 @@ async function generateQuizPDF() {
             doc.text(`${quiz.quizTitle}`, 25, yPosition);
             yPosition += 10;
 
-            const questionTableData = latestAttempt.answers.map(answer => {
-                const choices = latestAttempt.quizData
-                    .find(q => q.question === answer.question)
-                    .answers.map(a => a.text)
-                    .join('\n');
+            const questionTableData = (latestAttempt.answers || []).map(answer => {
+                const matchedQuestion = latestAttempt.quizData
+                    ?.find(q => q?.question === answer.question);
+                const choices = Array.isArray(matchedQuestion?.answers)
+                    ? matchedQuestion.answers.map(a => a.text).join('\n')
+                    : '';
 
                 return [
                     answer.question,

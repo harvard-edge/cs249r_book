@@ -581,9 +581,12 @@ async function updatePageCompletionFromCumulativeQuiz(quizTitle, score, pageUrl,
         }
         
         const normalizedUrl = normalizeUrlForCumulativeQuiz(pageUrl);
-        const matchingPage = storage
-            ? await quizRequest(storage.transaction.objectStore('chapterMap').get(normalizedUrl))
-            : await dbManager.getByKey('chapterMap', normalizedUrl);
+        const lookupPage = async candidate => (
+            storage
+                ? quizRequest(storage.transaction.objectStore('chapterMap').get(candidate))
+                : dbManager.getByKey('chapterMap', candidate)
+        );
+        const matchingPage = (await lookupPage(normalizedUrl)) || (await lookupPage(`${normalizedUrl}/`));
 
         if (matchingPage) {
             const completionData = {

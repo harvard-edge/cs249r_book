@@ -135,7 +135,7 @@ async function extractPageTOC(options = {}) {
         
         // Quarto puts the chapter title inside a header (normally chrome).
         // Keep that title but never serialize raw markup or link attributes.
-        const text = heading.matches('#title-block-header > h1')
+        const text = heading.matches('#title-block-header h1')
           ? extractReadableBookText(heading) : readableParagraphText(heading);
         
         if (!text) return;

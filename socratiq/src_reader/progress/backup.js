@@ -300,7 +300,7 @@ export function mountBackup(container, volume, persistent = true) {
     <details class="sq-dash-more sq-backup">
       <summary>Back up or restore progress</summary>
       <p>Clearing site data erases progress. Save this private file outside the browser before clearing data or switching devices.</p>
-      <p>Includes reading marks, practice results, dates and bookmarks for all saved volumes. XP and badges are recalculated. Friends, settings and Study tools records are excluded.</p>
+      <p>Includes reading marks, practice results, dates and bookmarks for all saved volumes. XP and badges are recalculated. Reading plans, report profiles, friends, settings and Study tools records are excluded.</p>
       <label style="display:block;margin:12px 0 6px">Choose backup
         <input type="file" accept=".json,application/json" style="display:block;max-width:100%;margin-top:6px;font:inherit">
       </label>

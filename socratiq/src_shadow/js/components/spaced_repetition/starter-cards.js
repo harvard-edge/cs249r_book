@@ -66,7 +66,10 @@ export function buildStarterDeck(url = window.location.href) {
     const subjectDetails = (Array.isArray(tax.subjects) ? tax.subjects : [])
       .map((code) => {
         const info = TAXONOMY_SUBJECTS?.[code];
-        return info ? `${code} (${info.title}: ${info.focus})` : code;
+        if (!info) return code;
+        const label = info.name || info.title || '';
+        const detail = info.areaName || info.summary || info.focus || '';
+        return label && detail ? `${code} (${label}: ${detail})` : label ? `${code} (${label})` : code;
       })
       .join("; ");
 

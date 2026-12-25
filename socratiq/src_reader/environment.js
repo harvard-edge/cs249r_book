@@ -18,7 +18,8 @@ export function createReaderEnvironment({ host, shell }) {
   function dockLauncher(docked) {
     launcher.toggleAttribute('data-docked', docked);
     if (docked) {
-      if (!inline.isConnected) headline.append(inline);
+      const slot = headline?.querySelector('.sq-actions') || headline;
+      if (slot && !inline.isConnected) slot.append(inline);
     } else inline.remove();
   }
   let playerObserver = null;

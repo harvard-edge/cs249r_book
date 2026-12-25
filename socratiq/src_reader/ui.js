@@ -516,7 +516,6 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
       const source = captureSelection();
       if (!source || !String(source.quote || '').trim()) {
         pendingSource = null;
-        if (!panel.hidden) return;
         hideSelectionAction();
         return;
       }

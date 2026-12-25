@@ -125,6 +125,8 @@ function setupMoreOptions() {
   document.head.appendChild(style);
   const menu = document.createElement("div");
   menu.id = "socratiq-more-dropdown";
+  menu.dataset.sqUi = "";
+  menu.dataset.socratiqIgnore = "";
   menu.classList.add("hidden");
   menu.innerHTML = template.querySelector(".dropdown-content").innerHTML;
   document.body.appendChild(menu);

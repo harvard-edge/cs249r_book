@@ -22,50 +22,57 @@ async function fixture(run) {
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const origin = `http://127.0.0.1:${server.address().port}`;
-  const browser = await chromium.launch();
-  const page = await browser.newPage();
+  let browser;
+  let page;
   const errors = [], requests = [];
-  page.setDefaultTimeout(10000);
-  page.on('pageerror', error => errors.push(error.message));
-  page.on('console', message => {
-    if (message.type() === 'error' && message.text().startsWith('Failed to create flashcards:')) errors.push(message.text());
-  });
-  await page.route('**/*', async route => {
-    const url = new URL(route.request().url());
-    if (url.origin === origin) return route.continue();
-    if (url.origin + url.pathname !== 'https://mlsysbook.ai/api/socratiq/ai/stream') return route.abort();
-    const body = route.request().postData() || '';
-    requests.push(body);
-    const paragraphId = body.match(/\(id=([^:]+):url=/)?.[1];
-    const content = body.includes('flashcards') ? JSON.stringify([{question: cardQuestion, answer: passage}]) : `${passage} <details class="fake">x</details>\n\n{{ref:${paragraphId}:Source passage:${origin}/vol2/chapter/}}`;
-    return route.fulfill({status: 200, contentType: 'text/event-stream', body: `data: ${JSON.stringify({choices: [{delta: {content}, finish_reason: null}]})}\n\ndata: ${JSON.stringify({choices: [{delta: {}, finish_reason: 'stop'}]})}\n\ndata: [DONE]\n\n`});
-  });
-  const study = page.locator('#widget-chat-container');
-  let firstOpen = true;
-  async function open() {
-    await page.getByRole('button', {name: 'Ask SocratiQ', exact: true}).click();
-    if (firstOpen) {
-      // Message-tool assertions start after the learner dismisses onboarding;
-      // independent tour tests cover the full first-use walkthrough.
-      const tour = page.getByRole('dialog', {name: 'SocratiQ guided tour'});
-      await expect(tour).toBeVisible();
-      await tour.getByRole('button', {name: 'Skip tour', exact: true}).click();
-      await expect(tour).toBeHidden();
-      firstOpen = false;
-    }
-    await page.getByRole('button', {name: 'Study tools', exact: true}).click();
-    await expect(study.getByRole('button', {name: 'Close study tools', exact: true})).toBeVisible({timeout: 60000});
-  }
   try {
+    browser = await chromium.launch();
+    page = await browser.newPage();
+    page.setDefaultTimeout(10000);
+    page.on('pageerror', error => errors.push(error.message));
+    page.on('console', message => {
+      if (message.type() === 'error' && message.text().startsWith('Failed to create flashcards:')) errors.push(message.text());
+    });
+    await page.route('**/*', async route => {
+      const url = new URL(route.request().url());
+      if (url.origin === origin) return route.continue();
+      if (url.origin + url.pathname !== 'https://mlsysbook.ai/api/socratiq/ai/stream') return route.abort();
+      const body = route.request().postData() || '';
+      requests.push(body);
+      const paragraphId = body.match(/\(id=([^:]+):url=/)?.[1];
+      const content = body.includes('flashcards') ? JSON.stringify([{question: cardQuestion, answer: passage}]) : `${passage} <details class="fake">x</details>\n\n{{ref:${paragraphId}:Source passage:${origin}/vol2/chapter/}}`;
+      return route.fulfill({status: 200, contentType: 'text/event-stream', body: `data: ${JSON.stringify({choices: [{delta: {content}, finish_reason: null}]})}\n\ndata: ${JSON.stringify({choices: [{delta: {}, finish_reason: 'stop'}]})}\n\ndata: [DONE]\n\n`});
+    });
+    const study = page.locator('#widget-chat-container');
+    let firstOpen = true;
+    async function open() {
+      await page.getByRole('button', {name: 'Ask SocratiQ', exact: true}).click();
+      if (firstOpen) {
+        // Message-tool assertions start after the learner dismisses onboarding;
+        // independent tour tests cover the full first-use walkthrough.
+        const tour = page.getByRole('dialog', {name: 'SocratiQ guided tour'});
+        await expect(tour).toBeVisible();
+        await tour.getByRole('button', {name: 'Skip tour', exact: true}).click();
+        await expect(tour).toBeHidden();
+        firstOpen = false;
+      }
+      await page.getByRole('button', {name: 'Study tools', exact: true}).click();
+      await expect(study.getByRole('button', {name: 'Close study tools', exact: true})).toBeVisible({timeout: 60000});
+    }
     await page.goto(`${origin}/vol2/chapter/`); await open();
     await run({page, study, origin, requests, open});
     assert.deepEqual(errors, []);
   } catch (error) {
-    const output = process.env.SOCRATIQ_MESSAGE_TEST_OUTPUT || join(tmpdir(), 'socratiq-message-tools');
-    await mkdir(output, {recursive: true});
-    await page.screenshot({path: join(output, `failure-${Date.now()}.png`)}).catch(() => {});
+    if (page) {
+      const output = process.env.SOCRATIQ_MESSAGE_TEST_OUTPUT || join(tmpdir(), 'socratiq-message-tools');
+      await mkdir(output, {recursive: true});
+      await page.screenshot({path: join(output, `failure-${Date.now()}.png`)}).catch(() => {});
+    }
     throw error;
-  } finally { await browser.close(); await new Promise(resolve => server.close(resolve)); }
+  } finally {
+    await browser?.close();
+    await new Promise(resolve => server.close(resolve));
+  }
 }
 async function ask(study, question = 'Explain memory bandwidth.') {
   await study.locator('#user-input').fill(question);

@@ -120,10 +120,7 @@ function showVerificationModal(shadowRoot, verificationResult, fileName) {
                     </div>
                     
                     <div class="flex justify-center">
-                        <button class="close-verification-modal text-white px-6 py-2 rounded-lg transition-colors duration-200" 
-                                style="background-color: ${verificationResult.isValid ? '#10b981' : '#ef4444'};"
-                                onmouseover="this.style.backgroundColor='${verificationResult.isValid ? '#059669' : '#dc2626'}'"
-                                onmouseout="this.style.backgroundColor='${verificationResult.isValid ? '#10b981' : '#ef4444'}'">
+                        <button class="close-verification-modal ${verificationResult.isValid ? 'close-verification-modal--valid' : 'close-verification-modal--invalid'} text-white px-6 py-2 rounded-lg transition-colors duration-200">
                             Close
                         </button>
                     </div>
@@ -136,6 +133,10 @@ function showVerificationModal(shadowRoot, verificationResult, fileName) {
     
     const verificationStyle = document.createElement('style');
     verificationStyle.textContent = `
+        .close-verification-modal--valid { background-color: #10b981; }
+        .close-verification-modal--valid:hover { background-color: #059669; }
+        .close-verification-modal--invalid { background-color: #ef4444; }
+        .close-verification-modal--invalid:hover { background-color: #dc2626; }
         .verification-modal {
             position: fixed;
             top: 0;
@@ -713,6 +714,7 @@ export function initStatsDisplay(shadowRoot) {
     }
 
     historyBtn.addEventListener('click', async () => {
+        modal.style.display = '';
         modal.classList.remove('hidden');
         modal.querySelector('.close-modal')?.focus({preventScroll: true});
         try {

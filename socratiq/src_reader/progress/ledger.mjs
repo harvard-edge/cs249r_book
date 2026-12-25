@@ -591,8 +591,8 @@ export function createLedger(volume, {storage = browserStorage(), now = () => ne
     // advertise reviews that can still be opened in this edition. Reversible
     // if a previous version returns, and never infer retirement from a visit
     // to another chapter or an older page with no structured questions.
-    reconcileQuestions(sectionKey, keys) {
-      if (!keys.length) return;
+    reconcileQuestions(sectionKey, keys, { allowEmpty = false } = {}) {
+      if (!keys.length && !allowEmpty) return;
       const active = new Set(keys);
       return update(sectionKey, section => {
         let changed = false;

@@ -877,7 +877,7 @@ export const htmlContent = `
         </div>
         <div>
           <div class="quiz-option-title">Cumulative Quiz</div>
-          <div class="quiz-option-desc">Review material from multiple chapters to reinforce long-term learning</div>
+          <div class="quiz-option-desc">Review material across this chapter with 10 broader synthesis questions</div>
         </div>
       </button>
     </div>

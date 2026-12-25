@@ -211,9 +211,11 @@ const toggleModal = async (shadowEle) => {
 
     if (modal.style.display === "block") {
       modal.style.display = "none";
+      modal.classList.add("hidden");
       overlay.style.display = "none";
     } else {
       await showChats(shadowEle);
+      modal.classList.remove("hidden");
       modal.style.display = "block";
       overlay.style.display = "block";
     }
@@ -324,6 +326,17 @@ export function setupModal_loadchats(shadowEle) {
         try {
           await forgetOpenChat(shadowEle);
           await resetSocratiqDB();
+          for (const studyKey of [
+            "quizStreak",
+            "totalQuizzes",
+            "lastBadgeState",
+            "chapter_progress_data",
+            "mostRecentID",
+            "knowledgeGraphSelectedNodes",
+            "socratiq_starter_cards_seeded_v1",
+          ]) {
+            try { localStorage.removeItem(studyKey); } catch { /* Ignore blocked storage */ }
+          }
           alert(shadowEle, "SocratiQ has been reset. Refreshing...", "success");
           setTimeout(() => {
             window.location.reload();

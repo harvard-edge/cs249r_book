@@ -173,10 +173,12 @@ export function mountProgress(volume, reportPDF) {
   meter.setAttribute('aria-valuemax', sections.length);
   const open = ui('button', 'sq-action sq-primary', 'My progress');
   open.setAttribute('aria-haspopup', 'dialog');
+  const actionsGroup = ui('div', 'sq-actions');
+  actionsGroup.append(open);
   const note = ui('span', 'sq-note');
   const jumps = ui('div', 'sq-jumps');
   summaryGroup.append(summary, activity, streak);
-  headline.append(summaryGroup, open);
+  headline.append(summaryGroup, actionsGroup);
   bar.append(headline);
   const map = ui('details', 'sq-map');
   const mapTitle = ui('summary', '', 'Section checklist');
@@ -415,7 +417,11 @@ export function mountProgress(volume, reportPDF) {
   }
   const matchPage = () => {
     ledger.reconcileSections(entries.map(entry => entry.key));
-    for (const entry of entries) ledger.reconcileQuestions(entry.key, entry.items.filter(k => k !== 'recall'));
+    for (const entry of entries) {
+      const structured = entry.items.filter(k => k !== 'recall');
+      const hasQuizCallout = Boolean(entry.section.querySelector('.callout-quiz-question'));
+      ledger.reconcileQuestions(entry.key, structured, { allowEmpty: !hasQuizCallout });
+    }
   };
   withProgressLock(() => {
     matchPage();

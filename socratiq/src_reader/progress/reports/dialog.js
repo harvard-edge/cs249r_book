@@ -166,8 +166,10 @@ function mountReport({volume, ledger, entries, reportPDF, ui, dialog, signal}) {
       setTimeout(() => URL.revokeObjectURL(link.href), 60000);
       link.click();
       status.textContent = 'Download requested. Check your downloads before submitting.';
-    } catch {
-      status.textContent = 'PDF unavailable. Try Print and choose Save as PDF, or reconnect and try again.';
+    } catch (error) {
+      status.textContent = error?.cause === 'study-version'
+        ? 'Study tools were updated since this tab opened. Reload the page to download a PDF, or use Print.'
+        : 'PDF unavailable. Try Print and choose Save as PDF, or reconnect and try again.';
     } finally {
       busy = false;
       download.disabled = !displayed;

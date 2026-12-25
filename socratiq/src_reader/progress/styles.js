@@ -16,7 +16,8 @@ export const progressStyles = `
   background:linear-gradient(105deg,color-mix(in srgb,var(--sq-link) 5%,transparent),transparent)
 }
 .sq-headline,.sq-meter,.sq-jumps,.sq-warning {grid-column:1/-1}
-.sq-headline,.sq-summary,.sq-jumps,.sq-end {display:flex;align-items:center;gap:8px 14px;flex-wrap:wrap}
+.sq-headline,.sq-summary,.sq-actions,.sq-jumps,.sq-end {display:flex;align-items:center;gap:8px 14px;flex-wrap:wrap}
+.sq-actions {justify-content:flex-end}
 .sq-headline {justify-content:space-between}
 .sq-summary {gap:4px 12px}
 .sq-summary .sq-count {font-weight:680;font-size:16px}
@@ -55,6 +56,7 @@ export const progressStyles = `
 .sq-primary:hover,.sq-track .sq-next .sq-jump:hover {background:color-mix(in srgb,var(--sq-accent) 84%,black);color:white}
 .sq-slim {grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:2px 16px;padding:8px 14px}
 .sq-slim .sq-headline {display:contents}
+.sq-slim .sq-actions {justify-self:end;gap:8px}
 .sq-slim .sq-primary {background:none;color:var(--sq-link)!important;justify-self:end;padding:6px 0;min-height:36px}
 .sq-slim .sq-primary:hover {text-decoration:underline;text-underline-offset:3px}
 .sq-slim .sq-meter,.sq-slim .sq-map {grid-column:1/-1;margin:0}
@@ -65,8 +67,9 @@ export const progressStyles = `
   .sq-slim .sq-summary {grid-area:1/1}
   .sq-slim .sq-meter {grid-area:1/2}
   .sq-slim .sq-map {grid-area:1/3}
-  .sq-slim .sq-primary {grid-area:1/4}
-  .sq-slim .sq-map[open] {grid-area:2/1/auto/-1}
+  .sq-slim .sq-actions {grid-area:1/4}
+  .sq-slim .sq-jumps {grid-column:1/-1;grid-row:2}
+  .sq-slim .sq-map[open] {grid-area:3/1/auto/-1}
 }
 .sq-end {font-size:14px;margin:12px 0 20px;padding:10px 0 15px;border-bottom:1px solid var(--sq-rule)}
 .sq-end .sq-count {font-variant-numeric:tabular-nums}
