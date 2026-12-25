@@ -33,6 +33,7 @@ _Why does a faster accelerator so often leave training no faster?_
 | `check structure --scope purpose-unnumbered` | `purpose_unnumbered.py` | Purpose sections have no number |
 | `check structure --scope appendix-opening` | `appendix_opening.py` | Appendices open with one paragraph and no heading |
 | `check structure --scope number-offset` | `number_offset.py` | The printed chapter number matches the folder |
+| `check structure --scope contracts` | `contracts.py` | Contract blocks state the outline and agree with the concept map |
 
 ## Volumes
 

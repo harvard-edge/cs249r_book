@@ -82,7 +82,7 @@ class InfoCommand:
         parser.add_argument(
             "subcommand",
             nargs="?",
-            choices=["stats", "figures", "concepts", "concept-map", "headers", "acronyms"],
+            choices=["stats", "figures", "concepts", "concept-map", "outline", "headers", "acronyms"],
             help="Subcommand to run",
         )
         parser.add_argument("--path", default=None, help="File or directory")
@@ -138,6 +138,8 @@ class InfoCommand:
             return self._run_concepts(root_arg, ns)
         elif ns.subcommand == "concept-map":
             return self._run_concept_map(root_arg, ns)
+        elif ns.subcommand == "outline":
+            return self._run_outline(root_arg, ns)
         elif ns.subcommand == "headers":
             return self._run_headers(root_arg, ns)
         elif ns.subcommand == "acronyms":
@@ -157,6 +159,7 @@ class InfoCommand:
         table.add_row("figures", "Extract figure list with labels, captions, and alt-text")
         table.add_row("concepts", "Extract key concepts (bold terms, definitions, headers)")
         table.add_row("concept-map", "Render a volume's ownership map from its *_concepts.yml contracts")
+        table.add_row("outline", "Print each chapter's outline from its contract blocks")
         table.add_row("headers", "List all section headers with levels")
         table.add_row("acronyms", "Find acronyms in parentheses (e.g., (CNN))")
         console.print(Panel(table, title="binder info <subcommand>", border_style="cyan"))
@@ -167,6 +170,7 @@ class InfoCommand:
         console.print("  [cyan]./binder/binder info figures --vol1 --with-pdf[/cyan]            [dim]# merge LaTeX fig numbers + pages[/dim]")
         console.print("  [cyan]./binder/binder info concepts --vol1[/cyan]")
         console.print("  [cyan]./binder/binder info concept-map --path books/vol3 --output vol3_map.md[/cyan]")
+        console.print("  [cyan]./binder/binder info outline --path books/vol1/08_training[/cyan]")
         console.print("  [cyan]./binder/binder info headers --vol1[/cyan]")
         console.print("  [cyan]./binder/binder info acronyms --vol1[/cyan]")
         console.print()
@@ -490,6 +494,29 @@ class InfoCommand:
             return False
         config = self.config_manager.book_dir / "config" / f"_quarto-pdf-{root.name}.yml"
         text = render_volume_map(root, config)
+        if ns.output:
+            Path(ns.output).write_text(text, encoding="utf-8")
+            console.print(f"[green]Wrote {ns.output}[/green]")
+        else:
+            print(text)
+        return True
+
+    def _run_outline(self, root: Path | List[Path], ns) -> bool:
+        """Print the outline that each chapter's contract blocks state, as Markdown."""
+        from binder.cli.core.contract_blocks import read_outline, render_outline
+
+        book = self.config_manager.book_dir
+        pages = []
+        for path in collect_qmd_files(root):
+            if not re.fullmatch(r"\d\d_.+", path.parent.name) or path.stem != path.parent.name:
+                continue
+            outline = read_outline(path.read_text(encoding="utf-8"))
+            if outline.blocks:
+                pages.append(render_outline(path.relative_to(book).as_posix(), outline))
+        if not pages:
+            console.print("[yellow]No chapter with contract blocks found.[/yellow]")
+            return False
+        text = "\n".join(pages)
         if ns.output:
             Path(ns.output).write_text(text, encoding="utf-8")
             console.print(f"[green]Wrote {ns.output}[/green]")

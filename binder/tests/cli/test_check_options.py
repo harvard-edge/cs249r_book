@@ -12,12 +12,14 @@ from binder.topics.math import attr_leaks
 from binder.topics.pdf import verify as pdf_verify
 from binder.topics.refs import cross_refs, duplicates, orphans
 from binder.topics.registry import CHECKS
+from binder.topics.structure import contracts
 
 FORMS = [
     (attr_leaks.CHECK, {"include_lightbox": True}, attr_leaks.WITH_LIGHTBOX),
     (inline.CHECK, {"check_patterns": True}, inline.WITH_PATTERNS),
     (lego_prose_literals.CHECK, {"strict": True}, lego_prose_literals.STRICT),
     (verify.CHECK, {"offline": True}, verify.OFFLINE),
+    (contracts.CHECK, {"strict": True}, contracts.STRICT),
     (maps.CHECK, {"validate_taxonomy": False}, maps.WITHOUT_TAXONOMY),
     (cross_refs.CHECK, {"citations_in_code": True}, cross_refs.IN_CODE),
     (cross_refs.CHECK, {"citations_in_raw": True}, cross_refs.IN_RAW),
