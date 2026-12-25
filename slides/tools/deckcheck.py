@@ -75,6 +75,10 @@ notes          (error)   Every frame has a note that opens with
                          frame uses it.
                (warning) Untagged title, divider, or closing notes
                          (takeaways, open questions, reading, next lecture).
+roadmap        (error)   \\mlsysroadmapitem lines that do not match the deck's
+                         section dividers, in number, name, or question.
+               (warning) A deck with no stack layer and no roadmap items: its
+                         dividers all show the same whole stack.
 activity       (error)   At least 3 \\mlsysactivity frames, and no stretch of
                          more than 16 minutes of note time without one (from
                          the start, between activities, or to the end).
@@ -1585,6 +1589,41 @@ def rule_dividerstack(deck, vol, out):
             "\\mlsyssetup omits dividerstack (section dividers fall back to illegible thumbnail stack)")
 
 
+def rule_roadmap(deck, vol, out):
+    """Roadmap dividers (2026-12-25): a deck that names no stack layer lists its
+    segments on the dividers, and the list must be the deck's own sections."""
+    src = deck.src
+    items = []
+    for m in re.finditer(r"\\mlsysroadmapitem\b", src):
+        args, _ = brace_args(src, m.end(), 2)
+        items.append((args[0].strip(), args[1].strip(), src.count("\n", 0, m.start()) + 1))
+    start = src.find("\\mlsyssetup{")
+    setup = src[start:match_brace(src, start + len("\\mlsyssetup"))] if start != -1 else ""
+    has_layer = re.search(r"(^|[\s,{])layer\s*=", setup) is not None
+    secs = []
+    for m in re.finditer(r"\\mlsysdivider\b", src):
+        args, j = brace_args(src, m.end(), 2)
+        m2 = re.compile(r"\s*\\section\*?(\[[^\]]*\])?").match(src, j)
+        if not m2:
+            continue
+        name, _ = brace_args(src, m2.end(), 1)
+        secs.append((name[0].strip(), args[0].strip()))
+    if not items:
+        if not has_layer and secs:
+            out("roadmap", "warning", None, None,
+                "no layer is set, so every divider shows the same whole stack; "
+                "list the segments with \\mlsysroadmapitem{name}{question}")
+        return
+    if len(items) != len(secs):
+        out("roadmap", "error", None, items[0][2],
+            f"{len(items)} \\mlsysroadmapitem lines for {len(secs)} section dividers")
+        return
+    for (name, q, lno), (sname, sq) in zip(items, secs):
+        if name != sname or q != sq:
+            out("roadmap", "error", None, lno,
+                f"roadmap item '{name}' does not match its divider ('{sname}': '{sq}')")
+
+
 def _book_chapter_sections(vol, vol_name, ch_num):
     cache = getattr(vol, "_chapter_secs", None)
     if cache is None:
@@ -1750,6 +1789,7 @@ RULES = {
     "activity": rule_activity, "title-vs-tag": rule_title_tag, "concepts": rule_concepts,
     "numbers-basis": rule_numbers,
     "dead-refs": rule_dead_refs, "dividerstack": rule_dividerstack,
+    "roadmap": rule_roadmap,
     "presenter": rule_presenter,
     "section-refs": rule_section_refs, "step-continuity": rule_step_continuity,
     "activity-label": rule_activity_label, "alt-text": rule_alt_text,
