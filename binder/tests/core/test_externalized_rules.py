@@ -242,8 +242,17 @@ def test_heading_case_enforces_h1_h2_headline_and_h3_sentence_without_dropping_c
 def test_callout_blocks_binder_yaml_isolation_and_cache_clear(tmp_path: Path) -> None:
     assert "dfn" in numbered_prefixes()
     assert "pri" not in local_numbered_prefixes()
-    page = Page("vol1/01_intro/01_intro.qmd", "::: {.callout-takeaways}\n- Key point.\n:::\n")
-    assert list(callout_title_hygiene.find(page)) == []
+    page_ok = Page(
+        "vol1/01_intro/01_intro.qmd",
+        '::: {.callout-learning-objectives}\n- Key point.\n:::\n\n'
+        '::: {.callout-takeaways title="Every byte has a travel cost"}\n- Key point.\n:::\n',
+    )
+    assert list(callout_title_hygiene.find(page_ok)) == []
+    page_bad_takeaway = Page(
+        "vol1/01_intro/01_intro.qmd",
+        '::: {.callout-takeaways title="See @sec-a."}\n- Key point.\n:::\n',
+    )
+    assert len(list(callout_title_hygiene.find(page_bad_takeaway))) == 1
 
     assert resolve_volume_transpose("vol1") == "^T"
     assert resolve_volume_transpose("vol4") == r"^\top"
@@ -469,6 +478,16 @@ def test_round2_review_regressions_scripts_headline_numbers_prefixes_and_schema(
     assert heading_case.transform_headline_case("Where We Go to") == "Where We Go To"
     assert heading_case.heading_changes("## GPU Training \\index{GPU}") == []
     assert heading_case.heading_changes("## GPU Training \\ref{sec-gpu}") == []
+    assert heading_case.heading_changes("## Data and GPU {#sec-gpu} <!-- comment -->") == []
+    assert heading_case.heading_changes(
+        "## Data From GPU {#sec-gpu} <!-- comment -->"
+    ) == [
+        (
+            1,
+            "## Data From GPU {#sec-gpu} <!-- comment -->",
+            "## Data from GPU {#sec-gpu} <!-- comment -->",
+        )
+    ]
     assert heading_case.heading_changes("### Section title \\index{GPU}") == []
     # Ambiguous variant in heading: check flags both legal forms, apply refuses to guess
     assert heading_case.heading_changes("### Using lora for radio links") == [
@@ -483,7 +502,8 @@ def test_round2_review_regressions_scripts_headline_numbers_prefixes_and_schema(
         "---\ntitle: Demo\n---\n\n"
         "The `<script>` tag, ``gpu`` span, `title=\"gpu\"` literal, and `multi\ngpu` span load code.\n\n"
         "$$\n\\gpu + gpu = 1\n$$\n\n"
-        "Index cross-ref\\index{gpu|see{GPU}} in pytorch prose.\n\n"
+        "Index cross-ref\\index{gpu|see{GPU}} in pytorch prose.\n"
+        'See <a href="#sec-gpu">pytorch</a>. Inline <script>const gpu = 1;</script>\n\n'
         "- list item\n\n"
         "        gpu = 1\n\n"
         '::: {#fig-multi\n  fig-cap="A\n  gpu plot"}\nBody.\n:::\n\n'
@@ -497,6 +517,7 @@ def test_round2_review_regressions_scripts_headline_numbers_prefixes_and_schema(
     assert "`multi\ngpu`" in fixed_multi
     assert "\\gpu + gpu = 1" in fixed_multi
     assert "Index cross-ref\\index{gpu|see{GPU}} in PyTorch prose." in fixed_multi
+    assert 'See <a href="#sec-gpu">PyTorch</a>. Inline <script>const gpu = 1;</script>' in fixed_multi
     assert "        gpu = 1" in fixed_multi
     assert "  gpu plot\"}" in fixed_multi
     assert '![A PyTorch diagram](img.svg){fig-cap="Use {x} gpu."}' in fixed_multi

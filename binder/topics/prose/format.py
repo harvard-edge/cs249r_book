@@ -33,6 +33,16 @@ _NESTED_LATEX_CMD_RE = re.compile(
     r"\\[A-Za-z]+\{(?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*\}",
     re.DOTALL,
 )
+_DOC_PROTECTED_RE = re.compile(
+    r"<!--.*?--!?>"
+    r"|(`+)(?!`)(?:(?!\n[ \t]*\n).)*?(?<!`)\1(?!`)"
+    r"|<(script|style)\b[^>]*>.*?</\2\s*>"
+    r"|(?<!\\)\$\$.*?(?<!\\)\$\$"
+    r"|(?<!\\)(?<!\$)\$(?!\$)(?:(?!\n[ \t]*\n)(?:[^$\\]|\\.))+?(?<!\\)\$(?!\$)"
+    r"|\\[A-Za-z]+\{(?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*\}",
+    re.IGNORECASE | re.DOTALL,
+)
+_HTML_TAG_RE = re.compile(r"</?[A-Za-z][^>\n]*>")
 _BRACE_ATTR_BLOCK_RE = re.compile(
     rf"\{{(?:\s*(?:[#.]|[A-Za-z_][\w-]*=))(?:[^{{}}\"'\\]|\\.|{_QUOTED_ATTR_STR})*\}}"
 )
@@ -42,6 +52,7 @@ _NOT_PROSE = (
     re.compile(r"\$\$?[^$]*\$\$?"),
     re.compile(r"\]\([^)]*\)"),  # link and image targets
     re.compile(r"<[A-Za-z][A-Za-z0-9+.-]*://[^>]+>|\b[A-Za-z][A-Za-z0-9+.-]*://\S+"),
+    _HTML_TAG_RE,
     re.compile(r"(?<![\w:])/(?:[\w.-]+/)+[\w.-]*"),  # absolute filesystem paths (/usr/local/cuda/bin)
     re.compile(
         rf"\{{(?:[^{{}}\"'\\]|\\.|{_QUOTED_ATTR_STR})*\}}"
@@ -71,6 +82,7 @@ _ATTR_MASK = (
     _INLINE_MATH_DOC_RE,
     re.compile(r"\]\([^)]*\)"),
     re.compile(r"<[A-Za-z][A-Za-z0-9+.-]*://[^>]+>|\b[A-Za-z][A-Za-z0-9+.-]*://\S+"),
+    _HTML_TAG_RE,
     re.compile(r"(?<![\w:])/(?:[\w.-]+/)+[\w.-]*"),
     _NESTED_LATEX_CMD_RE,
     re.compile(r"@[\w:.\-/]+"),
@@ -176,19 +188,12 @@ def _blank_preserve_newlines(text: str, *patterns: re.Pattern[str]) -> str:
 def _mask_multiline_protected(
     lines: Sequence[str], body_start: int, fence_mask: Sequence[bool]
 ) -> list[str]:
-    """Blank multiline HTML comments, CommonMark code spans, and ``$$``/``$`` math across lines."""
+    """Blank multiline comments, CommonMark code spans, ``<script>``/``<style>``, math, and LaTeX commands."""
     body_only = [
         " " * len(line) if (idx < body_start - 1 or fence_mask[idx]) else line
         for idx, line in enumerate(lines)
     ]
-    doc = _blank_preserve_newlines(
-        "\n".join(body_only),
-        _HTML_COMMENT_DOC_RE,
-        _CODE_SPAN_RE,
-        _DISPLAY_MATH_DOC_RE,
-        _INLINE_MATH_DOC_RE,
-        _NESTED_LATEX_CMD_RE,
-    )
+    doc = _blank_preserve_newlines("\n".join(body_only), _DOC_PROTECTED_RE)
     return doc.split("\n")
 
 

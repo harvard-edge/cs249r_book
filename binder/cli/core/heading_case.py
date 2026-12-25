@@ -167,10 +167,10 @@ def __getattr__(name: str):
 # ─── Regexes (total tokenizer: never drops any character) ────────────────────
 
 HEADING_RE = re.compile(
-    r"^(#{1,6})\s+(.*?)(\s+\{\s*(?:[#.]|[A-Za-z_][\w-]*=)[^}]*\})?\s*$"
+    r"^(#{1,6})\s+(.*?)((?:\s+\{\s*(?:[#.]|[A-Za-z_][\w-]*=)[^}]*\})?(?:\s*<!--.*?--!?>)*)\s*$"
 )
 _PROTECTED_HEADING_SPAN_RE = re.compile(
-    r"(`+)(?!`).*?(?<!`)\1(?!`)|\$[^$]+\$|\]\([^)]*\)|<https?://[^>]+>|https?://\S+|@[\w:.\-/]+|\[\^[^\]]*\]|\\[A-Za-z]+\{[^}]*\}"
+    r"<!--.*?--!?>|(`+)(?!`).*?(?<!`)\1(?!`)|\$[^$]+\$|\]\([^)]*\)|<https?://[^>]+>|https?://\S+|\{\s*(?:[#.]|[A-Za-z_][\w-]*=)[^}]*\}|@[\w:.\-/]+|\[\^[^\]]*\]|\\[A-Za-z]+\{[^}]*\}"
 )
 TOKEN_RE = re.compile(
     r"""
@@ -650,7 +650,7 @@ def transform_headline_case(text: str, *, for_apply: bool = False) -> str:
         raw = m.group(0)
         placeholder = f"\x00PROTSPAN{len(spans)}\x00"
         spans.append(raw)
-        if raw.startswith(("](", "\\index{", "@", "\\ref{", "[^")):
+        if raw.startswith(("](", "\\index{", "@", "\\ref{", "[^", "<!--", "{")):
             invisible_tokens.add(placeholder)
         return placeholder
 

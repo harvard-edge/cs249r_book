@@ -20,7 +20,7 @@ _CLASS = re.compile(r"\.([a-zA-Z0-9_-]+)")
 _SHORT_TYPES = frozenset(
     "dfn exmp nbk pri thm lem cor prop rem case lighthouse takeaway".split()
 )
-_UNTITLED_TYPES = ("callout-learning-objectives", "callout-takeaways")
+_UNTITLED_TYPES = ("callout-learning-objectives",)
 _GENERIC = frozenset(
     "note tip important warning caution callout untitled title example definition".split()
 )
