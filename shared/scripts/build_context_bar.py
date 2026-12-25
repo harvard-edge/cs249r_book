@@ -23,6 +23,7 @@ import json
 import re
 import subprocess
 import sys
+import unicodedata
 from pathlib import Path
 
 import yaml
@@ -35,11 +36,15 @@ MARKER = '<span class="mls-ctx">'
 TS_LINE = re.compile(r'^(?P<lead>[ \t]*)`<span class="mls-ctx">(?:[^`\\\n]|\\.)*`,[ \t]*$', re.M)
 PATH_OK = re.compile(r"^/[a-z0-9][a-z0-9/_-]*/$")
 # Tracked file types that could carry a hand-written bar.
-SCAN_SUFFIXES = (".yml", ".yaml", ".ts", ".tsx", ".qmd", ".html", ".md")
+SCAN_SUFFIXES = (".yml", ".yaml", ".ts", ".tsx", ".js", ".jsx", ".qmd", ".html", ".md")
+BASE_OK = re.compile(r"https://[a-z0-9.-]+")
+# First line of every generated announcement file; an existing file without it
+# is not ours to overwrite.
+GENERATED = "CONTEXT BAR: the one line under the navbar. GENERATED, do not edit."
 
 YML_TEMPLATE = """\
 # =============================================================================
-# CONTEXT BAR: the one line under the navbar. GENERATED, do not edit.
+# {generated}
 # =============================================================================
 # Written by shared/scripts/build_context_bar.py from
 # shared/config/context-bar.yml. To change this site's name, description, or
@@ -66,7 +71,7 @@ def text(value: object, where: str) -> str:
     """A display string from the config: one line, no control characters."""
     if not isinstance(value, str) or not value.strip():
         raise ConfigError(f"{where}: expected a non-empty string")
-    if any(ord(ch) < 32 for ch in value):
+    if any(unicodedata.category(ch) in ("Cc", "Cf", "Zl", "Zp") for ch in value):
         raise ConfigError(f"{where}: line breaks and control characters are not allowed")
     return html.escape(value, quote=True)
 
@@ -78,7 +83,7 @@ def links_by_key(config: dict) -> dict:
             key = item["key"]
             if key in found:
                 raise ConfigError(f'groups.{name}: key "{key}" is used twice')
-            if not PATH_OK.match(item["path"]):
+            if not PATH_OK.fullmatch(item["path"]):
                 raise ConfigError(f'groups.{name}.{key}: path "{item["path"]}" must look like /name/')
             found[key] = item
     return found
@@ -151,18 +156,28 @@ def render_companions(current: str, config: dict, where: str) -> str:
     return json.dumps(data, indent=2, ensure_ascii=False) + "\n"
 
 
+def target(name: object) -> Path:
+    """A target's path: a repo-relative name of a regular file inside the repo."""
+    if not isinstance(name, str) or not name or name != Path(name).as_posix() or Path(name).is_absolute() or ".." in Path(name).parts:
+        raise ConfigError(f"{name!r}: targets are plain paths relative to the repository root")
+    path = ROOT / name
+    if path.is_symlink() or not path.resolve().is_relative_to(ROOT):
+        raise ConfigError(f"{name}: must be a regular file inside the repository")
+    return path
+
+
 def tracked_files_with_a_bar() -> set[str]:
-    listed = subprocess.run(["git", "ls-files"], cwd=ROOT, capture_output=True, text=True, check=True).stdout.split("\n")
+    listed = subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, capture_output=True, text=True, check=True).stdout.split("\0")
     found = set()
     for name in listed:
-        if not name.endswith(SCAN_SUFFIXES):
-            continue
         path = ROOT / name
-        try:
-            if path.is_file() and MARKER in path.read_text(encoding="utf-8", errors="ignore"):
-                found.add(name)
-        except OSError:
+        if not name.endswith(SCAN_SUFFIXES) or not path.is_file():
             continue
+        try:
+            if MARKER in path.read_text(encoding="utf-8", errors="ignore"):
+                found.add(name)
+        except OSError as error:
+            raise ConfigError(f"{name}: cannot be read ({error})") from error
     return found
 
 
@@ -173,13 +188,18 @@ def plan(config: dict) -> dict[str, str]:
     repeats = sorted({name for name in declared if declared.count(name) > 1})
     if repeats:
         raise ConfigError(f'sites: listed more than once: {", ".join(repeats)}')
+    if not isinstance(config["base"], str) or not BASE_OK.fullmatch(config["base"]):
+        raise ConfigError(f'base: {config["base"]!r} must look like https://host')
     links_by_key(config)
     for site in config["sites"]:
         name = site["file"]
-        path = ROOT / name
+        path = target(name)
         markup = bar(site, config)
         if name.endswith(".yml"):
-            wanted[name] = YML_TEMPLATE.format(markup=markup)
+            # Whole-file targets: refuse to replace a file this script did not write.
+            if path.is_file() and GENERATED not in path.read_text(encoding="utf-8"):
+                raise ConfigError(f"{name}: exists but is not a generated context bar file; not overwriting it")
+            wanted[name] = YML_TEMPLATE.format(generated=GENERATED, markup=markup)
         elif name.endswith(".ts"):
             if not path.is_file():
                 raise ConfigError(f"{name}: file not found")
@@ -192,12 +212,13 @@ def plan(config: dict) -> dict[str, str]:
             "these files carry a context bar but are not listed under sites in "
             f'{CONFIG_PATH}: {", ".join(sorted(stray))}'
         )
-    companions = config.get("companions")
-    if companions:
-        path = ROOT / companions
-        if not path.is_file():
-            raise ConfigError(f"{companions}: file not found")
-        wanted[companions] = render_companions(path.read_text(encoding="utf-8"), config, companions)
+    companions = config["companions"]
+    if companions in wanted:
+        raise ConfigError(f"{companions}: listed both as a site and as companions")
+    path = target(companions)
+    if not path.is_file():
+        raise ConfigError(f"{companions}: file not found")
+    wanted[companions] = render_companions(path.read_text(encoding="utf-8"), config, companions)
     return wanted
 
 

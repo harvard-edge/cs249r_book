@@ -5,28 +5,15 @@ import { ANNOUNCEMENT } from "@/lib/announcement";
 import { IS_LIVE_DEPLOY } from "@/lib/env";
 
 /**
- * StaffML announcement bar — DOM-identical to Quarto's #quarto-announcement
- * output so the nine Quarto sites and this Next.js site advertise the
- * ecosystem with the same visual voice.
+ * The one-line context bar under the navbar, in the same DOM shape Quarto
+ * emits for #quarto-announcement, so this Next.js site and the Quarto sites
+ * share one set of rules.
  *
- * Quarto emits (from the YAML configs merged in PR #1505):
- *
- *   <div id="quarto-announcement" data-announcement-id="{hash}"
- *        class="alert alert-primary">
- *     <i class="bi bi-megaphone quarto-announcement-icon"></i>
- *     <div class="quarto-announcement-content">
- *       <p>... markdown, lines joined with <br> ...</p>
- *     </div>
- *     <i class="bi bi-x-lg quarto-announcement-action"></i>
- *   </div>
- *
- * Styles live in src/app/globals.css under the same id/class selectors.
- * Bootstrap Icons (bi-megaphone, bi-x-lg) are already loaded by
- * EcosystemBar.tsx via the jsdelivr CDN, so the glyphs render here too.
- *
- * Dismissable: click × → hide → persist in sessionStorage, keyed by
- * content hash. Same scheme Quarto uses, so a copy change auto-invalidates
- * prior dismissals.
+ * The line itself is generated into src/lib/announcement.ts from
+ * shared/config/context-bar.yml. Its rules are src/app/context-bar.css, a
+ * mirror of shared/styles/_context-bar-core.scss; only the colors are set in
+ * src/app/globals.css. The bar is navigation, so it has no icon and no close
+ * button unless announcement.ts asks for them.
  */
 
 // djb2 hash: stable, cheap, ASCII-safe. No crypto guarantees needed —
