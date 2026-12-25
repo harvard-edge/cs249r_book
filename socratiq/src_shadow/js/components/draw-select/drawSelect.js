@@ -217,7 +217,7 @@ function _extractTextInPath(polygon) {
         const tag = p.tagName?.toLowerCase();
         // Skip elements without readable text, hidden elements and the widget itself.
         if (['script', 'style', 'noscript', 'svg'].includes(tag)) return NodeFilter.FILTER_REJECT;
-        if (p.closest?.('socratiq-widget, #socratiq-reader, #widget-chat-container, #socratiq-more-dropdown, #socratiq-meditation-nudge')) return NodeFilter.FILTER_REJECT;
+        if (p.closest?.('socratiq-widget, #socratiq-reader, #widget-chat-container, #socratiq-more-dropdown, #socratiq-meditation-nudge, nav, header, footer, aside:not(.column-margin), form, button, input, select, textarea, mjx-assistive-mml, [data-sq-ui], [data-socratiq-ignore], .quiz-reveal, .callout-quiz-answer, details:not([open]), [hidden], [inert], [aria-hidden="true"]')) return NodeFilter.FILTER_REJECT;
         const cs = getComputedStyle(p);
         if (cs.display === 'none' || cs.visibility === 'hidden' || cs.opacity === '0') return NodeFilter.FILTER_REJECT;
         return NodeFilter.FILTER_ACCEPT;

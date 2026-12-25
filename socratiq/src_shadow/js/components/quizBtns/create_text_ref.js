@@ -1,7 +1,32 @@
 import {generateStableId} from '../../utils/paragraph-id.mjs';
-import { extractReadableBookText } from '../../utils/textExtractor.js';
+import { extractReadableBookText, readableParagraphText } from '../../utils/textExtractor.js';
 
-const IGNORED_CONTEXT_SELECTOR = 'nav, aside:not(.column-margin), header, footer, #socratiq-reader, #widget-chat-container, #collaborative-widget-host, .chapter-concept-map, [data-socratiq-ignore]';
+const IGNORED_CONTEXT_SELECTOR = [
+  'nav',
+  'aside:not(.column-margin)',
+  'header',
+  'footer',
+  'form',
+  'button',
+  'input',
+  'select',
+  'textarea',
+  '#socratiq-reader',
+  '#widget-chat-container',
+  '#collaborative-widget-host',
+  '.chapter-concept-map',
+  '.mlsys-figure-tabs',
+  '.mlsys-explore-panel',
+  'textarea.pseudocode',
+  'mjx-assistive-mml',
+  '[data-socratiq-ignore]',
+  '[data-sq-ui]',
+  '.quiz-reveal',
+  '.callout-quiz-answer',
+  '[hidden]',
+  '[inert]',
+  '[aria-hidden="true"]',
+].join(', ');
 
 /**
  * Indexes the page's subsections, callouts and bold keywords for the @ menu.
@@ -20,7 +45,7 @@ export function get_text_ref() {
           NodeFilter.SHOW_ELEMENT,
           {
             acceptNode: (node) => {
-              if (node.closest?.(IGNORED_CONTEXT_SELECTOR)) {
+              if (node.closest?.(IGNORED_CONTEXT_SELECTOR) || node.closest?.('details:not([open])')) {
                 return NodeFilter.FILTER_REJECT;
               }
               if (node.tagName === "H3" || node.tagName === "P" || node.tagName === "LI") {
@@ -45,6 +70,8 @@ export function get_text_ref() {
         while (treeWalker.nextNode()) {
           currentElement = treeWalker.currentNode;
           if (currentElement.tagName === "H3") {
+            const headingReadable = readableParagraphText(currentElement);
+            if (!headingReadable) continue;
             if (currentSubsection !== "") {
               subsectionElements.set(currentSubsection, {
                 text: currentText.trim(),
@@ -53,10 +80,10 @@ export function get_text_ref() {
               });
               currentText = "";
             }
-            currentSubsection = extractReadableBookText(currentElement) || currentElement.textContent.trim();
+            currentSubsection = headingReadable;
             currentHeadingElement = currentElement;
           } else if (currentElement.tagName === "P" || currentElement.tagName === "LI") {
-            const readable = extractReadableBookText(currentElement) || currentElement.textContent.trim();
+            const readable = readableParagraphText(currentElement);
             if (readable) {
               currentText = currentText ? `${currentText} ${readable}` : readable;
             }
@@ -81,21 +108,24 @@ export function get_text_ref() {
         }
 
         // Callouts are indexed under their titles, next to the subsections.
+        // Quiz solution disclosures (.quiz-reveal / .callout-quiz-answer) are always excluded.
         const callouts = section.querySelectorAll('details[class*="callout-"], div.callout, div.fallacy-pitfall');
         callouts.forEach((callout) => {
           if (
-            callout.closest?.(IGNORED_CONTEXT_SELECTOR) ||
+            callout.closest?.('nav, aside:not(.column-margin), header, footer, #socratiq-reader, #widget-chat-container, #collaborative-widget-host, .chapter-concept-map, [data-socratiq-ignore], [data-sq-ui], .quiz-reveal, .callout-quiz-answer, [hidden], [inert], [aria-hidden="true"]') ||
             callout.classList?.contains('callout-exercise') ||
+            callout.classList?.contains('callout-quiz-question') ||
+            callout.classList?.contains('callout-quiz-answer') ||
+            callout.classList?.contains('quiz-reveal') ||
             callout.classList?.contains('custom-quiz-callout')
           ) {
             return;
           }
           const titleNode = callout.querySelector('summary, .callout-title-container, .callout-header');
-          const calloutKey = (titleNode ? extractReadableBookText(titleNode) || titleNode.textContent : '').trim();
+          const calloutKey = (titleNode ? extractReadableBookText(titleNode) : '').trim();
           const calloutText = (
             extractReadableBookText(callout, { includeClosedDetails: true }) ||
             extractReadableBookText(callout) ||
-            callout.textContent ||
             ''
           ).trim();
           if (calloutKey && calloutText) {
@@ -119,19 +149,32 @@ export function get_text_ref() {
         if (element.closest?.(IGNORED_CONTEXT_SELECTOR)) {
           return;
         }
+        if (
+          element.closest?.('details:not([open])') &&
+          !element.closest?.('summary') &&
+          !element.closest?.('details[class*="callout-"]:not(.callout-quiz-answer):not(.callout-quiz-question)')
+        ) {
+          return;
+        }
+        const rawKeyword = (
+          element.closest?.('summary') ||
+          element.closest?.('details[class*="callout-"]:not(.callout-quiz-answer):not(.callout-quiz-question)')
+        )
+          ? extractReadableBookText(element, { includeClosedDetails: true })
+          : readableParagraphText(element);
+        const keyword = rawKeyword.trim().replace(/[.,!?;:]$/g, '');
+        if (!keyword) return;
+
         let identifier = element.getAttribute("data-identifier");
         if (!identifier) {
           identifier = generateStableId(element.textContent);
           element.setAttribute("data-identifier", identifier);
         }
-        const rawKeyword = extractReadableBookText(element) || element.textContent || "";
-        const keyword = rawKeyword.trim().replace(/[.,!?;:]$/g, '');
-        if (!keyword) return;
 
         const summaryElement = element.closest?.('summary');
         const detailsElement = summaryElement ? summaryElement.closest?.('details') : null;
         let textContent = "";
-        if (detailsElement) {
+        if (detailsElement && !detailsElement.matches('.quiz-reveal, .callout-quiz-answer, .callout-quiz-question')) {
           textContent =
             extractReadableBookText(detailsElement, { includeClosedDetails: true }) ||
             extractReadableBookText(detailsElement);
@@ -140,10 +183,7 @@ export function get_text_ref() {
             element.closest?.('p, li, dd, blockquote, div[id^="fn"], .callout') ||
             element.parentElement ||
             element.parentNode;
-          textContent = container ? extractReadableBookText(container) : "";
-          if (!textContent && container?.textContent) {
-            textContent = container.textContent.replace(/\s+/g, ' ').trim();
-          }
+          textContent = container ? readableParagraphText(container) : "";
         }
         if (!textContent) {
           textContent = keyword;

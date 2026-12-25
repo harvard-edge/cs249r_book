@@ -115,21 +115,48 @@ export function rateLimitKey(address) {
   if (!value) return 'missing-ip';
   if (!value.includes(':')) return value;
   const lower = value.toLowerCase();
-  // An IPv4-mapped address (::ffff:a.b.c.d) is one IPv4 client, not a /64.
-  const mapped = /^(?:0{0,4}:){0,5}(?:0{0,4}:)?ffff:(\d{1,3}(?:\.\d{1,3}){3})$/.exec(lower.replace(/^::/, '0:'));
-  if (mapped) return mapped[1];
   if (lower.split('::').length > 2) return `invalid:${value.slice(0, 64)}`;
   const [head, tail = ''] = lower.split('::');
   const left = head ? head.split(':') : [];
   const right = tail ? tail.split(':') : [];
-  // An embedded IPv4 suffix occupies the last two groups.
-  if (right.at(-1)?.includes('.')) right.splice(-1, 1, '0', '0');
-  else if (left.at(-1)?.includes('.')) left.splice(-1, 1, '0', '0');
+  const parseIpv4Octets = dotted => {
+    const parts = dotted.split('.');
+    if (parts.length !== 4 || parts.some(p => !/^\d{1,3}$/.test(p) || Number(p) > 255)) return null;
+    const nums = parts.map(Number);
+    return {
+      dotted: nums.join('.'),
+      hi: ((nums[0] << 8) | nums[1]).toString(16),
+      lo: ((nums[2] << 8) | nums[3]).toString(16),
+    };
+  };
+  let embeddedIpv4 = null;
+  if (right.at(-1)?.includes('.')) {
+    embeddedIpv4 = parseIpv4Octets(right.at(-1));
+    if (!embeddedIpv4) return `invalid:${value.slice(0, 64)}`;
+    right.splice(-1, 1, embeddedIpv4.hi, embeddedIpv4.lo);
+  } else if (left.at(-1)?.includes('.')) {
+    embeddedIpv4 = parseIpv4Octets(left.at(-1));
+    if (!embeddedIpv4) return `invalid:${value.slice(0, 64)}`;
+    left.splice(-1, 1, embeddedIpv4.hi, embeddedIpv4.lo);
+  }
+  if (value.includes('::') && left.length + right.length >= 8) return `invalid:${value.slice(0, 64)}`;
   const groups = value.includes('::')
-    ? [...left, ...Array(Math.max(0, 8 - left.length - right.length)).fill('0'), ...right]
+    ? [...left, ...Array(8 - left.length - right.length).fill('0'), ...right]
     : left;
   if (groups.length !== 8 || groups.some(group => !/^[0-9a-f]{1,4}$/.test(group))) return `invalid:${value.slice(0, 64)}`;
-  return `${groups.slice(0, 4).map(group => group.replace(/^0+(?=.)/, '')).join(':')}::/64`;
+  const norm = groups.map(group => group.replace(/^0+(?=.)/, ''));
+  // IPv4-mapped (::ffff:a.b.c.d / ::ffff:xxxx:yyyy) and RFC 6052 Well-Known NAT64 (64:ff9b::/96)
+  // represent individual IPv4 clients rather than a single /64 host network.
+  const isIpv4Mapped = norm[0] === '0' && norm[1] === '0' && norm[2] === '0' && norm[3] === '0' && norm[4] === '0' && norm[5] === 'ffff';
+  const isNat64 = norm[0] === '64' && norm[1] === 'ff9b' && norm[2] === '0' && norm[3] === '0' && norm[4] === '0' && norm[5] === '0';
+  if (isIpv4Mapped || isNat64) {
+    if (embeddedIpv4) return isNat64 ? `nat64:${embeddedIpv4.dotted}` : embeddedIpv4.dotted;
+    const hi = parseInt(norm[6], 16);
+    const lo = parseInt(norm[7], 16);
+    const ipv4 = `${(hi >> 8) & 255}.${hi & 255}.${(lo >> 8) & 255}.${lo & 255}`;
+    return isNat64 ? `nat64:${ipv4}` : ipv4;
+  }
+  return `${norm.slice(0, 4).join(':')}::/64`;
 }
 function payloadFor(body, stream, limits = DEFAULT_LIMITS) {
   return validateChatPayload(body, stream, limits);

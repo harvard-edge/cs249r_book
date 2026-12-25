@@ -41,22 +41,28 @@ function validateCompletion(result) {
 
 // The endpoint follows the requested transport. A provider can still require
 // a non-streaming payload and return JSON through the streaming endpoint.
-async function sendProviderRequest({prompt, provider, signal, suppliedMessages, learnerPreferences, streaming}) {
+async function sendProviderRequest({prompt, provider, signal, suppliedMessages, learnerPreferences, includePreferences = true, streaming}) {
   provider = provider.toUpperCase();
   const config = providerConfigs[provider];
   if (!config) throw new Error(`Unknown provider: ${provider}`);
 
-  // Only truncate a legacy prompt. Never remove part of a supplied system
-  // policy or reorder the conversation while applying learner preferences.
+  // Never truncate a supplied system policy; bound oversized user messages below the gateway's 24k limit.
   const messages = withLearnerCalibration(
     suppliedMessages?.length ? suppliedMessages : [{role: 'user', content: prompt}],
-    learnerPreferences ?? readLearnerPreferences()
-  );
+    learnerPreferences ?? readLearnerPreferences(),
+    { includePreferences },
+  ).map(msg => ({ ...msg }));
   TokenCounter.logTokenUsage(messages, `${provider} ${streaming ? 'Streaming' : 'Single'} Request`);
   if (TokenCounter.wouldExceedLimit(messages, TokenCounter.getSafeGroqLimit())) {
     console.warn(`Request too large for ${provider}, attempting to optimize...`);
-    if (!suppliedMessages?.length && prompt.length > 15000) {
-      messages[messages.length - 1].content = prompt.substring(0, 15000) + "\n\n[Content truncated due to size limits]";
+  }
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    if (messages[i].role === 'user' && typeof messages[i].content === 'string' && messages[i].content.length > 18000) {
+      const prefix = messages[i].content.slice(0, 18000);
+      const boundary = Math.max(prefix.lastIndexOf('\n'), prefix.lastIndexOf(' '));
+      messages[i].content = (boundary > 16000 ? prefix.slice(0, boundary) : prefix)
+        + "\n\n[Content truncated due to size limits]";
+      break;
     }
   }
 
@@ -64,6 +70,8 @@ async function sendProviderRequest({prompt, provider, signal, suppliedMessages, 
   const targetUrl = getTargetUrl(provider);
   const response = await fetch(`${apiUrl}?url=${encodeURIComponent(targetUrl)}&provider=${provider.toLowerCase()}`, {
     method: 'POST',
+    referrerPolicy: 'no-referrer',
+    credentials: 'omit',
     headers: {'Content-Type': 'application/json'},
     body: JSON.stringify({
       messages,
@@ -92,9 +100,9 @@ async function readProviderJSON(response) {
 }
 
 // prompt is used only if suppliedMessages is empty.
-async function callProviderSingle(prompt, provider = DEFAULT_PROVIDER, signal, suppliedMessages, learnerPreferences) {
+async function callProviderSingle(prompt, provider = DEFAULT_PROVIDER, signal, suppliedMessages, learnerPreferences, { includePreferences = true } = {}) {
   try {
-    const response = await sendProviderRequest({prompt, provider, signal, suppliedMessages, learnerPreferences, streaming:false});
+    const response = await sendProviderRequest({prompt, provider, signal, suppliedMessages, learnerPreferences, includePreferences, streaming:false});
     return await readProviderJSON(response);
   } catch (error) {
     if (error.name === 'AbortError') throw new Error('Request was cancelled');
@@ -104,9 +112,9 @@ async function callProviderSingle(prompt, provider = DEFAULT_PROVIDER, signal, s
 
 // Yields text as it arrives. Throws if the stream ends before the provider reports a
 // normal finish, even after text was yielded.
-async function* callProviderStream(prompt, provider = DEFAULT_PROVIDER, signal, suppliedMessages, learnerPreferences) {
+async function* callProviderStream(prompt, provider = DEFAULT_PROVIDER, signal, suppliedMessages, learnerPreferences, { includePreferences = true } = {}) {
   try {
-    const response = await sendProviderRequest({prompt, provider, signal, suppliedMessages, learnerPreferences, streaming:true});
+    const response = await sendProviderRequest({prompt, provider, signal, suppliedMessages, learnerPreferences, includePreferences, streaming:true});
     if (response.headers.get('content-type')?.includes('application/json')) {
       yield await readProviderJSON(response);
       return;
@@ -180,10 +188,19 @@ async function tryMultipleProvidersSingle(params) {
   // An explicitly selected custom service is a privacy boundary. Never send its
   // failed request to the hosted service without the learner changing settings.
   const settings = getCurrentSettings();
+  const includePreferences = params.includePreferences !== false;
   if (settings?.customAPI?.enabled) {
     if (!CustomAPIAdapter.hasCustomAPIConfig(settings)) throw new Error('Complete your custom API settings, or disable the custom API to use the shared service.');
+    const byokController = new AbortController();
+    const byokTimeout = setTimeout(() => byokController.abort(), 60000);
     try {
-      const customResult = CustomAPIAdapter.callCustomAPI(params.prompt, settings, false, withLearnerCalibration(requestMessages(params), params.learnerPreferences ?? readLearnerPreferences()));
+      const customResult = CustomAPIAdapter.callCustomAPI(
+        params.prompt,
+        settings,
+        false,
+        withLearnerCalibration(requestMessages(params), params.learnerPreferences ?? readLearnerPreferences(), { includePreferences }),
+        byokController.signal,
+      );
       if (customResult) {
         let fullResponse = '';
         for await (const chunk of customResult) {
@@ -195,6 +212,8 @@ async function tryMultipleProvidersSingle(params) {
     } catch (error) {
       if (error.incomplete) throw error;
       throw new Error('Your custom API request failed. Check its endpoint, model, and credentials, or disable the custom API to use the shared service.');
+    } finally {
+      clearTimeout(byokTimeout);
     }
     throw new Error('Your custom API returned no answer. Check its settings, or disable the custom API to use the shared service.');
   }
@@ -207,7 +226,7 @@ async function tryMultipleProvidersSingle(params) {
 
   for (const provider of preferredOrder) {
     try {
-      const result = await callProviderSingle(params.prompt, provider, signal, requestMessages(params), params.learnerPreferences);
+      const result = await callProviderSingle(params.prompt, provider, signal, requestMessages(params), params.learnerPreferences, { includePreferences });
       return result;
     } catch (error) {
       lastError = error;
@@ -234,11 +253,20 @@ function interruptedError(cause) {
 async function* tryMultipleProvidersStream(params) {
   // A custom API failure must not forward the learner's prompt to another service.
   const settings = getCurrentSettings();
+  const includePreferences = params.includePreferences !== false;
   if (settings?.customAPI?.enabled) {
     if (!CustomAPIAdapter.hasCustomAPIConfig(settings)) throw new Error('Complete your custom API settings, or disable the custom API to use the shared service.');
     let received = false;
+    const byokController = new AbortController();
+    const byokTimeout = setTimeout(() => byokController.abort(), 60000);
     try {
-      const customResult = CustomAPIAdapter.callCustomAPI(params.prompt, settings, true, withLearnerCalibration(requestMessages(params), params.learnerPreferences ?? readLearnerPreferences()));
+      const customResult = CustomAPIAdapter.callCustomAPI(
+        params.prompt,
+        settings,
+        true,
+        withLearnerCalibration(requestMessages(params), params.learnerPreferences ?? readLearnerPreferences(), { includePreferences }),
+        byokController.signal,
+      );
       if (customResult) {
         for await (const chunk of customResult) {
           if (chunk) { received = true; yield chunk; }
@@ -250,6 +278,8 @@ async function* tryMultipleProvidersStream(params) {
       if (error.incomplete) throw error;
       if (received) throw interruptedError(error);
       throw new Error('Your custom API request failed. Check its endpoint, model, and credentials, or disable the custom API to use the shared service.');
+    } finally {
+      clearTimeout(byokTimeout);
     }
     throw new Error('Your custom API returned no answer. Check its settings, or disable the custom API to use the shared service.');
   }
@@ -270,7 +300,7 @@ async function* tryMultipleProvidersStream(params) {
   for (const provider of preferredOrder) {
     let hasYieldedContent = false;
     try {
-      const generator = callProviderStream(params.prompt, provider, signal, requestMessages(params), params.learnerPreferences);
+      const generator = callProviderStream(params.prompt, provider, signal, requestMessages(params), params.learnerPreferences, { includePreferences });
 
       for await (const chunk of generator) {
         hasYieldedContent = true;

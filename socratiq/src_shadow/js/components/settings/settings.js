@@ -5,7 +5,9 @@
 import {bookVolume} from '../../../../src_shared/volume.mjs';
 import {readLearnerPreferences, saveLearnerPreferences, clearLearnerPreferences, hasSavedLearnerPreferences} from '../../../../src_shared/preferences.js';
 import { formatChapterTaxonomyPrompt } from '../../../../src_shared/taxonomy-map.js';
-import { BYOK_PERSISTED_KEY, BYOK_PROVIDERS, byokNeedsKey, keepsStoredKey, readActiveByokConfig, saveByokConfig, clearByokConfig, isByokCleared, KEY_NOT_CLEARED, startOpenRouterPKCE, migrateSavedModel, normalizeProviderId, validateByokKeyFormat } from '../../../../src_shared/byok-provider.js';
+import { LEARNER_CALIBRATION, TUTOR_IDENTITY } from '../../../../src_shared/tutor-config.mjs';
+import { resolveStudyDifficulty } from '../../../../src_shared/tutor-policy.mjs';
+import { BYOK_PERSISTED_KEY, BYOK_PROVIDERS, byokNeedsKey, isSharedPublicOrigin, keepsStoredKey, readActiveByokConfig, saveByokConfig, clearByokConfig, isByokCleared, KEY_NOT_CLEARED, startOpenRouterPKCE, migrateSavedModel, normalizeProviderId, validateByokKeyFormat } from '../../../../src_shared/byok-provider.js';
 import { CustomAPIAdapter } from '../../libs/agents/custom-api-adapter.js';
 import {  showPopover } from "../../libs/utils/utils";
 import { DropdownHandler } from './dropdown-handler.js';
@@ -132,8 +134,14 @@ export class SettingsManager {
 
   // Sends the system prompt to actions.js.
   sendSystemPrompt() {
+    const resolved = resolveStudyDifficulty(this.settings.sliderValue, 'intermediate', Boolean(this.settings.checkboxes["Apply-blooms-taxonomy"]));
     const event = new CustomEvent("aiActionCompleted", {
-      detail: { type: "system_prompt", text: this.generateSystemPrompt() },
+      detail: {
+        type: "system_prompt",
+        text: this.generateSystemPrompt(),
+        level: resolved.level,
+        blooms: resolved.blooms,
+      },
     });
     window.dispatchEvent(event);
   }
@@ -176,13 +184,7 @@ export class SettingsManager {
     window.current_difficulty = this.settings.sliderValue;
     
     if (!this.isInitializing) {
-      const event = new CustomEvent("aiActionCompleted", {
-        detail: { 
-          type: "system_prompt", 
-          text: this.generateSystemPrompt()
-        },
-      });
-      window.dispatchEvent(event);
+      this.sendSystemPrompt();
     }
 
     const currentLevelElements = this.allShadow.querySelectorAll('.current-difficulty-level');
@@ -216,31 +218,22 @@ export class SettingsManager {
   }
 
   generateSystemPrompt() {
-    const understandingLevels = [
-      "Beginner: Focus on foundational concepts, definitions, and straightforward applications in machine learning systems, suitable for learners with little to no prior knowledge.",
-      "Intermediate: Emphasize problem-solving, system design, and practical implementations, targeting learners with a basic understanding of machine learning principles.",
-      "Advanced: Challenge learners to analyze, innovate, and optimize complex machine learning systems, requiring deep expertise and a holistic grasp of advanced techniques.",
-      "requesting Bloom's Taxonomy: You are an expert ML teacher using Bloom's Taxonomy: Create responses that progress through Bloom's levels: remember, understand, apply, analyze, evaluate, and create."
-    ];
+    const resolved = resolveStudyDifficulty(
+      this.settings.sliderValue,
+      'intermediate',
+      Boolean(this.settings.checkboxes["Apply-blooms-taxonomy"]),
+    );
+    const understanding = LEARNER_CALIBRATION.levels[resolved.level] || LEARNER_CALIBRATION.levels.intermediate;
+    const bloomsNote = resolved.blooms ? LEARNER_CALIBRATION.overlays.blooms : '';
 
-    const understanding = understandingLevels[this.settings.sliderValue] || "unknown level";
-    
     this.highlightDifficulty();
-
-    const useBlooms = this.settings.checkboxes["Apply-blooms-taxonomy"];
 
     // This also runs during startup and sync, so it must not show messages.
     const volumeMatch = bookVolume();
-    const volumeScope = {
-      vol1: 'Ground explanations in Volume I (single-machine ML systems, the D·A·M Data-Algorithm-Machine taxonomy, and the iron law).',
-      vol2: 'Ground explanations in Volume II (distributed fleet ML systems, the C³ Computation-Communication-Coordination taxonomy, and the fleet law).',
-      vol3: 'Ground explanations in Volume III (agentic ML systems, H·S·A Harness-State-Action exposures, and invariant closure).',
-      vol4: 'Ground explanations in Volume IV (physical AI systems crossing a causal boundary and action irreversibility).',
-    }[volumeMatch] || 'Ground explanations in the Machine Learning Systems textbook taxonomy (D·A·M for single machines, C³ for fleets, H·S·A for agentic systems, and causal boundaries for physical AI).';
-
+    const volumeScope = TUTOR_IDENTITY.volumes.byId[volumeMatch] || TUTOR_IDENTITY.volumes.summary;
     const taxonomyGrounding = formatChapterTaxonomyPrompt(typeof window !== 'undefined' ? (window.location?.href || '') : '');
 
-    return `Tailor your response for a: ${understanding}. ${volumeScope} ${taxonomyGrounding} ${useBlooms ? 'Apply Bloom\'s Taxonomy in your response structure.' : ''}`.replace(/\s+/g, ' ').trim();
+    return [understanding, bloomsNote, volumeScope, taxonomyGrounding].filter(Boolean).join(' ').replace(/\s+/g, ' ').trim();
   }
 
   generateSettings() {
@@ -261,10 +254,10 @@ export class SettingsManager {
     // Initialization must not overwrite a damaged backup or partial legacy settings.
     if (this.isInitializing) return;
     try {
-      const isGithubIo = typeof window !== "undefined" && String(window.location?.hostname || "").toLowerCase().endsWith(".github.io");
+      const sharedOrigin = isSharedPublicOrigin();
       // Read the stored record last, just before the write. saveByokConfig stores a remembered key.
       const snapshot = {...this.settings, customAPI: customAPI ? {...customAPI, apiKey: '', modelChecked: true} : this.storedCustomAPI()};
-      if (snapshot.customAPI.saveLocally !== true || isGithubIo) snapshot.customAPI.apiKey = '';
+      if (snapshot.customAPI.saveLocally !== true || sharedOrigin) snapshot.customAPI.apiKey = '';
       localStorage.setItem("userSettings", JSON.stringify(snapshot));
     } catch (error) {
       console.warn("Unable to persist settings:", error);
@@ -320,8 +313,8 @@ export class SettingsManager {
       console.warn("Using default settings; saved settings were left unchanged:", error);
     }
 
-    const isGithubIo = typeof window !== "undefined" && String(window.location?.hostname || "").toLowerCase().endsWith(".github.io");
-    if (this.settings.customAPI.saveLocally !== true || isGithubIo) this.settings.customAPI.apiKey = '';
+    const sharedOrigin = isSharedPublicOrigin();
+    if (this.settings.customAPI.saveLocally !== true || sharedOrigin) this.settings.customAPI.apiKey = '';
     const byok = readActiveByokConfig();
     if (byok?.enabled) {
       this.settings.customAPI = {
@@ -329,7 +322,7 @@ export class SettingsManager {
         endpoint: byok.endpoint,
         model: byok.model,
         apiKey: byok.apiKey,
-        saveLocally: Boolean(byok.saveLocally && !isGithubIo),
+        saveLocally: Boolean(byok.saveLocally && !sharedOrigin),
         enabled: true,
       };
     }
@@ -386,7 +379,7 @@ export class SettingsManager {
     }
 
     const button = dropdown.querySelector('button');
-    enableTooltip(button, "Redo this AI response with this a new learner understanding level", this.allShadow);
+    enableTooltip(button, "Redo this AI response at a different learner understanding level", this.allShadow);
     const options = dropdown.querySelector('.difficulty-options');
 
     if (button) {
@@ -529,12 +522,19 @@ export class SettingsManager {
 
     const showActive = () => {
       const active = this.settings.customAPI;
+      const sharedOrigin = isSharedPublicOrigin();
       customApiToggle.checked = Boolean(active.enabled);
       providerSelect.value = active.provider || "";
       modelInput.value = active.model || "";
       endpointInput.value = active.endpoint || "";
       apiKeyInput.value = active.apiKey || "";
-      saveLocallyCheckbox.checked = Boolean(active.saveLocally);
+      saveLocallyCheckbox.disabled = sharedOrigin;
+      saveLocallyCheckbox.checked = !sharedOrigin && Boolean(active.saveLocally);
+      if (sharedOrigin) {
+        saveLocallyCheckbox.title = "Keys stay session-only on shared preview domains.";
+      } else {
+        saveLocallyCheckbox.removeAttribute("title");
+      }
       keyService = serviceOf(readForm());
       this.updateCustomAPIUI(customApiToggle.checked, customApiConfig, defaultApiInfo);
       refreshLabels();
@@ -631,7 +631,10 @@ export class SettingsManager {
     });
 
     openRouterSsoButton?.addEventListener("click", () => {
-      void startOpenRouterPKCE().catch((err) => {
+      const chosenModel = normalizeProviderId(providerSelect.value) === "openrouter" && modelInput.value.trim()
+        ? modelInput.value.trim()
+        : BYOK_PROVIDERS.openrouter.defaultModel;
+      void startOpenRouterPKCE({ model: chosenModel }).catch((err) => {
         showPopover(this.shadowEle, err?.message || "Could not start OpenRouter SSO", "error");
       });
     });

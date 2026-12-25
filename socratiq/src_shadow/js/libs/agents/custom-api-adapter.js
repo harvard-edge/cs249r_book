@@ -1,5 +1,5 @@
 import { TokenCounter } from '../utils/tokenCounter.js';
-import { BYOK_PROVIDERS, byokNeedsKey, byokOutputFields, geminiText, geminiThinkingFields, migrateSavedModel, normalizeFinishReason, normalizeProviderId, readActiveByokConfig } from '../../../../src_shared/byok-provider.js';
+import { BYOK_PROVIDERS, byokNeedsKey, byokOutputFields, geminiText, geminiThinkingFields, isLoopbackHost, migrateSavedModel, normalizeFinishReason, normalizeProviderId, readActiveByokConfig, validateByokEndpoint } from '../../../../src_shared/byok-provider.js';
 
 /**
  * Calls the learner's own AI service (OpenAI, Anthropic, Gemini, Groq, OpenRouter,
@@ -40,7 +40,7 @@ export class CustomAPIAdapter {
    * Yield the answer in chunks. Yields nothing if the service is not configured, so
    * check hasCustomAPIConfig first. prompt is used only without suppliedMessages.
    */
-  static async *callCustomAPI(prompt, settings, isStreaming = true, suppliedMessages) {
+  static async *callCustomAPI(prompt, settings, isStreaming = true, suppliedMessages, signal) {
     if (!this.hasCustomAPIConfig(settings)) {
       return null;
     }
@@ -50,9 +50,9 @@ export class CustomAPIAdapter {
     try {
       
       if (isStreaming) {
-        yield* this._callCustomAPIStreaming(prompt, config, suppliedMessages);
+        yield* this._callCustomAPIStreaming(prompt, config, suppliedMessages, signal);
       } else {
-        yield* this._callCustomAPINonStreaming(prompt, config, suppliedMessages);
+        yield* this._callCustomAPINonStreaming(prompt, config, suppliedMessages, signal);
       }
     } catch (error) {
       console.error('Custom API request failed');
@@ -81,54 +81,56 @@ export class CustomAPIAdapter {
     return BYOK_PROVIDERS[normalizeProviderId(provider)]?.defaultModel || 'default';
   }
   
-  static async *_callCustomAPIStreaming(prompt, config, suppliedMessages) {
-    const messages = suppliedMessages?.length ? suppliedMessages : [{ role: 'user', content: prompt }];
+  static async *_callCustomAPIStreaming(prompt, config, suppliedMessages, signal) {
+    const messages = suppliedMessages?.length
+      ? suppliedMessages.map(msg => ({ ...msg }))
+      : [{ role: 'user', content: prompt }];
     
     TokenCounter.logTokenUsage(messages, `Custom API ${config.provider} Streaming`);
     
     if (TokenCounter.wouldExceedLimit(messages, TokenCounter.getSafeGroqLimit())) {
       console.warn(`Request too large for ${config.provider}, attempting to optimize...`);
-      
-      if (!suppliedMessages?.length && prompt.length > 15000) {
-        messages[0].content = prompt.substring(0, 15000) + "\n\n[Content truncated due to size limits]";
+      const lastUser = [...messages].reverse().find(msg => msg.role === 'user');
+      if (lastUser && typeof lastUser.content === 'string' && lastUser.content.length > 18000) {
+        lastUser.content = lastUser.content.substring(0, 18000) + "\n\n[Content truncated due to size limits]";
       }
     }
     
-    const response = await this._sendRequest(messages, config, true);
+    const response = await this._sendRequest(messages, config, true, signal);
     yield* this._parseStreamingResponse(response, config.provider);
   }
   
-  static async *_callCustomAPINonStreaming(prompt, config, suppliedMessages) {
-    const messages = suppliedMessages?.length ? suppliedMessages : [{ role: 'user', content: prompt }];
+  static async *_callCustomAPINonStreaming(prompt, config, suppliedMessages, signal) {
+    const messages = suppliedMessages?.length
+      ? suppliedMessages.map(msg => ({ ...msg }))
+      : [{ role: 'user', content: prompt }];
     
-    const response = await this._sendRequest(messages, config, false);
+    const response = await this._sendRequest(messages, config, false, signal);
     const data = await response.json();
     this._isFinished(data);
     
     const content = this._extractContentFromNonStreamingResponse(data, config.provider);
     
     if (content) {
-      // Yield word by word so the answer appears gradually, as a stream does.
-      const words = content.split(' ');
-      for (const word of words) {
-        yield word + ' ';
-        await new Promise(resolve => setTimeout(resolve, 30));
-      }
+      yield content;
     }
   }
 
   // Streaming changes both the payload and (for Gemini) the endpoint.
   // Keep authentication and HTTP failures identical for both modes.
-  static async _sendRequest(messages, config, streaming) {
+  static async _sendRequest(messages, config, streaming, signal) {
     const requestBody = this._formatRequestForProvider(messages, config, streaming);
     const endpoint = this._getEndpointForProvider(config, streaming);
     const response = await fetch(endpoint, {
       method: 'POST',
+      referrerPolicy: 'no-referrer',
+      credentials: 'omit',
       headers: {
         'Content-Type': 'application/json',
         ...this._getHeadersForProvider(config.provider, config.apiKey, config.endpoint)
       },
-      body: JSON.stringify(requestBody)
+      body: JSON.stringify(requestBody),
+      ...(signal ? { signal } : {}),
     });
 
     if (!response.ok) {
@@ -143,14 +145,28 @@ export class CustomAPIAdapter {
 
   static _formatRequestForProvider(messages, config, streaming = true) {
     const system = messages.filter(message => message.role === 'system').map(message => message.content).join('\n\n');
-    const conversation = messages.filter(message => message.role !== 'system');
+    const rawConversation = messages.filter(message => message.role !== 'system');
+    const mergeTurns = list => {
+      const out = [];
+      for (const item of list) {
+        const role = item.role === 'assistant' ? 'assistant' : 'user';
+        const content = String(item.content ?? '');
+        if (out.length && out[out.length - 1].role === role) {
+          out[out.length - 1].content = `${out[out.length - 1].content}\n\n${content}`;
+        } else {
+          out.push({ role, content });
+        }
+      }
+      return out;
+    };
+    const conversation = mergeTurns(rawConversation);
     switch (config.provider) {
       case 'ollama':
         // Ollama serves its own format and the OpenAI format at different paths.
         if (String(config.endpoint || '').includes('/v1/')) break;
         return {
           model: config.model,
-          prompt: conversation.length === 1 ? conversation[0].content : conversation.map(message => `${message.role}: ${message.content}`).join('\n\n'),
+          prompt: rawConversation.length === 1 ? rawConversation[0].content : rawConversation.map(message => `${message.role}: ${message.content}`).join('\n\n'),
           ...(system ? { system } : {}),
           stream: streaming,
           options: {
@@ -189,39 +205,26 @@ export class CustomAPIAdapter {
   }
   
   static _getEndpointForProvider(config, streaming = true) {
-    let parsed;
-    try {
-      parsed = new URL(String(config.endpoint || '').trim());
-    } catch {
-      throw new Error('Custom API endpoint must be a valid URL.');
-    }
-    const host = parsed.hostname.toLowerCase();
-    if (host === 'mlsysbook.ai' || host === 'www.mlsysbook.ai' || host === 'harvard-edge.github.io' || parsed.pathname.includes('/api/socratiq')) {
-      throw new Error('Refusing to send a personal API key to the shared SocratiQ gateway.');
-    }
-    const isLocal = host === 'localhost' || host === '127.0.0.1';
-    if (!isLocal && parsed.protocol !== 'https:') {
-      throw new Error('Custom API endpoints must use HTTPS.');
-    }
-    parsed.username = '';
-    parsed.password = '';
-    parsed.searchParams.delete('key');
-    parsed.searchParams.delete('api_key');
-    const cleanEndpoint = parsed.toString();
+    const check = validateByokEndpoint(config.endpoint, config.provider);
+    const cleanEndpoint = check.url;
 
     if (config.provider === 'google-gemini' && !cleanEndpoint.includes('/openai/')) {
       // The key goes in the x-goog-api-key header, never in the URL.
       const model = config.model || BYOK_PROVIDERS['google-gemini'].defaultModel;
       const baseUrl = cleanEndpoint.replace(/\/$/, '');
-      return `${baseUrl}/models/${model}:${streaming ? 'streamGenerateContent?alt=sse' : 'generateContent'}`;
+      return `${baseUrl}/models/${encodeURIComponent(model)}:${streaming ? 'streamGenerateContent?alt=sse' : 'generateContent'}`;
     }
     return cleanEndpoint;
   }
 
   static _getHeadersForProvider(provider, apiKey = null, endpoint = '') {
     const headers = {};
-    
-    if (apiKey) {
+    let isLocal = false;
+    try {
+      isLocal = isLoopbackHost(new URL(String(endpoint || '').trim()).hostname);
+    } catch { /* Non-URL endpoints carry no local override */ }
+
+    if (apiKey && !isLocal) {
       switch (provider) {
         case 'openai':
         case 'open-router':

@@ -15,12 +15,44 @@ import { containsWordReference } from '../../libs/diagram/mermaid';
 let shadowEle;
 let mermaidInitialized = false;
 
+const MERMAID_SECURE_KEYS = ['secure', 'securityLevel', 'startOnLoad', 'maxTextSize', 'maxEdges', 'themeCSS'];
+// Blocks CSS url(...), @import, and CSS escape sequences inside sanitized SVG/HTML styles.
+const REMOTE_CSS = /(?:url|src|image|image-set|cross-fade)\(\s*(?!["']?#)|@import|\\/i;
+
+function scrubRemoteCss(fragmentRoot) {
+  for (const styleEl of fragmentRoot.querySelectorAll('style')) {
+    if (REMOTE_CSS.test(styleEl.textContent || '')) {
+      styleEl.remove();
+    }
+  }
+  for (const el of fragmentRoot.querySelectorAll('[style]')) {
+    if (REMOTE_CSS.test(el.getAttribute('style') || '')) {
+      el.removeAttribute('style');
+    }
+  }
+}
+
+function sanitizeMermaidSvg(rawSvg) {
+  const clean = DOMPurify.sanitize(rawSvg, { USE_PROFILES: { svg: true, html: true } });
+  const tpl = document.createElement('template');
+  tpl.innerHTML = clean;
+  scrubRemoteCss(tpl.content);
+  return tpl.innerHTML;
+}
+
+function stripMermaidThemeCssDirectives(chart) {
+  return String(chart ?? '').replace(/%%\{[\s\S]*?\}%%/g, directive => (
+    /themeCSS/i.test(directive) ? '' : directive
+  ));
+}
+
 async function initializeStreamdown() {
   if (!mermaidInitialized) {
     mermaid.initialize({
       startOnLoad: false,
       theme: 'default',
       securityLevel: 'strict',
+      secure: MERMAID_SECURE_KEYS,
       fontFamily: 'monospace',
       // SVG text survives sanitization; HTML foreignObject labels are removed.
       htmlLabels: false,
@@ -32,45 +64,64 @@ async function initializeStreamdown() {
 
 }
 
-// Adds closing markers so that a partial answer renders while it streams. The
-// code and emphasis checks do not count markers, so a complete answer can also
-// get extra ones.
+// Adds closing markers so that a partial answer renders cleanly while it streams,
+// without appending stray fences or emphasis markers to complete Markdown.
 function parseIncompleteMarkdown(text) {
   if (!text || typeof text !== 'string') return text;
 
-  const codeBlockMatches = text.match(/```[\s\S]*$/);
-  if (codeBlockMatches && !text.includes('```', text.lastIndexOf('```') + 3)) {
-    text += '\n```';
-  }
-
-  const boldMatches = text.match(/\*\*[^*]*$/);
-  if (boldMatches && !text.includes('**', text.lastIndexOf('**') + 2)) {
-    text += '**';
-  }
-
-  const italicMatches = text.match(/\*[^*]*$/);
-  if (italicMatches && !text.includes('*', text.lastIndexOf('*') + 1)) {
-    text += '*';
-  }
-
-  const codeMatches = text.match(/`[^`]*$/);
-  if (codeMatches && !text.includes('`', text.lastIndexOf('`') + 1)) {
-    text += '`';
-  }
-
-  const linkMatches = text.match(/(!?\[)([^\]]*?)$/);
-  if (linkMatches) {
-    if (linkMatches[1].startsWith('!')) {
-      const lastIndex = text.lastIndexOf(linkMatches[1]);
-      text = text.substring(0, lastIndex);
-    } else {
-      text = `${text}](streamdown:incomplete-link)`;
+  const lines = text.split('\n');
+  let inFence = false;
+  let trailingOutsideFence = [];
+  for (const line of lines) {
+    if (/^\s*```/.test(line)) {
+      inFence = !inFence;
+      if (!inFence) trailingOutsideFence = [];
+      continue;
+    }
+    if (!inFence) {
+      trailingOutsideFence.push(line);
     }
   }
 
-  const mathMatches = text.match(/\$\$[\s\S]*$/);
-  if (mathMatches && (text.match(/\$\$/g) || []).length % 2 === 1) {
-    text += '$$';
+  if (inFence) {
+    return `${text}\n\`\`\``;
+  }
+
+  const tail = trailingOutsideFence.join('\n');
+  if (!tail) return text;
+
+  const lastLine = trailingOutsideFence[trailingOutsideFence.length - 1] || '';
+  if ((lastLine.match(/`/g) || []).length % 2 === 1) {
+    return `${text}\``;
+  }
+
+  const tailNoCode = tail.replace(/`[^`]*`/g, '');
+  if ((tailNoCode.match(/\$\$/g) || []).length % 2 === 1) {
+    return `${text}$$`;
+  }
+
+  const lastParaNoCode = (tailNoCode.split(/\n\s*\n/).pop() || '');
+  if ((lastParaNoCode.match(/\*\*/g) || []).length % 2 === 1) {
+    text += '**';
+  } else {
+    const lastLineForItalic = lastLine
+      .replace(/`[^`]*`/g, '')
+      .replace(/^\s*\*\s+/, '')
+      .replace(/\*\*/g, '');
+    if ((lastLineForItalic.match(/\*/g) || []).length % 2 === 1) {
+      text += '*';
+    }
+  }
+
+  const lastLineNoCode = lastLine.replace(/`[^`]*`/g, '');
+  const linkMatches = lastLineNoCode.match(/(!?\[)([^\]]*?)$/);
+  if (linkMatches) {
+    if (linkMatches[1].startsWith('!')) {
+      const lastIndex = text.lastIndexOf(linkMatches[1]);
+      if (lastIndex !== -1) text = text.substring(0, lastIndex);
+    } else {
+      text = `${text}](streamdown:incomplete-link)`;
+    }
   }
 
   return text;
@@ -104,8 +155,8 @@ async function renderMermaid(chart, containerId) {
 
   try {
     const id = `mermaid-${containerId}-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
-    const { svg } = await mermaid.render(id, chart);
-    return DOMPurify.sanitize(svg, { USE_PROFILES: { svg: true, html: true } });
+    const { svg } = await mermaid.render(id, stripMermaidThemeCssDirectives(chart));
+    return sanitizeMermaidSvg(svg);
   } catch (error) {
     console.error('Mermaid rendering error:', error);
     const safeErrorMessage = escapeHtml(error && error.message ? error.message : 'Unknown error');
@@ -610,7 +661,7 @@ function showCustomReferenceTooltip(targetId, event, displayText) {
   titleDiv.style.fontWeight = '600';
   titleDiv.style.color = '#374151';
   titleDiv.style.marginBottom = '0.5rem';
-  titleDiv.textContent = displayText;
+  titleDiv.textContent = `Source · ${displayText}`;
   tooltip.appendChild(titleDiv);
   if (truncatedContent) {
     const quoteDiv = document.createElement('div');
@@ -795,8 +846,8 @@ async function processMarkdownWithStreamdown(text, parseIncomplete = true) {
       `;
       
       try {
-        const svg = await renderMermaid(code, Date.now()); // Already sanitized
-        const safeSvg = DOMPurify.sanitize(svg, { USE_PROFILES: { svg: true, html: true } });
+        const svg = await renderMermaid(code, Date.now()); // Already sanitized & remote-CSS scrubbed
+        const safeSvg = sanitizeMermaidSvg(svg);
         mermaidContainer.innerHTML = `
           <div class="mermaid-diagram">
             ${safeSvg}
@@ -831,17 +882,14 @@ async function processMarkdownWithStreamdown(text, parseIncomplete = true) {
         highlightedDiv.className = 'code-block-container';
         
         const copyButton = document.createElement('button');
+        copyButton.type = 'button';
         copyButton.className = 'copy-button';
-        copyButton.innerHTML = '📋';
+        copyButton.textContent = '📋';
         copyButton.title = 'Copy code';
-        copyButton.onclick = () => {
-          navigator.clipboard.writeText(code);
-          copyButton.innerHTML = '✅';
-          setTimeout(() => copyButton.innerHTML = '📋', 2000);
-        };
+        copyButton.setAttribute('aria-label', 'Copy code');
         
         highlightedDiv.appendChild(copyButton);
-        codeBlock.parentElement.parentElement.replaceWith(highlightedDiv);
+        codeBlock.parentElement.replaceWith(highlightedDiv);
       } catch (error) {
         console.warn('Code highlighting failed:', error);
       }
@@ -852,7 +900,16 @@ async function processMarkdownWithStreamdown(text, parseIncomplete = true) {
   const walker = document.createTreeWalker(
     tempDiv,
     NodeFilter.SHOW_TEXT,
-    null,
+    {
+      acceptNode(textNode) {
+        const parent = textNode.parentElement;
+        if (!parent) return NodeFilter.FILTER_REJECT;
+        if (parent.closest('pre, code, svg, script, style, .katex, .mermaid-container')) {
+          return NodeFilter.FILTER_REJECT;
+        }
+        return NodeFilter.FILTER_ACCEPT;
+      },
+    },
     false
   );
   
@@ -875,6 +932,9 @@ async function processMarkdownWithStreamdown(text, parseIncomplete = true) {
   // The markdown-it rule above has already handled {{ref:...}} links.
 
   for (const anchor of tempDiv.querySelectorAll('a')) {
+    if (anchor.getAttribute('href') && !anchor.hasAttribute('data-reference-id')) {
+      anchor.setAttribute('target', '_blank');
+    }
     anchor.setAttribute('rel', 'noopener noreferrer');
   }
 
@@ -1134,12 +1194,35 @@ export async function updateMarkdownPreview(text, clone, markdownPreviewId = '',
   const box = userInput && (current?.question === userInput ? current : createUserInputBox(userInput));
   for (const node of [...preview.childNodes]) if (node !== box) node.remove();
   if (box && box !== current) preview.append(box);
-  preview.insertAdjacentHTML('beforeend', DOMPurify.sanitize(finalHtml, FINAL_HTML_POLICY));
+  const sanitizedWrapper = document.createElement('template');
+  sanitizedWrapper.innerHTML = DOMPurify.sanitize(finalHtml, FINAL_HTML_POLICY);
+  scrubRemoteCss(sanitizedWrapper.content);
+  preview.append(sanitizedWrapper.content);
 
-  initializeSpoilerEditing(preview.querySelector('.streamdown-wrapper'));
+  const wrapperEl = preview.querySelector('.streamdown-wrapper');
+  if (wrapperEl) {
+    initializeSpoilerEditing(wrapperEl);
+    initializeCodeCopyButtons(wrapperEl);
+  }
 
   if (questions.length > 0) {
     addQuestionsToPreview(preview, questions, contentToRender, userInput);
+  }
+}
+
+function initializeCodeCopyButtons(root) {
+  if (!root) return;
+  for (const button of root.querySelectorAll('.code-block-container .copy-button')) {
+    if (button.dataset.copyBound === 'true') continue;
+    button.dataset.copyBound = 'true';
+    button.addEventListener('click', () => {
+      const codeText = button.closest('.code-block-container')?.querySelector('pre code')?.textContent ?? '';
+      navigator.clipboard?.writeText(codeText)?.catch(() => {});
+      button.textContent = '✅';
+      setTimeout(() => {
+        button.textContent = '📋';
+      }, 2000);
+    });
   }
 }
 
@@ -1281,6 +1364,7 @@ function generateDiagramId(type_of_custom_event, text, type_of_action, id) {
 
 // Attaches the input handlers again, for example after a saved chat is restored.
 export function reinitializeEditableInputs(shadowRoot) {
+  initializeCodeCopyButtons(shadowRoot);
   const editableContainers = shadowRoot.querySelectorAll('.user-input-resubmit');
   
   editableContainers.forEach(container => {

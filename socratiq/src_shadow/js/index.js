@@ -6,6 +6,7 @@
  * Nothing starts until the page calls open() or reads `ready`. Making a
  * reading-report PDF does neither, so it never starts the chat or opens its database.
  */
+import { completeOpenRouterPKCE } from "../../src_shared/byok-provider.js";
 import { styles } from "../cssStyles.js";
 import { htmlContent } from "../indexHtml.js";
 import { listenForActions } from "./actions.js";
@@ -68,6 +69,7 @@ const studyAPI = {
     return studyAPI;
   },
   close() {
+    document.getElementById("socratiq-more-dropdown")?.classList.add("hidden");
     const host = document.getElementById("widget-chat-container");
     if (host) host.hidden = true;
     if (visible) {
@@ -146,9 +148,11 @@ async function inject() {
   openFeedback(shadowRoot);
   const settingsManager = new SettingsManager(shadowRoot);
   settingsManager.init();
-  session.systemPrompt = settingsManager.generateSystemPrompt();
+  // In standalone embeds without Focused Reader, complete OpenRouter OAuth PKCE here.
+  if (!document.getElementById("socratiq-reader") && window.location.search.includes("code=")) {
+    await completeOpenRouterPKCE().catch(() => {});
+  }
   await openLastChat();
-  await new Promise(resolve => setTimeout(resolve, 1000));
   await showSharedMessage();
   showHelpModal(shadowRoot);
   // The flashcard window uses this same theme manager.

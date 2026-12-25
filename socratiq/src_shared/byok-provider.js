@@ -170,12 +170,26 @@ export function normalizeFinishReason(reason) {
   return reason || null;
 }
 
+export function isLoopbackHost(hostname) {
+  const clean = String(hostname || '').trim().toLowerCase().replace(/\.$/, '');
+  return clean === 'localhost' || clean === '127.0.0.1' || clean === '[::1]' || clean === '::1';
+}
+
+export function isForbiddenGatewayHost(hostname) {
+  const clean = String(hostname || '').trim().toLowerCase().replace(/\.$/, '');
+  if (!clean) return false;
+  return clean === 'mlsysbook.ai'
+    || clean.endsWith('.mlsysbook.ai')
+    || clean === 'harvard-edge.github.io'
+    || clean.endsWith('.github.io');
+}
+
 /** The one rule for a complete service: it has a key, or it runs on this computer. */
 export function byokNeedsKey({ provider, endpoint, apiKey } = {}) {
   if (apiKey) return false;
   try {
     const address = String(endpoint || '').trim() || (provider === 'ollama' ? BYOK_PROVIDERS.ollama.endpoint : '');
-    return !['localhost', '127.0.0.1'].includes(new URL(address).hostname);
+    return !isLoopbackHost(new URL(address).hostname);
   } catch { return true; }
 }
 
@@ -205,11 +219,15 @@ const ALLOWED_HTTPS_KEY_HOSTS = new Set([
   'api.groq.com',
 ]);
 
-const FORBIDDEN_GATEWAY_HOSTS = new Set([
-  'mlsysbook.ai',
-  'www.mlsysbook.ai',
-  'harvard-edge.github.io',
-]);
+const SHARED_PUBLIC_HOST_SUFFIXES = [
+  '.github.io',
+  '.gitlab.io',
+  '.pages.dev',
+  '.netlify.app',
+  '.vercel.app',
+  '.web.app',
+  '.firebaseapp.com',
+];
 
 function getMemoryByokConfig() {
   try { return globalThis.__SOCRATIQ_BYOK_MEMORY__ || null; } catch { return null; }
@@ -227,10 +245,10 @@ function getLocalStorage() {
   try { return globalThis.localStorage || null; } catch { return null; }
 }
 
-function isSharedPublicOrigin(win = globalThis.window) {
+export function isSharedPublicOrigin(win = globalThis.window) {
   try {
-    const hostname = String(win?.location?.hostname || '').toLowerCase();
-    return hostname.endsWith('.github.io');
+    const hostname = String(win?.location?.hostname || '').toLowerCase().replace(/\.$/, '');
+    return SHARED_PUBLIC_HOST_SUFFIXES.some(suffix => hostname.endsWith(suffix));
   } catch {
     return false;
   }
@@ -296,8 +314,8 @@ export function redactSecrets(input) {
 
 /**
  * Validate that a custom provider endpoint is safe before attaching any user key.
- * User keys are NEVER sent over plaintext HTTP (except keyless localhost Ollama)
- * and NEVER sent to the textbook's shared gateway (mlsysbook.ai).
+ * User keys are NEVER sent over plaintext HTTP (loopback never receives a key)
+ * and NEVER sent to the textbook's shared gateway or shared GitHub Pages origins.
  */
 export function validateByokEndpoint(endpoint, provider = '') {
   const rawProvider = String(provider || '').trim().toLowerCase();
@@ -310,24 +328,24 @@ export function validateByokEndpoint(endpoint, provider = '') {
   } catch {
     throw new Error('Custom provider endpoint must be a valid URL.');
   }
-  const host = parsed.hostname.toLowerCase();
-  if (FORBIDDEN_GATEWAY_HOSTS.has(host) || parsed.pathname.includes('/api/socratiq')) {
+  const host = parsed.hostname.toLowerCase().replace(/\.$/, '');
+  if (isForbiddenGatewayHost(host) || parsed.pathname.includes('/api/socratiq')) {
     throw new Error('Refusing to send a personal API key to the shared SocratiQ gateway.');
   }
   parsed.username = '';
   parsed.password = '';
   parsed.searchParams.delete('key');
   parsed.searchParams.delete('api_key');
-  if (normalizedProvider === 'ollama' || host === 'localhost' || host === '127.0.0.1') {
-    if ((host === 'localhost' || host === '127.0.0.1') && (parsed.protocol === 'http:' || parsed.protocol === 'https:')) {
+  if (normalizedProvider === 'ollama' || isLoopbackHost(host)) {
+    if (isLoopbackHost(host) && (parsed.protocol === 'http:' || parsed.protocol === 'https:')) {
       return { valid: true, url: parsed.toString(), host, isLocal: true };
     }
-    throw new Error('Local Ollama endpoint must target localhost or 127.0.0.1.');
+    throw new Error('Local Ollama endpoint must target localhost, 127.0.0.1, or [::1].');
   }
   if (parsed.protocol !== 'https:') {
     throw new Error('Custom AI provider endpoints must use HTTPS.');
   }
-  if (!ALLOWED_HTTPS_KEY_HOSTS.has(host)) {
+  if (rawProvider !== 'custom' && !ALLOWED_HTTPS_KEY_HOSTS.has(host)) {
     throw new Error(`Endpoint host "${host}" is not in the approved HTTPS provider allowlist.`);
   }
   return { valid: true, url: parsed.toString(), host, isLocal: false };
@@ -718,6 +736,20 @@ export async function completeOpenRouterPKCE({
   );
 }
 
+function mergeConsecutiveTurns(turns) {
+  const merged = [];
+  for (const turn of turns) {
+    const role = turn.role === 'assistant' ? 'assistant' : 'user';
+    const content = String(turn.content ?? '');
+    if (merged.length && merged[merged.length - 1].role === role) {
+      merged[merged.length - 1].content = `${merged[merged.length - 1].content}\n\n${content}`;
+    } else {
+      merged.push({ role, content });
+    }
+  }
+  return merged;
+}
+
 /**
  * Build provider-specific request URL, headers, and body for direct browser BYOK requests.
  */
@@ -730,7 +762,14 @@ export function buildByokRequest({ config, messages, maxTokens = 2048, stream = 
     throw new Error('Your personal AI model needs its API key. Enter it in model settings, or switch back to the free shared model.');
   }
   const check = validateByokEndpoint(normalized.endpoint, normalized.provider);
-  const url = check.url;
+  let url = check.url;
+  if (normalized.provider === 'ollama' && check.isLocal) {
+    const parsed = new URL(url);
+    if (parsed.pathname === '/api/generate') {
+      parsed.pathname = '/v1/chat/completions';
+      url = parsed.toString();
+    }
+  }
   // Older versions could save a cloud key with a local address, so a server on
   // this computer never gets one.
   const sendsKey = Boolean(normalized.apiKey && !check.isLocal);
@@ -744,7 +783,7 @@ export function buildByokRequest({ config, messages, maxTokens = 2048, stream = 
     .filter(m => m.role === 'system')
     .map(m => m.content)
     .join('\n\n');
-  const conversation = messages.filter(m => m.role !== 'system');
+  const conversation = mergeConsecutiveTurns(messages.filter(m => m.role !== 'system'));
 
   if (provider === 'anthropic') {
     if (sendsKey) {
@@ -761,10 +800,7 @@ export function buildByokRequest({ config, messages, maxTokens = 2048, stream = 
         model: normalized.model || BYOK_PROVIDERS.anthropic.defaultModel,
         ...byokOutputFields(normalized, maxTokens),
         ...(systemText ? { system: systemText } : {}),
-        messages: conversation.map(m => ({
-          role: m.role === 'assistant' ? 'assistant' : 'user',
-          content: m.content,
-        })),
+        messages: conversation,
         stream,
       }),
     };

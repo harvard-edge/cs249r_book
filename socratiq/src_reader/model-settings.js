@@ -4,6 +4,7 @@ import {
   BYOK_PERSISTED_KEY,
   byokNeedsKey,
   isOfficialHost,
+  isSharedPublicOrigin,
   keepsStoredKey,
   readActiveByokConfig,
   saveByokConfig,
@@ -73,10 +74,17 @@ export function createModelSettings({ shell, refreshPreferences }) {
     const config = readActiveByokConfig();
     loadedKey = config.apiKey;
     loaded = config;
+    const sharedHost = isSharedPublicOrigin();
     providerSelect.value = config.provider;
     modelInput.value = config.model || specOf(config.provider).defaultModel;
     keyInput.value = config.apiKey || '';
-    rememberInput.checked = Boolean(config.saveLocally);
+    rememberInput.disabled = sharedHost;
+    rememberInput.checked = !sharedHost && Boolean(config.saveLocally);
+    if (sharedHost) {
+      rememberInput.title = 'Keys stay session-only on shared preview domains.';
+    } else {
+      rememberInput.removeAttribute('title');
+    }
     updatePortal(config.provider);
     refreshAddress(config.provider);
     refreshModelName();
@@ -162,7 +170,10 @@ export function createModelSettings({ shell, refreshPreferences }) {
     refreshAddress(spec.id);
   });
   field('sso').addEventListener('click', () => {
-    void startOpenRouterPKCE().catch(error => {
+    const chosenModel = providerSelect.value === 'openrouter' && modelInput.value.trim()
+      ? modelInput.value.trim()
+      : BYOK_PROVIDERS.openrouter.defaultModel;
+    void startOpenRouterPKCE({ model: chosenModel }).catch(error => {
       status.textContent = error?.message || 'Could not start OpenRouter sign-in.';
     });
   });

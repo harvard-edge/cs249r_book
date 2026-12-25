@@ -1,7 +1,7 @@
 // Indexes the page sections for Add Context, @ mentions and quizzes. Fills
 // window.sectionData and does not change the page.
 
-import { extractReadableBookText } from '../../utils/textExtractor.js';
+import { extractReadableBookText, readableParagraphText } from '../../utils/textExtractor.js';
 
 export function indexPageSections() {
   const contentRoot = document.querySelector('main, article') || document.body;
@@ -10,9 +10,9 @@ export function indexPageSections() {
   const entries = [];
   for (const section of sections) {
     const heading = section.querySelector('h2.anchored, h2');
-    if (!heading || heading.textContent.trim().includes('Resources')) continue;
+    const headingText = heading ? readableParagraphText(heading).trim() : '';
+    if (!headingText || headingText.includes('Resources')) continue;
     const dataNumber = heading.getAttribute('data-number') || '';
-    const headingText = heading.textContent.trim();
     const title = dataNumber && !headingText.startsWith(dataNumber + ' ') ? `${dataNumber} ${headingText}` : headingText;
     const sectionId = section.id || heading.id || `section-${entries.length + 1}`;
     const sectionText = extractReadableBookText(section);
