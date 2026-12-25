@@ -479,6 +479,16 @@ def test_round2_review_regressions_scripts_headline_numbers_prefixes_and_schema(
     assert heading_case.heading_changes("## GPU Training \\index{GPU}") == []
     assert heading_case.heading_changes("## GPU Training \\ref{sec-gpu}") == []
     assert heading_case.heading_changes("## Data and GPU {#sec-gpu} <!-- comment -->") == []
+    assert heading_case.heading_changes("## Training on [GPU](guides/(v1)/gpu)") == []
+    assert heading_case.heading_changes(
+        "## Training on [pytorch](guides/(v1)/gpu)"
+    ) == [
+        (
+            1,
+            "## Training on [pytorch](guides/(v1)/gpu)",
+            "## Training on [PyTorch](guides/(v1)/gpu)",
+        )
+    ]
     assert heading_case.heading_changes(
         "## Data From GPU {#sec-gpu} <!-- comment -->"
     ) == [
@@ -503,7 +513,8 @@ def test_round2_review_regressions_scripts_headline_numbers_prefixes_and_schema(
         "The `<script>` tag, ``gpu`` span, `title=\"gpu\"` literal, and `multi\ngpu` span load code.\n\n"
         "$$\n\\gpu + gpu = 1\n$$\n\n"
         "Index cross-ref\\index{gpu|see{GPU}} in pytorch prose.\n"
-        'See <a href="#sec-gpu">pytorch</a>. Inline <script>const gpu = 1;</script>\n\n'
+        'See <a href="#sec-gpu">pytorch</a> and [guide](guides/(v1)/gpu). Inline <script>const gpu = 1;</script>\n'
+        "Quote `\\begin{tikzpicture}` and single-line \\begin{tikzpicture}\\node{gpu};\\end{tikzpicture} before pytorch.\n\n"
         "- list item\n\n"
         "        gpu = 1\n\n"
         '::: {#fig-multi\n  fig-cap="A\n  gpu plot"}\nBody.\n:::\n\n'
@@ -517,7 +528,14 @@ def test_round2_review_regressions_scripts_headline_numbers_prefixes_and_schema(
     assert "`multi\ngpu`" in fixed_multi
     assert "\\gpu + gpu = 1" in fixed_multi
     assert "Index cross-ref\\index{gpu|see{GPU}} in PyTorch prose." in fixed_multi
-    assert 'See <a href="#sec-gpu">PyTorch</a>. Inline <script>const gpu = 1;</script>' in fixed_multi
+    assert (
+        'See <a href="#sec-gpu">PyTorch</a> and [guide](guides/(v1)/gpu). Inline <script>const gpu = 1;</script>'
+        in fixed_multi
+    )
+    assert (
+        "Quote `\\begin{tikzpicture}` and single-line \\begin{tikzpicture}\\node{gpu};\\end{tikzpicture} before PyTorch."
+        in fixed_multi
+    )
     assert "        gpu = 1" in fixed_multi
     assert "  gpu plot\"}" in fixed_multi
     assert '![A PyTorch diagram](img.svg){fig-cap="Use {x} gpu."}' in fixed_multi
@@ -603,7 +621,10 @@ def test_round2_review_regressions_scripts_headline_numbers_prefixes_and_schema(
         encoding="utf-8",
     )
     (rules_dir / "mitpress_terms.yaml").write_text(
-        'schema_version: 1\nspelling_terms:\n  - pattern: "[unclosed"\n    replacement: "x"\nexempt_patterns: []\n',
+        'schema_version: 1\nspelling_terms:\n'
+        '  - pattern: "[unclosed"\n    replacement: "x"\n'
+        '  - pattern: "\\\\btradeoff\\\\b"\n    replacement: "trade-off\\\\1"\n'
+        "exempt_patterns: []\n",
         encoding="utf-8",
     )
     (rules_dir / "terms.yaml").write_text(
@@ -617,6 +638,7 @@ def test_round2_review_regressions_scripts_headline_numbers_prefixes_and_schema(
     faults_schema = [f.message for _, f in project_file.faults(tmp_path.resolve())]
     assert any("must be a non-empty string (got False)" in m for m in faults_schema)
     assert any("invalid regex" in m for m in faults_schema)
+    assert any("invalid backreference" in m for m in faults_schema)
     assert any("Duplicate case-insensitive 'strict_case'" in m for m in faults_schema)
     assert any("absent from 'strict_case'" in m for m in faults_schema)
     assert any("distinct case variants of the same token" in m for m in faults_schema)

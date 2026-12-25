@@ -33,9 +33,14 @@ _NESTED_LATEX_CMD_RE = re.compile(
     r"\\[A-Za-z]+\{(?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*\}",
     re.DOTALL,
 )
+_LINK_TARGET_PAT = (
+    r"\]\((?:[^()\s\\]|\\.|\((?:[^()\s\\]|\\.|\([^()\s]*\))*\))*"
+    r"(?:\s+(?:\"[^\"]*\"|'[^']*'))?\s*\)"
+)
 _DOC_PROTECTED_RE = re.compile(
     r"<!--.*?--!?>"
     r"|(`+)(?!`)(?:(?!\n[ \t]*\n).)*?(?<!`)\1(?!`)"
+    r"|\\begin\{tikzpicture\}.*?\\end\{tikzpicture\}"
     r"|<(script|style)\b[^>]*>.*?</\2\s*>"
     r"|(?<!\\)\$\$.*?(?<!\\)\$\$"
     r"|(?<!\\)(?<!\$)\$(?!\$)(?:(?!\n[ \t]*\n)(?:[^$\\]|\\.))+?(?<!\\)\$(?!\$)"
@@ -50,7 +55,7 @@ _BRACE_ATTR_BLOCK_RE = re.compile(
 _NOT_PROSE = (
     _CODE_SPAN_RE,
     re.compile(r"\$\$?[^$]*\$\$?"),
-    re.compile(r"\]\([^)]*\)"),  # link and image targets
+    re.compile(_LINK_TARGET_PAT),  # link and image targets (including nested parens)
     re.compile(r"<[A-Za-z][A-Za-z0-9+.-]*://[^>]+>|\b[A-Za-z][A-Za-z0-9+.-]*://\S+"),
     _HTML_TAG_RE,
     re.compile(r"(?<![\w:])/(?:[\w.-]+/)+[\w.-]*"),  # absolute filesystem paths (/usr/local/cuda/bin)
@@ -74,13 +79,11 @@ _DIV_ATTR_OPEN_RE = re.compile(r"^\s*:::+\s*\{")
 _INLINE_ATTR_UNCLOSED_RE = re.compile(
     rf"\{{(?:\s*(?:[#.]|[A-Za-z_][\w-]*=))(?:[^{{}}\"'\\]|\\.|{_QUOTED_ATTR_STR})*(?:{_UNCLOSED_QUOTE_TAIL})?$"
 )
-_HTML_OPEN_RE = re.compile(r"^\s*<(style|script)\b", re.IGNORECASE)
-_HTML_CLOSE_RE = re.compile(r"</(style|script)\s*>", re.IGNORECASE)
 _ATTR_MASK = (
     _CODE_SPAN_RE,
     _DISPLAY_MATH_DOC_RE,
     _INLINE_MATH_DOC_RE,
-    re.compile(r"\]\([^)]*\)"),
+    re.compile(_LINK_TARGET_PAT),
     re.compile(r"<[A-Za-z][A-Za-z0-9+.-]*://[^>]+>|\b[A-Za-z][A-Za-z0-9+.-]*://\S+"),
     _HTML_TAG_RE,
     re.compile(r"(?<![\w:])/(?:[\w.-]+/)+[\w.-]*"),
@@ -209,8 +212,6 @@ def _body_without_code_or_tikz(
     _, body_start = extract_frontmatter("\n".join(lines))
     fence_mask = fenced_line_mask(lines)
     masked_lines = _mask_multiline_protected(lines, body_start, fence_mask)
-    in_tikz = False
-    in_html_block = False
     in_indented_code = False
     in_chunk_cap = False
     prev_blank = True
@@ -246,22 +247,6 @@ def _body_without_code_or_tikz(
                         in_chunk_cap = False
             continue
         in_chunk_cap = False
-        if "\\begin{tikzpicture}" in line:
-            div_buf.clear()
-            in_tikz = True
-            continue
-        if in_tikz:
-            if "\\end{tikzpicture}" in line:
-                in_tikz = False
-            continue
-        if _HTML_OPEN_RE.match(masked_line):
-            div_buf.clear()
-            in_html_block = not bool(_HTML_CLOSE_RE.search(masked_line))
-            continue
-        if in_html_block:
-            if _HTML_CLOSE_RE.search(masked_line):
-                in_html_block = False
-            continue
         if div_buf:
             if not line.strip():
                 _, in_q = _div_attr_state(div_buf)

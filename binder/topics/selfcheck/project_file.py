@@ -394,6 +394,30 @@ def _validate_string_list(
                 )
 
 
+def _replacement_template_error(replacement: str, compiled: re.Pattern[str]) -> str | None:
+    parser = getattr(re, "_parser", None)
+    parse_template = getattr(parser, "parse_template", None)
+    if callable(parse_template):
+        try:
+            parse_template(replacement, compiled)
+            return None
+        except (re.error, IndexError) as exc:
+            return str(exc)
+    for m in re.finditer(r"\\(?:(\d+)|g<([^>]*)>)", replacement):
+        if m.group(1) is not None:
+            gid = int(m.group(1))
+            if gid > compiled.groups:
+                return f"invalid group reference {gid}"
+        else:
+            gname = m.group(2) or ""
+            if gname.isdigit():
+                if int(gname) > compiled.groups:
+                    return f"invalid group reference {gname}"
+            elif gname not in compiled.groupindex:
+                return f"unknown group name {gname!r}"
+    return None
+
+
 def _validate_field_elements(
     rel: str,
     fname: str,
@@ -432,13 +456,25 @@ def _validate_field_elements(
                         )
                 if check_re and type(entry.get("pattern")) is str:
                     try:
-                        re.compile(entry["pattern"])
+                        compiled_pat = re.compile(entry["pattern"])
                     except re.error as exc:
                         yield rel, Finding(
                             line_no,
                             "BINDER-BOUND-007",
                             f"Field '{key}[{idx}].pattern' in {rel} has invalid regex {entry['pattern']!r}: {exc}",
                         )
+                    else:
+                        if type(entry.get("replacement")) is str:
+                            repl_err = _replacement_template_error(
+                                entry["replacement"], compiled_pat
+                            )
+                            if repl_err is not None:
+                                yield rel, Finding(
+                                    line_no,
+                                    "BINDER-BOUND-007",
+                                    f"Field '{key}[{idx}].replacement' in {rel} has invalid backreference "
+                                    f"{entry['replacement']!r} for pattern {entry['pattern']!r}: {repl_err}",
+                                )
                 if (fname, key) == ("concept_terms.yaml", "named_works"):
                     if "following_prefix" not in entry and "line_pattern" not in entry:
                         yield rel, Finding(
