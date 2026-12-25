@@ -140,15 +140,11 @@ export class ViewportContextCapture {
   }
 
   static createContextSummary(context) {
-    const { url, title, content, position } = context;
-    
+    const { url, title, content } = context;
+
     return `Current Page Context:
 - URL: ${url}
 - Title: ${title}
-- Content Length: ${content.totalLength} characters
-- Visible Sources: ${content.sourceCount}
-- Scroll Position: ${Math.round(position.scrollPercentage.y)}% down the page
-- Viewport: ${context.viewport.width}x${context.viewport.height}
 
 Visible Content:
 ${content.text}`;

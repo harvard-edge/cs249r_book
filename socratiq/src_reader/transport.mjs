@@ -312,7 +312,7 @@ export function createExplanationRequest({
     const calibration = learnerCalibration(learnerPreferences);
     const systemPrompt = buildTutorSystemPrompt({
       mode: normalizeMode(mode), level: calibration.preferences.level, url: sourceData.url,
-      check: validateCheckState(check),
+      volume: sourceData.volume, check: validateCheckState(check),
     });
     const budgeted = budgetMessages(sourceData, readerQuestion, conversation, calibration, systemPrompt);
     if (signal !== undefined && (typeof signal.addEventListener !== 'function' || typeof signal.aborted !== 'boolean')) {

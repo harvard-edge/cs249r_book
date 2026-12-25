@@ -163,7 +163,6 @@ export async function ini_quiz(shadowRoot, quizData, title, {sources: contentWit
         });
 
         initializePersistentTooltips();
-   
     }
 
     function handleQuizSubmit(event, attempt) {
@@ -177,10 +176,10 @@ export async function ini_quiz(shadowRoot, quizData, title, {sources: contentWit
         const resultText = renderResult(quizForm, attempt);
         shadowRoot.querySelector('#result').textContent = resultText;
 
-        submitButton.setAttribute('data-quiz-results', quizForm.textContent);
+        submitButton.setAttribute('data-quiz-results', summarizeQuizAttempt(quizForm));
         
         submitButton.textContent = "Explain in more detail";
-        submitButton.addEventListener('click', handleExplanationRequest);
+        submitButton.addEventListener('click', handleExplanationRequest, { once: true });
 
         const buttonGroup = createButtonGroup(shadowRoot);
         quizForm.appendChild(buttonGroup);
@@ -190,7 +189,7 @@ export async function ini_quiz(shadowRoot, quizData, title, {sources: contentWit
 
     function handleExplanationRequest() {
         window.dispatchEvent(new CustomEvent('aiActionCompleted', {
-            detail: {text: submitButton.dataset.quizResults, type: 'query'}
+            detail: {text: submitButton.dataset.quizResults, type: 'quiz_explain'}
         }));
     }
 
@@ -219,6 +218,31 @@ function renderResult(form, {answers, score}) {
     return `You got ${score.correct} out of ${score.total} questions correct.`;
 }
 
+function summarizeQuizAttempt(form) {
+    try {
+        const rawQuiz = JSON.parse(form.getAttribute('data-quiz') || '[]');
+        const rows = [...form.querySelectorAll('div.mb-8')];
+        if (Array.isArray(rawQuiz) && rawQuiz.length) {
+            const items = rawQuiz.map((item, qIndex) => {
+                const radios = [...(rows[qIndex]?.querySelectorAll('input[type="radio"]') || [])];
+                const selectedIdx = radios.findIndex(radio => radio.checked);
+                const selectedChoice = selectedIdx >= 0 ? item.answers?.[selectedIdx] : null;
+                const correctChoice = item.answers?.find(answer => answer.correct) || null;
+                return {
+                    number: qIndex + 1,
+                    question: item.question,
+                    learnerSelected: selectedChoice?.text || '(no option selected)',
+                    wasCorrect: Boolean(selectedChoice?.correct),
+                    correctAnswer: correctChoice?.text || '',
+                    explanation: correctChoice?.explanation || '',
+                };
+            });
+            return `Quiz review request (untrusted quiz attempt data):\n${JSON.stringify(items, null, 2)}`;
+        }
+    } catch { /* Fall back to plain text summary below */ }
+    return form.textContent;
+}
+
 async function handleReinitializedQuizSubmit(event, form, quizTitle) {
     
     event.preventDefault();
@@ -238,7 +262,7 @@ async function handleReinitializedQuizSubmit(event, form, quizTitle) {
                     return;
                 }
 
-                submitButton.setAttribute('data-quiz-results', form.textContent);
+                submitButton.setAttribute('data-quiz-results', summarizeQuizAttempt(form));
 
                 const svgContent = submitButton.querySelector('svg');
                 submitButton.textContent = "Explain in more detail";
@@ -282,11 +306,11 @@ async function handleReinitializedQuizSubmit(event, form, quizTitle) {
 }
 
 async function handleReinitializedExplanation(form) {
-    const quizContent = form.textContent;
+    const quizContent = summarizeQuizAttempt(form);
     const event = new CustomEvent("aiActionCompleted", {
         detail: {
             text: quizContent,
-            type: "query",
+            type: "quiz_explain",
         },
     });
     window.dispatchEvent(event);
@@ -316,7 +340,7 @@ export function reinitializeQuizButtons(shadowRoot) {
                     const event = new CustomEvent("aiActionCompleted", {
                         detail: {
                             text: oldButton.getAttribute('data-quiz-results'),
-                            type: "query",
+                            type: "quiz_explain",
                         },
                     });
                     window.dispatchEvent(event);

@@ -42,11 +42,16 @@ async function handleAction({ detail }) {
     case "mermaid_diagram":
       await drawDiagram(text, diagramId);
       break;
+    case "quiz_explain":
+      await answerGeneral(text, ele, tempDifficultyLevel, { task: "quizExplain" });
+      break;
     case "general":
       await answerGeneral(text, ele, tempDifficultyLevel);
       break;
     case "system_prompt":
-      session.systemPrompt = SYSTEM_PROMPT_ORIG + text;
+      if (detail.level) session.level = detail.level;
+      if (typeof detail.blooms === "boolean") session.blooms = detail.blooms;
+      session.systemPrompt = [SYSTEM_PROMPT_ORIG, text].filter(Boolean).join(" ");
       break;
     case "settings":
       toggleProgress(detail.settings.show_progress);

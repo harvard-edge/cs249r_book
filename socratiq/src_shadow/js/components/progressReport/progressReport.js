@@ -187,19 +187,21 @@ async function processQuizDataForCharts(allQuizHistory) {
     mermaidQuadrantChart += '    title Learning Competency Matrix\n';
     mermaidQuadrantChart += '    x-axis Theory --> Practice\n';
     mermaidQuadrantChart += '    y-axis Basic --> Advanced\n';
-    mermaidQuadrantChart += '    quadrant-1 "Theoretical"\n';
-    mermaidQuadrantChart += '    quadrant-2 "Practical"\n';
+    // Mermaid quadrantChart places quadrant-1 at top-right, quadrant-2 at top-left,
+    // quadrant-3 at bottom-left, and quadrant-4 at bottom-right.
+    mermaidQuadrantChart += '    quadrant-1 "Practical"\n';
+    mermaidQuadrantChart += '    quadrant-2 "Theoretical"\n';
     mermaidQuadrantChart += '    quadrant-3 "Conceptual"\n';
     mermaidQuadrantChart += '    quadrant-4 "Implementation"\n';
 
-    // The corner of the chart used for each question type.
     const quadrantPositions = {
-        theoretical: { x: 0.25, y: 0.75 },  // Top-left
-        practical: { x: 0.75, y: 0.75 },    // Top-right
-        conceptual: { x: 0.25, y: 0.25 },   // Bottom-left
-        implementation: { x: 0.75, y: 0.25 } // Bottom-right
+        theoretical: { x: 0.25, y: 0.75 },     // Top-left (quadrant-2)
+        practical: { x: 0.75, y: 0.75 },       // Top-right (quadrant-1)
+        conceptual: { x: 0.25, y: 0.25 },      // Bottom-left (quadrant-3)
+        implementation: { x: 0.75, y: 0.25 }   // Bottom-right (quadrant-4)
     };
 
+    let dotIndex = 0;
     Object.values(allQuizHistory).forEach(quizData => {
         if (Array.isArray(quizData)) {
             quizData.forEach(attempt => {
@@ -207,15 +209,15 @@ async function processQuizDataForCharts(allQuizHistory) {
                     attempt.answers.forEach(answer => {
                         const category = categorizeQuestion(answer.question);
                         const basePosition = quadrantPositions[category];
-                        
-                        // Spread the dots so they do not cover each other.
-                        const offsetX = (Math.random() - 0.5) * 0.2;
-                        const offsetY = (Math.random() - 0.5) * 0.2;
-                        
-                        const x = Math.max(0.1, Math.min(0.9, basePosition.x + offsetX));
-                        const y = Math.max(0.1, Math.min(0.9, basePosition.y + offsetY));
-                        
-                        mermaidQuadrantChart += `    dot: [${x}, ${y}] color: ${answer.wasCorrect ? '#00ff00' : '#ff0000'}\n`;
+                        dotIndex += 1;
+
+                        // Deterministic spiral spread within each quadrant so points never jitter randomly.
+                        const angle = dotIndex * 2.399963229728653;
+                        const radius = 0.03 + ((dotIndex % 4) * 0.025);
+                        const x = Number(Math.max(0.1, Math.min(0.9, basePosition.x + Math.cos(angle) * radius)).toFixed(3));
+                        const y = Number(Math.max(0.1, Math.min(0.9, basePosition.y + Math.sin(angle) * radius)).toFixed(3));
+
+                        mermaidQuadrantChart += `    q${dotIndex}: [${x}, ${y}] color: ${answer.wasCorrect ? '#16a34a' : '#dc2626'}\n`;
                     });
                 }
             });
@@ -232,20 +234,17 @@ async function processQuizDataForCharts(allQuizHistory) {
 }
 
 function categorizeQuestion(question) {
-    const keywords = {
-        theoretical: ['what', 'why', 'describe', 'explain', 'define', 'concept'],
-        practical: ['how', 'implement', 'build', 'create', 'develop'],
-        conceptual: ['compare', 'contrast', 'analyze', 'evaluate', 'design'],
-        implementation: ['code', 'debug', 'optimize', 'configure', 'deploy']
+    const patterns = {
+        implementation: /\b(?:code|debug|optimize|configure|deploy|kernel|register|script)\b/i,
+        conceptual: /\b(?:compare|contrast|analyze|evaluate|design|trade-?off)\b/i,
+        practical: /\b(?:how|implement|build|create|develop|compute|calculate)\b/i,
+        theoretical: /\b(?:what|why|describe|explain|define|concept)\b/i,
     };
 
-    const questionLower = question.toLowerCase();
-    for (const [category, words] of Object.entries(keywords)) {
-        if (words.some(word => questionLower.includes(word))) {
-            return category;
-        }
+    const text = String(question || '');
+    for (const [category, pattern] of Object.entries(patterns)) {
+        if (pattern.test(text)) return category;
     }
-    
     return 'theoretical';
 }
 
@@ -273,10 +272,10 @@ export async function generateProgressReport() {
         const newAttempts = await getNewQuizAttempts(lastReportDate);
         const lastReport = await getLastReport();
 
-        if (Object.keys(newAttempts).length === 0 && lastReport?.schemaVersion === 2) {
+        if (Object.keys(newAttempts).length === 0 && lastReport) {
             return {
                 success: true,
-                report: lastReport.report,
+                report: `${report}No new quiz attempts since last report.\n`,
                 charts: lastReport.charts || await processQuizDataForCharts(allQuizHistory),
                 newAttempts: 0,
                 lastReportDate,

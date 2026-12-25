@@ -8,10 +8,14 @@ import DOMPurify from "dompurify";
 // disables click handlers, and SVG text labels need no HTML foreignObject.
 // The streamdown renderer uses the same security and label settings, so it does
 // not matter which module initializes Mermaid first.
+const MERMAID_SECURE_KEYS = ["secure", "securityLevel", "startOnLoad", "maxTextSize", "maxEdges", "themeCSS"];
+const REMOTE_CSS = /(?:url|src|image|image-set|cross-fade)\(\s*(?!["']?#)|@import|\\/i;
+
 mermaid.initialize({
   startOnLoad: false,
   theme: "default",
   securityLevel: "strict",
+  secure: MERMAID_SECURE_KEYS,
   htmlLabels: false,
   flowchart: {
     htmlLabels: false,
@@ -118,6 +122,8 @@ export const renderMermaidDiagram = async (text) => {
       code = applyFixes(code, commonFixes.xyChart);
     }
 
+    code = code.replace(/%%\{[\s\S]*?\}%%/g, directive => (/themeCSS/i.test(directive) ? '' : directive));
+
     try {
       await mermaid.parse(code);
     } catch (parseError) {
@@ -145,6 +151,12 @@ export const renderMermaidDiagram = async (text) => {
       USE_PROFILES: { svg: true, svgFilters: true },
     });
     diagramContainer.innerHTML = safeSvg;
+    for (const styleEl of diagramContainer.querySelectorAll("style")) {
+      if (REMOTE_CSS.test(styleEl.textContent || "")) styleEl.remove();
+    }
+    for (const el of diagramContainer.querySelectorAll("[style]")) {
+      if (REMOTE_CSS.test(el.getAttribute("style") || "")) el.removeAttribute("style");
+    }
     figure.appendChild(diagramContainer);
 
     if (caption) {
@@ -187,52 +199,26 @@ function applyFixes(code, patterns) {
   return fixedCode;
 }
 
-// True if the text contains any keyword, even as part of a longer word.
-export function containsWordReference(text, keywords = KEYWORDS) {
-  const lowerCaseText = text.toLowerCase();
-  const foundKeywords = [];
+// True only when the learner explicitly asks for a diagram or visual chart.
+// Never matches bare substrings like "er" inside "transformer" or "number".
+const EXPLICIT_DIAGRAM_PATTERNS = [
+  /\b(?:diagrams?|flowcharts?|mindmaps?|timelines?|gantt)\b/i,
+  /\b(?:sequence|class|er|entity[- ]relationship|state|architecture|system|block|data[- ]?flow)\s+diagrams?\b/i,
+  /\b(?:draw|sketch|plot|visualize|illustrate)\s+(?:a\s+|an\s+|the\s+|this\s+)?(?:diagram|flowchart|graph|chart|flow|pipeline|architecture|hierarchy|tree)\b/i,
+];
 
-  for (const keyword of keywords) {
-    // Whole-word matches are tried first.
-    const exactRegex = new RegExp(`\\b${keyword.toLowerCase()}\\b`, 'g');
-    const exactMatches = lowerCaseText.match(exactRegex);
-    
-    if (exactMatches) {
-      foundKeywords.push({
-        keyword: keyword,
-        count: exactMatches.length,
-        matches: exactMatches,
-        type: 'exact'
-      });
-      continue;
-    }
-
-    // Otherwise look for the keyword inside other words, such as plurals.
-    const partialRegex = new RegExp(keyword.toLowerCase(), 'g');
-    const partialMatches = lowerCaseText.match(partialRegex);
-    
-    if (partialMatches) {
-      foundKeywords.push({
-        keyword: keyword,
-        count: partialMatches.length,
-        matches: partialMatches,
-        type: 'partial'
-      });
-    }
-  }
-
-  return foundKeywords.length > 0;
+function escapeKeyword(keyword) {
+  return String(keyword).trim().toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-// Partial matches count, so "er" also matches words such as "number".
-const KEYWORDS = [
-  "diagram",
-  "flowchart",
-  "sequence",
-  "class",
-  "er",
-  "graph",
-  "mindmap",
-  "timeline",
-  "gantt"
-];
+export function containsWordReference(text, keywords) {
+  const input = String(text ?? '');
+  if (!input.trim()) return false;
+  if (Array.isArray(keywords)) {
+    return keywords.some(keyword => {
+      const escaped = escapeKeyword(keyword);
+      return escaped.length >= 3 && new RegExp(`\\b${escaped}s?\\b`, 'i').test(input);
+    });
+  }
+  return EXPLICIT_DIAGRAM_PATTERNS.some(pattern => pattern.test(input));
+}

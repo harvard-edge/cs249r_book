@@ -4,6 +4,7 @@
 import {
   HELP_WITHHELD,
   HINT_LADDER_ATTEMPTS,
+  isGraderCommand,
   modeHasNotes,
   NEUTRAL_HINT,
   normalizeCheckKey,
@@ -30,7 +31,9 @@ export function reviewReply(answer, { mode, question, hintRequest, check, sentCh
 
   const decision = mode === 'check-respond'
     ? reviewAttempt(reply, { question, hintRequest, check, sentCheck })
-    : { verdict: normalizeVerdict(reply.notes) };
+    : mode === 'check-restate' && isGraderCommand(question)
+      ? { verdict: 'wrong', replacement: UNCONFIRMED_FEEDBACK.request }
+      : { verdict: normalizeVerdict(reply.notes) };
   const { verdict, replacement = null, dueAnswer = '', uncounted = false, answerWithheld = false } = decision;
 
   // Feedback that confirms a correct answer or gives the full answer may use the key's terms.

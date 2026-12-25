@@ -1,4 +1,6 @@
 // Makes a quiz from a passage, a section or the whole page.
+import { bookVolume } from "../../../src_shared/volume.mjs";
+import { buildStudySystemPrompt, resolveStudyDifficulty } from "../../../src_shared/tutor-policy.mjs";
 import { getConfigs, QUIZAGENTPROCESS } from "../../configs/client.config.js";
 import { showQuiz } from "../components/highlight/highlight.js";
 import { updateMarkdownPreview } from "../components/markdown/streamdown_markdown.js";
@@ -12,6 +14,7 @@ import { currentService } from "../libs/agents/cloudflareAgent.js";
 import { get_message_element } from "../libs/messaging/messages.js";
 import { injectOfflineWarning, scrollToTopSmooth, updateCloneAttributes } from "../libs/utils/utils.js";
 import { saveChatHistory, session } from "../session.js";
+import { getCurrentPageUrl } from "../utils/textExtractor.js";
 import { loaderMarkdown, markPreparing } from "./shared.js";
 
 const quizConfig = getConfigs("quiz");
@@ -64,9 +67,19 @@ export async function makeQuiz({text, title, ele, tempDifficultyLevel, type, qui
   const passage = quizPassage(text, capture.sources);
   const config = summative ? summativeConfig : quizConfig;
   config.reset_fields();
-  config.set_field('prompt', (tempDifficultyLevel || session.systemPrompt) + '\n\n' + config.get_field('prompt'));
   config.set_field('quote', text);
-  const params = config.return_all_fields();
+  const resolved = resolveStudyDifficulty(tempDifficultyLevel, session.level, session.blooms);
+  const params = {
+    ...config.return_all_fields(),
+    systemPrompt: buildStudySystemPrompt({
+      task: summative ? 'cumulativeQuiz' : 'sectionQuiz',
+      level: resolved.level,
+      blooms: resolved.blooms,
+      url: getCurrentPageUrl(),
+      volume: bookVolume(),
+    }),
+    includePreferences: false,
+  };
   if (!summative && capture.context) params.context = capture.context;
 
   const clone = get_message_element(session.root, 'ai', ele);

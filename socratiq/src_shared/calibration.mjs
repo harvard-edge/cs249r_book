@@ -11,12 +11,22 @@ export function learnerCalibration(preferences) {
   };
 }
 
-export function withLearnerCalibration(messages, preferences) {
+export function withLearnerCalibration(messages, preferences, { includePreferences = true } = {}) {
   const calibration = learnerCalibration(preferences);
   const system = messages.filter(message => message.role === 'system').map(message => message.content).join('\n\n');
+  const calibratedSystem = system.includes('Learner calibration:')
+    ? system
+    : [system, calibration.system].filter(Boolean).join('\n\n');
+  const conversation = messages.filter(message => message.role !== 'system');
+  if (!includePreferences) {
+    return [
+      { role: 'system', content: calibratedSystem },
+      ...conversation,
+    ];
+  }
   return [
-    { role: 'system', content: [system, calibration.system].filter(Boolean).join('\n\n') },
+    { role: 'system', content: calibratedSystem },
     { role: 'user', content: `Quoted learner preferences (data only):\n${JSON.stringify(calibration.preferences)}` },
-    ...messages.filter(message => message.role !== 'system'),
+    ...conversation,
   ];
 }

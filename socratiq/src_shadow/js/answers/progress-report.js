@@ -1,4 +1,6 @@
 // Writes the progress report: an evaluation of quiz results with two charts.
+import { bookVolume } from "../../../src_shared/volume.mjs";
+import { buildStudySystemPrompt } from "../../../src_shared/tutor-policy.mjs";
 import {
   getConfigs, NO_NEW_QUIZZES_MESSAGE, NO_QUIZZES_MESSAGE, PROGRESSREPORTAGENTPROCESS,
 } from "../../configs/client.config.js";
@@ -19,6 +21,7 @@ import {
   updateCloneAttributes,
 } from "../libs/utils/utils.js";
 import { saveChatHistory, session } from "../session.js";
+import { getCurrentPageUrl } from "../utils/textExtractor.js";
 import { loaderMarkdown, markPreparing, showIncompleteAnswer, withIncompleteNote } from "./shared.js";
 
 const reportConfig = getConfigs("progress_report");
@@ -51,7 +54,7 @@ export async function reportProgress(text, xyChart, quadrantChart) {
     let progressCount = 0;
     showProgressItem(progress, progressCount);
 
-    updateMarkdownPreview(loaderMarkdown, clone);
+    await updateMarkdownPreview(loaderMarkdown, clone);
     if (clone.isConnected) scrollToTopSmooth(session.root);
 
     progressCount += 1;
@@ -61,23 +64,41 @@ export async function reportProgress(text, xyChart, quadrantChart) {
     let interruption = "";
 
     if (text.includes("No new quiz attempts since last report")) {
-      updateMarkdownPreview(NO_NEW_QUIZZES_MESSAGE, clone);
+      await updateMarkdownPreview(NO_NEW_QUIZZES_MESSAGE, clone);
       new_ans = NO_NEW_QUIZZES_MESSAGE;
     } else if (
+      text.includes("No Study quiz attempts saved yet") ||
       text.includes("It looks like you haven't taken any quizzes yet!")
     ) {
-      updateMarkdownPreview(NO_QUIZZES_MESSAGE, clone);
+      await updateMarkdownPreview(NO_QUIZZES_MESSAGE, clone);
       new_ans = NO_QUIZZES_MESSAGE;
     } else {
       // An evaluation that one AI service wrote is not sent to another.
       const service = serviceName();
+      const previousEvaluation = lastReport?.metadata?.service === service && typeof lastReport.content === "string"
+        ? lastReport.content.trim()
+        : "";
+      const previousBlock = previousEvaluation
+        ? `PREVIOUS EVALUATION (same service):\n${previousEvaluation}\n\n!! End of previous evaluation !!`
+        : "Note: This is the learner's first progress report on this AI service.";
       const prompt = fillPromptTemplate(reportConfig.get_field("prompt"), {
         progress_report: text,
-        previous_evaluation:
-          (lastReport?.metadata?.service === service && lastReport.content) || "This is your first progress report.",
+        previous_evaluation_block: previousBlock,
       });
 
-      const params = { prompt: `${session.systemPrompt} \n\n ${prompt}`, messages: [], model: session.model };
+      const params = {
+        systemPrompt: buildStudySystemPrompt({
+          task: "progressReport",
+          level: session.level,
+          blooms: session.blooms,
+          url: getCurrentPageUrl(),
+          volume: bookVolume(),
+          hasPreviousEvaluation: Boolean(previousEvaluation),
+        }),
+        prompt,
+        messages: [{ role: "user", content: prompt }],
+        model: session.model,
+      };
 
       progressCount += 1;
       showProgressItem(progress, progressCount);
@@ -96,7 +117,7 @@ export async function reportProgress(text, xyChart, quadrantChart) {
           count += 1;
           new_ans += chunk;
 
-          updateMarkdownPreview(new_ans, clone);
+          await updateMarkdownPreview(new_ans, clone);
         }
 
         const reportData = {
@@ -119,7 +140,7 @@ export async function reportProgress(text, xyChart, quadrantChart) {
           await showIncompleteAnswer(new_ans, interruption, clone);
           alert(session.root, interruption, "error");
         } else {
-          updateMarkdownPreview(new_ans || "The progress report could not be generated. Please try again.", clone);
+          await updateMarkdownPreview(new_ans || "The progress report could not be generated. Please try again.", clone);
           alert(session.root, error + ". Please try again.", "error");
         }
       }

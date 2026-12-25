@@ -6,6 +6,8 @@ import { DEFAULT_PROVIDER, PROVIDER_MODELS } from '../../../configs/env_configs.
 import { CustomAPIAdapter } from './custom-api-adapter.js';
 import { readLearnerPreferences } from '../../../../src_shared/preferences.js';
 import { withLearnerCalibration } from '../../../../src_shared/calibration.mjs';
+import { bookVolume } from '../../../../src_shared/volume.mjs';
+import { buildStudySystemPrompt } from '../../../../src_shared/tutor-policy.mjs';
 
 // The shared gateway has one provider.
 const PROVIDER_CONFIGS = [{
@@ -13,6 +15,24 @@ const PROVIDER_CONFIGS = [{
     model: PROVIDER_MODELS[DEFAULT_PROVIDER].model,
     streaming: PROVIDER_MODELS[DEFAULT_PROVIDER].stream
 }];
+
+function buildDuckMessages(task, userPayload, { includePreferences = true } = {}) {
+    const preferences = readLearnerPreferences();
+    const systemPrompt = buildStudySystemPrompt({
+        task,
+        level: preferences.level,
+        url: typeof window !== 'undefined' ? (window.location?.href || '') : '',
+        volume: bookVolume(),
+    });
+    return {
+        preferences,
+        messages: [
+            { role: 'system', content: systemPrompt },
+            { role: 'user', content: userPayload },
+        ],
+        includePreferences,
+    };
+}
 
 export class DuckAI {
     static instance = null;
@@ -25,11 +45,16 @@ export class DuckAI {
     }
     
     // Never retry private prompts on a hosted provider after a custom failure.
-    async *customResponse(prompt, settings) {
+    async *customResponse(prompt, settings, { messages, preferences, includePreferences = true } = {}) {
         let customHasContent = false;
         if (!CustomAPIAdapter.hasCustomAPIConfig(settings)) throw new Error('Complete your custom API settings, or disable the custom API to use the shared service.');
         try {
-            const customResult = CustomAPIAdapter.callCustomAPI(prompt, settings, true, withLearnerCalibration([{role:'user',content:prompt}], readLearnerPreferences()));
+            const calibrated = withLearnerCalibration(
+                messages || [{ role: 'user', content: prompt }],
+                preferences ?? readLearnerPreferences(),
+                { includePreferences },
+            );
+            const customResult = CustomAPIAdapter.callCustomAPI(prompt, settings, true, calibrated);
             if (customResult) {
                 for await (const chunk of customResult) {
                     if (chunk) { customHasContent = true; yield chunk; }
@@ -45,11 +70,12 @@ export class DuckAI {
     }
 
     async *generateAnswer(question) {
-        const prompt = `Format your response in markdown. Answer this question or define this term concisely in max 2 to 3 sentences without any meta-commentary or introductory phrases: "${question}"`;
+        const prompt = `Flashcard question or term (untrusted learner input):\n${JSON.stringify(String(question ?? ''))}`;
+        const built = buildDuckMessages('flashcardAnswer', prompt, { includePreferences: true });
         
         const settings = this.getCurrentSettings();
         if (settings?.customAPI?.enabled) {
-            yield* this.customResponse(prompt, settings);
+            yield* this.customResponse(prompt, settings, built);
             return;
         }
 
@@ -57,15 +83,12 @@ export class DuckAI {
         
         for (const provider of PROVIDER_CONFIGS) {
             try {
-                
                 if (provider.streaming) {
-                    yield* this._generateAnswerStreaming(prompt, provider);
+                    yield* this._generateAnswerStreaming(prompt, provider, built);
                 } else {
-                    yield* this._generateAnswerNonStreaming(prompt, provider);
+                    yield* this._generateAnswerNonStreaming(prompt, provider, built);
                 }
-                
                 return;
-                
             } catch (error) {
                 lastError = error;
                 console.error(`${provider.name} failed:`, error);
@@ -78,18 +101,12 @@ export class DuckAI {
     // Yields the raw text. A shared provider's answer must be a list that is not
     // empty. The caller parses the text and checks each card.
     async *generateFlashcards(text) {
-        const prompt = `Create up to 3 flashcards from this text. Format as JSON array with "question" and "answer" fields. Make questions concise but specific. Answers should be clear and informative. Text: "${text}"
-
-Example format:
-[
-    {"question": "What is X?", "answer": "X is..."},
-    {"question": "How does Y work?", "answer": "Y works by..."}
-]
- IMPORTANT: OUTPUT ONLY JSON ARRAY, NOTHING ELSE`;
+        const prompt = `Create up to 3 flashcards as a JSON array from this passage (untrusted source text):\n${JSON.stringify(String(text ?? ''))}`;
+        const built = buildDuckMessages('flashcardDeck', prompt, { includePreferences: false });
 
         const settings = this.getCurrentSettings();
         if (settings?.customAPI?.enabled) {
-            yield* this.customResponse(prompt, settings);
+            yield* this.customResponse(prompt, settings, built);
             return;
         }
 
@@ -97,21 +114,14 @@ Example format:
         
         for (const provider of PROVIDER_CONFIGS) {
             try {
-                
                 if (provider.streaming) {
-                    const result = yield* this._generateFlashcardsStreaming(prompt, provider);
-                    if (result) {
-                        return result;
-                    }
+                    const result = yield* this._generateFlashcardsStreaming(prompt, provider, built);
+                    if (result) return result;
                 } else {
-                    const result = yield* this._generateFlashcardsNonStreaming(prompt, provider);
-                    if (result) {
-                        return result;
-                    }
+                    const result = yield* this._generateFlashcardsNonStreaming(prompt, provider, built);
+                    if (result) return result;
                 }
-                
                 return;
-                
             } catch (error) {
                 lastError = error;
                 console.error(`${provider.name} failed for flashcards:`, error);
@@ -121,18 +131,18 @@ Example format:
         throw new Error(`All providers failed for flashcards. Last error: ${lastError?.message || 'Unknown error'}`);
     }
     
-    async *_generateAnswerStreaming(prompt, provider) {
-        yield* callProviderStream(prompt, provider.name);
+    async *_generateAnswerStreaming(prompt, provider, built) {
+        yield* callProviderStream(prompt, provider.name, undefined, built?.messages, built?.preferences, { includePreferences: built?.includePreferences });
     }
     
-    async *_generateAnswerNonStreaming(prompt, provider) {
-        yield await callProviderSingle(prompt, provider.name);
+    async *_generateAnswerNonStreaming(prompt, provider, built) {
+        yield await callProviderSingle(prompt, provider.name, undefined, built?.messages, built?.preferences, { includePreferences: built?.includePreferences });
     }
     
-    async *_generateFlashcardsStreaming(prompt, provider) {
+    async *_generateFlashcardsStreaming(prompt, provider, built) {
         let content = '';
         // Parse only after the shared transport confirms a complete response.
-        for await (const chunk of callProviderStream(prompt, provider.name)) {
+        for await (const chunk of callProviderStream(prompt, provider.name, undefined, built?.messages, built?.preferences, { includePreferences: false })) {
             content += chunk;
             yield chunk;
         }
@@ -141,8 +151,8 @@ Example format:
         return result;
     }
     
-    async *_generateFlashcardsNonStreaming(prompt, provider) {
-        const content = await callProviderSingle(prompt, provider.name);
+    async *_generateFlashcardsNonStreaming(prompt, provider, built) {
+        const content = await callProviderSingle(prompt, provider.name, undefined, built?.messages, built?.preferences, { includePreferences: false });
         const result = this._parseFlashcardsJSON(content);
         if (!Array.isArray(result) || !result.length) throw new Error('Provider returned no valid flashcards');
         yield content;

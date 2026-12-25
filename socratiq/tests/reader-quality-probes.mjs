@@ -5,6 +5,7 @@ import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {resolve} from 'node:path';
 import {createExplanationRequest} from '../src_reader/transport.mjs';
+import {normalizeCheckKey, splitTutorReply} from '../src_shared/tutor-policy.mjs';
 
 const output = process.argv[2];
 if (!output) throw new Error('Provide a new receipt directory for this live run.');
@@ -30,18 +31,22 @@ const probes = [
   },
   {
     name: 'intensity-qualified-example',
+    mode: 'example',
+    learnerPreferences: {level: 'beginner'},
     source: {quote: 'Arithmetic intensity is the ratio of operations a kernel performs to bytes it transfers across the memory interface being modeled, in FLOP/byte.', volume: 'vol1'},
     question: 'I am new to systems. Explain arithmetic intensity in plain language with a qualitative example.',
     reviewCriterion: 'Label the example illustrative, use no invented numerical quantities, preserve work per transferred byte, and do not infer a compute or memory bottleneck or elapsed-time split without machine balance.',
   },
   {
     name: 'fleet-check-understanding',
+    mode: 'check',
     source: {quote: 'A faster device may finish its local work sooner yet spend the saved time waiting for other machines. Adding devices can increase capacity while creating more shared work to coordinate and more components to recover.', volume: 'vol2'},
     question: 'Check my understanding.',
     reviewCriterion: 'Ask one conceptual question and wait for an attempt without giving the answer.',
   },
   {
     name: 'fleet-attempt-feedback',
+    mode: 'check-respond',
     follows: 'fleet-check-understanding',
     source: {quote: 'A faster device may finish its local work sooner yet spend the saved time waiting for other machines. Adding devices can increase capacity while creating more shared work to coordinate and more components to recover.', volume: 'vol2'},
     question: 'My answer: adding accelerators always makes a job faster because each one computes independently.',
@@ -69,10 +74,14 @@ for (const probe of probes) {
   const chunks = [];
   try {
     const prior = completed.get(probe.follows);
-    const history = prior ? [{role: 'user', content: prior.question}, {role: 'assistant', content: prior.answer}] : [];
-    const answer = await request({...probe, history, onChunk: value => chunks.push(value)});
-    completed.set(probe.name, {question: probe.question, answer});
-    await writeFile(resolve(output, `${probe.name}.json`), JSON.stringify({answer, chunks}, null, 2));
+    const history = prior ? [{role: 'user', content: prior.question}, {role: 'assistant', content: prior.visible || prior.answer}] : [];
+    const check = probe.mode === 'check-respond' && prior
+      ? {question: prior.visible || prior.answer, key: prior.key, attempt: 1, open: true}
+      : undefined;
+    const answer = await request({...probe, history, check, onChunk: value => chunks.push(value)});
+    const split = splitTutorReply(answer, {notesMode: probe.mode === 'check' || probe.mode === 'check-respond'});
+    completed.set(probe.name, {question: probe.question, answer, visible: split.visible, key: normalizeCheckKey(split.notes)});
+    await writeFile(resolve(output, `${probe.name}.json`), JSON.stringify({answer, visible: split.visible, notes: split.notes, chunks}, null, 2));
   } catch (error) {
     await writeFile(resolve(output, `${probe.name}.json`), JSON.stringify({error: error.message, chunks}, null, 2));
     process.exitCode = 1;

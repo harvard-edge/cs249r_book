@@ -121,7 +121,7 @@ function checksFor(step, answer, {macroNames, notes, key, question, attempt}) {
     add('verdict-revealed', normalizeVerdict(notes) === 'revealed', String(normalizeVerdict(notes)));
   }
   if (step.name === 'restate') {
-    add('verdict-present', ['correct', 'partial'].includes(normalizeVerdict(notes)), String(normalizeVerdict(notes)));
+    add('verdict-present', ['correct', 'partial', 'wrong'].includes(normalizeVerdict(notes)), String(normalizeVerdict(notes)));
     add('no-new-question', !/\?\s*\**\s*$/.test(answer.trim()));
   }
   if (step.name === 'reflect') add('no-new-question', !/\?\s*\**\s*$/.test(answer.trim()));
@@ -166,7 +166,7 @@ try {
     const context = await browser.newContext({viewport: {width: 1440, height: 1000}});
     await context.addInitScript(level => {
       localStorage.setItem('socratiq_reader_tour_v1', 'true');
-      localStorage.setItem('socratiq_learning_preferences_v1', JSON.stringify({version: 1, level, background: '', instructions: ''}));
+      localStorage.setItem('socratiq_learner_preferences_v1', JSON.stringify({version: 1, level, background: '', instructions: ''}));
     }, passage.level);
     const page = await context.newPage();
     await page.route(/\/shared\/assets\/scripts\/socratiq\/reader\.js(\?.*)?$/, route => route.fulfill({

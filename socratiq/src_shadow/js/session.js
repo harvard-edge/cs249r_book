@@ -7,6 +7,8 @@ import { saveOpenChat } from "./libs/utils/save_chats.js";
 export const session = {
   root: null, // The shadow root that holds the interface.
   model: undefined,
+  level: 'intermediate',
+  blooms: false,
   systemPrompt: SYSTEM_PROMPT_ORIG,
 };
 

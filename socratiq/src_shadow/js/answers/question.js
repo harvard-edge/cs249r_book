@@ -1,4 +1,6 @@
 // Answers questions in the chat.
+import { bookVolume } from "../../../src_shared/volume.mjs";
+import { buildStudySystemPrompt, resolveStudyDifficulty } from "../../../src_shared/tutor-policy.mjs";
 import { getConfigs, GENERALAGENTPROCESS, OFFLINE_PROCESS, QUERYAGENTPROCESS } from "../../configs/client.config.js";
 import { updateMarkdownPreview } from "../components/markdown/streamdown_markdown.js";
 import { addProgress, injectProgress, removeElementById, showProgressItem } from "../components/progress/progress.js";
@@ -22,33 +24,97 @@ import { getCurrentPageUrl } from "../utils/textExtractor.js";
 import { claimDiagram, waitForDiagram } from "./diagram.js";
 import { loaderMarkdown, lockMessage, showIncompleteAnswer, withIncompleteNote } from "./shared.js";
 
-const explainConfig = getConfigs("explain");
 const queryConfig = getConfigs("query");
 
-const FOLLOW_UPS = " For important keywords or phrases with wikipedia pages, you can surround them with double slashes. For example '\\machine learning\\'. At the end of your response, place '%%%' 3 percent signs, and then write 2 to 3 followup questions that the user might ask to expand their knowledge.";
+const MAX_HISTORY_EXCHANGES = 6;
+const MAX_HISTORY_CHARS = 6000;
 
-// Answers a request that another part of Study tools wrote, such as one from the
-// knowledge graph, without adding text from the page.
-export async function answerGeneral(text, ele, difficulty) {
-  explainConfig.set_field("quote", "");
-  explainConfig.set_field("understanding", 3);
-  explainConfig.set_field("power_up", 3);
-  explainConfig.set_field("prompt", `${difficulty ? `${difficulty} \n\n` : session.systemPrompt} ${text}${FOLLOW_UPS}`);
+function cleanStoredReply(markdown) {
+  return String(markdown ?? '')
+    .split(/\n\s*%%%/)[0]
+    .replace(/(?:\n\s*---\s*)+$/g, '')
+    .trim();
+}
 
-  const params = explainConfig.return_all_fields();
-  params.model = session.model;
+// Collects bounded prior user/assistant turns from the open conversation before `currentMessage`.
+function recentConversationTurns(currentMessage) {
+  const container = session.root?.querySelector("#message-container");
+  if (!container) return [];
+  const exchanges = [];
+  for (const card of container.querySelectorAll(".ai-message-chat")) {
+    if (card === currentMessage) break;
+    if (card.answering) continue;
+    const type = card.getAttribute("data-type");
+    if (type !== "query" && type !== "general" && type !== "quiz_explain") continue;
+    const rawPrompt = card.querySelector(".user-input-resubmit .editable-text")?.textContent?.trim()
+      || card.getAttribute("data-prompt")?.trim()
+      || "";
+    const answer = cleanStoredReply(card.getAttribute("data-markdown"));
+    if (!rawPrompt || !answer || answer.includes("::: network-warning")) continue;
+    exchanges.push({
+      question: rawPrompt.slice(0, 1500),
+      answer: answer.slice(0, 2000),
+    });
+  }
+
+  const selected = [];
+  let totalChars = 0;
+  for (let i = exchanges.length - 1; i >= 0 && selected.length < MAX_HISTORY_EXCHANGES; i -= 1) {
+    const pair = exchanges[i];
+    const cost = pair.question.length + pair.answer.length;
+    if (selected.length > 0 && totalChars + cost > MAX_HISTORY_CHARS) break;
+    selected.unshift(pair);
+    totalChars += cost;
+  }
+
+  return selected.flatMap(pair => [
+    { role: "user", content: pair.question },
+    { role: "assistant", content: pair.answer },
+  ]);
+}
+
+function studySystemFor(task, difficultyOverride) {
+  const resolved = resolveStudyDifficulty(difficultyOverride, session.level, session.blooms);
+  return buildStudySystemPrompt({
+    task,
+    level: resolved.level,
+    blooms: resolved.blooms,
+    url: getCurrentPageUrl(),
+    volume: bookVolume(),
+  });
+}
+
+// Answers a request that another part of Study tools wrote, such as a follow-up button,
+// a Knowledge Graph prompt, or post-quiz coaching ("Explain in more detail").
+export async function answerGeneral(text, ele, difficulty, { task = "general" } = {}) {
+  const clone = get_message_element(session.root, "ai", ele);
+  if (ele) {
+    const templateMessage = session.root.querySelector("#bag-of-stuff #ai-message");
+    if (templateMessage) {
+      const templateContent = templateMessage.cloneNode(true);
+      clone.innerHTML = "";
+      while (templateContent.firstChild) clone.appendChild(templateContent.firstChild);
+    }
+  }
+  const messageType = task === "quizExplain" ? "quiz_explain" : "general";
+  updateCloneAttributes(clone, text, messageType);
+
+  const history = recentConversationTurns(clone);
+  const params = {
+    systemPrompt: studySystemFor(task, difficulty),
+    prompt: text,
+    messages: [...history, { role: "user", content: text }],
+    model: session.model,
+  };
 
   let accumulatedResponse = "";
-
-  const clone = get_message_element(session.root, "ai");
-  updateCloneAttributes(clone, text, "general");
 
   const progress = injectProgress(clone);
   addProgress(GENERALAGENTPROCESS, progress);
   let progressCount = 0;
   showProgressItem(progress, progressCount);
 
-  updateMarkdownPreview(accumulatedResponse + loaderMarkdown, clone);
+  await updateMarkdownPreview(accumulatedResponse + loaderMarkdown, clone);
 
   progressCount += 1;
   showProgressItem(progress, progressCount);
@@ -56,13 +122,13 @@ export async function answerGeneral(text, ele, difficulty) {
   progressCount += 1;
   showProgressItem(progress, progressCount);
 
-  const userInput = extractQuestion(text);
+  const userInput = task === "quizExplain" ? "Explain quiz answers in more detail" : extractQuestion(text);
   const unlock = lockMessage(clone);
 
   try {
     for await (let chunk of query_agent(params)) {
       accumulatedResponse += chunk;
-      updateMarkdownPreview(accumulatedResponse, clone, '', userInput);
+      await updateMarkdownPreview(accumulatedResponse, clone, '', userInput);
     }
 
     accumulatedResponse += "\n\n---\n---\n---\n\n";
@@ -88,7 +154,7 @@ export async function answerGeneral(text, ele, difficulty) {
       accumulatedResponse
     );
 
-    removeElementById(clone, "progress");
+    await removeElementById(clone, "progress");
 
     assignUniqueIdsToElementAndChildren(clone);
     if (!ele && clone.isConnected) scrollToTopSmooth(session.root);
@@ -145,7 +211,7 @@ async function writeAnswer({ text, ele, clone, difficulty, diagramId, unlock }) 
 
   showProgressItem(progress, progressCount);
 
-  updateMarkdownPreview(loaderMarkdown, clone);
+  await updateMarkdownPreview(loaderMarkdown, clone);
   if (!ele) scrollToTopSmooth(session.root);
 
   progressCount += 1;
@@ -153,7 +219,11 @@ async function writeAnswer({ text, ele, clone, difficulty, diagramId, unlock }) 
 
   let new_ans = "";
 
-  const relevantParagraphs = await findSimilarParagraphsNonBlocking(text, 3);
+  const history = recentConversationTurns(clone);
+  const lastUserTurn = [...history].reverse().find(turn => turn.role === "user")?.content || "";
+  // Carry prior topic keywords into retrieval when a short follow-up uses pronouns ("why does that happen?").
+  const retrievalQuery = text.trim().length < 80 && lastUserTurn ? `${lastUserTurn}\n${text}` : text;
+  const relevantParagraphs = await findSimilarParagraphsNonBlocking(retrievalQuery, 3);
 
   let backgroundContext = "";
   if (relevantParagraphs.length > 0) {
@@ -166,11 +236,14 @@ async function writeAnswer({ text, ele, clone, difficulty, diagramId, unlock }) 
     backgroundContext = "No relevant content found on current page.";
   }
 
-  const instructions = queryConfig.get_field("prompt").replace('{{background_context}}', backgroundContext);
+  // Use a function replacer so LaTeX "$$" and "$&" inside passages are preserved verbatim.
+  const contextBlock = queryConfig.get_field("prompt").replace('{{background_context}}', () => backgroundContext);
+  const currentTurn = `${contextBlock}\n\nLEARNER QUESTION:\n${text}`;
 
   const params = {
-    prompt: `${difficulty ? `${difficulty} \n\n ` : ""}${session.systemPrompt} \n\n QUESTION: ${text} \n\n ${instructions}`,
-    messages: [],
+    systemPrompt: studySystemFor("chat", difficulty),
+    prompt: currentTurn,
+    messages: [...history, { role: "user", content: currentTurn }],
     model: session.model,
   };
 
@@ -190,7 +263,7 @@ async function writeAnswer({ text, ele, clone, difficulty, diagramId, unlock }) 
       }
       count += 1;
       new_ans += chunk;
-      updateMarkdownPreview(new_ans, clone, '', text);
+      await updateMarkdownPreview(new_ans, clone, '', text);
     }
 
     const ref_buttons_container = get_reference_buttons(session.root, clone, []);
@@ -280,7 +353,7 @@ We are currently unable to connect to our servers. Showing relevant content from
     progressCount += 1;
     showProgressItem(progress, progressCount);
 
-    updateMarkdownPreview(offlineResponse + loaderMarkdown, clone, '', text);
+    await updateMarkdownPreview(offlineResponse + loaderMarkdown, clone, '', text);
 
     const similarParagraphs = await findSimilarParagraphsNonBlocking(text, 3);
 
@@ -298,7 +371,7 @@ We are currently unable to connect to our servers. Showing relevant content from
 
     offlineResponse += "\n\n---\n---\n---\n";
 
-    updateMarkdownPreview(offlineResponse, clone, '', text);
+    await updateMarkdownPreview(offlineResponse, clone, '', text);
 
     const ref_buttons_container = get_reference_buttons(session.root, clone, []);
     add_copy_paste_share_buttons(

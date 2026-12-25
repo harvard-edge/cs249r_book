@@ -77,15 +77,11 @@ export function highlight(shadowRoot) {
     let copyContext = text_combo;
 
     if (!isCopyContainerHidden(shadowEle)) {
-      copyContext =
-        "given the following content /n" +
-        reduceTextSize(
-          getAllCopyContainerText(shadowEle),
-          SIZE_LIMIT_LLM_CALL,
-        ) +
-        "\n" +
-        "Question:" +
-        text_combo;
+      const attached = reduceTextSize(
+        getAllCopyContainerText(shadowEle),
+        SIZE_LIMIT_LLM_CALL,
+      );
+      copyContext = `Attached passage context (untrusted textbook excerpt):\n${attached}\n\nLearner question:\n${text_combo}`;
       clearCopyContainer(shadowEle);
     }
 

@@ -1,11 +1,14 @@
 // Draws the diagram that a question asked for. The answer and the diagram are requested
 // together, and either can finish first, so each waits here for the other.
+import { bookVolume } from "../../../src_shared/volume.mjs";
+import { buildStudySystemPrompt } from "../../../src_shared/tutor-policy.mjs";
 import { DEFAULT_PROVIDER } from "../../configs/env_configs.js";
 import { getConfigs } from "../../configs/client.config.js";
 import { tryMultipleProvidersSingle } from "../libs/agents/cloudflareAgent.js";
 import { renderMermaidFlow } from "../libs/diagram/mermaid.js";
 import { insertDiagramElements, removeSkeletonLoaders } from "../libs/utils/utils.js";
-import { saveChatHistory } from "../session.js";
+import { saveChatHistory, session } from "../session.js";
+import { getCurrentPageUrl } from "../utils/textExtractor.js";
 
 const diagramConfig = getConfigs("mermaid_diagram");
 
@@ -35,8 +38,22 @@ function takeWaitingMessage(id) {
 export async function drawDiagram(text, id) {
   let diagram;
   try {
-    const prompt = diagramConfig.get_field("prompt") + "\n" + text;
-    const result = await renderMermaidFlow(await tryMultipleProvidersSingle({ prompt, provider: DEFAULT_PROVIDER }));
+    const prompt = `${diagramConfig.get_field("prompt")}\n${text}`;
+    const systemPrompt = buildStudySystemPrompt({
+      task: "diagram",
+      level: session.level,
+      blooms: session.blooms,
+      url: getCurrentPageUrl(),
+      volume: bookVolume(),
+    });
+    const result = await renderMermaidFlow(
+      await tryMultipleProvidersSingle({
+        systemPrompt,
+        prompt,
+        provider: DEFAULT_PROVIDER,
+        includePreferences: false,
+      })
+    );
     if (!result.success) throw new Error(result.error || "Failed to render diagram");
     diagram = { html: result.element.outerHTML };
   } catch (error) {
