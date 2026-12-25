@@ -4,30 +4,40 @@ name: '📊 Slides · 🚀 Publish (Live)'
 # Lecture Slides — Production Deploy with PDF Release
 # =============================================================================
 #
-# Builds every Beamer slide deck to PDF + PPTX, creates a GitHub Release
-# with downloadable archives, and deploys the Quarto slides portal.
+# Gates on slides-validate-dev.yml, prepares a versioned release, compiles all
+# live-volume (vol1, vol2) Beamer slide decks to PDF + PPTX + notes PDFs,
+# updates the slides-latest GitHub Release, deploys the Quarto portal to
+# gh-pages, and tags slides-vX.Y.Z with a draft archive release.
 #
 # Flow:
-#   1. BUILD_PDFS      — Compile all slide decks (pdflatex + inkscape + pdf2pptx)
-#   2. CREATE_RELEASE  — Package into ZIP archives + GitHub Release
-#   3. DEPLOY_PORTAL   — Build and deploy Quarto HTML portal
-#   4. CREATE_TAG      — Tag slides-vX.Y.Z, and draft a release that keeps its files
-#
-# The site links the files in the slides-latest release, which every publish
-# replaces. The slides-vX.Y.Z releases keep each version's files for good.
+#   1. GUARD          — Verify latest dev validation is green before releasing
+#   2. PREPARE        — Compute next slides-vX.Y.Z release metadata
+#   3. BUILD_PDFS     — Compile live-volume decks (pdflatex + Inkscape + pdf2pptx)
+#   4. CREATE_RELEASE — Package Vol I-II + TinyML ZIPs and update slides-latest
+#   5. DEPLOY_PORTAL  — Render Quarto portal (live volumes only) to gh-pages
+#   6. CREATE_TAG     — Push slides-vX.Y.Z tag and draft archive release
 #
 # Triggers:
-#   - workflow_dispatch: manual, for the slides alone
-#   - workflow_call: from publish-all-live.yml
+#   - workflow_dispatch: manual (requires confirm=PUBLISH; supports site_only,
+#     release_type, explicit_version, description)
+#   - workflow_call: called by publish-all-live.yml
 #
-# Deploys to: mlsysbook.ai/slides/ (portal) + GitHub Release (PDFs)
-# Secrets:    GITHUB_TOKEN
+# Writes to:
+#   - Artifacts: all-slide-builds, slides-version-archives
+#   - GitHub Releases & tags: updates slides-latest, pushes slides-vX.Y.Z + draft
+#   - gh-pages branch: /slides/ portal
+#
+# Requires:
+#   - Secrets: GITHUB_TOKEN
+#   - Vars: PYTHON_VERSION
+#   - Container: ubuntu-latest
 #
 # Related:
-#   - slides-preview-dev.yml  — Dev preview deploy (portal only)
-#   - slides-validate-dev.yml — Content & build validation
-#   - slides-build-pdfs.yml   — Standalone PDF build for dev branch
-#
+#   - slides-preview-dev.yml   — Dev preview deploy (portal only)
+#   - slides-validate-dev.yml  — Content & build validation gate
+#   - slides-build-pdfs.yml    — Standalone PDF build for dev branch
+#   - _release-prepare.yml     — Shared release version bump + metadata
+#   - infra-publish-guard.yml  — Validate-dev green gate
 # =============================================================================
 
 on:
@@ -97,6 +107,9 @@ env:
   LIVE_VOLUMES: "vol1 vol2"
 
 jobs:
+  # ===========================================================================
+  # Stage 1: GUARD — Verify latest dev validation is green before releasing
+  # ===========================================================================
   # Block publish unless the latest dev validate run for slides is green.
   # See .github/workflows/infra-publish-guard.yml for guard semantics.
   guard:
@@ -106,6 +119,9 @@ jobs:
     with:
       validate_workflow: slides-validate-dev.yml
 
+  # ===========================================================================
+  # Stage 2: PREPARE — Compute next slides-vX.Y.Z release metadata
+  # ===========================================================================
   prepare:
     name: '🏷️ Prepare release'
     uses: ./.github/workflows/_release-prepare.yml
@@ -120,7 +136,7 @@ jobs:
       site_only: ${{ inputs.site_only }}
 
   # ===========================================================================
-  # Stage 1: Build all PDFs
+  # Stage 3: BUILD_PDFS — Build all PDFs
   # ===========================================================================
   build-pdfs:
     name: '📄 Build PDFs'
@@ -318,7 +334,7 @@ jobs:
           path: slides/_build/
 
   # ===========================================================================
-  # Stage 2: Create GitHub Release with PDFs
+  # Stage 4: CREATE_RELEASE — Create GitHub Release with PDFs
   # ===========================================================================
   create-release:
     name: '🏷️ Create Release'
@@ -524,7 +540,7 @@ jobs:
           if-no-files-found: error
 
   # ===========================================================================
-  # Stage 3: Deploy Quarto portal
+  # Stage 5: DEPLOY_PORTAL — Deploy Quarto portal
   # ===========================================================================
   deploy-portal:
     name: '🌐 Deploy Portal'
@@ -648,7 +664,7 @@ jobs:
           commit_message: '📊 Deploy Slides live - ${{ github.sha }}'
 
   # ===========================================================================
-  # Stage 4: Tag the versioned release (unified versioning convention)
+  # Stage 6: CREATE_TAG — Tag the versioned release (unified versioning convention)
   # ===========================================================================
   create-tag:
     name: '🏷️ Create Tag & Release'

@@ -1,28 +1,40 @@
 name: '🔧 Infra · 🤖 All Contributors Add'
 
 # =============================================================================
-# 🤖 All Contributors Add — LLM-powered contributor recognition from comments
+# Infra — LLM-powered contributor recognition from issue/PR comments
 # =============================================================================
 #
-# When someone comments with @all-contributors, extracts the username via regex
-# and classifies contribution types via Ollama LLM. Project detection is fully
-# deterministic (comment text > PR file paths > issue labels).
+# Triggered when a maintainer comments with @all-contributors. Extracts the
+# @username via regex, detects target project(s) deterministically (comment
+# text > PR changed file paths > issue labels), classifies contribution types
+# via Ollama LLM (with deterministic "for <types>" override), and updates
+# .all-contributorsrc and README contributor tables on dev.
 #
 # Flow:
-#   1. EXTRACT   — Parse @mention username and detect project(s) deterministically
-#   2. CLASSIFY  — LLM classifies contribution type(s) from natural language
-#   3. VALIDATE  — Combine regex username + LLM types + deterministic project
-#   4. UPDATE    — Modify .all-contributorsrc, regenerate README tables, commit
-#   5. RESPOND   — Post success comment or ask for clarification
+#   1. EXTRACT  — Load projects.json, parse @mention username, detect project(s)
+#   2. CLASSIFY — Classify contribution type(s) via Ollama (gemma3:12b)
+#   3. VALIDATE — Merge regex safety-net with LLM output and validate project
+#   4. UPDATE   — Run add_contributor.py, update tables, commit and push to dev
+#   5. RESPOND  — React +1 and post confirmation or ask user for clarification
 #
 # Triggers:
-#   - issue_comment: When a comment contains @all-contributors
+#   - issue_comment (created, edited): when comment contains @all-contributors
+#     and author is OWNER, MEMBER, or COLLABORATOR
 #
-# Secrets:    GITHUB_TOKEN (automatic)
+# Writes to:
+#   - `<project>/.all-contributorsrc`, `<project>/README.md`, and root
+#     `README.md` on the `dev` branch
+#   - Issue/PR comment replies and reactions via GitHub REST API
+#
+# Requires:
+#   - Secrets: GITHUB_TOKEN only (writes commits to dev and issue comments)
+#   - Vars: none
+#   - Container: ubuntu-latest (runs Ollama gemma3:12b via ollama-action)
 #
 # Related:
-#   - update-contributors.yml — Regenerates contributor tables from config files
-#
+#   - all-contributors-auto-credit.yml — Automated credit on PR merge to dev
+#   - update-contributors.yml — Regenerates root contributor tables
+#   - .github/scripts/contributors/add_contributor.py — Contributor update CLI
 # =============================================================================
 
 on:
@@ -31,7 +43,7 @@ on:
 
 # Every run commits to a project's .all-contributorsrc and pushes to dev, so two
 # credits posted close together race on the same file and one silently loses its
-# update. Serialize them. Never cancel in progress: a cancelled run drops that
+# update. Serialize them. Never cancel in progress: a canceled run drops that
 # contributor's credit entirely, which is worse than waiting.
 concurrency:
   group: all-contributors-add-${{ github.ref }}

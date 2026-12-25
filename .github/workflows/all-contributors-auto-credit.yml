@@ -1,42 +1,47 @@
 name: '🔧 Infra · 🤖 All Contributors Auto-credit on Merge'
 
 # =============================================================================
-# 🤖 Auto-credit Contributors on PR Merge
+# Infra — Automated contributor recognition on PR merge to dev
 # =============================================================================
 #
-# When a PR is merged to dev, this workflow detects the contributor's project
-# and contribution type, then applies the credit directly. This avoids relying
-# on a bot-created issue comment to trigger a second workflow.
+# When a PR is merged to dev, detects the contributor's project(s) from
+# changed file paths and classifies contribution types via Ollama LLM, then
+# applies credit directly without relying on a bot comment to trigger a
+# second workflow.
 #
 # Flow:
-#   1. SKIP_CHECK     — bots, maintainer allowlist, already-credited PRs
-#   2. DETECT_PROJECT — top-level dir of changed files → projects.json key
-#                       (deterministic — no LLM)
-#   3. CLASSIFY_TYPE  — LLM reads PR title + body + file list, returns types
-#                       (LLM because title prefixes alone aren't reliable)
-#   4. APPLY_CREDIT   — update the project .all-contributorsrc and README
-#                       tables, or ask for clarification if detection fails
+#   1. SKIP_CHECK     — Skip bots, maintainer allowlist, and already-credited PRs
+#   2. DETECT_PROJECT — Map changed file paths to projects.json keys
+#   3. CLASSIFY_TYPE  — Classify contribution type(s) via Ollama (gemma3:12b)
+#   4. APPLY_CREDIT   — Update .all-contributorsrc and READMEs on dev, or ask
+#                       maintainer for clarification if detection is ambiguous
 #
 # Triggers:
-#   - pull_request_target: closed (and merged == true)
+#   - pull_request_target (closed): runs in base-repo context when merged == true
+#     and base.ref == 'dev'
 #
-# Why pull_request_target (not pull_request):
-#   For PRs from forks, the GITHUB_TOKEN on `pull_request` is read-only — the
-#   declared `pull-requests: write` in this workflow is silently ignored, and
-#   the comment POST returns 403. `pull_request_target` runs in the base-repo
-#   context with the full token, which is exactly what we need.
+# Writes to:
+#   - `<project>/.all-contributorsrc`, `<project>/README.md`, and root
+#     `README.md` on the `dev` branch
+#   - PR confirmation or clarification comment via GitHub REST API
 #
-#   This is safe here: we never check out fork code (sparse checkout pulls
-#   from dev only) and the LLM prompt only ingests title/body/file-paths as
-#   data — there is no shell eval of fork-controlled input.
+# Requires:
+#   - Secrets: GITHUB_TOKEN only (writes commits to dev and PR comments)
+#   - Vars: none
+#   - Container: ubuntu-latest (runs Ollama gemma3:12b via ollama-action)
 #
 # Related:
-#   - all-contributors-add.yml   — manual comment entry point using the same
-#                                  contributor helper
-#   - update-contributors.yml    — regenerates root config from per-project
-#   - .github/scripts/contributors/auto_credit.py — project detection
-#
+#   - all-contributors-add.yml — Manual @all-contributors comment entry point
+#   - update-contributors.yml — Regenerates root contributor tables
+#   - .github/scripts/contributors/auto_credit.py — Deterministic project mapper
 # =============================================================================
+
+# Why pull_request_target (not pull_request):
+#   For PRs from forks, GITHUB_TOKEN on `pull_request` is read-only so
+#   `pull-requests: write` is silently ignored (403 on comment POST).
+#   `pull_request_target` runs in the base-repo context with write scope,
+#   and is safe here because we sparse-checkout from dev only and never
+#   shell-eval fork-controlled input.
 
 on:
   pull_request_target:

@@ -1,30 +1,34 @@
 name: '🌐 Landing Site · 👁️ Preview (Dev)'
 
 # =============================================================================
-# Unified Site — Dev Preview
+# Unified Site — Dev Preview Deploy
 # =============================================================================
 #
-# Builds the unified site (landing + about + community + newsletter) as a
-# single Quarto project and deploys to the dev preview site.
+# Gates on site-validate-dev.yml, syncs newsletter posts from Buttondown,
+# builds the unified site (landing, about, community, newsletter, courses),
+# rewrites URLs for the subpath prefix, and deploys to the dev preview repo.
 #
 # Flow:
-#   1. SYNC      — Fetch latest newsletter posts from Buttondown API
-#   2. BUILD     — Quarto render entire site
-#   3. REWRITE   — Adjust URLs for dev site path prefix
-#   4. DEPLOY    — SSH push to dev preview repo
+#   1. VALIDATE         — Run site-validate-dev.yml on this commit
+#   2. BUILD_AND_DEPLOY — Sync newsletter, Quarto render, rewrite URLs, SSH push
 #
 # Triggers:
-#   - Push to dev: When site/** or shared/** files change
-#   - Manual: workflow_dispatch
+#   - push: dev branch, site/**, courses/**, shared/**, or related config/scripts
+#   - workflow_dispatch: manual
 #
-# Deploys to: DEV_REPO_URL (SSH)
-# Secrets:    BUTTONDOWN_API_KEY, SSH_DEPLOY_KEY
-# Vars:       DEV_REPO_URL
+# Writes to:
+#   - Dev preview repository via SSH (vars.DEV_REPO_URL, excluding other subsites)
+#
+# Requires:
+#   - Secrets: BUTTONDOWN_API_KEY, GITHUB_TOKEN, SSH_DEPLOY_KEY
+#   - Vars: DEV_REPO_URL, PYTHON_VERSION
+#   - Container: ubuntu-latest
 #
 # Related:
-#   - site-publish-live.yml    — Same site, deployed to mlsysbook.ai
-#   - sync-newsletter.yml      — Dedicated newsletter sync (also deploys here)
-#
+#   - site-validate-dev.yml        — Validation gate called here
+#   - site-publish-live.yml        — Same site, deployed to mlsysbook.ai
+#   - sync-newsletter.yml          — Dedicated newsletter sync (also deploys here)
+#   - .github/scripts/rewrite-dev-urls.sh — Dev subpath URL rewriter
 # =============================================================================
 
 on:
@@ -55,6 +59,9 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # ===========================================================================
+  # Stage 1: VALIDATE — Gate preview deployment on green site validation
+  # ===========================================================================
   # Run the full validate-dev workflow inline. Deploy depends on it so
   # Preview can never deploy on a SHA where validate failed (the bug
   # this gating closes is the screenshot pattern of "Preview ✅ but
@@ -63,6 +70,9 @@ jobs:
     name: '✅ Validate (Dev)'
     uses: ./.github/workflows/site-validate-dev.yml
 
+  # ===========================================================================
+  # Stage 2: BUILD_AND_DEPLOY — Sync newsletter, render site, push dev mirror
+  # ===========================================================================
   build-and-deploy:
     name: '🔨 Build & Deploy Landing Site'
     runs-on: ubuntu-latest
