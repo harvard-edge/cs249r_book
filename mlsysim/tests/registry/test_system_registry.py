@@ -49,7 +49,7 @@ def test_kempner_h100_partition_profile():
 
 
 def test_reliability_node_composite_profile():
-    assert Systems.Reliability.DgxNodeComposite.mttf_hours == pytest.approx(1_000)
+    assert Systems.Reliability.DgxNodeComposite.mttf_hours == pytest.approx(3_200)
     assert Systems.Reliability.NodeRecoveryLowMin == pytest.approx(10)
     assert Systems.Reliability.NodeRecoveryHighMin == pytest.approx(30)
     recovery = Systems.Reliability.Recovery
@@ -85,9 +85,10 @@ def test_rack_profiles():
     assert rack.node is Systems.Nodes.DGX_H100
     assert rack.accelerator_count == 32
     assert rack.node.host_memory.to(TiB).magnitude == pytest.approx(2.0)
-    assert rack.non_accelerator_power.to(kilowatt).magnitude == pytest.approx(11.1)
+    assert rack.non_accelerator_power.to(kilowatt).magnitude == pytest.approx(24.6)
     assert rack.accelerator_power.to(kilowatt).magnitude == pytest.approx(22.4)
-    assert rack.total_power.to(kilowatt).magnitude == pytest.approx(33.5)
+    assert rack.it_power.to(kilowatt).magnitude == pytest.approx(40.8)
+    assert rack.total_power.to(kilowatt).magnitude == pytest.approx(47.0)
 
 
 def test_storage_training_effective_profiles():

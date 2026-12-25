@@ -67,7 +67,7 @@ window.MLSysFigureLessons["original-v3-harness-trajectory-states"]=async(root,co
  return window.MLSysOriginalPlayer.create({
   root,outer:context.outer,layout:'compact',
   title:"Why must approvals re-check dispatch guards and all exits traverse FINALIZING?",
-  intro:"Step through the 5 live harness states, approval guard detour, and FINALIZING drain into the 3 absorbing terminal outcomes.",
+  intro:"Step through the five live harness states, approval guard detour, and FINALIZING drain into the 3 absorbing terminal outcomes.",
   scope:"Agent harness trajectory state machine: 5 live states (READY, PAUSED, CALLING_MODEL, WAITING_TOOL, AWAITING_APPROVAL), mandatory drain state FINALIZING, and 3 double-bordered absorbing states (COMPLETED, FAILED, CANCELED).",
   steps,
   render(i,{stage,details}){if(!canvas.isConnected)stage.append(canvas);if(details&&!readout.isConnected)details.append(readout,invariant);root.dataset.sceneStep=String(i);paint(i,i,1);

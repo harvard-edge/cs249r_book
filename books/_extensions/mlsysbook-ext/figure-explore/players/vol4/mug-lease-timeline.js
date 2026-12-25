@@ -8,11 +8,6 @@
   const art=context.verifiedArtwork.cloneNode(true),vb=art.viewBox.baseVal;
   if(!vb.width||!vb.height)throw Error('Original geometry missing');
   art.classList.add(NAME+'-art');art.setAttribute('role','img');art.setAttribute('aria-label',CFG.question+' Original artwork with synchronized mechanism overlay.');
-  // Replace the raster label only on the Explore clone. Coordinates use a 1000-unit plot width.
-  const nextInference=el('g',{transform:`scale(${vb.width/1000})`,fill:'#B87333','font-family':'Arial, sans-serif','font-size':19,'text-anchor':'end'});
-  nextInference.append(el('rect',{x:695,y:406,width:190,height:31,fill:'#fff'}),
-   el('text',{x:883,y:416},'next inference starts'),el('text',{x:883,y:439},'500 ms'));
-  art.append(nextInference);
   // The raster duration spans x=340–485 inside the bar at y=400–442.
   const duration=el('g',{transform:`scale(${vb.width/1000})`,display:'none'});
   duration.append(el('rect',{x:335,y:407,width:155,height:26,fill:'#EFE0D2'}),

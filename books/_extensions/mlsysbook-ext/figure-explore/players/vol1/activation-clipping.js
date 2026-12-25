@@ -330,9 +330,9 @@
       const fLeft = Math.max(X0 + 18 * sx, xBeta - 40 * sx);
       const fRight = Math.min(X1 - 18 * sx, xBeta + 40 * sx);
       ui.focusBox.setAttribute('x', fLeft.toFixed(1));
-      ui.focusBox.setAttribute('y', (Y0 + 24 * sy).toFixed(1));
+      ui.focusBox.setAttribute('y', (Y0 + 56 * sy).toFixed(1));
       ui.focusBox.setAttribute('width', Math.max(80 * sx, fRight - fLeft).toFixed(1));
-      ui.focusBox.setAttribute('height', (Y1 - Y0 - 48 * sy).toFixed(1));
+      ui.focusBox.setAttribute('height', (Y1 - Y0 - 112 * sy).toFixed(1));
 
       ui.cards.beta.vl.textContent = stats.beta.toFixed(4);
       ui.cards.beta.nt.textContent = '256 UINT8 levels on [0, β]';

@@ -5,7 +5,7 @@ const spec = {
   "viewBox": "0 0 680 460",
   "asset": "checkpoint_consistent_cut.svg",
   "question": "When may a new checkpoint replace an earlier recovery cut?",
-  "intro": "Compare compatible and torn cuts across 8 steps to see why payload bytes at the checkpoint log position must become durable before manifest c1 replaces published cut c0.",
+  "intro": "Compare compatible and torn cuts to see why payload bytes at the checkpoint log position must become durable before manifest c1 replaces published cut c0.",
   "scope": "Published checkpoint c0 is available while the runtime attempts to capture c1 at the checkpoint log position. Panel A pairs the record for revision r18 with workspace snapshot ws_r18. Panel B pairs it with the older workspace for revision r17. The log suffix records the intent and reservation for test_r18 before the crash.",
   "purpose": "Show referenced payload becoming durable before manifest publication, while an older recovery cut and unresolved obligations survive.",
   "guard": "A recovery cut must preserve compatible record and workspace payloads plus the retained suffix needed for replay. A torn pair is rejected. Replay folds recorded state; it neither repeats external effects nor settles an unknown tool outcome.",

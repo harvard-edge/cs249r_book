@@ -6,7 +6,7 @@ window.MLSysFigureLessons["original-v4-06-diffusion-denoising"]=async(root,conte
  const svg=context.verifiedArtwork.cloneNode(true),NS='http://www.w3.org/2000/svg',box=svg.viewBox.baseVal,W=box.width,H=box.height;
  const D={};
  const node=(tag,attrs={},text)=>{const n=document.createElementNS(NS,tag);for(const[k,v]of Object.entries(attrs))n.setAttribute(k,v);if(text!==undefined)n.textContent=text;if(tag==='text'&&attrs.fill)n.style.setProperty('fill',attrs.fill,'important');return n;};
- svg.querySelectorAll('text').forEach(n=>{const f=n.getAttribute('fill');if(f)n.style.setProperty('fill',f,'important');});
+ svg.querySelectorAll('text').forEach(n=>{let f=n.getAttribute('fill');if(f==='#B87333'&&n.textContent?.includes('48 ms')){f='#8A5526';n.setAttribute('fill',f);}if(f)n.style.setProperty('fill',f,'important');});
  const overlay=node('g',{'data-original-state-overlay':''});svg.append(overlay);
  const canvas=document.createElement('div');canvas.className='v4life-canvas';canvas.tabIndex=0;canvas.setAttribute('aria-label','Original chapter diagram. Swipe to inspect; Expand provides more room.');canvas.append(svg);
  const live=document.createElement('p');live.className='v4life-live';const explanation=document.createElement('p');explanation.className='v4life-explanation';const cue=document.createElement('p');cue.className='v4life-cue';cue.textContent='Swipe the diagram to inspect it, or choose Expand.';

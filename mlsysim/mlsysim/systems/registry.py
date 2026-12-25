@@ -471,19 +471,19 @@ class Racks(Registry):
         name="DGX H100 4-node rack",
         node=Nodes.DGX_H100,
         nodes_per_rack=4,
-        non_accelerator_power=11.1 * kilowatt,
-        # Breakdown of the 11.1 kW in pc.DGX_H100_RACK_REFERENCE. The schema validator
-        # guards that the five parts sum to non_accelerator_power.
-        # These are typed conventions, not derived from Nodes.DGX_H100: the 33.5 kW
-        # rack total is below four nodes at their 10.2 kW datasheet maximum (40.8 kW).
-        host_power=3.2 * kilowatt,
-        switch_power=1.6 * kilowatt,
-        network_power=0.8 * kilowatt,
-        conversion_loss_power=2.8 * kilowatt,
-        cooling_allocation_power=2.7 * kilowatt,
+        non_accelerator_power=24.6 * kilowatt,
+        # Breakdown of the 24.6 kW non-accelerator budget in pc.DGX_H100_RACK_REFERENCE.
+        # IT components sum to 18.4 kW, matching 4 x 10.2 kW = 40.8 kW DGX H100 nameplate
+        # IT max (22.4 kW GPUs + 18.4 kW host/NVSwitch/NIC/conversion = 40.8 kW IT).
+        # Adding 6.2 kW facility cooling gives 47.0 kW total (implied PUE 1.152 >= 1.12).
+        host_power=9.6 * kilowatt,
+        switch_power=3.2 * kilowatt,
+        network_power=1.6 * kilowatt,
+        conversion_loss_power=4.0 * kilowatt,
+        cooling_allocation_power=6.2 * kilowatt,
         metadata=Metadata(
             provenance=pc.DGX_H100_RACK_REFERENCE,
-            description="Reference 32-H100 rack profile for rack-level power and cooling models. The 33.5 kW total is an MLSysIM convention, not a nameplate rating; four nodes at the 10.2 kW datasheet maximum draw 40.8 kW.",
+            description="Reference 32-H100 rack profile matching four DGX H100 nodes at the 10.2 kW datasheet IT maximum (40.8 kW IT: 22.4 kW GPUs + 9.6 kW host + 3.2 kW NVSwitch + 1.6 kW networking + 4.0 kW conversion) plus 6.2 kW cooling overhead (47.0 kW total, implied PUE 1.152).",
         ),
     )
 

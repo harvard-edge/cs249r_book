@@ -23,7 +23,9 @@
     if (!context.verifiedArtwork || !window.MLSysOriginalPlayer) throw Error('Verified fencing artwork and player required');
     const art = context.verifiedArtwork.cloneNode(true);
     if (art.getAttribute('viewBox') !== '0 0 700 290') throw Error('Epoch-fencing geometry changed');
-    art.setAttribute('viewBox', '0 -6 700 298');
+    art.setAttribute('viewBox', '0 -18 700 314');
+    const bgRect = art.querySelector('rect[fill="#ffffff"], rect[fill="#fff"]');
+    if (bgRect) { bgRect.setAttribute('y', '-18'); bgRect.setAttribute('height', '314'); }
     art.classList.add(NAME + '-art');
     art.setAttribute('role', 'img');
     art.setAttribute('aria-label', 'Original four-lane epoch-fencing timeline; coordinator ownership and checkpoint-store enforcement advance separately.');
@@ -56,7 +58,10 @@
     const laneWidth = 116;
     const backing = svg('rect', {x: 0, y: 0, width: laneWidth, height: 260, fill: '#fff'});
     const laneLabels = svg('g', {'aria-hidden': 'true'});
-    for (const label of art.querySelectorAll('text[x="12"]')) laneLabels.append(label.cloneNode(true));
+    for (const label of art.querySelectorAll('text[x="12"]')) {
+      laneLabels.append(label.cloneNode(true));
+      label.style.visibility = 'hidden';
+    }
     art.append(backing, laneLabels);
     const viewControls = document.createElement('label');
     viewControls.className = NAME + '-views';

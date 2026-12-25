@@ -12,7 +12,7 @@ window.MLSysFigureLessons = window.MLSysFigureLessons || {};
 window.MLSysFigureLessons['original-v2-federated-averaging-cycle'] = async (root, context) => {
   if (!context.verifiedArtwork || !window.MLSysOriginalPlayer) throw Error('Verified source artwork and shared player required');
   if (context.verifiedArtwork.getAttribute('viewBox') !== '0 0 920 450') throw Error('Source geometry changed; review required');
-  root.classList.add('v2c-lesson');
+  root.classList.add('v2c-fedavg');
   const art = context.verifiedArtwork.cloneNode(true);
   art.removeAttribute('width');
   art.removeAttribute('height');
@@ -55,7 +55,6 @@ window.MLSysFigureLessons['original-v2-federated-averaging-cycle'] = async (root
   }
   const status = document.createElement('p');
   status.className = 'v2c-status';
-  status.setAttribute('aria-live', 'polite');
   const note = document.createElement('p');
   note.className = 'v2c-reading';
   note.textContent = 'The coordinator accepts completed model uploads before the round deadline and never transfers raw client datasets D1–D5. The scalar models θk and local counts nk illustrate example-weighted FedAvg.';
@@ -98,7 +97,7 @@ window.MLSysFigureLessons['original-v2-federated-averaging-cycle'] = async (root
     outer: context.outer,
     layout: 'compact',
     title: 'Whose model enters this FedAvg round?',
-    intro: 'Follow each upload to the round deadline. Which clients supply both a model and an example count for the average?',
+    intro: 'Follow 5 selected clients to the round deadline to see which 4 timely uploads enter the example-weighted FedAvg model update.',
     scope: 'Coordinator and 5-client FedAvg round with toy scalar models θk = 1, 3, 5, 7 for Clients 1–4 and local dataset sizes nk = 1, 2, 1, 2, 3 examples (D1–D5). Client 5 has not finished training at the deadline. Illustrates over-selection, round deadline enforcement, and example-weighted aggregation Σ(n k / n round) θ k.',
     steps,
     render(index, { stage, details }) {
@@ -202,7 +201,6 @@ window.MLSysFigureLessons['original-v2-federated-averaging-cycle'] = async (root
         : to === 4
         ? accepted.map(k => ({ label: `${counts[k]}×${models[k]}`, fill: '#f3e8ff', stroke: '#7c3aed', path: [[656, 69], [773, 69]] }))
         : [];
-      status.textContent = 'Transition in progress; destination state is pending. ' + status.textContent;
       const packets = motions.map(m => {
         const g = chip(0, 0, m.label, m.fill, m.stroke, '#0f172a', { 'data-motion-object': 'true' });
         moving.append(g);

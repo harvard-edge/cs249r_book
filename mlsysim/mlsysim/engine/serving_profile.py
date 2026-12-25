@@ -11,11 +11,15 @@ Model (per forward pass of ``batch`` images):
          + weight bytes / HBM bandwidth             (one weight read per batch)
          + batch x per-image device time
 
-Per-image FP16/TF32 device time uses the sustained fraction of peak implied by
-the registry's ResNet-50 training rate on an A100
-(``Benchmarks.ResNet50A100TrainThroughput``). Per-image INT8 time is the MLPerf Inference v5.0
-measured Offline rate per H100. Kernel counts and the per-kernel floor are
-stated scenario assumptions.
+Per-image FP16, TF32, and INT8 device times all use the same sustained fraction
+of peak implied by the registry's ResNet-50 training rate on an A100
+(``Benchmarks.ResNet50A100TrainThroughput``), so precision comparisons stay
+matched-utilization and bounded by H100's dense hardware peak ratios (4.00x
+INT8/TF32, 2.00x INT8/FP16). The MLPerf Inference v5.0 measured Offline rate
+per H100 (``int8_offline_img_s``) and its higher implied sustained fraction are
+retained separately so inference-stack utilization gains are never conflated
+with precision scaling. Kernel counts and the per-kernel floor are stated
+scenario assumptions.
 """
 from dataclasses import dataclass
 
@@ -45,6 +49,8 @@ class ResNet50H100Profile:
     per_image_fp16: object
     per_image_tf32: object
     per_image_int8: object
+    per_image_int8_offline: object
+    int8_offline_sustained_fraction: float
     weight_read_fp16: object
     weight_read_fp32: object
     weight_read_int8: object
@@ -256,18 +262,17 @@ class ResNet50H100Profile:
         Equation: T = kernel_launch + fused_kernels * kernel_floor + weight_read[precision] +
         batch * per_image[precision].
 
-        Assumptions: One host launch dispatches the fused graph. FP16/TF32 work uses the
-        training-derived sustained fraction; INT8 uses the reciprocal of a published Offline
-        throughput as its per-image term.
+        Assumptions: One host launch dispatches the fused graph. FP16, TF32, and INT8 all use the
+        same training-derived sustained fraction so precision-only comparisons stay matched in
+        utilization. Use ``tensorrt_int8_offline`` for the higher-utilization MLPerf Offline path.
 
         Excludes: TensorRT engine compilation, actual kernel scheduling, and direct measurement
-        of single-request latency. Adding fixed terms to an Offline-rate term is a teaching
-        extrapolation, not a decomposition measured by MLPerf.
+        of single-request latency.
 
         References
         ----------
         Derivation: One launch amortizes host overhead across the fused kernels. Precision
-        selects both parameter storage width and the per-image execution account.
+        selects both parameter storage width and the matched-utilization per-image execution account.
 
         Examples
         --------
@@ -282,8 +287,51 @@ class ResNet50H100Profile:
         }[precision]
         return self.engine_time(1, self.kernel_launch, self.fused_kernels, weights, per_image, batch)
 
+    def tensorrt_int8_offline(self, batch=1):
+        """Estimate a fused INT8 pass using the MLPerf Inference Offline per-image term.
+
+        Parameters
+        ----------
+        batch : int, optional
+            Positive images per pass; default one.
+
+        Returns
+        -------
+        Quantity
+            Modeled full-batch latency in milliseconds using the MLPerf Offline INT8 rate.
+
+        See Also
+        --------
+        ResNet50H100Profile.tensorrt : Matched-utilization precision scaling.
+
+        Notes
+        -----
+        Equation: T = kernel_launch + fused_kernels * kernel_floor + weight_read["int8"] +
+        batch * per_image_int8_offline.
+
+        Assumptions: Separates the measured MLPerf Inference Offline stack utilization lift
+        (~37.1% MFU) from the matched-utilization precision scaling in ``tensorrt("int8", batch)``.
+
+        Excludes: TensorRT engine compilation, host preprocessing, and direct single-request
+        measurement.
+
+        References
+        ----------
+        Derivation: Combines the single-launch fused graph overhead with the MLPerf Inference
+        Offline reciprocal throughput per image.
+
+        Examples
+        --------
+        >>> p = resnet50_h100_profile()
+        >>> p.tensorrt_int8_offline(64) < p.tensorrt("int8", 64)
+        True
+        """
+        return self.engine_time(
+            1, self.kernel_launch, self.fused_kernels, self.weight_read_int8, self.per_image_int8_offline, batch
+        )
+
     def large_batch_throughput(self, precision="fp16"):
-        """Return the asymptotic image rate of the selected per-image term.
+        """Return the asymptotic matched-utilization image rate of the selected precision.
 
         Parameters
         ----------
@@ -293,19 +341,19 @@ class ResNet50H100Profile:
         Returns
         -------
         float
-            Images per second: modeled for FP16/TF32, or the source-reported MLPerf Offline
-            per-GPU rate for INT8.
+            Matched-utilization modeled images per second for FP32 (TF32), FP16, or INT8.
+            Use ``int8_offline_img_s`` for the source-reported MLPerf Offline per-GPU rate.
 
         Notes
         -----
-        Equation: For FP16 and FP32, rate = 1 / per_image_time; for INT8, return
-        int8_offline_img_s.
+        Equation: rate = 1 / per_image_time across all three precisions at matched utilization,
+        so INT8/TF32 equals H100's dense hardware peak ratio (4.00x).
 
         Assumptions: Fixed launch, kernel-floor, and weight-read costs vanish per image as batch
         grows without bound.
 
-        Excludes: Memory-capacity limits, batch-dependent utilization, queueing, and changes in
-        model quality at reduced precision.
+        Excludes: Memory-capacity limits, batch-dependent utilization, queueing, inference-stack
+        utilization lifts beyond ``sustained_fraction``, and changes in model quality.
 
         References
         ----------
@@ -315,12 +363,10 @@ class ResNet50H100Profile:
         Examples
         --------
         >>> p = resnet50_h100_profile()
-        >>> p.large_batch_throughput("int8") == p.int8_offline_img_s
+        >>> round(p.large_batch_throughput("int8") / p.large_batch_throughput("fp32"), 2) == 4.0
         True
         """
-        if precision == "int8":
-            return self.int8_offline_img_s
-        per_image = {"fp32": self.per_image_tf32, "fp16": self.per_image_fp16}[precision]
+        per_image = {"fp32": self.per_image_tf32, "fp16": self.per_image_fp16, "int8": self.per_image_int8}[precision]
         return (1 / per_image).to(1 / second).magnitude
 
 
@@ -371,12 +417,16 @@ def resnet50_h100_profile() -> ResNet50H100Profile:
     sustained = (A100_SUSTAINED_TRAIN_IMG_S * 3 * flops.magnitude) / a100.compute.peak_flops.to(flop / second).magnitude
     int8_img_s = Benchmarks.ResNet50H100InferenceOfflinePerGpu
     int8_img_s = float(getattr(int8_img_s, "value", int8_img_s))
+    int8_peak = h100.compute.precision_flops["int8"]
+    int8_offline_sustained = (int8_img_s * flops.magnitude) / int8_peak.to(flop / second).magnitude
     bw = h100.memory.bandwidth
     return ResNet50H100Profile(
         sustained_fraction=sustained,
         per_image_fp16=(flops / (h100.compute.precision_flops["fp16_dense"] * sustained)).to(microsecond),
         per_image_tf32=(flops / (h100.compute.precision_flops["tf32"] * sustained)).to(microsecond),
-        per_image_int8=(1 / (int8_img_s / second)).to(microsecond),
+        per_image_int8=(flops / (int8_peak * sustained)).to(microsecond),
+        per_image_int8_offline=(1 / (int8_img_s / second)).to(microsecond),
+        int8_offline_sustained_fraction=int8_offline_sustained,
         weight_read_fp16=(resnet.size_in_bytes(BYTES_FP16) / bw).to(microsecond),
         weight_read_fp32=(resnet.size_in_bytes(BYTES_FP32) / bw).to(microsecond),
         weight_read_int8=(resnet.size_in_bytes(BYTES_INT8) / bw).to(microsecond),

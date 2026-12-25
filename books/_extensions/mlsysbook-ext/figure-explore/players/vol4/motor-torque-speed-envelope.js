@@ -31,15 +31,6 @@ window.MLSysFigureLessons["original-v4-02-motor-torque-speed-envelope"]=async(ro
  const followObserver=new ResizeObserver(()=>{cancelAnimationFrame(followFrame);followFrame=requestAnimationFrame(()=>{const geometry=[canvas.clientWidth,canvas.clientHeight,svg.getBoundingClientRect().width,!!root.closest('dialog')].join(':');if(geometry===followGeometry)return;followGeometry=geometry;recenter();});});followObserver.observe(canvas);
  const state=(values,text,detail)=>{root.dataset.values=JSON.stringify(values);live.textContent=text;explanation.textContent=detail;};
  if(svg.dataset.mlsysArtworkKind!=='png')throw Error('Reviewed motor PNG required');
- // Replace only the three raster label boxes on the Explore copy, in PNG pixels.
- for(const [text,x,y,width,height,baseline,size,bg,fill] of [
-  ['S3 intermittent',958,790,516,85,855,79,'#F6E1C8','#9A4F06'],
-  ['S1 continuous',1091,1458,505,83,1522,79,'#E2E8F0','#4A5568'],
-  ['from S1 equilibrium',1897,2447,647,82,2510,75,'#fff','#007A87']
- ]){
-  overlay.append(node('rect',{x,y,width,height,fill:bg}),
-   node('text',{x:x+width/2,y:baseline,'text-anchor':'middle','font-family':'Arial, sans-serif','font-size':size,fill},text));
- }
 const scene=node('svg',{viewBox:'0 0 400 150',width:'100%',height:150,'data-responsive-physical-scene':''});scene.style.background='#fff';const winding=node('circle',{cx:70,cy:70,r:43,fill:'#F7EDE3',stroke:'#475569','stroke-width':2}),heat=node('circle',{cx:70,cy:70,r:10,fill:'#A51C30','fill-opacity':.6}),readout=node('text',{x:16,y:134,'font-size':11,fill:'#475569','data-mlsys-keep':'winding-temperature'},'winding temperature '),
  temperature=node('tspan',{dx:4,'font-size':15,fill:'#1A202C'}),current=node('text',{x:145,y:44,'font-size':13,fill:'#1A202C'}),voltage=node('text',{x:145,y:72,'font-size':12,fill:'#1A202C'}),label=node('text',{x:145,y:102,'font-size':12,fill:'#1A202C'});
  temperature.style.setProperty('fill','#1A202C','important');
