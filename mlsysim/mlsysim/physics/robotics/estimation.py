@@ -59,6 +59,10 @@ def calc_scalar_kalman_update(prior_variance, measurement_variance):
     estimates yields gain P/(P+R); the existing Kalman/Thrun references give the estimator
     context.
 
+    Welch and Bishop (2004 revision), "An Introduction to the Kalman Filter," UNC-Chapel Hill
+    TR 95-041, Eqs. (1.11) and (1.13), with the measurement matrix set to one.
+    https://techreports.cs.unc.edu/papers/95-041.pdf
+
     Examples
     --------
     >>> from mlsysim.physics.robotics.estimation import calc_scalar_kalman_update

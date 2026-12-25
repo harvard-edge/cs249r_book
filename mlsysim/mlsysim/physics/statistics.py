@@ -125,6 +125,10 @@ def calc_two_proportion_sample_size(baseline_rate, detectable_lift, z_alpha=1.96
     ``n = (z_alpha*sqrt(2*V(m)) + z_beta*sqrt(V(p)+V(q)))^2/delta^2``.
 
     Assumptions: Independent Bernoulli outcomes, equal allocation, and a normal approximation.
+    The default uses the baseline variance for both arms, which is adequate for a small relative
+    lift. For a large relative lift on a rare outcome it plans too few requests. At a baseline
+    of 0.01 and a lift of 0.01 it returns about 1,552 per arm where ``pooled=True`` gives about
+    2,316, and the normal-approximation power at the default size is 0.63, not 0.80.
 
     Excludes: Sequential monitoring, multiple-testing adjustment, clustering, and exact
     small-sample power.
@@ -132,6 +136,14 @@ def calc_two_proportion_sample_size(baseline_rate, detectable_lift, z_alpha=1.96
     References
     ----------
     Derivation: a normal critical separation plus the desired power separation is equated to the mean difference; solving the variance-of-two-means expression gives n.
+
+    Default form: Kohavi, Longbotham, Sommerfield, and Henne (2009), "Controlled experiments on
+    the web: survey and practical guide," Data Mining and Knowledge Discovery 18:140-181,
+    https://ai.stanford.edu/~ronnyk/2009controlledExperimentsOnTheWebSurvey.pdf, Section 3.2,
+    eq. (2) (bibliography key: kohavi2008). The paper rounds the constant to 16; this function
+    uses 15.68. Form with ``pooled=True``: Brant, "Inference for Proportions: Comparing Two
+    Independent Samples," https://www.stat.ubc.ca/~rollin/stats/ssize/b2.html
+    (bibliography key: brantProportionsCalculator).
 
     Examples
     --------
@@ -193,6 +205,10 @@ def calc_monte_carlo_sample_size(failure_probability, relative_error):
     References
     ----------
     Derivation: Var(p_hat) = ``p*(1-p)/N``; divide its square root by p and solve for N. Owen (2013), Monte Carlo Theory, Methods and Examples, gives the sample-mean framework.
+
+    Owen (2013), Monte Carlo Theory, Methods and Examples, ch. 9, "Importance sampling,"
+    https://artowen.su.domains/mc/Ch-var-is.pdf, Exercise 9.16, eq. (9.30)
+    (bibliography key: owen2013monte).
 
     Examples
     --------
@@ -263,6 +279,11 @@ def calc_importance_sampling_exponential(threshold, operational_mean, proposal_m
     ----------
     Derivation: integrate ``(p(x)/q(x))^2*q(x)`` from gamma to infinity. Integrating from zero gives the weight second moment used for ess_per_draw.
 
+    Owen (2013), Monte Carlo Theory, Methods and Examples, ch. 9, "Importance sampling,"
+    https://artowen.su.domains/mc/Ch-var-is.pdf, eqs. (9.3), (9.4), (9.13), and (9.14)
+    (bibliography key: owen2013monte). The exponential closed forms are this package's integrals
+    of those published expressions.
+
     Examples
     --------
     >>> result = calc_importance_sampling_exponential(1.0, 1.0, 1.0)
@@ -331,12 +352,18 @@ def calc_optimal_exponential_proposal_mean(threshold, operational_mean):
 
     and the proposal mean is 1/eta. Returned in the units of ``threshold``.
 
-    Source: first-order condition on the exponential second moment (Owen
-    2013, ch. 9, exponential tilting of a light-tailed tail).
+    Source: the parts are from Owen (2013), ch. 9, which gives the second moment to minimize
+    and exponential tilting. The first-order condition and the closed-form root are derived in
+    this package. Owen does not print this formula.
 
     References
     ----------
     Derivation: differentiate the logarithm of the exponential second moment with respect to proposal rate eta and solve the resulting quadratic.
+
+    Owen (2013), Monte Carlo Theory, Methods and Examples, ch. 9, "Importance sampling,"
+    https://artowen.su.domains/mc/Ch-var-is.pdf, Theorem 9.1, eq. (9.4), and Section 9.6,
+    "Exponential tilting" (bibliography key: owen2013monte). Combining them into this closed
+    form is this package's.
 
     Examples
     --------
@@ -402,6 +429,12 @@ def calc_cross_entropy_exponential_proposal(threshold, operational_mean, elite_s
     References
     ----------
     Derivation: exponential memorylessness gives E[X | X > level] = level + m0; the proposal quantile supplies the next level. Rubinstein and Kroese (2004), The Cross-Entropy Method, motivates multilevel adaptation.
+
+    de Boer, Kroese, Mannor, and Rubinstein (2005), "A Tutorial on the Cross-Entropy Method,"
+    Annals of Operations Research 134, 19-67,
+    https://people.smp.uq.edu.au/DirkKroese/ps/aortut.pdf, Algorithm 2.2 (eqs. 25 and 26) and
+    Example 2.1, eq. (24). This function combines that algorithm with the exponential quantile
+    and the memoryless property; the closed form is this package's.
 
     Examples
     --------
@@ -469,14 +502,17 @@ def calc_conjunctive_confidence(premise_confidences):
 
     Excludes: Common-cause dependence and validation of supplied confidence judgments.
 
-    Source: probability of the intersection of independent events, as applied
-    to conjunctive assurance arguments in Bloomfield and Littlewood 2003,
-    "Multi-legged arguments: the impact of diversity upon confidence in
-    dependability arguments" (DSN 2003).
+    Source: the multiplication rule for mutually independent events. This is a general
+    probability rule. It is not taken from the assurance literature; the multi-legged form in
+    ``calc_multilegged_confidence`` is the one associated with Bloomfield and Littlewood.
 
     References
     ----------
     Derivation: repeated multiplication of independent-event intersection probabilities.
+
+    The rule is stated in Wikipedia, "Independence (probability theory)," definition of
+    mutual independence, Eq. (3),
+    https://en.wikipedia.org/wiki/Independence_(probability_theory).
 
     Examples
     --------
@@ -569,6 +605,11 @@ def fit_exponential_growth(xs, ys, period=1.0):
     References
     ----------
     Derivation: least-squares normal equations yield slope=Cov(x,log10(y))/Var(x), then exponentiation converts additive log growth to a multiplier.
+
+    NIST/SEMATECH e-Handbook of Statistical Methods, Section 4.4.3.1, "Least Squares,"
+    https://www.itl.nist.gov/div898/handbook/pmd/section4/pmd431.htm, gives the slope and
+    intercept. Applying them to the base-10 logarithm of the response and exponentiating the
+    slope is this package's step.
 
     Examples
     --------
@@ -1022,7 +1063,9 @@ def calc_poisson_tail(mean, at_least):
     References
     ----------
     Derivation: complement the sum of the Poisson mass function below s. For
-    the large-shape gamma expansion, see https://dlmf.nist.gov/8.12.
+    the large-shape gamma expansion, see https://dlmf.nist.gov/8.12, eqs. 8.12.3, 8.12.4,
+    and 8.12.7. For the identity between the Poisson tail and the regularized gamma function,
+    see https://dlmf.nist.gov/8.4, eq. 8.4.9.
 
     Examples
     --------
@@ -1073,6 +1116,10 @@ def calc_poisson_reserve(mean, target):
     ----------
     Derivation: the upper tail decreases with reserve, so bracket the crossing
     and bisect on integer counts to find the first tail below the target.
+
+    The Poisson tail is published: NIST Digital Library of Mathematical Functions, Section 8.4,
+    eq. 8.4.9, https://dlmf.nist.gov/8.4. Searching for the smallest reserve with a strict
+    inequality is this package's convention.
 
     Examples
     --------
@@ -1133,6 +1180,10 @@ def calc_poisson_mean_for_reserve(reserve, target, iterations=60):
     References
     ----------
     Derivation: monotonic inversion of the Poisson survival probability with bisection.
+
+    The Poisson tail as a regularized gamma function is published: NIST Digital Library of
+    Mathematical Functions, Section 8.4, eq. 8.4.9, https://dlmf.nist.gov/8.4. Inverting it in
+    the mean by bisection is this package's numerical choice.
 
     Examples
     --------
@@ -1295,7 +1346,10 @@ def calc_ks_coefficient(significance):
     -----
     Equation: c(alpha) = sqrt(-log(alpha/2)/2).
 
-    Assumptions: The leading asymptotic KS tail approximation is adequate for the selected alpha.
+    Assumptions: The leading asymptotic KS tail approximation is adequate for the selected
+    alpha. It is the first term of the Kolmogorov series. Against the exact limiting quantile
+    its error is 0.0002 percent at alpha = 0.05, 0.02 percent at 0.20, 0.6 percent at 0.5, and
+    10.6 percent at 0.9, so use it for alpha at or below 0.2.
 
     Excludes: Exact finite-sample probabilities, ties, and parameter-estimation corrections.
 
@@ -1305,6 +1359,9 @@ def calc_ks_coefficient(significance):
     References
     ----------
     Derivation: Invert the leading tail approximation ``alpha = 2*exp(-2*c**2)``.
+
+    The closed form is stated in Wikipedia, "Kolmogorov-Smirnov test," section "Two-sample
+    Kolmogorov-Smirnov test," https://en.wikipedia.org/wiki/Kolmogorov-Smirnov_test.
 
     Examples
     --------
@@ -1746,7 +1803,8 @@ def calc_cohens_h(p_high, p_low):
 
     References
     ----------
-    Cohen (1988), Statistical Power Analysis for the Behavioral Sciences, chapter 6.
+    Cohen (1988), Statistical Power Analysis for the Behavioral Sciences, 2nd ed., Lawrence
+    Erlbaum, Section 6.2, eqs. (6.2.1) and (6.2.2) (bibliography key: cohen1988power).
     Derivation: Subtract the two variance-stabilizing arcsine-transformed probabilities.
 
     Examples
@@ -1787,9 +1845,14 @@ def calc_arcsine_two_arm_sample_size(effect_h, alpha=0.05, power=0.80):
     Excludes: Exact binomial power, unequal allocation, multiple testing, and input-domain
     validation.
 
+    This function rounds up. Cohen rounds to the nearest integer (eq. 6.4.1). At h = 0.20,
+    two-sided alpha = 0.05, and power 0.80 it returns 393 where Cohen's Table 6.4.1 prints 392.
+
     References
     ----------
-    Cohen (1988), Statistical Power Analysis for the Behavioral Sciences, chapter 6.
+    Cohen (1988), Statistical Power Analysis for the Behavioral Sciences, 2nd ed., Lawrence
+    Erlbaum, Section 12.6.2, eq. (12.6.3); Table 6.4.1 tabulates it
+    (bibliography key: cohen1988power).
     Derivation: Near rate p, the transformation multiplies small fluctuations by its
     slope ``1/sqrt(p*(1-p))``. Multiplying the rate variance ``p*(1-p)/n`` by the squared
     slope leaves about ``1/n`` per arm. Independent arms give about ``2/n`` for the
@@ -2365,6 +2428,8 @@ def calc_wilson_interval(successes, trials, z_critical):
     References
     ----------
     Wilson (1927), Probable Inference, the Law of Succession, and Statistical Inference.
+    Journal of the American Statistical Association 22(158), 209-212, p. 210
+    (bibliography key: wilson1927probable).
     Derivation: Solve ``(p_hat-p)**2`` <= ``z**2*p*(1-p)/n`` as a quadratic inequality in p.
 
     Examples
@@ -2412,6 +2477,9 @@ def calc_proportion_half_width(rate, n_samples, z_critical):
     ----------
     Derivation: Multiply the standard deviation of a Bernoulli sample mean by the chosen normal critical value.
 
+    NIST/SEMATECH e-Handbook of Statistical Methods, Section 7.2.4.1, "Confidence intervals,"
+    https://www.itl.nist.gov/div898/handbook/prc/section2/prc241.htm.
+
     Examples
     --------
     >>> calc_proportion_half_width(0.5, 400, 1.96) < calc_proportion_half_width(0.5, 100, 1.96)
@@ -2453,6 +2521,9 @@ def calc_samples_for_half_width(rate, half_width, z_critical):
     References
     ----------
     Derivation: Invert the normal half-width z sqrt(p(1-p)/n).
+
+    OpenStax, Introductory Statistics 2e, Section 8.3,
+    https://openstax.org/books/introductory-statistics-2e/pages/8-3-a-population-proportion.
 
     Examples
     --------
@@ -2705,6 +2776,11 @@ def calc_mcnemar_exact_two_sided(first_only, second_only):
     References
     ----------
     Derivation: Condition on discordance; equal marginals give a fair binomial count.
+
+    Fagerland, Lydersen, and Laake (2013), "The McNemar test for binary matched-pairs data:
+    mid-p and asymptotic are better than exact conditional," BMC Medical Research Methodology
+    13:91, https://pmc.ncbi.nlm.nih.gov/articles/PMC3716987/, Methods, "The McNemar exact
+    conditional test."
 
     Examples
     --------

@@ -31,11 +31,52 @@ changes with batch size. The larger time sets the roofline estimate before
 launch overhead. For a particular implementation, the efficiency parameter
 can be set from a measurement of sustained compute throughput.
 
+The example sets `efficiency=1.0`, so its times are lower bounds. A real
+batch-one run is slower.
+
 The [getting-started guide](https://mlsysbook.ai/mlsysim/getting-started.html)
 explains the returned quantities. The
+[accuracy page](https://mlsysbook.ai/mlsysim/accuracy.html) compares estimates
+with published measurements, and the
 [calibration report](https://mlsysbook.ai/mlsysim/empirical-calibration.html)
-identifies the comparisons with measured systems and the assumptions supplied
-to each calculation.
+lists the checks that ship with the package and the assumptions supplied to
+each one.
+
+## What it is and is not
+
+MLSys·im is a first-principles estimator. Each answer follows from a short
+formula and the published specifications of the model and the hardware, so a
+student can redo it by hand. Its estimates are idealized. They are bounds when `efficiency` is 1, and the default of 0.5 is a placeholder. They leave out
+the time a server waits to fill a batch, the software overhead of a real
+framework, and scheduling.
+
+It is not a profiler, a benchmark, or a simulator that follows individual
+requests. It has no measured error for a workload that nobody has timed. The
+[accuracy page](https://mlsysbook.ai/mlsysim/accuracy.html) compares its bounds
+with published measurements and reports the error in each case.
+
+The package is alpha. Interfaces and defaults can change between minor
+releases, and the [stability policy](https://mlsysbook.ai/mlsysim/api-stability.html)
+says which ones.
+
+## When to use something else
+
+Use a measurement or a published benchmark such as MLPerf when a decision
+depends on the number. Three research tools answer questions this package does
+not, and its authors have checked each against real hardware or real runs.
+
+- [Vidur](https://arxiv.org/abs/2405.05465) simulates LLM inference from
+  profiled operator runtimes and a predictive model. It evaluates a workload
+  under different batching and scheduling policies. Its authors report less
+  than 9% error in latency.
+- [LLMCompass](https://arxiv.org/abs/2312.03134) evaluates hardware designs
+  for LLM inference, with a mapper and an area-based cost model. Its authors
+  report an average error of 10.4% in operator latency and 4.1% in LLM
+  inference latency against real hardware.
+- [Calculon](https://github.com/calculon-ai/calculon) is an analytical model
+  of LLM training and inference for studies that search hardware and software
+  configurations together. Its repository includes a validation against
+  Megatron runs on an A100 system.
 
 ## Choosing a model
 
@@ -67,6 +108,14 @@ evaluations. The [CLI reference](https://mlsysbook.ai/mlsysim/cli-reference.html
 covers its schema, constraints, and optimizer commands. The base package
 includes the CLI. Install `mlsysim[viz]` for plotting or `mlsysim[opt]` for statistical tests and
 the optional optimization backends.
+
+## Development and model contracts
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for an isolated installation, the package
+layout, validation commands, and numerical-change review. The executable
+[calibration report](docs/empirical-calibration.md) separates calibration checks
+from comparisons that fit nothing. [RELEASE.md](RELEASE.md) describes the
+release gates and packaging checks.
 
 ## How to Cite
 
@@ -129,18 +178,12 @@ The following contributors maintain the package, documentation, and examples.
 
 ## License
 
-**Code:** [Apache License 2.0](LICENSE.md) — free for commercial and non-commercial use, with patent grant and attribution requirement.
+**Code:** [Apache License 2.0](LICENSE.md). It is free for commercial and non-commercial use, with a patent grant and an attribution requirement.
 
-**Documentation:** [Creative Commons Attribution-NonCommercial-ShareAlike 4.0 (CC-BY-NC-SA-4.0)](https://creativecommons.org/licenses/by-nc-sa/4.0/) — the tutorials and prose on [mlsysbook.ai/mlsysim](https://mlsysbook.ai/mlsysim) are teaching materials that accompany the *Machine Learning Systems* textbook. The textbook itself is published by MIT Press under CC BY-NC-ND 4.0.
+**Registry data:** The hardware, model, system, and infrastructure specifications that ship inside the package are distributed under the same Apache License 2.0 as the code. The values are quoted from the vendor documents and papers named in each entry's provenance record. Product names are trademarks of their owners.
 
-The two licenses are intentionally separate: the Python package is permissively licensed so engineers and researchers can use it anywhere (including commercially), while the documentation keeps a non-commercial license to prevent its republication as a paid course or textbook.
+**Documentation:** [Creative Commons Attribution-NonCommercial-ShareAlike 4.0 (CC-BY-NC-SA-4.0)](https://creativecommons.org/licenses/by-nc-sa/4.0/). The tutorials and prose on [mlsysbook.ai/mlsysim](https://mlsysbook.ai/mlsysim) are teaching materials that accompany the *Machine Learning Systems* textbook. The textbook itself is published by MIT Press under CC BY-NC-ND 4.0.
+
+The two licenses are separate on purpose. The Python package is permissively licensed so that engineers and researchers can use it anywhere, including commercially. The documentation keeps a non-commercial license to prevent its republication as a paid course or textbook.
 
 Copyright &copy; 2026 Vijay Janapa Reddi and MLSys·im contributors.
-
-## Development and model contracts
-
-See [CONTRIBUTING.md](CONTRIBUTING.md) for an isolated installation, the package
-layout, validation commands, and numerical-change review. The executable
-[calibration report](docs/empirical-calibration.md) separates calibrated
-regressions from external validation. [RELEASE.md](RELEASE.md) describes the
-release gates and packaging checks.

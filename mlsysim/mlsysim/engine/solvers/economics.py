@@ -66,6 +66,10 @@ class SustainabilityModel(ForwardModel):
     - IT energy = device power * accelerator count * duration.
     - facility energy applies PUE; operational carbon applies grid carbon
       intensity to facility energy; water applies on-site WUE to IT energy.
+    - IT energy counts the accelerators only. Host processors, memory, storage,
+      fans, and network switches are excluded, so a fleet whose servers draw
+      well above their accelerators' TDP uses more than this estimate. Compare
+      ``fleet.node.max_power`` with the accelerator total to size the gap.
     """
 
     requires = ("fleet",)
@@ -301,8 +305,9 @@ class EconomicsModel(ForwardModel):
         -------
         EconomicsResult
             Financial metrics including CapEx, OpEx, and total TCO. Energy
-            OpEx is facility-level (PUE-loaded via SustainabilityModel);
-            maintenance accrues on FULL CapEx, not the amortized slice.
+            OpEx applies PUE to accelerator power only (see SustainabilityModel);
+            host, storage, and network power are excluded.
+            Maintenance accrues on FULL CapEx, not the amortized slice.
 
         Notes
         -----

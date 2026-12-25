@@ -222,8 +222,10 @@ def calc_resnet_bottleneck_macs(
     ----------
     Derivation: Enumerate the stem, three convolutions per bottleneck, stage-entry projection, and
     classifier; multiply each output element by its convolution reduction length. The architecture
-    follows He et al. (2016), "Deep Residual Learning for Image Recognition," Table 1.
-    https://arxiv.org/abs/1512.03385
+    follows He et al. (2016), "Deep Residual Learning for Image Recognition," Table 1 (50-layer
+    column) and Section 3.3, https://arxiv.org/abs/1512.03385 (bibliography key: he2016).
+    The layer-by-layer count is this package's. Its default total of 3,857,973,248
+    multiply-adds is 1.5 percent above the 3.8 billion that Table 1 prints.
 
     Examples
     --------

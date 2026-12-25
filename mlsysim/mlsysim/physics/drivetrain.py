@@ -13,7 +13,8 @@ rigid-body equilibrium (OpenStax, University Physics Volume 1, Secs. 6.2 and 12.
 reflected rotating mass m_eff = m + sum(N^2 J / r^2) follows Lynch and Park,
 Modern Robotics (2017), Sec. 8.9.2; the brushless DC terminal equation
 V = e + I R is Krishnan, Permanent Magnet Synchronous and Brushless DC Motor
-Drives (CRC Press, 2010).
+Drives (CRC Press, 2010); the same balance, with an inductive term, is Eq. (8.102)
+in Sec. 8.9.1 of Lynch and Park.
 """
 
 from __future__ import annotations
@@ -55,8 +56,12 @@ def calc_traction_deceleration_limit(friction_coefficient: float, drive_load_sha
     References
     ----------
     Derivation: the available horizontal force is mu times the braked-wheel
-    normal load phi m g; divide by translating mass m. This is the Coulomb
-    friction model stated in OpenStax, University Physics Volume 1, Section 6.2.
+    normal load phi m g; divide by translating mass m. This function combines the
+    Coulomb friction law with a division by mass and a fixed braked-wheel load share;
+    the combination is this package's.
+
+    OpenStax (2016), "University Physics Volume 1," Sec. 6.2 "Friction," Eqs. 6.1 and 6.2.
+    https://openstax.org/books/university-physics-volume-1/pages/6-2-friction
 
     Examples
     --------
@@ -99,7 +104,12 @@ def calc_required_friction(deceleration, drive_load_share: float = 1.0) -> float
     References
     ----------
     Derivation: solve a = mu g phi for mu using the specified deceleration
-    and braked-wheel load share.
+    and braked-wheel load share. This function combines the Coulomb friction law
+    with the fixed load share of :func:`calc_traction_deceleration_limit`; the
+    combination is this package's.
+
+    OpenStax (2016), "University Physics Volume 1," Sec. 6.2 "Friction," Eq. 6.1.
+    https://openstax.org/books/university-physics-volume-1/pages/6-2-friction
 
     Examples
     --------
@@ -142,8 +152,13 @@ def calc_tipover_deceleration_limit(cg_height, tip_arm):
     References
     ----------
     Derivation: balance the inertial pitching moment m a h against the restoring
-    weight moment m g d. Static moment balance is described in OpenStax,
-    University Physics Volume 1, Section 12.2.
+    weight moment m g d. The source sums torques about a pivot (Example 12.3) and
+    has no tipping case. This function combines that static torque balance with the
+    inertial force of a decelerating body; the combination is this package's.
+
+    OpenStax (2016), "University Physics Volume 1," Sec. 12.2 "Examples of Static
+    Equilibrium," Example 12.3.
+    https://openstax.org/books/university-physics-volume-1/pages/12-2-examples-of-static-equilibrium
 
     Examples
     --------
@@ -183,6 +198,13 @@ def calc_max_cg_height_ratio(deceleration) -> float:
     References
     ----------
     Derivation: rearrange a h <= g d to h/d <= g/a for positive deceleration.
+    This function combines the static torque balance of the source with the
+    inertial force of a decelerating body, as in
+    :func:`calc_tipover_deceleration_limit`; the combination is this package's.
+
+    OpenStax (2016), "University Physics Volume 1," Sec. 12.2 "Examples of Static
+    Equilibrium," Example 12.3.
+    https://openstax.org/books/university-physics-volume-1/pages/12-2-examples-of-static-equilibrium
 
     Examples
     --------
@@ -239,7 +261,13 @@ def calc_drive_torque_deceleration_limit(
     ----------
     Derivation: Newton's law F = m_eff a with each wheel's torque converted
     through F = torque/r. Reflected inertia follows energy equivalence between
-    rotation and translation; see Lynch and Park, Modern Robotics (2017), Section 8.9.2.
+    rotation and translation. This function combines the apparent inertia of a
+    geared rotor from the source with a division by wheel radius squared to get an
+    equivalent translating mass; the combination is this package's.
+
+    Lynch and Park (2017), "Modern Robotics: Mechanics, Planning, and Control,"
+    Sec. 8.9.2 "Apparent Inertia" (May 2017 preprint, pp. 310-311).
+    https://hades.mech.northwestern.edu/images/7/7f/MR.pdf (bibliography key: lynch2017modern).
 
     Examples
     --------
@@ -303,7 +331,13 @@ def calc_drive_voltage_headroom(back_emf_constant, velocity, wheel_radius, bus_v
     Derivation: apply the brushless DC steady terminal balance V = e + I R,
     reversing current polarity for braking. Krishnan, Permanent Magnet
     Synchronous and Brushless DC Motor Drives (CRC Press, 2010), supplies the
-    motor-circuit basis; the headroom metric here is the unloaded bus-minus-EMF difference.
+    motor-circuit basis. Lynch and Park state the same balance with an inductive
+    term, which is dropped here at constant current. The headroom metric,
+    the unloaded bus-minus-EMF difference, is this package's and is not in either source.
+
+    Lynch and Park (2017), "Modern Robotics: Mechanics, Planning, and Control,"
+    Sec. 8.9.1 "DC Motors and Gearing," Eq. (8.102).
+    https://hades.mech.northwestern.edu/images/7/7f/MR.pdf (bibliography key: lynch2017modern).
 
     Examples
     --------
@@ -388,6 +422,9 @@ def calc_braking_limits(
     passes False, while still reporting the available ceilings and h/d bound.
     Excludes: drive-voltage limits, reaction latency, dynamic stability, and
     uncertain friction. Passing these algebraic ceilings is not a safety certification.
+
+    Taking the smallest of the three ceilings is a modeling choice of this package,
+    not a published result.
 
     References
     ----------

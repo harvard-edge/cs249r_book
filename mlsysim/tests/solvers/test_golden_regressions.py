@@ -196,13 +196,15 @@ def test_golden_engine_non_transformer_training_memory():
     """2026-06-10 audit (B3): non-Transformer training fallback = weights +
     gradients + Adam state (12 B/param), not the old 3x-weights heuristic
     that understated mixed-precision Adam ~2.7x. ResNet-50 fp16:
-    25.6e6 params x (2 + 2 + 12) B = 0.4096 GB."""
+    25.6e6 params x (2 + 2 + 12) B = 0.4089 GB. Eight images also keep one
+    FP16 copy of their feature maps for the backward pass."""
     from mlsysim import Models, Hardware
     from mlsysim.engine.engine import Engine
 
     p = Engine.solve(Models.Vision.ResNet50, Hardware.Cloud.A100,
                      batch_size=8, is_training=True)
-    assert p.memory_footprint.m_as("GB") == pytest.approx(0.408912512, rel=1e-6)
+    saved_gb = 8 * Models.Vision.ResNet50.feature_map_elements.m_as("count") * 2 / 1e9
+    assert p.memory_footprint.m_as("GB") == pytest.approx(0.408912512 + saved_gb, rel=1e-6)
 
 
 def test_reference_hardware_tflops_matches_registry():

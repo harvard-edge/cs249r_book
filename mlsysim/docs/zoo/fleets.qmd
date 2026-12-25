@@ -2,18 +2,25 @@
 title: "The Fleet Zoo"
 subtitle: "Nodes, Racks, Fabrics, and Multi-Node Clusters"
 ---
-The Fleet Zoo defines the **structural context** of ML systems, from single microcontrollers to
-warehouse-scale supercomputers. Systems entries compose hardware nodes, rack profiles, network
-fabrics, and cluster counts into complete structures that the `DistributedModel`, sustainability
-models, and your own calculations can analyze.
+The Fleet Zoo defines the **structural context** of ML systems, from one workstation to
+clusters of many thousands of accelerators. A fleet composes a node, a node count, and a network
+fabric into a structure that the `DistributedModel`, the sustainability models, and your own
+calculations can analyze.
 
 ::: {.callout-note}
 ## Understanding System Hierarchy
-A **Fleet** = Node × Count + Fabric. The **Node** specifies which accelerator and how many per
-server box. A **RackProfile** specifies a physical rack composition and power envelope. The
-**Fabric** specifies how nodes talk to each other (NVLink for intra-node, InfiniBand for
-inter-node). Use the [3D Parallelism tutorial](../tutorials/index.qmd) to see how these
-parameters affect training time.
+A **Fleet** = Node × Count + Fabric. The **Node** specifies which accelerator, how many per
+server, and the link between accelerators inside the server (NVLink, for example). The
+**Fabric** specifies how nodes talk to each other (InfiniBand or Ethernet). Use the
+[3D Parallelism tutorial](../tutorials/index.qmd) to see how these parameters affect training time.
+
+A **RackProfile** is a side profile and not a level of this chain. It describes one rack of a
+given node and its power breakdown. A fleet holds nodes directly and never contains a rack.
+
+A fleet energy estimate counts accelerator power only: the chip's TDP times the accelerator
+count, times PUE. It leaves out host processors, memory, storage, fans, and network gear, so
+energy, carbon, and electricity cost from the sustainability and cost solvers are lower bounds.
+Compare `fleet.node.max_power` with the accelerator total to see the size of the gap.
 :::
 
 ```{python}
@@ -49,8 +56,8 @@ def print_rack_table(title, rack_class):
         if attr_name.startswith("_"): continue
         item = getattr(rack_class, attr_name)
         if "RackProfile" in type(item).__name__:
-            support_power = f"{item.non_accelerator_power:~P}" if item.non_accelerator_power is not None else "---"
-            print(f"| **{item.name}** | {item.node.name} | {item.nodes_per_rack} | {item.accelerator_count} | {item.accelerator_power:~P} | {support_power} | {item.total_power:~P} |")
+            support_power = f"{item.non_accelerator_power.to('kW'):~.1f}" if item.non_accelerator_power is not None else "---"
+            print(f"| **{item.name}** | {item.node.name} | {item.nodes_per_rack} | {item.accelerator_count} | {item.accelerator_power.to('kW'):~.1f} | {support_power} | {item.total_power.to('kW'):~.1f} |")
     print("\n")
 
 def print_fabric_table(title, fabric_class):
@@ -113,7 +120,7 @@ if reg:
     if hasattr(reg, 'Nodes'): print_node_table("Reference Nodes", reg.Nodes)
     if hasattr(reg, 'Racks'): print_rack_table("Reference Racks", reg.Racks)
     if hasattr(reg, 'Fabrics'): print_fabric_table("Network Fabrics", reg.Fabrics)
-    if hasattr(reg, 'Clusters'): print_fleet_table("Production Clusters", reg.Clusters)
+    if hasattr(reg, 'Clusters'): print_fleet_table("Reference Clusters", reg.Clusters)
     if hasattr(reg, 'Pods'): print_pod_table("TPU Pod Envelopes", reg.Pods)
     if hasattr(reg, 'Storage'): print_storage_table("Storage Subsystems", reg.Storage)
 else:
@@ -132,11 +139,13 @@ $$T_{\text{dp}} = 2(N-1) \cdot \left(\frac{M/N}{BW} + L\right)$$
 
 where $N$ is the GPU count, $M$ is the model size in bytes, and $BW$ is the fabric bandwidth.
 
-### Rack Profiles Are System Facts
+### Rack Profiles
 
-Rack profiles are composed system facts, not one-off arithmetic. A rack table may explain the
-component breakdown, but the aggregate rack profile stays in `Systems.Racks.*` so every chapter
-uses the same node count, accelerator count, support power, and total power.
+A rack profile stores one rack's node count, accelerator count, support power, and total power
+in `Systems.Racks.*`, so every calculation that needs a rack reads the same values. The support
+power and its breakdown are a convention recorded beside the node. They are not derived from the
+node's own power rating, and the entry's provenance record says so. Most of the clusters in the
+table above are reference tiers defined for teaching and are not real installations.
 
 ### Why the Fabric Matters
 
@@ -144,7 +153,7 @@ Across the `{python} _n_clusters` registered cluster tiers, interconnect choice 
 
 ### Deployment Envelopes (`Platforms`)
 
-Abstract deployment envelopes (Cloud, Edge, Mobile, TinyML RAM/storage/latency ranges, formerly `Systems.Tiers`) now live in their own registry: see the [Platforms Zoo](platforms.qmd).
+Abstract deployment envelopes (RAM, storage, and latency ranges for Cloud, Edge, Mobile, and TinyML) are in the [Platforms Zoo](platforms.qmd).
 
 ### Textbook Connection
 

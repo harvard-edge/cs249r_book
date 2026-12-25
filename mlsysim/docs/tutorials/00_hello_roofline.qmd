@@ -1,7 +1,7 @@
 ---
 title: "Hello, Roofline"
-subtitle: "Five lines of code to predict whether a model is memory-bound or compute-bound."
-description: "Learn to use MLSys·im's analytical roofline model to predict ML model performance on any hardware. The foundation for all ML systems reasoning."
+subtitle: "Five lines of code to estimate whether a model is memory-bound or compute-bound."
+description: "Learn to use MLSys·im's analytical roofline model to bound ML model performance on a given device."
 categories: ["start", "beginner"]
 ---
 
@@ -67,14 +67,14 @@ $$\text{Ridge point} = \frac{\text{Peak FLOP/s}}{\text{Peak BW}} \quad [\text{FL
 
 A model's **arithmetic intensity** (FLOPs ÷ Bytes) determines which ceiling it hits. Below the ridge point, the workload is **memory-bound** (starved for data). Above it, the workload is **compute-bound** (saturating the arithmetic units). This single classification drives every optimization decision downstream.
 
-**Caveat:** The roofline is an *upper bound*. Real performance is always below it because of scheduling overhead, memory access patterns, and imperfect utilization. Achieving 40–60% of the roofline ceiling is considered good in practice. The model's value lies not in predicting exact latency but in identifying the **binding constraint** (the resource that limits performance).
+**Caveat:** The roofline is an *upper bound* on throughput and a lower bound on latency. Real performance is below it because of scheduling overhead, memory access patterns, and imperfect utilization. Published training runs of large language models report 21% to 46% of peak ([PaLM, Table 3](https://arxiv.org/abs/2204.02311)) and 38% to 43% ([Llama 3, Table 4](https://arxiv.org/abs/2407.21783)). The two ResNet-50 training fits that ship with this package are on the [accuracy page](../accuracy.qmd), and both are below the default of 0.5. The model does not predict exact latency. It identifies the **binding constraint**, the resource that limits performance, and that label is reliable only when the modeled limit is the real one.
 :::
 
 ::: {.callout-note}
 ## Conventions Used in These Tutorials
 
 - **FLOP counting:** Both the MLSys Zoo and vendor datasheets count one multiply-accumulate (MAC) as **2 FLOPs** (one multiply plus one add). Some academic papers count 1 MAC = 1 FLOP, which halves both model FLOPs and hardware peak FLOP/s. Check which convention a paper uses before comparing raw numbers.
-- **Peak vs. sustained specs:** Passing `efficiency=1.0` to `Engine.solve` evaluates the theoretical roofline ceiling using vendor-published peak Tensor Core throughput and peak HBM bandwidth. Real workloads typically sustain 40–70% of peak (`Engine.solve` defaults to `efficiency=0.5` when `efficiency` is omitted).
+- **Peak vs. sustained specs:** Passing `efficiency=1.0` to `Engine.solve` evaluates the theoretical roofline ceiling using vendor-published peak Tensor Core throughput and peak HBM bandwidth. Real workloads sustain less. `Engine.solve` defaults to `efficiency=0.5` when `efficiency` is omitted. That default is a placeholder and not a measurement, and it sits above every published value quoted in the caveat above.
 - **Units:** `Q_` creates physical quantities with units (e.g., `Q_("2 TB/s")`). The `~` in format strings like `:~.2f` formats abbreviated unit symbols.
 :::
 
@@ -147,7 +147,7 @@ The `Engine.solve` method applies the roofline model. It calculates which of the
 speed limits the workload hits first and returns latency, throughput, and the bottleneck classification.
 
 ```{python}
-# One line: model + hardware + config → theoretical roofline prediction
+# One line: model + hardware + config → the roofline bound
 profile = Engine.solve(
     model=model,
     hardware=hardware,
@@ -158,8 +158,8 @@ profile = Engine.solve(
 
 info(Bottleneck=profile.bottleneck,
      Arithmetic_Intensity=f"{profile.arithmetic_intensity.to('flop/byte'):~.1f}",
-     Latency=profile.latency.to('ms'),
-     Throughput=f"{profile.throughput.to('1/s').magnitude:.0f} images/sec")
+     Latency_lower_bound=profile.latency.to('ms'),
+     Throughput_upper_bound=f"{profile.throughput.to('1/s').magnitude:.0f} images/sec")
 ```
 
 At batch size 1, ResNet-50 performs `{python} f"{_flops_g:.1f} GFLOP"` and transfers both model weights (`{python} f"{_weight_mb:.1f} MB"` at 2 bytes per parameter) and intermediate residual feature maps, yielding an arithmetic intensity of `{python} f"{_ai_b1:.1f} FLOP/byte"`. Because `{python} f"{_ai_b1:.1f} FLOP/byte"` sits well below the A100's theoretical ridge point of `{python} f"{_ridge:.1f} FLOP/byte"`, batch-1 inference is **memory-bound**.
@@ -225,8 +225,8 @@ fig, ax = plot_roofline(hardware, workloads=[model])
 ::: {.callout-important}
 ## Key Insight
 
-**The roofline model predicts performance without running a single experiment.**
-The answer is determined by two ratios: the workload's arithmetic intensity and the
+**The roofline model bounds performance before any experiment is run.** It does not replace the experiment.
+The bound is determined by two ratios: the workload's arithmetic intensity and the
 hardware's ridge point. Batch size is the primary knob that moves a workload along the roofline.
 At small batches the workload is memory-bound, and at large batches it is compute-bound. The ridge point is
 the most efficient operating point. Every optimization decision starts with knowing which

@@ -51,6 +51,11 @@ def calc_float_range(exponent_bits: int, fraction_bits: int):
     step below two. Subnormals keep the smallest normal exponent but drop the leading
     one, so the smallest value uses only the last fraction bit.
 
+    Goldberg (1991), "What Every Computer Scientist Should Know About Floating-Point
+    Arithmetic," ACM Computing Surveys 23(1), Sun reprint,
+    https://docs.oracle.com/cd/E19957-01/806-3568/ncg_goldberg.html, section "IEEE Standard,"
+    Table D-1 (bibliography key: goldberg1991).
+
     Examples
     --------
     >>> calc_float_range(3, 2)

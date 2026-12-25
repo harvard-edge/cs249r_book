@@ -165,7 +165,7 @@ INGESTION = Wall(
     resolver_name="DataModel",
     constraint="Storage I/O must supply data at the rate the accelerator consumes it.",
     equation="ρ = BW_demand / BW_supply",
-    sources=["Mohan et al. (2022), Data Bottlenecks"],
+    sources=["Mohan et al. (2021), Data Stalls in DNN Training"],
 )
 
 TRANSFORMATION = Wall(
@@ -238,7 +238,7 @@ COMMUNICATION = Wall(
     equation="T = 2(N-1)/N · M/β + 2(N-1)α",
     sources=[
         "Shoeybi et al. (2019), Megatron-LM",
-        "Patarasuk & Mueller (2009), Ring AllReduce",
+        "Patarasuk & Yuan (2009), Ring AllReduce",
     ],
 )
 

@@ -69,6 +69,15 @@ def calc_ring_allreduce_time(message_bytes, n_gpus, bandwidth_bytes_s, latency_s
     Derivation: Each of the two phases sends M/N bytes in each of N - 1 rounds; sum
     serialization and startup costs.
 
+    Patarasuk and Yuan (2009), "Bandwidth optimal all-reduce algorithms for clusters of
+    workstations," Journal of Parallel and Distributed Computing 69(2):117-124,
+    https://www.cs.fsu.edu/~xyuan/paper/09jpdc.pdf, Section 4.1 and Theorem 1
+    (bibliography key: patarasuk2009). Thakur, Rabenseifner, and Gropp (2005), "Optimization of
+    Collective Communication Operations in MPICH," International Journal of High Performance
+    Computing Applications 19(1):49-66,
+    https://www.cs.umd.edu/class/fall2019/cmsc714/readings/Thakur-MPICH.pdf, Section 4.1, gives
+    the matching ring cost for one phase (bibliography key: thakur2005).
+
     Examples
     --------
     >>> calc_ring_allreduce_time(1024, 1, 1024, 0).m_as("s") == 0
@@ -115,6 +124,11 @@ def ring_allreduce_data_factor_latex(n_gpus_symbol="N"):
     Derivation: ReduceScatter and AllGather each move (N - 1)/N message equivalents per
     rank.
 
+    Patarasuk and Yuan (2009), "Bandwidth optimal all-reduce algorithms for clusters of
+    workstations," Journal of Parallel and Distributed Computing 69(2):117-124,
+    https://www.cs.fsu.edu/~xyuan/paper/09jpdc.pdf, Theorem 1 (bibliography key: patarasuk2009).
+    This function formats that factor and has no equation of its own.
+
     Examples
     --------
     >>> "P" in ring_allreduce_data_factor_latex("P")
@@ -151,6 +165,11 @@ def calc_ring_allreduce_data_factor(n_gpus):
     ----------
     Derivation: Each phase moves N - 1 chunks of size M/N; divide two-phase traffic by
     M.
+
+    Patarasuk and Yuan (2009), "Bandwidth optimal all-reduce algorithms for clusters of
+    workstations," Journal of Parallel and Distributed Computing 69(2):117-124,
+    https://www.cs.fsu.edu/~xyuan/paper/09jpdc.pdf, Theorem 1 and Lemma 5
+    (bibliography key: patarasuk2009).
 
     Examples
     --------
@@ -191,6 +210,11 @@ def calc_ring_collective_data_factor(n_gpus):
     ----------
     Derivation: The rank transfers N - 1 of the N equal message chunks.
 
+    Thakur, Rabenseifner, and Gropp (2005), "Optimization of Collective Communication Operations
+    in MPICH," International Journal of High Performance Computing Applications 19(1):49-66,
+    https://www.cs.umd.edu/class/fall2019/cmsc714/readings/Thakur-MPICH.pdf, Section 4.1, ring
+    allgather (bibliography key: thakur2005).
+
     Examples
     --------
     >>> calc_ring_collective_data_factor(1) == 0
@@ -229,6 +253,11 @@ def calc_ring_allreduce_latency_steps(n_gpus):
     References
     ----------
     Derivation: Add the ReduceScatter and AllGather round counts.
+
+    Patarasuk and Yuan (2009), "Bandwidth optimal all-reduce algorithms for clusters of
+    workstations," Journal of Parallel and Distributed Computing 69(2):117-124,
+    https://www.cs.fsu.edu/~xyuan/paper/09jpdc.pdf, Section 4.1
+    (bibliography key: patarasuk2009).
 
     Examples
     --------
@@ -364,6 +393,13 @@ def calc_alpha_beta_crossover(alpha_s, bandwidth_bytes_s):
     ----------
     Derivation: Solve alpha = M/B for M in the point-to-point alpha-beta model.
 
+    The point-to-point cost model is published: Thakur, Rabenseifner, and Gropp (2005),
+    "Optimization of Collective Communication Operations in MPICH," International Journal of
+    High Performance Computing Applications 19(1):49-66,
+    https://www.cs.umd.edu/class/fall2019/cmsc714/readings/Thakur-MPICH.pdf, Section 3
+    (bibliography key: thakur2005). Setting the startup term equal to the transfer term and
+    solving for the message size is this package's step.
+
     Examples
     --------
     >>> m = calc_alpha_beta_crossover(Q_("1 us"), Q_("1 GB/s"))
@@ -412,6 +448,11 @@ def calc_point_to_point_time(message_bytes, alpha_s, bandwidth_bytes_s):
     ----------
     Derivation: Serialization takes bytes divided by bytes per second; add the fixed
     startup delay.
+
+    Thakur, Rabenseifner, and Gropp (2005), "Optimization of Collective Communication Operations
+    in MPICH," International Journal of High Performance Computing Applications 19(1):49-66,
+    https://www.cs.umd.edu/class/fall2019/cmsc714/readings/Thakur-MPICH.pdf, Section 3, with the
+    per-byte time equal to 1/B (bibliography key: thakur2005).
 
     Examples
     --------
@@ -828,6 +869,12 @@ def calc_tree_allreduce_time(message_bytes, n_gpus, bandwidth_bytes_s, latency_s
     Derivation: A reduction and a broadcast each traverse ceil(log2 N) levels, paying
     startup and full-message transfer at every level.
 
+    Thakur, Rabenseifner, and Gropp (2005), "Optimization of Collective Communication Operations
+    in MPICH," International Journal of High Performance Computing Applications 19(1):49-66,
+    https://www.cs.umd.edu/class/fall2019/cmsc714/readings/Thakur-MPICH.pdf, Section 4.2
+    (binomial-tree broadcast) and Section 4.5 (reduce) (bibliography key: thakur2005). This
+    function adds the two and drops the reduction compute term.
+
     Examples
     --------
     >>> calc_tree_allreduce_time(1024, 1, 1024, 0).m_as("s") == 0
@@ -885,18 +932,26 @@ def calc_double_binary_tree_allreduce_time(
     -----
     Equation: T = f_latency 2 log2(N) alpha + f_bandwidth 2(N - 1) M/(N B).
 
-    Assumptions: Logarithmic startup and near-ring traffic volume; the factors are
-    modeling assumptions, not measurements.
+    Assumptions: Logarithmic startup and near-ring traffic volume. The functional form and the
+    default factors 1.2 and 1.05 are this package's assumptions. They have no published source
+    and are not measurements.
 
     Excludes: Exact NCCL scheduling, reduction compute, and topology-specific routing.
 
     The startup term uses fractional log2(N), unlike the discrete level count in
     calc_tree_allreduce_time. Defaults do not establish implementation accuracy.
 
+    This is a modeling choice of this package, not a published result.
+
     References
     ----------
     Derivation: Combine a smooth logarithmic startup term with the ring-optimal traffic
     term; the user-supplied factors perturb these idealized costs.
+
+    The double binary tree algorithm, not this cost formula, is described in Jeaugey (2019),
+    "Massively Scale Your Deep Learning Training with NCCL 2.4," NVIDIA developer blog,
+    https://developer.nvidia.com/blog/massively-scale-deep-learning-training-nccl-2-4/
+    (bibliography key: jeaugey2019nccl). The post gives no cost formula and no overhead factors.
 
     Examples
     --------
@@ -952,17 +1007,31 @@ def calc_ring_tree_crossover_size(n_gpus, alpha_s, bandwidth_bytes_s):
     -----
     Equation: M_est = N alpha B / log2(N).
 
-    Assumptions: Large N; this is an approximation to the crossover of the ring and
-    full-message tree models.
+    Assumptions: Large N; this is an approximation to the crossover of the ring and full-message
+    tree models, not their exact intersection. Against the exact crossover of
+    ``calc_ring_allreduce_time`` and ``calc_tree_allreduce_time``, the estimate is 2.5 times too
+    large at N = 4, 42 percent too large at N = 8, and 8 to 9 percent too small at N = 1,024 and
+    N = 4,096.
 
-    Excludes: Exact crossover solving. When the ring and tree pay for the same number
-    of rounds, the ring sends fewer bytes and no positive crossover exists.
+    Excludes: Exact crossover solving. When the ring and tree pay for the same number of rounds,
+    the ring sends fewer bytes and no positive crossover exists. This happens at N = 2 and
+    N = 3, where the function still returns a positive size.
 
     References
     ----------
     Derivation: For the exact intersection, the coefficient is ((N - 1) - ceil(log2
     N))/(ceil(log2 N) - (N - 1)/N). Replacing its leading terms by N/log2(N) yields
     this estimate.
+
+    The two cost models are published: the ring in Patarasuk and Yuan (2009), "Bandwidth optimal
+    all-reduce algorithms for clusters of workstations," Journal of Parallel and Distributed
+    Computing 69(2):117-124, https://www.cs.fsu.edu/~xyuan/paper/09jpdc.pdf, Section 4.1 and
+    Theorem 1 (bibliography key: patarasuk2009), and the tree in Thakur, Rabenseifner, and Gropp
+    (2005), "Optimization of Collective Communication Operations in MPICH," International
+    Journal of High Performance Computing Applications 19(1):49-66,
+    https://www.cs.umd.edu/class/fall2019/cmsc714/readings/Thakur-MPICH.pdf, Sections 4.2 and
+    4.5 (bibliography key: thakur2005). Equating them and replacing the exact coefficient by the
+    shortcut N/log2(N) is this package's step; no published source states the shortcut.
 
     Examples
     --------
@@ -1017,6 +1086,12 @@ def calc_all_to_all_time(message_bytes, n_gpus, bandwidth_bytes_s, latency_s):
     References
     ----------
     Derivation: Each rank sends N - 1 chunks of size M/N in sequential exchange rounds.
+
+    Thakur, Rabenseifner, and Gropp (2005), "Optimization of Collective Communication Operations
+    in MPICH," International Journal of High Performance Computing Applications 19(1):49-66,
+    https://www.cs.umd.edu/class/fall2019/cmsc714/readings/Thakur-MPICH.pdf, Section 4.3,
+    pairwise exchange for long messages (bibliography key: thakur2005). The paper's message size
+    is the data actually sent; here one of the N chunks stays local.
 
     Examples
     --------
@@ -1088,10 +1163,19 @@ def calc_hierarchical_allreduce_time(
     aggregate-capacity treatment; this independent-NIC model understates that
     contention.
 
+    The default startup latencies of 500 ns within a node and 5 us between nodes are this
+    package's assumptions; they have no published source.
+
     References
     ----------
     Derivation: Each local ring phase moves (g - 1)/g of M. Each GPU then reduces its
     M/g shard across nodes before local gathering.
+
+    Cho, Finkler, Kung, and Hunter (2019), "BlueConnect: Decomposing All-Reduce for Deep
+    Learning on Heterogeneous Network Hierarchy," SysML 2019,
+    https://mlsys.org/Conferences/2019/doc/2019/130.pdf, Section 2, Eq. (1), and Section 3,
+    Eq. (9) (bibliography key: cho2019blueconnect). This function is the two-level case with a
+    ring at each level and a separate startup latency per level.
 
     Examples
     --------

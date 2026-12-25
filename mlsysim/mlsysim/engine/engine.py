@@ -7,6 +7,7 @@ do not fit. Use Engine.sweep to compare inference batches, devices, and formats.
 """
 
 import math
+import warnings
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field, field_serializer, field_validator
 from typing import Optional, List
@@ -44,6 +45,18 @@ _NO_ACTIVATION_ESTIMATE = (
 )
 
 
+def _saved_feature_map_bytes(model, bytes_per_value, batch_size):
+    """Feature maps a training step keeps for the backward pass, or None when the model lists none.
+
+    Backpropagation needs every layer's output from the forward pass, so one
+    copy of the feature maps stays resident for each sample in the batch.
+    """
+    feature_maps = getattr(model, "feature_map_elements", None)
+    if feature_maps is None:
+        return None
+    return feature_maps.m_as("count") * bytes_per_value.m_as("byte") * batch_size * ureg.byte
+
+
 def _weight_count(model, weight_bytes, bytes_per_param):
     """Trainable values in a model. A recommender declares its table entries, not parameters."""
     for declared in (model.parameters, model.embedding_entries):
@@ -76,6 +89,15 @@ def _fallback_training_state(weight_bytes, weight_count, *, is_lora, zero_stage,
 def _training_work_per_sample(model, reference_ops, seq_len, include_attention_flops):
     """Forward FLOPs and tokens per complete training sample, before partitioning."""
     if isinstance(model, TransformerWorkload):
+        limit = getattr(model, "context_length", None)
+        if limit and seq_len > limit:
+            # The default of 2,048 tokens is sixteen times a 128-token BERT
+            # sample, so a silent default would misprice short-context models.
+            warnings.warn(
+                f"seq_len ({seq_len}) exceeds the {limit}-token context of {model.name}. "
+                "Training work scales with seq_len, so pass the sequence length you train on.",
+                stacklevel=3,
+            )
         work = model.training_forward_ops(
             seq_len, reference_ops=reference_ops, include_attention_flops=include_attention_flops
         )
@@ -118,8 +140,8 @@ class PerformanceProfile(BaseModel):
     The magnitude is NaN when device power is unavailable."""
     memory_footprint: Quantity
     """Resident bytes on one accelerator. Inference counts weights. Training uses the workload’s
-    training_memory method when available. The fallback omits saved activations, so a larger
-    batch can appear to fit even when those activations would fill the device."""
+    training_memory method when available. An image model adds one copy of its feature maps per
+    sample. A model with neither has no estimate for saved activations, and its trace says so."""
     peak_flops_actual: Quantity
     """Compute ceiling in FLOP/s after applying the selected precision and assumed efficiency."""
     peak_bw_actual: Quantity
@@ -337,8 +359,10 @@ class Engine:
             Count one forward pass and approximate backpropagation as two more,
             one for input gradients and one for weight gradients. Enable recomputation
             to rebuild discarded activations with another forward pass.
-            Models other than Transformers have no estimate for saved activations, so
-            their footprint is training state alone and the trace says so.
+            An image model keeps one copy of its feature maps per sample for the
+            backward pass, with or without recomputation. A model that lists neither
+            a training memory method nor feature maps has no estimate for saved
+            activations, so its footprint is training state alone and the trace says so.
         activation_bytes_per_sample : Quantity, optional
             Explicit per-sample forward activation read+write bytes, overriding
             ``model.activation_traffic_bytes``. Scaled by pass count in training.
@@ -483,6 +507,10 @@ class Engine:
                     is_lora=is_lora, zero_stage=zero_stage, dp_size=dp_size,
                 )
                 memory_footprint = frozen_bytes + mutable_bytes
+                saved_activations = _saved_feature_map_bytes(model, bpp, batch_size)
+                if saved_activations is not None:
+                    mutable_bytes = mutable_bytes + saved_activations
+                    memory_footprint = memory_footprint + saved_activations
         else:
             ops_multiplier = 1
             base_ops = graph.total_ops
@@ -502,7 +530,10 @@ class Engine:
         offload_spill = None
         offload_bw = None
         constraint_trace = []
-        if is_training and not hasattr(model, "training_memory"):
+        counts_activations = hasattr(model, "training_memory") or (
+            _saved_feature_map_bytes(model, bpp, batch_size) is not None
+        )
+        if is_training and not counts_activations:
             constraint_trace.append(_NO_ACTIVATION_ESTIMATE)
         if is_training and holds_model_in_flash and is_lora:
             # Frozen weights can stay in flash. Spare flash cannot hold the
@@ -538,6 +569,8 @@ class Engine:
         else:
             feasible = footprint_bytes <= capacity_bytes
             verdict, relation = ("Passed", "<=") if feasible else ("FAILED", ">")
+            if feasible and is_training and not counts_activations:
+                verdict = "Passed for training state only"
             constraint_trace.append(
                 f"Memory Wall: {verdict}. Required {memory_footprint.to('GB'):~P} {relation} "
                 f"Available {available_capacity.to('GB'):~P} on {hardware.name}."

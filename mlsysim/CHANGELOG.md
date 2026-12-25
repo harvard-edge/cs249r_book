@@ -63,6 +63,14 @@ each change that can alter a number.
   DGX Spark 140 W (GB10 chip TDP); STM32F4 capacity is its 1 MiB flash;
   iPhone 15 Pro battery 12.7 Wh. Pixel 8 and Snapdragon 8 Gen 3 NPU rates are
   marked as estimates.
+- Corrected against opened sources in the release audit: `Hardware.Tech.Memory.DDR4_3200`
+  is one 64-bit channel at 25.6 GB/s (was 51.2, two channels); RoboTaxi storage
+  is 256 GB (was 256 GiB); B300 lists NVLink 5.0 at 1,800 GB/s bidirectional.
+- AlexNet `feature_map_elements` is 932,264, from the channel widths of the
+  cited paper (was 733,032, the TorchVision variant). AlexNet estimates limited
+  by memory traffic rise by up to 26%.
+- GPT-2 Small records its 1,024-token context and cites the OpenAI release
+  report for 124M parameters.
 - Added the A100 80 GB PCIe card, per-stack HBM1, HBM3E, and HBM4 interfaces,
   TensorCores per TPU v4 chip, compute dies per B200, and the DGX H100 height
   in rack units.
@@ -336,6 +344,22 @@ These corrections change results.
   the tests run the Python blocks and `mlsysim` commands that the documentation prints.
 - `examples/03_heterogeneous_cluster` is now `03_multi_node_cluster`, which is what it models.
 - The CLI reference and engineer guide examples run as written.
+
+### Breaking Changes
+
+- `Scenarios.ResNet50Fp32AdamBatch512` is replaced by
+  `Scenarios.ResNet50Fp32AdamBatch1024`. Code that names the old scenario raises
+  `AttributeError`.
+- `Engine.solve` and `DistributedModel` now count the feature maps an image model
+  keeps for the backward pass. Training memory rises by the batch size times the
+  model's `feature_map_elements` times the bytes per value, and a batch that
+  0.3.3 reported as feasible can now fail the memory check. ResNet-50 in FP16 at
+  batch 1,024 needs about 23.9 GB, so it no longer fits a 16 GiB T4.
+- `DistributedModel` reduces `microbatch_count` to the replica's local batch,
+  with a warning. A slot with no sample did no work, yet it shortened the
+  modeled pipeline step.
+- Training estimates warn when `seq_len` exceeds the model's context. The
+  default of 2,048 tokens is above the context of BERT-Base.
 
 ### Deprecations
 

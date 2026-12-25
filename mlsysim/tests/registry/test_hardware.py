@@ -102,7 +102,8 @@ def test_memory_tech_bandwidth_tiers():
     """Memory-interface bandwidth tiers live in Hardware.Tech.Memory."""
     from mlsysim.core.units import GB, second
 
-    assert Hardware.Tech.Memory.DDR4_3200.bandwidth.m_as(GB / second) == pytest.approx(51.2)
+    # One 64-bit channel moves 8 bytes per transfer at 3,200 million transfers a second.
+    assert Hardware.Tech.Memory.DDR4_3200.bandwidth.m_as(GB / second) == pytest.approx(3200e6 * 8 / 1e9)
     assert Hardware.Tech.Memory.HBM2.bandwidth.m_as(GB / second) == pytest.approx(900)
     assert Hardware.Tech.Memory.HBM3.bandwidth.m_as(GB / second) == pytest.approx(1600)
     assert Hardware.Tech.Memory.GDDR6X.bandwidth.m_as(GB / second) == pytest.approx(760)

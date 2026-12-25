@@ -62,6 +62,10 @@ def calc_copper_resistance_factor(temperature, alpha, reference_temperature):
     Derivation: first-order expansion of resistivity about the reference
     temperature, with alpha = (1/R_0) dR/dT at that temperature.
 
+    OpenStax (2016), "University Physics Volume 2," Sec. 9.3 "Resistivity and
+    Resistance," Eq. 9.10; Table 9.1 lists the coefficient for copper.
+    https://openstax.org/books/university-physics-volume-2/pages/9-3-resistivity-and-resistance
+
     Examples
     --------
     >>> calc_copper_resistance_factor(300 * ureg.K, 0.004 / ureg.K, 300 * ureg.K)
@@ -151,7 +155,13 @@ def calc_first_order_time_to_temperature(start, target, asymptote, time_constant
     References
     ----------
     Derivation: rearrange the exponential solution of
-    :func:`calc_first_order_temperature` and take its natural logarithm.
+    :func:`calc_first_order_temperature` and take its natural logarithm. This
+    function combines the first-order response of a lumped-capacitance body
+    (Newton's law of cooling) with that inversion; the combination is this package's.
+
+    Wikipedia, "Newton's law of cooling," section "First-order transient response
+    of lumped-capacitance objects."
+    https://en.wikipedia.org/wiki/Newton%27s_law_of_cooling
 
     Examples
     --------
@@ -264,7 +274,15 @@ def calc_voltage_limited_speed(torque, torque_constant, terminal_resistance, sup
     [V - (sqrt(3)/2) R_TT torque/K_t] / K_e,LL.
     Assumptions: amplitude-invariant sinusoidal phase current and a constant motor
     resistance; no-load speed supplies the line-to-line back-EMF coefficient.
+    The factor sqrt(3)/2 is this package's assumption, not a published form. It
+    takes a star-connected phase resistance of R_TT/2 and a line-to-line peak of
+    sqrt(3) times the phase peak. The result depends on whether the supplied torque
+    constant is per peak phase ampere, per RMS ampere, or per DC ampere.
+    ``mlsysim.physics.drivetrain.calc_drive_voltage_headroom`` uses the six-step
+    form V = e + I R instead, so for the same resistance and current the two
+    resistive drops differ by the factor sqrt(3)/2, about 0.866.
     Excludes: inductive transients, inverter modulation limits, and saturation.
+    The inductive drop omega L i lowers the true speed limit and is ignored.
     A negative result indicates an infeasible requested operating point; it is
     not clipped into a feasible motor speed.
 
@@ -272,7 +290,13 @@ def calc_voltage_limited_speed(torque, torque_constant, terminal_resistance, sup
     ----------
     Derivation: substitute phase current i = torque/K_t into the steady motor
     terminal balance V = K_e,LL omega + (sqrt(3)/2) R_TT i. The current convention
-    must match the supplied torque constant.
+    must match the supplied torque constant. This function combines the DC motor
+    terminal equation and speed-torque line of the source with a three-phase
+    conversion factor of sqrt(3)/2; the combination and the factor are this package's.
+
+    Lynch and Park (2017), "Modern Robotics: Mechanics, Planning, and Control,"
+    Sec. 8.9.1 "DC Motors and Gearing," Eq. (8.102) and the speed-torque line.
+    https://hades.mech.northwestern.edu/images/7/7f/MR.pdf (bibliography key: lynch2017modern).
 
     Examples
     --------
@@ -396,6 +420,12 @@ def calc_contact_force_rate(stiffness, approach_velocity):
     References
     ----------
     Derivation: differentiate F = k x with constant stiffness and dx/dt = v.
+    This function combines the Hooke's-law spring force of the source with a
+    time derivative at constant speed; the combination is this package's.
+
+    OpenStax (2016), "University Physics Volume 1," Sec. 8.1 "Potential Energy of a
+    System" (spring force; potential energy Eq. 8.7).
+    https://openstax.org/books/university-physics-volume-1/pages/8-1-potential-energy-of-a-system
 
     Examples
     --------

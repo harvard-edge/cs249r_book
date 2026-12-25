@@ -196,7 +196,8 @@ def calc_preference_pair(
     ----------
     Rafailov et al. (2023), "Direct Preference Optimization: Your Language
     Model is Secretly a Reward Model."
-    https://arxiv.org/abs/2305.18290 (bibliography key: rafailov2023dpo).
+    https://arxiv.org/abs/2305.18290, Section 4, Eq. (7) and the gradient shown after it
+    (bibliography key: rafailov2023dpo).
 
     Examples
     --------
