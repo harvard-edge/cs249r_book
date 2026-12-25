@@ -66,7 +66,7 @@ export const readerMarkup = `
   <details class="reader-preferences">
     <summary>Learning preferences</summary>
     <div class="reader-preferences-fields">
-      <label>Explanation level<select class="reader-level"><option value="beginner">Beginner — define the essentials</option><option value="intermediate">Intermediate — connect concepts</option><option value="advanced">Advanced — examine trade-offs</option></select></label>
+      <label>Explanation level<select class="reader-level"><option value="beginner">Beginner — define the essentials</option><option value="intermediate" selected>Intermediate — connect concepts</option><option value="advanced">Advanced — examine trade-offs</option></select></label>
       <label>What do you already know? <span>(optional)</span><textarea class="reader-background" rows="1" maxlength="1200" placeholder="For example: I know Python; hardware is new to me."></textarea></label>
       <label>How should explanations help you? <span>(optional)</span><textarea class="reader-teaching" rows="1" maxlength="800" placeholder="For example: Define symbols and use everyday analogies."></textarea></label>
       <fieldset class="reader-clip-prefs">
