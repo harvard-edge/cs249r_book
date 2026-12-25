@@ -14,6 +14,9 @@
     if (!W || !H) throw new Error('Dual-channel STO interlock SVG viewBox required');
 
     root.classList.add('mlsys-original-v4-real-estop');
+    if (!svg.getAttribute('font-family')) {
+      svg.setAttribute('font-family', 'Helvetica Neue, Helvetica, Arial, sans-serif');
+    }
     svg.setAttribute('role', 'img');
     svg.setAttribute(
       'aria-label',
@@ -278,22 +281,22 @@
       const brakeClamped = !coilsOn;
 
       // Redraw S1 & S2 blades and restore vertical dashed mechanical linkage at x=92:
-      drawSwitchBlade(78, 112, 106, sClosed, '#ffffff', sClosed ? '#15803d' : '#A51C30');
-      drawSwitchBlade(78, 232, 106, sClosed, '#ffffff', sClosed ? '#15803d' : '#A51C30');
+      drawSwitchBlade(78, 112, 106, sClosed, '#ffffff', sClosed ? '#059669' : '#DC2626');
+      drawSwitchBlade(78, 232, 106, sClosed, '#ffffff', sClosed ? '#059669' : '#DC2626');
       circuitLayer.append(
-        mk('line', { x1: 92, y1: 68, x2: 92, y2: 106, stroke: '#64748b', 'stroke-width': 1.1, 'stroke-dasharray': '3,3' }),
-        mk('line', { x1: 92, y1: 118, x2: 92, y2: 226, stroke: '#64748b', 'stroke-width': 1.1, 'stroke-dasharray': '3,3' })
+        mk('line', { x1: 92, y1: 68, x2: 92, y2: 106, stroke: '#475569', 'stroke-width': 1.1, 'stroke-dasharray': '3,3' }),
+        mk('line', { x1: 92, y1: 118, x2: 92, y2: 226, stroke: '#475569', 'stroke-width': 1.1, 'stroke-dasharray': '3,3' })
       );
 
       // Redraw K1 & K2 NC EDM and NO enable blades and restore horizontal force-guided dashed linkages + 24 V stubs:
       const k1FaultActive = k1Welded && index >= 3;
-      drawSwitchBlade(242, 116, 270, k1EdmClosed, '#F8FAFC', k1FaultActive ? '#A51C30' : '#007A87');
-      drawSwitchBlade(284, 114, 310, k1NoClosed, '#F8FAFC', k1FaultActive ? '#A51C30' : k1NoClosed ? '#15803d' : '#334155');
+      drawSwitchBlade(242, 116, 270, k1EdmClosed, '#F8FAFC', k1FaultActive ? '#DC2626' : '#007A87');
+      drawSwitchBlade(284, 114, 310, k1NoClosed, '#F8FAFC', k1FaultActive ? '#DC2626' : k1NoClosed ? '#059669' : '#334155');
       drawSwitchBlade(242, 236, 270, k2EdmClosed, '#F8FAFC', '#007A87');
-      drawSwitchBlade(284, 234, 310, k2NoClosed, '#F8FAFC', k2NoClosed ? '#15803d' : '#334155');
+      drawSwitchBlade(284, 234, 310, k2NoClosed, '#F8FAFC', k2NoClosed ? '#059669' : '#334155');
       circuitLayer.append(
-        mk('line', { x1: 215, y1: 106, x2: 298, y2: 106, stroke: '#64748b', 'stroke-width': 1, 'stroke-dasharray': '3,3' }),
-        mk('line', { x1: 215, y1: 226, x2: 298, y2: 226, stroke: '#64748b', 'stroke-width': 1, 'stroke-dasharray': '3,3' }),
+        mk('line', { x1: 215, y1: 106, x2: 298, y2: 106, stroke: '#475569', 'stroke-width': 1, 'stroke-dasharray': '3,3' }),
+        mk('line', { x1: 215, y1: 226, x2: 298, y2: 226, stroke: '#475569', 'stroke-width': 1, 'stroke-dasharray': '3,3' }),
         mk('line', { x1: 284, y1: 116.5, x2: 284, y2: 127, stroke: '#334155', 'stroke-width': 1.2 }),
         mk('line', { x1: 284, y1: 236.5, x2: 284, y2: 247, stroke: '#334155', 'stroke-width': 1.2 })
       );
@@ -311,13 +314,13 @@
         if (sto1Short && !k1NoClosed) {
           // Downstream 24 V cross-wire short entering STO1 enable wire at x=344 (open K1 NO at x=310 stays unpowered!):
           circuitLayer.append(
-            mk('path', { d: 'M344,95 V114 H450', fill: 'none', stroke: '#dc2626', 'stroke-width': 2.4 }),
-            mk('path', { d: 'M448,110.5 L455,114 L448,117.5 z', fill: '#dc2626' }),
-            mk('rect', { x: 334, y: 78, width: 62, height: 16, rx: 3, fill: '#fdf0f2', stroke: '#dc2626', 'stroke-width': 1.2 }),
-            mk('text', { x: 365, y: 89, 'text-anchor': 'middle', 'font-size': '8.2', 'font-weight': '700', fill: '#991b1b' }, '24 V short')
+            mk('path', { d: 'M344,95 V114 H450', fill: 'none', stroke: '#DC2626', 'stroke-width': 2.4 }),
+            mk('path', { d: 'M448,110.5 L455,114 L448,117.5 z', fill: '#DC2626' }),
+            mk('rect', { x: 334, y: 78, width: 62, height: 16, rx: 3, fill: '#FEE2E2', stroke: '#DC2626', 'stroke-width': 1.2 }),
+            mk('text', { x: 365, y: 89, 'text-anchor': 'middle', 'font-size': '8.2', 'font-weight': '700', fill: '#991B1B' }, '24 V short')
           );
         } else {
-          const c1 = k1FaultActive ? '#dc2626' : '#16a34a';
+          const c1 = k1FaultActive ? '#DC2626' : '#16A34A';
           circuitLayer.append(
             mk('line', { x1: 312.5, y1: 114, x2: 450, y2: 114, stroke: c1, 'stroke-width': 2.4 }),
             mk('path', { d: 'M448,110.5 L455,114 L448,117.5 z', fill: c1 })
@@ -326,13 +329,13 @@
       }
       if (sto2High) {
         circuitLayer.append(
-          mk('line', { x1: 312.5, y1: 234, x2: 450, y2: 234, stroke: '#16a34a', 'stroke-width': 2.4 }),
-          mk('path', { d: 'M448,230.5 L455,234 L448,237.5 z', fill: '#16a34a' })
+          mk('line', { x1: 312.5, y1: 234, x2: 450, y2: 234, stroke: '#16A34A', 'stroke-width': 2.4 }),
+          mk('path', { d: 'M448,230.5 L455,234 L448,237.5 z', fill: '#16A34A' })
         );
       }
 
       if (index === 0 || index === 1 || index === 5) {
-        const edmColor = edmSeriesOk && !(index === 5 && sto1Short) ? '#007A87' : '#A51C30';
+        const edmColor = edmSeriesOk && !(index === 5 && sto1Short) ? '#007A87' : '#DC2626';
         circuitLayer.append(
           mk('path', {
             d: 'M256,150 V198 M256,270 V290 H206',
@@ -356,24 +359,24 @@
 
       if (torqueEnabled) {
         circuitLayer.append(
-          mk('rect', { x: 592, y: 144, width: 72, height: 22, rx: 3, fill: '#dcfce7', stroke: '#15803d', 'stroke-width': 1.5 }),
-          mk('text', { x: 628, y: 159, 'text-anchor': 'middle', 'font-size': '9.5', 'font-weight': '700', fill: '#14532d' }, 'τ ENABLED'),
-          mk('line', { x1: 628, y1: 166, x2: 628, y2: 181, stroke: '#15803d', 'stroke-width': 2.2 }),
-          mk('circle', { cx: 628, cy: 203, r: 19, fill: 'none', stroke: '#15803d', 'stroke-width': 2.4 }),
-          mk('rect', { x: 564, y: 324, width: 96, height: 32, fill: 'none', stroke: '#15803d', 'stroke-width': 1.8, 'stroke-dasharray': '4,2' })
+          mk('rect', { x: 592, y: 144, width: 72, height: 22, rx: 3, fill: '#DCFCE7', stroke: '#059669', 'stroke-width': 1.5 }),
+          mk('text', { x: 628, y: 159, 'text-anchor': 'middle', 'font-size': '9.5', 'font-weight': '700', fill: '#047857' }, 'τ ENABLED'),
+          mk('line', { x1: 628, y1: 166, x2: 628, y2: 181, stroke: '#059669', 'stroke-width': 2.2 }),
+          mk('circle', { cx: 628, cy: 203, r: 19, fill: 'none', stroke: '#059669', 'stroke-width': 2.4 }),
+          mk('rect', { x: 564, y: 324, width: 96, height: 32, rx: 0, fill: 'none', stroke: '#059669', 'stroke-width': 1.8, 'stroke-dasharray': '4,2' })
         );
       } else if (index === 1) {
         circuitLayer.append(
-          mk('rect', { x: 588, y: 144, width: 80, height: 22, rx: 3, fill: '#e0f2fe', stroke: '#0284c7', 'stroke-width': 1.5 }),
-          mk('text', { x: 628, y: 158.5, 'text-anchor': 'middle', 'font-size': '8.8', 'font-weight': '700', fill: '#0c4a6e' }, 'STO = 24 V OK')
+          mk('rect', { x: 588, y: 144, width: 80, height: 22, rx: 3, fill: '#F0FDFA', stroke: '#007A87', 'stroke-width': 1.5 }),
+          mk('text', { x: 628, y: 158.5, 'text-anchor': 'middle', 'font-size': '8.8', 'font-weight': '700', fill: '#0F766E' }, 'STO = 24 V OK')
         );
       } else {
         circuitLayer.append(
-          mk('rect', { x: 594, y: 145, width: 68, height: 20, rx: 3, fill: 'none', stroke: '#A51C30', 'stroke-width': 2.2 })
+          mk('rect', { x: 594, y: 145, width: 68, height: 20, rx: 3, fill: 'none', stroke: '#DC2626', 'stroke-width': 2.2 })
         );
         if (brakeClamped) {
           circuitLayer.append(
-            mk('rect', { x: 564, y: 324, width: 96, height: 32, fill: 'none', stroke: '#007A87', 'stroke-width': 2.2 })
+            mk('rect', { x: 564, y: 324, width: 96, height: 32, rx: 0, fill: 'none', stroke: '#007A87', 'stroke-width': 2.2 })
           );
         }
       }
@@ -395,7 +398,7 @@
                     ? 'S1 & S2 open → STO = 0 V → τ = 0'
                     : `Series EDM closed · reset permitted${armedCue}`;
       const pillTone =
-        activeFault || estopPressed ? '#A51C30' : torqueEnabled ? '#15803d' : '#007A87';
+        activeFault || estopPressed ? '#DC2626' : torqueEnabled ? '#059669' : '#007A87';
 
       pillLayer.append(
         mk('rect', {
@@ -403,7 +406,7 @@
           y: '24',
           width: '228',
           height: '24',
-          rx: '5',
+          rx: '3',
           fill: '#ffffff',
           stroke: pillTone,
           'stroke-width': '1.6'

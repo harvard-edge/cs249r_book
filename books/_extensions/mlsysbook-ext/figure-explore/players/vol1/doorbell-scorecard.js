@@ -14,6 +14,9 @@
     if (!W || !H) throw new Error('Original doorbell scorecard viewBox required');
 
     root.classList.add('mlsys-original-v1-doorbell-scorecard');
+    if (!svg.getAttribute('font-family')) {
+      svg.setAttribute('font-family', 'Helvetica Neue, Helvetica, Arial, sans-serif');
+    }
     svg.setAttribute('role', 'img');
     svg.setAttribute(
       'aria-label',
@@ -40,10 +43,8 @@
     const yPlotBot = H * (689 / 820);
     const yLatTop = H * (129 / 820);
     const yLatBot = H * (248 / 820);
-    const yLatMid = 0.5 * (yLatTop + yLatBot);
     const yFlashTop = H * (465 / 820);
     const yFlashBot = H * (584 / 820);
-    const yFlashMid = 0.5 * (yFlashTop + yFlashBot);
 
     const focusGuard = mk('path', {
       d: `M${(W * 0.08).toFixed(1)},${(H * 0.08).toFixed(1)}h${(W * 0.84).toFixed(1)}v${(H * 0.84).toFixed(1)}h-${(W * 0.84).toFixed(1)}z`,
@@ -54,35 +55,10 @@
     const dynamicLayer = mk('g', { class: 'v1-db-layer' });
     overlay.append(focusGuard, dynamicLayer);
 
-    // Exact mlsysim Scenarios.SmartDoorbell & SmartDoorbellResponsiveChime values:
-    // Weight size = 0.50 MB, ESP32-S3 Flash = 4.194304 MB (4 MiB) -> 11.92% (11.9%).
-    // Workload = 25 MFLOPs, FP32 rate = 0.25 GFLOP/s -> 100.0 ms compute + 1.0 ms overhead = 101.0 ms.
-    // Canonical SLA = 200 ms -> 50.5% (0.505, PASS). Tightened SLA = 50 ms -> 202.0% (2.020, FAIL).
     const FLASH_UTIL = 0.5 / 4.194304;
     const LATENCY_MS = 101.0;
 
-    let slaOverride = null;
-    const viewControls = (() => {
-      const wrap = document.createElement('label');
-      wrap.className = 'v1-db-sla';
-      wrap.textContent = 'Latency deadline ';
-      const sel = document.createElement('select');
-      sel.setAttribute('aria-label', 'Latency deadline');
-      sel.append(
-        new Option('Follow step sequence', 'step'),
-        new Option('Canonical 200 ms SLA (50.5% PASS)', '200'),
-        new Option('Exact 101 ms saturation (100.0% PASS)', '101'),
-        new Option('Tightened 50 ms chime (202.0% FAIL)', '50')
-      );
-      sel.addEventListener('change', () => {
-        slaOverride = sel.value === 'step' ? null : Number(sel.value);
-        paint(currentStep, currentStep, 1);
-      });
-      wrap.append(sel);
-      return wrap;
-    })();
-
-    const steps = [
+    const DEFAULT_STEPS = [
       {
         label: 'Read the 1.0 demand-over-supply gate',
         description:
@@ -110,6 +86,80 @@
       }
     ];
 
+    function buildOverrideSteps(slaMs) {
+      const utilPct = ((LATENCY_MS / slaMs) * 100).toFixed(1);
+      const pass = LATENCY_MS <= slaMs + 1e-6;
+      const verdict = pass ? 'PASS' : 'FAIL';
+      return [
+        {
+          label: `Pin ${slaMs} ms deadline against 1.0 gate`,
+          description: `Under a pinned ${slaMs} ms latency deadline, resource demand divided by hardware supply reaches ${utilPct}% (${verdict} against the 1.0 saturation gate; canonical 200 ms is 50.5% and 50 ms chime is 202.0%).`
+        },
+        {
+          label: 'Pass Level 1 ESP32-S3 flash at 11.9%',
+          description: `Changing the latency deadline to ${slaMs} ms leaves static flash capacity unchanged at 0.50 MB of 4 MiB (4.19 MB = 11.9%, PASS), decoupling Level 1 storage from Level 2 timing.`
+        },
+        {
+          label: 'Hold Level 2 frame latency at 101.0 ms',
+          description: `One frame still executes 25 MFLOPs at 0.25 GFLOP/s (100.0 ms compute) plus 1.0 ms dispatch overhead = 101.0 ms, consuming ${utilPct}% of the pinned ${slaMs} ms budget.`
+        },
+        {
+          label: `Compare ${slaMs} ms (${utilPct}%) vs. 200 ms`,
+          description:
+            slaMs === 200
+              ? 'Against the canonical 200 ms smart-doorbell deadline, 101.0 ms consumes 50.5% of the budget (49.5% headroom, PASS).'
+              : slaMs === 101
+                ? 'At the exact 101 ms saturation boundary, 101.0 ms consumes 100.0% of the budget (0.0% headroom, PASS) compared with 50.5% at 200 ms.'
+                : 'Compared with 50.5% utilization under the canonical 200 ms deadline, the pinned 50 ms chime reaches 202.0% of supply and crosses 1.0 into FAIL.'
+        },
+        {
+          label: pass ? `Clear ${slaMs} ms budget (${verdict})` : `Breach ${slaMs} ms budget at ${utilPct}% (FAIL)`,
+          description: pass
+            ? `Both Level 1 flash (11.9%) and Level 2 latency (${utilPct}% at ${slaMs} ms) stay at or below 1.0 (PASS), whereas tightening to 50 ms reaches 202.0% and fails.`
+            : 'At 50 ms (202.0% of budget, FAIL vs. 50.5% at 200 ms), returning inside 1.0 requires cutting compute from 100.0 ms to <= 49.0 ms (at least a 2.04× speedup such as INT8 quantization).'
+        }
+      ];
+    }
+
+    const steps = DEFAULT_STEPS.map((s) => ({ ...s }));
+    let slaOverride = null;
+    let currentStep = 0;
+    let player = null;
+
+    function syncSteps() {
+      const src = slaOverride === null ? DEFAULT_STEPS : buildOverrideSteps(slaOverride);
+      for (let i = 0; i < steps.length; i += 1) {
+        steps[i].label = src[i].label;
+        steps[i].description = src[i].description;
+      }
+      const opts = root.querySelectorAll('.mlsys-original-sequence select option');
+      opts.forEach((opt, idx) => {
+        if (steps[idx]) opt.textContent = `${idx + 1} / ${steps.length} · ${steps[idx].label}`;
+      });
+    }
+
+    const viewControls = (() => {
+      const wrap = document.createElement('label');
+      wrap.className = 'v1-db-sla';
+      wrap.textContent = 'Latency deadline ';
+      const sel = document.createElement('select');
+      sel.setAttribute('aria-label', 'Latency deadline');
+      sel.append(
+        new Option('Follow step sequence', 'step'),
+        new Option('200 ms SLA (50.5% PASS)', '200'),
+        new Option('101 ms limit (100.0% PASS)', '101'),
+        new Option('50 ms chime (202.0% FAIL)', '50')
+      );
+      sel.addEventListener('change', () => {
+        slaOverride = sel.value === 'step' ? null : Number(sel.value);
+        syncSteps();
+        if (player) player.go(currentStep);
+        else paint(currentStep, currentStep, 1);
+      });
+      wrap.append(sel);
+      return wrap;
+    })();
+
     const STEP_SLA = [50, 200, 200, 200, 50];
 
     const canvas = document.createElement('div');
@@ -118,12 +168,12 @@
     canvas.setAttribute('aria-label', 'Smart doorbell constraint scorecard with interactive SLA marker.');
     canvas.append(svg);
 
+    const liveStrip = document.createElement('div');
+    liveStrip.className = 'v1-db-strip';
     const statusRow = document.createElement('div');
     statusRow.className = 'v1-db-cards';
     const readout = document.createElement('p');
     readout.className = 'v1-db-readout';
-
-    let currentStep = 0;
 
     function drawPill(x, y, text, stroke, bg, fg) {
       const fs = 24 * uScale;
@@ -136,7 +186,7 @@
           y: (y - h / 2).toFixed(1),
           width: w.toFixed(1),
           height: h.toFixed(1),
-          rx: (8 * uScale).toFixed(1),
+          rx: (6 * uScale).toFixed(1),
           fill: bg,
           stroke,
           'stroke-width': (3 * uScale).toFixed(1)
@@ -147,7 +197,6 @@
             x: (bx + w / 2).toFixed(1),
             y: (y + fs * 0.34).toFixed(1),
             'text-anchor': 'middle',
-            'font-family': 'system-ui, -apple-system, sans-serif',
             'font-size': fs.toFixed(1),
             'font-weight': 700,
             fill: fg
@@ -169,7 +218,7 @@
 
       dynamicLayer.replaceChildren();
 
-      // Saturation gate highlight on Step 0 or when crossing 1.0
+      // Saturation gate highlight on Step 0 or when crossing 1.0 (pure Vol I base contract: BlueLine #006395 / RedLine #CB202D)
       if (currentStep === 0 || !latPass) {
         dynamicLayer.append(
           mk('line', {
@@ -177,14 +226,14 @@
             y1: (yPlotTop + 4 * uScale).toFixed(1),
             x2: X(1.0).toFixed(1),
             y2: (yPlotBot - 4 * uScale).toFixed(1),
-            stroke: currentStep === 0 ? '#007A87' : '#A51C30',
+            stroke: currentStep === 0 && slaOverride === null ? '#006395' : '#CB202D',
             'stroke-width': (5 * uScale).toFixed(1),
             'stroke-dasharray': `${14 * uScale} ${9 * uScale}`
           })
         );
       }
 
-      // Flash bar highlight on Step 1
+      // Flash bar highlight on Step 1 (pure Vol I GreenLine #008F45 / GreenL #D4EFDF)
       if (currentStep === 1) {
         dynamicLayer.append(
           mk('rect', {
@@ -192,9 +241,9 @@
             y: (yFlashTop - 6 * uScale).toFixed(1),
             width: (X(FLASH_UTIL) - x0 + 6 * uScale).toFixed(1),
             height: (yFlashBot - yFlashTop + 12 * uScale).toFixed(1),
-            rx: (6 * uScale).toFixed(1),
+            rx: (4 * uScale).toFixed(1),
             fill: 'none',
-            stroke: '#1A4D3E',
+            stroke: '#008F45',
             'stroke-width': (5 * uScale).toFixed(1)
           })
         );
@@ -202,20 +251,19 @@
           X(0.64),
           yFlashTop - 38 * uScale,
           'Level 1 PASS · 0.50 MB / 4 MiB (11.9%)',
-          '#1A4D3E',
-          '#eaf5f0',
-          '#164235'
+          '#008F45',
+          '#D4EFDF',
+          '#0B532B'
         );
       }
 
       // Live active SLA gauge bar & marker over the Latency track (Steps 2–4 or custom SLA)
       if (currentStep >= 2 || slaOverride !== null) {
         const xEnd = X(Math.min(2.45, util));
-        const barColor = latPass ? '#1A7F5A' : '#A51C30';
-        const pillBg = latPass ? '#eaf5f0' : '#fdf0f2';
-        const pillFg = latPass ? '#164235' : '#8e1628';
+        const barColor = latPass ? '#008F45' : '#CB202D';
+        const pillBg = latPass ? '#D4EFDF' : '#F5D2D5';
+        const pillFg = latPass ? '#0B532B' : '#8B131D';
 
-        // Draw crisp comparative gauge rail along the lower edge / center of the latency bar
         const gaugeH = 34 * uScale;
         dynamicLayer.append(
           mk('rect', {
@@ -223,7 +271,7 @@
             y: (yLatBot + 16 * uScale).toFixed(1),
             width: Math.max(4, xEnd - x0).toFixed(1),
             height: gaugeH.toFixed(1),
-            rx: (6 * uScale).toFixed(1),
+            rx: (4 * uScale).toFixed(1),
             fill: barColor,
             'fill-opacity': '0.9',
             stroke: '#ffffff',
@@ -262,11 +310,17 @@
           X(1.0),
           H * 0.44,
           'Saturation threshold: Demand / Supply = 1.0 (100%)',
-          '#007A87',
-          '#e6f6f8',
-          '#005b66'
+          '#006395',
+          '#D1E6F3',
+          '#003F5F'
         );
       }
+
+      liveStrip.innerHTML = `
+        <span class="is-pass">Flash <strong>11.9% PASS</strong> (0.50 / 4.19 MB)</span>
+        <span>Frame <strong>101.0 ms</strong> (${Math.round(activeSla)} ms SLA)</span>
+        <span class="${latPass ? 'is-pass' : 'is-fail'}">Latency <strong>${(util * 100).toFixed(1)}% ${latPass ? 'PASS' : 'FAIL'}</strong></span>
+      `;
 
       statusRow.innerHTML = `
         <div class="v1-db-card is-pass">
@@ -290,7 +344,7 @@
       root.dataset.verdict = latPass ? 'PASS' : 'FAIL';
     }
 
-    return window.MLSysOriginalPlayer.create({
+    player = window.MLSysOriginalPlayer.create({
       root,
       outer: context.outer,
       layout: 'compact',
@@ -302,7 +356,7 @@
       viewControls,
       steps,
       render(i, { stage, details }) {
-        if (!canvas.isConnected) stage.append(canvas);
+        if (!canvas.isConnected) stage.append(canvas, liveStrip);
         if (details && !statusRow.isConnected) details.append(statusRow, readout);
         paint(i, i, 1);
       },
@@ -311,5 +365,6 @@
         onFrame((p) => paint(from, to, p));
       }
     });
+    return player;
   };
 })();

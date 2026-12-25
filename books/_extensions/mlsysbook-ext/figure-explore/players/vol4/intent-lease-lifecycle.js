@@ -14,6 +14,9 @@
     if (!W || !H) throw new Error('Intent lease lifecycle SVG viewBox required');
 
     root.classList.add('mlsys-original-v4-intent-lease');
+    if (!svg.getAttribute('font-family')) {
+      svg.setAttribute('font-family', 'Helvetica Neue, Helvetica, Arial, sans-serif');
+    }
     svg.setAttribute('role', 'img');
     svg.setAttribute(
       'aria-label',
@@ -29,10 +32,10 @@
 
     const defs = mk('defs');
     for (const [id, col] of [
-      ['v4il-arr-grn', '#1A4D3E'],
-      ['v4il-arr-red', '#A51C30'],
+      ['v4il-arr-grn', '#059669'],
+      ['v4il-arr-red', '#DC2626'],
       ['v4il-arr-tea', '#007A87'],
-      ['v4il-arr-gry', '#4A5568']
+      ['v4il-arr-gry', '#475569']
     ]) {
       const m = mk('marker', {
         id,
@@ -73,15 +76,16 @@
       );
     };
 
+    // Declared Vol IV causal-boundary palette: pending/amber #D97706 (matching Pending box family), deterministic lease #059669, sensory/goal #007A87, revocation/fallback #DC2626, boundary #475569.
     const NODES = {
-      Pending: { x: 20, y: 115, w: 100, h: 36, rx: 4, stroke: '#B87333', fill: 'rgba(184, 115, 51, 0.14)', pt: [113, 122] },
-      Refused: { x: 56, y: 220, w: 28, h: 28, rx: 14, stroke: '#4A5568', fill: 'rgba(74, 85, 104, 0.14)', pt: [70, 234] },
-      Active: { x: 180, y: 115, w: 100, h: 36, rx: 4, stroke: '#1A4D3E', fill: 'rgba(26, 77, 62, 0.15)', pt: [273, 122] },
-      Renewed: { x: 340, y: 115, w: 100, h: 36, rx: 4, stroke: '#1A4D3E', fill: 'rgba(26, 77, 62, 0.15)', pt: [433, 122] },
-      Complete: { x: 540, y: 115, w: 110, h: 36, rx: 4, stroke: '#007A87', fill: 'rgba(0, 122, 135, 0.14)', pt: [643, 122] },
-      Expired: { x: 180, y: 240, w: 100, h: 36, rx: 4, stroke: '#A51C30', fill: 'rgba(165, 28, 48, 0.13)', pt: [273, 247] },
-      Aborted: { x: 340, y: 240, w: 100, h: 36, rx: 4, stroke: '#A51C30', fill: 'rgba(165, 28, 48, 0.13)', pt: [433, 247] },
-      Fallback: { x: 540, y: 240, w: 110, h: 36, rx: 0, stroke: '#A51C30', fill: 'rgba(165, 28, 48, 0.16)', pt: [643, 247] }
+      Pending: { x: 20, y: 115, w: 100, h: 36, rx: 3, stroke: '#D97706', fill: 'rgba(217, 119, 6, 0.14)', pt: [113, 122] },
+      Refused: { cx: 70, cy: 234, r: 15.5, isCircle: true, stroke: '#475569', fill: 'rgba(71, 85, 105, 0.14)', pt: [70, 234] },
+      Active: { x: 180, y: 115, w: 100, h: 36, rx: 3, stroke: '#059669', fill: 'rgba(5, 150, 105, 0.14)', pt: [273, 122] },
+      Renewed: { x: 340, y: 115, w: 100, h: 36, rx: 3, stroke: '#059669', fill: 'rgba(5, 150, 105, 0.14)', pt: [433, 122] },
+      Complete: { x: 540, y: 115, w: 110, h: 36, rx: 3, stroke: '#007A87', fill: 'rgba(0, 122, 135, 0.14)', pt: [643, 122] },
+      Expired: { x: 180, y: 240, w: 100, h: 36, rx: 3, stroke: '#DC2626', fill: 'rgba(220, 38, 38, 0.13)', pt: [273, 247] },
+      Aborted: { x: 340, y: 240, w: 100, h: 36, rx: 3, stroke: '#DC2626', fill: 'rgba(220, 38, 38, 0.13)', pt: [433, 247] },
+      Fallback: { x: 540, y: 240, w: 110, h: 36, rx: 0, stroke: '#DC2626', fill: 'rgba(220, 38, 38, 0.16)', pt: [643, 247] }
     };
 
     // Exact unrounded illustrative fast-loop timestamps (30.0 ms intervals) + mlsysim ConveyorMugIntentLeaseExpiry bounds:
@@ -344,18 +348,31 @@
       hiLayer.replaceChildren();
       pillLayer.replaceChildren();
 
-      hiLayer.append(
-        mk('rect', {
-          x: nd.x - 2.5,
-          y: nd.y - 2.5,
-          width: nd.w + 5,
-          height: nd.h + 5,
-          rx: nd.rx,
-          fill: nd.fill,
-          stroke: nd.stroke,
-          'stroke-width': 2.5
-        })
-      );
+      if (nd.isCircle) {
+        hiLayer.append(
+          mk('circle', {
+            cx: nd.cx,
+            cy: nd.cy,
+            r: nd.r,
+            fill: nd.fill,
+            stroke: nd.stroke,
+            'stroke-width': 2.5
+          })
+        );
+      } else {
+        hiLayer.append(
+          mk('rect', {
+            x: nd.x - 2.5,
+            y: nd.y - 2.5,
+            width: nd.w + 5,
+            height: nd.h + 5,
+            rx: nd.rx,
+            fill: nd.fill,
+            stroke: nd.stroke,
+            'stroke-width': 2.5
+          })
+        );
+      }
 
       if (d.edge) {
         const attrs = {
@@ -374,7 +391,7 @@
           y: '61',
           width: '204',
           height: '24',
-          rx: '5',
+          rx: '3',
           fill: '#ffffff',
           stroke: nd.stroke,
           'stroke-width': '1.6'

@@ -14,6 +14,9 @@
     if (!W || !H) throw new Error('Original CBF safety filter SVG viewBox required');
 
     root.classList.add('mlsys-original-v4-12-cbf-safety-filter');
+    if (!svg.getAttribute('font-family')) {
+      svg.setAttribute('font-family', 'Helvetica Neue, Helvetica, Arial, sans-serif');
+    }
     svg.setAttribute('role', 'img');
     svg.setAttribute(
       'aria-label',
@@ -42,10 +45,9 @@
     const badgeLayer = mk('g', { class: 'v4-cbf-badges' });
     overlay.append(focusGuard, highlightLayer, tokenLayer, badgeLayer);
 
-    // Exact coordinates from fig12_cbf_safety_filter.svg (688.37 x 324.10):
-    // Panel (a) #axes_1: x=[30.1..291.2], y=[32.5..293.6]. State x=(105.4, 107.9), margin delta=(177.4, 117.5..151.8),
-    //   unsafe f(x, u_nom) tip=(161.6, 171.1), safe f(x, u*) tip=(94.0, 171.1).
-    // Panel (b) #axes_2: origin=(393.06, 274.03), u_nom=(560.89, 64.24), u_clip=(560.89, 106.19), u*=(493.76, 198.50).
+    // Declared Vol IV causal-boundary palette (volumes/vol4/palette.md):
+    // sensory/telemetry #007A87/#F0FDFA/#0F766E, deterministic safe #059669/#DCFCE7/#047857,
+    // safety veto/hazard #DC2626/#FEE2E2/#991B1B, warning #D97706/#FEF3C7/#B45309.
     const PT = {
       stateX: [105.4, 107.9],
       fNom: [161.6, 171.1],
@@ -68,7 +70,7 @@
       cx: PT.uNom[0],
       cy: PT.uNom[1],
       r: 6.2,
-      fill: '#A51C30',
+      fill: '#DC2626',
       stroke: '#ffffff',
       'stroke-width': 2.1,
       'data-motion-object': 'true'
@@ -114,6 +116,8 @@
     canvas.setAttribute('aria-label', 'State-space kinetic barrier and torque-space CBF-QP projection.');
     canvas.append(svg);
 
+    const liveStrip = document.createElement('div');
+    liveStrip.className = 'v4-cbf-strip';
     const metrics = document.createElement('div');
     metrics.className = 'v4-cbf-metrics';
     const readout = document.createElement('p');
@@ -128,7 +132,7 @@
           y: (y - 9.5).toFixed(1),
           width: w.toFixed(1),
           height: 19,
-          rx: 5,
+          rx: 3,
           fill: bg,
           stroke,
           'stroke-width': 1.5
@@ -139,7 +143,6 @@
             x: (bx + w / 2).toFixed(1),
             y: (y + 3.2).toFixed(1),
             'text-anchor': 'middle',
-            'font-family': 'system-ui, -apple-system, sans-serif',
             'font-size': 9.6,
             'font-weight': 700,
             fill: fg
@@ -160,7 +163,7 @@
             y: 111,
             width: 44,
             height: 48,
-            rx: 6,
+            rx: 4,
             fill: 'rgba(0, 122, 135, 0.14)',
             stroke: '#007A87',
             'stroke-width': 2.2
@@ -170,64 +173,64 @@
         stateDot.setAttribute('cy', String(PT.stateX[1]));
         stateDot.setAttribute('fill', '#007A87');
         ctrlDot.setAttribute('visibility', 'hidden');
-        addPill(102, 54, 'Inset margin δ contracts ∂C', '#007A87', '#e6f6f8', '#005b66');
+        addPill(102, 54, 'Inset margin δ contracts ∂C', '#007A87', '#F0FDFA', '#0F766E');
         focusGuard.setAttribute('d', 'M22,20h282v284h-282z');
       } else if (index === 1) {
         stateDot.setAttribute('cx', String(PT.fNom[0]));
         stateDot.setAttribute('cy', String(PT.fNom[1]));
-        stateDot.setAttribute('fill', '#A51C30');
+        stateDot.setAttribute('fill', '#DC2626');
         ctrlDot.setAttribute('visibility', 'visible');
         ctrlDot.setAttribute('cx', String(PT.uNom[0]));
         ctrlDot.setAttribute('cy', String(PT.uNom[1]));
-        ctrlDot.setAttribute('fill', '#A51C30');
+        ctrlDot.setAttribute('fill', '#DC2626');
         highlightLayer.append(
-          mk('circle', { cx: PT.uNom[0], cy: PT.uNom[1], r: 14, fill: 'rgba(165, 28, 48, 0.15)', stroke: '#A51C30', 'stroke-width': 2.2 })
+          mk('circle', { cx: PT.uNom[0], cy: PT.uNom[1], r: 14, fill: 'rgba(220, 38, 38, 0.15)', stroke: '#DC2626', 'stroke-width': 2.2 })
         );
-        addPill(466, 58, 'aᵀu_nom = 10.0 > 5.0', '#A51C30', '#fdf0f2', '#8e1628');
+        addPill(466, 58, 'aᵀu_nom = 10.0 > 5.0', '#DC2626', '#FEE2E2', '#991B1B');
         focusGuard.setAttribute('d', 'M24,20h646v286h-646z');
       } else if (index === 2) {
         stateDot.setAttribute('cx', String(PT.fNom[0]));
         stateDot.setAttribute('cy', String(PT.fNom[1]));
-        stateDot.setAttribute('fill', '#b45309');
+        stateDot.setAttribute('fill', '#D97706');
         ctrlDot.setAttribute('visibility', 'visible');
         ctrlDot.setAttribute('cx', String(PT.uClip[0]));
         ctrlDot.setAttribute('cy', String(PT.uClip[1]));
-        ctrlDot.setAttribute('fill', '#b45309');
+        ctrlDot.setAttribute('fill', '#D97706');
         highlightLayer.append(
-          mk('circle', { cx: PT.uClip[0], cy: PT.uClip[1], r: 14, fill: 'rgba(180, 83, 9, 0.16)', stroke: '#b45309', 'stroke-width': 2.3 })
+          mk('circle', { cx: PT.uClip[0], cy: PT.uClip[1], r: 14, fill: 'rgba(217, 119, 6, 0.16)', stroke: '#D97706', 'stroke-width': 2.3 })
         );
-        addPill(466, 58, 'aᵀu_clip = 7.0 > 5.0 (unsafe)', '#b45309', '#fffbeb', '#78350f');
+        addPill(466, 58, 'aᵀu_clip = 7.0 > 5.0 (unsafe)', '#D97706', '#FEF3C7', '#B45309');
         focusGuard.setAttribute('d', 'M356,20h318v286h-318z');
       } else if (index === 3) {
         stateDot.setAttribute('cx', String(PT.fStar[0]));
         stateDot.setAttribute('cy', String(PT.fStar[1]));
-        stateDot.setAttribute('fill', '#1A7F5A');
+        stateDot.setAttribute('fill', '#059669');
         ctrlDot.setAttribute('visibility', 'visible');
         ctrlDot.setAttribute('cx', String(PT.uStar[0]));
         ctrlDot.setAttribute('cy', String(PT.uStar[1]));
-        ctrlDot.setAttribute('fill', '#1A7F5A');
+        ctrlDot.setAttribute('fill', '#059669');
         highlightLayer.append(
-          mk('circle', { cx: PT.uStar[0], cy: PT.uStar[1], r: 14, fill: 'rgba(26, 127, 90, 0.16)', stroke: '#1A7F5A', 'stroke-width': 2.4 })
+          mk('circle', { cx: PT.uStar[0], cy: PT.uStar[1], r: 14, fill: 'rgba(5, 150, 105, 0.16)', stroke: '#059669', 'stroke-width': 2.4 })
         );
-        addPill(466, 58, 'CBF-QP: aᵀu* = 5.0 ≤ 5.0', '#1A7F5A', '#eaf5f0', '#164235');
+        addPill(466, 58, 'CBF-QP: aᵀu* = 5.0 ≤ 5.0', '#059669', '#DCFCE7', '#047857');
         focusGuard.setAttribute('d', 'M356,20h318v286h-318z');
       } else if (index === 4) {
         stateDot.setAttribute('cx', String(PT.fStar[0]));
         stateDot.setAttribute('cy', String(PT.fStar[1]));
-        stateDot.setAttribute('fill', '#1A7F5A');
+        stateDot.setAttribute('fill', '#059669');
         ctrlDot.setAttribute('visibility', 'visible');
         ctrlDot.setAttribute('cx', String(PT.uStar[0]));
         ctrlDot.setAttribute('cy', String(PT.uStar[1]));
-        ctrlDot.setAttribute('fill', '#1A7F5A');
+        ctrlDot.setAttribute('fill', '#059669');
         highlightLayer.append(
-          mk('circle', { cx: PT.fStar[0], cy: PT.fStar[1], r: 14, fill: 'rgba(26, 127, 90, 0.16)', stroke: '#1A7F5A', 'stroke-width': 2.4 })
+          mk('circle', { cx: PT.fStar[0], cy: PT.fStar[1], r: 14, fill: 'rgba(5, 150, 105, 0.16)', stroke: '#059669', 'stroke-width': 2.4 })
         );
-        addPill(106, 54, 'f(x, u*) stays in Viable Set C', '#1A7F5A', '#eaf5f0', '#164235');
+        addPill(106, 54, 'f(x, u*) stays in Viable Set C', '#059669', '#DCFCE7', '#047857');
         focusGuard.setAttribute('d', 'M22,20h648v286h-648z');
       } else {
         stateDot.setAttribute('cx', String(PT.fStar[0]));
         stateDot.setAttribute('cy', String(PT.fStar[1]));
-        stateDot.setAttribute('fill', '#1A7F5A');
+        stateDot.setAttribute('fill', '#059669');
         ctrlDot.setAttribute('visibility', 'visible');
         ctrlDot.setAttribute('cx', String(PT.uStar[0]));
         ctrlDot.setAttribute('cy', String(PT.uStar[1]));
@@ -243,7 +246,7 @@
             'stroke-dasharray': '6 4'
           })
         );
-        addPill(466, 58, 'Stream Δu = u* − u_nom', '#007A87', '#e6f6f8', '#005b66');
+        addPill(466, 58, 'Stream Δu = u* − u_nom', '#007A87', '#F0FDFA', '#0F766E');
         focusGuard.setAttribute('d', 'M24,20h646v286h-646z');
       }
 
@@ -258,6 +261,13 @@
 
       const safe = index >= 3;
       const warn = index === 1 || index === 2;
+
+      liveStrip.innerHTML = `
+        <span>Command <strong>${cmdMap[0]}</strong></span>
+        <span>Barrier <strong>${cmdMap[1]}</strong></span>
+        <span class="${safe ? 'is-safe' : warn ? 'is-unsafe' : ''}">Verdict <strong>${safe ? 'CERTIFIED' : warn ? 'UNSAFE' : 'Setup'}</strong></span>
+      `;
+
       metrics.innerHTML = `
         <div class="v4-cbf-card">
           <span>Worked-Example Command</span>
@@ -290,7 +300,7 @@
         'Schematic state-space kinetic barrier and first-quadrant torque plane from fig12_cbf_safety_filter.svg, paired with the chapter abstract arithmetic example mlsysim Scenarios.TwoJointTorqueProjection (u_nom = [3.5, 3.0] N·m, a = [2.0, 1.0]ᵀ, b = 5.0 N·m, per-axis clamp u_clip = [2.0, 3.0] N·m, QP projection u* = [1.5, 2.0] N·m, ‖Δu‖ = 2.236 N·m). Safety guarantees remain conditional on model margin δ, feasibility, and verified permission-tick WCET.',
       steps,
       render(i, { stage, details }) {
-        if (!canvas.isConnected) stage.append(canvas);
+        if (!canvas.isConnected) stage.append(canvas, liveStrip);
         if (details && !metrics.isConnected) details.append(metrics, readout);
         paint(i);
       },

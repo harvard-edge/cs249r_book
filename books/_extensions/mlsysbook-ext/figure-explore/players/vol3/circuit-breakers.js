@@ -14,6 +14,9 @@
     if (!W || !H) throw new Error('Circuit breakers SVG viewBox required');
 
     root.classList.add('mlsys-original-v3-circuit-breakers');
+    if (!svg.getAttribute('font-family')) {
+      svg.setAttribute('font-family', 'Helvetica Neue, Helvetica, Arial, sans-serif');
+    }
     svg.setAttribute('role', 'img');
     svg.setAttribute(
       'aria-label',
@@ -320,7 +323,7 @@
           y: st.y - 3,
           width: st.w + 6,
           height: st.h + 6,
-          rx: 5,
+          rx: 4,
           fill: st.fill,
           stroke: st.stroke,
           'stroke-width': 2.8
@@ -357,15 +360,16 @@
 
       BACKOFF_BARS.forEach((b, k) => {
         if (k <= d.barIdx) {
-          // Bar 0 is base 5 s initial wait (amber); bars 1..4 are failed probe doublings (crimson when active).
-          const barColor = k === 0 ? '#f59e0b' : k === d.barIdx && d.probeFailed ? '#dc2626' : '#fb923c';
+          // Bar 0 is base 5 s initial wait (Vol III amber #D97706); bars 1..4 are failed probe doublings (Vol III red #DC2626 when active).
+          const barColor = k === 0 ? '#D97706' : k === d.barIdx && d.probeFailed ? '#DC2626' : '#D97706';
           barLayer.append(
             mk('rect', {
               x: 460,
               y: b.y,
               width: b.w,
               height: 8,
-              fill: barColor
+              fill: barColor,
+              'fill-opacity': k > 0 && !(k === d.barIdx && d.probeFailed) ? '0.68' : '1'
             })
           );
         }
@@ -379,7 +383,7 @@
           y: '142',
           width: pw.toFixed(1),
           height: '25',
-          rx: '6',
+          rx: '3',
           fill: '#ffffff',
           stroke: pillStroke,
           'stroke-width': '1.8'
