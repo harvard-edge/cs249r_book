@@ -249,6 +249,13 @@ async function writeAnswer({ text, ele, clone, difficulty, diagramId, unlock }) 
     backgroundContext = "No relevant content found on current page.";
   }
 
+  if (backgroundContext.length > 14000) {
+    const prefix = backgroundContext.slice(0, 14000);
+    const boundary = Math.max(prefix.lastIndexOf('\n\n'), prefix.lastIndexOf('\n'), prefix.lastIndexOf(' '));
+    backgroundContext = (boundary > 11000 ? prefix.slice(0, boundary) : prefix)
+      + '\n\n[Background passages trimmed to preserve your question]';
+  }
+
   // Use a function replacer so LaTeX "$$" and "$&" inside passages are preserved verbatim.
   const contextBlock = queryConfig.get_field("prompt").replace('{{background_context}}', () => backgroundContext);
   const currentTurn = `${contextBlock}\n\nLEARNER QUESTION:\n${text}`;
