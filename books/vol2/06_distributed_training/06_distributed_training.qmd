@@ -11,6 +11,29 @@ notation-local: [\ActivationPayloadSize, \BatchScalingFactor, \BspLearningRate, 
 How should training be divided across the fleet?
 :::
 
+<!-- # CHAPTER CONTRACT
+Answer:
+  Split the work so every share fits its device and every link can carry its traffic, then pick
+  the plan that reaches target quality soonest within budget.
+Assumes:
+  The reader can size training memory and compute time for one accelerator, price a collective
+  exchange on a given network, and tell which transfers can hide behind computation.
+Argument:
+  A job leaves one accelerator for memory, time, or input, and every split pays in traffic and
+  waiting, so those limits and costs come first. Next come the places the training loop can be
+  cut and what each cut sends over the network. Replicas follow because they change the update
+  least and show what workers wait for. That baseline separates faster steps from faster
+  convergence, which shows when the model itself must be split. Once each split is priced alone,
+  they are combined under shared memory, bandwidth, and batch limits, and the same reasoning
+  extends to jobs that train several models. Last, strategies are matched to the limiting
+  constraint and checked against what the runtime enforces.
+Leaves out:
+  - Checkpoint recovery and replacement of failed workers
+  - Implementation of collective communication algorithms
+  - Design and validation of reward models
+  - Federated training across edge devices
+-->
+
 ::: {layout-narrow}
 ::: {.column-margin}
 
@@ -68,6 +91,16 @@ Splitting a training job across machines creates more compute capacity, but it a
 :::
 
 ## The Limits of Single-Accelerator Training {#sec-distributed-training-systems-systems-multimachine-scaling-fundamentals-ff96}
+
+<!-- # SECTION CONTRACT
+Job:
+  Separate the limits that push training off one accelerator from the costs that splitting it
+  adds.
+Teaches: none
+Reader can:
+  Judge whether a job that has outgrown one accelerator will spend its step computing or waiting
+  on exchanges.
+-->
 
 ```{python}
 #| echo: false
@@ -659,6 +692,15 @@ Capacity divided by state per parameter: `{python} SelfCheckSystemsMultimachineS
 
 ## The Parallelism Design Space {#sec-distributed-training-systems-systems-singlemachine-distributed-transition-1ee4}
 
+<!-- # SECTION CONTRACT
+Job:
+  Show how the place where the training loop is cut decides what workers must exchange.
+Teaches: none
+Reader can:
+  Rule out a placement whose links cannot carry the required exchanges within the available
+  compute time.
+-->
+
 Once a model or its training time outgrows a single GPU, the training loop offers three nested axes to split across devices: the examples in a batch, the layers of the model, and the matrix operations inside each layer. Data parallelism assigns different examples to model replicas; pipeline parallelism assigns successive layer groups to different devices; tensor parallelism splits the operations inside a layer. Each split is a *loop transformation*, and profiling and design must account for the inter-device communication and synchronization overhead it adds on top of single-machine compute and memory limits (@sec-appdx-dam-taxonomy)\index{Arithmetic intensity!single-device vs fleet}.
 
 In compiler terms, data parallelism acts like a parallel for-loop\index{Data parallelism!batch loop transformation} that assigns different batch indices to devices running the same model. Tensor parallelism resembles vectorization, or single instruction, multiple data (SIMD)\index{Tensor parallelism!SIMD loop transformation}, by partitioning the work inside matrix operations. This SIMD comparison is an analogy for the work split rather than for a shared instruction stream or register file, since the devices still exchange tensor shards over an interconnect. Pipeline parallelism instead resembles instruction pipelining\index{Pipeline parallelism!pipelined loop transformation}, assigning successive layer groups to stages so that overlapping microbatches, the slices of a batch that flow through the stages one after another, keep those stages active, subject to dependency delays and load balance.
@@ -1040,6 +1082,19 @@ Inside the NVLink domain. There the exchange is about a fifth of the layer's com
 :::
 
 ## Data Parallelism {#sec-distributed-training-systems-systems-data-parallelism-6132}
+
+<!-- # SECTION CONTRACT
+Job:
+  Establish which update replicas must reproduce and what they pay in traffic, waiting, and
+  memory to do it.
+Teaches:
+  - Data-parallel update equivalence
+  - Synchronization models and stragglers
+  - Sharded data parallelism
+Reader can:
+  Choose the lightest sharding that fits peak memory without changing the update the replicas
+  compute.
+-->
 
 When a model fits on one accelerator but training takes weeks, replicating its computation lets several workers process examples concurrently. The initial data-parallel baseline gives each worker the same model state and a local portion of one global minibatch. Combining those local contributions before the optimizer update preserves the intended global-batch estimator; the sampling and weighting conditions below explain when that equivalence holds.
 
@@ -2790,6 +2845,19 @@ ZeRO-3 shards weights, gradients, and optimizer state: `{python} DistTrainA100Me
 
 ## Scaling Efficiency and Convergence {#sec-distributed-training-systems-systems-distributed-training-efficiency-metrics-9488}
 
+<!-- # SECTION CONTRACT
+Job:
+  Separate gains in step speed from changes in the number of updates needed to reach target
+  quality.
+Teaches:
+  - Scaling efficiency and the scaling wall
+  - Synchronous SGD convergence rate
+  - Critical batch size
+  - FP8 training precision contract
+Reader can:
+  Decide whether adding workers still shortens time to target quality or only raises throughput.
+-->
+
 Data parallelism and ZeRO sharding show how communication and synchronization enter every training step, yet raw step throughput alone cannot judge a distributed run. When doubling the number of GPUs yields only 1.5$\times$ speedup for the same work, scaling efficiency is 75 percent, and if the larger global batch also requires more optimizer updates to reach the same loss, wall-clock time to quality degrades further. Evaluating a distributed configuration therefore requires separating two questions: how efficiently added devices execute each step, and how batch growth or stale updates affect the number of steps to convergence. The hardware scaling metrics below apply to every parallelism strategy; the convergence analysis that follows concerns data-parallel batch growth and synchronization slack, establishing a batch-size constraint that tensor and pipeline configurations must also respect when combined with data parallelism.
 
 ### The mathematics of scaling efficiency {#sec-distributed-training-scaling-math}
@@ -3997,6 +4065,21 @@ Compute precision and wire precision are separate choices. FP8 shortens local co
 :::
 
 ## Model Parallelism {#sec-distributed-training-systems-systems-model-parallelism-7437}
+
+<!-- # SECTION CONTRACT
+Job:
+  Price each way of splitting the model itself when replicas with sharded state still overload a
+  device or link.
+Teaches:
+  - Pipeline parallelism bubble
+  - Tensor parallelism in the fast domain
+  - Sequence and context parallelism
+  - Expert parallelism
+  - Sparse embedding sharding
+Reader can:
+  Choose a model split that fits the device without letting transfers or idle time dominate the
+  step.
+-->
 
 Sharded data parallelism distributes stored state but still asks each worker to execute every layer on its local examples. If one layer's gathered parameters and working memory exceed device capacity, or its execution is too slow for the target schedule, splitting that computation becomes a candidate. Model parallelism addresses this form of the memory capacity gap (principle \ref{pri-memory-capacity-gap}) by assigning different computations to different devices. Its value must be compared with offload, recomputation, and smaller local batches under the same throughput and quality requirements.
 
@@ -5933,6 +6016,17 @@ Each chunk holds `{python} SelfCheckSystemsModelParallelism.context_str` / `{pyt
 
 ## Hybrid Parallelism {#sec-distributed-training-systems-systems-hybrid-parallelism-12a0}
 
+<!-- # SECTION CONTRACT
+Job:
+  Show how changing one split changes the memory, traffic, and batch size the others must live
+  with.
+Teaches:
+  - Parallelism plan as joint placement
+Reader can:
+  Divide a fleet among replicas, stages, and layer shards so memory, link traffic, and global
+  batch all stay within limits.
+-->
+
 The `{python} FrontierTrainingContext.frontier_params_b_str`-parameter running example has now exhausted each parallelism family on its own. Data parallelism with ZeRO-3 makes the state fit, but the two parameter gathers and gradient ReduceScatter in @sec-distributed-training-systems-systems-model-parallelism-7437 take about `{python} Zero3GatherCost.ratio_mult_str` as long on a flat single-port ring as one GPU takes to compute a step on the reference fleet (`{python} Zero3GatherCost.hier_time_s_str` per hierarchical pass, plus any regathers between microbatches), while tensor parallelism confined to one `{python} DenseLLMReferenceFacts.node_size_str`-GPU node still leaves several hundred gigabytes of training state per device. Because replication and state sharding (@sec-distributed-training-systems-systems-data-parallelism-6132) distribute examples and storage whereas tensor and pipeline partitioning (@sec-distributed-training-systems-systems-model-parallelism-7437) distribute layer computation, **hybrid parallelism**\index{Hybrid parallelism!definition} composes both families orthogonally. Model parallelism splits the architecture so each replica fits available HBM and stays on fast links, while data parallelism scales throughput across multiple model replicas to process `{python} FrontierTrainingContext.training_tokens_str` tokens within calendar limits. This orthogonal composition defines Archetype A training at frontier scale.
 
 ::: {#lhs-distributed-training-archetype-gpt-4-llama-3-physics-3d-parallelism .callout-lighthouse title="Archetype A (GPT-4/Llama-3): Physics of 3D parallelism"}
@@ -6610,6 +6704,20 @@ Exposed data-parallel transfer. Doubling pipeline depth halves each gradient sha
 
 ## Multi-Model Training for Alignment and RLHF {#sec-distributed-training-rlhf}
 
+<!-- # SECTION CONTRACT
+Job:
+  Extend placement to jobs where several models share the fleet and alternate between generating
+  responses and updating weights.
+Teaches:
+  - Alignment training co-location
+  - PPO versus DPO resource cost
+  - Variable-length alignment batching
+  - Critic-free online RL
+Reader can:
+  Decide whether dedicated generation workers save time once weight refreshes and the longest
+  responses are counted.
+-->
+
 Alignment training adjusts a pretrained language model so that its responses match human preferences. A cluster partitioned to train a single model may need a different placement for reinforcement learning from human feedback (RLHF)\index{Reinforcement learning from human feedback!multi-model coordination}\index{RLHF|see{Reinforcement learning from human feedback}}, because RLHF coordinates up to four distinct models inside a single training step. In proximal policy optimization (PPO), an active policy generates responses token by token, a preference-trained reward model scores them, a frozen reference copy constrains policy drift, and a learned value model estimates expected returns to guide the gradient update. Those roles carry sharply different memory footprints and alternate between memory-bandwidth-bound autoregressive generation and compute-bound backward passes. Direct preference optimization (DPO) sidesteps online generation and drops the separate reward and value models, trading live exploration for a simpler two-model loop. Designing an alignment cluster therefore starts by tallying which models, states, and execution phases must coexist on the fleet.
 
 ```{python}
@@ -7190,6 +7298,16 @@ Generated-token KV for `{python} CriticFreeRLBudget.rollout_seqs_str` of `{pytho
 
 ## Parallelism Strategy Comparison {#sec-distributed-training-systems-systems-parallelism-strategy-comparison-d92a}
 
+<!-- # SECTION CONTRACT
+Job:
+  Match a workload's limiting constraint to the split that relieves it and name what would rule
+  it out.
+Teaches: none
+Reader can:
+  Choose a strategy for a new workload and state the measurement that would prove it relieved
+  the bottleneck.
+-->
+
 A parallelism strategy is useful only if it moves the limiting constraint without creating a larger one. Assembling data, tensor, pipeline, and hybrid partitioning into a coherent decision procedure requires evaluating where each strategy relocates overhead across the cluster's memory and interconnect hierarchy. For a new model, the decisive questions are which memory state fits, how often communication occurs, where the pipeline bubble appears, and which abstraction cost the engineering team can tolerate. Sequence, context, and expert parallelism sit beside the 3D core in @tbl-parallelism-compare, and they remain subject to the same batch, memory, and topology constraints.
 
 | **Strategy**                                                            | **Limiting constraint**                                | **Primary movement**                        | **Placement decision**                                     | **Validation signal**                                |
@@ -7529,6 +7647,16 @@ The bubble grows with stage count: `{python} SelfCheckSystemsParallelismStrategy
 :::
 
 ## Frameworks and Runtime Contracts {#sec-distributed-training-systems-systems-framework-integration-cf71}
+
+<!-- # SECTION CONTRACT
+Job:
+  Separate what the framework and runtime decide from what the engineer must still make workers
+  agree on.
+Teaches: none
+Reader can:
+  Decide which parts of a parallelism plan the framework enforces and which the engineer must
+  verify before launch.
+-->
 
 A TP-8, PP-16, DP-128 layout that passes every feasibility check on paper can still hang at its first collective if two ranks disagree on the membership of their communication group, or run slowly if gradient buckets become ready in an order the collective runtime cannot overlap. Choosing DDP, FSDP/ZeRO-style sharding, tensor parallelism, or pipeline parallelism is therefore also a decision about which constraints the runtime owns and which constraints the engineer must manage directly. Sparse workloads add another contract, the parameter-server push/pull interface\index{Parameter server!push-pull model} [@li2014] developed for Archetype B in @sec-distributed-training-systems-systems-parameter-servers-embedding-sharding-8821.
 

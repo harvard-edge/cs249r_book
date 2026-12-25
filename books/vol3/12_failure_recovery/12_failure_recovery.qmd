@@ -10,6 +10,27 @@ notation-local: [\AdmittedAttemptCap, \BlockedWorkerCount, \BreakerCooldownInter
 When should an agent retry, undo its work, or stop?
 :::
 
+<!-- # CHAPTER CONTRACT
+Answer:
+  Retry only when repeating is safe, undo an established effect when repair would cost more, and
+  stop when nothing permitted makes progress, keeping every unsettled duty owned.
+Assumes:
+  The reader can rebuild a run from its durable record, tell an unknown tool outcome from a
+  confirmed one, and check whether authority and budget permit the next action.
+Argument:
+  A rebuilt record says what happened but not what to do next. Outside services commit on their
+  own, so every later choice must start from what the evidence shows and what the runtime is
+  still permitted to do. Cleanup must be recorded and ordered before repair can be weighed
+  against unwinding, and irreversible commitments follow because they remove the option to
+  unwind. Failures that raise no error come next, widening from one stalled run, to many runs
+  overloading a shared service, to a run that is itself suspect. A combined case comes last
+  because it needs every mechanism and shows how to test them against outside evidence.
+Leaves out:
+  - Implementing distributed commit protocols
+  - Training models to correct their own errors
+  - Estimating task reliability across repeated runs
+-->
+
 ::: {layout-narrow}
 ::: {.column-margin}
 
@@ -69,6 +90,15 @@ A durable record tells a restarted agent what it intended and what it observed, 
 
 ## Recovering After Partial Effects {#sec-vol3-failure-recovery-introduction}
 
+<!-- # SECTION CONTRACT
+Job:
+  Show why a rebuilt record still leaves the runtime to decide what to do next.
+Teaches: none
+Reader can:
+  Name what a restored record cannot settle about outside effects and about progress toward the
+  goal.
+-->
+
 ::: {.column-margin}
 ![](images/svg/hsa_locator_ha.svg){width="100%" fig-alt="H·S·A locator triad with the Horizon and Authority axes highlighted."}
 
@@ -100,6 +130,17 @@ Recovery across a trajectory builds in two halves, first for interrupted externa
 Where no component raises an explicit error, three runtime controls bound the trajectory from outside. Progress watchdogs catch trajectory stagnation and oscillatory loops (@sec-vol3-sagas-watchdogs), dependency controls insulate shared backend services from retry cascades (@sec-vol3-sagas-containment), and quarantine policies isolate suspected security incidents (@sec-vol3-sagas-quarantine). Together, these controls and saga obligations compose into a recovery worksheet and fault-injection test harness for a degraded connection-pool repair (@sec-vol3-sagas-case-study), beginning at the boundary where local rollback stops and external side effects remain live.
 
 ## Effects Outside a Shared Transaction {#sec-vol3-sagas-acid-boundary}
+
+<!-- # SECTION CONTRACT
+Job:
+  Show why an outside effect cannot be rolled back, so recovery starts from evidence and
+  permission.
+Teaches:
+  - Compensation
+Reader can:
+  Classify an outside effect as established, established absent, or unknown from the evidence
+  the service returns.
+-->
 
 When the integration suite crashes inside the temporary test environment, rolling back the agent runtime's local database cannot reach across the network to deallocate the remote virtual machine. Even if the cloud provider's environment service executes internal database transactions with strict atomicity, consistency, isolation, and durability (ACID) guarantees, its database and the runtime's execution log commit in separate administrative domains with no shared atomic boundary. Inside a single database or a tightly coupled cluster, a locking transaction holds exclusive locks until commit or abort, and two-phase commit coordinates an atomic decision across cooperating resource managers [@gray1981transaction]. In two-phase commit, each participant first prepares by writing the recovery state needed to either commit or abort on command, and then holds its locked resources in that prepared state\index{Two-phase commit!prepared state} until the coordinator announces the global decision.
 
@@ -161,6 +202,18 @@ External services control their own commits and rarely offer a prepare phase. Ev
 :::
 
 ## The Trajectory Saga Pattern {#sec-vol3-sagas-architecture}
+
+<!-- # SECTION CONTRACT
+Job:
+  Show how to record cleanup before acting and order it when replies are lost or work branches.
+Teaches:
+  - Trajectory saga
+  - Cleanup graph
+  - Branch-scoped compensation
+Reader can:
+  Decide, after a lost reply, which cleanup may run now, which must wait, and which stays open
+  with an owner.
+-->
 
 When the repair worker dispatches its request to provision the temporary test environment, the remote service may allocate the virtual machine and start billing even if a network partition drops the return acknowledgment before it reaches the runtime. That lost reply breaks the binary assumption of a classical database saga\index{Saga!uncertain step outcomes}, which coordinates a long-lived transaction across independent services by assuming that each local step either commits cleanly or aborts cleanly and reports which one happened. In an agent trajectory, the runtime can be left with an active cleanup obligation for a remote resource whose endpoint-assigned identifier has not yet arrived. A record of completed steps alone would contain no entry for that outstanding obligation.
 
@@ -320,6 +373,18 @@ Deleting the folder can proceed once it passes admission, because an unresolved 
 :::
 
 ## Forward Recovery {#sec-vol3-sagas-forward-vs-backward}
+
+<!-- # SECTION CONTRACT
+Job:
+  Decide when fixing a failed step in place beats undoing the work and rebuilding it.
+Teaches:
+  - Recovery decision order
+  - Repair break-even
+  - Repair episode
+Reader can:
+  Choose a recovery action for a given failure by checking evidence first, then permission, then
+  the cost still ahead.
+-->
 
 Take the branch in which provisioning evidence did arrive. The separately authorized operation `provision_test_env_r18` has settled, binding the temporary integration-test environment `env_r18_01`. Before dispatching the integration test, the runtime validates the proposed test configuration and rejects it because a field requiring an integer contains a string. The candidate workspace remains `ws_r18`, and no integration test has started. Releasing the environment through `release_test_env_r18` would discard expensive, fully functional preparation. Conversely, a bounded correction of the configuration can restore readiness without rebuilding the environment from scratch.
 
@@ -558,6 +623,18 @@ The threshold is repair cost divided by fallback cost, so a cheaper fallback rai
 :::
 
 ## Irreversible Commitments {#sec-vol3-sagas-pivot}
+
+<!-- # SECTION CONTRACT
+Job:
+  Show how to plan around a step that cannot be undone and keep its follow-up duties owned.
+Teaches:
+  - Commitment regions
+  - Expected irreversible loss
+  - Transactional outbox
+  - Finalization contract
+Reader can:
+  Reorder a plan so every check that can run before the irreversible step does.
+-->
 
 When an agent abandons an in-flight repair task, releasing the temporary integration-test environment `env_r18_01` deallocates its virtual infrastructure while leaving behind only the accumulated compute charges. Publishing a software package to an external registry or rolling a configuration change across a live production fleet crosses a different boundary, because no recovery action within the agent's authority can pull back downloaded artifacts or undo dropped customer requests. The property of **reversibility**\index{Reversibility!recovery scope} is therefore always relative to a specified subsystem and an explicit boundary of control: a local filesystem snapshot restores the directories it tracks and nothing beyond them, and a cloud teardown stops future billing without erasing past logs.
 
@@ -802,6 +879,16 @@ The commitment cannot be undone, and an outage may outlast the execution window.
 :::
 
 ## Semantic Watchdogs {#sec-vol3-sagas-watchdogs}
+
+<!-- # SECTION CONTRACT
+Job:
+  Show how to catch a run that stays busy without progress, before it spends its budget.
+Teaches:
+  - Semantic watchdog
+Reader can:
+  Predict whether and when a progress detector will hold new work, given a run's history and the
+  detector's settings.
+-->
 
 Suppose that, in the running connection-pool repair, evidence eventually establishes that the targeted check on revision `r18` failed. The agent can then oscillate between two complementary edits that each undo the other and reproduce the exact same test failure. Every API invocation succeeds, every tool execution exits cleanly, and the execution trace lengthens, yet the underlying defect remains untouched.
 
@@ -1048,6 +1135,16 @@ By the time a state returns, its earlier digest has left the window, so nothing 
 :::
 
 ## Tool Circuit Breakers {#sec-vol3-sagas-containment}
+
+<!-- # SECTION CONTRACT
+Job:
+  Bound the load many runs place on a shared service, and separate what each control limits.
+Teaches:
+  - Dependency containment
+Reader can:
+  Choose the control that bounds the quantity at risk when a shared service slows and callers
+  retry.
+-->
 
 When an external dependency such as an automated test service or a code-execution sandbox slows down under load, concurrent agent trajectories queue up behind it while client libraries and recovery loops retry failed calls beneath the agent's high-level proposals. Policing one trajectory at a time cannot protect the shared service; recovery must instead bound aggregate load across the dependency boundary itself.
 
@@ -1338,6 +1435,17 @@ A dropped connection suggests that the service could not handle work. A returned
 
 ## Incident Containment {#sec-vol3-sagas-quarantine}
 
+<!-- # SECTION CONTRACT
+Job:
+  Show how to stop a suspect run and hold its outputs without losing evidence or blocking
+  cleanup.
+Teaches:
+  - Incident containment
+Reader can:
+  Decide, for a suspect run, which work is blocked, which cleanup still runs, and which effects
+  pass to an owner.
+-->
+
 Suppose the automated repair agent attempts to send private test fixture data through an external package-search tool. The disclosure guard rejects the invocation before dispatch\index{Egress control!incident trigger} and places the trajectory on hold, shifting the runtime's problem from protecting a failing dependency to protecting every downstream system, shared memory store, and artifact pipeline that the suspect trajectory has touched or might touch next. The immediate systems challenge is determining what may safely proceed while the control plane assesses the affected state.
 
 ::: {.column-margin .margin-pointer}
@@ -1521,6 +1629,17 @@ It proves only that the blocked call had no external effect. Operations sent ear
 :::
 
 ## Combining the Recovery Mechanisms {#sec-vol3-sagas-case-study}
+
+<!-- # SECTION CONTRACT
+Job:
+  Show that the recovery mechanisms work as one protocol, and how to test that against outside
+  evidence.
+Teaches:
+  - Recovery fault testing
+Reader can:
+  Design a fault test that checks outside state and reports task completion separately from
+  effects left unsettled.
+-->
 
 A single turbulent hour during an automated connection-pool repair can exercise every recovery mechanism introduced across this chapter. In rapid succession, a cloud environment provisioning reply drops over the network, the executing worker node crashes along with its ephemeral local storage, the integration testing service throttles under load, and a malformed or adversarial repository document steers the agent's next patch proposal. At each boundary the runtime establishes three facts: what durable evidence it holds, which state transition that evidence permits, and which unfulfilled obligations remain with an accountable owner.
 

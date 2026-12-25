@@ -13,6 +13,29 @@ notation-local: [\ActionChunkIndex, \AmortizedActionStepTime, \ChunkDecoderRate,
 What can a learned model propose in the time available?
 :::
 
+<!-- # CHAPTER CONTRACT
+Answer:
+  A slow model can identify a target while a faster policy proposes motion toward it, provided
+  independent checks confirm the target and motion before their evidence expires.
+Assumes:
+  The reader already treats a learned output as a proposal that a separate path must admit, and
+  can apply the body's limits, stopping budget, and freshness deadline to a proposed motion.
+Argument:
+  The body's limits say what to refuse, not what to do, so first separate how much motion a
+  proposal supplies from how long that motion stays true. Hand-written rules fail in open
+  scenes, which is why a learned proposer is needed. How that proposer turns observations into
+  motion fixes what it must store and reread. Those costs set how often one large model can
+  answer from a fresh observation. That rate is too slow for the machine, so the design must
+  supply motion between answers, limit how long each is trusted, and make each one checkable. A
+  proposal can still be on time and wrong, so the last step asks what independent evidence can
+  expose it.
+Leaves out:
+  - Training a motion policy from demonstrations
+  - Deriving servo rates from mechanical time constants
+  - Sizing execution leases from stopping distance
+  - Choosing a fallback when permission expires
+-->
+
 ::: {layout-narrow}
 ::: {.column-margin}
 
@@ -66,6 +89,16 @@ Learned models are what let a physical machine handle objects and scenes that no
 :::
 
 ## The Embodied Brain {#sec-brain-embodied}
+
+<!-- # SECTION CONTRACT
+Job:
+  Show why a proposal must both arrive and stay true while the world moves, and state the design
+  to test.
+Teaches: none
+Reader can:
+  Distinguish how long a proposal supplies motion from how long the observation behind it
+  justifies that motion.
+-->
 
 The body's limit records tell the permission path what it must refuse, but they cannot say what the machine should do next. That choice belongs to the Brain, the deliberative layer that interprets incoming sensor telemetry and proposes what the physical body should execute next. Over the past decade, physical AI architectures have transitioned from hand-authored geometric pipelines and finite-state machines to learned models, notably vision-language-action (VLA) architectures that map natural language instructions and camera pixels directly to candidate motions of the end effector, the gripper or tool at the tip of the arm, for objects no engineer explicitly modeled. This shift places the machine's most computationally intensive workloads on its least predictable path. A deep neural proposer requires billions of operations, contends for shared memory bus bandwidth with low-latency sensing and control tasks, and predicts future actions for an environment that continues to evolve during inference. A learned proposal therefore remains useful only if it arrives, and stays physically valid, within the time window permitted by environmental dynamics. Because every candidate trajectory remains a proposal, the hard-real-time permission path\index{Permission path!exclusive actuation authority} beneath the proposal boundary holds exclusive authority to validate and admit candidate motions before they actuate physical hardware.
 
@@ -249,6 +282,17 @@ A small model finishes an evaluation quickly, so it can keep replacing the arm's
 
 ## Limits of Classical Robotics {#sec-brain-classical-wall}
 
+<!-- # SECTION CONTRACT
+Job:
+  Show why hand-written rules run out in open scenes while deterministic control keeps its place
+  underneath.
+Teaches:
+  - Classical wall
+Reader can:
+  Judge whether a task's variation can be listed in advance or needs a learned proposer above a
+  deterministic controller.
+-->
+
 In a fixed industrial workcell, a robotic gripper can approach the exact same fixture along an identical trajectory on every production cycle. Engineers can specify such repetitive motions through analytical geometry, rigid-body equations of motion, and deterministic state transitions. Classical control theory and traditional robotics flourish within this analytical formulation [@wiener1948cybernetics; @kalman1960new; @craig2005introduction]. The engineering challenge sharpens, however, when the work moves from a rigid fixture to an unconstrained scenario, such as retrieving a randomly oriented mug from a moving conveyor belt. There the engineer cannot enumerate every combination of object geometry, pose, and physical contact in advance.
 
 In a structured workcell, analytical kinematics and dynamics map target end-effector[^fn-endeffector-pose-kinematics] trajectories into joint angles, velocities, and actuator torques.[^fn-manipulator-dynamics-equation] Classical perception routines register incoming sensor point clouds against reference computer-aided design (CAD) models, while a synchronous finite-state machine steps the manipulator through sequential phases: approaching, aligning, grasping, and retracting. In a calibrated workcell, these analytical components reliably solve bounded manipulation tasks under explicit operational assumptions. Their computational latency and real-time execution bounds depend on the problem size and on the chosen numerical solver, processor throughput, and contact dynamics model.
@@ -291,6 +335,18 @@ Open scenes vary in shape, lighting, and contact, so each patched rule leaves mo
 :::
 
 ## Learned Representations {#sec-brain-learned-representations}
+
+<!-- # SECTION CONTRACT
+Job:
+  Trace how a model turns observations into candidate motion to identify what it must store and
+  reread.
+Teaches:
+  - KV cache footprint
+  - Action decoder families
+Reader can:
+  Predict, from a model's retained context and decoder type, what it must reread from memory to
+  produce one proposal.
+-->
 
 When commanded to pick an unfamiliar ceramic mug from a conveyor, a learned model relates the text prompt to visual features of the handle and proposes a plausible grasp region without an exact CAD model. VLA models combine camera imagery and natural-language instructions to produce candidate actions [@brohan2023rt1; @brohan2023rt2; @kim2024openvla]. Some architectures also incorporate multiple camera views or proprioceptive robot state. These systems are closely related to early embodied language models such as SayCan and PaLM-E, which emitted high-level semantic plans rather than low-level motor commands [@ahn2022saycan; @driess2023palme]. The operational value of a VLA stems from broad generalization across diverse objects and ambient environments acquired during large-scale pretraining, rather than formal guarantees of correct scene interpretation.
 
@@ -588,6 +644,19 @@ Each token depends on the ones before it, so a longer chunk means more evaluatio
 :::
 
 ## The Cost of Onboard Inference {#sec-brain-cognitive-pipeline}
+
+<!-- # SECTION CONTRACT
+Job:
+  Bound how often one large model can answer from a fresh observation, and show what smaller
+  weights cannot speed up.
+Teaches:
+  - Memory-wall renewal ceiling
+  - Prefill-decode split
+  - Quantized model is a new model
+Reader can:
+  Decide whether reducing weight precision alone can bring a fresh evaluation within the
+  required renewal period.
+-->
 
 At the pick station the mobile manipulator's arm consumes a new setpoint every few tens of milliseconds, while the mug keeps moving along the conveyor. Whether one large model could supply those setpoints depends on how long one fresh evaluation of it takes on the application processor, and that time depends on which resource the evaluation exhausts first, the memory bus or the arithmetic units. The intent model's evaluation is priced first, together with what quantization can buy back; @sec-brain-chunk-supply then checks the motion buffer that the selected split relies on against the target's drift. The single large-model cases below are alternatives used to expose the trade-off, not changes to the selected machine.
 
@@ -1362,6 +1431,22 @@ False. Quantization changes the weights and the loop timing, so task success can
 :::
 
 ## Chunk Supply and Evidence Validity {#sec-brain-chunk-supply}
+
+<!-- # SECTION CONTRACT
+Job:
+  Size a proposal's motion against how long its evidence holds, and say what a checker needs to
+  refuse it.
+Teaches:
+  - Chunking is a supply lever
+  - Two-speed brain
+  - Evidence horizon
+  - Temporal ensembling and real-time chunking
+  - Checkable proposer interface
+  - Proposal payload
+Reader can:
+  Decide whether a chunk can supply motion until its replacement arrives without outliving the
+  evidence behind it.
+-->
 
 One INT4 evaluation of the intent model takes `{python} IntentModelLatency.total_int4_str`. Over that interval the mug keeps riding the conveyor, and an arm tracking a new setpoint every few tens of milliseconds would have nothing to track if each proposal named a single setpoint. Predicting a sequence of setpoints per evaluation solves the supply problem but raises a second one that the memory wall never touched. Every setpoint in such a sequence descends from one observation, so the sequence can outlast the evidence behind it. Sizing those sequences for the machine's two proposers leads to three further questions: how long the supply stays true, what the slow proposer should hand the fast one, and what a proposal must carry for the permission path to refuse it.
 
@@ -2643,6 +2728,19 @@ A pose gives a position to compare with depth, and the capture time gives its ag
 :::
 
 ## Failure Modes of Learned Proposals {#sec-brain-cognitive-vulnerabilities}
+
+<!-- # SECTION CONTRACT
+Job:
+  Show why timely, smooth proposals can still be wrong and what independent evidence can expose
+  the error.
+Teaches:
+  - On-time wrong proposals
+  - Softmax illusion
+  - Perceptual chattering
+Reader can:
+  Choose the independent check that can expose a given error in a proposal that is on time,
+  smooth, and confident.
+-->
 
 A chunk proposed by a mobile manipulator's policy can arrive within its `{python} ActionChunkingLPDDR5.chunk_latency_str` p99 inference budget, with every joint setpoint smooth and within kinematic limits, and yet still drive the gripper into the rim of the mug. The trajectory meets its real-time deadline, but its physical content is wrong, and the most consequential failures of learned physical AI systems sit in that gap. Learned foundation models expand task coverage across open-world environments, but no general proof of their integrated, closed-loop behavior across unconstrained state spaces is available. Engineering practice must instead analyze verified components within explicitly bounded operating regions.
 

@@ -11,6 +11,28 @@ notation-local: [\AttentionOutputMatrix, \GemmLeftOperandElement, \GemmOutputEle
 What makes hardware fast for machine learning?
 :::
 
+<!-- # CHAPTER CONTRACT
+Answer:
+  Hardware runs a model fast when its execution units match the work and can reuse operands
+  locally enough to keep busy.
+Assumes:
+  The reader can estimate a layer's arithmetic and storage needs, trace its execution through a
+  framework, and explain how quantization and pruning change the work and data a model requires.
+Argument:
+  Start with an accelerator's parts to see where operands can stall. Then show why regular
+  tensor work and costly data movement justify dedicated silicon. Sort a layer's operations by
+  kind before examining how units execute them and how memory supplies them. With both rates
+  known, bound kernel speed and overall speedup, then choose mappings that capture reuse within
+  local storage. Mapping choices are too many to tune by hand, so separate what a compiler
+  settles in advance from what a runtime decides. Then add the limits between chips and among
+  engines sharing memory and power on one chip, and use them all to choose hardware by cost per
+  completed request.
+Leaves out:
+  - Circuit design for arithmetic units and memory cells
+  - Benchmark protocols for comparing hardware under production loads
+  - Distributed execution across machines
+-->
+
 ::: {layout-narrow}
 ::: {.column-margin}
 
@@ -68,6 +90,16 @@ Arithmetic is inexpensive relative to data movement. In the time required to fet
 :::
 
 ## Anatomy of an Accelerator {#sec-hardware-acceleration-ai-hardware-acceleration-fundamentals-9b28}
+
+<!-- # SECTION CONTRACT
+Job:
+  Show how the parts of an accelerator work together to keep arithmetic units busy.
+Teaches:
+  - Accelerator anatomy
+Reader can:
+  Trace an operand from host memory to the unit that consumes it and identify where the chip can
+  retain it for reuse.
+-->
 
 ```{python}
 #| echo: false
@@ -386,6 +418,17 @@ The arithmetic units are the easy part; the memory tiers stage operands near the
 :::
 
 ## Hardware Specialization {#sec-hardware-acceleration-evolution-hardware-specialization-fdb7}
+
+<!-- # SECTION CONTRACT
+Job:
+  Show why regular tensor work and costly data movement justify silicon built around arithmetic
+  and local storage.
+Teaches:
+  - Energy ladder
+Reader can:
+  Judge whether a workload justifies specialized silicon from its regularity and from how its
+  data movement energy compares with its arithmetic energy.
+-->
 
 General-purpose processors dedicate substantial silicon area and power to instruction fetch, branch prediction, out-of-order scheduling, and cache coherence, machinery built for arbitrary control flow that yields poor arithmetic density on regular, dense linear algebra. When Google deployed its first Tensor Processing Unit (TPU), the TPU v1,[^fn-tpu-google-origin] into production data centers alongside contemporary CPUs and NVIDIA K80 GPUs, stripping away that general-purpose control machinery in favor of a dedicated matrix array produced an immediate efficiency jump (example \ref{exmp-hw-acceleration-tpuv1-vs-k80-efficiency-shock}). Whenever an algorithmic pattern becomes sufficiently dominant and structured, specialized hardware\index{Hardware specialization!evolution} outperforms general-purpose platforms by replacing dynamic control hardware with dense arithmetic arrays and software-managed data movement.
 
@@ -995,6 +1038,16 @@ At `{python} SelfCheckEvolutionHardwareSpecialization.node_nm_value_str` nm, eac
 
 ## Compute Primitives {#sec-hardware-acceleration-ai-compute-primitives-2c99}
 
+<!-- # SECTION CONTRACT
+Job:
+  Separate the operations within a layer by how they depend on and reuse their operands.
+Teaches:
+  - Matching primitives to execution units
+Reader can:
+  Choose an execution unit for an operation from its dependencies and the reuse its operands
+  permit.
+-->
+
 A single forward pass through a neural network layer can issue millions or billions of MAC operations\index{NN!dominant MAC pattern}, and executing them one scalar instruction at a time would swamp the processor in instruction-fetch and register-access overhead. Across fully connected, convolutional, and attention layers, learned linear transformations reduce to these repeated MACs, whose regular tensor structure exposes the parallel work and operand reuse that hardware specialization requires. MACs do not dominate every model or phase (normalization, routing, indexing, communication, and element-wise operations can become limiting), but much of a modern ML accelerator's peak arithmetic capacity is built to execute them. Whether they dominate elapsed time still depends on tensor shape, data movement, and the surrounding operators.
 
 The classes of operation that recur in these patterns are **AI compute primitives**\index{AI compute primitive!definition}, and accelerators execute each class on specialized functional blocks optimized for it. Three primitives are especially common in accelerators, each targeting a distinct pattern in neural networks: vector operations over elementwise data, matrix operations for dense products, and special functions such as exponentials and square roots. At the framework level, a single declarative statement encapsulates thousands of these operations (@lst-dense_layer_def).
@@ -1380,6 +1433,19 @@ ResNet-50 uses ReLU, a simple compare, and folds frozen BatchNorm into its convo
 :::
 
 ## Compute Units {#sec-hardware-acceleration-compute-units-execution-models-f406}
+
+<!-- # SECTION CONTRACT
+Job:
+  Show how execution units organize parallel work and which operand formats let them do more
+  work per cycle.
+Teaches:
+  - SIMD and SIMT execution
+  - Systolic arrays
+  - Reduced-precision and sparse datapaths
+Reader can:
+  Predict which features of an operation will leave lanes or array elements idle on its intended
+  execution unit.
+-->
 
 Applying ReLU to a 512-element vector shows why execution models matter. The operation is simple, but throughput depends on whether the hardware treats those 512 comparisons as scalar instructions, as lanes of a single instruction, multiple data (SIMD) unit, as GPU threads, or as elements of a tile that one tile-level program processes together. Modern AI processors package the three compute primitives into distinct execution units: vector units for vector work, matrix units such as Tensor Cores and systolic arrays for matrix work, and special function units for nonlinear functions. They then group those units into processing elements. That organization defines how computations are structured and exposed to programmers, and it explains why theoretical capability and delivered throughput diverge.
 
@@ -2505,6 +2571,18 @@ Narrow storage shrinks weight traffic, but faster arithmetic needs a kernel that
 
 ## Memory Systems {#sec-hardware-acceleration-ai-memory-systems-0057}
 
+<!-- # SECTION CONTRACT
+Job:
+  Trace operand supply across memory tiers to explain why arithmetic units can stall even when
+  the working set fits.
+Teaches:
+  - Operand-supply hierarchy
+  - Irregular memory access
+Reader can:
+  Diagnose whether a starved kernel is limited by the tier its operands cross or by the pattern
+  of its accesses.
+-->
+
 Part of that gap between a `{python} ResnetArithmeticFloor.floor_int8_us_str` arithmetic floor and real inference latency opens whenever the memory subsystem cannot deliver weights and activations fast enough to keep the compute units busy. Modern accelerators provide hundreds of teraflops (or even petaflops) on low-precision tensor datapaths [@NVIDIA2020; @choquette2023; @nvidia2024blackwell], yet their arithmetic pipelines idle as soon as memory traffic saturates the bus. This is the memory wall\index{AI memory systems!bandwidth bottleneck}, the growing divergence between arithmetic capability and memory bandwidth, seen from inside the accelerator.
 
 ::: {.column-margin .margin-pointer}
@@ -3396,6 +3474,17 @@ Each lookup fetches an index before it knows the payload address, so dependent r
 :::
 
 ## Performance Bounds {#sec-hardware-acceleration-roofline-model-42ff}
+
+<!-- # SECTION CONTRACT
+Job:
+  Bound the speed of a kernel and the gain the whole workload can realize from accelerating it.
+Teaches:
+  - Amdahl's law
+  - Roofline and ridge point
+Reader can:
+  Estimate the largest end-to-end speedup an upgrade can deliver from a kernel's operations,
+  memory traffic, and share of baseline time.
+-->
 
 ::: {.column-margin}
 ![](images/svg/hw_acceleration_roofline_elbow.svg){width="100%" fig-alt="Roofline elbow with arithmetic intensity on the horizontal axis and throughput on the vertical axis. A blue memory-bound slope rises left to right to a short orange compute-bound ceiling, with a dashed vertical line labeled Ridge point at the bend and one workload dot sitting low on the blue slope, far below the ridge in the memory-bound region."}
@@ -5344,6 +5433,19 @@ INT8 doubles the arithmetic ceiling but not bandwidth, raising the ridge from `{
 
 ## Hardware Mapping {#sec-hardware-acceleration-hardware-mapping-fundamentals-neural-networks-f9a9}
 
+<!-- # SECTION CONTRACT
+Job:
+  Show how to capture reuse within local storage limits while keeping the available units busy.
+Teaches:
+  - Stationary dataflows
+  - Tiling
+  - Memory-aware tensor layouts and coalescing
+  - Fusion limits on accelerators
+Reader can:
+  Choose a mapping that reduces memory traffic after accounting for live buffers, partially
+  filled tiles, and the work each unit can run concurrently.
+-->
+
 Consider one of ResNet-50's `{python} Conv2dAnalysisCalc.kernel_math` convolutions running on an accelerator tile. The mathematical operation is fixed, but the execution plan is not. Compilers can search for an efficient execution plan because they describe what an operator computes separately from its schedule, the loop order, tile sizes, and parallel mapping that decide how it runs, so a valid change of schedule retargets the operator without changing its definition. Halide made this separation explicit for image processing pipelines [@ragankelley2012decoupling]. One schedule can keep a filter in local registers while many output pixels stream past it; another can advance pixel by pixel and reload the same filter values repeatedly from a slower memory tier. Both schedules compute the same tensor. Only one turns the reuse in the convolution into real bandwidth savings.
 
 ::: {#dfn-hw-acceleration-mapping-ai-acceleration .callout-definition title="Mapping in AI acceleration"}
@@ -6156,6 +6258,17 @@ Every value a later operator still needs holds a register, so a large fused kern
 
 ## Compilers and Runtimes {#sec-hardware-acceleration-compiler-support-172e}
 
+<!-- # SECTION CONTRACT
+Job:
+  Separate the execution choices a compiler can settle in advance from those a runtime makes
+  when work arrives.
+Teaches:
+  - Compilers and runtimes
+Reader can:
+  Decide whether a problem with shape, memory, or latency needs a recompiled plan or a different
+  choice among kernels already compiled.
+-->
+
 The roofline gives each ResNet-50 layer a ceiling, and hardware mapping showed which schedules can approach it, but neither reaches the silicon by itself. Every layer needs a tiling, a stationary operand, a tensor layout, a precision for the activations it reads and writes, and a fusion boundary. The resulting plan must then run on a device whose input shapes, free memory, and clock rate change while it serves. Across a whole model these choices number in the thousands, which is why compilers and runtimes, not engineers, make them. Graph capture and dispatch overhead, which decide how a model reaches a compiler, belong to @sec-ml-frameworks, and the choice of a deployment runtime for a service belongs to @sec-model-serving-inference-runtime-selection-5eef. What remains here is lowering, the path from a captured graph to the accelerator's units, and the runtime that executes the result.
 
 A single convolution can be implemented with dozens of valid tiling strategies, kernel variants, and memory layouts, most of which perform poorly on a given target. **Machine learning compilers**\index{ML compiler!definition} navigate this space by translating high-level dataflow representations into target-specific executable code, making the mapping and dataflow decisions of the preceding sections automatically. Compiling ResNet-50 for GPU inference passes through four core stages:
@@ -6452,6 +6565,17 @@ A's last use at operation 3 ends before C is produced at 4, so their liveness in
 
 ## Beyond One Accelerator {#sec-hardware-acceleration-multichip-scaling-c649}
 
+<!-- # SECTION CONTRACT
+Job:
+  Show when splitting work across accelerators within a machine saves time or makes a workload
+  fit.
+Teaches:
+  - Multi-chip scaling within a node
+Reader can:
+  Decide whether partitioning a layer shortens execution after accounting for communication that
+  cannot overlap computation.
+-->
+
 A single accelerator holds the chapter's ResNet-50 workload and GPT-2 XL decoding comfortably in on-package memory, but larger workloads outgrow one device either because their arithmetic would take too long on it or because their weights and runtime state do not fit in its HBM. Multi-chip scaling\index{Multi-chip scaling!beyond single accelerator} still depends on an efficient per-device dataflow, since each accelerator must feed its own execution units, but communication adds further boundaries to the memory hierarchy. Moving data through on-chip storage, HBM, an intra-node link, and a network fabric generally lowers bandwidth and raises latency and energy at each step, so scaling is not merely a question of adding chips.
 
 Each step outward moves the communication boundary and changes the dominant trade-off. Inside the package, chiplet-based architectures\index{Chiplet!modular die interconnect} partition a large design into smaller dies joined at relatively low latency, bypassing the manufacturing limits of a monolithic chip. Wafer-scale integration takes the opposite approach and keeps more computation on one device.
@@ -6502,6 +6626,17 @@ The layer gets about `{python} SelfCheckMultichipScaling.slowdown_ms_value_str` 
 :::
 
 ## Mobile and Embedded SoCs {#sec-hardware-acceleration-heterogeneous-soc-ai-acceleration-b1bb}
+
+<!-- # SECTION CONTRACT
+Job:
+  Show how shared memory and a common power budget constrain the assignment of work to different
+  engines.
+Teaches:
+  - Heterogeneous SoCs and CMOS power
+Reader can:
+  Judge whether an engine assignment can sustain the required rate once concurrent traffic and
+  thermal limits constrain the chip.
+-->
 
 Edge, mobile, and automotive deployments operate under strict physical constraints: sealed enclosures without active fans limit thermal dissipation to a few watts, while battery capacity caps total energy consumption. To deliver machine learning capabilities within these boundaries, heterogeneous system-on-chip (SoC)\index{System-on-chip!heterogeneous AI acceleration} architectures integrate general-purpose CPU cores, GPU shader arrays, digital signal processors (DSPs), and specialized neural processing units (NPUs) onto a single silicon die sharing a unified memory subsystem. The workload mapping problem introduced for discrete accelerators persists, but it expands to include hardware operator coverage, cross-engine transfer overheads, real-time deadlines, and dynamic thermal throttling.
 
@@ -6607,6 +6742,16 @@ Under the cubic approximation, halving an NPU's clock frequency cuts its dynamic
 :::
 
 ## Choosing an Accelerator {#sec-hardware-acceleration-choosing-accelerator-6b2d}
+
+<!-- # SECTION CONTRACT
+Job:
+  Turn the workload's limiting resource and sustained throughput into a hardware choice.
+Teaches:
+  - Choosing an accelerator
+Reader can:
+  Choose the platform with the lowest cost or energy per completed request among those meeting
+  the same accuracy and latency targets.
+-->
 
 Every section of this chapter ends in the same question asked at a different level: which machine should run a given workload. The question cannot be answered from a datasheet, because the limiting resource belongs to the workload on a particular machine rather than to the machine alone. The book's five lighthouses make the point on a single reference machine. Their bytes and operations differ by orders of magnitude, and the workloads differ in which H100 resource, if any, they exhaust first (@tbl-hw-acceleration-lighthouse-memory-compute).
 

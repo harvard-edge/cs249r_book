@@ -11,6 +11,29 @@ notation-local: [\DataLoaderWorkerCount, \DatasetShardCount, \HotTierHitProbabil
 How does storage feed a fleet and protect its progress?
 :::
 
+<!-- # CHAPTER CONTRACT
+Answer:
+  Match each storage tier to the workload's demand, deliver inputs before computation needs
+  them, and keep a recoverable checkpoint until its successor is durable.
+Assumes:
+  The reader can trace a batch through an accelerator node, distinguish memory capacity from
+  bandwidth, and explain how shared network links and synchronization affect fleet throughput.
+Argument:
+  Start with the time available to feed each batch and the work a failure could erase. Workload
+  access patterns then show why faster computation can outrun delivery and why one kind of
+  storage cannot serve every phase. Compare the tiers next, because the input path cannot be
+  sized until each tier's limits are known, and a copy bypass is worth testing only once the
+  slowest stage is found. Follow traffic in reverse to separate the training pause from the time
+  needed to protect progress, then fix which artifacts must be kept and committed so replay is
+  safe. With those copies settled, price their placement. Apply the same reasoning to serving,
+  then test what new hardware could change.
+Leaves out:
+  - Choosing how often to save a checkpoint
+  - Coordinating a consistent snapshot across workers
+  - Designing a distributed recovery protocol
+  - Tuning autoscaling policies for model serving
+-->
+
 ::: {layout-narrow}
 ::: {.column-margin}
 
@@ -68,6 +91,16 @@ A training job can leave expensive accelerators idle even when its models fit in
 :::
 
 ## Storage as the Fleet's Fuel Line {#sec-storage-fuel-line}
+
+<!-- # SECTION CONTRACT
+Job:
+  Show why a fleet's storage plan must account for both the next batch and the progress already
+  made.
+Teaches: none
+Reader can:
+  Identify which reads and writes a training run must budget for beyond the size of its input
+  corpus.
+-->
 
 ```{python}
 #| echo: false
@@ -369,6 +402,16 @@ HBM bandwidth also serves weight, activation, and tensor traffic, so the feed ra
 
 ## Storage Demands of ML Workloads {#sec-storage-workload-inversion}
 
+<!-- # SECTION CONTRACT
+Job:
+  Show why training and serving workloads break the assumptions of conventional storage and why
+  faster computation can outrun delivery.
+Teaches:
+  - I/O wall
+Reader can:
+  Predict when faster accelerators will stop increasing batch throughput on a fixed input path.
+-->
+
 A database administrator moving to an ML infrastructure team would find many familiar storage design principles\index{Storage!workload inversion} inverted by the multi-terabyte sequential scans and checkpoint bursts of the `{python} StorageFuelLineContext.gpt3_params_b_str` running example. Transactional databases emphasize small random accesses and strong consistency, issuing thousands of 4 KB reads per second to serve user queries. Caching algorithms for that regime assume that recently accessed records will soon be requested again. Write-ahead logs save each change before applying it, which supports point-in-time recovery. A redundant array of independent disks (RAID)[^fn-raid-array-redundancy] trades capacity and performance for fault tolerance. Full-corpus pretraining breaks the locality and access-size assumptions behind that stack while retaining the need to protect durable state. Fine-tuning, curriculum learning, hard-example mining, recommendation features, and retrieval introduce their own skewed working sets, so each inversion below is a property of the workload rather than of ML as a whole.
 
 [^fn-raid-array-redundancy]: **RAID (redundant array of independent disks)**\index{RAID!ML storage}: A Berkeley taxonomy of drive-combining strategies that trade redundancy, capacity, and I/O performance [@patterson1988raid]. RAID 0 stripes data without redundancy and can suit a disposable cache backed by a durable source. A drive failure then requires restaging; redundancy may still be worthwhile when that recovery cost or the required availability justifies it. Unreplicated checkpoints and sole dataset copies require a different durability contract.
@@ -621,6 +664,19 @@ Overlapped batch time is the longer of compute and delivery: `{python} SelfCheck
 :::
 
 ## The ML Storage Hierarchy {#sec-storage-hierarchy}
+
+<!-- # SECTION CONTRACT
+Job:
+  Compare storage tiers by what each worker can obtain under contention and what each tier can
+  preserve.
+Teaches:
+  - Scoped storage hierarchy
+  - Metadata-bound shard packaging
+  - Hedged reads against storage tail latency
+Reader can:
+  Diagnose whether a proposed storage layout can serve each worker's reads on time under shared
+  load.
+-->
 
 No single storage device can hold a petabyte-scale training corpus, absorb multi-terabyte checkpoints, and still serve an accelerator's working state at terabytes per second. HBM supplies high local bandwidth at limited capacity, whereas object storage pools durable capacity behind a much slower service and client path. A multi-tier hierarchy\index{Tiered storage!hierarchy} combines these resources rather than requiring one technology to meet every demand. Each tier offers a different balance of bandwidth\index{Bandwidth!storage hierarchy}, latency\index{Latency!storage hierarchy}, capacity, and cost. The hierarchy extends the familiar processor memory hierarchy\index{Storage hierarchy!extended memory hierarchy} across nodes. The new fleet-level decision is how local staging reduces demand on shared storage while preserving a durable, consistently versioned source. Comparing the tiers fairly requires stating each resource at its own scope, per accelerator, per node, or as an aggregate shared service (@tbl-storage-hierarchy-merged).
 
@@ -2823,6 +2879,18 @@ A median trigger duplicates about half of all requests, and that extra load can 
 
 ## The Data Pipeline Equation {#sec-storage-pipeline-equation}
 
+<!-- # SECTION CONTRACT
+Job:
+  Derive the delivery rate and reserve of ready batches needed to keep computation running.
+Teaches:
+  - Input delivery budget
+  - Data stall ratio
+  - Data locality and placement
+Reader can:
+  Decide from stage rates and queue waits whether deeper prefetching can eliminate an observed
+  input stall.
+-->
+
 Whether a training job streams from object storage or reads from local NVMe, each worker's next batch must reach HBM before the current compute step finishes; falling short starves the fleet's accelerators, while provisioning far above demand strands capital in idle storage bandwidth. Sizing the hierarchy therefore begins by turning the accelerator consumption rate into a required byte rate. The data pipeline throughput equation\index{Data pipeline!throughput equation} in @eq-pipeline-throughput quantifies the bandwidth the pipeline must sustain for a target training rate:
 
 $$\RequiredInputBandwidth = \InputConsumerAcceleratorCount \times \TargetComputeTimeFraction\times \frac{\BatchDataVolume}{\IronLawComputeTime}$$ {#eq-pipeline-throughput}
@@ -4025,6 +4093,17 @@ In a distributed job the gap also holds exposed communication and synchronizatio
 
 ## Direct Storage-to-GPU Transfer {#sec-storage-gds}
 
+<!-- # SECTION CONTRACT
+Job:
+  Show when bypassing host memory removes the limit on delivery and when another stage still
+  sets the pace.
+Teaches:
+  - GPUDirect Storage
+Reader can:
+  Predict whether a direct transfer will increase batch throughput given the current copy costs
+  and remaining work.
+-->
+
 Even when the storage tier has enough raw bandwidth, the traditional data path\index{Traditional I/O!host bounce buffer} for loading training data routes every shard read from storage $\to$ host DRAM $\to$ GPU HBM in three hops, one of them a CPU copy inside host DRAM. Data is first read from NVMe into a kernel buffer in host DRAM by a DMA transfer, then copied by the CPU into the data loader's user-space buffer, and finally transferred over PCIe to GPU memory by the GPU's DMA engine. Each hop adds latency and consumes host resources because the CPU must orchestrate every transfer, manage buffer allocation, and handle interrupts from both the storage device and the GPU. For a single transfer, this overhead is negligible, but when `{python} StorageFuelLineContext.node_gpus_word_str` GPUs on a node each demand thousands of small transfers per second, the aggregate CPU load for payload movement alone can saturate multiple cores and starve the data augmentation stage. GPUDirect Storage (GDS)[^fn-gds-gpudirect-storage] removes that host-memory bounce copy for local or RDMA-attached NVMe\index{NVMe-oF!RDMA-attached storage}, while the CPU still submits and coordinates I/O through the software stack. It pays off whenever that host copy limits throughput.
 
 [^fn-gds-gpudirect-storage]: **GDS (GPUDirect Storage)**\index{GPUDirect Storage!GPUDirect family}: Part of NVIDIA's GPUDirect family, which also includes GPUDirect RDMA (network adapters writing directly to GPU memory) and GPUDirect Peer-to-Peer (inter-GPU memory access); GDS extends this data-copy-bypass approach to NVMe storage. With RDMA and GDS, payload data can traverse the path remote storage $\to$ network $\to$ GPU memory without a CPU-mediated bounce copy, while the CPU still issues and coordinates the operations.
@@ -4511,6 +4590,18 @@ Freed load is `{python} SelfCheckStorageGds.images_str`/s × (`{python} SelfChec
 :::
 
 ## Checkpoint Storage {#sec-storage-checkpointing}
+
+<!-- # SECTION CONTRACT
+Job:
+  Separate the time training must pause from the time storage needs to make a checkpoint
+  recoverable.
+Teaches:
+  - Checkpoint write path
+  - Checkpoint storm
+Reader can:
+  Choose where each checkpoint copy is written so training resumes quickly and a restorable copy
+  always exists.
+-->
 
 After the `{python} StorageFuelLineContext.run_accels_str` accelerators of the running cluster have been training for six hours, a power supply failure turns checkpoint storage\index{Checkpointing!storage architecture} into the difference between resuming within minutes and repeating hours or days of lost computation. Whether the job recovers cleanly depends on three storage questions: how quickly the most recent checkpoint was saved, where its shards reside, and whether they can be read back intact. Because checkpoints are also the heaviest write workload in the hierarchy, the storage architecture must minimize $\CheckpointWriteTime$, the time the training pipeline pauses to save a snapshot, while stating when that snapshot becomes durable and visible for restore. The save interval is an input to this storage analysis; selecting it from failure rates and recovery costs is a separate reliability decision derived in @sec-fault-tolerance-young-daly.
 
@@ -5013,6 +5104,16 @@ A node failure before its copy finishes can destroy a required shard, leaving th
 
 ## Versioned Data and Commit Boundaries {#sec-storage-data-versioning-orchestration}
 
+<!-- # SECTION CONTRACT
+Job:
+  Show how to identify the data behind a result and make interrupted processing safe to repeat.
+Teaches:
+  - Versioned artifacts and commit boundaries
+Reader can:
+  Specify what a pipeline must record and commit so replay reproduces the intended output
+  without losing or duplicating records.
+-->
+
 If a multi-week training run suffers a sudden loss spike or a deployed model regresses, an engineering team that did not record which shard versions, preprocessing code, and shuffle seeds fed each step cannot tell a model bug from a silent change in the input data. A checkpoint manifest provides one commit boundary per save. The data pipeline that built the training corpus has many, one at every stage that turns raw inputs into processed shards. The storage system must record both the exact bytes read and the preprocessing code, shuffle seed, schema, and integrity checks that produced them before the run began.
 
 ```{python}
@@ -5231,6 +5332,17 @@ Traffic is payload and metadata written once plus `{python} SelfCheckStorageData
 :::
 
 ## Storage Economics {#sec-storage-economics}
+
+<!-- # SECTION CONTRACT
+Job:
+  Price the work of delivering and retaining data so placement decisions reflect the full cost
+  of running the fleet.
+Teaches:
+  - Total cost of data delivery
+Reader can:
+  Choose the least costly placement that meets delivery deadlines and retention requirements for
+  a given access pattern.
+-->
 
 Checkpoints, training shards, and the lineage that binds them now each have a place in the hierarchy, and every placement carries a price set by the tier that holds the bytes and by how often they cross a billing boundary. The\index{Storage economics!cost components} design objective is therefore to minimize the total cost of data delivery\index{Total cost of data delivery!cost components}, which combines recurring storage charges, cross-boundary transfer fees, request and retrieval fees, and the opportunity cost of idle accelerators.
 
@@ -5729,6 +5841,16 @@ Local reads keep rare, correlated object-store latency tails out of every traini
 
 ## Storage for Serving {#sec-storage-inference}
 
+<!-- # SECTION CONTRACT
+Job:
+  Separate the storage demands of bringing replicas online from those of answering requests.
+Teaches:
+  - Serving-time storage
+Reader can:
+  Diagnose whether a serving fleet will miss its target because of weight loading or because of
+  index reads.
+-->
+
 Where full-corpus training streams datasets for weeks and writes checkpoints in bursts, the weight-resident serving baseline of @sec-storage-workload-inversion reads the model weights once when a replica starts or recovers and then answers requests out of HBM, before KV-cache offload and retrieval indexes add serving-time I/O of their own.
 
 ```{python}
@@ -5989,6 +6111,16 @@ Each hop that misses DRAM costs a dependent SSD read of about `{python} SelfChec
 :::
 
 ## Emerging Storage Technologies {#sec-storage-emerging}
+
+<!-- # SECTION CONTRACT
+Job:
+  Test which storage decisions change when new hardware narrows the gaps between tiers and which
+  limits remain.
+Teaches: none
+Reader can:
+  Predict whether a proposed device improvement will shorten the wait that limits fleet
+  progress.
+-->
 
 Today's six-tier hierarchy leaves a `{python} StorageHierarchyTable.dram_to_nvme_latency_mult_str` latency cliff between host DRAM (~`{python} StorageHierarchyTable.host_dram_latency_ns_str`) and local NVMe (~`{python} StorageHierarchyTable.nvme_latency_us_str`), forces the host CPU to spend cycles decoding and staging payload bytes, and pauses training while synchronous checkpoints reach flash. Compute Express Link (CXL)\index{Compute Express Link!memory expansion}, the coherent capacity tier (@sec-compute-cxl), targets the DRAM-to-NVMe gap first. Seen from storage, CXL-attached memory is a "Tier 1.5," slower than host DRAM but byte-addressable, with access latencies of roughly 200 to 500 ns against the roughly `{python} StorageHierarchyTable.nvme_latency_us_str` of an NVMe read. It offers a capacity pool for the structures that the Tier 1 discussion showed competing for host DRAM. For the running example, CXL-attached memory could expand the effective host memory tier from `{python} DRAMInterconnect.node_dram_gb_str` to over 4 TB per node. That pool could hold deeper prefetch queues, embedding-table spillover, or a local shard cache as large as the `{python} StorageFuelLineContext.compressed_text_tb_str` compressed source corpus without paying NVMe access latency on every read, though it still falls short of the full `{python} StorageFuelLineContext.tokenized_text_tb_str` tokenized training copy on one node.
 

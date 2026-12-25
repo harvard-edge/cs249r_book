@@ -11,6 +11,30 @@ notation-local: [\AttentionOutputProjectionMatrix, \AttentionValuesProjectionMat
 How does a model's structure set its cost?
 :::
 
+<!-- # CHAPTER CONTRACT
+Answer:
+  A model's connections determine how much work it repeats, what data it must keep and move, and
+  which operations must wait for others.
+Assumes:
+  The reader can trace a neural network's forward and backward passes, count operations and
+  stored values from layer shapes, and compare arithmetic intensity with a machine's balance of
+  compute and bandwidth.
+Argument:
+  Start with the assumptions a network makes about its inputs, then use dense connectivity as
+  the baseline for pricing those assumptions. Spatial reuse shows what a stronger assumption
+  buys, and stacking local filters raises the question of how to train deep networks. Turning
+  from space to time reveals the cost of carrying history through ordered updates, which
+  motivates direct links between positions. With those links in place, separate parallel
+  processing of known inputs from generation in order. Sparse lookups then expose a limit that
+  comes before speed, which is where the weights fit. With all families accounted for, compare
+  their demands on the same machine and use the comparison to choose a design.
+Leaves out:
+  - Building the kernels that avoid storing attention scores
+  - Scheduling concurrent requests during text generation
+  - Implementing distributed storage for embedding tables
+  - Shrinking a trained model through compression or lower precision
+-->
+
 ::: {layout-narrow}
 ::: {.column-margin}
 
@@ -69,6 +93,16 @@ Selecting a neural network architecture is both a modeling decision and a contra
 
 ## Architectural Assumptions and Their Costs {#sec-network-architectures-architectural-principles-engineering-tradeoffs-362e}
 
+<!-- # SECTION CONTRACT
+Job:
+  Show that a network's assumptions about its inputs set how much data it needs and how much
+  work it demands.
+Teaches: none
+Reader can:
+  Trace a proposed restriction on connections to the input pattern it assumes and the work it
+  could save.
+-->
+
 Three requests reach the same accelerator: a batch of camera frames for an image classifier, The silicon is identical, yet the first request keeps the arithmetic units busy, the second leaves them waiting on memory bandwidth, and the third must retrieve entries from its multi-gigabyte embedding tables, the stored rows of learned numbers that describe each user and item. What differs is the network architecture: how each model arranges the same arithmetic around the structure of its data.
 
 @Sec-neural-computation built the operations that every network shares (matrix multiplication, activation functions, and gradient computation) and assembled them into a dense multilayer perceptron (MLP)[^fn-perceptron-rosenblatt-etymology] that pays for a weight between every pixel and every hidden unit, including relationships an image rarely needs. In an image, neighboring pixels are closely related, while pixels on opposite sides of a photograph usually have less in common. Sentences have a different structure, because their meaning depends on the order of the words. Images have spatial locality, language has sequential dependencies, and tabular records often lack a fixed spatial or sequential organization. Architectures remove dense waste by arranging those shared operations into computational graphs\index{Architecture!computational graph} shaped like the data.
@@ -108,6 +142,16 @@ The five lighthouse models introduced with the iron law return here with their a
 :::
 
 ## MLPs: Dense Pattern Processing {#sec-network-architectures-multilayer-perceptrons-dense-pattern-processing-bc11}
+
+<!-- # SECTION CONTRACT
+Job:
+  Price the network that assumes nothing about its inputs, so later assumptions can be judged
+  against it.
+Teaches:
+  - Inductive bias buys data and cost
+Reader can:
+  Judge whether a task justifies paying for every input to reach every hidden unit.
+-->
 
 ```{python}
 #| echo: false
@@ -1108,6 +1152,17 @@ Each `{python} SelfCheckMultilayerPerceptronsDense.word_bytes_str`-byte weight r
 :::
 
 ## CNNs: Spatial Pattern Processing {#sec-network-architectures-cnns-spatial-pattern-processing-5b8d}
+
+<!-- # SECTION CONTRACT
+Job:
+  Show how local connections and shared weights change the cost of detecting patterns across a
+  grid.
+Teaches:
+  - Efficient architecture families
+Reader can:
+  Decide from a filter's reuse and its activation size whether arithmetic or memory traffic
+  limits a convolutional layer.
+-->
 
 Connecting every pixel of a high-resolution image to every hidden unit can exhaust accelerator memory. At batch size one, each streamed weight serves only one multiply-accumulate, so arithmetic intensity remains low and the layer becomes bandwidth bound. The earlier MNIST comparison showed the remedy at small scale. A shared filter needs `{python} MLPvsCNN.param_ratio_mult_str` fewer weights per feature detector than a dense unit that treats every pixel independently.
 
@@ -2794,6 +2849,17 @@ Each depthwise filter touches one channel, so it cannot fill the matrix units, a
 
 ## Skip Connections and Normalization {#sec-network-architectures-making-depth-trainable}
 
+<!-- # SECTION CONTRACT
+Job:
+  Explain how deep stacks keep gradients and activations in range and what that costs in memory
+  traffic.
+Teaches:
+  - Skip connections and normalization
+Reader can:
+  Diagnose whether a deep stack's instability calls for a shorter gradient path or tighter
+  control of activation scale.
+-->
+
 When plain convolutional networks are stacked beyond roughly 20 layers, adding more layers can make *training* error worse rather than better. Very deep stacks are also numerically fragile. Gradients can vanish or explode on the way back through the stack, and the scale of intermediate activations can drift on the way forward. Convolution made deep vision networks affordable in parameter count, and two building blocks made them trainable. Skip connections keep gradients alive through dozens of layers, and normalization keeps the activations those layers produce within a stable numerical range. Both arrived with deep CNNs, both carry their own memory and bandwidth costs, and both reappear in the deep families that follow, most visibly the transformer.
 
 ### Skip connections and gradient flow {#sec-network-architectures-evolution-dense-spatial-processing-2761}
@@ -3059,6 +3125,16 @@ Layer normalization uses each token's own features, so it needs no batch and com
 :::
 
 ## RNNs: Sequential Pattern Processing {#sec-network-architectures-rnns-sequential-pattern-processing-f804}
+
+<!-- # SECTION CONTRACT
+Job:
+  Show what a network gives up in parallelism to carry a stream's history in bounded memory.
+Teaches:
+  - Recurrent state and the serial chain
+Reader can:
+  Identify which operations must still wait for the preceding state when the entire input
+  sequence is available.
+-->
 
 Continuous audio streams, sensor telemetry, and sentences of arbitrary length cannot fit into an MLP's fixed-width input vector without padding or truncation, or into a deeper feedforward stack without growing activation memory alongside the input. Where convolutional networks exploit *spatial* structure, these signals carry *temporal* structure, in which sequential order and prior context determine meaning, so recurrent networks process them by carrying and updating a persistent state vector from one time step to the next.
 
@@ -3498,6 +3574,18 @@ Backpropagation through time keeps every hidden state for the reverse Jacobian p
 :::
 
 ## Attention: Dynamic Pattern Processing {#sec-network-architectures-attention-mechanisms-dynamic-pattern-processing-22df}
+
+<!-- # SECTION CONTRACT
+Job:
+  Derive the cost of letting each position choose directly from the information other positions
+  offer.
+Teaches:
+  - Query-key-value attention and content-based routing
+  - Quadratic attention
+Reader can:
+  Distinguish the work that grows with every pair of positions from the storage an
+  implementation can avoid.
+-->
 
 In a sentence such as "The cat, which was sitting by the window overlooking the garden, was sleeping," the subject "cat" and predicate "sleeping" are separated by ten intervening words, yet they form the core syntactic and semantic relationship. A recurrent network must step through all ten intervening tokens in order and compress them into one fixed-capacity hidden state (@sec-network-architectures-system-implications-18c3). Avoiding that serial bottleneck motivates an operation that directly computes relevance between any two positions regardless of distance, linking "cat" to "sleeping" without passing through each intervening state.
 
@@ -4345,6 +4433,19 @@ A naive kernel materializes one head's attention scores for a `{python} SelfChec
 :::
 
 ## Transformers: Parallel Sequence Processing {#sec-network-architectures-transformers-attentiononly-architecture-1b56}
+
+<!-- # SECTION CONTRACT
+Job:
+  Show why dropping recurrence lets known positions run together while generation still proceeds
+  in order and waits on memory.
+Teaches:
+  - Tokenization and vocabulary cost
+  - Autoregressive decode and the KV cache
+  - Mixture of experts
+Reader can:
+  Predict which weights and stored context a generation step must read at the intended batch
+  size.
+-->
 
 Attention provides the computational primitive of dynamic, content-dependent routing between positions, yet it was originally layered on top of recurrent architectures, inheriting their sequential bottleneck. The transformer architecture\index{Transformer!recurrence removed} removes recurrence and makes attention the operation that mixes information between positions in every layer. During full-sequence processing, such as training or prompt processing (reading a user's whole input at once), it can therefore compute all sequence positions in parallel while retaining dynamic connectivity. Removing recurrence also introduces distinct physical costs: quadratic attention-score cost over long inputs, a store of per-token state that grows while the model generates text, and memory-bandwidth pressure when it generates one token at a time.
 
@@ -5589,6 +5690,16 @@ Each token picks its own `{python} SelfCheckTransformersAttentiononlyArchitectur
 
 ## Sparse Architectures: Recommendation Systems {#sec-network-architectures-sparse-architectures-recommendation-systems-5d19}
 
+<!-- # SECTION CONTRACT
+Job:
+  Show why a model built on lookup tables is limited first by where the tables fit, not by
+  arithmetic.
+Teaches:
+  - Embedding capacity wall
+Reader can:
+  Decide whether an embedding table can stay on the device or must be shrunk, moved, or split.
+-->
+
 ```{python}
 #| echo: false
 #| label: dlrm-embedding-size
@@ -6008,6 +6119,19 @@ d. `{python} SelfCheckSparseArchitecturesRecommendation.bits_as_gb_value_str` GB
 :::
 
 ## Comparing and Choosing Architectures {#sec-network-architectures-architecture-selection-framework-a442}
+
+<!-- # SECTION CONTRACT
+Job:
+  Compare the families on a common basis to turn their resource demands into a procedure for
+  choosing a design.
+Teaches:
+  - Architectures as cost signatures
+  - Every family lowers onto GEMM
+  - Architecture selection by workload profile
+Reader can:
+  Select a candidate for target hardware tests by checking its fit to the data and its costs
+  against deployment budgets.
+-->
 
 The three requests that opened this chapter can now be costed in numbers. A single ResNet-50 frame performs about `{python} LighthouseSpecs.resnet_gflop_str` of arithmetic against `{python} LighthouseSpecs.resnet_fp32_mb_str` of FP32 weights, and each convolutional filter is reused across its feature map, creating opportunities to keep arithmetic units busy. A single GPT-2 token at batch size one performs about `{python} LighthouseSpecs.gpt2_gflop_per_token_str` against `{python} AutoregressiveInferenceCost.fp16_weight_gb_str` of FP16 weights. Streaming those weights once gives a weight-only arithmetic intensity of roughly `{python} AutoregressiveInferenceCost.intensity_fp16_str`, making bandwidth a likely limit. A DLRM request gathers a handful of embedding rows from tables totaling `{python} LighthouseSpecs.dlrm_model_size_gb_str`, more than the accelerator's `{python} CapacityWall.a100_mem_gb_str` of memory, so before any question of speed arises the system must decide where those tables live.
 

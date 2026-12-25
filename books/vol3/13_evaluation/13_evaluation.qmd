@@ -10,6 +10,27 @@ notation-local: [\AcceptanceIntervalLowerLimit, \AcceptanceIntervalUpperLimit, \
 How do we measure an agent's reliability?
 :::
 
+<!-- # CHAPTER CONTRACT
+Answer:
+  Count how often a configuration's trials meet declared criteria on sampled tasks, using
+  graders it cannot reach, and report the uncertainty and the cost.
+Assumes:
+  The reader can state a task and its completion criteria, read a record of an agent's actions,
+  and tell which duties remain after a recovery.
+Argument:
+  A finished run does not show that the task was done, so the first step shows what a score can
+  and cannot claim. Next comes the rule for what evidence earns one trial credit, because
+  nothing can be counted before that rule exists. Then trials are made comparable and the
+  evidence is kept out of the agent's reach, since a verdict that can be altered is worth
+  nothing. Only then is it fair to ask how often the graders themselves are wrong. Last, with
+  trustworthy verdicts on single trials, decide what a sample of them proves about one
+  configuration against another and what that acceptance costs.
+Leaves out:
+  - Diagnosing the cause of an individual trial failure
+  - Staging a release and limiting exposure to live work
+  - Splitting trajectory data into training and evaluation sets
+-->
+
 ::: {layout-narrow}
 ::: {.column-margin}
 
@@ -67,6 +88,15 @@ Evaluating an autonomous agent on final pass rates or aggregate benchmark scores
 :::
 
 ## The Evaluation Problem {#sec-vol3-evaluation-problem}
+
+<!-- # SECTION CONTRACT
+Job:
+  Show why one completed run does not prove that the configuration behind it works.
+Teaches: none
+Reader can:
+  Judge what one passing run, checked only by the agent's own tests, shows about the
+  configuration behind it.
+-->
 
 For the repair agent (@sec-vol3-intro-lighthouses), the connection-pool repair has come through its turbulent hour. The replacement worker reconstructed candidate workspace `ws_r18`, kept the interrupted test operation unresolved rather than guessing its outcome, and accounted for the temporary integration-test environment. Suppose the runtime then confirms that the interrupted test has terminated, preserves the required artifacts, and releases the environment. A fresh targeted check passes on `ws_r18`. Recovery has done its job, but it leaves open the question the previous chapter ended on, whether the runtime completed the task and whether its recovery policy improved outcomes at an acceptable cost.
 
@@ -258,6 +288,18 @@ The entries may use different scaffolds, meaning the prompts, tools, and control
 
 ## The Task Acceptance Contract {#sec-vol3-evaluation-contract}
 
+<!-- # SECTION CONTRACT
+Job:
+  Define what evidence earns a trial credit so every run is judged by the same rule.
+Teaches:
+  - Task acceptance contract
+  - Coverage rule
+  - State-delta verification
+Reader can:
+  Decide a trial's verdict from the evidence on each required criterion, including evidence that
+  is missing or still arriving.
+-->
+
 The fresh targeted check on `ws_r18` establishes a result for the recovered workspace. It supplies no evidence about the artifact `candidate_v2` produces in a new trial. Scoring a model checkpoint without pinning the prompt templates, tool schemas, and starting workspace around it would similarly confound the result with an undeclared scaffold change. To prevent both ambiguities on the connection-pool repair task (`pool_repair_01`), a fresh evaluation trial starts from an immutable environment snapshot (`pool_fixture_v1`), grades the run against an explicit criteria specification (`repair_accept_v1`), and produces a new candidate artifact, `ws_r19`. The system under test, `candidate_v2`, names that complete configuration\index{Agent evaluation!configuration under test} (base model, prompt templates, tool definitions, and agent harness) rather than an isolated source-code revision or model checkpoint. Every verification check on this trial's artifact evaluates the exact bytes of `ws_r19` rather than borrowing results from `ws_r18`.
 
 A **trial**\index{Evaluation trial!definition} is a single end-to-end execution conducted under a declared task, fixture, system configuration, and evaluation protocol. A second execution constitutes a distinct trial, even when all inputs, initial states, and configurations remain identical. Rerunning this single repair ten times yields ten trials\index{Evaluation trial!task identity versus trial identity} of one task rather than ten distinct tasks, a distinction whose statistical cost @sec-vol3-evaluation-resampling quantifies. Before aggregating results across runs, however, the evaluation harness must apply an unambiguous acceptance rule to determine whether any individual trial succeeded.
@@ -391,6 +433,20 @@ The recreated file makes the final state look unchanged, so comparing initial an
 :::
 
 ## Isolated Evaluation Environments {#sec-vol3-evaluation-gyms}
+
+<!-- # SECTION CONTRACT
+Job:
+  Show how to give every trial the same start and keep answers and graders out of the agent's
+  reach.
+Teaches:
+  - Hermetic evaluation gym
+  - Grader isolation
+  - Contamination
+  - Methodological leakage
+Reader can:
+  Find how a described trial setup could move a score without the configuration being any
+  better.
+-->
 
 If a trial of `candidate_v2` on `pool_repair_01` inherits mutated state from an earlier run or reaches live external endpoints that shift between attempts, the observed score difference against `baseline_v1` cannot be attributed to an architectural improvement. Both systems must execute against the declared task under equivalent starting conditions, and the evaluator must verify every result directly against the artifact generated during that specific trial. An **evaluation gym**\index{Evaluation gym!definition} provides the task's interactive environment, establishes controlled starting conditions, and exposes clean interfaces for capturing trial evidence. Its **hermetic boundary**\index{Hermetic boundary!definition} explicitly specifies which dependencies are provisioned or simulated and which external network and filesystem interactions are blocked. This boundary serves as an experimental contract. It fixes the declared experimental conditions without requiring either identical model responses or absolute production fidelity. A stochastic environment qualifies as hermetic once every source of non-determinism is declared\index{Hermetic boundary!controlled stochastic variation}, bounded, and systematically recorded.
 
@@ -532,6 +588,15 @@ Those controls govern only what happens during the trial and grading. The model 
 :::
 
 ## Grading Trajectories {#sec-vol3-evaluation-grading}
+
+<!-- # SECTION CONTRACT
+Job:
+  Measure how often a grader is wrong before trusting its verdicts.
+Teaches:
+  - Grader calibration
+Reader can:
+  Decide which grader error rate a given audit sample can estimate.
+-->
 
 Two trials of `pool_repair_01` can submit byte-identical source files and still differ in acceptance status. For `ws_r19`, only the targeted check has passed, while another trial of the same patch may already have established the regression and accounting evidence that `ws_r19` still awaits. Comparing the patches alone cannot tell the two apart. Grading connects each declared criterion to evidence, records what that evidence establishes, and preserves what remains unknown.
 
@@ -678,6 +743,20 @@ The new configuration may fail in ways that were rare in the calibration set, so
 :::
 
 ## Statistical Methods for Agent Evaluation {#sec-vol3-evaluation-rigor}
+
+<!-- # SECTION CONTRACT
+Job:
+  Decide what a sample of graded trials proves about one configuration against another, and at
+  what cost.
+Teaches:
+  - Task sampling and score intervals
+  - Paired comparison
+  - Repeated-run consistency
+  - Matched-budget evaluation
+Reader can:
+  Decide whether paired results on sampled tasks show that a candidate loses no more than the
+  declared margin.
+-->
 
 When an updated agent configuration (`candidate_v2`) passes several more sampled benchmark tasks than a production baseline (`baseline_v1`) in an evaluation sweep, engineering teams are often tempted to declare immediate progress. However, that modest margin can easily reflect random sampling noise. Conversely, a seemingly smaller overall improvement can provide decisive evidence of system progress if the evaluation protocol preserves task-level pairings and demonstrates that the candidate resolves difficult failures without regressing on previously solved tasks. Distinguishing meaningful engineering progress from statistical fluctuation requires two foundations. The first is a defined target population of tasks\index{Agent evaluation!target population} that the benchmark is meant to represent. The second is a decomposition of variance across both problem instances and non-deterministic execution runs. Rigorous statistical evaluation attaches uncertainty directly to the comparative delta between configurations rather than treating each system as an isolated, independent score.
 

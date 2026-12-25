@@ -13,6 +13,27 @@ notation-local: [\ActionFilterCutoffFrequency, \ActionResidualVector, \Appearanc
 How does experience become a policy?
 :::
 
+<!-- # CHAPTER CONTRACT
+Answer:
+  Training turns experience into weights that keep the behavior but not its source, so a policy
+  can be trusted only where its recorded experience supports it.
+Assumes:
+  The reader can trace a proposed action through the machine's control loops, identify the
+  states and recoveries a dataset covers, and check whether the machine can stop in time.
+Argument:
+  A training score cannot show what a policy depends on, so the first step shows that the source
+  of experience decides it. Recorded experience comes next because it needs no new trials, and
+  its limit is that it cannot supply states nobody visited. Trials on the machine can reach
+  those states, but each one costs time and wear, so most trials move into a simulator. The
+  simulator brings its own errors, which must be sorted by kind before adaptation on the machine
+  corrects the local ones. Whatever stays open must be caught while the machine runs and then
+  written down with the candidate.
+Leaves out:
+  - Implementing policy optimizers from scratch
+  - Designing and certifying independent safety controls
+  - Estimating reliability from a physical evaluation campaign
+-->
+
 ::: {layout-narrow}
 ::: {.column-margin}
 
@@ -65,6 +86,16 @@ A learned policy acquires its behavior from the experience its training supplies
 :::
 
 ## Training Scores and Physical Readiness {#sec-training-policy-synthesis}
+
+<!-- # SECTION CONTRACT
+Job:
+  Show why policies with equally good training scores can depend on different physical
+  conditions.
+Teaches:
+  - Training-regime hidden dependency
+Reader can:
+  Identify which untested condition could reverse a ranking based on training scores.
+-->
 
 ```{python}
 #| echo: false
@@ -206,6 +237,23 @@ Weights keep what training rewarded, so missing recovery examples and a misleadi
 :::
 
 ## Policy Training Regimes {#sec-training-synthesis-regimes}
+
+<!-- # SECTION CONTRACT
+Job:
+  Show what training on recorded experience can supply and where only new experience will help.
+Teaches:
+  - Reward as specification
+  - RL value functions
+  - Mode averaging
+  - Velocity versus torque drift
+  - Chunk imitation objective
+  - Decoder renewal slack
+  - Offline RL support limit
+  - Pretrained borrowed competence
+Reader can:
+  Diagnose whether a failure of a policy trained from recorded data calls for a different
+  decoder, a different objective, or new experience.
+-->
 
 When `latch-bc-01` binds against a sagged strike plate and `latch-sim-02` plunges into the nominal plate at `{python} LatchContactDeadline.v_fast_str`, neither failure can be repaired by training the same network for more epochs on the same dataset. Fixing an unvisited recovery state or an exploited contact solver requires changing the experience the learner sees. Training a control policy for the latch task can draw on five sources of experience: teleoperated door openings, logged archives of imperfect or scripted trajectories, a physics simulator of the door and cage, direct physical trial on the arm itself, and a generalist foundation checkpoint pretrained across multi-robot corpora. Each source buys distinct sensorimotor capabilities at a characteristic physical cost and leaves its own failure mode behind (@tbl-06-regimes).
 
@@ -900,6 +948,17 @@ False. The skill is borrowed. None of the pretraining episodes came from this ma
 
 ## Reinforcement Learning and Environment Interaction {#sec-training-learning-by-trial}
 
+<!-- # SECTION CONTRACT
+Job:
+  Price the physical trials needed to learn from the consequences of the policy's own actions.
+Teaches:
+  - Physical RL exploration cost
+  - Demonstration-seeded physical RL
+Reader can:
+  Tell whether a trial campaign is limited by calendar time or by wear, and so whether more
+  machines would help.
+-->
+
 Generating that closed-loop experience on the physical machine for a displaced strike plate means paying for every failed trial-and-error attempt in motor winding heat ($\WindingJouleHeat = \int \TorqueProducingCurrent(\TimeInstant)^2 \ElectricalResistance\,d\TimeInstant$), gearbox fatigue reversals, jammed latch cams, and human reset labor. Yet when expert corrections are unavailable or a task demands strategies no demonstrator can supply, closed-loop trial is the only way to generate experience in the states the learner's own actions reach. Executing actions on the physical system and observing the resulting state transitions forces the policy to experience the consequences of its own exploratory deviations. In online policy search,[^fn-reinforce-policy-gradient] the agent updates its parameter weights along the policy gradient accumulated across its own rollouts\index{Policy gradient!on-policy optimization}:
 $$\nabla_{\ModelParameters} \ExpectedReturnObjective(\ModelParameters) = \mathbb{E}_{\RolloutStateSequence, \RolloutActionSequence \sim \PolicyTrajectoryDistribution} \left[ \sum_{k=0}^{\RolloutHorizon-1} \DiscountFactor^{\RolloutStepIndex} \nabla_{\ModelParameters} \ln \Policy(\ContinuousActionVector_{k} \mid \DecisionProcessState_{k})\, \PolicyHistoryAdvantage(\DecisionProcessState_{k}, \ContinuousActionVector_{k}) \right],$$
 where $\PolicyHistoryAdvantage(\DecisionProcessState_{k}, \ContinuousActionVector_{k}) = \PolicyHistoryActionReturn(\DecisionProcessState_{k}, \ContinuousActionVector_{k}) - \PolicyRemainingReturn(\DecisionProcessState_{k})$ is the advantage of the current policy ($\LearnerPolicy = \Policy$) introduced in @sec-training-rl-primer (derived in @sec-appendix-ml-affordances). The last action leads to the terminal state at step $\RolloutHorizon$. The gradient of the log-probability points in the parameter direction that makes the sampled action more likely. Practical implementations replace the unknown $\PolicyHistoryAdvantage$ with a scalar advantage estimate ${\EstimatedHistoryAdvantage{}}_k$ (distinct from the bold action chunk $\ActionChunk_t$ of @sec-training-action-chunking), such as generalized advantage estimation [@schulman2016high], and commonly drop the $\DiscountFactor^{\RolloutStepIndex}$ weighting in finite-horizon updates as a bias-variance trade-off. That estimate quantifies whether an exploratory action yielded higher or lower return than the baseline policy expected. Because transitions are drawn from the state occupancy distribution\index{Reinforcement learning!policy-induced state distribution} $\StateDistribution(\DecisionProcessState)$ induced by the currently deployed policy, closed-loop execution directly exposes the agent to compounding drift and provides immediate evaluative feedback on attempted recoveries. A positive advantage (${\EstimatedHistoryAdvantage{}}_k > 0$) reinforces the exploratory action relative to the baseline, whereas a negative advantage (${\EstimatedHistoryAdvantage{}}_k < 0$) penalizes it. For this feedback to drive convergence, the reward formulation and sensory observations must make the underlying physical failure modes visible. While learning on policy-generated states resolves the covariate shift between expert demonstrators and the learner, it does not immunize the system against distribution shift caused by novel disturbances, unmodeled environment changes, or drifting hardware dynamics.
@@ -1108,6 +1167,22 @@ Early updates begin in useful states and recorded transitions are reused, so far
 :::
 
 ## The Simulator as a System Component {#sec-training-simulator-component}
+
+<!-- # SECTION CONTRACT
+Job:
+  Show that a simulator makes trials cheap but teaches the policy whatever its physics lets
+  pass.
+Teaches:
+  - Parallel simulation throughput versus fidelity
+  - Simulator contact exploit
+  - Passive impact peak
+  - Contact yield deadline
+  - Paired probing
+  - Learned world models as simulators
+Reader can:
+  Judge whether a behavior learned in simulation relies on contact the real machine would not
+  tolerate.
+-->
 
 A reinforcement learning policy trained on door latching learned an aggressive, unbraked plunge because its reward charged nothing for contact force and its simulated strike plate yielded far more than the physical mechanism. Stripping away the simulator during physical deployment does nothing to unlearn that behavior. The physics simulator is not an external sandbox; it is an active component of the training pipeline whose equations, contact approximations, and timing assumptions dictate the exact experience supplied to the optimizer. Accepting simulated task success as evidence of hardware readiness requires measurable, verifiable error bounds on every one of those assumptions.
 
@@ -1549,6 +1624,18 @@ Under constant drive, contact force climbs faster at higher speed, so the limit 
 
 ## Physical Channels of the Sim-to-Real Gap {#sec-training-sim-to-real-gap}
 
+<!-- # SECTION CONTRACT
+Job:
+  Separate simulator errors that measurement can fix from missing mechanisms and from what the
+  machine cannot sense.
+Teaches:
+  - Reality gap as a vector
+  - Privileged information limits
+Reader can:
+  Tell whether a gap between simulator and machine is a wrong parameter, a missing mechanism, or
+  something the sensors cannot see.
+-->
+
 In the cage-door latch mechanism, the simulator departs from physical hardware through both a penalty spring far softer than the steel strike plate and an idealized command path that omits bus transport lag. Collapsing these discrepancies into a single scalar trajectory error blends them into an uninformative aggregate that obscures both mechanisms. Errors in different physical channels carry different units, propagate along distinct paths within the closed loop, and trigger different failure modes. The sim-to-real mismatch must therefore be treated as a coupled vector of physical components spanning dynamics, sensing, appearance, and timing\index{Sim-to-real gap!physical vector decomposition}. Sizing this vector requires an explicit accounting of physical errors against task tolerances, evaluated from paired command-response traces recorded under identical excitations. Each channel demands its own mitigation and runtime interceptor. @Tbl-06-reality-gap lists these interceptors across actuator dynamics, contact mechanics, sensing, and timing; appearance mismatch is sized separately and charted in panel (d) of @fig-06-sim2real-gap.
 
 ::: {#dfn-training-sim-real-reality-gap-vector .callout-definition title="Sim-to-real reality gap vector"}
@@ -1883,6 +1970,16 @@ The student sees only onboard sensors, so it can recover a hidden quantity only 
 
 ## Real-Robot Fine-Tuning and Residual Control {#sec-training-real-machine-tuning}
 
+<!-- # SECTION CONTRACT
+Job:
+  Bound where a learned correction may act and what must be tested again after adaptation on
+  hardware.
+Teaches:
+  - Update is a new checkpoint
+Reader can:
+  Choose what to test again after an update from where the policy's commands can now differ.
+-->
+
 On a physical warehouse cage door, the strike plate may sit at a small mounting offset relative to its nominal location in simulation, and non-smooth cam friction can depart from every curve the solver sampled. On-robot fine-tuning computes gradient updates directly from physical rollouts, so it can adapt policy parameters to the true structural compliance, contact dynamics, and bus latencies of the hardware. Because end-to-end policy gradients optimize cumulative task return rather than identifying individual system parameters, however, they do not isolate or quantify specific physical mechanisms. Unmodeled simulation discrepancies, such as an idealized contact spring or an omitted communication transport lag, therefore remain open in the engineering omission log until dedicated system-identification probes characterize them.
 
 Physical adaptation also exacts a concrete hardware toll\index{Fine-tuning!on physical hardware}. In simulation, sampling aggressive state transitions near the boundaries of stability costs only compute cycles. On physical hardware, the exploratory actions and gradient updates that correct a contact error consume mechanical fatigue life and generate substantial heat in the motor windings. Every exploratory rollout risks driving the mechanism into an unrecoverable contact jam or an over-current trip, and unconstrained parameter updates can silently degrade nominal, previously certified behaviors.
@@ -2018,6 +2115,17 @@ The gate forces the correction to exactly zero outside the contact region, whate
 
 ## Training Failure Modes and Permission-Path Interceptors {#sec-training-failure-modes}
 
+<!-- # SECTION CONTRACT
+Job:
+  Trace each open training dependency to the failure it predicts and the runtime check that must
+  catch it.
+Teaches:
+  - Policy vulnerability inference chain
+Reader can:
+  Name the runtime check that would catch a violated training assumption before the predicted
+  failure does damage.
+-->
+
 When a learned policy commands motion that drives an end-effector into a strike plate or makes it chatter against a fixture, the command reflects the training data, loss formulation, and simulator model, where one was used. The two failures that opened the chapter arose from different training assumptions. Because the assumptions baked into optimization leave a predictable footprint on closed-loop behavior, engineers can identify the required runtime safeguard before hardware ever runs. The **policy vulnerability inference chain**\index{Policy vulnerability inference chain}\index{Vulnerability analysis!training regimes} makes this causal trace explicit across five links: $\text{Exposure} \to \text{Dependency} \to \text{Violated Assumption} \to \text{Observable Signature} \to \text{Permission-Path Interceptor}$. Training exposure establishes a learned dependency. An unmodeled deployment condition violates that dependency. The violation produces a measurable signature in the commands or physical plant telemetry. That signature names the specific runtime interceptor that the execution permission path requires. Reading the three latch checkpoints back through this chain shows how distinct optimization regimes produce different failure modes.
 
 For `latch-bc-01`, behavioral cloning relies on the teleoperated openings. These demonstrations only support nominal plate alignment during the guarded approach; the data-collection campaign never demonstrated a displaced or misaligned plate. A sagging door frame directly violates that geometric dependency. The first observable signature is a measured plate position outside the demonstrated cell; compounding covariate shift\index{Covariate shift!in behavioral cloning} follows if the approach continues. Because behavioral cloning optimizes an open-loop supervised objective over expert trajectories, small drift errors compound at each control step. Individual motion proposals often remain physically plausible right up until the gripper mechanically binds against the frame. To prevent mechanical damage, a support monitor must evaluate runtime observations\index{Runtime monitoring!demonstration support} against the empirically supported demonstration cells and revoke policy authority outside them. Predeployment qualification follows directly from the known coverage gap that the scenario table of @sec-data-curse-dimensionality-recoverability-geometry recorded: bench trials with deliberately displaced plates must confirm that the support monitor trips reliably before the mechanism binds.
@@ -2041,6 +2149,17 @@ The correct order is: (4) Demonstrations cover nominal plate, (2) Policy depends
 :::
 
 ## The Policy Manifest {#sec-training-policy-manifest}
+
+<!-- # SECTION CONTRACT
+Job:
+  Bind the candidate's operating claim to its training history, unresolved gaps, and physical
+  limits.
+Teaches:
+  - Policy manifest
+Reader can:
+  Decide which operating conditions a candidate may claim from its training record and which it
+  must exclude.
+-->
 
 Handing a candidate checkpoint to an evaluation team with only its weight file and a training curve hides whether its behavior on a displaced plate comes from human recovery demonstrations, uncalibrated simulator rollouts, or pure network extrapolation. The candidate selection must distinguish nominal behavior supported by demonstrations, newly taught recovery, and contact behavior that still depends on unverified simulation. The failure chains of @sec-training-failure-modes make that distinction concrete for each checkpoint; the record accompanying the candidate into evaluation preserves the reasoning, including the assumptions that remain open.
 

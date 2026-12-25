@@ -13,6 +13,29 @@ notation-local: [\AgeBlindTravel, \ApparentContrast, \ArrivalOffsetTravel, \Arri
 When is a sensor reading good enough to act on?
 :::
 
+<!-- # CHAPTER CONTRACT
+Answer:
+  A reading is good enough to act on when its capture time, position, and measured error can be
+  checked now and the machine can still stop within the clearance left.
+Assumes:
+  The reader can compute a stopping distance, budget the delay before braking starts, and name
+  the operating conditions and runtime checks a learned policy needs.
+Argument:
+  The proposed motion decides what the sensors must measure. Capture takes time while the
+  machine moves, so each sample has its own instant and pose, and a consumer can use them only
+  after conversion to its own clock and frame. Once the evidence is dated, its age can be priced
+  in stopping distance, and competing memory traffic can be tested against that allowance. The
+  clearance left must cover spatial error, which needs measured limits and an independent check
+  on learned judgments. Those limits hold only while sensing is sound, so failures that hide
+  must be made visible. The consumer then needs a record that lets it refuse bad evidence at
+  every use.
+Leaves out:
+  - Maintaining a spatial estimate through occlusion
+  - Planning a braking trajectory within actuator limits
+  - Certifying the complete protective stop
+  - Training a policy to use sensor timing and uncertainty
+-->
+
 ::: {layout-narrow}
 ::: {.column-margin}
 
@@ -66,6 +89,17 @@ A camera can recognize an obstacle correctly and still report where it stood bef
 :::
 
 ## Choosing Evidence for a Spatial Decision {#sec-perception-photons-to-claims}
+
+<!-- # SECTION CONTRACT
+Job:
+  Show how the proposed motion decides what the machine must measure before it can judge
+  clearance or contact.
+Teaches:
+  - Sensor chosen by physical quantity
+Reader can:
+  Choose the sensor whose measured quantity answers the question a proposed action asks, under
+  the conditions it will meet.
+-->
 
 ```{python}
 #| echo: false
@@ -182,6 +216,20 @@ The benchmark scores the label, not how old the position is. Robot and worker ke
 :::
 
 ## Capture Physics and Calibration {#sec-perception-transduction-calibration}
+
+<!-- # SECTION CONTRACT
+Job:
+  Show how capture timing and calibration limit the geometry a moving machine can recover from a
+  sensor.
+Teaches:
+  - Capture epoch
+  - Calibration chain
+  - Rolling-shutter and de-skew geometry
+  - Event cameras and asynchronous contrast
+Reader can:
+  Decide whether motion during one capture can be undone, given when each row or point was
+  sampled.
+-->
 
 When photons from a warehouse rack upright strike the navigation camera's silicon detector, they do not become an instantaneous feature tensor in host memory. Before a neural backbone or state observer ever reads the frame, the photodiode array must accumulate charge over a finite exposure window, serialize rows off the sensor die, and move bytes across the interconnect, while the robot keeps moving through every millisecond of that process. In CMOS active-pixel sensors, incident photons generate electron-hole pairs through the photoelectric effect according to a wavelength-dependent quantum efficiency $\PhotodiodeQuantumEfficiency(\OpticalWavelength)$. Silicon photodiodes accumulate this photocharge across a finite exposure interval $\ExposureDuration$, collecting total charge:
 $$\CollectedPhotocharge = \int_0^{\ExposureDuration} \frac{\ElementaryCharge \PhotodiodeQuantumEfficiency(\OpticalWavelength)}{\PlanckConstant \OpticalFrequency} \IncidentOpticalPower(\TimeInstant)\,d\TimeInstant$$
@@ -822,6 +870,17 @@ Rows are exposed in sequence, so the moving camera sees each lower part of the p
 
 ## Timestamps and Coordinate Frames {#sec-perception-handoff}
 
+<!-- # SECTION CONTRACT
+Job:
+  Show how to place a measurement in the consumer's clock and frame at the instant it was
+  captured.
+Teaches:
+  - Clock domains and the clock-conversion bound
+Reader can:
+  Predict how far a point is misplaced when it is dated at arrival or placed with an
+  uncalibrated mount.
+-->
+
 A frame from the navigation camera lands in host memory as an array of pixel values. Nothing in that array says when the light was captured, where the camera was mounted, or how far a position read from it can be trusted, yet the planner that checks rack-end clearance needs all three. Every modality has the same gap. A trajectory optimizer cannot plan against unorganized time-of-flight returns, and a force controller cannot track a grid of raw intensities. Downstream estimation, planning, and spatial memory require structured measurements: metric positions, bounding volumes, and semantic classes, with directly measured velocity where the sensing modality supplies it. Translating raw streams into those measurements is the perception pipeline's responsibility. Whatever form its output takes, whether an explicit message packet or an observation token sequence, it must carry three mandatory properties before any consumer can use it: a capture timestamp, a reference frame, and a qualified uncertainty envelope.
 
 ::: {.column-margin}
@@ -1160,6 +1219,20 @@ The yaw error rotates every measured direction by the same angle. The resulting 
 :::
 
 ## Bounding Observation Age {#sec-perception-age-budget}
+
+<!-- # SECTION CONTRACT
+Job:
+  Derive how much stopping clearance the machine spends while its evidence ages on the way to a
+  decision.
+Teaches:
+  - Observation age
+  - Current evidence age
+  - Latency waterfall
+  - Oldest required evidence across sensors
+Reader can:
+  Calculate the stopping distance an observation's age costs, counting every stage from capture
+  to dispatch once.
+-->
 
 Even when a rack-end observation is dated at capture and placed in a calibrated coordinate frame, the scene it describes belongs to the past. Delivering that measurement across an embodied runtime adds acquisition, bus transport, queueing, and neural inference delay while the robot continues to move. Any delivery deadline for perception must therefore track the full physical interval from energy integration at the detector through dispatch, bounding the observation's age before downstream actuators act.
 
@@ -1669,6 +1742,16 @@ Propagation corrects where the object lies relative to the robot now. It cannot 
 
 ## Ingestion Overhead and Memory Bus Contention {#sec-perception-cost-ingestion}
 
+<!-- # SECTION CONTRACT
+Job:
+  Show why a frame can still arrive late when no one copies it, because devices compete for the
+  same memory.
+Teaches:
+  - Zero-copy capture ingestion
+Reader can:
+  Diagnose a late or dropped frame that average bandwidth says should have arrived on time.
+-->
+
 ```{python}
 #| echo: false
 #| label: calc-perception-naive-ingestion-copies
@@ -1797,6 +1880,20 @@ The separate microcontroller keeps checking on schedule and rejects evidence tha
 :::
 
 ## Spatial Error and Clearance Bounds {#sec-perception-error-clearance}
+
+<!-- # SECTION CONTRACT
+Job:
+  Derive the extra separation a clearance check must hold for spatial error and decide which
+  evidence can justify it.
+Teaches:
+  - Clearance inset from measured residuals
+  - Metric veto
+  - Perception-side independence
+  - Conformal prediction
+Reader can:
+  Decide how much extra separation to hold from an estimated obstacle, using measured residuals
+  instead of a reported spread.
+-->
 
 If perception places a warehouse rack upright just a few centimeters farther from the base's trajectory than it actually stands, the motion planner consumes those missing centimeters directly from its `{python} RollingShutterSkew.side_clearance_str` side clearance, although no stage of the pipeline decided to spend them. Once downstream control logic uses an estimated coordinate to authorize motion, every spatial error becomes a physical displacement drawn from the clearance that protects the robot from collision. Transforming a raw sensor observation into a trustworthy clearance claim requires **metric grounding**\index{Metric grounding!definition}, which maps detector measurements into Euclidean space. This grounding relies on unprojecting two-dimensional sensor measurements into three dimensions, an inverse problem that assumes calibrated optics, rigid structural mountings, and predictable surface properties.
 
@@ -2303,6 +2400,19 @@ It should slow or stop the robot. The LiDAR measured occupied space, while the l
 
 ## Perception Failure Modes and Sensor Degradation {#sec-perception-failure-modes}
 
+<!-- # SECTION CONTRACT
+Job:
+  Separate failures that announce themselves from failures that deliver data that looks valid,
+  and show what monitors can expose.
+Teaches:
+  - Silent versus detectable failure
+  - Environmental degradation
+  - Input-support monitors
+Reader can:
+  Name the failures that can still corrupt a reading after it passes every monitor a design
+  provides.
+-->
+
 A navigation camera on the warehouse mobile manipulator can fail in two ways that look entirely different to downstream software. If its serializer link loses lock, the driver raises an error and the frame never arrives. If direct sunlight through an open dock door saturates the lens as the vehicle turns into an aisle, the camera delivers a complete frame at its nominal rate, with a shelving rack hidden under a patch of clipped white pixels.
 
 Perception failures divide along this boundary into two operational classes. **Detectable faults**\index{Detectable faults} occur when the physical sensor or communication transport asserts an explicit hardware or software error condition, such as a serializer-deserializer (SerDes) link losing clock synchronization, a cyclic redundancy check (CRC) detecting a corrupted payload, a DMA frame buffer overflowing, or a transport bus timing out. The hardware driver raises a fault flag at the ingestion boundary, downstream consumers drop the corrupted frame, and state estimators expand their uncertainty. Once the age of valid sensor evidence exceeds its configured freshness budget, the permission path rejects motion requests that depend on it and invokes a fallback qualified for the remaining state evidence, actuation authority, and stopping margin. In contrast, **silent failures**\index{Silent failure!definition} occur when the sensor hardware, firmware, and transport bus function without error, delivering a structurally valid tensor whose numerical values misrepresent the physical world.
@@ -2404,6 +2514,17 @@ A dropped frame leaves a visible gap, and uncertainty grows as evidence ages. A 
 :::
 
 ## The Observation Contract {#sec-perception-observation-contract}
+
+<!-- # SECTION CONTRACT
+Job:
+  Specify what a measurement must carry so each consumer can refuse unsuitable evidence before
+  relying on it.
+Teaches:
+  - Observation contract
+Reader can:
+  Decide from an observation's record alone whether to refuse it, recomputing its age on the
+  consumer's own clock.
+-->
 
 A downstream tracker, policy backbone, or permission path cannot reconstruct exposure timing, mounting calibration, or byte integrity from a raw tensor alone. The perception subsystem therefore wraps each sensory output in an **observation contract**\index{Observation contract!definition}\index{Perception!observation contract}, the sixth record in the book's sixteen-record chain. In closed-loop physical systems, an observation is unusable without an explicit capture epoch, an identified clock domain, a bounded conversion to the permission path's clock, and an extrinsic calibration operating within its qualified validity envelope. A safe consumer must reject any incoming record lacking these guarantees before inspecting a single payload byte. The system's shared clock domain and the age budget of the sensing handoff $\SignalHandoff_1$ originate in the nervous-system handoff record of @sec-nervous-handoffs-matrix; perception, in turn, provides the capture-side timestamps and uncertainty bounds that downstream consumers need to verify compliance.
 

@@ -13,6 +13,29 @@ notation-local: [\ActiveControlTorque, \ActuatorBiasEffort, \ActuatorEffort, \Ac
 What keeps a moving machine within safe limits?
 :::
 
+<!-- # CHAPTER CONTRACT
+Answer:
+  An admitted plan rests on predictions that go stale, so an independent controller must recheck
+  every command, correct what it can, and take over while the machine can still stop.
+Assumes:
+  The reader can assess a planned motion and its stopping maneuver against predicted clearance,
+  actuator limits, observation age, and command deadlines.
+Argument:
+  A plan can outlive its assumptions, so permission must depend on the state the machine
+  actually reaches. Tracking error comes first because every clearance must contain it, then the
+  room a stop needs, then the braking the actuators can deliver. That reserve becomes a limit on
+  the next command, which separates proposals worth correcting from those to refuse and makes
+  the smallest correction computable. A check on one command cannot show that a whole motion
+  leaves room to stop, so some checks need the plan and others must outlive a failed proposer.
+  When checks fail, the surviving hardware determines the response and the protection it can
+  guarantee. Tracing how those guarantees fail establishes what each decision must record.
+Leaves out:
+  - Designing a feedback controller that guarantees a tracking bound
+  - Computing the full set of recoverable states for nonlinear machines
+  - Testing processor and bus interference under load
+  - Certifying a complete machine for deployment
+-->
+
 ::: {layout-narrow}
 ::: {.column-margin}
 
@@ -66,6 +89,16 @@ A trajectory can be feasible when it arrives and become unsafe while the machine
 :::
 
 ## The Per-Tick Gatekeeper {#sec-enforcement-deterministic-gatekeeper}
+
+<!-- # SECTION CONTRACT
+Job:
+  Show why permission to start moving cannot settle who may command the machine as conditions
+  change.
+Teaches: none
+Reader can:
+  Explain why an independent controller must recheck a command even when the machine follows an
+  admitted plan.
+-->
 
 Every physical AI system ends in the same act. A command leaves software, becomes current in a motor winding, and puts momentum into a world that does not roll back. Safety enforcement is the runtime mechanism that decides, one control tick at a time, whether the next command may cross that causal boundary. Checking a plan once before it runs does not settle the question, because admission judges the plan against the state the planner predicted, and the machine then executes it against the state it actually reaches. Between those two moments the body can lag its reference, an actuator can run short of torque, a person can step into the aisle, and the learned proposer can stall or emit a setpoint the plan never contained. Enforcement exists so that none of these events is discovered only after the energy has been delivered.
 
@@ -191,6 +224,17 @@ Admission judges the plan against a predicted state, but the body can lag, lose 
 :::
 
 ## Tracking Error Bounds {#sec-enforcement-handoff}
+
+<!-- # SECTION CONTRACT
+Job:
+  Establish how much clearance the controller can count on when the body may depart from its
+  reference.
+Teaches:
+  - Tracking bound
+Reader can:
+  Decide whether a reserved clearance still holds when the machine leaves the conditions its
+  tracking bound was qualified for.
+-->
 
 Even when communication latency is zero and the permission path admits every reference command without delay, physical robots follow reference trajectories imperfectly. Mechanical compliance, inertia, and non-ideal motor dynamics produce tracking discrepancies. The feedback tracker, the closed-loop controller that turns admitted references into actuator effort, must bound this deviation across the entire maneuver. The bound is a **worst-case tracking error tube**\index{Tracking error bound!definition} ($\TrackingErrorBound$), an upper bound on the spatial departure of the tracked position output from its nominal reference. For Cartesian point tracking, $\CartesianPosition(\TimeInstant)$ and $\ReferencePosition(\TimeInstant)$ denote the actual and reference positions evaluated in the same spatial frame. For whole-body systems such as mobile manipulators, the execution stack defines a declared output map or metric weighting that bounds the maximum physical swept-volume displacement in meters. The safety enforcer depends directly on this bound because any spatial clearance reserved around a planned reference path must contain the actual robot body.
 
@@ -343,6 +387,18 @@ Every reserved clearance was inset by that bound. Once the body strays farther, 
 :::
 
 ## Stopping Envelopes {#sec-enforcement-stopping-envelopes}
+
+<!-- # SECTION CONTRACT
+Job:
+  Derive the speed limit that always leaves room to stop as clearance shrinks and hazards move.
+Teaches:
+  - Stopping envelope
+  - Recoverable set
+  - Human separation distance
+Reader can:
+  Decide from the current clearance and speed whether to cap a proposed speed or start braking
+  now.
+-->
 
 ```{python}
 #| echo: false
@@ -1336,6 +1392,17 @@ The machine already carries too much speed, so no new setpoint restores the lost
 
 ## Actuator Saturation and Braking Authority {#sec-enforcement-exhausted-authority}
 
+<!-- # SECTION CONTRACT
+Job:
+  Show how loads and actuator saturation change the braking performance the controller can count
+  on.
+Teaches:
+  - Net braking authority
+Reader can:
+  Estimate the stopping travel a joint needs in a given direction after accounting for opposing
+  loads and delayed braking.
+-->
+
 A loaded arm descending toward the packing station must counter gravity before any torque remains to slow its motion. **Actuator saturation**\index{Actuator!saturation} occurs when requested effort reaches the electrical, mechanical, or thermal limits of the physical body, which can cause downstream integral controllers to accumulate windup\index{Controller!windup}. An actuator can fall short of the corrective control action $\CertifiedControlAction$ at its commanded magnitude when motor phase currents hit inverter current-chopping limits ($\InverterCurrentLimit$) or inductive switching transients sag the DC bus ($\PowerRailInductance\,d\ConductorCurrent/d\TimeInstant$). High rotor speeds can also collapse voltage headroom through back-EMF\index{Back-EMF!braking authority} ($\DcRailVoltage - \MotorBackEmfConstant \RotorAngularSpeed \to 0$), and hot windings trigger thermal derating thresholds ($\WindingTemperature \to \WindingTemperatureLimit$). No mathematical safety boundary can be defended with control effort the physical body cannot generate.
 
 ::: {.column-margin .margin-pointer}
@@ -1612,6 +1679,17 @@ On the way down, the motor must first cancel gravity, and only the remaining tor
 
 ## Safe Sets as Conditional Permission {#sec-enforcement-safe-sets-conditional-permission}
 
+<!-- # SECTION CONTRACT
+Job:
+  Derive a limit on the next actuator command that keeps the machine within the states from
+  which it can recover.
+Teaches:
+  - Kinetic barrier
+Reader can:
+  Determine whether any available torque can preserve the stopping margin at a given clearance
+  and approach speed.
+-->
+
 Once gravitational bias torque is counted, the descending arm analyzed in @sec-enforcement-exhausted-authority requires `{python} EnforcementAuthorityLoss.d_eff_str` of tool travel to brake to a complete stop, and this stopping distance scales quadratically with approach speed. A clearance margin that guarantees safety at one velocity fails completely at a higher velocity. The runtime safety enforcer therefore requires a joint predicate over position and velocity that it can evaluate synchronously on every tick of the control clock.
 
 While a stopping budget establishes a static physical margin, a control barrier function[^fn-barrier-function-origin] transforms that spatial margin into an instantaneous constraint on the next actuator command [@ames2014control; @ames2019control]. This formulation belongs to the broader family of **safety filters**\index{Safety filter!definition} that monitor candidate action proposals against certified fallbacks, intervening only when necessary [@hsu2024safetyfilter] so that the machine can execute aggressive tasks while guaranteeing sufficient braking authority to halt.
@@ -1786,6 +1864,15 @@ The rate of change of distance contains speed but no torque. Including stopping 
 
 ## Refusing Proposals and Enforcing State Invariants {#sec-enforcement-authority-refuse}
 
+<!-- # SECTION CONTRACT
+Job:
+  Separate proposals worth correcting from those the controller must refuse, even when a
+  feasible command exists.
+Teaches: none
+Reader can:
+  Decide whether a failing proposal should be corrected or refused outright.
+-->
+
 A trajectory chunk arrives from the application processor on schedule, properly framed, and bearing a fresh evidence timestamp, yet one of its constituent joint setpoints would accelerate the arm directly into a steel rack upright. Nothing in the incoming packet payload marks that setpoint as erroneous. The permission path therefore grants zero executive authority to an incoming learned command until that proposal passes the configured state, input, freshness, and stopping-clearance checks. This is the third law, **proposal is not permission**\index{Proposal boundary!runtime permission checks} (principle \ref{pri-vol4-proposal-permission}), executed deterministically one `{python} EnforcementLeaseStop.tick_ms_str` tick at a time. Rather than assuming that a learned proposal satisfies stability criteria, actuator limits, or stopping guarantees, the permission path treats every incoming vector strictly as an advisory candidate.
 
 The resident controller maintains a fallback response qualified for the current machine state, while the output selector determines whether to admit an incoming candidate, apply a feasible correction, or transfer authority directly to that resident response. Rejecting an incoming candidate\index{Admission check!continuation of active command} does not instantaneously abort the command currently driving the plant. Instead, the active command continues running so long as its own evidence timestamp, lease deadline, tracking error bound, and stopping reservation remain valid.
@@ -1871,6 +1958,19 @@ Slowing the first keeps its target and direction. The jump signals that percepti
 :::
 
 ## Minimal-Intervention Safety Filters {#sec-enforcement-minimal-intervention}
+
+<!-- # SECTION CONTRACT
+Job:
+  Derive the smallest permissible correction and establish when the machine can execute it in
+  time to preserve the margin.
+Teaches:
+  - Minimal-intervention filter
+  - Contact margins
+  - Invariance premises and timing
+Reader can:
+  Find the smallest command change that satisfies the barrier and actuator limits together and
+  still holds until the next check.
+-->
 
 When the arm approaches the cage-door latch too quickly while still proposing a useful target and direction, rejecting every such proposal would discard useful learned behavior, whereas accepting it unchecked would exceed the permitted approach speed. The **minimal intervention principle**\index{Minimal intervention} resolves this trade-off by passing an admissible proposal untouched and choosing the smallest feasible correction, one that satisfies physical constraints and finishes before the permission deadline, whenever a proposal crosses a boundary. The resulting **safety shield**\index{Safety shield}\index{Minimal-intervention QP projection (safety shield)}[^fn-shield-safe-rl] preserves useful task progress within the physical limits. For the torque forbidden by @eq-enforce-kinetic-torque, the correction should remove only the constraint violation; replacing every near-boundary command with a stop would discard admissible learned behavior.
 
@@ -2543,6 +2643,17 @@ The correct order is: (2) Latch the sensor readings, (4) Check the proposal and 
 
 ## Admission, Cyclic Checking, and Monitor Independence {#sec-enforcement-where-enforcer-sits}
 
+<!-- # SECTION CONTRACT
+Job:
+  Establish which checks require a plan and which must survive faults in the proposer during
+  motion.
+Teaches:
+  - Two-layer admission and direct-control limits
+Reader can:
+  Identify which safety claims a controller can retain when a policy supplies only the next
+  command.
+-->
+
 A planned waypoint can clear a warehouse rack upright in the planner's geometric check while the physical manipulator overshoots into the steel during execution, and an instantaneous motor torque well within electrical limits can accelerate the arm past the point where its remaining stopping reservation can arrest motion. Relying on trajectory admission alone misses in-flight tracking overshoot and saturation, whereas checking only single-step torque commands without a verified stopping continuation lets the arm enter an inevitable collision state before the local filter reacts. Robust safety enforcement therefore demands both layers (the per-tick cycle of @sec-enforcement-loop-budget on a dedicated MCU and full-plan admission before motion begins). That raises three structural questions: why neither layer can replace the other, where the cyclic checker sits relative to the command stream, and how independent of the proposer the MCU must actually be.
 
 Full-plan admission judges the candidate trajectory\index{Admission check!full-plan and cyclic validation}, its seams, its swept clearance, and its verified stopping continuation before the machine commits to motion. The expensive geometry behind that judgment (queries of global occupancy octrees, signed distance fields, or mesh collision models) cannot run inside a `{python} EnforcementLeaseStop.tick_ms_str` control interrupt merely because the MCU owns final actuation privilege. It therefore runs on the host as a separately scheduled, bounded job, and its result reaches the MCU as the trajectory record\index{Trajectory record!host and microcontroller responsibilities}. The MCU's own admission check then verifies that record against bounded, qualified local evidence (the resident stop suffix, its entry state, and the commitment deadline) without traversing the global map. The hard real-time cyclic path evaluates current joint state, remaining lease validity, and available actuator effort on every tick before selecting and dispatching the next physical command.
@@ -2620,6 +2731,21 @@ Each torque can be within limits while the motion uses up the distance needed to
 :::
 
 ## The Fallback Ladder {#sec-enforcement-fallback-ladder}
+
+<!-- # SECTION CONTRACT
+Job:
+  Match protective responses to the machine's state and surviving hardware, then establish which
+  functions can carry a certified claim.
+Teaches:
+  - State-matched fallback ladder
+  - Industrial stop categories and safe torque off
+  - Certified floor beneath an unrated layer
+  - Functional-safety integrity grading
+  - Speed and separation monitoring
+Reader can:
+  Choose the protective response for a fault from whether the machine is moving and which
+  hardware still works.
+-->
 
 Even when runtime projection settles normal ticks, a safety filter must select its fallback before the admissible control set becomes empty\index{Safety filter!loss of feasibility}. Once the chosen filter has an empty feasible intersection, it cannot maintain its modeled invariant; a qualified alternate response may mitigate damage or support its own narrower containment claim, yet selecting it afterward does not restore the lost guarantee. Physical systems also cannot rely on a single binary kill switch when runtime enforcement intervenes. Abruptly severing DC bus power whenever a control proposal approaches a barrier boundary induces uncontrolled deceleration, mechanical shock, and incessant false-positive mission aborts. Conversely, complex software optimization is futile during a hardware fault such as an inverter shoot-through\index{Inverter!hardware fault response}, because the fault can destroy the inverter's power field-effect transistors (FETs) within microseconds, before any software interrupt handler can respond.
 
@@ -3005,6 +3131,17 @@ These functions are designed and validated to a required performance level. The 
 
 ## Runtime Enforcement Failure Modes {#sec-enforcement-failure-modes}
 
+<!-- # SECTION CONTRACT
+Job:
+  Trace how faults in the machine or its computing infrastructure can defeat an otherwise
+  correct permission decision.
+Teaches:
+  - Runtime enforcement failure modes
+Reader can:
+  Diagnose which assumption failed when a command passed its checks but the machine exceeded its
+  reserved margin.
+-->
+
 Every guarantee in this chapter has rested on premises about the computer that runs the filter and the plant it models: a held-up logic rail, a bounded cycle, a credible deceleration, and a bus that delivers the admitted command on time. On the warehouse mobile manipulator each of those premises already carries a concrete spatial price. A missed tick costs `{python} EnforcementStoppingBudget.missed_tick_str` of travel at the aisle speed. A lease honored by the host instead of the MCU turns a `{python} EnforcementStoppingBudget.t_stall_str` planning stall into `{python} EnforcementStoppingBudget.stall_added_str` of additional unbraked travel beyond the lease and a `{python} EnforcementStoppingBudget.stall_breach_str` pre-dispatch overrun. An unprotected integrator spends `{python} EnforcementAuthorityLoss.windup_travel_str` against a `{python} EnforcementAuthorityLoss.spare_str` spare. Gravity on the arm and mug takes `{python} EnforcementAuthorityLoss.bias_pct_str` of the joint's peak torque and quadruples the descending stop. Runtime enforcement failures trace back to four classes, one for each premise:
 
 1. **Common-cause infrastructure failures**\index{Common-cause failure!shared power and clock paths}: When the learned policy and the safety filter share power rails, clock sources, reset lines, or thermal paths, one fault can disable both. A current surge during hard acceleration can sag a shared supply until it resets both the neural accelerator and the microcontroller that monitors it, and a shared reset or clock fault can silence the monitor at the instant the policy issues an errant command. The running machine therefore holds its permission logic on an isolated, held-up rail (@sec-enforcement-four-rungs).
@@ -3030,6 +3167,17 @@ The filter's model still assumes the old friction, so it admits a stop the tires
 :::
 
 ## The Enforcement Record {#sec-enforcement-telemetry}
+
+<!-- # SECTION CONTRACT
+Job:
+  Bind each permission decision to the evidence and operating limits that justified it so an
+  investigator can reconstruct the outcome.
+Teaches:
+  - Enforcement record
+Reader can:
+  Reconstruct why the controller admitted, corrected, or refused a command and which response
+  took control.
+-->
 
 When a warehouse mobile manipulator halts at a rack end because runtime safety logic rejected a motion proposal, forensic analysis requires unambiguous provenance: which threshold failed, which physical detector measured the violation, and which fallback rung took control of the actuators. The **enforcement record**\index{Enforcement record!definition} is the tenth record in the record chain, the point where offline characterization meets online execution. It formalizes runtime safety across three cooperating artifacts:
 

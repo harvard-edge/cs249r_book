@@ -10,6 +10,28 @@ notation-local: [\ActionTokenPrefix, \ActiveSchemaSet, \BatchExampleIndex, \Comm
 How do records of past work become a better policy?
 :::
 
+<!-- # CHAPTER CONTRACT
+Answer:
+  Train the policy to repeat verified decisions under the conditions that justified them, then
+  test whether its own actions lead to better task outcomes within budget.
+Assumes:
+  The reader can trace an agent's proposals and observations through a run, select responses for
+  training, and compare agents against the same task acceptance criteria and budget.
+Argument:
+  A recorded recovery can teach the mistake it corrected while loss still falls. So first decide
+  which behavior belongs in the weights, because that fixes what the data steps must protect.
+  Then rebuild what the policy saw, put loss only on the chosen responses, and batch without
+  disturbing either. Faithful examples still come from recorded inputs, so next ask whether they
+  cover the states the policy reaches and the interfaces it is shown. Three independent choices
+  then vary the update: how to rank valid alternatives, whose behavior to imitate, and which
+  weights to store. Loss cannot say which result is better, so closed-loop evaluation comes
+  last, and a worked case assembles the whole chain.
+Leaves out:
+  - Selecting and admitting raw records into a training corpus
+  - Learning from outcome rewards without labeled decisions
+  - Distributing training across a fleet of accelerators
+-->
+
 ::: {layout-narrow}
 ::: {.column-margin}
 
@@ -69,6 +91,15 @@ While prompt engineering and runtime guardrails guide an off-the-shelf model, fi
 
 ## Recovery Records as Training Data {#sec-vol3-fine-tuning-introduction}
 
+<!-- # SECTION CONTRACT
+Job:
+  Show why a successful recovery can teach the policy to repeat the mistake that made recovery
+  necessary.
+Teaches: none
+Reader can:
+  Explain how training loss can fall while the policy learns to reproduce a refused proposal.
+-->
+
 ::: {.column-margin}
 ![](images/svg/hsa_locator_origin.svg){width="100%" fig-alt="H·S·A locator with no axis highlighted and the origin dot highlighted in purple."}
 
@@ -84,6 +115,16 @@ The path from an admitted record to an evaluated policy update begins with a que
 A faithful loader still trains on recorded prefixes, and the deployed policy acts on prefixes its own choices produce. Exposure bias prices that gap over the horizon and decides when labeling the learner's own states pays (@sec-vol3-fine-tuning-exposure-bias), and schema robustness asks the same question of the tool interfaces the policy is shown (@sec-vol3-fine-tuning-schemas). The remaining sections vary the update itself along three independent choices. The first is the objective, where preference optimization contrasts valid alternatives that imitation cannot rank (@sec-vol3-fine-tuning-dpo). The second is the behavior source, where distillation moves a costlier configuration's behavior into a cheaper one (@sec-vol3-fine-tuning-distillation). The last is the parameter artifact, where adapters change what a run must store (@sec-vol3-fine-tuning-peft). Closed-loop evaluation decides whether any of them earned a release (@sec-vol3-fine-tuning-benchmarking), and a training manifest for the repair policy assembles the whole chain (@sec-vol3-fine-tuning-synthesis).
 
 ## Scope of Supervised Fine-Tuning {#sec-vol3-fine-tuning-scope}
+
+<!-- # SECTION CONTRACT
+Job:
+  Decide what belongs in the weights before choosing how to train and package an update.
+Teaches:
+  - Three homes for behavior
+  - Independent adaptation choices
+Reader can:
+  Decide whether a proposed change belongs in the weights, the current context, or the runtime.
+-->
 
 Curation admits `trace_r19_01_redacted_v1` only after counterfactual probes isolate a residual capability gap, yet turning that record into a weight update still requires separating stable recovery procedure from mutable interface details that must stay in context. Both safeguards prevent the same mistake. Fine-tuning a model to work around a missing prompt instruction, a broken tool schema, or a changing interface detail bakes a temporary workaround into billions of weights, only for the behavior to break again the next time the interface changes. Because modifying model weights is an expensive, high-blast-radius change, the intervention ladder orders changes by cost and reversibility\index{Intervention ladder!parameter updates}. Engineers test prompt, schema, and runtime fixes before spending compute on parameter updates, though diagnostic evidence can justify a direct weight update when the policy itself is at fault. While this ordering is the default because of cost and blast radius, fine-tuning also pays when moving stable procedural guidance into the weights costs less than resending a long instructional prefix on every turn (@sec-vol3-fine-tuning-distillation).
 
@@ -153,6 +194,17 @@ Fine-tuning changes only the probabilities of what the policy proposes. A low pr
 :::
 
 ## Serializing Trajectories {#sec-vol3-fine-tuning-serialization}
+
+<!-- # SECTION CONTRACT
+Job:
+  Reconstruct the input that justified each selected response so training preserves the original
+  decision problem.
+Teaches:
+  - Delivered-prefix serialization
+Reader can:
+  Decide whether a single transcript preserves every selected response's input or each call
+  needs its own example.
+-->
 
 In the admitted repair demonstration `trace_r19_01_redacted_v1`, the corrected edit (`e4`) makes sense only as a response to the malformed proposal (`e2`), the runtime refusal, and the schema inspection (`e3`) that preceded it. A training loader that strips out the refusal changes the problem the subsequent correction answered, and a loader that places the later passing test check (`e5`) before the edit leaks future evidence\index{Trajectory serialization!future information leakage} that the model did not have when proposing the patch. While curation selects which model completions to reinforce, serialization must reconstruct the exact prompt and observation history that prompted them, including any truncation or redaction the runtime applied, so the training example matches the context the model actually saw. One admitted departure is a reviewed curation redaction, such as a synthetic placeholder substituted for a private file path.
 
@@ -283,6 +335,16 @@ After compaction, later calls saw a summary instead of the raw turns, so no sing
 :::
 
 ## Observation Loss Masking {#sec-vol3-fine-tuning-loss-masking}
+
+<!-- # SECTION CONTRACT
+Job:
+  Separate the tokens the policy must predict from the evidence it needs to make those
+  predictions.
+Teaches:
+  - Loss masking
+Reader can:
+  Decide, for each part of a recorded run, whether it receives loss or stays as context only.
+-->
 
 In `serialization_v1`, the token array for the repair trajectory still contains the prompt, the malformed proposal `e2`, the runtime refusal, the returned schema, and the check summary `e5` alongside the selected responses `e3`, `e4`, and `e6`. A loader that selects every assistant token trains the model on the malformed proposal `e2` alongside its correction `e4`, undoing curation, while a loader that computes loss across all tokens trains the policy to predict environment replies. Serialization turns the interaction into tokens; the loss mask decides which of those tokens drive gradient updates.
 
@@ -681,6 +743,17 @@ The tool result stays in the input, so later selected responses attend to it. Gr
 
 ## Batching Variable-Length Trajectories {#sec-vol3-fine-tuning-batching}
 
+<!-- # SECTION CONTRACT
+Job:
+  Show how to share training buffers while preserving each example's context and intended weight
+  in the loss.
+Teaches:
+  - Loss normalization
+  - Packed-example isolation
+Reader can:
+  Check that a batched example gets the same weight and the same predictions as it would alone.
+-->
+
 Consider a batch where a 30-turn debugging and code-repair trace shares a training buffer with a brief, one-turn file lookup. Under an ordinary lower-triangular causal mask, the lookup can attend directly to the repair trace's intermediate file contents and tool outputs, context that the lookup policy will never have at serving time. Under token averaging, the multi-turn repair trace also outweighs the brief lookup by the ratio of their active target tokens.
 
 Constructing a batch of variable-length trajectories therefore pairs two systems choices: how much gradient weight each trajectory receives in the batch loss\index{Loss normalization!variable-length trajectories}, and how multiple sequences share physical buffer memory without leaking context across sequence boundaries. Sequence packing is only a memory layout; a faithful implementation keeps both the declared loss weighting and each example's isolated predictive context.
@@ -907,6 +980,17 @@ Example. Each record gets equal weight, so more records mean more weight. Token 
 
 ## Exposure Bias {#sec-vol3-fine-tuning-exposure-bias}
 
+<!-- # SECTION CONTRACT
+Job:
+  Bound the cost of imitation errors to decide when collecting corrections on states the policy
+  reaches is worthwhile.
+Teaches:
+  - Exposure bias
+Reader can:
+  Choose the applicable bound on excess task cost from where disagreement was measured and how
+  costly recovery can be.
+-->
+
 Suppose a repair policy trained on this corpus is placed in a fresh bounded trial and meets a version conflict\index{Exposure bias!unseen recovery states} instead of the malformed-argument rejection recorded in `trace_r19_01_redacted_v1`. A plausible failure is that the policy repeats its previously accepted edit without first querying compatible state evidence. The runtime's conditional-update guard then blocks the stale write, and the trial exhausts its execution allowance without completing the repair. The training corpus never included that state, so nothing in it taught a correction. While serialization and loss masking preserve the demonstrated decision problem, production deployment dictates which states the agent actually encounters. A policy trained only under teacher forcing never observes its own compounding errors during optimization. In standard text generation, an unexpected token changes only the text that follows it. In an autonomous agent, an errant action mutates the external environment and pushes the agent into states that the demonstration corpus never covered.
 
 ::: {#dfn-15-exposure-bias .callout-definition title="Exposure bias"}
@@ -1105,6 +1189,17 @@ The correct order is: (2) Run the current policy, (4) Propose corrective labels,
 
 ## Schema Robustness {#sec-vol3-fine-tuning-schemas}
 
+<!-- # SECTION CONTRACT
+Job:
+  Show how to vary tool interfaces coherently so training rewards attention to the current
+  schema.
+Teaches:
+  - Schema augmentation
+Reader can:
+  Design a test that distinguishes reliance on memorized argument names from use of the supplied
+  schema.
+-->
+
 Suppose a deployment updates its `read_file` tool so the active interface requires a string argument named `target_uri`, forbids extraneous keys, and resolves paths relative to an authorized fixture directory. Even when training trajectories such as `trace_r19_01_redacted_v1` taught the repair agent to inspect a tool schema after a refusal, a corpus that showed only one static `read_file` signature across thousands of examples lets the policy memorize legacy parameter keys\index{Argument schema!interface memorization} in its weights instead of reading the contract supplied in the prompt context:
 
 ```json
@@ -1173,6 +1268,17 @@ Renaming changes the interface while the task stays fixed, so a policy relying o
 :::
 
 ## Trajectory Preference Optimization {#sec-vol3-fine-tuning-dpo}
+
+<!-- # SECTION CONTRACT
+Job:
+  Show how to favor a less costly or risky continuation when several choices succeed from the
+  same starting context.
+Teaches:
+  - Preference training
+Reader can:
+  Decide whether two recorded continuations form a valid comparison, or whether one saw evidence
+  the other did not.
+-->
 
 Consider two independently collected continuations of the connection-pool repair that start from identical diagnostic context and both correct the missed notification. One continuation runs the entire integration test suite after every minor edit, while the other runs targeted unit tests and executes the full suite only upon completion. Supervised imitation of both trajectories teaches the agent wasteful verification habits alongside disciplined ones; training only on the efficient path discards the signal that the slower trajectory was functionally correct yet needlessly expensive. A preference comparison captures this trade-off directly\index{Preference comparison!cost among correct repairs}, steering the policy toward the efficient trajectory without treating the slower candidate as a failed repair.
 
@@ -1356,6 +1462,18 @@ A comparison can favor the cheaper success without calling the other one a failu
 
 ## Policy Distillation {#sec-vol3-fine-tuning-distillation}
 
+<!-- # SECTION CONTRACT
+Job:
+  Show how to transfer verified behavior from a costly configuration and judge whether the
+  savings justify training.
+Teaches:
+  - Context distillation
+  - Trajectory distillation
+Reader can:
+  Estimate whether a shorter prompt will repay training costs after accounting for cached
+  prefixes and extra recovery turns.
+-->
+
 Consider an automated repair agent whose system prompt carries a detailed debugging checklist and worked examples showing how to inspect a stack trace before revising a tool call. In production, the agent resends this entire prompt prefix on every turn of every trajectory even though the procedural workflow belongs in the weights under @tbl-vol3-fine-tuning-scope, consuming context-window capacity and adding prefill compute and time-to-first-token latency whenever KV-cache prefix reuse does not serve that prefix. Training the model to internalize the procedure lets the runtime drop the checklist from the prompt and reclaim those tokens on every call. **Policy distillation**\index{Policy distillation!definition} transfers behavior from an expensive teacher configuration, whether a larger model family, a long procedural prompt, or a broader test-time search budget, into a cheaper student configuration, provided the teacher's trajectories pass the same target admission filters as any other demonstration before entering training.
 
 ### Context distillation {#sec-vol3-fine-tuning-context-distillation}
@@ -1476,6 +1594,17 @@ Soft-target matching trains on the teacher's probability for every possible toke
 :::
 
 ## Parameter-Efficient Fine-Tuning {#sec-vol3-fine-tuning-peft}
+
+<!-- # SECTION CONTRACT
+Job:
+  Compare the memory and deployment costs of updating all weights or attaching an adapter to a
+  frozen base.
+Teaches:
+  - Adapter state and modularity
+Reader can:
+  Calculate how much parameter memory an adapter saves once the frozen base and all trainable
+  state are counted.
+-->
 
 Full fine-tuning of an agent policy updates and stores a complete replica of every base parameter, requiring the training system to allocate memory for base weights, gradients, and optimizer state across the entire model. For an adaptive-moment optimizer under mixed precision, that state is a higher-precision master copy of each weight plus two running moments, so each trained parameter carries several times the bytes of its weight. Training a second specialized agent role, such as a diagnostic planner or an execution monitor, duplicates that resource footprint in full. **Parameter-efficient fine-tuning**\index{Parameter-efficient fine-tuning!definition} avoids this multiplicative overhead by freezing the base model and training only a compact set of auxiliary parameters known as an **adapter**\index{Adapter!definition}[^fn-adapter-lineage-finetuning] [@houlsby2019parameter], which is distributed alongside the immutable base checkpoint. A system that serves several specialized agent roles can store one shared base checkpoint and a separate adapter for each role\index{Parameter-efficient fine-tuning!shared base checkpoint}. Adapters give modularity, not isolation. An adapter is only a set of weight matrices; like the rest of the weights, it shapes proposals and holds no permissions of its own, and roles served from one process share that process's failure domain (@sec-vol3-fine-tuning-adapter-release).
 
@@ -1688,6 +1817,17 @@ An adapter is only weights that shape what a role proposes, so it cannot grant o
 
 ## Evaluating a Fine-Tuned Agent {#sec-vol3-fine-tuning-benchmarking}
 
+<!-- # SECTION CONTRACT
+Job:
+  Establish what evidence warrants releasing a policy under the conditions in which it will
+  serve.
+Teaches:
+  - Closed-loop release criterion
+Reader can:
+  Decide whether the evidence for a candidate supports release or shows only that its loss is
+  lower.
+-->
+
 A fine-tuned checkpoint can reach a low loss on a repair corpus yet fail to repair actual connection-pool race conditions in production. Training configurations and data manifests record how an artifact was produced, but only closed-loop trials reveal how the policy navigates multi-step execution when its own actions dictate future observations. The task acceptance contract defined in @sec-vol3-evaluation-contract governs these trials, addressing the specific failure modes and behavioral shifts that weight updates introduce.
 
 ### Comparable loss and closed-loop performance {#sec-vol3-fine-tuning-eval-decoupling}
@@ -1764,6 +1904,16 @@ Held-out loss scores predictions on recorded prefixes. In deployment the policy 
 :::
 
 ## Case Study: Training the Repair Policy {#sec-vol3-fine-tuning-synthesis}
+
+<!-- # SECTION CONTRACT
+Job:
+  Tie the intended behavior to a reproducible training run and the evidence required to release
+  its policy.
+Teaches: none
+Reader can:
+  Audit a training manifest for gaps between the decisions selected for imitation and the
+  behavior tested before release.
+-->
 
 The recovery record that opened the chapter can now become a training artifact. The behavior to teach is narrow. When the runtime refuses an invalid tool proposal, the policy should inspect the schema, issue a corrected invocation that satisfies the interface, and end with a bounded report. Consider an illustrative supervised fine-tuning run that ingests `repair_demonstrations_v1` to produce candidate policy `trained_policy_v1`. That artifact is a set of weights, distinct from `ws_r20`, the workspace the demonstration produced.
 

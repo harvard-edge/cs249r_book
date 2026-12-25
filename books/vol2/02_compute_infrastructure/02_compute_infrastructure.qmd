@@ -11,6 +11,31 @@ notation-local: [\IronLawMemoryTime]
 What hardware makes up a machine learning fleet?
 :::
 
+<!-- # CHAPTER CONTRACT
+Answer:
+  A machine learning fleet is accelerators and memory built into servers, racks, and pods, and
+  its usable capacity is set by whichever memory, communication, power, or reliability limit
+  binds first.
+Assumes:
+  The reader can follow a model's execution on one accelerator, estimate training work from
+  model size and token count, and name the compute, communication, and coordination costs that
+  appear beyond one machine.
+Argument:
+  Start with what changes when a workload outgrows one machine so each design choice can be
+  traced to its consequences at the next scale. Establish what specialized hardware can execute,
+  then test whether memory can hold the state and supply the operands. Use the resulting limits
+  to estimate sustained throughput before distributing work across devices. Place the work
+  within and across servers, then check how many servers a facility can power and cool together.
+  With that layout, estimate whether a pod can finish training on time and compare purchases by
+  the useful work each delivers for its cost. Finally, test which choices still hold when new
+  hardware moves the bottleneck.
+Leaves out:
+  - Design of network routing and collective communication algorithms
+  - Implementation of distributed training schedules
+  - Checkpoint protocols and recovery procedures
+  - Grid connection planning and carbon accounting
+-->
+
 ::: {layout-narrow}
 ::: {.column-margin}
 
@@ -68,6 +93,16 @@ Machine learning systems have a physical reality beyond their code. Public algor
 :::
 
 ## The Infrastructure Walls {#sec-compute-infrastructure-infrastructure-walls-4f2c}
+
+<!-- # SECTION CONTRACT
+Job:
+  Show how relieving a limit on one machine creates demands that the larger installation must
+  meet.
+Teaches:
+  - Infrastructure walls cascade
+Reader can:
+  Predict which limit at the next scale up tightens when one machine's power or capacity grows.
+-->
 
 ```{python}
 #| echo: false
@@ -250,6 +285,20 @@ A failed GPU is replaced rather than repaired, so its figure is time to failure.
 :::
 
 ## The Accelerator {#sec-compute-accelerator-spectrum}
+
+<!-- # SECTION CONTRACT
+Job:
+  Compare what accelerators gain from specializing their arithmetic and packaging with what
+  those choices cost over their service life.
+Teaches:
+  - Specialization as a bet on workload stability
+  - Arithmetic per watt at fixed precision
+  - Wafer-scale computing and weight streaming
+  - Chiplet-based accelerators
+Reader can:
+  Judge whether a change in the workload would erase the efficiency advantage of a specialized
+  accelerator.
+-->
 
 The progression begins with the accelerator, because every wall above it is measured against the rates one device can compute, store, and draw. An accelerator purchase commits the fleet to a workload and software stack for longer than one experiment. A research group changing model operations frequently needs programmability; a service executing a stable computation at sustained volume can justify more specialization. The familiar trade-off between control flexibility and arithmetic efficiency matters here because an architectural mismatch is replicated across the fleet. Comparing programmable and specialized accelerators therefore starts with how much of the workload and compiler stack can remain stable over the deployment's lifetime.
 
@@ -1648,6 +1697,17 @@ A shift in dominant operators, tensor shapes, or memory demands can map poorly o
 :::
 
 ## The Memory Wall {#sec-compute-memory-wall}
+
+<!-- # SECTION CONTRACT
+Job:
+  Separate the question of whether model state fits from the question of how quickly memory can
+  supply it.
+Teaches:
+  - Capacity and bandwidth are separate tests
+Reader can:
+  Decide whether a workload phase that fits in memory would benefit more from faster arithmetic
+  or higher memory bandwidth.
+-->
 
 ```{python}
 #| echo: false
@@ -3518,6 +3578,16 @@ Each weight read now serves `{python} BatchReuseRecap.batch_str` requests, so in
 
 ## Sustained Compute and Precision {#sec-compute-tensor-cores}
 
+<!-- # SECTION CONTRACT
+Job:
+  Turn the peak rate at the required precision into a rate suitable for planning a run.
+Teaches:
+  - Plan on sustained throughput
+Reader can:
+  Calculate the accelerator hours a run requires from a peak estimate and utilization measured
+  at comparable precision and scale.
+-->
+
 A fleet sized from advertised matrix throughput can miss its training deadline when operations cannot use the advertised precision or keep the matrix units of @sec-compute-matrix-units busy. Sizing a fleet therefore requires knowing both which matrix operations are eligible for the advertised rate and how much throughput those operations sustain across the complete workload.
 
 Tensor Core precision support widened with each generation traced in @sec-compute-infrastructure-evolution-gpu-architectures-566b, from FP16 on Volta to FP8 on Hopper, because neural network training and inference tolerate lower numerical precision than was once assumed. Transformer Engine recipes and FP8 autocast decide which supported operations run in FP8, recording tensor ranges and applying scale factors so values fit the format, but they do not establish that a layer is numerically safe at that precision. Precision policy therefore remains a software configuration and validation decision, which @sec-distributed-training-fp8 develops for training.
@@ -3761,6 +3831,19 @@ Synchronous training waits for all participants at each collective, so the late 
 :::
 
 ## The Node {#sec-compute-node}
+
+<!-- # SECTION CONTRACT
+Job:
+  Show how dividing work across devices changes what must fit locally, what must travel, and
+  what can fail together.
+Teaches:
+  - Bandwidth hierarchy dictates placement
+  - Node aggregates private memories
+  - Physical failure domains
+Reader can:
+  Choose a placement for a partitioned model that fits each device's memory and keeps frequent
+  exchanges on the fastest links.
+-->
 
 A node\index{Node!accelerator aggregation} packages several accelerators inside one server chassis to pool memory and compute beyond a single chip, yet each accelerator retains its own private HBM. For the `{python} InfraFrontierNodeMemRecap.frontier_params_b_str` model, FP16 weights alone span at least `{python} InfraFrontierNodeMemRecap.min_gpus_word_str` accelerators and the full training state exceeds an entire `{python} InfraSetup.dgx_gpus_str`-H100 chassis, forcing model state to live across separate memories. Aggregating accelerators solves that capacity gap only if the interconnect between them is fast enough that the group behaves as one machine rather than as several machines passing messages.
 
@@ -5464,6 +5547,18 @@ With a composite node MTBF of `{python} NodeReliabilityScenario.node_mtbf_hours_
 
 ## The Rack {#sec-compute-rack}
 
+<!-- # SECTION CONTRACT
+Job:
+  Bound how many servers can run together given the facility's power delivery and heat removal
+  limits.
+Teaches:
+  - Rack power wall
+  - Cooling class and heat removal
+Reader can:
+  Determine whether a proposed rack can sustain simultaneous full load within its electrical and
+  cooling budgets.
+-->
+
 A standard `{python} RackPowerRackRecap.rack_height_u_str`U server rack\index{Rack!power density} in a traditional data center draws about `{python} RackPowerRackRecap.traditional_rack_kw_str` and can be cooled by room-temperature air pushed through perforated floor tiles. The chapter's `{python} InfraSetup.rack_nodes_word_str`-node DGX H100 rack scenario draws `{python} RackPowerRackRecap.rack_power_kw_str`, a figure that includes the rack's allocated cooling overhead. At this density, the engineering constraints shift from silicon and signal integrity to power delivery\index{Power delivery!rack-scale} and thermodynamics. The rack is where the power wall and heat transfer\index{Cooling!rack-scale heat dissipation} become dominant design forces.
 
 For our `{python} InfraSetup.frontier_params_b_str` model, training across `{python} RackPowerRackRecap.cluster_gpus_str` GPUs requires `{python} InfraSetup.rack_count_str` racks (`{python} RackPowerRackRecap.nodes_per_rack_str` nodes of `{python} RackPowerRackRecap.gpus_per_node_str` GPUs each per rack). Across the cluster, the modeled rack power, which includes each rack's allocated cooling overhead, sums to approximately `{python} RackPowerRackRecap.cluster_power_mw_str`. Delivering this power reliably and removing the resulting heat without allowing any component to exceed its thermal limit require expertise in electrical, mechanical, and civil engineering. A failure at any point in the power delivery chain, from the utility substation to the individual GPU voltage regulator, can halt the entire training run, wasting hours of computation and potentially corrupting the training state.
@@ -6802,6 +6897,17 @@ A `{python} FutureTdpScenario.gb200_nvl72_rack_kw_str` rack needs about `{python
 
 ## The Pod {#sec-compute-pod}
 
+<!-- # SECTION CONTRACT
+Job:
+  Translate the training budget into elapsed time once servers share a network and face
+  interruptions.
+Teaches:
+  - Pod sizing from the training budget
+Reader can:
+  Estimate whether a proposed pod can meet a training deadline after accounting for scaling
+  losses and downtime.
+-->
+
 Training our `{python} InfraSetup.frontier_params_b_str` model on a single DGX H100 node (`{python} H100NvlinkNodeRecap.gpus_per_node_str` GPUs, `{python} SingleNodeTrainingTime.node_peak_16bit_tflop_per_s_str` of aggregate dense FP16 peak) would take about `{python} SingleNodeTrainingTime.node_years_str` years at the efficiency assumed below, even if the model state could fit. Roughly `{python} SingleNodeTrainingTime.nodes_for_target_str` nodes bring the compute-only time down to two weeks, and about `{python} SingleNodeTrainingTime.nodes_for_one_day_str` nodes bring it to a single day, before any communication or recovery overhead. A pod is the cluster-scale unit that makes this possible: many racks under one high-speed fabric, power envelope, and cooling design. The term names that organization rather than a fixed size, so the pods in this chapter range from the `{python} InfraSetup.ref_gpus_str`-GPU reference cluster to the larger configurations worked below. The engineering challenge\index{Pod!interconnect scaling} is wiring those nodes together into a network fast enough to keep gradient synchronization from becoming the bottleneck, so that the fabric serves the role a system bus serves within a single machine. Pod design is the first point where topology, power, and failure domains become shared infrastructure rather than per-rack concerns.
 
 Two fabric families dominate. A switched fat tree\index{Fat-tree!pod fabric}, a hierarchy of switch tiers with as much uplink as downlink capacity, supplies full bisection bandwidth across node uplinks, while a direct-connect torus\index{Torus!pod fabric} wires each node to its neighbors, using fewer switches but giving bisection bandwidth that grows more slowly than node count. @Sec-network-fabrics-fat-tree and @sec-network-fabrics-dragonfly develop both.
@@ -7312,6 +7418,17 @@ Scaling efficiency divides the baseline: `{python} SelfCheckPod.physics_hr_str` 
 
 ## Accelerator Selection for Fleet Workloads {#sec-compute-accelerator-selection}
 
+<!-- # SECTION CONTRACT
+Job:
+  Decide which hardware to buy by finding what limits the workload and pricing the work each
+  option sustains.
+Teaches:
+  - Workload-matched hardware selection
+Reader can:
+  Choose hardware for a workload by first naming the resource that limits it, then comparing
+  sustained useful work per dollar.
+-->
+
 The same H100 that sustains `{python} WscThroughput.mfu_range_str` of peak throughput during well-tuned large-batch training may achieve less than 5 percent utilization during single-request inference, because the limiting constraint shifts from arithmetic to memory bandwidth. An accelerator's compute throughput, memory bandwidth, memory capacity, and power consumption are meaningful only in relation to the workload running on it. Selecting the right accelerator\index{Accelerator!selection} therefore requires mapping each workload archetype to its position on the roofline plot and identifying which physical resource dominates its performance.
 
 ```{python}
@@ -7744,6 +7861,15 @@ INT8 uses `{python} SelfCheckAcceleratorSelection.int8_bytes_str` byte per param
 :::
 
 ## Emerging Infrastructure Technologies {#sec-compute-emerging}
+
+<!-- # SECTION CONTRACT
+Job:
+  Test which infrastructure decisions must change when new hardware moves a physical limit.
+Teaches: none
+Reader can:
+  Name the limit that takes over after a proposed technology removes a workload's current
+  bottleneck.
+-->
 
 ```{python}
 #| echo: false

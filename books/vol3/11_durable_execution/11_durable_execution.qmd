@@ -10,6 +10,28 @@ notation-local: [\BatchFlushStartTime, \BatchedEventIndex, \CheckpointOrdinalInd
 How does a task survive the failure of its worker?
 :::
 
+<!-- # CHAPTER CONTRACT
+Answer:
+  A task survives when each intended action is durably recorded before it is sent, so a
+  replacement worker can rebuild state and continue without guessing what happened outside.
+Assumes:
+  The reader can trace how an agent harness admits a tool call, reserves resources, and handles
+  a late result or an uncertain outcome.
+Argument:
+  A crash leaves a successor only what was written somewhere that outlived the worker, so the
+  opening shows what restarting from the prompt would lose. The record and the rule for
+  rebuilding state from it come next. That record can speak about outside effects only if each
+  intent is durable before its request leaves, so ordering follows. Checkpoints then keep
+  rebuilding fast and tie the workspace to the record. With state rebuilt, a successor can take
+  ownership, settle outstanding work, and continue. The same records then serve debugging, first
+  by replaying history and then by finding where two runs first disagree, which builds on
+  replay, and retention comes last because every earlier promise sets what must be kept.
+Leaves out:
+  - Designing remote services that safely handle repeated requests
+  - Choosing when to undo an unwanted external effect
+  - Estimating task reliability from repeated trials
+-->
+
 ::: {layout-narrow}
 ::: {.column-margin}
 
@@ -68,6 +90,15 @@ Real agent tasks, such as migrating an enterprise database or debugging a distri
 
 ## Worker Failure Mid-Trajectory {#sec-vol3-persistence-need}
 
+<!-- # SECTION CONTRACT
+Job:
+  Show why restarting from the prompt can repeat work that outlived the worker.
+Teaches: none
+Reader can:
+  Identify which outstanding obligations a replacement worker would miss if it recovered only
+  the model's context.
+-->
+
 ::: {.column-margin}
 ![](images/svg/hsa_locator_hs.svg){width="100%" fig-alt="H·S·A locator with the Horizon and State axes highlighted in purple and Authority in gray."}
 
@@ -102,6 +133,18 @@ The context is a curated transcript, so it does not track what was admitted or m
 :::
 
 ## The Trajectory Log {#sec-vol3-persistence-event-sourcing}
+
+<!-- # SECTION CONTRACT
+Job:
+  Define the record a successor rebuilds from and name the failures that record must survive.
+Teaches:
+  - Failure-domain durability
+  - Trajectory log
+  - Log event schema
+Reader can:
+  Tell what a given log prefix lets a successor rebuild and what it leaves unknown about the
+  outside world.
+-->
 
 A replacement worker can rebuild the crashed trajectory only from what the failed worker wrote somewhere that outlived it, so the first design question is what outliving it means. If the worker host and its attached disk are destroyed together mid-turn, a replacement on an independent machine can resume only if the acknowledged history was already replicated to independent storage\index{Replication!failure independence}. Durability is therefore meaningful only relative to an explicit fault model\index{Fault model!durability guarantees} that names which failures the stored history must survive. The model is stated in terms of **failure domains**\index{Failure domain!definition}, each a part of the system that a single fault can disable as a unit, and a persistence guarantee holds only against the losses it names.
 
@@ -193,6 +236,20 @@ The model samples its replies, so asking again may produce different decisions. 
 :::
 
 ## Durable Intent Before Dispatch {#sec-vol3-persistence-wal}
+
+<!-- # SECTION CONTRACT
+Job:
+  Show why an intended action must be durably recorded before its request leaves, and what that
+  wait costs.
+Teaches:
+  - Durable intent before dispatch
+  - Completeness rule
+  - In-doubt action
+  - Group commit
+Reader can:
+  Classify an action after a crash as not sent, in doubt, or established, and name the evidence
+  that verdict needs.
+-->
 
 In the crash worksheet, the repair worker's next step is to submit `test_r18` against workspace `ws_r18`. If the harness dispatches that test request across the network and crashes before the `ToolIntent` record reaches durable storage, a replacement worker folding the surviving log recovers a plan that still says "run the test." Meanwhile the original job is already executing on the remote cluster and accruing charges. Recording only the eventual result leaves that blind spot open on every call. To prevent duplicate runs and untracked financial liability, the runtime must commit the admitted request and its reservation to persistent storage before that request ever leaves its control.
 
@@ -422,6 +479,19 @@ No. The replica may lag, so the intent could exist elsewhere. Absence proves non
 :::
 
 ## Checkpoints {#sec-vol3-persistence-checkpointing}
+
+<!-- # SECTION CONTRACT
+Job:
+  Show how to limit rebuilding time while keeping the control record and the workspace
+  consistent.
+Teaches:
+  - Checkpoint binding
+  - Snapshot representation
+  - Checkpoint stride
+Reader can:
+  Choose how often to save a consistent snapshot given capture time, crash frequency, and the
+  cost of rebuilding later changes.
+-->
 
 When the repair agent edits repository files to produce candidate `r18` and the worker crashes later in the run, an execution log stating that an edit succeeded cannot restore the modified bytes unless those bytes, or reconstructible deltas against a known base, remain preserved in storage. Durable execution therefore requires the control record and the mutable workspace to share a common recovery boundary\index{Workspace snapshot!control record consistency}.
 
@@ -823,6 +893,17 @@ Reading and folding recorded turns is much cheaper than running them again, so a
 
 ## Resuming a Trajectory {#sec-vol3-persistence-migration}
 
+<!-- # SECTION CONTRACT
+Job:
+  Show what a replacement worker must settle before it may act on rebuilt state.
+Teaches:
+  - Resume protocol
+  - Fencing tokens
+Reader can:
+  Decide whether a replacement worker may take a proposed step while an earlier action is still
+  in doubt.
+-->
+
 Suppose the worksheet's replacement worker starts from a published checkpoint binding `record_R_ckpt` to `ws_r18` and a committed suffix ending at the durable intent for `test_r18` under `attempt1` with no result. Holding those records is not yet permission to act on them. The workspace can be restored byte for byte, but the missing result supports no inference about the test, which may never have launched, may have finished as the host lost power, or may still be running remotely. Another worker may also believe it still owns the trajectory, and the budget and approvals recorded before the crash may no longer match current policy. Instead of re-running the command or assuming failure, the replacement must establish ownership, restore state, settle what it can of the outstanding obligations, and only then admit new work.
 
 **Resume**\index{Resume!definition} establishes a usable continuation from surviving records under current ownership and cluster policy. It proceeds in four ordered stages: verifying authoritative log availability and acquiring exclusive trajectory ownership, restoring compatible in-memory records and workspace artifacts, reconciling outstanding external operations and resource budgets, and evaluating continuation admission (rebuilding serving KV state if the admitted step begins with a model call). Reconstruction reproduces the agent's causal history, while subsequent admission checks decide whether to grant or withhold execution authority. If required evidence, ownership fencing, or admission grants are unavailable, the runtime holds the trajectory in place rather than proceeding on speculative assumptions.
@@ -972,6 +1053,17 @@ The correct order is: (4) Verify the log and acquire ownership, (2) Restore the 
 
 ## Recorded Trajectory Replay {#sec-vol3-persistence-replay}
 
+<!-- # SECTION CONTRACT
+Job:
+  Separate what a recording shows about past state, about changed harness code, and about a
+  different course of action.
+Teaches:
+  - Record and replay
+Reader can:
+  Choose the use of a recording that answers a debugging question and say what that use cannot
+  show.
+-->
+
 When an agent execution stalls or fails during an automated repair, resuming the session admits fresh work under current system conditions. Post-mortem debugging asks a different question, namely what the runtime recorded at the moment of failure and how the harness code responded to the inputs available at that time. Rerunning a targeted test like `test_r18` under a new attempt cannot resolve that inquiry. Because external services drift, package versions change, and model sampling introduces variance, a new execution merely supplies fresh observations rather than reproducing the missing historical outcome.
 
 **Replay**\index{Replay!definition} substitutes retained execution records for live, nondeterministic inputs. The guarantees provided by replay depend entirely on which portion of the system computation is repeated. Retained trajectories serve three distinct purposes (@tbl-vol3-replay-comparison): reconstructing a recorded state projection\index{Replay!modes and supported conclusions}, which debuggers call time-travel replay; validating harness logic through regression replay; and branching into counterfactual experiments.
@@ -1063,6 +1155,16 @@ The recorded reply answers only the original request. Returning it for a differe
 
 ## Locating a Divergence {#sec-vol3-persistence-non-determinism}
 
+<!-- # SECTION CONTRACT
+Job:
+  Show how to find where two runs first disagree before blaming any later difference.
+Teaches:
+  - First-divergence localization
+Reader can:
+  Name the first point where two runs disagree and state what that does not prove about the
+  cause.
+-->
+
 Suppose that the worksheet's test was eventually settled and its result logged. When that trajectory later undergoes regression replay, execution proceeds uneventfully until it reaches the recorded targeted-test result for candidate patch `r18`. The stored test result itself remains identical, but a revised harness assembles a subtly different observation context for the subsequent model call. The matching-request rule stops regression replay at the changed model request. In a live run, subsequent model calls and tool observations could obscure this first difference. Effective debugging requires pinpointing the exact architectural boundary where two executions first cease to agree within the recorded evidence.
 
 A **divergence point**\index{Divergence point!definition} is the first observable mismatch under a declared equivalence relation: between recorded and reconstructed state, between historical and revised harness logic on captured inputs, or between a recorded reference trace and a live execution. Every comparison must explicitly define both its boundary and its equivalence criteria. For example, two serialized JSON payloads might differ in a harmless trace identifier while representing the same permitted operation. Conversely, two tool invocations cannot be treated as equivalent simply because their shell commands match if they execute against different repository commits or working trees. A coarse turn counter obscures these distinctions when context assembly, model inference, authorization policy checks, and tool dispatch all unfold within a single turn.
@@ -1135,6 +1237,19 @@ False. The first mismatch shows where the runs begin to disagree. Whether that d
 :::
 
 ## Log Retention and State Compaction {#sec-vol3-persistence-compaction}
+
+<!-- # SECTION CONTRACT
+Job:
+  Derive what the store must keep, and for how long, from the recovery and replay it promises.
+Teaches:
+  - Recovery retention
+  - Content-addressed payload storage
+  - Log compaction
+  - Storage engine contract
+Reader can:
+  Decide whether an old stretch of the log or a stored payload can be deleted without breaking a
+  promise.
+-->
 
 A checkpoint event at sequence $\CheckpointLogPosition$ that points to a deleted workspace snapshot `ws_r18` restores nothing, and megabytes of saved compiler output cannot rescue recovery if the durable intent record for `test_r18` was prematurely discarded. Reconstruction and replay hold only while both the event records and every artifact they reference remain intact. Retention policies must therefore stem directly from the platform's recovery contract (the exact state and replay capabilities the system guarantees to support) rather than from storage format convenience.
 

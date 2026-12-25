@@ -10,6 +10,28 @@ notation-local: [\ApprovalHeldTrajectories, \CachedInputTokenCount, \CostBudgetU
 What keeps a long-running agent under control?
 :::
 
+<!-- # CHAPTER CONTRACT
+Answer:
+  A harness outside the model checks every proposed step at the moment it would run and keeps an
+  owner for unfinished work until evidence settles it.
+Assumes:
+  The reader can trace an agent turn, assess how errors compound across turns, and check a tool
+  call for authority, isolation, and unresolved effects from earlier attempts.
+Argument:
+  Control gets harder to keep as a run grows longer, so the argument starts with why the whole
+  run needs a supervisor. Separating what the model proposes from what runs shows what the
+  harness must record before rules can govern changes to it. Those rules let an operator
+  interrupt work and let the harness wait on results without losing track of them. Waiting for a
+  human adds one need, keeping the exact action under review unchanged until dispatch. Calls
+  that pass every check still compete for shared capacity, so the harness must choose which to
+  serve next. Fair service still allows endless retries, so the argument ends by capping
+  lifetime spending and choosing the cap from task outcomes.
+Leaves out:
+  - Reconstructing execution after a host crash
+  - Undoing external effects after a failed operation
+  - Detecting stalled work before the budget runs out
+-->
+
 ::: {layout-narrow}
 ::: {.column-margin}
 
@@ -67,6 +89,15 @@ A single model invocation succeeds or fails on its own, but an autonomous agent 
 :::
 ## Supervising an Agent Across Turns {#sec-vol3-harness-overview}
 
+<!-- # SECTION CONTRACT
+Job:
+  Show why safeguards on individual calls leave the decision to continue a whole run unresolved.
+Teaches: none
+Reader can:
+  Judge whether a control that guards one call, or that relies on the model, can decide if a
+  whole run continues.
+-->
+
 ::: {.column-margin}
 ![](images/svg/hsa_locator_h.svg){width="100%" fig-alt="H·S·A locator triad with the Horizon axis highlighted."}
 
@@ -101,6 +132,16 @@ Every turn is another chance to break the rule, so the per-turn probabilities mu
 :::
 
 ## The Loop and the Harness {#sec-vol3-controlplane-need}
+
+<!-- # SECTION CONTRACT
+Job:
+  Separate the model's proposal from the runtime decision that lets work proceed.
+Teaches:
+  - Harness owns continuation
+Reader can:
+  Identify where an agent loop must let an operator block dispatch without relying on the model
+  to cooperate.
+-->
 
 When the `r18` repair agent runs inside a bare execution loop, an operator pause during the test suite or an unconstrained retry cycle immediately exposes the lack of an external control plane. A control plane is a path, separate from the one that performs model calls and tool work, that decides whether that work may proceed. An unmanaged loop treats model completions as direct execution instructions; a harness treats them as untrusted proposals\index{Proposal!runtime admission}, evaluating every action against explicit admission policies, budget constraints, and external supervisory signals.
 
@@ -170,6 +211,19 @@ A bare loop keeps its state in the message list and call stack, so an outside re
 :::
 
 ## The Trajectory Record {#sec-vol3-controlplane-acb}
+
+<!-- # SECTION CONTRACT
+Job:
+  Specify the record only the harness may write, so later decisions rest on facts and not on the
+  model's account.
+Teaches:
+  - Trajectory record
+  - Live plan
+  - Settlement rule
+Reader can:
+  Decide what the harness must still track when a revised plan drops a step that is already
+  running.
+-->
 
 When an operator issues a pause request, the conversation transcript cannot answer the questions\index{Trajectory record!distinction from transcript} the harness must resolve. The transcript records what the user and model said, but runtime decisions require knowing the state of the underlying system. Specifically, the harness must know which candidate revision is under test, whether a background validation job has finished, how much compute budget remains once outstanding asynchronous tasks are accounted for, and whether any external side effects are still in flight. Simultaneously, the cluster scheduler must distinguish a trajectory blocked on a container execution from one actively waiting for its next inference turn. The prompt may report the candidate revision, pending tests, and remaining allowance, but the harness must maintain the authoritative record independently. Resolving them requires runtime-owned control state that the harness can inspect, mutate, and enforce directly without relying on the foundation model to reconstruct its own execution history.
 
@@ -264,6 +318,18 @@ Losing eligibility only keeps the result away from the model. The remote job may
 :::
 
 ## Trajectory States {#sec-vol3-controlplane-statemachine}
+
+<!-- # SECTION CONTRACT
+Job:
+  Show how the harness decides which events may advance a trajectory when updates compete or
+  results arrive late.
+Teaches:
+  - Guarded transitions
+  - Observation eligibility and epoch fencing
+Reader can:
+  Decide whether a result that arrives after its wait was withdrawn may inform the next model
+  call.
+-->
 
 Suppose the wait deadline for candidate `r18`'s test suite elapses before a result arrives, so the harness records the outcome as unknown and proceeds. One minute later, the test service returns a success report. Both statements describe real events, since the outcome was unknown when the deadline expired and the tests ultimately passed. A failure occurs only if the harness splices that late result into an obsolete turn as though the model had possessed the evidence when selecting its next action. This defect, known as **observation crossing**\index{Observation crossing!definition}, conflates the asynchronous execution history of an operation with the causal evidence admitted to a particular continuation. Preventing it requires two mechanisms: guarded transitions that decide when a continuation may advance, and an epoch fence that decides which late results may still inform it (@sec-vol3-agent-harness-late-results).
 
@@ -477,6 +543,18 @@ The correct order is: (4) Check guards under the lock, (2) Reserve liability and
 
 ## Control Actions {#sec-vol3-controlplane-signals}
 
+<!-- # SECTION CONTRACT
+Job:
+  Show when an operator can stop new dispatches and how to interrupt generation already
+  underway.
+Teaches:
+  - Turn-boundary control
+  - Streaming cancellation
+Reader can:
+  Predict which work an operator request can still prevent when it arrives during an active
+  turn.
+-->
+
 The test job for candidate `r18` is still executing when an operator requests a pause. The harness must halt the repair loop's forward progress without losing the job's tracking identity, its allocated budget reservation, or the diagnostic evidence it might return. Delaying the pause until the test finishes strips the operator of interactive control over potentially runaway execution. Conversely, declaring the job canceled merely because the trajectory state transitions to `PAUSED` fabricates an execution outcome the runtime has not yet observed.
 
 Receiving a control request does not establish that execution has reached the state the request demands. When an operator intervenes, the harness authenticates the caller, verifies authority over the target trajectory, and appends the requested directive to `pending_control` while holding the record lock. Because this update occurs under the lock, the admission-order rule established in @sec-vol3-controlplane-statemachine fixes exactly which operations fall under the request's scope. The controller acknowledges the hold to the operator only after the update commits to the record (and, once durable execution is in place, to its log). The response delivered to the operator must also distinguish three milestones: the controller receives the request, new admission stops, and the controller later confirms that running work has terminated.
@@ -593,6 +671,15 @@ A pause holds the trajectory for a possible resume and may let running work fini
 
 ## Supervised Waiting {#sec-vol3-controlplane-yielding}
 
+<!-- # SECTION CONTRACT
+Job:
+  Show how the harness frees a worker during a long wait yet keeps charge of the pending work.
+Teaches:
+  - Supervised waiting
+Reader can:
+  Separate what a waiting trajectory has released from what it still holds and pays for.
+-->
+
 When the agent dispatches the integration test for candidate `r18`, the model generates nothing for as long as the test runs, which is tens of seconds for the integration test priced in @sec-vol3-kv-workload-dynamics, and minutes for a broader suite. If the worker thread that dispatched the job blocks until the result returns, it cannot service any other trajectory in the interim, and the runtime becomes unresponsive to operator pauses or high-priority interactive requests. The repair trajectory requires no token generation while the test executes. What it requires instead is an external supervisor\index{Supervisor!asynchronous job tracking}: a control entity that tracks the in-flight job, holds the execution continuation, and buffers incoming evidence without tying up a worker thread in a synchronous wait.
 
 Yielding execution through an asynchronous wait\index{Asynchronous wait!worker release}[^fn-worker-release-seda] releases the worker thread immediately, leaving the trajectory record as the explicit holder of pending state. Alternatively, a runtime with blocking workers can maintain controllability if an independent supervisor thread handles operator requests\index{Asynchronous wait!blocking worker alternative}, heartbeats, and deadlines. The requirement holds for any event-loop implementation. Waiting must keep the control record accessible, and any returning event must pass through that record's admission guards before advancing the trajectory.
@@ -680,6 +767,17 @@ The trajectory record now holds the pending state, so the thread can serve other
 :::
 
 ## Approval Gates {#sec-vol3-controlplane-hitl}
+
+<!-- # SECTION CONTRACT
+Job:
+  Show how the harness holds an action for review and rechecks it before sending, even after
+  approval.
+Teaches:
+  - Approval escrow
+Reader can:
+  Decide whether to send, hold, or withdraw an approved proposal when conditions change after
+  review.
+-->
 
 Consider the internal-review workflow: an agent proposes submitting candidate patch `r18` along with selected verification records, but trusted policy permits submission only after an authorized engineer signs off. The proposal is complete, yet the human reviewer is unavailable. Meanwhile, the task's deadline clock continues advancing, an operator can request a pause, and credentials or access grants can expire. The harness cannot simply leave the proposal floating in the model's context window, nor can it allow a retry loop or subsequent model step to dispatch the action prematurely. Instead, the runtime must hold the fully formed submission in escrow while review remains unresolved.
 
@@ -893,6 +991,16 @@ Approval meets one precondition and does not order execution. During the wait, c
 
 ## Scheduling Concurrent Trajectories {#sec-vol3-controlplane-scheduling}
 
+<!-- # SECTION CONTRACT
+Job:
+  Derive how to share model service fairly among trajectories whose calls differ widely in size.
+Teaches:
+  - Fair model-call scheduling
+Reader can:
+  Predict how many calls each busy class gets from its weight and call size when nothing else
+  limits admission.
+-->
+
 When the test suite for candidate `r18` finishes and the repair trajectory returns to `READY`, it rarely has the serving cluster to itself: an interactive user session and a backlog of repository maintenance tasks may already be waiting to query the model. If the harness simply dispatches requests as soon as tasks generate them, aggressive retry loops will monopolize model capacity; if it unconditionally favors interactive requests, large maintenance jobs can wait indefinitely. Concurrency alone does not solve resource allocation, so the harness needs an explicit scheduling policy to arbitrate among eligible calls.
 
 The unit of scheduling admission is a `READY` trajectory's **next model call**, rather than its entire multi-step task or the downstream tool execution that the reply may propose. Completing an asynchronous wait does not grant immediate dispatch; it makes a trajectory eligible only through a guarded transition into the `READY` state, where it queues for the scheduler's approval. Downstream, the inference serving engine manages batching\index{Inference service!division of scheduling responsibility}, KV-cache allocation, and accelerator execution. That low-level engine scheduling remains strictly decoupled from the harness's control plane, which decides which high-level trajectory may submit work in the first place.
@@ -1050,6 +1158,20 @@ Equal weights give both classes the same credit, and carryover lets each spend i
 :::
 
 ## Budgets and Ceilings {#sec-vol3-controlplane-accounting}
+
+<!-- # SECTION CONTRACT
+Job:
+  Bound what a run can spend by counting committed work before each dispatch, and set that limit
+  from trials.
+Teaches:
+  - Trajectory budget vector
+  - Budget reservation
+  - Bounded-liability admission
+  - Budget ceiling selection
+Reader can:
+  Decide whether to admit a call when settled spend leaves room but unsettled work and the final
+  checks do not.
+-->
 
 Left to per-call limits alone, the `r18` repair trajectory can loop across dozens of failing patch variants without converging, or start a fresh model call when an unbilled test job in flight has already committed the rest of its allowance. Bounding a trajectory across its whole horizon requires a multi-dimensional budget that tracks turns, tokens, elapsed time, and dollars together, reserves worst-case in-flight liabilities at admission, and sets its ceiling from measured task outcomes.
 

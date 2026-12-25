@@ -10,6 +10,28 @@ notation-local: [\DecodeRequestSet, \ForwardPassTokenCount, \IterationTokenBudge
 How does a server keep an agent's context in memory?
 :::
 
+<!-- # CHAPTER CONTRACT
+Answer:
+  A server stores attention state in fixed blocks, shares identical prefixes, and gives up a
+  waiting agent's memory when the capacity gained is worth the delay on return.
+Assumes:
+  The reader can trace an agent turn from prompt assembly through token generation and tool
+  execution, distinguish prefill from decoding, and identify which prompt tokens change between
+  calls.
+Argument:
+  An idle agent still holds memory, so start with that cost and who controls it. Size the state
+  each token adds, because every later saving is measured against that ceiling. Simple
+  allocation falls short of the ceiling, so diagnose the waste before fixed blocks remove it and
+  let branches share. Sharing within one call leads to reuse across calls, and whatever reuse
+  misses must be computed without stalling running streams. Only then can a pause be priced,
+  because its cost depends on what is shared and how fast state rebuilds. Last, time held turns
+  the count that fits into a turn rate.
+Leaves out:
+  - Designing attention kernels for particular accelerators
+  - Choosing which evidence to preserve across sessions
+  - Implementing durable recovery after a runtime failure
+-->
+
 ::: {layout-narrow}
 ::: {.column-margin}
 
@@ -68,6 +90,15 @@ An agent spends much of its life waiting. While a test suite runs or a remote se
 :::
 
 ## Attention State as a Serving Resource {#sec-vol3-kvcache-introduction}
+
+<!-- # SECTION CONTRACT
+Job:
+  Show why a waiting agent still costs memory and separate what the caller controls from what
+  the server controls.
+Teaches: none
+Reader can:
+  Tell whether a given memory lever belongs to the agent's harness or to the serving engine.
+-->
 
 ```{python}
 #| echo: false
@@ -210,6 +241,16 @@ Control over retained attention state is divided between two parties. The applic
 The chapter follows the r18 request's attention state through its life in the serving engine, and each stage raises the question the next one answers. Sizing the state from model geometry shows how few `{python} KvGeometry.ctx_agent_str`-token contexts fit in the memory left after the weights (@sec-vol3-kvcache-geometry). Allocating that state naively strands much of the pool (@sec-vol3-kvcache-fragmentation), which fixed-size blocks recover while letting forked candidates share a prefix (@sec-vol3-kvcache-pagedattention). Sharing within one request invites reuse across turns, which needs an index over retained prefixes and a rule for what to evict (@sec-vol3-kvcache-radix-tree). Whatever the cache misses must be prefilled without stalling other requests' generation (@sec-vol3-kvcache-chunked-prefill). The test wait itself forces a choice among keeping, moving, and dropping the paused state (@sec-vol3-kvcache-swapping). Finally, residence time turns a count of resident contexts into a sustainable turn rate (@sec-vol3-kvcache-capacity-planning).
 
 ## The Footprint of Retained Attention State {#sec-vol3-kvcache-geometry}
+
+<!-- # SECTION CONTRACT
+Job:
+  Derive the memory each retained token costs and the ceiling it sets on sequences held at once.
+Teaches:
+  - KV footprint and resident fit
+Reader can:
+  Calculate how many unshared sequences of a given length fit in the memory left after the
+  weights.
+-->
 
 The r18 request's `{python} KvGeometry.ctx_agent_str` tokens do not reach the accelerator as raw text. During causal self-attention in a Transformer decoder\index{Causal self-attention!key and value reuse}, each newly generated token attends to earlier tokens through their key and value projections [@vaswani2017]. Recomputing these projections at every decode step would repeat the linear transformations over the entire historical prefix, creating an unsustainable quadratic compute bottleneck. Serving engines avoid this recomputation by retaining the computed key and value tensors\index{KV cache!avoided projection recomputation} in accelerator memory across decode cycles.[^fn-kv-memory-bound] For a long-running agent, the server must also manage how much memory that state occupies, how much the allocator adds to it, and how long it stays resident beside the state of other tenants.
 
@@ -485,6 +526,17 @@ Payload depends on layers, KV heads, head dimension, and element size, not param
 
 ## Memory Fragmentation {#sec-vol3-kvcache-fragmentation}
 
+<!-- # SECTION CONTRACT
+Job:
+  Show why simple allocation for sequences of unknown length strands memory that the sizing said
+  was available.
+Teaches:
+  - Internal and external fragmentation
+Reader can:
+  Diagnose whether an allocation failure stems from unused space inside reservations, scattered
+  free space, or an outright shortage.
+-->
+
 When the repair agent runs an integration test and receives a compiler traceback or test log, its next generation step needs KV cache space for both its accumulated history and the newly ingested output. Yet neither the harness nor the serving engine knows in advance how many tokens the model will generate or how many tool turns will follow. A static footprint calculation sizes the tokens processed so far. The memory allocator governs what happens as sequences grow: how much spare buffer to reserve at admission, whether an expanding sequence must be copied to a larger region in memory, and how quickly freed capacity returns to the shared pool.
 
 ### Reservation and growth {#sec-vol3-kv-cache-reservation-growth}
@@ -589,6 +641,18 @@ Each request locks space for the longest possible sequence, and a short one neve
 :::
 
 ## Paged KV Allocation {#sec-vol3-kvcache-pagedattention}
+
+<!-- # SECTION CONTRACT
+Job:
+  Show how block allocation lets sequences grow without relocation and lets branches share state
+  until their writes diverge.
+Teaches:
+  - Paged KV allocation
+  - Copy-on-write block sharing
+Reader can:
+  Count the physical blocks a set of forked branches occupies after each has written its own
+  tokens.
+-->
 
 When an integration-test log extends an agent's repair context, the serving engine need not relocate the existing KV tensor to find a larger contiguous buffer. Instead, it allocates additional fixed-size physical blocks and appends their identifiers to the request's block table. The attention kernel dereferences that table when reading earlier token positions. PagedAttention demonstrated this combination of dynamic block allocation\index{Paged attention!dynamic allocation} and noncontiguous attention over KV storage [@kwon2023vllm]. Its lineage traces directly to paged virtual memory. The Manchester Atlas one-level store introduced paging in 1962 to decouple a program's contiguous virtual address space from scattered physical page frames [@kilburn1962onelevel]. The block table applies this same indirection to token positions, allowing sequences to grow dynamically without requiring contiguous physical allocations.
 
@@ -878,6 +942,18 @@ B needs a private copy of the tail so its new token cannot collide with A's, whi
 
 ## Prefix Caching Across Turns {#sec-vol3-kvcache-radix-tree}
 
+<!-- # SECTION CONTRACT
+Job:
+  Show what makes cached state reusable across calls and why a match says nothing about whether
+  its evidence is current.
+Teaches:
+  - Radix prefix cache
+  - Reusable is not applicable
+Reader can:
+  Calculate the share of prompt tokens served from cache after excluding matches that are
+  evicted, not permitted, or cut at a block boundary.
+-->
+
 In the connection-pool repair scenario, the agent invocation that processes an integration-test result often begins with the identical system prompt, tool definitions, and historical observations present in the preceding turn. If the serving engine retained the corresponding KV activations from that earlier call, it can attach those existing tensors directly to the new request, prefilling only the newly arrived tokens\index{Prefill!reuse across agent turns}. On the bill, this saving appears as a discounted cached-input rate. Inside the server, it depends on an index, an explicit ownership contract, and an eviction policy.
 
 ::: {#dfn-prefix-cache .callout-definition title="Prefix cache"}
@@ -1098,6 +1174,17 @@ The average counts every request equally, but long misses bring far more tokens 
 
 ## Chunked Prefill Scheduling {#sec-vol3-kvcache-chunked-prefill}
 
+<!-- # SECTION CONTRACT
+Job:
+  Show how to schedule uncached prompt work without making active streams wait for the entire
+  prompt.
+Teaches:
+  - Chunked prefill
+Reader can:
+  Choose a per-iteration token budget that keeps the gap between output tokens within its
+  target.
+-->
+
 When the repair agent submits selected integration-test output, the serving engine must process the uncached suffix of the serialized request before generating the next response token. Other requests may already be generating tokens on the same accelerators. If the engine schedules the entire new prefill as one uninterrupted monolithic batch, those ongoing decode streams must wait for that pass to finish before executing their next decode step. In interactive agent workflows, that stall translates directly into noticeable inter-token latency spikes\index{Time per output token!monolithic prefill stalls}.
 
 Trimming the observation reduces the raw number of tokens to process, but once the request reaches the server, scheduling determines how execution time is shared among active streams. The engine does not need to execute a long prefill as an all-or-nothing unit. Continuous batching\index{Iteration-level scheduling!chunked prefill} already re-forms the batch at every forward step, admitting and retiring requests between token-generation steps [@yu2022orca]. That per-iteration boundary is exactly where a slice of one request's prefill can be combined with other requests' decodes. By splitting long prefills into smaller token chunks that co-run alongside ongoing decodes, the scheduler bounds how long any single iteration can stall active generation streams [@agrawal2023sarathi; @agrawal2024sarathi].
@@ -1234,6 +1321,19 @@ Each active decode takes one position, so less budget remains for the prefill ch
 :::
 
 ## Cache Policies During Tool Waits {#sec-vol3-kvcache-swapping}
+
+<!-- # SECTION CONTRACT
+Job:
+  Decide whether paused state stays, moves, or is rebuilt by pricing memory freed against delay
+  on return.
+Teaches:
+  - Paused-state policy
+  - Return-time uncertainty and transfer contention
+  - Lossy KV approximation
+Reader can:
+  Choose whether to keep, move, or rebuild paused state for a given wait, memory demand, and
+  resume deadline.
+-->
 
 While the r18 repair request waits `{python} KvGeometry.wait_seconds_str` seconds for its integration test suite (or whenever an agent blocks on an external tool or remote database), the model generates no tokens, yet retaining its KV cache in accelerator memory ties up scarce HBM. To prevent idle requests from starving active generation, the serving engine must execute a **paused-state policy**\index{Paused-state policy!definition}: retain the state in device memory, offload it to host memory or secondary storage, or drop it entirely and reconstruct it when the tool output arrives. Systems research on tool-augmented generation evaluated these same three mechanisms (preserve, swap, and discard), selecting dynamically among them per request to minimize wasted accelerator memory [@abhyankar2024infercept]. This choice balances device memory capacity against host storage, interconnect transfer time, and recomputation latency.
 
@@ -1499,6 +1599,18 @@ A constraint can stay dormant for many turns and then decide whether the final e
 :::
 
 ## Capacity Planning for Agent Workloads {#sec-vol3-kvcache-capacity-planning}
+
+<!-- # SECTION CONTRACT
+Job:
+  Turn memory fit and time held into a sustainable turn rate, then show how to spot an
+  overcommitted pool.
+Teaches:
+  - Little's law
+  - Residency tax
+  - KV pool accounting and cache churn
+Reader can:
+  Estimate the turn rate a pool of slots sustains when each slot stays held through a tool wait.
+-->
 
 A paused repair task can hold key-value state in accelerator memory for minutes without executing a single forward pass, while an incoming request demands both memory capacity and execution time immediately. How an engine handles paused state dictates how many concurrent agent trajectories can fit in memory. Converting that static concurrency into sustainable throughput, however, requires modeling how long each session holds its memory. Capacity planning therefore first establishes physical occupancy bounds and then couples those bounds to residence time.
 

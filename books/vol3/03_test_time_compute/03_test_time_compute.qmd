@@ -10,6 +10,28 @@ notation-local: [\AdmittedWorkUnitCount, \BeamWidth, \BreadthCriticalPathLatency
 How should an agent spend its time before it acts?
 :::
 
+<!-- # CHAPTER CONTRACT
+Answer:
+  An agent should spend its time on the reasoning, sampling, or checking that most cheaply
+  settles its main doubt, stop at hard limits, and abstain when nothing passes.
+Assumes:
+  The reader can estimate the cost and latency of a model call, distinguish completion from
+  correctness, judge what a check establishes, and calculate cost per accepted task.
+Argument:
+  A finished response can still rest on an untested guess, so the runtime must first see what
+  extra work could settle it. The ways to spend that work come next, because they cost different
+  time, memory, and money, and only an executed check adds a new fact. Sampling produces a pool,
+  so the runtime must pick from it, and picking well depends on how far a passing check can be
+  trusted. A failed check names the broken premise, so the runtime then redoes only what rested
+  on it. Candidates and revisions together form a search that must be tracked and stopped. Only
+  a bounded policy can be compared fairly with its alternatives under one budget and deadline.
+Leaves out:
+  - Training models to reason or score intermediate steps
+  - Implementing shared caches and isolated workspaces
+  - Designing repeated trials to compare policies under matched budgets
+  - Recovering from external effects after a branch is abandoned
+-->
+
 ::: {layout-narrow}
 ::: {.column-margin}
 
@@ -68,6 +90,14 @@ An agent that deliberates before acting pays latency and money for a better chan
 
 ## Limits of a Single Response {#sec-vol3-test-time-compute-insufficient-response}
 
+<!-- # SECTION CONTRACT
+Job:
+  Show why a plausible response can leave the runtime without enough evidence to act.
+Teaches: none
+Reader can:
+  Tell when only running a test, not more model output, can decide between two explanations.
+-->
+
 The repair agent (@sec-vol3-intro-lighthouses) inspects the connection-pool implementation and receives a completed candidate patch. The invocation contract admits it as a candidate, yet the patch rests on an incomplete diagnosis. Client requests intermittently wait and then fail with a timeout, even when connections are being returned to the pool. Two explanations fit this symptom. The timeout may be too short for the normal wait under load, or a notification may be lost when a worker thread returns a connection to the pool. When prompted, the language model proposes extending the timeout. That change offers a plausible workaround, but it provides no evidence that the timeout caused the failures. Deploying such a patch immediately risks turning visible errors into longer waits while leaving the concurrency defect intact.
 
 ::: {.column-margin}
@@ -110,6 +140,17 @@ Running the test records what the threads really do, which is a new fact. A long
 :::
 
 ## Three Axes of Test-Time Compute {#sec-vol3-test-time-compute-computation-allocation}
+
+<!-- # SECTION CONTRACT
+Job:
+  Compare what the runtime can learn from each use of its budget and what each costs.
+Teaches:
+  - Allocation axes
+  - Budgeted deliberation
+Reader can:
+  Choose among more reasoning, more candidates, and a check by asking what fact the decision
+  still lacks.
+-->
 
 Giving a repair agent a four-thousand-token allowance does not determine its latency, memory footprint, or diagnostic reach, because the runtime can spend those same four thousand tokens on one long derivation, four parallel candidate patches, or three edit–test–revise rounds. Although all three options can consume the same number of output tokens, they stress the serving system in different ways. A long derivation generates tokens one after another along a single causal chain. Independent candidate patches can run concurrently across accelerator hardware. An edit–test–revise loop must pause model generation while each diagnostic test runs. Those dependencies determine which operations sit on the critical latency path and how much state the serving engine must hold in memory.
 
@@ -439,6 +480,19 @@ Extra deliberation brings out abilities a model already has, so it gains little 
 :::
 
 ## Selecting from a Candidate Pool {#sec-vol3-test-time-compute-candidate-diversity}
+
+<!-- # SECTION CONTRACT
+Job:
+  Separate the chance that a pool holds a passing candidate from the chance that the selector
+  returns it.
+Teaches:
+  - Candidate diversity and deduplication
+  - Ranking is not acceptance
+  - Coverage is not selection
+Reader can:
+  Diagnose whether a failure to return a passing candidate lies with the pool or with the
+  selector.
+-->
 
 Sampling eight candidate patches for the connection pool helps nothing if seven of them repeat the same broken timeout workaround and the selector picks one of the seven over the single patch that fixes the notification bug. In a typical pool, one candidate might lengthen an acquisition timeout, another might add exponential retries, and a third might change how the connection-return path wakes waiting threads. The runtime has to decide which proposal, if any, has enough supporting evidence to return, and gathering that evidence consumes time and tokens from the same deliberation budget that produced the pool.
 
@@ -866,6 +920,19 @@ Each patch must earn its own pass, so when none does, the runtime abstains. Lear
 
 ## Verifying Candidates {#sec-vol3-test-time-compute-verification}
 
+<!-- # SECTION CONTRACT
+Job:
+  Bound how far a pass can be trusted when valid candidates are rare and search exploits the
+  check.
+Teaches:
+  - Step-level evidence
+  - Verifier precision
+  - Selection pressure
+Reader can:
+  Judge how far to trust a pass given how rare valid candidates are, how often the check errs,
+  and how the winner was picked.
+-->
+
 In a connection-pool repair, clean compilation confirms only syntax and types, and even a targeted concurrency test exercises only a handful of thread schedules and can miss a race condition. Every verification check answers a bounded question, never the whole question of whether a candidate is safe to ship. Engineers therefore have to decide which checks to run, whether to attach them to finished candidates or to intermediate steps, and how much trust to place in a passing verdict when valid candidates are rare.
 
 ### Checking whole outputs vs. intermediate steps {#sec-vol3-test-time-compute-outcome-step-evidence}
@@ -1220,6 +1287,15 @@ Each score mixes true quality with random error. Taking the maximum favors candi
 
 ## Revising Candidate Plans {#sec-vol3-test-time-compute-planning-revision}
 
+<!-- # SECTION CONTRACT
+Job:
+  Show how to tell which parts of a plan still stand after a check refutes a premise.
+Teaches:
+  - Revisable candidate plans
+Reader can:
+  Decide which parts of a plan to regenerate after an observation refutes one of its premises.
+-->
+
 Suppose the repair agent forms a diagnosis, drafts a patch, checks public API constraints, and selects tests for the connection-pool race, only for a targeted test to refute the initial diagnosis. Throwing away the entire candidate wastes valid work such as the API compatibility check, whereas keeping the candidate unchanged leaves the patch and test selection resting on a disproven premise. Avoiding both waste and stale conclusions requires identifying which parts of the candidate depend on the refuted premise before deciding what the next model call should regenerate.
 
 A **revisable candidate plan**\index{Revisable candidate plan!definition} records those dependencies explicitly. Instead of logging past actions, it tracks unexecuted candidate artifacts together with the evidence or upstream artifacts each one relies on. When new evidence refutes a premise, the runtime invalidates and regenerates only the affected subgraph while keeping supported artifacts intact, and the replacement artifacts then go through their own checks. This design comes directly from truth maintenance systems, which record explicit justifications for each conclusion so that retracting a premise withdraws every conclusion left without another valid justification [@doyle1979truth].
@@ -1370,6 +1446,20 @@ The pass is a true record about the exact patch that was tested. The edit create
 :::
 
 ## Bounded Search {#sec-vol3-test-time-compute-bounded-search}
+
+<!-- # SECTION CONTRACT
+Job:
+  Show how a search picks branches to extend, tracks what it spends, and stops within hard
+  limits.
+Teaches:
+  - Search structures and branch selection
+  - Search tree pruning
+  - Search accounting
+  - Stopping precedence
+Reader can:
+  Decide whether a search may admit one more round, checking hard limits first, then a passing
+  candidate, then expected gain.
+-->
 
 Suppose the repair agent holds several partial candidates at once, some freshly revised and some untouched. At each step it can sample a fresh patch from the root, extend an existing partial candidate by one segment, or run a diagnostic probe to separate competing explanations. Every choice draws from the same task budget while creating different scheduling dependencies. A diagnostic probe that must finish before the next code extension sits on the critical path, whereas independent candidate extensions can run in parallel across worker slots, and dropping a dead-end branch still forfeits the tokens and sandbox time already spent on it. A search policy therefore needs a pruning structure, workspace isolation between branches, separate accounts for tokens, time, and memory, reservations for in-flight work, and an ordered stopping rule.
 
@@ -1755,6 +1845,17 @@ The correct order is: (3) Check hard ceilings, (4) Check for an acceptable candi
 :::
 
 ## Evaluating Deliberation Policies {#sec-vol3-test-time-compute-strategy-design}
+
+<!-- # SECTION CONTRACT
+Job:
+  Decide which deliberation policy to run by weighing acceptance, cost, and deadline, with each
+  kind of failure counted separately.
+Teaches:
+  - Deliberation operating point
+Reader can:
+  Choose a policy that meets the required acceptance rate, deadline, and error tolerance at the
+  lowest cost per accepted task.
+-->
 
 An iterative search policy that resolves more connection-pool failures than a single-call baseline can still be the worse choice if it costs more per accepted repair, misses the deadline more often, or returns more broken patches. Judging a deliberation operating point requires charging every deliberation resource to the total, including pruned branches, repeated prompt prefill across turns, verifier runs, and tokens decoded in flight after a cancellation signal. The report then lists false acceptance (returning a broken candidate), abstention or escalation, and deadline exhaustion separately beside $\CostPerAcceptedTask$ (@eq-vol3-cost-per-accepted-task) and the share of tasks finishing before the deadline. To avoid crediting a search for exploiting its own scorer (the Goodhart failure of @sec-vol3-test-time-compute-selection-pressure), evaluators judge final quality with an independent check\index{Goodhart's law!independent search evaluation} rather than the internal score that guided the search. The report distinguishes two error measures. The false-acceptance rate $\VerifierFalseAcceptanceRate$ is the share of invalid candidates that a check passes, whereas the false-discovery share $1-\VerifierPrecision$ (@eq-vol3-verifier-precision) is the share of passing candidates that are invalid\index{False-accept share!distinction from false acceptance rate}. @Sec-vol3-evaluation-matched-budgets explains how controlled and system-level comparisons under matched budgets differ and which tasks count in the denominator. @Sec-vol3-evaluation-resampling explains how to estimate performance from repeated trials, and @sec-vol3-evaluation-grading explains how to account for grader error.
 

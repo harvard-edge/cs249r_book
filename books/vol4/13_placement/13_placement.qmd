@@ -13,6 +13,28 @@ notation-local: [\AdmissibleBacklogCount, \CacheMissStallFraction, \ChassisTherm
 Where should safety checks run so that they stay on time?
 :::
 
+<!-- # CHAPTER CONTRACT
+Answer:
+  Run safety checks where no shared resource lets the proposer delay or silence them, argue that
+  one resource at a time, and then try to break the claim under load.
+Assumes:
+  The reader can distinguish a proposed action from an admitted one, calculate a response bound
+  from execution time and scheduling delays, and charge delay against stopping clearance.
+Argument:
+  A late refusal spends clearance the machine never reserved, so where the check runs is a
+  safety question. Each resource the two paths share is a separate claim, so the shared
+  resources are listed first. Each coupling is then priced, the fast ones in memory and supply
+  before heat, which outlasts the load. Separated paths still trade records, so the exchange and
+  its watchdog come next. Only then can a remedy be matched to a coupling and its cost counted.
+  A loaded test then tries to refute the chosen placement, and the record carries what survived
+  and what went untested.
+Leaves out:
+  - Designing the safety filter and its fallback maneuvers
+  - Building hardware for fault injection
+  - Ranking accelerators for a particular mission
+  - Certifying a machine for deployment
+-->
+
 ::: {layout-narrow}
 ::: {.column-margin}
 
@@ -67,6 +89,15 @@ A correct refusal computed too late does not stop the motion it was meant to pre
 
 ## Safety Checks on Shared Silicon {#sec-placement-silicon-substrate}
 
+<!-- # SECTION CONTRACT
+Job:
+  Show why a correct safety check still depends on the hardware it shares to refuse in time.
+Teaches: none
+Reader can:
+  Explain why a check on its own core with protected memory can still finish late under proposal
+  load.
+-->
+
 When the warehouse mobile manipulator's permission check finishes late, its motor drives keep executing the last admitted command, and the loaded base covers distance that the stopping budget of @sec-enforcement never reserved. The control barrier filter, the stopping reservation, and the fallback ladder developed there hold only while the permission path completes its check inside its hard real-time deadline\index{Deadline!permission path} on every cycle. The enforcement record declares a worst-case execution time inside that deadline, a bound on the check running alone, and whether the bound survives while the learned proposers run beside it is a question about the silicon underneath. Workload placement decides which silicon executes each computation, and with that choice, which memories, interconnects, clocks, power supplies, and thermal paths each task shares with the others. In conventional computing, placement is an optimization over throughput, latency, or energy. On a machine whose refusals must arrive on time, it becomes a safety problem.
 
 Modern silicon integration works directly against the separation the permission path needs. A contemporary heterogeneous system-on-chip (SoC) integrates general-purpose application cores, neural accelerators, real-time microcontrollers, and specialized safety islands onto a single monolithic die. On that die, these subsystems share memory controllers, dynamic random-access memory (DRAM) channels, system-level caches, on-chip network interconnects, voltage regulators, clock governors, and the physical package that carries away heat. While silicon integration lowers unit cost, board area, and inter-processor communication latency, it quietly couples through shared hardware the very execution paths that the software architecture keeps apart. The question placement must answer is whether the deterministic permission path can keep its deadline and its authority to refuse unsafe motion while the proposal path runs at full load on shared hardware. Answering it requires a bound on hardware interference for every shared physical resource, derived from worst-case timing analysis and validated under loaded stress tests.
@@ -107,6 +138,19 @@ Memory protection decides where a transaction may go, but the interconnect and m
 :::
 
 ## Two Paths and the Resources They Share {#sec-placement-two-paths-one-die}
+
+<!-- # SECTION CONTRACT
+Job:
+  Compare candidate placements by what each still shares with the proposer, resource by
+  resource.
+Teaches:
+  - Per-resource independence inventory
+  - Supply, clock, and reset domains
+  - Safety-island platform exposure
+Reader can:
+  Name the shared resources a proposed hardware split leaves in place that could still delay or
+  silence the check.
+-->
 
 The third law, proposal is not permission, separates the machine's two paths in authority; placement decides whether the hardware keeps them separate in time when the proposer is working hardest. Whether a candidate placement preserves that separation depends on the execution profile of each path, the physical resources that could couple them beneath software access controls, and which of those resources remain shared across the compute board.
 
@@ -570,6 +614,17 @@ False. It still shares the package's heat path, the fabric that carries proposal
 :::
 
 ## Contention for Shared Resources {#sec-placement-resource-contention}
+
+<!-- # SECTION CONTRACT
+Job:
+  Show which couplings through shared memory and supply can push a check past its declared bound
+  and which cannot.
+Teaches:
+  - Memory contention and miss handling
+Reader can:
+  Judge whether a shared-memory design bounds the check's wait in the worst case or only keeps
+  average traffic low.
+-->
 
 Had the mobile manipulator placed its permission path on the application SoC, camera DMA, neural weight fetches, telemetry writes, cache writebacks, and enforcement reads would compete for memory service. Their simultaneous bursts determine the queue seen by the enforcer. On the selected machine, those host-side bursts delay the observation and chunk rather than the permission tick. The permission path encounters their effects as evidence age\index{Observation age!host memory contention}, refusing stale evidence and entering fallback if no admitted chunk renews the lease.
 
@@ -1148,6 +1203,17 @@ Lower voltage slows the gates, so a signal may not settle before the clock edge 
 
 ## Thermal and Timing Coupling {#sec-placement-thermal-timing-coupling}
 
+<!-- # SECTION CONTRACT
+Job:
+  Show that heat from sustained proposal load slows a shared clock and keeps it slow after the
+  load stops.
+Teaches:
+  - Thermal throttling hangover
+  - Coupling-timescale ladder
+Reader can:
+  Estimate how long a shared clock stays slow after the load that heated it stops.
+-->
+
 A permission core can suffer execution delays long after a heavy proposal workload has terminated, because thermal capacitance traps heat inside the package. While electrical droop and interconnect contention manifest over nanoseconds and microseconds, thermal coupling operates over seconds. When an accelerator and a real-time permission core share a silicon die, a cooling path, and an on-chip power management governor, sustained neural network inference can lower the clock frequency available to safety enforcement, and keep it lowered after the inference stops.
 
 **Thermal clock throttling**\index{Thermal clock throttling!definition} is the automatic, hardware-enforced reduction of processor clock frequency triggered when sustained power dissipation pushes the silicon junction temperature ($\JunctionTemperature$) beyond a critical trip threshold ($\ThrottleTripTemperature$). On-die thermal sensing diodes alert the power management controller, which scales down clock frequency through hardware dividers or phase-locked loop (PLL) reconfiguration to prevent gate dielectric breakdown and thermal runaway. Because the physical die, package substrate, and heat spreader require time to dissipate this accumulated thermal energy, the reduced clock frequency persists long after the compute burst ends. For a co-located real-time task, this persistent slowdown can turn a nominal execution margin into a deadline overrun that lasts as long as the package takes to cool.
@@ -1501,6 +1567,17 @@ The correct order is: (2) supply rail droop, (4) queueing at the memory controll
 
 ## The Boundary Contract {#sec-placement-boundary-contract}
 
+<!-- # SECTION CONTRACT
+Job:
+  Specify how the enforcer takes proposals without waiting and how a watchdog catches a check
+  that runs late or early.
+Teaches:
+  - Boundary contract and windowed watchdog
+Reader can:
+  Set a watchdog window that passes every healthy tick and still trips in time for the machine
+  to stop.
+-->
+
 Relocating the permission path isolates the execution domains on separate processors, but the two still have to talk. Consider an upstream proposal writer, such as the chunk policy on the application processor, that stalls or crashes halfway through publishing an action chunk. The downstream safety enforcer running on the real-time microcontroller still owes the physical plant a deterministic actuation decision on its very next tick. Partitioning the compute engines isolates them only if the protocol lets the real-time reader inspect and reject an incomplete or in-flight record without ever waiting for the producer. The boundary contract therefore ties memory consistency directly to the deadline of the sensing and constraint-checking pipeline, and it is the one piece of the design that every placement, discrete or shared, must get right.
 
 ### Immutable record mailboxes and non-blocking synchronization
@@ -1581,6 +1658,22 @@ The window's lower limit rejects a feed that arrives too soon, which a countdown
 :::
 
 ## Silicon Isolation Decisions {#sec-placement-isolation-decisions}
+
+<!-- # SECTION CONTRACT
+Job:
+  Match a remedy to the coupling a test exposed and count what the new placement costs in time
+  and energy.
+Teaches:
+  - Priced remediation ladder
+  - Dispatch-to-admission allocation
+  - Offload timing screen
+  - Mixed-criticality scheduling
+  - Static-partitioning hypervisor
+  - Mission energy screen
+Reader can:
+  Pick the remedy that matches a measured coupling and state what it costs and what it leaves
+  exposed.
+-->
 
 Suppose a loaded test shows that one of these couplings causes a permission tick to exceed the declared bound under proposal load. The team then has four remedies, each paid for in a different currency: static reservation, spatial partitioning, workload reduction, and physical relocation to separate silicon (@tbl-13-replacement-decisions). Each remedy targets a specific coupling layer and leaves a residual vulnerability. When residual interference still exceeds the timing or fault-containment bound, the design must escalate to a remedy that addresses the remaining mechanism. This may require physical relocation, the mobile manipulator's choice, which adds a board-link transport budget.
 
@@ -1909,6 +2002,18 @@ Compute and chassis loads both draw power for the whole mission, so finishing so
 
 ## Empirical Verification of Silicon Isolation {#sec-placement-testing-separation}
 
+<!-- # SECTION CONTRACT
+Job:
+  Name the measurement that would refute the placement and design the loaded test that goes
+  looking for it.
+Teaches:
+  - Declared WCET as falsification threshold
+  - WCET analysis families
+  - Adversarial stress testing and brake onset timing
+Reader can:
+  Decide what a loaded tick above its declared bound refutes when it still meets its deadline.
+-->
+
 The thermal hangover refuted candidate (b) from a model, but a placement that survives every model still has to face a measurement that could refute it. A claim of silicon isolation between an unverified learned workload and a safety enforcer must therefore reduce to a testable bound on enforcement latency and refusal availability. This bound must hold across all declared proposal workloads, junction temperatures, and operational modes. If shared-resource contention delays an enforcer refusal past its physical deadline, the claimed operational separation has failed, whatever architectural isolation was promised on paper.
 
 ```{python}
@@ -2121,6 +2226,16 @@ Refusal runs rarely used code that may have to come from shared memory. An obsta
 :::
 
 ## The Placement Record {#sec-placement-hardware-allocation}
+
+<!-- # SECTION CONTRACT
+Job:
+  Bind the timing claims to the tested hardware and record where the evidence stops.
+Teaches:
+  - Placement record
+Reader can:
+  Decide whether a placement record covers a proposed deployment or leaves its conditions
+  untested.
+-->
 
 Selecting the discrete safety microcontroller on paper does not clear the mobile manipulator for release while its loaded execution fields remain unpopulated on the target hardware. The machine now has an assigned placement for its permission path, an explicit deadline, an unloaded execution estimate, and a factorial stress campaign designed to falsify hardware isolation, but none of those timing properties can support a release sign-off until they are recorded alongside the exact environmental and operational conditions under which they hold.
 

@@ -13,6 +13,29 @@ notation-local: [\AccelerometerBias, \AllocatedBlockCount, \AssociationCostEntry
 How does a robot know where things are now?
 :::
 
+<!-- # CHAPTER CONTRACT
+Answer:
+  A robot estimates current positions from dated measurements and bounded motion, then checks
+  whether the resulting uncertainty still fits the task's clearance.
+Assumes:
+  The reader can interpret a calibrated observation, bound its age on the consumer's clock,
+  translate delay into displacement, and distinguish a proposed motion from permission to
+  execute it.
+Argument:
+  The world keeps moving between observations, so memory must carry evidence forward and limit
+  how long motion may rely on it. The estimate comes first because everything later ages it. A
+  consumer can judge an estimate only if it arrives with its evidence time, its frame, and its
+  error growth, so the handoff, the time anchors, and the frames follow in that order, since
+  frames compose only at a common time. Maps then store evidence that stays dated and placed,
+  and expiry is derived from that evidence. Expiry trusts the growth model, so the limits of
+  sensing and the failures that look healthy come next. The full record closes by gathering
+  every check a consumer runs.
+Leaves out:
+  - Deriving the full stopping distance for a moving obstacle
+  - Planning trajectories through predicted obstacle motion
+  - Implementing a complete localization and mapping system
+-->
+
 ::: {layout-narrow}
 ::: {.column-margin}
 
@@ -67,6 +90,15 @@ A person hidden behind a storage rack can keep moving while the robot's map stil
 :::
 
 ## Spatial Belief Persistence and Expiry {#sec-memory-preserving-belief}
+
+<!-- # SECTION CONTRACT
+Job:
+  Show why a robot must retain evidence across sensing gaps and limit how long motion can rely
+  on it.
+Teaches: none
+Reader can:
+  Explain why a freshly published estimate can already be too old to support motion.
+-->
 
 On the warehouse mobile manipulator, intermittent observation becomes a hazard at every rack corner. As the robot pivots into a turn, structural uprights occlude the cross aisle from the navigation cameras, and whatever the vision backbone detected seconds earlier survives only in memory. A worker stepping around the corner can enter the corridor that memory still records as clear. Republishing the cached perception frame with a fresh software timestamp cannot replace the missing sensory evidence. The stopping budget assumes obstacles remain within declared clearances, and a person who arrives unseen violates that assumption. The open question is how long the remembered empty aisle may keep authorizing motion after the uprights hide it, and whether any amount of remembering can make the blind crossing safe.
 
@@ -125,6 +157,20 @@ The evidence epoch dates the last physical measurement that constrained the beli
 :::
 
 ## Estimating State from Dated Measurements {#sec-perception-state-estimation}
+
+<!-- # SECTION CONTRACT
+Job:
+  Derive how dated measurements constrain a changing state and test whether the estimator
+  reports enough uncertainty.
+Teaches:
+  - Recursive estimation on dated measurements
+  - Covariance is a claim
+  - Occupancy before identity
+  - Out-of-sequence replay
+Reader can:
+  Decide whether an estimate's reported uncertainty matches its real error, given how each
+  measurement was dated and applied.
+-->
 
 A single LiDAR return or stereo match localizes the rack-end upright at one isolated instant. The permission path, however, requires a continuous range estimate that stays current between sweeps, fuses observations across different sensors, and reports an uncertainty bound that matches actual error. A recursive **state estimator**\index{State estimation!recursive estimator} satisfies all three demands by alternating two complementary operations: a prediction step that projects the state forward through a dynamic motion model, and an update step that incorporates each newly arrived, dated measurement. The discrete Kalman filter[^fn-kalman-filter-apollo] [@kalman1960new] provides the classical formulation of this recursion, establishing the mathematical foundation for this chapter [@thrun2005probabilistic, ch. 3; @barshalom2001estimation].
 
@@ -679,6 +725,16 @@ Confirmation takes several frames, and a real obstacle would stay invisible to c
 
 ## The Spatial Memory Handoff and State Invariants {#sec-memory-handoff}
 
+<!-- # SECTION CONTRACT
+Job:
+  Identify what an estimator must pass along so a consumer can independently judge a spatial
+  claim.
+Teaches:
+  - Belief record
+Reader can:
+  Name what is missing when a consumer cannot bound the present error of a stored estimate.
+-->
+
 Three bare floating-point numbers arriving over an inter-process communication bus could denote a workpiece center in meters, a joint angle in radians, or a contact force in newtons. Because a raw state vector cannot identify the entity, physical quantity, or units it describes, a consumer requires those distinctions before executing a control law; a confusion between meters and millimeters alone scales the interpreted displacement by a factor of one thousand. The belief record therefore explicitly packages entity identity, physical quantity, and measurement units\index{Belief record!quantity and units} at its foundation, rather than relying on conventions hidden in the producing model or transport wrapper.
 
 Specifying the quantity and units remains incomplete without binding the value to a concrete reference frame. Identical spatial coordinates describe entirely different physical realities depending on the origin and orientation of the coordinate system. A Cartesian position $[0.142, -0.051, 0.812]\text{ m}$ read in the robot base frame\index{Base frame} names a point about 0.8 m above the chassis origin, in open air over the base. Read in the tool flange frame\index{Tool flange frame}, the same three numbers name a point 0.812 m out along the flange's approach axis, wherever the arm happens to point; with the gripper aimed at the cage door, that point lies inside the door rather than above the chassis. Because kinematic links flex, joints move, and coordinate transforms update at varying rates across distributed nodes, a belief record must carry an explicit frame identifier\index{Belief record!reference frame}. Attaching the frame allows the receiving node to query the spatial transformation tree and project the stored geometry into the local frame required by the actuator, preventing the controller from acting on geometric misalignments caused by moving kinematic chains.
@@ -715,6 +771,16 @@ A clearance check needs a physical error bound and how fast it grows as evidence
 :::
 
 ## State Epochs and Temporal Anchoring {#sec-memory-state-epoch}
+
+<!-- # SECTION CONTRACT
+Job:
+  Separate the times attached to a belief so measurements taken at different instants can be
+  aligned without renewing evidence.
+Teaches: none
+Reader can:
+  Determine how far each measurement must be projected to a common instant, allowing for clock
+  uncertainty.
+-->
 
 A bounding box or 3D Gaussian pose emitted by a neural object detector describes where an entity was when photons struck the camera CMOS sensor, not where it is when the inference tensor arrives in memory. Every spatial claim refers to a specific physical instant, its **epoch**\index{Epoch}, and any state crossing a physical AI pipeline carries three distinct epochs before an actuator can fire. The **acquisition epoch**\index{Epoch!acquisition} ($\AcquisitionEpoch$) anchors the observation contract to physical ground truth: the exposure midpoint for a camera frame, or the precise instant a hardware register latches an optical encoder count. Every observation carries its own acquisition epoch (the capture epoch of @sec-perception-handoff). For each state component used by a consumer, the evidence epoch is the latest acquisition epoch\index{Epoch!evidence} of a measurement that constrained that component; for a belief built from one observation, the two coincide. A record combining differently constrained components must preserve those epochs separately, or use a conservative shared epoch and growth bound that supports every component the query needs. The rest of the chapter speaks of the evidence epoch whenever the belief, not a single observation, is meant.
 
@@ -882,6 +948,18 @@ One state must be carried to the other's acquisition epoch with a motion model a
 :::
 
 ## Coordinate Transform Expiry and Localization Drift {#sec-memory-reference-frames}
+
+<!-- # SECTION CONTRACT
+Job:
+  Show how mixing transforms from different instants, or revising past poses, misplaces
+  remembered geometry without any software error.
+Teaches:
+  - Frames age
+  - Localization drift and loop-closure jumps
+Reader can:
+  Decide whether a stored position still locates its target within tolerance after the
+  supporting poses change.
+-->
 
 A coordinate frame binds a spatial representation to a physical body, but on an active robot that frame is continuously moving. Embodied architectures relate sensors, chassis links, and end-effectors through a transform tree, in which every frame except the root has exactly one parent. A static drawing of this graph, however, conceals how rapidly its edges go stale. In the arm chain of @fig-09-robot-transform-tree, each edge stores a rigid-body pose parameterized by joint angles [@lynch2017modern; @craig2005introduction], describing the machine only at the instant its physical geometry was transduced. When an onboard computer chains transforms sampled at different timestamps, whether through neural inference latency, bus transport delays, asynchronous sensor clocks, or dropped packets, the resulting mathematical product can yield a hybrid pose that the physical machine never occupied.
 
@@ -1442,6 +1520,19 @@ Correcting past robot poses moves the cells attached to them, but nothing new wa
 :::
 
 ## Maps, Scene Graphs, and Episodic Memory {#sec-memory-scene-attention-buffers}
+
+<!-- # SECTION CONTRACT
+Job:
+  Choose how to store spatial evidence and task history according to what each consumer must
+  retrieve and how quickly.
+Teaches:
+  - Representation follows the query
+  - Multi-rate semantic mapping
+  - Episodic memory outside policy attention
+Reader can:
+  Select a map representation that can support a conservative clearance check within the
+  available read and storage budgets.
+-->
 
 When a mobile manipulator sweeps its range sensors down an aisle, spatial memory must partition the physical volume by what the sensors established: space observed to be occupied, space observed to be empty, and unobserved space. Only observed empty space can support a physical clearance claim, and only while that evidence remains temporally valid; once it lapses, the space becomes a fourth category, expired, which @sec-memory-volumetric-metric-maps adds to the cell states. If a map representation merges unobserved space with free space, the permission path cannot detect occlusions, defeating evidence-freshness checks regardless of timestamp accuracy.
 
@@ -2196,6 +2287,18 @@ The window evicts old tokens to limit its size, even when the event still matter
 
 ## Error Growth Under Occlusion {#sec-memory-belief-through-occlusion}
 
+<!-- # SECTION CONTRACT
+Job:
+  Derive how long remembered positions and free space can support motion when sensing stops.
+Teaches:
+  - Belief expiry
+  - Occlusion and free-space erosion
+  - Covariance growth and probabilistic clearance bounds
+Reader can:
+  Calculate how much longer a remembered position can support a task from its evidence age,
+  error growth, and tolerance.
+-->
+
 When a sensor loses sight of a moving body, bringing the machine to a safe stop takes time and demands a usable state estimate throughout the deceleration interval. Forward propagation bridges this blind duration by projecting the most recent observation forward in time, whether the machine continues an authorized task or executes a protective fallback. A learned generative model can predict future trajectories autoregressively\index{Network!autoregressive}, and ensemble dispersion or Monte Carlo rollouts can quantify prediction variance. However, statistical spread alone does not constitute a certified upper bound on physical tracking error. In physical AI systems, forward state propagation must be anchored to explicit error-growth dynamics, whether implemented via the open-loop Kalman prediction step of @eq-percep-kf-predict, learned stochastic state observers, or expanding covariance ellipsoids.
 
 Forward propagation updates the state estimate and expands its uncertainty envelope while preserving the original hardware capture timestamp. Across the unobserved interval, open-loop state estimation remains valid only so long as the growing error envelope remains within the task's geometric clearance. The rack end in the warehouse aisle shows where that boundary falls.
@@ -2949,6 +3052,17 @@ A hidden person could enter from the unseen boundary, so certified space shrinks
 
 ## Limits of Observability {#sec-memory-state-estimation-bounds}
 
+<!-- # SECTION CONTRACT
+Job:
+  Show that some state changes leave every reading unchanged, so no estimator can detect them
+  without new sensing or motion.
+Teaches:
+  - Observability ceiling
+Reader can:
+  Tell whether two different states would produce the same readings, and so whether agreement
+  with the sensor proves anything.
+-->
+
 A force sensor can report the exact same reading when mechanical contact force increases as when its analog conditioning circuit drifts thermally. Sampling that stream repeatedly cannot distinguish the two physical causes. The underlying question is observability, whether a system's available sensor outputs and known physical dynamics suffice to reconstruct the internal states required for control. Consider an instantaneous observation model $\MeasurementVector = \MeasurementFunction(\EstimatorState)$. When distinct physical states $\EstimatorState_1 \neq \EstimatorState_2$ yield identical measurements ($\MeasurementFunction(\EstimatorState_1) = \MeasurementFunction(\EstimatorState_2)$), the sensor mapping alone cannot separate them. In the opening example the state has two components, the contact force and the sensor bias, and the sensor reports only their sum. Raising the force and lowering the bias by the same amount leaves the reading unchanged. A direction in state space along which the state can move without changing the measurement is said to lie in the null space of the observation Jacobian\index{Jacobian!unobservable directions} $\MeasurementMatrix = \partial \MeasurementFunction / \partial \EstimatorState$, and a single reading cannot constrain the state along it.
 
 Instantaneous ambiguity does not automatically make a state unobservable across time. If subsequent motion or control actions induce dynamics that differentiate the states, temporal filtering can resolve the ambiguity. However, if the ambiguity persists along the entire operating trajectory, no amount of signal processing can recover the lost degrees of freedom. Scaling up neural network parameters or adding recurrent layers expands representational capacity, but computation cannot synthesize physical information that no sensor ever transduced.
@@ -3077,6 +3191,17 @@ With no contact, the force is known to be zero, so the reading exposes the bias.
 
 ## Spatial Belief Failure Modes and Map Corruption {#sec-memory-failure-modes}
 
+<!-- # SECTION CONTRACT
+Job:
+  Show how to detect false spatial claims that pass checks on message delivery and record
+  format.
+Teaches:
+  - Silent spatial belief corruption
+Reader can:
+  Select an independent physical check that could expose the suspected error in an apparently
+  healthy record.
+-->
+
 Unobservable drift is one member of a broader class of spatial memory failure modes that rarely announce themselves with operating system exceptions or kernel panic logs. When a corrupted pointer or segmentation fault halts a process, the failure is loud and immediate, even if bringing the physical mechanism safely to rest requires dedicated fallback hardware. In contrast, spatial memory failures are quiet and deceptive. The memory subsystem continues publishing well-formed, syntactically valid data structures at high frequency, while the geometric coordinates inside those structures have parted ways with physical reality.
 
 This divergence exposes the **middleware QoS mirage**\index{Middleware QoS mirage!definition}, the memory-side counterpart of a limit @sec-nervous-mailbox-exchanges established for transport, where no middleware setting could stand in for the chunk lease. DDS-based robotics middleware, including ROS 2, provides Quality of Service (QoS) policies such as `Deadline` and `Liveliness`. These policies monitor declared message intervals and publisher liveliness assertions, not the physical truth of the payload. If an upstream camera driver deadlocks or an object tracker loses its target while a republisher continues sending its cached matrix and satisfying those communication contracts, the policies need not report a violation. Physical evidence validation must therefore accompany transport monitoring; otherwise frozen transforms, stale state-store entries, and phantom tracks can reach motor controllers as apparently healthy data.
@@ -3194,6 +3319,15 @@ Those checks monitor message timing and whether the publisher is alive, not whet
 :::
 
 ## The Belief Record Schema {#sec-memory-spatial-state-schema}
+
+<!-- # SECTION CONTRACT
+Job:
+  Assemble the checks a consumer needs to decide when a stored belief can support a proposed
+  motion.
+Teaches: none
+Reader can:
+  Decide whether a stored belief may support a proposed use at a given time.
+-->
 
 The belief record introduced in @sec-memory-handoff, the seventh record in the record chain, binds each state estimate to its capture epoch, coordinate frame, and error-growth law so that downstream controllers can catch a frozen transform, a chimeric frame chain, or a prediction that has outlived its slot tolerance. This schema unifies discrete tracked entities and continuous volumetric representations (@tbl-09-schema-volumetric-belief) under one set of time and error rules, serving both trajectory planning on the host and bounded local permission checks on real-time microcontrollers. From the observation contracts established in @sec-perception-observation-contract, the record inherits the raw sensor capture epoch, clock identifier, and hardware conversion bound. For differently constrained state components, it preserves separate evidence epochs or a conservative shared epoch and growth bound, as required by @sec-memory-state-epoch. With these fields, the safety permission controller translates the sensor's capture timestamp into its own local monotonic clock with bounded synchronization error before evaluating evidence age.
 

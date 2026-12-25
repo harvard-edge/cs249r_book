@@ -11,6 +11,29 @@ notation-local: [\AcceleratorConsumptionRate, \AccumulatedSyncTime, \Accumulated
 What does it take to train a model on one machine?
 :::
 
+<!-- # CHAPTER CONTRACT
+Answer:
+  Fit each training step in memory, then remove the delays that keep the machine from reaching
+  the target quality on time and within budget.
+Assumes:
+  The reader can trace a batch through a framework, explain how backpropagation uses saved
+  activations, and relate the cost of an operation to arithmetic throughput and memory
+  bandwidth.
+Argument:
+  Each update depends on the one before, so step time adds up over a run while memory is reused.
+  A run budget comes first and sets the pace required, then a step budget tests whether one
+  update fits and what each operation costs. Laying those operations out with input delivery and
+  saving shows where work can overlap. Overlap hides fast stages and a stalled device still
+  looks busy, so a profile must find the limiting resource before anything is changed. Each
+  remedy is then matched to that limit and checked for its effect on memory, speed, and
+  learning. Only the shortfall that remains justifies more accelerators, which add coordination
+  delay.
+Leaves out:
+  - Predicting how much training data will achieve a quality target
+  - Selecting training examples to reduce the work required
+  - Implementing distributed training and recovery across machines
+-->
+
 ::: {layout-narrow}
 ::: {.column-margin}
 
@@ -70,6 +93,14 @@ Inference computes a forward pass as data flows through the network and a predic
 :::
 
 ## From One Step to a Training Run {#sec-model-training-training-systems-fundamentals-05d2}
+
+<!-- # SECTION CONTRACT
+Job:
+  Show why the time of one step adds up over a run while its memory is reused.
+Teaches: none
+Reader can:
+  Tell which costs of a step add up over the run and which memory is reused from step to step.
+-->
 
 ```{python}
 #| echo: false
@@ -398,6 +429,17 @@ A training batch of long sequences reuses each loaded weight across thousands of
 :::
 
 ## The Training-Time Law {#sec-model-training-iron-law-training-performance-a53f}
+
+<!-- # SECTION CONTRACT
+Job:
+  Price a planned run in time, energy, and money from its total work and the machine's usable
+  rate.
+Teaches:
+  - Training-time law
+Reader can:
+  Estimate how long a planned run will take and what it will cost from model size, data volume,
+  and the machine's usable rate.
+-->
 
 Every later estimate in the chapter starts from how long the run takes, and the training-time law fixes that first. GPT-2 XL's run needs about `{python} GPT2LighthouseSpecs.gpt2_total_flops_str`. Converting that operation count into days on an accelerator requires separating the factors that determine training time. Every second lost to delays lowers the utilization factor.
 
@@ -753,6 +795,21 @@ PaLM's count excludes rematerialization, so a figure that credits recomputed wor
 :::
 
 ## Computation and Memory Costs of Training {#sec-model-training-mathematical-foundations-d894}
+
+<!-- # SECTION CONTRACT
+Job:
+  Count the arithmetic and memory one update needs, so the step can be checked against the
+  machine.
+Teaches:
+  - Training memory at scale
+  - Fine-tuning scope
+  - Optimizer state and selection
+  - Learning rate schedules
+  - Batch size and convergence
+Reader can:
+  Decide whether a training step fits in accelerator memory by adding its fixed state to the
+  activations saved for the backward pass.
+-->
 
 @Sec-neural-computation established *what* neural network operations compute and *why* they enable learning; what they cost\index{Training!mathematical foundations}\index{Training!computational cost} at scale depends on where their tensors live. In a model such as GPT-2, the tensors participating in a single training step far exceed the `{python} LlamaTraining.sram_low_mb_str` to `{python} LlamaTraining.sram_high_mb_str` MB of on-chip SRAM available on a modern accelerator. Executing a layer's matrix multiplication $\PreactivationMatrix= \ActivationMatrix\WeightMatrix$ therefore moves matrix tiles continuously between two tiers of memory. Off-chip global device memory (HBM or GDDR) holds the weights, optimizer states, and large activation tensors, offering `{python} ReferenceMachine.h100_mem_decimal_str` at `{python} ReferenceMachine.h100_bw_str` on the reference H100, whereas on-chip SRAM (registers and shared memory beside the arithmetic units) holds only those 30 to 50 MB but delivers roughly `{python} LlamaTraining.sram_bw_math`. Dense matrix multiplications perform enough arithmetic per fetched byte to amortize the HBM-to-SRAM transfers and keep specialized units such as Tensor Cores[^fn-tensor-core-training] saturated. The surrounding elementwise operations (activations, normalizations, and residual additions) do not, because their low arithmetic intensity leaves them bounded by memory bandwidth, so kernel fusion pays off by eliminating their redundant round-trips to HBM.
 
@@ -2180,6 +2237,17 @@ The frozen FP16 base weights (`{python} LlamaFinetuneMemory.weights_gb_str`) sta
 
 ## The Training Pipeline {#sec-model-training-pipeline-architecture-81c9}
 
+<!-- # SECTION CONTRACT
+Job:
+  Show that the slowest stage of feeding, computing, updating, and saving sets the pace of
+  training.
+Teaches:
+  - Training input pipeline
+  - Training checkpoints
+Reader can:
+  Predict which stage sets the time between updates once the stages overlap.
+-->
+
 A training step is not a single operation but a sequence of dependent stages\index{Training pipeline!architecture}\index{Training pipeline!data flow}: data must be loaded before computation can begin, forward passes must complete before backward passes start, and gradients must be computed before parameters can update. When independent stages overlap across batches, the slowest stage sets steady-state throughput. Without pipelining, these stages serialize and their times add, idling the accelerator while the host prepares data or transfers batches across the bus.
 
 While model execution graphs govern arithmetic on the accelerator, sustained training requires feeding those kernels across hardware boundaries inside the machine. Host CPUs ingest raw records from storage and apply preprocessing in host DRAM, while accelerators execute matrix multiplications on data held in HBM. Data must cross the interconnect, typically a PCIe link whose bandwidth is an order of magnitude lower than device memory bandwidth. When upstream data preparation or bus transfer exceeds the duration of the forward and backward passes, the accelerator compute engines starve, reducing the hardware utilization factor $\EfficiencyHw$ in the training-time law.
@@ -3602,6 +3670,17 @@ Each backward pass produces gradients afresh, so resuming needs weights, master 
 
 ## Identifying Bottlenecks {#sec-model-training-identifying-bottlenecks-f57f}
 
+<!-- # SECTION CONTRACT
+Job:
+  Separate useful arithmetic from a busy device, so a profile can point to the first change.
+Teaches:
+  - Model FLOPs utilization
+  - Profile to find the limiting term
+Reader can:
+  Name the resource that limits a step that fits, using a timeline of idle gaps and hardware
+  counters.
+-->
+
 An accelerator can report near-100 percent activity in `nvidia-smi` while spending half its cycles stalled on memory traffic, padding, or recomputing discarded activations\index{Training bottleneck!profiling}. Knowing what each operation costs on paper does not show which resource actually saturates\index{Training bottleneck!compute-bound vs. memory-bound} during a run, and raw device busy-time percentages cannot separate useful training arithmetic from overhead. Model FLOPs utilization (MFU)\index{Model FLOPs utilization!origin}[^fn-mfu-hardware-utilization] quantifies useful work by measuring achieved model arithmetic against the hardware's peak rate.
 
 ```{python}
@@ -3771,6 +3850,19 @@ Per-kernel memory throughput against peak bandwidth. Saturated HBM with idle ari
 :::
 
 ## Pipeline Optimizations {#sec-model-training-pipeline-optimizations-cd9d}
+
+<!-- # SECTION CONTRACT
+Job:
+  Match each remedy to the limit the profile found, and check what it costs in memory, speed,
+  and learning.
+Teaches:
+  - Mixed precision
+  - IO-aware attention
+  - Checkpointing and accumulation
+Reader can:
+  Choose the remedies that fit the intended batch in memory and remove the delay the profile
+  shows.
+-->
 
 ```{python}
 #| echo: false
@@ -6303,6 +6395,19 @@ It computes attention tile by tile in on-chip SRAM with running softmax statisti
 :::
 
 ## Scaling Training Systems {#sec-model-training-scaling-training-systems-adfd}
+
+<!-- # SECTION CONTRACT
+Job:
+  Weigh the memory and time that more accelerators buy against the delay of keeping them in
+  step.
+Teaches:
+  - Single-node data parallelism
+  - Sharding within one node
+  - Physical limits of one machine
+Reader can:
+  Choose the fewest accelerators that meet the memory limit and the deadline once input supply
+  and synchronization are counted.
+-->
 
 ```{python}
 #| echo: false

@@ -11,6 +11,30 @@ notation-local: [\BaseTrainingComputeCost, \ByzantineClientCount, \CheckpointExt
 How does useful work survive routine failure?
 :::
 
+<!-- # CHAPTER CONTRACT
+Answer:
+  Useful work survives when a system detects faults, checks which state it can still trust, and
+  resumes within stated limits on lost progress, delay, and quality.
+Assumes:
+  The reader can trace dependencies among training workers, explain how synchronization stalls a
+  group, say where training state is partitioned, and estimate the time to move that state
+  through storage.
+Argument:
+  A fault in one worker can stop a whole job, so the argument starts with how often that
+  happens. Frequency does not pick a response, so faults are sorted by kind, then traced through
+  hardware, silent corruption, and software defects. Pricing the losses then shows how much
+  protection is worth buying. Training comes next: save a state all workers can trust, restart
+  from it safely, or continue with fewer workers. Serving cannot wait for a restart, so it needs
+  spare replicas and a planned fallback when those fall short. Last come the means to check the
+  design: evidence that points to an action, tests under deliberate faults, and reports from
+  production.
+Leaves out:
+  - Allocating spare capacity among competing jobs
+  - Designing fleet-wide alerting across services and owners
+  - Defending training against a deliberately malicious worker
+  - Judging model robustness under shifted or adversarial inputs
+-->
+
 ::: {layout-narrow}
 ::: {.column-margin}
 
@@ -67,6 +91,15 @@ A single accelerator can run for years between hardware failures. A thousand acc
 :::
 
 ## Routine Failure at Fleet Scale {#sec-fault-tolerance-reliability-reliability-failure-analysis-scale-6b4b}
+
+<!-- # SECTION CONTRACT
+Job:
+  Show why one fault can stop a whole job and why a running job may still be losing useful work.
+Teaches: none
+Reader can:
+  State what must still be trustworthy after a fault for the work done so far to count as
+  progress.
+-->
 
 ```{python}
 #| echo: false
@@ -267,6 +300,17 @@ A synchronous collective cannot complete until every rank contributes, so one st
 :::
 
 ## The Mathematics of Inevitable Failure {#sec-fault-tolerance-reliability-reliability-mathematics-inevitable-failure-93ef}
+
+<!-- # SECTION CONTRACT
+Job:
+  Derive how a workload's dependencies turn component failure rates into an expected rate of
+  interruption.
+Teaches:
+  - Fleet failure rate
+Reader can:
+  Estimate how often a job is interrupted from component failure rates, counting each shared
+  dependency once.
+-->
 
 A single data-center GPU can run for years without a hardware fault, yet a synchronous job spanning ten thousand of those same GPUs is interrupted every few hours. System reliability engineering explains why the expected time to the first failure falls so quickly when thousands of components must stay healthy at the same time [@birolini2017]. Each component has a failure rate $\ComponentFailureRate$,[^fn-fits-failure-rate] measured in failures per unit time. When $\ComponentFailureRate$ is constant, the probability that a single component survives without failure until time $\TimeInstant$ decays exponentially,[^fn-poisson-failure-rate] as in @eq-single-component-reliability:
 
@@ -952,6 +996,17 @@ Only components whose single failure stops the node enter the series sum, and th
 
 ## Failure Taxonomy {#sec-fault-tolerance-reliability-reliability-failure-taxonomy-e78c}
 
+<!-- # SECTION CONTRACT
+Job:
+  Separate the three properties of a fault that decide how it is detected, repaired, and
+  contained.
+Teaches:
+  - Fault classification by persistence, manifestation, and scope
+Reader can:
+  Choose a recovery response from whether a fault recurs, how it shows itself, and how far it
+  reaches.
+-->
+
 A network partition that clears in seconds and a permanent GPU failure both interrupt a training step, yet retrying the first succeeds while retrying the second wastes cluster time on dead silicon. Silent memory corruption that produces wrong gradients demands a different defense again from a node crash that stops responding altogether. Choosing the right recovery action therefore requires distinguishing *what kind* of failure has occurred. In standard reliability terms, a fault is the underlying defect or disturbance, an error is the corrupted internal state it produces, and a failure is the externally visible misbehavior that the training or serving system must handle [@avizienis2004basic].
 
 No single label captures all of these differences. This chapter classifies faults along three axes, which are persistence (transient, intermittent, or permanent) [@constantinescu2008], manifestation (fail-stop, degraded, or value-corrupting) [@lamport1982byzantine], and failure scope (one device, one node, a rack or power domain, or the whole job). Two manifestations need names because liveness checks cannot see them. A **gray failure**\index{Gray failure!definition} is a component that stays alive but runs slowly or erratically, so it keeps answering the liveness checks that would flag a crash while every peer that waits on it slows down [@huang2017gray]. **Silent data corruption (SDC)**\index{Silent data corruption!definition} goes further, producing wrong values without raising any error signal.
@@ -1306,6 +1361,16 @@ A top-of-rack switch isolates only its own rack, so the other two replicas keep 
 
 ## Hardware Faults at Fleet Scale {#sec-fault-tolerance-hardware-fault-taxonomy}
 
+<!-- # SECTION CONTRACT
+Job:
+  Show how the way hardware fails and ages decides which devices a fleet should trust with work.
+Teaches:
+  - Hardware lifecycle and hazard rate
+Reader can:
+  Decide whether to admit, quarantine, or replace a device given its service history and its
+  behavior under load.
+-->
+
 A cosmic ray that flips one bit in a GPU's high-bandwidth memory and a solder joint that cracks under thermal cycling are physical events, but the recovery system never observes them directly. It observes symptoms: a gradient spike with no process crash, a rank that disappears from the collective, or a node that fails only after it heats under sustained load. The failure taxonomy of @sec-fault-tolerance-reliability-reliability-failure-taxonomy-e78c already classifies such events by persistence, manifestation, and scope. For hardware, persistence carries most of the operational weight because it decides whether the fleet should retry, quarantine, or replace a component, while manifestation decides whether the fleet notices the fault at all.
 
 ML workloads raise the stakes of each fault. A training step performs trillions of arithmetic operations on state that persists into later steps, so a wrong value can survive beyond the computation that produced it. The damage depends on the affected value and its later use. Under the IEEE 754 format,[^fn-ieee754-fp-vulnerability] a sign-bit flip inverts a weight, while an exponent-bit flip can move a small gradient by many orders of magnitude. Fault-injection experiments show that network resilience varies substantially with the model, layer type, and network structure [@reagen2018]. A valid-looking corrupted value can enter learned state without triggering the process failure that would otherwise initiate recovery.
@@ -1485,6 +1550,17 @@ A fault that returns under a specific load is intermittent, so the node stays su
 :::
 
 ## Silent Data Corruption {#sec-ft-sdc-verification}
+
+<!-- # SECTION CONTRACT
+Job:
+  Show how to catch wrong arithmetic that produces plausible values and passes ordinary
+  integrity checks.
+Teaches:
+  - Silent data corruption verification
+Reader can:
+  Choose how much independent checking to buy against silent arithmetic errors, given its
+  standing cost and the damage a missed error does.
+-->
 
 Of the hardware faults just classified, the costliest are the ones whose manifestation is silent. A corrupted value that raises no error passes every liveness check the fleet runs, and training keeps building on it. Defending against silent data corruption therefore requires checks that establish a correct result, not merely a live process, and choosing those checks starts with where the corruption comes from and how it surfaces in training.
 
@@ -1676,6 +1752,16 @@ Dual modular redundancy runs every computation twice, adding 100 percent compute
 
 ## Software Faults {#sec-ft-software-faults}
 
+<!-- # SECTION CONTRACT
+Job:
+  Show how to catch software defects that pass every hardware check before they spoil a
+  computation or its recovery.
+Teaches:
+  - Software fault detection and prevention
+Reader can:
+  Select a test that exposes a wrong computation even when every interface accepts its inputs.
+-->
+
 A team spends three months testing a large language model (LLM) against complex prompt-level failure cases, only to realize that its preprocessing script kept only the last 512 tokens of each input, silently discarding the system prompt on long requests. The example exposes an ordinary source of ML failure that algorithmic testing can miss. A logic error in a data loader or prompt assembler can preserve valid tensor shapes while changing the computation's meaning, allowing the pipeline to continue without a crash.
 
 Software faults require a different recovery lens from hardware failures. Hardware faults enter from silicon, electrons, and physical wear; software faults enter through design choices, dependency versions, and pipeline glue. The fault-tolerance problem shifts from replacing a failed component to identifying which valid-looking transformation corrupted data, gradients, or predictions. Every boundary between framework, library, runtime, and distributed system is a place where such a transformation can hide.
@@ -1721,6 +1807,16 @@ Replaying the recorded batch on hardware known to be good shows whether the spik
 :::
 
 ## The Cost of Failure {#sec-fault-tolerance-reliability-reliability-economic-framework-fault-tolerance-investment-e032}
+
+<!-- # SECTION CONTRACT
+Job:
+  Price the losses a workload faces to decide when more protection earns its cost.
+Teaches:
+  - Fault-tolerance investment criterion
+Reader can:
+  Decide whether an added safeguard pays for itself given its standing cost, how often
+  interruptions occur, and what each one costs.
+-->
 
 Losing an uncheckpointed day on a `{python} FaultToleranceIntroRecap.gpus_example_str`-GPU foundation-model run burns hundreds of thousands of dollars in accelerator time, whereas losing an hour on a small vision job costs a few hundred dollars, and a failed update in an online recommender costs live revenue rather than batch rework. Hardware, silent corruption, and software together set how often a fleet fails, but the work a failure destroys determines what each incident costs. A defense is worth buying only where it removes more of that expected loss than it adds in standing overhead.
 
@@ -1858,6 +1954,18 @@ At `{python} SelfCheckReliabilityEconomicFramework.failures_daily_str` failures 
 :::
 
 ## Checkpointing and Progress Preservation {#sec-fault-tolerance-reliability-reliability-checkpoint-restart-fundamentals-0ac2}
+
+<!-- # SECTION CONTRACT
+Job:
+  Derive how often to save training state and what makes a saved state safe for every worker to
+  restore.
+Teaches:
+  - Young-Daly checkpoint interval
+  - Consistent checkpoint cut
+Reader can:
+  Set a checkpoint policy that keeps lost work within its limit and never restores from a partly
+  written save.
+-->
 
 When a top-of-rack switch dies two weeks into the training run of a `{python} FaultToleranceIntroRecap.gpt3_params_b_str`-billion-parameter model, the cluster loses 64 GPUs instantly. Because a large cluster experiences such interruptions routinely (@sec-fault-tolerance-reliability-reliability-failure-analysis-scale-6b4b), it cannot restart multi-week jobs from scratch; training fault tolerance must preserve state, detect and classify the failure, and resume or resize the worker group. Checkpointing supplies the first of those three obligations, and every detection, restart, and elastic-resizing path later in the chapter depends on the durable snapshot it produces. The first design question is what that snapshot must contain to make a restart valid.
 
@@ -2634,6 +2742,18 @@ The correct order is: 2, 3, 4, 1, 5. Writing and confirming shards is the prepar
 
 ## Failure Detection and Recovery {#sec-fault-tolerance-reliability-reliability-failure-detection-recovery-0f54}
 
+<!-- # SECTION CONTRACT
+Job:
+  Show when to interrupt training and how to bring back a trustworthy worker group within a time
+  limit.
+Teaches:
+  - Recovery-time budget and fencing
+  - Gray failure detection
+Reader can:
+  Choose between waiting on a slow worker and replacing it, counting the full recovery time and
+  keeping the old worker from writing.
+-->
+
 A GPU silently hangs, dropping its utilization to zero while its peers wait indefinitely for the AllReduce result they need to update the model. On the chapter's `{python} FaultToleranceIntroRecap.gpus_example_str`-GPU cluster, every minute the system takes to notice this hung rank and reboot the node costs about `{python} FaultToleranceIntroRecap.idle_cost_per_min_usd_str` in idle compute. Checkpoints preserve state, but the recovery process itself determines how much compute a failure wastes. In the accounting of the Fleet Law (@eq-fleet-law), that waiting belongs to the synchronization term $\SynchronizationTime(\DeviceCount)$. Every surviving rank idles at the barrier until the group is whole again, so detection, restart, and reload add directly to step time averaged over the run. The goodput accounting of @sec-performance-engineering-goodput-boundaries charges the same time to runtime goodput, the share of a job's held allocation spent on steps a checkpoint retains.
 
 @Eq-recovery-time decomposes recovery time into four primary components:
@@ -3247,6 +3367,17 @@ Failures arrive in proportion to GPU count, so fixed-cost recovery overhead grow
 
 ## Elastic Recovery {#sec-fault-tolerance-reliability-reliability-elastic-training-4f87}
 
+<!-- # SECTION CONTRACT
+Job:
+  Establish when training can continue with fewer workers and still be the computation that was
+  intended.
+Teaches:
+  - Elastic recovery invariants
+Reader can:
+  Determine whether a smaller worker group can recover missing state and continue the intended
+  training updates without skipping or duplicating data.
+-->
+
 ```{python}
 #| echo: false
 #| label: elastic-recovery-node-loss
@@ -3549,6 +3680,16 @@ The lost worker held the only live copy of its parameters and optimizer state, a
 :::
 
 ## Serving Fault Tolerance {#sec-fault-tolerance-reliability-reliability-serving-fault-tolerance-5375}
+
+<!-- # SECTION CONTRACT
+Job:
+  Size redundancy for live requests by the capacity and state that must survive a failure.
+Teaches:
+  - Serving replication sized to state
+Reader can:
+  Decide whether the surviving replicas can still meet a request's deadline with the state it
+  needs after a given outage.
+-->
 
 When users ask a voice assistant to turn off the lights, they will not tolerate a five-minute pause while the inference server reloads from a checkpoint. Serving presents a different challenge, because users expect millisecond-level responsiveness even when backend GPUs crash. The C³ budget for fault tolerance shifts accordingly. Training pays for coordination in synchronization time so that a failure does not erase completed compute, while serving pays in standing redundant compute and in routing coordination so that a failure does not break a latency contract.
 
@@ -3866,6 +4007,17 @@ The KV cache is derived state, so a replacement can recompute it from the token 
 
 ## Graceful Degradation {#sec-fault-tolerance-reliability-reliability-graceful-degradation-9122}
 
+<!-- # SECTION CONTRACT
+Job:
+  Define how a service gives up capability in planned steps when redundancy cannot hold full
+  service.
+Teaches:
+  - Graceful degradation ladder
+Reader can:
+  Choose the least harmful tested fallback that fits the remaining capacity and quality limits,
+  or reject the request.
+-->
+
 During a major regional network outage, an e-commerce site suddenly loses access to its heavy, GPU-accelerated recommendation cluster. Rather than showing users empty pages or crashing, the site instantly switches to serving precomputed, generic popular items. The serving fault tolerance mechanisms developed in @sec-fault-tolerance-reliability-reliability-serving-fault-tolerance-5375 aim to maintain full service, but graceful degradation dictates what happens when those defenses are overwhelmed.
 
 ::: {#dfn-fault-tolerance-graceful-degradation .callout-definition title="Graceful degradation"}
@@ -4017,6 +4169,16 @@ Add hysteresis: require sustained improvement before traffic returns to the prim
 :::
 
 ## Distributed Debugging and Observability {#sec-fault-tolerance-reliability-reliability-distributed-debugging-observability-1a7f}
+
+<!-- # SECTION CONTRACT
+Job:
+  Show how to join evidence across workers and services so an operator can act before the cause
+  is certain.
+Teaches:
+  - Observability for one distributed job
+Reader can:
+  Select the first recovery action that the combined evidence from one job or request justifies.
+-->
 
 At 2:00 AM, latency on the flagship generative API spikes from 200 ms to 5 seconds, but CPU, memory, and network metrics all look normal. The latency breach can justify immediate mitigation under a predefined policy; choosing a targeted repair requires locating the stalled work across hundreds of microservices, a task complicated by the interaction of distributed execution and learned model state.
 
@@ -4188,6 +4350,16 @@ Logs record events inside a service, here repeated timeouts to the user embeddin
 
 ## Fault Injection Tools and Frameworks {#sec-ft-fault-injection-tools-frameworks}
 
+<!-- # SECTION CONTRACT
+Job:
+  Show how to test whether a recovery decision holds under the fault it was built to handle.
+Teaches:
+  - Fault injection at the decision level
+Reader can:
+  Design a fault injection test that forces one recovery decision and states the outcome that
+  would prove it wrong.
+-->
+
 A multi-node training cluster that claims to tolerate network partitions should have that connection severed in a staging environment so engineers can observe what the orchestration layer actually does. Fault injection\index{Fault injection!testing discipline}\index{Fault injection!tools and frameworks} turns that test into an engineering discipline by deliberately perturbing a system to verify empirically that its robustness mechanisms hold under controlled conditions. Fault-injection tools for tensors and accelerators cover bit flips, corrupted tensor values, and accelerator-oriented failures [@chen2020tensorfi; @tsai2021; @grafe2023], while network partitions, latency injection, dependency termination, and API-response faults belong to chaos and distributed-systems testing practice [@basiri2016].
 
 An injected failure yields useful evidence only when the level where it injects matches the production failure the system must survive. Its fault model\index{Fault model!abstraction} names the originating disturbance, such as a transient single-bit upset or a permanent multi-bit defect, and its error model\index{Error model!propagation} names the corrupted state that results. Even among transient faults, single-bit and multiple-bit injections can yield different rates of silent corruption [@sangchoolie2017]. Neither experiment alone establishes resilience to permanent defects. The injection level also decides which masking the experiment includes. Hardware absorbs many physical disturbances before software sees them, in unused units, overwritten values, and dead instructions [@mohanram2003; @ko2021]. Hardware-based injection through field-programmable gate array (FPGA) emulation or particle-beam exposure [@velazco2010] passes through that masking, while software tools such as PyTorchFI\index{PyTorchFI!fault injection} perturb weights and neuron activations directly [@mahmoud2020]. They cover many model states quickly, but by skipping the masking they can overstate how often a physical fault corrupts the model. Frameworks such as Fidelity\index{Fidelity!fault injection framework} [@he2020fidelity] narrow that abstraction gap\index{Fault injection!abstraction gap} by mapping hardware faults to the software-visible errors they produce. A tensor mutation still tests how the software responds to a corrupted value; on its own, it does not estimate production vulnerability.
@@ -4210,6 +4382,16 @@ Partitioning a worker from rendezvous until the coordinator replaces it forces a
 :::
 
 ## Case Studies {#sec-fault-tolerance-reliability-reliability-case-studies-927f}
+
+<!-- # SECTION CONTRACT
+Job:
+  Compare production recovery decisions to show how the failed dependency and the available
+  evidence limit the response.
+Teaches: none
+Reader can:
+  Judge whether a recovery practice from an operational report transfers to a workload with
+  different dependencies and recovery limits.
+-->
 
 ```{python}
 #| echo: false
