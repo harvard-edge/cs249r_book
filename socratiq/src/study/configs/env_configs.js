@@ -18,6 +18,6 @@ export const LEGACY_APP_SECRET_PREFIX = 'MyS1SML_v!_';
 // GEMINI is retained only for explicit low-level transport contract tests.
 export const DEFAULT_PROVIDER = SHARED_PROVIDER.name.toUpperCase();
 export const PROVIDER_MODELS = {
-  GROQ:   { model: SHARED_PROVIDER.studyModel, stream: SHARED_PROVIDER.stream },
+  GROQ:   { model: SHARED_PROVIDER.studyModel, reasoningEffort: SHARED_PROVIDER.reasoningEffort, stream: SHARED_PROVIDER.stream },
   GEMINI: { model: 'gemini-2.5-flash',         stream: true },
 };

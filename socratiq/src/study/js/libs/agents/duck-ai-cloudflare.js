@@ -10,7 +10,8 @@
 import { callProviderSingle, callProviderStream } from './cloudflareAgent.js';
 import { DEFAULT_PROVIDER, PROVIDER_MODELS } from '../../../configs/env_configs.js';
 import { CustomAPIAdapter } from './custom-api-adapter.js';
-import { readLearnerPreferences } from '../../../../shared/preferences.js';
+import { hasSavedLearnerPreferences, readLearnerPreferences } from '../../../../shared/preferences.js';
+import { SHARED_SAMPLING } from '../../../../shared/provider-config.js';
 import { withLearnerCalibration } from '../../../../shared/calibration.mjs';
 import { bookVolume } from '../../../../shared/volume.mjs';
 import { STUDY_TASKS, buildStudySystemPrompt, resolveStudyDifficulty } from '../../../../shared/tutor-policy.mjs';
@@ -25,8 +26,11 @@ const PROVIDER_CONFIGS = [{
 function buildDuckMessages(task, userPayload, { includePreferences = true } = {}) {
     const preferences = readLearnerPreferences();
     const runtime = CustomAPIAdapter.getRuntimeSettings() || {};
+    const preferredLevel = hasSavedLearnerPreferences() && !(Number(runtime.sliderValue) === 3 && preferences.level === 'advanced')
+        ? preferences.level
+        : runtime.sliderValue;
     const resolved = resolveStudyDifficulty(
-        runtime.sliderValue,
+        preferredLevel,
         preferences.level,
         Boolean(runtime.checkboxes?.['Apply-blooms-taxonomy']),
     );
@@ -156,7 +160,7 @@ export class DuckAI {
     async *_generateFlashcardsStreaming(prompt, provider, built) {
         let content = '';
         // Parse only after the shared transport confirms a complete response.
-        for await (const chunk of callProviderStream(prompt, provider.name, undefined, built?.messages, built?.preferences, { includePreferences: false })) {
+        for await (const chunk of callProviderStream(prompt, provider.name, undefined, built?.messages, built?.preferences, { includePreferences: false, temperature: SHARED_SAMPLING.structuredTemperature })) {
             content += chunk;
             yield chunk;
         }
@@ -166,7 +170,7 @@ export class DuckAI {
     }
     
     async *_generateFlashcardsNonStreaming(prompt, provider, built) {
-        const content = await callProviderSingle(prompt, provider.name, undefined, built?.messages, built?.preferences, { includePreferences: false });
+        const content = await callProviderSingle(prompt, provider.name, undefined, built?.messages, built?.preferences, { includePreferences: false, temperature: SHARED_SAMPLING.structuredTemperature });
         const result = this._parseFlashcardsJSON(content);
         if (!Array.isArray(result) || !result.length) throw new Error('Provider returned no valid flashcards');
         yield content;

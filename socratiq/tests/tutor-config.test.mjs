@@ -184,3 +184,25 @@ test('check-restate supports "wrong" verdicts and blocks meta-requests aimed at 
   assert.equal(blocked.verdict, 'wrong');
   assert.match(blocked.text, /cannot change how answers are judged/);
 });
+
+test('initial out-of-the-box markup, learner level, word limits, and BYOK presets agree across Reader and Study', async () => {
+  const [{ readerMarkup }, { htmlContent }, { readLearnerPreferences, DEFAULT_CLIP_ACTIONS }, { BYOK_PROVIDERS }, { SHARED_PROVIDER, SHARED_SAMPLING }] = await Promise.all([
+    import('../src/reader/markup.js'),
+    import('../src/study/indexHtml.js'),
+    import('../src/shared/preferences.js'),
+    import('../src/shared/byok-provider.js'),
+    import('../src/shared/provider-config.js'),
+  ]);
+
+  assert.equal(readLearnerPreferences({ getItem: () => null }).level, 'intermediate');
+  assert.deepEqual([...DEFAULT_CLIP_ACTIONS], ['explain', 'ask', 'check', 'taxonomy']);
+  assert.match(readerMarkup, /<option value="intermediate" selected>/, 'Reader static markup preselects Intermediate');
+  assert.match(htmlContent, /id="understanding-slider"[^>]*value="1"/, 'Study static slider defaults to 1 (Intermediate)');
+  assert.equal(htmlContent.includes('🛸 AGI'), false, 'retired AGI label removed from Study markup');
+  assert.equal(htmlContent.includes('id="choices"'), false, 'retired hidden Llama/Mixtral dropdown removed');
+  assert.equal(htmlContent.includes('id="Enable-highlight-menu"'), false, 'unused highlight-menu checkbox removed');
+  assert.equal(BYOK_PROVIDERS.ollama.defaultModel, 'gemma3:4b');
+  assert.deepEqual([...BYOK_PROVIDERS.ollama.presetModels], ['gemma3:4b', 'gemma3:1b', 'gemma3:270m']);
+  assert.equal(SHARED_PROVIDER.reasoningEffort, 'low');
+  assert.deepEqual(SHARED_SAMPLING, { chatTemperature: 0.4, structuredTemperature: 0.2 });
+});
