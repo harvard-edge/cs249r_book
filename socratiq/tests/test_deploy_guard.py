@@ -227,9 +227,11 @@ class LiveWorkflows(unittest.TestCase):
         reader, gateway = (yaml.safe_load((WORKFLOWS / name).read_text())["name"]
                            for name in ("socratiq-publish-live.yml", "socratiq-gateway-publish-live.yml"))
         self.assertLessEqual({reader, gateway}, set(watched))
-        # The final URL check runs only after a reader release, and no other purge can drop it.
-        self.assertIn(f"github.event.workflow_run.name == '{reader}' && format('socratiq-purge-{{0}}', github.run_id)", purge)
-        self.assertIn(f"github.event.workflow_run.name == '{reader}' && github.event.workflow_run.head_branch == 'main'", purge)
+        # The final URL check runs after a reader release (including publish-all dispatches whose
+        # run-name overrides workflow_run.name), and no other purge can drop it.
+        match = "(github.event.workflow_run.path == '.github/workflows/socratiq-publish-live.yml' || github.event.workflow_run.name == '" + reader + "')"
+        self.assertIn(f"{match} && format('socratiq-purge-{{0}}', github.run_id)", purge)
+        self.assertIn(f"{match} && github.event.workflow_run.head_branch == 'main'", purge)
 
 
 if __name__ == "__main__":

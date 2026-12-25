@@ -4,40 +4,41 @@ name: '🔥 TinyTorch · 🚀 Publish (Live)'
 # TinyTorch — Production Deploy with Semantic Versioning
 # =============================================================================
 #
-# Builds and deploys the TinyTorch site to production with automatic
-# semantic versioning, release tagging, and PDF generation.
+# Builds and deploys the TinyTorch site to production with SHA-pinned
+# preflight testing, automatic semantic versioning, release tagging, and PDF
+# generation. No step after VALIDATE_INPUTS re-reads a branch tip, so what was
+# tested is strictly what ships (use "Re-run failed jobs" on partial failure).
 #
 # Flow:
-#   1. VALIDATE_INPUTS  — Pin SOURCE_SHA (dev tip, once); next version from tags
-#   2. PREFLIGHT        — Full test suite (tinytorch-validate-dev.yml) ON SOURCE_SHA
-#   3. UPDATE_VERSION   — Bump commit on top of SOURCE_SHA, fast-forward dev
-#                         (fails closed if dev moved). Output RELEASE_SHA.
-#                         (skip if site_only; then RELEASE_SHA = SOURCE_SHA)
-#   4. SYNC_DEV_MAIN    — Merge exactly RELEASE_SHA into main; tinytorch/ tree
-#                         must equal RELEASE_SHA's. Output MAIN_SHA.
-#   5. BUILD_PDFS       — Guide + paper PDFs from MAIN_SHA (skip if site_only)
-#   6. BUILD_DEPLOY     — Quarto render of MAIN_SHA, deploy to gh-pages/tinytorch/
-#   7. CREATE_RELEASE   — Immutable tag on MAIN_SHA + draft Release (skip if site_only)
-#
-# Pinning: no step after VALIDATE_INPUTS re-reads a branch tip. What was tested
-# is what ships. On a partial failure use "Re-run failed jobs" (keeps the
-# pinned SHAs and version); a fresh dispatch pins a new SHA and re-tests.
-#
-# Modes:
-#   - Full Release: version bump + tag + PDFs (default)
-#   - Site Only:    website deploy without version/tag/PDFs
+#   1. GUARD            — Require latest push-to-dev validate run green
+#   2. VALIDATE_INPUTS  — Pin SOURCE_SHA on dev, compute version, no-downgrade check
+#   3. PREFLIGHT        — Full test suite (tinytorch-validate-dev.yml) on SOURCE_SHA
+#   4. UPDATE_VERSION   — Bump version on SOURCE_SHA, fast-forward dev (unless site_only)
+#   5. SYNC_FROM_DEV    — Merge tested commit into main (verify tinytorch/ tree match)
+#   6. BUILD_PDFS       — Textbook + paper PDFs from MAIN_SHA (unless site_only)
+#   7. BUILD_AND_DEPLOY — Render Quarto site, inject PDFs/slides, deploy gh-pages
+#   8. CREATE_TAG       — Immutable tag on MAIN_SHA + draft GitHub Release (unless site_only)
+#   9. SUMMARY          — Publication summary & verdict (plus FAIL_VALIDATION guard)
 #
 # Triggers:
-#   - workflow_dispatch: manual with PUBLISH confirmation
+#   - workflow_dispatch: manual with confirm='PUBLISH', description, site_only,
+#     release_type (patch/minor/major), explicit_version
+#   - workflow_call: called by publish-all-live.yml (same inputs)
 #
-# Deploys to: mlsysbook.ai/tinytorch/
-# Secrets:    GITHUB_TOKEN
+# Writes to:
+#   - Commits version bump to dev (full release) and merges to main
+#   - gh-pages branch (tinytorch/ subtree) + git tag & draft GitHub Release
+#
+# Requires:
+#   - Secrets: GITHUB_TOKEN only
+#   - Vars: DEV_TINYTORCH_PATH, PRODUCTION_DOMAIN
+#   - Container: ubuntu-latest
 #
 # Related:
 #   - tinytorch-validate-dev.yml — Preflight test suite
 #   - tinytorch-build-pdfs.yml   — Reusable PDF build
 #   - tinytorch-preview-dev.yml  — Dev preview deploy
-#
+#   - infra-publish-guard.yml    — Green-dev gate
 # =============================================================================
 
 on:
@@ -98,7 +99,7 @@ permissions:
   contents: read
   actions: read
 
-# One TinyTorch publish at a time, never cancelled mid-flight: two concurrent
+# One TinyTorch publish at a time, never canceled mid-flight: two concurrent
 # runs would compute the same version and race the tag. Literal group name,
 # because inside workflow_call (publish-all-live) github.workflow is the
 # caller's name. publish-all-live holds no lock, so this cannot deadlock.
@@ -111,6 +112,9 @@ concurrency:
 # run without holding the lock.
 
 jobs:
+  # ===========================================================================
+  # Stage 1: GUARD — Require latest push-to-dev tinytorch-validate-dev run green
+  # ===========================================================================
   # Block publish unless the latest dev validate run for tinytorch is green.
   # NB: the existing `preflight` job re-runs validate-dev against this commit
   # in-band; this guard is the cheaper outer check that the dev branch *was*
@@ -125,6 +129,9 @@ jobs:
       # manual quick dispatches. The SHA-exact gate is the preflight below.
       event: push
 
+  # ===========================================================================
+  # Stage 2: VALIDATE_INPUTS — Pin dev SHA and compute next release version
+  # ===========================================================================
   validate-inputs:
     name: '🔍 Validate Inputs'
     runs-on: ubuntu-latest
@@ -138,6 +145,7 @@ jobs:
       source_sha: ${{ steps.pin.outputs.source_sha }}
 
     steps:
+      # --- Phase: Pin Commit & Fetch Tags ---
       - name: 📥 Checkout dev
         uses: actions/checkout@v6
         with:
@@ -161,6 +169,7 @@ jobs:
       - name: 🏷️ Fetch tags
         run: git fetch --tags --depth=1 origin
 
+      # --- Phase: Compute Version & No-Downgrade Guard ---
       - name: 🔀 Determine deploy mode
         id: mode
         run: |
@@ -322,6 +331,9 @@ jobs:
 
           echo "✅ planned $NEW_BARE > source $SRC_BARE — forward bump, allowed."
 
+  # ===========================================================================
+  # Stage 3: PREFLIGHT — Run full validate suite on pinned SOURCE_SHA
+  # ===========================================================================
   preflight:
     name: '✈️ Preflight Checks'
     needs: validate-inputs
@@ -330,6 +342,9 @@ jobs:
       test_type: 'all'
       ref: ${{ needs.validate-inputs.outputs.source_sha }}
 
+  # ===========================================================================
+  # Stage 4: UPDATE_VERSION — Bump version files and fast-forward dev
+  # ===========================================================================
   update-version:
     name: '📝 Update Version in Code'
     runs-on: ubuntu-latest
@@ -342,6 +357,7 @@ jobs:
       release_sha: ${{ steps.bump.outputs.release_sha }}
 
     steps:
+      # --- Phase: Bump Version Across Source Files ---
       - name: 📥 Checkout the tested commit
         uses: actions/checkout@v6
         with:
@@ -392,17 +408,15 @@ jobs:
 
       # NB: A previous version of this workflow rewrote
       # tinytorch/guide/config/announcement.yml on every publish with a
-      # release-only banner, silently replacing the 4-line ecosystem
-      # cross-link template the file is supposed to hold. The regression
+      # release-only banner, silently replacing the ecosystem context bar
+      # the file is supposed to hold. (That file is now generated by
+      # shared/scripts/build_context_bar.py; do not edit it here.) The regression
       # hit v0.1.10 (commit 0009f55a9, 2026-04-22) and again v0.1.11
       # (2026-05-11). The version is already surfaced by:
       #   - the footer release pill (rendered from release-manifest.json)
       #   - the navbar version chip (templated from tinytorch/settings.ini)
       # so the announcement bar doesn't need a third release-version
-      # surface. If a future release warrants a top-of-bar mention,
-      # prepend a transient `release_note` line to the existing content
-      # (ruamel.yaml round-trip on the same file) rather than rewriting
-      # the whole document. Until then this step is deliberately absent.
+      # surface. This step is deliberately absent.
 
       - name: 📝 Update README badge
         run: |
@@ -437,6 +451,7 @@ jobs:
           echo "✅ chip updated"
           grep "TINYTORCH_VERSION_CHIP" tinytorch/guide/assets/scripts/sidebar-subtitle.html
 
+      # --- Phase: Commit & Fast-Forward dev ---
       - name: 💾 Commit version update
         id: bump
         run: |
@@ -460,6 +475,9 @@ jobs:
           fi
           echo "release_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
+  # ===========================================================================
+  # Stage 5: SYNC_FROM_DEV — Merge tested commit into main and verify tree
+  # ===========================================================================
   sync-from-dev:
     name: '🔄 Sync dev → main'
     runs-on: ubuntu-latest
@@ -523,6 +541,9 @@ jobs:
           echo "main_sha=$MAIN_SHA" >> "$GITHUB_OUTPUT"
           echo "✅ main @ $MAIN_SHA"
 
+  # ===========================================================================
+  # Stage 6: BUILD_PDFS — Build textbook and paper PDFs from MAIN_SHA
+  # ===========================================================================
   build-pdfs:
     name: '📚 Build PDFs'
     needs: [validate-inputs, preflight, sync-from-dev]
@@ -531,6 +552,9 @@ jobs:
     with:
       ref: ${{ needs.sync-from-dev.outputs.main_sha }}
 
+  # ===========================================================================
+  # Stage 7: BUILD_AND_DEPLOY — Render Quarto site and deploy to gh-pages
+  # ===========================================================================
   build-and-deploy:
     name: '🔥 Build & Deploy'
     runs-on: ubuntu-latest
@@ -544,6 +568,9 @@ jobs:
     # Holds the cross-site gh-pages-deploy lock; never let a hang block every
     # site's deploy for the 360-minute default (observed: ~2.5 min).
     timeout-minutes: 20
+    environment:
+      name: production
+      url: ${{ vars.PRODUCTION_DOMAIN || 'https://mlsysbook.ai' }}/${{ vars.DEV_TINYTORCH_PATH || 'tinytorch' }}/
     permissions:
       contents: write
     concurrency:
@@ -551,6 +578,7 @@ jobs:
       cancel-in-progress: false
 
     steps:
+      # --- Phase: Setup & Render Quarto Site ---
       - name: 📥 Checkout
         uses: actions/checkout@v6
         with:
@@ -579,6 +607,7 @@ jobs:
           touch _build/.nojekyll
           echo "✅ Build complete"
 
+      # --- Phase: Inject PDFs, Slide Decks & Release Manifest ---
       - name: 📥 Download PDF Book
         uses: actions/download-artifact@v8
         continue-on-error: true
@@ -688,6 +717,7 @@ jobs:
           echo "✅ Manifest written to tinytorch/guide/_build/release-manifest.json"
           cat tinytorch/guide/_build/release-manifest.json
 
+      # --- Phase: Clean Subtree Deploy to gh-pages ---
       - name: 🚀 Deploy to GitHub Pages
         env:
           MAIN_SHA: ${{ needs.sync-from-dev.outputs.main_sha }}
@@ -711,9 +741,14 @@ jobs:
             exit 1
           }
 
+          TINYTORCH_PATH="${{ vars.DEV_TINYTORCH_PATH || 'tinytorch' }}"
+          case "$TINYTORCH_PATH" in
+            ""|.|..|/*|*..*) echo "❌ CRITICAL: unsafe TINYTORCH_PATH '$TINYTORCH_PATH'"; exit 1 ;;
+          esac
+
           preserve_site_only_download() {
             local filename="$1"
-            local source_path="tinytorch/assets/downloads/$filename"
+            local source_path="$TINYTORCH_PATH/assets/downloads/$filename"
             local dest_path="$PRESERVED_DOWNLOADS/$filename"
 
             if [ -f "$source_path" ]; then
@@ -744,27 +779,27 @@ jobs:
           # Replace only the TinyTorch subtree. The previous peaceiris overlay
           # deploy used keep_files=true, which preserved retired Sphinx pages
           # such as /tinytorch/intro.html beside the Quarto site.
-          rm -rf tinytorch
-          mkdir -p tinytorch
-          cp -a "$BUILD_DIR"/. tinytorch/
+          rm -rf "$TINYTORCH_PATH"
+          mkdir -p "$TINYTORCH_PATH"
+          cp -a "$BUILD_DIR"/. "$TINYTORCH_PATH"/
           touch .nojekyll
 
           if [ "${{ needs.validate-inputs.outputs.site_only }}" = "true" ]; then
-            mkdir -p tinytorch/assets/downloads
+            mkdir -p "$TINYTORCH_PATH/assets/downloads"
             for filename in TinyTorch-Book.pdf TinyTorch-Paper.pdf; do
-              if [ ! -f "tinytorch/assets/downloads/$filename" ] && [ -f "$PRESERVED_DOWNLOADS/$filename" ]; then
-                cp "$PRESERVED_DOWNLOADS/$filename" "tinytorch/assets/downloads/$filename"
+              if [ ! -f "$TINYTORCH_PATH/assets/downloads/$filename" ] && [ -f "$PRESERVED_DOWNLOADS/$filename" ]; then
+                cp "$PRESERVED_DOWNLOADS/$filename" "$TINYTORCH_PATH/assets/downloads/$filename"
                 echo "✅ Restored $filename for site-only deploy"
               fi
             done
           fi
 
-          if [ -f tinytorch/intro.html ] || [ -d tinytorch/_sources ] || [ -d tinytorch/_static ]; then
+          if [ -f "$TINYTORCH_PATH/intro.html" ] || [ -d "$TINYTORCH_PATH/_sources" ] || [ -d "$TINYTORCH_PATH/_static" ]; then
             echo "❌ CRITICAL: retired Sphinx TinyTorch artifacts remain after clean deploy staging."
             exit 1
           fi
 
-          git add -A tinytorch .nojekyll
+          git add -A "$TINYTORCH_PATH" .nojekyll
 
           if [ "${{ needs.validate-inputs.outputs.site_only }}" = "true" ]; then
             COMMIT_MESSAGE="🌐 TinyTorch website update - ${MAIN_SHA}"
@@ -789,6 +824,9 @@ jobs:
             exit 1
           fi
 
+  # ===========================================================================
+  # Stage 8: CREATE_TAG — Create immutable tag and draft GitHub Release
+  # ===========================================================================
   create-tag:
     name: '🏷️ Create Tag & Release'
     runs-on: ubuntu-latest
@@ -880,6 +918,9 @@ jobs:
           echo "✅ Draft release created"
           echo "📝 Review and publish at: https://github.com/${{ github.repository }}/releases"
 
+  # ===========================================================================
+  # Stage 9: SUMMARY — Verdict & publication summary
+  # ===========================================================================
   summary:
     name: '📋 Publication Summary'
     runs-on: ubuntu-latest
@@ -954,6 +995,9 @@ jobs:
             echo "- 🏷️ [Release](https://github.com/${{ github.repository }}/releases/tag/${{ needs.validate-inputs.outputs.new_version }})" >> $GITHUB_STEP_SUMMARY
           fi
 
+  # ===========================================================================
+  # Stage 9b: FAIL_VALIDATION — Abort if confirm != 'PUBLISH'
+  # ===========================================================================
   fail-validation:
     name: '❌ Validation Failed'
     runs-on: ubuntu-latest

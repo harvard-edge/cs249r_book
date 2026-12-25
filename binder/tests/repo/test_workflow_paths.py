@@ -34,12 +34,18 @@ def _path_exists(pattern: str) -> bool:
     return (ROOT / clean).exists() or any(ROOT.glob(clean))
 
 
+def _is_bytecode_only_dir(entry: Path) -> bool:
+    return entry.is_dir() and all(
+        f.suffix in (".pyc", ".pyo") for f in entry.rglob("*") if f.is_file()
+    )
+
+
 def test_workflows_directory_contains_only_yaml_files():
     """Keep helper scripts and data files out of .github/workflows/."""
     unexpected = sorted(
         entry.name
         for entry in WORKFLOWS_DIR.iterdir()
-        if not (entry.is_file() and entry.suffix == ".yml")
+        if not (entry.is_file() and entry.suffix == ".yml") and not _is_bytecode_only_dir(entry)
     )
     assert not unexpected, f"Non-workflow entries in .github/workflows/: {unexpected}"
 

@@ -1,23 +1,39 @@
 name: '🎯 StaffML · ✅ Validate (Vault)'
 
 # =============================================================================
-# Vault validation — data integrity + CLI package + worker contract.
+# StaffML — Vault, CLI & Worker Validation
+# =============================================================================
 #
-# Parallel to staffml-validate-dev.yml (which validates the site build);
-# this one validates the vault data layer + vault-cli + worker code.
+# Parallel to staffml-validate-dev.yml (which validates the Next.js site);
+# this validates the vault YAML data layer, vault-cli package, schema sync,
+# and Cloudflare Worker contract tests. Referenced from staffml/vault/TESTING.md
+# §4.1 (renamed 2026-04-22 from vault-ci.yml to match repo naming).
 #
-# Checks performed:
-#   - ruff + mypy + pytest on vault-cli.
-#   - vault check --strict on the full corpus (9 structural invariants).
-#   - vault build + release_hash equivalence vs corpus-equivalence-hash.txt.
-#   - vault codegen --check (hash-based shared-types drift guard).
-#   - Registry append-only check vs base ref.
-#   - Exemplar-coverage audit report generation.
-#   - Worker vitest (staffml/vault-worker/tests) on worker-path PRs.
+# Flow:
+#   1. PYTHON — vault-cli lint/typecheck/pytest, strict corpus & chain audits,
+#               build reproducibility, codegen/schema drift, provenance & coverage
+#   2. WORKER — TypeScript typecheck and vitest contract tests (parallel with 1)
 #
-# Referenced from: staffml/vault/TESTING.md §4.1.
-# Renamed 2026-04-22 from vault-ci.yml for consistency with the
-# staffml-<verb>-<scope> workflow naming convention used across the repo.
+# Triggers:
+#   - pull_request: staffml/vault/**, vault-cli/**, vault-worker/**, vault-types/**,
+#     taxonomy/**, and this workflow
+#   - push: dev branch, same watched paths
+#   - workflow_call: called by staffml-preview-dev.yml
+#   - workflow_dispatch: manual
+#
+# Writes to:
+#   - Artifact: exemplar-coverage-audit (14-day retention)
+#   - Job summary: exemplar coverage YAML preview
+#
+# Requires:
+#   - Secrets: GITHUB_TOKEN only (fork-PR safe)
+#   - Vars: NODE_VERSION, PYTHON_VERSION
+#   - Container: ubuntu-latest
+#
+# Related:
+#   - staffml-validate-dev.yml — Parallel site & E2E validation
+#   - staffml-preview-dev.yml  — Calls this workflow before dev deploy
+#   - staffml-publish-live.yml — Gates production deploy on latest green run
 # =============================================================================
 
 on:
@@ -55,7 +71,7 @@ concurrency:
   # group (parent-name + parent-run-id), and `cancel-in-progress: true`
   # silently cancels whichever queued earlier. Observed on every push
   # run since 2026-05-02 (introduced by 6ddb82a71b): vault jobs queue
-  # ~3s before Validate (Dev) jobs and get cancelled by them — turning
+  # ~3s before Validate (Dev) jobs and get canceled by them — turning
   # the StaffML README badge red despite all real validation passing.
   # `head_ref || run_id` still preserves PR cancel-on-amend (head_ref
   # set on PRs) and per-run uniqueness for push/dispatch (head_ref empty
@@ -74,19 +90,22 @@ env:
   VAULT_DIR:     staffml/vault
   VAULT_CLI_DIR: staffml/vault-cli
   # Wrangler 4.120 requires Node 22 or newer.
-  WORKER_NODE_VERSION: '22'
+  WORKER_NODE_VERSION: ${{ vars.NODE_VERSION || '22' }}
   # Python is intentionally PINNED at the schema_fingerprint hash-stability
   # version. Override `vars.PYTHON_VERSION` only if you also confirm the
   # vault-cli Merkle hash output is unchanged on the new version.
   PYTHON_VERSION: ${{ vars.PYTHON_VERSION || '3.12' }}
 
 jobs:
+  # ===========================================================================
+  # Stage 1: PYTHON — vault-cli lint, tests, corpus integrity & audit reports
+  # ===========================================================================
   python:
     name: vault-cli (python)
     runs-on: ubuntu-latest
     # 10 min, not 25: this job used to take a full clone (fetch-depth: 0) of
     # this ~3 GB repo and stalled inside `git fetch` past even a 25 min budget
-    # (run 31432404409, 2026-08-10: 25m0s, zero steps executed, run cancelled,
+    # (run 31432404409, 2026-08-10: 25m0s, zero steps executed, run canceled,
     # README badge red). It now uses the same sparse checkout as every other
     # staffml job. actions/checkout adds --filter=blob:none whenever
     # `sparse-checkout` is set, so the fetch skips the ~0.9 GB of tip-tree
@@ -95,6 +114,7 @@ jobs:
     # rather than by cloning all 289 branches and 63 tags.
     timeout-minutes: 30  # longest successful run 10.5 min over 71 runs (measured 2026-12-05)
     steps:
+      # --- Phase: Setup & CLI Install ---
       - uses: actions/checkout@v6
         with:
           # Depth 2, not 1: check_reviewer_identity.py diffs against HEAD~1 on
@@ -138,6 +158,7 @@ jobs:
           vault --version
           vault --help
 
+      # --- Phase: Lint, Typecheck & Unit Tests ---
       - name: Lint (ruff)
         run: ruff check "$VAULT_CLI_DIR/src" "$VAULT_CLI_DIR/tests"
 
@@ -148,6 +169,7 @@ jobs:
       - name: pytest (unit + integration + contract)
         run: pytest "$VAULT_CLI_DIR/tests/" -v
 
+      # --- Phase: Corpus, Chain & Schema Integrity ---
       - name: vault check --strict (corpus invariants)
         run: vault check --strict --vault-dir "$VAULT_DIR"
 
@@ -217,6 +239,7 @@ jobs:
       # tracked corpus.json. With no committed file there is nothing
       # to drift away from.
 
+      # --- Phase: Git Provenance & Coverage Audit ---
       - name: gitignore guard (every question YAML is git-tracked)
         # Catches the regression class
         # where a .gitignore pattern accidentally excludes question
@@ -276,6 +299,9 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
+  # ===========================================================================
+  # Stage 2: WORKER — staffml-vault-worker typecheck & vitest contract suite
+  # ===========================================================================
   worker:
     name: staffml-vault-worker (vitest)
     runs-on: ubuntu-latest
@@ -288,6 +314,7 @@ jobs:
       run:
         working-directory: staffml/vault-worker
     steps:
+      # --- Phase: Setup & CLI Install ---
       - uses: actions/checkout@v6
         with:
           # The worker suite is self-contained: src/types.ts mirrors

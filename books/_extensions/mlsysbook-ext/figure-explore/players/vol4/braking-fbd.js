@@ -14,6 +14,9 @@
     if (!W || !H) throw new Error('Original braking FBD SVG viewBox required');
 
     root.classList.add('mlsys-original-v4-02-braking-fbd');
+    if (!svg.getAttribute('font-family')) {
+      svg.setAttribute('font-family', 'Helvetica Neue, Helvetica, Arial, sans-serif');
+    }
     svg.setAttribute('role', 'img');
     svg.setAttribute(
       'aria-label',
@@ -41,20 +44,77 @@
     const badgeLayer = mk('g', { class: 'v4-brk-badges' });
     overlay.append(focusGuard, highlightLayer, badgeLayer);
 
-    // Exact mlsysim Scenarios.WarehouseBaseBrakingCeilings constants:
-    // m_loaded = 368 kg, m_rot = 19 kg (5.2%) -> m_eff = 387 kg.
-    // 2 wheels x 60 N·m / 0.133 m = 902.3 N (451 N/wheel) -> a_torque = 2.33 m/s² (+16.6% over 2.0 m/s²).
-    // phi_rated = 300 / 368 = 0.8152 -> mu_min(phi=1) = 0.204, mu_min(phi=0.815) = 0.250.
-    // Dry floor (mu=0.60, phi=0.815): a_traction = 0.60 * 0.8152 * 9.80665 = 4.80 m/s².
-    // Inspected low-friction patch (mu=0.12, phi=1.0): a_traction = 1.18 m/s² (0.96 m/s² at phi=0.815).
-    // Pitch limit: h_cg / d_lead <= g / a_brake = 9.80665 / 2.0 = 4.90 (UNMEASURED).
+    // Declared Vol IV causal-boundary palette:
+    // sensory/kinematics #007A87/#F0FDFA/#0F766E, deterministic safe #059669/#DCFCE7/#047857,
+    // hazard/slip #DC2626/#FEE2E2/#991B1B, warning/open #D97706/#FEF3C7/#B45309, boundary #475569.
     const FLOORS = {
-      dry: { label: 'Dry concrete (μ = 0.60, φ = 0.815)', aTraction: 4.8, pass: true },
-      threshold: { label: 'Rated threshold (μ = 0.250, φ = 0.815)', aTraction: 2.0, pass: true },
-      slick: { label: 'Inspected slick patch (μ = 0.12, φ = 1.0)', aTraction: 1.18, pass: false }
+      dry: { label: 'Dry concrete (μ = 0.60, φ = 0.815)', shortLabel: '4.80 m/s² PASS', aTraction: 4.8, pass: true },
+      threshold: { label: 'Rated threshold (μ = 0.250, φ = 0.815)', shortLabel: '2.00 m/s² PASS', aTraction: 2.0, pass: true },
+      slick: { label: 'Inspected slick patch (μ = 0.12, φ = 1.0)', shortLabel: '1.18 m/s² SLIP', aTraction: 1.18, pass: false }
     };
 
+    function buildStepsForFloor(fk) {
+      const fl = FLOORS[fk];
+      return [
+        {
+          label: 'Sum translational and rotating mass (387 kg)',
+          description:
+            'Decelerating the loaded 368 kg mobile manipulator also decelerates 19 kg (5.2%) of reflected wheel-and-rotor inertia, giving m_eff ≤ 387 kg and requiring 774 N of rim force for a 2.0 m/s² stop.'
+        },
+        {
+          label: 'Check Ceiling 1: direct-drive hub torque (2.33 m/s²)',
+          description:
+            'In Panel (b), each N_gear = 1 hub motor converts τ = 60 N·m at r = 133 mm into 451 N (902 N across two wheels), setting an actuator ceiling (2τ/r)/m_eff = 2.33 m/s² (16.6% margin above 2.0 m/s²).'
+        },
+        {
+          label: 'Partition normal load φ = 0.815 on driven wheels',
+          description:
+            'In Panel (a), only the driven wheels brake (normal reaction φ m g) while passive front and rear casters carry (1 − φ) m g freely; at the 300 kg dual-drive rating (φ = 0.815 of 368 kg), 18.5% of weight provides zero braking traction.'
+        },
+        {
+          label:
+            fk === 'dry'
+              ? 'Check Ceiling 2: floor friction (μ ≥ 0.204 to 0.250)'
+              : fk === 'threshold'
+                ? 'Hit exact μ = 0.250 rated floor threshold (2.00 m/s²)'
+                : 'Slip on μ = 0.12 low-friction patch (1.18 m/s² < 2.0)',
+          description:
+            fk === 'dry'
+              ? 'Achieving 2.0 m/s² demands μ ≥ 0.204 if φ = 1 and μ ≥ 0.250 at rated φ = 0.815: dry floor (μ = 0.60, 4.80 m/s²) clears the budget, whereas an inspected μ = 0.12 patch caps deceleration at 1.18 m/s² and slips.'
+              : fk === 'threshold'
+                ? 'At the minimum rated-load friction floor μ = 0.250 (with φ = 0.815 vs. μ ≥ 0.204 at φ = 1), contact traction equals 0.250 × 0.8152 × 9.81 = 2.00 m/s², matching the 2.0 m/s² budget with zero traction margin.'
+                : 'On an inspected low-friction patch (μ = 0.12, below the 0.204 to 0.250 floor), traction caps deceleration at 1.18 m/s² even at φ = 1.0 (0.96 m/s² at φ = 0.815), so the wheels slip despite the 2.33 m/s² motor ceiling.'
+        },
+        {
+          label: 'Check Ceiling 3: pitch moment ratio (h_cg / d_lead ≤ 4.90)',
+          description:
+            'Inertial force m a_brake acting at center-of-gravity height h_cg pitches the chassis forward about the leading caster at distance d_lead, tipping the machine if h_cg / d_lead exceeds 4.90 at 2.0 m/s².'
+        },
+        {
+          label: 'Flag unmeasured premises before release sign-off',
+          description:
+            `Even with torque at 2.33 m/s² and selected floor traction at ${fl.aTraction.toFixed(2)} m/s², h_cg, d_lead, and corner-scale φ remain unmeasured on the physical assembly, keeping 2.0 m/s² a conditional premise until measurements close the limit record.`
+        }
+      ];
+    }
+
+    const steps = buildStepsForFloor('dry');
     let floorKey = 'dry';
+    let currentStep = 0;
+    let player = null;
+
+    function syncSteps() {
+      const src = buildStepsForFloor(floorKey);
+      for (let i = 0; i < steps.length; i += 1) {
+        steps[i].label = src[i].label;
+        steps[i].description = src[i].description;
+      }
+      const opts = root.querySelectorAll('.mlsys-original-sequence select option');
+      opts.forEach((opt, idx) => {
+        if (steps[idx]) opt.textContent = `${idx + 1} / ${steps.length} · ${steps[idx].label}`;
+      });
+    }
+
     const viewControls = (() => {
       const wrap = document.createElement('label');
       wrap.className = 'v4-brk-floor';
@@ -62,50 +122,19 @@
       const sel = document.createElement('select');
       sel.setAttribute('aria-label', 'Floor surface');
       sel.append(
-        new Option('Dry warehouse floor (μ = 0.60 → 4.80 m/s²)', 'dry'),
-        new Option('Minimum rated-load floor (μ = 0.250 → 2.00 m/s²)', 'threshold'),
-        new Option('Inspected low-friction patch (μ = 0.12 → 1.18 m/s² SLIP)', 'slick')
+        new Option('Dry floor (μ = 0.60 → 4.80 m/s²)', 'dry'),
+        new Option('Rated floor (μ = 0.250 → 2.00 m/s²)', 'threshold'),
+        new Option('Slick patch (μ = 0.12 → 1.18 SLIP)', 'slick')
       );
       sel.addEventListener('change', () => {
         floorKey = sel.value;
-        paint(currentStep);
+        syncSteps();
+        if (player) player.go(currentStep);
+        else paint(currentStep);
       });
       wrap.append(sel);
       return wrap;
     })();
-
-    const steps = [
-      {
-        label: 'Sum translational and rotating mass (387 kg)',
-        description:
-          'Decelerating the loaded 368 kg mobile manipulator also decelerates 19 kg (5.2%) of reflected wheel-and-rotor inertia, giving m_eff ≤ 387 kg and requiring 774 N of rim force for a 2.0 m/s² stop.'
-      },
-      {
-        label: 'Check Ceiling 1: direct-drive hub torque (2.33 m/s²)',
-        description:
-          'In Panel (b), each N_gear = 1 hub motor converts τ = 60 N·m at r = 133 mm into 451 N (902 N across two wheels), setting an actuator ceiling (2τ/r)/m_eff = 2.33 m/s² (16.6% margin above 2.0 m/s²).'
-      },
-      {
-        label: 'Partition normal load φ = 0.815 on driven wheels',
-        description:
-          'In Panel (a), only the driven wheels brake (normal reaction φ m g) while passive front and rear casters carry (1 − φ) m g freely; at the 300 kg dual-drive rating (φ = 0.815 of 368 kg), 18.5% of weight provides zero braking traction.'
-      },
-      {
-        label: 'Check Ceiling 2: floor friction (μ ≥ 0.204 to 0.250)',
-        description:
-          'Achieving 2.0 m/s² demands μ ≥ 0.204 if φ = 1 and μ ≥ 0.250 at rated φ = 0.815: dry floor (μ = 0.60, 4.80 m/s²) clears the budget, whereas an inspected μ = 0.12 patch caps deceleration at 1.18 m/s² and slips.'
-      },
-      {
-        label: 'Check Ceiling 3: pitch moment ratio (h_cg / d_lead ≤ 4.90)',
-        description:
-          'Inertial force m a_brake acting at center-of-gravity height h_cg pitches the chassis forward about the leading caster at distance d_lead, tipping the machine if h_cg / d_lead exceeds 4.90 at 2.0 m/s².'
-      },
-      {
-        label: 'Flag unmeasured premises before release sign-off',
-        description:
-          'Because h_cg, d_lead, and corner-scale φ remain unmeasured on the physical assembly, 2.0 m/s² is an illustrative conditional premise—not a qualified machine guarantee—until tilt and floor measurements close the limit record.'
-      }
-    ];
 
     const canvas = document.createElement('div');
     canvas.className = 'v4-brk-canvas';
@@ -113,12 +142,12 @@
     canvas.setAttribute('aria-label', 'Free-body diagram of three physical braking ceilings on the mobile base.');
     canvas.append(svg);
 
+    const liveStrip = document.createElement('div');
+    liveStrip.className = 'v4-brk-strip';
     const cards = document.createElement('div');
     cards.className = 'v4-brk-cards';
     const readout = document.createElement('p');
     readout.className = 'v4-brk-readout';
-
-    let currentStep = 0;
 
     function addPill(x, y, text, stroke, bg, fg) {
       const w = Math.max(170, text.length * 5.8 + 20);
@@ -129,7 +158,7 @@
           y: (y - 10.5).toFixed(1),
           width: w.toFixed(1),
           height: 21,
-          rx: 5,
+          rx: 3,
           fill: bg,
           stroke,
           'stroke-width': 1.6
@@ -140,7 +169,6 @@
             x: (bx + w / 2).toFixed(1),
             y: (y + 3.5).toFixed(1),
             'text-anchor': 'middle',
-            'font-family': 'system-ui, -apple-system, sans-serif',
             'font-size': 10.2,
             'font-weight': 700,
             fill: fg
@@ -158,14 +186,14 @@
 
       const regions = [
         [
-          { x: 186, y: 122, w: 120, h: 66, s: '#007A87', f: 'rgba(0, 122, 135, 0.12)' },
-          { x: 474, y: 266, w: 182, h: 50, s: '#007A87', f: 'rgba(0, 122, 135, 0.10)' }
+          { x: 186, y: 122, w: 120, h: 66, rx: 3, s: '#007A87', f: 'rgba(0, 122, 135, 0.12)' },
+          { x: 474, y: 266, w: 182, h: 50, rx: 3, s: '#007A87', f: 'rgba(0, 122, 135, 0.10)' }
         ],
-        [{ x: 466, y: 12, w: 198, h: 312, s: '#1A7F5A', f: 'rgba(26, 127, 90, 0.09)' }],
+        [{ x: 466, y: 12, w: 198, h: 312, rx: 4, s: '#059669', f: 'rgba(5, 150, 105, 0.09)' }],
         [
-          { x: 126, y: 208, w: 72, h: 86, s: '#007A87', f: 'rgba(0, 122, 135, 0.13)' },
-          { x: 68, y: 222, w: 50, h: 68, s: '#64748b', f: 'rgba(100, 116, 139, 0.12)' },
-          { x: 314, y: 222, w: 54, h: 68, s: '#64748b', f: 'rgba(100, 116, 139, 0.12)' }
+          { x: 126, y: 208, w: 72, h: 86, rx: 3, s: '#007A87', f: 'rgba(0, 122, 135, 0.13)' },
+          { x: 68, y: 222, w: 50, h: 68, rx: 3, s: '#475569', f: 'rgba(71, 85, 105, 0.12)' },
+          { x: 314, y: 222, w: 54, h: 68, rx: 3, s: '#475569', f: 'rgba(71, 85, 105, 0.12)' }
         ],
         [
           {
@@ -173,14 +201,15 @@
             y: 238,
             w: 310,
             h: 62,
-            s: fl.pass ? '#1A7F5A' : '#A51C30',
-            f: fl.pass ? 'rgba(26, 127, 90, 0.11)' : 'rgba(165, 28, 48, 0.13)'
+            rx: 4,
+            s: fl.pass ? '#059669' : '#DC2626',
+            f: fl.pass ? 'rgba(5, 150, 105, 0.11)' : 'rgba(220, 38, 38, 0.13)'
           }
         ],
-        [{ x: 214, y: 126, w: 190, h: 146, s: '#A51C30', f: 'rgba(165, 28, 48, 0.11)' }],
+        [{ x: 214, y: 126, w: 190, h: 146, rx: 4, s: '#DC2626', f: 'rgba(220, 38, 38, 0.11)' }],
         [
-          { x: 30, y: 140, w: 396, h: 160, s: '#b45309', f: 'rgba(217, 119, 6, 0.08)' },
-          { x: 466, y: 12, w: 198, h: 312, s: '#1A7F5A', f: 'rgba(26, 127, 90, 0.06)' }
+          { x: 30, y: 140, w: 396, h: 160, rx: 4, s: '#D97706', f: 'rgba(217, 119, 6, 0.08)' },
+          { x: 466, y: 12, w: 198, h: 312, rx: 4, s: '#059669', f: 'rgba(5, 150, 105, 0.06)' }
         ]
       ];
 
@@ -191,7 +220,7 @@
             y: r.y,
             width: r.w,
             height: r.h,
-            rx: 6,
+            rx: r.rx,
             fill: r.f,
             stroke: r.s,
             'stroke-width': 2.4
@@ -200,13 +229,13 @@
       }
 
       if (index === 0) {
-        addPill(185, 58, 'm_eff = 368 kg + 19 kg rotating = 387 kg', '#007A87', '#e6f6f8', '#005b66');
+        addPill(185, 58, 'm_eff = 368 kg + 19 kg rotating = 387 kg', '#007A87', '#F0FDFA', '#0F766E');
         focusGuard.setAttribute('d', 'M20,12h644v312h-644z');
       } else if (index === 1) {
-        addPill(185, 58, 'Ceiling 1 PASS: 902 N / 387 kg = 2.33 m/s²', '#1A7F5A', '#eaf5f0', '#164235');
+        addPill(185, 58, 'Ceiling 1 PASS: 902 N / 387 kg = 2.33 m/s²', '#059669', '#DCFCE7', '#047857');
         focusGuard.setAttribute('d', 'M454,10h212v316h-212z');
       } else if (index === 2) {
-        addPill(185, 58, 'Rated φ = 0.815 on driven pair · 18.5% free', '#007A87', '#e6f6f8', '#005b66');
+        addPill(185, 58, 'Rated φ = 0.815 on driven pair · 18.5% free', '#007A87', '#F0FDFA', '#0F766E');
         focusGuard.setAttribute('d', 'M20,14h434v308h-434z');
       } else if (index === 3) {
         addPill(
@@ -215,18 +244,24 @@
           fl.pass
             ? `Ceiling 2 PASS: ${fl.aTraction.toFixed(2)} ≥ 2.00 m/s²`
             : `Ceiling 2 SLIP: ${fl.aTraction.toFixed(2)} < 2.00 m/s²`,
-          fl.pass ? '#1A7F5A' : '#A51C30',
-          fl.pass ? '#eaf5f0' : '#fdf0f2',
-          fl.pass ? '#164235' : '#8e1628'
+          fl.pass ? '#059669' : '#DC2626',
+          fl.pass ? '#DCFCE7' : '#FEE2E2',
+          fl.pass ? '#047857' : '#991B1B'
         );
         focusGuard.setAttribute('d', 'M20,14h434v310h-434z');
       } else if (index === 4) {
-        addPill(185, 58, 'Ceiling 3: tips if h_cg / d_lead > 4.90', '#A51C30', '#fdf0f2', '#8e1628');
+        addPill(185, 58, 'Ceiling 3: tips if h_cg / d_lead > 4.90', '#DC2626', '#FEE2E2', '#991B1B');
         focusGuard.setAttribute('d', 'M20,14h434v308h-434z');
       } else {
-        addPill(185, 58, 'h_cg & d_lead unmeasured → conditional record', '#b45309', '#fffbeb', '#78350f');
+        addPill(185, 58, 'h_cg & d_lead unmeasured → conditional record', '#D97706', '#FEF3C7', '#B45309');
         focusGuard.setAttribute('d', 'M20,12h644v312h-644z');
       }
+
+      liveStrip.innerHTML = `
+        <span class="is-pass">Torque <strong>2.33 m/s² PASS</strong></span>
+        <span class="${fl.pass ? 'is-pass' : 'is-fail'}">Traction <strong>${fl.shortLabel}</strong></span>
+        <span class="is-open">Pitch <strong>≤ 4.90 UNMEASURED</strong></span>
+      `;
 
       cards.innerHTML = `
         <div class="v4-brk-card is-pass">
@@ -251,7 +286,7 @@
       root.dataset.tractionPass = String(fl.pass);
     }
 
-    return window.MLSysOriginalPlayer.create({
+    player = window.MLSysOriginalPlayer.create({
       root,
       outer: context.outer,
       layout: 'compact',
@@ -263,10 +298,11 @@
       viewControls,
       steps,
       render(i, { stage, details }) {
-        if (!canvas.isConnected) stage.append(canvas);
+        if (!canvas.isConnected) stage.append(canvas, liveStrip);
         if (details && !cards.isConnected) details.append(cards, readout);
         paint(i);
       }
     });
+    return player;
   };
 })();

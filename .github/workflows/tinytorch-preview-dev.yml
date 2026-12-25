@@ -4,31 +4,35 @@ name: '🔥 TinyTorch · 👁️ Preview (Dev)'
 # TinyTorch — Dev Preview Deploy (Quarto)
 # =============================================================================
 #
-# Builds the TinyTorch Quarto site with PDFs and slide decks, then
-# deploys to the dev preview site via SSH. Gated on Validate (Dev) passing.
+# Builds the TinyTorch Quarto site with textbook/paper PDFs and slide decks,
+# runs visual smoke checks on the built artifact, and deploys to the dev
+# preview site via SSH. Gated on Validate (Dev) passing on a push to dev.
 #
 # Flow:
-#   1. BUILD_PDFS   — Compile guide + paper PDFs (reusable workflow)
-#   2. BUILD_SITE   — Quarto render + inject PDFs + download slides
-#   3. DEPLOY       — Push to dev preview repo via SSH
+#   1. BUILD_PDFS — Compile textbook + paper PDFs (tinytorch-build-pdfs.yml)
+#   2. BUILD_SITE — Render Quarto site, emit dev manifest, inject PDFs/slides
+#   3. SMOKE      — Visual smoke test on built artifact (infra-visual-smoke.yml)
+#   4. DEPLOY     — Push verified site artifact to dev preview repo via SSH
 #
 # Triggers:
-#   - workflow_run: after Validate (Dev) succeeds on a PUSH to dev in this
-#     repo (never a PR run: a fork branch named "dev" also has head_branch
-#     == 'dev'). Builds and deploys workflow_run.head_sha, the validated SHA.
-#     Both conditions travel together: checking out head_sha without the
-#     push/same-repo check would run fork code next to SSH_DEPLOY_KEY.
+#   - workflow_run: after Validate (Dev) succeeds on a push to dev in this repo
+#     (never fork PRs, which could otherwise run untrusted code next to SSH_DEPLOY_KEY)
 #   - workflow_dispatch: manual
 #
-# Deploys to: harvard-edge.github.io/{DEV_REPO}/{DEV_TINYTORCH_PATH}/
-# Secrets:    SSH_DEPLOY_KEY
-# Vars:       TINYTORCH_SITE, BOOK_TOOLS, DEV_REPO, DEV_REPO_URL, DEV_TINYTORCH_PATH
+# Writes to:
+#   - Dev preview repo via SSH (DEV_TINYTORCH_PATH)
+#   - Artifact: tinytorch-dev-build (1-day retention)
+#
+# Requires:
+#   - Secrets: SSH_DEPLOY_KEY
+#   - Vars: DEV_REPO, DEV_REPO_URL, DEV_TINYTORCH_PATH
+#   - Container: ubuntu-latest
 #
 # Related:
 #   - tinytorch-validate-dev.yml — Gates this workflow (must pass first)
-#   - tinytorch-publish-live.yml — Production deploy to mlsysbook.ai/tinytorch/
 #   - tinytorch-build-pdfs.yml   — Reusable PDF build
-#
+#   - infra-visual-smoke.yml     — Reusable visual smoke gate
+#   - tinytorch-publish-live.yml — Production deploy to mlsysbook.ai/tinytorch/
 # =============================================================================
 
 on:
@@ -47,6 +51,9 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # ===========================================================================
+  # Stage 1: BUILD_PDFS — Build textbook and paper PDFs via reusable workflow
+  # ===========================================================================
   # Build PDFs (only if Validate passed or manual trigger)
   build-pdfs:
     name: '📚 Build PDFs'
@@ -57,6 +64,9 @@ jobs:
       # default-branch tip, which may have moved).
       ref: ${{ github.event.workflow_run.head_sha || github.sha }}
 
+  # ===========================================================================
+  # Stage 2: BUILD_SITE — Render Quarto site, manifest, PDFs & slide decks
+  # ===========================================================================
   # Build the site (after PDFs complete — site builds even if PDFs fail).
   # Split out from deploy so the artifact gates the visual-smoke job before
   # any dev preview goes live; deploy only runs if smoke is green.
@@ -73,6 +83,7 @@ jobs:
       actions: read
 
     steps:
+      # --- Phase: Render Quarto Site & Emit Dev Manifest ---
       - name: 📥 Checkout
         uses: actions/checkout@v6
         with:
@@ -129,6 +140,7 @@ jobs:
           echo "✅ Dev manifest written"
           cat tinytorch/guide/_build/release-manifest.json
 
+      # --- Phase: Inject PDFs & Slide Decks ---
       - name: 📥 Download PDF Book
         uses: actions/download-artifact@v8
         continue-on-error: true
@@ -185,6 +197,7 @@ jobs:
           ls -la tinytorch/guide/_build/assets/slides/ || echo "No slides folder"
           echo "✅ Downloaded $(ls tinytorch/guide/_build/assets/slides/*.pdf 2>/dev/null | wc -l) slide decks"
 
+      # --- Phase: Rewrite URLs & Upload Site Artifact ---
       - name: 🔗 Rewrite URLs for dev site
         run: bash .github/scripts/rewrite-dev-urls.sh tinytorch tinytorch/guide/_build
 
@@ -208,6 +221,9 @@ jobs:
           retention-days: 1
           include-hidden-files: true
 
+  # ===========================================================================
+  # Stage 3: SMOKE — Visual smoke gate on built dev artifact
+  # ===========================================================================
   # Visual smoke gate — fails before deploy if Bootstrap/CSS regressed,
   # the navbar collapse breakpoint shifted, or pages render blank. Runs
   # the shared .github/scripts/visual_smoke.py against the artifact above.
@@ -221,6 +237,9 @@ jobs:
       artifact: tinytorch-dev-build
       pages: '/index.html /preface.html'
 
+  # ===========================================================================
+  # Stage 4: DEPLOY — Push verified dev artifact to preview repo via SSH
+  # ===========================================================================
   # Deploy is gated on smoke passing. Re-fetches the artifact rather than
   # the raw repo so we deploy the exact bytes that smoke validated.
   deploy:
@@ -253,29 +272,29 @@ jobs:
           git config --global user.email "actions@github.com"
           git config --global user.name "GitHub Actions"
 
-          echo "🔄 Cloning dev preview repository (${{ vars.DEV_REPO }})..."
-          git clone --depth=1 ${{ vars.DEV_REPO_URL }} target-repo
+          echo "🔄 Cloning dev preview repository (${{ vars.DEV_REPO || 'harvard-edge/cs249r_book_dev' }})..."
+          git clone --depth=1 ${{ vars.DEV_REPO_URL || 'git@github.com:harvard-edge/cs249r_book_dev.git' }} target-repo
 
           cd target-repo
 
-          echo "🧹 Cleaning ${{ vars.DEV_TINYTORCH_PATH }} directory..."
-          rm -rf ${{ vars.DEV_TINYTORCH_PATH }}
-          mkdir -p ${{ vars.DEV_TINYTORCH_PATH }}
+          echo "🧹 Cleaning ${{ vars.DEV_TINYTORCH_PATH || 'tinytorch' }} directory..."
+          rm -rf ${{ vars.DEV_TINYTORCH_PATH || 'tinytorch' }}
+          mkdir -p ${{ vars.DEV_TINYTORCH_PATH || 'tinytorch' }}
 
           echo "🚚 Copying TinyTorch site content..."
-          cp -r "${{ github.workspace }}/_build/." ${{ vars.DEV_TINYTORCH_PATH }}/
+          cp -r "${{ github.workspace }}/_build/." ${{ vars.DEV_TINYTORCH_PATH || 'tinytorch' }}/
 
           echo "🔍 Validating deployment content..."
-          if [ ! -f "${{ vars.DEV_TINYTORCH_PATH }}/index.html" ]; then
-            echo "❌ CRITICAL: ${{ vars.DEV_TINYTORCH_PATH }}/index.html is missing. Aborting deployment."
+          if [ ! -f "${{ vars.DEV_TINYTORCH_PATH || 'tinytorch' }}/index.html" ]; then
+            echo "❌ CRITICAL: ${{ vars.DEV_TINYTORCH_PATH || 'tinytorch' }}/index.html is missing. Aborting deployment."
             exit 1
           fi
 
-          echo "📦 Contents of ${{ vars.DEV_TINYTORCH_PATH }}/:"
-          ls -la ${{ vars.DEV_TINYTORCH_PATH }}/ | head -10
+          echo "📦 Contents of ${{ vars.DEV_TINYTORCH_PATH || 'tinytorch' }}/:"
+          ls -la ${{ vars.DEV_TINYTORCH_PATH || 'tinytorch' }}/ | head -10
 
           git add .
-          git commit -m "🔥 Deploy TinyTorch dev (Quarto) to /${{ vars.DEV_TINYTORCH_PATH }}/ from ${BUILT_SHA}" --allow-empty || echo "🟡 Nothing to commit"
+          git commit -m "🔥 Deploy TinyTorch dev (Quarto) to /${{ vars.DEV_TINYTORCH_PATH || 'tinytorch' }}/ from ${BUILT_SHA}" --allow-empty || echo "🟡 Nothing to commit"
 
           PUSHED=false
           for i in 1 2 3; do
@@ -293,4 +312,5 @@ jobs:
             exit 1
           fi
 
-          echo "✅ TinyTorch deployed to: https://harvard-edge.github.io/${{ vars.DEV_REPO }}/${{ vars.DEV_TINYTORCH_PATH }}/"
+          DEV_REPO_SLUG="${{ vars.DEV_REPO || 'harvard-edge/cs249r_book_dev' }}"
+          echo "✅ TinyTorch deployed to: https://harvard-edge.github.io/${DEV_REPO_SLUG##*/}/${{ vars.DEV_TINYTORCH_PATH || 'tinytorch' }}/"

@@ -1,31 +1,34 @@
 name: '🔧 Infra · ❤️ Health Check'
 
 # =============================================================================
-# ❤️ Health Check — Daily validation of Linux and Windows build containers
+# Infra — Daily Container Health Check
 # =============================================================================
 #
-# Pulls both container images from GHCR and runs a matrix of health tests
-# (Quarto, Python, R, TinyTeX, pandoc) to catch regressions before builds fail.
+# Pulls both the Linux and Windows Quarto build containers from GHCR and
+# validates that essential tools (Quarto, Python, R, LuaLaTeX, Ghostscript,
+# Inkscape) and `quarto check` work properly before book/site builds fail.
 #
 # Flow:
-#   1. PULL      — Authenticate and pull container images from GHCR
-#   2. TEST      — Run tool-presence and version checks inside each container
-#   3. VALIDATE  — Verify Quarto render pipeline works end-to-end
-#   4. REPORT    — Output per-platform pass/fail summary
+#   1. CHECK_CONTAINERS — Pull Linux & Windows GHCR images and verify tools + Quarto
+#   2. SUMMARY          — Print final container size & health summary
 #
 # Triggers:
-#   - schedule: Daily at 2am UTC
-#   - workflow_dispatch: Manual with platform and tag selection
-#   - workflow_call: Reusable by other workflows
+#   - schedule: daily at 02:00 UTC
+#   - workflow_dispatch: manual trigger (inputs: container_registry, container_tag, test_linux, test_windows)
+#   - workflow_call: reusable caller (inputs: container_registry, container_tag, test_linux, test_windows)
 #
-# Secrets:    GITHUB_TOKEN (automatic)
-# Vars:       BOOK_DOCKER
+# Writes to:
+#   - Artifact: linux-container-test-results and windows-container-test-results
+#
+# Requires:
+#   - Secrets: GITHUB_TOKEN only
+#   - Vars: none
+#   - Container: ubuntu-latest and windows-latest (tests GHCR quarto-linux and quarto-windows images)
 #
 # Related:
-#   - infra-container-linux.yml   — Builds the Linux container this tests
-#   - infra-container-windows.yml — Builds the Windows container this tests
-#   - infra-cleanup-caches.yml    — Weekly GHA cache cleanup
-#
+#   - infra-container-linux.yml   — Builds the Linux container tested here
+#   - infra-container-windows.yml — Builds the Windows container tested here
+#   - infra-cleanup-caches.yml    — Weekly GitHub Actions cache cleanup
 # =============================================================================
 
 on:
@@ -100,7 +103,9 @@ env:
   WINDOWS_IMAGE: ${{ inputs.container_registry || 'ghcr.io' }}/${{ github.repository }}/quarto-windows:${{ inputs.container_tag || 'latest' }}
 
 jobs:
-  # Matrix strategy for both container platforms
+  # ===========================================================================
+  # Stage 1: CHECK_CONTAINERS — Pull and test Linux & Windows GHCR images
+  # ===========================================================================
   container-health-check:
     name: '❤️ Check Containers'
     runs-on: ${{ matrix.os }}
@@ -804,7 +809,9 @@ jobs:
             ${{ matrix.platform == 'windows' && 'windows-quarto-check.ps1' || '' }}
           if-no-files-found: warn
 
-  # Final summary job
+  # ===========================================================================
+  # Stage 2: SUMMARY — Print final container size & health summary
+  # ===========================================================================
   final-summary:
     name: '📊 Summary'
     needs: container-health-check

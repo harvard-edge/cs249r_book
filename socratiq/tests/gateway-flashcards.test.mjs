@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createWorker,GROQ_URL} from '../cloudflare/worker.mjs';
-import {DuckAI} from '../src_shadow/js/libs/agents/duck-ai-cloudflare.js';
+import {DuckAI} from '../src/study/js/libs/agents/duck-ai-cloudflare.js';
 const origin='https://constructed-book.invalid';
 const provider={name:'groq',url:GROQ_URL,model:'openai/gpt-oss-20b',streaming:true};
 const env={ENABLED:'true',ALLOWED_ORIGINS:origin,GROQ_API_KEY:'constructed-key',AI_RATE_LIMITER:{limit:async()=>({success:true})}};

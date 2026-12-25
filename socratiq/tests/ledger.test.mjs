@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createLedger, parseLedger} from '../src_reader/progress/ledger.mjs';
+import {createLedger, parseLedger} from '../src/reader/progress/ledger.mjs';
 
 function fixture() {
   const data = new Map();

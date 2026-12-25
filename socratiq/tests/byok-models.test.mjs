@@ -1,7 +1,7 @@
 // Constructed transport responses and keys: no provider is contacted.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createExplanationRequest } from '../src_reader/transport.mjs';
+import { createExplanationRequest } from '../src/reader/transport.mjs';
 import {
   BYOK_PERSISTED_KEY,
   BYOK_PROVIDERS,
@@ -15,9 +15,9 @@ import {
   parseByokEvent,
   readActiveByokConfig,
   saveByokConfig,
-} from '../src_shared/byok-provider.js';
-import { CustomAPIAdapter } from '../src_shadow/js/libs/agents/custom-api-adapter.js';
-import { serviceName, tryMultipleProvidersSingle, tryMultipleProvidersStream } from '../src_shadow/js/libs/agents/cloudflareAgent.js';
+} from '../src/shared/byok-provider.js';
+import { CustomAPIAdapter } from '../src/study/js/libs/agents/custom-api-adapter.js';
+import { serviceName, tryMultipleProvidersSingle, tryMultipleProvidersStream } from '../src/study/js/libs/agents/cloudflareAgent.js';
 
 const KEY = 'constructed-key';
 const messages = [{ role: 'system', content: 'Policy' }, { role: 'user', content: 'Question' }];
@@ -63,7 +63,7 @@ test('each provider offers its current models', () => {
     anthropic: ['claude-sonnet-5-6', 'claude-haiku-5-5'],
     openai: ['gpt-6-luna'],
     groq: ['openai/gpt-oss-120b', 'openai/gpt-oss-20b'],
-    ollama: ['gemma3:270m'],
+    ollama: ['gemma3:4b', 'gemma3:1b', 'gemma3:270m'],
   });
   for (const spec of Object.values(BYOK_PROVIDERS)) assert.equal(spec.defaultModel, spec.presetModels[0]);
 });
@@ -82,6 +82,8 @@ test('reader requests give built-in models low effort and room to think', () => 
     ['openrouter', 'openai/gpt-6-luna', { max_tokens: 2048, reasoning_effort: 'none' }],
     ['groq', 'openai/gpt-oss-120b', { max_tokens: 2048 }],
     ['groq', 'openai/gpt-oss-20b', { max_tokens: 2048 }],
+    ['ollama', 'gemma3:4b', { max_tokens: 2048 }],
+    ['ollama', 'gemma3:1b', { max_tokens: 2048 }],
     ['ollama', 'gemma3:270m', { max_tokens: 2048 }],
   ];
   for (const [provider, model, fields] of expected) {
@@ -98,8 +100,8 @@ test('a model the reader typed keeps its earlier limit and gets no effort level'
 });
 
 test('Study Tools requests send no temperature to hosted providers', () => {
-  assert.deepEqual(studyBody('anthropic', 'claude-sonnet-5-6'), { model: 'claude-sonnet-5-6', max_tokens: 5096, output_config: { effort: 'low' }, stream: true });
-  assert.deepEqual(studyBody('anthropic', 'claude-haiku-4-5'), { model: 'claude-haiku-4-5', max_tokens: 1000, stream: true });
+  assert.deepEqual(studyBody('anthropic', 'claude-sonnet-5-6'), { model: 'claude-sonnet-5-6', max_tokens: 6144, output_config: { effort: 'low' }, stream: true });
+  assert.deepEqual(studyBody('anthropic', 'claude-haiku-4-5'), { model: 'claude-haiku-4-5', max_tokens: 2048, stream: true });
   assert.deepEqual(studyBody('google-gemini', 'gemini-3.5-flash-lite'), { model: 'gemini-3.5-flash-lite', reasoning_effort: 'minimal', stream: true });
   assert.deepEqual(studyBody('google-gemini', 'gemini-3.8-flash'), { model: 'gemini-3.8-flash', reasoning_effort: 'low', stream: true });
   assert.deepEqual(studyBody('openai', 'gpt-6-luna', false), { model: 'gpt-6-luna', reasoning_effort: 'none', stream: false });
@@ -123,15 +125,16 @@ test('a built-in name on a custom or local endpoint gets no effort level or extr
     return rest;
   };
   assert.deepEqual(body('openai', 'gpt-6-luna', 'https://constructed.invalid/v1/chat'), { model: 'gpt-6-luna', stream: true });
-  assert.deepEqual(body('anthropic', 'claude-sonnet-5-6', 'https://constructed.invalid/v1/messages'), { model: 'claude-sonnet-5-6', max_tokens: 1000, stream: true });
+  assert.deepEqual(body('anthropic', 'claude-sonnet-5-6', 'https://constructed.invalid/v1/messages'), { model: 'claude-sonnet-5-6', max_tokens: 2048, stream: true });
   assert.deepEqual(body('ollama', 'gpt-6-luna', 'http://localhost:11434/v1/chat/completions'), { model: 'gpt-6-luna', stream: true });
   assert.deepEqual(readerBody('ollama', 'gpt-6-luna'), { model: 'gpt-6-luna', stream: true, max_tokens: 2048 });
 });
 
 test('Ollama requests and answers follow the endpoint path', async () => {
-  const format = endpoint => CustomAPIAdapter._formatRequestForProvider(messages, { provider: 'ollama', model: 'gemma3:270m', endpoint });
+  const format = endpoint => CustomAPIAdapter._formatRequestForProvider(messages, { provider: 'ollama', model: 'gemma3:4b', endpoint });
   const native = format('http://localhost:11434/api/generate');
   assert.deepEqual([native.prompt, native.system, native.messages], ['Question', 'Policy', undefined]);
+  assert.deepEqual(native.options, { temperature: 0.2, num_predict: 2048, num_ctx: 16384 });
   const compatible = format('http://localhost:11434/v1/chat/completions');
   assert.deepEqual([compatible.prompt, compatible.messages], [undefined, messages]);
   const chat = [{ choices: [{ delta: { content: 'Local' } }] }, { choices: [{ delta: {}, finish_reason: 'stop' }] }];

@@ -1,11 +1,28 @@
 """Single source of truth helpers for contribution projects.
 
-Loads ``.github/scripts/contributors/projects.json`` and exposes both a
-small Python API and a CLI used by the GitHub Actions workflows.
+Purpose:
+    Load ``.github/scripts/contributors/projects.json`` and expose both a
+    small Python API (``projects()``, ``keys()``, ``dirs()``, ...) and a CLI
+    for workflows so adding, renaming, or reordering a project only edits
+    ``projects.json``.
 
-Edit ``projects.json`` (and only ``projects.json``) to add, rename, or
-reorder a project. Every consumer — generators, workflow env, trigger
-paths, commit lists, bot replies — reads from there.
+Called by:
+    - .github/workflows/all-contributors-add.yml (CLI)
+    - .github/workflows/all-contributors-auto-credit.yml (Python import via auto_credit.py)
+    - .github/workflows/update-contributors.yml (CLI)
+    - Sibling contributor scripts (``add_contributor.py``, ``auto_credit.py``,
+      ``generate_main_readme.py``, ``generate_readme_tables.py``)
+
+Inputs / Env:
+    - Positional CLI subcommand: ``keys`` | ``aliases`` | ``dirs-overrides`` |
+      ``extra-dirs`` | ``update-files`` | ``active-update-files`` | ``json``
+    - Reads ``.github/scripts/contributors/projects.json`` and checks Git
+      tracking via ``git ls-files`` for ``active-update-files``
+
+Outputs / Exit codes:
+    - Prints comma-separated strings, newline-separated paths, or JSON to stdout
+    - 0: Valid subcommand executed
+    - 2: Missing or unknown CLI subcommand
 
 CLI commands (used from workflows that don't import Python directly):
 
@@ -16,9 +33,6 @@ CLI commands (used from workflows that don't import Python directly):
     python3 projects.py update-files     # configured generated files
     python3 projects.py active-update-files
     python3 projects.py json             # pretty-printed config dump
-
-The Python API (``projects()``, ``keys()``, ``dirs()`` …) is what the
-generator scripts use directly via ``from projects import ...``.
 """
 
 from __future__ import annotations

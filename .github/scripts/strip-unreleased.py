@@ -1,11 +1,26 @@
 #!/usr/bin/env python3
 """Remove unreleased-volume blocks from site sources before a live build.
 
-Usage: strip-unreleased.py <file> [<file> ...]
+Purpose:
+    Strip ``unreleased:start`` .. ``unreleased:end`` sections on a fresh
+    checkout before ``quarto render`` so the live site never ships staging-only
+    pages, navigation entries, or landing cards. Dev previews skip this.
 
-A live publish workflow runs this on a fresh checkout, before `quarto render`,
-so the live site never builds pages, navigation entries, or landing cards for
-volumes that are still staging-only. Dev previews skip it and keep everything.
+Called by:
+    - .github/workflows/labs-publish-live.yml
+    - .github/workflows/instructors-publish-live.yml
+
+Inputs / Env:
+    - Positional CLI args: ``<file> [<file> ...]`` (YAML, Markdown, or Quarto
+      source files containing ``unreleased:start`` / ``unreleased:end`` markers)
+
+Outputs / Exit codes:
+    - Rewrites each specified file in-place with unreleased blocks removed
+    - 0: All files processed cleanly
+    - Non-zero (``sys.exit``): Missing CLI args, nested markers, or unbalanced
+      start/end markers
+
+Usage: strip-unreleased.py <file> [<file> ...]
 
 Mark a block with two lines, each containing the marker text in whatever
 comment syntax the file uses:

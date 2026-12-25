@@ -1,37 +1,35 @@
 name: '🔧 Infra · 🔗 Link Check'
 
 # =============================================================================
-# 🔗 Link Check — Reusable Lychee scan for any subsite (Tier 2)
+# Infra — Reusable Lychee Link Check (Tier 2)
 # =============================================================================
 #
-# Backstops the Tier 1 pre-commit internal-link checker
-# (shared/scripts/check-internal-links.py) by chasing EXTERNAL reachability
-# and any internal links pre-commit can't resolve (e.g. paths that depend on
-# the rendered site root).
-#
-# Inputs:
-#   path_pattern       File glob to scan (default: book qmd content).
-#   max_concurrency    Lychee concurrency cap.
-#   lycheeignore_path  Per-site exclusion file (default: books/config/.lycheeignore).
-#                      Pass the path to <site>/.lycheeignore for site-scoped CI.
-#   fail_on_broken     If true, fail the job on any broken link. Default false
-#                      preserves the legacy "report only" behavior so older
-#                      callers don't suddenly start blocking.
-#   accept_status      Comma-separated list of HTTP statuses to accept as OK
-#                      (e.g. "200,403,429"). Default "200,403".
-#   schemes            Comma-separated URL schemes to check (e.g. "https,http").
-#                      Default "" checks every scheme, including file:// paths.
+# Backstops the Tier 1 pre-commit internal-link checker by verifying external
+# URL reachability and site-root paths across any subsite via Lychee. Keeps
+# brace expansion, scheme filtering, and report parsing in one reusable place.
 #
 # Flow:
-#   1. CHECKOUT — Pull repository content
-#   2. SCAN     — Run Lychee link checker against the pattern
-#   3. SUMMARY  — Report status; fail if fail_on_broken=true and links are bad
+#   1. CHECK_LINKS — Resolve ignore/pattern/scheme inputs, run Lychee, and
+#                    parse broken links (failing only when fail_on_broken=true)
 #
 # Triggers:
-#   - workflow_call: invoked from every <site>-validate-dev.yml (Tier 2)
-#   - workflow_call: invoked nightly by infra-link-rot-nightly.yml (Tier 3)
-#   - workflow_dispatch: manual one-off
+#   - workflow_call: invoked by site validate-dev workflows and nightly sweep
+#                    (inputs: path_pattern, max_concurrency, lycheeignore_path,
+#                    fail_on_broken, accept_status, schemes; outputs: check-status,
+#                    broken-links-count, broken-links-sample)
+#   - workflow_dispatch: manual one-off check with the same inputs
 #
+# Writes to:
+#   - None (read-only check; writes job step summary only)
+#
+# Requires:
+#   - Secrets: GITHUB_TOKEN only (fork-PR safe)
+#   - Vars: none
+#   - Container: ubuntu-latest
+#
+# Related:
+#   - infra-link-rot-nightly.yml — Nightly multi-site caller (Tier 3)
+#   - shared/scripts/check-internal-links.py — Tier 1 pre-commit internal check
 # =============================================================================
 
 on:
@@ -132,6 +130,7 @@ jobs:
         with:
           persist-credentials: false
 
+    # --- Phase: Resolve inputs (ignore file, globs, URL schemes) ---
       - name: 🔎 Resolve ignore file
         id: resolve-ignore
         run: |
@@ -182,6 +181,7 @@ jobs:
           echo "scheme_args=$args" >> "$GITHUB_OUTPUT"
           echo "Scheme filter: ${args:-<all schemes>}"
 
+    # --- Phase: Run Lychee link checker ---
       - name: 🔗 Check Links
         id: lychee
         uses: lycheeverse/lychee-action@8646ba30535128ac92d33dfc9133794bfdd9b411 # v2.8.0
@@ -202,6 +202,7 @@ jobs:
         # the job when fail_on_broken is true.
         continue-on-error: true
 
+    # --- Phase: Parse report and publish summary ---
       - name: 📊 Link Check Summary
         id: link-summary
         if: always()

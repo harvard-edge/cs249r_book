@@ -4,27 +4,31 @@ name: '🧮 MLSYSIM · 👁️ Preview (Dev)'
 # MLSYSIM — Dev Preview Deploy
 # =============================================================================
 #
-# Builds the MLSYSIM simulation engine docs site (Quarto) with the research
-# paper PDF and deploys to the dev preview site via SSH.
+# Runs mlsysim-validate-dev.yml and mlsysim-build-pdfs.yml in parallel, then
+# renders the MLSYSIM Quarto docs site, injects the paper and tutorial slide
+# PDFs, rewrites dev URLs/banner, and deploys to the dev preview repo via SSH.
 #
 # Flow:
-#   1. BUILD_PDF    — Compile research paper PDF (reusable workflow)
-#   2. BUILD_SITE   — Quarto render + inject PDF into docs
-#   3. DEPLOY       — Push to dev preview repo via SSH
+#   1. VALIDATE         — Run mlsysim-validate-dev.yml inline to gate deploy
+#   2. BUILD_PDF        — Build paper + tutorial slide PDFs via mlsysim-build-pdfs.yml (parallel)
+#   3. BUILD_AND_DEPLOY — Inject PDFs, render Quarto docs, rewrite dev URLs/banner, push via SSH
 #
 # Triggers:
-#   - push: dev branch, mlsysim/** paths
-#   - workflow_dispatch: manual
+#   - push (dev): changes under mlsysim/**, shared/{styles,config,release}/**, or workflow files
+#   - workflow_dispatch: manual trigger
 #
-# Deploys to: harvard-edge.github.io/{DEV_REPO}/{DEV_MLSYSIM_PATH}/
-# Secrets:    SSH_DEPLOY_KEY
-# Vars:       MLSYSIM_DOCS, BOOK_TOOLS, DEV_REPO, DEV_REPO_URL, DEV_MLSYSIM_PATH
+# Writes to:
+#   - Dev preview repo via SSH (DEV_MLSYSIM_PATH on main branch)
+#
+# Requires:
+#   - Secrets: SSH_DEPLOY_KEY
+#   - Vars: DEV_MLSYSIM_PATH, DEV_REPO, DEV_REPO_URL, PYTHON_VERSION
+#   - Container: ubuntu-latest
 #
 # Related:
-#   - mlsysim-validate-dev.yml — Tests + build validation
+#   - mlsysim-validate-dev.yml — Gates dev deploy (Stage 1)
+#   - mlsysim-build-pdfs.yml   — Builds MLSYSIM-Paper and MLSYSIM-Slides (Stage 2)
 #   - mlsysim-publish-live.yml — Production deploy to mlsysbook.ai/mlsysim/
-#   - mlsysim-build-pdfs.yml   — Reusable PDF build
-#
 # =============================================================================
 
 on:
@@ -48,6 +52,9 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # ===========================================================================
+  # Stage 1: VALIDATE — Gate deploy on mlsysim-validate-dev.yml passing
+  # ===========================================================================
   # Run the full validate-dev workflow inline. Deploy depends on it so
   # Preview can never deploy on a SHA where validate failed (the bug
   # this gating closes is the screenshot pattern of "Preview ✅ but
@@ -57,6 +64,9 @@ jobs:
     name: '✅ Validate (Dev)'
     uses: ./.github/workflows/mlsysim-validate-dev.yml
 
+  # ===========================================================================
+  # Stage 2: BUILD_PDF — Compile paper & tutorial slide PDFs (parallel)
+  # ===========================================================================
   # Build PDF first (reusable workflow)
   build-pdf:
     name: '📄 Build PDF'
@@ -64,6 +74,9 @@ jobs:
     with:
       ref: ${{ github.ref }}
 
+  # ===========================================================================
+  # Stage 3: BUILD_AND_DEPLOY — Inject PDFs, render docs, push to dev preview
+  # ===========================================================================
   build-and-deploy:
     name: '🧮 Build & Deploy MLSYSIM (Dev)'
     runs-on: ubuntu-latest
@@ -159,30 +172,30 @@ jobs:
           git config --global user.email "actions@github.com"
           git config --global user.name "GitHub Actions"
 
-          echo "🔄 Cloning dev preview repository (${{ vars.DEV_REPO }})..."
-          git clone --depth=1 ${{ vars.DEV_REPO_URL }} target-repo
+          echo "🔄 Cloning dev preview repository (${{ vars.DEV_REPO || 'harvard-edge/cs249r_book_dev' }})..."
+          git clone --depth=1 ${{ vars.DEV_REPO_URL || 'git@github.com:harvard-edge/cs249r_book_dev.git' }} target-repo
 
           cd target-repo
 
-          echo "🧹 Cleaning ${{ vars.DEV_MLSYSIM_PATH }} directory..."
-          rm -rf ${{ vars.DEV_MLSYSIM_PATH }}
-          mkdir -p ${{ vars.DEV_MLSYSIM_PATH }}
+          echo "🧹 Cleaning ${{ vars.DEV_MLSYSIM_PATH || 'mlsysim' }} directory..."
+          rm -rf ${{ vars.DEV_MLSYSIM_PATH || 'mlsysim' }}
+          mkdir -p ${{ vars.DEV_MLSYSIM_PATH || 'mlsysim' }}
 
           echo "🚚 Copying MLSYSIM site content..."
-          cp -r "${{ github.workspace }}/mlsysim/docs/_build/." ${{ vars.DEV_MLSYSIM_PATH }}/
+          cp -r "${{ github.workspace }}/mlsysim/docs/_build/." ${{ vars.DEV_MLSYSIM_PATH || 'mlsysim' }}/
 
           echo "🔍 Validating deployment content..."
-          if [ ! -f "${{ vars.DEV_MLSYSIM_PATH }}/index.html" ]; then
-            echo "❌ CRITICAL: ${{ vars.DEV_MLSYSIM_PATH }}/index.html is missing. Aborting deployment."
+          if [ ! -f "${{ vars.DEV_MLSYSIM_PATH || 'mlsysim' }}/index.html" ]; then
+            echo "❌ CRITICAL: ${{ vars.DEV_MLSYSIM_PATH || 'mlsysim' }}/index.html is missing. Aborting deployment."
             exit 1
           fi
 
-          echo "🧮 Contents of ${{ vars.DEV_MLSYSIM_PATH }}/:"
-          ls -la ${{ vars.DEV_MLSYSIM_PATH }}/ | head -10
+          echo "🧮 Contents of ${{ vars.DEV_MLSYSIM_PATH || 'mlsysim' }}/:"
+          ls -la ${{ vars.DEV_MLSYSIM_PATH || 'mlsysim' }}/ | head -10
 
           echo "🧮 Committing and pushing changes..."
           git add .
-          git commit -m "🧮 Deploy MLSYSIM dev to /${{ vars.DEV_MLSYSIM_PATH }}/ from ${{ github.sha }}" --allow-empty || echo "🟡 Nothing to commit"
+          git commit -m "🧮 Deploy MLSYSIM dev to /${{ vars.DEV_MLSYSIM_PATH || 'mlsysim' }}/ from ${{ github.sha }}" --allow-empty || echo "🟡 Nothing to commit"
 
           # Retry push with rebase to handle concurrent deploys
           PUSHED=false
@@ -200,4 +213,5 @@ jobs:
             exit 1
           fi
 
-          echo "✅ MLSYSIM deployed to: https://harvard-edge.github.io/${{ vars.DEV_REPO }}/${{ vars.DEV_MLSYSIM_PATH }}/"
+          DEV_REPO_SLUG="${{ vars.DEV_REPO || 'harvard-edge/cs249r_book_dev' }}"
+          echo "✅ MLSYSIM deployed to: https://harvard-edge.github.io/${DEV_REPO_SLUG##*/}/${{ vars.DEV_MLSYSIM_PATH || 'mlsysim' }}/"

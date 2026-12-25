@@ -1,27 +1,35 @@
 name: '🎓 Instructors · 🚀 Publish (Live)'
 
 # =============================================================================
-# Instructor Hub — Production Deploy
+# Instructors — Production Live Deploy
 # =============================================================================
 #
-# Builds the instructor-facing Quarto site (the Instructor Hub) and deploys
-# to the live production site on GitHub Pages.
+# Publishes the Instructor Hub (Volumes I-II; Volumes III-IV are stripped as
+# staging-only) to mlsysbook.ai/instructors/ on gh-pages after verifying
+# dev validation is green, emitting a Tier B release manifest and draft release.
 #
 # Flow:
-#   1. BUILD_SITE  — Quarto render
-#   2. VALIDATE    — Check index.html exists + page count
-#   3. DEPLOY      — Push to gh-pages/instructors/
+#   1. GUARD            — Check instructors-validate-dev.yml is green via infra-publish-guard.yml
+#   2. PREPARE          — Compute release version and tag via _release-prepare.yml (parallel with guard)
+#   3. BUILD_AND_DEPLOY — Strip unreleased volumes, render Quarto site, emit manifest, and deploy to gh-pages
+#   4. CREATE_TAG       — Push instructors-v* Git tag and draft GitHub Release (skipped if site_only=true)
 #
 # Triggers:
-#   - workflow_dispatch: manual only
+#   - workflow_dispatch: manual only (inputs: description, site_only, release_type, explicit_version, confirm=='PUBLISH')
+#   - workflow_call: reusable caller (same inputs)
 #
-# Deploys to: mlsysbook.ai/instructors/
-# Secrets:    GITHUB_TOKEN
+# Writes to:
+#   - gh-pages branch (instructors/ subtree), Git tag (instructors-v*), and draft GitHub Release
+#
+# Requires:
+#   - Secrets: GITHUB_TOKEN only
+#   - Vars: DEV_INSTRUCTORS_PATH, PRODUCTION_DOMAIN, PYTHON_VERSION
+#   - Container: ubuntu-latest
 #
 # Related:
+#   - instructors-validate-dev.yml — Gates publish via infra-publish-guard.yml
 #   - instructors-preview-dev.yml  — Dev preview deploy
-#   - instructors-validate-dev.yml — Content & build validation
-#
+#   - _release-prepare.yml         — Shared release version calculation
 # =============================================================================
 
 on:
@@ -83,6 +91,9 @@ permissions:
 # only. The guard runs without holding the lock.
 
 jobs:
+  # ===========================================================================
+  # Stage 1: GUARD — Verify latest instructors-validate-dev run on dev is green
+  # ===========================================================================
   # Block publish unless the latest dev validate run for this site is green.
   # See .github/workflows/infra-publish-guard.yml for guard semantics.
   guard:
@@ -92,6 +103,9 @@ jobs:
     with:
       validate_workflow: instructors-validate-dev.yml
 
+  # ===========================================================================
+  # Stage 2: PREPARE — Compute Tier B release version and tag
+  # ===========================================================================
   prepare:
     name: '🏷️ Prepare release'
     uses: ./.github/workflows/_release-prepare.yml
@@ -105,12 +119,18 @@ jobs:
       confirm: ${{ inputs.confirm }}
       site_only: ${{ inputs.site_only }}
 
+  # ===========================================================================
+  # Stage 3: BUILD_AND_DEPLOY — Strip Vol III-IV, render site, deploy gh-pages
+  # ===========================================================================
   build-and-deploy:
     name: '🔧 Build & Deploy Instructors'
     needs: [guard, prepare]
     if: inputs.confirm == 'PUBLISH'
     runs-on: ubuntu-latest
     timeout-minutes: 20  # longest successful run 2.1 min over 13 runs (measured 2026-12-05)
+    environment:
+      name: production
+      url: ${{ vars.PRODUCTION_DOMAIN || 'https://mlsysbook.ai' }}/${{ vars.DEV_INSTRUCTORS_PATH || 'instructors' }}/
     concurrency:
       group: gh-pages-deploy
       cancel-in-progress: false
@@ -180,9 +200,12 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          bash .github/scripts/deploy-pages-subtree.sh instructors instructors/_build \
+          bash .github/scripts/deploy-pages-subtree.sh "${{ vars.DEV_INSTRUCTORS_PATH || 'instructors' }}" instructors/_build \
             '🎓 Deploy Instructors ${{ needs.prepare.outputs.new_tag }} - ${{ github.sha }}'
 
+  # ===========================================================================
+  # Stage 4: CREATE_TAG — Push release tag and create draft GitHub Release
+  # ===========================================================================
   create-tag:
     name: '🏷️ Create Tag & Release'
     needs: [build-and-deploy, prepare]

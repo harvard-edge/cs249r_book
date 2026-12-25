@@ -1,8 +1,8 @@
 // Constructed transport responses: no external requests or model quality claims.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {callCloudflareWithLegacyFormat, callProviderStream, tryMultipleProvidersStream, tryMultipleProvidersSingle} from '../src_shadow/js/libs/agents/cloudflareAgent.js';
-import {CustomAPIAdapter} from '../src_shadow/js/libs/agents/custom-api-adapter.js';
+import {callCloudflareWithLegacyFormat, callProviderStream, tryMultipleProvidersStream, tryMultipleProvidersSingle} from '../src/study/js/libs/agents/cloudflareAgent.js';
+import {CustomAPIAdapter} from '../src/study/js/libs/agents/custom-api-adapter.js';
 const collect = async generator => {let result = ''; for await (const chunk of generator) result += chunk; return result;};
 const frame = text => `data: ${JSON.stringify({choices:[{delta:{content:text}}]})}\n`;
 const originalFetch = globalThis.fetch;
@@ -71,7 +71,7 @@ test('custom API nonstream failure never forwards the prompt to the hosted servi
 
 test('DuckAI custom-service answer and flashcard failures do not use a hosted fallback', async () => {
   settings({customAPI:{enabled:true,endpoint:'http://127.0.0.1:11434/api/generate',provider:'ollama'}});
-  const {DuckAI} = await import('../src_shadow/js/libs/agents/duck-ai-cloudflare.js');
+  const {DuckAI} = await import('../src/study/js/libs/agents/duck-ai-cloudflare.js');
   for (const method of ['generateAnswer','generateFlashcards']) {
     const called = [];
     globalThis.fetch = async url => {called.push(url); return new Response('Constructed failure',{status:503});};
@@ -170,7 +170,7 @@ test('session-only custom key reaches Authorization without needing a persisted 
   await collect(tryMultipleProvidersStream({prompt:'Constructed task'}));
   assert.equal(authorization, 'Bearer constructed-session-key');
   assert.equal(JSON.parse(saved).customAPI.apiKey, '');
-  const {DuckAI} = await import('../src_shadow/js/libs/agents/duck-ai-cloudflare.js');
+  const {DuckAI} = await import('../src/study/js/libs/agents/duck-ai-cloudflare.js');
   assert.equal(new DuckAI().getCurrentSettings().customAPI.apiKey, 'constructed-session-key');
 });
 
@@ -183,7 +183,7 @@ test('stale opted-out stored keys are ignored and session disable wins over stor
 });
 
 test('completed flashcards collect all split JSON tokens before returning cards', async () => {
-  const {DuckAI} = await import('../src_shadow/js/libs/agents/duck-ai-cloudflare.js');
+  const {DuckAI} = await import('../src/study/js/libs/agents/duck-ai-cloudflare.js');
   const cards = [{question:'Constructed question',answer:'Constructed answer'}];
   const content = JSON.stringify(cards);
   let request;
@@ -261,4 +261,43 @@ test('a connection that breaks after some text marks the answer as incomplete', 
     // Without any text there is nothing to keep, so Study tools show passages of the page.
     assert.deepEqual(await answer(''), {seen: '', incomplete: false});
   }
+});
+
+test('shared Study requests apply task-specific temperatures, honor explicit 0, send reasoning_effort low, and never cut off LEARNER QUESTION', async () => {
+  settings({});
+  const captured = [];
+  globalThis.fetch = async (_url, options) => {
+    const body = JSON.parse(options.body);
+    captured.push(body);
+    if (body.stream) {
+      return new Response(frame('Constructed reply') + 'data: [DONE]\n', { headers: { 'content-type': 'text/event-stream' } });
+    }
+    return Response.json({ choices: [{ message: { content: JSON.stringify([{ question: 'Q1', answers: [{ text: 'A', correct: true }] }]) }, finish_reason: 'stop' }] });
+  };
+
+  // 1. Default Study chat request -> temperature 0.4, reasoning_effort 'low', no top_p
+  await collect(tryMultipleProvidersStream({ prompt: 'Explain latency.' }));
+  assert.equal(captured[0].temperature, 0.4);
+  assert.equal(captured[0].reasoning_effort, 'low');
+  assert.equal(captured[0].top_p, undefined);
+
+  // 2. Explicit temperature 0 and top_p 0 are preserved (no falsy `||` override)
+  await collect(tryMultipleProvidersStream({ prompt: 'Deterministic check.', temperature: 0, top_p: 0 }));
+  assert.equal(captured[1].temperature, 0);
+  assert.equal(captured[1].top_p, 0);
+
+  // 3. Quiz JSON generation defaults to structured temperature 0.2
+  await callCloudflareWithLegacyFormat({ prompt: 'Generate quiz.', quote: 'Throughput is rate.' }, 'groq');
+  assert.equal(captured[2].temperature, 0.2);
+  assert.equal(captured[2].reasoning_effort, 'low');
+
+  // 4. Oversized BACKGROUND_KNOWLEDGE (>18k chars) trims context while preserving LEARNER QUESTION intact
+  const oversizedTurn = `BACKGROUND_KNOWLEDGE:\n${'passage '.repeat(3000)}\n\nLEARNER QUESTION:\nWhy does tail latency spike near saturation?`;
+  await collect(tryMultipleProvidersStream({
+    prompt: oversizedTurn,
+    messages: [{ role: 'system', content: 'Trusted policy.' }, { role: 'user', content: oversizedTurn }],
+  }));
+  const lastUserMsg = captured[3].messages.at(-1).content;
+  assert.ok(lastUserMsg.length <= 18000, `bounded user message (${lastUserMsg.length} chars)`);
+  assert.match(lastUserMsg, /LEARNER QUESTION:\nWhy does tail latency spike near saturation\?$/);
 });

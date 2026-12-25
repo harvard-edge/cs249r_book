@@ -12,11 +12,11 @@ const root = fileURLToPath(new URL('.', import.meta.url));
 
 export default defineConfig({
   define: {'import.meta.env.SOCRATIQ_STUDY_VERSION': JSON.stringify(version)},
-  root: 'src_shadow',
+  root: resolve(root, 'src/study'),
   
   // Production build configuration
   build: {
-    outDir: '../dist_vite',
+    outDir: resolve(root, 'dist_vite'),
     emptyOutDir: true,
     target: 'esnext',
     assetsInlineLimit: 100000000,
@@ -24,7 +24,7 @@ export default defineConfig({
     cssCodeSplit: false,
     rollupOptions: {
       input: {
-        main: resolve(root, 'src_shadow/js/index.js'),
+        main: resolve(root, 'src/study/js/index.js'),
       },
       output: {
         entryFileNames: 'bundle.js',
@@ -61,7 +61,7 @@ export default defineConfig({
   // Resolve aliases
   resolve: {
     alias: {
-      '@': resolve(root, './src_shadow'),
+      '@': resolve(root, './src/study'),
     },
   },
   

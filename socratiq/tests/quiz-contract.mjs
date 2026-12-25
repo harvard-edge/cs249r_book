@@ -12,7 +12,7 @@ import {after, before, test} from 'node:test';
 import {fileURLToPath} from 'node:url';
 import {chromium} from '@playwright/test';
 import {parse, stringify} from 'yaml';
-import {catalog, volumes} from '../src_reader/progress/catalog.mjs';
+import {catalog, volumes} from '../src/reader/progress/catalog.mjs';
 
 const books = fileURLToPath(new URL('../../books/', import.meta.url));
 const site = 'https://quiz-contract.test';

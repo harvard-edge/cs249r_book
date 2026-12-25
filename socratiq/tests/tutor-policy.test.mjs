@@ -7,8 +7,8 @@ import {
   TUTOR_MODES, MODE_QUESTIONS, MODE_WORD_LIMITS, LEVEL_GUIDANCE, NOTES_MARKER, HINT_LADDER_ATTEMPTS,
   buildTutorSystemPrompt, normalizeMode, splitTutorReply, normalizeCheckKey, normalizeVerdict,
   normalizeConfidence, findKeyTermLeaks, modeHasNotes, redactKeyTermLeaks, NEUTRAL_HINT, verifyCorrectVerdict, UNCONFIRMED_FEEDBACK, scrubKeyEchoes, HELP_WITHHELD,
-} from '../src_shared/tutor-policy.mjs';
-import { createExplanationRequest } from '../src_reader/transport.mjs';
+} from '../src/shared/tutor-policy.mjs';
+import { createExplanationRequest } from '../src/reader/transport.mjs';
 
 const MODE_MARKERS = {
   explain: 'Mode: first explanation.',

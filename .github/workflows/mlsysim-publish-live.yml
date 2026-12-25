@@ -1,29 +1,38 @@
 name: '🧮 MLSYSIM · 🚀 Publish (Live)'
 
 # =============================================================================
-# MLSYSIM — Production Deploy
+# MLSYSIM — Production Live Deploy
 # =============================================================================
 #
-# Builds the MLSYSIM simulation engine docs site (Quarto) with the research
-# paper PDF and deploys to the live production site on GitHub Pages.
+# Publishes the MLSYSIM Quarto documentation site (with injected paper and
+# tutorial slide PDFs) to mlsysbook.ai/mlsysim/ on gh-pages after verifying
+# dev validation is green, emitting a Tier A release manifest and draft release.
 #
 # Flow:
-#   1. BUILD_PDF    — Compile research paper PDF (reusable workflow)
-#   2. BUILD_SITE   — Quarto render + inject PDF into docs
-#   3. DEPLOY       — Push to gh-pages branch
+#   1. GUARD            — Check mlsysim-validate-dev.yml is green via infra-publish-guard.yml
+#   2. PREPARE          — Compute Tier A release version and tag via _release-prepare.yml
+#   3. BUILD_PDF        — Build paper + tutorial slide PDFs via mlsysim-build-pdfs.yml
+#   4. BUILD_AND_DEPLOY — Inject PDFs, render Quarto docs, emit manifest, deploy to gh-pages
+#   5. CREATE_TAG       — Push mlsysim-v* Git tag and draft GitHub Release (unless site_only=true)
 #
 # Triggers:
-#   - workflow_dispatch: manual only
+#   - workflow_dispatch: manual trigger (inputs: description, site_only, release_type, explicit_version, confirm=='PUBLISH')
+#   - workflow_call: reusable caller (same inputs; also dispatched by mlsysim-pypi-publish.yml with site_only=true)
 #
-# Deploys to: mlsysbook.ai/mlsysim/
-# Secrets:    GITHUB_TOKEN
-# Vars:       MLSYSIM_DOCS, DEV_MLSYSIM_PATH
+# Writes to:
+#   - gh-pages branch (DEV_MLSYSIM_PATH directory), Git tag (mlsysim-v*), and draft GitHub Release
+#
+# Requires:
+#   - Secrets: GITHUB_TOKEN only
+#   - Vars: DEV_MLSYSIM_PATH, PRODUCTION_DOMAIN, PYTHON_VERSION
+#   - Container: ubuntu-latest
 #
 # Related:
+#   - mlsysim-validate-dev.yml — Gates publish via infra-publish-guard.yml
 #   - mlsysim-preview-dev.yml  — Dev preview deploy
-#   - mlsysim-validate-dev.yml — Test & build validation
-#   - mlsysim-build-pdfs.yml   — Reusable PDF build
-#
+#   - mlsysim-build-pdfs.yml   — Reusable PDF build invoked in Stage 3
+#   - mlsysim-pypi-publish.yml — Dispatches this workflow (site_only=true) after PyPI release
+#   - _release-prepare.yml     — Shared release version calculation
 # =============================================================================
 
 on:
@@ -85,6 +94,9 @@ permissions:
 # only. The guard and PDF build run without holding the lock.
 
 jobs:
+  # ===========================================================================
+  # Stage 1: GUARD — Verify latest mlsysim-validate-dev run on dev is green
+  # ===========================================================================
   # Block publish unless the latest dev validate run for this site is green.
   # See .github/workflows/infra-publish-guard.yml for guard semantics.
   guard:
@@ -94,6 +106,9 @@ jobs:
     with:
       validate_workflow: mlsysim-validate-dev.yml
 
+  # ===========================================================================
+  # Stage 2: PREPARE — Compute Tier A release version and tag
+  # ===========================================================================
   # Compute new release_id from previous mlsysim-v* tag + release_type.
   # The PyPI publish flow (mlsysim-pypi-publish.yml, tag-triggered) and
   # the paper LaTeX build are intentionally NOT touched: PyPI's version
@@ -115,6 +130,9 @@ jobs:
       confirm: ${{ inputs.confirm }}
       site_only: ${{ inputs.site_only }}
 
+  # ===========================================================================
+  # Stage 3: BUILD_PDF — Compile paper & tutorial slide PDFs
+  # ===========================================================================
   # Build PDF first (reusable workflow)
   build-pdf:
     name: '📄 Build PDF'
@@ -122,10 +140,16 @@ jobs:
     if: inputs.confirm == 'PUBLISH'
     uses: ./.github/workflows/mlsysim-build-pdfs.yml
 
+  # ===========================================================================
+  # Stage 4: BUILD_AND_DEPLOY — Inject PDFs, render docs, deploy to gh-pages
+  # ===========================================================================
   build-and-deploy:
     name: '🧮 Build & Deploy MLSYSIM'
     runs-on: ubuntu-latest
     timeout-minutes: 30  # longest successful run 14.6 min over 14 runs (measured 2026-12-05)
+    environment:
+      name: production
+      url: ${{ vars.PRODUCTION_DOMAIN || 'https://mlsysbook.ai' }}/${{ vars.DEV_MLSYSIM_PATH || 'mlsysim' }}/
     needs: [guard, prepare, build-pdf]
     if: inputs.confirm == 'PUBLISH'
     concurrency:
@@ -219,11 +243,14 @@ jobs:
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
           publish_dir: ./mlsysim/docs/_build
-          destination_dir: ${{ vars.DEV_MLSYSIM_PATH }}
+          destination_dir: ${{ vars.DEV_MLSYSIM_PATH || 'mlsysim' }}
           publish_branch: gh-pages
           keep_files: true
           commit_message: '🧮 Deploy MLSYSIM ${{ needs.prepare.outputs.new_tag }} - ${{ github.sha }}'
 
+  # ===========================================================================
+  # Stage 5: CREATE_TAG — Push release tag and create draft GitHub Release
+  # ===========================================================================
   # Tag the release and create a draft GitHub Release. Skipped on
   # site-only redeploys.
   create-tag:

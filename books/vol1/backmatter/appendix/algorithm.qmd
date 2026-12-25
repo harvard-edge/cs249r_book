@@ -1,6 +1,6 @@
 ---
 engine: jupyter
-notation-local: [\AsymptoticTightBound, \AttentionScoreEntry, \AttentionScoreSummand, \AttentionScoreTile, \AttentionWeightEntry, \BatchAxisLabel, \BroadcastColumnElement, \BroadcastColumnTensor, \BroadcastRowElement, \BroadcastRowTensor, \ChinchillaIrreducibleLoss, \ComposedFunctionInput, \ComposedFunctionOutput, \ComputationalGraph, \ComputeBudgetConstraint, \ComputeConstrainedLagrangian, \ComputeConstraintMultiplier, \CurrentNodeIndex, \DataScaleCoefficient, \ElementaryOperationCount, \FirstInputNodePrimal, \GemmLeftOperandEntry, \GemmOutputEntry, \GemmRightOperandEntry, \GraphEdgeSet, \GraphNodeIndex, \GraphNodeSet, \HeadAxisLabel, \HeadDimensionAxisLabel, \InnerLayerFunction, \InnerProductLeftComponent, \InnerProductLeftVector, \InnerProductRightComponent, \InnerProductRightVector, \InputNodePrimal, \InputVariableIndex, \KeyAxisLabel, \KvTileCount, \KvTileIndex, \KvTileSize, \LastFunctionInputComponent, \LogisticProbability, \LogitVector, \MergedAttentionOutput, \MergedSoftmaxMaximum, \MergedSoftmaxNormalizer, \NormalizingClassIndex, \OutputNodeAdjoint, \OutputNodePrimal, \ParameterScaleCoefficient, \ParameterScalingExponent, \ParentNodeIndex, \PrimitiveOperation, \QueryAxisLabel, \QueryBlockCount, \QueryBlockIndex, \QueryBlockSize, \ReducibleLoss, \ReverseModeWorkConstant, \ScalarGraphFunction, \SoftmaxVectorLength, \SparseMatrixEntryCount, \SramCapacity, \VectorAngle]
+notation-local: [\AsymptoticTightBound, \AttentionScoreEntry, \AttentionScoreSummand, \AttentionScoreTile, \AttentionWeightEntry, \AttentionWeightMatrix, \BatchAxisLabel, \BroadcastColumnElement, \BroadcastColumnTensor, \BroadcastRowElement, \BroadcastRowTensor, \ChinchillaIrreducibleLoss, \ClassIndex, \ComposedFunctionInput, \ComposedFunctionOutput, \ComputationalGraph, \ComputeBudgetConstraint, \ComputeConstrainedLagrangian, \ComputeConstraintMultiplier, \CurrentNodeIndex, \DataScaleCoefficient, \DataScalingExponent, \ElementaryOperationCount, \FirstInputNodePrimal, \FunctionInputDimension, \FunctionInputElement, \FunctionInputVector, \GemmLeftOperandEntry, \GemmOutputEntry, \GemmRightOperandEntry, \GraphEdgeSet, \GraphNodeIndex, \GraphNodeSet, \HeadAxisLabel, \HeadDimensionAxisLabel, \InnerLayerFunction, \InnerProductLeftComponent, \InnerProductLeftVector, \InnerProductRightComponent, \InnerProductRightVector, \InputNodePrimal, \InputVariableIndex, \KernelSize, \KeyAxisLabel, \KvTileCount, \KvTileIndex, \KvTileSize, \LastFunctionInputComponent, \LayerFunction, \LogisticProbability, \LogitVector, \MergedAttentionOutput, \MergedSoftmaxMaximum, \MergedSoftmaxNormalizer, \NormalizingClassIndex, \OutputLogit, \OutputNodeAdjoint, \OutputNodePrimal, \ParameterScaleCoefficient, \ParameterScalingExponent, \ParentNodeIndex, \PrimitiveOperation, \QueryAxisLabel, \QueryBlockCount, \QueryBlockIndex, \QueryBlockSize, \ReducibleLoss, \ReverseModeWorkConstant, \ScalarGraphFunction, \SoftmaxInputScore, \SoftmaxInputVector, \SoftmaxNormalizer, \SoftmaxRowMaximum, \SoftmaxVectorLength, \SparseMatrixEntryCount, \SquareGemmDimension, \SramCapacity, \TensorElementCount, \VectorAngle]
 format:
   html:
     number-sections: false
@@ -443,7 +443,7 @@ To see how these four components interact on a single accelerator, consider a co
 # │ How:     Scalar arithmetic from pint constants.
 # │
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import fmt_int, fmt, fmt_ratio, check, sci_latex, fmt_math, fmt_display_math, fmt_percent, fmt_memory, fmt_memory_capacity, fmt_word
+from mlsysim.fmt import fmt, check, sci_latex, fmt_math, fmt_display_math, fmt_memory, fmt_memory_capacity
 from mlsysim.core.units import GiB, GB, PRECISION_MAP
 from mlsysim.physics import calc_activation_memory, KORTHIKANTI_PER_TOKEN_BYTES
 
@@ -451,16 +451,16 @@ class GPT2TrainingMem:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     P = Models.Language.GPT2.parameters.to(param).magnitude
     layers = Models.Language.GPT2.layers
+    heads = Models.Language.GPT2.heads
     d = Models.Language.GPT2.hidden_dim
     bf16 = PRECISION_MAP["bf16"].to(byte).magnitude
     check(bf16 == 2, "Prose: each retained BF16 element occupies two bytes")
-    fp32 = int(BYTES_FP32.to(byte).magnitude)
     accel_q = Hardware.Cloud.H100.memory.capacity
     batch_small = 8
     batch_large = 64
     seq_len = 1024
     optimizer_bytes_per_param = int((BYTES_ADAM_STATE + BYTES_FP32).to(byte).magnitude)  # FP32 master + momentum + variance
-    korthikanti_bytes = KORTHIKANTI_PER_TOKEN_BYTES  # Korthikanti et al. (2023): bytes per token per hidden unit per layer
+    korthikanti_bytes = KORTHIKANTI_PER_TOKEN_BYTES  # Korthikanti et al. (2023): 34 bytes/token/d under selective recomputation
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     params_billions = P / 1e9
@@ -470,29 +470,33 @@ class GPT2TrainingMem:
     model_state_q = weights_q + grads_q + optim_q
     remaining_q = accel_q - model_state_q
 
-    # Per-layer retained activation estimate excluding full S^2 attention-score storage:
-    # input(1d) + QKV(3d) + attn_out(1d) + FFN(4d) + output(1d) + two layer-norm inputs(2d)
-    act_terms = {"input": 1, "qkv": 3, "attn_out": 1, "ffn": 4, "output": 1, "layer_norm_inputs": 2}
-    act_factor = sum(act_terms.values())
-    act_small_q = layers * act_factor * batch_small * seq_len * d * bf16 * byte
-    total_small_q = model_state_q + act_small_q
+    # Selective-recomputation linear activation inventory (Korthikanti et al., 2023), in bytes per token per hidden unit:
+    # two LayerNorm inputs (4 B); attention linear/QKV tensors (10 B) + output dropout mask (1 B) = 11 B;
+    # FFN input (2 B) + pre- and post-GELU 4d tensors (16 B) + FFN dropout mask (1 B) = 19 B; total = 34 B.
+    ln_bytes = 2 * bf16
+    attn_linear_bytes = 5 * bf16  # QKV input (1d) + Q,K (2d) + V (1d) + output-proj input (1d) = 5d in BF16
+    dropout_mask_bytes = 1
+    attn_bytes = attn_linear_bytes + dropout_mask_bytes
+    ffn_input_bytes = bf16
+    ffn_gelu_bytes = 8 * bf16  # pre-GELU (4d) + post-GELU (4d) in BF16
+    ffn_bytes = ffn_input_bytes + ffn_gelu_bytes + dropout_mask_bytes
+    act_bytes_total = ln_bytes + attn_bytes + ffn_bytes
 
-    act_large_q = layers * act_factor * batch_large * seq_len * d * bf16 * byte
-    act_per_sample_q = layers * act_factor * seq_len * d * bf16 * byte
+    act_per_sample_q = calc_activation_memory(layers, seq_len, 1, d, heads, bf16, "selective")
+    act_small_q = calc_activation_memory(layers, seq_len, batch_small, d, heads, bf16, "selective")
+    total_small_q = model_state_q + act_small_q
+    act_large_q = calc_activation_memory(layers, seq_len, batch_large, d, heads, bf16, "selective")
     max_batch = int((remaining_q / act_per_sample_q).to("").magnitude)
-    # Full per-layer count (Korthikanti et al.), the same model the training chapter uses
-    full_per_sample_q = calc_activation_memory(layers, seq_len, 1, d, Models.Language.GPT2.heads, bf16, "selective")
-    full_max_batch = int((remaining_q / full_per_sample_q).to("").magnitude)
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(act_factor == 12, f"Prose prints a factor of twelve and lists its terms, got {act_factor}.")
+    check(act_bytes_total == korthikanti_bytes == 34, f"Selective-recomputation byte breakdown must sum to 34 B/token/d, got {act_bytes_total}.")
+    check(act_small_q == layers * korthikanti_bytes * batch_small * seq_len * d * byte, "calc_activation_memory must match 34 * L * B * S * d.")
     check(model_state_q < accel_q, "Model state must fit on accelerator")
     check(total_small_q < accel_q, "Small batch must fit on the accelerator")
     check(act_large_q > remaining_q, "Large batch should exceed remaining capacity")
     check(batch_small < max_batch < batch_large, "Crossover batch must sit between the two examples")
-    check(20 <= full_max_batch < 32, f"Full count must match the training chapter's resident limit (20-31), got {full_max_batch}.")
-    check(act_large_q >= 1.25 * remaining_q, "Prose: activations well beyond remaining capacity")
-    check(full_max_batch == 23, "Prose: same resident batch limit as the training walkthrough")
+    check(max_batch == 23, f"Prose: must match the training walkthrough resident batch limit of 23, got {max_batch}.")
+    check(act_large_q >= 2 * remaining_q, "Prose: batch-64 activations exceed remaining capacity by more than 2x")
     check(round(params_billions, 1) == 1.5, "Title types this number.")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
@@ -515,19 +519,21 @@ class GPT2TrainingMem:
     total_small_gb_str = fmt_memory(total_small_q, unit=GB, precision=1, commas=False, approx=True)
     batch_large_str = fmt(batch_large, precision=0, commas=False)
     act_large_gb_str = fmt_memory(act_large_q, unit=GB, precision=1, commas=False, approx=True)
-    act_factor_str = fmt_ratio(act_factor, precision=0, commas=False)
-    act_factor_word_str = fmt_word(act_factor)
-    act_shape = rf"{act_factor_str} \times \BatchSize\times \SequenceLength\times \HiddenDimension"
-    act_elements_math = fmt_math(act_shape)
-    act_bytes_math = fmt_math(rf"{act_shape}\times {bf16_bytes_value_str}")
+    korthikanti_bytes_str = fmt(korthikanti_bytes, precision=0, commas=False)
+    ln_bytes_str = fmt(ln_bytes, precision=0, commas=False)
+    attn_bytes_str = fmt(attn_bytes, precision=0, commas=False)
+    attn_linear_bytes_str = fmt(attn_linear_bytes, precision=0, commas=False)
+    ffn_bytes_str = fmt(ffn_bytes, precision=0, commas=False)
+    ffn_input_bytes_str = fmt(ffn_input_bytes, precision=0, commas=False)
+    ffn_gelu_bytes_str = fmt(ffn_gelu_bytes, precision=0, commas=False)
+    dropout_mask_bytes_str = fmt(dropout_mask_bytes, precision=0, commas=False)
+    act_bytes_math = fmt_math(rf"{korthikanti_bytes_str} \times \BatchSize\times \SequenceLength\times \HiddenDimension")
     act_per_sample_gb_str = fmt_memory(act_per_sample_q, unit=GB, precision=1, commas=False, approx=True)
     max_batch_str = fmt(max_batch, precision=0, commas=False)
-    full_max_batch_str = fmt(full_max_batch, precision=0, commas=False)
-    korthikanti_bytes_str = fmt(korthikanti_bytes, precision=0, commas=False)  # prose adds "bytes per token per hidden unit"
     accel_class_gb_str = fmt_memory_capacity(accel_q, unit=GiB, precision=0, commas=False)
     act_small_display_math = fmt_display_math(
-        rf"{layers_str} \times {act_factor_str} \times {batch_small_str} \times {seq_len_str} \times "
-        rf"{d_str} \times {bf16_bytes_value_str}\text{{ bytes }} \approx {act_small_gb_value_str}\text{{ GB}}"
+        rf"{layers_str} \times {korthikanti_bytes_str} \times {batch_small_str} \times {seq_len_str} \times "
+        rf"{d_str}\text{{ bytes}} \approx {act_small_gb_value_str}\text{{ GB}}"
     )
 ```
 
@@ -544,11 +550,11 @@ class GPT2TrainingMem:
 
 **Activations (scale with batch)**:
 
-Per-layer retained activations for this quick estimate are approximately `{python} GPT2TrainingMem.act_elements_math` BF16 elements, or `{python} GPT2TrainingMem.act_bytes_math` bytes, where $\BatchSize$ is batch size and $\SequenceLength$ is sequence length. The factor `{python} GPT2TrainingMem.act_factor_word_str` counts the major intermediate tensors retained for backpropagation, in units of $\HiddenDimension$ per token: the layer input (1), QKV projections (3), attention output (1), FFN intermediate (4), the layer output (1), and the two layer norm inputs (2). This estimate assumes the implementation does not retain the full $\BatchSize\times \AttentionHeadCount \times \SequenceLength^2$ attention-score tensor, as in recomputation- or tiled-attention-friendly accounting. With `{python} GPT2TrainingMem.layers_str` layers, batch size `{python} GPT2TrainingMem.batch_small_str`, and sequence length `{python} GPT2TrainingMem.seq_len_str`:
+Under selective activation recomputation [@korthikanti2023activation], each layer discards the quadratic $\BatchSize\times \AttentionHeadCount \times \SequenceLength^2$ attention-score, softmax, and attention-dropout tensors and retains `{python} GPT2TrainingMem.act_bytes_math` bytes per layer, where $\BatchSize$ is batch size and $\SequenceLength$ is sequence length. The coefficient of `{python} GPT2TrainingMem.korthikanti_bytes_str` bytes per token per hidden unit sums the retained BF16 linear tensors (`{python} GPT2TrainingMem.bf16_bytes_value_str` bytes per element) and `{python} GPT2TrainingMem.dropout_mask_bytes_str`-byte dropout masks: `{python} GPT2TrainingMem.ln_bytes_str` bytes for the two layer-normalization inputs, `{python} GPT2TrainingMem.attn_bytes_str` bytes for self-attention (`{python} GPT2TrainingMem.attn_linear_bytes_str` bytes across the QKV projection input, queries, keys, values, and output-projection input, plus `{python} GPT2TrainingMem.dropout_mask_bytes_str` byte for the output dropout mask), and `{python} GPT2TrainingMem.ffn_bytes_str` bytes for the feed-forward block (`{python} GPT2TrainingMem.ffn_input_bytes_str` bytes for the block input, `{python} GPT2TrainingMem.ffn_gelu_bytes_str` bytes across both $4\HiddenDimension$ pre- and post-GELU tensors, and `{python} GPT2TrainingMem.dropout_mask_bytes_str` byte for the FFN dropout mask). With `{python} GPT2TrainingMem.layers_str` layers, batch size `{python} GPT2TrainingMem.batch_small_str`, and sequence length `{python} GPT2TrainingMem.seq_len_str`:
 
 `{python} GPT2TrainingMem.act_small_display_math`
 
-**Systems insight**: Total memory reaches `{python} GPT2TrainingMem.total_small_gb_str` under this activation-accounting convention, which fits on one `{python} GPT2TrainingMem.accel_gb_str` accelerator. Each additional sample adds `{python} GPT2TrainingMem.act_per_sample_gb_str` of activations, so under this quick estimate the remaining capacity fills near batch `{python} GPT2TrainingMem.max_batch_str`. At batch `{python} GPT2TrainingMem.batch_large_str`, activations grow to `{python} GPT2TrainingMem.act_large_gb_str`, well beyond it. The estimate omits smaller retained tensors such as dropout masks and softmax inputs. With selective recomputation, the per-layer count of `{python} GPT2TrainingMem.korthikanti_bytes_str` bytes per token per hidden unit [@korthikanti2023activation] fills the same room near batch `{python} GPT2TrainingMem.full_max_batch_str`, the limit @sec-model-training-putting-together-gpt2-optimization-walkthrough-def7 works from. Beyond that batch size, further checkpointing or another memory-saving method is necessary. The savings and recomputation overhead depend on checkpoint placement and implementation.
+**Systems insight**: Total memory reaches `{python} GPT2TrainingMem.total_small_gb_str` at batch `{python} GPT2TrainingMem.batch_small_str`, which fits on one `{python} GPT2TrainingMem.accel_gb_str` accelerator. Each additional sample adds `{python} GPT2TrainingMem.act_per_sample_gb_str` of activations, so the remaining capacity fills near batch `{python} GPT2TrainingMem.max_batch_str`, the resident batch limit @sec-model-training-putting-together-gpt2-optimization-walkthrough-def7 works from. At batch `{python} GPT2TrainingMem.batch_large_str`, activations grow to `{python} GPT2TrainingMem.act_large_gb_str`, well beyond it. Beyond batch `{python} GPT2TrainingMem.max_batch_str`, full activation checkpointing or another memory-saving method is necessary. The savings and recomputation overhead depend on checkpoint placement and implementation.
 
 :::
 

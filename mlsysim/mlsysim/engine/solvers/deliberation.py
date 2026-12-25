@@ -694,11 +694,13 @@ class SearchAccountsModel(ForwardModel):
     **A worked case.** Compare 8 answers of 2 segments each with a beam that
     keeps 2 prefixes and tries 2 extensions per prefix. At 10 tokens per segment
     and a 5-token prompt, output falls from 160 to 60 tokens. Prompt and prefix
-    input rises from 40 to 70 tokens. The scorer reads another 100 tokens.
+    input rises from 40 to 70 tokens. The scorer reads another 130 tokens across
+    the prompt and extended prefixes.
 
-    The break-even share scales the extra input charge until it equals the
-    output savings after scoring. Cached prefixes can change that balance.
-    The model does not predict which search gives better answers.
+    The break-even share scales the combined extra generator input and scorer
+    input charges until they equal the output savings. Cached prefixes can
+    change that balance. The model does not predict which search gives better
+    answers.
     """
 
     requires = ()
@@ -774,10 +776,10 @@ class SearchAccountsModel(ForwardModel):
         References
         ----------
         Derivation: Flat sampling generates complete answers. Each beam extension resends the
-        task prompt and old prefix. The scorer reads the prefix and new segment without the
-        prompt. Count parallel generation in waves, then add scoring and final tests. The break-
-        even multiplier scales the input price until extra prompt charges consume the output
-        savings left after scoring.
+        task prompt and old prefix. The process reward scorer reads the task prompt, old prefix,
+        and new segment. Count parallel generation in waves, then add scoring and final tests.
+        The break-even multiplier scales both the extra generator input charge and the scorer
+        input charge together until their sum equals the output savings.
 
         Examples
         --------
@@ -794,8 +796,8 @@ class SearchAccountsModel(ForwardModel):
             expanded = retained * extensions
             frontier.append(expanded)
             beam_prompt += expanded * (prompt_tokens + (depth - 1) * segment_tokens)
-            # The generator sees the old prefix. The scorer also sees the new segment.
-            scorer += expanded * depth * segment_tokens
+            # The generator sees the prompt and old prefix; the PRM scorer also sees the new segment.
+            scorer += expanded * (prompt_tokens + depth * segment_tokens)
             beam_waves += math.ceil(expanded / generation_slots)
             retained = min(beam_width, expanded)
         beam_segments = sum(frontier)
@@ -836,7 +838,7 @@ class SearchAccountsModel(ForwardModel):
             output_saving_cost=out_saving_cost,
             scorer_cost=scorer_cost,
             input_premium_cost=premium,
-            breakeven_input_share=_ratio(out_saving_cost - scorer_cost, premium),
+            breakeven_input_share=_ratio(out_saving_cost, premium + scorer_cost),
         )
 
 

@@ -213,8 +213,8 @@ class Monitoring(Registry):
         metadata=_CLOUD,
     )
     QueryPerRequest = PricePoint(
-        name="Monitoring query request",
-        rate=0.02 * USD,
+        name="Monitoring query request (time-series dashboard query)",
+        rate=0.0002 * USD,
         metadata=_CLOUD,
     )
 

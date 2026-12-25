@@ -37,10 +37,10 @@ An exact-replacement file tool can express a small edit without requiring the mo
 ```{=latex}
 \begingroup
 \renewcommand{\FancyVerbFormatLine}[1]{%
-  \parbox[t]{\linewidth}{\raggedright\hangindent=2em\strut #1\strut}}
+  \parbox[t]{\linewidth}{\raggedright\hangindent=5em\strut #1\strut}}
 ```
 
-::: {#lst-vol3-app-b-golden-schema lst-cap="**Bounded Edit Arguments**: A teaching descriptor with a closed argument object, workspace-relative path, revision precondition, and finite string limits; authorization, canonical confinement, and atomic mutation remain implementation obligations."}
+::: {#lst-vol3-app-b-golden-schema lst-pos="htb" lst-cap="**Bounded Edit Arguments**: A teaching descriptor with a closed argument object, workspace-relative path, revision precondition, and finite string limits; authorization, canonical confinement, and atomic mutation remain implementation obligations."}
 ```json
 {
   "name": "file_edit",
@@ -51,33 +51,35 @@ An exact-replacement file tool can express a small edit without requiring the mo
     "properties": {
       "path": {
         "type": "string",
-        "description": "Workspace-relative path to the target file, with no leading slash or dot segments.",
-        "pattern": "^([a-zA-Z0-9_-][a-zA-Z0-9_.-]*)(/[a-zA-Z0-9_-][a-zA-Z0-9_.-]*)*$",
+        "description": "Workspace-relative path using ASCII word characters, '.', '-', '+', '@', or spaces; no leading/trailing slashes or '.'/'..' segments.",
+        "pattern": "^([\\w@+ -]|\\.\\.?[\\w@+ -]|\\.\\.\\.)[\\w.@+ -]*(/([\\w@+ -]|\\.\\.?[\\w@+ -]|\\.\\.\\.)[\\w.@+ -]*)*$",
         "maxLength": 1024
       },
       "expected_version": {
         "type": "string",
-        "description": "Source revision token returned when the file was last read; the edit fails if the file has changed.",
+        "description": "Revision token from last read; edit fails if file changed.",
         "minLength": 1,
         "maxLength": 128
       },
       "old_str": {
         "type": "string",
-        "description": "The exact block to replace, including indentation and newlines.",
+        "description": "Exact block to replace, including indentation and newlines.",
         "minLength": 1,
         "maxLength": 16384
       },
       "new_str": {
         "type": "string",
-        "description": "The replacement text. May be empty to delete old_str.",
+        "description": "Replacement text; may be empty to delete old_str.",
         "maxLength": 16384
       },
       "allow_multiple": {
         "type": "boolean",
-        "description": "If true, replace every non-overlapping match in the original file; if false, fail unless exactly one match exists."
+        "description": "If true, replace all non-overlapping matches; if false, require one."
       }
     },
-    "required": ["path", "expected_version", "old_str", "new_str", "allow_multiple"],
+    "required": [
+      "path", "expected_version", "old_str", "new_str", "allow_multiple"
+    ],
     "additionalProperties": false
   }
 }
@@ -90,9 +92,13 @@ An exact-replacement file tool can express a small edit without requiring the mo
 
 Within that argument schema, the required Boolean makes repeat-match intent explicit; a descriptor with an optional Boolean would instead need a documented normalization rule. JSON Schema measures `maxLength` in characters, not serialized bytes or model tokens. The request transport therefore needs its own byte bound, while context construction needs its own token accounting. Replacement size also differs from result-file size: repeated replacements can expand a file beyond either string bound.
 
-Beyond those schema bounds, the implementation must enforce the advertised version precondition, match behavior, and workspace boundary. Although the relative-path pattern syntactically rejects leading slashes and `.` or `..` segments, a lexical pattern does not establish confinement against symbolic links or path aliases. Likewise, checking `expected_version` or a unique match before an uncoordinated write does not prevent a concurrent change. The endpoint must therefore canonicalize and authorize the resolved target inside the workspace, enforce both the revision precondition and the match check atomically with the mutation (@sec-vol3-tool-calling-conditional-updates), and bound both the resulting file and the returned observation. Even then, a missing response still requires a separate operation-identity contract, because a schema cannot establish whether an edit committed.
+Beyond those schema bounds, the implementation must enforce the advertised version precondition, match behavior, and workspace boundary. Although the lookahead-free relative-path pattern permits dotfiles, dot-directories, and the advertised filename characters while syntactically rejecting leading or trailing slashes, empty segments, and `.` or `..` segments, a lexical pattern does not establish confinement against symbolic links or path aliases. Likewise, checking `expected_version` or a unique match before an uncoordinated write does not prevent a concurrent change. The endpoint must therefore canonicalize and authorize the resolved target inside the workspace, enforce both the revision precondition and the match check atomically with the mutation (@sec-vol3-tool-calling-conditional-updates), and bound both the resulting file and the returned observation. Even then, a missing response still requires a separate operation-identity contract, because a schema cannot establish whether an edit committed.
 
 Keep the published schema, normalization rules, and implementation version together. Generating a schema from a typed argument model can reduce transcription drift, but it does not prove that a decoder, validator, and implementation accept the same inputs. Contract tests should include missing required fields, extra fields, oversized strings, wrong types, and valid boundary values. Tests must also exercise advertised behavior outside the schema, including concurrent edits and uncertain outcomes.
+
+```{=latex}
+\FloatBarrier
+```
 
 ### Schema anti-patterns
 
@@ -114,21 +120,21 @@ The last row can matter for latency when generated output lies on the critical p
 
 Even with a hardened schema, a model that samples freely can emit malformed arguments. Under a supported grammar and correct masking\index{Grammar-constrained decoding!break-even latency}, a generation that reaches an accepting completion belongs to that grammar; truncation or interruption does not supply a complete valid call (@sec-vol3-foundation-model-grammar-constrained, @sec-vol3-appendix-math-dfa). @Sec-vol3-appendix-inference-decode-loop develops mask placement and storage. Here the narrower question is whether masking overhead is lower than the expected latency of one repair under a stipulated comparison.
 
-Let a tool call carry $\OutputLength$ output tokens at $\PerTokenDecodeTime$ per token, let masking add $\PerTokenMaskingTime$ per token, let $\UnconstrainedParseFailureRate$ be the rate at which unconstrained calls fail to parse, and let a repair turn cost $\RepairTurnLatency$ of latency, including the re-sent context and the regenerated call. The expected latency without constraints, allowing one repair, is
+Let the initial call's shared non-decode latency—preparation, queueing, initial prefill, and postprocessing from @eq-vol3-call-latency—be $\CallPreparationTime + \RequestQueueTime + \PrefillTime + \CallPostprocessingTime$. Let the call generate $\OutputLength$ output tokens at $\PerTokenDecodeTime$ per token, let masking add $\PerTokenMaskingTime$ per token, let $\UnconstrainedParseFailureRate$ be the rate at which unconstrained calls fail to parse, and let a repair turn add $\RepairTurnLatency$ of full-turn latency, including re-sent context prefill and the regenerated call. Holding that initial non-decode baseline fixed across both modes and allowing at most one repair, the expected total call latency without constraints is
 
-$$\mathbb{E}[\UnconstrainedCallLatency] = \OutputLength \, \PerTokenDecodeTime + \UnconstrainedParseFailureRate \, \RepairTurnLatency$$
+$$\mathbb{E}[\UnconstrainedCallLatency] = \CallPreparationTime + \RequestQueueTime + \PrefillTime + \CallPostprocessingTime + \OutputLength \, \PerTokenDecodeTime + \UnconstrainedParseFailureRate \, \RepairTurnLatency$$
 
 and with constraints it is
 
-$$\ConstrainedCallLatency = \OutputLength \, (\PerTokenDecodeTime + \PerTokenMaskingTime)$$
+$$\ConstrainedCallLatency = \CallPreparationTime + \RequestQueueTime + \PrefillTime + \CallPostprocessingTime + \OutputLength \, (\PerTokenDecodeTime + \PerTokenMaskingTime)$$
 
-Setting the two equal gives the break-even error rate
+The shared initial non-decode baseline cancels when equating the two expressions, giving the break-even error rate
 
 $$\BreakEvenParseFailureRate = \frac{\OutputLength \, \PerTokenMaskingTime}{\RepairTurnLatency}$$
 
-Under this model, constraining reduces expected latency when the malformation rate exceeds $\BreakEvenParseFailureRate$. Measure the inputs for the actual model, schema, and prompt, and express both time terms in the same unit. The ratio is dimensionless. If it exceeds one, eliminating every parse failure would still not repay the stipulated mask overhead; if repair latency is zero, the ratio is undefined and the original latency expressions should be compared directly.
+Under this model, constraining reduces expected latency when the malformation rate exceeds $\BreakEvenParseFailureRate$. Measure the inputs for the actual model, schema, and prompt, and express both time terms in the same unit. The ratio is dimensionless. If it exceeds one, eliminating every parse failure would still not repay the stipulated mask overhead; if repair latency is zero, the ratio is undefined and the full call-latency expressions should be compared directly.
 
-The comparison holds generated length and base decode cost fixed and includes at most one repair. It omits schema-compilation and setup costs; include those when they are not already amortized or shared. A policy that stops quickly after a failed repair may look faster while completing fewer tasks. Use the break-even only among candidates with comparable task quality and completion requirements, and measure residual malformed or interrupted outputs rather than assuming that every constrained call completes.
+The comparison holds generated length, base decode cost, and the shared initial non-decode baseline fixed and includes at most one repair; although that initial baseline cancels from $\BreakEvenParseFailureRate$, retaining it in $\mathbb{E}[\UnconstrainedCallLatency]$ and $\ConstrainedCallLatency$ is necessary when estimating absolute call latency or fractional speedup. It omits schema-compilation and setup costs; include those when they are not already amortized or shared. A policy that stops quickly after a failed repair may look faster while completing fewer tasks. Use the break-even only among candidates with comparable task quality and completion requirements, and measure residual malformed or interrupted outputs rather than assuming that every constrained call completes.
 
 Even an accepting, syntactically valid call can name a nonexistent file, exceed the task's authority, or request the wrong operation. Completion checks, validation, grants, and execution limits therefore remain necessary (@sec-vol3-foundation-model-grammar-constrained).
 

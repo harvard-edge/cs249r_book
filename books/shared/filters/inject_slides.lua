@@ -2,6 +2,8 @@
 --
 -- Adds one row of buttons under the chapter title for the chapter's materials:
 --   [Study sheet] [Slides, part 1] [Slides, part 2] [Self-check questions]
+-- and, since 2026-12-25, a second row for the volume's companions:
+--   Also in the curriculum: Build TinyTorch · Model MLSys·im · Deploy Hardware Kits ...
 -- An item is left out when the chapter does not have it. The last one jumps to
 -- the chapter's first self-check. The row is styled in _base-styles.scss.
 --
@@ -24,6 +26,9 @@ local json = require("pandoc.json")
 
 local SLIDES_MANIFEST = "_build/slides/lectures.json"
 local SHEETS_MANIFEST = "_build/studysheets/manifest.json"
+-- The companions a whole volume offers (TinyTorch, MLSys·im, kits, StaffML).
+-- Volume level, not chapter level: see the note inside the file.
+local COMPANIONS = "config/shared/html/chapter-companions.json"
 
 -- volN/<chapter>/<chapter>.qmd -> "volN", "<chapter>"
 local function current_chapter()
@@ -89,6 +94,26 @@ local function materials_row(slides, sheet, quiz)
   return pandoc.Div({ pandoc.BulletList(items) }, pandoc.Attr("", { "chapter-slides" }))
 end
 
+-- A second, quieter row: where the rest of the curriculum picks this volume up.
+-- Each link carries its verb, the same ones the landing page uses.
+local function companions_row(vol)
+  local all = load_manifest(COMPANIONS)
+  local list = all and all[vol]
+  if type(list) ~= "table" or #list == 0 then return nil end
+  local items = pandoc.List({})
+  for _, c in ipairs(list) do
+    local link = pandoc.Link({
+      pandoc.Span(c.verb, pandoc.Attr("", { "chapter-further-verb" })),
+      pandoc.Str(" " .. c.label)
+    }, c.url)
+    items:insert({ pandoc.Plain({ link }) })
+  end
+  return pandoc.Div({
+    pandoc.Para({ pandoc.Str("Also in the curriculum") }),
+    pandoc.BulletList(items)
+  }, pandoc.Attr("", { "chapter-further" }))
+end
+
 local function inject_slides(doc)
   if not quarto.doc.is_format("html:js") then return nil end
   local vol, chapter = current_chapter()
@@ -97,6 +122,10 @@ local function inject_slides(doc)
   local sheet = entry_for(SHEETS_MANIFEST, vol, chapter)
   if not slides and not sheet then return nil end
   local row = materials_row(slides, sheet, first_quiz(doc))
+  local further = companions_row(vol)
+  if further then
+    row = pandoc.Div({ row, further }, pandoc.Attr("", { "chapter-materials" }))
+  end
 
   -- Directly under the chapter's level-1 header. In the website build that
   -- header sits inside a wrapper Div, not at the top level of the body, so

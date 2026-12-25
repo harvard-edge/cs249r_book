@@ -1,25 +1,35 @@
 name: '🔧 Infra · 🧪 Check Workflows'
 
 # =============================================================================
-# Cross-cutting CI hygiene checks
+# Infra — Cross-cutting CI workflow fork-safety and actionlint checks
 # =============================================================================
 #
-# Small, fast checks that catch bug classes affecting the CI system itself
-# rather than any single subsystem's content.
+# Fast hygiene checks catching bug classes that affect the CI system itself:
+# ensures `pull_request` workflows never reference `vars.*` or custom secrets
+# (which forks lack), and validates workflow syntax/expressions via actionlint.
 #
-# Current checks:
-#   - workflow-fork-safety: ensure no pull_request-triggered workflow
-#     references vars.* or (non-GITHUB_TOKEN) secrets.*, since those
-#     are not exposed to fork PRs and cause silent build failures.
-#   - workflow-lint: actionlint on every workflow (syntax, expressions,
-#     action inputs/outputs, job graph). Shell scripts inside run: blocks
-#     are not linted (shellcheck off), only the workflow structure.
-#     Config and the reviewed ignores: .github/actionlint.yaml.
+# Flow:
+#   1. FORK_SAFETY   — Run `.github/scripts/check_workflow_fork_safety.py`
+#   2. WORKFLOW_LINT — Parallel job installing actionlint 1.7.12 and linting
+#                      `.github/workflows/*.yml`
 #
 # Triggers:
-#   - pull_request on changes to .github/
-#   - push to dev on changes to .github/
-#   - workflow_dispatch for manual runs
+#   - pull_request: changes under `.github/**`
+#   - push (dev): changes under `.github/**`
+#   - workflow_dispatch: manual check
+#
+# Writes to:
+#   - None (read-only check)
+#
+# Requires:
+#   - Secrets: GITHUB_TOKEN only (fork-PR safe)
+#   - Vars: PYTHON_VERSION (optional; defaults to '3.12')
+#   - Container: ubuntu-latest
+#
+# Related:
+#   - .github/scripts/check_workflow_fork_safety.py — Fork-PR secret/var guard
+#   - .github/actionlint.yaml — Actionlint config and reviewed ignores
+#   - binder/tests/repo/test_workflow_headers.py — Header & stage banner tests
 # =============================================================================
 
 on:
@@ -40,6 +50,9 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # ===========================================================================
+  # Stage 1: FORK_SAFETY — Ensure pull_request workflows do not rely on secrets/vars
+  # ===========================================================================
   workflow-fork-safety:
     name: '🔐 Workflow fork-safety'
     runs-on: ubuntu-latest
@@ -60,6 +73,9 @@ jobs:
       - name: 🔐 Check workflows are safe for fork PRs
         run: python3 .github/scripts/check_workflow_fork_safety.py
 
+  # ===========================================================================
+  # Stage 2: WORKFLOW_LINT — Check workflow syntax and expressions via actionlint
+  # ===========================================================================
   workflow-lint:
     name: '🧹 Workflow lint (actionlint)'
     runs-on: ubuntu-latest

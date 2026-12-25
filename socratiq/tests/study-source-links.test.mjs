@@ -9,7 +9,7 @@ import {createHash} from 'node:crypto';
 import {createServer} from 'vite';
 import {expect} from '@playwright/test';
 import {testBrowser} from './study-test-browser.mjs';
-import {safeSourceUrl, safeSourcePosition} from '../src_shadow/js/components/tooltip/source-url.js';
+import {safeSourceUrl, safeSourcePosition} from '../src/study/js/components/tooltip/source-url.js';
 
 const invalidUrls = [
   'javascript:void(window.sourceNavigationProbe=true)',
@@ -25,7 +25,7 @@ let server, browser, origin, bundleServer, bundleOrigin;
 test.before(async () => {
   server = await createServer({
     configFile: fileURLToPath(new URL('../vite.config.dev.mjs', import.meta.url)),
-    root: fileURLToPath(new URL('../src_shadow', import.meta.url)),
+    root: fileURLToPath(new URL('../src/study', import.meta.url)),
     server: {host: '127.0.0.1', port: 0, open: false},
     logLevel: 'error',
   });

@@ -386,7 +386,7 @@ function HomePage() {
             >
               Machine Learning Systems
             </a>{" "}
-            ecosystem (textbook, labs, tools). This app lives on{" "}
+            ecosystem (textbook, study sheets, tools). This app lives on{" "}
             <span className="font-mono text-textPrimary">staffml.ai</span>
             ; for how StaffML fits the book curriculum, see{" "}
             <a

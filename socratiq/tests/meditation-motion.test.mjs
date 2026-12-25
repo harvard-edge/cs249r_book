@@ -7,7 +7,7 @@ import {testBrowser} from './study-test-browser.mjs';
 
 // Constructed timer session: no provider requests or inferred health outcomes.
 test('meditation controls remain still during breathing and respect reduced motion', {timeout: 30000}, async () => {
-  const source = await readFile(new URL('../src_shadow/js/components/meditation/meditationTimer.js', import.meta.url), 'utf8');
+  const source = await readFile(new URL('../src/study/js/components/meditation/meditationTimer.js', import.meta.url), 'utf8');
   const directory = process.env.SOCRATIQ_TEST_RECEIPT_DIR || join(tmpdir(), 'socratiq-meditation-motion');
   await mkdir(directory, {recursive: true});
   const browser = await testBrowser.launch({headless: true});

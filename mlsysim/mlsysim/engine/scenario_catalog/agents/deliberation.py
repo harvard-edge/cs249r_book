@@ -27,14 +27,14 @@ OutputCeilingThreeAllocations = _st.AllocationAxesScenario(
     name="One 4,096-token output ceiling as depth, breadth, or feedback",
     description="A 4,096-token prompt; depth spends the ceiling in one chain; breadth runs four "
     "concurrent 1,024-token candidates, each billed its own prompt; feedback runs "
-    "three 1,024-token rounds, each followed by a 1.5 s check returning 340 "
+    "four 1,024-token rounds, each followed by a 1.5 s check returning 340 "
     "tokens; $3 and $15 per million input and output tokens, no cache discount.",
     floors=Llama3_70B_Int8DecodeH100,
     prompt=4096,  # scenario assumption: serialized initial input, tokens
     ceiling=4096,  # scenario assumption: common generated-token ceiling
     candidates=4,  # scenario assumption: breadth concurrency and candidate count
     candidate_tokens=1024,  # scenario assumption: generated tokens per short candidate
-    rounds=3,  # scenario assumption: feedback rounds used
+    rounds=4,  # scenario assumption: feedback rounds matching the 4,096-token ceiling
     report_tokens=340,  # scenario assumption: tokens appended per check report
     check_time=Q_(1.5, "second"),  # scenario assumption: per feedback check
     input_price=Q_(3.00, "USD / Mtoken"),  # scenario assumption: hypothetical input price

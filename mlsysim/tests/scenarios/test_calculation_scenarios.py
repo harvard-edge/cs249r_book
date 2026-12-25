@@ -255,8 +255,8 @@ def test_clinic_upload_and_cloud_versus_edge():
 def test_probe_and_allocation_axes():
     assert (Scenarios.ProbeVsGeneratedExplanation.result) is not None
     a = Scenarios.OutputCeilingThreeAllocations.result
-    assert (a.depth_input, a.breadth_input, a.feedback_input) == (4096, 16384, 16380)
-    assert (a.depth_output, a.breadth_output, a.feedback_output) == (4096, 4096, 3072)
+    assert (a.depth_input, a.breadth_input, a.feedback_input) == (4096, 16384, 24568)
+    assert (a.depth_output, a.breadth_output, a.feedback_output) == (4096, 4096, 4096)
     assert a.breadth_premium == 12288 and a.grown_premium == 98304
 
 def test_pools_estimator_and_coverage():
@@ -275,7 +275,7 @@ def test_revision_tree_beam_policies_and_run_cost():
     assert (Scenarios.StepCheckedSearchTree.result) is not None
     b = Scenarios.FlatVsBeamSearch.result
     assert b.frontier_counts == [3, 9, 12, 12] and (b.flat_waves, b.beam_waves) == (2, 7)
-    assert (b.beam_output_tokens, b.beam_prompt_tokens, b.scorer_tokens) == (4608, 156288, 13440)
+    assert (b.beam_output_tokens, b.beam_prompt_tokens, b.scorer_tokens) == (4608, 156288, 160896)
     d = Scenarios.DeadlineBoundRepairPolicies.result
     assert d.rounds == 2
 
@@ -1790,13 +1790,13 @@ def test_dev_review_wave1_upstream_fixes():
     assert dp4.communication_time.m_as("ms") == pytest.approx(3611.67, abs=1.0)
     assert dp4.efficiency == pytest.approx(1800.0 / (1800.0 + 3611.67), abs=1e-3)
 
-    # V2-09-F1: Llama2_70BFleetMfu128 maintains exact constant integer tokens per GPU (277)
+    # V2-09-F1: Llama2_70BFleetMfu128 maintains exact constant integer tokens per GPU (2,840) on one full optimizer step
     mfu = Scenarios.Llama2_70BFleetMfu128
-    assert mfu.node_tokens == 277 * mfu.node_devices
+    assert mfu.node_tokens == 2_840 * mfu.node_devices
     assert mfu.fleet_tokens == mfu.node_tokens * (mfu.fleet_devices // mfu.node_devices)
-    assert mfu.node_step_time.m_as("ms") == pytest.approx(181.0)
-    assert mfu.fleet_step_time.m_as("ms") == pytest.approx(245.0)
-    assert mfu.scaling_efficiency == pytest.approx(181.0 / 245.0, rel=1e-9)
+    assert mfu.node_step_time.m_as("ms") == pytest.approx(1_855.0)
+    assert mfu.fleet_step_time.m_as("ms") == pytest.approx(2_511.0)
+    assert mfu.scaling_efficiency == pytest.approx(1_855.0 / 2_511.0, rel=1e-9)
     assert round(mfu.node_mfu, 2) == pytest.approx(0.65)
     assert round(mfu.fleet_mfu, 2) == pytest.approx(0.48)
 

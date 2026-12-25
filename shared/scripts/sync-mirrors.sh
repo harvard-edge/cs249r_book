@@ -33,6 +33,9 @@ SYNC_MAP=(
   # SCSS partials consumed by the book Quarto build. Sass resolves @import
   # relative to the importing file's physical location (not the symlink
   # target), so each consumer needs a real file with the same content.
+  # The context bar's rules, as plain CSS, for StaffML (Next.js, no Sass).
+  "shared/styles/_context-bar-core.scss|staffml/app/src/app/context-bar.css"
+
   "shared/styles/_brand.scss|books/shared/assets/styles/_brand.scss"
   "shared/styles/themes/_theme-harvard.scss|books/shared/assets/styles/themes/_theme-harvard.scss"
   "shared/styles/themes/_theme-eth.scss|books/shared/assets/styles/themes/_theme-eth.scss"

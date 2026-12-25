@@ -1,33 +1,40 @@
 name: '🔧 Infra · 🐳 Container (Linux)'
 
 # =============================================================================
-# 🐳 Linux Container — Build and push the Quarto build container to GHCR
+# Infra — Build and push the Linux Quarto build container to GHCR
 # =============================================================================
 #
-# Builds the Linux Docker image with all pre-installed dependencies (Quarto,
-# Python, R, TinyTeX) to eliminate 30-45 minute setup time in CI runs.
+# Builds the Linux Docker image (`quarto-linux`) with pre-installed Quarto,
+# Python, R, and TeX Live to eliminate 30-45 minute setup time in CI runs.
+# Runs an external URL preflight first so broken upstream mirrors fail fast.
 #
 # Flow:
-#   1. ENVIRONMENT  — Validate permissions, free disk space, configure Buildx
-#   2. REGISTRY     — Authenticate to GHCR and verify write access
-#   3. BUILD & PUSH — Build container image with layer caching, push to GHCR
-#   4. SUMMARY      — Report build status, image digest, and cache hit
+#   1. PREFLIGHT    — Resolve latest stable Quarto version and probe required
+#                     apt/CRAN/Quarto URLs plus CTAN TeX Live mirror pool
+#   2. BUILD & PUSH — Free runner disk space, set up Buildx with GHA caching,
+#                     log in to GHCR, build and push `quarto-linux` image
 #
 # Triggers:
-#   - push (dev): Changes to binder/tools/dependencies/ or binder/docker/linux/
-#   - schedule: Weekly rebuild (Sunday midnight UTC)
-#   - workflow_dispatch: Manual with force_rebuild, no_cache options
-#   - workflow_call: Reusable by other workflows
+#   - push (dev): changes to `binder/tools/dependencies/**`,
+#     `binder/docker/linux/**`, or this workflow
+#   - schedule: weekly rebuild (Sunday 00:00 UTC)
+#   - workflow_dispatch: manual with `force_rebuild`, `no_cache`, registry/tag
+#   - workflow_call: reusable build returning status, image name, digest
 #
-# Deploys to: ghcr.io/<github.repository>/quarto-linux:latest
-# Secrets:    GITHUB_TOKEN (automatic)
-# Vars:       BOOK_DOCKER, BOOK_ROOT, BOOK_TOOLS, BOOK_QUARTO, BOOK_DEPS
+# Writes to:
+#   - GHCR image `ghcr.io/${{ github.repository }}/quarto-linux:latest` (or
+#     custom registry/name/tag) and GHA Buildx layer cache
+#
+# Requires:
+#   - Secrets: GITHUB_TOKEN only (`packages: write` for GHCR push)
+#   - Vars: none
+#   - Container: ubuntu-latest
 #
 # Related:
-#   - infra-container-windows.yml — Windows container build (runs 2h after)
-#   - infra-health-check.yml      — Daily validation of built containers
-#   - infra-cleanup-caches.yml    — Weekly GHA cache cleanup
-#
+#   - infra-container-windows.yml — Windows container build (runs 2h later)
+#   - infra-deps-resolve.yml — Guards Python dependency resolution before build
+#   - infra-health-check.yml — Daily validation of built containers
+#   - infra-cleanup-caches.yml — Weekly GHA cache cleanup
 # =============================================================================
 
 # Prevent multiple builds running simultaneously
@@ -134,6 +141,9 @@ env:
   CONTEXT_PATH: .
 
 jobs:
+  # ===========================================================================
+  # Stage 1: PREFLIGHT — Resolve Quarto version and probe upstream mirrors
+  # ===========================================================================
   preflight:
     name: 🌐 Preflight external URLs
     runs-on: ubuntu-latest
@@ -230,6 +240,9 @@ jobs:
           fi
           echo "✅ Preflight passed: required URLs all up, $alive/${#mirrors[@]} TL mirrors alive"
 
+  # ===========================================================================
+  # Stage 2: BUILD & PUSH — Build Linux container with Buildx and push to GHCR
+  # ===========================================================================
   build:
     name: '🐳 Build Linux Container'
     needs: preflight

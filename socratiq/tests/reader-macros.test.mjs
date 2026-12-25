@@ -4,7 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import katex from 'katex';
-import { parseMacroDefinitions, expandMacros, katexMacros } from '../src_reader/macros.js';
+import { parseMacroDefinitions, expandMacros, katexMacros } from '../src/reader/macros.js';
 
 const definitions = String.raw`$$
 \newcommand{\SquareGemmDimension}{N}

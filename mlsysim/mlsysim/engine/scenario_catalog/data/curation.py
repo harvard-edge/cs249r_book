@@ -16,7 +16,7 @@ RepairAgentFailureTriage = _st.FailureTriageScenario(
     name="A maintenance agent's month of failures, triaged by counterfactual probes",
     description="50,000 trajectories at 6 percent failing; probes attribute 70 percent to a tool schema that "
     "omits a required field and 20 percent to sandbox startup timeouts. Fine-tuning on every "
-    "failure: Llama 3 70B, 4,096-token sequences, 3 epochs, one node of eight H100s.",
+    "failure: Llama 3 70B, 4,096-token sequences, 3 epochs, two nodes of eight H100s.",
     runs=50_000,  # scenario assumption: trajectories per month
     failure_rate=0.06,  # scenario assumption: failing share
     probe_shares={
@@ -25,7 +25,7 @@ RepairAgentFailureTriage = _st.FailureTriageScenario(
     },  # scenario assumption: runtime probe removes the failure
     workload=_Models.Language.Llama3_70B,
     hardware=_Hardware.Cloud.H100,
-    devices=8,  # scenario assumption: one node
+    devices=16,  # scenario assumption: two eight-GPU nodes (1,280 GiB HBM for 70B full-parameter training)
     utilization=float(_Literature.Training.MfuLow),
     hourly_price=_Infrastructure.Pricing.Cloud.GpuTrainingPerHour.rate,
     sequence_tokens=4_096,  # scenario assumption: tokens per training sequence

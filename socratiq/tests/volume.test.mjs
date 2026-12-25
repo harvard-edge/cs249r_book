@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {bookVolume, guidePath, normalizeVolume, themeVolume} from '../src_shared/volume.mjs';
+import {bookVolume, guidePath, normalizeVolume, themeVolume} from '../src/shared/volume.mjs';
 
 function page(pathname, script, color) {
   const doc = {

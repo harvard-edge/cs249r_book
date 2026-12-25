@@ -580,9 +580,9 @@ def calc_beta_tail(mean: float, correlation: float, threshold: float) -> float:
         return 1.0 - threshold
     if mean == threshold == 0.5:
         return 0.5
-    if math.isfinite(a + b):
+    if math.isfinite(a + b) and min(a, b) < 1e24:
         result = float(betaincc(a, b, threshold))
-        if math.isfinite(result):
+        if math.isfinite(result) and 0.0 <= result <= 1.0:
             return result
 
     # Chernoff's bound for the gamma difference is exp(-s D(mean || t)),

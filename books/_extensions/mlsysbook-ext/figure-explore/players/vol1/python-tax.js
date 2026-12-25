@@ -14,7 +14,7 @@
     }
 
     // Printed by original-v1-python-tax.calc.py from Scenarios.ElementwiseFiveOpFusion
-    const data = { n_ops: 5, dispatch_us: 10, kernel_us: 1, launch_us: 5, fused_compute_us: 4.0 };
+    const data = { n_ops: 5, dispatch_us: 10, kernel_us: 1, launch_us: 5, fused_compute_us: 1.0 };
     const host = data.dispatch_us + data.launch_us;
     const op = host + data.kernel_us;
     const eagerTotal = data.n_ops * op;
@@ -214,7 +214,7 @@
       layout: 'compact',
       intro: 'Compare the host and device work included in two illustrative timelines for the same five operations.',
       title: 'What keeps the next kernel from starting?',
-      scope: 'Canonical Ops dispatch (10 μs) and kernel-launch (5 μs) values paired with the chapter scenario of five 1 μs kernels (4 μs when fused in SRAM). Both rows model the same five operations. The eager row pays dispatch and launch for every kernel; the compiled row pays each once.',
+      scope: 'Canonical Ops dispatch (10 μs) and kernel-launch (5 μs) values paired with the chapter scenario of five 1 μs memory-bound kernels (1 μs when fused in SRAM via a 5× traffic cut). Both rows model the same five operations. The eager row pays dispatch and launch for every kernel; the compiled row pays each once.',
       steps,
       render,
       transition: ({ from, to, onFrame }) => {

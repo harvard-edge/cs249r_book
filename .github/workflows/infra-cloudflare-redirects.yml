@@ -1,54 +1,42 @@
 name: '🔧 Infra · 🔀 Cloudflare Redirect Rules'
 
 # =============================================================================
-# 🔀 Cloudflare Redirect Rules — Sync redirect config to Cloudflare
+# Infra — Sync legacy URL redirect rules to Cloudflare Rulesets API
 # =============================================================================
 #
-# Manages URL redirects as code. The canonical redirect list lives at:
-#   shared/config/cloudflare-redirects.json
+# Manages URL redirects as code from `shared/config/cloudflare-redirects.json`
+# so legacy `/vol{1,2}/{chapter}.html` inbound links resolve cleanly instead of
+# hitting 404. Builds a declarative 301 ruleset and idempotently PUTs it to
+# Cloudflare's `http_request_redirect` entrypoint.
 #
-# Each entry maps a broken/legacy path to its correct destination:
-#   { "from": "/vol1/introduction.html",
-#     "to":   "https://mlsysbook.ai/vol1/vol1/introduction/introduction.html" }
-#
-# Why this exists:
-#   The book was restructured so chapter HTML files live at
-#   /vol{1,2}/vol{1,2}/{chapter}/{chapter}.html but many
-#   external sites, search engines, and instructor pages linked to
-#   the shorter /vol{1,2}/{chapter}.html form. This workflow syncs
-#   the full redirect table to Cloudflare so those inbound links
-#   still resolve instead of hitting the 404 page.
-#
-# How it works:
-#   Cloudflare's Redirect Rules Rulesets API (http_request_redirect phase)
-#   accepts a declarative ruleset. This workflow:
-#     1. Reads shared/config/cloudflare-redirects.json
-#     2. Generates the Cloudflare Rulesets API payload
-#     3. PUTs it to the zone's http_request_redirect entrypoint
-#   The PUT is idempotent — running it twice has no side-effects.
+# Flow:
+#   1. VERIFY  — Check redirect token and zone ID (skipped when `dry_run=true`)
+#   2. BUILD   — Transform `cloudflare-redirects.json` into Rulesets JSON
+#   3. APPLY   — Print payload on dry-run, or PUT idempotently to Cloudflare API
+#   4. SUMMARY — Write rule count and mode to `$GITHUB_STEP_SUMMARY`
 #
 # Triggers:
-#   - On push to dev/main: whenever cloudflare-redirects.json changes
-#   - workflow_dispatch: manual one-shot (e.g. to verify after a Cloudflare
-#     incident or to add redirects without a full deploy)
+#   - push (dev, main): changes to `shared/config/cloudflare-redirects.json`
+#   - workflow_dispatch: manual sync or `dry_run` payload check
 #
-# Required secrets / variables:
-#   secrets.CLOUDFLARE_API_TOKEN   — Must have "Zone.Redirect Rules:Edit" scope
-#                                    on the mlsysbook.ai zone. The existing
-#                                    Cache Purge token does NOT have this scope;
-#                                    create a new API token in Cloudflare
-#                                    dashboard → My Profile → API Tokens with:
-#                                      Permissions: Zone > Zone > Read
-#                                                   Zone > Config Rules > Edit
-#                                                   (or: Zone > Redirect Rules > Edit)
-#                                      Zone Resources: Include > mlsysbook.ai
-#                                    Store it as secrets.CLOUDFLARE_REDIRECTS_TOKEN
-#                                    (separate from the Cache Purge token).
-#   vars.CLOUDFLARE_ZONE_ID        — Same zone id used by infra-cloudflare-purge.yml.
-#                                    Falls back to secrets.CLOUDFLARE_ZONE_ID, as the
-#                                    purge workflow does.
+# Writes to:
+#   - Cloudflare zone `http_request_redirect` entrypoint ruleset on `mlsysbook.ai`
 #
+# Requires:
+#   - Secrets: GITHUB_TOKEN, CLOUDFLARE_REDIRECTS_TOKEN,
+#     CLOUDFLARE_ZONE_ID (optional fallback if var is unset)
+#   - Vars: CLOUDFLARE_ZONE_ID (optional; falls back to secret)
+#   - Container: ubuntu-latest
+#
+# Related:
+#   - shared/config/cloudflare-redirects.json — Canonical redirect table
+#   - .github/scripts/write-redirect-stubs.py — Static HTML stubs for GitHub Pages
+#   - infra-cloudflare-purge.yml — Sibling Cloudflare cache purge workflow
 # =============================================================================
+
+# Token note: CLOUDFLARE_REDIRECTS_TOKEN needs Zone > Zone > Read and
+# Zone > Config Rules (or Redirect Rules) > Edit on mlsysbook.ai, separate from
+# the Cache Purge token.
 
 on:
   push:
@@ -79,6 +67,7 @@ jobs:
     timeout-minutes: 5
 
     steps:
+      # --- Phase: Checkout & Credentials ---
       - name: '📥 Checkout'
         uses: actions/checkout@v6
 
@@ -88,7 +77,7 @@ jobs:
         if: ${{ inputs.dry_run != true }}
         env:
           CF_TOKEN: ${{ secrets.CLOUDFLARE_REDIRECTS_TOKEN }}
-          CF_ZONE: ${{ vars.CLOUDFLARE_ZONE_ID }}
+          CF_ZONE: ${{ vars.CLOUDFLARE_ZONE_ID || '' }}
           CF_ZONE_SECRET: ${{ secrets.CLOUDFLARE_ZONE_ID }}
         run: |
           CF_ZONE="${CF_ZONE:-${CF_ZONE_SECRET:-}}"
@@ -105,6 +94,7 @@ jobs:
           fi
           exit $missing
 
+      # --- Phase: Build & Apply Ruleset ---
       - name: '🏗️ Build Cloudflare Rulesets payload'
         id: build-payload
         run: |
@@ -164,7 +154,7 @@ jobs:
         if: ${{ inputs.dry_run != true }}
         env:
           CF_TOKEN: ${{ secrets.CLOUDFLARE_REDIRECTS_TOKEN }}
-          CF_ZONE: ${{ vars.CLOUDFLARE_ZONE_ID }}
+          CF_ZONE: ${{ vars.CLOUDFLARE_ZONE_ID || '' }}
           CF_ZONE_SECRET: ${{ secrets.CLOUDFLARE_ZONE_ID }}
         run: |
           set -euo pipefail

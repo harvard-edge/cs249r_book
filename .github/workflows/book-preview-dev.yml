@@ -1,32 +1,40 @@
 name: '📚 Book · 👁️ Preview (Dev)'
 
 # =============================================================================
-# 👁️ Preview (Dev) — Deploy dev build artifacts to staging site
+# Book — Deploy dev build artifacts across Vol I-IV to staging site
 # =============================================================================
 #
-# Downloads HTML/PDF/EPUB artifacts from a successful Validate run and deploys
-# them to the dev preview site via SSH push to the target repository.
+# Downloads Linux HTML, PDF, and EPUB artifacts for all four volumes (Vol I-IV)
+# from a successful Validate (Dev) run, flattens URLs, writes redirect stubs,
+# rewrites dev URLs, runs a Playwright layout smoke test, and deploys via SSH.
 #
 # Flow:
-#   1. RESOLVE_RUN   — Find the correct Validate workflow run (auto or manual)
-#   2. DOWNLOAD       — Pull Vol1 + Vol2 artifacts (HTML, PDF, EPUB)
-#   3. ASSEMBLE_SITE  — Build preview site with volume chooser and downloads
-#   4. DEPLOY         — Push to dev preview repo via SSH deploy key
+#   1. RESOLVE_RUN   — Resolve target Validate (Dev) run ID and commit SHA
+#   2. DOWNLOAD      — Pull Vol I-IV HTML, PDF, and EPUB artifacts
+#   3. ASSEMBLE_SITE — Stage downloads, flatten URLs, write redirects, emit
+#                      dev `release-manifest.json`, and inject preview banner
+#   4. VISUAL_SMOKE  — Render-check built pages via Playwright (`visual_smoke.py`)
+#   5. DEPLOY        — Preserve SocratiQ components and push via SSH to dev repo
 #
 # Triggers:
-#   - workflow_run: on successful completion of Validate (Dev)
-#   - workflow_dispatch: manual deploy of a specific commit or run ID
+#   - workflow_run (completed): auto-runs after `📚 Book · ✅ Validate (Dev)`
+#     succeeds on a push to `dev` in this repository
+#   - workflow_dispatch: manual deploy for a `commit_sha` or specific `run_id`
 #
-# Deploys to: Dev preview site (via SSH to DEV_REPO)
-# Secrets:    GITHUB_TOKEN, SSH_DEPLOY_KEY
-# Vars:       BOOK_TOOLS, DEV_REPO, DEV_REPO_URL,
-#             VOL1_DEPLOY_PATH (top-level dir for Vol I, mirrors live),
-#             VOL2_DEPLOY_PATH (top-level dir for Vol II, mirrors live)
+# Writes to:
+#   - Dev preview GitHub Pages repository via SSH (`DEV_REPO` / `DEV_REPO_URL`)
+#   - Artifact: `book-dev-visual-smoke-<sha>` (14-day retention)
+#
+# Requires:
+#   - Secrets: GITHUB_TOKEN, SSH_DEPLOY_KEY (deploy key for dev preview repo)
+#   - Vars: DEV_REPO, DEV_REPO_URL, VOL1_DEPLOY_PATH, VOL2_DEPLOY_PATH,
+#     VOL3_DEPLOY_PATH, VOL4_DEPLOY_PATH
+#   - Container: ubuntu-latest
 #
 # Related:
-#   - book-validate-dev.yml — Produces the build artifacts this workflow deploys
-#   - book-publish-live.yml — Production equivalent (deploys to gh-pages)
-#
+#   - book-validate-dev.yml — Produces the Vol I-IV artifacts deployed here
+#   - book-publish-live.yml — Production equivalent (deploys to `gh-pages`)
+#   - .github/scripts/visual_smoke.py — Pre-deploy Playwright smoke check
 # =============================================================================
 
 on:
@@ -72,6 +80,7 @@ jobs:
       actions: read # Allow reading of workflow runs
 
     steps:
+      # --- Phase: Resolve Run & Download Artifacts ---
       - name: ⬇️ Get workflow run ID
         id: run_info
         run: |
@@ -229,6 +238,7 @@ jobs:
           path: ./epub-vol4-artifact
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
+      # --- Phase: Assemble Preview Site ---
       - name: 📦 Build volume preview site
         run: |
           echo "📦 Preparing volume preview site..."
@@ -414,6 +424,7 @@ jobs:
             --commit-hash "$COMMIT_HASH" \
             --commit-short "$COMMIT_SHORT"
 
+      # --- Phase: Visual Smoke Test ---
       - name: 🎭 Install browser for book layout smoke test
         run: |
           pip install playwright
@@ -449,6 +460,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+      # --- Phase: SSH Deploy ---
       - name: 🚀 Deploy to Dev Site via SSH
         env:
           SSH_DEPLOY_KEY: ${{ secrets.SSH_DEPLOY_KEY }}
@@ -467,9 +479,9 @@ jobs:
           git config --global user.email "actions@github.com"
           git config --global user.name "GitHub Actions"
 
-          echo "🔄 Cloning target repository (${{ vars.DEV_REPO }})..."
+          echo "🔄 Cloning target repository (${{ vars.DEV_REPO || 'harvard-edge/cs249r_book_dev' }})..."
           clone_target() {
-            git clone --depth=1 "${{ vars.DEV_REPO_URL }}" target-repo
+            git clone --depth=1 "${{ vars.DEV_REPO_URL || 'git@github.com:harvard-edge/cs249r_book_dev.git' }}" target-repo
           }
           cloned=false
           for attempt in 1 2 3; do
@@ -497,13 +509,13 @@ jobs:
           # Keeping it would leave zombie content at harvard-edge.github.io/cs249r_book_dev/book/.
           rm -rf book
 
-          VOL1_PATH="${{ vars.VOL1_DEPLOY_PATH }}"
+          VOL1_PATH="${{ vars.VOL1_DEPLOY_PATH || 'vol1' }}"
           VOL1_PATH="${VOL1_PATH:-vol1}"
-          VOL2_PATH="${{ vars.VOL2_DEPLOY_PATH }}"
+          VOL2_PATH="${{ vars.VOL2_DEPLOY_PATH || 'vol2' }}"
           VOL2_PATH="${VOL2_PATH:-vol2}"
-          VOL3_PATH="${{ vars.VOL3_DEPLOY_PATH }}"
+          VOL3_PATH="${{ vars.VOL3_DEPLOY_PATH || 'vol3' }}"
           VOL3_PATH="${VOL3_PATH:-vol3}"
-          VOL4_PATH="${{ vars.VOL4_DEPLOY_PATH }}"
+          VOL4_PATH="${{ vars.VOL4_DEPLOY_PATH || 'vol4' }}"
           VOL4_PATH="${VOL4_PATH:-vol4}"
 
           DEPLOYED_VOLS=()
@@ -568,7 +580,7 @@ jobs:
           done
 
           # DEV_REPO contains org/repo format, extract just repo name for GitHub Pages URL
-          REPO_NAME="${{ vars.DEV_REPO }}"
+          REPO_NAME="${{ vars.DEV_REPO || 'harvard-edge/cs249r_book_dev' }}"
           REPO_NAME="${REPO_NAME##*/}"
           echo "✅ Volumes deployed to:"
           for target_path in "${DEPLOYED_VOLS[@]}"; do

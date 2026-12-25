@@ -1,16 +1,34 @@
 #!/usr/bin/env python3
 """Write static redirect pages for legacy book URLs listed in the redirect map.
 
-shared/config/cloudflare-redirects.json lists retired URLs ("from") and the
-page that replaced each one ("to"). Some of those URLs have no other redirect:
-flatten-vol-urls.sh only covers the numbered-chapter rename and the old
-directory layouts, not older renames such as ml_systems -> system_paradigms.
-For every rule whose "from" path lies under /<vol>/, this script writes a
-meta-refresh page at that path inside the built volume site, in the same
-format flatten-vol-urls.sh uses, so the URL works from GitHub Pages alone.
+Purpose:
+    Emit meta-refresh + JS redirect HTML pages inside a built volume site for
+    every ``/<vol>/...`` rule in ``cloudflare-redirects.json`` that does not
+    already exist in the build, so legacy URLs work on GitHub Pages alone. Run
+    after ``flatten-vol-urls.sh``.
 
-It never overwrites a file the build produced: a path that already exists is
-left alone and reported. Run it after flatten-vol-urls.sh.
+Called by:
+    - .github/workflows/book-preview-dev.yml
+    - .github/workflows/book-publish-live.yml
+
+Inputs / Env:
+    - ``site_dir`` (positional CLI arg): built volume site directory
+    - ``vol`` (positional CLI arg): volume key (e.g. ``vol1``)
+    - ``--map PATH`` (optional): redirect map JSON (default
+      ``shared/config/cloudflare-redirects.json``)
+
+Outputs / Exit codes:
+    - Writes non-clobbering redirect stub HTML files under ``<site_dir>/``
+    - 0: Completed cleanly
+    - 1: ``site_dir`` is not a directory
+
+Details:
+    ``shared/config/cloudflare-redirects.json`` lists retired URLs ("from")
+    and the page that replaced each one ("to"). Some of those URLs have no
+    other redirect: ``flatten-vol-urls.sh`` only covers the numbered-chapter
+    rename and the old directory layouts, not older renames such as
+    ``ml_systems`` -> ``system_paradigms``. It never overwrites a file the
+    build produced: a path that already exists is left alone and reported.
 
 Usage:
     write-redirect-stubs.py <site-dir> <vol> [--map PATH]

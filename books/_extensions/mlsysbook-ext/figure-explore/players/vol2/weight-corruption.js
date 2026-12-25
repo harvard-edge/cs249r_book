@@ -14,6 +14,9 @@
     if (!W || !H) throw new Error('Original weight-corruption SVG viewBox required');
 
     root.classList.add('mlsys-original-v2-weight-corruption');
+    if (!svg.getAttribute('font-family')) {
+      svg.setAttribute('font-family', 'Helvetica Neue, Helvetica, Arial, sans-serif');
+    }
     svg.setAttribute('role', 'img');
     svg.setAttribute(
       'aria-label',
@@ -42,15 +45,12 @@
     const badgeLayer = mk('g', { class: 'v2-wc-badges' });
     overlay.append(focusGuard, highlightLayer, pulseLayer, badgeLayer);
 
-    // Exact weight-corruption.svg geometry (viewBox="0 -4 640 300"):
-    // Panel (a): x1..x4 at cx=60, cy=70,125,180,235; h1..h3 at cx=175, cy=97,152,207; y1,y2 at cx=290, cy=125,180.
-    // Panel (b): top clean row y=70..94 (sign x=362..382, exp x=382..542, mantissa x=542..618).
-    //            bottom corrupted row y=162..186 (bit 30 cell at x=382..402, y=162..186).
+    // Declared Vol II C³ palette: C1 substrate #1F407A/#EAF1F8, warn #D97706/#FEF3C7, fault #DC2626/#FEE2E2, healthy guard #16A34A/#DCFCE7.
     const tokA = mk('circle', {
       cx: 60,
       cy: 125,
       r: 5.5,
-      fill: '#007A87',
+      fill: '#1F407A',
       stroke: '#ffffff',
       'stroke-width': 2,
       visibility: 'hidden',
@@ -60,7 +60,7 @@
       cx: 175,
       cy: 152,
       r: 5.5,
-      fill: '#A51C30',
+      fill: '#DC2626',
       stroke: '#ffffff',
       'stroke-width': 2,
       visibility: 'hidden',
@@ -107,6 +107,8 @@
     canvas.setAttribute('aria-label', 'FP32 bit-flip weight corruption and forward-pass propagation.');
     canvas.append(svg);
 
+    const liveStrip = document.createElement('div');
+    liveStrip.className = 'v2-wc-strip';
     const monitors = document.createElement('div');
     monitors.className = 'v2-wc-monitors';
     const readout = document.createElement('p');
@@ -121,7 +123,7 @@
           y: (y - 11).toFixed(1),
           width: w.toFixed(1),
           height: 21,
-          rx: 5,
+          rx: 3,
           fill: bg,
           stroke,
           'stroke-width': 1.6
@@ -132,7 +134,6 @@
             x: (bx + w / 2).toFixed(1),
             y: (y + 3.3).toFixed(1),
             'text-anchor': 'middle',
-            'font-family': 'system-ui, -apple-system, sans-serif',
             'font-size': 10.4,
             'font-weight': 700,
             fill: fg
@@ -155,13 +156,13 @@
             y: 66,
             width: 264,
             height: 32,
-            rx: 5,
-            fill: 'rgba(0, 122, 135, 0.10)',
-            stroke: '#007A87',
+            rx: 0,
+            fill: 'rgba(31, 64, 122, 0.10)',
+            stroke: '#1F407A',
             'stroke-width': 2.2
           })
         );
-        addBadge(490, 250, 'Clean FP32: exp = 122 (2⁻⁵) · w = 0.042', '#007A87', '#e6f6f8', '#005b66');
+        addBadge(490, 250, 'Clean FP32: exp = 122 (2⁻⁵) · w = 0.042', '#1F407A', '#EAF1F8', '#14294E');
         focusGuard.setAttribute('d', 'M340,22h282v248h-282z');
       } else if (index === 1) {
         highlightLayer.append(
@@ -170,9 +171,9 @@
             y: 68,
             width: 24,
             height: 28,
-            rx: 4,
-            fill: 'rgba(165, 28, 48, 0.13)',
-            stroke: '#A51C30',
+            rx: 0,
+            fill: 'rgba(220, 38, 38, 0.13)',
+            stroke: '#DC2626',
             'stroke-width': 2.4
           }),
           mk('rect', {
@@ -180,13 +181,13 @@
             y: 160,
             width: 24,
             height: 28,
-            rx: 4,
-            fill: 'rgba(165, 28, 48, 0.16)',
-            stroke: '#A51C30',
+            rx: 0,
+            fill: 'rgba(220, 38, 38, 0.16)',
+            stroke: '#DC2626',
             'stroke-width': 2.5
           })
         );
-        addBadge(490, 250, 'Bit 30 flips 0 → 1 · exponent +128 (122 → 250)', '#A51C30', '#fdf0f2', '#8e1628');
+        addBadge(490, 250, 'Bit 30 flips 0 → 1 · exponent +128 (122 → 250)', '#DC2626', '#FEE2E2', '#B91C1C');
         focusGuard.setAttribute('d', 'M340,22h282v248h-282z');
       } else if (index === 2) {
         highlightLayer.append(
@@ -195,13 +196,13 @@
             y: 158,
             width: 264,
             height: 32,
-            rx: 5,
-            fill: 'rgba(165, 28, 48, 0.11)',
-            stroke: '#A51C30',
+            rx: 0,
+            fill: 'rgba(220, 38, 38, 0.11)',
+            stroke: '#DC2626',
             'stroke-width': 2.3
           })
         );
-        addBadge(490, 250, '0.042 × 2¹²⁸ ≈ 1.43 × 10³⁷ (2¹²³ scale)', '#A51C30', '#fdf0f2', '#8e1628');
+        addBadge(490, 250, '0.042 × 2¹²⁸ ≈ 1.43 × 10³⁷ (2¹²³ scale)', '#DC2626', '#FEE2E2', '#B91C1C');
         focusGuard.setAttribute('d', 'M340,22h282v248h-282z');
       } else if (index === 3) {
         highlightLayer.append(
@@ -210,13 +211,13 @@
             y: 158,
             width: 164,
             height: 32,
-            rx: 5,
-            fill: 'rgba(180, 83, 9, 0.13)',
-            stroke: '#b45309',
+            rx: 0,
+            fill: 'rgba(217, 119, 6, 0.14)',
+            stroke: '#D97706',
             'stroke-width': 2.3
           })
         );
-        addBadge(490, 250, 'exp = 250 < 255 · isfinite(w′) = true · NaN check silent', '#b45309', '#fffbeb', '#78350f');
+        addBadge(490, 250, 'exp = 250 < 255 · isfinite(w′) = true · NaN check silent', '#D97706', '#FEF3C7', '#B45309');
         focusGuard.setAttribute('d', 'M340,22h282v248h-282z');
       } else if (index === 4) {
         for (const [cx, cy] of [[60, 125], [175, 152], [290, 125], [290, 180]]) {
@@ -225,8 +226,8 @@
               cx,
               cy,
               r: 17,
-              fill: 'rgba(165, 28, 48, 0.14)',
-              stroke: '#A51C30',
+              fill: 'rgba(220, 38, 38, 0.14)',
+              stroke: '#DC2626',
               'stroke-width': 2.4
             })
           );
@@ -235,10 +236,10 @@
         tokB.setAttribute('visibility', 'visible');
         tokA.setAttribute('cx', '312');
         tokA.setAttribute('cy', '125');
-        tokA.setAttribute('fill', '#A51C30');
+        tokA.setAttribute('fill', '#DC2626');
         tokB.setAttribute('cx', '312');
         tokB.setAttribute('cy', '180');
-        addBadge(178, 42, 'x₂ → h₂ → {y₁, y₂} saturated on every request', '#A51C30', '#fdf0f2', '#8e1628');
+        addBadge(178, 42, 'x₂ → h₂ → {y₁, y₂} saturated on every request', '#DC2626', '#FEE2E2', '#B91C1C');
         focusGuard.setAttribute('d', 'M24,20h300v262h-300z');
       } else {
         highlightLayer.append(
@@ -247,9 +248,9 @@
             y: 124,
             width: 36,
             height: 28,
-            rx: 5,
-            fill: 'rgba(26, 127, 90, 0.16)',
-            stroke: '#1A7F5A',
+            rx: 3,
+            fill: 'rgba(22, 163, 74, 0.16)',
+            stroke: '#16A34A',
             'stroke-width': 2.4
           }),
           mk('rect', {
@@ -257,21 +258,28 @@
             y: 158,
             width: 264,
             height: 32,
-            rx: 5,
-            fill: 'rgba(26, 127, 90, 0.12)',
-            stroke: '#1A7F5A',
+            rx: 0,
+            fill: 'rgba(22, 163, 74, 0.12)',
+            stroke: '#16A34A',
             'stroke-width': 2.3
           })
         );
-        addBadge(178, 42, 'Blocked: |w′| > B_w = 2.0', '#1A7F5A', '#eaf5f0', '#164235');
-        addBadge(490, 250, 'Range invariant catches silent exponent flip', '#1A7F5A', '#eaf5f0', '#164235');
+        addBadge(178, 42, 'Blocked: |w′| > B_w = 2.0', '#16A34A', '#DCFCE7', '#15803D');
+        addBadge(490, 250, 'Range invariant catches silent exponent flip', '#16A34A', '#DCFCE7', '#15803D');
         focusGuard.setAttribute('d', 'M28,20h594v262h-594z');
       }
 
       const isCorrupt = index >= 1;
       const rangeActive = index === 5;
+
+      liveStrip.innerHTML = `
+        <span class="${isCorrupt && !rangeActive ? 'is-fault' : ''}">Weight <strong>${isCorrupt ? '1.43 × 10³⁷ (exp 250)' : '0.042 (exp 122)'}</strong></span>
+        <span class="${isCorrupt && !rangeActive ? 'is-evaded' : ''}">NaN/Inf <strong>${isCorrupt ? 'SILENT (finite)' : 'OK'}</strong></span>
+        <span class="${rangeActive ? 'is-caught' : ''}">|w| ≤ 2.0 <strong>${rangeActive ? 'CAUGHT' : isCorrupt ? 'Off' : 'PASS'}</strong></span>
+      `;
+
       monitors.innerHTML = `
-        <div class="v2-wc-mon">
+        <div class="v2-wc-mon ${isCorrupt && !rangeActive ? 'is-fault' : ''}">
           <span>Stored FP32 Value</span>
           <strong>${isCorrupt ? '1.43 × 10³⁷ (exp 250)' : '0.042 (exp 122)'}</strong>
         </div>
@@ -309,7 +317,7 @@
         'Exact IEEE-754 binary32 bit-flip arithmetic from mlsysim Scenarios.Fp32WeightExponentFlip: stored weight w ≈ 0.042 (exponent 01111010₂ = 122, 2⁻⁵), flipping bit 30 yields exponent 11111010₂ = 250 (2¹²³, factor 2¹²⁸, w′ ≈ 1.43 × 10³⁷, finite). Illustrative range bound B_w = 2.0 demonstrates invariant detection.',
       steps,
       render(i, { stage, details }) {
-        if (!canvas.isConnected) stage.append(canvas);
+        if (!canvas.isConnected) stage.append(canvas, liveStrip);
         if (details && !monitors.isConnected) details.append(monitors, readout);
         paint(i);
       },
@@ -317,7 +325,7 @@
         if (from === 3 && to === 4) {
           tokA.setAttribute('visibility', 'visible');
           tokB.setAttribute('visibility', 'visible');
-          tokA.setAttribute('fill', '#A51C30');
+          tokA.setAttribute('fill', '#DC2626');
           onFrame((p) => {
             if (p < 0.5) {
               const q = p * 2;

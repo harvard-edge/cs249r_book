@@ -4,39 +4,44 @@ name: '🔥 TinyTorch · ✅ Validate (Dev)'
 # TinyTorch — Comprehensive Testing Workflow
 # =============================================================================
 #
-# Runs a 7-stage progressive test suite for the TinyTorch educational
-# framework. Stages are sequential with fail-fast; parallel where possible.
+# Runs a multi-stage progressive test suite for the TinyTorch educational
+# framework across Linux (ubuntu-latest) and Windows (windows-2022,
+# non-blocking). Stages run sequentially where gated and in parallel where
+# independent.
 #
 # Flow:
-#   1. INLINE_BUILD     — Build package from src/ modules
-#   2. UNIT_TESTS       — Test individual module functions (parallel with 3-4)
-#   3. INTEGRATION      — Cross-module validation (parallel with 2, 4)
-#   4. CLI_TESTS        — Verify CLI commands work (parallel with 2-3)
-#   5. E2E_TESTS        — Full end-to-end validation (gates on 2-4)
-#   6. FRESH_INSTALL    — Docker-based student install simulation
-#   7. USER_JOURNEY     — Destructive full journey (resets + rebuilds)
-#   9. MILESTONES       — Slow milestone training/accuracy gates (release path)
-#   2b. PY_COMPAT       — Unit tests on Python 3.10 / 3.13 (Linux; standard+all)
+#   1. CONFIGURE          — Resolve test_type (quick/standard/all) and OS matrix
+#   2. STAGE_1_INLINE     — Progressive src/ build + mybinder.org smoke + reference check (gates on 1)
+#   3. STAGE_2_UNIT       — Unit tests (parallel with 4, 5, 6; gates on 2)
+#   4. STAGE_3_INTEGRATION — Cross-module validation (parallel with 3, 5, 6; gates on 2)
+#   5. STAGE_4_CLI        — CLI command tests (parallel with 3, 4, 6; gates on 2)
+#   6. STAGE_2B_PY_COMPAT — Unit tests on Python 3.10 & 3.13 (Linux, standard/all; parallel with 3, 4, 5; gates on 2)
+#   7. STAGE_5_E2E        — Full end-to-end validation (gates on 3, 4, 5)
+#   8. STAGE_6_FRESH_INSTALL — Docker student install test (gates on 7; non-fork PRs)
+#   9. STAGE_7_USER_JOURNEY  — Destructive full journey reset/rebuild (all/release; gates on 7)
+#  10. STAGE_9_MILESTONES — Slow milestone training/accuracy gates (all/release; parallel with 9; gates on 7)
+#  11. STAGE_8_LINKS      — Lychee external-link check on guide .qmd (non-blocking, parallel from start)
+#  12. SUMMARY            — Aggregate results, surface Windows warnings, fail on core errors
 #
 # Triggers:
-#   - push: dev/main branches, tinytorch/** paths (all tests)
-#   - pull_request: dev/main branches (standard tests, stages 1-5)
-#   - workflow_call: from publish workflow (pre-release gate). The caller
-#     passes `ref` = the exact commit it will ship; every stage checks it out.
-#   - workflow_dispatch: manual with test type + OS selection
+#   - push: dev branch, tinytorch/**, binder/, shared/, books/config/shared/, workflows
+#   - pull_request: main/dev branches, same watched paths (runs standard stages)
+#   - workflow_call: called by tinytorch-publish-live.yml with `ref`, `test_type`, `os`
+#   - workflow_dispatch: manual with test_type (all/quick/standard/user-journey) and os
 #
-# OS Support:
-#   - Default: Both Linux and Windows (ubuntu-latest, windows-2022)
-#   - Manual trigger can select: linux, windows, or all
-#   - Windows uses Git Bash (shell: bash) for cross-platform compatibility
+# Writes to:
+#   - None (read-only check; writes GitHub Step Summary only)
 #
-# Deploys to: N/A (validate only)
+# Requires:
+#   - Secrets: GITHUB_TOKEN only (fork-PR safe)
+#   - Vars: none
+#   - Container: ubuntu-latest and windows-2022
 #
 # Related:
 #   - tinytorch-preview-dev.yml  — Gated on this workflow passing
-#   - tinytorch-publish-live.yml — Calls this as preflight check
+#   - tinytorch-publish-live.yml — Calls this as SHA-pinned preflight check
 #   - tinytorch-build-pdfs.yml   — Reusable PDF build
-#
+#   - infra-link-check.yml       — Reusable Lychee link checker
 # =============================================================================
 
 on:
@@ -126,7 +131,7 @@ env:
 
 jobs:
   # ===========================================================================
-  # Configuration: Determine what tests to run
+  # Stage 1: CONFIGURE — Determine what tests to run
   # ===========================================================================
   configure:
     name: 📋 Configure
@@ -240,7 +245,7 @@ jobs:
           echo "📋 Test configuration: $TEST_TYPE"
 
   # ===========================================================================
-  # STAGE 1: INLINE BUILD - Build package from src/
+  # Stage 2: STAGE_1_INLINE — Build package from src/
   # ===========================================================================
   stage-1-inline:
     name: 📝 Stage 1 · Inline Build (${{ matrix.os }})
@@ -312,8 +317,8 @@ jobs:
           python3 tools/release_check.py -k "student journey"
 
   # ===========================================================================
-  # STAGE 2: UNIT TESTS - Test individual module functions
-  # Runs in PARALLEL with Stages 3 and 4 (all depend only on Stage 1)
+  # Stage 3: STAGE_2_UNIT — Test individual module functions
+  # Runs in PARALLEL with Stages 3, 4, and 2b (all depend only on Stage 1)
   # ===========================================================================
   stage-2-unit:
     name: 🧪 Stage 2 · Unit Tests (${{ matrix.os }})
@@ -360,8 +365,8 @@ jobs:
           ./bin/tito dev test --unit --ci
 
   # ===========================================================================
-  # STAGE 3: INTEGRATION TESTS - Cross-module validation
-  # Runs in PARALLEL with Stages 2 and 4 (all depend only on Stage 1)
+  # Stage 4: STAGE_3_INTEGRATION — Cross-module validation
+  # Runs in PARALLEL with Stages 2, 4, and 2b (all depend only on Stage 1)
   # ===========================================================================
   stage-3-integration:
     name: 🔗 Stage 3 · Integration (${{ matrix.os }})
@@ -408,8 +413,8 @@ jobs:
           ./bin/tito dev test --integration --ci
 
   # ===========================================================================
-  # STAGE 4: CLI TESTS - Verify CLI commands work
-  # Runs in PARALLEL with Stages 2 and 3 (all depend only on Stage 1)
+  # Stage 5: STAGE_4_CLI — Verify CLI commands work
+  # Runs in PARALLEL with Stages 2, 3, and 2b (all depend only on Stage 1)
   # ===========================================================================
   stage-4-cli:
     name: 💻 Stage 4 · CLI Tests (${{ matrix.os }})
@@ -456,7 +461,7 @@ jobs:
           ./bin/tito dev test --cli --ci
 
   # ===========================================================================
-  # STAGE 2b: PYTHON COMPATIBILITY - unit tests on the other supported Pythons
+  # Stage 6: STAGE_2B_PY_COMPAT — Unit tests on the other supported Pythons
   # pyproject declares >=3.10 with 3.10-3.13 classifiers; the stages above run
   # 3.11 only. Linux-only, standard/all runs; 3.11 stays the full path.
   # ===========================================================================
@@ -506,7 +511,7 @@ jobs:
           ./bin/tito dev test --unit --ci
 
   # ===========================================================================
-  # STAGE 5: E2E TESTS - Full user journey validation
+  # Stage 7: STAGE_5_E2E — Full user journey validation
   # Depends on Stages 2, 3, and 4 ALL passing (the integration gate)
   # ===========================================================================
   stage-5-e2e:
@@ -559,7 +564,7 @@ jobs:
           ./bin/tito dev test --e2e --ci
 
   # ===========================================================================
-  # STAGE 6: FRESH INSTALL - Simulates real student experience
+  # Stage 8: STAGE_6_FRESH_INSTALL — Simulates real student experience
   # ===========================================================================
   # Note: Skipped for fork PRs because the branch doesn't exist in main repo
   stage-6-fresh-install:
@@ -597,7 +602,7 @@ jobs:
           ./tinytorch/scripts/test-fresh-install.sh --branch "$REF_UNDER_TEST"
 
   # ===========================================================================
-  # STAGE 7: USER JOURNEY - Destructive full journey (after all stages)
+  # Stage 9: STAGE_7_USER_JOURNEY — Destructive full journey (after Stage 5 E2E)
   # ===========================================================================
   stage-7-user-journey:
     name: 🎓 Stage 7 · User Journey
@@ -640,7 +645,7 @@ jobs:
           ./bin/tito dev test --user-journey --ci
 
   # ===========================================================================
-  # STAGE 9: MILESTONE TRAINING GATES - slow tests (release path only)
+  # Stage 10: STAGE_9_MILESTONES — Slow milestone training gates (release path only)
   # ===========================================================================
   # Stage 2 runs tests with -m "not slow" and Stage 7 only checks milestone exit
   # codes, so nothing else proves the milestones actually learn (gradients reach
@@ -656,7 +661,7 @@ jobs:
       needs.configure.outputs.run_release == 'true' &&
       (needs.stage-5-e2e.result == 'success' || needs.stage-5-e2e.result == 'skipped')
     # 2026-09-30: the slow milestone suite takes about 15 minutes locally and
-    # about 60 on ubuntu-latest (a 30-minute limit cancelled it at 78%).
+    # about 60 on ubuntu-latest (a 30-minute limit canceled it at 78%).
     # 120 leaves margin and still bounds a hung run.
     timeout-minutes: 120
 
@@ -693,7 +698,7 @@ jobs:
         run: python3 -m pytest tests/milestones -m slow -v --tb=short -o addopts=
 
   # ===========================================================================
-  # Stage 8: Link integrity (Tier 2 — non-blocking baseline)
+  # Stage 11: STAGE_8_LINKS — Link integrity (Tier 2 — non-blocking baseline)
   # ===========================================================================
   # Tier 1 pre-commit (shared/scripts/check-internal-links.py) already blocks
   # broken internal links + anchors in markdown. This pass adds external
@@ -709,7 +714,7 @@ jobs:
       max_concurrency: 8
 
   # ===========================================================================
-  # Summary: Collect and report all results
+  # Stage 12: SUMMARY — Collect and report all results
   # ===========================================================================
   summary:
     name: 📊 Summary
@@ -877,7 +882,7 @@ jobs:
           FAILED=false
 
           # A requested stage must END in success. Checking only for "failure"
-          # let a skipped or cancelled stage count as a pass, which is how an
+          # let a skipped or canceled stage count as a pass, which is how an
           # empty test_type once produced a green preflight with zero tests run.
           require() {  # require <enabled> <result> <label>
             if [ "$1" = "true" ] && [ "$2" != "success" ]; then

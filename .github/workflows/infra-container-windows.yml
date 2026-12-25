@@ -1,33 +1,39 @@
 name: '🔧 Infra · 🐳 Container (Windows)'
 
 # =============================================================================
-# 🐳 Windows Container — Build and push the Windows Quarto build container
+# Infra — Build and push the Windows Quarto build container to GHCR
 # =============================================================================
 #
-# Builds the Windows Docker image using native Docker (not Buildx, which has
-# compatibility issues with Windows containers on GitHub Actions).
+# Builds the Windows Server Docker image (`quarto-windows`) using native
+# Docker (not Buildx, which has Windows container compatibility issues on
+# GitHub Actions) and enables non-distributable base layers so pushes succeed.
 #
 # Flow:
-#   1. CHECKOUT & LOGIN — Authenticate to GHCR
-#   2. BUILD            — Native Docker build with optional cache bypass
-#   3. PUSH             — Push image to GHCR and extract digest
-#   4. SUMMARY          — Report build status and image metadata
+#   1. DISK_PREP — Checkout repo, log in to GHCR, and prune unused Windows SDKs
+#   2. DAEMON    — Enable `allow-nondistributable-artifacts` and restart Docker
+#   3. BUILD     — Resolve latest stable Quarto and run native `docker build`
+#   4. PUSH      — Push image to GHCR, extract digest, and emit job outputs
 #
 # Triggers:
-#   - push (dev): Changes to binder/tools/dependencies/ or binder/docker/windows/
-#   - schedule: Weekly rebuild (Sunday 2am UTC, after Linux container)
-#   - workflow_dispatch: Manual with force_rebuild, no_cache options
-#   - workflow_call: Reusable by other workflows
+#   - push (dev): changes to `binder/tools/dependencies/**`,
+#     `binder/docker/windows/**`, or this workflow
+#   - schedule: weekly rebuild (Sunday 02:00 UTC, 2h after Linux container)
+#   - workflow_dispatch: manual with `force_rebuild`, `no_cache`, registry/tag
+#   - workflow_call: reusable build returning status, image name, digest
 #
-# Deploys to: ghcr.io/<github.repository>/quarto-windows:latest
-# Secrets:    GITHUB_TOKEN (automatic)
-# Vars:       BOOK_DOCKER
+# Writes to:
+#   - GHCR image `ghcr.io/${{ github.repository }}/quarto-windows:latest` (or
+#     custom registry/name/tag)
+#
+# Requires:
+#   - Secrets: GITHUB_TOKEN only (`packages: write` for GHCR push)
+#   - Vars: none
+#   - Container: windows-latest
 #
 # Related:
-#   - infra-container-linux.yml — Linux container build (runs 2h before)
-#   - infra-health-check.yml    — Daily validation of built containers
-#   - infra-cleanup-caches.yml  — Weekly GHA cache cleanup
-#
+#   - infra-container-linux.yml — Linux container build (runs 2h earlier)
+#   - infra-health-check.yml — Daily validation of built containers
+#   - infra-cleanup-caches.yml — Weekly GHA cache cleanup
 # =============================================================================
 
 # Prevent multiple builds running simultaneously
@@ -148,6 +154,7 @@ jobs:
       cache-hit: ${{ steps.build.outputs.cache-hit }}
 
     steps:
+      # --- Phase: Checkout, Login & Disk Cleanup ---
       - name: 📥 Checkout repository
         uses: actions/checkout@v6
 
@@ -232,6 +239,7 @@ jobs:
           Write-Host "📊 Disk space AFTER cleanup:"
           Get-PSDrive -PSProvider FileSystem | Where-Object { $_.Used -gt 0 } | Format-Table Name, @{N='Used(GB)';E={[math]::Round($_.Used/1GB,1)}}, @{N='Free(GB)';E={[math]::Round($_.Free/1GB,1)}}
 
+      # --- Phase: Docker Daemon & Build/Push ---
       - name: 🏷️ Extract metadata
         id: meta
         uses: docker/metadata-action@v6

@@ -17,8 +17,9 @@ window.MLSysFigureLessons["original-v1-serving-chunked-prefill"]=async(root,{out
  let autoCamera=matchMedia('(max-width:600px)').matches;
  function frameStep(i){
   if(!autoCamera)return;
-  camera.value=i===0?'whole':'follow';
-  if(i===0&&source.getAttribute('viewBox')!==cameraOptions[0][2]){source.setAttribute('viewBox',cameraOptions[0][2]);cleanAdjacentLabels();syncFocus();}
+  // The first step, the comparison, and the conclusion name both schedules.
+  camera.value=i===0||i===steps.length-1||steps[i].kind==='compare'?'whole':'follow';
+  if(camera.value==='whole'&&source.getAttribute('viewBox')!==cameraOptions[0][2]){source.setAttribute('viewBox',cameraOptions[0][2]);cleanAdjacentLabels();syncFocus();}
  }
  camera.addEventListener('change',()=>{autoCamera=false;controller.pause();if(controller.state.target!==null)controller.go(controller.state.index);if(camera.value==='follow')followEndpoint(current);else{source.setAttribute('viewBox',cameraOptions.find(x=>x[0]===camera.value)[2]);cleanAdjacentLabels();syncFocus();}});
  const sourcePaths=[...source.querySelectorAll('path')],byFill=color=>sourcePaths.filter(p=>p.getAttribute('fill')===color);

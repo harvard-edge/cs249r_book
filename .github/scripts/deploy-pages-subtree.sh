@@ -1,19 +1,32 @@
 #!/usr/bin/env bash
-# Replace one subsite's folder on gh-pages with a fresh build.
+# =============================================================================
+# deploy-pages-subtree.sh — Replace one subsite folder on gh-pages cleanly
+# =============================================================================
 #
-# Usage: deploy-pages-subtree.sh <subdir> <build-dir> <commit-message>
+# Called by:
+#   - .github/workflows/labs-publish-live.yml
+#   - .github/workflows/instructors-publish-live.yml
 #
-#   subdir         — the subsite's folder at the gh-pages root (e.g. "labs").
-#   build-dir      — the rendered site to publish there.
-#   commit-message — message for the gh-pages commit.
+# Args / Env:
+#   - $1 (<subdir>): subsite folder at the gh-pages root (e.g. "labs")
+#   - $2 (<build-dir>): rendered site directory containing index.html
+#   - $3 (<commit-message>): commit message for the gh-pages push
+#   - GH_TOKEN (required): token with push access to gh-pages
+#   - GITHUB_REPOSITORY (required): owner/repo slug
 #
-# Env: GH_TOKEN (a token that can push gh-pages), GITHUB_REPOSITORY.
+# Writes / Exit:
+#   - Clones gh-pages into a temp dir, replaces <subdir>/ and touches .nojekyll,
+#     commits, and pushes with up to 3 rebase-and-retry attempts
+#   - Exit 0 on deploy or no-op; exit 1 on unsafe subdir, missing index.html,
+#     or failed rebase/push
 #
-# Why not peaceiris/actions-gh-pages with keep_files: true? That overlays the
-# build onto the old folder, so pages that a build no longer produces (retired
-# pages, renamed labs, unreleased volumes) stay live forever. This script
-# deletes the folder first, the way the TinyTorch deploy does, so the live
-# folder always matches the build exactly. Other subsites are untouched.
+# Rationale:
+#   Why not peaceiris/actions-gh-pages with keep_files: true? That overlays the
+#   build onto the old folder, so pages that a build no longer produces (retired
+#   pages, renamed labs, unreleased volumes) stay live forever. This script
+#   deletes the folder first, the way the TinyTorch deploy does, so the live
+#   folder always matches the build exactly. Other subsites are untouched.
+# =============================================================================
 
 set -euo pipefail
 

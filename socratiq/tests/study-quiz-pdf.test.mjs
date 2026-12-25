@@ -11,7 +11,7 @@ import {fileURLToPath} from 'node:url';
 test('stored quiz history exports both PDF tables through the ESM plugin', {timeout: 60000}, async () => {
   const packageInfo = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
   const server = await createServer({
-    root: fileURLToPath(new URL('../src_shadow', import.meta.url)),
+    root: fileURLToPath(new URL('../src/study', import.meta.url)),
     configFile: false,
     cacheDir: await mkdtemp(join(tmpdir(), 'socratiq-pdf-test-')),
     server: {host: '127.0.0.1', port: 0, strictPort: true},

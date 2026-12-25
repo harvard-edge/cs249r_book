@@ -2,12 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 
-const validatorURL = new URL('../src_shadow/js/components/spaced_repetition/utils/import-validation.js', import.meta.url);
+const validatorURL = new URL('../src/study/js/components/spaced_repetition/utils/import-validation.js', import.meta.url);
 const validatorSource = await readFile(validatorURL, 'utf8');
 const validatorModule = `data:text/javascript;base64,${Buffer.from(validatorSource).toString('base64')}`;
 const { validateFlashcardImport } = await import(validatorModule);
-const { FlashCard } = await import('../src_shadow/js/components/spaced_repetition/spaced-repetition.js');
-const ankiSource = (await readFile(new URL('../src_shadow/js/components/spaced_repetition/utils/anki-converter.js', import.meta.url), 'utf8')).replace("'./import-validation.js'", JSON.stringify(validatorModule));
+const { FlashCard } = await import('../src/study/js/components/spaced_repetition/spaced-repetition.js');
+const ankiSource = (await readFile(new URL('../src/study/js/components/spaced_repetition/utils/anki-converter.js', import.meta.url), 'utf8')).replace("'./import-validation.js'", JSON.stringify(validatorModule));
 const { AnkiConverter } = await import(`data:text/javascript;base64,${Buffer.from(ankiSource).toString('base64')}`);
 const backup = () => ({ chapter_card_sets: [{ chapter: 1, cards: [{ id: 'constructed-card', question: 'Constructed question', answer: 'Constructed answer', customField: { source: 'constructed fixture' } }] }] });
 

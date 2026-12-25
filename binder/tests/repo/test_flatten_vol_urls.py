@@ -101,6 +101,36 @@ def test_moves_pages_and_rewrites_links_at_every_depth(tmp_path: Path) -> None:
     assert "/vol1/vol1/" not in (site / "sitemap.xml").read_text()
 
 
+def test_moved_pages_point_search_at_the_volume_root(tmp_path: Path) -> None:
+    """Quarto finds search.json through quarto:offset, so it must follow the move."""
+    site = tmp_path / "vol1-site"
+    build_site(site)
+    rendered = {
+        "index.html": "./",
+        "vol1/data_engineering/data_engineering.html": "../../",
+        "vol1/backmatter/glossary/glossary.html": "../../../",
+        "shared/frontmatter/socratiq/socratiq.html": "../../../",
+    }
+    for rel, offset in rendered.items():
+        page = site / rel
+        page.write_text(
+            f'<meta name="quarto:offset" content="{offset}">\n' + page.read_text(encoding="utf-8"),
+            encoding="utf-8",
+        )
+    result = run(site)
+    assert result.returncode == 0, result.stderr
+
+    published = {
+        "index.html": "./",
+        "data_engineering/data_engineering.html": "../",
+        "backmatter/glossary/glossary.html": "../../",
+        "shared/frontmatter/socratiq/socratiq.html": "../../../",
+    }
+    for rel, offset in published.items():
+        text = (site / rel).read_text(encoding="utf-8")
+        assert f'<meta name="quarto:offset" content="{offset}">' in text, rel
+
+
 def test_legacy_urls_redirect_to_clean_pages(tmp_path: Path) -> None:
     site = tmp_path / "vol1-site"
     build_site(site)

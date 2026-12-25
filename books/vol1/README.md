@@ -65,7 +65,7 @@ Volume I content is **complete and undergoing final editorial polish.** It is re
     <tr>
       <td>1</td>
       <td><b>Introduction</b></td>
-      <td><code>introduction/</code></td>
+      <td><code>01_introduction/</code></td>
       <td>What are ML systems and why do they need engineering?</td>
     </tr>
     <tr>
@@ -83,79 +83,79 @@ Volume I content is **complete and undergoing final editorial polish.** It is re
     <tr>
       <td>4</td>
       <td><b>Data Engineering</b></td>
-      <td><code>data_engineering/</code></td>
+      <td><code>04_data_engineering/</code></td>
       <td>How do you build data pipelines that feed ML?</td>
     </tr>
     <tr>
       <td>5</td>
       <td><b>Neural Computation</b></td>
-      <td><code>nn_computation/</code></td>
+      <td><code>05_nn_computation/</code></td>
       <td>How does math become silicon operations?</td>
     </tr>
     <tr>
       <td>6</td>
       <td><b>Architectures</b></td>
-      <td><code>nn_architectures/</code></td>
+      <td><code>06_nn_architectures/</code></td>
       <td>How do CNNs, RNNs, and Transformers differ as systems?</td>
     </tr>
     <tr>
       <td>7</td>
       <td><b>Frameworks</b></td>
-      <td><code>frameworks/</code></td>
+      <td><code>07_frameworks/</code></td>
       <td>How do PyTorch and TensorFlow actually work inside?</td>
     </tr>
     <tr>
       <td>8</td>
       <td><b>Training</b></td>
-      <td><code>training/</code></td>
+      <td><code>08_training/</code></td>
       <td>How do you train models efficiently on real hardware?</td>
     </tr>
     <tr>
       <td>9</td>
       <td><b>Data Selection</b></td>
-      <td><code>data_selection/</code></td>
+      <td><code>09_data_selection/</code></td>
       <td>How do you choose the right data for training?</td>
     </tr>
     <tr>
       <td>10</td>
       <td><b>Model Compression</b></td>
-      <td><code>model_compression/</code></td>
+      <td><code>10_model_compression/</code></td>
       <td>How do you shrink models without losing accuracy?</td>
     </tr>
     <tr>
       <td>11</td>
       <td><b>HW Acceleration</b></td>
-      <td><code>hw_acceleration/</code></td>
+      <td><code>11_hw_acceleration/</code></td>
       <td>How do GPUs, TPUs, and accelerators execute neural networks?</td>
     </tr>
     <tr>
       <td>12</td>
       <td><b>Benchmarking</b></td>
-      <td><code>benchmarking/</code></td>
+      <td><code>12_benchmarking/</code></td>
       <td>How do you measure and compare ML system performance?</td>
     </tr>
     <tr>
       <td>13</td>
       <td><b>Model Serving</b></td>
-      <td><code>model_serving/</code></td>
+      <td><code>13_model_serving/</code></td>
       <td>How do you deploy models to serve real users?</td>
     </tr>
     <tr>
       <td>14</td>
       <td><b>MLOps</b></td>
-      <td><code>ml_ops/</code></td>
+      <td><code>14_ml_ops/</code></td>
       <td>How do you keep ML systems running in production?</td>
     </tr>
     <tr>
       <td>15</td>
       <td><b>Responsible Engineering</b></td>
-      <td><code>responsible_engr/</code></td>
+      <td><code>15_responsible_engr/</code></td>
       <td>How do you build ML systems that are fair, safe, and trustworthy?</td>
     </tr>
     <tr>
       <td>16</td>
       <td><b>Conclusion</b></td>
-      <td><code>conclusion/</code></td>
+      <td><code>16_conclusion/</code></td>
       <td>How do data, algorithms, and hardware come together across the full stack?</td>
     </tr>
   </tbody>
@@ -163,7 +163,12 @@ Volume I content is **complete and undergoing final editorial polish.** It is re
 
 ## Prerequisites
 
-Volume I assumes a CS/EE undergraduate background: operating systems, computer architecture, data structures and algorithms, linear algebra, calculus, and basic probability.
+Volume I requires two foundations (matching the [Preface](frontmatter/about.qmd)):
+
+- **Programming**: Fluency in Python, including functions, classes, and basic array manipulation with NumPy.
+- **Mathematics**: Comfort with linear algebra, basic calculus, and probability at the introductory university level.
+
+Prior exposure to **computer systems** (caches, memory bandwidth, processor organization) and **machine learning basics** (supervised learning) is helpful but not required; the book develops both the hardware mechanisms and the modeling foundations from first principles.
 
 ## How to Read
 

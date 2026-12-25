@@ -1,31 +1,40 @@
 name: '📚 Book · 🔨 Build (Container)'
 
 # =============================================================================
-# 🔨 Build (Container) — Reusable matrix build for Vol I + Vol II
+# Book — Reusable containerized matrix build for Vol I-IV (HTML, PDF, EPUB)
 # =============================================================================
 #
-# Builds both volumes in up to 3 formats (HTML, PDF, EPUB) on up to 2 platforms
-# (Linux, Windows) using pre-built Docker containers with all dependencies.
-# Matrix generates up to 12 parallel jobs for maximum throughput.
+# Renders the textbook across all four volumes (Vol I-IV on Linux, Vol I-II on
+# Windows) in up to 3 formats (HTML, PDF, EPUB) using pre-built Quarto
+# containers (up to 18 parallel matrix cells), compresses PDFs/EPUBs, and
+# exports deterministic artifact names to callers.
 #
 # Flow:
-#   1. MATRIX_BUILD    — Run Quarto render inside container for each (volume, format, OS) cell
-#   2. POST_PROCESS    — Compress PDFs, validate EPUBs, inject download buttons
-#   3. UPLOAD          — Upload per-cell artifacts with deterministic names
-#   4. COLLECT_OUTPUTS — Aggregate artifact names and success status for callers
+#   1. MATRIX_BUILD    — Run Quarto render inside Linux/Windows containers for
+#                        enabled (volume, format, OS) cells, verify/compress
+#                        PDFs and EPUBs, and upload per-cell artifacts
+#   2. COLLECT_OUTPUTS — Query matrix job outcomes and emit per-volume artifact
+#                        names and failure/cancellation summaries
 #
 # Triggers:
-#   - workflow_call: invoked by book-validate-dev.yml and book-publish-live.yml
-#   - workflow_dispatch: manual standalone build with format/OS/volume selectors
+#   - workflow_call: invoked by `book-validate-dev.yml` and
+#     `book-publish-live.yml` with OS/format/volume/version/cover flags
+#   - workflow_dispatch: manual standalone build with format/OS/target selectors
 #
-# Deploys to: N/A (produces artifacts consumed by calling workflows)
-# Secrets:    GITHUB_TOKEN (for container registry auth)
-# Vars:       BOOK_DOCKER, BOOK_QUARTO
+# Writes to:
+#   - Artifacts: `<target>-<format>-<vol>-<os>` (plus `*-diagnostics` on PDF
+#     render failure)
+#
+# Requires:
+#   - Secrets: GITHUB_TOKEN only (for GHCR container registry reads/login)
+#   - Vars: none
+#   - Container: ghcr.io/${{ github.repository }}/quarto-linux:latest (Linux),
+#     windows-latest + quarto-windows (Windows), ubuntu-latest (`collect-outputs`)
 #
 # Related:
-#   - book-validate-dev.yml  — Primary caller (dev builds)
-#   - book-publish-live.yml  — Primary caller (production builds)
-#
+#   - book-validate-dev.yml — Primary dev caller (builds Vol I-IV)
+#   - book-publish-live.yml — Production caller (builds `main` with PDF cover)
+#   - infra-container-linux.yml, infra-container-windows.yml — Build images
 # =============================================================================
 
 concurrency:
@@ -156,7 +165,7 @@ on:
         description: "Whether all builds completed successfully"
         value: ${{ jobs.collect-outputs.outputs.build_success }}
       build_target:
-        description: "Build target used (vol1/vol2/all)"
+        description: "Build target used (vol1/vol2/vol3/vol4/all)"
         value: ${{ jobs.collect-outputs.outputs.build_target }}
       failed_instances:
         description: "Failed matrix build instances"
@@ -238,6 +247,9 @@ permissions:
 # versioned per branch, and fork pull requests receive no variables at all.
 
 jobs:
+  # ===========================================================================
+  # Stage 1: MATRIX_BUILD — Render enabled volume/format/OS cells in containers
+  # ===========================================================================
   build:
     name: '${{ matrix.platform_emoji }} Build ${{ matrix.platform_name }} · Vol ${{ matrix.volume == ''vol1'' && ''I'' || (matrix.volume == ''vol2'' && ''II'' || (matrix.volume == ''vol3'' && ''III'' || ''IV'')) }} (${{ matrix.format_emoji }} ${{ matrix.format_name }})'
     runs-on: ${{ matrix.runner }}
@@ -1032,6 +1044,9 @@ jobs:
             books/*.log
             books/${{ matrix.output_dir }}/**
 
+  # ===========================================================================
+  # Stage 2: COLLECT_OUTPUTS — Aggregate matrix job outcomes and artifact names
+  # ===========================================================================
   collect-outputs:
     name: '📊 Collect Outputs'
     needs: build

@@ -1,29 +1,37 @@
 name: '📦 Kits · 🚀 Publish (Live)'
 
 # =============================================================================
-# Hardware Kits — Production Deploy
+# Kits — Production Live Deploy
 # =============================================================================
 #
-# Builds the Hardware Kits Quarto site with PDF and deploys to the live
-# production site on GitHub Pages.
+# Publishes the Hardware Kits Quarto site and compiled PDF to the live
+# production site on gh-pages after verifying dev validation is green,
+# emitting a Tier B release manifest, Git tag, and draft GitHub Release.
 #
 # Flow:
-#   1. BUILD_PDF      — Compile Hardware Kits PDF (reusable workflow)
-#   2. BUILD_SITE     — Quarto render + inject PDF into site
-#   3. DEPLOY         — Push to gh-pages branch
+#   1. GUARD            — Check kits-validate-dev.yml is green via infra-publish-guard.yml
+#   2. PREPARE          — Compute Tier B release version and tag via _release-prepare.yml
+#   3. BUILD_PDF        — Build Kits-PDF artifact via kits-build-pdfs.yml
+#   4. BUILD_AND_DEPLOY — Render Quarto site, inject Kits-PDF, emit manifest, deploy to gh-pages
+#   5. CREATE_TAG       — Push kits-v* Git tag and draft GitHub Release (unless site_only=true)
 #
 # Triggers:
-#   - workflow_dispatch: manual only
+#   - workflow_dispatch: manual trigger (inputs: description, site_only, release_type, explicit_version, confirm=='PUBLISH')
+#   - workflow_call: reusable caller (same inputs)
 #
-# Deploys to: mlsysbook.ai/kits/
-# Secrets:    GITHUB_TOKEN
-# Vars:       KITS_ROOT, DEV_KITS_PATH
+# Writes to:
+#   - gh-pages branch (DEV_KITS_PATH directory), Git tag (kits-v*), and draft GitHub Release
+#
+# Requires:
+#   - Secrets: GITHUB_TOKEN only
+#   - Vars: DEV_KITS_PATH, PRODUCTION_DOMAIN, PYTHON_VERSION
+#   - Container: ubuntu-latest (PDF job uses GHCR quarto-linux via kits-build-pdfs.yml)
 #
 # Related:
+#   - kits-validate-dev.yml — Gates publish via infra-publish-guard.yml
 #   - kits-preview-dev.yml  — Dev preview deploy
-#   - kits-validate-dev.yml — Content & build validation
 #   - kits-build-pdfs.yml   — Reusable PDF build
-#
+#   - _release-prepare.yml  — Shared release version calculation
 # =============================================================================
 
 on:
@@ -86,6 +94,9 @@ permissions:
 # publish-live workflows can run their non-deploy stages in parallel.
 
 jobs:
+  # ===========================================================================
+  # Stage 1: GUARD — Verify latest kits-validate-dev run on dev is green
+  # ===========================================================================
   # Block publish unless the latest dev validate run for this site is green.
   # See .github/workflows/infra-publish-guard.yml for guard semantics.
   guard:
@@ -95,6 +106,9 @@ jobs:
     with:
       validate_workflow: kits-validate-dev.yml
 
+  # ===========================================================================
+  # Stage 2: PREPARE — Compute Tier B release version and tag
+  # ===========================================================================
   prepare:
     name: '🏷️ Prepare release'
     uses: ./.github/workflows/_release-prepare.yml
@@ -108,6 +122,9 @@ jobs:
       confirm: ${{ inputs.confirm }}
       site_only: ${{ inputs.site_only }}
 
+  # ===========================================================================
+  # Stage 3: BUILD_PDF — Compile Hardware Kits PDF via kits-build-pdfs.yml
+  # ===========================================================================
   # Build PDF first
   build-pdf:
     name: '📚 Build PDF'
@@ -117,10 +134,16 @@ jobs:
     with:
       ref: ${{ github.ref }}
 
+  # ===========================================================================
+  # Stage 4: BUILD_AND_DEPLOY — Render site, inject PDF, deploy to gh-pages
+  # ===========================================================================
   build-and-deploy:
     name: '🔧 Build & Deploy Kits'
     runs-on: ubuntu-latest
     timeout-minutes: 20  # longest successful run 2.3 min over 7 runs (measured 2026-12-05)
+    environment:
+      name: production
+      url: ${{ vars.PRODUCTION_DOMAIN || 'https://mlsysbook.ai' }}/${{ vars.DEV_KITS_PATH || 'kits' }}/
     concurrency:
       group: gh-pages-deploy
       cancel-in-progress: false
@@ -188,12 +211,15 @@ jobs:
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
           publish_dir: ./kits/_build
-          destination_dir: ${{ vars.DEV_KITS_PATH }}
+          destination_dir: ${{ vars.DEV_KITS_PATH || 'kits' }}
           publish_branch: gh-pages
           keep_files: true
           exclude_assets: '.github,_build'
           commit_message: '🔧 Deploy Kits ${{ needs.prepare.outputs.new_tag }} - ${{ github.sha }}'
 
+  # ===========================================================================
+  # Stage 5: CREATE_TAG — Push release tag and create draft GitHub Release
+  # ===========================================================================
   # Tag the release. Tier B does NOT generate AI release notes — the
   # description plus auto-generated commit list is sufficient given the
   # rapid iteration cadence and lower citation stakes.
@@ -233,7 +259,7 @@ jobs:
           set -euo pipefail
           gh release create "$NEW_TAG" \
             --title "Kits v${NEW_RELEASE_ID} — ${DESCRIPTION}" \
-            --notes "${DESCRIPTION}\n\n**Site**: https://mlsysbook.ai/${{ vars.DEV_KITS_PATH }}/" \
+            --notes "${DESCRIPTION}\n\n**Site**: https://mlsysbook.ai/${{ vars.DEV_KITS_PATH || 'kits' }}/" \
             --draft \
             ${PREV_TAG:+--generate-notes --notes-start-tag="$PREV_TAG"} || \
           gh release create "$NEW_TAG" \

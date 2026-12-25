@@ -158,17 +158,31 @@ def test_beamer_theme_preserves_standalone_deck_compilation() -> None:
         assert (ROOT / "slides" / expected_rel).exists()
 
 
-def _tracked_subdirs(rel_dir: str, pattern: str) -> list[str]:
+def _tracked_subdirs(rel_dir: str, pattern: str, source_glob: str) -> list[str]:
     prefix = f"{rel_dir.rstrip('/')}/"
-    out = subprocess.run(
-        ["git", "ls-files", prefix],
+    rx = re.compile(pattern)
+    res = subprocess.run(
+        ["git", "-c", f"safe.directory={ROOT}", "ls-files", prefix],
         cwd=ROOT,
-        check=True,
+        check=False,
         capture_output=True,
         text=True,
-    ).stdout.splitlines()
-    rx = re.compile(pattern)
-    return sorted({line.removeprefix(prefix).split("/", 1)[0] for line in out if "/" in line.removeprefix(prefix) and rx.match(line.removeprefix(prefix).split("/", 1)[0])})
+    )
+    if res.returncode == 0:
+        return sorted(
+            {
+                line.removeprefix(prefix).split("/", 1)[0]
+                for line in res.stdout.splitlines()
+                if "/" in line.removeprefix(prefix)
+                and rx.match(line.removeprefix(prefix).split("/", 1)[0])
+            }
+        )
+    base = ROOT / rel_dir
+    return sorted(
+        p.name
+        for p in base.iterdir()
+        if p.is_dir() and rx.match(p.name) and any(p.glob(source_glob))
+    )
 
 
 @pytest.mark.parametrize("vol", VOLUMES)
@@ -178,7 +192,7 @@ def test_canonical_chapter_order_across_books_studysheets_and_slides(vol: str) -
     assert [int(ch.split("_", 1)[0]) for ch in canon] == list(range(1, len(canon) + 1))
 
     # 1. books/volN/ directories, HTML render list, and EPUB chapter list
-    book_dirs = _tracked_subdirs(f"books/{vol}", r"^\d+_")
+    book_dirs = _tracked_subdirs(f"books/{vol}", r"^\d+_", "*.qmd")
     assert book_dirs == canon
 
     html_cfg = yaml.safe_load((ROOT / f"books/config/_quarto-html-{vol}.yml").read_text(encoding="utf-8"))
@@ -191,7 +205,7 @@ def test_canonical_chapter_order_across_books_studysheets_and_slides(vol: str) -
     assert epub_chapters == canon
 
     # 2. studysheets/volN/ 1:1 chapter directories, book_order(), \sheetvolume, and \sheetchapter
-    sheet_dirs = _tracked_subdirs(f"studysheets/{vol}", r"^\d+_")
+    sheet_dirs = _tracked_subdirs(f"studysheets/{vol}", r"^\d+_", "*_studysheet.tex")
     assert sheet_dirs == canon
     ordered_sheets = studysheet_build.book_order(vol)
     assert [t.parent.name for t in ordered_sheets] == canon
@@ -203,7 +217,7 @@ def test_canonical_chapter_order_across_books_studysheets_and_slides(vol: str) -
         assert m_ch and int(m_ch.group(1)) == idx, f"{tex}: \\sheetchapter must equal {idx}"
 
     # 3. slides/volN/ alignment (00_course_overview + 1:1 base chapters + optional NNb_* Part-2 splits)
-    deck_dirs = _tracked_subdirs(f"slides/{vol}", r"^\d+b?_")
+    deck_dirs = _tracked_subdirs(f"slides/{vol}", r"^\d+b?_", "*.tex")
     seen_chapters: list[str] = []
     for d in deck_dirs:
         deck_path = ROOT / "slides" / vol / d

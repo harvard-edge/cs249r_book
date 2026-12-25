@@ -1,31 +1,39 @@
 name: '🔧 Infra · 🏷️ Prepare Release'
 
 # =============================================================================
-# Shared release-id computation for MLSysBook publish workflows.
+# Infra — Shared release-ID computation for MLSysBook publish workflows
 # =============================================================================
 #
-# Each project's <project>-publish-live.yml calls this workflow first, gets
-# back a `new_release_id` and `new_tag`, then drives its own build with that
-# id. After the build succeeds the project's workflow tags and publishes the
-# release itself (project-specific because deploy artifacts differ).
+# Reusable helper called first by each project's <project>-publish-live.yml.
+# Validates that confirm == "PUBLISH", computes `new_release_id` and `new_tag`
+# from previous git tags via scripts/version/release.py (supporting explicit
+# overrides and site-only redeploys), and refuses to re-tag an existing release.
+# Does not build, tag, or modify project source; the caller handles those.
 #
-# This workflow does NOT:
-#   - Run the project's build (caller does that — preserves existing build
-#     scripts and avoids generic-build-step fragility).
-#   - Tag the repo or create a GitHub Release (caller does that at the end).
-#   - Touch pyproject.toml or any project source (additive only).
+# Flow:
+#   1. VALIDATE_GATE   — Gate job execution on inputs.confirm == 'PUBLISH'
+#   2. CHECKOUT        — Treeless clone (fetch-depth: 0) for full tag history
+#   3. COMPUTE_VERSION — Resolve latest matching tag and compute next ID
+#   4. EMIT_OUTPUTS    — Export release outputs and write job summary table
 #
-# It DOES:
-#   - Validate that confirm == "PUBLISH" (gates the entire flow).
-#   - Compute the new release_id from previous tag + bump type, with explicit
-#     override and site-only-redeploy support.
-#   - Refuse to re-tag an existing release.
-#   - Emit machine-readable outputs for the caller's downstream steps.
+# Triggers:
+#   - workflow_call: invoked by publish workflows with project, tier,
+#     previous_tag_pattern, release_type, explicit_version, description,
+#     confirm, and site_only
 #
-# The version computation is delegated to scripts/version/release.py so the
-# logic is testable outside the workflow runner and identical to anything
-# else that imports it.
+# Writes to:
+#   - None (read-only tag lookup; emits workflow outputs and step summary)
 #
+# Requires:
+#   - Secrets: GITHUB_TOKEN only (read-only)
+#   - Vars: PYTHON_VERSION (optional; defaults to '3.12')
+#   - Container: ubuntu-latest
+#
+# Related:
+#   - scripts/version/release.py — Canonical compute-id helper shared with CLI
+#   - tinytorch-publish-live.yml — Example caller using prepare outputs
+# =============================================================================
+
 # Caller pattern (sketch — see <project>-publish-live.yml for full examples):
 #
 #     jobs:
@@ -47,7 +55,6 @@ name: '🔧 Infra · 🏷️ Prepare Release'
 #           - run: ./build.sh
 #             env:
 #               RELEASE_ID: ${{ needs.prepare.outputs.new_release_id }}
-# =============================================================================
 
 on:
   workflow_call:
@@ -126,6 +133,7 @@ jobs:
       description:    ${{ inputs.description }}
 
     steps:
+      # --- Phase: Environment Setup ---
       - name: 📥 Checkout
         uses: actions/checkout@v6
         with:
@@ -141,6 +149,7 @@ jobs:
         with:
           python-version: ${{ vars.PYTHON_VERSION || '3.12' }}
 
+      # --- Phase: Compute Release ID ---
       - name: 🧮 Compute release_id from previous tag + bump
         id: compute
         env:

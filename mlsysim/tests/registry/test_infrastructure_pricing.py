@@ -19,4 +19,4 @@ def test_monitoring_pricing_anchors():
 
     assert pricing.IngestionPerMillionDatapoints.rate.to(USD).magnitude == pytest.approx(0.30)
     assert pricing.StoragePerGbMonth.rate.to(USD / (GB * ureg.month)).magnitude == pytest.approx(1.00)
-    assert pricing.QueryPerRequest.rate.to(USD).magnitude == pytest.approx(0.02)
+    assert pricing.QueryPerRequest.rate.to(USD).magnitude == pytest.approx(0.0002)

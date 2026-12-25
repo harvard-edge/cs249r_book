@@ -1,20 +1,24 @@
 #!/usr/bin/env python3
 """Detect project(s) from a merged PR's changed-file paths.
 
-Used by ``all-contributors-auto-credit.yml``. Project detection is
-deterministic (top-level dir → ``projects.json`` key) — type detection
-is delegated to the LLM step in the workflow because PR titles aren't
-a reliable signal on their own.
+Purpose:
+    Deterministically map PR changed-file paths (top-level ``dir`` and
+    ``extra_dirs`` from ``projects.json``) to canonical project keys; type
+    detection is left to the workflow LLM step because PR titles alone are
+    not reliable. Multi-project results are still high confidence because
+    ``all-contributors-add.yml`` handles comma-separated projects natively.
 
-Reads ``{"files": [...]}`` from argv[1] (or stdin), writes JSON to stdout:
+Called by:
+    - .github/workflows/all-contributors-auto-credit.yml
 
-    {
-      "projects":   ["kits", ...],   # canonical project keys; may be empty
-      "confidence": "high" | "low"   # low when no project detected
-    }
+Inputs / Env:
+    - ``argv[1]`` (optional): path to JSON file ``{"files": [...]}`` (reads
+      stdin if omitted)
 
-Multi-project results are still high confidence — the existing
-``all-contributors-add.yml`` workflow handles "in kits, book" natively.
+Outputs / Exit codes:
+    - Writes ``{"projects": [...], "confidence": "high" | "low"}`` to stdout
+    - 0: Completed cleanly
+    - Non-zero: Invalid input JSON or unreadable file path
 """
 
 from __future__ import annotations

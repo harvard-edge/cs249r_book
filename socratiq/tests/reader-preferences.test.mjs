@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
-const source = await readFile(new URL('../src_shared/preferences.js', import.meta.url), 'utf8');
+const source = await readFile(new URL('../src/shared/preferences.js', import.meta.url), 'utf8');
 const moduleForTest = () => import(`data:text/javascript;base64,${Buffer.from(source + `\n// ${Math.random()}`).toString('base64')}`);
 const storage = initial => {
   const values = new Map(Object.entries(initial || {}));
@@ -49,9 +49,9 @@ test('preference saves scrub opted-out legacy API credentials without touching o
 });
 
 test('custom API opt-out retains session credential but removes it from every settings save', async () => {
-  const settingsSource = (await readFile(new URL('../src_shadow/js/components/settings/settings.js', import.meta.url), 'utf8'))
+  const settingsSource = (await readFile(new URL('../src/study/js/components/settings/settings.js', import.meta.url), 'utf8'))
     .replace(/^import (?!.*byok-provider).*;\n/gm, '')
-    .replace(/'[./]*(src_shared\/byok-provider\.js)'/, (_, file) => `'${new URL(`../${file}`, import.meta.url)}'`).split('export function setupModal')[0];
+    .replace(/'[./]*(shared\/byok-provider\.js)'/, (_, file) => `'${new URL(`../src/${file}`, import.meta.url)}'`).split('export function setupModal')[0];
   const {SettingsManager} = await import(`data:text/javascript;base64,${Buffer.from('const showPopover = () => {};\n' + settingsSource).toString('base64')}`);
   const local = storage();
   const previous = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');

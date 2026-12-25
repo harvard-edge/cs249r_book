@@ -1,16 +1,29 @@
 #!/usr/bin/env bash
-# retire-path-variables.sh — Delete the retired directory-path repository variables.
+# =============================================================================
+# retire-path-variables.sh — Delete retired directory-path repository variables
+# =============================================================================
 #
-# Workflows write repository paths literally (docs/CI-VARIABLES.md explains why).
-# These variables remain only while a branch on GitHub still has workflows that
-# read them. Run this after the next dev -> main publish carries dev's workflows
-# to main.
+# Called by:
+#   - Manual operator run (after dev -> main publish carries literal paths)
 #
-# Usage: .github/scripts/retire-path-variables.sh [--apply]
+# Args / Env:
+#   - [--apply]: delete retired vars (without flag, runs dry-run check only)
+#   - GITHUB_REPOSITORY (optional): owner/repo slug (defaults to `gh repo view`)
+#   - Requires `gh` CLI authenticated with repository variable write access
 #
-#   (no flag) — check origin/main and origin/dev, list the variables still set.
-#   --apply   — delete them, but only when neither branch has a workflow that
-#               still reads one of them.
+# Writes / Exit:
+#   - Fetches origin/main and origin/dev, checks for remaining `vars.<NAME>`
+#     references, and deletes unused variables via `gh variable delete` when
+#     --apply is given
+#   - Exit 0 on dry-run or successful deletion; exit 1 if --apply is blocked
+#     by active workflow references; exit 2 on invalid arguments
+#
+# Rationale:
+#   Workflows write repository paths literally (docs/CI-VARIABLES.md explains why).
+#   These variables remain only while a branch on GitHub still has workflows
+#   that read them. Run this after the next dev -> main publish carries dev's
+#   workflows to main.
+# =============================================================================
 
 set -euo pipefail
 

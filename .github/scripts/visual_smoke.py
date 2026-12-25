@@ -1,46 +1,65 @@
 #!/usr/bin/env python3
-# =============================================================================
-# Visual Smoke Test — Quarto site rendering sanity check
-# =============================================================================
-# Runs five cheap assertions against a built _build/ directory, at five
-# viewport widths × light + dark color schemes, on each --page passed in:
-#
-#   1. STYLESHEETS_RESOLVE — every <link rel="stylesheet"> returns 200.
-#      Catches the site_libs/ deploy regression that left mlsysbook.ai/about/
-#      shipping a raw <ul> navbar with no Bootstrap (commit 6fdf81dd4).
-#
-#   2. NO_CONSOLE_ERRORS — Playwright's console listener captures zero
-#      severity=error messages during load. Catches JS failures from
-#      missing CDNs, broken theme-bridge scripts, and similar.
-#
-#   3. PAGE_HAS_HEIGHT — body.scrollHeight > 1.5 × viewport_h on the
-#      homepage. The about-page failure mode rendered at body height
-#      ~equal to the viewport because all the styled content was stacked
-#      below 3000 px of unstyled whitespace; this assertion bottoms out
-#      that class of regression.
-#
-#   4. NAVBAR_COLLAPSE_AT_XL — at widths ≥ 1200 px the .navbar-collapse
-#      element should be visible (no hamburger); at widths ≤ 1199 px it
-#      should be hidden (hamburger only). This is the shared-chrome
-#      breakpoint that issues #1 and #2 broke; one assertion proves the
-#      shared navbar is consistent across every site that consumes
-#      shared/config/navbar-common.yml.
-#
-#   5. MARGIN_FLOAT_ALIGNMENT — citation-bearing figures keep their image and
-#      caption aligned with the body column instead of nesting a page grid
-#      inside a body-constrained float. This catches margin notes crowding or
-#      crossing the figure/caption column on desktop book pages.
-#
-# Usage:
-#   visual_smoke.py --build-dir tinytorch/guide/_build --site tinytorch
-#                   --pages /index.html /preface.html
-#                   [--report-dir _smoke-report] [--port 0]
-#
-# Exit codes:
-#   0  all assertions passed
-#   1  one or more assertions failed (see report-dir/results.json)
-#   2  setup error (Playwright not installed, build dir missing, etc.)
-# =============================================================================
+"""Run Playwright visual smoke assertions against a built Quarto site.
+
+Purpose:
+    Serve a built ``_build/`` directory locally and run five assertions in
+    headless Chromium across five viewport widths and light/dark schemes on
+    each requested page.
+
+Called by:
+    - .github/workflows/infra-visual-smoke.yml
+    - .github/workflows/book-preview-dev.yml
+
+Inputs / Env:
+    - ``--build-dir`` (required): path to built ``_build/`` directory
+    - ``--site`` (required): site label for the report
+    - ``--pages`` (optional): page paths to check (default ``/index.html``)
+    - ``--report-dir`` (optional): output dir (default ``_smoke-report``)
+    - ``--port`` (optional): HTTP server port (default ``0`` = free port)
+    - ``--scan-all-book-pages``: scan all HTML pages at 1920px for margin float
+      alignment
+    - Requires ``playwright`` with Chromium installed
+
+Outputs / Exit codes:
+    - Writes ``<report-dir>/results.json`` and failure screenshots on load errors
+    - 0: All assertions passed
+    - 1: One or more assertions failed
+    - 2: Setup error (Playwright not installed, ``--build-dir`` missing)
+
+Assertions
+----------
+1. STYLESHEETS_RESOLVE — every ``<link rel="stylesheet">`` returns 200.
+   Catches the ``site_libs/`` deploy regression that left mlsysbook.ai/about/
+   shipping a raw ``<ul>`` navbar with no Bootstrap (commit 6fdf81dd4).
+
+2. NO_CONSOLE_ERRORS — Playwright's console listener captures zero
+   ``severity=error`` messages during load. Catches JS failures from
+   missing CDNs, broken theme-bridge scripts, and similar.
+
+3. PAGE_HAS_HEIGHT — ``body.scrollHeight > 1.5 × viewport_h`` on the
+   homepage. The about-page failure mode rendered at body height
+   ~equal to the viewport because all the styled content was stacked
+   below 3000 px of unstyled whitespace; this assertion bottoms out
+   that class of regression.
+
+4. NAVBAR_COLLAPSE_AT_XL — at widths >= 1200 px the ``.navbar-collapse``
+   element should be visible (no hamburger); at widths <= 1199 px it
+   should be hidden (hamburger only). This is the shared-chrome
+   breakpoint that issues #1 and #2 broke; one assertion proves the
+   shared navbar is consistent across every site that consumes
+   ``shared/config/navbar-common.yml``.
+
+5. MARGIN_FLOAT_ALIGNMENT — citation-bearing figures keep their image and
+   caption aligned with the body column instead of nesting a page grid
+   inside a body-constrained float. This catches margin notes crowding or
+   crossing the figure/caption column on desktop book pages.
+
+Usage
+-----
+  visual_smoke.py --build-dir tinytorch/guide/_build --site tinytorch
+                  --pages /index.html /preface.html
+                  [--report-dir _smoke-report] [--port 0]
+"""
 
 from __future__ import annotations
 

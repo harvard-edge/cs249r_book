@@ -9,12 +9,12 @@ import test from 'node:test';
 test('taxonomy sync preserves the checked-in mapping when chapter data is missing', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'socratiq-taxonomy-'));
   t.after(() => rm(dir, {recursive: true, force: true}));
-  for (const folder of ['taxonomy', 'socratiq/scripts', 'socratiq/src_shared']) {
+  for (const folder of ['taxonomy', 'socratiq/scripts', 'socratiq/src/shared']) {
     await mkdir(join(dir, folder), {recursive: true});
   }
   const script = join(dir, 'socratiq/scripts/sync-taxonomy.mjs');
   const source = join(dir, 'taxonomy/framework-data.json');
-  const output = join(dir, 'socratiq/src_shared/taxonomy-map.js');
+  const output = join(dir, 'socratiq/src/shared/taxonomy-map.js');
   await copyFile(new URL('../scripts/sync-taxonomy.mjs', import.meta.url), script);
   await writeFile(output, 'previous');
   const run = () => spawnSync(process.execPath, [script], {encoding: 'utf8'});

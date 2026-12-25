@@ -1,6 +1,6 @@
 ---
 engine: jupyter
-notation-local: [\AllGatherCompletionTime, \BroadcastCompletionTime, \InterleavedPipelineBubbleFraction, \ReduceScatterCompletionTime]
+notation-local: [\AllGatherCompletionTime, \BroadcastCompletionTime, \InterleavedPipelineBubbleFraction, \RankCountBinaryExponent, \ReduceScatterCompletionTime, \VirtualPipelineStagesPerDevice]
 format:
   html:
     number-sections: false
@@ -133,7 +133,7 @@ class CommAlphaBeta:
     nvlink_alpha_range_str = fmt_qty_range(nvlink_alpha_lo, nvlink_alpha_hi, microsecond, precision=0, commas=False)
     pcie_alpha_range_str = fmt_qty_range(pcie_alpha_lo, pcie_alpha_hi, microsecond, precision=0, commas=False)
     crossover_kb_str = fmt_qty_int(crossover, KB, commas=False)
-    ring_n_str = fmt_count(ring_n_gpus, commas=False, label="GPU")
+    ring_n_str = fmt_count(ring_n_gpus, commas=False)
     grad_layer_mb_range_str = fmt_range(grad_layer_mb_min, grad_layer_mb_max, precision=0, commas=False, unit="MB")
 ```
 
@@ -318,7 +318,7 @@ ReduceScatter is the dual of AllGather: each GPU starts with a full $\Collective
 
 $$ \ReduceScatterCompletionTime= \frac{\DeviceCount- 1}{\DeviceCount} \cdot \frac{\CollectiveTensorSize}{\LinkBandwidth} + (\DeviceCount- 1) \cdot \MessageStartupLatency$$ {#eq-reducescatter}
 
-The symmetry with @eq-allgather is not a coincidence: ring AllReduce decomposes into one ReduceScatter followed by one AllGather, and the costs add up exactly to @eq-ring-allreduce. Because each phase traverses the ring once, sharded data-parallel schemes that defer the AllGather until the next forward pass cut immediate post-backward communication in half.
+The symmetry with @eq-allgather is not a coincidence: for a full tensor matching each rank's AllReduce input ($\CollectiveTensorSize = \CollectivePayloadSize$), ring AllReduce decomposes into one ReduceScatter followed by one AllGather, and the costs add up exactly to @eq-ring-allreduce. Because each phase traverses the ring once, sharded data-parallel schemes that defer the AllGather until the next forward pass cut immediate post-backward communication in half.
 
 ### AllToAll {#sec-appdx-comm-foundations-alltoall}
 
@@ -330,11 +330,11 @@ Although the formula matches AllGather and ReduceScatter in form, the communicat
 
 ### Broadcast {#sec-appdx-comm-foundations-broadcast}
 
-Broadcast sends a single $\CollectivePayloadSize$-byte tensor from one root GPU to all $\DeviceCount- 1$ others. It is used for distributing initial model weights, updated learning rates, and configuration changes during training. Tree Broadcast execution time (@eq-broadcast) scales logarithmically with the participating GPU count:
+Broadcast sends a single $\CollectiveTensorSize$-byte tensor from one root GPU to all $\DeviceCount- 1$ others. It is used for distributing initial model weights, updated learning rates, and configuration changes during training. Tree Broadcast execution time (@eq-broadcast) scales logarithmically with the participating GPU count:
 
-$$ \BroadcastCompletionTime= \log_2 \DeviceCount\left(\MessageStartupLatency+ \frac{\CollectivePayloadSize}{\LinkBandwidth}\right) $$ {#eq-broadcast}
+$$ \BroadcastCompletionTime= \log_2 \DeviceCount\left(\MessageStartupLatency+ \frac{\CollectiveTensorSize}{\LinkBandwidth}\right) $$ {#eq-broadcast}
 
-Broadcast is structurally asymmetric (one sender, many receivers), which makes a tree topology natural. In an unsegmented tree broadcast, the full $\CollectivePayloadSize$-byte payload is forwarded at each tree level, so both the latency and bandwidth terms appear along the $\log_2 \DeviceCount$-level critical path. Segmented or scatter-allgather broadcast variants can reduce the bandwidth term, but they require a different algorithm-specific model.
+Broadcast is structurally asymmetric (one sender, many receivers), which makes a tree topology natural. In an unsegmented tree broadcast, the full $\CollectiveTensorSize$-byte tensor is forwarded at each tree level, so both the latency and bandwidth terms appear along the $\log_2 \DeviceCount$-level critical path. Segmented or scatter-allgather broadcast variants can reduce the bandwidth term, but they require a different algorithm-specific model.
 
 ### Collective complexity summary {.unnumbered}
 
@@ -347,9 +347,9 @@ With the individual formulas in place, @tbl-collective-summary provides a compac
 | **AllGather (Ring)**     |      $\frac{\DeviceCount-1}{\DeviceCount} \cdot \frac{\CollectiveTensorSize}{\LinkBandwidth}$     |  $(\DeviceCount-1) \cdot \MessageStartupLatency$   |  FSDP parameter reconstruction   |
 | **ReduceScatter (Ring)** |      $\frac{\DeviceCount-1}{\DeviceCount} \cdot \frac{\CollectiveTensorSize}{\LinkBandwidth}$     |  $(\DeviceCount-1) \cdot \MessageStartupLatency$   |   FSDP/ZeRO gradient sharding    |
 | **AllToAll (Pairwise)**  |     $\frac{\DeviceCount-1}{\DeviceCount} \cdot \frac{\CollectivePayloadSize}{\LinkBandwidth}$     |  $(\DeviceCount-1) \cdot \MessageStartupLatency$   |        MoE expert routing        |
-| **Broadcast (Tree)**     |              $\log_2 \DeviceCount\cdot \frac{\CollectivePayloadSize}{\LinkBandwidth}$             | $\log_2 \DeviceCount\cdot \MessageStartupLatency$  | Weight distribution, config sync |
+| **Broadcast (Tree)**     |              $\log_2 \DeviceCount\cdot \frac{\CollectiveTensorSize}{\LinkBandwidth}$              | $\log_2 \DeviceCount\cdot \MessageStartupLatency$  | Weight distribution, config sync |
 
-: **Collective Operation Cost Summary**: Bandwidth and latency terms for ring, tree, and pairwise-exchange algorithms. The bandwidth term dominates when the chunk sent in each step is well above the crossover size $\LatencyBandwidthCrossoverSize$, and the latency term dominates when it is well below, so a large tensor can still be latency dominated in a large ring. $\DeviceCount$ = GPU count, $\CollectivePayloadSize$ = per-rank input payload in bytes, and $\CollectiveTensorSize$ = full tensor size in bytes for AllGather and ReduceScatter. {#tbl-collective-summary}
+: **Collective Operation Cost Summary**: Bandwidth and latency terms for ring, tree, and pairwise-exchange algorithms. The bandwidth term dominates when the chunk sent in each step is well above the crossover size $\LatencyBandwidthCrossoverSize$, and the latency term dominates when it is well below, so a large tensor can still be latency dominated in a large ring. $\DeviceCount$ = GPU count, $\CollectivePayloadSize$ = per-rank input payload in bytes (AllReduce and AllToAll), and $\CollectiveTensorSize$ = full tensor size in bytes (AllGather, ReduceScatter, and Broadcast; $\CollectiveTensorSize = \CollectivePayloadSize$ when ring AllReduce decomposes into ReduceScatter plus AllGather). {#tbl-collective-summary}
 
 Two patterns emerge from this table. First, the ring and pairwise-exchange models contain the $(\DeviceCount-1)/\DeviceCount$ factor, which approaches 1 for large $\DeviceCount$. Per-rank communication therefore approaches a constant multiple of the relevant size: about $2\CollectivePayloadSize$ for ring AllReduce, about $\CollectiveTensorSize$ for ring AllGather or ReduceScatter, and about $\CollectivePayloadSize$ for pairwise AllToAll. Aggregate traffic still scales with the number of ranks. Second, the latency term grows linearly with $\DeviceCount$ for ring algorithms but logarithmically for tree algorithms, creating the algorithm selection trade-off analyzed next.
 
@@ -535,7 +535,9 @@ When the global batch size, or the kernel efficiency lost to ever-smaller microb
 
 $$ \InterleavedPipelineBubbleFraction= \frac{\PipelineParallelDegree - 1}{\PipelineParallelDegree - 1 + \MicrobatchCount\times \VirtualPipelineStagesPerDevice} $$ {#eq-interleaved-bubble}
 
-The microbatch term in the denominator is multiplied by $\VirtualPipelineStagesPerDevice$ compared to @eq-pipeline-bubble, so the bubble reduction approaches $\VirtualPipelineStagesPerDevice$ when $\MicrobatchCount$ dominates $\PipelineParallelDegree - 1$. For $\PipelineParallelDegree$ = 8, $\MicrobatchCount$ = 16, and $\VirtualPipelineStagesPerDevice$ = 4, the bubble fraction drops from `{python} CommPipeline.bubble_std_pct_str` to `{python} CommPipeline.bubble_interleaved_pct_str`, a `{python} CommPipeline.interleaved_bubble_reduction_mult_str` reduction. Each microbatch crosses one fewer boundary than there are stages. Interleaving therefore increases the number of forward transfers from `{python} CommPipeline.boundaries_std_str` to `{python} CommPipeline.boundaries_interleaved_str` per microbatch. If each boundary carries the same activation volume, the interleaved schedule transfers about `{python} CommPipeline.transfer_ratio_mult_str` as many activation bytes per microbatch.
+@Eq-interleaved-bubble assumes balanced virtual stages and $\MicrobatchCount \ge \PipelineParallelDegree$ (Megatron-LM's interleaved 1F1B schedule specifically requires $\MicrobatchCount$ to be an integer multiple of $\PipelineParallelDegree$). When $\MicrobatchCount < \PipelineParallelDegree$, physical devices stall between virtual chunks waiting for the first microbatch to wrap around the pipeline, so interleaving no longer yields the modeled $\VirtualPipelineStagesPerDevice$-fold bubble reduction.
+
+When the precondition holds, the microbatch term in the denominator is multiplied by $\VirtualPipelineStagesPerDevice$ compared to @eq-pipeline-bubble, so the bubble reduction approaches $\VirtualPipelineStagesPerDevice$ when $\MicrobatchCount$ dominates $\PipelineParallelDegree - 1$. For $\PipelineParallelDegree$ = 8, $\MicrobatchCount$ = 16, and $\VirtualPipelineStagesPerDevice$ = 4, the bubble fraction drops from `{python} CommPipeline.bubble_std_pct_str` to `{python} CommPipeline.bubble_interleaved_pct_str`, a `{python} CommPipeline.interleaved_bubble_reduction_mult_str` reduction. Each microbatch crosses one fewer boundary than there are stages. Interleaving therefore increases the number of forward transfers from `{python} CommPipeline.boundaries_std_str` to `{python} CommPipeline.boundaries_interleaved_str` per microbatch. If each boundary carries the same activation volume, the interleaved schedule transfers about `{python} CommPipeline.transfer_ratio_mult_str` as many activation bytes per microbatch.
 
 Interleaved scheduling highlights a recurring theme in distributed ML: communication granularity is a tunable knob. More frequent transfers improve overlap and reduce idle time, but they multiply the per-message startup cost and the bytes moved. Gradient compression strikes a related bargain from the other side, spending codec computation to move fewer bytes.
 

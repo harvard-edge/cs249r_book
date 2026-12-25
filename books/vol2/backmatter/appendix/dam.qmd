@@ -1,6 +1,6 @@
 ---
 engine: jupyter
-notation-local: [\BufferIndex]
+notation-local: [\BufferIndex, \OperationalTaxonomyDimension]
 format:
   html:
     number-sections: false
@@ -131,15 +131,15 @@ The Data · Algorithm · Machine (D·A·M) taxonomy is the diagnostic framework 
 
 ## Diagnostic Summary {#sec-appdx-dam-taxonomy-diagnostic-summary}
 
-When performance stalls or behavior degrades on a single node, the first diagnostic question is whether the flow of work is blocked by memory movement, arithmetic volume, or hardware throughput. The D·A·M taxonomy maps these three failure modes directly to the iron law of ML systems, the single-machine equation that @sec-vol2-introduction-fleet-law restates before extending it to the Fleet Law. Each axis plays a distinct role, limits execution through a distinct physical quantity (samples per task, operations, or peak throughput), and answers to its own high-leverage optimization (@tbl-v2-dam-components-ref).
+When performance stalls or behavior degrades on a single node, the first diagnostic question is whether execution is limited by how much data the task processes and moves, how many operations each sample requires, or how fast the hardware executes and feeds them. The D·A·M taxonomy organizes these bottlenecks around the iron law of ML systems, the single-machine equation that @sec-vol2-introduction-fleet-law restates before extending it to the Fleet Law. Each axis plays a distinct role, contributes a distinct factor to execution time (samples per task and input data volume, operations per sample, or seconds per operation set by realized throughput and bandwidth), and answers to its own high-leverage optimizations (@tbl-v2-dam-components-ref), while physical memory movement spans all three axes.
 
-| **Axis**          |          **Role**          |  **Physical constraint**   | **High-leverage optimization** |
-|:------------------|:--------------------------:|:--------------------------:|:------------------------------:|
-| **Data (D)**      | **Information** (The Fuel) |      Samples per task      |   I/O Pipeline Optimization    |
-| **Algorithm (A)** | **Logic** (The Blueprint)  | Operations ($\Operations$) |       Model Compression        |
-| **Machine (M)**   |  **Physics** (The Engine)  |  Throughput ($\PeakRate$)  |     Hardware Acceleration      |
+| **Axis**          |          **Role**          |                     **Physical constraint**                      |              **High-leverage optimization**             |
+|:------------------|:--------------------------:|:----------------------------------------------------------------:|:-------------------------------------------------------:|
+| **Data (D)**      | **Information** (The Fuel) |       Samples per task; input data volume ($\DataVolume$)        |         Data curation, I/O pipeline optimization        |
+| **Algorithm (A)** | **Logic** (The Blueprint)  |               Operations per sample (FLOPs/sample)               | Model compression, operator fusion, architecture choice |
+| **Machine (M)**   |  **Physics** (The Engine)  | Seconds per FLOP ($\PeakRate \cdot \EfficiencyHw$, $\Bandwidth$) |           Hardware acceleration, kernel tuning          |
 
-: **D·A·M Axis Reference**: Each axis maps to a distinct physical constraint and a high-impact optimization strategy. Start diagnosis here: identify which constraint is limiting, then follow the optimization lever. {#tbl-v2-dam-components-ref}
+: **D·A·M Axis Reference**: Each axis contributes one factor to the iron law (@eq-appdx-dam-iron-law-product) and pairs with high-leverage optimizations; physical memory movement ($\DataVolume/\Bandwidth$) spans the Data/Machine and Algorithm/Machine boundaries (@sec-appdx-dam-taxonomy-iron-law-mapping). {#tbl-v2-dam-components-ref}
 
 The three axes seldom limit execution in isolation. Pruning weights to cut operations can fragment memory access, and a denser storage format that saves bytes can saturate the host CPUs that must decode it before the accelerator sees any data. Because an intervention on one axis shifts pressure onto the other two, diagnosis has to account for the regions where axes overlap. @Fig-appdx-dam-taxonomy draws the three axes as overlapping sets. Each circle carries the factor its axis contributes to execution time (formalized next in @eq-appdx-dam-iron-law-product), and each pairwise overlap names the question its two axes must answer together. Data and Algorithm decide what the model learns from, Data and Machine decide how information moves, and Algorithm and Machine decide how computation executes efficiently. A bottleneck that sits in an overlap needs a fix that respects both of its axes, and the center, where all three meet, is the domain of ML systems engineering.
 
@@ -213,9 +213,9 @@ When computation and memory transfers overlap fully, an optimization pays well o
 |:--------------------------|:---------------------------------------------:|:------------------------------------------------------------------------|:----------------------------------------------------------|
 | **Memory-Bound**          |            $\DataVolume/\Bandwidth$           | Quantization, pruning, batching, kernel fusion, higher memory bandwidth | More peak FLOP/s alone                                    |
 | **Compute-Bound**         | $\Operations/(\PeakRate \cdot \EfficiencyHw)$ | Better kernels, Tensor Cores, faster GPU, lower precision               | More memory bandwidth (not the limiting constraint)       |
-| **Latency-Bound**         |                   $\Latency$                  | Batching requests, kernel fusion, async dispatch                        | More peak FLOP/s or memory bandwidth (overhead dominates) |
+| **Latency-Bound**         |                   $\Latency$                  | Graph replay (CUDA Graphs), kernel fusion, async dispatch               | More peak FLOP/s or memory bandwidth (overhead dominates) |
 
-: **What Works vs. What Is Wasted**: Optimizing the wrong term yields limited improvement and poor cost efficiency. A memory-bound model will not speed up from more peak FLOP/s alone; it needs higher arithmetic intensity, less data movement, or a faster memory subsystem. {#tbl-v2-bottleneck-actions}
+: **What Works vs. What Is Wasted**: Optimizing the wrong term yields limited improvement and poor cost efficiency. A memory-bound model will not speed up from more peak FLOP/s alone; it needs higher arithmetic intensity, less data movement, or a faster memory subsystem. For a latency-bound workload, graph replay and fusion shorten fixed dispatch overhead $\Latency$, whereas batching amortizes that overhead across requests for throughput at the cost of batch-formation delay rather than lowering single-request latency. {#tbl-v2-bottleneck-actions}
 
 Roofline analysis and profiler counters isolate whether a workload is limited by bytes, arithmetic, or dispatch overhead, keeping engineering effort focused on the dominant term. When bytes set the limit, reducing the volume moved or raising effective bandwidth depends on which tier of the accelerator's memory hierarchy each transfer crosses.
 
@@ -250,6 +250,7 @@ from mlsysim.fmt import (
     fmt_multiple,
     fmt_params,
     fmt_percent,
+    fmt_range,
     fmt_sci_flops,
     fmt_display_math,
     fmt_int,
@@ -288,6 +289,15 @@ class SingleMachineRecap:
     int8_bytes = int8_width.to(byte).magnitude
     state_bpp_sum = BYTES_FP16 + BYTES_FP16 + BYTES_FP32 + BYTES_ADAM_STATE  # table rows
     ckpt_bpp_sum = BYTES_FP16 + BYTES_FP32 + BYTES_ADAM_STATE
+    fp32_state_bpp = BYTES_FP32 + BYTES_FP32 + BYTES_ADAM_STATE  # pure FP32 Adam (no separate master copy)
+    fp32_ckpt_bpp = BYTES_FP32 + BYTES_ADAM_STATE
+    fp32_master_optim_bpp = BYTES_FP32 + BYTES_ADAM_STATE  # FP32 master weights + two FP32 Adam moments
+    fp8_state_low_bpp = fp8_width + fp8_width + fp32_master_optim_bpp  # FP8 weights + FP8 gradients + FP32 master/moments
+    fp8_state_high_bpp = fp8_width + BYTES_FP16 + fp32_master_optim_bpp  # FP8 weights + 16-bit gradients + FP32 master/moments
+    fp8_ckpt_bpp = fp8_width + fp32_master_optim_bpp
+    fp32_exp_bits, fp32_mant_bits = FLOAT_FORMAT_BITS["fp32"]
+    bf16_exp_bits, bf16_mant_bits = FLOAT_FORMAT_BITS["bf16"]
+    fp16_exp_bits, fp16_mant_bits = FLOAT_FORMAT_BITS["fp16"]
     train_state_q = (params * state_bpp).to(TB)
     ckpt_q = (params * ckpt_bpp).to(TB)
     weights_q = (params * BYTES_FP16).to(GB)
@@ -313,6 +323,16 @@ class SingleMachineRecap:
     check(round(hbm_budget.to(GB).magnitude) == 80, "Prose: H100 nameplate rounds to eighty GB")
     check(hbm_cap == 80 * GiB, "Prose: The H100 memory bank has an 80 GB nameplate")
     check(int8_width == fp8_width and int8_bytes == 1, "Prose: FP8 and INT8 each occupy one byte")
+    check(
+        fp32_state_bpp.to(byte).magnitude == 16 and fp32_ckpt_bpp.to(byte).magnitude == 12,
+        "Prose: Pure FP32 Adam uses 16 B/param training state and 12 B/param checkpoint",
+    )
+    check(
+        fp8_state_low_bpp.to(byte).magnitude == 14 and fp8_state_high_bpp.to(byte).magnitude == 15,
+        "Prose: FP8 mixed-precision Adam uses 14 to 15 B/param training state",
+    )
+    check(fp8_ckpt_bpp.to(byte).magnitude == 13, "Prose: FP8 mixed-precision checkpoint uses 13 B/param when FP8 weights are saved")
+    check((fp32_exp_bits, bf16_exp_bits, fp16_exp_bits) == (8, 8, 5), "Prose: Exponent widths are 8 bits for FP32 and BF16 and 5 bits for FP16")
     check(flops_per_param_token == 6, "Prose: Training takes six FLOPs per parameter per token")
     check(mfu_low == 0.30 and mfu_high == 0.50, "Prose: MFU thresholds are 30 and 50 percent")
 
@@ -333,6 +353,16 @@ class SingleMachineRecap:
     adam_bytes_str = fmt_count(BYTES_ADAM_STATE.to(byte).magnitude)
     state_bpp_str = fmt_count(state_bpp.to(byte).magnitude)
     ckpt_bpp_str = fmt_count(ckpt_bpp.to(byte).magnitude)
+    fp32_state_bpp_str = fmt_count(fp32_state_bpp.to(byte).magnitude)
+    fp32_ckpt_bpp_str = fmt_count(fp32_ckpt_bpp.to(byte).magnitude)
+    fp32_master_optim_bpp_str = fmt_count(fp32_master_optim_bpp.to(byte).magnitude)
+    fp8_state_bpp_range_str = fmt_range(fp8_state_low_bpp.to(byte).magnitude, fp8_state_high_bpp.to(byte).magnitude, precision=0, commas=False)
+    fp8_ckpt_bpp_str = fmt_count(fp8_ckpt_bpp.to(byte).magnitude)
+    fp32_exp_bits_str = fmt_count(fp32_exp_bits)
+    bf16_exp_bits_str = fmt_count(bf16_exp_bits)
+    bf16_mant_bits_str = fmt_count(bf16_mant_bits)
+    fp16_exp_bits_str = fmt_count(fp16_exp_bits)
+    fp16_mant_bits_str = fmt_count(fp16_mant_bits)
     params_b_str = fmt_params(params_q, scale="B", precision=0, commas=False)
     train_state_str = fmt_memory(train_state_q, unit=TB, precision=1)
     ckpt_str = fmt_memory(ckpt_q, unit=TB, precision=2)
@@ -386,7 +416,9 @@ Four techniques shorten one device's step without changing the model's mathemati
 
 ## Numeric Precision and Training Memory {#sec-appdx-dam-taxonomy-training-memory}
 
-Whether a large model fits in an `{python} SingleMachineRecap.hbm_cap_str` H100 memory bank or must be partitioned across dozens of accelerators depends on how many bytes each parameter and optimizer state occupies. In the number formats listed in the notation conventions at the front of the book, FP32 occupies `{python} SingleMachineRecap.fp32_bytes_str` bytes, BF16 and FP16 occupy `{python} SingleMachineRecap.fp16_bytes_str`, and FP8 and INT8 occupy `{python} SingleMachineRecap.int8_bytes_word_str`. **Mixed-precision training**\index{Mixed-precision training!appendix refresher} typically runs the forward and backward passes in a 16-bit format for speed and memory, while it keeps an FP32 master copy of the weights so that small updates are not lost to rounding. The Adaptive Moment Estimation (Adam) optimizer adds two FP32 moment estimates per parameter. @Tbl-appdx-dam-training-state totals the resulting bytes per parameter.
+Whether a large model fits in an `{python} SingleMachineRecap.hbm_cap_str` H100 memory bank or must be partitioned across dozens of accelerators depends on how many bytes each parameter and optimizer state occupies. In the number formats listed in the notation conventions at the front of the book, FP32 occupies `{python} SingleMachineRecap.fp32_bytes_str` bytes, BF16 and FP16 occupy `{python} SingleMachineRecap.fp16_bytes_str`, and FP8 and INT8 occupy `{python} SingleMachineRecap.int8_bytes_word_str`. **Mixed-precision training**\index{Mixed-precision training!appendix refresher} typically runs the forward and backward passes in a 16-bit or 8-bit format for speed and activation memory, while it keeps an FP32 master copy of the weights so that small updates are not lost to rounding. The two 16-bit formats behave differently under backpropagation: BF16 keeps FP32's `{python} SingleMachineRecap.bf16_exp_bits_str`-bit exponent (with `{python} SingleMachineRecap.bf16_mant_bits_str` mantissa bits) and preserves dynamic range, whereas FP16 allocates only `{python} SingleMachineRecap.fp16_exp_bits_str` exponent bits (with `{python} SingleMachineRecap.fp16_mant_bits_str` mantissa bits; @tbl-precision-throughput gives the full format comparison). Because FP16's narrow exponent underflows small gradients to zero, FP16 mixed-precision training multiplies the loss by a scale factor before backpropagation, unscales the gradients before the FP32 optimizer step, and applies **dynamic loss scaling** to reduce the scale factor and skip any step whose gradients overflow to nonfinite values; BF16's `{python} SingleMachineRecap.fp32_exp_bits_str`-bit exponent normally avoids loss scaling.
+
+The Adaptive Moment Estimation (Adam) optimizer adds two FP32 moment estimates per parameter (`{python} SingleMachineRecap.adam_bytes_str` bytes). @Tbl-appdx-dam-training-state totals the resulting bytes per parameter for BF16/FP16 mixed-precision Adam. Comparing across precisions shows why optimizer state dominates parameter memory: pure FP32 Adam also totals `{python} SingleMachineRecap.fp32_state_bpp_str` bytes per parameter (`{python} SingleMachineRecap.fp32_bytes_str` bytes weights, `{python} SingleMachineRecap.fp32_bytes_str` bytes gradients, and `{python} SingleMachineRecap.adam_bytes_str` bytes moments, with no separate master copy; `{python} SingleMachineRecap.fp32_ckpt_bpp_str` bytes per parameter in a checkpoint), BF16/FP16 mixed-precision Adam totals `{python} SingleMachineRecap.state_bpp_str` bytes per parameter (`{python} SingleMachineRecap.ckpt_bpp_str` bytes per parameter in a resumable checkpoint), and FP8 mixed-precision Adam (using E4M3 forward tensors and E5M2 gradients, or 16-bit gradient accumulation) still requires `{python} SingleMachineRecap.fp8_state_bpp_range_str` bytes per parameter (`{python} SingleMachineRecap.fp8_ckpt_bpp_str` bytes per parameter if FP8 weights are saved in the checkpoint) because the FP32 master weights and Adam moments alone occupy `{python} SingleMachineRecap.fp32_master_optim_bpp_str` bytes per parameter.
 
 | **State**              | **Format** |                   **Bytes per parameter**                    |          **In a resumable checkpoint**           |
 |:-----------------------|:----------:|:------------------------------------------------------------:|:------------------------------------------------:|
@@ -420,13 +452,13 @@ Serving an autoregressive model has two phases with different physics. *Prefill*
 
 Back-of-envelope byte and FLOP counts narrow the likely bottleneck, but hardware and runtime counters must confirm which iron-law term actually dominates before an engineer rewrites a kernel or data pipeline. Each D·A·M axis is exposed by a distinct set of profiling utilities and primary metrics (@tbl-v2-dam-tooling).
 
-| **Axis**      |         **Key metric**        |     **Primary tool**     |       **Secondary tool**      |
-|:--------------|:-----------------------------:|:------------------------:|:-----------------------------:|
-| **Data**      |    Batch Load and Wait Time   | Framework profiler trace | `iostat`, `pidstat` (I/O/CPU) |
-| **Algorithm** |       FLOPs, Model Depth      |     PyTorch Profiler     |    DeepSpeed Flops Profiler   |
-| **Machine**   | GPU Utilization, SM Occupancy |      Nsight Compute      |      DCGM, Nsight Systems     |
+| **Axis**      |                  **Key metric**                 |         **Primary tool**         |                 **Secondary tool**                 |
+|:--------------|:-----------------------------------------------:|:--------------------------------:|:--------------------------------------------------:|
+| **Data**      |             Batch load and wait time            |     Framework profiler trace     |           `iostat`, `pidstat` (I/O/CPU)            |
+| **Algorithm** | Operator breakdown, FLOPs, arithmetic intensity |         PyTorch Profiler         |              DeepSpeed Flops Profiler              |
+| **Machine**   |     GPU utilization, timelines, SM occupancy    | DCGM, Nsight Systems (timelines) | Nsight Compute (per-kernel SM occupancy, roofline) |
 
-: **D·A·M Tooling Map**: Profiling utilities for diagnosing bottlenecks along each D·A·M axis. {#tbl-v2-dam-tooling}
+: **D·A·M Tooling Map**: Profiling utilities for diagnosing bottlenecks along each D·A·M axis. On the Machine row, start with DCGM and Nsight Systems for job- and step-level utilization timelines before running per-kernel Nsight Compute replays, matching @sec-performance-engineering-roofline and @tbl-c3-tooling. {#tbl-v2-dam-tooling}
 
 ## D·A·M Scorecard {#sec-appdx-dam-taxonomy-dam-scorecard}
 

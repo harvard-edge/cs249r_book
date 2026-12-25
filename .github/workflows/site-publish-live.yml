@@ -4,29 +4,33 @@ name: '🌐 Landing Site · 🚀 Publish (Live)'
 # Unified Site — Publish to mlsysbook.ai
 # =============================================================================
 #
-# Builds the unified site (landing + about + community + newsletter) and
-# deploys to the live site via gh-pages. Syncs newsletter from Buttondown
-# before building so posts are always current.
+# Gates on site-validate-dev.yml, syncs newsletter posts from Buttondown,
+# builds the unified site (landing, about, community, newsletter, courses)
+# with live GA4 readership stats, and deploys to gh-pages.
 #
 # Flow:
-#   1. SYNC      — Fetch latest newsletter posts from Buttondown API
-#   2. BUILD     — Quarto render entire site
-#   3. VALIDATE  — Verify all expected pages exist
-#   4. DEPLOY    — Push to gh-pages branch (only site subsites, preserves others)
+#   1. GUARD            — Verify latest site-validate-dev.yml run on dev is green
+#   2. BUILD_AND_DEPLOY — Sync newsletter, Quarto render, validate, push gh-pages
 #
 # Triggers:
-#   - Manual: workflow_dispatch
-#   - Called by: publish-all-live.yml (orchestrator)
+#   - workflow_dispatch: manual
+#   - workflow_call: called by publish-all-live.yml
 #
-# Deploys to: gh-pages → mlsysbook.ai/{about,community,newsletter,courses}/
-# Secrets:    BUTTONDOWN_API_KEY, GITHUB_TOKEN
+# Writes to:
+#   - gh-pages branch: root landing pages and /about, /community, /newsletter,
+#     /courses (preserves other subsites and carries over studysheets manifest)
+#
+# Requires:
+#   - Secrets: BUTTONDOWN_API_KEY, GA4_SERVICE_ACCOUNT_JSON, GITHUB_TOKEN
+#   - Vars: PRODUCTION_DOMAIN, PYTHON_VERSION
+#   - Container: ubuntu-latest
 #
 # Related:
-#   - taxonomy-publish-live.yml — Standalone deploy for mlsysbook.ai/taxonomy/ only
-#   - site-preview-dev.yml      — Same site, deployed to dev preview
-#   - sync-newsletter.yml       — Dedicated daily newsletter sync
-#   - publish-all-live.yml      — Orchestrates all live deploys
-#
+#   - site-validate-dev.yml      — Validation gate checked by guard
+#   - site-preview-dev.yml       — Same site, deployed to dev preview
+#   - taxonomy-publish-live.yml  — Standalone deploy for mlsysbook.ai/taxonomy/ only
+#   - sync-newsletter.yml        — Dedicated daily newsletter sync
+#   - publish-all-live.yml       — Orchestrates all live deploys
 # =============================================================================
 
 on:
@@ -41,6 +45,9 @@ permissions:
 # only. The guard runs without holding the lock.
 
 jobs:
+  # ===========================================================================
+  # Stage 1: GUARD — Verify latest dev validation is green before building
+  # ===========================================================================
   # Block publish unless the latest dev validate run for this site is green.
   # See .github/workflows/infra-publish-guard.yml for guard semantics.
   guard:
@@ -49,11 +56,17 @@ jobs:
     with:
       validate_workflow: site-validate-dev.yml
 
+  # ===========================================================================
+  # Stage 2: BUILD_AND_DEPLOY — Sync newsletter, render site, deploy gh-pages
+  # ===========================================================================
   build-and-deploy:
     name: '🌐 Deploy Landing Site'
     needs: [guard]
     runs-on: ubuntu-latest
     timeout-minutes: 70  # longest successful run 32.9 min over 34 runs (measured 2026-12-05)
+    environment:
+      name: production
+      url: ${{ vars.PRODUCTION_DOMAIN || 'https://mlsysbook.ai' }}/
     concurrency:
       group: gh-pages-deploy
       cancel-in-progress: false
@@ -106,7 +119,7 @@ jobs:
           # committing its cache, so by deploy time the committed file is
           # usually behind the page. Read current fallback and reader-health
           # evidence back; fresh reported counts may legitimately decrease.
-          PUBLISHED_STATS_URL: https://mlsysbook.ai/stats.json
+          PUBLISHED_STATS_URL: ${{ vars.PRODUCTION_DOMAIN || 'https://mlsysbook.ai' }}/stats.json
         run: |
           quarto render
           touch _build/.nojekyll

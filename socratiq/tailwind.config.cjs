@@ -15,7 +15,7 @@ const brand = {
 };
 
 module.exports = {
-  content: [path.join(__dirname, 'src_shadow/**/*.{html,js}')],
+  content: [path.join(__dirname, 'src/study/**/*.{html,js}')],
   // Existing theme tracking marks the workspace containers with dark-mode.
   darkMode: ['selector', '.dark-mode'],
   theme: {

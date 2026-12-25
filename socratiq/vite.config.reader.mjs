@@ -9,7 +9,7 @@ export default defineConfig({
     outDir: '../books/shared/assets/scripts/socratiq',
     emptyOutDir: false,
     lib: {
-      entry: fileURLToPath(new URL('./src_reader/index.js', import.meta.url)),
+      entry: fileURLToPath(new URL('./src/reader/index.js', import.meta.url)),
       name: 'SocratiqReader', formats: ['iife'], fileName: () => 'reader.js',
     },
     target: 'es2022',

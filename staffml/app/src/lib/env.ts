@@ -14,10 +14,9 @@ export const ECOSYSTEM_BASE =
  * Derived from ECOSYSTEM_BASE — dev deploys point at harvard-edge.github.io,
  * so anything else is treated as live.
  *
- * Used by AnnouncementBar.tsx to keep the dismiss button off the dev-preview
- * build: on dev the announcement bar is intentionally persistent so each
- * pageview sees the ecosystem pitch; on live it becomes dismissable so
- * returning visitors aren't nagged.
+ * Used by AnnouncementBar.tsx: a close button is offered only on the live
+ * deploy, and only if announcement.ts sets `dismissable: true`. The context
+ * bar sets it to false, so today there is no close button anywhere.
  */
 export const IS_LIVE_DEPLOY = !/cs249r_book_dev/.test(ECOSYSTEM_BASE);
 

@@ -1,14 +1,25 @@
 #!/usr/bin/env python3
-"""
-Merge contributor data from GitHub API with .all-contributorsrc names.
+"""Merge contributor data from GitHub API with .all-contributorsrc names.
 
-Produces a contributors.json file that the About page consumes.
+Purpose:
+    Combine GitHub contributor commit counts/avatars with real names from the
+    root ``.all-contributorsrc`` and repository stats to build the JSON feed
+    consumed by the About page.
 
-Usage:
-  python3 .github/scripts/contributors/merge_contributors.py
+Called by:
+    - .github/workflows/update-contributors.yml
+    - Manual run: ``python3 .github/scripts/contributors/merge_contributors.py``
 
-Typically run by GitHub Actions (weekly cron) or manually.
-Requires: gh CLI authenticated, or GITHUB_TOKEN env var.
+Inputs / Env:
+    - ``GITHUB_REPOSITORY`` (optional): ``owner/name`` override (falls back to
+      ``.github/repository``)
+    - Requires authenticated ``gh`` CLI (or ``GITHUB_TOKEN`` env var)
+    - Reads root ``.all-contributorsrc``
+
+Outputs / Exit codes:
+    - Writes ``site/about/contributors.json``
+    - 0: Completed cleanly
+    - Non-zero: Missing ``.github/repository`` or unexpected runtime failure
 """
 
 import json

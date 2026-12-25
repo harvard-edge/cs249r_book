@@ -1,7 +1,45 @@
 name: '🧭 Taxonomy · ✅ Validate (Dev)'
 
-# Keep direct dev runs for the publication guard. Both publishers also call
-# this workflow to validate and consume artifacts from their exact commit.
+# =============================================================================
+# Taxonomy — Source, Subsite & Portable Build Validation
+# =============================================================================
+#
+# Validates the ML Systems Taxonomy schema, graph invariants, concept-map
+# coverage, and Quarto explorer subsite, plus the standalone portable build.
+# Both preview-dev and publish-live call this workflow directly so they
+# consume verified artifacts from their exact commit.
+#
+# Flow:
+#   1. STANDALONE        — taxonomy-build.yml: portable explorer + offline check (parallel)
+#   2. VALIDATE_TAXONOMY — LinkML schema, coverage, agreement & pytest (parallel)
+#   3. BUILD_TAXONOMY    — Render taxonomy Quarto subsite + UI/relationship checks (parallel)
+#   4. CHECK_LINKS       — Lychee external-link reachability (non-blocking, parallel)
+#   5. SUMMARY           — Aggregate job outcomes and fail if core checks failed
+#
+# Triggers:
+#   - pull_request: taxonomy/**, book concept maps, labs, tinytorch, mlsysim,
+#     staffml taxonomy, site scripts, shared/, and taxonomy workflows
+#   - push: dev branch, same watched paths
+#   - workflow_call: called by preview/publish with optional public_passages input
+#   - workflow_dispatch: manual
+#
+# Writes to:
+#   - Artifact: taxonomy-site-<sha> (14-day retention)
+#   - Artifact: taxonomy-standalone-<sha> (via taxonomy-build.yml)
+#   - Job summary: validation results table
+#
+# Requires:
+#   - Secrets: GITHUB_TOKEN only (fork-PR safe)
+#   - Vars: PYTHON_VERSION
+#   - Container: ubuntu-24.04
+#
+# Related:
+#   - taxonomy-build.yml        — Reusable standalone explorer build
+#   - taxonomy-preview-dev.yml  — Consumes artifacts for dev mirror deploy
+#   - taxonomy-publish-live.yml — Consumes artifacts for live gh-pages deploy
+#   - infra-link-check.yml      — Reusable Lychee link checker
+# =============================================================================
+
 on:
   workflow_dispatch:
   workflow_call:
@@ -87,12 +125,15 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # ===========================================================================
+  # Stage 1: STANDALONE — Portable taxonomy explorer build & offline checks
+  # ===========================================================================
   standalone:
     name: Portable site
     uses: ./.github/workflows/taxonomy-build.yml
 
   # ===========================================================================
-  # Stage 1: Taxonomy source validation
+  # Stage 2: VALIDATE_TAXONOMY — Schema, graph, coverage & unit tests
   # ===========================================================================
   validate-taxonomy:
     name: '🧭 Validate Taxonomy'
@@ -131,7 +172,7 @@ jobs:
             .github/scripts/test_taxonomy_delivery.py -q
 
   # ===========================================================================
-  # Stage 2: Taxonomy-only Quarto build
+  # Stage 3: BUILD_TAXONOMY — Taxonomy-only Quarto build
   # ===========================================================================
   build-taxonomy:
     name: '🔨 Build Taxonomy'
@@ -139,6 +180,7 @@ jobs:
     timeout-minutes: 40
 
     steps:
+      # --- Phase: Setup & Render Taxonomy Subsite ---
       - name: 📥 Checkout
         uses: actions/checkout@v6
         with:
@@ -181,6 +223,7 @@ jobs:
           QUARTO_PROJECT_RENDER_ALL=1 python3 scripts/build_concept_explorer.py --clean
           python3 scripts/fingerprint_assets.py
 
+      # --- Phase: Verify Artifacts, UI & Relationships ---
       - name: 🔍 Validate build output
         run: |
           python3 site/scripts/build_concept_explorer.py --check-staged
@@ -239,7 +282,7 @@ jobs:
           retention-days: 14
 
   # ===========================================================================
-  # Stage 3: Link integrity (Tier 2 — non-blocking baseline)
+  # Stage 4: CHECK_LINKS — Link integrity (Tier 2 — non-blocking baseline)
   # ===========================================================================
   # Tier 1 pre-commit (shared/scripts/check-internal-links.py) already blocks
   # broken internal links + anchors. This Lychee pass adds external
@@ -254,7 +297,7 @@ jobs:
       max_concurrency: 8
 
   # ===========================================================================
-  # Summary
+  # Stage 5: SUMMARY — Aggregate job outcomes and fail if core checks failed
   # ===========================================================================
   summary:
     name: '📊 Summary'

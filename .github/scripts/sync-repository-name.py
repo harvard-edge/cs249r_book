@@ -1,6 +1,27 @@
 #!/usr/bin/env python3
-"""
-Keep every reference to this repository's name in step with GitHub.
+"""Keep every reference to this repository's name in step with GitHub.
+
+Purpose:
+    Compare ``.github/repository`` against GitHub's canonical ``owner/name``
+    and rewrite qualified repository references (outside ``.github/workflows/``)
+    when a rename or transfer occurs.
+
+Called by:
+    - .github/workflows/infra-repository-name-sync.yml
+    - Manual operator run (``--check`` or ``--repo owner/name``)
+
+Inputs / Env:
+    - ``--check``: report stale references without modifying files
+    - ``--repo owner/name``: target slug override
+    - ``GITHUB_REPOSITORY`` env var (or ``gh repo view`` fallback)
+    - ``GITHUB_OUTPUT`` env var (optional; records ``changed``, ``old``, ``new``)
+
+Outputs / Exit codes:
+    - Rewrites tracked files and ``.github/repository`` (unless ``--check``)
+      and writes GitHub Actions outputs when ``GITHUB_OUTPUT`` is set
+    - 0: In sync or rewritten successfully
+    - 1: Out of sync in ``--check`` mode, or workflows spell out the repo name
+    - Non-zero (``sys.exit``): Invalid slug, git grep failure, or incomplete rewrite
 
 Why this exists
 ---------------

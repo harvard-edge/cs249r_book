@@ -62,17 +62,18 @@ Llama2_70BRuntimeGoodput128 = _st.RuntimeGoodputScenario(
 
 
 Llama2_70BFleetMfu128 = _st.FleetMfuScenario(
-    name="Llama 2 70B training MFU on one DGX H100 node and on 128 H100s",
-    description="The same work per GPU (277 tokens/GPU): 181 ms node steps at the node's batch, "
-    "245 ms steps on the shared fleet with exposed cross-node gradient reduction.",
+    name="Llama 2 70B full-step training MFU on one DGX H100 node and on 128 H100s",
+    description="The same work per GPU (2,840 tokens/GPU per optimizer step): 1,855 ms node steps "
+    "at the node's batch, 2,511 ms steps on the 16-node fleet with 656 ms of exposed cross-node "
+    "gradient Ring AllReduce (17.5 GB/GPU over 50 GB/s NDR InfiniBand).",
     workload=_Models.Language.Llama2_70B,
     hardware=_Hardware.Cloud.H100,
     node_devices=_Nodes.DGX_H100.accelerators_per_node,
     fleet_devices=Llama2_70BJobFailures128.n_devices,
-    node_tokens=2216,  # scenario assumption: 277 tokens/GPU x 8 GPUs
-    fleet_tokens=35456,  # exact 16x node_tokens (277 tokens/GPU x 128 GPUs, exact weak scaling)
-    node_step_time=Q_(181, "ms"),  # scenario assumption: node baseline, optimizer state offloaded to host
-    fleet_step_time=Q_(245, "ms"),  # scenario assumption: 128-GPU step on the shared fleet (181/245 = 73.9% -> 74%)
+    node_tokens=22_720,  # scenario assumption: 2,840 tokens/GPU x 8 GPUs per optimizer step
+    fleet_tokens=363_520,  # exact 16x node_tokens (2,840 tokens/GPU x 128 GPUs, exact weak scaling)
+    node_step_time=Q_(1_855, "ms"),  # scenario assumption: single-node TP=8 step, optimizer state offloaded
+    fleet_step_time=Q_(2_511, "ms"),  # 1,855 ms compute + 656 ms exposed 16-DP Ring AllReduce (1855/2511 = 73.9% -> 74%)
 )
 
 

@@ -6,11 +6,15 @@
 
 <!-- Check the area(s) this PR affects: -->
 
-- [ ] Book (textbook content, figures, exercises)
-- [ ] TinyTorch (modules, tests, milestones)
-- [ ] StaffML (interview questions, challenges)
-- [ ] Kits (hardware labs)
-- [ ] Infrastructure (CI/CD, scripts, config)
+- [ ] Book (`books/`, `binder/`, `bibs/`, figures, exercises)
+- [ ] Slides / Study Sheets / Taxonomy (`slides/`, `studysheets/`, `taxonomy/`)
+- [ ] TinyTorch (`tinytorch/` modules, tests, milestones)
+- [ ] MLSys·im (`mlsysim/` hardware/system modeling engine)
+- [ ] StaffML (`staffml/` interview questions, challenges, vault)
+- [ ] SocratiQ (`socratiq/` reader tutor and gateway Worker)
+- [ ] Hardware Kits / Labs (`kits/`, `labs/`)
+- [ ] Website / Instructors (`site/`, `instructors/`, `courses/`)
+- [ ] Infrastructure (`.github/`, `shared/`, `scripts/`, `docs/`)
 
 ## Changes
 
@@ -20,11 +24,12 @@
 
 ## Testing
 
-<!-- How did you verify this works? -->
+<!-- How did you verify this works? Check all that apply: -->
 
-- [ ] Rendered the book locally (`quarto render`)
-- [ ] Ran tests (`pytest tests/`)
-- [ ] Ran `tito module test NN` for affected module(s)
+- [ ] Ran pre-commit hooks (`pre-commit run --all-files`)
+- [ ] Ran book / repo checks (`./binder/binder check` or `pytest binder/tests/`)
+- [ ] Rendered affected Quarto surface locally (`./binder/binder build` or `quarto render`)
+- [ ] Ran subproject test suite (`pytest mlsysim/tests/`, `npm --prefix socratiq test`, `tito module test NN`, etc.)
 - [ ] Manual verification (describe below)
 
 ## Related Issues

@@ -1,7 +1,7 @@
 import {test, expect} from '@playwright/test';
 import {readFile} from 'node:fs/promises';
-import {collection} from '../src_reader/progress/collection.mjs';
-import {createLedger} from '../src_reader/progress/ledger.mjs';
+import {collection} from '../src/reader/progress/collection.mjs';
+import {createLedger} from '../src/reader/progress/ledger.mjs';
 
 test('badge preview and explicit PNG export omit the browsing URL and private data', async ({page}) => {
   await page.setViewportSize({width: 320, height: 640});

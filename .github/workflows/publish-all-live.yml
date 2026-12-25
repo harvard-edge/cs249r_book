@@ -1,46 +1,54 @@
 name: '🌐 All · 🚀 Publish (Live)'
 
 # =============================================================================
-# 🚀 Publish All (Live) — Orchestrator that deploys ALL subsites sequentially
+# Publish All (Live) — Sequential Orchestrator for All Subsites
 # =============================================================================
 #
 # Thin orchestrator that delegates each subsite deployment to its own
 # *-publish-live.yml standalone workflow via `uses:`. No build logic lives
 # here — the standalones own the build/deploy details so the orchestrator
-# stays in lockstep with what runs when each standalone is dispatched
-# directly.
+# stays in lockstep with what runs when each standalone is dispatched directly.
 #
-# Flow (each step waits on the previous; toggle per-site via inputs):
-#   1. BOOK        — book-publish-live.yml        (Quarto render + release)
+# Flow:
+#   1. BOOK        — book-publish-live.yml (Quarto render + release; opt-in)
 #   2. KITS        — kits-publish-live.yml
 #   3. TINYTORCH   — tinytorch-publish-live.yml
-#   4. MLSYSIM     — mlsysim-publish-live.yml     (with quartodoc)
-#   5. LABS        — labs-publish-live.yml
-#   5b. TAXONOMY   — taxonomy-publish-live.yml  (explicit opt-in)
-#   6. STAFFML     — staffml-publish-live.yml     (Next.js + D1 + worker)
-#   7. SLIDES      — slides-publish-live.yml      (lecture-deck PDFs)
-#   7b. STUDY SHEETS — studysheets-publish-live.yml (chapter study-sheet PDFs;
-#                    runs beside steps 8-9, which do not wait on it)
-#   8. SITE        — site-publish-live.yml        (landing + about + community)
+#   4. MLSYSIM     — mlsysim-publish-live.yml (with quartodoc)
+#   5. LABS        — labs-publish-live.yml (retired; opt-in only)
+#   5b. TAXONOMY   — taxonomy-publish-live.yml (opt-in)
+#   6. STAFFML     — staffml-publish-live.yml (Next.js + D1 + worker)
+#   7. SLIDES      — slides-publish-live.yml (lecture-deck PDFs)
+#   7b. STUDY_SHEETS — studysheets-publish-live.yml (skipped when site_only=true)
+#   8. SITE        — site-publish-live.yml (landing + about + community + newsletter)
 #   9. INSTRUCTORS — instructors-publish-live.yml
-#  10. SOCRATIQ    — socratiq-publish-live.yml  (explicit opt-in; started as its
-#                    own run on main, because the book step moves main and
-#                    SocratiQ publishes only the newest commit there)
+#  10. SOCRATIQ    — socratiq-publish-live.yml (opt-in; dispatched on main)
+#  11. SUMMARY     — Aggregate deployment status table and live URLs
 #
 # Triggers:
-#   - workflow_dispatch: Manual with per-site toggles + shared release knobs
+#   - workflow_dispatch: manual with per-site toggles (deploy_book=false,
+#     site_only=true by default) and shared release knobs
 #
-# Concurrency:
-#   No workflow-level lock here. Each standalone declares its own
-#   `gh-pages-deploy` lock on its deploy job. A workflow-level lock here
-#   would deadlock against the children (parent holds lock → child waits
-#   on it → parent waits on child → forever).
+# Writes to:
+#   - Live subsites via child workflows (gh-pages, Cloudflare Workers, GitHub
+#     Releases/tags, and dispatches socratiq-publish-live.yml on main)
 #
-# Defaults:
-#   - deploy_book = false  (book release is heavier; opt in explicitly)
-#   - site_only   = true   (most "publish all" runs are content refreshes)
+# Requires:
+#   - Secrets: inherited by reusable child workflows (secrets: inherit)
+#   - Vars: VOL1_DEPLOY_PATH, VOL2_DEPLOY_PATH, VOL3_DEPLOY_PATH,
+#     VOL4_DEPLOY_PATH
+#   - Container: ubuntu-latest (SocratiQ dispatch and summary; children use own runners)
+#
+# Related:
+#   - book-publish-live.yml, kits-publish-live.yml, tinytorch-publish-live.yml
+#   - mlsysim-publish-live.yml, labs-publish-live.yml, taxonomy-publish-live.yml
+#   - staffml-publish-live.yml, slides-publish-live.yml, studysheets-publish-live.yml
+#   - site-publish-live.yml, instructors-publish-live.yml, socratiq-publish-live.yml
 # =============================================================================
 
+# Concurrency: No workflow-level lock here. Each standalone declares its own
+# `gh-pages-deploy` lock on its deploy job. A workflow-level lock here would
+# deadlock against the children (parent holds lock → child waits on it →
+# parent waits on child → forever).
 on:
   workflow_dispatch:
     inputs:
@@ -61,7 +69,7 @@ on:
           - major
         default: patch
       deploy_book:
-        description: 'Deploy Book (vol1+vol2)? Off by default — opt in.'
+        description: 'Deploy Book (Vol I-IV)? Off by default — opt in.'
         type: boolean
         default: false
       deploy_kits:
@@ -119,7 +127,7 @@ permissions:
 
 jobs:
   # ==========================================================================
-  # Step 1: Book (vol1 + vol2). Off by default — opt in via deploy_book=true.
+  # Stage 1: BOOK — Book (Vol I-IV). Off by default — opt in via deploy_book=true.
   # ==========================================================================
   deploy-book:
     name: '📚 Deploy Book'
@@ -139,7 +147,7 @@ jobs:
       site_only: ${{ inputs.site_only }}
 
   # ==========================================================================
-  # Step 2: Kits
+  # Stage 2: KITS — Hardware Kits
   # ==========================================================================
   deploy-kits:
     name: '📦 Deploy Kits'
@@ -157,7 +165,7 @@ jobs:
       confirm: PUBLISH
 
   # ==========================================================================
-  # Step 3: TinyTorch
+  # Stage 3: TINYTORCH — TinyTorch
   # ==========================================================================
   deploy-tinytorch:
     name: '🔥 Deploy TinyTorch'
@@ -176,7 +184,7 @@ jobs:
       confirm: PUBLISH
 
   # ==========================================================================
-  # Step 4: MLSYSIM (with quartodoc)
+  # Stage 4: MLSYSIM — MLSYSIM (with quartodoc)
   # ==========================================================================
   deploy-mlsysim:
     name: '🧮 Deploy MLSYSIM'
@@ -196,7 +204,7 @@ jobs:
       confirm: PUBLISH
 
   # ==========================================================================
-  # Step 5: Labs
+  # Stage 5: LABS — Labs (retired; opt-in only)
   # ==========================================================================
   deploy-labs:
     name: '🔬 Deploy Labs'
@@ -217,7 +225,7 @@ jobs:
       confirm: PUBLISH
 
   # ==========================================================================
-  # Step 5b: Publish shared vocabulary before StaffML consumes its labels.
+  # Stage 5b: TAXONOMY — Publish shared vocabulary before StaffML consumes its labels
   # ==========================================================================
   deploy-taxonomy:
     name: '🧭 Deploy Taxonomy'
@@ -236,7 +244,7 @@ jobs:
       confirm: PUBLISH
 
   # ==========================================================================
-  # Step 6: StaffML (Next.js + D1 ship + Cloudflare worker deploy)
+  # Stage 6: STAFFML — StaffML (Next.js + D1 ship + Cloudflare worker deploy)
   # ==========================================================================
   deploy-staffml:
     name: '🎯 Deploy StaffML'
@@ -259,7 +267,7 @@ jobs:
       confirm: PUBLISH
 
   # ==========================================================================
-  # Step 7: Slides
+  # Stage 7: SLIDES — Lecture Slides
   # ==========================================================================
   deploy-slides:
     name: '📊 Deploy Slides'
@@ -283,10 +291,10 @@ jobs:
       confirm: PUBLISH
 
   # ==========================================================================
-  # Step 7b: Study sheets. A release only (no gh-pages deploy), so the later
-  # steps do not wait on it, and a website-only deploy skips it: every publish
-  # is a new version.
+  # Stage 7b: STUDY_SHEETS — Release study sheets (skipped when site_only=true)
   # ==========================================================================
+  # A release only (no gh-pages deploy), so the later steps do not wait on it,
+  # and a website-only deploy skips it: every publish is a new version.
   deploy-studysheets:
     name: '📝 Deploy Study Sheets'
     needs: [deploy-book, deploy-kits, deploy-tinytorch, deploy-mlsysim, deploy-labs, deploy-taxonomy, deploy-staffml, deploy-slides]
@@ -310,7 +318,7 @@ jobs:
       confirm: PUBLISH
 
   # ==========================================================================
-  # Step 8: Landing Site (landing + about + community + newsletter)
+  # Stage 8: SITE — Landing Site (landing + about + community + newsletter)
   # ==========================================================================
   deploy-site:
     name: '🌐 Deploy Landing Site'
@@ -330,7 +338,7 @@ jobs:
     secrets: inherit
 
   # ==========================================================================
-  # Step 9: Instructors
+  # Stage 9: INSTRUCTORS — Instructors
   # ==========================================================================
   deploy-instructors:
     name: '🎓 Deploy Instructors'
@@ -356,11 +364,11 @@ jobs:
       confirm: PUBLISH
 
   # ==========================================================================
-  # Step 10: SocratiQ, after everything that can move main or publish pages.
+  # Stage 10: SOCRATIQ — Dispatch SocratiQ release after all subsites finish
+  # ==========================================================================
   # It is a separate run, not a reusable call: a call would keep the branch and
   # commit of this run, and the cache purge that checks the released files
   # follows only a run of the SocratiQ workflow itself.
-  # ==========================================================================
   deploy-socratiq:
     name: '💬 Release SocratiQ'
     needs: [deploy-book, deploy-kits, deploy-tinytorch, deploy-mlsysim, deploy-labs, deploy-taxonomy, deploy-staffml, deploy-slides, deploy-studysheets, deploy-site, deploy-instructors]
@@ -394,7 +402,7 @@ jobs:
           gh run watch "$run" --interval 30 --exit-status > /dev/null
 
   # ==========================================================================
-  # Summary
+  # Stage 11: SUMMARY — Aggregate deployment status table and live URLs
   # ==========================================================================
   summary:
     name: '📋 Deployment Summary'
@@ -430,8 +438,8 @@ jobs:
             echo "| 💬 SocratiQ | ${{ needs.deploy-socratiq.result }} |"
             echo ""
             echo "### 🌐 Live URLs"
-            echo "- 📖 [Volume I](https://mlsysbook.ai/${{ vars.VOL1_DEPLOY_PATH }}/)"
-            echo "- 📘 [Volume II](https://mlsysbook.ai/${{ vars.VOL2_DEPLOY_PATH }}/)"
+            echo "- 📖 [Volume I](https://mlsysbook.ai/${{ vars.VOL1_DEPLOY_PATH || 'vol1' }}/)"
+            echo "- 📘 [Volume II](https://mlsysbook.ai/${{ vars.VOL2_DEPLOY_PATH || 'vol2' }}/)"
             echo "- 📗 [Volume III (Draft)](https://mlsysbook.ai/${{ vars.VOL3_DEPLOY_PATH || 'vol3' }}/)"
             echo "- 📕 [Volume IV (Draft)](https://mlsysbook.ai/${{ vars.VOL4_DEPLOY_PATH || 'vol4' }}/)"
             echo "- 📦 [Kits](https://mlsysbook.ai/kits/)"

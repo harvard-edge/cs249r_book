@@ -1,40 +1,35 @@
 name: '📬 Newsletter · 🔄 Sync from Buttondown'
 
 # =============================================================================
-# Newsletter — Sync Buttondown content into dev + main
+# Newsletter — Sync Buttondown Content into dev + main
 # =============================================================================
 #
-# Daily content-only sync. Pulls published emails from Buttondown, commits
-# them to dev (so site-preview-dev picks them up), cherry-picks the same
-# commit onto main (the stable release branch), and dispatches
-# site-publish-live so the post lands on mlsysbook.ai.
+# Daily content-only sync: pulls published emails from Buttondown, commits
+# new posts to dev (auto-triggering site-preview-dev), cherry-picks the commit
+# onto main, and dispatches site-publish-live so only one workflow ever writes
+# to gh-pages (preventing hashed bootstrap CSS mismatches in site_libs/).
 #
-# Why both branches:
-#   - dev is the integration trunk; pushing there auto-triggers
-#     site-preview-dev.yml so the dev preview gets the new post.
-#   - main is the stable release branch from which gh-pages is published.
-#     Newsletter content auto-promotes to main because it's contained to
-#     site/newsletter/posts/ and can't conflict with anything else.
-#
-# Why we dispatch site-publish-live instead of building here:
-#   - Single deploy path. Only site-publish-live writes to gh-pages, so the
-#     hashed bootstrap CSS in site_libs/ stays in sync with the unified
-#     site's about/community HTML by construction.
-#   - Past bug: this workflow used to do its own partial deploy of
-#     newsletter + site_libs and corrupted /site_libs/ for the about and
-#     community pages, because their HTML still referenced the previously
-#     deployed bootstrap-{HASH}.css.
+# Flow:
+#   1. SYNC — Pull posts from Buttondown, commit to dev, cherry-pick onto main,
+#             and dispatch site-publish-live.yml on main
 #
 # Triggers:
-#   - Schedule: Daily at 6 AM UTC (1 AM ET)
-#   - Manual:   workflow_dispatch
+#   - schedule: daily at 06:00 UTC (01:00 ET)
+#   - workflow_dispatch: manual
 #
-# Secrets: BUTTONDOWN_API_KEY, GITHUB_TOKEN
+# Writes to:
+#   - Commits to dev and main branches (site/newsletter/posts/)
+#   - Dispatches site-publish-live.yml on main
+#
+# Requires:
+#   - Secrets: BUTTONDOWN_API_KEY
+#   - Vars: PYTHON_VERSION
+#   - Container: ubuntu-latest
 #
 # Related:
 #   - site/newsletter/cli/  — news CLI (pull subcommand powers this)
-#   - site-publish-live.yml — full unified-site deploy from main
-#   - site-preview-dev.yml  — auto-triggered by our push to dev
+#   - site-publish-live.yml — Full unified-site deploy from main
+#   - site-preview-dev.yml  — Auto-triggered by our push to dev
 # =============================================================================
 
 on:
@@ -57,6 +52,7 @@ jobs:
     timeout-minutes: 55  # longest successful run 26.6 min over 40 runs (measured 2026-12-05)
 
     steps:
+      # --- Phase: Setup & Pull from Buttondown ---
       - name: 📥 Checkout dev (full history for cherry-pick)
         uses: actions/checkout@v6
         with:
@@ -77,6 +73,7 @@ jobs:
           BUTTONDOWN_API_KEY: ${{ secrets.BUTTONDOWN_API_KEY }}
         run: python3 site/newsletter/bin/news pull
 
+      # --- Phase: Commit to dev & Cherry-pick onto main ---
       - name: 📦 Commit new posts to dev
         id: commit_dev
         run: |
@@ -146,6 +143,7 @@ jobs:
             fi
           done
 
+      # --- Phase: Dispatch Live Publish & Summary ---
       - name: 🚀 Dispatch site-publish-live on main
         if: steps.commit_dev.outputs.has_new_posts == 'true'
         env:

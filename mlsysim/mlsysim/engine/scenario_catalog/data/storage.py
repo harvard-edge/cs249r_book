@@ -47,12 +47,13 @@ Gpt3TieredCheckpoint2K = _st.TieredCheckpointScenario(
 
 
 Llama2_70BCheckpointStorm1K = _st.CheckpointStormScenario(
-    name="70B checkpoint written by every one of 1,024 replicas",
-    description="Each data-parallel replica writes the full resumable state through "
-    "100 GB/s of storage ingest; a bound on write volume, not a deployable layout.",
+    name="70B checkpoint written by every one of 64 model-parallel replicas on 1,024 GPUs",
+    description="A deployable 1,024-GPU layout (64 replicas of 16 H100 GPUs = 2 nodes per replica) "
+    "where every data-parallel replica naively writes the full 980 GB resumable state through "
+    "100 GB/s of shared storage ingest.",
     workload=_Models.Language.Llama2_70B,
     bytes_per_param=_ReferenceStats.StorageTrainingCorpus.CheckpointBytesPerParameter,
-    replicas=_Clusters.Training_1K.total_accelerators,
+    replicas=_Clusters.Training_1K.total_accelerators // 16,
     ingest_bandwidth=_Fabrics.InfiniBand_XDR.bandwidth,
 )
 

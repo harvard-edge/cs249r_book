@@ -1,30 +1,34 @@
 name: '🔧 Infra · 🛡️ Publish Guard'
 
 # =============================================================================
-# 🛡️ Publish Guard — Block publish-live unless dev validation is green
+# Infra — Publish Guard (Validate-Dev Green Gate)
 # =============================================================================
 #
-# Reusable guard called from every <site>-publish-live.yml. It queries the
-# latest run of a specified validate-dev workflow on the dev branch and
-# fails the publish job if that run is not 'success'. This prevents shipping
-# from an unvalidated baseline (the staged-rollout safety net).
+# Reusable safety gate called by <site>-publish-live.yml workflows to prevent
+# shipping an unvalidated baseline. Queries the latest non-PR run of the target
+# validate-dev workflow on the target branch and fails if it is not green or
+# exceeds max_age_minutes (default 24h).
 #
-# Inputs:
-#   validate_workflow  Filename of the validate-dev workflow to query
-#                      (e.g. "kits-validate-dev.yml"). Required.
-#   branch             Branch whose latest run we trust (default: "dev").
-#   max_age_minutes    Refuse to trust runs older than this. Default 1440
-#                      (24h). Prevents stale green from gating publish.
-#   event              Only trust runs of this trigger event (e.g. "push").
-#                      Blank (default) trusts push, schedule, and dispatch
-#                      runs. Pull-request runs and runs whose head repository
-#                      is not this repository are always ignored, so a fork
-#                      PR from a branch named <branch> cannot clear the gate.
+# Flow:
+#   1. GUARD — Query GitHub Actions API for latest matching validate-dev run,
+#              reject fork/PR runs, and enforce success + freshness
 #
-# Outputs:
-#   gate_status        "ok" if the latest validate run on <branch> is green
-#                      and within max_age. The job exits non-zero otherwise.
+# Triggers:
+#   - workflow_call: called by publish-live workflows (inputs: validate_workflow
+#                    required, branch default 'dev', max_age_minutes default 1440,
+#                    event optional; output: gate_status)
 #
+# Writes to:
+#   - None (read-only API check; writes job step summary only)
+#
+# Requires:
+#   - Secrets: GITHUB_TOKEN only
+#   - Vars: none
+#   - Container: ubuntu-latest
+#
+# Related:
+#   - instructors-publish-live.yml, kits-publish-live.yml,
+#     labs-publish-live.yml, mlsysim-publish-live.yml — Callers gated by guard
 # =============================================================================
 
 on:
@@ -67,6 +71,7 @@ jobs:
     outputs:
       gate_status: ${{ steps.gate.outputs.gate_status }}
     steps:
+    # --- Phase: Query and validate latest run ---
       - name: 🔎 Query latest validate-dev run
         id: gate
         env:

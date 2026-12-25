@@ -1,25 +1,25 @@
 #!/usr/bin/env python3
-"""
-Update contributors from GitHub API.
+"""Update root .all-contributorsrc from GitHub commit history and API.
 
-This script queries the GitHub API to find all contributors to the repository
-and updates the root .all-contributorsrc file with their information.
+Purpose:
+    Query the GitHub API for commits on the ``dev`` branch, resolve committers
+    and ``Co-authored-by:`` trailers to GitHub usernames or Gravatar fallbacks,
+    exclude bots/specified accounts, and update the root ``.all-contributorsrc``
+    file. (For per-project configs, use ``scan_contributors.py`` instead.)
 
-Features:
-- Fetches contributors from GitHub commit history
-- Resolves email addresses to GitHub usernames
-- Generates gravatar URLs for contributors without GitHub avatars
-- Excludes bots and specified users
-- Merges new contributors with existing ones
+Called by:
+    - .github/workflows/update-contributors.yml
+    - Manual run: ``python3 update_contributors.py``
 
-Usage:
-    python3 update_contributors.py
+Inputs / Env:
+    - ``GITHUB_TOKEN`` (required): GitHub personal access token for API calls
+    - ``GITHUB_REPOSITORY`` (optional): ``owner/name`` override (falls back to
+      ``.github/repository``)
 
-Environment variables:
-    GITHUB_TOKEN: Required. GitHub personal access token for API access.
-
-Note: This script updates the ROOT .all-contributorsrc file only.
-For per-project configs, use scan_contributors.py instead.
+Outputs / Exit codes:
+    - Prints generated JSON and overwrites root ``.all-contributorsrc``
+    - 0: Completed cleanly
+    - Non-zero: Missing ``GITHUB_TOKEN`` or unhandled API/runtime error
 """
 
 import os

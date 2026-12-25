@@ -1,9 +1,26 @@
 """Make the rendered MLSysBook taxonomy deployable under its own URL prefix.
 
-Run after staging parity checks, before browser checks and artifact upload.
-Quarto emits pages in taxonomy/ that reference the landing site's sibling
-site_libs/ and assets/. Bundle the runtime and the referenced assets locally
-so a taxonomy-only deploy cannot overwrite the landing site's CSS or scripts.
+Purpose:
+    Bundle ``site_libs/`` and referenced ``assets/`` locally inside
+    ``<build>/taxonomy/`` and inject the standalone download notice on
+    ``index.html`` so a taxonomy-only deploy cannot overwrite the landing
+    site's CSS or scripts. Run after staging parity checks, before browser
+    checks and artifact upload.
+
+Called by:
+    - .github/workflows/taxonomy-validate-dev.yml
+    - .github/scripts/test_taxonomy_delivery.py
+
+Inputs / Env:
+    - ``build`` (positional CLI arg): Quarto site output directory containing
+      ``taxonomy/index.html``, ``site_libs/``, and ``assets/``
+
+Outputs / Exit codes:
+    - Copies ``site_libs/`` and referenced ``assets/`` into
+      ``<build>/taxonomy/`` and rewrites asset references in HTML pages
+    - 0: Packaged cleanly
+    - Non-zero: ``ValueError`` / ``argparse`` failure on missing files,
+      symlinks, missing referenced assets, or missing download placeholder
 """
 
 import argparse

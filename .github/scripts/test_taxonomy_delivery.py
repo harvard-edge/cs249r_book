@@ -1,4 +1,22 @@
-"""Exercise the publication boundary in temporary, file-only Git repositories."""
+"""Exercise the taxonomy publication boundary in temporary file-only Git repos.
+
+Purpose:
+    Verify StaffML sparse-checkout assumptions, ``package_taxonomy_site.py``
+    resource localization, ``deploy-taxonomy.sh`` archive retention and
+    concurrent-push retries, and ``taxonomy_pages.py`` public byte/beacon
+    verification.
+
+Called by:
+    - .github/workflows/taxonomy-validate-dev.yml (pytest)
+
+Inputs / Env:
+    - Runs under ``pytest`` with temporary directories (``tmp_path``) and
+      ``monkeypatch``; copies ``site/scripts/retain_taxonomy_archives.py`` into
+      the temp workspace
+
+Outputs / Exit codes:
+    - Standard pytest pass/fail exit codes (0 when all tests pass)
+"""
 
 import json
 import os

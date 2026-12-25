@@ -1,27 +1,38 @@
 name: '🔧 Infra · 🔒 Check Dependencies Resolve'
 
 # =============================================================================
-# Python dependency resolvability guard
+# Infra — Python dependency resolvability guard for container and CI
 # =============================================================================
 #
-# binder/tools/dependencies/requirements.txt feeds two very different places:
-#   - CI jobs and developer machines, on Python 3.11 and 3.12
-#   - the Linux build container, which installs the exact pins in
-#     requirements.lock.txt with the Python its Ubuntu base ships
+# `binder/tools/dependencies/requirements.txt` feeds both CI Python 3.11/3.12
+# runners and the Linux build container (`requirements.lock.txt`). Bumps can
+# resolve on one target and fail on another (as happened with Pillow 13 on the
+# older Ubuntu 22.04 container). Resolves both via `uv pip compile` without
+# installing anything, mapping the Dockerfile base image to its Python version.
 #
-# A dependency bump can resolve on one and not the other. Pillow 13 and
-# filelock 4.2 require Python 3.11, so a Dependabot lock that pinned them
-# could not install in the old Python 3.10 container (Ubuntu 22.04, replaced by
-# 24.04 in November 2026); and gradio's Pillow cap
-# made the CI install fail outright. Both passed review unnoticed because
-# the CI install step continues on error.
+# Flow:
+#   1. SETUP_UV — Install `uv` via `astral-sh/setup-uv`
+#   2. RESOLVE  — Detect container Python from `binder/docker/linux/Dockerfile`
+#                 and compile `requirements.lock.txt` and `requirements.txt`
+#                 for container Python plus CI Python 3.11 and 3.12
 #
-# This workflow resolves the lock for the container's Python and the
-# requirements for each CI Python, without installing anything, and fails
-# with the resolver's explanation when any of them has no solution.
+# Triggers:
+#   - pull_request: changes to `requirements*.txt`, Linux `Dockerfile`, or self
+#   - push (dev): same monitored dependency and Dockerfile paths
+#   - workflow_dispatch: manual check
 #
-# The container's Python comes from the Dockerfile's base image, so moving
-# the container to a newer Ubuntu only needs the map below updated.
+# Writes to:
+#   - None (read-only check; writes temporary resolution only to `$RUNNER_TEMP`)
+#
+# Requires:
+#   - Secrets: GITHUB_TOKEN only (fork-PR safe)
+#   - Vars: none
+#   - Container: ubuntu-latest
+#
+# Related:
+#   - binder/tools/dependencies/requirements.txt — Shared Python dependencies
+#   - binder/tools/dependencies/requirements.lock.txt — Pinned container lockfile
+#   - infra-container-linux.yml — Consumes the resolved lockfile in Docker
 # =============================================================================
 
 on:
