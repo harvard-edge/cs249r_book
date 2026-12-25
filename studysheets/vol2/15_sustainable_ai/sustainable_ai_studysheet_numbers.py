@@ -48,7 +48,7 @@ def numbers() -> dict:
     rack = Systems.Racks.DGX_H100_4Node
     gpu_kw, it_kw = mag(rack.accelerator_power, "kW"), mag(rack.it_power, "kW")
     it_ratio = it_kw / gpu_kw
-    n.update(rackgpu=fx(gpu_kw, 1), rackitload=fx(it_kw, 1), itratio=fx(it_ratio, 3))
+    n.update(rackgpu=fx(gpu_kw, 1), rackitload=fx(it_kw, 1), itratio=fx(it_ratio, 4))
 
     # ---- Embodied anchors (chapter: AcceleratorEmbodiedFootprints)
     a100_kg, h100_kg = Hardware.Cloud.A100.embodied_carbon_kg, Hardware.Cloud.H100.embodied_carbon_kg
@@ -70,14 +70,14 @@ def numbers() -> dict:
     near(gpus * tdp_w * hours / 1000, acc, 1e-9)
     near(acc * it_ratio, it, 1e-6)
     near(it * us.pue, fac, 1e-6)
-    acc_p, it_p, fac_p = round(acc, 1), round(round(acc, 1) * round(it_ratio, 3)), None
-    near(acc_p * round(it_ratio, 3), it, 0.5)                       # printed 8,601.6 x 1.375 -> 11,827
+    acc_p, it_p, fac_p = round(acc, 1), round(round(acc, 1) * round(it_ratio, 4)), None
+    near(acc_p * round(it_ratio, 4), it, 0.5)                       # printed 8,601.6 x 1.8214 -> 15,667
     fac_p = round(it_p * round(us.pue, 2))
-    assert fac_p == round(fac), (fac_p, fac)                           # printed 11,827 x 1.12 -> 13,246
+    assert fac_p == round(fac), (fac_p, fac)                           # printed 15,667 x 1.12 -> 17,547
     op_us = mag(r.carbon["US average"], "kg")
     op_qc = mag(r.carbon["Quebec"], "kg")
     near(fac * us_ci / 1000, op_us, 1e-6)
-    assert round(fac_p * us_ci / 1000) == round(op_us)                 # 13,246 x 0.429 -> 5,683 kg
+    assert round(fac_p * us_ci / 1000) == round(op_us)                 # 17,547 x 0.429 -> 7,528 kg
     emb = mag(r.embodied_allocated, "kg")
     per_day = a100_kg / (life_ext * DAYS_PER_YEAR)
     near(gpus * days * per_day, emb, 1e-9)

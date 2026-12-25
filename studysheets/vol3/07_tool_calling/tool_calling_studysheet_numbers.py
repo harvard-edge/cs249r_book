@@ -99,7 +99,7 @@ def numbers() -> dict:
     c_cache = pres.cached_price.to("USD/Mtoken").magnitude
     c_out = pb.output_price.to("USD/Mtoken").magnitude
     near(c_in, pb.cache_hit * c_cache + (1 - pb.cache_hit) * c_unc, 1e-12)
-    polls = math.ceil(job / every) - 1
+    polls = math.ceil(job / every)
     assert polls == pres.polls
     per_call = (ctx * c_in + out_tok * c_out) / 1e6
     near(polls * per_call, pres.cost.to("USD").magnitude, 1e-9)
@@ -107,8 +107,8 @@ def numbers() -> dict:
 
     # Q1 ASSUMED: a 600 s job polled every 5 s, then every 30 s; same context, output and prices.
     q_job, q_every, q_every2 = 600, 5, 30
-    q_polls = math.ceil(q_job / q_every) - 1
-    q_polls2 = math.ceil(q_job / q_every2) - 1
+    q_polls = math.ceil(q_job / q_every)
+    q_polls2 = math.ceil(q_job / q_every2)
     per_call_r = r(per_call, 5)                                        # printed per-call cost
     n.update(qjob=f"{q_job}", qevery=f"{q_every}", qeverytwo=f"{q_every2}", qpolls=f"{q_polls}",
              qpollstwo=f"{q_polls2}", qpercall=fx(per_call, 5),

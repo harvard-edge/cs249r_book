@@ -12,13 +12,15 @@ window.MLSysFigureLessons = window.MLSysFigureLessons || {};
 window.MLSysFigureLessons['original-v2-tinytl-architecture'] = async (root, context) => {
   if (!context.verifiedArtwork || !window.MLSysOriginalPlayer) throw Error('Verified source artwork and shared player required');
   if (context.verifiedArtwork.getAttribute('viewBox') !== '0 0 900 420') throw Error('Source geometry changed; review required');
-  root.classList.add('v2c-lesson');
+  root.classList.add('v2c-tinytl');
   const art = context.verifiedArtwork.cloneNode(true);
   // The final state replaces the diagram's two update summaries with live badges.
   const updateSummaries = art.querySelectorAll('text[y="358"]');
   art.removeAttribute('width');
   art.removeAttribute('height');
-  art.setAttribute('preserveAspectRatio', 'xMidYMin slice');
+  const phoneMedia = window.matchMedia('(max-width: 540px)');
+  const syncTinyView = () => art.setAttribute('viewBox', phoneMedia.matches ? '0 36 900 340' : '0 0 900 420');
+  syncTinyView();
   art.setAttribute('role', 'img');
   art.setAttribute('aria-label', 'Why does a frozen backbone still need a backward pass? Original chapter diagram with live saved-input tiles and backward gradients.');
   // Keep the readouts in the stage while only the picture pans on phones.
@@ -45,7 +47,7 @@ window.MLSysFigureLessons['original-v2-tinytl-architecture'] = async (root, cont
   art.append(legend);
   const overlay = el('g', { 'data-v2c-overlay': '' });
   const moving = el('g', { 'aria-hidden': 'true' });
-  const focusGuard = el('rect', { x: 36, y: 30, width: 828, height: 360, fill: 'none', stroke: 'none', 'data-mlsys-focus': '' });
+  const focusGuard = el('rect', { x: 48, y: 56, width: 804, height: 296, fill: 'none', stroke: 'none', 'data-mlsys-focus': '' });
   art.append(overlay, moving, focusGuard);
 
   const gradient = '∂L/∂y';
@@ -66,7 +68,6 @@ window.MLSysFigureLessons['original-v2-tinytl-architecture'] = async (root, cont
 
   const status = document.createElement('p');
   status.className = 'v2c-status';
-  status.setAttribute('aria-live', 'polite');
   const note = document.createElement('p');
   note.className = 'v2c-reading';
   note.textContent = 'Hatched tiles mark state kept or recomputed for backpropagation. Their widths show relative sizes schematically. The counter tracks only saved inputs. Mask tiles represent separate activation state. Some layers also require normalization state.';
@@ -216,7 +217,6 @@ window.MLSysFigureLessons['original-v2-tinytl-architecture'] = async (root, cont
         : to === 9
         ? [{ label: 'step ✓', fill: '#dcfce7', stroke: '#16a34a', path: [[715, 308], [715, 136]] }]
         : [];
-      status.textContent = 'Transition in progress; destination state is pending. ' + status.textContent;
       if (to >= 6 && to <= 8) overlay.querySelectorAll('[data-gradient-panel]').forEach(g => g.setAttribute('visibility', 'hidden'));
       const packets = motions.map(m => {
         const g = chip(0, 0, m.label, m.fill, m.stroke, '#0f172a', { 'data-motion-object': 'true' });
@@ -237,6 +237,9 @@ window.MLSysFigureLessons['original-v2-tinytl-architecture'] = async (root, cont
       });
     }
   });
+  phoneMedia.addEventListener('change', syncTinyView);
+  const origDestroy = controller.destroy;
+  controller.destroy = () => { phoneMedia.removeEventListener('change', syncTinyView); origDestroy(); };
   return controller;
 };
 })();

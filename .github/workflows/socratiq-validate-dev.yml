@@ -4,31 +4,37 @@ name: '💬 SocratiQ · ✅ Validate (Dev)'
 # SocratiQ — Build & Validation
 # =============================================================================
 #
-# Builds the reader and Study tools, checks that the committed bundles match
-# their source, and runs every SocratiQ test.
+# Builds the reader and Study tools, verifies committed bundles match source,
+# runs storage/study/gateway/browser tests across Chromium, WebKit, and Firefox,
+# tests deployment scripts, and checks Quarto book integration and self-checks.
 #
 # Flow:
-#   1. BUILD    — reader.js and study.js, packaged with a release manifest
-#   2. TEST     — storage, study workflows, reader journeys in Chromium, WebKit
-#                 and Firefox, and the AI gateway in the local Workers runtime
-#   3. SCRIPTS  — the deployment scripts, on temporary sites
-#   4. BOOK     — Quarto integration, and every authored self-check answered
+#   1. READER — Build & package bundles, run Node/Workers/Playwright tests,
+#               test deploy scripts, run Quarto integration + quiz contract,
+#               and upload validation manifest or failure evidence
 #
 # Triggers:
-#   - push: dev branch, SocratiQ source, its bundles and its book integration
+#   - push: dev branch, SocratiQ source, committed bundles, or book integration
 #   - pull_request: same paths
-#   - workflow_call: socratiq-build-component.yml gates each release on this
+#   - workflow_call: called by socratiq-build-component.yml to gate releases
 #   - workflow_dispatch: manual
 #
-# Deploys to: N/A (validate only)
+# Writes to:
+#   - Artifacts: socratiq-validation-<sha> (on success) or
+#     socratiq-browser-failure-evidence (on failure)
+#
+# Requires:
+#   - Secrets: GITHUB_TOKEN only (fork-PR safe)
+#   - Vars: none
+#   - Container: ubuntu-latest
 #
 # Related:
-#   - socratiq-validate-chapters.yml    — chapter edits: catalog and self-checks
-#   - socratiq-bundle-drift.yml         — fast check of the committed bundles
-#   - socratiq-preview-dev.yml          — dev preview of the reader
-#   - socratiq-publish-live.yml         — live release of the reader
-#   - socratiq-gateway-publish-live.yml — live release of the AI gateway
-#
+#   - socratiq-build-component.yml      — Calls this workflow before packaging
+#   - socratiq-validate-chapters.yml    — Chapter edits: catalog and self-checks
+#   - socratiq-bundle-drift.yml         — Fast check of committed bundles
+#   - socratiq-preview-dev.yml          — Dev preview of the reader
+#   - socratiq-publish-live.yml         — Live release of the reader
+#   - socratiq-gateway-publish-live.yml — Live release of the AI gateway
 # =============================================================================
 
 on:
@@ -88,6 +94,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60  # no recorded runs; npm builds + Playwright on 3 browsers + Quarto, generous buffer
     steps:
+      # --- Phase: Build & Package Reader Component ---
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
@@ -112,6 +119,7 @@ jobs:
           git ls-files --error-unmatch books/shared/assets/scripts/socratiq/reader.js
           git ls-files --error-unmatch books/shared/assets/scripts/socratiq/study.js
           git diff --exit-code --stat -- books/shared/assets/scripts/socratiq
+      # --- Phase: Browser, Gateway, & Storage Tests ---
       - run: npx playwright install --with-deps chromium webkit firefox
         working-directory: socratiq
       - name: Check transport, storage, study workflows, and lazy integration
@@ -144,6 +152,7 @@ jobs:
         working-directory: socratiq
         env:
           SOCRATIQ_TEST_BROWSER: webkit
+      # --- Phase: Deployment Scripts, Quarto Integration, & Artifacts ---
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'

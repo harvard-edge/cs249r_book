@@ -15,7 +15,7 @@ function markSlot(completed) {
 const sticky=el('g',{'aria-hidden':'true'});
 const labelBackground = el('rect', {fill:'#fff'});
 sticky.append(labelBackground);
-ts.filter(t=>+t.getAttribute('x')===84).forEach(t=>sticky.append(t.cloneNode(true)));art.append(sticky);
+ts.filter(t=>+t.getAttribute('x')===84).forEach(t=>{sticky.append(t.cloneNode(true));t.style.visibility='hidden';});art.append(sticky);
 function pin() {
   if (!stageNode) return;
   // The Explore tab has no width while the reader views the static diagram.

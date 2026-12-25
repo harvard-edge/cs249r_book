@@ -1,29 +1,36 @@
 name: '🔧 Infra · 🧹 Cleanup Caches'
 
 # =============================================================================
-# 🧹 Cleanup Caches — Purge stale GitHub Actions caches to free storage
+# Infra — Purge stale GitHub Actions caches to free storage
 # =============================================================================
 #
-# Lists all GHA caches, deletes those older than a configurable threshold
-# (default 14 days), and reports remaining cache usage.
+# Lists all GitHub Actions caches, deletes entries older than a configurable
+# age threshold (default 14 days) unless running in dry-run mode, and prints
+# remaining cache count and storage footprint.
 #
 # Flow:
-#   1. ENUMERATE — Fetch all caches via GitHub API
-#   2. FILTER    — Identify caches older than threshold
-#   3. DELETE    — Remove stale caches (or dry-run preview)
-#   4. REPORT    — Show remaining cache count and total size
+#   1. SETUP     — Checkout repo and install Python `requests`
+#   2. ENUMERATE — Query GitHub Actions caches API for all active entries
+#   3. FILTER    — Select caches older than `DAYS_TO_KEEP`
+#   4. DELETE    — Delete stale caches via REST API (skipped if `dry_run`)
+#   5. REPORT    — Print remaining cache count and total size in MB
 #
 # Triggers:
-#   - schedule: Weekly (Sunday 3am UTC, after container rebuilds)
-#   - workflow_dispatch: Manual with days threshold and dry_run toggle
+#   - schedule: weekly on Sunday 03:00 UTC (after container rebuilds)
+#   - workflow_dispatch: manual cleanup with `days` (default '14') and `dry_run`
 #
-# Secrets:    GITHUB_TOKEN (automatic)
+# Writes to:
+#   - GitHub Actions cache storage (deletes stale cache entries via REST API)
+#
+# Requires:
+#   - Secrets: GITHUB_TOKEN only (`actions: write` for cache deletion)
+#   - Vars: none
+#   - Container: ubuntu-latest
 #
 # Related:
-#   - infra-container-linux.yml   — Produces caches cleaned by this workflow
-#   - infra-container-windows.yml — Produces caches cleaned by this workflow
-#   - infra-health-check.yml      — Complementary infra maintenance
-#
+#   - infra-container-linux.yml — Produces Buildx GHA layer caches
+#   - infra-container-windows.yml — Companion container build workflow
+#   - infra-health-check.yml — Daily container health maintenance
 # =============================================================================
 
 permissions:
@@ -58,6 +65,7 @@ jobs:
     if: github.repository_owner == 'harvard-edge'
 
     steps:
+      # --- Phase: Setup ---
       - name: '📥 Checkout repository'
         uses: actions/checkout@v6
 
@@ -69,6 +77,7 @@ jobs:
       - name: '📦 Install requests'
         run: pip install requests
 
+      # --- Phase: Filter, Delete & Report ---
       - name: '🗂️ Clean up old caches'
         env:
           # Use input values if available (manual trigger), otherwise use defaults (scheduled trigger)

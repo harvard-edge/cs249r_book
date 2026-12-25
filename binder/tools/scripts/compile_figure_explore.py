@@ -28,23 +28,12 @@ from binder.cli.core.explore_figures import (  # noqa: E402
     figure_match,
     normalized_source,
     sha1,
+    structural_svg,
 )
 from binder.tools.scripts.review_original_figure import current_path  # noqa: E402
 
 EXT = ROOT / 'books/_extensions/mlsysbook-ext/figure-explore'
 CATALOG = ROOT / 'books/_step-through-figures/animation-catalog/catalog.json'
-def structural_svg(data):
-    """Ignore metadata and generated identifiers, retain geometry and labels."""
-    text = data.decode('utf-8')
-    text = re.sub(r'<metadata\b[^>]*>[\s\S]*?</metadata\s*>', '', text)
-    identifiers = {}
-    def replace_id(match):
-        original = match.group(2)
-        identifiers.setdefault(original, f'id{len(identifiers)}')
-        return 'id=' + match.group(1) + identifiers[original] + match.group(1)
-    text = re.sub(r'\bid=(["\'])([^"\']+)\1', replace_id, text)
-    text = re.sub(r'#([A-Za-z_][\w:.-]*)', lambda match: '#'+identifiers.get(match.group(1), match.group(1)), text)
-    return sha1(text.encode('utf-8'))
 
 
 
@@ -353,8 +342,14 @@ def compile_mechanisms(args):
         require(asset.is_file(), f'{key}: canonical asset missing')
         raw = asset.read_bytes()
         require(art.get('asset_sha1') == sha1(raw), f'{key}: canonical art index stale')
+        image_path = Path(art['image'])
+        reviewed_plot = EXT / f'reviewed-plots/vol{volume}/{original["figure_id"]}.png'
+        if asset.suffix.lower() == '.png' and reviewed_plot.is_file():
+            asset = reviewed_plot
+            raw = reviewed_plot.read_bytes()
+            image_path = reviewed_plot
         from PIL import Image
-        with Image.open(art['image']) as im: width,height = im.size
+        with Image.open(image_path) as im: width,height = im.size
         generic = key in lessons
         implementation = implementations.get(key,{})
         if not generic:
@@ -420,18 +415,26 @@ def compile_mechanisms(args):
         for source,text in source_cache.items():
             updated=normalized_source(text)
             for key,original in catalog.items():
-                if original['source'] != source: continue
+                if original['source'] != source or key not in registry: continue
                 match=figure_match(updated,original['figure_id'])
-                addition=f' data-explore="{registry[key]["name"]}" data-explore-key="{key}"' if key in registry else ''
+                addition=f' data-explore="{registry[key]["name"]}" data-explore-key="{key}"'
                 updated=updated[:match.end()]+addition+updated[match.end():]
             require(normalized_source(updated)==normalized_source(text),f'{source}: static bytes changed')
             if updated!=text: updated_sources[ROOT/source]=updated
     if args.check:
         for path,content in outputs.items(): require(path.is_file() and path.read_text()==content,f'Outdated generated output: {path.relative_to(ROOT)}')
         for key,original in catalog.items():
-            attrs=enrollment_attributes((ROOT/original['source']).read_text(),original['figure_id'])
-            expected=f' data-explore="{registry[key]["name"]}" data-explore-key="{key}"' if key in registry else ''
-            require(attrs==expected,f'{key}: stale/missing enrollment')
+            chapter_text=(ROOT/original['source']).read_text()
+            if key not in registry:
+                try:
+                    attrs=enrollment_attributes(chapter_text,original['figure_id'])
+                except ValueError:
+                    continue
+                require(attrs=='',f'{key}: stale/missing enrollment')
+            else:
+                attrs=enrollment_attributes(chapter_text,original['figure_id'])
+                expected=f' data-explore="{registry[key]["name"]}" data-explore-key="{key}"'
+                require(attrs==expected,f'{key}: stale/missing enrollment')
     else:
         # No source or output mutation until every lesson/art/calculation validates.
         for path,content in {**outputs,**updated_sources}.items():
