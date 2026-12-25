@@ -164,7 +164,8 @@
   //      runs lectures back to back (plan.newWeekPerChapter is off).
   //   4. Lectures fill classes in order. A class no lecture reaches stays open.
   //   5. A chapter assigned as reading is listed in the week of the last class before it.
-  // Returns { lectures, weeks: [{ meetings, reading, off, days, open }], weeksUsed, openClasses, weekWasFull }.
+  // Returns { lectures, weeks: [{ meetings, reading, off, days, openDays, open }], weeksUsed, openClasses, weekWasFull }.
+  // `openDays` are the week's class days without a lecture, and `open` is how many there are.
   // `lectures` lists every placed meeting in order; each week's `meetings` holds the same objects.
   // A placed meeting has `day` (its weekday) and `first` (true for a chapter's first lecture,
   // where its optional papers are listed, and its study sheet in the page's table).
@@ -225,7 +226,8 @@
     const weeksUsed = weeks.reduce((n, week, i) => (week.meetings.length || week.reading.length ? i + 1 : n), 0);
     let openClasses = 0;
     weeks.forEach((week, i) => {
-      week.open = week.days.length - new Set(week.meetings.map((m) => m.day)).size;
+      week.openDays = week.days.filter((day) => !week.meetings.some((m) => m.day === day));
+      week.open = week.openDays.length;
       if (i < plan.weeks) openClasses += week.open;
     });
     return { lectures, weeks: weeks.slice(0, Math.max(plan.weeks, weeksUsed)), weeksUsed, openClasses, weekWasFull };
@@ -240,14 +242,18 @@
         const held = week.meetings.filter((m) => m.day === day).length;
         return held > 0 && held < perClass;
       }).length, 0);
-      notes.push(`A ${plan.minutes}-minute class holds ${perClass} lectures of ${deckMinutes()} minutes${withRoom ? `; ${plural(withRoom, "class")} with a lecture ${withRoom === 1 ? "has" : "have"} room for another` : ""}.`);
+      notes.push(`Your ${plan.minutes}-minute class holds ${perClass} lectures of ${deckMinutes()} minutes${withRoom ? `; ${plural(withRoom, "class")} with a lecture ${withRoom === 1 ? "has" : "have"} room for another` : ""}.`);
     }
+    if (perClass === 1 && plan.minutes >= deckMinutes()) notes.push(plan.minutes > deckMinutes()
+      ? `Each lecture is written for ${deckMinutes()} minutes, so your ${plan.minutes}-minute class holds one with ${plan.minutes - deckMinutes()} minutes to spare.`
+      : `Each lecture is written for ${deckMinutes()} minutes, the length of your class.`);
     const coreMinutes = sched.lectures.flatMap((m) => m.decks.map((d) => d.core_minutes)).filter(Boolean);
     if (plan.minutes < deckMinutes() && coreMinutes.length) {
-      notes.push(`Each lecture is written for ${deckMinutes()} minutes and is counted here as one ${plan.minutes}-minute class, so every lecture needs trimming: its slides marked core alone take ${Math.round(Math.min(...coreMinutes))} to ${Math.round(Math.max(...coreMinutes))} minutes. If you would rather let lectures run over into the next class, count on fewer open classes than shown.`);
+      notes.push(`Each lecture is written for ${deckMinutes()} minutes and is counted here as one ${plan.minutes}-minute class, so every lecture needs trimming: its slides marked core alone take ${Math.round(Math.min(...coreMinutes))} to ${Math.round(Math.max(...coreMinutes))} minutes${Math.max(...coreMinutes) > plan.minutes ? ", so some lectures need cuts even among those" : ""}. If you would rather let lectures run over into the next class, count on fewer open classes than shown.`);
     }
     const condensed = sched.lectures.filter((m) => m.decks.length > 1).length;
     if (condensed) notes.push(`${plural(condensed, "lecture")} ${condensed === 1 ? "condenses" : "condense"} a chapter's decks into one, which is more slides than one lecture's time holds; choose what to keep.`);
+    if (!plan.newWeekPerChapter && !over && sched.openClasses) notes.push("Run back to back, the lectures leave every open class at the end of the term.");
     const dated = sched.weeks.flatMap((week, i) => week.meetings.map((m) => dateOf(i, m.day))).filter(Boolean);
     if (dated.length) notes.push(`First class ${longDate(dated[0])}, last class ${longDate(dated[dated.length - 1])}.`);
 
@@ -257,10 +263,11 @@
     if (book.chapters.some((c) => plan.choice[c.num] === "all" && c.lectures.length > 1)) advice.push("give one a single lecture");
     if (plan.newWeekPerChapter && plan.days.length * perClass > 1) advice.push("let two share a week");
     if (plan.newWeekPerChapter) advice.push("run lectures back to back");
+    const offInTerm = plan.offWeeks.filter((n) => n <= plan.weeks).length;
     const oneOf = advice.length > 1 ? `${advice.slice(0, -1).join(", ")}, or ${advice[advice.length - 1]}` : advice[0];
     return { over, weeksUsed: sched.weeksUsed, openClasses: sched.openClasses, notes,
       head: over ? `The plan runs ${plural(sched.weeksUsed, "week")} and the term has ${plan.weeks}.` : `${sched.weeksUsed} of ${plural(plan.weeks, "week")} used, ${plural(sched.lectures.length, "lecture")} planned.`,
-      rest: over ? `${oneOf}.` : `${plural(sched.openClasses, "class")} left open for labs, exams, review, or guests.` };
+      rest: over ? `${plan.newWeekPerChapter && sched.openClasses ? `Each chapter starts a new week, which leaves ${plural(sched.openClasses, "class")} of the term open. ` : ""}${oneOf}.` : `${plural(sched.openClasses, "class")} left open for labs, exams, review, or guests${offInTerm ? `, besides the ${plural(offInTerm, "week")} without lectures` : ""}.` };
   }
 
   // Ideas whose home chapter is skipped or left to reading, and the chapters that use them:
@@ -290,6 +297,12 @@
   const longDate = (date) => date.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
   const shortDate = (date) => date.toLocaleDateString(undefined, { month: "short", day: "numeric" });
   const isoDate = (date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+  // The dates a week without lectures covers, and one line per open class of a week.
+  const weekSpan = (weekIndex) => (dateOf(weekIndex, 1) ? `${shortDate(dateOf(weekIndex, 1))} to ${shortDate(dateOf(weekIndex, 5))}` : "");
+  const noLectures = (weekIndex) => `No lectures this week${weekSpan(weekIndex) ? ` (${weekSpan(weekIndex)})` : ""}`;
+  const openLines = (week, weekIndex) => (dateOf(weekIndex, 1)
+    ? week.openDays.map((day) => `${shortDate(dateOf(weekIndex, day))}: open class`)
+    : week.open ? [plural(week.open, "open class")] : []);
   const readText = (meeting) => meeting.reads.map((r) => r.text).join("; ");
   const papersOf = (num) => book.papers[num] || [];
 
@@ -302,7 +315,9 @@
     const gaps = leftOut(), out = [];
     out.push(`# ${title()}`, "",
       `Built with the MLSysBook course planner from ${book.volume.number}, *${book.volume.title}* (https://mlsysbook.ai/).`,
-      `${plural(plan.weeks, "week")}, ${plural(plan.days.length, "class")} a week of ${plan.minutes} minutes, ${plural(sched.lectures.length, "lecture")} planned.`, "");
+      `${plural(plan.weeks, "week")}, ${plural(plan.days.length, "class")} a week of ${plan.minutes} minutes, ${plural(sched.lectures.length, "lecture")} planned.` +
+      (plan.minutes < deckMinutes() ? ` Each lecture is written for ${deckMinutes()} minutes and needs trimming to fit.` : "") +
+      (lecturesPerClass() > 1 ? ` A class holds ${lecturesPerClass()} lectures of ${deckMinutes()} minutes, so two entries with the same date share one class.` : ""), "");
     sched.weeks.forEach((week, i) => {
       out.push(`## Week ${i + 1}`, "");
       week.meetings.forEach((m) => {
@@ -313,7 +328,7 @@
         const after = m.decks.flatMap((d) => d.after_class);
         if (after.length) out.push(`  - After class, from the deck's closing slide: ${after.join("; ")}`);
         if (withFurtherReading) m.decks.flatMap((d) => d.further_reading).forEach((cite) => out.push(`  - Further reading: ${cite}`));
-        m.decks.forEach((d) => out.push(`  - Slides: ${d.pptx}`));
+        m.decks.forEach((d) => out.push(`  - Slides: ${d.pptx}`, ...(d.pdf ? [`  - Slides as PDF: ${d.pdf}`] : []), ...(d.notes ? [`  - Lecture notes for students: ${d.notes}`] : [])));
         if (c && c.sheet_url) out.push(`  - Study sheet: ${c.sheet_url}`);
       });
       week.reading.forEach((n) => {
@@ -321,8 +336,8 @@
         papersOf(n).forEach((paper) => out.push(`- Optional paper: ${paper}`));
       });
       week.meetings.filter((m) => m.first).forEach((m) => papersOf(m.num).forEach((paper) => out.push(`- Optional paper: ${paper}`)));
-      if (week.off) out.push("- No lectures this week");
-      else if (week.open) out.push(`- ${plural(week.open, "open class")}`);
+      if (week.off) out.push(`- ${noLectures(i)}`);
+      else openLines(week, i).forEach((line) => out.push(`- ${line}`));
       out.push("");
     });
     const list = (group, heading) => {
@@ -347,8 +362,9 @@
       syllabusText(sched, true)].join("\n");
   }
 
-  // One row per lecture, per chapter assigned as reading, and per week listed as having no lectures.
-  // To add a column, add its name to the first row and a value to each of the three kinds of row.
+  // One row per lecture, per chapter assigned as reading, per open class, and per week listed as
+  // having no lectures (dated with its Monday). To add a column, add its name to the first row and
+  // a value to each of the four kinds of row.
   // The last column is the chapter to read from; for the overview lecture, each chapter its reading names.
   function scheduleCsv(sched) {
     const cell = (v) => `"${String(v == null ? "" : v).replace(/"/g, '""')}"`;
@@ -362,14 +378,16 @@
           c ? c.sheet_url : "", c ? c.book_url : several([...new Set(m.reads.map((r) => r.url))])]);
       });
       week.reading.forEach((n) => rows.push([i + 1, "", "", "reading", chapter(n).title, "", `Chapter ${n}, in full`, several(papersOf(n)), "", "", "", chapter(n).sheet_url, chapter(n).book_url]));
-      if (week.off) rows.push([i + 1, "", "", "no lectures", "", "", "", "", "", "", "", "", ""]);
+      const blank = ["", "", "", "", "", "", "", "", ""];
+      week.openDays.forEach((day) => rows.push([i + 1, dateOf(i, day) ? isoDate(dateOf(i, day)) : "", dayName(day), "open class", ...blank]));
+      if (week.off) rows.push([i + 1, dateOf(i, 1) ? isoDate(dateOf(i, 1)) : "", "", "no lectures", ...blank]);
     });
     return rows.map((r) => r.map(cell).join(",")).join("\r\n") + "\r\n";
   }
 
   // What students read each week, to post as it is.
   function readingList(sched) {
-    const out = [`# ${book.volume.course}: reading list`, "", `From ${book.volume.number}, *${book.volume.title}* (https://mlsysbook.ai/). Read each week's sections before its first class.`, ""];
+    const out = [`# ${book.volume.course}: reading list`, "", `From ${book.volume.number}, *${book.volume.title}* (https://mlsysbook.ai/). Read each entry's sections before the class it is listed under.`, ""];
     sched.weeks.forEach((week, i) => {
       const items = [];
       week.meetings.forEach((m) => {
@@ -384,7 +402,7 @@
         items.push(`- [${chapter(n).title}](${chapter(n).book_url}), Chapter ${n}, in full (not covered in class)`);
         papersOf(n).forEach((paper) => items.push(`  - Optional paper: ${paper}`));
       });
-      if (week.off) items.push("- No lectures this week");
+      if (week.off) items.push(`- ${noLectures(i)}`);
       if (items.length) out.push(`## Week ${i + 1}`, "", ...items, "");
     });
     return out.join("\n");
@@ -420,16 +438,16 @@
     return lines.map(fold).join("\r\n") + "\r\n";
   }
 
-  // Every file the plan uses, under the week it is first needed: [{ week, folder, url, name }].
+  // Every file the plan uses, under the week it is first needed: [{ week, folder, url, name, label }].
   function fileList(sched) {
     const out = [], seen = new Set();
     sched.weeks.forEach((week, i) => {
-      const add = (url) => { if (url && !seen.has(url)) { seen.add(url); out.push({ week: i + 1, folder: `week-${String(i + 1).padStart(2, "0")}`, url, name: url.split("/").pop() }); } };
+      const add = (url, label) => { if (url && !seen.has(url)) { seen.add(url); out.push({ week: i + 1, folder: `week-${String(i + 1).padStart(2, "0")}`, url, name: url.split("/").pop(), label }); } };
       week.meetings.forEach((m) => {
-        m.decks.forEach((d) => { add(d.pptx); add(d.pdf); add(d.notes); });
-        if (chapter(m.num)) add(chapter(m.num).sheet_url);
+        m.decks.forEach((d) => { add(d.pptx, `${d.title}: slides`); add(d.pdf, `${d.title}: slides as PDF`); add(d.notes, `${d.title}: lecture notes for students`); });
+        if (chapter(m.num)) add(chapter(m.num).sheet_url, `${chapter(m.num).title}: study sheet`);
       });
-      week.reading.forEach((n) => add(chapter(n).sheet_url));
+      week.reading.forEach((n) => add(chapter(n).sheet_url, `${chapter(n).title}: study sheet`));
     });
     return out;
   }
@@ -459,13 +477,13 @@
     return `<!doctype html><html lang="en"><meta charset="utf-8"><title>${esc(title())}: materials</title>` +
       "<style>body{font:16px/1.5 system-ui,sans-serif;max-width:42rem;margin:2rem auto;padding:0 1rem}h2{font-size:1.1rem;margin-top:1.5rem}</style>" +
       `<h1>${esc(title())}</h1><p>Every file this plan uses, by the week it is first needed. The links fetch the current release.</p>` +
-      Object.keys(byWeek).map((w) => `<h2>Week ${w}</h2><ul>${byWeek[w].map((f) => `<li><a href="${esc(f.url)}">${esc(f.name)}</a></li>`).join("")}</ul>`).join("") + "</html>\n";
+      Object.keys(byWeek).map((w) => `<h2>Week ${w}</h2><ul>${byWeek[w].map((f) => `<li><a href="${esc(f.url)}">${esc(f.label)}</a></li>`).join("")}</ul>`).join("") + "</html>\n";
   }
 
   function readme() {
     return [title(), "", `This folder was written by the MLSysBook course planner (${HOME}).`, "",
       "syllabus.md       The plan week by week: classes, readings, goals, and the ideas the plan leaves out.",
-      "schedule.csv      One row per lecture, per chapter assigned as reading, and per week without lectures, for a spreadsheet or a learning management system.",
+      "schedule.csv      One row per lecture, per chapter assigned as reading, per open class, and per week without lectures, for a spreadsheet or a learning management system.",
       "                  A cell that holds several papers or files separates them with \" | \".",
       "reading-list.md   What students read each week, ready to post.",
       plan.start ? "calendar.ics      The lectures as all-day calendar events." : "(no calendar.ics: set the first day of term in the planner to get one)",
@@ -625,7 +643,7 @@
     const decks = meeting.decks.map((d) => {
       // A deck is titled "Chapter, Part 2"; beside a sibling deck only "Part 2" is needed.
       const tag = meeting.decks.length > 1 ? `${esc(d.title.replace(/^.*, /, ""))}: ` : "";
-      return `<div>${tag}${[link(d.pptx, "Slides"), link(d.pdf, "PDF"), link(d.notes, "Lecture notes")].filter(Boolean).join(" · ")}</div>`;
+      return `<div>${tag}${[link(d.pptx, "Slides"), link(d.pdf, "PDF"), link(d.notes, "Lecture notes")].filter(Boolean).join("&nbsp;· ")}</div>`;
     }).join("");
     return decks + (meeting.first && c && c.sheet_url ? `<div>${link(c.sheet_url, "Study sheet")}</div>` : "");
   }
@@ -645,8 +663,8 @@
         const name = `Chapter ${n}, ${esc(chapter(n).title)}`;
         rows.push(`<td class="cp-none">Reading, no class</td><td>${link(chapter(n).book_url, name) || name}${papers(n)}</td><td class="cp-files">${link(chapter(n).sheet_url, "Study sheet")}</td>`);
       });
-      if (week.off) rows.push('<td class="cp-none" colspan="3">No lectures this week</td>');
-      else if (week.open) rows.push(`<td class="cp-none" colspan="3">${plural(week.open, "open class")}</td>`);
+      if (week.off) rows.push(`<td class="cp-none" colspan="3">${noLectures(i)}</td>`);
+      else if (week.open) rows.push(`<td class="cp-none" colspan="3">${dateOf(i, 1) ? `Open: ${week.openDays.map((day) => longDate(dateOf(i, day))).join(", ")}` : plural(week.open, "open class")}</td>`);
       rows.forEach((cells, k) => {
         body += `<tr class="${pastTerm ? "cp-late" : ""}${k === 0 ? " cp-first" : ""}">` +
           (k === 0 ? `<th scope="rowgroup" rowspan="${rows.length}" class="cp-week">${i + 1}${pastTerm ? '<span class="cp-flag">past the term</span>' : ""}</th>` : "") + cells + "</tr>";

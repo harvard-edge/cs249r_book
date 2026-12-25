@@ -153,6 +153,19 @@ function check() {
     const short = planner.start(d, { preset: first, weeks: 3 }); // a plan that runs past its term counts the term's weeks only
     expect(short.budget.over && short.budget.openClasses === short.schedule.weeks.slice(0, 3).reduce((n, week) => n + week.open, 0), "open classes are counted past the end of the term");
 
+    // Open classes and weeks without lectures are dated in the spreadsheet, and counted once.
+    const datedPlan = planner.start(d, { preset: first, start: "2027-01-11", offWeeks: [2] });
+    const datedRows = csvTable(datedPlan);
+    const openRows = datedRows.filter((row) => row.kind === "open class");
+    expect(openRows.length === datedPlan.schedule.weeks.reduce((n, week) => n + week.open, 0), "schedule.csv does not have one row per open class");
+    expect(openRows.every((row) => /^\d{4}-\d\d-\d\d$/.test(row.date) && row.day), "an open class in schedule.csv has no date");
+    expect(datedRows.some((row) => row.kind === "no lectures" && row.week === "2" && row.date === "2027-01-18"), "the week without lectures is not dated with its Monday in schedule.csv");
+    expect(file(datedPlan, "syllabus.md").includes("No lectures this week (") && file(datedPlan, "reading-list.md").includes("No lectures this week ("), "the week without lectures is not dated in the syllabus and reading list");
+    expect(!openRows.length || file(datedPlan, "syllabus.md").includes(": open class"), "open classes are not dated in the syllabus");
+    // The page of links names each file by its lecture, and the syllabus links the notes.
+    expect(!/>vol\d_[^<]*\.(pptx|pdf)</.test(file(base, "materials.html")), "materials.html shows a file name where a lecture title belongs");
+    expect(file(base, "syllabus.md").includes("Lecture notes for students: "), "the syllabus does not link the lecture notes");
+
     // Each spreadsheet column holds what its heading says.
     const lectureRow = csvTable(base).find((row) => row.kind === "lecture");
     const taught = d.chapters.find((c) => c.lectures.some((lec) => lec.title === lectureRow.title));
