@@ -614,11 +614,11 @@ class ObservationCarryResult(SolverResult):
 
 
 class ModelPollingResult(SolverResult):
-    """Result from ModelPollingModel: status calls a model makes while a job is pending."""
+    """Result from ModelPollingModel: incremental status-query calls a model makes until completion."""
 
     __module__ = "mlsysim.engine.results"
 
-    polls: int  # ceil(T / dt) - 1
+    polls: int  # ceil(T / dt) incremental status-query calls (pending + final completion poll)
     input_tokens: int
     output_tokens: int
     cached_price: Quantity  # USD per cached input token

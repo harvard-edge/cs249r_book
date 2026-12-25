@@ -1606,15 +1606,14 @@ DGX_H100_RACK_REFERENCE = _conv(
     "prov:dgx-h100-rack-reference",
     "Reference DGX H100 rack profile",
     notes=(
-        "Four DGX H100 nodes per rack, yielding 32 H100 GPUs per rack for rack-level power "
-        "and cooling models; representative non-accelerator rack support load is 11.1 kW "
-        "(host CPUs/DRAM, NVSwitch, InfiniBand, power conversion, and cooling overhead). "
-        "The 11.1 kW and its five parts are MLSysIM conventions typed at the rack; they are not "
-        "derived from the node datasheet and no vendor document states them. The resulting "
-        "33.5 kW rack total is below four nodes at the DGX H100 User Guide maximum "
-        "(4 x 10.2 kW = 40.8 kW), and the NVIDIA DGX SuperPOD H100 reference architecture "
-        "says 'power consumption per rack exceeds 40 kW'. The profile is a convention, not a "
-        "nameplate rack rating (reviewed 2026-12-24)."
+        "Four DGX H100 nodes per rack (32 H100 GPUs, 22.4 kW at 700 W TDP) matching the DGX H100 "
+        "User Guide maximum of 10.2 kW IT per node (40.8 kW IT per rack: 22.4 kW GPUs + 9.6 kW "
+        "host CPUs/DRAM/NVMe/fans + 3.2 kW NVSwitch at 800 W/node + 1.6 kW InfiniBand NICs/optics "
+        "+ 4.0 kW PSU/VRD conversion) plus 6.2 kW facility cooling allocation (47.0 kW total, "
+        "implied PUE 1.152 >= 1.12 best air-cooled), consistent with the NVIDIA DGX SuperPOD H100 "
+        "reference architecture ('power consumption per rack exceeds 40 kW'). The internal "
+        "non-GPU IT component split is an engineering decomposition pinned to the 40.8 kW IT total "
+        "(updated 2026-12-25)."
     ),
 )
 

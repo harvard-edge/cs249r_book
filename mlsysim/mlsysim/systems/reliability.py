@@ -138,7 +138,7 @@ class Reliability(Registry):
     DgxNodeComposite = ReliabilityComponent(
         name="DGX node composite",
         mttf_hours=fleet_mttf_hours(
-            1_000,
+            3_200,
             component="DGX node composite",
             failure_mode="GPU, host, power, cooling, or network component failure",
         ),

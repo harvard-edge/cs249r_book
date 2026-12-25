@@ -21,7 +21,7 @@ from .types import PlatformEnvelope
 CLOUD_LATENCY_RANGE_MS = "100-500"
 EDGE_LATENCY_RANGE_MS = "10-100"
 MOBILE_LATENCY_RANGE_MS = "5-50"
-TINY_LATENCY_RANGE_MS = "1-10"
+TINY_LATENCY_RANGE_MS = "10-200"
 
 # Resource envelopes (prose ranges for tables)
 MOBILE_RAM_RANGE_GB = "8-16"

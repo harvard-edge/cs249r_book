@@ -1908,13 +1908,14 @@ class ModelPollingScenario(BaseScenario):
     Notes
     -----
     Equation: ``ModelPollingModel`` computes poll count, token charges in dollars and detection
-    delay in seconds. Pending polls = job duration divided by the interval, rounded up, minus the
-    completion poll.
+    delay in seconds. Incremental status-query calls = job duration divided by the interval,
+    rounded up (including the final status query that observes completion).
 
-    Assumptions: Only polls before completion count and each uses the same prompt and output
-    lengths.
+    Assumptions: All model-directed status queries avoided by runtime detection count and each
+    uses the same prompt and output lengths.
 
-    Excludes: Jitter and job notifications.
+    Excludes: Jitter, job notifications, and the shared dispatch and post-completion decision
+    calls.
 
     References
     ----------
@@ -1926,7 +1927,7 @@ class ModelPollingScenario(BaseScenario):
     >>> from mlsysim import Scenarios
     >>> scenario = Scenarios.ModelPollingEveryFiveSeconds
     >>> scenario.result.polls
-    59
+    60
     """
 
     __module__ = "mlsysim.engine.scenario_types"
@@ -1943,8 +1944,8 @@ class ModelPollingScenario(BaseScenario):
     def result(self):
         """Poll count, token charges in dollars and detection delay in seconds.
 
-        Equation: pending polls = job duration divided by the interval, rounded up, minus the
-        completion poll.
+        Equation: incremental status-query calls = job duration divided by the interval, rounded
+        up.
         """
         from ..solvers import ModelPollingModel
 
