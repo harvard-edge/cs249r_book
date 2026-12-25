@@ -38,10 +38,7 @@ window.MLSysFigureLessons["original-v4-01-kinematic-roofline"]=async(root,contex
   return t;
  };
  const cover=(g,x,y,width,height)=>g.append(mk('rect',{x,y,width,height,fill:'#fff'}));
- const wide=layer('roofline-wide');
- cover(wide,476,621,742,66);
  const clearance='clear distance '+(clearMm/1000).toFixed(2)+' m';
- label(wide,X(1.25),Y(clearMm+30)-14,76,clearance,{fill:'#cb202d',stroke:'#fff','stroke-width':16,'paint-order':'stroke'});
 
  // The old leader grazes the delay curve. Restore its short covered section.
  const crossing=layer('roofline-crossing');
@@ -62,7 +59,7 @@ window.MLSysFigureLessons["original-v4-01-kinematic-roofline"]=async(root,contex
  cover(phone,0,2168,W,H-2168);
  for(let i=0;i<=4;i++){
   label(phone,X(i/2),2310,148,(i/2).toFixed(1));
-  label(phone,368,Y(i*400)+49,140,String(i*400),{'text-anchor':'end'});
+  label(phone,356,Y(i*400)+49,140,String(i*400),{'text-anchor':'end'});
  }
  label(phone,X(1),2510,158,'Initial speed, v (m/s)');
  label(phone,0,0,158,'Distance (mm)',{transform:'translate(-78 1113) rotate(-90)'});
@@ -78,6 +75,7 @@ window.MLSysFigureLessons["original-v4-01-kinematic-roofline"]=async(root,contex
   const t=label(phone,710,y,134,name,{'text-anchor':'start'});
   t.append(mk('tspan',{dy:23,'font-size':104},sub),mk('tspan',{dy:-23},end));
  });
+ cover(phone,X(0.95),Y(clearMm)-106,X(1.56)-X(0.95),90);
  label(phone,X(1.25),Y(clearMm)-42,144,clearance,{fill:'#cb202d'});
  cover(phone,1750,863,1020,101);
  label(phone,1680,926,142,`drive limit ${speeds[3]} m/s: ${(delayMm(speeds[3])+brakingMm(speeds[3])).toFixed(1)} mm`);
@@ -131,7 +129,7 @@ window.MLSysFigureLessons["original-v4-01-kinematic-roofline"]=async(root,contex
   root,outer:context.outer,layout:'compact',
   title:"Why does braking overtake delay travel above the 0.53 m/s crossover speed?",
   intro:"Sweep speed past the 0.53 m/s crossover and the 1.5 m/s drive limit to see when the elementary stopping distance reaches the 1.10 m clearance.",
-  scope:`mlsysim Scenarios.WarehouseAisleStopAtDriveLimit (new-explore-batch.calc.py): pre-brake subtotal τ delay = 133.6 ms, with dispatch-to-admission charged separately, deceleration a brake = 2.0 m/s\u00b2, clear distance D clear = 1.10 m (1,100 mm), crossover v* ≈ 0.53 m/s, drive limit 1.5 m/s (762.9 mm), and elementary ceiling ${ceiling.toFixed(3)} m/s.`,
+  scope:`mlsysim Scenarios.WarehouseAisleStopAtDriveLimit: pre-brake subtotal τ delay = 133.6 ms, with dispatch-to-admission charged separately, deceleration a brake = 2.0 m/s\u00b2, clear distance D clear = 1.10 m (1,100 mm), crossover v* ≈ 0.53 m/s, drive limit 1.5 m/s (762.9 mm), and elementary ceiling ${ceiling.toFixed(3)} m/s.`,
   steps,
   render(i,{stage,details,assumptions}){
    if(!canvas.isConnected)stage.append(phoneReadout,canvas);

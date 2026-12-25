@@ -131,7 +131,7 @@
     const controller = window.MLSysOriginalPlayer.create({
       root, outer: context.outer, layout: 'compact',
       title: 'Why can gathered weights disappear while activations remain?',
-      intro: 'Step through 6 execution phases on 1 FSDP rank to see why gathered parameters are released between forward and backward while saved activations remain live.',
+      intro: 'Step through six execution phases on one FSDP rank to see why gathered parameters clear between forward and backward while saved activations stay live.',
       scope: 'One rank executing 1 FSDP sharding unit (ZeRO-3 with reshard-after-forward) across six execution phases and six logical buffer categories. Each unit performs 3 collectives per step (forward AllGather, backward AllGather, and gradient ReduceScatter). Rows identify buffer categories. Implementations may alias storage or reuse buffers, so a byte budget needs each buffer’s size and storage lifetime. Column widths are schematic.',
       steps: steps.map((step, index) => ({label: step.label, get description() { return currentIndex === index ? step.description : step.description; }})),
       render(index, {stage, details}) {

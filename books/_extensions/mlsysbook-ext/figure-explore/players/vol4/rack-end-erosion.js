@@ -14,23 +14,12 @@ window.MLSysFigureLessons["original-v4-09-rack-end-erosion"]=async(root,context)
  const follow=(x,y=H/2)=>{const scale=svg.getBoundingClientRect().width/W;canvas.scrollLeft=Math.max(0,(x-box.x)*scale-canvas.clientWidth/2);};
  const state=(values,text,detail)=>{root.dataset.values=JSON.stringify(values);live.textContent=text;explanation.textContent=detail;};
  if(svg.dataset.mlsysArtworkKind!=='png')throw Error('Reviewed rack PNG required');const cx=W*.6305,cy=H*.2353,pxPerMm=W*(.6305-.4315)/D.clear_mm;
- // Restore the printed gap dimension on the player copy of the 3400 × 3981 raster.
- // The old pointer crosses the rack edge at y=937 and ends on the hull at y=1029.
- const ink='#1A202C', red='#CB202D';
+ const red='#CB202D';
  const annotation=(x,y,anchor,fill,first,second)=>{
   const label=node('text',{x,y,'text-anchor':anchor,'font-family':'Arial, sans-serif','font-size':75,fill,'aria-label':first+' '+second});
   label.append(node('tspan',{x},first),node('tspan',{x,dy:90},second));
   return label;
  };
- overlay.append(
-  node('rect',{x:1300,y:920,width:28,height:114,fill:'#fff'}),
-  node('rect',{x:840,y:760,width:490,height:175,fill:'#E2E8F0'}),
-  node('rect',{x:1300,y:934,width:28,height:7,fill:'#A0AEC0'}),
-  node('rect',{x:1300,y:1024,width:28,height:10,fill:'#1A4D3E'}),
-  node('path',{d:'M1024 937V1029 M1012 962L1024 937L1036 962 M1012 1004L1024 1029L1036 1004',fill:'none',stroke:ink,'stroke-width':6}),
-  node('path',{d:'M717 1091L790 983H1024',fill:'none',stroke:ink,'stroke-width':4.5}),
-  annotation(717,1170,'middle',ink,'side gap','150 mm')
- );
  // Restore the disc color under the raster lettering before drawing the moving arc.
  // The new label starts beyond the expiry radius, with a leader back to the small ring.
  overlay.append(

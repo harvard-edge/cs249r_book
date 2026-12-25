@@ -30,13 +30,7 @@ window.MLSysFigureLessons["original-v4-11-nonholonomic-base"]=async(root,context
  }
  const state=(values,text,detail)=>{root.dataset.values=JSON.stringify(values);typeset(live,text);typeset(explanation,detail);};
  if(svg.dataset.mlsysArtworkKind!=='png')throw Error('Reviewed nonholonomic PNG required');overlay.setAttribute('data-motion-object','current-base');
- // Coordinates in the reviewed PNG. Cover only the old arc, below the wheel and above ω.
- const green='#1A4D3E',gray='#4A5568';
- overlay.append(
-  node('rect',{x:440,y:1880,width:360,height:110,fill:'#fff'}),
-  node('path',{d:'M454 1900 Q614 2037 765 1907',fill:'none',stroke:green,'stroke-width':9,'stroke-linecap':'round'}),
-  node('path',{d:'M766 1907 L729 1916 L751 1941 Z',fill:green,stroke:green,'stroke-width':9,'stroke-linejoin':'round'})
- );
+ const green='#1A4D3E';
  const cx=2524,y0=1569,yg=522,scale=(y0-yg)/1.7;
  const bw=.9*scale,bh=.6*scale,wheel=.09*scale;
  // Leave room for the corner sweeping past the headings on the final turn.
@@ -57,13 +51,6 @@ window.MLSysFigureLessons["original-v4-11-nonholonomic-base"]=async(root,context
  overlay.append(titleStrip,titles);
  const endpoints=[y0,yg].map(y=>{
   const group=node('g',{transform:`translate(${cx} ${y})`});
-  // Restore the wheel under the old tip and use the printed ghost's inset.
-  const tip=.18*scale,base=tip-.14*scale;
-  group.append(
-   node('rect',{x:-74,y:-270,width:148,height:86,fill:'#fff'}),
-   node('rect',{x:-.13*scale,y:-(bh+wheel)/2,width:.26*scale,height:wheel,fill:green}),
-   node('path',{d:`M0 ${-tip} L${-.1*scale} ${-base} H${.1*scale} Z`,fill:gray})
-  );
   const occupied=node('rect',{x:-290,y:-290,width:580,height:580,fill:'#fff'});
   group.append(occupied);
   overlay.append(group);

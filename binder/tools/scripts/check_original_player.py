@@ -255,19 +255,20 @@ with sync_playwright() as p:
    page.keyboard.press('Escape');assert keys.get_attribute('aria-expanded')=='false' and page.evaluate('document.activeElement.classList.contains("mlsys-original-options-button")')
    for name in ['Previous','Expand']:
     group.get_by_role('button',name=name,exact=True).focus();assert group.get_by_role('button',name=name,exact=True).count()==1,(name,'name stable on focus')
-   # Tooltips (WCAG 1.4.13): hover shows the tip, the tip itself is hoverable (it persists while the
-   # pointer moves onto it), and Escape hides it without moving focus or closing anything.
-   page.evaluate('player.go(1)');root.focus();nxt=group.get_by_role('button',name='Next step',exact=True);tip=nxt.locator('.mlsys-original-tip')
-   nxt.hover();page.wait_for_timeout(50);assert tip.is_visible(),'hover shows the tooltip'
+   # Tooltips (WCAG 1.4.13): Previous/Next intentionally suppress tips (2026-12-24), while Expand and
+   # Options show a hoverable tip that persists while hovered and hides on Escape without moving focus.
+   page.evaluate('player.go(1)');root.focus();nxt=group.get_by_role('button',name='Next step',exact=True);nxt.hover();page.wait_for_timeout(50);assert not nxt.locator('.mlsys-original-tip').is_visible(),'Next suppresses tooltip'
+   exp=group.get_by_role('button',name='Expand',exact=True);tip=exp.locator('.mlsys-original-tip')
+   exp.hover();page.wait_for_timeout(50);assert tip.is_visible(),'hover shows the tooltip'
    tb=tip.bounding_box();page.mouse.move(tb['x']+tb['width']/2,tb['y']+tb['height']/2);page.wait_for_timeout(50);assert tip.is_visible(),'tooltip persists while hovered'
    page.keyboard.press('Escape');assert not tip.is_visible() and page.evaluate("document.activeElement===document.querySelector('#root')"),'Escape dismisses the tooltip in place'
    # One Escape does one thing: inside Expand, dismissing a tooltip does not also close the dialog.
-   group.get_by_role('button',name='Expand',exact=True).click();dnext=page.locator('dialog .mlsys-original-btn-next');dnext.hover();page.wait_for_timeout(50)
-   assert dnext.locator('.mlsys-original-tip').is_visible();page.keyboard.press('Escape');page.wait_for_timeout(50)
-   assert page.locator('dialog[open]').count()==1 and not dnext.locator('.mlsys-original-tip').is_visible(),'Escape on a tooltip keeps the dialog open'
+   exp.click();dopt=page.locator('dialog .mlsys-original-options-button');dopt.hover();page.wait_for_timeout(50)
+   assert dopt.locator('.mlsys-original-tip').is_visible();page.keyboard.press('Escape');page.wait_for_timeout(50)
+   assert page.locator('dialog[open]').count()==1 and not dopt.locator('.mlsys-original-tip').is_visible(),'Escape on a tooltip keeps the dialog open'
    page.keyboard.press('Escape');page.wait_for_timeout(50);assert page.locator('dialog').count()==0,'the next Escape closes the dialog'
    page.mouse.move(2,2);root.focus()
-   group.get_by_role('button',name='Expand',exact=True).hover();nxt.hover();page.wait_for_timeout(50);assert tip.is_visible(),'the tooltip returns on the next hover'
+   nxt.hover();exp.hover();page.wait_for_timeout(50);assert tip.is_visible(),'the tooltip returns on the next hover'
    page.mouse.move(2,2)
    # Legend: the Esc row shows the close icon, not Expand.
    assert page.evaluate("[...document.querySelectorAll('.mlsys-original-keylist li')].at(-1).querySelector('svg').innerHTML.includes('M6.5 6.5')")

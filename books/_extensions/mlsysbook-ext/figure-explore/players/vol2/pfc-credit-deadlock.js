@@ -12,7 +12,7 @@ window.MLSysFigureLessons = window.MLSysFigureLessons || {};
 window.MLSysFigureLessons['original-v2-pfc-credit-deadlock'] = async (root, context) => {
   if (!context.verifiedArtwork || !window.MLSysOriginalPlayer) throw Error('Verified source artwork and shared player required');
   if (context.verifiedArtwork.getAttribute('viewBox') !== '0 -4 680 420') throw Error('Source geometry changed; review required');
-  root.classList.add('v2c-lesson');
+  root.classList.add('v2c-pfc');
   const art = context.verifiedArtwork.cloneNode(true);
   art.removeAttribute('width');
   art.removeAttribute('height');
@@ -20,7 +20,7 @@ window.MLSysFigureLessons['original-v2-pfc-credit-deadlock'] = async (root, cont
   art.setAttribute('aria-label', 'What must change before a deadlocked queue can forward? Original chapter diagram with live buffer slots.');
   const overlay = el('g', { 'data-v2c-overlay': '' });
   const moving = el('g', { 'aria-hidden': 'true' });
-  const focusGuard = el('rect', { x: 45, y: 18, width: 590, height: 376, fill: 'none', stroke: 'none', 'data-mlsys-focus': '' });
+  const focusGuard = el('rect', { x: 45, y: 28, width: 590, height: 356, fill: 'none', stroke: 'none', 'data-mlsys-focus': '' });
   art.append(overlay, moving, focusGuard);
 
   const chip = (x, y, label, fill = '#fef3c7', stroke = '#d97706', textFill = '#14294e', attrs = {}) => {
@@ -69,7 +69,6 @@ window.MLSysFigureLessons['original-v2-pfc-credit-deadlock'] = async (root, cont
 
   const status = document.createElement('p');
   status.className = 'v2c-status';
-  status.setAttribute('aria-live', 'polite');
   const note = document.createElement('p');
   note.className = 'v2c-reading';
   note.textContent = 'Queue contents and the free slot are overlaid directly on the verified 4-switch diagram. Clockwise arrows represent packet forwarding; counterclockwise red dashed arrows represent PFC PAUSE backpressure.';
@@ -172,7 +171,6 @@ window.MLSysFigureLessons['original-v2-pfc-credit-deadlock'] = async (root, cont
         : to >= 4
         ? [{ label: ['D0', 'C0', 'B0', 'A1'][to - 4], fill: '#dcfce7', stroke: '#16a34a', path: cwPaths[[3, 2, 1, 0][to - 4]] }]
         : [];
-      status.textContent = 'Transition in progress; destination state is pending. ' + status.textContent;
       const packets = motions.map(m => {
         const g = chip(0, 0, m.label, m.fill, m.stroke, '#14294e', { 'data-motion-object': 'true' });
         moving.append(g);

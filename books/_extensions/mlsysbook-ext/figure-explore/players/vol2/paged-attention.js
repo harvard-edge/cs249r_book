@@ -50,10 +50,10 @@
    if(!stageNode)return;
    // Frame the table and slots with room for their labels, above the legend.
    const release=i===8&&narrow.matches;
-   art.setAttribute('viewBox',release?'196 204 515 116':fullView);
+   art.setAttribute('viewBox',release?'192 198 524 128':fullView);
    const overflow=stageNode.scrollWidth-stageNode.clientWidth;
    stageNode.scrollLeft=i===0?0:overflow;
-   focus.setAttribute('d',release?'M214,216H693V316H214Z':overflow<=0?fullFocus:i===0?'M14,8H339V150H14Z':'M368,8H693V150H368Z');
+   focus.setAttribute('d',release?'M218,218H690V306H218Z':overflow<=0?fullFocus:i===0?'M24,18H330V148H24Z':'M380,18H686V148H380Z');
   }
   function apply(i){const count=allocated(i),owners=[...BASE];panels[0].style.opacity=i===0?'1':'.4';panels[1].style.opacity=i>=1?'1':'.12';panels[2].style.opacity=i>=3?'1':'.12';request.style.opacity=i>=2?'1':'.1';for(let page=0;page<count;page++)owners[MAP[page]]='E'+page;
    cells.forEach((cell,slot)=>{const page=MAP.indexOf(slot),occupied=BASE[slot]||page<count&&i<8;cell.group.dataset.owner=owners[slot]||'';cell.group.style.opacity=i>=3?'1':'.15';cell.text.textContent=occupied?cell.label:'';

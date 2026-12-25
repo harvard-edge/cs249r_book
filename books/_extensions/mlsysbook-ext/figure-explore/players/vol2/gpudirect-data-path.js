@@ -12,7 +12,7 @@ window.MLSysFigureLessons = window.MLSysFigureLessons || {};
 window.MLSysFigureLessons['original-v2-gpudirect-data-path'] = async (root, context) => {
   if (!context.verifiedArtwork || !window.MLSysOriginalPlayer) throw Error('Verified source artwork and shared player required');
   if (context.verifiedArtwork.getAttribute('viewBox') !== '-12 -12 704 380') throw Error('Source geometry changed; review required');
-  root.classList.add('v2c-lesson');
+  root.classList.add('v2c-gpudirect');
   const art = context.verifiedArtwork.cloneNode(true);
   // Reserve a row above the node in the Explore copy only.
   art.setAttribute('viewBox', '-12 -38 704 406');
@@ -38,10 +38,12 @@ window.MLSysFigureLessons['original-v2-gpudirect-data-path'] = async (root, cont
 
   const chip = (x, y, label, fill = '#EAF1F8', stroke = '#1F407A', textFill = '#14294e', attrs = {}) => {
     const g = el('g', { 'data-object': label, ...attrs });
-    const w = Math.max(30, label.length * 6.8 + 12);
+    const compact = label.length <= 2;
+    const w = compact ? 22 : Math.max(30, label.length * 6.8 + 12);
+    const h = compact ? 18 : 22;
     g.append(
-      el('rect', { x: x - w / 2, y: y - 11, width: w, height: 22, rx: 3, fill, stroke, 'stroke-width': 1.6 }),
-      el('text', { x, y: y + 4, 'text-anchor': 'middle', 'font-size': 11, 'font-weight': 700, 'font-family': 'sans-serif', fill: textFill }, label)
+      el('rect', { x: x - w / 2, y: y - h / 2, width: w, height: h, rx: 3, fill, stroke, 'stroke-width': 1.6 }),
+      el('text', { x, y: y + (compact ? 3.5 : 4), 'text-anchor': 'middle', 'font-size': compact ? 10.5 : 11, 'font-weight': 700, 'font-family': 'sans-serif', fill: textFill }, label)
     );
     return g;
   };
@@ -50,7 +52,6 @@ window.MLSysFigureLessons['original-v2-gpudirect-data-path'] = async (root, cont
 
   const status = document.createElement('p');
   status.className = 'v2c-status';
-  status.setAttribute('aria-live', 'polite');
   const note = document.createElement('p');
   note.className = 'v2c-reading';
   note.textContent = 'The dashed host-staged route and solid green GPUDirect RDMA route are alternatives on the verified chapter diagram. A read or send copies payload G without erasing its source.';
@@ -163,7 +164,6 @@ window.MLSysFigureLessons['original-v2-gpudirect-data-path'] = async (root, cont
         : to === 5
         ? [{ label: 'G (P2P)', fill: '#dcfce7', stroke: '#16a34a', path: [[306, 261], [306, 168], [460, 168], [460, 261]] }]
         : [];
-      status.textContent = 'Transition in progress; destination state is pending. ' + status.textContent;
       const packets = motions.map(m => {
         const g = chip(0, 0, m.label, m.fill, m.stroke, '#14294e', { 'data-motion-object': 'true' });
         moving.append(g);
