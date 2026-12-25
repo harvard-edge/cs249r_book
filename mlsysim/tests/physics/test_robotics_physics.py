@@ -152,14 +152,23 @@ def test_inverted_pendulum_fall_time():
     assert tau_0.to("ms").magnitude == pytest.approx(302.9, rel=0.01)
 
     # With theta_0 = 1 deg (0.01745 rad), theta_fall = 15 deg (0.2618 rad):
-    # ln(2 * 15 / 1) = ln(30) approx 3.4012
-    # t_fall = 0.3029 * 3.4012 approx 1.030 s
+    # acosh(15) approx 3.4001
+    # t_fall = 0.3029 * 3.4001 approx 1.030 s
     t_fall = calc_inverted_pendulum_fall_time(
         effective_length=Q_("0.9 m"),
         theta_0=Q_("1 deg"),
         theta_fall=Q_("15 deg"),
     )
     assert t_fall.to("s").magnitude == pytest.approx(1.03, rel=0.02)
+
+    # Close to the start the exact time is far below the old ln(2x) shortcut:
+    # acosh(1.05) approx 0.3149, so t_fall = 0.3029 * 0.3149 approx 0.0954 s.
+    near = calc_inverted_pendulum_fall_time(
+        effective_length=Q_("0.9 m"),
+        theta_0=Q_("1 rad"),
+        theta_fall=Q_("1.05 rad"),
+    )
+    assert near.to("s").magnitude == pytest.approx(0.0954, rel=0.005)
 
 
 

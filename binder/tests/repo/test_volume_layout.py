@@ -17,8 +17,8 @@ EXTRA = {"vol4": {"image-sources.yml"}}
 CHAPTER = re.compile(r"(\d\d)_(\w+)")
 
 
-def tracked(volume):
-    base = f"books/{volume}/"
+def tracked(volume, root="books"):
+    base = f"{root}/{volume}/"
     names = subprocess.run(["git", "ls-files", base], cwd=ROOT, check=True, capture_output=True, text=True).stdout
     return {line.removeprefix(base) for line in names.splitlines()}
 
@@ -46,9 +46,12 @@ def test_shared_files(volume):
 @pytest.mark.parametrize("volume", VOLUMES)
 def test_chapters(volume):
     files = tracked(volume)
+    sheet_files = tracked(volume, root="studysheets")
     chapters = sorted({n.split("/")[0] for n in files if CHAPTER.fullmatch(n.split("/")[0])})
     assert [int(c[:2]) for c in chapters] == list(range(1, len(chapters) + 1))
     for chapter in chapters:
         name = CHAPTER.fullmatch(chapter)[2]
-        for required in (f"{chapter}.qmd", f"{name}_concepts.yml", f"{name}_studysheet.tex", f"{name}_studysheet_numbers.py"):
+        for required in (f"{chapter}.qmd", f"{name}_concepts.yml"):
             assert f"{chapter}/{required}" in files
+        for required_sheet in (f"{name}_studysheet.tex", f"{name}_studysheet_numbers.py"):
+            assert f"{chapter}/{required_sheet}" in sheet_files

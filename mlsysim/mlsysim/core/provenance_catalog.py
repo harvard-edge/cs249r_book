@@ -287,7 +287,16 @@ ON_CHIP_MEMORY_ACCESS_ENERGY_ANCHORS = Provenance(
     kind=ProvenanceKind.ILLUSTRATIVE,
     ref="MLSysIM illustrative register, L1, and L2 access-energy anchors",
     verified="2026-08-11",
-    notes="Pedagogical hierarchy anchors, not values reported by Horowitz (2014).",
+    url="https://osmarks.net/assets/misc/2014-horowitz-2.pdf",
+    notes=(
+        "MLSysIM assumes these access energies. They have no published source. "
+        "Horowitz (2014), ISSCC slide 32, gives 64-bit cache energies of 10 pJ for 8 KB and "
+        "20 pJ for 32 KB (20 and 40 times L1), and 100 pJ for 1 MB (50 times L2). "
+        "The instruction breakdown gives 25 pJ for the instruction cache (50 times L1) "
+        "and 6 pJ for the register file (60 times Register). These ratios compare printed amounts. "
+        "MLSysIM leaves cache size and access width unspecified. The breakdown leaves the "
+        "number of register accesses unspecified."
+    ),
 )
 MEMORY_LATENCY_HIERARCHY = _conv(
     "prov:memory-latency-hierarchy",
@@ -1291,14 +1300,22 @@ MEGATRON_OVERLAP = _lit(
 
 OVERLAP_EFFICIENCY_ASSUMPTION = _conv(
     "prov:overlap-efficiency-assumption",
-    "Modeling assumption of this package: 85% of communication time overlaps compute. "
-    "No publication states this value; Shoeybi et al. (2019) does not contain it.",
+    "MLSysIM assumes 85% of communication time overlaps compute. No published source supports this default.",
+    notes=(
+        "Pati et al., Tale of Two Cs, Fig. 14 discussion, p. 9, model a future Transformer. "
+        "Communication occupies 47% of runtime without overlap and 9% with overlap. "
+        "The hidden share of communication time is 16.07% for that schedule. "
+        "https://pages.cs.wisc.edu/~sinclair/papers/spati-iiswc23-totc.pdf#page=9"
+    ),
 )
 
 COMPUTE_EFFICIENCY_DEFAULT = _conv(
     "prov:compute-efficiency-default",
-    "Round default chosen by this package. It sits at the top of the published range: "
-    "Chowdhery et al. (2022) report 46.2% model FLOPs utilization for PaLM.",
+    "MLSysIM assumes 50% compute efficiency. No published source supports this universal default.",
+    notes=(
+        "Chowdhery et al. (2022), PaLM, Table 3, p. 9, report 46.2% model FLOPs utilization "
+        "and 57.8% hardware FLOPs utilization for PaLM 540B. https://arxiv.org/pdf/2204.02311"
+    ),
 )
 
 SCALING_EFFICIENCY_RULE_OF_THUMB = _conv(
@@ -1447,7 +1464,12 @@ EFFECTIVE_COLLECTIVE_ALPHA_RANGES = _est(
 SWITCH_OPTICS_REFERENCE = _conv(
     "prov:switch-optics-reference",
     "Datacenter switch-ASIC capacity (51.2T/102.4T) and 400G optics power (pluggable/CPO) reference figures",
-    notes="2025-26 datacenter-switching reference points for network-fabric sizing analyses.",
+    notes=(
+        "The 10 W per 400G co-packaged optics port is an MLSysIM sizing assumption with no published source. "
+        "CPO Assembly Guidance Document v1.0, Section 3, Table 2, p. 8, budgets 8 W per 400G "
+        "for the optical module in a 51T assembly (Poptic). The switch IC has a separate budget. "
+        "https://www.optcore.net/wp-content/uploads/CPO-Assembly-Guidance-Doc-V1.0-FINAL.pdf#page=8"
+    ),
 )
 
 NVIDIA_QUANTUM2_QM97XX_SWITCH = _ds(
@@ -1783,13 +1805,12 @@ TPU_V4_POD_ENVELOPE = _est(
     "TPU v4 pod envelope: chips and memory from Jouppi et al. (2023), Table 4; pod power an MLSysIM estimate",
     notes=(
         "Table 4 gives a largest-scale configuration of 4,096 chips and 32 GiB of HBM2 per chip (128 TiB per pod). "
-        "The 3 MW pod power is not in the paper and no source was recorded for it. The paper's "
-        "measured maximum is 192 W for the ASIC and HBM, so the chips alone draw about 0.79 MW; "
-        "3 MW is about 3.8 times that, so it must cover more than the chips (hosts, networking, "
-        "power and cooling overhead), but no boundary was recorded. Systems.Pods.TPUv5p_8960 is "
-        "chips-only, so the two pod powers are on different boundaries. Reviewed 2026-12-24."
+        "The 3 MW pod power is an MLSysIM assumption with no published source. Its boundary is unknown. "
+        "Jouppi et al. (2023), Table 4, p. 7, report a maximum of 192 W per chip for the ASIC and HBM. "
+        "At that maximum, 4,096 chips draw 0.786 MW. The assumed envelope is about 3.81 times that total. "
+        "Systems.Pods.TPUv5p_8960 covers chips only. Reviewed 2026-12-24."
     ),
-    url="https://arxiv.org/abs/2304.01433",
+    url="https://arxiv.org/pdf/2304.01433",
     verified="2026-12-24",
 )
 
@@ -1985,7 +2006,10 @@ HARMONIC_DRIVE_CSG_2UH_ENGINEERING = _ds(
         "0.413e-4 kg m^2; 1.5 kg. CSG-17-2UH, ratio 50: 44 N m repeatable peak, 21 N m "
         "rated, 0.079e-4 kg m^2, 0.68 kg. CSG-20-2UH, ratio 100: 107 N m, 52 N m, "
         "0.193e-4 kg m^2, 0.98 kg. A gear unit has no winding: the registry's "
-        "internal_resistance and max_current are teaching assumptions. Efficiency varies with load, speed, and temperature "
+        "internal_resistance and max_current are teaching assumptions. The 15 A limit for CSG-20-100 "
+        "is an MLSysIM motor assumption with no published source. A current rating requires a specified motor "
+        "and drive. Table 10.2, p. 10, gives 52 N m rated and 107 N m repeatable peak torque for "
+        "CSG-20-2UH at ratio 100. Efficiency varies with load, speed, and temperature "
         "(Section 4.4)."
     ),
 )

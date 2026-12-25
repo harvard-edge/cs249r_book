@@ -45,7 +45,7 @@ permissions:
 # CONFIGURATION
 # =============================================================================
 # Workflow knobs only. The list of projects, their directories, aliases, and
-# section metadata lives in `.github/workflows/contributors/projects.json` —
+# section metadata lives in `.github/scripts/contributors/projects.json` —
 # edit that file (and only that file) to add or rename a project. PROJECTS,
 # PROJECT_ALIASES, and PROJECT_DIRS are loaded from there at the top of the
 # job and exported to $GITHUB_ENV for every subsequent step.
@@ -94,17 +94,18 @@ jobs:
         with:
           ref: ${{ env.TARGET_BRANCH }}
           sparse-checkout: |
-            .github/workflows/contributors/projects.json
-            .github/workflows/contributors/projects.py
+            .github/scripts/contributors/projects.json
+            .github/scripts/contributors/projects.py
           sparse-checkout-cone-mode: false
 
       - name: Export project env from projects.json
         shell: bash
         run: |
           {
-            echo "PROJECTS=$(python3 .github/workflows/contributors/projects.py keys)"
-            echo "PROJECT_ALIASES=$(python3 .github/workflows/contributors/projects.py aliases)"
-            echo "PROJECT_DIRS=$(python3 .github/workflows/contributors/projects.py dirs-overrides)"
+            echo "PROJECTS=$(python3 .github/scripts/contributors/projects.py keys)"
+            echo "PROJECT_ALIASES=$(python3 .github/scripts/contributors/projects.py aliases)"
+            echo "PROJECT_DIRS=$(python3 .github/scripts/contributors/projects.py dirs-overrides)"
+            echo "PROJECT_EXTRA_DIRS=$(python3 .github/scripts/contributors/projects.py extra-dirs)"
           } >> "$GITHUB_ENV"
 
       # =====================================================================
@@ -117,6 +118,7 @@ jobs:
           PROJECTS: ${{ env.PROJECTS }}
           PROJECT_ALIASES: ${{ env.PROJECT_ALIASES }}
           PROJECT_DIRS: ${{ env.PROJECT_DIRS }}
+          PROJECT_EXTRA_DIRS: ${{ env.PROJECT_EXTRA_DIRS }}
         with:
           script: |
             const body = context.payload.comment.body;
@@ -156,6 +158,12 @@ jobs:
             const dirToProject = {};
             for (const [proj, dir] of Object.entries(projectDirs)) {
               dirToProject[dir] = proj;
+            }
+            if (process.env.PROJECT_EXTRA_DIRS) {
+              process.env.PROJECT_EXTRA_DIRS.split(',').forEach(pair => {
+                const [dir, proj] = pair.split(':');
+                if (dir && proj) dirToProject[dir.trim()] = proj.trim();
+              });
             }
 
             // --- Helper: detect ALL project names in text (for multi-project support) ---
@@ -466,7 +474,7 @@ jobs:
       # prior invocation in the same job. The .git/info/sparse-checkout file
       # and core.sparseCheckout config persist; passing sparse-checkout: ''
       # is interpreted as "empty include list" rather than "disable sparse",
-      # so the working tree stays restricted to .github/workflows/contributors/.
+      # so the working tree stays restricted to .github/scripts/contributors/.
       # Every project's .all-contributorsrc then looks missing.
       #
       # The reliable fix: explicitly disable sparse mode via the git porcelain
@@ -501,7 +509,7 @@ jobs:
           TYPES_JSON: ${{ steps.parse.outputs.types }}
           PROJECTS_JSON: ${{ steps.parse.outputs.projects }}
         run: |
-          python3 .github/workflows/contributors/add_contributor.py \
+          python3 .github/scripts/contributors/add_contributor.py \
             --username "$USERNAME" \
             --types "$TYPES_JSON" \
             --projects "$PROJECTS_JSON"

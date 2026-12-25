@@ -86,18 +86,21 @@ def _fallback_training_state(weight_bytes, weight_count, *, is_lora, zero_stage,
     return frozen / kept, weights / kept + gradients + optimizer
 
 
+def _warn_training_context(model, seq_len, *, stacklevel):
+    """Flag training estimates beyond the model's declared context."""
+    limit = getattr(model, "context_length", None)
+    if limit and seq_len > limit:
+        warnings.warn(
+            f"seq_len ({seq_len}) exceeds the {limit}-token context of {model.name}. "
+            "Training work scales with seq_len, so pass the sequence length you train on.",
+            stacklevel=stacklevel,
+        )
+
+
 def _training_work_per_sample(model, reference_ops, seq_len, include_attention_flops):
     """Forward FLOPs and tokens per complete training sample, before partitioning."""
     if isinstance(model, TransformerWorkload):
-        limit = getattr(model, "context_length", None)
-        if limit and seq_len > limit:
-            # The default of 2,048 tokens is sixteen times a 128-token BERT
-            # sample, so a silent default would misprice short-context models.
-            warnings.warn(
-                f"seq_len ({seq_len}) exceeds the {limit}-token context of {model.name}. "
-                "Training work scales with seq_len, so pass the sequence length you train on.",
-                stacklevel=3,
-            )
+        _warn_training_context(model, seq_len, stacklevel=4)
         work = model.training_forward_ops(
             seq_len, reference_ops=reference_ops, include_attention_flops=include_attention_flops
         )
@@ -140,7 +143,7 @@ class PerformanceProfile(BaseModel):
     The magnitude is NaN when device power is unavailable."""
     memory_footprint: Quantity
     """Resident bytes on one accelerator. Inference counts weights. Training uses the workload’s
-    training_memory method when available. An image model adds one copy of its feature maps per
+    training_memory method when available. A model that lists feature_map_elements adds one copy of its feature maps per
     sample. A model with neither has no estimate for saved activations, and its trace says so."""
     peak_flops_actual: Quantity
     """Compute ceiling in FLOP/s after applying the selected precision and assumed efficiency."""
@@ -359,7 +362,7 @@ class Engine:
             Count one forward pass and approximate backpropagation as two more,
             one for input gradients and one for weight gradients. Enable recomputation
             to rebuild discarded activations with another forward pass.
-            An image model keeps one copy of its feature maps per sample for the
+            A model that lists feature_map_elements keeps one copy of its feature maps per sample for the
             backward pass, with or without recomputation. A model that lists neither
             a training memory method nor feature maps has no estimate for saved
             activations, so its footprint is training state alone and the trace says so.
@@ -451,6 +454,10 @@ class Engine:
         for name, value, example in (("model", model, "Models.Vision.ResNet50"), ("hardware", hardware, "Hardware.Cloud.H100")):
             if isinstance(value, str):
                 raise TypeError(f"{name} must be a registry entry such as {example}, not the string {value!r}")
+        if not isinstance(model, Workload):
+            raise TypeError(f"model must be a Workload such as Models.Vision.ResNet50, got {type(model).__name__}")
+        if not isinstance(hardware, HardwareNode):
+            raise TypeError(f"hardware must be a HardwareNode such as Hardware.Cloud.H100, got {type(hardware).__name__}")
         validate_range(efficiency, 1e-9, 1.0, "efficiency")  # >0 to prevent division by zero
         validate_count(batch_size, "batch_size")
         validate_count(seq_len, "seq_len")

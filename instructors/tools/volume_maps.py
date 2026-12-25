@@ -62,25 +62,44 @@ def links(chapter: dict) -> str:
         return f'<a href="{html.escape(url)}">{text}</a>'
 
     out = [link(chapter["book_url"], "Chapter")]
-    decks = chapter["lectures"]
+    decks = chapter.get("lectures") or []
     if len(decks) > 1:
         parts = ", ".join(link(deck["slides_url"], deck["label"]) for deck in decks)
         out.append(f"Slides ({parts})")
-    else:
+    elif chapter.get("slides_url"):
         out.append(link(chapter["slides_url"], "Slides"))
-    if chapter["sheet_url"]:
+    if chapter.get("sheet_url"):
         draft = " (draft)" if "/studysheets-dev/" in chapter["sheet_url"] else ""
         out.append(link(chapter["sheet_url"], f"Study sheet{draft}"))
     return " · ".join(out)
 
 
+def canonical_volume_chapters(vol: str, slide_chapters: list) -> list[dict]:
+    """Iterate canonical book chapters from _quarto-pdf-volN.yml, attaching slide and study-sheet links."""
+    by_slug = {ch["chapter"]: ch for ch in slide_chapters if ch.get("chapter")}
+    book_urls = lectures.book_chapters(vol)
+    sheet_urls = lectures.study_sheets(vol)
+    out = []
+    for idx, slug in enumerate(lectures.canonical_chapters(vol), start=1):
+        if slug in by_slug:
+            out.append(by_slug[slug])
+        else:
+            out.append({
+                "num": idx,
+                "chapter": slug,
+                "book_url": book_urls.get(slug, ""),
+                "sheet_url": sheet_urls.get(slug, ""),
+                "slides_url": "",
+                "lectures": [],
+            })
+    return out
+
+
 def volume_block(vol: str, chapters: list) -> str:
     parts = lectures.book_parts(vol)
     lines, current = [], None
-    for chapter in chapters:
+    for chapter in canonical_volume_chapters(vol, chapters):
         name = chapter["chapter"]
-        if not name:  # Lecture 0, the course overview, has no chapter.
-            continue
         part = parts.get(name, "")
         if part != current:
             lines.append(f'  <h2 class="part-head">{html.escape(part)}</h2>')
@@ -116,10 +135,8 @@ def overview_column(vol: str, chapters: list) -> list:
              f'<a href="{vol}-map.html">{title}</a></h2>',
              f'    <p class="ov-scope">{scope}</p>']
     current = None
-    for chapter in chapters:
+    for chapter in canonical_volume_chapters(vol, chapters):
         name = chapter["chapter"]
-        if not name:
-            continue
         part = parts.get(name, "")
         if part != current:
             if current is not None:

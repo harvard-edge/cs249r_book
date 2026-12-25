@@ -1,6 +1,6 @@
 # Binder — MLSysBook Build & Validation Compiler
 
-[![Build](https://img.shields.io/github/actions/workflow/status/harvard-edge/cs249r_book/book-validate-dev.yml?branch=dev&label=Build&logo=githubactions)](https://github.com/harvard-edge/cs249r_book/actions/workflows/book-validate-dev.yml)
+[![Build](https://img.shields.io/github/actions/workflow/status/harvard-edge/cs249r_book/binder-validate-dev.yml?branch=dev&event=push&label=Binder&logo=githubactions)](https://github.com/harvard-edge/cs249r_book/actions/workflows/binder-validate-dev.yml)
 
 **[CLI Reference](docs/BINDER.md)** | **[Architecture](docs/ARCHITECTURE.md)** | **[Build Guide](docs/BUILD.md)** | **[CLI Conventions](cli/README.md)** | **[Textbook Overview & Contributors](../books/README.md)**
 

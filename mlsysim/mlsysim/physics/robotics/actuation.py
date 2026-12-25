@@ -215,16 +215,12 @@ def calc_inverted_pendulum_fall_time(
 
     Near vertical, gravity makes angular acceleration proportional to tilt.
     The equation ``d^2 theta / dt^2 = (g / L) * theta`` gives the growth time
-    ``tau_0 = sqrt(L / g)``. For a fall from rest to a much larger angle,
-    ``t_fall = tau_0 * ln(2 * theta_fall / theta_0)``.
+    ``tau_0 = sqrt(L / g)``. For a fall from rest at theta_0 to theta_fall,
+    ``t_fall = tau_0 * acosh(theta_fall / theta_0)``.
 
     Assumptions: The pendulum has positive length and gravity. The optional fall estimate
-    assumes a small initial angle, zero angular velocity, and a much larger final angle.
-    That branch uses ln(2x) in place of the exact linearized acosh(x), where x is
-    theta_fall over theta_0. The approximation always overstates the time before a fall,
-    which is the unsafe direction for a deadline. The ratio of returned to exact time is
-    1.05 at x = 2, 1.14 at x = 1.5, and 2.36 at x = 1.05. The code does not restrict x,
-    so use the optional branch only when x is well above 2.
+    assumes small angles and zero initial angular velocity. It is the exact solution of the
+    linearized equation for any theta_fall above theta_0.
 
     Excludes: Nonlinear large-angle motion, active balancing, and a proof that the chosen angle
     implies irrecoverability.
@@ -238,12 +234,11 @@ def calc_inverted_pendulum_fall_time(
     https://arxiv.org/abs/1909.07732). The t_fall expression is derived here, not
     taken from a published model. With zero initial angular velocity the
     linearized solution is theta(t) = theta_0 * cosh(t / tau_0), so
-    t = tau_0 * acosh(theta_fall / theta_0), and ln(2x) approximates acosh(x)
-    for x >> 1 (it overestimates by about 5% at x = 2). The small-angle
-    linearization also loses accuracy as theta_fall grows.
+    t = tau_0 * acosh(theta_fall / theta_0). The small-angle
+    linearization loses accuracy as theta_fall grows.
 
-    Derivation: The linearized equation has timescale sqrt(L/g); replacing
-    acosh(theta_f/theta_0) by log(2 theta_f/theta_0) gives the optional approximation.
+    Derivation: The linearized equation has timescale sqrt(L/g); solving
+    theta_0 * cosh(t / tau_0) = theta_fall for t gives the fall time.
 
     Examples
     --------
@@ -270,7 +265,7 @@ def calc_inverted_pendulum_fall_time(
         th_f = theta_fall.to(ureg.radian).magnitude if hasattr(theta_fall, "to") else float(theta_fall)
         if th0 <= 0.0 or th_f <= th0:
             raise ValueError(f"theta_fall ({th_f}) must be greater than theta_0 ({th0}) > 0")
-        t_fall = tau_0 * math.log(2.0 * th_f / th0)
+        t_fall = tau_0 * math.acosh(th_f / th0)
         return t_fall.to(ureg.second)
 
     return tau_0.to(ureg.second)
@@ -525,6 +520,17 @@ def calc_alpha_power_gate_delay_stretch(
 
     References
     ----------
+    Sakurai, T. (2004). Alpha Power-Law MOS Model (author's retrospective in 'A JSSC Classic Paper:
+    The Simple Model of CMOS Drain Current'). IEEE Solid-State Circuits Society Newsletter
+    9(4):4-5, October 2004.. Pages 4 and 5, Alpha Power-Law MOS Model, delay display. Divide the
+    delay at the drooped supply by the nominal delay. Sakurai gives a typical exponent near 1.3 and
+    leaves threshold variable. Sakurai and Newton (1990), JSSC not opened.
+    https://www.eng.auburn.edu/~agrawvd/COURSE/READING/LOWP/alpha_power_law.pdf
+
+    The 0.42 V threshold is an MLSysIM assumption with no published source. CMOS Analog IC Design,
+    Problem 3.5, PDF p. 30, uses -0.42 V for PMOS and 0.4 V for NMOS.
+    https://backend.orbit.dtu.dk/ws/portalfiles/portal/281854306/cmos_analog_ic_design_problems_and_solutions.pdf#page=30
+
     Derivation: Under the alpha-power approximation delay is proportional to ``V/(V-V_th)**alpha``;
     divide drooped delay by nominal delay.
 

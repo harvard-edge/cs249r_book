@@ -2,12 +2,12 @@
 
 *Principles and Practices of Engineering Artificially Intelligent Systems*
 
-[![Build](https://img.shields.io/github/actions/workflow/status/harvard-edge/cs249r_book/book-validate-dev.yml?branch=dev&label=Build&logo=githubactions)](https://github.com/harvard-edge/cs249r_book/actions/workflows/book-validate-dev.yml)
-[![Website](https://img.shields.io/badge/Read-mlsysbook.ai-blue)](https://mlsysbook.ai/book/)
-[![PDF](https://img.shields.io/badge/Download-PDF-red)](https://mlsysbook.ai/pdf/)
-[![EPUB](https://img.shields.io/badge/Download-EPUB-green)](https://mlsysbook.ai/pdf/)
+[![Build](https://img.shields.io/github/actions/workflow/status/harvard-edge/cs249r_book/book-validate-dev.yml?branch=dev&event=push&label=Build&logo=githubactions)](https://github.com/harvard-edge/cs249r_book/actions/workflows/book-validate-dev.yml)
+[![Website](https://img.shields.io/badge/Read-mlsysbook.ai-blue)](https://mlsysbook.ai)
+[![Volume I](https://img.shields.io/badge/Volume_I-mlsysbook.ai%2Fvol1-A51C30)](https://mlsysbook.ai/vol1/)
+[![Volume II](https://img.shields.io/badge/Volume_II-mlsysbook.ai%2Fvol2-1F407A)](https://mlsysbook.ai/vol2/)
 
-**[Read Online](https://mlsysbook.ai/book/)** | **[Volume I](https://mlsysbook.ai/vol1/)** | **[Volume II](https://mlsysbook.ai/vol2/)** | **[Binder CLI Reference](../binder/docs/BINDER.md)** | **[Architecture](../binder/docs/ARCHITECTURE.md)** | **[Build Guide](../binder/docs/BUILD.md)**
+**[Textbook Home](https://mlsysbook.ai)** | **[Volume I](https://mlsysbook.ai/vol1/)** | **[Volume II](https://mlsysbook.ai/vol2/)** | **[Binder CLI Reference](../binder/docs/BINDER.md)** | **[Architecture](../binder/docs/ARCHITECTURE.md)** | **[Build Guide](../binder/docs/BUILD.md)**
 
 ---
 
@@ -483,6 +483,7 @@ Thanks to these wonderful people who helped improve the book!
       <td align="center" valign="top" width="14.28%"><a href="https://github.com/xizhuomengcontin"><img src="https://avatars.githubusercontent.com/u/319346922?v=4?v=4?s=80" width="80px;" alt="Xizhuo"/><br /><sub><b>Xizhuo</b></sub></a><br />🧠</td>
       <td align="center" valign="top" width="14.28%"><a href="https://github.com/Ben-Home"><img src="https://avatars.githubusercontent.com/u/238533482?v=4?v=4?s=80" width="80px;" alt="CorpusIQ"/><br /><sub><b>CorpusIQ</b></sub></a><br />🧠</td>
       <td align="center" valign="top" width="14.28%"><a href="https://github.com/vivaan1304"><img src="https://avatars.githubusercontent.com/u/25113132?v=4?v=4?s=80" width="80px;" alt="Vivaan Gupta"/><br /><sub><b>Vivaan Gupta</b></sub></a><br />🧑‍💻</td>
+      <td align="center" valign="top" width="14.28%"><a href="https://github.com/rishiskhare"><img src="https://avatars.githubusercontent.com/u/30673002?v=4?v=4?s=80" width="80px;" alt="Rishi Khare"/><br /><sub><b>Rishi Khare</b></sub></a><br />✍️</td>
     </tr>
   </tbody>
 </table>

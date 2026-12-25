@@ -4,7 +4,7 @@ subtitle: "Should I believe this number?"
 description: "What the comparisons with published results show, what they do not, and how to check an estimate against your own run."
 ---
 
-An estimate is a best-case bound. It counts operations and bytes exactly and divides them by the rates on the datasheet. It leaves out what a real system adds: the time a server waits to fill a batch, the software overhead of each layer and each step, and scheduling. A latency estimate is therefore a floor when `efficiency` is 1. At the default `efficiency` of 0.5, which is a placeholder, an estimate limited by arithmetic can land on either side of a measurement, and several rows below do. The comparisons on this page show how far the bound sits from published measurements.
+An estimate is an idealized calculation, not a measurement. It combines a simplified count of operations and bytes with the rates on the datasheet, scaled by an assumed compute efficiency. It leaves out what a real system adds: the time a server waits to fill a batch, the software overhead of each layer and each step, and scheduling. A latency estimate is therefore a floor when `efficiency` is 1. At the default `efficiency` of 0.5, which is a placeholder, an estimate limited by arithmetic can land on either side of a measurement. The comparisons on this page show how far each estimate sits from a published measurement.
 
 - **Sizes and operation counts** follow from the shape of the model. The only check of them on this page is the GPT-3 row below, which applies one formula twice.
 - **Times limited by memory** are floors, because the datasheet bandwidth is a ceiling. For decode with one stream, the published times in the second table are well above the floor.
@@ -159,9 +159,13 @@ for _billions, _hidden, _layers, _heads, _tp, _pp, _gpus, _batch, _reference in 
         "inference_flops": None, "training_ops": None, "training_tokens": None})
     _fleet = _a100_cluster.model_copy(update={"count": _gpus // 8})
     _local = _batch // (_gpus // (_tp * _pp))
-    _step = DistributedModel().solve(
+    # The paper recomputes activations, and so does the modeled row. Without it
+    # the largest configuration does not fit in 80 GiB.
+    _megatron = DistributedModel().solve(
         _model, _fleet, batch_size=_batch, tp_size=_tp, pp_size=_pp, seq_len=2048,
-        microbatch_count=_local, overlap_comm=True).step_latency_total.m_as("s")
+        microbatch_count=_local, overlap_comm=True, activation_recomputation=True)
+    assert _megatron.node_profile.feasible, f"GPT {_billions}B does not fit in memory"
+    _step = _megatron.step_latency_total.m_as("s")
     # The paper reports a rate per GPU under its own operation count (Eq. 3,
     # vocabulary 51,200, which includes recomputing activations). Dividing that
     # count by the published rate recovers the published time for one step.
@@ -169,7 +173,7 @@ for _billions, _hidden, _layers, _heads, _tp, _pp, _gpus, _batch, _reference in 
         1 + 2048 / (6 * _hidden) + 51_200 / (16 * _layers * _hidden))
     _megatron_rows.append(_add(
         f"GPT {_billions:g}B training step, {_gpus:,} A100",
-        "default `efficiency`, one sequence per microbatch (assumed)",
+        "default `efficiency`, activations recomputed, `overlap_comm=True`, one sequence per microbatch (assumed)",
         _step, _paper_flops / (_reference * 1e12 * _gpus),
         "s", "megatron", 2))
 
@@ -194,7 +198,7 @@ def _fleet_mtbf(fleet):
 _mtbf_rows = [
     _add("Time between failures, 16,384 H100", "registry component lifetimes",
          _fleet_mtbf(_meta_16k), 54 * 24 / 419, "h", "llama3_t5"),
-    _add("Time between failures, 16,384 A100", "registry component lifetimes",
+    _add("Time between failures, 16,384 A100 (reference is a projection; not independent)", "registry component lifetimes",
          _fleet_mtbf(_a100_cluster.model_copy(update={"count": 16_384 // 8})), 1.8, "h", "kokolis"),
 ]
 
@@ -255,9 +259,9 @@ The rows support these readings.
 - **The default `efficiency` of 0.5 is a placeholder and it is optimistic for ResNet-50 training.** It gives `{python} f"{_over_a100:.1f}"` times the A100 calibration reference and `{python} f"{_over_h100:.1f}"` times the measured H100 rate per GPU on one node.
 - **Modeled throughput keeps rising as streams are added.** The estimate at 100 streams is `{python} f"{_row_streams['error']:+.0f}%"`. The estimate has no term for the limit that a real server reaches.
 - **The queue model does not describe a server that forms batches.** The tail latency row is `{python} f"{_row_tail['error']:+.0f}%"` because the model has no term for the time a request waits while a batch fills. Do not use `TailLatencyModel` alone for a server with dynamic batching.
-- **Distributed training at the default efficiency is too fast in every Megatron-LM row, by `{python} f"{-max(_megatron_errors):.0f}% to {-min(_megatron_errors):.0f}%"` of the step time.** The published step time is the paper's operation count (its Eq. 3) divided by its published rate. The paper recomputes activations and the modeled rows do not, which accounts for part of the gap. The gap narrows as the model grows.
+- **Distributed training at the default efficiency runs from `{python} f"{min(_megatron_errors):+.0f}%"` for the smallest Megatron-LM model to `{python} f"{max(_megatron_errors):+.0f}%"` for the largest.** The published step time is the paper's operation count (its Eq. 3) divided by its published rate. Both sides recompute activations. The modeled count leaves out the attention and embedding terms of Eq. 3, which are about a fifth of the work for the smallest model and about 1% for the largest, so the small rows are too fast. The large rows are too slow because the modeled pipeline wait and tensor-parallel exchanges grow with the number of stages.
 - **The Llama 3 405B row is the one held-out check that passes closely, at `{python} f"{_row_405['error']:+.1f}%"`.** Its settings were chosen on the 16,384-GPU row and then applied to the 8,192-GPU row. Two of those settings are assumptions: `v_stages=8` and `overlap_efficiency=0.85`. The Llama 3 paper says the schedule is interleaved and gives no stage count. With every default left in place (`microbatch_count=1`), the same model gives a rate far below the published one, so set `microbatch_count` whenever `pp_size` is above one.
-- **Fleet time between failures lands within about `{python} f"{max(abs(row['error']) for row in _mtbf_rows):.0f}%"` of two published fleets,** once low and once high. The A100 row is not independent of its reference, because the registry cites Kokolis et al. among the sources of its component lifetimes, and the 1.8 hours in that paper is a projection to 16,384 GPUs.
+- **Fleet time between failures lands within about `{python} f"{max(abs(row['error']) for row in _mtbf_rows):.0f}%"` of one published fleet measurement (H100) and one published projection (A100),** once low and once high. The A100 row is not independent of its reference, because the registry cites Kokolis et al. among the sources of its component lifetimes, and the 1.8 hours in that paper is a projection to 16,384 GPUs.
 
 This page carries no comparison for time to first token, energy, cost, or carbon.
 

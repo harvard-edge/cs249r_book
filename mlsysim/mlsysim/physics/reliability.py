@@ -349,8 +349,10 @@ def calc_failure_probability(mtbf, job_duration):
 
     References
     ----------
-    Derivation: A constant-hazard lifetime survives duration T with probability
-    exp(-T/MTBF); the complement is the probability of at least one failure.
+    NIST/SEMATECH e-Handbook of Statistical Methods, Section 8.1.6.1 Exponential model. Formulas
+    and Plots, CDF and Mean. The exponential CDF is ``F(t) = 1 - exp(-lambda*t)``. Set lambda =
+    1/MTBF for a constant failure rate.
+    https://www.itl.nist.gov/div898/handbook/apr/section1/apr161.htm
 
     Examples
     --------

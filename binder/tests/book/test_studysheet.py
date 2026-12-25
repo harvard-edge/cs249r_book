@@ -1,6 +1,6 @@
 """Chapter study sheets: each sheet's numbers are computed, every \\val is set, and colors come from its book.
 
-Runs without LaTeX. The full build and layout check is books/shared/studysheet/build.py.
+Runs without LaTeX. The full build and layout check is studysheets/build.py.
 """
 from __future__ import annotations
 
@@ -14,8 +14,8 @@ from pathlib import Path
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-BUILD = REPO_ROOT / "books/shared/studysheet/build.py"
-SHEETS = sorted((REPO_ROOT / "books").glob("vol[1-4]/*/*_studysheet.tex"))
+BUILD = REPO_ROOT / "studysheets/build.py"
+SHEETS = sorted((REPO_ROOT / "studysheets").glob("vol[1-4]/*/*_studysheet.tex"))
 
 
 def _load(path: Path, name: str):
@@ -41,12 +41,12 @@ def test_there_is_at_least_one_sheet():
     assert SHEETS
 
 
-@pytest.mark.parametrize("tex", SHEETS, ids=lambda p: str(p.relative_to(REPO_ROOT / "books")))
+@pytest.mark.parametrize("tex", SHEETS, ids=lambda p: str(p.relative_to(REPO_ROOT / "studysheets")))
 def test_sheet_declares_its_own_volume(tex):
     assert build.volume_of(tex) == int(tex.parts[-3].removeprefix("vol"))
 
 
-@pytest.mark.parametrize("tex", SHEETS, ids=lambda p: str(p.relative_to(REPO_ROOT / "books")))
+@pytest.mark.parametrize("tex", SHEETS, ids=lambda p: str(p.relative_to(REPO_ROOT / "studysheets")))
 def test_every_value_is_computed(tex):
     script = tex.with_name(tex.stem + "_numbers.py")
     assert script.exists(), f"{script.name} is missing"
@@ -62,7 +62,7 @@ def test_every_value_is_computed(tex):
     assert not bad, f"values that did not compute: {bad}"
 
 
-@pytest.mark.parametrize("tex", SHEETS, ids=lambda p: str(p.relative_to(REPO_ROOT / "books")))
+@pytest.mark.parametrize("tex", SHEETS, ids=lambda p: str(p.relative_to(REPO_ROOT / "studysheets")))
 def test_no_digits_typed_into_answers(tex):
     """Answers restate computed results, so every number in them must come through \\val."""
     body = _strip_comments(tex.read_text())
@@ -77,7 +77,7 @@ def test_no_digits_typed_into_answers(tex):
     assert not re.findall(r"\d", re.sub(r"\(\w\)", "", text)), f"typed digits in answers: {text.strip()[:200]}"
 
 
-@pytest.mark.parametrize("tex", SHEETS, ids=lambda p: str(p.relative_to(REPO_ROOT / "books")))
+@pytest.mark.parametrize("tex", SHEETS, ids=lambda p: str(p.relative_to(REPO_ROOT / "studysheets")))
 def test_check_yourself_has_three_or_four_questions(tex):
     """studysheet.md: Check yourself holds 3-4 questions (added 2026-11-19 after two sheets grew a fifth)."""
     body = _strip_comments(tex.read_text())
@@ -128,7 +128,7 @@ def test_release_takes_only_a_version_number(text, ok):
 def test_publishing_prints_the_prepared_version_on_every_sheet():
     """The live workflow builds and stages with the version it later tags."""
     wf = (REPO_ROOT / ".github/workflows/studysheets-publish-live.yml").read_text()
-    calls = [line for line in wf.splitlines() if "studysheet/build.py" in line and "--live-volumes" not in line
+    calls = [line for line in wf.splitlines() if "studysheets/build.py" in line and "--live-volumes" not in line
              and not line.lstrip().startswith("#")]
     assert len(calls) == 2 and all('--release "$NEW_RELEASE_ID"' in line for line in calls)
 
