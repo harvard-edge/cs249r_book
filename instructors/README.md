@@ -29,6 +29,10 @@ The Instructor Hub is the instructor-facing companion site for the [Machine Lear
       <td width="15%" align="center"><b>📅 Syllabi</b></td>
       <td><b>One-page syllabi</b> for every course: introductory, scaling, TinyML, Edge AI, Physical AI, and Agentic AI.</td>
     </tr>
+    <tr>
+      <td width="15%" align="center"><b>🧭 Course planner</b></td>
+      <td><b>A week-by-week plan for your own term.</b> Choose the chapters, see what a cut leaves out, and download the syllabus, reading list, schedule, calendar, and links to every slide deck.</td>
+    </tr>
   </tbody>
 </table>
 
@@ -100,6 +104,24 @@ A failure names the file to fix and what it expected. To see one plan the way an
 instructor would, without a browser:
 `node instructors/tools/course_planner_check.js --show --vol vol1 --preset quarter --out /tmp/plan`
 (the options are listed at the top of that file).
+
+### What an instructor gets
+
+An instructor sets the term (weeks, meeting days, minutes per class, and
+optionally the first day and any weeks without lectures), starts from one of the
+syllabus plans, and chooses for each chapter whether it is taught, assigned as
+reading, or skipped. The page then shows how many weeks the choices use, which
+ideas a cut leaves out, and the course week by week. The plan stays in the
+instructor's browser and can be shared as a link. The download is a folder:
+
+| File | What it holds |
+|:---|:---|
+| `syllabus.md` | The plan week by week: classes, readings, goals, materials, and the ideas the plan leaves out |
+| `schedule.csv` | One row per lecture, reading-only chapter, open class, and week without lectures |
+| `reading-list.md` | What students read before and after each class |
+| `calendar.ics` | One all-day event per lecture, when the first day of term is set |
+| `materials.html`, `get-materials.sh`, `get-materials.ps1` | Links to every deck, notes file, and study sheet, and scripts that fetch them into one folder per week |
+| `assistant-brief.md`, `plan.txt` | The plan as a brief for further drafting, and the link that reopens it |
 
 ### What changes by itself, and what needs an edit
 
@@ -182,6 +204,24 @@ writes it (`scheduleCsv`, `syllabusText`, `readingList`, `calendarIcs`,
 rely on, add a case for it under "cases" in `tools/course_planner_check.js`.
 The limits on weeks and minutes are `LIMITS` in both the generator and the
 script; the check fails if they differ.
+
+### Before a change to the planner ships
+
+The checks prove the rules still hold. They do not prove the page still makes
+sense to someone who has never seen it, so a change to what an instructor sees
+or downloads also gets these three looks:
+
+1. **Try it as an instructor would, with a term that is not the default.** Three
+   shapes cover most of what goes wrong: a semester of two classes a week with a
+   break; a quarter of three short classes a week; one long class a week. Set
+   the term, cut a chapter or two, download the folder, and open every file.
+   Hand `syllabus.md` and `reading-list.md` to someone who has not seen the page
+   and ask what they would do with them.
+2. **Look at it on a phone and in dark mode.** Nothing may scroll sideways, and
+   the controls must stay large enough to tap.
+3. **Break the rule you changed, on purpose, and run the check.** If the check
+   still passes, it does not cover the rule yet; add a case until it fails, then
+   undo the break.
 
 ### Known limits
 
