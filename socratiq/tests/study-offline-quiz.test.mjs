@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createQuiz} from '../src_shadow/js/components/quiz/backupQuiz.js';
+import {createQuiz} from '../src/study/js/components/quiz/backupQuiz.js';
 
 test('offline quizzes keep answer choices distinct when nouns overlap fallback terms', () => {
   const random = Math.random;

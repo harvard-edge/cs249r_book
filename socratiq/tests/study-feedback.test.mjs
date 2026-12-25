@@ -5,7 +5,7 @@ import {readFile} from 'node:fs/promises';
 import {chromium} from '@playwright/test';
 
 test('feedback assigns the existing form URL on open without submitting', async () => {
-  const source = await readFile(new URL('../src_shadow/js/components/feedback/openFeedback.js', import.meta.url));
+  const source = await readFile(new URL('../src/study/js/components/feedback/openFeedback.js', import.meta.url));
   const server = createServer((request, response) => {
     if (request.url === '/feedback.js') {
       response.setHeader('Content-Type', 'text/javascript'); response.end(source); return;

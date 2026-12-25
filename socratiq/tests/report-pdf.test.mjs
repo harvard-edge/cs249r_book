@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {inflateSync} from 'node:zlib';
-import {catalog} from '../src_reader/progress/catalog.mjs';
-import {createLedger} from '../src_reader/progress/ledger.mjs';
-import {buildReport} from '../src_reader/progress/reports/model.mjs';
-import {reportPDF} from '../src_shadow/js/reports/reading-pdf.js';
+import {catalog} from '../src/reader/progress/catalog.mjs';
+import {createLedger} from '../src/reader/progress/ledger.mjs';
+import {buildReport} from '../src/reader/progress/reports/model.mjs';
+import {reportPDF} from '../src/study/js/reports/reading-pdf.js';
 
 function fixture(scope, rows) {
   const color = '#1F407A';
