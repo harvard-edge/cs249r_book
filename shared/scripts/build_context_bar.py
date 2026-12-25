@@ -1,91 +1,231 @@
 #!/usr/bin/env python3
-"""Write the context bar's HTML into every site from shared/config/context-bar.yml.
+"""Write the context bar into every site from shared/config/context-bar.yml.
 
-The bar is the one line under the navbar. Its markup is the same shape on every
-site, so it is generated: each target file keeps one line that starts with
-`<span class="mls-ctx">`, and this script replaces that line. Everything else in
-the target file (Quarto announcement options, comments, the TypeScript around
-it) is left alone.
+The bar is the one line under the navbar. Three kinds of target:
 
-    python3 shared/scripts/build_context_bar.py           rewrite stale bars
+  *.yml   A Quarto announcement config. All of them are the same apart from
+          the bar's HTML, so the whole file is generated.
+  *.ts    StaffML's announcement.ts. Only the one line holding the bar's HTML
+          (a template literal) is replaced; the TypeScript around it is kept.
+  *.json  The chapter companions list. Each entry names a site by `key`; its
+          label and address are filled in from this file's groups.
+
+Everything is validated before anything is written, so a bad entry never
+leaves some targets updated and others not.
+
+    python3 shared/scripts/build_context_bar.py           rewrite stale targets
     python3 shared/scripts/build_context_bar.py --check   exit 1 if any is stale
 """
 from __future__ import annotations
 
 import html
+import json
 import re
+import subprocess
 import sys
 from pathlib import Path
 
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
-CONFIG = ROOT / "shared/config/context-bar.yml"
-# The bar's line inside a target file: optional indentation, an optional
-# backtick (TypeScript template literal), the markup, and whatever closes it.
-LINE = re.compile(r'^(?P<lead>[ \t]*`?)<span class="mls-ctx">.*?</span></span>(?P<tail>`?,?)[ \t]*$', re.M)
+CONFIG_PATH = "shared/config/context-bar.yml"
+MARKER = '<span class="mls-ctx">'
+# In a .ts target the bar is one whole line: indentation, a backtick, the
+# markup, a backtick, a comma. Nothing else may share the line.
+TS_LINE = re.compile(r'^(?P<lead>[ \t]*)`<span class="mls-ctx">(?:[^`\\\n]|\\.)*`,[ \t]*$', re.M)
+PATH_OK = re.compile(r"^/[a-z0-9][a-z0-9/_-]*/$")
+# Tracked file types that could carry a hand-written bar.
+SCAN_SUFFIXES = (".yml", ".yaml", ".ts", ".tsx", ".qmd", ".html", ".md")
+
+YML_TEMPLATE = """\
+# =============================================================================
+# CONTEXT BAR: the one line under the navbar. GENERATED, do not edit.
+# =============================================================================
+# Written by shared/scripts/build_context_bar.py from
+# shared/config/context-bar.yml. To change this site's name, description, or
+# sibling list, edit that file and run the script; a pre-commit check fails if
+# this file is out of step. Layout and colors: shared/styles/_context-bar-core.scss.
+# It is navigation, not news, so it carries no icon and cannot be dismissed.
+# =============================================================================
+
+website:
+  announcement:
+    dismissable: false
+    type: primary
+    position: below-navbar
+    content: |
+      {markup}
+"""
 
 
-def esc(text: str) -> str:
-    return html.escape(text, quote=False)
+class ConfigError(Exception):
+    pass
 
 
-def link(item: dict, base: str, current: bool) -> str:
-    text = esc(item["text"])
-    href = f'{base}{item["path"]}'
+def text(value: object, where: str) -> str:
+    """A display string from the config: one line, no control characters."""
+    if not isinstance(value, str) or not value.strip():
+        raise ConfigError(f"{where}: expected a non-empty string")
+    if any(ord(ch) < 32 for ch in value):
+        raise ConfigError(f"{where}: line breaks and control characters are not allowed")
+    return html.escape(value, quote=True)
+
+
+def links_by_key(config: dict) -> dict:
+    found = {}
+    for name, group in config["groups"].items():
+        for item in group["links"]:
+            key = item["key"]
+            if key in found:
+                raise ConfigError(f'groups.{name}: key "{key}" is used twice')
+            if not PATH_OK.match(item["path"]):
+                raise ConfigError(f'groups.{name}.{key}: path "{item["path"]}" must look like /name/')
+            found[key] = item
+    return found
+
+
+def link(item: dict, base: str, current: bool, where: str) -> str:
+    label = text(item["text"], f"{where}.text")
+    href = html.escape(f'{base}{item["path"]}', quote=True)
     unreleased = item.get("unreleased", False)
     if current and unreleased:
         # An unreleased site names itself without linking to an address that
         # does not resolve on the live host, and is never hidden on its own page.
-        return f'<span class="mls-ctx-link is-current no-external" aria-current="true">{text}</span>'
+        return f'<span class="mls-ctx-link is-current no-external" aria-current="true">{label}</span>'
     if current:
-        return f'<a class="mls-ctx-link is-current no-external" aria-current="true" href="{href}">{text}</a>'
-    anchor = f'<a class="mls-ctx-link no-external" href="{href}">{text}</a>'
+        return f'<a class="mls-ctx-link is-current no-external" aria-current="true" href="{href}">{label}</a>'
+    anchor = f'<a class="mls-ctx-link no-external" href="{href}">{label}</a>'
     return f'<span class="mls-unreleased">{anchor}</span>' if unreleased else anchor
 
 
-def bar(site: dict, groups: dict, base: str) -> str:
-    group = groups[site["group"]]
+def bar(site: dict, config: dict) -> str:
+    where = site["file"]
+    if site["group"] not in config["groups"]:
+        raise ConfigError(f'{where}: unknown group "{site["group"]}"')
+    group = config["groups"][site["group"]]
     current = site.get("current")
     keys = [item["key"] for item in group["links"]]
     if current is not None and current not in keys:
-        raise SystemExit(f'{site["file"]}: current "{current}" is not in group "{site["group"]}" ({", ".join(keys)})')
+        raise ConfigError(f'{where}: current "{current}" is not in group "{site["group"]}" ({", ".join(keys)})')
     here = ""
     if site.get("word"):
-        here += f'<span class="mls-ctx-group">{esc(site["word"])}</span> '
-    here += f'<strong>{esc(site["name"])}</strong> <span class="mls-ctx-blurb">{esc(site["blurb"])}</span>'
+        here += f'<span class="mls-ctx-group">{text(site["word"], where + ".word")}</span> '
+    here += f'<strong>{text(site["name"], where + ".name")}</strong> '
+    here += f'<span class="mls-ctx-blurb">{text(site["blurb"], where + ".blurb")}</span>'
     if site.get("status"):
-        here += f' <span class="mls-ctx-status">{esc(site["status"])}</span>'
-    links = "".join(link(item, base, item["key"] == current) for item in group["links"])
-    return (
-        f'<span class="mls-ctx"><span class="mls-ctx-here">{here}</span>'
-        f'<span class="mls-ctx-next" role="navigation" aria-label="{esc(group["label"])}">{links}</span></span>'
+        here += f' <span class="mls-ctx-status">{text(site["status"], where + ".status")}</span>'
+    links = "".join(
+        link(item, config["base"], item["key"] == current, f'groups.{site["group"]}.{item["key"]}')
+        for item in group["links"]
     )
+    label = text(group["label"], f'groups.{site["group"]}.label')
+    return (
+        f'{MARKER}<span class="mls-ctx-here">{here}</span>'
+        f'<span class="mls-ctx-next" role="navigation" aria-label="{label}">{links}</span></span>'
+    )
+
+
+def render_ts(current: str, markup: str, where: str) -> str:
+    if current.count(MARKER) != 1 or len(TS_LINE.findall(current)) != 1:
+        raise ConfigError(
+            f"{where}: expected exactly one line of the form `{MARKER}...`, "
+            f"found {current.count(MARKER)} bar(s) and {len(TS_LINE.findall(current))} such line(s)"
+        )
+    # Inside a template literal a backslash, a backtick, and ${ are syntax.
+    literal = markup.replace("\\", "\\\\").replace("`", "\\`").replace("${", "\\${")
+    return TS_LINE.sub(lambda m: f'{m.group("lead")}`{literal}`,', current)
+
+
+def render_companions(current: str, config: dict, where: str) -> str:
+    links = links_by_key(config)
+    data = json.loads(current)
+    for volume, entries in data.items():
+        if volume.startswith("_"):
+            continue
+        for entry in entries:
+            key = entry.get("key")
+            if key not in links:
+                raise ConfigError(f'{where}: {volume} entry needs a "key" from {CONFIG_PATH} (got {key!r})')
+            entry["label"] = links[key]["text"]
+            entry["url"] = f'{config["base"]}{links[key]["path"]}'
+    return json.dumps(data, indent=2, ensure_ascii=False) + "\n"
+
+
+def tracked_files_with_a_bar() -> set[str]:
+    listed = subprocess.run(["git", "ls-files"], cwd=ROOT, capture_output=True, text=True, check=True).stdout.split("\n")
+    found = set()
+    for name in listed:
+        if not name.endswith(SCAN_SUFFIXES):
+            continue
+        path = ROOT / name
+        try:
+            if path.is_file() and MARKER in path.read_text(encoding="utf-8", errors="ignore"):
+                found.add(name)
+        except OSError:
+            continue
+    return found
+
+
+def plan(config: dict) -> dict[str, str]:
+    """Every target's path and the content it should have."""
+    wanted: dict[str, str] = {}
+    declared = [site["file"] for site in config["sites"]]
+    repeats = sorted({name for name in declared if declared.count(name) > 1})
+    if repeats:
+        raise ConfigError(f'sites: listed more than once: {", ".join(repeats)}')
+    links_by_key(config)
+    for site in config["sites"]:
+        name = site["file"]
+        path = ROOT / name
+        markup = bar(site, config)
+        if name.endswith(".yml"):
+            wanted[name] = YML_TEMPLATE.format(markup=markup)
+        elif name.endswith(".ts"):
+            if not path.is_file():
+                raise ConfigError(f"{name}: file not found")
+            wanted[name] = render_ts(path.read_text(encoding="utf-8"), markup, name)
+        else:
+            raise ConfigError(f"{name}: only .yml and .ts targets are supported")
+    stray = tracked_files_with_a_bar() - set(declared)
+    if stray:
+        raise ConfigError(
+            "these files carry a context bar but are not listed under sites in "
+            f'{CONFIG_PATH}: {", ".join(sorted(stray))}'
+        )
+    companions = config.get("companions")
+    if companions:
+        path = ROOT / companions
+        if not path.is_file():
+            raise ConfigError(f"{companions}: file not found")
+        wanted[companions] = render_companions(path.read_text(encoding="utf-8"), config, companions)
+    return wanted
 
 
 def main() -> int:
     check = "--check" in sys.argv[1:]
-    config = yaml.safe_load(CONFIG.read_text(encoding="utf-8"))
+    try:
+        config = yaml.safe_load((ROOT / CONFIG_PATH).read_text(encoding="utf-8"))
+        wanted = plan(config)
+    except (ConfigError, KeyError, TypeError, yaml.YAMLError, json.JSONDecodeError) as error:
+        print(f"Context bar: {error}", file=sys.stderr)
+        return 2
     stale = []
-    for site in config["sites"]:
-        path = ROOT / site["file"]
-        text = path.read_text(encoding="utf-8")
-        found = LINE.findall(text)
-        if len(found) != 1:
-            raise SystemExit(f'{site["file"]}: expected one line starting with <span class="mls-ctx">, found {len(found)}')
-        markup = bar(site, config["groups"], config["base"])
-        updated = LINE.sub(lambda m: f'{m.group("lead")}{markup}{m.group("tail")}', text)
-        if updated != text:
-            stale.append(site["file"])
-            if not check:
-                path.write_text(updated, encoding="utf-8")
-    if check and stale:
-        print("Context bar out of step with shared/config/context-bar.yml in:")
+    for name, content in wanted.items():
+        path = ROOT / name
+        if not path.is_file() or path.read_text(encoding="utf-8") != content:
+            stale.append(name)
+    if not stale:
+        print(f"All {len(wanted)} context bar targets up to date.")
+        return 0
+    if check:
+        print(f"Out of step with {CONFIG_PATH}:")
         for name in stale:
             print(f"  {name}")
         print("Run: python3 shared/scripts/build_context_bar.py")
         return 1
-    print(f'{"Stale" if check else "Rewrote"}: {len(stale)} of {len(config["sites"])} context bars' if stale else f'All {len(config["sites"])} context bars up to date.')
+    for name in stale:
+        (ROOT / name).write_text(wanted[name], encoding="utf-8")
+    print(f"Rewrote {len(stale)} of {len(wanted)} context bar targets.")
     return 0
 
 
