@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {DAY_MS, isCalendarDate, localMidnightUTC} from '../src_shared/calendar.mjs';
-import {activityChanged, otherActivityChanged, backupVolume, ledgerKey, resumeKey, awardsKey, completionsKey} from '../src_reader/progress/storage-keys.mjs';
+import {DAY_MS, isCalendarDate, localMidnightUTC} from '../src/shared/calendar.mjs';
+import {activityChanged, otherActivityChanged, backupVolume, ledgerKey, resumeKey, awardsKey, completionsKey} from '../src/reader/progress/storage-keys.mjs';
 
 test('calendar labels reject rollover and retain local days across month boundaries', () => {
   for (const invalid of ['2026-02-29', '2028-04-31', '0000-01-01', null, 20260301]) {

@@ -41,7 +41,7 @@ test('component packaging is deterministic and detects incomplete or mixed relea
 test('the documented example preserves marks and loads packaged Study tools on demand', {timeout: 60000}, async t => {
   const output = await workspace(t);
   const release = await packageComponent({output});
-  const docs = await readFile(new URL('../docs/embedding.md', import.meta.url), 'utf8');
+  const docs = await readFile(new URL('../README.md', import.meta.url), 'utf8');
   const html = docs.match(/```html\n([\s\S]+?)\n```/)[1];
   const browser = await chromium.launch();
   t.after(() => browser.close());

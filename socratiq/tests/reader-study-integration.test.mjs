@@ -37,32 +37,37 @@ async function fixture(run) {
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const origin = `http://127.0.0.1:${server.address().port}`;
-  const browser = await chromium.launch({headless: true});
-  const page = await browser.newPage();
-  if (Number(process.env.SOCRATIQ_TEST_CPU_RATE) > 1) {
-    const session = await page.context().newCDPSession(page);
-    await session.send('Emulation.setCPUThrottlingRate', {rate: Number(process.env.SOCRATIQ_TEST_CPU_RATE)});
+  let browser;
+  try {
+    browser = await chromium.launch({headless: true});
+    const page = await browser.newPage();
+    if (Number(process.env.SOCRATIQ_TEST_CPU_RATE) > 1) {
+      const session = await page.context().newCDPSession(page);
+      await session.send('Emulation.setCPUThrottlingRate', {rate: Number(process.env.SOCRATIQ_TEST_CPU_RATE)});
+    }
+    // These integration flows exercise a returning learner's study workspace;
+    // first-use tour behavior has its own focused browser coverage.
+    await page.addInitScript(expectedOrigin => {
+      // Init scripts also run in guide embeds. Only initialize this fixture's
+      // book origin; sandboxed and external frames must keep their own state.
+      if (location.origin !== expectedOrigin) return;
+      try {localStorage.setItem('socratiq_reader_tour_v1', 'true');}
+      catch { /* Let the returning-flow assertions fail if its store is blocked. */ }
+    }, origin);
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await page.route('**/*', route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
+    try { await run({page, requests, origin, errors}); }
+    catch (error) {
+      await mkdir(receipts, {recursive: true});
+      await page.screenshot({path: new URL(`failure-${Date.now()}.png`, receipts).pathname, fullPage: true, timeout: 5000}).catch(() => {});
+      console.error('Browser errors:', errors);
+      throw error;
+    }
+  } finally {
+    await browser?.close();
+    await new Promise(resolve => server.close(resolve));
   }
-  // These integration flows exercise a returning learner's study workspace;
-  // first-use tour behavior has its own focused browser coverage.
-  await page.addInitScript(expectedOrigin => {
-    // Init scripts also run in guide embeds. Only initialize this fixture's
-    // book origin; sandboxed and external frames must keep their own state.
-    if (location.origin !== expectedOrigin) return;
-    try {localStorage.setItem('socratiq_reader_tour_v1', 'true');}
-    catch { /* Let the returning-flow assertions fail if its store is blocked. */ }
-  }, origin);
-  const errors = [];
-  page.on('pageerror', error => errors.push(error.message));
-  await page.route('**/*', route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
-  try { await run({page, requests, origin, errors}); }
-  catch (error) {
-    await mkdir(receipts, {recursive: true});
-    await page.screenshot({path: new URL(`failure-${Date.now()}.png`, receipts).pathname, fullPage: true, timeout: 5000}).catch(() => {});
-    console.error('Browser errors:', errors);
-    throw error;
-  }
-  finally { await browser.close(); await new Promise(resolve => server.close(resolve)); }
 }
 
 test('built study workspace loads lazily once beside the reader, preserves a deck, and returns focus', {timeout: 90000}, async () => {

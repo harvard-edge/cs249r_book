@@ -16,17 +16,17 @@ const headers = {
 
 export default defineConfig({
   define: {'import.meta.env.SOCRATIQ_STUDY_VERSION': JSON.stringify(version)},
-  root: resolve(root, 'src_shadow'),
-  optimizeDeps: {entries: [resolve(root, 'src_shadow/js/index.js')]},
+  root: resolve(root, 'src/study'),
+  optimizeDeps: {entries: [resolve(root, 'src/study/js/index.js')]},
   server: {
     host: '127.0.0.1',
     port: 4175,
     open: process.stdout.isTTY && process.env.BROWSER !== 'none'
       ? fixture + '/index.html' : false,
     headers,
-    fs: {allow: ['src_shadow', 'src_shared', 'node_modules'].map(dir => resolve(root, dir))},
+    fs: {allow: ['src/study', 'src/shared', 'node_modules'].map(dir => resolve(root, dir))},
   },
-  resolve: {alias: {'@': resolve(root, 'src_shadow')}},
+  resolve: {alias: {'@': resolve(root, 'src/study')}},
   css: {
     modules: {generateScopedName: '[name]__[local]___[hash:base64:5]'},
     postcss: {plugins: [tailwindcss(resolve(root, 'tailwind.config.cjs'))]},
@@ -44,7 +44,7 @@ export default defineConfig({
         try {
           const source = await readFile(fixtureFile, 'utf8');
           const html = await server.transformIndexHtml(path,
-            source.replace('../../src_shadow/js/index.js', '/js/index.js'));
+            source.replace('../../src/study/js/index.js', '/js/index.js'));
           res.writeHead(200, {...headers, 'Content-Type': 'text/html; charset=utf-8'});
           res.end(html);
         } catch (error) {

@@ -26,7 +26,7 @@
 -- validates every question, and a malformed one stops the build: the worst
 -- outcomes here are a wrong key or an answer shown beside its question.
 --
--- SocratiQ (socratiq/src_reader/progress/checkpoints.js) reads this markup and
+-- SocratiQ (socratiq/src/reader/progress/checkpoints.js) reads this markup and
 -- recognizes a question by its text and choices, so both must stay stable.
 
 local TYPES = { mcq = true, tf = true, fill = true, short = true, order = true }

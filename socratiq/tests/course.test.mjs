@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {catalog, volumes} from '../src_reader/progress/catalog.mjs';
-import {encodeCourse, legacyCourse, parseCourse, maxPlanBytes} from '../src_reader/progress/reports/course.mjs';
+import {catalog, volumes} from '../src/reader/progress/catalog.mjs';
+import {encodeCourse, legacyCourse, parseCourse, maxPlanBytes} from '../src/reader/progress/reports/course.mjs';
 
 test('plans round trip calendar days and catalog order without unrelated data', () => {
   for (const volume of volumes.keys()) {

@@ -11,7 +11,7 @@ import tailwindcss from 'tailwindcss';
 test('embedded context button and keyboard mentions select context before sending', {timeout: 60000}, async () => {
   const packageInfo = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
   const server = await createServer({
-    root: fileURLToPath(new URL('../src_shadow', import.meta.url)), configFile: false,
+    root: fileURLToPath(new URL('../src/study', import.meta.url)), configFile: false,
     cacheDir: await mkdtemp(join(tmpdir(), 'socratiq-context-test-')),
     server: {host: '127.0.0.1', port: 0, strictPort: true},
     optimizeDeps: {noDiscovery: true, include: Object.keys(packageInfo.dependencies)},
@@ -20,18 +20,18 @@ test('embedded context button and keyboard mentions select context before sendin
       server.middlewares.use(async (request, response, next) => {
         if (request.url === '/qa/reader-context.js') {
           response.setHeader('Content-Type', 'text/javascript; charset=utf-8');
-          response.end(await readFile(new URL('../src_reader/context.js', import.meta.url), 'utf8'));
+          response.end(await readFile(new URL('../src/reader/context.js', import.meta.url), 'utf8'));
           return;
         }
-        if (['/src_shared/volume.mjs', '/src_shared/figure-parameters.mjs'].includes(request.url)) {
+        if (['/shared/volume.mjs', '/shared/figure-parameters.mjs'].includes(request.url)) {
           response.setHeader('Content-Type', 'text/javascript; charset=utf-8');
-          response.end(await readFile(new URL('..' + request.url, import.meta.url), 'utf8'));
+          response.end(await readFile(new URL('../src' + request.url, import.meta.url), 'utf8'));
           return;
         }
         if (request.url === '/qa/macros.js') {
           // context.js imports ./macros.js relative to its served URL.
           response.setHeader('Content-Type', 'text/javascript; charset=utf-8');
-          response.end(await readFile(new URL('../src_reader/macros.js', import.meta.url), 'utf8'));
+          response.end(await readFile(new URL('../src/reader/macros.js', import.meta.url), 'utf8'));
           return;
         }
         if (request.url.split('?')[0] !== '/qa/chapter/') return next();
@@ -247,6 +247,6 @@ test('embedded context button and keyboard mentions select context before sendin
 });
 
 test('Focused Reader .reader-learning includes Map to taxonomy button (data-learning="taxonomy")', async () => {
-  const markup = await readFile(new URL('../src_reader/markup.js', import.meta.url), 'utf8');
+  const markup = await readFile(new URL('../src/reader/markup.js', import.meta.url), 'utf8');
   assert.match(markup, /data-learning="taxonomy">\s*Map to taxonomy\s*<\/button>/);
 });

@@ -1,7 +1,7 @@
 import {test, expect} from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
-import {catalog, volumes} from '../src_reader/progress/catalog.mjs';
-import {encodeCourse} from '../src_reader/progress/reports/course.mjs';
+import {catalog, volumes} from '../src/reader/progress/catalog.mjs';
+import {encodeCourse} from '../src/reader/progress/reports/course.mjs';
 
 const serving = '/vol1/13_model_serving/13_model_serving.html';
 const chapters = catalog('vol1');
