@@ -89,8 +89,12 @@ def required_bib_fields() -> dict[str, tuple[str, ...]]:
     }
 
 
-FORBIDDEN_FIELDS: set[str] = forbidden_fields()
-JOURNAL_ABBREV_PATTERNS: list[tuple[str, str]] = journal_abbrev_patterns()
+def __getattr__(name: str):
+    if name == "FORBIDDEN_FIELDS":
+        return forbidden_fields()
+    if name == "JOURNAL_ABBREV_PATTERNS":
+        return journal_abbrev_patterns()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 @dataclass

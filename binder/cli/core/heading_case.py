@@ -147,14 +147,21 @@ def _load_rules(
     )
 
 
-(
-    ACRONYMS,
-    COMPOUND_NAMES,
-    DAM_AXES,
-    SKIP_HEADINGS,
-    SKIP_CALLOUT_TITLES,
-    SKIP_TITLES,
-) = _load_rules()
+_LAZY_RULE_INDEX = {
+    "ACRONYMS": 0,
+    "COMPOUND_NAMES": 1,
+    "DAM_AXES": 2,
+    "SKIP_HEADINGS": 3,
+    "SKIP_CALLOUT_TITLES": 4,
+    "SKIP_TITLES": 5,
+}
+
+
+def __getattr__(name: str):
+    idx = _LAZY_RULE_INDEX.get(name)
+    if idx is not None:
+        return _load_rules()[idx]
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 # ─── Regexes (total tokenizer: never drops any character) ────────────────────

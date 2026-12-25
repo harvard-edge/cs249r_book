@@ -21,9 +21,6 @@ from binder.cli.core.bib_parser import (
 from binder.cli.core.rule_files import rule_data
 from binder.topics.bib.entries import field
 
-REQUIRED_FIELDS = required_bib_fields()
-CANONICAL_PUBLISHERS = set(rule_data("bib_terms.yaml").get("canonical_publishers") or [])
-
 _INITIALS = re.compile(r",\s+[A-Z]\.(?:\s+[A-Z]\.)*(?:\s+and\b|$|\s*,)")
 _DEFAULT_SMALL_WORDS = (
     "The", "And", "Or", "For", "Of", "In", "On", "At", "To", "As", "By", "From",
@@ -33,7 +30,15 @@ _DEFAULT_SMALL_WORDS = (
 
 def _canonical_publishers() -> frozenset[str]:
     raw = rule_data("bib_terms.yaml").get("canonical_publishers")
-    return frozenset(str(x) for x in raw) if isinstance(raw, list) and raw else frozenset(CANONICAL_PUBLISHERS)
+    return frozenset(str(x) for x in raw) if isinstance(raw, list) and raw else frozenset()
+
+
+def __getattr__(name: str):
+    if name == "REQUIRED_FIELDS":
+        return required_bib_fields()
+    if name == "CANONICAL_PUBLISHERS":
+        return set(_canonical_publishers())
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def _preprint_pattern() -> re.Pattern[str]:

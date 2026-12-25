@@ -27,12 +27,19 @@ from typing import Any, Iterable, Mapping, Optional, Sequence
 
 from binder.cli.commands._validation_targets import is_chapter_qmd, staged_deletions
 from binder.cli.core.callout_blocks import BLOCKS_FILE
-from binder.cli.core.project_config import DEFAULT_RULE_FILES, resolve_volume_names
+from binder.cli.core.project_config import (
+    DEFAULT_RULE_FILES,
+    DEFAULT_VOLUME_NAMES,
+    resolve_volume_names,
+)
 from binder.cli.core.qmd import GENERATED_DIRS, iter_qmd_files
 from binder.topics.check import Check as TopicCheck
 from binder.topics.registry import CHECKS as TOPIC_CHECKS
 
-VOLUME_NAMES: tuple[str, ...] = tuple(resolve_volume_names())
+try:
+    VOLUME_NAMES: tuple[str, ...] = tuple(resolve_volume_names())
+except Exception:
+    VOLUME_NAMES = tuple(DEFAULT_VOLUME_NAMES)
 _VOLUME_SET = frozenset(VOLUME_NAMES)
 _RASTER_EXTS = frozenset({".png", ".jpg", ".jpeg", ".gif", ".webp"})
 _DATASET_EXTS = frozenset({".csv", ".tsv", ".parquet", ".feather", ".npy", ".npz", ".pkl", ".xlsx"})

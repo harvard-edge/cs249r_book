@@ -29,6 +29,10 @@ _INLINE_MATH_DOC_RE = re.compile(
     r"(?<!\\)(?<!\$)\$(?!\$)(?:(?!\n[ \t]*\n)(?:[^$\\]|\\.))+?(?<!\\)\$(?!\$)",
     re.DOTALL,
 )
+_NESTED_LATEX_CMD_RE = re.compile(
+    r"\\[A-Za-z]+\{(?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*\}",
+    re.DOTALL,
+)
 _BRACE_ATTR_BLOCK_RE = re.compile(
     rf"\{{(?:\s*(?:[#.]|[A-Za-z_][\w-]*=))(?:[^{{}}\"'\\]|\\.|{_QUOTED_ATTR_STR})*\}}"
 )
@@ -68,7 +72,7 @@ _ATTR_MASK = (
     re.compile(r"\]\([^)]*\)"),
     re.compile(r"<[A-Za-z][A-Za-z0-9+.-]*://[^>]+>|\b[A-Za-z][A-Za-z0-9+.-]*://\S+"),
     re.compile(r"(?<![\w:])/(?:[\w.-]+/)+[\w.-]*"),
-    re.compile(r"\\(?:ref|index)\{[^}]*\}"),
+    _NESTED_LATEX_CMD_RE,
     re.compile(r"@[\w:.\-/]+"),
 )
 
@@ -183,6 +187,7 @@ def _mask_multiline_protected(
         _CODE_SPAN_RE,
         _DISPLAY_MATH_DOC_RE,
         _INLINE_MATH_DOC_RE,
+        _NESTED_LATEX_CMD_RE,
     )
     return doc.split("\n")
 

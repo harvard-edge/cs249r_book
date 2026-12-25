@@ -483,6 +483,7 @@ def test_round2_review_regressions_scripts_headline_numbers_prefixes_and_schema(
         "---\ntitle: Demo\n---\n\n"
         "The `<script>` tag, ``gpu`` span, `title=\"gpu\"` literal, and `multi\ngpu` span load code.\n\n"
         "$$\n\\gpu + gpu = 1\n$$\n\n"
+        "Index cross-ref\\index{gpu|see{GPU}} in pytorch prose.\n\n"
         "- list item\n\n"
         "        gpu = 1\n\n"
         '::: {#fig-multi\n  fig-cap="A\n  gpu plot"}\nBody.\n:::\n\n'
@@ -495,6 +496,7 @@ def test_round2_review_regressions_scripts_headline_numbers_prefixes_and_schema(
     assert '`title="gpu"`' in fixed_multi
     assert "`multi\ngpu`" in fixed_multi
     assert "\\gpu + gpu = 1" in fixed_multi
+    assert "Index cross-ref\\index{gpu|see{GPU}} in PyTorch prose." in fixed_multi
     assert "        gpu = 1" in fixed_multi
     assert "  gpu plot\"}" in fixed_multi
     assert '![A PyTorch diagram](img.svg){fig-cap="Use {x} gpu."}' in fixed_multi
@@ -605,3 +607,23 @@ def test_round2_review_regressions_scripts_headline_numbers_prefixes_and_schema(
     )
     faults_unhashable = [f.message for _, f in project_file.faults(tmp_path.resolve())]
     assert any("unhashable YAML key" in m for m in faults_unhashable)
+
+    # Importing the full topic registry parses zero rule YAML files at import time
+    import subprocess
+    import sys
+
+    proc = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import binder.topics.registry, binder.cli.commands.validate; "
+            "from binder.cli.core.rule_files import rule_data; "
+            "assert rule_data.cache_info().currsize == 0, rule_data.cache_info()",
+        ],
+        cwd=REPO_ROOT,
+        env={**__import__("os").environ, "PYTHONPATH": str(REPO_ROOT)},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
