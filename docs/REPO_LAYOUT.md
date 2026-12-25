@@ -20,11 +20,12 @@ taxonomy/         ML Systems concept taxonomy: LinkML schema, ./taxonomy/taxonom
 
 tinytorch/        TinyTorch build-your-own-framework course, site, and tito CLI
 mlsysim/          MLSys·im analytical modeling library, docs site, paper, tutorial
-mlperf-edu/       MLPerf EDU laptop-scale benchmark suite and site
-labs/             Marimo co-labs (the mlsysbook_labs package), the labs site, and the pinned wheels Pyodide installs
+mlperf-edu/       MLPerf EDU laptop-scale benchmark suite (early-stage; CI paused)
+labs/             Marimo co-labs (the mlsysbook_labs package), pinned Pyodide wheels, and Vol IV studio labs (paused on live site)
 kits/             hardware kit labs (Arduino, Seeed, Raspberry Pi) and site
 courses/          course tracks and syllabi built around the textbook volumes
 slides/           Beamer lecture decks, one per chapter, and the slides portal
+studysheets/      double-sided chapter study sheets (vol1–vol4), LaTeX class, and builder
 instructors/      The Blueprint, the instructor site
 staffml/          StaffML interview-prep product
   app/              Next.js web app
@@ -33,15 +34,15 @@ staffml/          StaffML interview-prep product
   vault-worker/     Cloudflare Worker serving the vault API
   vault-types/      shared TypeScript types
   paper/            StaffML paper
-site/             mlsysbook.ai landing site: home, about, community, newsletter
+site/             mlsysbook.ai landing site: home, about, community, newsletter, studysheets, explore, games
 socratiq/         SocratiQ AI learning widget
 
-shared/           assets several sites use: brand styles, navbar and footer config,
-                  redirects, cross-site scripts, the release pill
-docs/             repository-level docs: this file, CI variables, versioning, mobile QA
+shared/           cross-site assets shared by multiple subsites: brand styles, volume-themes.yml,
+                  navbar and footer config, redirects, scripts, release pill (mirrored via shared/scripts/sync-mirrors.sh)
+docs/             repository-level docs: this file, CI variables, versioning, concept maps, media hosting, mobile QA
 scripts/          standalone utilities outside the binder CLI (versioning, CI/container infra cleanup, release smoke tests)
 README/           translated READMEs
-.github/          workflows, workflow scripts, CODEOWNERS, issue templates, the dev landing page
+.github/          workflows (.yml only), workflow helper scripts (.github/scripts/, including contributors/), CODEOWNERS, issue templates, dev landing page
 ```
 
 Root files cover the repository as a whole: `README.md`, `CONTRIBUTING.md`,
@@ -55,12 +56,13 @@ books/
   vol1/ … vol4/       one directory per volume and one subdirectory per chapter
                       (vol1/01_introduction/01_introduction.qmd), plus parts/;
                       volN/index.qmd is the volume's website homepage
-  shared/             material more than one volume uses
+  shared/             material shared across books/vol1–vol4 (distinct from root shared/, which serves all subsites)
     frontmatter/  backmatter/  _includes/  assets/  tex/  filters/
-    scripts/  publish/  calc/  media/  studysheet/
+    scripts/  publish/  calc/  media/
   config/             _quarto-{html,pdf,epub}-vol{1..4}.yml, binder/, taxonomy-scope.yml, and shared YAML fragments
   _step-through-figures/  lessons and review records for the website's step-through figures
   _extensions/        Quarto extensions (they must sit at the project root)
+  DATA_PROVENANCE.md  provenance rules for chapter datasets (books/datapackage.json)
   references.bib      volume bibliography (canonical master lives in bibs/references.bib)
   _build/             render output; gitignored and disposable
 ```
@@ -73,8 +75,8 @@ volN/
   studysheets.qmd     web page listing every chapter's study sheet
   frontmatter/        about, author note, acknowledgements, AI use, dedication, notation
   parts/              one *_principles.qmd per part, plus summaries.yml
-  NN_chapter/         NN_chapter.qmd, chapter_concepts.yml, chapter_studysheet.tex,
-                      chapter_studysheet_numbers.py, images/; data/ and chapter_pins.yml if needed
+  NN_chapter/         NN_chapter.qmd, chapter_concepts.yml, images/;
+                      data/ and chapter_pins.yml if needed
   backmatter/         appendix/ (one page per topic, with its images/ and data/), glossary/, references.qmd
   covers/  styles/  tex/
 ```
@@ -87,14 +89,32 @@ build and generates `books/index.qmd` from the volume's entry point
 (`books/volN/index.qmd`; for Volume IV PDF/EPUB, `books/vol4/frontmatter/about.qmd`). Both copies are gitignored, and the first line of
 `_quarto.yml` names the file it came from.
 
+## studysheets/
+
+```
+studysheets/
+  studysheet.cls      shared two-page LuaLaTeX class across Volumes I–IV
+  build.py            builder, layout gate, URL manifest writer, and release stager
+  vol1/ … vol4/       NN_chapter/<stem>_studysheet.tex and <stem>_studysheet_numbers.py
+  _build/             built PDFs and release staging; gitignored and disposable
+```
+
+Study sheets mirror `slides/vol{1..4}/<NN_chapter>/` at the top level while
+sharing canonical chapter order (`books/config/_quarto-pdf-volN.yml`), notation
+macros (`books/shared/_includes/_macros.tex`), and volume theme accents
+(`shared/config/volume-themes.yml`) with `books/` and `slides/`.
+`binder/tests/repo/test_cross_surface_consistency.py` enforces parity across all
+three.
+
 ## binder/
 
 ```
 binder/
   binder              CLI entry point; run ./binder/binder from the repository root
-  cli/                commands/, checks/ (all native check modules), core/, layout/, data/
+  cli/                commands/, core/, layout/, data/
+  topics/             all 18 native check and formatter topic groups
   tools/              audit/, scripts/, figures/, dependencies/, notation/
-  tests/              toolchain tests
+  tests/              toolchain and cross-repository contract tests
   docker/             Linux and Windows build containers
   docs/               toolchain documentation (HTML mobile QA lives in docs/MOBILE_QA.md)
   vscode-ext/         VS Code / Cursor extension wrapping Binder commands
@@ -125,9 +145,14 @@ builds. Binder validates only chapter `*_concepts.yml` maps via
 
 - **Editing a chapter?** It is `books/vol<N>/<chapter>/<chapter>.qmd`. There is
   no other copy.
+- **Editing a study sheet or slide deck?** `studysheets/vol<N>/<chapter>/` or
+  `slides/vol<N>/<chapter>/`. Canonical volume accents live in
+  `shared/config/volume-themes.yml`, and chapter ordering follows
+  `books/config/_quarto-pdf-vol<N>.yml`.
 - **Adding a book asset?** `books/shared/assets/`, referenced from a config as
   `shared/assets/...`.
-- **Changing a style, navbar, or redirect shared across sites?** `shared/`.
+- **Changing a style, navbar, or redirect shared across sites?** `shared/` (run
+  `bash shared/scripts/sync-mirrors.sh` after editing mirrored assets).
 - **Running a book check or build?** `./binder/binder check refs` or
   `./binder/binder build pdf --vol1`, from the repository root.
 - **Running taxonomy checks or rebuilding concept graphs?** `./taxonomy/taxonomy check`

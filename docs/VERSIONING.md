@@ -189,15 +189,17 @@ shared/release/release-pill.html                ← footer snippet
 shared/release/release-card.html                ← about-page snippet
 .github/workflows/_release-prepare.yml          ← reusable workflow
 
-# Per-project: each <project>-publish-live.yml calls _release-prepare,
-# emits a manifest before deploy, tags + drafts a release after.
+# Per-project: <project>-publish-live.yml workflows emit release-manifest.json
+# before deploy and tag + draft a release after (book and tinytorch compute
+# tags inline via scripts/version/release.py; the rest call _release-prepare.yml).
 .github/workflows/staffml-publish-live.yml
 .github/workflows/tinytorch-publish-live.yml
 .github/workflows/book-publish-live.yml
 .github/workflows/mlsysim-publish-live.yml
 .github/workflows/kits-publish-live.yml
-.github/workflows/labs-publish-live.yml
+.github/workflows/labs-publish-live.yml          ← paused on live site
 .github/workflows/instructors-publish-live.yml
+.github/workflows/slides-publish-live.yml
 .github/workflows/studysheets-publish-live.yml
 
 # Per-project Quarto/Next config: meta tag + pill include
@@ -209,4 +211,6 @@ mlsysim/docs/_quarto.yml
 kits/_quarto.yml
 labs/_quarto.yml
 instructors/_quarto.yml
+slides/_quarto.yml
+site/studysheets/index.qmd               ← Study Sheets page on unified site
 ```

@@ -43,5 +43,8 @@ repository settings.
 ## Adding a workflow
 
 Start from the closest workflow in the same project. Give every job a name and a time limit, ask for the
-fewest permissions that work, and let a new push to a pull request cancel the older check. For values shared
+fewest permissions that work, and let a new push to a pull request cancel the older check. Keep
+`.github/workflows/` strictly for `.yml` workflow definitions: place helper scripts and config data under
+`.github/scripts/` (enforced by `binder/tests/repo/test_workflow_paths.py`), and read `${{ github.repository }}`
+rather than spelling out the repository slug (`binder/tests/repo/test_workflow_names.py`). For values shared
 by several workflows, see [CI variables](CI-VARIABLES.md).

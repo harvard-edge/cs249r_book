@@ -39,6 +39,7 @@
   <a href="https://github.com/harvard-edge/cs249r_book/actions/workflows/studysheets-validate-dev.yml"><img src="https://img.shields.io/github/actions/workflow/status/harvard-edge/cs249r_book/studysheets-validate-dev.yml?branch=dev&event=push&label=Study%20Sheets&logo=readthedocs&cacheSeconds=300" alt="Study Sheets"></a>
   <a href="https://github.com/harvard-edge/cs249r_book/actions/workflows/instructors-validate-dev.yml"><img src="https://img.shields.io/github/actions/workflow/status/harvard-edge/cs249r_book/instructors-validate-dev.yml?branch=dev&event=push&label=Instructors&logo=googleclassroom&cacheSeconds=300" alt="Instructors"></a>
   <a href="https://github.com/harvard-edge/cs249r_book/actions/workflows/staffml-preview-dev.yml"><img src="https://img.shields.io/github/actions/workflow/status/harvard-edge/cs249r_book/staffml-preview-dev.yml?branch=dev&event=push&label=StaffML&logo=target&cacheSeconds=300" alt="StaffML"></a>
+  <a href="https://github.com/harvard-edge/cs249r_book/actions/workflows/taxonomy-validate-dev.yml"><img src="https://img.shields.io/github/actions/workflow/status/harvard-edge/cs249r_book/taxonomy-validate-dev.yml?branch=dev&event=push&label=Taxonomy&logo=graphql&cacheSeconds=300" alt="Taxonomy"></a>
 </p>
 
 <p align="center">
@@ -600,7 +601,7 @@ If this curriculum has helped you, there are two simple ways to help it grow.
   </tbody>
 </table>
 
-**Branches.** Development happens on `dev`, which this page shows. The `main` branch holds what is live on [mlsysbook.ai](https://mlsysbook.ai), and the publish workflow promotes `dev` to `main` at each release.
+**Branches.** Development happens on `dev`, which this page shows. The `main` branch holds what is live on [mlsysbook.ai](https://mlsysbook.ai), and the publish workflow promotes `dev` to `main` at each release. See [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`docs/REPO_LAYOUT.md`](docs/REPO_LAYOUT.md) for the full repository guide across all projects (including Slides, Study Sheets, Instructors, Taxonomy, and Binder).
 
 ---
 
@@ -671,9 +672,15 @@ This is a multi-component repository, and **each component is released under its
     </tr>
     <tr>
       <td align="center">🧰</td>
-      <td><b>Labs, Kits, Slides, Instructor Hub</b><br><code>labs/</code> · <code>kits/</code> · <code>slides/</code> · <code>instructors/</code></td>
+      <td><b>Labs, Kits, Slides, Study Sheets, Instructor Hub</b><br><code>labs/</code> · <code>kits/</code> · <code>slides/</code> · <code>studysheets/</code> · <code>instructors/</code></td>
       <td><a href="LICENSE.md">CC BY-NC-SA 4.0</a></td>
       <td>Share and adapt for <b>non-commercial</b> use, with attribution and same-license sharing.</td>
+    </tr>
+    <tr>
+      <td align="center">🧭</td>
+      <td><a href="taxonomy/LICENSE.md"><b>ML Systems Taxonomy</b></a><br><code>taxonomy/</code></td>
+      <td>CC BY 4.0</td>
+      <td>Permissive with attribution.</td>
     </tr>
     <tr>
       <td align="center">🔥</td>

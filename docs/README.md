@@ -8,6 +8,9 @@ Documentation that applies to the repository as a whole. Each project keeps its 
 | [`WORKFLOWS.md`](WORKFLOWS.md) | What each entry in the Actions tab does, and how workflows are named |
 | [`CI-VARIABLES.md`](CI-VARIABLES.md) | Repository variables the GitHub workflows read |
 | [`VERSIONING.md`](VERSIONING.md) | How book and project releases are versioned |
+| [`CONCEPT_MAPS.md`](CONCEPT_MAPS.md) | Authoring and validating per-chapter concept maps (`*_concepts.yml`) |
+| [`CONCEPT_COVERAGE_AUDIT.md`](CONCEPT_COVERAGE_AUDIT.md) | Auditing chapter concept coverage against the ML Systems Taxonomy |
+| [`media-hosting.md`](media-hosting.md) | Hosting audio overviews and large media via GitHub Releases and SHA-256 manifests |
 | [`MOBILE_QA.md`](MOBILE_QA.md) | Book HTML mobile and tablet QA checklist |
 
 ## Cloudflare service naming
