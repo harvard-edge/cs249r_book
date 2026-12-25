@@ -262,3 +262,42 @@ test('a connection that breaks after some text marks the answer as incomplete', 
     assert.deepEqual(await answer(''), {seen: '', incomplete: false});
   }
 });
+
+test('shared Study requests apply task-specific temperatures, honor explicit 0, send reasoning_effort low, and never cut off LEARNER QUESTION', async () => {
+  settings({});
+  const captured = [];
+  globalThis.fetch = async (_url, options) => {
+    const body = JSON.parse(options.body);
+    captured.push(body);
+    if (body.stream) {
+      return new Response(frame('Constructed reply') + 'data: [DONE]\n', { headers: { 'content-type': 'text/event-stream' } });
+    }
+    return Response.json({ choices: [{ message: { content: JSON.stringify([{ question: 'Q1', answers: [{ text: 'A', correct: true }] }]) }, finish_reason: 'stop' }] });
+  };
+
+  // 1. Default Study chat request -> temperature 0.4, reasoning_effort 'low', no top_p
+  await collect(tryMultipleProvidersStream({ prompt: 'Explain latency.' }));
+  assert.equal(captured[0].temperature, 0.4);
+  assert.equal(captured[0].reasoning_effort, 'low');
+  assert.equal(captured[0].top_p, undefined);
+
+  // 2. Explicit temperature 0 and top_p 0 are preserved (no falsy `||` override)
+  await collect(tryMultipleProvidersStream({ prompt: 'Deterministic check.', temperature: 0, top_p: 0 }));
+  assert.equal(captured[1].temperature, 0);
+  assert.equal(captured[1].top_p, 0);
+
+  // 3. Quiz JSON generation defaults to structured temperature 0.2
+  await callCloudflareWithLegacyFormat({ prompt: 'Generate quiz.', quote: 'Throughput is rate.' }, 'groq');
+  assert.equal(captured[2].temperature, 0.2);
+  assert.equal(captured[2].reasoning_effort, 'low');
+
+  // 4. Oversized BACKGROUND_KNOWLEDGE (>18k chars) trims context while preserving LEARNER QUESTION intact
+  const oversizedTurn = `BACKGROUND_KNOWLEDGE:\n${'passage '.repeat(3000)}\n\nLEARNER QUESTION:\nWhy does tail latency spike near saturation?`;
+  await collect(tryMultipleProvidersStream({
+    prompt: oversizedTurn,
+    messages: [{ role: 'system', content: 'Trusted policy.' }, { role: 'user', content: oversizedTurn }],
+  }));
+  const lastUserMsg = captured[3].messages.at(-1).content;
+  assert.ok(lastUserMsg.length <= 18000, `bounded user message (${lastUserMsg.length} chars)`);
+  assert.match(lastUserMsg, /LEARNER QUESTION:\nWhy does tail latency spike near saturation\?$/);
+});

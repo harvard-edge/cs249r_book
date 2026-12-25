@@ -4,11 +4,52 @@
 import { TokenCounter } from "../utils/tokenCounter.js";
 import { CustomAPIAdapter } from "./custom-api-adapter.js";
 import { WORKER_URL_AI, WORKER_URL_AI_STREAM, PROVIDER_MODELS, DEFAULT_PROVIDER, MAX_OUTPUT_TOKENS } from "../../../configs/env_configs.js";
-import { SHARED_PROVIDER } from '../../../../shared/provider-config.js';
+import { SHARED_PROVIDER, SHARED_SAMPLING } from '../../../../shared/provider-config.js';
 import { readLearnerPreferences } from '../../../../shared/preferences.js';
 import { withLearnerCalibration } from '../../../../shared/calibration.mjs';
 
 const providerConfigs = PROVIDER_MODELS;
+const MAX_STUDY_USER_MESSAGE_CHARS = 18_000;
+const MAX_STUDY_TOTAL_CHARS = 30_000;
+const MAX_STUDY_MESSAGES = 24;
+const LEARNER_QUESTION_MARKER = '\n\nLEARNER QUESTION:\n';
+
+function boundUserTurnPreservingQuestion(content, maxChars = MAX_STUDY_USER_MESSAGE_CHARS) {
+  if (typeof content !== 'string' || content.length <= maxChars) return content;
+  const note = '\n\n[Content truncated due to size limits]';
+  const markerIndex = content.lastIndexOf(LEARNER_QUESTION_MARKER);
+  if (markerIndex !== -1) {
+    const questionTail = content.slice(markerIndex);
+    if (questionTail.length + note.length < maxChars) {
+      const budgetForContext = maxChars - questionTail.length - note.length;
+      const prefix = content.slice(0, budgetForContext);
+      const boundary = Math.max(prefix.lastIndexOf('\n'), prefix.lastIndexOf(' '));
+      const trimmedContext = boundary > Math.floor(budgetForContext * 0.8) ? prefix.slice(0, boundary) : prefix;
+      return `${trimmedContext}${note}${questionTail}`;
+    }
+  }
+  const budget = Math.max(0, maxChars - note.length);
+  const prefix = content.slice(0, budget);
+  const boundary = Math.max(prefix.lastIndexOf('\n'), prefix.lastIndexOf(' '));
+  return (boundary > Math.floor(budget * 0.85) ? prefix.slice(0, boundary) : prefix) + note;
+}
+
+function boundStudyMessages(messages) {
+  const bounded = messages.map(msg => ({ ...msg }));
+  for (let i = bounded.length - 1; i >= 0; i -= 1) {
+    if (bounded[i].role === 'user' && typeof bounded[i].content === 'string' && bounded[i].content.length > MAX_STUDY_USER_MESSAGE_CHARS) {
+      bounded[i].content = boundUserTurnPreservingQuestion(bounded[i].content, MAX_STUDY_USER_MESSAGE_CHARS);
+    }
+  }
+  const totalChars = list => list.reduce((sum, msg) => sum + String(msg.content ?? '').length, 0);
+  // Drop oldest middle history turns first while preserving system policy and the current user turn.
+  while (bounded.length > 2 && (bounded.length > MAX_STUDY_MESSAGES || totalChars(bounded) > MAX_STUDY_TOTAL_CHARS)) {
+    const firstNonSystem = bounded.findIndex((msg, idx) => msg.role !== 'system' && idx < bounded.length - 1);
+    if (firstNonSystem === -1) break;
+    bounded.splice(firstNonSystem, 1);
+  }
+  return bounded;
+}
 
 function getApiUrl(isStreaming = false) {
   return isStreaming ? WORKER_URL_AI_STREAM : WORKER_URL_AI;
@@ -41,31 +82,26 @@ function validateCompletion(result) {
 
 // The endpoint follows the requested transport. A provider can still require
 // a non-streaming payload and return JSON through the streaming endpoint.
-async function sendProviderRequest({prompt, provider, signal, suppliedMessages, learnerPreferences, includePreferences = true, streaming}) {
+async function sendProviderRequest({prompt, provider, signal, suppliedMessages, learnerPreferences, includePreferences = true, temperature, top_p, streaming}) {
   provider = provider.toUpperCase();
   const config = providerConfigs[provider];
   if (!config) throw new Error(`Unknown provider: ${provider}`);
 
-  // Never truncate a supplied system policy; bound oversized user messages below the gateway's 24k limit.
-  const messages = withLearnerCalibration(
-    suppliedMessages?.length ? suppliedMessages : [{role: 'user', content: prompt}],
-    learnerPreferences ?? readLearnerPreferences(),
-    { includePreferences },
-  ).map(msg => ({ ...msg }));
+  // Never truncate a supplied system policy; bound oversized user messages and history below the gateway's 24k/32k limits.
+  const messages = boundStudyMessages(
+    withLearnerCalibration(
+      suppliedMessages?.length ? suppliedMessages : [{role: 'user', content: prompt}],
+      learnerPreferences ?? readLearnerPreferences(),
+      { includePreferences },
+    ),
+  );
   TokenCounter.logTokenUsage(messages, `${provider} ${streaming ? 'Streaming' : 'Single'} Request`);
   if (TokenCounter.wouldExceedLimit(messages, TokenCounter.getSafeGroqLimit())) {
     console.warn(`Request too large for ${provider}, attempting to optimize...`);
   }
-  for (let i = messages.length - 1; i >= 0; i -= 1) {
-    if (messages[i].role === 'user' && typeof messages[i].content === 'string' && messages[i].content.length > 18000) {
-      const prefix = messages[i].content.slice(0, 18000);
-      const boundary = Math.max(prefix.lastIndexOf('\n'), prefix.lastIndexOf(' '));
-      messages[i].content = (boundary > 16000 ? prefix.slice(0, boundary) : prefix)
-        + "\n\n[Content truncated due to size limits]";
-      break;
-    }
-  }
 
+  const resolvedTemperature = temperature ?? config.temperature ?? SHARED_SAMPLING.chatTemperature;
+  const resolvedTopP = top_p ?? config.top_p;
   const apiUrl = getApiUrl(streaming);
   const targetUrl = getTargetUrl(provider);
   const response = await fetch(`${apiUrl}?url=${encodeURIComponent(targetUrl)}&provider=${provider.toLowerCase()}`, {
@@ -77,8 +113,9 @@ async function sendProviderRequest({prompt, provider, signal, suppliedMessages, 
       messages,
       model: config.model,
       max_tokens: MAX_OUTPUT_TOKENS,
-      temperature: config.temperature || 0.7,
-      top_p: config.top_p || 0.9,
+      temperature: resolvedTemperature,
+      ...(resolvedTopP !== undefined ? { top_p: resolvedTopP } : {}),
+      ...(config.reasoningEffort ? { reasoning_effort: config.reasoningEffort } : {}),
       stream: streaming && config.stream !== false,
     }),
     signal,
@@ -100,9 +137,9 @@ async function readProviderJSON(response) {
 }
 
 // prompt is used only if suppliedMessages is empty.
-async function callProviderSingle(prompt, provider = DEFAULT_PROVIDER, signal, suppliedMessages, learnerPreferences, { includePreferences = true } = {}) {
+async function callProviderSingle(prompt, provider = DEFAULT_PROVIDER, signal, suppliedMessages, learnerPreferences, { includePreferences = true, temperature, top_p } = {}) {
   try {
-    const response = await sendProviderRequest({prompt, provider, signal, suppliedMessages, learnerPreferences, includePreferences, streaming:false});
+    const response = await sendProviderRequest({prompt, provider, signal, suppliedMessages, learnerPreferences, includePreferences, temperature, top_p, streaming:false});
     return await readProviderJSON(response);
   } catch (error) {
     if (error.name === 'AbortError') throw new Error('Request was cancelled');
@@ -112,9 +149,9 @@ async function callProviderSingle(prompt, provider = DEFAULT_PROVIDER, signal, s
 
 // Yields text as it arrives. Throws if the stream ends before the provider reports a
 // normal finish, even after text was yielded.
-async function* callProviderStream(prompt, provider = DEFAULT_PROVIDER, signal, suppliedMessages, learnerPreferences, { includePreferences = true } = {}) {
+async function* callProviderStream(prompt, provider = DEFAULT_PROVIDER, signal, suppliedMessages, learnerPreferences, { includePreferences = true, temperature, top_p } = {}) {
   try {
-    const response = await sendProviderRequest({prompt, provider, signal, suppliedMessages, learnerPreferences, includePreferences, streaming:true});
+    const response = await sendProviderRequest({prompt, provider, signal, suppliedMessages, learnerPreferences, includePreferences, temperature, top_p, streaming:true});
     if (response.headers.get('content-type')?.includes('application/json')) {
       yield await readProviderJSON(response);
       return;
@@ -220,7 +257,7 @@ async function tryMultipleProvidersSingle(params) {
 
   for (const provider of preferredOrder) {
     try {
-      const result = await callProviderSingle(params.prompt, provider, signal, requestMessages(params), params.learnerPreferences, { includePreferences });
+      const result = await callProviderSingle(params.prompt, provider, signal, requestMessages(params), params.learnerPreferences, { includePreferences, temperature: params.temperature, top_p: params.top_p });
       return result;
     } catch (error) {
       lastError = error;
@@ -294,7 +331,7 @@ async function* tryMultipleProvidersStream(params) {
   for (const provider of preferredOrder) {
     let hasYieldedContent = false;
     try {
-      const generator = callProviderStream(params.prompt, provider, signal, requestMessages(params), params.learnerPreferences, { includePreferences });
+      const generator = callProviderStream(params.prompt, provider, signal, requestMessages(params), params.learnerPreferences, { includePreferences, temperature: params.temperature, top_p: params.top_p });
 
       for await (const chunk of generator) {
         hasYieldedContent = true;
@@ -408,7 +445,14 @@ async function callCloudflareWithLegacyFormat(legacyParams, provider = DEFAULT_P
   // Every learner-facing quiz respects the selected custom service just as chat
   // does. Clear systemPrompt here because translateLegacyQuizFormat already
   // prepended it into openaiFormat.messages.
-  const params = {...legacyParams, systemPrompt: undefined, provider, messages:openaiFormat.messages};
+  const params = {
+    ...legacyParams,
+    systemPrompt: undefined,
+    provider,
+    messages: openaiFormat.messages,
+    includePreferences: legacyParams.includePreferences ?? false,
+    temperature: legacyParams.temperature ?? SHARED_SAMPLING.structuredTemperature,
+  };
   if (isStreaming) return tryMultipleProvidersStream(params);
   const content = await tryMultipleProvidersSingle(params);
   return parseQuizResponse({choices:[{message:{content}}]}, openaiFormat.metadata?.context);
