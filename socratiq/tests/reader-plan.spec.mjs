@@ -1,7 +1,7 @@
 import {expect, test} from '@playwright/test';
 import {readFile} from 'node:fs/promises';
-import {catalog} from '../src_reader/progress/catalog.mjs';
-import {encodeCourse} from '../src_reader/progress/reports/course.mjs';
+import {catalog} from '../src/reader/progress/catalog.mjs';
+import {encodeCourse} from '../src/reader/progress/reports/course.mjs';
 const planKey = volume => 'socratiq_reading_plan_v2:' + volume;
 
 const legacy = 'socratiq_reading_plan_v1';

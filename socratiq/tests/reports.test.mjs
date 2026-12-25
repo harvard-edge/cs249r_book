@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {buildReport} from '../src_reader/progress/reports/model.mjs';
-import {catalog, volumes} from '../src_reader/progress/catalog.mjs';
-import {createLedger} from '../src_reader/progress/ledger.mjs';
+import {buildReport} from '../src/reader/progress/reports/model.mjs';
+import {catalog, volumes} from '../src/reader/progress/catalog.mjs';
+import {createLedger} from '../src/reader/progress/ledger.mjs';
 
 const serving = catalog('vol1').find(c => c.title === 'Model Serving');
 const fabric = catalog('vol2').find(c => c.title === 'Network Fabrics');

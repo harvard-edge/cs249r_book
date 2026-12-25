@@ -1,6 +1,6 @@
 import {test, expect} from '@playwright/test';
 import {readFile} from 'node:fs/promises';
-import {catalog} from '../src_reader/progress/catalog.mjs';
+import {catalog} from '../src/reader/progress/catalog.mjs';
 
 const serving = '/vol1/13_model_serving/13_model_serving.html';
 const collective = '/vol2/05_collective_communication/05_collective_communication.html';

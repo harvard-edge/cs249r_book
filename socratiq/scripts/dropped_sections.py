@@ -16,7 +16,7 @@ import sys
 
 LIVE = "origin/gh-pages"
 # The reader tracks only numbered level-two sections with a sec- anchor, and
-# none in these folders (src_reader/progress/index.js).
+# none in these folders (src/reader/progress/index.js).
 UNTRACKED = {"frontmatter", "backmatter", "parts"}
 HEADING = re.compile(r"##\s.*\{([^{}]*)\}\s*")
 SECTION = re.compile(r'<section id="(sec-[^"]+)" class="([^"]*)"')

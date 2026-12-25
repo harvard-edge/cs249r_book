@@ -7,18 +7,18 @@ const bundle = new URL('../../books/shared/assets/scripts/socratiq/reader.js', i
 const scripts = new Map([
   ['/reader.js', bundle],
   ...['storage-keys.mjs', 'auto-backup.js', 'enamel.js', 'catalog.mjs', 'motifs1.js', 'motifs2.js', 'motifs3.js', 'motifs4.js']
-    .map(file => ['/' + file, new URL('../src_reader/progress/' + file, import.meta.url)]),
-  ['/badge.js', new URL('../src_reader/progress/badge.js', import.meta.url)],
-  ['/ledger.mjs', new URL('../src_reader/progress/ledger.mjs', import.meta.url)],
-  ['/achievements.mjs', new URL('../src_reader/progress/achievements.mjs', import.meta.url)],
-  ['/backup.js', new URL('../src_reader/progress/backup.js', import.meta.url)],
-  ['/checkpoints.js', new URL('../src_reader/progress/checkpoints.js', import.meta.url)],
+    .map(file => ['/' + file, new URL('../src/reader/progress/' + file, import.meta.url)]),
+  ['/badge.js', new URL('../src/reader/progress/badge.js', import.meta.url)],
+  ['/ledger.mjs', new URL('../src/reader/progress/ledger.mjs', import.meta.url)],
+  ['/achievements.mjs', new URL('../src/reader/progress/achievements.mjs', import.meta.url)],
+  ['/backup.js', new URL('../src/reader/progress/backup.js', import.meta.url)],
+  ['/checkpoints.js', new URL('../src/reader/progress/checkpoints.js', import.meta.url)],
   ['/study.js', new URL('../../books/shared/assets/scripts/socratiq/study.js', import.meta.url)],
-  ['/src_shared/calendar.mjs', new URL('../src_shared/calendar.mjs', import.meta.url)],
-  ['/src_shared/figure-parameters.mjs', new URL('../src_shared/figure-parameters.mjs', import.meta.url)],
-  ['/src_shared/volume.mjs', new URL('../src_shared/volume.mjs', import.meta.url)],
-  ['/context.js', new URL('../src_reader/context.js', import.meta.url)],
-  ['/macros.js', new URL('../src_reader/macros.js', import.meta.url)],
+  ['/shared/calendar.mjs', new URL('../src/shared/calendar.mjs', import.meta.url)],
+  ['/shared/figure-parameters.mjs', new URL('../src/shared/figure-parameters.mjs', import.meta.url)],
+  ['/shared/volume.mjs', new URL('../src/shared/volume.mjs', import.meta.url)],
+  ['/context.js', new URL('../src/reader/context.js', import.meta.url)],
+  ['/macros.js', new URL('../src/reader/macros.js', import.meta.url)],
 ]);
 createServer(async (request, response) => {
   const pathname = new URL(request.url, 'http://localhost').pathname;
