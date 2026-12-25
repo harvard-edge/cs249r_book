@@ -2487,31 +2487,40 @@ The lighthouse models supply the book's recurring workloads; the deployment para
 # │ SELF-CHECK NUMBERS: IRON LAW OF ML SYSTEMS
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: Self-check questions that close "The Iron Law of ML Systems".
-# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Goal: Keep the questions and answers consistent with the chapter while
+# │       testing calculation transfer on fresh inputs.
 # │ Show: The values the questions below print.
-# │ How: Apply each question's premises to the chapter's scenarios.
+# │ How: Evaluate a fresh sequential time budget under an arithmetic speedup.
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import fmt_int, fmt_time, fmt_math
+from mlsysim.core.units import second
+from mlsysim.fmt import check, fmt_int, fmt_time, fmt_math
 
 class SelfCheckIronLawMl:
     # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
-    budget = IntroTimeBudget
+    movement = 3 * second  # scenario assumption: quiz premise
+    compute = 10 * second  # scenario assumption: quiz premise
+    overhead = 2 * second  # scenario assumption: quiz premise
+    speedup = 2  # scenario assumption: quiz premise (doubling arithmetic rate)
 
     # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
-    naive_time = budget._r.naive_upgraded_time
-    forgot_overhead = budget.movement + budget.improved_compute
+    total = movement + compute + overhead
+    improved_compute = compute / speedup
+    improved_total = movement + improved_compute + overhead
+    naive_time = total / speedup
+    forgot_overhead = movement + improved_compute
 
     # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
-    check(budget.speedup == 2, "Self-check: Doubling requires a twofold arithmetic speedup.")
-    check(naive_time < budget.improved_total, "Halving the whole budget understates the upgraded time.")
+    check(speedup == 2, "Self-check: Doubling requires a twofold arithmetic speedup.")
+    check(naive_time < forgot_overhead < improved_total < total, "Choices must stay strictly ordered.")
+    check(abs(improved_total.to("s").magnitude - 10) < 1e-9, "Expected 10 s upgraded total time.")
 
     # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
-    movement_s_value_str = fmt_int(budget.movement.to("s").magnitude)
-    compute_s_value_str = fmt_int(budget.compute.to("s").magnitude)
-    overhead_s_value_str = fmt_int(budget.overhead.to("s").magnitude)
-    speedup_str = fmt_int(budget.speedup)
-    total_s_value_str = fmt_int(budget.total.to("s").magnitude)
-    improved_s_value_str = fmt_int(budget.improved_total.to("s").magnitude)
+    movement_s_value_str = fmt_int(movement.to("s").magnitude)
+    compute_s_value_str = fmt_int(compute.to("s").magnitude)
+    overhead_s_value_str = fmt_int(overhead.to("s").magnitude)
+    speedup_str = fmt_int(speedup)
+    total_s_value_str = fmt_int(total.to("s").magnitude)
+    improved_s_value_str = fmt_int(improved_total.to("s").magnitude)
     forgot_overhead_str = fmt_time(forgot_overhead, unit="s", precision=0)
     naive_time_str = fmt_time(naive_time, unit="s", precision=1)
     improved_total_time_math = fmt_math(
@@ -3150,28 +3159,46 @@ A cost saving is not itself a return on compute, but it can pay for work that Ro
 # │ SELF-CHECK NUMBERS: THREE DIMENSIONS OF ML EFFICIENCY
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: Self-check questions that close "Three Dimensions of ML Efficiency".
-# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Goal: Keep the questions and answers consistent with the chapter while
+# │       testing calculation transfer on fresh RoC inputs.
 # │ Show: The values the questions below print.
-# │ How: Apply each question's premises to the chapter's scenarios.
+# │ How: Compare two fresh upgrade options against a break-even RoC rate.
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import fmt_int
+from mlsysim.fmt import check, fmt, fmt_int, fmt_usd
 
 class SelfCheckEfficiencyFramework:
     # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
-    roc = RocComparison
+    gain_a = 3.0  # scenario assumption: quiz premise, accuracy points from added data
+    cost_a = 25_000  # scenario assumption: quiz premise, added dollars for data
+    gain_b = 4.0  # scenario assumption: quiz premise, accuracy points from larger model
+    cost_b = 100_000  # scenario assumption: quiz premise, added dollars for larger model
+    value_per_point = 12_500  # scenario assumption: quiz premise, dollars one point is worth
+    per_dollars = 10_000  # reporting unit: points per $10,000
 
     # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
-    break_even_points = roc.roc_break_even * roc.value_per_point / roc.per_dollars
+    roc_a = gain_a / cost_a * per_dollars
+    roc_b = gain_b / cost_b * per_dollars
+    roc_break_even = 1 / value_per_point * per_dollars
+    break_even_points = roc_break_even * value_per_point / per_dollars
 
     # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
     check(abs(break_even_points - 1) < 1e-9, "Self-check: Break-even must be stated per single point.")
+    check(roc_a > roc_break_even > roc_b, "Only added data must clear the break-even RoC.")
+    check(gain_b > gain_a, "Larger model must offer a bigger raw gain despite failing RoC.")
+    check(abs(roc_a - 1.2) < 1e-9 and abs(roc_b - 0.4) < 1e-9, "Expected RoC values 1.2 and 0.4.")
+    check(abs(roc_break_even - 0.8) < 1e-9, "Expected exact break-even RoC of 0.8.")
 
     # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
     break_even_points_str = fmt_int(break_even_points)
-    cost_a_str = fmt_int(roc.cost_a)
-    cost_b_str = fmt_int(roc.cost_b)
-    value_per_point_str = fmt_int(roc.value_per_point)
-    per_dollars_str = fmt_int(roc.per_dollars)
+    gain_a_str = fmt(gain_a, precision=0)
+    gain_b_str = fmt(gain_b, precision=0)
+    cost_a_usd_str = fmt_usd(cost_a)
+    cost_b_usd_str = fmt_usd(cost_b)
+    value_per_point_usd_str = fmt_usd(value_per_point)
+    per_dollars_usd_str = fmt_usd(per_dollars)
+    roc_a_str = fmt(roc_a, precision=1, commas=False)
+    roc_b_str = fmt(roc_b, precision=1, commas=False)
+    roc_break_even_str = fmt(roc_break_even, precision=1, commas=False)
 ```
 
 ::: {.quiz type="mcq" answer="D"}
@@ -3200,7 +3227,7 @@ Time barely falls: the same bytes still move over the same bandwidth, so the dom
 :::
 
 ::: {.quiz type="mcq" answer="A"}
-Added data gains `{python} RocComparison.gain_a_str` accuracy points for \$`{python} SelfCheckEfficiencyFramework.cost_a_str`; a larger model gains `{python} RocComparison.gain_b_str` points for \$`{python} SelfCheckEfficiencyFramework.cost_b_str`. Each point is worth \$`{python} SelfCheckEfficiencyFramework.value_per_point_str`. Which passes the RoC test?
+Added data gains `{python} SelfCheckEfficiencyFramework.gain_a_str` accuracy points for `{python} SelfCheckEfficiencyFramework.cost_a_usd_str`; a larger model gains `{python} SelfCheckEfficiencyFramework.gain_b_str` points for `{python} SelfCheckEfficiencyFramework.cost_b_usd_str`. Each point is worth `{python} SelfCheckEfficiencyFramework.value_per_point_usd_str`. Which passes the RoC test?
 
 a. Only the added data, since only it clears break-even
 b. Neither, since both fall below the break-even rate
@@ -3208,7 +3235,7 @@ c. Only the larger model, since its RoC is higher
 d. Both, since each clears the break-even rate
 
 ::: {.answer}
-Break-even is `{python} SelfCheckEfficiencyFramework.break_even_points_str` point per \$`{python} SelfCheckEfficiencyFramework.value_per_point_str`, about `{python} RocComparison.roc_break_even_str` per \$`{python} SelfCheckEfficiencyFramework.per_dollars_str`. Added data's `{python} RocComparison.gain_a_str` points per \$`{python} SelfCheckEfficiencyFramework.cost_a_str` is `{python} RocComparison.roc_a_str` per \$`{python} SelfCheckEfficiencyFramework.per_dollars_str`; the larger model's `{python} RocComparison.gain_b_str` per \$`{python} SelfCheckEfficiencyFramework.cost_b_str` is `{python} RocComparison.roc_b_str`, so its bigger gain does not pay.
+Break-even is `{python} SelfCheckEfficiencyFramework.break_even_points_str` point per `{python} SelfCheckEfficiencyFramework.value_per_point_usd_str`, or `{python} SelfCheckEfficiencyFramework.roc_break_even_str` per `{python} SelfCheckEfficiencyFramework.per_dollars_usd_str`. Added data's `{python} SelfCheckEfficiencyFramework.gain_a_str` points per `{python} SelfCheckEfficiencyFramework.cost_a_usd_str` is `{python} SelfCheckEfficiencyFramework.roc_a_str` per `{python} SelfCheckEfficiencyFramework.per_dollars_usd_str`; the larger model's `{python} SelfCheckEfficiencyFramework.gain_b_str` per `{python} SelfCheckEfficiencyFramework.cost_b_usd_str` is `{python} SelfCheckEfficiencyFramework.roc_b_str`, so its bigger gain does not pay.
 
 *Learning Objective*: Apply return on compute to choose between two upgrades.
 :::
@@ -3463,51 +3490,63 @@ Production ML (@sec-introduction-defining-ai-engineering-19ce) requires expertis
 # │ SELF-CHECK NUMBERS: FALLACIES AND PITFALLS
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: Self-check questions that close "Fallacies and Pitfalls".
-# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Goal: Keep the questions and answers consistent with the chapter while
+# │       testing calculation transfer on a fresh request-path budget.
 # │ Show: The values the questions below print.
-# │ How: Apply each question's premises to the chapter's scenarios.
+# │ How: Apply Amdahl's law to a fresh three-stage request path.
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import fmt_int, fmt_math
+from mlsysim.fmt import check, fmt_int, fmt_math, fmt_percent, fmt_time
 
 class SelfCheckFallaciesPitfalls:
     # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
-    path = AmdahlsPitfall
+    t_pre = 90  # scenario assumption: quiz premise, preprocessing time (ms)
+    t_inference = 40  # scenario assumption: quiz premise, baseline inference time (ms)
+    t_inf_new = 10  # scenario assumption: quiz premise, upgraded inference time (ms)
+    t_post = 20  # scenario assumption: quiz premise, postprocessing time (ms)
 
     # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
-    saved_ms = path.t_total - path.t_total_new
-    used_new_baseline = saved_ms / path.t_total_new
-    forgot_preprocessing = saved_ms / (path.t_total - path.t_pre)
+    t_total = t_pre + t_inference + t_post
+    t_total_new = t_pre + t_inf_new + t_post
+    saved_ms = t_total - t_total_new
+    improvement_ratio = saved_ms / t_total
+    used_new_baseline = saved_ms / t_total_new
+    forgot_preprocessing = saved_ms / (t_total - t_pre)
+    naive_ratio = saved_ms / t_inference
 
     # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
-    check(path.t_pre + path.t_inf_new + path.t_post == path.t_total_new, "Only inference changes.")
+    check(t_pre + t_inf_new + t_post == t_total_new, "Only inference changes.")
+    check(
+        improvement_ratio < used_new_baseline < forgot_preprocessing < naive_ratio,
+        "Choices must stay strictly ordered.",
+    )
+    check(abs(improvement_ratio - 0.20) < 1e-9, "Expected exact 20 percent end-to-end reduction.")
+    check(abs(naive_ratio - 0.75) < 1e-9, "Expected exact 75 percent inference-only reduction.")
 
     # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
     initial_pct_value_str = fmt_int(DriftFallacy.acc_initial)
-    pre_str = fmt_int(path.t_pre)
-    post_str = fmt_int(path.t_post)
-    inference_str = fmt_int(path.t_inference)
-    upgraded_inference_str = fmt_int(path.t_inf_new)
-    latency_str = fmt_int(path.t_total)
-    upgraded_latency_str = fmt_int(path.t_total_new)
-    saved_ms_value_str = fmt_int(saved_ms)
-    used_new_baseline_str = fmt_int(used_new_baseline * 100)
-    forgot_preprocessing_str = fmt_int(forgot_preprocessing * 100)
-    reduction_str = fmt_int(path.improvement_pct)
-    baseline_latency_math = fmt_math(rf"{pre_str} + {inference_str} + {post_str} = {latency_str}")
-    upgraded_latency_math = fmt_math(rf"{pre_str} + {upgraded_inference_str} + {post_str} = {upgraded_latency_str}")
-    latency_reduction_math = fmt_math(rf"{saved_ms_value_str}/{latency_str} \approx {reduction_str}")
+    t_pre_ms_str = fmt_time(t_pre, "millisecond", precision=0, commas=False)
+    t_post_ms_str = fmt_time(t_post, "millisecond", precision=0, commas=False)
+    t_inference_ms_str = fmt_time(t_inference, "millisecond", precision=0, commas=False)
+    t_inf_new_ms_str = fmt_time(t_inf_new, "millisecond", precision=0, commas=False)
+    improv_pct_str = fmt_percent(improvement_ratio, precision=0, commas=False, style="prose")
+    used_new_baseline_pct_str = fmt_percent(used_new_baseline, precision=0, commas=False, style="prose")
+    forgot_preprocessing_pct_str = fmt_percent(forgot_preprocessing, precision=0, commas=False, style="prose")
+    naive_pct_str = fmt_percent(naive_ratio, precision=0, commas=False, style="prose")
+    baseline_latency_math = fmt_math(rf"{fmt_int(t_pre)} + {fmt_int(t_inference)} + {fmt_int(t_post)} = {fmt_int(t_total)}")
+    upgraded_latency_math = fmt_math(rf"{fmt_int(t_pre)} + {fmt_int(t_inf_new)} + {fmt_int(t_post)} = {fmt_int(t_total_new)}")
+    latency_reduction_math = fmt_math(rf"{fmt_int(saved_ms)}/{fmt_int(t_total)} = {fmt_int(improvement_ratio * 100)}")
 ```
 
 ::: {.quiz type="mcq" answer="A"}
-Inference drops from `{python} AmdahlsPitfall.t_inference_ms_str` to `{python} AmdahlsPitfall.t_inf_new_ms_str`, while preprocessing takes `{python} AmdahlsPitfall.t_pre_ms_str` and postprocessing `{python} AmdahlsPitfall.t_post_ms_str`. By how much does end-to-end latency fall?
+Inference drops from `{python} SelfCheckFallaciesPitfalls.t_inference_ms_str` to `{python} SelfCheckFallaciesPitfalls.t_inf_new_ms_str`, while preprocessing takes `{python} SelfCheckFallaciesPitfalls.t_pre_ms_str` and postprocessing `{python} SelfCheckFallaciesPitfalls.t_post_ms_str`. By how much does end-to-end latency fall?
 
-a. `{python} AmdahlsPitfall.improv_pct_str`
-b. `{python} SelfCheckFallaciesPitfalls.used_new_baseline_str` percent
-c. `{python} SelfCheckFallaciesPitfalls.forgot_preprocessing_str` percent
-d. `{python} AmdahlsPitfall.naive_p_pct_str`
+a. `{python} SelfCheckFallaciesPitfalls.improv_pct_str`
+b. `{python} SelfCheckFallaciesPitfalls.used_new_baseline_pct_str`
+c. `{python} SelfCheckFallaciesPitfalls.forgot_preprocessing_pct_str`
+d. `{python} SelfCheckFallaciesPitfalls.naive_pct_str`
 
 ::: {.answer}
-Untouched stages cap the whole-request gain (Amdahl's law): `{python} SelfCheckFallaciesPitfalls.baseline_latency_math` ms falls to `{python} SelfCheckFallaciesPitfalls.upgraded_latency_math` ms, a `{python} SelfCheckFallaciesPitfalls.latency_reduction_math` percent cut. The `{python} AmdahlsPitfall.naive_p_pct_str` applies to inference alone.
+Untouched stages cap the whole-request gain (Amdahl's law): `{python} SelfCheckFallaciesPitfalls.baseline_latency_math` ms falls to `{python} SelfCheckFallaciesPitfalls.upgraded_latency_math` ms, a `{python} SelfCheckFallaciesPitfalls.latency_reduction_math` percent cut. The `{python} SelfCheckFallaciesPitfalls.naive_pct_str` applies to inference alone.
 
 *Learning Objective*: Calculate the system speedup from a single-stage improvement.
 :::
