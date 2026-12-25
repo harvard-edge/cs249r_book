@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # =============================================================================
-# retire-path-variables.sh — Delete retired directory-path repository variables
+# retire-path-variables.sh — Delete retired repository variables (paths & toolchains)
 # =============================================================================
 #
 # Called by:
@@ -30,6 +30,7 @@ set -euo pipefail
 # owner/name from the checkout's remote, so a repository rename needs no edit here.
 REPO="${GITHUB_REPOSITORY:-$(gh repo view --json nameWithOwner -q .nameWithOwner)}"
 VARS=(
+  PYTHON_VERSION NODE_VERSION
   BOOK_ROOT BOOK_QUARTO BOOK_TOOLS BOOK_DOCKER BOOK_DEPS
   TINYTORCH_ROOT TINYTORCH_SITE TINYTORCH_SRC TINYTORCH_TESTS
   MLSYSIM_ROOT MLSYSIM_DOCS SLIDES_ROOT INSTRUCTORS_ROOT

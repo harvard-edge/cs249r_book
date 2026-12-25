@@ -47,8 +47,11 @@ Start from the closest workflow in the same project. Give every job a name and a
 `retention-days` at `30` or less, and let a new push to a pull request cancel the older check. Keep
 `.github/workflows/` strictly for `.yml` workflow definitions: place helper scripts and config data under
 `.github/scripts/` (enforced by `binder/tests/repo/test_workflow_paths.py`), and read `${{ github.repository }}`
-rather than spelling out the repository slug (`binder/tests/repo/test_workflow_names.py`). Always read
-repository variables with a literal fallback (`${{ vars.NAME || 'default' }}`), and attach
+rather than spelling out the repository slug (`binder/tests/repo/test_workflow_names.py`). Pin
+toolchain versions directly in Git (`'3.12'` for Python, `'22'` for Node LTS), keep `pull_request`
+workflows free of `vars.*` (`.github/scripts/check_workflow_fork_safety.py`), never attach
+`|| 'default'` fallbacks to `vars.*` in deploy workflows (validate them at job start with
+`🔒 Verify required GitHub variables` and `: "${VAR:?...}"`), and attach
 `environment: { name: production, url: ... }` to live deploy jobs in `*-publish-live.yml`; see
 [CI variables, secrets, environments, and rulesets](CI-VARIABLES.md).
 
