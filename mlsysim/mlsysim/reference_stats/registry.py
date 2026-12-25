@@ -729,8 +729,8 @@ class ClusterTcoProfile(Registry):
         1.5 * MILLION * USD, pc.CLUSTER_TCO_SCENARIO,
         name="1K-GPU cluster annual opex", description="Annual operating cost (non-hardware) for the ~1K-GPU cluster.")
     Reference10KNetworkCapex = sourced_qty(
-        25 * MILLION * USD, pc.CLUSTER_TCO_SCENARIO,
-        name="10K-GPU cluster network capex", description="Network capital cost for the 10K-GPU cluster.")
+        75 * MILLION * USD, pc.CLUSTER_TCO_SCENARIO,
+        name="10K-GPU cluster network capex", description="Three-tier full-bisection fat-tree network capital cost for the 10K-GPU cluster (~$7,500/GPU, ~1.5x the 2-tier 1K-GPU per-GPU rate).")
     Reference10KFacilityCapex = sourced_qty(
         75 * MILLION * USD, pc.CLUSTER_TCO_SCENARIO,
         name="10K-GPU cluster facility capex", description="Facility capital cost for the 10K-GPU cluster.")

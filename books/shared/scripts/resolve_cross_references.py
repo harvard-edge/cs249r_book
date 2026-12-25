@@ -1058,6 +1058,14 @@ def resolve_cross_references(
     # math span with a link to the principles page using the resolved number.
     pattern4 = r'<span class="math inline">\\\(\\ref\{(pri-[a-zA-Z0-9-]+)\}\\\)</span>'
 
+    # Pattern 4b — Principle `<a href="#pri-X">N</a>` already turned into a
+    # same-page link by custom-numbered-blocks.lua during a `type: website`
+    # build. Because the Lua filter lacks `book.render`, it can emit a stale
+    # per-file number (e.g., `3` instead of `5`) and drop the target filename
+    # for cross-part principle citations (`fleet_principles.html#pri-alpha-beta-model`).
+    # Rewrite every `#pri-...` anchor against the authoritative global map.
+    pattern4b = r'<a href="#(pri-[a-zA-Z0-9-]+)">(\d+)</a>'
+
     matches1 = re.findall(pattern1, html_content)
     matches2 = re.findall(pattern2, html_content)
     matches3 = re.findall(pattern3, html_content)
@@ -1138,6 +1146,34 @@ def resolve_cross_references(
             return match.group(0)
 
     fixed_content = re.sub(pattern4, fix_principle_reference, fixed_content)
+
+    # Fix Pattern 4b — Same-page `#pri-X` links emitted by Lua with missing
+    # cross-part target filenames or per-file numbers instead of global numbers.
+    fixed_4b = 0
+
+    def fix_principle_anchor(match):
+        nonlocal fixed_4b
+        pri_ref = match.group(1)
+        old_num = match.group(2)
+        number = principle_numbers.get(pri_ref)
+        abs_path = chapter_mapping.get(pri_ref)
+        if not number or not abs_path:
+            return match.group(0)
+        rel_path = calculate_relative_path(from_file, abs_path, build_dir, epub_mapping)
+        # If target is this same file, keep a pure fragment `#pri-X`.
+        target_file_str = abs_path.split("#", 1)[0]
+        try:
+            same_page = (build_dir / target_file_str).resolve() == from_file.resolve()
+        except Exception:
+            same_page = False
+        new_href = f"#{pri_ref}" if same_page else rel_path
+        if new_href == f"#{pri_ref}" and old_num == number:
+            return match.group(0)
+        fixed_4b += 1
+        return f'<a href="{new_href}">{number}</a>'
+
+    fixed_content = re.sub(pattern4b, fix_principle_anchor, fixed_content)
+    total_matches += fixed_4b
 
     # Pattern 5 — the target side of Pattern 4: the principle box's own title.
     # HTML-only defect; see renumber_principle_boxes for why.
