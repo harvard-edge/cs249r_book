@@ -22,6 +22,51 @@ SocratiQ is the book's in-page tutor and study workspace. It has two parts:
 | [Reading assignments](docs/reading-assignments.md) | A proposal for signed homework receipts, not implemented |
 | [Change log](CHANGELOG.md) | Changes by version |
 
+## Architecture at a glance
+
+SocratiQ uses the code itself—backed by automated contract tests (`tests/module-boundaries.test.mjs` and `tests/doc-contracts.test.mjs`)—rather than a separate static design document that can drift out of date. Whenever modules, model names, gateway limits, storage contracts, or teaching prompts change, CI verifies that this `README.md` and `docs/` match the source.
+
+```text
+Book HTML page (vol1 .. vol4)
+├── reader.js (src_reader/ + src_shared/)      Loaded on every page (Shadow DOM)
+│   ├── Focused Reader & Socratic Check        Passage explanations, 2-rung hint ladder, quote-verified checks
+│   ├── Local Progress, Plans & Reports        Section marks, self-checks, streaks, badges, backups
+│   └── On-demand Study Loader                 Loads version-matched study.js only when opened or exporting PDF
+│
+├── study.js (src_shadow/ + src_shared/)       Lazy-loaded workspace (Shadow DOM + IndexedDB socratiqDB)
+│   └── Multi-turn Chat, Quizzes, Flashcards, Knowledge Graph, Progress Reports
+│
+└── AI Transport Boundary
+    ├── Default: Cloudflare Worker Gateway     https://mlsysbook.ai/api/socratiq -> Groq (key stays on server)
+    └── Optional BYOK (Personal AI)            Direct browser HTTPS -> Gemini / Claude / OpenAI / OpenRouter / Groq,
+                                               or keyless loopback -> local Ollama (never routed through gateway)
+```
+
+`src_reader/` and `src_shadow/` never import each other; everything they share—teaching prompts, BYOK key safety, learner preferences, volume detection, calendar math, and taxonomy data—lives in `src_shared/`.
+
+## Customize how SocratiQ teaches (Administrator guide)
+
+Administrators and instructors have **one transparent file** to inspect or customize SocratiQ's system prompt, Socratic teaching style, course scope, and task instructions across both the Focused Reader and Study tools: [`src_shared/tutor-config.mjs`](src_shared/tutor-config.mjs).
+
+| Section in `src_shared/tutor-config.mjs` | What it controls |
+| --- | --- |
+| `TUTOR_IDENTITY` | Tutor persona, language (`American English`), book/course title, active volume lenses (`vol1`–`vol4`), and the gateway scope policy |
+| `TEACHING_PRINCIPLES` | Source grounding, active-learning Socratic guidance, no-invented-numbers rule, causal conditions, TeX notation, formatting, and untrusted-input safety |
+| `LEARNER_CALIBRATION` | `beginner`, `intermediate`, and `advanced` level guidance plus the optional `blooms` progression overlay |
+| `READER_MODES` | Hint-ladder length (`2` hints before reveal), per-mode word limits, button labels, and instructions for all 11 Focused Reader modes |
+| `STUDY_TASKS` | Instructions and empty-state guidance for Study tools chat, follow-ups, section/cumulative quizzes, post-quiz explanations, flashcards, diagrams, and progress reports |
+
+Wire protocols that parsers depend on (`%%socratiq-notes%%` JSON schemas, `%%%` follow-up separators, `{{ref:id:text:url}}` source links, quiz/flashcard JSON schemas, and ```` ```mermaid ```` fences) are attached automatically in [`src_shared/tutor-policy.mjs`](src_shared/tutor-policy.mjs), so editing teaching prose in `tutor-config.mjs` cannot accidentally break the interface. After editing `tutor-config.mjs`, run `npm run build:component` and `npm run test:local`.
+
+## How updates affect prior students
+
+Pushing a SocratiQ update or republishing the book preserves prior students' saved work:
+
+- **Browser records stay intact.** Reading marks, practice history, streaks, badges, reading plans, flashcards, quiz scores, and saved chats live in the student's browser (`localStorage` per volume and `IndexedDB` `socratiqDB`). Updating `reader.js` and `study.js` replaces only the static JavaScript bundles, never student storage.
+- **Open tabs stay version-matched.** Each live SocratiQ release updates `/vol1`–`/vol4/shared/assets/scripts/socratiq/` and writes an immutable copy to `/socratiq/releases/X.Y.Z/`. If a student keeps a chapter tab open across a deployment and later opens **Study tools** or downloads a **Reading report**, `reader.js` fetches its matching `/socratiq/releases/X.Y.Z/study.js` archive first (or asks the student to reload if versions ever differ).
+- **Book rebuilds preserve the live SocratiQ release.** `scripts/preserve_component.py` keeps the deployed `reader.js` and `study.js` pair in place during book builds so a book publish never downgrades SocratiQ.
+- **Edited quizzes and sections reconcile gracefully.** Changing a self-check question's wording or removing a section retires stale review reminders when the student visits that chapter while preserving all previously earned XP, streaks, and chapter badges. Before publishing book changes, run `python3 socratiq/scripts/dropped_sections.py vol1 vol2 vol3 vol4` (see [Releases](docs/releases.md)) to catch any accidentally renamed `#sec-` anchors.
+
 ## What a reader can do
 
 Select text and choose **Explain this**, or use **Choose a paragraph** to pick
@@ -94,14 +139,14 @@ These actions contact another service:
   recent messages and saved preferences to the model service. AI actions in
   Study tools send the text they work on.
 - **Analyze my Progress** sends a summary of the quiz history and recent results,
-  with questions, chosen answers, scores, dates and page addresses. It also sends
-  the previous AI evaluation, if there is one, even if another service wrote it.
+  with questions, chosen answers, scores, dates and page addresses. It includes
+  the previous AI evaluation only if the same AI service wrote it.
 - **Feedback** loads a Google Form.
 - **Sharing a badge** opens the chosen site or the device's share sheet. The
   reader decides whether to post.
 - **Sharing from Study tools** copies a link that contains the answer, or opens an
-  email draft for a quiz or for flashcards. The flashcard draft contains every
-  deck in IndexedDB, not only the open one.
+  email draft for a quiz or for the open flashcard deck. JSON, Anki and clipboard
+  flashcard exports include every deck in IndexedDB.
 
 Model answers and restored chats are cleaned before they are shown, so they
 cannot run scripts, load images or embed other pages. Restored chats keep their
@@ -189,6 +234,7 @@ learning.
 | `src_reader/guides.js`, `onboarding.js` | Feature help and the tour |
 | `src_reader/study.js` | Loads Study tools on demand |
 | `src_reader/progress/` | Reading marks, practice, badges, backups and reports |
+| `src_shared/tutor-config.mjs` | Administrator teaching configuration: persona, principles, levels, Reader modes and Study tasks |
 | `src_shared/` | Code both parts use: tutor policy, models and keys, preferences, calendar, volume, taxonomy |
 | `src_shadow/js/index.js`, `session.js` | Study tools startup and what its parts share |
 | `src_shadow/js/actions.js`, `answers/` | Questions, quizzes, diagrams and progress reports |

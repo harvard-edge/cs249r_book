@@ -8,7 +8,7 @@ turns it into one file, `study.js`.
 
 The reader loads `study.js` when someone opens **Study tools** or downloads a
 reading report (`src_reader/study.js`). It also starts them, without showing them, on a
-page that opens from a source link, so that they can scroll to the passage. On `mlsysbook.ai` it asks for the
+page that opens from a source link (`?scroll-to=`), so that they can scroll to the passage, and opens them when a link carries a shared answer (`?shared_messages=`), displaying the shared note without overwriting the recipient's saved chat. On `mlsysbook.ai` it asks for the
 archived copy with its own version first, so a tab that stays open during a
 release still gets a matching pair. Elsewhere it loads the file beside
 `reader.js`. If the versions differ, the reader reports an error instead of
@@ -131,12 +131,14 @@ backup in **My progress** contains no flashcards.
 
 ## Answers and diagrams
 
+Study tools assemble their `system` prompt through `buildStudySystemPrompt` (`src_shared/tutor-policy.mjs`) from `src_shared/tutor-config.mjs`, sharing SocratiQ's grounding, Socratic scaffolding, numerical accuracy, and learner-level calibration with the Focused Reader. Chat requests include up to the last six completed question-and-answer exchanges from the active conversation so follow-up questions keep context.
+
 `components/markdown/streamdown_markdown.js` turns Markdown into sanitized HTML.
-Besides math and Mermaid diagrams it supports `{{ref:id:text:url}}`, a link to a
+Besides math (outside code blocks) and Mermaid diagrams (with `themeCSS` locked and remote CSS blocked) it supports `{{ref:id:text:url}}`, a link to a
 paragraph with a preview. After `%%%` in an answer, each line that ends in a
 question mark becomes a suggested follow-up. Other lines are dropped.
 
-An answer and its diagram are requested together, and either can arrive first.
+An answer and its diagram are requested together only when the learner explicitly asks for a diagram or chart, and either can arrive first.
 `answers/diagram.js` holds the one that is ready until the other arrives.
 
 ## Tests
