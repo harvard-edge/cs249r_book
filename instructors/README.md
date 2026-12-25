@@ -108,7 +108,7 @@ instructor would, without a browser:
 ### What an instructor gets
 
 An instructor sets the term (weeks, meeting days, minutes per class, and
-optionally the first day and any weeks without lectures), starts from one of the
+optionally the first day and any weeks or single classes without lectures, such as a break or a midterm), starts from one of the
 syllabus plans, and chooses for each chapter whether it is taught, assigned as
 reading, or skipped. The page then shows how many weeks the choices use, which
 ideas a cut leaves out, and the course week by week. The plan stays in the
@@ -117,7 +117,7 @@ instructor's browser and can be shared as a link. The download is a folder:
 | File | What it holds |
 |:---|:---|
 | `syllabus.md` | The plan week by week: classes, readings, goals, materials, and the ideas the plan leaves out |
-| `schedule.csv` | One row per lecture, reading-only chapter, open class, and week without lectures |
+| `schedule.csv` | One row per lecture, reading-only chapter, open class, and class or week set aside without lectures |
 | `reading-list.md` | What students read before and after each class |
 | `calendar.ics` | One all-day event per lecture, when the first day of term is set |
 | `materials.html`, `get-materials.sh`, `get-materials.ps1` | Links to every deck, notes file, and study sheet, and scripts that fetch them into one folder per week |
@@ -192,7 +192,7 @@ the whole chapter. `--explain` marks both cases.
 The rule is in one function, `schedule()` in `assets/course-planner.js`, with the
 steps listed above it: classes per week from the meeting days, lectures per
 class from the class length, chapters in book order, a new week for each chapter
-unless it is set to share one, and weeks without lectures left empty.
+unless it is set to share one, and the weeks and classes set aside left empty.
 `tools/course_planner_check.js` loads that same file, so there is no second copy
 of the rule to keep in step.
 
@@ -225,7 +225,7 @@ or downloads also gets these three looks:
 
 ### Known limits
 
-- A lecture cannot be moved out of book order, and a single holiday cannot be skipped; an instructor lists whole weeks without lectures.
+- A lecture cannot be moved out of book order. An instructor sets aside whole weeks (`9`) or single classes (`5.2`, the second class of week 5) and may name them; the schedule carries on with the next class. A class is counted within its week, not given as a date, so the plan works before the first day of term is known.
 - Every deck of a volume must be written for the same length. The generator stops if one differs.
 - Volume IV's syllabus describes a seminar and a lab, not lectures per week. The generator will stop on its Format row when the volume is released; decide then how the planner should treat it.
 

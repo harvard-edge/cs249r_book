@@ -166,6 +166,24 @@ function check() {
     expect(!/>vol\d_[^<]*\.(pptx|pdf)</.test(file(base, "materials.html")), "materials.html shows a file name where a lecture title belongs");
     expect(file(base, "syllabus.md").includes("Lecture notes for students: "), "the syllabus does not link the lecture notes");
 
+    // A single class set aside (a midterm, a holiday) holds no lecture, is not counted as open,
+    // carries its label into every file, and survives being saved and reopened.
+    const aside = { preset: first, weeks: 30, days: [1, 3], start: "2027-01-11", offWeeks: [4], offClasses: [[2, 1]], offLabels: { "2.1": "midterm", 4: "spring break" } };
+    const withExam = planner.start(d, aside), plain = planner.start(d, Object.assign({}, aside, { offClasses: [], offLabels: {} }));
+    const examWeek = withExam.schedule.weeks[1];
+    expect(examWeek.noLecture.length === 1 && examWeek.noLecture[0].day === 1 && !examWeek.meetings.some((m) => m.day === 1), "a class set aside was given a lecture");
+    expect(withExam.schedule.lectures.length === plain.schedule.lectures.length, "setting a class aside lost a lecture");
+    expect(!examWeek.openDays.includes(1), "a class set aside is counted as an open class");
+    expect(csvTable(withExam).some((row) => row.kind === "no lecture" && row.date === "2027-01-18" && row.title === "midterm"), "schedule.csv does not list the class set aside with its date and label");
+    expect(csvTable(withExam).some((row) => row.kind === "no lectures" && row.title === "spring break"), "schedule.csv does not label the week without lectures");
+    expect(file(withExam, "syllabus.md").includes("no lecture (midterm)") && file(withExam, "syllabus.md").includes("): spring break"), "the syllabus does not name the class and week set aside");
+    expect(/DTSTART;VALUE=DATE:20270118\r\nDTEND;VALUE=DATE:20270119\r\nSUMMARY:midterm/.test(file(withExam, "calendar.ics")), "the calendar has no event for the labeled class set aside");
+    const examAgain = planner.start(d, { code: withExam.code });
+    expect(!examAgain.notice && examAgain.code === withExam.code && file(examAgain, "schedule.csv") === file(withExam, "schedule.csv"), "a plan with a class set aside does not reopen as it was saved");
+    const asideFields = withExam.code.split("_");
+    [asideFields.map((f, i) => (i === 11 ? "2c9" : f)), asideFields.map((f, i) => (i === 11 ? "2c1.2c1" : f)), asideFields.map((f, i) => (i === 12 ? "7=exam" : f)), asideFields.map((f, i) => (i === 12 ? "2.1=a%ZZ" : f))]
+      .forEach((bad) => expect(planner.start(d, { code: bad.join("_") }).notice, `a damaged saved plan was opened without a notice: ${bad.slice(11).join("_")}`));
+
     // Each spreadsheet column holds what its heading says.
     const lectureRow = csvTable(base).find((row) => row.kind === "lecture");
     const taught = d.chapters.find((c) => c.lectures.some((lec) => lec.title === lectureRow.title));
@@ -208,7 +226,7 @@ function check() {
     }
 
     // Values the page would not accept are refused, not scheduled.
-    [{ weeks: 0 }, { minutes: 5 }, { days: [6] }, { days: [1, 1] }, { start: "soon" }, { choice: { [withDeck[0].num]: "typo" } }, { choice: { 999: "all" } }, { preset: "no-such-plan" }]
+    [{ weeks: 0 }, { minutes: 5 }, { days: [6] }, { days: [1, 1] }, { start: "soon" }, { offClasses: [[2, 9]] }, { offLabels: { 3: "exam" } }, { choice: { [withDeck[0].num]: "typo" } }, { choice: { 999: "all" } }, { preset: "no-such-plan" }]
       .forEach((how) => expect(refuses(d, how), `${JSON.stringify(how)} was accepted`));
   });
 

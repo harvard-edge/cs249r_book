@@ -33,7 +33,9 @@
   const USUAL_DAYS = { 1: [1], 2: [1, 3], 3: [1, 3, 5], 4: [1, 2, 3, 4], 5: [1, 2, 3, 4, 5] };
 
   let book = null; // the volume's data file
-  let plan = null; // { vol, weeks, days, minutes, start, overview, offWeeks, newWeekPerChapter, choice, shareWeek }
+  let plan = null; // { vol, weeks, days, minutes, start, overview, offWeeks, offClasses, offLabels, newWeekPerChapter, choice, shareWeek }
+  // offWeeks is a list of week numbers; offClasses a list of [week, class of that week], such as [5, 2];
+  // offLabels names either kind, keyed "9" or "5.2", such as { "5.2": "midterm" }.
   let notice = ""; // why a saved plan could not be reopened as it was; shown until the next visit
 
   const $ = (id) => document.getElementById(id);
@@ -48,11 +50,11 @@
   // ---- the plan: starting plans, saved plans, and the browser's storage ------
 
   // The term settings a plan keeps when its chapters are replaced.
-  const termOf = (p) => ({ days: p.days, minutes: p.minutes, start: p.start, overview: p.overview, offWeeks: p.offWeeks, newWeekPerChapter: p.newWeekPerChapter });
+  const termOf = (p) => ({ days: p.days, minutes: p.minutes, start: p.start, overview: p.overview, offWeeks: p.offWeeks, offClasses: p.offClasses, offLabels: p.offLabels, newWeekPerChapter: p.newWeekPerChapter });
 
   function planFromPreset(preset) {
     return { vol: book.volume.id, weeks: preset.weeks, days: (USUAL_DAYS[book.volume.classes_per_week] || [1, 3]).slice(),
-             minutes: book.volume.class_minutes, start: "", overview: false, offWeeks: [], newWeekPerChapter: true,
+             minutes: book.volume.class_minutes, start: "", overview: false, offWeeks: [], offClasses: [], offLabels: {}, newWeekPerChapter: true,
              choice: Object.assign({}, preset.states), shareWeek: preset.join.slice() };
   }
 
@@ -61,18 +63,39 @@
     const [y, m, d] = s.split("-").map(Number), date = new Date(y, m - 1, d);
     return date.getFullYear() === y && date.getMonth() === m - 1 && date.getDate() === d;
   };
-  const weekNumbers = (text) => [...new Set(String(text).split(/[^0-9]+/).map(Number).filter((n) => within(n, LIMITS.weeks)))].sort((a, b) => a - b);
+  // What an instructor types for weeks and classes without lectures, as plan fields.
+  // Entries are separated by commas: "9" is week 9, "5.2" is the second class of week 5,
+  // and any words after the number are its label ("9 spring break, 5.2 midterm").
+  // An entry that is neither is left out.
+  const cleanLabel = (text) => String(text).replace(/[^\p{L}\p{N} '-]/gu, "").trim().slice(0, 40);
+  function noLecturesFrom(text) {
+    const weeks = new Set(), classes = new Map(), offLabels = {};
+    String(text).split(/[,;\n]+/).forEach((entry) => {
+      const m = /^\s*(\d{1,2})(?:\.(\d))?(?:\s+(.*))?\s*$/.exec(entry);
+      if (!m || !within(Number(m[1]), LIMITS.weeks) || (m[2] !== undefined && !within(Number(m[2]), [1, 5]))) return;
+      const key = m[2] ? `${Number(m[1])}.${m[2]}` : String(Number(m[1]));
+      if (m[2]) classes.set(key, [Number(m[1]), Number(m[2])]); else weeks.add(Number(m[1]));
+      if (cleanLabel(m[3] || "")) offLabels[key] = cleanLabel(m[3]);
+    });
+    return { offWeeks: [...weeks].sort((a, b) => a - b), offClasses: [...classes.values()].sort((a, b) => a[0] - b[0] || a[1] - b[1]), offLabels };
+  }
+  // The same, written back the way it is typed.
+  const noLecturesText = (p) => [...p.offWeeks.map((n) => [n, 0]), ...p.offClasses].sort((a, b) => a[0] - b[0] || a[1] - b[1])
+    .map(([week, cls]) => { const key = cls ? `${week}.${cls}` : String(week); return p.offLabels[key] ? `${key} ${p.offLabels[key]}` : key; }).join(", ");
 
-  // A saved plan is eleven fields joined by "_":
+  // A saved plan is thirteen fields joined by "_":
   //   volume, chapter-list mark, weeks, meeting days, overview (0/1),
   //   one letter per chapter, one 0/1 per chapter (shares the week before),
   //   first day or 0, minutes per class, weeks without lectures or 0,
-  //   a new week per chapter (0/1)
+  //   a new week per chapter (0/1), classes without a lecture or 0 (5c2 is
+  //   the second class of week 5), and their labels or 0 (5.2=midterm)
   function encode(p) {
     const letters = book.chapters.map((c) => CHOICE_LETTER[p.choice[c.num]] || "s").join("");
     const shares = book.chapters.map((c) => (p.shareWeek.includes(c.num) ? 1 : 0)).join("");
     return [p.vol, book.volume.chapter_list, p.weeks, p.days.join(""), p.overview ? 1 : 0, letters, shares,
-            p.start || "0", p.minutes, p.offWeeks.join(".") || "0", p.newWeekPerChapter ? 1 : 0].join("_");
+            p.start || "0", p.minutes, p.offWeeks.join(".") || "0", p.newWeekPerChapter ? 1 : 0,
+            p.offClasses.map(([week, cls]) => `${week}c${cls}`).join(".") || "0",
+            Object.keys(p.offLabels).map((key) => `${key}=${encodeURIComponent(p.offLabels[key])}`).join("~") || "0"].join("_");
   }
 
   // The fields of a saved plan, or null when the text is not one. Every field
@@ -80,15 +103,24 @@
   // or altered is refused whole and never opened as a different plan.
   function decode(text) {
     const f = String(text || "").split("_");
-    if (f.length !== 11 || !/^vol\d$/.test(f[0])) return null;
+    if (f.length !== 13 || !/^vol\d$/.test(f[0])) return null;
     const weeks = Number(f[2]), minutes = Number(f[8]), offWeeks = f[9] === "0" ? [] : f[9].split(".").map(Number);
     const asWritten = /^[1-9]\d?$/.test(f[2]) && /^1?2?3?4?5?$/.test(f[3]) && f[3] !== "" && /^[01]$/.test(f[4]) &&
       /^[aors]+$/.test(f[5]) && /^[01]+$/.test(f[6]) && f[5].length === f[6].length && (f[7] === "0" || validDate(f[7])) &&
       /^[1-9]\d{1,2}$/.test(f[8]) && /^(0|[1-9]\d?(\.[1-9]\d?)*)$/.test(f[9]) && /^[01]$/.test(f[10]) &&
-      within(weeks, LIMITS.weeks) && within(minutes, LIMITS.minutes) && offWeeks.every((n, i) => within(n, LIMITS.weeks) && (i === 0 || n > offWeeks[i - 1]));
+      within(weeks, LIMITS.weeks) && within(minutes, LIMITS.minutes) && offWeeks.every((n, i) => within(n, LIMITS.weeks) && (i === 0 || n > offWeeks[i - 1])) &&
+      /^(0|[1-9]\d?c[1-5](\.[1-9]\d?c[1-5])*)$/.test(f[11]) && /^(0|\d{1,2}(\.[1-5])?=[A-Za-z0-9%' -]+(~\d{1,2}(\.[1-5])?=[A-Za-z0-9%' -]+)*)$/.test(f[12]);
     if (!asWritten) return null;
+    const offClasses = f[11] === "0" ? [] : f[11].split(".").map((entry) => entry.split("c").map(Number));
+    const offLabels = {};
+    try {
+      if (f[12] !== "0") f[12].split("~").forEach((entry) => { const at = entry.indexOf("="); offLabels[entry.slice(0, at)] = decodeURIComponent(entry.slice(at + 1)); });
+    } catch (e) { return null; }
+    const known = new Set([...offWeeks.map(String), ...offClasses.map(([week, cls]) => `${week}.${cls}`)]);
+    const inOrder = offClasses.every(([week, cls], i) => within(week, LIMITS.weeks) && (i === 0 || week > offClasses[i - 1][0] || (week === offClasses[i - 1][0] && cls > offClasses[i - 1][1])));
+    if (!inOrder || Object.keys(offLabels).some((key) => !known.has(key) || offLabels[key] !== cleanLabel(offLabels[key]) || !offLabels[key])) return null;
     return { vol: f[0], chapterList: f[1], weeks, days: f[3].split("").map(Number), overview: f[4] === "1",
-             letters: f[5], shares: f[6], start: f[7] === "0" ? "" : f[7], minutes, offWeeks, newWeekPerChapter: f[10] === "1" };
+             letters: f[5], shares: f[6], start: f[7] === "0" ? "" : f[7], minutes, offWeeks, offClasses, offLabels, newWeekPerChapter: f[10] === "1" };
   }
 
   // The plan a saved plan describes for this book, and a notice when it could
@@ -165,7 +197,9 @@
   //   4. Lectures fill classes in order. A class no lecture reaches stays open.
   //   5. A chapter assigned as reading is listed in the week of the last class before it.
   // Returns { lectures, weeks: [{ meetings, reading, off, days, openDays, open }], weeksUsed, openClasses, weekWasFull }.
-  // `openDays` are the week's class days without a lecture, and `open` is how many there are.
+  // `days` are the week's class days that can hold a lecture; `noLecture` lists the classes the
+  // instructor set aside ([{ day, label }]); `openDays` are the days left without a lecture, and
+  // `open` is how many there are.
   // `lectures` lists every placed meeting in order; each week's `meetings` holds the same objects.
   // A placed meeting has `day` (its weekday) and `first` (true for a chapter's first lecture,
   // where its optional papers are listed, and its study sheet in the page's table).
@@ -177,7 +211,11 @@
     const weekAt = (i) => { // rule 1; weeks are made as they are reached
       while (weeks.length <= i) {
         const n = weeks.length, off = offWeeks.has(n + 1);
-        weeks.push({ meetings: [], reading: [], off, days: off ? [] : plan.days.filter((day) => n > 0 || day >= earliestWeekday) });
+        const inTerm = off ? [] : plan.days.filter((day) => n > 0 || day >= earliestWeekday);
+        // A class listed as having no lecture: [5, 2] is the second meeting day of week 5.
+        const noLecture = plan.offClasses.filter(([week]) => week === n + 1).map(([, cls]) => ({ day: plan.days[cls - 1], label: plan.offLabels[`${n + 1}.${cls}`] || "" }))
+          .filter((skipped) => inTerm.includes(skipped.day));
+        weeks.push({ meetings: [], reading: [], off, noLecture, days: inTerm.filter((day) => !noLecture.some((skipped) => skipped.day === day)) });
       }
       return weeks[i];
     };
@@ -264,10 +302,12 @@
     if (plan.newWeekPerChapter && plan.days.length * perClass > 1) advice.push("let two share a week");
     if (plan.newWeekPerChapter) advice.push("run lectures back to back");
     const offInTerm = plan.offWeeks.filter((n) => n <= plan.weeks).length;
+    const setAside = sched.weeks.slice(0, plan.weeks).reduce((n, week) => n + week.noLecture.length, 0);
+    const besides = [offInTerm ? `${plural(offInTerm, "week")}` : "", setAside ? `${plural(setAside, "class")}` : ""].filter(Boolean).join(" and ");
     const oneOf = advice.length > 1 ? `${advice.slice(0, -1).join(", ")}, or ${advice[advice.length - 1]}` : advice[0];
     return { over, weeksUsed: sched.weeksUsed, openClasses: sched.openClasses, notes,
       head: over ? `The plan runs ${plural(sched.weeksUsed, "week")} and the term has ${plan.weeks}.` : `${sched.weeksUsed} of ${plural(plan.weeks, "week")} used, ${plural(sched.lectures.length, "lecture")} planned.`,
-      rest: over ? `${plan.newWeekPerChapter && sched.openClasses ? `Each chapter starts a new week, which leaves ${plural(sched.openClasses, "class")} of the term open. ` : ""}${oneOf}.` : `${plural(sched.openClasses, "class")} left open for labs, exams, review, or guests${offInTerm ? `, besides the ${plural(offInTerm, "week")} without lectures` : ""}.` };
+      rest: over ? `${plan.newWeekPerChapter && sched.openClasses ? `Each chapter starts a new week, which leaves ${plural(sched.openClasses, "class")} of the term open. ` : ""}${oneOf}.` : `${plural(sched.openClasses, "class")} left open for labs, exams, review, or guests${besides ? `, besides the ${besides} you set aside` : ""}.` };
   }
 
   // Ideas whose home chapter is skipped or left to reading, and the chapters that use them:
@@ -299,7 +339,10 @@
   const isoDate = (date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
   // The dates a week without lectures covers, and one line per open class of a week.
   const weekSpan = (weekIndex) => (dateOf(weekIndex, 1) ? `${shortDate(dateOf(weekIndex, 1))} to ${shortDate(dateOf(weekIndex, 5))}` : "");
-  const noLectures = (weekIndex) => `No lectures this week${weekSpan(weekIndex) ? ` (${weekSpan(weekIndex)})` : ""}`;
+  const noLectures = (weekIndex) => `No lectures this week${weekSpan(weekIndex) ? ` (${weekSpan(weekIndex)})` : ""}${plan.offLabels[weekIndex + 1] ? `: ${plan.offLabels[weekIndex + 1]}` : ""}`;
+  // One line per class set aside in a week: "Mar 4: no lecture (midterm)".
+  const setAsideLines = (week, weekIndex) => week.noLecture.map(({ day, label }) =>
+    `${dateOf(weekIndex, day) ? shortDate(dateOf(weekIndex, day)) : dayName(day)}: no lecture${label ? ` (${label})` : ""}`);
   const openLines = (week, weekIndex) => (dateOf(weekIndex, 1)
     ? week.openDays.map((day) => `${shortDate(dateOf(weekIndex, day))}: open class`)
     : week.open ? [plural(week.open, "open class")] : []);
@@ -337,7 +380,7 @@
       });
       week.meetings.filter((m) => m.first).forEach((m) => papersOf(m.num).forEach((paper) => out.push(`- Optional paper: ${paper}`)));
       if (week.off) out.push(`- ${noLectures(i)}`);
-      else openLines(week, i).forEach((line) => out.push(`- ${line}`));
+      else [...setAsideLines(week, i), ...openLines(week, i)].forEach((line) => out.push(`- ${line}`));
       out.push("");
     });
     const list = (group, heading) => {
@@ -362,9 +405,9 @@
       syllabusText(sched, true)].join("\n");
   }
 
-  // One row per lecture, per chapter assigned as reading, per open class, and per week listed as
-  // having no lectures (dated with its Monday). To add a column, add its name to the first row and
-  // a value to each of the four kinds of row.
+  // One row per lecture, per chapter assigned as reading, per open class, per class set aside
+  // (its label is the title), and per week listed as having no lectures (dated with its Monday).
+  // To add a column, add its name to the first row and a value to each of the five kinds of row.
   // The last column is the chapter to read from; for the overview lecture, each chapter its reading names.
   function scheduleCsv(sched) {
     const cell = (v) => `"${String(v == null ? "" : v).replace(/"/g, '""')}"`;
@@ -380,7 +423,8 @@
       week.reading.forEach((n) => rows.push([i + 1, "", "", "reading", chapter(n).title, "", `Chapter ${n}, in full`, several(papersOf(n)), "", "", "", chapter(n).sheet_url, chapter(n).book_url]));
       const blank = ["", "", "", "", "", "", "", "", ""];
       week.openDays.forEach((day) => rows.push([i + 1, dateOf(i, day) ? isoDate(dateOf(i, day)) : "", dayName(day), "open class", ...blank]));
-      if (week.off) rows.push([i + 1, dateOf(i, 1) ? isoDate(dateOf(i, 1)) : "", "", "no lectures", ...blank]);
+      week.noLecture.forEach(({ day, label }) => rows.push([i + 1, dateOf(i, day) ? isoDate(dateOf(i, day)) : "", dayName(day), "no lecture", label, ...blank.slice(1)]));
+      if (week.off) rows.push([i + 1, dateOf(i, 1) ? isoDate(dateOf(i, 1)) : "", "", "no lectures", plan.offLabels[i + 1] || "", ...blank.slice(1)]);
     });
     return rows.map((r) => r.map(cell).join(",")).join("\r\n") + "\r\n";
   }
@@ -408,7 +452,7 @@
     return out.join("\n");
   }
 
-  // One all-day event per lecture. Only called when the plan has a first day.
+  // One all-day event per lecture and per labeled class without one. Only called when the plan has a first day.
   function calendarIcs(sched) {
     const clean = (s) => String(s).replace(/\\/g, "\\\\").replace(/;/g, "\\;").replace(/,/g, "\\,").replace(/\r?\n/g, "\\n");
     // The format allows 75 bytes a line, counted as UTF-8; a longer line continues on the next after a space.
@@ -433,6 +477,11 @@
       lines.push("BEGIN:VEVENT", `UID:${code}-${i}-${k}@mlsysbook.ai`, `DTSTAMP:${stamp}`,
         `DTSTART;VALUE=DATE:${compact(when)}`, `DTEND;VALUE=DATE:${compact(dayAfter)}`, `SUMMARY:${clean(m.label)}`,
         `DESCRIPTION:${clean(about.join("\n"))}`, "TRANSP:TRANSPARENT", "END:VEVENT");
+    }));
+    sched.weeks.forEach((week, i) => week.noLecture.filter((skipped) => skipped.label).forEach(({ day, label }) => {
+      const when = dateOf(i, day), dayAfter = new Date(when.getFullYear(), when.getMonth(), when.getDate() + 1);
+      lines.push("BEGIN:VEVENT", `UID:${code}-${i}-day${day}@mlsysbook.ai`, `DTSTAMP:${stamp}`,
+        `DTSTART;VALUE=DATE:${compact(when)}`, `DTEND;VALUE=DATE:${compact(dayAfter)}`, `SUMMARY:${clean(label)}`, "DESCRIPTION:No lecture", "TRANSP:TRANSPARENT", "END:VEVENT");
     }));
     lines.push("END:VCALENDAR");
     return lines.map(fold).join("\r\n") + "\r\n";
@@ -483,7 +532,7 @@
   function readme() {
     return [title(), "", `This folder was written by the MLSysBook course planner (${HOME}).`, "",
       "syllabus.md       The plan week by week: classes, readings, goals, and the ideas the plan leaves out.",
-      "schedule.csv      One row per lecture, per chapter assigned as reading, per open class, and per week without lectures, for a spreadsheet or a learning management system.",
+      "schedule.csv      One row per lecture, per chapter assigned as reading, per open class, and per class or week without lectures, for a spreadsheet or a learning management system.",
       "                  A cell that holds several papers or files separates them with \" | \".",
       "reading-list.md   What students read each week, ready to post.",
       plan.start ? "calendar.ics      The lectures as all-day calendar events." : "(no calendar.ics: set the first day of term in the planner to get one)",
@@ -519,7 +568,7 @@
     //   how.preset   the id of a starting plan (default: the first)
     //   how.choice   { chapter number: "all" | "one" | "read" | "skip" }
     //   any other field of a plan (weeks, days, minutes, start, overview,
-    //   offWeeks, newWeekPerChapter, shareWeek) replaces that field.
+    //   offWeeks, offClasses, offLabels, newWeekPerChapter, shareWeek) replaces that field.
     // It throws on a value the page could not hold.
     module.exports = { limits: LIMITS, start(data, how) {
       how = how || {};
@@ -532,7 +581,7 @@
         if (!preset) throw new Error(`no starting plan named "${how.preset}"; the data file has: ${book.plans.map((p) => p.id).join(", ")}`);
         plan = planFromPreset(preset);
       }
-      ["weeks", "days", "minutes", "start", "overview", "offWeeks", "newWeekPerChapter", "shareWeek"].forEach((key) => { if (how[key] !== undefined) plan[key] = how[key]; });
+      ["weeks", "days", "minutes", "start", "overview", "offWeeks", "offClasses", "offLabels", "newWeekPerChapter", "shareWeek"].forEach((key) => { if (how[key] !== undefined) plan[key] = how[key]; });
       Object.keys(how.choice || {}).forEach((n) => {
         if (!chapter(Number(n)) || !CHOICE_LETTER[how.choice[n]]) throw new Error(`chapter ${n} cannot be set to "${how.choice[n]}"; a choice is all, one, read, or skip for a chapter of the book`);
         plan.choice[n] = how.choice[n];
@@ -543,6 +592,9 @@
       if (!numbers(plan.days, [1, 5]) || !plan.days.length || plan.days.some((d, i) => i > 0 && d <= plan.days[i - 1])) throw new Error("days are 1 (Monday) to 5 (Friday), at least one, each once and in order");
       if (plan.start && !validDate(plan.start)) throw new Error(`"${plan.start}" is not a date written YYYY-MM-DD`);
       if (!numbers(plan.offWeeks, LIMITS.weeks)) throw new Error(`weeks without lectures are numbered ${LIMITS.weeks.join(" to ")}`);
+      const keys = new Set([...plan.offWeeks.map(String), ...(Array.isArray(plan.offClasses) ? plan.offClasses.map((c) => `${c[0]}.${c[1]}`) : [])]);
+      if (!Array.isArray(plan.offClasses) || !plan.offClasses.every((c) => Array.isArray(c) && c.length === 2 && within(c[0], LIMITS.weeks) && within(c[1], [1, 5]))) throw new Error("a class without a lecture is given as [week, class of that week], such as [5, 2]");
+      if (Object.keys(plan.offLabels).some((key) => !keys.has(key) || plan.offLabels[key] !== cleanLabel(plan.offLabels[key]) || !plan.offLabels[key])) throw new Error('a label names a listed week ("9") or class ("5.2") and holds letters, digits, spaces, hyphens, and apostrophes');
       if (!numbers(plan.shareWeek, [1, 99])) throw new Error("chapters that share a week are given by chapter number");
       const sched = schedule();
       return { schedule: sched, budget: budget(sched), gaps: leftOut(), code: encode(plan), files: folderFiles(sched).files, notice: opened.notice };
@@ -562,7 +614,7 @@
     put("cp-volume", volumes.map((v) => `<option value="${esc(v.id)}">${esc(v.label)}</option>`).join(""));
     $("cp-volume").value = plan.vol;
     $("cp-weeks").value = plan.weeks;
-    if (document.activeElement !== $("cp-off")) $("cp-off").value = plan.offWeeks.join(", ");
+    if (document.activeElement !== $("cp-off")) $("cp-off").value = noLecturesText(plan);
     $("cp-notice").textContent = notice;
     $("cp-notice").hidden = !notice;
     $("cp-length").value = plan.minutes;
@@ -663,7 +715,8 @@
         const name = `Chapter ${n}, ${esc(chapter(n).title)}`;
         rows.push(`<td class="cp-none">Reading, no class</td><td>${link(chapter(n).book_url, name) || name}${papers(n)}</td><td class="cp-files">${link(chapter(n).sheet_url, "Study sheet")}</td>`);
       });
-      if (week.off) rows.push(`<td class="cp-none" colspan="3">${noLectures(i)}</td>`);
+      week.noLecture.forEach(({ day, label }) => rows.push(`<td class="cp-none" colspan="3">No lecture: ${dateOf(i, day) ? longDate(dateOf(i, day)) : dayName(day)}${label ? ` (${esc(label)})` : ""}</td>`));
+      if (week.off) rows.push(`<td class="cp-none" colspan="3">${esc(noLectures(i))}</td>`);
       else if (week.open) rows.push(`<td class="cp-none" colspan="3">${dateOf(i, 1) ? `Open: ${week.openDays.map((day) => longDate(dateOf(i, day))).join(", ")}` : plural(week.open, "open class")}</td>`);
       rows.forEach((cells, k) => {
         body += `<tr class="${pastTerm ? "cp-late" : ""}${k === 0 ? " cp-first" : ""}">` +
@@ -844,7 +897,7 @@
     else if (target.id === "cp-weeks") { if (within(number, LIMITS.weeks)) plan.weeks = number; }
     else if (target.id === "cp-length") { if (within(number, LIMITS.minutes)) plan.minutes = number; }
     else if (target.id === "cp-start") plan.start = validDate(target.value) ? target.value : "";
-    else if (target.id === "cp-off") plan.offWeeks = weekNumbers(target.value);
+    else if (target.id === "cp-off") Object.assign(plan, noLecturesFrom(target.value));
     else if (target.id === "cp-overview") plan.overview = target.checked;
     else if (target.id === "cp-fresh") plan.newWeekPerChapter = target.checked;
     else return;
