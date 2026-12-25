@@ -33,14 +33,20 @@ _NESTED_LATEX_CMD_RE = re.compile(
     r"\\[A-Za-z]+\{(?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*\}",
     re.DOTALL,
 )
+_ANGLE_LINK_DEST = r"<(?:[^<>\n\\]|\\.)*>"
+_BARE_LINK_DEST = (
+    r"(?:(?!\n[ \t]*\n)(?:[^()\s\\]|\\.|\((?:[^()\s\\]|\\.|\([^()\s]*\))*\)))*"
+)
+_LINK_TITLE_OPT = (
+    r'(?:\s+(?:"(?:[^"\\]|\\.)*"|\'(?:[^\'\\]|\\.)*\'|\((?:[^)\\]|\\.)*\)))?'
+)
 _LINK_TARGET_PAT = (
-    r"\]\(\s*(?:(?!\n[ \t]*\n)(?:[^()\s\\]|\\.|\((?:[^()\s\\]|\\.|\([^()\s]*\))*\)))*"
-    r"(?:\s+(?:\"[^\"]*\"|'[^']*'))?\s*\)"
+    rf"\]\(\s*(?:{_ANGLE_LINK_DEST}|{_BARE_LINK_DEST}){_LINK_TITLE_OPT}\s*\)"
     r"|\]\[[^\]]*\]"
 )
 _REF_LINK_DEF_PAT = (
-    r"(?:^|(?<=\n))(?:[ \t]*>)*[ \t]{0,3}\[[^\^\n\]]+\]:[ \t]*(?:\n[ \t]*)?(?:<[^>\n]+>|\S+)"
-    r"(?:[ \t]+(?:\"[^\"\n]*\"|'[^'\n]*'|\([^)\n]*\)))?"
+    rf"(?:^|(?<=\n))(?:[ \t]*>)*[ \t]{{0,3}}\[[^\^\n\]]+\]:[ \t]*(?:\n[ \t]*)?(?:{_ANGLE_LINK_DEST}|\S+)"
+    rf"{_LINK_TITLE_OPT}"
 )
 _DOC_PROTECTED_RE = re.compile(
     r"<!--.*?--!?>"
@@ -63,7 +69,9 @@ _NOT_PROSE = (
     _CODE_SPAN_RE,
     re.compile(r"\$\$?[^$]*\$\$?"),
     re.compile(_LINK_TARGET_PAT),  # link and image targets (including nested parens)
-    re.compile(r"<[A-Za-z][A-Za-z0-9+.-]*://[^>]+>|\b[A-Za-z][A-Za-z0-9+.-]*://\S+"),
+    re.compile(
+        r"<[A-Za-z][A-Za-z0-9+.-]*://[^>]+>|<[^>\s]+@[^>\s]+>|\b[A-Za-z][A-Za-z0-9+.-]*://\S+"
+    ),
     _HTML_TAG_RE,
     re.compile(r"(?<![\w:])/(?:[\w.-]+/)+[\w.-]*"),  # absolute filesystem paths (/usr/local/cuda/bin)
     re.compile(
@@ -97,7 +105,9 @@ _ATTR_MASK = (
     _DISPLAY_MATH_DOC_RE,
     _INLINE_MATH_DOC_RE,
     re.compile(_LINK_TARGET_PAT),
-    re.compile(r"<[A-Za-z][A-Za-z0-9+.-]*://[^>]+>|\b[A-Za-z][A-Za-z0-9+.-]*://\S+"),
+    re.compile(
+        r"<[A-Za-z][A-Za-z0-9+.-]*://[^>]+>|<[^>\s]+@[^>\s]+>|\b[A-Za-z][A-Za-z0-9+.-]*://\S+"
+    ),
     _HTML_TAG_RE,
     re.compile(r"(?<![\w:])/(?:[\w.-]+/)+[\w.-]*"),
     _NESTED_LATEX_CMD_RE,
@@ -213,29 +223,64 @@ def _mask_multiline_protected(
     return doc.split("\n")
 
 
+def _strip_containers(
+    raw_line: str,
+) -> tuple[int, int, str, int, list[int]]:
+    """Strip CommonMark ``>`` and list-item prefixes, returning ``(q_depth, base_indent, stripped, extra_indent, marker_indents)``."""
+    rest = raw_line.rstrip("\r\n")
+    q_depth = 0
+    col = 0
+    marker_indents: list[int] = []
+    list_marker_re = re.compile(r"^( {0,3})([-*+]|\d+[.)])( +)")
+    while True:
+        expanded = rest.expandtabs(4)
+        bq = re.match(r"^( {0,3})>( ?)", expanded)
+        if bq is not None:
+            q_depth += 1
+            step = len(bq.group(0))
+            col += step
+            rest = expanded[step:]
+            continue
+        lm = list_marker_re.match(expanded)
+        if lm is not None:
+            # A list marker followed by >= 5 spaces starts indented code at marker + 1 space
+            spaces_after = len(lm.group(3))
+            marker_width = len(lm.group(1)) + len(lm.group(2)) + (1 if spaces_after >= 5 else spaces_after)
+            col += marker_width
+            marker_indents.append(col)
+            rest = expanded[marker_width:]
+            continue
+        break
+    expanded = rest.expandtabs(4)
+    stripped = expanded.lstrip(" ")
+    extra_indent = len(expanded) - len(stripped)
+    return q_depth, col, stripped, extra_indent, marker_indents
+
+
 def _container_fenced_line_mask(lines: Sequence[str]) -> list[bool]:
-    """Boolean mask for fenced code blocks, including fences indented in lists or blockquotes."""
-    mask = list(fenced_line_mask(lines))
+    """Boolean mask for fenced code blocks, including fences on or inside lists and blockquotes."""
+    mask = [False] * len(lines)
     in_fence = False
     fence_char = ""
     fence_len = 0
     open_q_depth = 0
     list_indent = 0
     for idx, raw_line in enumerate(lines):
-        line = raw_line.rstrip("\r\n")
-        qm = _BLOCKQUOTE_LEAD_RE.match(line)
-        q_depth = qm.group(0).count(">") if qm else 0
-        after_q = line[qm.end() :] if qm else line
-        if qm and after_q.startswith(" "):
-            after_q = after_q[1:]
-        expanded = after_q.expandtabs(4)
-        stripped = expanded.lstrip(" ")
-        indent = len(expanded) - len(stripped)
+        q_depth, base_col, stripped, extra_indent, marker_indents = _strip_containers(raw_line)
         if in_fence and q_depth < open_q_depth:
             in_fence = False
         if not in_fence:
-            max_fence_indent = (list_indent + 3) if list_indent else 3
-            fm = _CONTAINER_FENCE_OPEN_RE.match(stripped) if indent <= max_fence_indent else None
+            if marker_indents:
+                list_indent = marker_indents[-1]
+            total_indent = base_col + extra_indent
+            max_fence_indent = (
+                (base_col + 3) if marker_indents else ((list_indent + 3) if list_indent else 3)
+            )
+            fm = (
+                _CONTAINER_FENCE_OPEN_RE.match(stripped)
+                if total_indent <= max_fence_indent
+                else None
+            )
             if fm:
                 marker, rest = fm.group(1), fm.group(2)
                 if not (marker[0] == "`" and "`" in rest):
@@ -245,10 +290,7 @@ def _container_fenced_line_mask(lines: Sequence[str]) -> list[bool]:
                     open_q_depth = q_depth
                     mask[idx] = True
                     continue
-            lm = _LIST_ITEM_RE.match(expanded)
-            if lm is not None:
-                list_indent = len(lm.group(0))
-            elif stripped and indent == 0:
+            if not marker_indents and stripped and total_indent == 0:
                 list_indent = 0
         else:
             mask[idx] = True
@@ -333,22 +375,30 @@ def _body_without_code_or_tikz(
             else:
                 div_buf = candidate
             continue
-        if not line.strip():
+        if not line.strip() or (
+            _BLOCKQUOTE_LEAD_RE.match(line)
+            and not _BLOCKQUOTE_LEAD_RE.sub("", line).strip()
+        ):
             prev_blank = True
             continue
-        expanded = line.expandtabs(4)
-        indent_cols = len(expanded) - len(expanded.lstrip(" "))
-        code_threshold = (list_content_indent + 4) if list_content_indent is not None else 4
-        if indent_cols >= code_threshold and (in_indented_code or prev_blank):
-            in_indented_code = True
-            prev_blank = False
-            continue
-        in_indented_code = False
-        m_list = _LIST_ITEM_RE.match(expanded)
-        if m_list is not None:
-            list_content_indent = len(m_list.group(0))
-        elif indent_cols == 0:
-            list_content_indent = None
+        _, base_col, _, extra_indent, marker_indents = _strip_containers(line)
+        if marker_indents:
+            list_content_indent = marker_indents[-1]
+            if extra_indent >= 4:
+                in_indented_code = True
+                prev_blank = False
+                continue
+            in_indented_code = False
+        else:
+            indent_cols = base_col + extra_indent
+            code_threshold = (list_content_indent + 4) if list_content_indent is not None else 4
+            if indent_cols >= code_threshold and (in_indented_code or prev_blank):
+                in_indented_code = True
+                prev_blank = False
+                continue
+            in_indented_code = False
+            if indent_cols == 0:
+                list_content_indent = None
         prev_blank = False
         yield idx + 1, line, masked_line, "prose", ()
         unclosed_m = _INLINE_ATTR_UNCLOSED_RE.search(masked_line)

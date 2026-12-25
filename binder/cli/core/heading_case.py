@@ -169,13 +169,17 @@ def __getattr__(name: str):
 HEADING_RE = re.compile(
     r"^(#{1,6})\s+(.*?)((?:\s+\{\s*(?:[#.]|[A-Za-z_][\w-]*=)[^}]*\})?(?:\s*<!--.*?--!?>)*)\s*$"
 )
+_ANGLE_LINK_DEST = r"<(?:[^<>\n\\]|\\.)*>"
+_BARE_LINK_DEST = r"(?:[^()\s\\]|\\.|\((?:[^()\s\\]|\\.|\([^()\s]*\))*\))*"
+_LINK_TITLE_OPT = (
+    r'(?:\s+(?:"(?:[^"\\]|\\.)*"|\'(?:[^\'\\]|\\.)*\'|\((?:[^)\\]|\\.)*\)))?'
+)
 _LINK_TARGET_PAT = (
-    r"\]\((?:[^()\s\\]|\\.|\((?:[^()\s\\]|\\.|\([^()\s]*\))*\))*"
-    r"(?:\s+(?:\"[^\"]*\"|'[^']*'))?\s*\)"
+    rf"\]\(\s*(?:{_ANGLE_LINK_DEST}|{_BARE_LINK_DEST}){_LINK_TITLE_OPT}\s*\)"
     r"|\]\[[^\]]*\]"
 )
 _PROTECTED_HEADING_SPAN_RE = re.compile(
-    rf"<!--.*?--!?>|(`+)(?!`).*?(?<!`)\1(?!`)|\$[^$]+\$|{_LINK_TARGET_PAT}|<https?://[^>]+>|https?://\S+|\{{\s*(?:[#.]|[A-Za-z_][\w-]*=)[^}}]*\}}|@[\w:.\-/]+|\[\^[^\]]*\]|\\[A-Za-z]+\{{[^}}]*\}}"
+    rf"<!--.*?--!?>|(`+)(?!`).*?(?<!`)\1(?!`)|\$[^$]+\$|{_LINK_TARGET_PAT}|<https?://[^>]+>|<[^>\s]+@[^>\s]+>|https?://\S+|\{{\s*(?:[#.]|[A-Za-z_][\w-]*=)[^}}]*\}}|@[\w:.\-/]+|\[\^[^\]]*\]|\\[A-Za-z]+\{{[^}}]*\}}"
 )
 TOKEN_RE = re.compile(
     r"""
@@ -734,43 +738,60 @@ def _capitalize_names(text: str, rules: HeadingRules) -> str:
 
 
 def _container_fenced_mask(lines: Sequence[str]) -> list[bool]:
-    mask = list(fenced_line_mask(lines))
+    mask = [False] * len(lines)
     in_fence = False
     fence_char = ""
     fence_len = 0
     open_q_depth = 0
     list_indent = 0
-    bq_re = re.compile(r"^(?:[ \t]*>)+")
     open_re = re.compile(r"^(`{3,}|~{3,})(.*)$")
-    list_re = re.compile(r"^ *(?:[-*+]|\d+[.)]) +")
+    list_marker_re = re.compile(r"^( {0,3})([-*+]|\d+[.)])( +)")
     for idx, raw_line in enumerate(lines):
-        line = raw_line.rstrip("\r\n")
-        qm = bq_re.match(line)
-        q_depth = qm.group(0).count(">") if qm else 0
-        after_q = line[qm.end() :] if qm else line
-        if qm and after_q.startswith(" "):
-            after_q = after_q[1:]
-        expanded = after_q.expandtabs(4)
+        rest = raw_line.rstrip("\r\n")
+        q_depth = 0
+        col = 0
+        marker_indents: list[int] = []
+        while True:
+            expanded = rest.expandtabs(4)
+            bq = re.match(r"^( {0,3})>( ?)", expanded)
+            if bq is not None:
+                q_depth += 1
+                step = len(bq.group(0))
+                col += step
+                rest = expanded[step:]
+                continue
+            lm = list_marker_re.match(expanded)
+            if lm is not None:
+                spaces_after = len(lm.group(3))
+                mw = len(lm.group(1)) + len(lm.group(2)) + (1 if spaces_after >= 5 else spaces_after)
+                col += mw
+                marker_indents.append(col)
+                rest = expanded[mw:]
+                continue
+            break
+        expanded = rest.expandtabs(4)
         stripped = expanded.lstrip(" ")
-        indent = len(expanded) - len(stripped)
+        extra_indent = len(expanded) - len(stripped)
         if in_fence and q_depth < open_q_depth:
             in_fence = False
         if not in_fence:
-            max_fence_indent = (list_indent + 3) if list_indent else 3
-            fm = open_re.match(stripped) if indent <= max_fence_indent else None
+            if marker_indents:
+                list_indent = marker_indents[-1]
+            total_indent = col + extra_indent
+            max_fence_indent = (
+                (col + 3) if marker_indents else ((list_indent + 3) if list_indent else 3)
+            )
+            fm = open_re.match(stripped) if total_indent <= max_fence_indent else None
             if fm:
-                marker, rest = fm.group(1), fm.group(2)
-                if not (marker[0] == "`" and "`" in rest):
+                marker, rem = fm.group(1), fm.group(2)
+                if not (marker[0] == "`" and "`" in rem):
                     in_fence = True
                     fence_char = marker[0]
                     fence_len = len(marker)
                     open_q_depth = q_depth
                     mask[idx] = True
                     continue
-            lm = list_re.match(expanded)
-            if lm is not None:
-                list_indent = len(lm.group(0))
-            elif stripped and indent == 0:
+            if not marker_indents and stripped and total_indent == 0:
                 list_indent = 0
         else:
             mask[idx] = True
