@@ -337,20 +337,16 @@ def calc_scurve_stop_distance(entry_velocity, max_deceleration, max_jerk):
 
     References
     ----------
-    Biagiotti, L. and Melchiorri, C., Trajectory Planning for Automatic
-    Machines and Robots, Springer (2008; DOI 10.1007/978-3-540-85629-0),
-    ch. 3, trajectory with double S velocity profile, specialized here to a
-    stop from v to rest with zero boundary accelerations. This book was not
-    opened in the source review.
-    Zollner (2025), "A New Perspective on Double-S Curve Motions of Higher Order and
-    Optimal Motion Planning." https://arxiv.org/abs/2511.12615, Eq. (6), gives T = s/v + v/a
-    for a move with bounded acceleration. It is an analog one derivative order up:
-    replacing (s, v, a) with (v, a, j) gives the stop time v/a + a/j used here. That
-    substitution is this package's. Eq. (23) of the same paper, with t1 = a/j and
-    t2 = v/a, gives the stop distance ``v*a/(2j) + v^2/(2a)``.
+    Zöllner (2025), A New Perspective on Double-S Curve Motions of Higher Order and Optimal Motion
+    Planning, Section 3.2.
+    https://arxiv.org/pdf/2511.12615v3
 
-    Derivation: Integrate symmetric jerk ramps with an optional constant-deceleration plateau;
-    symmetry makes distance v T/2.
+    Derivation: Braking covers half the symmetric displacement at mean speed v/2.
+    In the six-phase case, Eq. (15) gives t1 = a/j and t2 = v/a. Eqs. (23) and (24)
+    give the half displacement ``v**2/(2*a) + v*a/(2*j)``.
+    In the four-phase case, Eq. (7) gives t1 = sqrt(v/j). Eqs. (11) and (12)
+    give the half displacement ``j*t1**3 = v*sqrt(v/j)``.
+    Biagiotti and Melchiorri (2008), Section 3.4, not opened.
 
     Examples
     --------
@@ -399,17 +395,16 @@ def calc_scurve_stop_time(entry_velocity, max_deceleration, max_jerk):
 
     References
     ----------
-    Biagiotti and Melchiorri (2008), ch. 3, double S velocity profile;
-    see calc_scurve_stop_distance.
-    Zollner (2025), "A New Perspective on Double-S Curve Motions of Higher Order and
-    Optimal Motion Planning." https://arxiv.org/abs/2511.12615, Eq. (6), gives T = s/v + v/a
-    for a move with bounded acceleration. Replacing (s, v, a) with (v, a, j) gives the
-    first case here; that substitution is this package's.
+    Zöllner (2025), A New Perspective on Double-S Curve Motions of Higher Order and Optimal Motion
+    Planning. Section 3.2, Eqs. (7), (12) and (15). The deceleration half takes ``v/a + a/j`` in
+    the six-phase case and ``2 * sqrt(v/j)`` in the four-phase case. MLSysIM converts elapsed time
+    to milliseconds. Biagiotti and Melchiorri (2008), Section 3.4, not opened.
+    https://arxiv.org/pdf/2511.12615v3
 
     Derivation: The area under the deceleration curve is the speed lost. Each full ramp
     lasts a/j and has average deceleration a/2. Together they remove a^2/j of speed.
     Above that speed the brakes hold a for the difference divided by a. Below it, the
-    triangle has height j times its half-duration, so its area gives T = 2 sqrt(v/j).
+    triangle has height j times its half-duration, so its area gives ``T = 2 * sqrt(v/j)``.
 
     Examples
     --------
@@ -485,10 +480,11 @@ def calc_scurve_max_permitted_velocity(
 
     References
     ----------
-    This inverse uses calc_scurve_stop_distance (Biagiotti and
-    Melchiorri 2008, ch. 3) and the additive delay-plus-braking budget of
-    calc_safe_stopping_distance. The inverse is numerical and is this package's; no
-    published source states it.
+    Zöllner (2025), A New Perspective on Double-S Curve Motions of Higher Order and Optimal Motion
+    Planning. Section 3.2, Eqs. (7), (11), (12), (15) and (23). Use the deceleration half for stop
+    time and distance. MLSysIM chooses the clearance inequality and bisection method. Biagiotti and
+    Melchiorri (2008), Section 3.4, not opened.
+    https://arxiv.org/pdf/2511.12615v3
 
     Derivation: Find the largest root of delay travel plus S-curve travel plus obstacle closure
     minus available clearance by bisection.
@@ -581,12 +577,11 @@ def calc_scurve_rest_to_rest_time(distance, max_acceleration, max_jerk):
 
     References
     ----------
-    Biagiotti and Melchiorri, Trajectory Planning for Automatic Machines
-    and Robots (Springer, 2008), ch. 3, double-S velocity profile.
-    Zollner (2025), "A New Perspective on Double-S Curve Motions of Higher Order and
-    Optimal Motion Planning." https://arxiv.org/abs/2511.12615, Eq. (1), T = s/v + v/a + a/j
-    with v and a the peak values reached, matches the plateau case; Sec. 3, Eq. (12),
-    T = 4 t_1, matches the case with no plateau.
+    Zöllner (2025), A New Perspective on Double-S Curve Motions of Higher Order and Optimal Motion
+    Planning. Section 3.2, Eqs. (7), (11), (12), (15), (24) and (25). The four-phase and six-phase
+    profiles meet when the acceleration plateau has zero duration. Biagiotti and Melchiorri (2008),
+    Section 3.4, not opened.
+    https://arxiv.org/pdf/2511.12615v3
 
     Derivation: Integrate the symmetric double-S profile; solve a quadratic when the
     acceleration plateau exists and a cubic otherwise.

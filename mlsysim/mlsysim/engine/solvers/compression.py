@@ -83,7 +83,7 @@ class CompressionModel(ForwardModel):
         method : str, default: 'quantization'
             Compression method (``'quantization'``, ``'pruning'``, or ``'distillation'``).
         target_bitwidth : int, default: 8
-            Positive quantized bits per weight (e.g., 8 for INT8, 4 for INT4).
+            Positive quantized bits per weight, at most the baseline bit width.
         sparsity : float, default: 0.0
             Fraction of weights removed by pruning, from zero up to but excluding one.
         sparsity_type : str, default: 'unstructured'
@@ -195,6 +195,11 @@ class CompressionModel(ForwardModel):
 
         rate_note = None
         if method == "quantization":
+            if target_bitwidth > baseline_bits:
+                raise ValueError(
+                    f"target_bitwidth ({target_bitwidth}) must not exceed the "
+                    f"{baseline_bits:g}-bit {baseline_precision} baseline"
+                )
             effective_bits = float(target_bitwidth) + (
                 float(scale_bits) / float(group_size) if group_size is not None else 0.0
             )

@@ -81,7 +81,7 @@ class CheckpointResult(SolverResult):
     storage_bottleneck: bool
     """True when one synchronous write lasts more than one minute."""
     mfu_penalty_pct: float
-    """Fraction of one checkpoint interval spent writing. Can exceed one when a write overruns the interval. A nonpositive interval yields one."""
+    """Fraction of one checkpoint interval spent writing, capped at one."""
 
     @property
     def write_time(self) -> Quantity:

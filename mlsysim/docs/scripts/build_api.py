@@ -28,11 +28,14 @@ from __future__ import annotations
 
 import argparse
 import ast
+import builtins
+import doctest
 import importlib
 import inspect
 import os
 import re
 import subprocess
+import symtable
 import sys
 import tempfile
 import tokenize
@@ -443,6 +446,68 @@ def scenario_domain_pages() -> dict[str, str]:
     return pages
 
 
+def example_imports(source: str) -> list[str]:
+    """Find free names in a single example without executing its code."""
+    import mlsysim
+    import mlsysim.solvers
+
+    scope = symtable.symtable(source, "<example>", "exec")
+    bound = {s.get_name() for s in scope.get_symbols() if s.is_assigned() or s.is_imported() or s.is_namespace()}
+    needed = {s.get_name() for s in scope.get_symbols() if s.is_referenced()}
+    children = list(scope.get_children())
+    while children:
+        child = children.pop()
+        needed.update(s.get_name() for s in child.get_symbols() if s.is_global() and s.is_referenced())
+        children.extend(child.get_children())
+    needed.difference_update(bound, vars(builtins))
+
+    imports = []
+    for name, statement in (("math", "import math"), ("np", "import numpy as np"), ("mlsysim", "import mlsysim")):
+        if name in needed:
+            imports.append(statement)
+
+    # Prefer the public facades. Some documented types are available only
+    # through their defining modules.
+    exports = {
+        "mlsysim": mlsysim.__all__,
+        "mlsysim.solvers": mlsysim.solvers.__all__,
+        "mlsysim.core.provenance": ("Provenance", "ProvenanceKind", "Sourced"),
+        "mlsysim.engine.dse": ("DSE",),
+        "mlsysim.engine.evaluation": ("EvaluationLevel", "SystemEvaluation", "SystemEvaluator"),
+        "mlsysim.engine.pipeline": ("Pipeline",),
+        "mlsysim.engine.scenario_types": ("BaseScenario", "CohortArmRecord"),
+        "mlsysim.engine.solvers.acceptance": ("z_for_confidence",),
+        "mlsysim.systems.reliability": ("Reliability",),
+    }
+    for module, names in exports.items():
+        missing = sorted(needed.intersection(names))
+        if missing:
+            imports.append(f"from {module} import {', '.join(missing)}")
+            needed.difference_update(missing)
+    return imports
+
+
+def format_examples() -> None:
+    """Add prompts only to interactive examples, leaving signature fences alone."""
+    parser = doctest.DocTestParser()
+    fences = re.compile(r"^```python\n(.*?)^```$", re.M | re.S)
+
+    def add_imports(match: re.Match) -> str:
+        block = match[1]
+        examples = parser.get_examples(block)
+        if not examples:
+            return match[0]
+        source = "".join(example.source for example in examples)
+        prompts = "".join(f">>> {line}\n" for line in example_imports(source))
+        return f"```python\n{prompts}{block}```"
+
+    for page in API.glob("*.qmd"):
+        body = page.read_text(encoding="utf-8")
+        updated = fences.sub(add_imports, body)
+        if updated != body:
+            page.write_text(updated, encoding="utf-8")
+
+
 def build() -> None:
     # Keep the temporary config beside _quarto.yml so relative paths resolve
     # identically. The checked-in marker is the single discovery opt-in.
@@ -470,6 +535,7 @@ def build() -> None:
         (API / filename).write_text(text, encoding="utf-8")
     format_scenario_pages()
     format_public_pages()
+    format_examples()
 
 
 def documented_anchors() -> set[str]:

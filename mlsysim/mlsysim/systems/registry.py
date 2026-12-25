@@ -1,3 +1,5 @@
+import warnings
+
 from .types import (
     CheckpointStoragePath,
     Fleet,
@@ -177,8 +179,20 @@ class Nodes(Registry):
     )
 
 
+class _DeprecatedGxdr:
+    def __get__(self, instance, owner) -> NetworkFabric:
+        warnings.warn(
+            "InfiniBand_GXDR is deprecated and will be removed in 0.5.0. Use InfiniBand_GDR instead.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        return owner.InfiniBand_GDR
+
+
 class Fabrics(Registry):
     """Vetted network fabrics (canonical bandwidth + latency)."""
+    __registry_list_exclude__ = frozenset({"InfiniBand_GXDR"})
+
     Ethernet_10G = NetworkFabric(
         name="10GbE", bandwidth=10 * Gbps, latency=Q_(TCP_LATENCY_US, "us"),
         metadata=Metadata(provenance=pc.FABRIC_LATENCY_ASSUMPTIONS, description="Standard 10 Gb/s Ethernet fabric with TCP latency."),
@@ -221,7 +235,7 @@ class Fabrics(Registry):
         name="IB GDR", bandwidth=_INFINIBAND_GDR_BW, latency=Q_(IB_NDR_LATENCY_US, "us"),
         metadata=Metadata(provenance=_FABRIC_PROV["gdr"], description="1.6 Tb/s InfiniBand GDR fabric (IBTA roadmap; latency assumed equal to NDR; not specified)."),
     )
-    InfiniBand_GXDR = InfiniBand_GDR
+    InfiniBand_GXDR = _DeprecatedGxdr()
     InfiniBand_EDR = NetworkFabric(
         name="IB EDR", bandwidth=100 * Gbps,
         metadata=Metadata(provenance=pc.INFINIBAND_SPEC, description="EDR InfiniBand, 100 Gb/s per port (latency not modeled)."),

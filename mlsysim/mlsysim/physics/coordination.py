@@ -470,13 +470,13 @@ def calc_beta_binomial_pmf(trials: int, mean: float, correlation: float) -> list
 
     References
     ----------
-    Derivation: Averaging over the beta density gives B(k+a,n-k+b)/B(a,b) for a particular
-    sequence of outcomes. There are C(n,k) ways to place the successes.
+    R-INLA, Beta-binomial likelihood. Page 1, Parametrisation and Link-function. The shared beta
+    propensity gives the beta-binomial mass and pairwise correlation rho = 1/(alpha+beta+1).
+    https://inla.r-inla-download.org/r-inla.org/doc/likelihood/betabinomial.pdf#page=1
 
-    Secondary statement of the beta-binomial distribution: Wikipedia, "Beta-binomial
-    distribution", sections "As a compound distribution" (mass function) and "Moments
-    and properties" (intra-class correlation 1/(a+b+1)).
-    https://en.wikipedia.org/wiki/Beta-binomial_distribution
+    Gelman et al. (2013), Bayesian Data Analysis, 3rd ed., Appendix A, Table A.2, pp. 580 and 581,
+    gives the mass function.
+    http://www.stat.columbia.edu/~gelman/book/BDA3.pdf
 
     Examples
     --------

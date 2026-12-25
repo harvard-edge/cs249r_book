@@ -66,11 +66,6 @@ each change that can alter a number.
 - Corrected against opened sources in the release audit: `Hardware.Tech.Memory.DDR4_3200`
   is one 64-bit channel at 25.6 GB/s (was 51.2, two channels); RoboTaxi storage
   is 256 GB (was 256 GiB); B300 lists NVLink 5.0 at 1,800 GB/s bidirectional.
-- AlexNet `feature_map_elements` is 932,264, from the channel widths of the
-  cited paper (was 733,032, the TorchVision variant). AlexNet estimates limited
-  by memory traffic rise by up to 26%.
-- GPT-2 Small records its 1,024-token context and cites the OpenAI release
-  report for 124M parameters.
 - Added the A100 80 GB PCIe card, per-stack HBM1, HBM3E, and HBM4 interfaces,
   TensorCores per TPU v4 chip, compute dies per B200, and the DGX H100 height
   in rack units.
@@ -86,6 +81,12 @@ each change that can alter a number.
 
 ### Workload & Model Registry
 
+- AlexNet `feature_map_elements` is 932,264, from the channel widths of the
+  cited paper (was 733,032, the TorchVision variant). AlexNet estimates limited
+  by memory traffic rise by up to 27%, and its saved training activations
+  rise by the same share.
+- GPT-2 Small records its 1,024-token context and cites the OpenAI release
+  report for 124M parameters.
 - Stable Diffusion v1.5 costs 677.4 GFLOP per denoising step (was 20), from
   the 338.7 GMAC U-Net count in arXiv:2305.15798.
 - Diffusion Policy (Push-T) has 278M parameters (was 16M).
@@ -125,6 +126,7 @@ each change that can alter a number.
 
 ### CLI
 
+- The CLI writes UTF-8 on legacy output streams so tables render without encoding errors.
 - `mlsysim --version` prints the version, and `optimize` names its objective and unit.
 - `optimize placement` tries every registered grid (it tried three), accepts
   `--region`, and bills energy at the utilization the job reaches, as `eval` does.
@@ -355,16 +357,27 @@ These corrections change results.
   model's `feature_map_elements` times the bytes per value, and a batch that
   0.3.3 reported as feasible can now fail the memory check. ResNet-50 in FP16 at
   batch 1,024 needs about 23.9 GB, so it no longer fits a 16 GiB T4.
+- `calc_inverted_pendulum_fall_time` with `theta_0` and `theta_fall` returns the
+  exact time of the linearized fall, `tau_0 * acosh(theta_fall / theta_0)`. It
+  used the shortcut `ln(2x)`, which is 5% long at a ratio of 2 and 2.36 times
+  long at 1.05. The timescale returned without angles is unchanged.
+- Solvers now reject inputs they used to accept: a node count below one, a
+  negative checkpoint interval or data rate, a quantization target wider than
+  the source, and a zero arrival rate in `BatchingOptimizer`. Wrong argument
+  types raise `TypeError` with the expected type.
 - `DistributedModel` reduces `microbatch_count` to the replica's local batch,
   with a warning. A slot with no sample did no work, yet it shortened the
   modeled pipeline step.
 - Training estimates warn when `seq_len` exceeds the model's context. The
   default of 2,048 tokens is above the context of BERT-Base.
 
+### Packaging & Dependencies
+
+- Package metadata lists Python 3.14 and both the Apache-2.0 and bundled font licenses.
+
 ### Deprecations
 
-- `Systems.Fabrics.InfiniBand_GXDR` is now `InfiniBand_GDR`, the IBTA name for
-  the 1.6 Tb/s generation. The old name stays as an alias through 0.4.x.
+- Accessing `Systems.Fabrics.InfiniBand_GXDR` now warns callers to use `InfiniBand_GDR` before 0.5.0 removes the alias.
 
 ## v0.3.3 (2026-12-18)
 

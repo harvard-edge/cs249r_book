@@ -216,10 +216,9 @@ def calc_step_error_for_target(target_success: float, horizon: float) -> float:
 
     References
     ----------
-    Derivation: invert target = (1 - epsilon) ** H. Evaluating the difference
-    with expm1 preserves small per-step error budgets over long horizons.
-    This helper inverts the independent-steps product of ``calc_unchecked_success``; the
-    inversion is this package's and no published source states it.
+    Pishro-Nik, Introduction to Probability. Section 1.4.1, Independence, n-event product. Take the
+    positive Hth root of the target success probability and subtract it from one.
+    https://www.probabilitycourse.com/chapter1/1_4_1_independence.php
 
     Examples
     --------
@@ -262,10 +261,10 @@ def calc_first_horizon_below(step_success: float, threshold: float) -> int:
 
     References
     ----------
-    Derivation: Solve ``p**n < threshold`` for n; log(p) is negative, so n must exceed the
-    log ratio.
-    This helper inverts the independent-steps product of ``calc_unchecked_success``; the
-    inversion is this package's and no published source states it.
+    Pishro-Nik, Introduction to Probability. Section 1.4.1, Independence, n-event product. Dividing
+    by the negative log of the success probability reverses the inequality. The first strict
+    crossing requires the next integer even at equality.
+    https://www.probabilitycourse.com/chapter1/1_4_1_independence.php
 
     Examples
     --------
@@ -1040,10 +1039,10 @@ def calc_injection_exposure(payload_fraction: float, reads: float) -> float:
 
     References
     ----------
-    Derivation: Exposure is the complement of all n reads being payload-free.
-    The law is the complement rule for independent trials. Treating untrusted reads as
-    independent draws with a fixed payload fraction is this package's modeling choice; no
-    published source states it for prompt injection.
+    Pishro-Nik, Introduction to Probability. Section 1.4.1, union of independent events, final
+    display. MLSysIM assumes independent reads with equal payload probability. Exposure means
+    encountering a payload.
+    https://www.probabilitycourse.com/chapter1/1_4_1_independence.php
 
     Examples
     --------

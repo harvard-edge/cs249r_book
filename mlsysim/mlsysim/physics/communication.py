@@ -551,8 +551,11 @@ def calc_bisection_bandwidth(num_ports, link_bandwidth, oversubscription_ratio=1
 
     References
     ----------
-    Derivation: Add parallel crossing-link capacities and divide by the supplied
-    sharing factor.
+    Cornell ECE 4750, Network Concepts. Slide 15, Bisection Cuts. Bisection bandwidth is the
+    minimum capacity over equal partitions. Sum the equal link capacities for the chosen cut and
+    divide by the assumed oversubscription ratio. The result is bisection bandwidth only for a
+    minimizing bisection.
+    https://www.csl.cornell.edu/courses/ece4750/2016f/handouts/ece4750-T06-net-concepts.pdf#page=15
 
     Examples
     --------
@@ -945,13 +948,12 @@ def calc_double_binary_tree_allreduce_time(
 
     References
     ----------
-    Derivation: Combine a smooth logarithmic startup term with the ring-optimal traffic
-    term; the user-supplied factors perturb these idealized costs.
-
-    The double binary tree algorithm, not this cost formula, is described in Jeaugey (2019),
-    "Massively Scale Your Deep Learning Training with NCCL 2.4," NVIDIA developer blog,
+    Jeaugey (2019), Massively Scale Your Deep Learning Training with NCCL 2.4. Double binary trees,
+    Figs. 3 and 4. NVIDIA reports up to a 180-fold latency improvement over rings at 24,000 GPUs
+    and describes bandwidth qualitatively. Both multipliers are MLSysIM assumptions with no
+    published source.
     https://developer.nvidia.com/blog/massively-scale-deep-learning-training-nccl-2-4/
-    (bibliography key: jeaugey2019nccl). The post gives no cost formula and no overhead factors.
+    (bibliography key: jeaugey2019nccl).
 
     Examples
     --------

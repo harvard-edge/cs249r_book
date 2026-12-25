@@ -50,6 +50,8 @@ import warnings
 from numbers import Integral
 from typing import Optional
 
+import pint
+
 from ..results import (
     ServingResult,
     ServingCapacityResult,
@@ -316,6 +318,11 @@ class ServingModel(ForwardModel):
         True
         """
         precision, bpp = resolve_precision(precision)
+
+        if not isinstance(model, TransformerWorkload):
+            raise TypeError("model must be a TransformerWorkload for autoregressive serving")
+        if not isinstance(network_bandwidth, pint.Quantity):
+            raise TypeError("network_bandwidth must be a quantity with bandwidth units such as GB/s")
 
         # Decode needs the work of one token. An entry that lists the work of a whole
         # reference sequence would be charged once per token and be wildly high.
@@ -656,6 +663,8 @@ class ServingCapacityModel(ForwardModel):
         True
         """
         validate_positive(qps, "qps")
+        if isinstance(target_p99_latency_ms, pint.Quantity):
+            raise TypeError("target_p99_latency_ms must be a number in milliseconds without units")
         validate_positive(target_p99_latency_ms, "target_p99_latency_ms")
         for name, count in (
             ("max_seq_len", max_seq_len),
@@ -1753,7 +1762,7 @@ class BatchingOptimizer(BaseOptimizer):
         is the M/M/c wait at arrival rate qps and service time T(b)/b. Search maximizes b among memory-feasible, stable
         candidates whose estimated P99 is within sla_latency_ms.
 
-        Assumptions: nonnegative arrivals, positive SLA and sequence length,
+        Assumptions: positive arrival rate, SLA and sequence length,
         positive integer replica count and search cap, and T priced at the full cap b. Prefill covers seq_len tokens; decode and
         memory use the finished context of ``2*seq_len``.
         Excludes: growing KV contexts and dynamic
@@ -1778,7 +1787,7 @@ class BatchingOptimizer(BaseOptimizer):
         from ...core.optimization.registry import OptimizationRegistry
 
         validate_positive(sla_latency_ms, "sla_latency_ms")
-        validate_nonnegative(arrival_rate_qps, "arrival_rate_qps")
+        validate_positive(arrival_rate_qps, "arrival_rate_qps")
         for name, count in (("num_replicas", num_replicas), ("max_search_batch", max_search_batch)):
             if isinstance(count, bool) or not isinstance(count, Integral) or count < 1:
                 raise ValueError(f"{name} must be a positive integer")
