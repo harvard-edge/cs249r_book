@@ -40,8 +40,11 @@ FIXED_SECTIONS = (
 )
 WIDTH = 96
 
-_OPEN = re.compile(r"^<!-- # (CHAPTER|SECTION) CONTRACT\s*$")
+_OPEN = re.compile(r"^<!-- # (CHAPTER|SECTION) CONTRACT[ \t]*$")
+_FENCE = re.compile(r"^\s*(`{3,}|~{3,})")
 _FIELD = re.compile(r"^([A-Z][A-Za-z ]*):\s*(.*)$")
+_SUBTITLE = re.compile(r"^:{3,}\s*\{\.chapter-subtitle\}")
+_DIV_CLOSE = re.compile(r"^:{3,}\s*$")
 _HEADING = re.compile(r"^(#{1,6})\s+(.+?)\s*(\{[^{}]*\})?\s*$")
 _ID = re.compile(r"#(sec-[^\s}]+)")
 
@@ -94,11 +97,32 @@ class Outline:
     blocks: tuple[Block, ...]  # every block on the page, including misplaced ones
 
 
+def in_fences(lines: Sequence[str]) -> set[int]:
+    """Return the 0-based numbers of the lines of fenced code, the fences included."""
+    inside: set[int] = set()
+    fence = ""
+    for number, line in enumerate(lines):
+        mark = _FENCE.match(line)
+        if fence:
+            inside.add(number)
+            closes = mark and mark[1][0] == fence[0] and len(mark[1]) >= len(fence)
+            if closes and line.strip() == mark[1]:
+                fence = ""
+        elif mark:
+            fence = mark[1]
+            inside.add(number)
+    return inside
+
+
 def read_blocks(lines: Sequence[str]) -> Iterator[Block]:
-    """Yield each contract block, noting lines that are not part of a field."""
+    """Yield each contract block, noting lines that are not part of a field.
+
+    A block shown inside fenced code is an example, not a block.
+    """
+    code = in_fences(lines)
     number = 0
     while number < len(lines):
-        opened = _OPEN.match(lines[number])
+        opened = _OPEN.match(lines[number]) if number not in code else None
         number += 1
         if not opened:
             continue
@@ -109,6 +133,8 @@ def read_blocks(lines: Sequence[str]) -> Iterator[Block]:
             named = _FIELD.match(line)
             if named:
                 name = named[1]
+                if name in fields:
+                    problems.append((number, f"{name} appears twice"))
                 fields[name] = [named[2]] if named[2] else []
             elif not line.strip():
                 continue
@@ -122,6 +148,7 @@ def read_blocks(lines: Sequence[str]) -> Iterator[Block]:
                 fields[name].append(line.strip())
         if number >= len(lines):
             problems.append((start, "the block is never closed with a line that is only -->"))
+            number = len(lines) - 1
         number += 1
         yield Block(opened[1], start, number, fields, tuple(problems))
 
@@ -133,16 +160,16 @@ def read_outline(text: str) -> Outline:
     by_line = {block.line: block for block in blocks}
     title, title_line, subtitle, subtitle_end = "", 0, "", 0
     sections: list[Section] = []
-    fence = False
+    code = in_fences(lines)
     inside = {n for block in blocks for n in range(block.line, block.end + 1)}
     for number, line in enumerate(lines, 1):
-        if line.startswith("```"):
-            fence = not fence
-        if fence or number in inside:
+        if number - 1 in code or number in inside:
             continue
-        if line.startswith("::: {.chapter-subtitle}") and not subtitle_end:
-            close = next(n for n in range(number, len(lines)) if lines[n].strip() == ":::")
-            subtitle, subtitle_end = " ".join(lines[number:close]).strip(), close + 1
+        if _SUBTITLE.match(line) and not subtitle_end:
+            rest = range(number, len(lines))
+            close = next((n for n in rest if _DIV_CLOSE.match(lines[n])), None)
+            if close is not None:
+                subtitle, subtitle_end = " ".join(lines[number:close]).strip(), close + 1
         heading = _HEADING.match(line)
         if not heading:
             continue
@@ -178,13 +205,16 @@ def write_block(kind: str, values: Mapping[str, str | Sequence[str]]) -> str:
     for name in FIELDS[kind]:
         value = values[name]
         out.append(f"{name}:")
+        whole = {"break_long_words": False, "break_on_hyphens": False}  # a name stays in one piece
         if isinstance(value, str):
-            out += textwrap.wrap(value, WIDTH, initial_indent="  ", subsequent_indent="  ")
+            out += textwrap.wrap(value, WIDTH, initial_indent="  ", subsequent_indent="  ", **whole)
         elif not value:
             out[-1] += " none"
         else:
             for item in value:
-                out += textwrap.wrap(item, WIDTH, initial_indent="  - ", subsequent_indent="    ")
+                out += textwrap.wrap(
+                    item, WIDTH, initial_indent="  - ", subsequent_indent="    ", **whole
+                )
     return "\n".join([*out, "-->"])
 
 

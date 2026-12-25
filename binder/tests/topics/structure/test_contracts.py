@@ -154,3 +154,60 @@ def test_filter_removes_contracts_and_keeps_other_comments():
     ).stdout
     assert "CONTRACT" not in html and "Iron law" not in html
     assert "a note to keep" in html and "Prose." in html
+
+
+# 2026-12-25: cases from an independent audit of the first version.
+AUDIT = {
+    "unclosed subtitle": (
+        "# T {#sec-t}\n\n::: {.chapter-subtitle}\nHow long?\n\n" + CHAPTER + "\n",
+        ["no closed ::: {.chapter-subtitle}"],
+    ),
+    "unclosed block at the end of the file": (
+        chapter(heading("The Law"), "<!-- # SECTION CONTRACT\nJob: x\nTeaches: none\nReader can: y\n"),
+        ["never closed"],
+    ),
+    "field given twice": (
+        chapter(heading("The Law"), section("Iron law").replace("Job:", "Job: Wrong.\nJob:")),
+        ["Job appears twice"],
+    ),
+    "citation inside a block": (
+        chapter(heading("The Law"), section("Iron law", job="Compare against @smith2024.")),
+        ["a cross-reference or citation"],
+    ),
+    "chapter block with no body sections": (chapter(), ["'Iron law' is taught by no section"]),
+}
+
+
+@pytest.mark.parametrize("name", AUDIT)
+def test_audit_cases(tmp_path, name):
+    text, expected = AUDIT[name]
+    found = findings(tmp_path, text)
+    for part in expected:
+        assert any(part in message for message in found), (part, found)
+
+
+def test_examples_in_fenced_code_are_not_blocks(tmp_path):
+    example = "~~~markdown\n## Example {#sec-x}\n\n" + section("Roofline") + "\n~~~\n"
+    assert findings(tmp_path, GOOD + "\n" + example) == []
+    assert findings(tmp_path, GOOD + "\n" + example.replace("~~~", "````")) == []
+
+
+def test_a_longer_closing_fence_ends_the_subtitle(tmp_path):
+    assert findings(tmp_path, GOOD.replace("How long?\n:::", "How long?\n::::")) == []
+
+
+def test_long_names_are_never_split():
+    name = "x" * 110
+    block = write_block("SECTION", {"Job": "a-b " * 40, "Teaches": [name], "Reader can": "y"})
+    assert read_outline(chapter(heading("A"), block)).sections[1].block.items("Teaches") == [name]
+    assert "a-\nb" not in block
+
+
+@pytest.mark.skipif(not shutil.which("quarto"), reason="requires Quarto's Pandoc")
+def test_filter_keeps_a_comment_that_only_starts_like_a_contract():
+    source = "<!-- # SECTION CONTRACT NOTES\nkeep me\n-->\n\nProse.\n"
+    html = subprocess.run(
+        ["quarto", "pandoc", "-f", "markdown", "-t", "html", "-L", str(FILTER)],
+        input=source, text=True, capture_output=True, check=True,
+    ).stdout
+    assert "keep me" in html

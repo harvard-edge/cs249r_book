@@ -47,7 +47,7 @@ from binder.topics.check import Check, Finding, Page
 _CHAPTER = re.compile(r"vol\d+/\d\d_[^/]+/\d\d_[^/]+\.qmd$")
 _BANNED = (
     (re.compile(r"--"), "a double hyphen, which ends an HTML comment early in some readers"),
-    (re.compile(r"@(sec|fig|tbl|eq|lst)-"), "a cross-reference; a contract names no place"),
+    (re.compile(r"(?<![\w.])@[A-Za-z]"), "a cross-reference or citation; a contract names no source"),
     (re.compile(r"\{python\}|`"), "code; a contract holds no computed value"),
     (re.compile(r"\$"), "math; a contract holds no formula"),
 )
@@ -76,7 +76,9 @@ def _finding(line: int, message: str) -> Finding:
 def _placement(outline: Outline) -> _Problems:
     """Report blocks that are missing or in the wrong place."""
     placed = {id(section.block) for section in outline.sections if section.block}
-    if outline.chapter is None:
+    if not outline.subtitle_end:
+        yield outline.title_line or 1, "no closed ::: {.chapter-subtitle} div for the chapter contract to follow"
+    elif outline.chapter is None:
         yield outline.title_line or 1, "no chapter contract directly under the subtitle"
     else:
         placed.add(id(outline.chapter))
@@ -104,7 +106,7 @@ def _shape(outline: Outline, lines: list[str]) -> _Problems:
         for name in expected:
             if name in block.fields and not block.fields[name]:
                 yield block.line, f"{name} is empty"
-        for number in range(block.line, block.end - 1):
+        for number in range(block.line, min(block.end - 1, len(lines))):
             line = lines[number]
             if len(line) > WIDTH + 4:
                 yield number + 1, f"line is longer than {WIDTH + 4} characters"
@@ -133,8 +135,6 @@ def _concepts(outline: Outline, page: Page) -> _Problems:
                 yield block.line, f"teaches {name!r}, which the chapter's concept map does not own"
             elif taught[name] == 2:
                 yield block.line, f"{name!r} already has a home in an earlier section"
-    if not blocks:
-        return
     for name in found.names("primary_concepts"):
         if name not in taught:
             yield outline.title_line or 1, f"first-order concept {name!r} is taught by no section"

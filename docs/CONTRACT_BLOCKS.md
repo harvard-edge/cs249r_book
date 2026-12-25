@@ -98,9 +98,10 @@ teach it?" Neither is generated from the other. The check below keeps them in ag
 
 The check reports a body section without a block, a block in the wrong place or with
 fields missing or out of order, a `Teaches` entry the concept map does not own, a concept
-with two homes, and a first-order concept that no section teaches. It cannot tell whether
-the prose keeps the contract. An editor decides that by reading the section against
-`Reader can`.
+with two homes, and a first-order concept that no section teaches. It also rejects a cross-reference,
+citation, math, or code inside a block. It does not look for numbers or product names, and
+it cannot tell whether the prose keeps the contract. An editor decides both, the second by
+reading the section against `Reader can`.
 
 The blocks are removed from web and EPUB output by `books/shared/filters/strip_contracts.lua`.
 PDF output never contains HTML comments.

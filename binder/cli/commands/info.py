@@ -512,7 +512,7 @@ class InfoCommand:
                 continue
             outline = read_outline(path.read_text(encoding="utf-8"))
             if outline.blocks:
-                pages.append(render_outline(path.relative_to(book).as_posix(), outline))
+                pages.append(render_outline(display_path(path, book), outline))
         if not pages:
             console.print("[yellow]No chapter with contract blocks found.[/yellow]")
             return False
