@@ -1,9 +1,9 @@
-"""``binder.yaml`` and ``books/config/binder/rules/*.yaml`` schema & path guard.
+"""``binder.yaml`` and ``books/config/binder/rules/*.yaml`` schema, type & path guard.
 
 ``books/config/binder/binder.yaml`` tells Binder where the book, its bibliography, and its
-rules are, and every rule file under ``books/config/binder/rules/`` must be a ``.yaml``
-mapping carrying ``schema_version: 1`` and only active schema keys (no dead sections or
-ad-hoc ``.txt`` files).
+rules are, and every rule file under ``books/config/binder/rules/`` must be a registered
+``.yaml`` mapping carrying ``schema_version: 1``, valid top-level and nested keys, and
+the expected container types (no dead sections, string-vs-list typos, or ad-hoc ``.txt`` files).
 
 This is part of ``check cli --scope boundary``.
 """
@@ -25,62 +25,90 @@ from binder.topics.check import Finding
 NAME = PROJECT_CONFIG_REL_PATH.as_posix()
 _BIBLIOGRAPHY = ("master", "manifest", "inbox")
 
-# Allowed top-level keys (aside from required ``schema_version``) per rule file.
+# Allowed top-level keys and their expected container types per registered rule file.
+RULE_FIELD_TYPES: dict[str, dict[str, type]] = {
+    "abbreviations.yaml": {"canonical_expansions": dict},
+    "bib_terms.yaml": {
+        "corporate_author_tokens": list,
+        "standards_key_prefixes": list,
+        "canonical_publishers": list,
+        "journal_abbrev_patterns": list,
+        "preprint_servers": list,
+        "volumeless_journals": list,
+        "required_fields": dict,
+        "forbidden_fields": list,
+        "title_small_words": list,
+    },
+    "concept_terms.yaml": {
+        "terms": dict,
+        "exempt_principles": list,
+        "named_works": list,
+    },
+    "footnote_allowlist.yaml": {
+        "lowercase_start_ok": dict,
+        "legacy_slug_ok": dict,
+    },
+    "heading_rules.yaml": {
+        "acronyms_and_proper_nouns": list,
+        "compound_names": list,
+        "named_terms": list,
+        "dam_axes": list,
+        "legislation_acronyms": list,
+        "formal_rule_nouns": list,
+        "headline_lowercase_words": list,
+        "skip_headings": list,
+        "skip_callout_titles": list,
+        "skip_titles": list,
+    },
+    "index_allowlist.yaml": {
+        "index_lowercase_ok": list,
+        "index_generic_bare": list,
+        "index_parenthetical_ok": list,
+        "prose_lowercase_ok": list,
+    },
+    "mitpress_terms.yaml": {
+        "spelling_terms": list,
+        "case_terms": list,
+        "exempt_patterns": list,
+    },
+    "prose_rules.yaml": {
+        "banned_coined_nouns": list,
+        "compound_prefix_closeup": list,
+        "doubled_words_ok": dict,
+        "unnamed_case_study_authorities": list,
+        "dataset_provenance": dict,
+        "footnote_basic_definitions": list,
+    },
+    "spelling_allowlist.yaml": {
+        "prose": list,
+        "tikz": list,
+    },
+    "terms.yaml": {
+        "strict_case": list,
+        "strict_plural_roots": list,
+        "variant_groups": list,
+        "heading_preserve_only": list,
+    },
+    "unit_allowlist.yaml": {
+        "tokens": dict,
+    },
+}
+
 RULE_SCHEMAS: dict[str, frozenset[str]] = {
-    "abbreviations.yaml": frozenset({"canonical_expansions"}),
-    "bib_terms.yaml": frozenset(
-        {
-            "corporate_author_tokens",
-            "standards_key_prefixes",
-            "canonical_publishers",
-            "journal_abbrev_patterns",
-            "preprint_servers",
-            "volumeless_journals",
-            "required_fields",
-            "forbidden_fields",
-            "title_small_words",
-        }
-    ),
-    "concept_terms.yaml": frozenset({"terms", "exempt_principles", "named_works"}),
-    "footnote_allowlist.yaml": frozenset({"lowercase_start_ok", "legacy_slug_ok"}),
-    "heading_rules.yaml": frozenset(
-        {
-            "acronyms_and_proper_nouns",
-            "compound_names",
-            "named_terms",
-            "dam_axes",
-            "legislation_acronyms",
-            "formal_rule_nouns",
-            "headline_lowercase_words",
-            "skip_headings",
-            "skip_callout_titles",
-            "skip_titles",
-        }
-    ),
-    "index_allowlist.yaml": frozenset(
-        {
-            "index_lowercase_ok",
-            "index_generic_bare",
-            "index_parenthetical_ok",
-            "prose_lowercase_ok",
-        }
-    ),
-    "mitpress_terms.yaml": frozenset({"spelling_terms", "case_terms", "exempt_patterns"}),
-    "prose_rules.yaml": frozenset(
-        {
-            "banned_coined_nouns",
-            "compound_prefix_closeup",
-            "doubled_words_ok",
-            "unnamed_case_study_authorities",
-            "dataset_provenance",
-            "footnote_basic_definitions",
-        }
-    ),
-    "spelling_allowlist.yaml": frozenset({"prose", "tikz"}),
-    "terms.yaml": frozenset(
-        {"strict_case", "strict_plural_roots", "variant_groups", "heading_preserve_only"}
-    ),
-    "unit_allowlist.yaml": frozenset({"tokens"}),
+    fname: frozenset(spec) for fname, spec in RULE_FIELD_TYPES.items()
+}
+
+_NESTED_DICT_SCHEMAS: dict[tuple[str, str], dict[str, type]] = {
+    ("prose_rules.yaml", "doubled_words_ok"): {
+        "source_prose": list,
+        "rendered_prose": list,
+    },
+    ("prose_rules.yaml", "dataset_provenance"): {
+        "placeholders": list,
+        "empty_answers": list,
+        "banned_reassurance_words": list,
+        "real_hyphen_exceptions": list,
+    },
 }
 
 
@@ -149,9 +177,17 @@ def faults(root: Path) -> Iterator[tuple[str, Finding]]:
 def _rule_file_faults(root: Path, rules_dir: Path) -> Iterator[tuple[str, Finding]]:
     if not rules_dir.is_dir():
         return
-    for item in sorted(rules_dir.iterdir()):
-        if not item.is_file() or item.name.startswith("."):
-            continue
+    present = [item for item in sorted(rules_dir.iterdir()) if item.is_file() and not item.name.startswith(".")]
+    # If this is a populated book repo (has volumes + rules), ensure core terms.yaml wasn't deleted.
+    if len(present) >= 5 and (rules_dir / "terms.yaml").name not in {p.name for p in present}:
+        rel_dir = rules_dir.relative_to(root).as_posix()
+        yield f"{rel_dir}/terms.yaml", Finding(
+            1,
+            "BINDER-BOUND-007",
+            f"Required technical-terms registry '{rel_dir}/terms.yaml' is missing.",
+        )
+
+    for item in present:
         rel = item.relative_to(root).as_posix()
         if item.suffix.lower() != ".yaml":
             yield rel, Finding(
@@ -159,6 +195,14 @@ def _rule_file_faults(root: Path, rules_dir: Path) -> Iterator[tuple[str, Findin
                 "BINDER-BOUND-007",
                 f"Rule file {rel!r} must use '.yaml' (found {item.suffix!r}).",
                 suggestion="Convert plain-text or .yml rule lists to structured .yaml with schema_version: 1.",
+            )
+            continue
+        if item.name not in RULE_FIELD_TYPES:
+            yield rel, Finding(
+                1,
+                "BINDER-BOUND-007",
+                f"Unregistered rule file {rel!r} (registered: {sorted(RULE_FIELD_TYPES)}).",
+                suggestion="Register its schema in binder/topics/selfcheck/project_file.py and DEFAULT_RULE_FILES.",
             )
             continue
         try:
@@ -185,15 +229,43 @@ def _rule_file_faults(root: Path, rules_dir: Path) -> Iterator[tuple[str, Findin
                 "BINDER-BOUND-007",
                 f"Unsupported or invalid 'schema_version' in {rel}: {ver!r}.",
             )
-        allowed_keys = RULE_SCHEMAS.get(item.name)
-        if allowed_keys is not None:
-            for key in parsed:
-                if key != "schema_version" and key not in allowed_keys:
-                    yield rel, Finding(
-                        key_lines.get(str(key), 1),
-                        "BINDER-BOUND-007",
-                        f"Unknown or retired key {key!r} in {rel} (allowed: {sorted(allowed_keys)}).",
-                    )
+
+        field_types = RULE_FIELD_TYPES[item.name]
+        for key, val in parsed.items():
+            if key == "schema_version":
+                continue
+            line_no = key_lines.get(str(key), 1)
+            if key not in field_types:
+                yield rel, Finding(
+                    line_no,
+                    "BINDER-BOUND-007",
+                    f"Unknown or retired key {key!r} in {rel} (allowed: {sorted(field_types)}).",
+                )
+                continue
+            expected_type = field_types[key]
+            if not isinstance(val, expected_type):
+                yield rel, Finding(
+                    line_no,
+                    "BINDER-BOUND-007",
+                    f"Key {key!r} in {rel} must be a {expected_type.__name__} (got {type(val).__name__}).",
+                )
+                continue
+            nested_spec = _NESTED_DICT_SCHEMAS.get((item.name, key))
+            if nested_spec is not None and isinstance(val, dict):
+                for nkey, nval in val.items():
+                    nline = key_lines.get(f"{key}.{nkey}", line_no)
+                    if nkey not in nested_spec:
+                        yield rel, Finding(
+                            nline,
+                            "BINDER-BOUND-007",
+                            f"Unknown nested key '{key}.{nkey}' in {rel} (allowed: {sorted(nested_spec)}).",
+                        )
+                    elif not isinstance(nval, nested_spec[nkey]):
+                        yield rel, Finding(
+                            nline,
+                            "BINDER-BOUND-007",
+                            f"Key '{key}.{nkey}' in {rel} must be a {nested_spec[nkey].__name__} (got {type(nval).__name__}).",
+                        )
 
 
 def _fault(line: int, message: str, context: str = "") -> tuple[str, Finding]:

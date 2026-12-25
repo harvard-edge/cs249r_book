@@ -160,10 +160,24 @@ def aspell_prose_allowlist() -> frozenset[str]:
 
 
 def clear_rule_caches() -> None:
-    """Clear all cached rule dictionaries and derived sets."""
+    """Clear all cached rule dictionaries, derived sets, and compiled topic patterns."""
+    import sys
+
     rule_data.cache_clear()
     rule_terms.cache_clear()
     strict_case_map.cache_clear()
     all_heading_proper_tokens.cache_clear()
     lowercase_initial_terms.cache_clear()
     aspell_prose_allowlist.cache_clear()
+
+    for mod_name, fn_names in (
+        ("binder.topics.prose.format", ("_rules",)),
+        ("binder.topics.prose.concept_caps", ("_exempt_principles_pattern",)),
+        ("binder.topics.prose.abbreviation_first_use", ("_abbreviations", "_any_abbreviation")),
+    ):
+        mod = sys.modules.get(mod_name)
+        if mod is not None:
+            for fn_name in fn_names:
+                fn = getattr(mod, fn_name, None)
+                if hasattr(fn, "cache_clear"):
+                    fn.cache_clear()

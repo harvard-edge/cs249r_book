@@ -276,10 +276,11 @@ def resolve_volume_transpose(vol: str | None, repo_root: Path | str | None = Non
 def resolve_approved_table_colwidths(
     repo_root: Path | str | None = None,
 ) -> frozenset[tuple[str, tuple[int, ...]]]:
-    """Return approved ``(book_rel_path, widths_tuple)`` exceptions from ``binder.yaml``."""
+    """Return approved ``(book_rel_path, widths_tuple)`` exceptions from ``binder.yaml``.
+
+    Never falls back to the live checkout when an explicit *repo_root* is given.
+    """
     cfg = load_project_config(repo_root)
-    if cfg.config_path is None and cfg.repo_root != default_repo_root():
-        cfg = load_project_config(default_repo_root())
     raw_map = cfg.overrides.get("approved_table_colwidths")
     if not isinstance(raw_map, Mapping):
         return frozenset()
@@ -340,7 +341,13 @@ def resolve_baseline_path(
     *,
     for_write: bool = False,
 ) -> Path:
-    """Resolve a ratchet baseline / accept-list JSON under ``books/config/binder/baselines/``."""
+    """Resolve a ratchet baseline / accept-list JSON under ``books/config/binder/baselines/``.
+
+    CRITICAL ISOLATION GUARANTEE: Unlike rules, baselines NEVER fall back from
+    an isolated ``tmp_path`` fixture to the checkout's live baselines. A unit
+    test running against ``tmp_path`` starts with an empty baseline unless the
+    test explicitly creates a baseline inside ``tmp_path``.
+    """
     cfg = load_project_config(repo_root)
     primary = cfg.repo_root / cfg.baselines_dir / filename
     if for_write or primary.is_file():

@@ -24,6 +24,7 @@ from binder.cli.core.project_config import (
 )
 from binder.cli.core.rule_files import (
     aspell_prose_allowlist,
+    clear_rule_caches,
     lowercase_initial_terms,
     rule_data,
     rule_terms,
@@ -33,7 +34,7 @@ from binder.topics.check import Page
 from binder.topics.index import anti_patterns
 from binder.topics.markup import callout_title_hygiene
 from binder.topics.prose import format as prose_format
-from binder.topics.prose import sentence_start, spelling_dict
+from binder.topics.prose import sentence_start, spelling_dict, spelling_prose, spelling_tikz
 from binder.topics.selfcheck import project_file
 
 REPO_ROOT = default_repo_root()
@@ -114,6 +115,13 @@ def test_strict_case_and_variant_groups_from_terms_yaml() -> None:
     assert smap["sagemaker"] == ("SageMaker",)
     assert smap["pandas"] == ("pandas",)
     assert smap["gpus"] == ("GPUs",)
+    assert smap["ssds"] == ("SSDs",)
+    assert smap["hdds"] == ("HDDs",)
+    assert smap["nvidia-smi"] == ("nvidia-smi",)
+    assert smap["nccl-tests"] == ("nccl-tests",)
+    # English homographs ALiBi / DAgger stay in heading_preserve_only, never strict_case
+    assert "alibi" not in smap
+    assert "dagger" not in smap
     assert smap["lora"] == ("LoRA", "LoRa")
     assert smap["soc"] == ("SoC", "SOC")
     assert smap["gan"] == ("GAN", "GaN")
@@ -126,24 +134,45 @@ def test_spelling_allowlists_and_auto_derived_terms() -> None:
     assert {"scalefac", "tikzset", "yshift"} <= rule_terms("spelling_allowlist.yaml", "tikz")
 
 
-def test_mitpress_terms_and_attribute_checking() -> None:
+def test_mitpress_terms_code_fences_hyphenated_subtokens_and_attributes() -> None:
     rules = rule_data("mitpress_terms.yaml")
     assert rules["spelling_terms"] and rules["exempt_patterns"]
 
-    # fix_terms rewrites unambiguous prose spellings and strict_case terms
-    assert prose_format.fix_terms("A tradeoff in pytorch with GeLU.\n") == (
-        "A trade-off in PyTorch with GELU.\n"
+    # fix_terms rewrites unambiguous prose spellings, strict_case terms, and hyphenated sub-tokens
+    assert prose_format.fix_terms("A tradeoff in pytorch-based or non-pytorch with GeLU.\n") == (
+        "A trade-off in PyTorch-based or non-PyTorch with GELU.\n"
     )
-    # Multi-variant terms (LoRA / LoRa) are reported by spelling_dict, not auto-mutated
+    # English homographs ("alibi", "dagger"), CLI tools ("nvidia-smi"), and bullet-initial caps stay intact
+    safe_prose = "An alibi and a dagger symbol. Run nvidia-smi.\n- Im2col lowers tiles.\n- Pandas loads frames.\n"
+    assert prose_format.fix_terms(safe_prose) == safe_prose
+
+    # Tilde-fenced and 4-space indented code blocks are untouched
+    code_doc = (
+        "Prose before.\n\n"
+        "    import cuda\n"
+        "    gpu = 1\n\n"
+        "~~~python\n"
+        "import pytorch\n"
+        "~~~\n"
+    )
+    assert prose_format.fix_terms(code_doc) == code_doc
+
+    # Multi-variant terms (LoRA / LoRa), attributes, and #| fig-cap: lines are checked by spelling_dict
     assert prose_format.fix_terms("Adapting with lora.\n") == "Adapting with lora.\n"
     page = Page(
         "vol1/01_intro/01_intro.qmd",
-        'Adapting with lora.\n![x](a.png){#fig-x fig-cap="**Pytorch vs tensorflow**: A GeLU plot."}\n',
+        "Adapting with lora.\n"
+        '![x](a.png){#fig-x fig-cap="**Pytorch vs tensorflow**: A GeLU plot."}\n'
+        "```{python}\n"
+        "#| fig-cap: \"**Latency in pytorch**\"\n"
+        "x = 1\n"
+        "```\n",
     )
     findings = list(spelling_dict.find(page))
     suggestions = [f.suggestion for f in findings]
     assert "lora → LoRA / LoRa" in suggestions
-    assert "Pytorch → PyTorch" in suggestions
+    assert suggestions.count("Pytorch → PyTorch") == 1
+    assert "pytorch → PyTorch" in suggestions
     assert "tensorflow → TensorFlow" in suggestions
     assert "GeLU → GELU" in suggestions
 
@@ -170,14 +199,13 @@ def test_bib_terms_externalized_publishers_and_journals() -> None:
     assert "inproceedings" in terms["required_fields"]
 
 
-def test_heading_case_enforces_h1_h2_headline_and_h3_sentence_with_strict_terms() -> None:
+def test_heading_case_enforces_h1_h2_headline_and_h3_sentence_without_dropping_chars() -> None:
     fix_s = heading_case.transform_sentence_case
     assert fix_s("Lighthouse models and the Iron Law") == "Lighthouse models and the iron law"
     assert fix_s("The Iron Law of ML systems", is_callout=True) == "The iron law of ML systems"
     assert fix_s("The fleet law") == "The Fleet Law"
     assert fix_s("The Roofline model", is_callout=True) == "The Roofline Model"
     assert fix_s("Scheduled ethernet gates") == "Scheduled Ethernet gates"
-    # Regression tests for previously broken strict technical terms in H3+ headings
     assert fix_s("Using pytorch and cudnn over nvlink with fp16") == (
         "Using PyTorch and cuDNN over NVLink with FP16"
     )
@@ -185,26 +213,49 @@ def test_heading_case_enforces_h1_h2_headline_and_h3_sentence_with_strict_terms(
         "Training ResNet on NVIDIA GPUs with AdamW and GELU"
     )
     assert fix_s("Measuring mAP and k-NN on SQuAD") == "Measuring mAP and k-NN on SQuAD"
+    # Total tokenizer & protected spans: snake_case, micro units, U.S., backticks, refs, footnotes
+    assert fix_s("Using snake_case names in 5 µs across the U.S.") == (
+        "Using snake_case names in 5 µs across the U.S."
+    )
+    assert fix_s("Calling `the fleet law` in e-commerce [^fn-Big-Note]") == (
+        "Calling `the fleet law` in e-commerce [^fn-Big-Note]"
+    )
 
     fix_h = heading_case.transform_headline_case
     assert fix_h("The memory wall in pytorch") == "The Memory Wall in PyTorch"
     assert fix_h("Learning From Data Across Tiers") == "Learning from Data Across Tiers"
     assert fix_h("End-To-End Latency Under Load") == "End-to-End Latency Under Load"
+    assert fix_h("Training on GPUs (@sec-gpu-training)") == "Training on GPUs (@sec-gpu-training)"
+    assert fix_h("Guide to [pytorch](../tools/pytorch-guide.qmd)") == (
+        "Guide to [PyTorch](../tools/pytorch-guide.qmd)"
+    )
+    assert fix_h("Sub-μW Sensing on x86") == "Sub-μW Sensing on x86"
+    assert fix_h("Calling `the fleet law` in snake_case") == (
+        "Calling `the fleet law` in snake_case"
+    )
+
+    # Tilde fences and 4-backtick fences containing `# comment` are not treated as H1 headings
+    fenced_qmd = "~~~python\n# lower comment\n~~~\n````markdown\n# lower comment\n````\n"
+    assert heading_case.heading_changes(fenced_qmd) == []
 
 
-def test_callout_blocks_and_binder_yaml_overrides() -> None:
+def test_callout_blocks_binder_yaml_isolation_and_cache_clear(tmp_path: Path) -> None:
     assert "dfn" in numbered_prefixes()
     assert "pri" not in local_numbered_prefixes()
-    # callout-takeaways is exempt from explicit title= requirement
     page = Page("vol1/01_intro/01_intro.qmd", "::: {.callout-takeaways}\n- Key point.\n:::\n")
     assert list(callout_title_hygiene.find(page)) == []
 
     assert resolve_volume_transpose("vol1") == "^T"
     assert resolve_volume_transpose("vol4") == r"^\top"
     assert ("vol1/frontmatter/_conventions.qmd", (17, 85)) in resolve_approved_table_colwidths()
+    # Isolated tmp_path without binder.yaml does NOT inherit live repo approved_table_colwidths
+    assert resolve_approved_table_colwidths(tmp_path) == frozenset()
+    clear_rule_caches()
 
 
-def test_boundary_rejects_txt_rules_and_dead_schema_keys(tmp_path: Path) -> None:
+def test_boundary_rejects_txt_rules_dead_keys_wrong_types_and_unregistered_files(
+    tmp_path: Path,
+) -> None:
     rules_dir = tmp_path / "books" / "config" / "binder" / "rules"
     rules_dir.mkdir(parents=True)
     (tmp_path / "books" / "config" / "binder" / "baselines").mkdir(parents=True)
@@ -213,13 +264,25 @@ def test_boundary_rejects_txt_rules_and_dead_schema_keys(tmp_path: Path) -> None
         encoding="utf-8",
     )
     (rules_dir / "legacy.txt").write_text("foo\n", encoding="utf-8")
+    (rules_dir / "unregistered.yaml").write_text("schema_version: 1\n", encoding="utf-8")
     (rules_dir / "abbreviations.yaml").write_text(
         "schema_version: 1\nexempt_baselines:\n  - CPU\ncanonical_expansions: {}\n",
         encoding="utf-8",
     )
+    (rules_dir / "terms.yaml").write_text(
+        'schema_version: 1\nstrict_case: "PyTorch"\n',
+        encoding="utf-8",
+    )
+    (rules_dir / "prose_rules.yaml").write_text(
+        "schema_version: 1\ndataset_provenance:\n  typo_key: []\n",
+        encoding="utf-8",
+    )
     codes = [(p, f.code, f.message) for p, f in project_file.faults(tmp_path.resolve())]
     assert any(c == "BINDER-BOUND-007" and "legacy.txt" in p for p, c, _ in codes)
+    assert any(c == "BINDER-BOUND-007" and "Unregistered rule file" in m for _, c, m in codes)
     assert any(c == "BINDER-BOUND-007" and "exempt_baselines" in m for _, c, m in codes)
+    assert any(c == "BINDER-BOUND-007" and "must be a list" in m for _, c, m in codes)
+    assert any(c == "BINDER-BOUND-007" and "dataset_provenance.typo_key" in m for _, c, m in codes)
 
 
 # ---------------------------------------------------------------------------
@@ -228,7 +291,9 @@ def test_boundary_rejects_txt_rules_and_dead_schema_keys(tmp_path: Path) -> None
 
 
 @pytest.mark.parametrize("filename", ALL_ELEVEN_RULE_FILES)
-def test_staged_partition_escalates_on_each_rule_file(tmp_path: Path, filename: str) -> None:
+def test_staged_partition_escalates_owning_scopes_for_each_rule_file(
+    tmp_path: Path, filename: str
+) -> None:
     books = tmp_path / "books"
     rule_file = books / "config" / "binder" / "rules" / filename
     rule_file.parent.mkdir(parents=True)
@@ -237,6 +302,29 @@ def test_staged_partition_escalates_on_each_rule_file(tmp_path: Path, filename: 
     part = StagedPartition.from_inputs(tmp_path, books, [rule_file])
     assert part.changed == {f"books/config/binder/rules/{filename}"}
     assert part.full_corpus is False
+
+    escalated = {key for key, spec in SCOPE_SPECS.items() if part.includes(spec.escalate_on)}
+    if filename == "bib_terms.yaml":
+        # Specialized hook book-check-bib triggers directly on bib_terms.yaml
+        cfg = yaml.safe_load((REPO_ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8"))
+        hooks_by_id = {h["id"]: h for repo in cfg["repos"] for h in repo["hooks"]}
+        assert re.search(hooks_by_id["book-check-bib"]["files"], f"books/config/binder/rules/{filename}")
+    elif filename == "spelling_allowlist.yaml":
+        # Opt-in default=False spelling checks declare spelling_allowlist.yaml
+        assert "spelling_allowlist.yaml" in spelling_prose.CHECK.rule_file
+        assert spelling_tikz.CHECK.rule_file == "spelling_allowlist.yaml"
+    else:
+        assert len(escalated) >= 1, f"{filename} did not escalate any default scope in SCOPE_SPECS"
+        if filename == "prose_rules.yaml":
+            assert {
+                ("prose", "coined-nouns"),
+                ("prose", "compound-prefix"),
+                ("prose", "duplicate-words"),
+                ("figures", "data-provenance"),
+                ("figures", "cell-provenance"),
+                ("sources", "case-studies"),
+                ("footnotes", "silence-rule"),
+            } <= escalated
 
 
 def test_staged_partition_failsafe_escalates_unknown_rule_file_to_full_corpus(
@@ -287,6 +375,52 @@ def test_precommit_runner_escalates_terms_and_index_allowlist_end_to_end(
     by_name_idx = {r["name"]: r for r in summary_idx["runs"]}
     assert "sentence-start" in by_name_idx
     assert "index-anti-patterns" in by_name_idx
+
+
+def test_custom_numbered_blocks_escalates_callout_scopes_end_to_end(
+    tmp_path: Path, capsys
+) -> None:
+    books = tmp_path / "books"
+    custom_cfg = books / "config" / "shared" / "base" / "custom-numbered-blocks.yml"
+    custom_cfg.parent.mkdir(parents=True)
+    custom_cfg.write_text(
+        "filter-metadata:\n"
+        "  mybook-ext/custom-numbered-blocks:\n"
+        "    classes:\n"
+        "      callout-principle:\n"
+        "        prefix: pri\n"
+        "        label: Principle\n",
+        encoding="utf-8",
+    )
+
+    part = StagedPartition.from_inputs(tmp_path, books, [custom_cfg])
+    blocks = "books/config/shared/base/custom-numbered-blocks.yml"
+    assert part.changed == {blocks}
+    assert part.full_corpus is False
+    assert SCOPE_SPECS[("markup", "callouts")].escalate_on == (blocks,)
+    assert SCOPE_SPECS[("refs", "callout-ref-form")].escalate_on == (blocks,)
+
+    ch = books / "vol1" / "01_intro" / "01_intro.qmd"
+    ch.parent.mkdir(parents=True)
+    ch.write_text(
+        "# Introduction\n\n"
+        '::: {.callout-removed-class title="Stale callout"}\nBody.\n:::\n\n'
+        "See principle @pri-iron-law for details.\n",
+        encoding="utf-8",
+    )
+
+    cmd = _make_validate_cmd(tmp_path)
+    ok = cmd.run(
+        ["pre-commit", "--group", "markup", "--group", "refs", str(custom_cfg), "--json"]
+    )
+    summary = json.loads(capsys.readouterr().out)
+    assert ok is False
+    by_name = {r["name"]: r for r in summary["runs"]}
+    assert {"callouts", "callout-ref-form"} <= set(by_name)
+    assert by_name["callouts"]["files_checked"] == 1
+    assert any(i["code"] == "unsupported_callout_type" for i in by_name["callouts"]["issues"])
+    assert by_name["callout-ref-form"]["files_checked"] == 1
+    assert len(by_name["callout-ref-form"]["issues"]) == 1
 
 
 def test_precommit_config_matches_all_rule_files_and_bib_terms_triggers_bib_hook() -> None:

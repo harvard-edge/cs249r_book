@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Iterable, List, Optional, Tuple
 
 from binder.cli.core.project_config import default_repo_root, resolve_rule_path
+from binder.cli.core.qmd import fenced_line_mask
 from binder.cli.core.rule_files import (
     all_heading_proper_tokens,
     lowercase_initial_terms,
@@ -38,6 +39,7 @@ _SLASH_UNIT_TOKENS: frozenset[str] = frozenset(
         "B/s", "GB/s", "TB/s", "MB/s", "bits/s", "img/s", "req/s", "samples/s",
     }
 )
+_MATH_VAR_HYPHEN_PREFIXES: frozenset[str] = frozenset({"k", "l", "n", "p", "t"})
 
 
 @dataclass(frozen=True)
@@ -85,11 +87,6 @@ def _compile_bundle(
     hdata = rule_data("heading_rules.yaml", repo_root=root, allow_repo_fallback=allow_repo_fallback)
     acronyms = all_heading_proper_tokens(root, allow_repo_fallback=allow_repo_fallback)
     smap = dict(strict_case_map(root, allow_repo_fallback=allow_repo_fallback))
-    # Ensure any custom acronyms_and_proper_nouns in isolated tmp_path fixtures stay preserved
-    for custom_tok in hdata.get("acronyms_and_proper_nouns") or []:
-        ct = str(custom_tok).strip()
-        if ct and ct.lower() not in smap:
-            pass
     lower_init = lowercase_initial_terms(root, allow_repo_fallback=allow_repo_fallback)
     compound_names = frozenset(
         tuple(p) for p in (hdata.get("compound_names") or []) if isinstance(p, list) and len(p) == 2
@@ -160,21 +157,26 @@ def _load_rules(
 ) = _load_rules()
 
 
-# ─── Regexes ─────────────────────────────────────────────────────────────────
+# ─── Regexes (total tokenizer: never drops any character) ────────────────────
 
 HEADING_RE = re.compile(r"^(#{1,6})\s+(.*?)(\s*\{[^}]*\})?\s*$")
+_PROTECTED_HEADING_SPAN_RE = re.compile(
+    r"`[^`]*`|\$[^$]+\$|\]\([^)]*\)|<https?://[^>]+>|https?://\S+|@[\w:.\-/]+|\[\^[^\]]*\]|\\(?:ref|index)\{[^}]*\}"
+)
 TOKEN_RE = re.compile(
     r"""
-    (?:[A-Za-zÀ-ÖØ-öø-ɏ\u0370-\u03ff][A-Za-zÀ-ÖØ-öø-ɏ0-9\u0370-\u03ff'’·³²]*
-       (?:[-/\.–][A-Za-zÀ-ÖØ-öø-ɏ0-9\u0370-\u03ff'’·³²]+)*
-    )
-    | \d+(?:[-–][A-Za-zÀ-ÖØ-öø-ɏ0-9']+)+
-    | \d+[A-Za-z]*
+    \x00PROTSPAN\d+\x00
+    | (?:[A-Za-z]\.){2,}
+    | (?:[A-Za-zÀ-ÖØ-öø-ɏ\u00b5\u0370-\u03ff_][A-Za-zÀ-ÖØ-öø-ɏ0-9\u00b5\u0370-\u03ff_'’·³²]*
+         (?:[-/\.–][A-Za-zÀ-ÖØ-öø-ɏ0-9\u00b5\u0370-\u03ff_'’·³²]+)*
+      )
+    | \d+(?:[-–][A-Za-zÀ-ÖØ-öø-ɏ0-9\u00b5\u0370-\u03ff'_]+)+
+    | \d+[A-Za-z\u00b5\u0370-\u03ff]*
     | [:—]
-    | [^\w\s]
     | \s+
+    | .
     """,
-    re.VERBOSE,
+    re.VERBOSE | re.DOTALL,
 )
 
 
@@ -225,8 +227,18 @@ def _is_single_letter_shape(w: str) -> bool:
 
 
 def _is_lowercase_api_dotted(w: str) -> bool:
-    """Return True for a lowercase dotted API name, such as ``torch.compile`` or ``nn.Module``."""
-    return bool(re.match(r"^[a-z][a-z0-9_]*\.", w))
+    """Return True for a lowercase dotted API or snake_case identifier (``torch.compile``, ``snake_case``)."""
+    return "_" in w or bool(re.match(r"^[a-z][a-z0-9_]*\.", w))
+
+
+def _is_micro_or_greek_unit(w: str) -> bool:
+    """Return True for micro/Greek-prefixed units or symbols such as ``µs``, ``μs``, ``μW``."""
+    return bool(re.match(r"^[\u00b5\u0370-\u03ff]", w))
+
+
+def _is_dotted_initialism(w: str) -> bool:
+    """Return True for dotted abbreviations such as ``U.S.`` or ``i.i.d.``."""
+    return bool(re.fullmatch(r"(?:[A-Za-z]\.){2,}", w))
 
 
 def _canonical_strict_token(w: str, rules: HeadingRules, *, is_start: bool = False) -> Optional[str]:
@@ -253,6 +265,8 @@ def _canonical_strict_token(w: str, rules: HeadingRules, *, is_start: bool = Fal
 
 def _is_proper_whole(w: str, rules: HeadingRules) -> bool:
     """Strict whole-word proper-noun check (no hyphen-splitting heuristics)."""
+    if _is_lowercase_api_dotted(w) or _is_micro_or_greek_unit(w) or _is_dotted_initialism(w):
+        return True
     if w in rules.acronyms:
         return True
     if len(w) >= 3 and w.endswith("s") and w[:-1] in rules.acronyms:
@@ -262,7 +276,7 @@ def _is_proper_whole(w: str, rules: HeadingRules) -> bool:
             return True
     if _is_single_letter_shape(w):
         return True
-    if _is_lowercase_api_dotted(w) or w in rules.lower_init:
+    if w in rules.lower_init:
         return True
     if "/" in w and any(c.isupper() for c in w):
         return True
@@ -287,13 +301,18 @@ def _is_proper_generic(w: str) -> bool:
 
 
 def _is_wordlike(tok: str) -> bool:
-    """Return True when a token starts with a Latin/Greek letter or digit-compound."""
-    return bool(re.match(r"[A-Za-zÀ-ÖØ-öø-ɏ\u0370-\u03ff]", tok)) and tok not in {":", "—"}
+    """Return True when a token starts with a Latin/Greek/underscore character."""
+    return (
+        not tok.startswith("\x00PROTSPAN")
+        and bool(re.match(r"[A-Za-zÀ-ÖØ-öø-ɏ\u00b5\u0370-\u03ff_]", tok))
+        and tok not in {":", "—"}
+    )
 
 
 def _is_headline_wordlike(tok: str) -> bool:
     return (
-        bool(re.match(r"[A-Za-zÀ-ÖØ-öø-ɏ\u0370-\u03ff0-9]", tok))
+        not tok.startswith("\x00PROTSPAN")
+        and bool(re.match(r"[A-Za-zÀ-ÖØ-öø-ɏ\u00b5\u0370-\u03ff0-9_]", tok))
         and not re.fullmatch(r"\d+", tok)
         and tok not in {":", "—"}
     )
@@ -321,7 +340,9 @@ def _case_hyphenated(w: str, is_start: bool, rules: HeadingRules) -> Optional[st
             new_parts.append(strict_p)
             continue
         preserve = False
-        if p in rules.acronyms:
+        if _is_micro_or_greek_unit(p) or "_" in p:
+            preserve = True
+        elif p in rules.acronyms:
             preserve = True
         elif len(p) >= 3 and p.endswith("s") and p[:-1] in rules.acronyms:
             preserve = True
@@ -334,8 +355,6 @@ def _case_hyphenated(w: str, is_start: bool, rules: HeadingRules) -> Optional[st
         elif re.match(r"^\d+[A-Za-z]+$", p):
             preserve = True
         elif len(p) == 1 and p.isupper() and p.isalpha():
-            preserve = True
-        elif re.match(r"^[\u0370-\u03ff]+$", p):
             preserve = True
         if preserve:
             new_parts.append(p)
@@ -401,7 +420,7 @@ def _fix_sentence_case(text: str, rules: HeadingRules, paren_axis: Optional[str]
         protected_spans.append(m.group(0))
         return f"\x00PROTSPAN{len(protected_spans) - 1}\x00"
 
-    text = re.sub(r"`[^`]*`|\$[^$]+\$", stash, text)
+    text = _PROTECTED_HEADING_SPAN_RE.sub(stash, text)
 
     toks = [t for t in TOKEN_RE.findall(text) if t != ""]
     sentence_starts = set()
@@ -413,25 +432,25 @@ def _fix_sentence_case(text: str, rules: HeadingRules, paren_axis: Optional[str]
             colon_idx = _find_clause_start(toks, i + 1)
             if colon_idx is not None:
                 sentence_starts.add(colon_idx)
-    words_only = [(i, t) for i, t in enumerate(toks) if _is_wordlike(t) and "\x00PROTSPAN" not in t]
+    words_only = [(i, t) for i, t in enumerate(toks) if _is_wordlike(t)]
     word_idx_map = {tok_idx: word_i for word_i, (tok_idx, _) in enumerate(words_only)}
     words_only_list = [t for _, t in words_only]
 
     out: List[str] = []
     prev_word: Optional[str] = None
     for i, t in enumerate(toks):
-        if _is_wordlike(t) and "\x00PROTSPAN" not in t:
+        if _is_wordlike(t):
             w = t
             is_start = i in sentence_starts
             wi = word_idx_map[i]
-            # 1. Canonical strict technical term or variant group (fixes pytorch->PyTorch, Resnet->ResNet, GeLU->GELU)
+            # 1. Canonical strict technical term or variant group
             strict_w = _canonical_strict_token(w, rules, is_start=is_start)
             if strict_w is not None:
                 out.append(strict_w)
                 prev_word = strict_w
                 continue
-            # 2.Slash-joined compound with strict sub-tokens (e.g. pytorch/xla -> PyTorch/XLA)
-            if "/" in w and w not in _SLASH_UNIT_TOKENS:
+            # 2. Slash-joined compound with strict sub-tokens
+            if "/" in w and w not in _SLASH_UNIT_TOKENS and "_" not in w:
                 slash_parts = w.split("/")
                 fixed_slash = []
                 any_strict = False
@@ -447,12 +466,12 @@ def _fix_sentence_case(text: str, rules: HeadingRules, paren_axis: Optional[str]
                     out.append(joined_slash)
                     prev_word = joined_slash
                     continue
-            # 3. Whole-word proper noun / preserved acronym
+            # 3. Whole-word proper noun / preserved acronym / snake_case / micro-unit / U.S.
             if _is_proper_whole(w, rules):
                 out.append(w)
                 prev_word = w
                 continue
-            # 4. Compound product/benchmark name (lookahead or lookbehind)
+            # 4. Compound product/benchmark name
             next_word = words_only_list[wi + 1] if wi + 1 < len(words_only_list) else None
             if next_word and w[0].isupper() and (w, next_word) in rules.compound_names:
                 out.append(w)
@@ -473,7 +492,7 @@ def _fix_sentence_case(text: str, rules: HeadingRules, paren_axis: Optional[str]
                     prev_word = w
                     continue
             # 6. Hyphenated compound §10.8
-            if ("-" in w or "–" in w) and "/" not in w and "." not in w:
+            if ("-" in w or "–" in w) and "/" not in w and "." not in w and "_" not in w:
                 hres = _case_hyphenated(w, is_start, rules)
                 if hres is not None:
                     out.append(hres)
@@ -501,7 +520,8 @@ def _fix_sentence_case(text: str, rules: HeadingRules, paren_axis: Optional[str]
             prev_word = low
         else:
             out.append(t)
-    result = "".join(out)
+    # Apply named_terms BEFORE restoring protected spans so backtick code is never mutated
+    result = _capitalize_names("".join(out), rules)
     for i, span in enumerate(protected_spans):
         result = result.replace(f"\x00PROTSPAN{i}\x00", span)
     return result
@@ -509,10 +529,15 @@ def _fix_sentence_case(text: str, rules: HeadingRules, paren_axis: Optional[str]
 
 def _headline_word(w: str, is_edge: bool, rules: HeadingRules) -> str:
     """Transform a single token into headline-case form (H1/H2 rule)."""
-    strict_w = _canonical_strict_token(w, rules, is_start=is_edge)
+    strict_w = _canonical_strict_token(w, rules, is_start=False)
     if strict_w is not None:
         return strict_w
-    if _is_lowercase_api_dotted(w) or w in rules.lower_init:
+    if (
+        _is_lowercase_api_dotted(w)
+        or _is_micro_or_greek_unit(w)
+        or _is_dotted_initialism(w)
+        or w in rules.lower_init
+    ):
         return w
     if w in rules.acronyms:
         return w
@@ -529,9 +554,12 @@ def _headline_word(w: str, is_edge: bool, rules: HeadingRules) -> str:
             first, rest = w.split(sep, 1)
             return first + sep + _headline_word(rest, True, rules)
         return w
+    # Single-letter math variable prefix (k-Anonymity, p-Value) vs uppercase S-Curve vs E-Commerce
     if re.match(r"^[A-Za-z]-[A-Za-z]", w):
         p0, rest = w.split("-", 1)
-        return p0 + "-" + _headline_word(rest, True, rules)
+        if p0.isupper() or p0 in _MATH_VAR_HYPHEN_PREFIXES:
+            return p0 + "-" + _headline_word(rest, True, rules)
+        return p0.upper() + "-" + _headline_word(rest, True, rules)
     if "-" in w or "–" in w:
         sep = "–" if "–" in w else "-"
         parts = w.split(sep)
@@ -540,9 +568,11 @@ def _headline_word(w: str, is_edge: bool, rules: HeadingRules) -> str:
             if not p:
                 out_p.append(p)
                 continue
-            cp = _canonical_strict_token(p, rules, is_start=(idx == 0))
+            cp = _canonical_strict_token(p, rules, is_start=False)
             if cp is not None:
                 out_p.append(cp)
+            elif _is_micro_or_greek_unit(p) or "_" in p:
+                out_p.append(p)
             elif p in rules.acronyms or (len(p) >= 3 and p.endswith("s") and p[:-1] in rules.acronyms):
                 out_p.append(p)
             elif re.match(r"^[A-Z][a-z]+[A-Z]", p) or (len(p) >= 2 and p.isupper() and p.isalpha()):
@@ -565,12 +595,17 @@ def transform_headline_case(text: str) -> str:
     if text in rules.skip_headings or text in rules.skip_titles:
         return text
     spans: List[str] = []
+    invisible_tokens: set[str] = set()
 
     def stash(m: re.Match[str]) -> str:
-        spans.append(m.group(0))
-        return f"\x00PROTSPAN{len(spans) - 1}\x00"
+        raw = m.group(0)
+        placeholder = f"\x00PROTSPAN{len(spans)}\x00"
+        spans.append(raw)
+        if raw.startswith(("](", "\\index{", "@", "\\ref{", "[^")):
+            invisible_tokens.add(placeholder)
+        return placeholder
 
-    work = re.sub(r"`[^`]*`|\$[^$]+\$", stash, text)
+    work = _PROTECTED_HEADING_SPAN_RE.sub(stash, text)
     toks = [t for t in TOKEN_RE.findall(work) if t != ""]
     clauses: List[List[int]] = []
     cur: List[int] = []
@@ -578,7 +613,9 @@ def transform_headline_case(text: str) -> str:
         if t in {":", "—"}:
             clauses.append(cur)
             cur = []
-        elif _is_headline_wordlike(t) or "\x00PROTSPAN" in t:
+        elif t in invisible_tokens:
+            continue
+        elif _is_headline_wordlike(t) or t.startswith("\x00PROTSPAN"):
             cur.append(idx)
     clauses.append(cur)
     edges = set()
@@ -589,14 +626,15 @@ def transform_headline_case(text: str) -> str:
 
     out: List[str] = []
     for idx, t in enumerate(toks):
-        if "\x00PROTSPAN" in t or not _is_headline_wordlike(t):
+        if t.startswith("\x00PROTSPAN") or not _is_headline_wordlike(t):
             out.append(t)
         else:
             out.append(_headline_word(t, idx in edges, rules))
-    res = "".join(out)
+    # Apply named_terms BEFORE restoring protected spans so backtick code stays untouched
+    res = _capitalize_names("".join(out), rules)
     for i, sp in enumerate(spans):
         res = res.replace(f"\x00PROTSPAN{i}\x00", sp)
-    return _capitalize_names(res, rules)
+    return res
 
 
 def is_exempt_heading(text: str) -> bool:
@@ -618,7 +656,7 @@ def transform_sentence_case(text: str, is_callout: bool = False) -> str:
         if is_exempt_callout_title(text):
             return text
         axis = _parenthetical_axis(text, rules)
-        return _capitalize_names(_fix_sentence_case(text, rules, axis), rules)
+        return _fix_sentence_case(text, rules, axis)
 
     if is_exempt_heading(text):
         return text
@@ -626,7 +664,7 @@ def transform_sentence_case(text: str, is_callout: bool = False) -> str:
     axis = _parenthetical_axis(text, rules)
     pre_text = _preprocess_math(text)
     new_text_raw = _fix_sentence_case(pre_text, rules, axis)
-    return _capitalize_names(_postprocess_math(new_text_raw), rules)
+    return _postprocess_math(new_text_raw)
 
 
 def _capitalize_names(text: str, rules: HeadingRules) -> str:
@@ -637,7 +675,7 @@ def _capitalize_names(text: str, rules: HeadingRules) -> str:
 
 
 def _strip_ignore(src: str) -> set[int]:
-    """Return line numbers (1-indexed) to skip: code fences, HTML comments, YAML front matter."""
+    """Return line numbers (1-indexed) to skip: CommonMark code fences, HTML comments, YAML front matter."""
     src_no_html = re.sub(
         r"<!--.*?-->",
         lambda m: "\n" * (m.group(0).count("\n")),
@@ -645,8 +683,8 @@ def _strip_ignore(src: str) -> set[int]:
         flags=re.DOTALL,
     )
     lines = src_no_html.split("\n")
+    fence_mask = fenced_line_mask(lines)
     skip: set[int] = set()
-    in_fence = False
     in_yaml = False
     for i, line in enumerate(lines, 1):
         if i == 1 and line.strip() == "---":
@@ -658,20 +696,13 @@ def _strip_ignore(src: str) -> set[int]:
             if line.strip() == "---":
                 in_yaml = False
             continue
-        if re.match(r"^```", line):
-            in_fence = not in_fence
-            skip.add(i)
-            continue
-        if in_fence:
+        if fence_mask[i - 1]:
             skip.add(i)
     return skip
 
 
 def heading_changes(src: str) -> List[Tuple[int, str, str]]:
-    """Return (line, old_line, new_line) for each H1–H6 heading in a page that breaks the rule.
-
-    H1 and H2 headings follow headline style (Title Case); H3 and deeper follow sentence case.
-    """
+    """Return (line, old_line, new_line) for each H1–H6 heading in a page that breaks the rule."""
     skip = _strip_ignore(src)
     lines = src.split("\n")
     changes: List[Tuple[int, str, str]] = []

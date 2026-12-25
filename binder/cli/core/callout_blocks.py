@@ -99,12 +99,22 @@ def callout_nouns(repo_root: Path | None = None) -> dict[str, str]:
     import re
 
     root = default_repo_root() if repo_root is None else Path(repo_root)
-    classes = _raw_classes((root / BLOCKS_FILE).resolve())
+    path = (root / BLOCKS_FILE).resolve()
+    classes = _raw_classes(path)
+    if not classes and repo_root is None:
+        classes = _raw_classes((default_repo_root() / BLOCKS_FILE).resolve())
     nouns = dict(_DEFAULT_NOUN_PATTERNS)
     for meta in classes.values():
         prefix = meta.get("prefix")
-        if isinstance(prefix, str) and prefix not in nouns:
-            raw_label = str(meta.get("reflabel") or meta.get("label") or prefix).strip().lower()
+        if not isinstance(prefix, str) or not prefix.strip():
+            continue
+        explicit_reflabel = meta.get("reflabel")
+        if isinstance(explicit_reflabel, str) and explicit_reflabel.strip():
+            rl = explicit_reflabel.strip().lower()
+            if prefix not in nouns or (prefix != "nbk" or rl != "napkin math"):
+                nouns[prefix] = re.escape(rl) + "s?"
+        elif prefix not in nouns:
+            raw_label = str(meta.get("label") or prefix).strip().lower()
             nouns[prefix] = re.escape(raw_label) + "s?"
     return nouns
 

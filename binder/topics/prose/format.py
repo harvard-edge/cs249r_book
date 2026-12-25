@@ -4,7 +4,7 @@ Before: ``a tradeoff in pytorch``. After: ``a trade-off in PyTorch``.
 
 This module turns text into text. ``binder format mitpress-terms`` writes unambiguous
 single-form prose edits; ``spelling_dict.py`` reports both single-form and multi-variant
-term mismatches across prose and caption/title attributes.
+term mismatches across prose, chunk-option captions, and caption/title attributes.
 """
 
 from __future__ import annotations
@@ -13,8 +13,9 @@ import re
 from functools import lru_cache
 from typing import Iterator, NamedTuple, Sequence
 
+from binder.cli.core.qmd import extract_frontmatter, fenced_line_mask
 from binder.cli.core.rule_files import rule_data, strict_case_map
-from binder.topics.prose.markdown import blank, body_lines, replace_spans
+from binder.topics.prose.markdown import blank, replace_spans
 
 TERMS_FILE = "mitpress_terms.yaml"
 TECH_TERMS_FILE = "terms.yaml"
@@ -31,6 +32,7 @@ _NOT_PROSE = (
 )
 
 _ATTR_TEXT = re.compile(r'\b(fig-cap|tbl-cap|lst-cap|fig-alt|title)="([^"]+)"')
+_CHUNK_CAPTION_RE = re.compile(r"^(\s*#\|\s*(?:fig-cap|tbl-cap|lst-cap|fig-alt)\s*:\s*)(.+?)\s*$")
 _ATTR_MASK = (
     re.compile(r"`[^`]*`"),
     re.compile(r"\$\$?[^$]*\$\$?"),
@@ -39,6 +41,9 @@ _ATTR_MASK = (
     re.compile(r"\\(?:ref|index)\{[^}]*\}"),
     re.compile(r"@[\w:.\-/]+"),
 )
+
+_LIST_ITEM_RE = re.compile(r"^ {0,3}(?:[-*+]|\d+[.)])\s")
+_BULLET_PREFIX_RE = re.compile(r"^(?:[-*+]|\d+[.)])$")
 
 # O(N) single-pass token scanner for O(1) dictionary lookups against terms.yaml.
 # Leading `.` is excluded (e.g. `.safetensors` file extension); trailing `.` is
@@ -55,15 +60,17 @@ class _Rules(NamedTuple):
 
 
 def _is_sentence_or_cell_start(text: str, pos: int) -> bool:
-    """Return True if *pos* begins a line, table cell, or sentence after punctuation."""
+    """Return True if *pos* begins a line, list bullet, table cell, or sentence after punctuation."""
     prefix = text[:pos].rstrip()
     if not prefix:
+        return True
+    if _BULLET_PREFIX_RE.match(prefix.lstrip()):
         return True
     return prefix.endswith(("|", ":", ".", "!", "?", "**", "*"))
 
 
 def _allows_initial_cap(found: str, allowed: tuple[str, ...], text: str, pos: int) -> bool:
-    """Allow sentence/cell-initial capital on lowercase-first words (e.g. ``Im2col``, ``MicroVM``)."""
+    """Allow sentence/bullet/cell-initial capital on lowercase-first words (e.g. ``Im2col``, ``MicroVM``)."""
     if len(allowed) == 1:
         canon = allowed[0]
         if (
@@ -87,9 +94,28 @@ def fix_terms(text: str) -> str:
     return "".join(lines)
 
 
-def _body_without_tikz(lines: Sequence[str]) -> Iterator[tuple[int, str]]:
+def _body_without_code_or_tikz(
+    lines: Sequence[str], *, yield_chunk_captions: bool = False
+) -> Iterator[tuple[int, str, bool]]:
+    """Yield 1-based ``(number, line, is_chunk_caption)`` outside YAML, code, and TikZ."""
+    if not lines:
+        return
+    _, body_start = extract_frontmatter("\n".join(lines))
+    fence_mask = fenced_line_mask(lines)
     in_tikz = False
-    for number, line in body_lines(lines):
+    in_indented_code = False
+    prev_blank = True
+    in_list = False
+
+    for idx in range(body_start - 1, len(lines)):
+        line = lines[idx]
+        if fence_mask[idx]:
+            in_indented_code = False
+            prev_blank = False
+            in_list = False
+            if yield_chunk_captions and _CHUNK_CAPTION_RE.match(line):
+                yield idx + 1, line, True
+            continue
         if "\\begin{tikzpicture}" in line:
             in_tikz = True
             continue
@@ -97,7 +123,19 @@ def _body_without_tikz(lines: Sequence[str]) -> Iterator[tuple[int, str]]:
             if "\\end{tikzpicture}" in line:
                 in_tikz = False
             continue
-        yield number, line
+        if not line.strip():
+            prev_blank = True
+            continue
+        is_four_space = line.startswith(("    ", "\t"))
+        if is_four_space and (in_indented_code or (prev_blank and not in_list)):
+            in_indented_code = True
+            prev_blank = False
+            continue
+        if not is_four_space:
+            in_indented_code = False
+            in_list = bool(_LIST_ITEM_RE.match(line))
+        prev_blank = False
+        yield idx + 1, line, False
 
 
 def misspelled_terms(
@@ -109,7 +147,26 @@ def misspelled_terms(
     """Yield ``(index, line, edits)`` for each line with a term to change."""
     rules = _rules()
     exempt = rules.exempt
-    for number, line in _body_without_tikz(lines):
+    for number, line, is_chunk_cap in _body_without_code_or_tikz(
+        lines, yield_chunk_captions=include_attributes
+    ):
+        if is_chunk_cap:
+            cm = _CHUNK_CAPTION_RE.match(line)
+            if cm:
+                val_start = cm.start(2)
+                cap_prose = blank(cm.group(2), *exempt, *_ATTR_MASK)
+                cap_edits = [
+                    (val_start + s, val_start + e, right)
+                    for s, e, right in _edits(
+                        cap_prose,
+                        rules,
+                        include_variants=include_variants,
+                        include_spellings=False,
+                    )
+                ]
+                if cap_edits:
+                    yield number - 1, line, cap_edits
+            continue
         if line.lstrip().startswith("#|"):
             continue
         edits = _edits(
@@ -122,8 +179,6 @@ def misspelled_terms(
             for attr_m in _ATTR_TEXT.finditer(line):
                 val_start = attr_m.start(2)
                 attr_prose = blank(attr_m.group(2), *exempt, *_ATTR_MASK)
-                # Check technical term casing inside caption/alt/title attributes without
-                # rewriting protected fig-cap / fig-alt prose wording.
                 for s, e, right in _edits(
                     attr_prose,
                     rules,
@@ -142,6 +197,30 @@ def _dedup_edits(found: list[tuple[int, int, str]]) -> list[tuple[int, int, str]
         if not edits or edit[0] >= edits[-1][1]:
             edits.append(edit)
     return edits
+
+
+def _record_term_mismatch(
+    found: list[tuple[int, int, str]],
+    word: str,
+    allowed: tuple[str, ...],
+    prose: str,
+    s: int,
+    e: int,
+    *,
+    include_variants: bool,
+    allow_initial_cap: bool = True,
+) -> None:
+    if word in allowed:
+        return
+    if allow_initial_cap and _allows_initial_cap(word, allowed, prose, s):
+        return
+    if s > 0 and prose[s - 1] in {'"', "“", "'"}:
+        return
+    if len(allowed) > 1:
+        if include_variants:
+            found.append((s, e, " / ".join(allowed)))
+    else:
+        found.append((s, e, allowed[0]))
 
 
 def _edits(
@@ -163,19 +242,29 @@ def _edits(
     if tmap:
         for match in _WORD_TOKEN.finditer(prose):
             word = match[0]
-            allowed = tmap.get(word.lower())
-            if allowed is None or word in allowed:
-                continue
-            if _allows_initial_cap(word, allowed, prose, match.start()):
-                continue
             s, e = match.span()
-            if s > 0 and prose[s - 1] in {'"', "“", "'"}:
-                continue
-            if len(allowed) > 1:
-                if include_variants:
-                    found.append((s, e, " / ".join(allowed)))
-            else:
-                found.append((s, e, allowed[0]))
+            allowed = tmap.get(word.lower())
+            if allowed is not None:
+                _record_term_mismatch(
+                    found, word, allowed, prose, s, e, include_variants=include_variants
+                )
+            elif "-" in word:
+                offset = s
+                for part_idx, part in enumerate(word.split("-")):
+                    if part:
+                        part_allowed = tmap.get(part.lower())
+                        if part_allowed is not None:
+                            _record_term_mismatch(
+                                found,
+                                part,
+                                part_allowed,
+                                prose,
+                                offset,
+                                offset + len(part),
+                                include_variants=include_variants,
+                                allow_initial_cap=(part_idx == 0),
+                            )
+                    offset += len(part) + 1
     return _dedup_edits(found)
 
 

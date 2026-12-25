@@ -447,6 +447,7 @@ SCOPE_SPECS: dict[tuple[str, str], ScopeSpec] = dict(
                 "books/datapackage.json",
                 "books/vol2/15_sustainable_ai/data/epoch_sustainability_manifest.json",
                 "binder/topics/datasets/",
+                _RULES + "prose_rules.yaml",
                 DELETED_FILE,
             ),
         ),
@@ -455,7 +456,10 @@ SCOPE_SPECS: dict[tuple[str, str], ScopeSpec] = dict(
             "cell-provenance",
             Locality.FILE_LOCAL,
             "raw_book_qmds",
-            escalate_on=("binder/topics/datasets/",),
+            escalate_on=(
+                "binder/topics/datasets/",
+                _RULES + "prose_rules.yaml",
+            ),
         ),
         _spec(
             "figures",
@@ -488,7 +492,13 @@ SCOPE_SPECS: dict[tuple[str, str], ScopeSpec] = dict(
             notes="Reads the changed pages and the bibliography",
         ),
         _spec("bib", "integrity", Locality.SPECIALIZED_HOOK, "none"),  # refs:citations covers edits
-        _spec("sources", "case-studies", Locality.FILE_LOCAL, "chapter_qmds"),
+        _spec(
+            "sources",
+            "case-studies",
+            Locality.FILE_LOCAL,
+            "chapter_qmds",
+            escalate_on=(_RULES + "prose_rules.yaml",),
+        ),
         _spec(
             "structure",
             "pdf-entry-numbering",
