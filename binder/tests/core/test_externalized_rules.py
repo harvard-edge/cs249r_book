@@ -470,28 +470,42 @@ def test_round2_review_regressions_scripts_headline_numbers_prefixes_and_schema(
     assert heading_case.heading_changes("## GPU Training \\index{GPU}") == []
     assert heading_case.heading_changes("## GPU Training \\ref{sec-gpu}") == []
     assert heading_case.heading_changes("### Section title \\index{GPU}") == []
+    # Ambiguous variant in heading: check flags both legal forms, apply refuses to guess
+    assert heading_case.heading_changes("### Using lora for radio links") == [
+        (1, "### Using lora for radio links", "### Using <LoRA|LoRa> for radio links")
+    ]
+    assert heading_case.heading_changes("### Using lora for radio links", for_apply=True) == []
+    assert heading_case.heading_changes("### Using LoRa for radio links") == []
+    assert heading_case.heading_changes("### Using ``gpu`` in code") == []
 
-    # 2b. Inline `<script>` prose mention does not silence remainder of file; multiline fig-cap is not prose-fixed; quoted technical terms are fixed
+    # 2b. Inline `<script>` prose mention, multi-backtick spans, nested list code, braced fig-cap, and multiline fig-cap
     inline_script_doc = (
         "---\ntitle: Demo\n---\n\n"
-        "The `<script>` tag loads code.\n\n"
+        "The `<script>` tag and ``gpu`` span load code.\n\n"
+        "- list item\n\n"
+        "        gpu = 1\n\n"
         '::: {#fig-multi\n  fig-cap="A\n  gpu plot"}\nBody.\n:::\n\n'
+        '![A pytorch diagram](img.svg){fig-cap="Use {x} gpu."}\n'
         '![A pytorch diagram](img.svg){fig-cap="A\n  gpu caption"}\n\n'
         'The "pytorch" and “pytorch” baselines have non-zero weights.\n'
     )
     fixed_multi = prose_format.fix_terms(inline_script_doc)
+    assert "``gpu``" in fixed_multi
+    assert "        gpu = 1" in fixed_multi
     assert "  gpu plot\"}" in fixed_multi
+    assert '![A PyTorch diagram](img.svg){fig-cap="Use {x} gpu."}' in fixed_multi
     assert '![A PyTorch diagram](img.svg){fig-cap="A\n  gpu caption"}' in fixed_multi
     assert 'The "PyTorch" and “PyTorch” baselines have nonzero weights.' in fixed_multi
 
-    # 2c. Table rows and lowercase bold compounds are caught by compound_prefix and spelling_dict
+    # 2c. Table rows are covered by spelling_dict while compound_prefix checks bold lowercase compounds and skips tables
     tbl_page = Page(
         "books/vol1/01_intro/01_intro.qmd",
         "| Col |\n|---|\n| non-zero weights |\n\nUse **non-zero** weights with **Open Pre-trained Transformer**.\n",
     )
     tbl_cp = [f.message for f in compound_prefix.find(tbl_page)]
-    assert tbl_cp.count("non-zero -> nonzero") == 2
-    assert not any("Pre-trained" in m for m in tbl_cp)
+    assert tbl_cp == ["non-zero -> nonzero"]
+    tbl_sd = [f.suggestion for f in spelling_dict.find(tbl_page)]
+    assert tbl_sd.count("non-zero → nonzero") == 2
 
     # 3. Auto-fix guidance distinguishes single-form prose from variants and attributes
     page = Page(

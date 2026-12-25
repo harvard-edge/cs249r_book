@@ -20,26 +20,35 @@ from binder.topics.prose.markdown import blank, replace_spans
 TERMS_FILE = "mitpress_terms.yaml"
 TECH_TERMS_FILE = "terms.yaml"
 
+_QUOTED_ATTR_STR = r'"(?:[^"\\]|\\.)*"|\'(?:[^\'\\]|\\.)*\''
+_UNCLOSED_QUOTE_TAIL = r'"(?:[^"\\]|\\.)*$|\'(?:[^\'\\]|\\.)*$'
+_CODE_SPAN_RE = re.compile(r"(`+)(?!`).*?(?<!`)\1(?!`)")
+
 _NOT_PROSE = (
-    re.compile(r"`[^`]*`"),
+    _CODE_SPAN_RE,
     re.compile(r"\$\$?[^$]*\$\$?"),
     re.compile(r"\]\([^)]*\)"),  # link and image targets
     re.compile(r"<[A-Za-z][A-Za-z0-9+.-]*://[^>]+>|\b[A-Za-z][A-Za-z0-9+.-]*://\S+"),
     re.compile(r"(?<![\w:])/(?:[\w.-]+/)+[\w.-]*"),  # absolute filesystem paths (/usr/local/cuda/bin)
-    re.compile(r"\{[^}]*\}|\{(?:\s*(?:[#.]|[A-Za-z_][\w-]*=))[^}]*$"),
+    re.compile(
+        rf"\{{(?:[^{{}}\"'\\]|\\.|{_QUOTED_ATTR_STR})*\}}"
+        rf"|\{{(?:\s*(?:[#.]|[A-Za-z_][\w-]*=))(?:[^{{}}\"'\\]|\\.|{_QUOTED_ATTR_STR})*(?:{_UNCLOSED_QUOTE_TAIL})?$"
+    ),
     re.compile(r"@[\w:.\-/]+"),
     re.compile(r"\[\^[^\]]*\]"),
     re.compile(r"\bfn-[\w-]+"),
 )
 
-_ATTR_TEXT = re.compile(r'\b(fig-cap|tbl-cap|lst-cap|fig-alt|title)="([^"]+)"')
+_ATTR_TEXT = re.compile(r'\b(fig-cap|tbl-cap|lst-cap|fig-alt|title)="((?:[^"\\]|\\.)*)"')
 _CHUNK_CAPTION_RE = re.compile(r"^(\s*#\|\s*(?:fig-cap|tbl-cap|lst-cap|fig-alt)\s*:\s*)(.+?)\s*$")
 _DIV_ATTR_OPEN_RE = re.compile(r"^\s*:::+\s*\{")
-_INLINE_ATTR_UNCLOSED_RE = re.compile(r"\{(?:\s*(?:[#.]|[A-Za-z_][\w-]*=))[^}]*$")
+_INLINE_ATTR_UNCLOSED_RE = re.compile(
+    rf"\{{(?:\s*(?:[#.]|[A-Za-z_][\w-]*=))(?:[^{{}}\"'\\]|\\.|{_QUOTED_ATTR_STR})*(?:{_UNCLOSED_QUOTE_TAIL})?$"
+)
 _HTML_OPEN_RE = re.compile(r"^\s*<(style|script)\b", re.IGNORECASE)
 _HTML_CLOSE_RE = re.compile(r"</(style|script)\s*>", re.IGNORECASE)
 _ATTR_MASK = (
-    re.compile(r"`[^`]*`"),
+    _CODE_SPAN_RE,
     re.compile(r"\$\$?[^$]*\$\$?"),
     re.compile(r"\]\([^)]*\)"),
     re.compile(r"<[A-Za-z][A-Za-z0-9+.-]*://[^>]+>|\b[A-Za-z][A-Za-z0-9+.-]*://\S+"),
@@ -48,7 +57,7 @@ _ATTR_MASK = (
     re.compile(r"@[\w:.\-/]+"),
 )
 
-_LIST_ITEM_RE = re.compile(r"^ {0,3}(?:[-*+]|\d+[.)])\s")
+_LIST_ITEM_RE = re.compile(r"^ *(?:[-*+]|\d+[.)]) +")
 _BULLET_PREFIX_RE = re.compile(r"^(?:[-*+]|\d+[.)])$")
 
 # O(N) single-pass token scanner for O(1) dictionary lookups against terms.yaml.
@@ -147,7 +156,7 @@ def _body_without_code_or_tikz(
     in_html_block = False
     in_indented_code = False
     prev_blank = True
-    in_list = False
+    list_content_indent: int | None = None
     div_buf: list[tuple[int, str]] = []
 
     for idx in range(body_start - 1, len(lines)):
@@ -156,7 +165,7 @@ def _body_without_code_or_tikz(
             div_buf.clear()
             in_indented_code = False
             prev_blank = False
-            in_list = False
+            list_content_indent = None
             if yield_chunk_captions and _CHUNK_CAPTION_RE.match(line):
                 yield idx + 1, line, "chunk_cap", ()
             continue
@@ -193,7 +202,7 @@ def _body_without_code_or_tikz(
         if _DIV_ATTR_OPEN_RE.match(line):
             in_indented_code = False
             prev_blank = False
-            in_list = False
+            list_content_indent = None
             candidate = [(idx + 1, line)]
             closed, _ = _div_attr_state(candidate)
             if closed:
@@ -205,18 +214,23 @@ def _body_without_code_or_tikz(
         if not line.strip():
             prev_blank = True
             continue
-        is_four_space = line.startswith(("    ", "\t"))
-        if is_four_space and (in_indented_code or (prev_blank and not in_list)):
+        expanded = line.expandtabs(4)
+        indent_cols = len(expanded) - len(expanded.lstrip(" "))
+        code_threshold = (list_content_indent + 4) if list_content_indent is not None else 4
+        if indent_cols >= code_threshold and (in_indented_code or prev_blank):
             in_indented_code = True
             prev_blank = False
             continue
-        if not is_four_space:
-            in_indented_code = False
-            in_list = bool(_LIST_ITEM_RE.match(line))
+        in_indented_code = False
+        m_list = _LIST_ITEM_RE.match(expanded)
+        if m_list is not None:
+            list_content_indent = len(m_list.group(0))
+        elif indent_cols == 0:
+            list_content_indent = None
         prev_blank = False
         yield idx + 1, line, "prose", ()
         unclosed_m = _INLINE_ATTR_UNCLOSED_RE.search(
-            blank(line, re.compile(r"`[^`]*`"), re.compile(r"\$\$?[^$]*\$\$?"))
+            blank(line, _CODE_SPAN_RE, re.compile(r"\$\$?[^$]*\$\$?"))
         )
         if unclosed_m is not None:
             tail = " " * unclosed_m.start() + line[unclosed_m.start() :]

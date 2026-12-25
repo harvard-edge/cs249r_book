@@ -50,7 +50,7 @@ def find(page: Page) -> Iterator[Finding]:
     """Report each configured prefix word that has a hyphen, outside names and tables."""
     pattern = _hyphenated_pattern()
     for line, state, number in LineWalker(page.text):
-        if default_line_skip(line, state):
+        if default_line_skip(line, state) or is_table_row(line):
             continue
         edits = [
             (*match.span(), _close_up(match[0]))

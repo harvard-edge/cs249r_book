@@ -163,7 +163,7 @@ HEADING_RE = re.compile(
     r"^(#{1,6})\s+(.*?)(\s+\{\s*(?:[#.]|[A-Za-z_][\w-]*=)[^}]*\})?\s*$"
 )
 _PROTECTED_HEADING_SPAN_RE = re.compile(
-    r"`[^`]*`|\$[^$]+\$|\]\([^)]*\)|<https?://[^>]+>|https?://\S+|@[\w:.\-/]+|\[\^[^\]]*\]|\\[A-Za-z]+\{[^}]*\}"
+    r"(`+)(?!`).*?(?<!`)\1(?!`)|\$[^$]+\$|\]\([^)]*\)|<https?://[^>]+>|https?://\S+|@[\w:.\-/]+|\[\^[^\]]*\]|\\[A-Za-z]+\{[^}]*\}"
 )
 TOKEN_RE = re.compile(
     r"""
@@ -195,25 +195,27 @@ class Violation:
     expected: str
 
 
-def find_violations(paths: Iterable[str]) -> List[Violation]:
+def find_violations(paths: Iterable[str], *, for_apply: bool = False) -> List[Violation]:
     """Return all heading-case violations across the given .qmd files."""
     result: List[Violation] = []
     for path in paths:
         if not os.path.isfile(path) or not path.endswith(".qmd"):
             continue
-        for line_no, old_line, new_line in _process_file(path, dry_run=True):
+        for line_no, old_line, new_line in _process_file(
+            path, dry_run=True, for_apply=for_apply
+        ):
             result.append(Violation(path=path, line=line_no, current=old_line, expected=new_line))
     return result
 
 
 def apply_fixes(paths: Iterable[str]) -> Tuple[int, int]:
-    """Apply heading-case fixes in place. Returns (files_changed, total_changes)."""
+    """Apply unambiguous heading-case fixes in place. Returns (files_changed, total_changes)."""
     files_changed = 0
     total_changes = 0
     for path in paths:
         if not os.path.isfile(path) or not path.endswith(".qmd"):
             continue
-        changes = _process_file(path, dry_run=False)
+        changes = _process_file(path, dry_run=False, for_apply=True)
         if changes:
             files_changed += 1
             total_changes += len(changes)
@@ -243,14 +245,24 @@ def _is_dotted_initialism(w: str) -> bool:
     return bool(re.fullmatch(r"(?:[A-Za-z]\.){2,}", w))
 
 
-def _canonical_strict_token(w: str, rules: HeadingRules, *, is_start: bool = False) -> Optional[str]:
+def _canonical_strict_token(
+    w: str,
+    rules: HeadingRules,
+    *,
+    is_start: bool = False,
+    for_apply: bool = False,
+) -> Optional[str]:
     """Return canonical spelling from ``terms.yaml`` (strict_case + variant_groups), or None."""
     for apos in ("'s", "’s"):
         if w.lower().endswith(apos):
             base = w[:-2]
             if base.lower() in rules.strict_map:
                 allowed = rules.strict_map[base.lower()]
-                chosen = base if base in allowed else allowed[0]
+                if base in allowed:
+                    return base + w[-2:]
+                if len(allowed) > 1:
+                    return (base if for_apply else f"<{'|'.join(allowed)}>") + w[-2:]
+                chosen = allowed[0]
                 if is_start and chosen[0].islower() and base == chosen[0].upper() + chosen[1:]:
                     chosen = base
                 return chosen + w[-2:]
@@ -258,6 +270,8 @@ def _canonical_strict_token(w: str, rules: HeadingRules, *, is_start: bool = Fal
         allowed = rules.strict_map[w.lower()]
         if w in allowed:
             return w
+        if len(allowed) > 1:
+            return w if for_apply else f"<{'|'.join(allowed)}>"
         primary = allowed[0]
         if is_start and primary[0].islower() and w == primary[0].upper() + primary[1:]:
             return w
@@ -325,7 +339,13 @@ def _parenthetical_axis(text: str, rules: HeadingRules) -> Optional[str]:
     return m.group(1) if m and m.group(1) in rules.dam_axes else None
 
 
-def _case_hyphenated(w: str, is_start: bool, rules: HeadingRules) -> Optional[str]:
+def _case_hyphenated(
+    w: str,
+    is_start: bool,
+    rules: HeadingRules,
+    *,
+    for_apply: bool = False,
+) -> Optional[str]:
     """Apply sentence-case to each part of a hyphenated compound per §10.8."""
     sep = "–" if "–" in w else "-"
     parts = w.split(sep)
@@ -336,7 +356,9 @@ def _case_hyphenated(w: str, is_start: bool, rules: HeadingRules) -> Optional[st
         if not p:
             new_parts.append(p)
             continue
-        strict_p = _canonical_strict_token(p, rules, is_start=(i == 0 and is_start))
+        strict_p = _canonical_strict_token(
+            p, rules, is_start=(i == 0 and is_start), for_apply=for_apply
+        )
         if strict_p is not None:
             new_parts.append(strict_p)
             continue
@@ -413,7 +435,13 @@ def _find_clause_start(toks: List[str], start_idx: int) -> Optional[int]:
     return None
 
 
-def _fix_sentence_case(text: str, rules: HeadingRules, paren_axis: Optional[str] = None) -> str:
+def _fix_sentence_case(
+    text: str,
+    rules: HeadingRules,
+    paren_axis: Optional[str] = None,
+    *,
+    for_apply: bool = False,
+) -> str:
     """Transform a heading or callout title text into sentence-case form (H3+ rule)."""
     protected_spans: List[str] = []
 
@@ -445,7 +473,9 @@ def _fix_sentence_case(text: str, rules: HeadingRules, paren_axis: Optional[str]
             is_start = i in sentence_starts
             wi = word_idx_map[i]
             # 1. Canonical strict technical term or variant group
-            strict_w = _canonical_strict_token(w, rules, is_start=is_start)
+            strict_w = _canonical_strict_token(
+                w, rules, is_start=is_start, for_apply=for_apply
+            )
             if strict_w is not None:
                 out.append(strict_w)
                 prev_word = strict_w
@@ -456,7 +486,9 @@ def _fix_sentence_case(text: str, rules: HeadingRules, paren_axis: Optional[str]
                 fixed_slash = []
                 any_strict = False
                 for sp_i, sp in enumerate(slash_parts):
-                    sc = _canonical_strict_token(sp, rules, is_start=(is_start and sp_i == 0))
+                    sc = _canonical_strict_token(
+                        sp, rules, is_start=(is_start and sp_i == 0), for_apply=for_apply
+                    )
                     if sc is not None:
                         fixed_slash.append(sc)
                         any_strict = True
@@ -494,7 +526,7 @@ def _fix_sentence_case(text: str, rules: HeadingRules, paren_axis: Optional[str]
                     continue
             # 6. Hyphenated compound §10.8
             if ("-" in w or "–" in w) and "/" not in w and "." not in w and "_" not in w:
-                hres = _case_hyphenated(w, is_start, rules)
+                hres = _case_hyphenated(w, is_start, rules, for_apply=for_apply)
                 if hres is not None:
                     out.append(hres)
                     prev_word = hres
@@ -528,9 +560,15 @@ def _fix_sentence_case(text: str, rules: HeadingRules, paren_axis: Optional[str]
     return result
 
 
-def _headline_word(w: str, is_edge: bool, rules: HeadingRules) -> str:
+def _headline_word(
+    w: str,
+    is_edge: bool,
+    rules: HeadingRules,
+    *,
+    for_apply: bool = False,
+) -> str:
     """Transform a single token into headline-case form (H1/H2 rule)."""
-    strict_w = _canonical_strict_token(w, rules, is_start=False)
+    strict_w = _canonical_strict_token(w, rules, is_start=False, for_apply=for_apply)
     if strict_w is not None:
         return strict_w
     if (
@@ -548,19 +586,22 @@ def _headline_word(w: str, is_edge: bool, rules: HeadingRules) -> str:
     if "/" in w:
         if w in _SLASH_UNIT_TOKENS:
             return w
-        return "/".join(_headline_word(p, True, rules) if p else p for p in w.split("/"))
+        return "/".join(
+            _headline_word(p, True, rules, for_apply=for_apply) if p else p
+            for p in w.split("/")
+        )
     if re.match(r"^\d", w):
         if "-" in w or "–" in w:
             sep = "–" if "–" in w else "-"
             first, rest = w.split(sep, 1)
-            return first + sep + _headline_word(rest, True, rules)
+            return first + sep + _headline_word(rest, True, rules, for_apply=for_apply)
         return w
     # Single-letter math variable prefix (k-Anonymity, p-Value) vs uppercase S-Curve vs E-Commerce
     if re.match(r"^[A-Za-z]-[A-Za-z]", w):
         p0, rest = w.split("-", 1)
         if p0.isupper() or p0 in _MATH_VAR_HYPHEN_PREFIXES:
-            return p0 + "-" + _headline_word(rest, True, rules)
-        return p0.upper() + "-" + _headline_word(rest, True, rules)
+            return p0 + "-" + _headline_word(rest, True, rules, for_apply=for_apply)
+        return p0.upper() + "-" + _headline_word(rest, True, rules, for_apply=for_apply)
     if "-" in w or "–" in w:
         sep = "–" if "–" in w else "-"
         parts = w.split(sep)
@@ -569,7 +610,7 @@ def _headline_word(w: str, is_edge: bool, rules: HeadingRules) -> str:
             if not p:
                 out_p.append(p)
                 continue
-            cp = _canonical_strict_token(p, rules, is_start=False)
+            cp = _canonical_strict_token(p, rules, is_start=False, for_apply=for_apply)
             if cp is not None:
                 out_p.append(cp)
             elif _is_micro_or_greek_unit(p) or "_" in p:
@@ -590,7 +631,7 @@ def _headline_word(w: str, is_edge: bool, rules: HeadingRules) -> str:
     return w[0].upper() + w[1:]
 
 
-def transform_headline_case(text: str) -> str:
+def transform_headline_case(text: str, *, for_apply: bool = False) -> str:
     """Transform an H1 or H2 heading text into headline-case (Title Case) form."""
     rules = _compile_bundle()
     if text in rules.skip_headings or text in rules.skip_titles:
@@ -630,7 +671,7 @@ def transform_headline_case(text: str) -> str:
         if t.startswith("\x00PROTSPAN") or not _is_headline_wordlike(t):
             out.append(t)
         else:
-            out.append(_headline_word(t, idx in edges, rules))
+            out.append(_headline_word(t, idx in edges, rules, for_apply=for_apply))
     # Apply named_terms BEFORE restoring protected spans so backtick code stays untouched
     res = _capitalize_names("".join(out), rules)
     for i, sp in enumerate(spans):
@@ -650,21 +691,26 @@ def is_exempt_callout_title(text: str) -> bool:
     return text in rules.skip_callout_titles or text in rules.skip_titles or text in rules.skip_headings
 
 
-def transform_sentence_case(text: str, is_callout: bool = False) -> str:
+def transform_sentence_case(
+    text: str,
+    is_callout: bool = False,
+    *,
+    for_apply: bool = False,
+) -> str:
     """Transform heading or callout title text into sentence-case form."""
     rules = _compile_bundle()
     if is_callout:
         if is_exempt_callout_title(text):
             return text
         axis = _parenthetical_axis(text, rules)
-        return _fix_sentence_case(text, rules, axis)
+        return _fix_sentence_case(text, rules, axis, for_apply=for_apply)
 
     if is_exempt_heading(text):
         return text
 
     axis = _parenthetical_axis(text, rules)
     pre_text = _preprocess_math(text)
-    new_text_raw = _fix_sentence_case(pre_text, rules, axis)
+    new_text_raw = _fix_sentence_case(pre_text, rules, axis, for_apply=for_apply)
     return _postprocess_math(new_text_raw)
 
 
@@ -702,7 +748,7 @@ def _strip_ignore(src: str) -> set[int]:
     return skip
 
 
-def heading_changes(src: str) -> List[Tuple[int, str, str]]:
+def heading_changes(src: str, *, for_apply: bool = False) -> List[Tuple[int, str, str]]:
     """Return (line, old_line, new_line) for each H1–H6 heading in a page that breaks the rule."""
     skip = _strip_ignore(src)
     lines = src.split("\n")
@@ -718,9 +764,9 @@ def heading_changes(src: str) -> List[Tuple[int, str, str]]:
             continue
         level = len(hashes)
         new_text = (
-            transform_headline_case(text)
+            transform_headline_case(text, for_apply=for_apply)
             if level <= 2
-            else transform_sentence_case(text, is_callout=False)
+            else transform_sentence_case(text, is_callout=False, for_apply=for_apply)
         )
         if new_text != text:
             new_line = f"{hashes} {new_text}{attrs}"
@@ -728,11 +774,16 @@ def heading_changes(src: str) -> List[Tuple[int, str, str]]:
     return changes
 
 
-def _process_file(path: str, dry_run: bool = True) -> List[Tuple[int, str, str]]:
+def _process_file(
+    path: str,
+    dry_run: bool = True,
+    *,
+    for_apply: bool = False,
+) -> List[Tuple[int, str, str]]:
     """Return the changes one .qmd file needs, and write them unless ``dry_run`` is set."""
     with open(path, encoding="utf-8") as fh:
         src = fh.read()
-    changes = heading_changes(src)
+    changes = heading_changes(src, for_apply=(for_apply or not dry_run))
     if changes and not dry_run:
         lines = src.split("\n")
         for number, _, new_line in changes:
