@@ -295,6 +295,131 @@ def fenced_line_mask(lines: Sequence[str]) -> list[bool]:
     return mask
 
 
+_BQ_STEP_RE = re.compile(r"^ {0,3}> ?")
+_LIST_STEP_RE = re.compile(r"^( {0,3})([-*+]|\d+[.)])( +)")
+
+
+def strip_markdown_containers(
+    raw_line: str,
+) -> tuple[int, int, str, int, list[int]]:
+    """Strip CommonMark ``>`` and list markers from *raw_line*.
+
+    Returns ``(q_depth, inner_base_col, stripped, extra_indent, inner_list_indents)``
+    where ``inner_base_col`` and ``inner_list_indents`` are measured relative to the
+    innermost blockquote content column.
+    """
+    rest = raw_line.rstrip("\r\n")
+    q_depth = 0
+    inner_col = 0
+    marker_indents: list[int] = []
+    while True:
+        expanded = rest.expandtabs(4)
+        bq = _BQ_STEP_RE.match(expanded)
+        if bq is not None:
+            q_depth += 1
+            # A new `>` resets inner_col relative to this blockquote level
+            inner_col = 0
+            marker_indents.clear()
+            rest = expanded[len(bq.group(0)) :]
+            continue
+        lm = _LIST_STEP_RE.match(expanded)
+        if lm is not None:
+            spaces_after = len(lm.group(3))
+            mw = len(lm.group(1)) + len(lm.group(2)) + (1 if spaces_after >= 5 else spaces_after)
+            inner_col += mw
+            marker_indents.append(inner_col)
+            rest = expanded[mw:]
+            continue
+        break
+    expanded = rest.expandtabs(4)
+    stripped = expanded.lstrip(" ")
+    extra_indent = len(expanded) - len(stripped)
+    return q_depth, inner_col, stripped, extra_indent, marker_indents
+
+
+def _strip_n_blockquotes(raw_line: str, target_q_depth: int) -> tuple[int, str]:
+    """Strip up to *target_q_depth* CommonMark ``>`` prefixes; return ``(matched_depth, rest)``."""
+    rest = raw_line.rstrip("\r\n")
+    matched = 0
+    while matched < target_q_depth:
+        expanded = rest.expandtabs(4)
+        bq = _BQ_STEP_RE.match(expanded)
+        if bq is None:
+            break
+        matched += 1
+        rest = expanded[len(bq.group(0)) :]
+    return matched, rest
+
+
+def container_fenced_line_mask(lines: Sequence[str]) -> list[bool]:
+    """Boolean mask for CommonMark code fences, including fences inside lists and blockquotes."""
+    mask = [False] * len(lines)
+    in_fence = False
+    fence_char = ""
+    fence_len = 0
+    open_q_depth = 0
+    open_list_indent = 0
+    list_stack: list[tuple[int, int]] = []  # (q_depth, list_content_indent)
+
+    for idx, raw_line in enumerate(lines):
+        if in_fence:
+            matched_q, after_q = _strip_n_blockquotes(raw_line, open_q_depth)
+            if matched_q < open_q_depth:
+                in_fence = False
+            else:
+                expanded = after_q.expandtabs(4)
+                stripped = expanded.lstrip(" ")
+                indent = len(expanded) - len(stripped)
+                if open_list_indent > 0 and stripped and indent < open_list_indent:
+                    in_fence = False
+                else:
+                    mask[idx] = True
+                    if (
+                        open_list_indent <= indent <= open_list_indent + 3
+                        and stripped.startswith(fence_char * fence_len)
+                        and stripped.rstrip(" \t") == fence_char * len(stripped.rstrip(" \t"))
+                    ):
+                        in_fence = False
+                    continue
+
+        q_depth, inner_col, stripped, extra_indent, marker_indents = strip_markdown_containers(
+            raw_line
+        )
+        list_stack = [(qd, li) for qd, li in list_stack if qd <= q_depth]
+        if not marker_indents and stripped:
+            total_inner = inner_col + extra_indent
+            list_stack = [
+                (qd, li)
+                for qd, li in list_stack
+                if qd < q_depth or total_inner >= li
+            ]
+        for mi in marker_indents:
+            list_stack.append((q_depth, mi))
+        active_list_indent = next(
+            (li for qd, li in reversed(list_stack) if qd == q_depth), 0
+        )
+        total_inner = inner_col + extra_indent
+        max_fence_indent = active_list_indent + 3
+        fm = (
+            _CONTAINER_FENCE_RE.match(stripped)
+            if total_inner <= max_fence_indent
+            else None
+        )
+        if fm:
+            marker, rem = fm.group(1), fm.group(2)
+            if not (marker[0] == "`" and "`" in rem):
+                in_fence = True
+                fence_char = marker[0]
+                fence_len = len(marker)
+                open_q_depth = q_depth
+                open_list_indent = active_list_indent
+                mask[idx] = True
+    return mask
+
+
+_CONTAINER_FENCE_RE = re.compile(r"^(`{3,}|~{3,})(.*)$")
+
+
 def _strip_matching_quotes(value: str) -> str:
     """Strip a single pair of matching outer quotes from a Quarto cell option value."""
     v = value.strip()

@@ -13,7 +13,11 @@ import re
 from functools import lru_cache
 from typing import Iterator, NamedTuple, Sequence
 
-from binder.cli.core.qmd import extract_frontmatter, fenced_line_mask
+from binder.cli.core.qmd import (
+    container_fenced_line_mask,
+    extract_frontmatter,
+    strip_markdown_containers,
+)
 from binder.cli.core.rule_files import rule_data, strict_case_map
 from binder.topics.prose.markdown import blank, replace_spans
 
@@ -94,7 +98,6 @@ _CHUNK_CONT_RE = re.compile(
     r"^((?:[ \t]*>)*\s*#\|\s{2,})(?![A-Za-z_][\w-]*\s*:)(.+?)\s*$"
 )
 _CHUNK_EMPTY_RE = re.compile(r"^(?:[ \t]*>)*\s*#\|\s*$")
-_CONTAINER_FENCE_OPEN_RE = re.compile(r"^(`{3,}|~{3,})(.*)$")
 _BLOCKQUOTE_LEAD_RE = re.compile(r"^(?:[ \t]*>)+")
 _DIV_ATTR_OPEN_RE = re.compile(r"^\s*:::+\s*\{")
 _INLINE_ATTR_UNCLOSED_RE = re.compile(
@@ -223,85 +226,6 @@ def _mask_multiline_protected(
     return doc.split("\n")
 
 
-def _strip_containers(
-    raw_line: str,
-) -> tuple[int, int, str, int, list[int]]:
-    """Strip CommonMark ``>`` and list-item prefixes, returning ``(q_depth, base_indent, stripped, extra_indent, marker_indents)``."""
-    rest = raw_line.rstrip("\r\n")
-    q_depth = 0
-    col = 0
-    marker_indents: list[int] = []
-    list_marker_re = re.compile(r"^( {0,3})([-*+]|\d+[.)])( +)")
-    while True:
-        expanded = rest.expandtabs(4)
-        bq = re.match(r"^( {0,3})>( ?)", expanded)
-        if bq is not None:
-            q_depth += 1
-            step = len(bq.group(0))
-            col += step
-            rest = expanded[step:]
-            continue
-        lm = list_marker_re.match(expanded)
-        if lm is not None:
-            # A list marker followed by >= 5 spaces starts indented code at marker + 1 space
-            spaces_after = len(lm.group(3))
-            marker_width = len(lm.group(1)) + len(lm.group(2)) + (1 if spaces_after >= 5 else spaces_after)
-            col += marker_width
-            marker_indents.append(col)
-            rest = expanded[marker_width:]
-            continue
-        break
-    expanded = rest.expandtabs(4)
-    stripped = expanded.lstrip(" ")
-    extra_indent = len(expanded) - len(stripped)
-    return q_depth, col, stripped, extra_indent, marker_indents
-
-
-def _container_fenced_line_mask(lines: Sequence[str]) -> list[bool]:
-    """Boolean mask for fenced code blocks, including fences on or inside lists and blockquotes."""
-    mask = [False] * len(lines)
-    in_fence = False
-    fence_char = ""
-    fence_len = 0
-    open_q_depth = 0
-    list_indent = 0
-    for idx, raw_line in enumerate(lines):
-        q_depth, base_col, stripped, extra_indent, marker_indents = _strip_containers(raw_line)
-        if in_fence and q_depth < open_q_depth:
-            in_fence = False
-        if not in_fence:
-            if marker_indents:
-                list_indent = marker_indents[-1]
-            total_indent = base_col + extra_indent
-            max_fence_indent = (
-                (base_col + 3) if marker_indents else ((list_indent + 3) if list_indent else 3)
-            )
-            fm = (
-                _CONTAINER_FENCE_OPEN_RE.match(stripped)
-                if total_indent <= max_fence_indent
-                else None
-            )
-            if fm:
-                marker, rest = fm.group(1), fm.group(2)
-                if not (marker[0] == "`" and "`" in rest):
-                    in_fence = True
-                    fence_char = marker[0]
-                    fence_len = len(marker)
-                    open_q_depth = q_depth
-                    mask[idx] = True
-                    continue
-            if not marker_indents and stripped and total_indent == 0:
-                list_indent = 0
-        else:
-            mask[idx] = True
-            if (
-                stripped.startswith(fence_char * fence_len)
-                and stripped.rstrip(" \t") == fence_char * len(stripped.rstrip(" \t"))
-            ):
-                in_fence = False
-    return mask
-
-
 def _body_without_code_or_tikz(
     lines: Sequence[str], *, yield_chunk_captions: bool = False
 ) -> Iterator[tuple[int, str, str, str, tuple[tuple[int, str], ...]]]:
@@ -312,7 +236,7 @@ def _body_without_code_or_tikz(
     if not lines:
         return
     _, body_start = extract_frontmatter("\n".join(lines))
-    fence_mask = _container_fenced_line_mask(lines)
+    fence_mask = container_fenced_line_mask(lines)
     masked_lines = _mask_multiline_protected(lines, body_start, fence_mask)
     in_indented_code = False
     in_chunk_cap = False
@@ -381,7 +305,7 @@ def _body_without_code_or_tikz(
         ):
             prev_blank = True
             continue
-        _, base_col, _, extra_indent, marker_indents = _strip_containers(line)
+        _, base_col, _, extra_indent, marker_indents = strip_markdown_containers(line)
         if marker_indents:
             list_content_indent = marker_indents[-1]
             if extra_indent >= 4:
@@ -391,14 +315,14 @@ def _body_without_code_or_tikz(
             in_indented_code = False
         else:
             indent_cols = base_col + extra_indent
+            if list_content_indent is not None and indent_cols < list_content_indent:
+                list_content_indent = None
             code_threshold = (list_content_indent + 4) if list_content_indent is not None else 4
             if indent_cols >= code_threshold and (in_indented_code or prev_blank):
                 in_indented_code = True
                 prev_blank = False
                 continue
             in_indented_code = False
-            if indent_cols == 0:
-                list_content_indent = None
         prev_blank = False
         yield idx + 1, line, masked_line, "prose", ()
         unclosed_m = _INLINE_ATTR_UNCLOSED_RE.search(masked_line)

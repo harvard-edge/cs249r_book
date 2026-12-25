@@ -2,7 +2,7 @@
 
 A list that a project does not have is empty. A file that cannot be parsed raises.
 All derived term views (heading acronyms, prose strict-case map, leading-lowercase
-sentence/index allowlist, and aspell domain tokens) compute from ``terms.yaml`` so
+sentence-start allowlist, and aspell domain tokens) compute from ``terms.yaml`` so
 no technical term is duplicated across multiple rule files.
 """
 

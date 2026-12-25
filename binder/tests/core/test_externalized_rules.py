@@ -484,6 +484,15 @@ def test_round2_review_regressions_scripts_headline_numbers_prefixes_and_schema(
     assert heading_case.heading_changes("## Training on [GPU](guides/(v1)/gpu)") == []
     assert heading_case.heading_changes("## Using [Examples](<models/gpu examples.md>)") == []
     assert heading_case.heading_changes(
+        '## Using <span class="gpu">pytorch</span> on <a href="cuda">cuda</a>'
+    ) == [
+        (
+            1,
+            '## Using <span class="gpu">pytorch</span> on <a href="cuda">cuda</a>',
+            '## Using <span class="gpu">PyTorch</span> on <a href="cuda">CUDA</a>',
+        )
+    ]
+    assert heading_case.heading_changes(
         "## Using [pytorch examples](<models/gpu examples.md>)"
     ) == [
         (
@@ -551,6 +560,15 @@ def test_round2_review_regressions_scripts_headline_numbers_prefixes_and_schema(
         "  print(gpu)\n"
         "  ```\n\n"
         "After list fence: pytorch on [gpu doc](<models/gpu examples.md>).\n\n"
+        "```text\n"
+        "    ```\n"
+        "gpu = 1\n"
+        "- ```\n"
+        "gpu = 2\n"
+        "```\n\n"
+        "- ```python\n"
+        "  gpu = 3\n\n"
+        "Top-level pytorch after unclosed list fence.\n"
         "- list item\n\n"
         "        gpu = 1\n\n"
         '::: {#fig-multi\n  fig-cap="A\n  gpu plot"}\nBody.\n:::\n\n'
@@ -578,6 +596,9 @@ def test_round2_review_regressions_scripts_headline_numbers_prefixes_and_schema(
     assert "> gpu = 2" in fixed_multi
     assert "  gpu = 42\n  print(gpu)" in fixed_multi
     assert "After list fence: PyTorch on [GPU doc](<models/gpu examples.md>)." in fixed_multi
+    assert "    ```\ngpu = 1\n- ```\ngpu = 2" in fixed_multi
+    assert "  gpu = 3" in fixed_multi
+    assert "Top-level PyTorch after unclosed list fence." in fixed_multi
 
     # Sentence-start check accepts canonical dotted/hyphenated/slashed lowercase-initial terms
     from binder.topics.prose import sentence_start as ss_mod

@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Iterable, List, Optional, Tuple
 
 from binder.cli.core.project_config import default_repo_root, resolve_rule_path
-from binder.cli.core.qmd import fenced_line_mask
+from binder.cli.core.qmd import container_fenced_line_mask
 from binder.cli.core.rule_files import (
     all_heading_proper_tokens,
     lowercase_initial_terms,
@@ -179,7 +179,7 @@ _LINK_TARGET_PAT = (
     r"|\]\[[^\]]*\]"
 )
 _PROTECTED_HEADING_SPAN_RE = re.compile(
-    rf"<!--.*?--!?>|(`+)(?!`).*?(?<!`)\1(?!`)|\$[^$]+\$|{_LINK_TARGET_PAT}|<https?://[^>]+>|<[^>\s]+@[^>\s]+>|https?://\S+|\{{\s*(?:[#.]|[A-Za-z_][\w-]*=)[^}}]*\}}|@[\w:.\-/]+|\[\^[^\]]*\]|\\[A-Za-z]+\{{[^}}]*\}}"
+    rf"<!--.*?--!?>|(`+)(?!`).*?(?<!`)\1(?!`)|\$[^$]+\$|{_LINK_TARGET_PAT}|<https?://[^>]+>|<[^>\s]+@[^>\s]+>|</?[A-Za-z][^>\n]*>|https?://\S+|\{{\s*(?:[#.]|[A-Za-z_][\w-]*=)[^}}]*\}}|@[\w:.\-/]+|\[\^[^\]]*\]|\\[A-Za-z]+\{{[^}}]*\}}"
 )
 TOKEN_RE = re.compile(
     r"""
@@ -659,7 +659,9 @@ def transform_headline_case(text: str, *, for_apply: bool = False) -> str:
         raw = m.group(0)
         placeholder = f"\x00PROTSPAN{len(spans)}\x00"
         spans.append(raw)
-        if raw.startswith(("](", "][", "\\index{", "@", "\\ref{", "[^", "<!--", "{")):
+        if raw.startswith(("](", "][", "\\index{", "@", "\\ref{", "[^", "<!--", "{")) or (
+            raw.startswith("<") and not raw.startswith("<http") and "@" not in raw
+        ):
             invisible_tokens.add(placeholder)
         return placeholder
 
@@ -737,72 +739,6 @@ def _capitalize_names(text: str, rules: HeadingRules) -> str:
     return text
 
 
-def _container_fenced_mask(lines: Sequence[str]) -> list[bool]:
-    mask = [False] * len(lines)
-    in_fence = False
-    fence_char = ""
-    fence_len = 0
-    open_q_depth = 0
-    list_indent = 0
-    open_re = re.compile(r"^(`{3,}|~{3,})(.*)$")
-    list_marker_re = re.compile(r"^( {0,3})([-*+]|\d+[.)])( +)")
-    for idx, raw_line in enumerate(lines):
-        rest = raw_line.rstrip("\r\n")
-        q_depth = 0
-        col = 0
-        marker_indents: list[int] = []
-        while True:
-            expanded = rest.expandtabs(4)
-            bq = re.match(r"^( {0,3})>( ?)", expanded)
-            if bq is not None:
-                q_depth += 1
-                step = len(bq.group(0))
-                col += step
-                rest = expanded[step:]
-                continue
-            lm = list_marker_re.match(expanded)
-            if lm is not None:
-                spaces_after = len(lm.group(3))
-                mw = len(lm.group(1)) + len(lm.group(2)) + (1 if spaces_after >= 5 else spaces_after)
-                col += mw
-                marker_indents.append(col)
-                rest = expanded[mw:]
-                continue
-            break
-        expanded = rest.expandtabs(4)
-        stripped = expanded.lstrip(" ")
-        extra_indent = len(expanded) - len(stripped)
-        if in_fence and q_depth < open_q_depth:
-            in_fence = False
-        if not in_fence:
-            if marker_indents:
-                list_indent = marker_indents[-1]
-            total_indent = col + extra_indent
-            max_fence_indent = (
-                (col + 3) if marker_indents else ((list_indent + 3) if list_indent else 3)
-            )
-            fm = open_re.match(stripped) if total_indent <= max_fence_indent else None
-            if fm:
-                marker, rem = fm.group(1), fm.group(2)
-                if not (marker[0] == "`" and "`" in rem):
-                    in_fence = True
-                    fence_char = marker[0]
-                    fence_len = len(marker)
-                    open_q_depth = q_depth
-                    mask[idx] = True
-                    continue
-            if not marker_indents and stripped and total_indent == 0:
-                list_indent = 0
-        else:
-            mask[idx] = True
-            if (
-                stripped.startswith(fence_char * fence_len)
-                and stripped.rstrip(" \t") == fence_char * len(stripped.rstrip(" \t"))
-            ):
-                in_fence = False
-    return mask
-
-
 def _strip_ignore(src: str) -> set[int]:
     """Return line numbers (1-indexed) to skip: CommonMark code fences, HTML comments, YAML front matter."""
     src_no_html = re.sub(
@@ -812,7 +748,7 @@ def _strip_ignore(src: str) -> set[int]:
         flags=re.DOTALL,
     )
     lines = src_no_html.split("\n")
-    fence_mask = _container_fenced_mask(lines)
+    fence_mask = container_fenced_line_mask(lines)
     skip: set[int] = set()
     in_yaml = False
     for i, line in enumerate(lines, 1):
