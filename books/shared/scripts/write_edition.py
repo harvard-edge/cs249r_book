@@ -12,9 +12,10 @@ The version comes from, in order:
      workflow sets these, because it creates the tag only after the build.
   2. The volume's latest git tag: the version itself when that tag is the
      commit being built, otherwise "Preview build after version X".
-  3. Neither (a volume not yet released): the draft number on the `doi:` line of
-     its index.qmd, "v0.1.0-draft" becoming "Draft 0.1.0, not yet released". The
-     page then also carries DRAFT_NOTICE.
+  3. Neither (a volume without a git release tag yet): the version on the `doi:`
+     line of its index.qmd — "v0.1.0-draft" becoming "Draft 0.1.0, not yet
+     released" (with DRAFT_NOTICE), or a clean "v0.1.0" becoming
+     "Version 0.1.0 (Open Preview)" (without DRAFT_NOTICE).
 
 PDFs built here are not the MIT Press edition and do not carry its name. For the
 edition MIT Press publishes, set BOOK_EDITION=press: the volume's
@@ -33,6 +34,7 @@ BOOKS = Path(__file__).resolve().parents[2]
 OUT = BOOKS / "shared" / "tex" / "_edition.tex"
 VERSION = re.compile(r"^(?:vol\d-)?v?(\d+\.\d+\.\d+)$")
 DRAFT_NUMBER = re.compile(r'^\s*doi:\s*"v?(\d+\.\d+\.\d+)-draft"', re.M)
+INDEX_VERSION = re.compile(r'^\s*doi:\s*"v?(\d+\.\d+\.\d+)"', re.M)
 DRAFT_NOTICE = ("This volume is still being written. It will change and may contain errors, "
                 "so please wait for the release before teaching from it or citing it.")
 
@@ -59,7 +61,12 @@ def latest_tag(vol: int) -> str:
 
 def draft_label(index: str) -> str:
     m = DRAFT_NUMBER.search(index)
-    return f"Draft {m.group(1)}, not yet released" if m else "Draft, not yet released"
+    if m:
+        return f"Draft {m.group(1)}, not yet released"
+    m = INDEX_VERSION.search(index)
+    if m:
+        return f"Version {m.group(1)} (Open Preview)"
+    return "Draft, not yet released"
 
 
 def draft_notice(version: str) -> str:
