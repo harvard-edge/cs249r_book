@@ -1,12 +1,19 @@
 #!/usr/bin/env node
 /**
- * One-shot: (1) create area: mlsysim + area: staffml if missing,
- * (2) relabel all issues+PRs from area: interview -> area: staffml,
- * (3) recompute path-based area for every PR from changed files and update labels.
+ * sync-area-labels.mjs — Ensure new area labels exist, migrate legacy interview labels,
+ * and backfill path-based area:* labels across repository PRs.
  *
- * Rules must match .github/workflows/auto-label.yml (path prefix order).
- * Usage: GITHUB_TOKEN=$(gh auth token) node .github/scripts/sync-area-labels.mjs [owner/repo]
- * Without an argument, the repository is resolved from the current checkout.
+ * Called by:
+ *   - Manual operator run (one-shot / periodic backfill)
+ *
+ * Usage / Env:
+ *   - Args: [owner/repo] (defaults to GITHUB_REPOSITORY or `gh repo view`)
+ *   - Env:  GITHUB_TOKEN or GH_TOKEN (required; repo issues/PRs label write scope)
+ *   - Rules below must match .github/workflows/auto-label.yml (path prefix order).
+ *
+ * Writes / Exit:
+ *   - Creates missing labels and updates issue/PR labels via GitHub REST API
+ *   - Exit 0 on completion; exit 1 if token is missing or main() throws
  */
 import { execSync } from 'node:child_process';
 
@@ -17,23 +24,26 @@ const REPO =
 const [OWNER, REPO_NAME] = REPO.split('/');
 
 const RULES = [
-  { prefix: '.github/', label: 'area: tools' },
-  { prefix: 'shared/', label: 'area: tools' },
-  { prefix: 'mlperf-edu/', label: 'area: tools' },
-  { prefix: 'books/', label: 'area: book' },
-  { prefix: 'binder/', label: 'area: book' },
-  { prefix: 'bibs/', label: 'area: book' },
-  { prefix: 'taxonomy/', label: 'area: book' },
-  { prefix: 'slides/', label: 'area: book' },
+  { prefix: '.github/',     label: 'area: tools' },
+  { prefix: 'shared/',      label: 'area: tools' },
+  { prefix: 'scripts/',     label: 'area: tools' },
+  { prefix: 'docs/',        label: 'area: tools' },
+  { prefix: 'mlperf-edu/',  label: 'area: tools' },
+  { prefix: 'books/',       label: 'area: book' },
+  { prefix: 'binder/',      label: 'area: book' },
+  { prefix: 'bibs/',        label: 'area: book' },
+  { prefix: 'taxonomy/',    label: 'area: book' },
+  { prefix: 'slides/',      label: 'area: book' },
   { prefix: 'studysheets/', label: 'area: book' },
-  { prefix: 'tinytorch/', label: 'area: tinytorch' },
-  { prefix: 'kits/', label: 'area: kits' },
-  { prefix: 'labs/', label: 'area: labs' },
-  { prefix: 'socratiq/', label: 'area: socratiq' },
-  { prefix: 'site/', label: 'area: website' },
-  { prefix: 'website/', label: 'area: website' },
-  { prefix: 'mlsysim/', label: 'area: mlsysim' },
-  { prefix: 'staffml/', label: 'area: staffml' },
+  { prefix: 'tinytorch/',   label: 'area: tinytorch' },
+  { prefix: 'kits/',        label: 'area: kits' },
+  { prefix: 'labs/',        label: 'area: labs' },
+  { prefix: 'socratiq/',    label: 'area: socratiq' },
+  { prefix: 'site/',        label: 'area: website' },
+  { prefix: 'instructors/', label: 'area: website' },
+  { prefix: 'courses/',     label: 'area: website' },
+  { prefix: 'mlsysim/',     label: 'area: mlsysim' },
+  { prefix: 'staffml/',     label: 'area: staffml' },
 ];
 
 const TOKEN = process.env.GITHUB_TOKEN || process.env.GH_TOKEN;
