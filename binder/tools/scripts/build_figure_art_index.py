@@ -149,21 +149,19 @@ def main():
     previous_index = dict(index)
 
     def keep_newer_previous(key, candidate):
-        if candidate.get('origin') != 'rendered-html' or len(candidate.get('images', [])) != 1:
-            return None
         prev = previous_index.get(key)
         if not isinstance(prev, dict) or prev.get('source') != lookup[key]['source']:
             return None
         prev_asset = Path(prev['asset']) if prev.get('asset') else None
         prev_image = Path(prev['image']) if prev.get('image') else None
+        if not (prev_asset and prev_asset.is_file() and prev_image and prev_image.is_file()):
+            return None
+        if not candidate.get('images'):
+            return prev
+        if candidate.get('origin') != 'rendered-html' or len(candidate.get('images', [])) != 1:
+            return None
         orig_path = Path(candidate['images'][0].get('path', ''))
-        if (
-            prev_asset
-            and prev_asset.is_file()
-            and (not prev_image or prev_image.is_file())
-            and orig_path.is_file()
-            and prev_asset.stat().st_mtime > orig_path.stat().st_mtime
-        ):
+        if orig_path.is_file() and prev_asset.stat().st_mtime > orig_path.stat().st_mtime:
             return prev
         return None
 

@@ -2,6 +2,7 @@
 // messages.js clones the hidden message templates in it.
 
 import { BYOK_PROVIDERS } from '../shared/byok-provider.js';
+import { STUDY_TASKS } from '../shared/tutor-config.mjs';
 
 export const htmlContent = `
 <!DOCTYPE html>
@@ -125,7 +126,7 @@ export const htmlContent = `
                               <div class="difficulty-option px-4 py-2 hover:bg-gray-100 dark:hover:bg-zinc-700 cursor-pointer">🚲 Beginner</div>
                               <div class="difficulty-option px-4 py-2 hover:bg-gray-100 dark:hover:bg-zinc-700 cursor-pointer">🚗 Intermediate</div>
                               <div class="difficulty-option px-4 py-2 hover:bg-gray-100 dark:hover:bg-zinc-700 cursor-pointer">🚁 Advanced</div>
-                              <div class="difficulty-option px-4 py-2 hover:bg-gray-100 dark:hover:bg-zinc-700 cursor-pointer">🛸 AGI</div>
+                              <div class="difficulty-option px-4 py-2 hover:bg-gray-100 dark:hover:bg-zinc-700 cursor-pointer">🛸 Bloom's Taxonomy</div>
                             </div>
                           </div>
                         </div>
@@ -569,12 +570,12 @@ export const htmlContent = `
           <label for="ai-provider" class="block text-sm font-medium text-zinc-700 dark:text-zinc-300 mb-2">AI Provider</label>
           <select id="ai-provider" class="w-full px-3 py-2 border border-zinc-300 dark:border-zinc-600 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-zinc-700 dark:text-white">
             <option value="">Select an AI provider</option>
-            <option value="google-gemini">Google Gemini API</option>
-            <option value="anthropic">Anthropic Claude API</option>
-            <option value="open-router">Open Router API</option>
-            <option value="openai">OpenAI API</option>
-            <option value="groq">GROQ API</option>
-            <option value="ollama">OLLAMA API</option>
+            <option value="google-gemini">Google Gemini</option>
+            <option value="anthropic">Anthropic Claude</option>
+            <option value="open-router">OpenRouter</option>
+            <option value="openai">OpenAI</option>
+            <option value="groq">Groq</option>
+            <option value="ollama">Local Ollama</option>
           </select>
         </div>
 
@@ -691,7 +692,7 @@ export const htmlContent = `
       <div class="mb-1">
         <label for="understanding-level" class="block mb-2 font-medium text-zinc-900 dark:text-zinc-300">Understanding
           Level</label>
-        <input type="range" id="understanding-slider" name="understanding-level" min="0" max="3" value="2"
+        <input type="range" id="understanding-slider" name="understanding-level" min="0" max="3" value="1"
           class="w-full h-2 bg-zinc-200 rounded-lg appearance-none cursor-pointer dark:bg-zinc-700" />
         <div class="flex justify-between text-xs text-zinc-500 dark:text-zinc-400 mt-1">
           <span id="low-understanding">🚲</span>
@@ -704,17 +705,6 @@ export const htmlContent = `
 
       <div class="hidden">
         <div class="mb-4">
-          <label for="choices">Choose an LLM:</label>
-          <select id="choices" name="choices">
-            <option value="gemma-7b-It">Gemma-7b-it</option>
-            <option value="llama3-70b-8192">Llama3-70b-8192</option>
-            <option value="llama3-8b-8192" selected>Llama3-8b-8192</option>
-            <option value="mixtral-8x7b-32768">Mixtral-8x7b-32768</option>
-          </select>
-        </div>
-
-        <div class="mb-4">
-
           <label class="inline-flex items-center">
             <input id="show-answers" type="checkbox"
               class="text-blue-600 form-checkbox rounded border-zinc-300 dark:border-zinc-700 dark:bg-zinc-800 dark:checked:bg-blue-600"
@@ -723,25 +713,12 @@ export const htmlContent = `
           </label>
         </div>
 
-
-
-        <div class="mb-4">
-
-          <label class="inline-flex items-center">
-            <input id="Enable-highlight-menu" type="checkbox"
-              class="text-blue-600 form-checkbox rounded border-zinc-300 dark:border-zinc-700 dark:bg-zinc-800 dark:checked:bg-blue-600"
-              checked />
-            <span class="ml-2 text-zinc-900 dark:text-zinc-300">Enable Highlight Menu</span>
-          </label>
-        </div>
-
-
         <div class="mb-6">
           <label class="inline-flex items-center">
             <input id="show-chain-of-thought" type="checkbox"
               class="text-blue-600 form-checkbox rounded border-zinc-300 dark:border-zinc-700 dark:bg-zinc-800 dark:checked:bg-blue-600"
               checked />
-            <span class="ml-2 text-zinc-900 dark:text-zinc-300">Show chain of thought</span>
+            <span class="ml-2 text-zinc-900 dark:text-zinc-300">Show request progress</span>
           </label>
         </div>
       </div>
@@ -877,7 +854,7 @@ export const htmlContent = `
         </div>
         <div>
           <div class="quiz-option-title">Cumulative Quiz</div>
-          <div class="quiz-option-desc">Review material across this chapter with 10 broader synthesis questions</div>
+          <div class="quiz-option-desc">Review material across this chapter with ${STUDY_TASKS.cumulativeQuiz.questionCount} broader synthesis questions</div>
         </div>
       </button>
     </div>

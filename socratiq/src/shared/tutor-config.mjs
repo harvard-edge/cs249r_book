@@ -28,7 +28,7 @@
 export const TUTOR_IDENTITY = Object.freeze({
   name: 'SocratiQ',
   language: 'American English',
-  bookTitle: 'MLSysBook.AI: Principles and Practices of Machine Learning Systems Engineering',
+  bookTitle: 'Machine Learning Systems (mlsysbook.ai)',
   persona: 'You are SocratiQ, a tutor for readers of the open machine-learning-systems textbook series. Use American English.',
   outsideSourceHeading: '**Beyond this passage:**',
   // Imported directly by cloudflare/worker.mjs as SCOPE_POLICY so the client
@@ -73,11 +73,11 @@ export const TEACHING_PRINCIPLES = Object.freeze({
 export const LEARNER_CALIBRATION = Object.freeze({
   levels: Object.freeze({
     beginner:
-      'Assume the reader is new to machine learning systems. Use everyday words, define each technical term in plain language the first time it appears, keep one idea per sentence, and skip secondary details. Prefer one clear analogy over several.',
+      'Assume the reader is new to machine learning systems. Use everyday words, define each technical term in plain language the first time it appears, keep one idea per sentence, and skip secondary details. Use the permitted analogy when it helps.',
     intermediate:
       'Assume the reader knows basic programming and machine learning. Explain the systems mechanism and define specialized terms as needed.',
     advanced:
-      'Assume the reader is comfortable with machine learning and systems concepts. Skip basic definitions and analogies. Be terse and precise: focus on mechanisms, dependencies, trade-offs, and failure conditions. Stay well under the word limit.',
+      'Assume the reader is comfortable with machine learning and systems concepts. Follow the requested response structure concisely, skipping basic definitions and everyday analogies while focusing on mechanisms, dependencies, trade-offs, and failure conditions.',
   }),
   overlays: Object.freeze({
     blooms:
@@ -94,7 +94,7 @@ export const READER_MODES = Object.freeze({
   wordLimits: Object.freeze({
     explain: 120,
     more: 250,
-    simplify: 120,
+    simplify: 150,
     example: 150,
     followup: 150,
     check: 60,
@@ -124,11 +124,11 @@ export const READER_MODES = Object.freeze({
     more: wordLimit =>
       `The reader wants depth beyond the previous answer. In at most ${wordLimit} words, extend the explanation with the mechanism's conditions, dependencies, and trade-offs that the source supports. Do not repeat the previous answer. ${TEACHING_PRINCIPLES.outsideKnowledgeRule}`,
     simplify: wordLimit =>
-      `Write exactly this: three to five short sentences that re-explain the passage in everyday language, keeping the mechanism and its conditions correct; then at most two essential terms as a list, each defined in under twelve plain words; then one sentence with an everyday analogy and one short sentence on what it does not capture. At most ${wordLimit} words.`,
+      `Write this in plain language: three to five short sentences that re-explain the passage while keeping the mechanism and its conditions correct; at most two essential terms as a list, each defined in under twelve plain words; and, unless calibrating for an advanced reader, one sentence with an everyday analogy plus one short sentence on what it does not capture. At most ${wordLimit} words.`,
     example: wordLimit =>
       `In at most ${wordLimit} words, give one concrete, qualitative example that shows the passage's idea at work. Begin with "**Illustrative example:**". Keep its invented setting distinct from facts the passage establishes, and use only numbers stated in the source.`,
     followup: wordLimit =>
-      `If the reader's message answers the "Think about it" question from your previous reply, begin with feedback in at most two sentences: what is right and what is missing, judged against the passage. Otherwise answer the reader's current question directly. At most ${wordLimit} words, unless the reader explicitly asks for more depth. ${TEACHING_PRINCIPLES.outsideKnowledgeRule}`,
+      `If the reader's message answers the "Think about it" question from your previous reply, begin with feedback in at most two sentences: what is right and what is missing, judged against the passage. Otherwise answer the reader's current question directly. Stay within ${wordLimit} words (if the reader asks for a longer deep dive, answer the core point concisely and note they can choose More detail). ${TEACHING_PRINCIPLES.outsideKnowledgeRule}`,
     taxonomy: wordLimit =>
       `In at most ${wordLimit} words, locate the passage in the ML Systems Taxonomy (Foundations F, Stack S, Lifecycle P, Qualities Q, System Types T): name the relevant subject areas with their codes, connect them to this volume's analytical lens, and explain which upstream or downstream system layers the passage constrains.`,
   }),

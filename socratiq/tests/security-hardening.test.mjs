@@ -25,7 +25,7 @@ test('IPv6 loopback [::1] works keyless across BYOK helpers, Reader, and Study T
     const check = validateByokEndpoint(endpoint, 'ollama');
     assert.equal(check.isLocal, true);
     const req = buildByokRequest({
-      config: { enabled: true, provider: 'ollama', endpoint, model: 'gemma3:270m', apiKey: 'sk-should-never-send' },
+      config: { enabled: true, provider: 'ollama', endpoint, model: 'gemma3:4b', apiKey: 'sk-should-never-send' },
       messages: [{ role: 'user', content: 'Hello' }],
     });
     assert.ok(req.url.endsWith('/v1/chat/completions'), `Reader upgrades Ollama endpoint: ${req.url}`);

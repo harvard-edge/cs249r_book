@@ -98,7 +98,7 @@ export class SettingsManager {
       instructions.value = preferences.instructions;
     };
     refresh();
-    window.addEventListener('socratiq:preferences-changed', () => {
+    const syncFromPreferenceEvent = () => {
       if (this.isSyncingLearnerPreferences) return;
       const preference = readLearnerPreferences();
       const level = ['beginner', 'intermediate', 'advanced'].indexOf(preference.level);
@@ -112,6 +112,10 @@ export class SettingsManager {
         if (!initializing) this.sendSystemPrompt();
       }
       refresh();
+    };
+    window.addEventListener('socratiq:preferences-changed', syncFromPreferenceEvent);
+    window.addEventListener('storage', event => {
+      if (!event.key || event.key === 'socratiq_learner_preferences_v1') syncFromPreferenceEvent();
     });
     this.shadowEle.querySelector('#study-learner-preferences summary').addEventListener('click', () => {
       if (!this.shadowEle.querySelector('#study-learner-preferences').open) refresh();

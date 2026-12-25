@@ -230,7 +230,7 @@ test('Focused Reader footer displays Free shared model status and connects/disco
     'OpenRouter (Gemini / Claude / GPT)',
     'OpenAI (gpt-6-luna)',
     'Groq (openai/gpt-oss-120b)',
-    'Local Ollama (gemma3:270m)',
+    'Local Ollama (gemma3:4b)',
   ]);
   await byokBox.locator('.reader-byok-provider').selectOption('anthropic');
   await expect(byokBox.locator('.reader-byok-model')).toHaveValue('claude-sonnet-5-6');
