@@ -41,6 +41,10 @@ TS_LINE = re.compile(
 PATH_OK = re.compile(r"^/[a-z0-9][a-z0-9/_-]*/$")
 # Tracked file types that could carry a hand-written bar.
 SCAN_SUFFIXES = (".yml", ".yaml", ".ts", ".tsx", ".js", ".jsx", ".qmd", ".html", ".md")
+# A bar however it is written: mls-ctx as a whole class name, either quote style.
+ANY_BAR = re.compile(r"""class=(["'])(?:[^"']*\s)?mls-ctx(?:\s[^"']*)?\1""")
+# The file books/shared/filters/inject_slides.lua reads; no other may be named.
+COMPANIONS_PATH = "books/config/shared/html/chapter-companions.json"
 BASE_OK = re.compile(r"https://[a-z0-9]+(?:-[a-z0-9]+)*(?:\.[a-z0-9]+(?:-[a-z0-9]+)*)+")
 # First line of every generated announcement file; an existing file without it
 # is not ours to overwrite.
@@ -187,6 +191,8 @@ def target(name: object) -> Path:
             raise ConfigError(f"{name}: {step.relative_to(ROOT)} is a symlink; targets must be regular files")
     if path.exists() and not path.is_file():
         raise ConfigError(f"{name}: is not a regular file")
+    if not path.parent.is_dir():
+        raise ConfigError(f"{name}: its folder does not exist")
     return path
 
 
@@ -199,7 +205,7 @@ def tracked_files_with_a_bar() -> set[str]:
         if not name.endswith(SCAN_SUFFIXES) or path.is_symlink() or not path.exists():
             continue
         try:
-            if MARKER in path.read_text(encoding="utf-8", errors="ignore"):
+            if ANY_BAR.search(path.read_text(encoding="utf-8", errors="ignore")):
                 found.add(name)
         except OSError as error:
             raise ConfigError(f"{name}: cannot be read ({error})") from error
@@ -238,6 +244,8 @@ def plan(config: dict) -> dict[str, str]:
             f'{CONFIG_PATH}: {", ".join(sorted(stray))}'
         )
     companions = config["companions"]
+    if companions != COMPANIONS_PATH:
+        raise ConfigError(f"companions: must be {COMPANIONS_PATH}, the file the chapter filter reads")
     if companions in wanted:
         raise ConfigError(f"{companions}: listed both as a site and as companions")
     path = target(companions)
