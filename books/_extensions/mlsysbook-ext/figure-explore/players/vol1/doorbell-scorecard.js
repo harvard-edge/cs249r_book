@@ -91,7 +91,7 @@
       {
         label: 'Pass Level 1 ESP32-S3 flash at 11.9%',
         description:
-          'Level 1 checks static storage: 250k weights occupy 0.50 MB of the ESP32-S3 4.19 MB (4 MiB) flash budget (11.9% utilization, PASS), while 512 KiB of SRAM must still be checked for live activations.'
+          'Level 1 checks static storage: 250k 16-bit (FP16) weights occupy 0.50 MB of the ESP32-S3 4 MiB (4.19 MB) flash budget (11.9% utilization, PASS), while 512 KiB of SRAM must still be checked for live activations.'
       },
       {
         label: 'Compute Level 2 iron-law latency (101.0 ms)',
@@ -199,9 +199,9 @@
           })
         );
         drawPill(
-          X(0.62),
-          yFlashMid,
-          'Level 1 PASS · 0.50 / 4.19 MB (11.9%)',
+          X(0.64),
+          yFlashTop - 38 * uScale,
+          'Level 1 PASS · 0.50 MB / 4 MiB (11.9%)',
           '#1A4D3E',
           '#eaf5f0',
           '#164235'
@@ -271,7 +271,7 @@
       statusRow.innerHTML = `
         <div class="v1-db-card is-pass">
           <span>Level 1 · Flash Capacity</span>
-          <strong>0.50 / 4.19 MB · 11.9% (PASS)</strong>
+          <strong>0.50 MB / 4 MiB (4.19 MB) · 11.9% (PASS)</strong>
         </div>
         <div class="v1-db-card ${latPass ? 'is-pass' : 'is-fail'}">
           <span>Level 2 · Iron-Law Latency (${Math.round(activeSla)} ms SLA)</span>
@@ -298,7 +298,7 @@
       intro:
         'Evaluate flash at 11.9% and trace how 101.0 ms frame latency passes a 200 ms budget before failing a 50 ms deadline at 202.0%.',
       scope:
-        'Modeled two-level feasibility scorecard from mlsysim Scenarios.SmartDoorbell (200 ms SLA) and Scenarios.SmartDoorbellResponsiveChime (50 ms SLA) on ESP32-S3 hardware: 250k FP32 weights (0.50 MB vs. 4.19 MB / 4 MiB flash = 11.9%), 25 MFLOPs per frame at 0.25 GFLOP/s sustained FP32 compute (100.0 ms) plus 1.0 ms dispatch overhead (101.0 ms total). Sensor acquisition and 512 KiB SRAM activation residency require separate checks.',
+        'Modeled two-level feasibility scorecard from mlsysim Scenarios.SmartDoorbell (200 ms SLA) and Scenarios.SmartDoorbellResponsiveChime (50 ms SLA) on ESP32-S3 hardware: 250k 16-bit (FP16) weights (0.50 MB vs. 4 MiB / 4.19 MB flash = 11.9%), 25 MFLOPs per frame at 0.25 GFLOP/s sustained FP32 compute (100.0 ms) plus 1.0 ms dispatch overhead (101.0 ms total). Sensor acquisition and 512 KiB SRAM activation residency require separate checks.',
       viewControls,
       steps,
       render(i, { stage, details }) {

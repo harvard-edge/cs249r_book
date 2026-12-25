@@ -146,8 +146,34 @@ def main():
     # Preserve a usable previous index while freshly built chapters are arriving.
     if index_path.exists():
         index.update(json.loads(index_path.read_text()))
+    previous_index = dict(index)
+
+    def keep_newer_previous(key, candidate):
+        if candidate.get('origin') != 'rendered-html' or len(candidate.get('images', [])) != 1:
+            return None
+        prev = previous_index.get(key)
+        if not isinstance(prev, dict) or prev.get('source') != lookup[key]['source']:
+            return None
+        prev_asset = Path(prev['asset']) if prev.get('asset') else None
+        prev_image = Path(prev['image']) if prev.get('image') else None
+        orig_path = Path(candidate['images'][0].get('path', ''))
+        if (
+            prev_asset
+            and prev_asset.is_file()
+            and (not prev_image or prev_image.is_file())
+            and orig_path.is_file()
+            and prev_asset.stat().st_mtime > orig_path.stat().st_mtime
+        ):
+            return prev
+        return None
+
     with ThreadPoolExecutor(max_workers=8) as pool:
-        futures = [pool.submit(materialize, item) for item in candidates.items()]
+        futures = [
+            pool.submit((lambda k, p: (k, p)), item[0], preserved)
+            if (preserved := keep_newer_previous(*item)) is not None
+            else pool.submit(materialize, item)
+            for item in candidates.items()
+        ]
         for count, future in enumerate(as_completed(futures), 1):
             key, record = future.result()
             index[key] = record
