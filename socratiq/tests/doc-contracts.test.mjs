@@ -329,6 +329,11 @@ test('documented npm scripts, Node engine, prompt outputs, Reader caps, gateway 
     const labelToMatch = provider.id === 'anthropic' ? 'Anthropic Claude' : provider.shortLabel;
     assert.ok(readme.includes(labelToMatch), `README mentions BYOK provider ${labelToMatch}`);
   }
+
+  // Verify SocratiQ paper arXiv + ACM DOI links and BibTeX citation stay documented.
+  assert.ok(readme.includes('https://arxiv.org/abs/2502.00341'), 'README links to arXiv:2502.00341');
+  assert.ok(readme.includes('https://doi.org/10.1145/3743646.3750010'), 'README links to ACM WCAE 25 DOI');
+  assert.ok(readme.includes('@inproceedings{jabbour2025socratiq,'), 'README includes BibTeX citation');
 });
 
 test('scripts/sync-taxonomy.mjs prompt generator stays in sync with src/shared/taxonomy-map.js', () => {

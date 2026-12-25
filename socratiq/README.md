@@ -1,17 +1,19 @@
 # SocratiQ
 
-SocratiQ is the textbook's in-page AI teaching assistant, active-reading tracker, and study workspace. It ships as two paired browser bundles compiled from [`src/`](src/):
+**[Try Live on MLSysBook.ai](https://mlsysbook.ai/vol1/)** · **[Learner Guide (`socratiq.qmd`)](../books/shared/frontmatter/socratiq/socratiq.qmd)** · **[Paper (`arXiv:2502.00341`)](https://arxiv.org/abs/2502.00341)** · **[ACM WCAE '25 (`DOI`)](https://doi.org/10.1145/3743646.3750010)** · **[AI Gateway](cloudflare/README.md)** · **[Changelog](CHANGELOG.md)** · **[Cite (`BibTeX`)](#citation)**
+
+SocratiQ is an in-page AI teaching assistant, active-reading tracker, and study workspace for static online textbooks. Built for [*Machine Learning Systems*](https://mlsysbook.ai), it ships as two paired browser bundles compiled from [`src/`](src/):
 
 - **Focused Reader (`reader.js`)** loads on every book page (`vol1`–`vol4`). It explains selected passages, runs Socratic understanding checks with a hint ladder and quote-verified feedback, and tracks local reading marks, syllabus plans, badges, and backups.
 - **Study Tools (`study.js`)** holds multi-turn chapter chat, section and cumulative quizzes, SM-2 spaced-repetition flashcards, the chapter knowledge graph, and downloadable PDF reports. `reader.js` loads `study.js` only on demand when a learner opens **Study tools**, follows a deep link, or exports a **Reading report**.
+
+**What it is and is not:** SocratiQ is a client-side, zero-account, zero-telemetry learning companion designed around active recall and Socratic scaffolding ([Jabbour et al., WCAE '25 / arXiv:2502.00341](#citation)). Reading progress, flashcards, and saved chats live in the learner's browser; AI requests use either a lightweight stateless gateway or the learner's own API key / local Ollama model. It is **not** a proctoring tool, an authenticated grading service, or an LMS gradebook integration.
 
 | Start here by role | Where to jump |
 | --- | --- |
 | **Course instructor** (assign chapters, collect reading reports, understand classroom limits) | [Quick-Start Workflows](#quick-start-workflows) → [4. Pedagogical Engine](#4-pedagogical-engine-practice-modes-checks-progress-and-study-tools) → [5. Data, Privacy & Backups](#5-data-privacy-backups-and-student-updates) |
 | **Book adopter / self-hoster** (customize tutor prompts, embed in another Quarto/HTML site, run your own gateway) | [3. Customize the Tutor](#3-administrator-guide-customizing-how-socratiq-teaches) → [8. Embed in Another Book](#8-embedding-socratiq-in-another-static-book) → [AI gateway (`cloudflare/README.md`)](cloudflare/README.md) |
 | **Contributor / release maintainer** (architecture, code map, test suites, live rollout & rollback) | [1. Architecture](#1-architecture-and-system-boundaries) → [6. Code Map](#6-code-map-and-maintenance-conventions) → [7. Build & Test](#7-build-test-and-live-model-evaluation) → [9. Release & Rollback](#9-releasing-and-rolling-back) |
-
-Companion documents: **[Learner guide (`socratiq.qmd`)](../books/shared/frontmatter/socratiq/socratiq.qmd)** (student-facing textbook page) · **[AI gateway (`cloudflare/README.md`)](cloudflare/README.md)** (Cloudflare Worker routes, quotas, and secrets) · **[Changelog (`CHANGELOG.md`)](CHANGELOG.md)** (version history).
 
 ## Quick-Start Workflows
 
@@ -509,7 +511,8 @@ git fetch origin gh-pages:refs/remotes/origin/gh-pages &&
 
 *Bridge-release rule:* If check 1 fails, ship and verify a bridge SocratiQ release that supports both old and new markup **before** publishing the book, and never roll SocratiQ back past that bridge unless you restore the old book first. *(Initial 0.4.0 rollout note — remove once 0.4.0 is live: the pre-0.4.0 live script has no `.sq-overview` and times out in check 1; for 0.4.0 only, verify the old live pair manually in a local static folder instead.)*
 
-### Versioning, preview, publish, and recovery
+<details>
+<summary><strong>Maintainer runbook: versioning, dev preview, live publish, and rollback</strong></summary>
 
 1. **Choose a version (`socratiq/`):** While `< 1.0.0`, bump `patch` (`npm version patch --no-git-tag-version`) for compatible fixes and `minor` (`npm version minor --no-git-tag-version`) for new features or changes to embed, quiz markup, anchors, or storage. Omit `npm version` if the candidate is already versioned. Never alter bytes under an already published version, and never release `0.0.0` (reserved for the initial pre-versioned live bootstrap archive). Run `npm run build:component && npm run verify:component`, pass all [automated test suites](#7-build-test-and-live-model-evaluation), and commit `package*.json`, `src/`, `tests/`, and `books/shared/assets/scripts/socratiq/{reader.js,study.js}` together.
 2. **Preview on `dev`:** Merge to `dev` so **💬 SocratiQ · 👁️ Preview (Dev)** updates `harvard-edge.github.io/cs249r_book_dev/`. Test a reading mark, reload, checkpoint, **My progress** backup/restore in a separate browser profile, Study Tools, phone viewport, and dark mode.
@@ -522,3 +525,47 @@ git fetch origin gh-pages:refs/remotes/origin/gh-pages &&
    git worktree remove destination
    ```
 5. **Rollback & downgrade precautions:** Dispatch **💬 SocratiQ · 🚀 Publish (Live)** on `main` with `confirm` = `ROLLBACK` and `rollback` = `<archived X.Y.Z or 0.0.0>` (skips the `dev` freshness guard so a red or expired `dev` run never blocks restoring reviewed archived bytes; if no archive exists, rebuild the last known-good source as a new patch release via preview). Because rolling back scripts does not downgrade data already saved in learners' browsers—and an older script tab can drop `reviewLater` flags or reject newer backup schemas—close other book tabs and download a progress backup with the current reader before testing any downgrade.
+
+</details>
+
+---
+
+## Citation
+
+If SocratiQ's design, active-reading workflows, or pedagogical architecture inform your research, course, or software, please cite the SocratiQ paper ([ACM WCAE '25 proceedings](https://doi.org/10.1145/3743646.3750010) · [open-access arXiv preprint](https://arxiv.org/abs/2502.00341)). The paper introduces SocratiQ's Socratic tutoring, bounded context grounding, adaptive quizzing, and gamified self-regulated learning design (originally built as a single-panel companion and since expanded in 0.4.0 into the paired `reader.js` + lazy-loaded `study.js` architecture documented above):
+
+> Jabbour, Jason, Kai Kleinbard, Olivia Miller, Robert Haussman, and Vijay Janapa Reddi. "SocratiQ: A Generative AI-Powered Learning Companion for Personalized Education and Broader Accessibility." *Proceedings of the Workshop on Computer Architecture Education (WCAE '25)*, ACM, 2025, pp. 1–10. https://doi.org/10.1145/3743646.3750010 (preprint: [arXiv:2502.00341](https://arxiv.org/abs/2502.00341))
+
+```bibtex
+@inproceedings{jabbour2025socratiq,
+  author        = {Jabbour, Jason and Kleinbard, Kai and Miller, Olivia and Haussman, Robert and Janapa Reddi, Vijay},
+  title         = {{SocratiQ}: A Generative {AI}-Powered Learning Companion for Personalized Education and Broader Accessibility},
+  booktitle     = {Proceedings of the Workshop on Computer Architecture Education (WCAE '25)},
+  series        = {ISCA '25},
+  publisher     = {ACM},
+  year          = {2025},
+  pages         = {1--10},
+  doi           = {10.1145/3743646.3750010},
+  url           = {https://doi.org/10.1145/3743646.3750010},
+  eprint        = {2502.00341},
+  archivePrefix = {arXiv},
+  primaryClass  = {cs.CY}
+}
+```
+
+<details>
+<summary><strong>arXiv-only BibTeX entry (<code>arXiv:2502.00341</code>)</strong></summary>
+
+```bibtex
+@misc{jabbour2025socratiqarxiv,
+  author        = {Jabbour, Jason and Kleinbard, Kai and Miller, Olivia and Haussman, Robert and Janapa Reddi, Vijay},
+  title         = {{SocratiQ}: A Generative {AI}-Powered Learning Companion for Personalized Education and Broader Accessibility},
+  year          = {2025},
+  eprint        = {2502.00341},
+  archivePrefix = {arXiv},
+  primaryClass  = {cs.CY},
+  url           = {https://arxiv.org/abs/2502.00341}
+}
+```
+
+</details>
