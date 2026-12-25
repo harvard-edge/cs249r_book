@@ -101,7 +101,8 @@
     // Label and line sizes below are for a drawing 125.356 units wide.
     const unit = box.width / 125.356;
     const top = Math.min(...outputPoints.map(p => project(p).y)) - 3 * unit;
-    svg.setAttribute('viewBox', `${box.x} ${top} ${box.width} ${box.y + box.height - top}`);
+    const pad = 12 * unit;
+    svg.setAttribute('viewBox', `${box.x - pad} ${top - pad} ${box.width + 2 * pad} ${box.y + box.height - top + 2 * pad}`);
 
     const outputPlane = svgNode('g', {transform: `translate(${outputCenter * (1-outputScale)} ${outputBottom * (1-outputScale)}) scale(${outputScale})`});
     // The converter can write a clipped cell's outline as its own path, so carry solid black outlines too.

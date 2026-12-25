@@ -30,6 +30,7 @@ from ..results import (
 from ...core.units import ureg, Q_, resolve_precision
 from ...literature.registry import Literature
 from .. import calibration as cal
+from ..engine import _warn_training_context
 from ...core.types import Quantity
 from ...core._validation import validate_count, validate_nonnegative, validate_positive, validate_range, validate_zero_stage
 from ...models.types import Workload, TransformerWorkload, SparseTransformerWorkload
@@ -54,7 +55,7 @@ class CheckpointModel(ForwardModel):
     Literature Source:
 
     1. Eisenman et al. (2022), "Check-N-Run: A Checkpointing System for
-       Training Large Language Models."
+       Training Deep Learning Recommendation Models."
     """
     requires = ("workload", "hardware")
     produces = CheckpointResult
@@ -77,8 +78,7 @@ class CheckpointModel(ForwardModel):
             bytes; ``"sgd"`` and ``"none"`` (weights only) select the FP32
             weight layout; any other name raises ``ValueError``. Gradients are not persisted.
         checkpoint_interval_hours : float, optional
-            Hours between checkpoints. A nonpositive interval returns a stall
-            fraction of one; positive intervals cap the write-time fraction at one.
+            Positive hours between checkpoints. The write-time fraction is capped at one.
         n_writers : int, optional
             Positive number of writers sharing the checkpoint payload.
         filesystem_limit_gbs : float, optional
@@ -98,8 +98,9 @@ class CheckpointModel(ForwardModel):
 
         Notes
         -----
-        Equation: M = P b; bandwidth = min(n_writers * device_bandwidth,
-        filesystem_limit); write_time = M / bandwidth. The penalty is
+        Equation: ``M = P * b``. The aggregate bandwidth is
+        ``min(n_writers * device_bandwidth, filesystem_limit)``. The write time is
+        ``M / bandwidth``. The penalty is
         the smaller of one and write_time / checkpoint_interval for a positive interval.
 
         Assumptions: writers partition one payload without duplicated writes;
@@ -129,6 +130,7 @@ class CheckpointModel(ForwardModel):
         from ...physics import calc_checkpoint_size
 
         validate_count(n_writers, "n_writers")
+        validate_positive(checkpoint_interval_hours, "checkpoint_interval_hours")
         validate_positive(filesystem_limit_gbs, "filesystem_limit_gbs")
 
         # Adam and AdamW save working weights, master weights and both moments.
@@ -367,6 +369,7 @@ class TrainingMemoryModel(ForwardModel):
             raise ValueError("activation_checkpointing must be 'none', 'selective', or 'full'")
         validate_count(batch_size, "batch_size")
         validate_count(seq_len, "seq_len")
+        _warn_training_context(model, seq_len, stacklevel=3)
         validate_count(tp_size, "tp_size")
         validate_count(pp_size, "pp_size")
         validate_count(dp_size, "dp_size")

@@ -56,6 +56,10 @@ def calc_stereo_depth_sigma(depth, focal_length_px: float, baseline, disparity_s
     Derivation: Differentiate z = ``f*b/d`` and multiply the magnitude of its derivative by
     disparity standard deviation.
 
+    Gallup, Frahm, Mordohai and Pollefeys (2008), "Variable Baseline/Resolution Stereo,"
+    IEEE CVPR 2008, Sec. 1.1, Eq. (1), and Sec. 3, Eq. (2).
+    https://www.cvlibs.net/projects/autonomous_vision_survey/literature/Gallup2008CVPR.pdf
+
     Examples
     --------
     >>> from mlsysim.physics.robotics.sensing import calc_stereo_depth_sigma
@@ -106,7 +110,12 @@ def calc_stereo_range_for_sigma(depth_sigma, focal_length_px: float, baseline, d
     References
     ----------
     Derivation: Rearrange sigma_z = ``z**2*sigma_d/(f*b)`` and select the positive square
-    root.
+    root. This function combines the published depth-error relation (Eq. (1) below) with a
+    solve for depth; the combination is this package's.
+
+    Gallup, Frahm, Mordohai and Pollefeys (2008), "Variable Baseline/Resolution Stereo,"
+    IEEE CVPR 2008, Sec. 1.1, Eq. (1).
+    https://www.cvlibs.net/projects/autonomous_vision_survey/literature/Gallup2008CVPR.pdf
 
     Examples
     --------
@@ -154,6 +163,12 @@ def calc_stereo_baseline_bias(depth, baseline, baseline_change):
     References
     ----------
     Derivation: The stereo equation z = ``f*b/d`` is linear in baseline at fixed f and d.
+    This function combines the published stereo depth equation with a first-order change in
+    baseline; the combination is this package's.
+
+    Gallup, Frahm, Mordohai and Pollefeys (2008), "Variable Baseline/Resolution Stereo,"
+    IEEE CVPR 2008, Sec. 3 (depth from baseline, focal length, and disparity).
+    https://www.cvlibs.net/projects/autonomous_vision_survey/literature/Gallup2008CVPR.pdf
 
     Examples
     --------

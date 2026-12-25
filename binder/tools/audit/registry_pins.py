@@ -74,8 +74,9 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 # Where pin files live: beside the content, never under binder/ (2026-12-18).
-PINS_GLOBS = ("books/vol*/*/*_pins.yml", "mlsysim/*_pins.yml",
-              "tinytorch/src/*/*_pins.yml", "staffml/app/src/**/*_pins.yml")
+PINS_GLOBS = ("books/vol*/*/*_pins.yml", "studysheets/vol*/*/*_pins.yml",
+              "mlsysim/*_pins.yml", "tinytorch/src/*/*_pins.yml",
+              "staffml/app/src/**/*_pins.yml")
 GLYPH_OUTLINES_PATH = REPO_ROOT / "binder" / "tools" / "audit" / "svg_glyph_outlines.json"
 CELL_RE = re.compile(r"^```\{python\}[^\n]*\n(.*?)^```", re.S | re.M)
 
@@ -1361,7 +1362,7 @@ def pins_home(rel: str) -> str:
     and otherwise the file's own folder (a TinyTorch module, a StaffML page).
     """
     parts = rel.split("/")
-    if parts[0] == "books" and len(parts) > 3 and parts[1].startswith("vol"):
+    if parts[0] in ("books", "studysheets") and len(parts) > 3 and parts[1].startswith("vol"):
         unit = "/".join(parts[:3])
     elif parts[0] == "mlsysim":
         return "mlsysim/mlsysim_pins.yml"

@@ -14,6 +14,7 @@
     const pine=paths.find(n=>n.getAttribute('d')==='M140 360 L370 300 L600 360');
     const positive=[...svg.querySelectorAll('rect')].find(n=>n.getAttribute('x')==='140'&&n.getAttribute('y')==='70'&&n.getAttribute('width')==='230');
     const gainLabel=texts.find(n=>n.textContent==='velocity gained'), peakLabel=texts.find(n=>n.textContent==='hidden peak');
+    if(gainLabel){gainLabel.setAttribute('fill','#8A5526');gainLabel.style.setProperty('fill','#8A5526','important');}
     const gainOutline=paths.find(n=>n.getAttribute('d')==='M140 70 H370 V125 H140 Z');
     const peak=[...svg.querySelectorAll('circle')].find(n=>n.getAttribute('cx')==='370'&&n.getAttribute('cy')==='270');
     if(!bronze||!pine||!positive||!gainOutline||!gainLabel||!peakLabel||!peak||svg.getAttribute('viewBox')!=='0 0 680 500')throw Error('Intersample artwork changed; retain Diagram until reviewed');
@@ -25,8 +26,8 @@
     const cursor=node('line',{y1:50,y2:420,stroke:'#007A87','stroke-width':1.2,'stroke-dasharray':'2,3'});overlay.append(cursor);
     const markerBronze=node('circle',{r:5,fill:'#B87333',stroke:'#fff','stroke-width':1.5,'data-intersample-marker':'bronze'}),markerPine=node('circle',{r:5,fill:'#1A4D3E',stroke:'#fff','stroke-width':1.5,'data-intersample-marker':'pine'});
     const bronzeValue=node('text',{'font-size':12,'font-weight':700,fill:'#B87333'}),pineValue=node('text',{'font-size':12,'font-weight':700,fill:'#1A4D3E'});
-    const accelerationValue=node('text',{'font-size':12,'font-weight':700,fill:'#B87333'});
-    const lossLabel=node('text',{y:159,'text-anchor':'middle','font-size':12,fill:'#B87333'},'velocity lost');
+    const accelerationValue=node('text',{'font-size':12,'font-weight':700,fill:'#8A5526'});
+    const lossLabel=node('text',{y:159,'text-anchor':'middle','font-size':12,fill:'#8A5526'},'velocity lost');
     overlay.append(lossLabel,accelerationValue,markerBronze,markerPine,bronzeValue,pineValue);
     // The four source endpoint checks remain fixed; the filled markers inspect the interpolant.
     const samples=[...svg.querySelectorAll('circle')].filter(n=>n.getAttribute('cx')==='140'||n.getAttribute('cx')==='600');samples.forEach(n=>n.dataset.sampleCheck='passed');

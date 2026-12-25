@@ -10,7 +10,7 @@
 --   _build/slides/lectures.json      by slides/tools/lectures.py
 --     { "vol1": { "04_data_engineering": { "slides_url": ..., "lectures":
 --         [ { "label": "Part 1", "url": ... }, ... ] } } }
---   _build/studysheets/manifest.json by books/shared/studysheet/build.py
+--   _build/studysheets/manifest.json by studysheets/build.py
 --     { "vol1": { "04_data_engineering": { "url": ... } } }
 -- The deck folders and the *_studysheet.tex files are the single sources of
 -- truth; this filter never names a chapter or a URL itself.

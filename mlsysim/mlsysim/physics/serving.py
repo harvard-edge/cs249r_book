@@ -69,10 +69,11 @@ def calc_queue_latency_mmc(arrival_rate_hz, service_rate_hz, num_servers):
 
     References
     ----------
-    Harchol-Balter (2013), Performance Modeling and Design of Computer
-    Systems: Queueing Theory in Action.
-    https://www.cs.cmu.edu/~harchol/PerformanceModeling/book.html
-    (bibliography key: harchol-balter2013).
+    Adan, I. and Resing, J. (2015), Queueing Systems (lecture notes, Eindhoven University of
+    Technology, 26 March 2015).. Section 5.1, Eq. (5.1), and Section 5.3, p. 46, final waiting-time
+    tail. Invert the unconditional tail only for quantiles above the probability mass at zero wait.
+    Otherwise the wait is zero. Harchol-Balter (2013) not opened.
+    https://www.win.tue.nl/~iadan/queueing.pdf
 
     Examples
     --------
@@ -160,12 +161,15 @@ def calc_mg1_wait_ratio(utilization, service_cv):
     Excludes: Tail percentiles, correlated service, finite queue capacity, and multiple
     servers.
 
+    This is the Pollaczek-Khinchine mean-value formula, divided by the mean service time.
+
     References
     ----------
-    Harchol-Balter (2013), Performance Modeling and Design of Computer
-    Systems: Queueing Theory in Action.
-    https://www.cs.cmu.edu/~harchol/PerformanceModeling/book.html
-    (bibliography key: harchol-balter2013).
+    Adan, I. and Resing, J. (2015), Queueing Systems (lecture notes, Eindhoven University of
+    Technology, 26 March 2015).. Section 7.6, p. 70, Eqs. (7.14) and (7.16). Substitute mean
+    residual service time into mean waiting time and divide by mean service time. Harchol-Balter
+    (2013) not opened.
+    https://www.win.tue.nl/~iadan/queueing.pdf
 
     Examples
     --------
@@ -340,6 +344,8 @@ def calc_padding_waste_fraction(lengths) -> float:
     Excludes: Continuous replacement, variable work per token, and non-slot resource
     bottlenecks.
 
+    This is a modeling choice of this package, not a published result.
+
     References
     ----------
     Derivation: useful slot-time is sum(L), while fixed-membership reservation
@@ -390,8 +396,8 @@ def calc_speculative_expected_tokens(acceptance: float, draft_length: int) -> fl
     References
     ----------
     Leviathan, Kalman, and Matias (2023), Fast Inference from Transformers
-    via Speculative Decoding. https://proceedings.mlr.press/v202/leviathan23a.html
-    (bibliography key: leviathan2023fast).
+    via Speculative Decoding. https://proceedings.mlr.press/v202/leviathan23a.html,
+    Section 3.1, Eq. (1) (bibliography key: leviathan2023fast).
 
     Examples
     --------
@@ -759,8 +765,8 @@ def calc_speculative_round_speedup(accepted_per_round: float, draft_length: int,
     References
     ----------
     Leviathan, Kalman, and Matias (2023), Fast Inference from Transformers
-    via Speculative Decoding. https://proceedings.mlr.press/v202/leviathan23a.html
-    (bibliography key: leviathan2023fast).
+    via Speculative Decoding. https://proceedings.mlr.press/v202/leviathan23a.html,
+    Section 3.3, Theorem 3.8 (bibliography key: leviathan2023fast).
 
     Examples
     --------

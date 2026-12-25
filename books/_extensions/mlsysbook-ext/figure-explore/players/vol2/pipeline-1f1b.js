@@ -87,6 +87,7 @@
     const mobileCounts = [];
     for (const text of texts.filter(n => +n.getAttribute('x') === 82)) {
       const label = text.cloneNode(true);
+      text.style.visibility = 'hidden';
       rowLabels.append(label);
       if (text.textContent.startsWith('stage ')) {
         label.classList.add(NAME + '-stage-number');

@@ -1,0 +1,2480 @@
+# One card per equation the textbook volumes use. Written from an audit in which
+# a reviewer opened each source. source_opened: false means nobody opened it.
+- name: calc_activation_memory
+  module: memory.py
+  area: Machine learning systems
+  kind: published model
+  equation: M = L*(b/2)*A bytes; A = 34*s*B*h + 5*a*s^2*B (no recomputation), 34*s*B*h (selective), 2*s*B*h (full);
+    s tokens, B microbatch, h hidden width, a heads, b bytes per element, L layers. Tiled attention without checkpointing
+    replaces 5*a*s^2*B by a*s*B*2*4 bytes.
+  source: Korthikanti et al. (2022/2023), Reducing Activation Recomputation in Large Transformer Models, arXiv:2205.05198
+  url: https://arxiv.org/abs/2205.05198
+  locator: 'Section 4.1, Eq. (1): ''Activations memory per layer = sbh(34 + 5as/h)''; Section 5: full recomputation
+    leaves 2sbhL, and the comparison table there lists sbh*34 for selective recomputation. Attention block items
+    2as^2b + as^2b + 2as^2b on the page before Eq. (1).'
+  source_opened: true
+  holds_when: FP16 activations, standard pre-LN GPT block with dropout, no tensor or sequence parallel sharding
+  fails_when: other precisions (dropout masks do not scale with precision), tensor parallelism (paper divides terms
+    by t), architectures without dropout or with different MLP ratio than 4
+- name: calc_capped_exponential_scale
+  module: memory.py
+  area: Machine learning systems
+  kind: our modeling choice
+  equation: Solve mean = mu*(1 - exp(-S_max/mu)) for mu; mean and S_max in tokens.
+  source: none (arithmetic identity / package convention)
+  url: ''
+  locator: No published source states this for LLM request lengths. The identity E[min(X,c)] = mu(1-exp(-c/mu))
+    is the standard truncated-exponential mean (integral of the survival function).
+  source_opened: false
+  holds_when: request lengths are close to exponential below the cap
+  fails_when: real length traces (heavy-tailed, multi-modal); the docstring says the shape is assumed, not fitted
+- name: calc_checkpoint_size
+  module: memory.py
+  area: Machine learning systems
+  kind: derived from published parts
+  equation: M_ckpt = P * b_ckpt, default b_ckpt = 14 bytes = 2 (FP16 weight) + 4 + 4 + 4 (FP32 master weight, momentum,
+    variance).
+  source: 'Rajbhandari et al. (2020), ZeRO: Memory Optimizations Toward Training Trillion Parameter Models, SC20,
+    arXiv:1910.02054'
+  url: https://arxiv.org/abs/1910.02054
+  locator: 'Section 3.1: ''Mixed-precision Adam has K = 12 ... 2Psi + 2Psi + KPsi = 16Psi bytes''. Dropping the
+    2Psi FP16 gradient gives 14Psi.'
+  source_opened: true
+  holds_when: mixed-precision Adam, uncompressed checkpoint
+  fails_when: checkpoints that store only FP32 weights (4 bytes), or weights plus optimizer without the FP16 copy
+    (12 bytes); frameworks differ
+- name: calc_expected_paged_kv_tokens
+  module: memory.py
+  area: Machine learning systems
+  kind: our modeling choice
+  equation: E[pages] = (1 - r^K)/(1 - r), r = exp(-p/mu), K = ceil(S_max/p); allocation = p*E[pages]; waste = 1
+    - mean/allocation. p page size (tokens), mu uncapped exponential scale.
+  source: Kwon et al. (2023), Efficient Memory Management for Large Language Model Serving with PagedAttention,
+    SOSP 2023, arXiv:2309.06180
+  url: https://arxiv.org/abs/2309.06180
+  locator: 'Kwon et al. Section 4.1 (PagedAttention) defines fixed-size KV blocks of B tokens; Section 7.2 (impact
+    of block size): ''vLLM sets its default block size as 16''. The expected-page formula is not in the paper.'
+  source_opened: true
+  holds_when: request length is fixed prefix plus capped exponential tail
+  fails_when: measured length distributions; prefix sharing (copy-on-write blocks in vLLM Section 4.4)
+- name: calc_kv_attention_design
+  module: memory.py
+  area: Machine learning systems
+  kind: our modeling choice
+  equation: MLA if kv_lora_rank is set; else GQA if 0 < kv_heads < heads; else MHA.
+  source: none (arithmetic identity / package convention)
+  url: ''
+  locator: Classification rule is a package convention. The three designs are defined in Vaswani 2017 (MHA), Ainslie
+    2023 (GQA) and DeepSeek-V2 2024 Section 2.1 (MLA).
+  source_opened: false
+  holds_when: configs that declare kv_heads and kv_lora_rank correctly
+  fails_when: MQA is reported as GQA; kv_heads > heads silently returns MHA
+- name: calc_kv_cache_size
+  module: memory.py
+  area: Machine learning systems
+  kind: published model
+  equation: M_KV = L * H_kv * (d_key + d_value) * S * B * b bytes; L layers, H_kv key/value heads, d head width,
+    S resident tokens, B requests, b bytes per element.
+  source: DeepSeek-AI (2024), DeepSeek-V2, arXiv:2405.04434
+  url: https://arxiv.org/abs/2405.04434
+  locator: 'Section 2.1.4, Table 1 ''KV Cache per Token (# Element)'': MHA 2*n_h*d_h*l; GQA 2*n_g*d_h*l; MQA 2*d_h*l.'
+  source_opened: true
+  holds_when: standard MHA/GQA/MQA decoders that cache K and V per layer
+  fails_when: MLA (use calc_mla_cache_size), quantized or paged caches, sliding-window attention
+- name: calc_low_rank_update_params
+  module: memory.py
+  area: Machine learning systems
+  kind: published model
+  equation: P = r*(d_in + d_out).
+  source: 'Hu et al. (2021), LoRA: Low-Rank Adaptation of Large Language Models, arXiv:2106.09685'
+  url: https://arxiv.org/abs/2106.09685
+  locator: 'Section 4.1: ''W0 + BA, where B in R^{d x r}, A in R^{r x k}''; Section 4.2: ''|Theta| = 2 x L_LoRA
+    x d_model x r''.'
+  source_opened: true
+  holds_when: plain LoRA adapters
+  fails_when: DoRA, bias or scale parameters, adapters with a different factorization
+- name: calc_mla_cache_size
+  module: memory.py
+  area: Machine learning systems
+  kind: published model
+  equation: M_MLA = L * (r_KV + d_RoPE) * S * B * b bytes.
+  source: DeepSeek-AI (2024), DeepSeek-V2, arXiv:2405.04434
+  url: https://arxiv.org/abs/2405.04434
+  locator: 'Section 2.1.4, Table 1: MLA cache per token = (d_c + d_h^R)*l, about (9/2)*d_h*l.'
+  source_opened: true
+  holds_when: DeepSeek-V2/V3 style MLA with decoupled RoPE key
+  fails_when: implementations that cache reconstructed K and V instead of the latent
+- name: calc_update_step_traffic
+  module: memory.py
+  area: Machine learning systems
+  kind: our modeling choice
+  equation: V = (W+A) + (A+W+G) + (W+G+S) + (W+S) = 4W + 2A + 2G + 2S bytes; weight reads = 3W.
+  source: none (arithmetic identity / package convention)
+  url: ''
+  locator: No published source states this count. It is a byte-traffic tally in the sense of Roofline's 'bytes of
+    DRAM traffic' (Williams 2009, Section 3).
+  source_opened: false
+  holds_when: unfused execution where every tensor use crosses DRAM once
+  fails_when: fused kernels, cache reuse, optimizers that keep extra state, activation recomputation
+- name: model_memory
+  module: memory.py
+  area: Machine learning systems
+  kind: law or definition
+  equation: M = P * b, returned as a bare number in the requested unit (default decimal MB).
+  source: none (arithmetic identity / package convention)
+  url: ''
+  locator: Definition (count times width).
+  source_opened: false
+  holds_when: uniform storage width
+  fails_when: mixed-precision or sparse formats; note the bare-float return
+- name: optimizer_state_bytes
+  module: memory.py
+  area: Machine learning systems
+  kind: published model
+  equation: 'B = c * 4 bytes per parameter; c = 3 (Adam/AdamW: FP32 master weight + momentum + variance), 1 (SGD:
+    master weight), 0 (none).'
+  source: 'Rajbhandari et al. (2020), ZeRO: Memory Optimizations Toward Training Trillion Parameter Models, SC20,
+    arXiv:1910.02054'
+  url: https://arxiv.org/abs/1910.02054
+  locator: 'Section 3.1: ''memory requirements of 4Psi, 4Psi, and 4Psi bytes ... Mixed-precision Adam has K = 12''.'
+  source_opened: true
+  holds_when: mixed-precision training with an FP32 master copy
+  fails_when: SGD with momentum (8 bytes), pure-FP32 training (master copy is the weight itself), 8-bit optimizers
+- name: calc_ring_allreduce_time
+  module: communication.py
+  area: Machine learning systems
+  kind: published model
+  equation: T = 2(N-1)/N * M/B + 2(N-1)*alpha; M message bytes, N ranks, B bytes/s one direction, alpha startup
+    seconds.
+  source: Patarasuk and Yuan (2009), Bandwidth optimal all-reduce algorithms for clusters of workstations, JPDC
+    69(2):117-124
+  url: https://www.cs.fsu.edu/~xyuan/paper/09jpdc.pdf
+  locator: 'Section 4.1 and Theorem 1: reduce-scatter and all-gather each take N-1 rounds sending ceil(msize/N)
+    per round; total data 2*(N-1)/N * X * itsize.'
+  source_opened: true
+  holds_when: single-ported nodes, equal links, no contention, reduction compute ignored
+  fails_when: small messages or large N (startup term dominates), shared or oversubscribed links, pipelined NCCL
+    rings
+- name: calc_ring_allreduce_data_factor
+  module: communication.py
+  area: Machine learning systems
+  kind: published model
+  equation: f = 2(N-1)/N (0 for N = 1).
+  source: Patarasuk and Yuan (2009), Bandwidth optimal all-reduce algorithms for clusters of workstations, JPDC
+    69(2):117-124
+  url: https://www.cs.fsu.edu/~xyuan/paper/09jpdc.pdf
+  locator: 'Theorem 1 and Lemma 5: 2*(N-1)/N * X * itsize is the minimum per-node traffic.'
+  source_opened: true
+  holds_when: equal chunks, reduce-scatter then all-gather
+  fails_when: non-ring schedules
+- name: calc_ring_collective_data_factor
+  module: communication.py
+  area: Machine learning systems
+  kind: published model
+  equation: f = (N-1)/N (0 for N = 1).
+  source: Thakur, Rabenseifner, Gropp (2005), Optimization of Collective Communication Operations in MPICH, IJHPCA
+    19(1):49-66
+  url: https://www.cs.umd.edu/class/fall2019/cmsc714/readings/Thakur-MPICH.pdf
+  locator: 'Section 4.1: ring allgather T_ring = (p-1)*alpha + ((p-1)/p)*n*beta.'
+  source_opened: true
+  holds_when: one ring all-gather or reduce-scatter
+  fails_when: tree or recursive-doubling schedules (different latency, same bytes)
+- name: calc_ring_allreduce_latency_steps
+  module: communication.py
+  area: Machine learning systems
+  kind: published model
+  equation: s = 2(N-1).
+  source: Patarasuk and Yuan (2009), Bandwidth optimal all-reduce algorithms for clusters of workstations, JPDC
+    69(2):117-124
+  url: https://www.cs.fsu.edu/~xyuan/paper/09jpdc.pdf
+  locator: 'Section 4.1: ''reduce-scatter and all-gather algorithms perform the communications in N - 1 rounds''
+    each.'
+  source_opened: true
+  holds_when: two sequential ring phases
+  fails_when: pipelined or chunked rings where rounds overlap
+- name: ring_allreduce_data_factor_latex
+  module: communication.py
+  area: Machine learning systems
+  kind: law or definition
+  equation: String '2 \times (N-1)/N'.
+  source: Patarasuk and Yuan (2009), Bandwidth optimal all-reduce algorithms for clusters of workstations, JPDC
+    69(2):117-124
+  url: https://www.cs.fsu.edu/~xyuan/paper/09jpdc.pdf
+  locator: Formats the factor of Theorem 1; no equation of its own.
+  source_opened: true
+  holds_when: always (string formatter)
+  fails_when: symbol needing LaTeX escaping
+- name: calc_tree_allreduce_time
+  module: communication.py
+  area: Machine learning systems
+  kind: published model
+  equation: T = 2*ceil(log2 N)*(M/B + alpha).
+  source: Thakur, Rabenseifner, Gropp (2005), Optimization of Collective Communication Operations in MPICH, IJHPCA
+    19(1):49-66
+  url: https://www.cs.umd.edu/class/fall2019/cmsc714/readings/Thakur-MPICH.pdf
+  locator: 'Section 4.2 broadcast: T_tree = ceil(lg p)*(alpha + n*beta); Section 4.5 reduce: T_tree = ceil(lg p)*(alpha
+    + n*beta + n*gamma). Reduce followed by broadcast gives the package formula with gamma = 0.'
+  source_opened: true
+  holds_when: binomial tree, full message at every level, single-ported nodes
+  fails_when: long messages (Rabenseifner's algorithm costs 2 lg p alpha + 2((p-1)/p) n beta instead), pipelined
+    trees
+- name: calc_double_binary_tree_allreduce_time
+  module: communication.py
+  area: Machine learning systems
+  kind: our modeling choice
+  equation: T = f_lat*2*log2(N)*alpha + f_bw*2*(N-1)/N*M/B, defaults f_lat = 1.2, f_bw = 1.05.
+  source: Jeaugey (2019), Massively Scale Your Deep Learning Training with NCCL 2.4
+  url: https://developer.nvidia.com/blog/massively-scale-deep-learning-training-nccl-2-4/
+  locator: Double binary trees, Figs. 3 and 4. NVIDIA reports up to a 180-fold latency improvement over rings at 24,000
+    GPUs and describes bandwidth qualitatively. Both multipliers are MLSysIM assumptions with no published source.
+  source_opened: true
+  holds_when: rough sizing of NCCL-style trees at large N
+  fails_when: any use that needs the factors to be right; non-integer log2(N) for N not a power of two; small N
+    (N = 2 is slower than ring in both terms)
+- name: calc_all_to_all_time
+  module: communication.py
+  area: Machine learning systems
+  kind: published model
+  equation: T = (N-1)*alpha + (N-1)/N * M/B; M is each rank's whole send buffer split into N equal chunks.
+  source: Thakur, Rabenseifner, Gropp (2005), Optimization of Collective Communication Operations in MPICH, IJHPCA
+    19(1):49-66
+  url: https://www.cs.umd.edu/class/fall2019/cmsc714/readings/Thakur-MPICH.pdf
+  locator: 'Section 4.3 (all-to-all, long messages, pairwise exchange): ''T_long = (p-1)*alpha + n*beta'', with
+    n the data each process sends.'
+  source_opened: true
+  holds_when: uniform destinations, direct pairwise exchange
+  fails_when: 'skewed expert routing (MoE), short messages (Bruck: lg p rounds)'
+- name: calc_alpha_beta_crossover
+  module: communication.py
+  area: Machine learning systems
+  kind: derived from published parts
+  equation: M_cross = alpha * B bytes.
+  source: Thakur, Rabenseifner, Gropp (2005), Optimization of Collective Communication Operations in MPICH, IJHPCA
+    19(1):49-66
+  url: https://www.cs.umd.edu/class/fall2019/cmsc714/readings/Thakur-MPICH.pdf
+  locator: 'Section 3 (Cost Model): ''the time taken to send a message between any two nodes can be modeled as alpha
+    + n*beta''. Setting alpha = n*beta gives n = alpha/beta = alpha*B. The model is usually credited to Hockney
+    1994 (not opened).'
+  source_opened: true
+  holds_when: linear alpha-beta model
+  fails_when: eager/rendezvous protocol switches, contention
+- name: calc_point_to_point_time
+  module: communication.py
+  area: Machine learning systems
+  kind: published model
+  equation: T = alpha + M/B.
+  source: Thakur, Rabenseifner, Gropp (2005), Optimization of Collective Communication Operations in MPICH, IJHPCA
+    19(1):49-66
+  url: https://www.cs.umd.edu/class/fall2019/cmsc714/readings/Thakur-MPICH.pdf
+  locator: 'Section 3: ''alpha + n*beta, where alpha is the latency (or startup time) per message ... beta is the
+    transfer time per byte''. Origin: Hockney 1994 (not opened).'
+  source_opened: true
+  holds_when: idle link, one message
+  fails_when: congestion, protocol thresholds, multi-hop store-and-forward
+- name: calc_bisection_bandwidth
+  module: communication.py
+  area: Machine learning systems
+  kind: law or definition
+  equation: B_cut = n_links * B_link / r; r oversubscription ratio.
+  source: Cornell ECE 4750, Network Concepts
+  url: https://www.csl.cornell.edu/courses/ece4750/2016f/handouts/ece4750-T06-net-concepts.pdf#page=15
+  locator: Slide 15, Bisection Cuts. Bisection bandwidth is the minimum capacity over equal partitions. Sum the equal link
+    capacities for the chosen cut and divide by the assumed oversubscription ratio. The result is bisection bandwidth only
+    for a minimizing bisection.
+  source_opened: true
+  holds_when: identical links, cut chosen by the caller
+  fails_when: routing imbalance; note num_ports means links crossing the cut, not switch ports
+- name: calc_hierarchical_allreduce_time
+  module: communication.py
+  area: Machine learning systems
+  kind: published model
+  equation: T = 2*[(g-1)/g * M/B_local + (g-1)*alpha_local] + T_ring(M/g, n, B_net, alpha_net); g GPUs per node,
+    n nodes.
+  source: 'Cho, Finkler, Kung, Hunter (2019), BlueConnect: Decomposing All-Reduce for Deep Learning on Heterogeneous
+    Network Hierarchy, SysML 2019'
+  url: https://mlsys.org/Conferences/2019/doc/2019/130.pdf
+  locator: 'Section 2, Eq. (1): T_r(p,n,alpha,w) = (p-1)*alpha + ((p-1)/p)*(n/w); Section 3, Eq. (9): T = 2*sum_i
+    T_{r/c}(p_i, N/prod_{j<i} p_j, alpha, w). Two levels with rings give 2*T_r(g, M) + 2*T_r(n, M/g).'
+  source_opened: true
+  holds_when: one NIC per GPU, phases strictly sequential
+  fails_when: shared NICs (docstring warns), NCCL's actual intra-node trees, overlapping phases. Defaults 500 ns
+    and 5 us startups are unsourced assumptions.
+- name: calc_ring_tree_crossover_size
+  module: communication.py
+  area: Machine learning systems
+  kind: derived from published parts
+  equation: M_est = N * alpha * B / log2(N) bytes.
+  source: Thakur, Rabenseifner, Gropp (2005), Optimization of Collective Communication Operations in MPICH, IJHPCA
+    19(1):49-66
+  url: https://www.cs.umd.edu/class/fall2019/cmsc714/readings/Thakur-MPICH.pdf
+  locator: 'Parts: ring 2(N-1)alpha + 2((N-1)/N) M/B (Patarasuk 2009) and tree 2 ceil(lg N)(alpha + M/B) (Thakur
+    2005). Exact crossover of those two is M = alpha*B*((N-1) - ceil(lg N)) / (ceil(lg N) - (N-1)/N). No source
+    states the N/log2 N shortcut.'
+  source_opened: true
+  holds_when: order-of-magnitude intuition at large N
+  fails_when: N < 16 (wrong by 11 percent to 2.5x), N = 2 or 3 (answer for a crossover that does not exist), non-powers
+    of two (fractional log2)
+- name: calc_young_daly_interval
+  module: reliability.py
+  area: Machine learning systems
+  kind: published model
+  equation: tau = sqrt(2 * delta * MTBF); delta checkpoint write time, both in seconds.
+  source: Young, J. W. (1974). A first order approximation to the optimum checkpoint interval. CACM 17(9):530-531.
+    Also Daly, J. T. (2006). A higher order estimate of the optimum checkpoint interval for restart dumps. FGCS
+    22(3):303-312.
+  url: https://web.archive.org/web/2id_/https://graal.ens-lyon.fr/~abenoit/CR02/papers/young.pdf ; https://web.archive.org/web/2id_/https://graal.ens-lyon.fr/~abenoit/CR02/papers/daly.pdf
+  locator: 'Young p. 531, right column: ''we obtain T_c = sqrt(2 T_s T_f)'' (unnumbered), with worked example T_s
+    = 15 s, T_f = 14.72 h giving T_c = sqrt(441.6) = 21 min. Daly: Eq. (12) p. 305 first-order tau_opt = sqrt(2
+    delta (M+R)); Eq. (37) p. 312 (Sec. 6) higher-order form sqrt(2 delta M)[1 + (1/3)sqrt(delta/2M) + (1/9)(delta/2M)]
+    - delta for delta < 2M, tau = M for delta >= 2M; Eq. (38) lowest order sqrt(2 delta M) - delta.'
+  source_opened: true
+  holds_when: delta << MTBF, Poisson failures, restart time ignored
+  fails_when: delta within a factor of ~10 of MTBF (use Daly), non-exponential failures
+- name: calc_checkpoint_waste
+  module: reliability.py
+  area: Machine learning systems
+  kind: published model
+  equation: W = delta/tau + tau/(2*MTBF) (dimensionless).
+  source: Aupy, Robert, Vivien, Zaidouni (2013), Checkpointing algorithms and fault prediction, arXiv:1302.3752
+    (secondary; restates Young and Daly)
+  url: https://arxiv.org/abs/1302.3752
+  locator: 'Section 3: Waste_FF = C/T and Waste_fault = (1/mu)(D + R + T/2), Eq. (7); with D = R = 0 and T ~ tau
+    the sum is C/T + T/(2*mu). The paper notes Young used this first-order sum.'
+  source_opened: true
+  holds_when: tau and delta << MTBF
+  fails_when: values near or above 1; restart time not negligible
+- name: calc_checkpoint_stride
+  module: reliability.py
+  area: Machine learning systems
+  kind: derived from published parts
+  equation: k* = sqrt(2*pause / (crash_rate * lost_turn_cost)) turns.
+  source: Young, J. W. (1974). A first order approximation to the optimum checkpoint interval. CACM 17(9):530-531.
+  url: https://web.archive.org/web/2id_/https://graal.ens-lyon.fr/~abenoit/CR02/papers/young.pdf
+  locator: 'Young p. 531, right column: T_c = sqrt(2 T_s T_f) (unnumbered). The per-turn form is not in the paper.'
+  source_opened: true
+  holds_when: rare crashes, uniform crash position within a stride
+  fails_when: integer strides of 1-2 turns, crashes correlated with turn content
+- name: calc_mtbf_cluster
+  module: reliability.py
+  area: Machine learning systems
+  kind: law or definition
+  equation: MTBF_cluster = c * MTBF_component / N; c is an unsourced correlation multiplier (default 1).
+  source: NIST/SEMATECH e-Handbook of Statistical Methods, Section 8.1.8.2 Series model
+  url: https://www.itl.nist.gov/div898/handbook/apr/section1/apr182.htm
+  locator: 'Section 8.1.8.2: ''Add failure rates and multiply reliabilities in the Series Model''. N identical rates
+    lambda give N*lambda, so MTBF/N.'
+  source_opened: true
+  holds_when: independent components with constant hazard; any failure stops the job
+  fails_when: decreasing or increasing hazard rates (Schroeder and Gibson 2007 find replacement times are not exponential),
+    correlated failures
+- name: calc_mtbf_node
+  module: reliability.py
+  area: Machine learning systems
+  kind: law or definition
+  equation: MTBF_node = 1 / sum_i (n_i / MTBF_i).
+  source: NIST/SEMATECH e-Handbook of Statistical Methods, Section 8.1.8.2 Series model
+  url: https://www.itl.nist.gov/div898/handbook/apr/section1/apr182.htm
+  locator: 'Section 8.1.8.2 Series model: system failure rate is the sum of component failure rates.'
+  source_opened: true
+  holds_when: independent exponential components in series
+  fails_when: redundant PSUs counted as series (docstring warns), wear-out
+- name: calc_failure_probability
+  module: reliability.py
+  area: Machine learning systems
+  kind: law or definition
+  equation: P = 1 - exp(-T/MTBF).
+  source: NIST/SEMATECH e-Handbook of Statistical Methods, Section 8.1.6.1 Exponential model
+  url: https://www.itl.nist.gov/div898/handbook/apr/section1/apr161.htm
+  locator: Formulas and Plots, CDF and Mean. The exponential CDF is F(t) = 1 - exp(-lambda*t). Set lambda = 1/MTBF for
+    a constant failure rate.
+  source_opened: true
+  holds_when: constant failure rate
+  fails_when: infant mortality or wear-out (Schroeder and Gibson 2007)
+- name: calc_availability_stacked
+  module: reliability.py
+  area: Machine learning systems
+  kind: law or definition
+  equation: A = 1 - (1 - a)^n.
+  source: NIST/SEMATECH e-Handbook of Statistical Methods, Section 8.1.8.3 Parallel or redundant model
+  url: https://www.itl.nist.gov/div898/handbook/apr/section1/apr183.htm
+  locator: 'Section 8.1.8.3: ''Multiply component CDF''s to get the system CDF for a parallel model''; with unavailability
+    in place of the CDF this is 1 - (1-a)^n.'
+  source_opened: true
+  holds_when: independent replicas, any one can serve the full load
+  fails_when: common-cause outages, capacity needed from more than one replica
+- name: calc_group_commit_waits
+  module: reliability.py
+  area: Machine learning systems
+  kind: derived from published parts
+  equation: work = flush/batch; first_wait = timer + flush; last_wait = flush (ms).
+  source: DeWitt, Katz, Olken, Shapiro, Stonebraker, Wood (1984), Implementation Techniques for Main Memory Database
+    Systems, SIGMOD 1984 (read as UCB/ERL M84/5)
+  url: https://www2.eecs.berkeley.edu/Pubs/TechRpts/1984/ERL-m-84-5.pdf
+  locator: 'Section 5.2 (Limits to Transaction Throughput): transactions whose commit records share a log page ''are
+    committed as a group, and are called the commit group. A single log I/O is incurred to commit all transactions
+    within the group.'''
+  source_opened: true
+  holds_when: one batch, first arrival starts the timer
+  fails_when: queued batches, size-dependent flush time
+- name: calc_snapshot_write_volume
+  module: reliability.py
+  area: Machine learning systems
+  kind: our modeling choice
+  equation: full = g*k*n*(n+1)/2; delta = g*k*n; g bytes per turn, k stride, n checkpoints.
+  source: none (arithmetic identity / package convention)
+  url: ''
+  locator: Arithmetic series 1 + 2 + ... + n; no literature needed or cited.
+  source_opened: false
+  holds_when: append-only state with constant growth
+  fails_when: state that is rewritten or compacted
+- name: calc_amdahls_speedup
+  module: performance.py
+  area: Machine learning systems
+  kind: law or definition
+  equation: S = 1 / ((1-p) + p/s).
+  source: Amdahl (1967), Validity of the single processor approach to achieving large scale computing capabilities,
+    AFIPS SJCC 30:483-485 (read in the 2007 IEEE SSCS reprint)
+  url: https://www3.cs.stonybrook.edu/~rezaul/Spring-2012/CSE613/reading/Amdahl-1967.pdf
+  locator: 'Amdahl 1967 argues in prose (about 40 percent sequential housekeeping bounds throughput to ''five to
+    seven times''); the paper contains no formula. The formula in this form is Gustafson 1988, first display: Speedup
+    = 1/(s + p/N).'
+  source_opened: true
+  holds_when: fixed workload, fixed affected fraction
+  fails_when: scaled workloads (Gustafson), overheads that grow with s
+- name: calc_partial_slowdown_stretch
+  module: performance.py
+  area: Machine learning systems
+  kind: derived from published parts
+  equation: stretch = (1-f) + f*S.
+  source: Amdahl (1967), Validity of the single processor approach to achieving large scale computing capabilities,
+    AFIPS SJCC 30:483-485 (read in the 2007 IEEE SSCS reprint)
+  url: https://www3.cs.stonybrook.edu/~rezaul/Spring-2012/CSE613/reading/Amdahl-1967.pdf
+  locator: Amdahl's fixed-fraction time split with a slowdown in place of a speedup (reciprocal of the Amdahl speedup
+    with s = 1/S). Not stated in the paper.
+  source_opened: true
+  holds_when: f measured on the unloaded run
+  fails_when: interference that changes f
+- name: calc_stall_share_breakeven
+  module: performance.py
+  area: Machine learning systems
+  kind: derived from published parts
+  equation: f_max = min(1, (stretch_allowed - 1)/(S - 1)).
+  source: Amdahl (1967), Validity of the single processor approach to achieving large scale computing capabilities,
+    AFIPS SJCC 30:483-485 (read in the 2007 IEEE SSCS reprint)
+  url: https://www3.cs.stonybrook.edu/~rezaul/Spring-2012/CSE613/reading/Amdahl-1967.pdf
+  locator: Inverse of the stretch relation above; no separate source.
+  source_opened: true
+  holds_when: same as stretch
+  fails_when: S = 1 handled by convention (returns 1)
+- name: calc_strong_scaling_speedup
+  module: performance.py
+  area: Machine learning systems
+  kind: law or definition
+  equation: S(N) = N / (1 + (N-1)*f).
+  source: Gustafson (1988), Reevaluating Amdahl's Law, CACM 31(5):532-533
+  url: http://www.johngustafson.net/pubs/pub13/amdahl.pdf
+  locator: 'First display: Speedup = 1/(s + p/N); multiply numerator and denominator by N with s = f, p = 1-f.'
+  source_opened: true
+  holds_when: the non-parallel share costs the same time at every N
+  fails_when: communication time that grows with N (ring latency) or shrinks (per-GPU shards)
+- name: calc_bottleneck
+  module: performance.py
+  area: Machine learning systems
+  kind: published model
+  equation: T_compute = C/F; T_memory = M/BW; intensity I = C/M (FLOP/byte); bottleneck is the larger time (tie
+    -> Compute).
+  source: 'Williams, Waterman, Patterson (2009), Roofline: An Insightful Visual Performance Model for Multicore
+    Architectures, CACM 52(4):65-76; text read in tech report UCB/EECS-2008-134'
+  url: https://www2.eecs.berkeley.edu/Pubs/TechRpts/2008/EECS-2008-134.pdf
+  locator: 'Section 3 (The Roofline Model): ''operational intensity to mean operations per byte of DRAM traffic'';
+    ''Attainable GFlops/sec = Min(Peak Floating Point Performance, Peak Memory Bandwidth x Operational Intensity)''.'
+  source_opened: true
+  holds_when: steady-state kernel, perfect compute/memory overlap
+  fails_when: latency-bound or cache-resident kernels, launch overhead; argument model_bytes is traffic, not model
+    size
+- name: calc_pipeline_bubble
+  module: performance.py
+  area: Machine learning systems
+  kind: published model
+  equation: bubble = (p-1)/(v*m + p-1); p stages, m microbatches, v virtual stages per device.
+  source: Narayanan et al. (2021), Efficient Large-Scale Language Model Training on GPU Clusters Using Megatron-LM,
+    SC21, arXiv:2104.04473
+  url: https://arxiv.org/abs/2104.04473
+  locator: 'Section 2.2.1: bubble time fraction = t_pb/t_id = (p-1)/m; Section 2.2.2: interleaved, (1/v)*(p-1)/m.
+    GPipe Section 2.3: bubble ''O((K-1)/(M+K-1))''.'
+  source_opened: true
+  holds_when: equal-cost stages, m a multiple of p for interleaving
+  fails_when: unbalanced stages; anyone comparing with Megatron's (p-1)/m must convert
+- name: calc_effective_flops
+  module: performance.py
+  area: Machine learning systems
+  kind: our modeling choice
+  equation: F_eff = F_peak * MFU * scaling_eff * goodput.
+  source: 'Chowdhery et al. (2022), PaLM: Scaling Language Modeling with Pathways, arXiv:2204.02311'
+  url: https://arxiv.org/abs/2204.02311
+  locator: 'MFU is defined in Section 4.1 and Appendix B: ''ratio of the observed throughput (tokens-per-second),
+    relative to the theoretical maximum throughput of a system operating at peak FLOPs''. The three-factor product
+    is the package''s.'
+  source_opened: true
+  holds_when: factors measured separately
+  fails_when: MFU taken from a published multi-pod number
+- name: dTime
+  module: performance.py
+  area: Machine learning systems
+  kind: law or definition
+  equation: T = C / (N * F_peak * eta).
+  source: none (arithmetic identity / package convention)
+  url: ''
+  locator: Time = work / rate with a utilization factor; no source needed.
+  source_opened: false
+  holds_when: divisible work, eta constant
+  fails_when: memory- or communication-bound phases unless folded into eta
+- name: calc_transformer_training_flops
+  module: transformer.py
+  area: Machine learning systems
+  kind: published model
+  equation: C = 6*P*D FLOPs (8*P*D with one recomputed forward pass); P parameters, D tokens.
+  source: Kaplan et al. (2020), Scaling Laws for Neural Language Models, arXiv:2001.08361
+  url: https://arxiv.org/abs/2001.08361
+  locator: 'Section 2.1: ''C_forward ~ 2N + 2 n_layer n_ctx d_attn'' (Table 1) and ''we then define the estimated
+    non-embedding compute as C ~ 6N floating point operators per training token''. Hoffmann Appendix F: ''the common
+    approximation C = 6DN''.'
+  source_opened: true
+  holds_when: dense transformers with d_model >> n_ctx/12
+  fails_when: long contexts (attention term), sparse or MoE models, embedding-heavy small models
+- name: calc_transformer_decode_flops
+  module: transformer.py
+  area: Machine learning systems
+  kind: published model
+  equation: F = 2*P*N_tokens FLOPs.
+  source: Kaplan et al. (2020), Scaling Laws for Neural Language Models, arXiv:2001.08361
+  url: https://arxiv.org/abs/2001.08361
+  locator: 'Section 2.1, Table 1 total: ''C_forward = 2N + 2 n_layer n_ctx d_attn'' per token; the function keeps
+    the 2N term.'
+  source_opened: true
+  holds_when: short contexts, dense models
+  fails_when: long contexts (add calc_attention_matmul_flops), MoE
+- name: calc_attention_matmul_flops
+  module: transformer.py
+  area: Machine learning systems
+  kind: published model
+  equation: F = 2*L*Q*S*B*(H_qk + H_v); equal widths give 4*L*H*Q*S*B.
+  source: 'Chowdhery et al. (2022), PaLM: Scaling Language Modeling with Pathways, arXiv:2204.02311'
+  url: https://arxiv.org/abs/2204.02311
+  locator: 'Appendix B: ''The matmuls in dense self-attention add 6LH(2QT) FLOPs per token'' for training, i.e.
+    2LH(2QT) = 4*L*(HQ)*T forward per token. Hoffmann Appendix F lists ''Key @ Query logits: 2 x seq_len x seq_len
+    x (key_size x num_heads)'' and the same count again for the value product.'
+  source_opened: true
+  holds_when: every query attends to every supplied key
+  fails_when: causal kernels that skip the masked triangle, sparse or windowed attention
+- name: calc_transformer_prefill_flops
+  module: transformer.py
+  area: Machine learning systems
+  kind: derived from published parts
+  equation: F = 2*P*S + a*L*H*S^2, a = 2 (causal) or 4 (bidirectional).
+  source: Kaplan et al. (2020), Scaling Laws for Neural Language Models, arXiv:2001.08361
+  url: https://arxiv.org/abs/2001.08361
+  locator: 'Parts: 2N per token (Kaplan Section 2.1) and attention matmuls (PaLM Appendix B, Hoffmann Appendix F).
+    With a = 2 the result equals S times Kaplan''s per-token C_forward = 2N + 2 n_layer n_ctx d_attn at n_ctx =
+    S.'
+  source_opened: true
+  holds_when: dense models, one prompt
+  fails_when: implementations that compute the full square under a causal mask (then a = 4), exact triangle S(S+1)/2
+- name: calc_score_matrix_intensity
+  module: transformer.py
+  area: Machine learning systems
+  kind: our modeling choice
+  equation: I = 2H / (2b) = H/b FLOP per byte; H head width, b bytes per score.
+  source: 'Williams, Waterman, Patterson (2009), Roofline: An Insightful Visual Performance Model for Multicore
+    Architectures, CACM 52(4):65-76; text read in tech report UCB/EECS-2008-134'
+  url: https://www2.eecs.berkeley.edu/Pubs/TechRpts/2008/EECS-2008-134.pdf
+  locator: 'Uses Roofline''s definition of operational intensity (Section 3) on a kernel chosen by the package:
+    one dot product per score, one write and one read of the score.'
+  source_opened: true
+  holds_when: materialized score matrix, Q and K already in cache
+  fails_when: fused attention (FlashAttention) that never writes scores to DRAM
+- name: calc_vla_inference_latency
+  module: transformer.py
+  area: Machine learning systems
+  kind: our modeling choice
+  equation: 'T = max(F_prefill/(Pi*u), W/(BW*e)) + (D-1)*max(2P/(Pi*u), W/(BW*e)) (serial); parallel decode: one
+    pass over S+D tokens, bidirectional.'
+  source: 'Williams, Waterman, Patterson (2009), Roofline: An Insightful Visual Performance Model for Multicore
+    Architectures, CACM 52(4):65-76; text read in tech report UCB/EECS-2008-134'
+  url: https://www2.eecs.berkeley.edu/Pubs/TechRpts/2008/EECS-2008-134.pdf
+  locator: Roofline max(compute time, memory time) per pass (Williams 2009 Section 3). OpenVLA Section 3.2 describes
+    autoregressive discretized action tokens; OpenVLA-OFT Section IV describes parallel decoding with bidirectional
+    attention in a single forward pass. The composition and the one-weight-sweep-per-pass assumption are the package's.
+  source_opened: true
+  holds_when: weights do not fit in cache; each pass reads every weight once
+  fails_when: KV-cache traffic and decode attention (excluded), vision encoder time, batch > 1
+- name: calc_queue_latency_mmc
+  module: serving.py
+  area: Machine learning systems
+  kind: published model
+  equation: rho = lambda/(c*mu); P(W_q > t) = C(c, lambda/mu) * exp(-(c*mu - lambda)*t); returns rho and the t at
+    tail mass 0.5 and 0.01 (seconds).
+  source: Adan, I. and Resing, J. (2015), Queueing Systems (lecture notes, Eindhoven University of Technology, 26 March
+    2015).
+  url: https://www.win.tue.nl/~iadan/queueing.pdf
+  locator: Section 5.1, Eq. (5.1), and Section 5.3, p. 46, final waiting-time tail. Invert the unconditional tail only
+    for quantiles above the probability mass at zero wait. Otherwise the wait is zero. Harchol-Balter (2013) not opened.
+  source_opened: true
+  holds_when: Poisson arrivals, exponential service, FCFS shared queue
+  fails_when: batching servers, deterministic or heavy-tailed service, per-replica queues
+- name: calc_mg1_wait_ratio
+  module: serving.py
+  area: Machine learning systems
+  kind: published model
+  equation: W_q/E[S] = rho*(1 + C_s^2) / (2*(1-rho)).
+  source: Adan, I. and Resing, J. (2015), Queueing Systems (lecture notes, Eindhoven University of Technology, 26 March
+    2015).
+  url: https://www.win.tue.nl/~iadan/queueing.pdf
+  locator: Section 7.6, p. 70, Eqs. (7.14) and (7.16). Substitute mean residual service time into mean waiting time and
+    divide by mean service time. Harchol-Balter (2013) not opened.
+  source_opened: true
+  holds_when: Poisson arrivals, one FCFS server, finite service variance
+  fails_when: multiple servers (use Kingman/Allen-Cunneen), correlated service
+- name: calc_littles_law_occupancy
+  module: serving.py
+  area: Machine learning systems
+  kind: law or definition
+  equation: L = lambda * W.
+  source: 'Little, J. D. C. (1961). A Proof for the Queuing Formula: L = lambda W. Operations Research 9(3):383-387.'
+  url: https://fisherp.mit.edu/wp-content/uploads/2020/05/ContentServer.pdf
+  locator: 'Little p. 383, Eq. (1): L = lambda W, with L = expected number of units in the system, W = expected
+    time spent by a unit in the system, 1/lambda = expected time between two consecutive arrivals; abstract states
+    the stationarity conditions.'
+  source_opened: true
+  holds_when: stationary system, consistent boundaries
+  fails_when: transients, tail occupancy
+- name: calc_padding_waste_fraction
+  module: serving.py
+  area: Machine learning systems
+  kind: our modeling choice
+  equation: waste = 1 - sum(L)/(n*max(L)).
+  source: none (arithmetic identity / package convention)
+  url: ''
+  locator: Arithmetic definition of padded-slot waste; no source located that states it as a named formula.
+  source_opened: false
+  holds_when: static batches padded to the longest member
+  fails_when: continuous batching, bucketing by length
+- name: calc_speculative_expected_tokens
+  module: serving.py
+  area: Machine learning systems
+  kind: published model
+  equation: E = sum_{i=0..K} alpha^i = (1 - alpha^(K+1))/(1 - alpha).
+  source: Leviathan, Kalman, Matias (2023), Fast Inference from Transformers via Speculative Decoding, ICML 2023
+    (PMLR 202), arXiv:2211.17192
+  url: https://arxiv.org/abs/2211.17192
+  locator: 'Section 3.1, Eq. (1): ''E(# generated tokens) = (1 - alpha^(gamma+1))/(1 - alpha)''.'
+  source_opened: true
+  holds_when: i.i.d. acceptance with rate alpha
+  fails_when: context-dependent acceptance (the paper also makes the i.i.d. simplification)
+- name: calc_speculative_round_speedup
+  module: serving.py
+  area: Machine learning systems
+  kind: published model
+  equation: speedup = (m + 1)/(gamma*c + 1); m accepted draft tokens, gamma draft length, c draft/target cost ratio.
+  source: Leviathan, Kalman, Matias (2023), Fast Inference from Transformers via Speculative Decoding, ICML 2023
+    (PMLR 202), arXiv:2211.17192
+  url: https://arxiv.org/abs/2211.17192
+  locator: 'Section 3.3, Theorem 3.8: ''expected improvement factor in total walltime ... (1 - alpha^(gamma+1))
+    / ((1 - alpha)(gamma*c + 1))''.'
+  source_opened: true
+  holds_when: target verifies gamma+1 positions in one step at one-step cost
+  fails_when: verification cost that grows with gamma, memory-bound draft
+- name: carbon_from_energy
+  module: quantities.py
+  area: Machine learning systems
+  kind: law or definition
+  equation: m = E * CI (kg; E in kWh, CI in g/kWh).
+  source: Lacoste, Luccioni, Schmidt, Dandres (2019), Quantifying the Carbon Emissions of Machine Learning, arXiv:1910.09700
+  url: https://arxiv.org/abs/1910.09700
+  locator: 'Section 2-3: emissions depend on energy drawn and ''the region''s CO2eq emissions per kWh''; the calculator
+    multiplies the two. No numbered equation.'
+  source_opened: true
+  holds_when: one average intensity for the period
+  fails_when: hourly varying grids, embodied carbon, PUE not folded into E
+- name: compute_time
+  module: quantities.py
+  area: Machine learning systems
+  kind: law or definition
+  equation: t = work / throughput (s).
+  source: none (arithmetic identity / package convention)
+  url: ''
+  locator: Definition or unit identity; no literature needed.
+  source_opened: false
+  holds_when: constant rate over the interval
+  fails_when: time-varying rates; caller must match units of work and rate
+- name: energy_from_power
+  module: quantities.py
+  area: Machine learning systems
+  kind: law or definition
+  equation: E = P * t (J).
+  source: none (arithmetic identity / package convention)
+  url: ''
+  locator: Definition or unit identity; no literature needed.
+  source_opened: false
+  holds_when: constant rate over the interval
+  fails_when: time-varying rates; caller must match units of work and rate
+- name: memory_from_params
+  module: quantities.py
+  area: Machine learning systems
+  kind: law or definition
+  equation: M = P * b (bytes).
+  source: none (arithmetic identity / package convention)
+  url: ''
+  locator: Definition or unit identity; no literature needed.
+  source_opened: false
+  holds_when: constant rate over the interval
+  fails_when: time-varying rates; caller must match units of work and rate
+- name: token_throughput
+  module: quantities.py
+  area: Machine learning systems
+  kind: law or definition
+  equation: r = N_tokens / t (count/s).
+  source: none (arithmetic identity / package convention)
+  url: ''
+  locator: Definition or unit identity; no literature needed.
+  source_opened: false
+  holds_when: constant rate over the interval
+  fails_when: time-varying rates; caller must match units of work and rate
+- name: transfer_time
+  module: quantities.py
+  area: Machine learning systems
+  kind: law or definition
+  equation: t = payload / bandwidth (s).
+  source: none (arithmetic identity / package convention)
+  url: ''
+  locator: Definition or unit identity; no literature needed.
+  source_opened: false
+  holds_when: constant rate over the interval
+  fails_when: time-varying rates; caller must match units of work and rate
+- name: calc_token_average_shares
+  module: fine_tuning.py
+  area: Machine learning systems
+  kind: law or definition
+  equation: w_i = n_i / sum(n).
+  source: none (arithmetic identity / package convention)
+  url: ''
+  locator: Definition of a token-mean loss weight.
+  source_opened: false
+  holds_when: every target token weighted equally
+  fails_when: per-example normalization, loss masking by role
+- name: calc_example_average_share
+  module: fine_tuning.py
+  area: Machine learning systems
+  kind: law or definition
+  equation: share = k / N.
+  source: none (arithmetic identity / package convention)
+  url: ''
+  locator: Definition of an example-mean loss weight.
+  source_opened: false
+  holds_when: one mean loss per record
+  fails_when: weighted sampling
+- name: calc_first_fit_decreasing
+  module: fine_tuning.py
+  area: Machine learning systems
+  kind: published model
+  equation: Sort lengths descending; put each in the first buffer with room.
+  source: Dósa (2007), ESCAPE 2007, LNCS 4614, abstract
+  url: https://link.springer.com/chapter/10.1007/978-3-540-74450-4_1
+  locator: The abstract gives FFD(I) <= (11/9) OPT(I) + 6/9. Full proof not opened. Johnson (1973), Near-optimal bin packing
+    algorithms, Sections 2.1 and 3.1, pp. 40 and 106, gives first fit and decreasing order. https://dspace.mit.edu/server/api/core/bitstreams/95b8e569-bf5a-40ac-a6f8-018bf98eb76c/content
+  source_opened: true
+  holds_when: offline packing, unsplittable items
+  fails_when: online arrival, items that may be split
+- name: calc_preference_pair
+  module: fine_tuning.py
+  area: Machine learning systems
+  kind: published model
+  equation: z_w = log pi(y_w) - log pi_ref(y_w); z_l likewise; m = beta*(z_w - z_l); loss = -log sigmoid(m); gradient
+    weight = beta*sigmoid(-m).
+  source: Rafailov et al. (2023), Direct Preference Optimization, NeurIPS 2023, arXiv:2305.18290
+  url: https://arxiv.org/abs/2305.18290
+  locator: 'Section 4, Eq. (7): L_DPO = -E[log sigma(beta log(pi(y_w)/pi_ref(y_w)) - beta log(pi(y_l)/pi_ref(y_l)))];
+    gradient display after Eq. (7): weight sigma(r_hat(y_l) - r_hat(y_w)) times beta.'
+  source_opened: true
+  holds_when: summed log-probabilities of full responses
+  fails_when: length-normalized variants, missing reference model
+- name: calc_fleet_tco
+  module: economics.py
+  area: Machine learning systems
+  kind: our modeling choice
+  equation: TCO = N*unit_cost + N*power*duration*price (bare years are 365 days).
+  source: none (arithmetic identity / package convention)
+  url: ''
+  locator: CapEx plus energy OpEx is a two-term subset of datacenter TCO as in Barroso, Clidaras, Holzle, The Datacenter
+    as a Computer, Chapter 6 (not opened).
+  source_opened: false
+  holds_when: comparing device options over a fixed period
+  fails_when: 'anything called ''total'' cost: omits PUE, facility CapEx, maintenance, financing. The name oversells;
+    the docstring lists the exclusions.'
+- name: calc_monthly_egress_cost
+  module: economics.py
+  area: Machine learning systems
+  kind: our modeling choice
+  equation: C = rate * 30 days * price per GB.
+  source: none (arithmetic identity / package convention)
+  url: ''
+  locator: Arithmetic with a 30-day month and flat price; no literature.
+  source_opened: false
+  holds_when: flat pricing
+  fails_when: tiered pricing, free tiers; GB is decimal
+- name: calc_float_range
+  module: numerics.py
+  area: Machine learning systems
+  kind: law or definition
+  equation: bias = 2^(e-1) - 1; max = (2 - 2^-f)*2^bias; min normal = 2^(1-bias); min subnormal = 2^(1-bias-f).
+  source: Goldberg (1991), What Every Computer Scientist Should Know About Floating-Point Arithmetic, ACM Computing
+    Surveys 23(1) (Sun reprint); the normative source is IEEE 754-2019 Section 3.3-3.4, not opened
+  url: https://docs.oracle.com/cd/E19957-01/806-3568/ncg_goldberg.html
+  locator: 'Section ''IEEE Standard'', Table D-1: single precision e_max = +127, e_min = -126, p = 24; bias 127;
+    denormalized numbers use e_min. Normative text is IEEE 754-2019 Section 3.3-3.4 (not opened).'
+  source_opened: true
+  holds_when: IEEE 754 binary interchange formats
+  fails_when: x87 80-bit (explicit integer bit), decimal formats, bfloat16 is fine (e=8, f=7)
+- name: calc_network_latency_ms
+  module: networking.py
+  area: Machine learning systems
+  kind: law or definition
+  equation: RTT = 2*d / v_fiber, v_fiber = 200,000 km/s (ms).
+  source: Brown CS 168, Homework 1 solutions
+  url: https://cs.brown.edu/courses/cs168/f12/handouts/hw1-sol.pdf#page=2
+  locator: Page 2, Question 2(a), uses 200,000 km/s for fiber. MLSysIM assumes this teaching speed and doubles the one-way
+    travel time for a round trip.
+  source_opened: true
+  holds_when: route length known
+  fails_when: geographic distance used as route length (real routes are longer); switching and queueing
+- name: calc_resnet_bottleneck_macs
+  module: layers.py
+  area: Machine learning systems
+  kind: derived from published parts
+  equation: MAC_conv = H_out^2 * C_in * C_out * K^2; MAC_fc = C_in*C_out; summed over stem, bottlenecks, projections,
+    classifier.
+  source: He et al. (2016), Deep Residual Learning for Image Recognition, CVPR 2016, arXiv:1512.03385
+  url: https://arxiv.org/abs/1512.03385
+  locator: Table 1 (50-layer column; 'FLOPs 3.8 x 10^9'); Section 3.3 (Network Architectures) writes 'FLOPs (multiply-adds)'.
+  source_opened: true
+  holds_when: square inputs divisible by 32, standard stem
+  fails_when: inputs where integer division differs from framework padding; dilated or grouped variants
+- name: calc_arcsine_two_arm_sample_size
+  module: statistics.py
+  area: Statistics and evaluation
+  kind: published model
+  equation: n = ceil( 2 * ((z_{1-alpha/2} + z_{power}) / h)^2 ); n = observations per arm, h = Cohen's h (dimensionless),
+    z = standard normal quantiles.
+  source: 'Cohen, J. (1988). Statistical Power Analysis for the Behavioral Sciences, 2nd ed., Lawrence Erlbaum.
+    Copy opened: https://www.utstat.toronto.edu/~brunner/oldclass/378f16/readings/CohenPower.pdf'
+  url: https://www.utstat.toronto.edu/~brunner/oldclass/378f16/readings/CohenPower.pdf
+  locator: 'Section 12.6.2, eq. (12.6.3): n = 2((z_{1-a}+z_{1-b})/h)^2, ''n = the sample size for each sample'';
+    Table 6.4.1 tabulates it; eq. (6.4.1) says to round to the nearest integer.'
+  source_opened: true
+  holds_when: Two independent equal-size arms, large counts, two-sided normal test on arcsine-transformed proportions.
+  fails_when: Few successes or failures per arm, unequal allocation, paired designs; h=0 raises ZeroDivisionError.
+- name: calc_basic_composition
+  module: privacy.py
+  area: Statistics and evaluation
+  kind: law or definition
+  equation: epsilon_total = sum_i epsilon_i (dimensionless privacy-loss bounds of k releases on the same data).
+  source: Dwork, C. and Roth, A. (2014). The Algorithmic Foundations of Differential Privacy. Foundations and Trends
+    in TCS 9(3-4). https://www.cis.upenn.edu/~aaroth/Papers/privacybook.pdf
+  url: https://www.cis.upenn.edu/~aaroth/Papers/privacybook.pdf
+  locator: 'Theorem 3.14 (two mechanisms: eps1+eps2), Corollary 3.15 (k pure-DP mechanisms: (sum eps_i, 0)), Theorem
+    3.16 ((sum eps_i, sum delta_i)).'
+  source_opened: true
+  holds_when: Every release is eps_i-DP under the same neighboring relation; the bound is an upper bound, usually
+    loose.
+  fails_when: Releases on disjoint data (parallel composition gives max, not sum), or when a tighter accountant
+    (advanced/RDP) is wanted; the function does not reject negative budgets.
+- name: calc_cohens_h
+  module: statistics.py
+  area: Statistics and evaluation
+  kind: law or definition
+  equation: h = 2*asin(sqrt(p1)) - 2*asin(sqrt(p2)); dimensionless, signed.
+  source: 'Cohen, J. (1988). Statistical Power Analysis for the Behavioral Sciences, 2nd ed., Lawrence Erlbaum.
+    Copy opened: https://www.utstat.toronto.edu/~brunner/oldclass/378f16/readings/CohenPower.pdf'
+  url: https://www.utstat.toronto.edu/~brunner/oldclass/378f16/readings/CohenPower.pdf
+  locator: Section 6.2, eq. (6.2.1) phi = 2 arcsin sqrt(P) and eq. (6.2.2) h = phi1 - phi2 (directional), |phi1
+    - phi2| (nondirectional).
+  source_opened: true
+  holds_when: Any two probabilities in [0,1].
+  fails_when: Inputs outside [0,1] raise a math domain error (no validation, as the docstring says).
+- name: calc_conjunctive_confidence
+  module: statistics.py
+  area: Statistics and evaluation
+  kind: law or definition
+  equation: P(all premises) = prod_i p_i for independent events.
+  source: Pishro-Nik, Introduction to Probability
+  url: https://www.probabilitycourse.com/chapter1/1_4_1_independence.php
+  locator: Section 1.4.1, Independence, n-event product. Multiplying all premise probabilities requires mutual independence.
+  source_opened: true
+  holds_when: Premise events are mutually independent and all are required.
+  fails_when: Premises share a common cause; then the product is neither an upper nor a lower bound in general.
+- name: calc_cross_entropy_exponential_proposal
+  module: statistics.py
+  area: Statistics and evaluation
+  kind: derived from published parts
+  equation: m_0 = m (operating mean); level_k = min(gamma, -m_{k-1} ln(beta)); m_k = level_k + m; stop when level_k
+    = gamma. gamma, m in one time unit; beta = elite share.
+  source: de Boer, P.-T., Kroese, D. P., Mannor, S., Rubinstein, R. Y. (2005). A Tutorial on the Cross-Entropy Method.
+    Annals of Operations Research 134, 19-67. https://people.smp.uq.edu.au/DirkKroese/ps/aortut.pdf
+  url: https://people.smp.uq.edu.au/DirkKroese/ps/aortut.pdf
+  locator: 'Algorithm 2.2 ''Deterministic version of the CE algorithm'' (eqs. 25-26) and Example 2.1 eq. (24) (exponential-mean
+    update = likelihood-weighted mean of elite draws). Parts added here: (1-beta) quantile of Exp(mean m) is -m
+    ln(beta); memoryless property gives E_p[X | X > level] = level + m.'
+  source_opened: true
+  holds_when: One exponential variable, population (infinite-sample) updates.
+  fails_when: Finite samples (noisy quantiles, weight degeneracy), other families; with -ln(beta) < 1 the levels
+    stall below m*a/(1-a) and the function raises.
+- name: calc_importance_sampling_exponential
+  module: statistics.py
+  area: Statistics and evaluation
+  kind: derived from published parts
+  equation: lam=1/m0, eta=1/mq. P=exp(-lam*gamma); M2=E_q[w^2 1{D>gamma}] = lam^2 exp(-(2lam-eta)gamma)/(eta(2lam-eta));
+    relative_variance = M2/P^2 - 1; ess_per_draw = E_q[w]^2/E_q[w^2] = eta(2lam-eta)/lam^2; proposal_failure_share
+    = exp(-eta*gamma).
+  source: Owen, A. B. (2013). Monte Carlo Theory, Methods and Examples, ch. 9 'Importance sampling'. https://artowen.su.domains/mc/Ch-var-is.pdf
+  url: https://artowen.su.domains/mc/Ch-var-is.pdf
+  locator: eq. (9.3) estimator; Theorem 9.1, eq. (9.4) variance sigma_q^2 = int (f p)^2/q dx - mu^2; eq. (9.13)
+    effective sample size (sum w)^2/sum w^2; eq. (9.14) population version n E_q(w)^2/E_q(w^2). The exponential
+    closed forms are integrals of these, done here.
+  source_opened: true
+  holds_when: Operating and proposal delays are exponential and mq > m0/2 (finite second moment).
+  fails_when: Non-exponential tails; mq <= m0/2 (raises).
+- name: calc_interface_bandwidth
+  module: retrieval.py
+  area: Statistics and evaluation
+  kind: law or definition
+  equation: bandwidth [byte/s] = width [bit] * per-pin rate [bit/s] / 8 [bit/byte].
+  source: 'Unit arithmetic; the convention is used in JEDEC HBM announcements (JESD235/JESD238, not opened: jedec.org
+    returned 403). Opened: https://en.wikipedia.org/wiki/High_Bandwidth_Memory (generation table and ''Technology''
+    text).'
+  url: https://en.wikipedia.org/wiki/High_Bandwidth_Memory
+  locator: 'Wikipedia HBM table: HBM1 1.0 Gb/s, 8x128 bit, 128 GB/s; HBM3 6.4 Gb/s, 819 GB/s (1024*6.4/8 = 819.2).'
+  source_opened: true
+  holds_when: Peak rate with every data pin transferring at the stated per-pin rate.
+  fails_when: Sustained throughput (command gaps, refresh, ECC/coding, utilization); it is a ceiling.
+- name: calc_ks_coefficient
+  module: statistics.py
+  area: Statistics and evaluation
+  kind: published model
+  equation: c(alpha) = sqrt( -ln(alpha/2) / 2 ); used as D_crit = c(alpha) sqrt((n+m)/(n m)).
+  source: Luiz and de Lima (2021), Revista Brasileira de Biometria 39
+  url: https://www.alice.cnptia.embrapa.br/alice/bitstream/doc/1131064/1/Luiz-Application-Kolmogorov-Smirnov-2021.pdf#page=4
+  locator: Page 63, Eqs. (4) and (5). The two-sample coefficient follows by inverting the leading asymptotic tail approximation.
+  source_opened: true
+  holds_when: Large samples, continuous data, alpha at or below about 0.2.
+  fails_when: Large alpha (first-term truncation), small samples, ties, fitted parameters. The function accepts
+    any alpha in (0,1) without warning.
+- name: calc_mcnemar_exact_two_sided
+  module: statistics.py
+  area: Statistics and evaluation
+  kind: published model
+  equation: p = min(1, 2 * sum_{j=0}^{min(b,c)} C(b+c, j) / 2^(b+c)); b, c = discordant counts; p = 1 if b+c = 0.
+  source: 'Fagerland, M. W., Lydersen, S., Laake, P. (2013). The McNemar test for binary matched-pairs data: mid-p
+    and asymptotic are better than exact conditional. BMC Med. Res. Methodol. 13:91. https://pmc.ncbi.nlm.nih.gov/articles/PMC3716987/'
+  url: https://pmc.ncbi.nlm.nih.gov/articles/PMC3716987/
+  locator: 'Methods, ''The McNemar exact conditional test'': one-sided p is a binomial(n12+n21, 1/2) tail sum; ''the
+    two-sided p-value equals twice the one-sided p-value. If n12 = (n12+n21)/2, the p-value equals 1.0.'''
+  source_opened: true
+  holds_when: Independent matched pairs; any discordant count.
+  fails_when: Dependent pairs (repeated runs of one task). The test is conservative; the source recommends the mid-p
+    version.
+- name: calc_monte_carlo_sample_size
+  module: statistics.py
+  area: Statistics and evaluation
+  kind: law or definition
+  equation: N = (1 - p) / (p r^2); p = failure probability, r = target relative standard error.
+  source: Owen, A. B. (2013). Monte Carlo Theory, Methods and Examples, ch. 9 'Importance sampling'. https://artowen.su.domains/mc/Ch-var-is.pdf
+  url: https://artowen.su.domains/mc/Ch-var-is.pdf
+  locator: 'Exercise 9.16, eq. (9.30): sqrt(Var(mu_hat))/eps = sqrt((1-eps)/(n eps)).'
+  source_opened: true
+  holds_when: Independent Bernoulli draws with a known planning p.
+  fails_when: Correlated draws; it sets a relative standard error, not a confidence-interval coverage.
+- name: calc_multilegged_confidence
+  module: statistics.py
+  area: Statistics and evaluation
+  kind: law or definition
+  equation: P(at least one leg holds) = 1 - prod_j (1 - p_j) for independent legs.
+  source: Littlewood, B. and Bloomfield, R. (2004). On the use of diverse arguments to increase confidence in dependability
+    claims. Int. Conf. on Control and Instrumentation in Nuclear Installations, Liverpool.
+  url: https://openaccess.city.ac.uk/id/eprint/1601/1/INUCE_multi-leg_v15.2.pdf
+  locator: Section 3, PDF p. 4. Two independent arguments at 90% each give 99% confidence by the complement product. Independence
+    is a strong assumption when arguments share evidence. Bloomfield and Littlewood (2003) not opened.
+  source_opened: true
+  holds_when: Each leg alone suffices and leg failures are independent.
+  fails_when: Legs share assumptions or evidence; the authors themselves call independence 'rarely believable'.
+- name: calc_newcombe_paired_difference
+  module: statistics.py
+  area: Statistics and evaluation
+  kind: published model
+  equation: theta = (b - c)/n. Lower = theta - sqrt(dl1^2 - 2 phi dl1 du2 + du2^2); upper = theta + sqrt(du1^2 -
+    2 phi du1 dl2 + dl2^2), where dl, du are distances from each marginal rate to its Wilson limits and phi = A/sqrt((a+b)(c+d)(a+c)(b+d)),
+    A = ad-bc reduced by n/2 (floored at 0) when positive.
+  source: Newcombe, R. G. (1998). Improved confidence intervals for the difference between binomial proportions
+    based on paired data. Statistics in Medicine 17(22):2635-2650
+  url: https://www.site.uottawa.ca/~nat/Courses/csi5388/Newcombe.1998.pdf
+  locator: 'Newcombe Sec. 5, pp. 2638-2639: method 8 (interval theta-hat - delta to theta-hat + epsilon, delta =
+    sqrt(dl2^2 - 2 phi dl2 du3 + du3^2), epsilon = sqrt(du2^2 - 2 phi du2 dl3 + dl3^2), Wilson limits for (e+f)/n
+    and (e+g)/n, phi = (eh - fg)/sqrt((e+f)(g+h)(e+g)(f+h)), phi = 0 if the denominator is 0) and method 10 (''as
+    method 8 above, but with the numerator of phi replaced by max(eh - fg - n/2, 0) if eh > fg''). Table III, p.
+    2641, for worked examples.'
+  source_opened: true
+  holds_when: Independent pairs, one verdict per configuration per task, single look.
+  fails_when: Clustered or repeated tasks; nominal coverage only.
+- name: calc_optimal_exponential_proposal_mean
+  module: statistics.py
+  area: Statistics and evaluation
+  kind: derived from published parts
+  equation: eta* = smaller root of gamma eta^2 - (2 + 2 lam gamma) eta + 2 lam = 0, lam = 1/m0; returns 1/eta* =
+    gamma/2 + m0/2 + sqrt((gamma/2)^2 + (m0/2)^2).
+  source: Owen, A. B. (2013). Monte Carlo Theory, Methods and Examples, ch. 9 'Importance sampling'. https://artowen.su.domains/mc/Ch-var-is.pdf
+  url: https://artowen.su.domains/mc/Ch-var-is.pdf
+  locator: Theorem 9.1 eq. (9.4) (second moment to minimize) and Section 9.6 'Exponential tilting' (changing the
+    parameter within an exponential family). The first-order condition and the closed-form root are this package's
+    algebra; Owen does not print this formula.
+  source_opened: true
+  holds_when: Exponential operating law and exponential proposal family.
+  fails_when: Other families; note it differs from the cross-entropy mean gamma+m0 (11.0 here), which minimizes
+    KL, not variance.
+- name: calc_paired_difference_variance
+  module: statistics.py
+  area: Statistics and evaluation
+  kind: law or definition
+  equation: V = d - delta^2; d = share of discordant pairs, delta = mean of the per-pair outcome in {-1, 0, +1}.
+  source: Newcombe, R. G. (1998). Improved confidence intervals for the difference between binomial proportions based on
+    paired data. Statistics in Medicine 17(22):2635-2650 (method 1).
+  url: https://www.site.uottawa.ca/~nat/Courses/csi5388/Newcombe.1998.pdf
+  locator: Section 5, method 1, p. 2638. Square the standard error and multiply by the sample count to get the per-pair
+    variance. Newcombe cites Fleiss (1981), 2nd ed., p. 117. Fleiss, Levin and Paik (2003), p. 378 not opened.
+  source_opened: true
+  holds_when: Per-pair outcome coded -1/0/+1, independent pairs.
+  fails_when: 'Inputs not validated: d < delta^2 returns a negative variance.'
+- name: calc_poisson_mean_for_reserve
+  module: statistics.py
+  area: Statistics and evaluation
+  kind: derived from published parts
+  equation: Solve P(Poisson(mu) >= s) = target for mu (bisection); for s=1, mu = -ln(1 - target).
+  source: NIST Digital Library of Mathematical Functions, Section 8.4. https://dlmf.nist.gov/8.4
+  url: https://dlmf.nist.gov/8.4
+  locator: 'eq. 8.4.9: P(n+1, z) = 1 - e^{-z} e_n(z), so the Poisson upper tail is the regularized lower gamma P(s,
+    mu); the root is its inverse in mu. Monotonic bisection is this package''s numerical choice.'
+  source_opened: true
+  holds_when: Poisson demand in a fixed lead time.
+  fails_when: Overdispersed or bursty arrivals; variable lead time.
+- name: calc_poisson_reserve
+  module: statistics.py
+  area: Statistics and evaluation
+  kind: derived from published parts
+  equation: 's = min{ integer s >= 0 : P(Poisson(mu) >= s) < target }.'
+  source: 'Parts: Poisson tail (DLMF 8.4.9, https://dlmf.nist.gov/8.4, opened); number of units in resupply under
+    Poisson demand is Poisson with mean rate x lead time (Palm 1938; Feeney and Sherbrooke 1966, Management Science
+    12(5):391-411, neither opened; summary opened in Chen, Jackson and Muckstadt, https://ecommons.cornell.edu/server/api/core/bitstreams/23839c16-1f06-4c8d-87c4-3e5228372256/content,
+    p. 3); Poisson arrivals see time averages (Wolff 1982, Operations Research 30(2), doi:10.1287/opre.30.2.223,
+    not opened).'
+  url: https://dlmf.nist.gov/8.4
+  locator: DLMF eq. 8.4.9; Chen et al. literature review, 'result due to Palm (1938) ...'. The smallest-s search
+    with a strict inequality is this package's convention.
+  source_opened: true
+  holds_when: Stationary Poisson arrivals, fixed replenishment time, one replacement ordered per arrival, no lost
+    requests.
+  fails_when: Bursts, limited restore concurrency, variable lead times, lost requests (then the count is truncated
+    Poisson / Erlang loss).
+- name: calc_poisson_tail
+  module: statistics.py
+  area: Statistics and evaluation
+  kind: law or definition
+  equation: P(N >= s) = 1 - sum_{k=0}^{s-1} e^{-mu} mu^k / k! = P(s, mu) (regularized lower incomplete gamma); N
+    ~ Poisson(mu).
+  source: NIST Digital Library of Mathematical Functions, Sections 8.4 and 8.12. https://dlmf.nist.gov/8.4 and https://dlmf.nist.gov/8.12
+  url: https://dlmf.nist.gov/8.4
+  locator: eq. 8.4.9 (P(n+1,z) = 1 - e^{-z} e_n(z)), 8.4.11 (e_n); large-shape expansion eqs. 8.12.3, 8.12.4, 8.12.7
+    (S(a,eta) ~ e^{-a eta^2/2}/sqrt(2 pi a) sum c_k(eta) a^{-k}), 8.12.9-8.12.12 for c_k.
+  source_opened: true
+  holds_when: Poisson counts in a fixed window.
+  fails_when: Overdispersion, nonstationary rate.
+- name: calc_proportion_half_width
+  module: statistics.py
+  area: Statistics and evaluation
+  kind: law or definition
+  equation: half_width = z * sqrt(p (1 - p) / n).
+  source: NIST/SEMATECH e-Handbook of Statistical Methods, 7.2.4.1 'Confidence intervals'. https://www.itl.nist.gov/div898/handbook/prc/section2/prc241.htm;
+    also OpenStax Introductory Statistics 2e, Section 8.3. https://openstax.org/books/introductory-statistics-2e/pages/8-3-a-population-proportion
+  url: https://www.itl.nist.gov/div898/handbook/prc/section2/prc241.htm
+  locator: 'NIST 7.2.4.1: p_hat +/- z_{1-alpha/2} sqrt(p_hat(1-p_hat)/n). OpenStax 8.3: EBP = z_{alpha/2} sqrt(p''q''/n).'
+  source_opened: true
+  holds_when: Independent Bernoulli draws, n p and n(1-p) both large.
+  fails_when: Rates near 0 or 1 or small n (Wald interval undercovers; use Wilson). No input validation.
+- name: calc_samples_for_half_width
+  module: statistics.py
+  area: Statistics and evaluation
+  kind: law or definition
+  equation: n = ceil( z^2 p (1 - p) / h^2 ).
+  source: OpenStax Introductory Statistics 2e, Section 8.3. https://openstax.org/books/introductory-statistics-2e/pages/8-3-a-population-proportion
+    (standard textbook form; Cochran 1977, Sampling Techniques, not opened).
+  url: https://openstax.org/books/introductory-statistics-2e/pages/8-3-a-population-proportion
+  locator: 'OpenStax 8.3: ''Solving for n gives you an equation for the sample size'': n = z_{alpha/2}^2 p''q''
+    / EBP^2.'
+  source_opened: true
+  holds_when: Independent draws; planning rate strictly inside (0,1).
+  fails_when: rate = 0 or 1 returns 0 draws (the docstring warns); clustered observations.
+- name: calc_two_proportion_sample_size
+  module: statistics.py
+  area: Statistics and evaluation
+  kind: published model
+  equation: 'Default: n = 2 (z_a + z_b)^2 p(1-p) / delta^2. pooled=True: n = (z_a sqrt(2 m(1-m)) + z_b sqrt(p(1-p)
+    + q(1-q)))^2 / delta^2 with q = p + delta, m = (p+q)/2. n = per arm.'
+  source: 'Default: Kohavi, R., Longbotham, R., Sommerfield, D., Henne, R. M. (2009). Controlled experiments on
+    the web: survey and practical guide. Data Min. Knowl. Disc. 18:140-181. https://ai.stanford.edu/~ronnyk/2009controlledExperimentsOnTheWebSurvey.pdf.
+    Pooled: Brant''s calculator https://www.stat.ubc.ca/~rollin/stats/ssize/b2.html, which cites Rosner, Fundamentals
+    of Biostatistics (not opened); also Fleiss, Levin and Paik (2003), Statistical Methods for Rates and Proportions,
+    3rd ed. (not opened).'
+  url: https://ai.stanford.edu/~ronnyk/2009controlledExperimentsOnTheWebSurvey.pdf
+  locator: 'Kohavi et al. Section 3.2, eq. (2): n = 16 sigma^2 / Delta^2 (after van Belle 2002, p. 31). Brant page
+    source lines 358-366: sss = (sqrt(2 pbar qbar) za + sqrt(p1 q1 + p2 q2) zb)/del; n = sss^2.'
+  source_opened: true
+  holds_when: Independent arms, equal allocation, large counts; default is accurate when the lift is small relative
+    to p(1-p) (ratio 1.0005 at p=0.5, lift 0.02).
+  fails_when: 'Default mode with a lift that is large relative to the baseline rate: it ignores the treatment arm''s
+    variance and under-sizes when p < 0.5 (over-sizes when p > 0.5).'
+- name: calc_wilson_interval
+  module: statistics.py
+  area: Statistics and evaluation
+  kind: published model
+  equation: center = (x + z^2/2)/(n + z^2); half = z sqrt(x(n-x)/n + z^2/4)/(n + z^2); interval clipped to [0,1].
+  source: 'Wilson, E. B. (1927). Probable inference, the law of succession, and statistical inference. J. Amer.
+    Statist. Assoc. 22(158), 209-212. Scan opened: https://statisticshowto.com/wp-content/uploads/2022/02/wilson_1927.pdf'
+  url: https://statisticshowto.com/wp-content/uploads/2022/02/wilson_1927.pdf
+  locator: 'p. 210: limits (p0 + t/2)/(1+t) -/+ sqrt(p0 q0 t + t^2/4)/(1+t), with t = lambda^2/n.'
+  source_opened: true
+  holds_when: Independent Bernoulli trials; works at x = 0 and x = n.
+  fails_when: Clustered trials or adaptive stopping; coverage is approximate, not guaranteed.
+- name: fit_exponential_growth
+  module: statistics.py
+  area: Statistics and evaluation
+  kind: derived from published parts
+  equation: 'Fit log10(y) = b0 + b1 x by ordinary least squares: b1 = sum (x-xbar)(l-lbar)/sum (x-xbar)^2, b0 =
+    lbar - b1 xbar; factor per period = 10^(b1 * period).'
+  source: NIST/SEMATECH e-Handbook of Statistical Methods, 4.4.3.1 'Least Squares'. https://www.itl.nist.gov/div898/handbook/pmd/section4/pmd431.htm
+  url: https://www.itl.nist.gov/div898/handbook/pmd/section4/pmd431.htm
+  locator: 'Section 4.4.3.1: beta1_hat = sum (x_i - xbar)(y_i - ybar)/sum (x_i - xbar)^2, beta0_hat = ybar - beta1_hat
+    xbar. Applying it to log10(y) and exponentiating the slope is the package''s step.'
+  source_opened: true
+  holds_when: Positive y, roughly constant growth factor, equal-weight points.
+  fails_when: Growth that bends (one factor hides it), y <= 0 (math domain error), all x equal (ZeroDivisionError).
+    Minimizes log error, not error in y.
+- name: calc_append_only_context
+  module: agents.py
+  area: Agents and decisions
+  kind: derived from published parts
+  equation: last = s0 + d(H-1); total = H*s0 + d*H(H-1)/2. s0 = tokens in first request, d = tokens appended per
+    turn, H = number of requests (count).
+  source: Arithmetic series sum, e.g. OpenStax College Algebra 2e, Sec. 9.4 'Series and Their Notations'. https://openstax.org/books/college-algebra-2e/pages/9-4-series-and-their-notations
+    . The choice that every request resends the whole context with a constant append is the package's model of an
+    agent loop, not a published result.
+  url: https://openstax.org/books/college-algebra-2e/pages/9-4-series-and-their-notations
+  locator: 'Sec. 9.4, ''Formula for the Sum of the First n Terms of an Arithmetic Series'': S_n = n(a_1 + a_n)/2'
+  source_opened: true
+  holds_when: Every call resends the full prior context and each turn appends the same number of tokens.
+  fails_when: Prefix caching, compaction, variable turn sizes, or a context window limit; also turns <= 0 or non-integer
+    turns are not rejected (turns=0 returns last = s0 - d).
+- name: calc_break_even_acceptance
+  module: agents.py
+  area: Agents and decisions
+  kind: our modeling choice
+  equation: p_new = p_accept / (1 - cut*share). p_accept = current acceptance probability; cut = fractional price
+    cut of one cost component; share = that component's share of attempt cost. All dimensionless.
+  source: 'No published source states this. Parts: mean of the geometric distribution 1/p (OpenStax Introductory
+    Statistics 2e, Sec. 4.4, https://openstax.org/books/introductory-statistics-2e/pages/4-4-geometric-distribution)
+    and the package''s own cost-per-accepted-task definition.'
+  url: https://openstax.org/books/introductory-statistics-2e/pages/4-4-geometric-distribution
+  locator: 'n/a (algebra: equate C/p_new with C(1 - cut*share)/p_accept)'
+  source_opened: true
+  holds_when: Retries are independent with constant cost and acceptance; the price cut does not change acceptance.
+  fails_when: Price and quality interact; cut*share = 1 raises ZeroDivisionError; cut or share outside [0,1] is
+    not rejected (cut=2, share=1 returns -0.5).
+- name: calc_cost_per_accepted
+  module: agents.py
+  area: Agents and decisions
+  kind: derived from published parts
+  equation: C_accepted = C_attempt / p_accept. C_attempt = expected cost of one attempt (any unit); p_accept in
+    (0,1].
+  source: 'Mean of the geometric distribution: OpenStax, Introductory Statistics 2e, Sec. 4.4 ''Geometric Distribution''.
+    https://openstax.org/books/introductory-statistics-2e/pages/4-4-geometric-distribution . Multiplying the mean
+    attempt count by the mean attempt cost additionally needs Wald''s identity (costs i.i.d. and the stopping rule
+    not looking ahead); I did not open a source for Wald''s identity.'
+  url: https://openstax.org/books/introductory-statistics-2e/pages/4-4-geometric-distribution
+  locator: 'Sec. 4.4: ''The expected value of X, the mean ... is mu = 1/p'', with independent trials and the same
+    p on each trial'
+  source_opened: true
+  holds_when: Attempts repeat until one is accepted, independently, with the same acceptance probability and the
+    same expected cost.
+  fails_when: Retry caps, attempts that get cheaper or dearer after a failure, correlated failures (a task that
+    fails once tends to fail again).
+- name: calc_drr_calls_per_round
+  module: agents.py
+  area: Agents and decisions
+  kind: published model
+  equation: calls_per_round = weight * quantum / charge. weight dimensionless; quantum = credit added per round;
+    charge = credit one call consumes (same unit as quantum).
+  source: 'Shreedhar, M. and Varghese, G., ''Efficient Fair Queuing Using Deficit Round-Robin'', IEEE/ACM Trans.
+    Networking 4(3), 1996 (journal version of the SIGCOMM ''95 paper the docstring cites, DOI 10.1145/217382.217453).
+    Opened copy: https://iqua.ece.toronto.edu/baochun/ece1771f/papers/deficitrr.pdf'
+  url: https://iqua.ece.toronto.edu/baochun/ece1771f/papers/deficitrr.pdf
+  locator: 'Sec. III (flow i has quantum Q_i; ''if Q_i = 2Q_j, the manager intends that flow i get twice the bandwidth'');
+    Sec. IV, Lemma 2: for a backlogged flow, m*Q_i - Max <= sent_i <= m*Q_i + Max over m service opportunities'
+  source_opened: true
+  holds_when: The class stays backlogged, every call costs the same charge, unspent credit carries over.
+  fails_when: Short windows (the count per round is an integer and can differ by up to Max/charge from the average),
+    variable call sizes, a class that empties (its deficit is reset to zero). charge = 0 raises ZeroDivisionError;
+    negative weight is not rejected.
+- name: calc_first_horizon_below
+  module: agents.py
+  area: Agents and decisions
+  kind: derived from published parts
+  equation: n = smallest positive integer with p^n < threshold = floor(ln(threshold)/ln(p)) + 1. p = per-step success
+    in (0,1); threshold in (0,1).
+  source: Pishro-Nik, Introduction to Probability
+  url: https://www.probabilitycourse.com/chapter1/1_4_1_independence.php
+  locator: Section 1.4.1, Independence, n-event product. Dividing by the negative log of the success probability reverses
+    the inequality. The first strict crossing requires the next integer even at equality.
+  source_opened: true
+  holds_when: Steps succeed independently with the same probability.
+  fails_when: Correlated step errors, recovery or checks between steps.
+- name: calc_independent_success
+  module: agents.py
+  area: Agents and decisions
+  kind: derived from published parts
+  equation: P_any = 1 - (1 - p)^k. p = per-attempt acceptance probability; k = number of independent attempts.
+  source: 'Complement rule for k independent Bernoulli trials (textbook). In the agent and code-generation literature
+    this is pass@k: Chen, M. et al., ''Evaluating Large Language Models Trained on Code'', arXiv:2107.03374 (2021).
+    https://arxiv.org/abs/2107.03374'
+  url: https://arxiv.org/abs/2107.03374
+  locator: 'Chen et al., Sec. 2.1 ''Functional Correctness'', Eq. (1) and the sentence after it: ''One may be tempted
+    to estimate pass@k with 1-(1-p_hat)^k where p_hat is the empirical estimate of pass@1, but we show that it is
+    biased in Appendix A.'''
+  source_opened: true
+  holds_when: Attempts are independent and identically distributed and p is known rather than estimated from a small
+    sample.
+  fails_when: Attempts share a failure cause (same prompt, same model blind spot), or p is a plug-in estimate from
+    few samples. Negative attempts are not rejected (p=0.5, k=-1 returns -1.0).
+- name: calc_injection_exposure
+  module: agents.py
+  area: Agents and decisions
+  kind: derived from published parts
+  equation: P_exposure = 1 - (1 - q)^n. q = fraction of read items carrying a payload; n = number of reads.
+  source: Pishro-Nik, Introduction to Probability
+  url: https://www.probabilitycourse.com/chapter1/1_4_1_independence.php
+  locator: Section 1.4.1, union of independent events, final display. MLSysIM assumes independent reads with equal payload
+    probability. Exposure means encountering a payload.
+  source_opened: true
+  holds_when: Reads are independent draws from a pool with a fixed payload fraction.
+  fails_when: An adaptive attacker who targets the agent's retrieval (reads are then far from independent), clustered
+    payloads, or when exposure is confused with compromise.
+- name: calc_kv_cache_bytes_per_token
+  module: agents.py
+  area: Agents and decisions
+  kind: published model
+  equation: m_token = 2 * L * H_kv * d_head * b bytes for separate keys and values; L*(d_c + d_h^R)*b for multi-head
+    latent attention. L layers, H_kv key/value heads, d_head elements per head, b bytes per element.
+  source: 'DeepSeek-AI, ''DeepSeek-V2: A Strong, Economical, and Efficient Mixture-of-Experts Language Model'',
+    arXiv:2405.04434 (2024). https://arxiv.org/abs/2405.04434 . Background: Pope et al., ''Efficiently Scaling Transformer
+    Inference'', arXiv:2211.05102 (names the KV cache); Ainslie et al., ''GQA'', arXiv:2305.13245 (fewer key-value
+    heads).'
+  url: https://arxiv.org/abs/2405.04434
+  locator: 'DeepSeek-V2 Sec. 2.1.4, Table 1 ''KV Cache per Token (# Element)'': MHA 2 n_h d_h l; GQA 2 n_g d_h l;
+    MQA 2 d_h l; MLA (d_c + d_h^R) l'
+  source_opened: true
+  holds_when: Every layer has the same cache layout and precision.
+  fails_when: Allocator overhead, paged allocation, quantized caches. When a model object lacks head_dim and hidden_dim
+    the code silently uses d_head = 128.
+- name: calc_mixed_outcome_fraction
+  module: agents.py
+  area: Agents and decisions
+  kind: derived from published parts
+  equation: P_mixed = 1 - (1-p)^k - p^k. p = per-attempt pass probability; k = attempts in the group.
+  source: Binomial distribution, P(X=0) = (1-p)^k and P(X=k) = p^k for independent Bernoulli trials (textbook).
+    No published source states this as a named result; its use (a GRPO group with all-equal rewards gives zero advantage)
+    follows from Shao et al., arXiv:2402.03300, Sec. 4.1.2.
+  url: ''
+  locator: n/a for the formula; GRPO Sec. 4.1.2 for why a mixed group matters
+  source_opened: true
+  holds_when: Attempts in the group are independent with the same pass probability.
+  fails_when: 'Correlated attempts. Implementation: k=0 returns -1.0 and p outside [0,1] is not rejected; for tiny
+    p the subtraction loses digits (p=1e-12, k=5 returns 4.99989e-12, true value 5.0e-12).'
+- name: calc_setup_share
+  module: agents.py
+  area: Agents and decisions
+  kind: our modeling choice
+  equation: share = T_setup / (T_setup + T_work). Both in the same time unit; result dimensionless.
+  source: No published source; it is a defined ratio (a fraction of serial elapsed time). It has the form of a serial
+    fraction but is not Amdahl's law.
+  url: ''
+  locator: n/a
+  source_opened: false
+  holds_when: Setup and work run one after the other.
+  fails_when: Overlapped or shared setup; setup + work = 0 raises ZeroDivisionError; negative setup is not rejected
+    (-1 s, 3 s returns -0.5).
+- name: calc_short_circuit_cost
+  module: agents.py
+  area: Agents and decisions
+  kind: published model
+  equation: E[C] = sum_i c_i * prod_{j<i} p_j; P_pass = prod_i p_i. c_i = cost of check i; p_i = pass probability
+    of check i given earlier passes.
+  source: 'Hellerstein, J. M. and Stonebraker, M., ''Predicate Migration: Optimizing Queries with Expensive Predicates'',
+    SIGMOD 1993. https://doi.org/10.1145/170035.170078 . Opened copy: https://cs.utexas.edu/~dsb/cs386d/Readings/QueryProcessing/PredicateMigration.pdf'
+  url: https://doi.org/10.1145/170035.170078
+  locator: 'Sec. 3.1 ''Optimal Predicate Ordering in Table Accesses'': cost e = e_p1 t + s_p1 e_p2 t + ... + s_p1
+    ... s_p(m-1) e_pm t, ''assuming the independence of distinct predicates''; Lemma 1 (sort ascending by rank =
+    (selectivity - 1)/cost-per-tuple)'
+  source_opened: true
+  holds_when: Each check's pass rate given earlier passes is constant and costs do not depend on the record.
+  fails_when: Costs or pass rates that depend on the input, checks that run in parallel, caching of check results.
+- name: calc_step_error_for_target
+  module: agents.py
+  area: Agents and decisions
+  kind: derived from published parts
+  equation: epsilon = 1 - target^(1/H). target = required task success probability; H = number of unchecked steps.
+  source: Pishro-Nik, Introduction to Probability
+  url: https://www.probabilitycourse.com/chapter1/1_4_1_independence.php
+  locator: Section 1.4.1, Independence, n-event product. Take the positive Hth root of the target success probability and
+    subtract it from one.
+  source_opened: true
+  holds_when: Steps fail independently at the same rate.
+  fails_when: Correlated errors, checks or recovery. H = 0 raises ZeroDivisionError; target > 1 or H < 0 return
+    negative error rates (1.2, 3 returns -0.0627).
+- name: calc_unchecked_success
+  module: agents.py
+  area: Agents and decisions
+  kind: derived from published parts
+  equation: P_task = p_step^H. p_step = per-step success probability; H = number of steps.
+  source: 'Product rule for independent events (textbook; the series-system reliability rule). For agents: Ord,
+    T., ''Is there a half-life for the success rates of AI agents?'', arXiv:2505.05115 (2025). https://arxiv.org/abs/2505.05115
+    . The data Ord fits: Kwa et al., arXiv:2503.14499.'
+  url: https://arxiv.org/abs/2505.05115
+  locator: 'Ord, section ''Explaining these results via a constant hazard rate'': equal-length subtasks ''with a
+    constant (and independent) chance of failure'' give ''an exponential survival curve. I.e. when Pr(Task) = Pr(Subtask1
+    & Subtask2 & ... & SubtaskN)'''
+  source_opened: true
+  holds_when: Steps are independent, equally hard, and unchecked.
+  fails_when: 'Ord''s own caveat: humans in the same data do better than a constant hazard predicts (''still above
+    20% success'' where the model gives 6.25%), and a mixture of abilities decays slower than one exponential. Also
+    fails with verification, retries, or correlated errors. Negative horizon is not rejected (0.9, -2 returns 1.2346).'
+- name: calc_work_for_setup_cap
+  module: agents.py
+  area: Agents and decisions
+  kind: our modeling choice
+  equation: W_min = T_setup * (1 - phi) / phi. phi = maximum allowed setup share in (0,1].
+  source: No published source; algebraic inverse of calc_setup_share.
+  url: ''
+  locator: n/a
+  source_opened: false
+  holds_when: Setup is fixed and adds serially to work.
+  fails_when: Setup that scales with work. phi = 0 raises ZeroDivisionError; phi > 1 returns negative work (1, 1.5
+    returns -0.333).
+- name: calc_clopper_pearson_lower_bound
+  module: robotics/assurance.py
+  area: Agents and decisions
+  kind: published model
+  equation: p_L solves sum_{j=k..n} C(n,j) p^j (1-p)^(n-j) = 1 - C. k successes in n trials; C = one-sided confidence.
+    p_L = 0 when k = 0; p_L = (1-C)^(1/n) when k = n.
+  source: Clopper and Pearson (1934), Biometrika 26(4)
+  url: https://barestatistics.nl/uploads/1/1/7/9/11797954/clopper__pearson_1934.pdf#page=1
+  locator: Section 1, p. 406, Eq. (5) and Fig. 1. Invert the upper binomial tail using the full one-sided tail probability
+    in place of the central interval example’s 0.025. NIST/SEMATECH e-Handbook, Section 7.2.4.1, step 2, gives the two-sided
+    counterpart. https://www.itl.nist.gov/div898/handbook/prc/section2/prc241.htm
+  source_opened: true
+  holds_when: Independent trials with one common success probability.
+  fails_when: Dependent trials, drifting success rate, or reading the one-sided limit as a two-sided one.
+- name: calc_clopper_pearson_zero_failure_bound
+  module: robotics/assurance.py
+  area: Agents and decisions
+  kind: published model
+  equation: p_L = (1 - C)^(1/n). n failure-free trials; C = one-sided confidence.
+  source: Clopper and Pearson (1934), Biometrika 26(4)
+  url: https://barestatistics.nl/uploads/1/1/7/9/11797954/clopper__pearson_1934.pdf#page=1
+  locator: Section 1, p. 406, Eq. (5) and Fig. 1. With all trials successful, only the final term remains. Take the nth
+    root of the one-sided tail probability. NIST/SEMATECH e-Handbook, Section 7.2.4.1, step 2, gives the two-sided counterpart.
+    https://www.itl.nist.gov/div898/handbook/prc/section2/prc241.htm
+  source_opened: true
+  holds_when: Independent trials, common success probability, no failures observed.
+  fails_when: Any observed failure, dependence between trials, a test distribution that differs from operation.
+- name: calc_empirical_testing_exposure
+  module: robotics/assurance.py
+  area: Agents and decisions
+  kind: published model
+  equation: T = -ln(1 - C) / lambda_target. lambda_target = target event rate (events per hour); C = one-sided confidence;
+    T in hours of failure-free exposure.
+  source: 'NIST/SEMATECH e-Handbook of Statistical Methods, Sec. 8.3.1.1 ''Exponential life distribution (or HPP
+    model) tests''. https://www.itl.nist.gov/div898/handbook/apr/section3/apr311.htm . The docstring''s own sources:
+    Littlewood and Wright (1997), opened at https://openaccess.city.ac.uk/id/eprint/1614/ ; Kalbfleisch and Prentice
+    (2002), not opened.'
+  url: https://www.itl.nist.gov/div898/handbook/apr/section3/apr311.htm
+  locator: 'NIST 8.3.1.1, Test Length Guide Table, row r = 0: factors .693, .916, 1.39, 1.61, 2.30, 3.00 at 50,
+    60, 75, 80, 90, 95 percent, to be multiplied by the MTBF objective'
+  source_opened: true
+  holds_when: Events arrive as a homogeneous Poisson process and every event during the test is observed.
+  fails_when: Hazard that changes with time, software changed during the campaign (Littlewood and Wright's subject),
+    exposure measured in miles or demands (a rate per mile raises DimensionalityError; plain floats are read as
+    per hour).
+- name: calc_zero_failure_rate_upper_bound
+  module: robotics/assurance.py
+  area: Agents and decisions
+  kind: published model
+  equation: upper = -ln(1 - C) / n. n failure-free trials; result is a Poisson mean events per trial (about 3/n
+    at C = 0.95).
+  source: NIST/SEMATECH e-Handbook of Statistical Methods, Section 8.4.5.1
+  url: https://www.itl.nist.gov/div898/handbook/apr/section4/apr451.htm
+  locator: Confidence Interval Equation and Zero Fails Case. Take the reciprocal of the lower MTBF bound T/(-ln alpha)
+    with exposure T = n in trial units to obtain the upper rate -ln(alpha)/n.
+  source_opened: true
+  holds_when: Rare events and n large enough that ln(1-p) ~ -p.
+  fails_when: 'Small n: the value exceeds 1 at n <= 2 (2.996 at n = 1), which the docstring states. It is slightly
+    larger than the exact bound, so it is conservative.'
+- name: calc_zero_failure_sample_size
+  module: robotics/assurance.py
+  area: Agents and decisions
+  kind: published model
+  equation: n = ceil( ln(1 - C) / ln(p_L) ). p_L = target lower limit on success probability; C = one-sided confidence.
+  source: 'Littlewood, B. and Wright, D., ''Some Conservative Stopping Rules for the Operational Testing of Safety-Critical
+    Software'', IEEE Trans. Software Engineering 23(11), 673-683, 1997. https://doi.org/10.1109/32.637384 . Opened
+    copy: https://openaccess.city.ac.uk/id/eprint/1614/ . Underlying result: Clopper and Pearson (1934), k = n case.'
+  url: https://doi.org/10.1109/32.637384
+  locator: 'Introduction: ''In the classical frequentist statistical framework ... In fact 4603 perfectly executed
+    demands gives a 99% bound'' on a 1e-3 probability of failure on demand'
+  source_opened: true
+  holds_when: Independent, identically distributed trials, all successful.
+  fails_when: Any failure during the campaign, or restarting after a fix (the subject of the cited paper).
+- name: calc_beta_binomial_pmf
+  module: coordination.py
+  area: Agents and decisions
+  kind: law or definition
+  equation: P(X=k) = C(n,k) B(k+a, n-k+b) / B(a,b), with a = mu(1/rho - 1), b = (1-mu)(1/rho - 1). n trials; mu
+    = marginal success probability; rho = pairwise (intraclass) correlation.
+  source: R-INLA, Beta-binomial likelihood
+  url: https://inla.r-inla-download.org/r-inla.org/doc/likelihood/betabinomial.pdf#page=1
+  locator: Page 1, Parametrisation and Link-function. The shared beta propensity gives the beta-binomial mass and pairwise
+    correlation rho = 1/(alpha+beta+1). Gelman et al. (2013), Bayesian Data Analysis, 3rd ed., Appendix A, Table A.2, pp.
+    580 and 581, gives the mass function. http://www.stat.columbia.edu/~gelman/book/BDA3.pdf
+  source_opened: true
+  holds_when: One shared propensity per panel drawn from a beta law, voters conditionally independent given it.
+  fails_when: Other dependence structures (for example two clusters of voters), rho = 0 or 1 (rejected), fitted
+    rho with large uncertainty.
+- name: calc_dense_biases
+  module: neural.py
+  area: Agents and decisions
+  kind: law or definition
+  equation: 'b_l = n_l: one bias per output unit of layer l.'
+  source: Goodfellow, I., Bengio, Y. and Courville, A., Deep Learning, MIT Press, 2016, Sec. 6.3.3. https://www.deeplearningbook.org/contents/mlp.html
+  url: https://www.deeplearningbook.org/contents/mlp.html
+  locator: 'Sec. 6.3.3 ''Other Hidden Units'', pp. 191-192: ''Consider a neural network layer with n inputs and
+    p outputs, h = g(W^T x + b)'' ... ''W contains np parameters'' (b is the bias vector of the p outputs; the count
+    p is implied, not printed)'
+  source_opened: true
+  holds_when: Every dense layer has a bias.
+  fails_when: Bias-free layers (common before normalization layers).
+- name: calc_dense_params
+  module: neural.py
+  area: Agents and decisions
+  kind: law or definition
+  equation: P = sum_l (n_(l-1) + 1) * n_l. n_l = width of layer l.
+  source: Goodfellow, I., Bengio, Y. and Courville, A., Deep Learning, MIT Press, 2016, Sec. 6.3.3. https://www.deeplearningbook.org/contents/mlp.html
+  url: https://www.deeplearningbook.org/contents/mlp.html
+  locator: 'Sec. 6.3.3 ''Other Hidden Units'', pp. 191-192: ''Consider a neural network layer with n inputs and
+    p outputs, h = g(W^T x + b)'' ... ''W contains np parameters'''
+  source_opened: true
+  holds_when: Fully connected layers with biases.
+  fails_when: Convolutions, weight sharing, normalization parameters. Zero or negative widths are not rejected ([3,-4,2]
+    returns -22) although the docstring says positive.
+- name: calc_dense_weights
+  module: neural.py
+  area: Agents and decisions
+  kind: law or definition
+  equation: 'W_l = n_(l-1) * n_l: entries of the weight matrix of layer l.'
+  source: Goodfellow, I., Bengio, Y. and Courville, A., Deep Learning, MIT Press, 2016, Sec. 6.3.3. https://www.deeplearningbook.org/contents/mlp.html
+  url: https://www.deeplearningbook.org/contents/mlp.html
+  locator: 'Sec. 6.3.3 ''Other Hidden Units'', pp. 191-192: ''Consider a neural network layer with n inputs and
+    p outputs, h = g(W^T x + b)'' ... ''W contains np parameters'''
+  source_opened: true
+  holds_when: Every input connects to every output.
+  fails_when: Sparse, shared or convolutional weights.
+- name: calc_training_state
+  module: neural.py
+  area: Agents and decisions
+  kind: derived from published parts
+  equation: M_weights = M_gradients = P*b; M_optimizer = P*o. P parameters; b bytes per value; o optimizer bytes
+    per parameter (caller supplies).
+  source: 'Accounting identity; the published part is what an optimizer stores. Kingma, D. P. and Ba, J., ''Adam:
+    A Method for Stochastic Optimization'', arXiv:1412.6980. https://arxiv.org/abs/1412.6980'
+  url: https://arxiv.org/abs/1412.6980
+  locator: 'Algorithm 1: m_t (first moment) and v_t (second raw moment) are each kept per parameter, so o = 2b for
+    Adam'
+  source_opened: true
+  holds_when: One precision for weights and gradients; optimizer state proportional to parameter count.
+  fails_when: Activation memory (often the larger term), mixed precision with FP32 master weights, optimizers with
+    factored state. Negative counts are not rejected.
+- name: calc_binary_mean_se_bound
+  module: policy_gradient.py
+  area: Agents and decisions
+  kind: derived from published parts
+  equation: SE <= 1 / (2 sqrt(n)). n = number of independent Bernoulli samples.
+  source: 'Binomial standard deviation sqrt(npq): OpenStax, Introductory Statistics 2e, Sec. 7.3. https://openstax.org/books/introductory-statistics-2e/pages/7-3-using-the-central-limit-theorem
+    . The bound p(1-p) <= 1/4 is elementary calculus.'
+  url: https://openstax.org/books/introductory-statistics-2e/pages/7-3-using-the-central-limit-theorem
+  locator: 'Sec. 7.3, historical note on the normal approximation to the binomial: mean np, standard deviation sqrt(npq)'
+  source_opened: true
+  holds_when: Independent, identically distributed pass/fail samples.
+  fails_when: Correlated samples (several rollouts of one task), and it is a standard error, not a confidence interval.
+- name: calc_continuation_fork_tokens
+  module: policy_gradient.py
+  area: Agents and decisions
+  kind: our modeling choice
+  equation: total = H*T + m*T*sum_k (H - k); with every interior boundary, total = H*T*(1 + m(H-1)/2). H turns,
+    T tokens per turn, m branches per boundary, k fork boundaries.
+  source: No published source. Arithmetic series (OpenStax College Algebra 2e, Sec. 9.4) for the closed form.
+  url: ''
+  locator: n/a
+  source_opened: false
+  holds_when: Each fork regenerates every remaining turn and all turns cost the same.
+  fails_when: Early termination, shared suffixes, input (prefill) tokens, caching.
+- name: calc_group_relative_coefficients
+  module: policy_gradient.py
+  area: Agents and decisions
+  kind: published model
+  equation: A_i = (r_i - mean(r)) / (std(r) + stabilizer). r = rewards of one group of G rollouts; std uses divisor
+    G unless bessel=True.
+  source: 'Shao, Z. et al., ''DeepSeekMath: Pushing the Limits of Mathematical Reasoning in Open Language Models'',
+    arXiv:2402.03300 (2024). https://arxiv.org/abs/2402.03300'
+  url: https://arxiv.org/abs/2402.03300
+  locator: 'Sec. 4.1.2 ''Outcome Supervision RL with GRPO'': rewards ''are normalized by subtracting the group average
+    and dividing by the group standard deviation'', A_hat_{i,t} = (r_i - mean(r)) / std(r)'
+  source_opened: true
+  holds_when: All rewards in the group share one scale and are not all equal.
+  fails_when: Tied rewards with stabilizer 0 (raises ZeroDivisionError, documented); comparing numbers with an implementation
+    that uses the other std convention.
+- name: calc_ratio_clip_room
+  module: policy_gradient.py
+  area: Agents and decisions
+  kind: derived from published parts
+  equation: ceiling = (1 + eps)*p; rise = eps*p. p = old token probability; eps = clip range.
+  source: Schulman, J. et al., 'Proximal Policy Optimization Algorithms', arXiv:1707.06347 (2017). https://arxiv.org/abs/1707.06347
+  url: https://arxiv.org/abs/1707.06347
+  locator: 'Sec. 3 ''Clipped Surrogate Objective'', Eq. (7): L^CLIP = E_t[min(r_t A_t, clip(r_t, 1-eps, 1+eps) A_t)],
+    ''say, eps = 0.2''; clipping ''removes the incentive for moving r_t outside of the interval'''
+  source_opened: true
+  holds_when: As an illustration of how little absolute room a ratio clip leaves a rare token.
+  fails_when: 'As a bound on the actual update: the paper says clipping removes an incentive, not that it constrains
+    the step (the docstring says the same). The ceiling can exceed 1 (0.9, 0.2 returns 1.08) and p > 1 is not rejected.'
+- name: calc_blend_reserve_use
+  module: robotics/stopping.py
+  area: Agents and decisions
+  kind: our modeling choice
+  equation: use = max_i [ x(u_i) + d_S(v(u_i)) ] - d_S(v0), u_i = min(i*tick/T, 1); v(u) = v0 - a T A1(u), x(u)
+    = v0 T u - a T^2 A2(u); A1 = u^6 - 3u^5 + 2.5u^4, A2 = u^7/7 - u^6/2 + u^5/2. Result in mm.
+  source: 'No published source. Parts: quintic smoothstep 6t^5 - 15t^4 + 10t^3 (Perlin, K., ''Improving Noise'',
+    SIGGRAPH 2002, https://mrl.cs.nyu.edu/~perlin/paper445.pdf , Sec. 3) and the jerk-limited stop of calc_scurve_stop_distance.'
+  url: https://mrl.cs.nyu.edu/~perlin/paper445.pdf
+  locator: Perlin Sec. 3 'Modifications' for the polynomial only; the reserve-use construction is the package's
+    own
+  source_opened: true
+  holds_when: The blend is sampled only at permission ticks and the backup stop starts from zero acceleration.
+  fails_when: Between-tick maxima and a backup stop entered while already braking, both of which the docstring lists
+    as excluded.
+- name: calc_braking_time
+  module: robotics/stopping.py
+  area: Agents and decisions
+  kind: law or definition
+  equation: t_brake = v / a. v speed (m/s); a constant deceleration (m/s^2).
+  source: OpenStax, University Physics Volume 1 (2016), Sec. 3.4 'Motion with Constant Acceleration'. https://openstax.org/books/university-physics-volume-1/pages/3-4-motion-with-constant-acceleration
+  url: https://openstax.org/books/university-physics-volume-1/pages/3-4-motion-with-constant-acceleration
+  locator: 'Sec. 3.4, Eq. 3.12: v = v0 + a t'
+  source_opened: true
+  holds_when: Constant deceleration.
+  fails_when: Jerk-limited or speed-dependent braking.
+- name: calc_c2_stop_suffix
+  module: robotics/stopping.py
+  area: Agents and decisions
+  kind: our modeling choice
+  equation: q(u) = q_c + v T (u - u^3 + u^4/2), u = t/T; T = 1.5 v/a; d = 0.75 v^2/a; j_peak = 6 v/T^2 = (8/3) a^2/v.
+    v cruise speed, a peak deceleration.
+  source: No published source states this stop. It is the lowest-order polynomial meeting v(0)=v, a(0)=0, v(T)=0,
+    a(T)=0; its velocity is the cubic smoothstep v(1 - 3u^2 + 2u^3). Polynomial trajectories are treated in Biagiotti
+    and Melchiorri (2008), ch. 2 (not opened).
+  url: ''
+  locator: n/a
+  source_opened: false
+  holds_when: A smooth stop is wanted and the peak deceleration, not jerk, is the binding limit.
+  fails_when: 'A jerk limit is given: the S-curve with the same a and j_peak stops in 0.6875 v^2/a (0.5156 m against
+    0.5625 m in the check), as the docstring says. v = 0 is rejected.'
+- name: calc_latch_contact_stopping_profile
+  module: robotics/stopping.py
+  area: Agents and decisions
+  kind: derived from published parts
+  equation: df/dt = k v; f_onset = f_trip + k v t_resp; x_rem = (f_limit - f_onset)/k; a_need = v^2/(2 x_rem); t_stop
+    = v/a_need. k stiffness (N/m), v approach speed, t_resp response time.
+  source: 'Hooke''s law: OpenStax, University Physics Volume 1, Sec. 7.1 ''Work'' (https://openstax.org/books/university-physics-volume-1/pages/7-1-work),
+    and constant-deceleration kinematics, same book Sec. 3.4, Eq. 3.14. The combination is the package''s model.'
+  url: https://openstax.org/books/university-physics-volume-1/pages/7-1-work
+  locator: 'Sec. 7.1: spring force ''satisfies Hooke''s law F = -k dx'' (stated inline, no equation number); Sec.
+    3.4 Eq. 3.14'
+  source_opened: true
+  holds_when: Linear contact stiffness, constant approach speed until the brake acts, constant deceleration after.
+  fails_when: Stiffening contacts, damping, jerk-limited braking (which needs more room than v^2/(2a)).
+- name: calc_max_permitted_velocity
+  module: robotics/stopping.py
+  area: Agents and decisions
+  kind: derived from published parts
+  equation: v_max = sqrt((a tau)^2 + 2 a D_eff) - a tau, D_eff = d_clear - margins; 0 if D_eff <= 0. tau delay (s),
+    a deceleration (m/s^2).
+  source: OpenStax, University Physics Volume 1 (2016), Sec. 3.4 'Motion with Constant Acceleration'. https://openstax.org/books/university-physics-volume-1/pages/3-4-motion-with-constant-acceleration
+  url: https://openstax.org/books/university-physics-volume-1/pages/3-4-motion-with-constant-acceleration
+  locator: Sec. 3.4, Eq. 3.14 and Example 3.10 (reaction distance added to braking distance); the positive root
+    is algebra
+  source_opened: true
+  holds_when: Static obstacle, constant delay and deceleration.
+  fails_when: Jerk-limited braking, an approaching obstacle. tau = 0 is rejected although the formula is valid there
+    (it reduces to sqrt(2 a D)).
+- name: calc_safe_stopping_distance
+  module: robotics/stopping.py
+  area: Agents and decisions
+  kind: derived from published parts
+  equation: d_stop = v tau + v^2/(2a) + delta_loc + delta_margin. v speed, tau delay, a deceleration, margins in
+    length units.
+  source: OpenStax, University Physics Volume 1 (2016), Sec. 3.4 'Motion with Constant Acceleration'. https://openstax.org/books/university-physics-volume-1/pages/3-4-motion-with-constant-acceleration
+  url: https://openstax.org/books/university-physics-volume-1/pages/3-4-motion-with-constant-acceleration
+  locator: 'Sec. 3.4, Eq. 3.14 (v^2 = v0^2 + 2a(x - x0)) and Example 3.10 ''How Far Does a Car Go?'', part (c):
+    15.0 m reaction travel added to 64.3 m and 90.0 m braking distances'
+  source_opened: true
+  holds_when: Level surface, constant delay, constant deceleration, static obstacle.
+  fails_when: Brake force that builds over time, wet or sloped floors, moving obstacles. tau = 0 is rejected.
+- name: calc_scurve_max_permitted_velocity
+  module: robotics/stopping.py
+  area: Agents and decisions
+  kind: derived from published parts
+  equation: largest v with v tau + d_S(v) + v_h (tau + T_S(v)) <= d_clear - margins, found by bisection. d_S, T_S
+    = S-curve stop distance and time; v_h = obstacle approach speed.
+  source: Zöllner (2025), A New Perspective on Double-S Curve Motions of Higher Order and Optimal Motion Planning
+  url: https://arxiv.org/pdf/2511.12615v3
+  locator: Section 3.2, Eqs. (7), (11), (12), (15) and (23). Use the deceleration half for stop time and distance. MLSysIM
+    chooses the clearance inequality and bisection method. Biagiotti and Melchiorri (2008), Section 3.4, not opened.
+  source_opened: true
+  holds_when: Obstacle closes at constant speed; S-curve stop from zero-acceleration cruise.
+  fails_when: 'Accelerating obstacles. A return of 0 is ambiguous: it also means that no speed fits (documented).'
+- name: calc_scurve_rest_to_rest_time
+  module: robotics/stopping.py
+  area: Agents and decisions
+  kind: published model
+  equation: 'With t_j = a/j: plateau case D = a x (x + t_j), T = 2(x + t_j), v_peak = a x; no plateau (D < 2 a^3/j^2):
+    D = 2 j tau^3, T = 4 tau, v_peak = j tau^2. D distance, a acceleration limit, j jerk limit.'
+  source: Zöllner (2025), A New Perspective on Double-S Curve Motions of Higher Order and Optimal Motion Planning
+  url: https://arxiv.org/pdf/2511.12615v3
+  locator: Section 3.2, Eqs. (7), (11), (12), (15), (24) and (25). The four-phase and six-phase profiles meet when the
+    acceleration plateau has zero duration. Biagiotti and Melchiorri (2008), Section 3.4, not opened.
+  source_opened: true
+  holds_when: Symmetric move with no speed limit reached.
+  fails_when: A velocity ceiling (then a cruise phase appears), asymmetric limits.
+- name: calc_scurve_stop_distance
+  module: robotics/stopping.py
+  area: Agents and decisions
+  kind: derived from published parts
+  equation: 'if v >= a^2/j: d = v^2/(2a) + v a/(2j); else d = v sqrt(v/j). v entry speed, a deceleration limit,
+    j jerk limit; d = v T/2.'
+  source: Zöllner (2025), A New Perspective on Double-S Curve Motions of Higher Order and Optimal Motion Planning
+  url: https://arxiv.org/pdf/2511.12615v3
+  locator: Section 3.2, Eqs. (7), (11), (12), (15), (23) and (24). Braking covers half the symmetric displacement at mean
+    speed v/2. The six-phase case uses t1 = a/j and t2 = v/a. The four-phase case uses t1 = sqrt(v/j). Biagiotti and Melchiorri
+    (2008), Section 3.4, not opened.
+  source_opened: true
+  holds_when: Stop entered from cruise with zero acceleration and ending with zero acceleration.
+  fails_when: Stop entered while already accelerating or braking; actuator lag.
+- name: calc_scurve_stop_time
+  module: robotics/stopping.py
+  area: Agents and decisions
+  kind: derived from published parts
+  equation: 'if v >= a^2/j: T = v/a + a/j; else T = 2 sqrt(v/j). Result in ms.'
+  source: Zöllner (2025), A New Perspective on Double-S Curve Motions of Higher Order and Optimal Motion Planning
+  url: https://arxiv.org/pdf/2511.12615v3
+  locator: Section 3.2, Eqs. (7), (12) and (15). The deceleration half takes v/a + a/j in the six-phase case and 2 sqrt(v/j)
+    in the four-phase case. MLSysIM converts elapsed time to milliseconds. Biagiotti and Melchiorri (2008), Section 3.4,
+    not opened.
+  source_opened: true
+  holds_when: Same as calc_scurve_stop_distance.
+  fails_when: Same as calc_scurve_stop_distance.
+- name: calc_smoothstep_braking_blend
+  module: robotics/stopping.py
+  area: Agents and decisions
+  kind: our modeling choice
+  equation: a(t) = -a_b alpha(t/T), alpha(s) = 10 s^3 - 15 s^4 + 6 s^5; v_exit = v0 - a_b T/2; d = v0 T - a_b T^2/7.
+  source: Perlin, K., 'Improving Noise', ACM SIGGRAPH 2002. https://mrl.cs.nyu.edu/~perlin/paper445.pdf (the quintic
+    only). Using it to ramp a braking command is the package's choice.
+  url: https://mrl.cs.nyu.edu/~perlin/paper445.pdf
+  locator: 'Sec. 3 ''Modifications'': ''6t^5 - 15t^4 + 10t^3, which has zero first and second derivatives at both
+    t=0 and t=1'''
+  source_opened: true
+  holds_when: The blend window ends before the robot would reverse.
+  fails_when: 'Long windows: v=1 m/s, a=3 m/s^2, T=1 s returns exit speed -0.5 m/s (reversal), which the docstring
+    warns about but the function does not reject.'
+- name: calc_stopping_crossover_speed
+  module: robotics/stopping.py
+  area: Agents and decisions
+  kind: derived from published parts
+  equation: 'v* = 2 a tau: the speed where delay travel v tau equals braking travel v^2/(2a).'
+  source: OpenStax, University Physics Volume 1 (2016), Sec. 3.4 'Motion with Constant Acceleration'. https://openstax.org/books/university-physics-volume-1/pages/3-4-motion-with-constant-acceleration
+  url: https://openstax.org/books/university-physics-volume-1/pages/3-4-motion-with-constant-acceleration
+  locator: Sec. 3.4, Eq. 3.14 and Example 3.10; the crossover is one line of algebra
+  source_opened: true
+  holds_when: Constant delay and deceleration.
+  fails_when: Jerk-limited stops (the delay term gains a/(2j)).
+- name: calc_travel_between_speeds
+  module: robotics/stopping.py
+  area: Agents and decisions
+  kind: law or definition
+  equation: x = (v_start + v_end)/2 * t.
+  source: OpenStax, University Physics Volume 1 (2016), Sec. 3.4 'Motion with Constant Acceleration'. https://openstax.org/books/university-physics-volume-1/pages/3-4-motion-with-constant-acceleration
+  url: https://openstax.org/books/university-physics-volume-1/pages/3-4-motion-with-constant-acceleration
+  locator: Sec. 3.4, Eq. 3.10 (x = x0 + v_bar t) with Eq. 3.11 (v_bar = (v0 + v)/2)
+  source_opened: true
+  holds_when: Speed changes linearly between the two readings.
+  fails_when: Any other speed history between the readings.
+- name: calc_traction_deceleration_limit
+  module: drivetrain.py
+  area: Robotics
+  kind: derived from published parts
+  equation: a_traction = mu * g * phi [m/s^2]; mu = tire-floor friction coefficient (dimensionless), g = 9.80665
+    m/s^2, phi = share of weight on braked wheels (0..1]
+  source: OpenStax, University Physics Volume 1 (2016), Sec. 6.2 Friction. https://openstax.org/books/university-physics-volume-1/pages/6-2-friction
+  url: https://openstax.org/books/university-physics-volume-1/pages/6-2-friction
+  locator: Eq. 6.1 (f_s <= mu_s N) and Eq. 6.2 (f_k = mu_k N); the division by mass and the load share phi are the
+    package's step
+  source_opened: true
+  holds_when: rigid wheels on a level floor with a fixed share of weight on the braked wheels; static friction not
+    exceeded
+  fails_when: weight shifts forward under braking (changes phi), slopes, wet or contaminated floors, wheel lock
+    and slip-dependent friction
+- name: calc_required_friction
+  module: drivetrain.py
+  area: Robotics
+  kind: derived from published parts
+  equation: mu_required = a / (g * phi) [dimensionless]; a = requested deceleration [m/s^2]
+  source: OpenStax, University Physics Volume 1 (2016), Sec. 6.2 Friction. https://openstax.org/books/university-physics-volume-1/pages/6-2-friction
+  url: https://openstax.org/books/university-physics-volume-1/pages/6-2-friction
+  locator: Eq. 6.1, solved for mu
+  source_opened: true
+  holds_when: same as calc_traction_deceleration_limit
+  fails_when: same as calc_traction_deceleration_limit; says nothing about the friction actually available
+- name: calc_tipover_deceleration_limit
+  module: drivetrain.py
+  area: Robotics
+  kind: derived from published parts
+  equation: a_tip = g * d / h [m/s^2]; h = center-of-gravity height [m], d = horizontal distance from center of
+    gravity to the leading support line [m]
+  source: OpenStax, University Physics Volume 1 (2016), Sec. 12.2 Examples of Static Equilibrium. https://openstax.org/books/university-physics-volume-1/pages/12-2-examples-of-static-equilibrium
+  url: https://openstax.org/books/university-physics-volume-1/pages/12-2-examples-of-static-equilibrium
+  locator: Sec. 12.2 sums torques about a pivot (Example 12.3); it has no tipping example. The formula is the package's
+    moment balance m*a*h = m*g*d about the leading support line
+  source_opened: true
+  holds_when: rigid body, level floor, fixed center of gravity, steady deceleration
+  fails_when: suspension or tire compliance, moving payload or arm, slopes, transient pitch (a short pulse above
+    a_tip need not tip the machine; a long one below it can if the load shifts)
+- name: calc_max_cg_height_ratio
+  module: drivetrain.py
+  area: Robotics
+  kind: derived from published parts
+  equation: (h/d)_max = g / a [dimensionless]
+  source: OpenStax, University Physics Volume 1 (2016), Sec. 12.2 Examples of Static Equilibrium. https://openstax.org/books/university-physics-volume-1/pages/12-2-examples-of-static-equilibrium
+  url: https://openstax.org/books/university-physics-volume-1/pages/12-2-examples-of-static-equilibrium
+  locator: same moment balance as calc_tipover_deceleration_limit, solved for h/d
+  source_opened: true
+  holds_when: same as calc_tipover_deceleration_limit
+  fails_when: same as calc_tipover_deceleration_limit
+- name: calc_drive_torque_deceleration_limit
+  module: drivetrain.py
+  area: Robotics
+  kind: derived from published parts
+  equation: F = n * tau / r [N]; m_eff = m + m_rot [kg], m_rot = sum(J_reflected / r^2); a_max = F / m_eff [m/s^2];
+    tau = torque per braked wheel [N m], r = wheel radius [m], n = braked wheels
+  source: 'Lynch, K. M. and Park, F. C., Modern Robotics: Mechanics, Planning, and Control, Cambridge University
+    Press, 2017 (May 2017 preprint). https://hades.mech.northwestern.edu/images/7/7f/MR.pdf'
+  url: https://hades.mech.northwestern.edu/images/7/7f/MR.pdf
+  locator: Sec. 8.9.2 'Apparent Inertia' (unnumbered equation K = 1/2 (G^2 I_rotor) theta_dot^2, preprint p. 310-311)
+    for the reflected inertia; F = tau/r and F = m a are elementary
+  source_opened: true
+  holds_when: equal torque at every braked wheel, rolling without slip, torque value already net of gearing and
+    efficiency
+  fails_when: tire slip (then traction binds), speed-dependent torque limits, drag and rolling resistance (which
+    help braking)
+- name: calc_drive_voltage_headroom
+  module: drivetrain.py
+  area: Robotics
+  kind: published model
+  equation: omega = v / r; e = K_e * omega [V]; V_drive = e + I*R [V]; V_brake = e - I*R [V]; headroom = V_bus -
+    e [V]; K_e = line-to-line back-EMF constant, R = line-to-line resistance [ohm], I = current [A]
+  source: 'Lynch, K. M. and Park, F. C., Modern Robotics: Mechanics, Planning, and Control, Cambridge University
+    Press, 2017 (May 2017 preprint). https://hades.mech.northwestern.edu/images/7/7f/MR.pdf'
+  url: https://hades.mech.northwestern.edu/images/7/7f/MR.pdf
+  locator: 'Sec. 8.9.1 ''DC Motors and Gearing'', Eq. (8.102): V = k_t*w + I*R + L dI/dt, with the L term dropped
+    at constant current'
+  source_opened: true
+  holds_when: direct drive, two phases conducting (six-step) or a brushed DC machine, steady current, constant winding
+    resistance
+  fails_when: sinusoidal (FOC) drives where the line-to-line drop is (sqrt(3)/2)*R*I as in calc_voltage_limited_speed
+    (the two functions use different conventions), current transients (L dI/dt), hot windings, inverter drops
+- name: calc_braking_limits
+  module: drivetrain.py
+  area: Robotics
+  kind: our modeling choice
+  equation: a_admissible = min(a_traction, a_torque, a_tip); passes = (a_tip was supplied) and (a_requested <= every
+    ceiling)
+  source: 'none (no published source states this; see kind); parts: calc_traction_deceleration_limit (OpenStax Sec.
+    6.2), calc_drive_torque_deceleration_limit (Lynch and Park Sec. 8.9.2), calc_tipover_deceleration_limit (moment
+    balance)'
+  url: ''
+  locator: n/a
+  source_opened: false
+  holds_when: the three ceilings are independent and each of its own assumptions holds
+  fails_when: 'coupled effects: braking shifts load onto the leading wheels, which changes traction and tip-over
+    together; voltage limits are checked elsewhere'
+- name: calc_copper_resistance_factor
+  module: motors.py
+  area: Robotics
+  kind: law or definition
+  equation: R(T)/R(T0) = 1 + alpha * (T - T0) [dimensionless]; alpha = temperature coefficient of resistance [1/K]
+  source: OpenStax, University Physics Volume 2 (2016), Sec. 9.3 Resistivity and Resistance. https://openstax.org/books/university-physics-volume-2/pages/9-3-resistivity-and-resistance
+  url: https://openstax.org/books/university-physics-volume-2/pages/9-3-resistivity-and-resistance
+  locator: 'Eq. 9.10: R = R0 (1 + alpha * DeltaT); Table 9.1 gives alpha = 0.0039 per degC for copper'
+  source_opened: true
+  holds_when: moderate temperature spans around the reference temperature (roughly within 100 K for copper)
+  fails_when: large temperature spans, alloys with nonlinear resistivity, AC skin and proximity effects at PWM frequency
+- name: calc_first_order_time_to_temperature
+  module: motors.py
+  area: Robotics
+  kind: derived from published parts
+  equation: t = tau * ln((T_inf - T_0)/(T_inf - T_target)) [s]; tau = thermal time constant [s]; T_inf = equilibrium
+    temperature
+  source: OpenStax, College Algebra with Corequisite Support 2e
+  url: https://openstax.org/books/college-algebra-corequisite-support-2e/pages/6-7-exponential-and-logarithmic-models
+  locator: Section 6.7, Using Newton’s Law of Cooling, Example 5, final solution. Use ambient temperature as the asymptote
+    and k = -1/tau to invert the exponential response.
+  source_opened: true
+  holds_when: single lumped thermal mass, constant heating and cooling conditions, small Biot number
+  fails_when: multi-node winding/housing models, losses that rise with temperature (copper loss grows with R(T)),
+    changing airflow or duty
+- name: calc_voltage_limited_speed
+  module: motors.py
+  area: Robotics
+  kind: derived from published parts
+  equation: K_e,LL = V / omega_0 [V s/rad]; omega = (V - (sqrt(3)/2) * R_TT * tau / K_t) / K_e,LL; R_TT = terminal
+    (line-to-line) resistance [ohm], K_t = torque per peak phase ampere [N m/A], omega_0 = no-load speed at V
+  source: 'Lynch, K. M. and Park, F. C., Modern Robotics: Mechanics, Planning, and Control, Cambridge University
+    Press, 2017 (May 2017 preprint). https://hades.mech.northwestern.edu/images/7/7f/MR.pdf'
+  url: https://hades.mech.northwestern.edu/images/7/7f/MR.pdf
+  locator: 'Sec. 8.9.1: Eq. (8.102) and the speed-torque line w = V/k_t - (R/k_t^2) tau, no-load speed w0 = V_max/k_t.
+    The sqrt(3)/2 factor (star phase resistance R_TT/2 times sqrt(3) for line-to-line) is the package''s own three-phase
+    conversion'
+  source_opened: true
+  holds_when: sinusoidal commutation, current on the torque axis, K_t defined per peak phase ampere, linear modulation
+    up to a line-to-line peak equal to the DC supply
+  fails_when: six-step drives (use R_TT*I), K_t quoted per RMS ampere or per DC-link ampere (the factor changes),
+    field weakening, inductive drop omega*L*I at speed (ignored, and it reduces the real speed limit), saturation
+- name: calc_contact_force_rate
+  module: motors.py
+  area: Robotics
+  kind: derived from published parts
+  equation: dF/dt = k * v [N/ms]; k = contact stiffness [N/m], v = penetration speed [m/s]
+  source: OpenStax, University Physics Volume 1 (2016), Sec. 8.1 Potential Energy of a System. https://openstax.org/books/university-physics-volume-1/pages/8-1-potential-energy-of-a-system
+  url: https://openstax.org/books/university-physics-volume-1/pages/8-1-potential-energy-of-a-system
+  locator: Sec. 8.1 names the Hooke's-law spring force (potential energy Eq. 8.7, U = k x^2/2); differentiating
+    F = k x at constant speed is the package's step
+  source_opened: true
+  holds_when: linear elastic contact, constant approach speed
+  fails_when: damping, nonlinear (stiffening) tissue or materials, the speed dropping as force builds
+- name: calc_kinetic_energy
+  module: robotics/actuation.py
+  area: Robotics
+  kind: law or definition
+  equation: E_k = (1/2) m v^2 [J]
+  source: OpenStax, University Physics Volume 1 (2016), Sec. 7.2 Kinetic Energy. https://openstax.org/books/university-physics-volume-1/pages/7-2-kinetic-energy
+  url: https://openstax.org/books/university-physics-volume-1/pages/7-2-kinetic-energy
+  locator: 'Eq. 7.6: K = (1/2) m v^2'
+  source_opened: true
+  holds_when: translating body, nonrelativistic
+  fails_when: rotating parts (wheels, rotors) carry extra energy not counted here
+- name: calc_reflected_inertia
+  module: robotics/actuation.py
+  area: Robotics
+  kind: published model
+  equation: J_reflected = N^2 * J_rotor [kg m^2]; N = gear ratio (>= 1)
+  source: 'Lynch, K. M. and Park, F. C., Modern Robotics: Mechanics, Planning, and Control, Cambridge University
+    Press, 2017 (May 2017 preprint). https://hades.mech.northwestern.edu/images/7/7f/MR.pdf'
+  url: https://hades.mech.northwestern.edu/images/7/7f/MR.pdf
+  locator: Sec. 8.9.2 'Apparent Inertia', unnumbered equation K = (1/2) I_rotor (G theta_dot)^2 = (1/2) G^2 I_rotor
+    theta_dot^2, preprint pp. 310-311
+  source_opened: true
+  holds_when: rigid, lossless gear train
+  fails_when: compliant or backlash-prone gears at high frequency; gearbox own inertia not included
+- name: calc_seam_acceleration_torque_jump
+  module: robotics/actuation.py
+  area: Robotics
+  kind: derived from published parts
+  equation: tau_jump = N^2 * J_rotor * delta_alpha [N m]; delta_alpha = step in joint angular acceleration [rad/s^2]
+  source: 'OpenStax, University Physics Volume 1 (2016), Sec. 10.7 Newton''s Second Law for Rotation. https://openstax.org/books/university-physics-volume-1/pages/10-7-newtons-second-law-for-rotation
+    ; Lynch, K. M. and Park, F. C., Modern Robotics: Mechanics, Planning, and Control, Cambridge University Press,
+    2017 (May 2017 preprint). https://hades.mech.northwestern.edu/images/7/7f/MR.pdf'
+  url: https://openstax.org/books/university-physics-volume-1/pages/10-7-newtons-second-law-for-rotation
+  locator: OpenStax Eq. 10.25 (sum of torques = I alpha); Lynch and Park Sec. 8.9.2 for N^2 J
+  source_opened: true
+  holds_when: the acceleration command steps instantly and only rotor inertia matters
+  fails_when: link and load inertia (usually comparable or larger), gear compliance, finite current-loop bandwidth
+    that smooths the step
+- name: calc_inverted_pendulum_fall_time
+  module: robotics/actuation.py
+  area: Robotics
+  kind: published model
+  equation: tau_0 = sqrt(L / g) [s]; optional t_fall = tau_0 * acosh(theta_fall / theta_0) [s]; L = pendulum length
+    or center-of-mass height [m]
+  source: Caron, S., 'Biped Stabilization by Linear Feedback of the Variable-Height Inverted Pendulum Model', IEEE
+    ICRA 2020, arXiv:1909.07732. https://arxiv.org/abs/1909.07732
+  url: https://arxiv.org/abs/1909.07732
+  locator: 'Sec. II, sentence after Eq. (3): ''omega_0 = sqrt(g/h) is the natural frequency of the LIP''. The t_fall
+    expression is not in the source'
+  source_opened: true
+  holds_when: point mass on a massless leg, small angles, starting at rest
+  fails_when: large angles, where the linearized equation no longer describes the fall; a body that is pushed, so it does
+    not start at rest; active balancing
+- name: calc_voltage_droop
+  module: robotics/actuation.py
+  area: Robotics
+  kind: law or definition
+  equation: Delta_V = I * R [V]
+  source: OpenStax, University Physics Volume 2 (2016), Sec. 9.4 Ohm's Law. https://openstax.org/books/university-physics-volume-2/pages/9-4-ohms-law
+  url: https://openstax.org/books/university-physics-volume-2/pages/9-4-ohms-law
+  locator: 'Sec. 9.4 ''Ohm''s Law'', Eq. 9.11: V = I R'
+  source_opened: true
+  holds_when: DC or slow current through a lumped resistance
+  fails_when: fast current steps where loop inductance and bus capacitance dominate
+- name: calc_contact_yield_deadline
+  module: robotics/actuation.py
+  area: Robotics
+  kind: derived from published parts
+  equation: t_deadline = F_yield / (k * v) [ms]
+  source: OpenStax, University Physics Volume 1 (2016), Sec. 8.1 Potential Energy of a System. https://openstax.org/books/university-physics-volume-1/pages/8-1-potential-energy-of-a-system
+  url: https://openstax.org/books/university-physics-volume-1/pages/8-1-potential-energy-of-a-system
+  locator: Hooke's-law spring force (Sec. 8.1) with compression x = v t; solved for t by the package
+  source_opened: true
+  holds_when: linear contact stiffness, constant approach speed, force starting at zero
+  fails_when: preloaded contact, stiffening materials, any deceleration before the threshold; excludes braking travel
+    after detection
+- name: calc_inductive_voltage_droop
+  module: robotics/actuation.py
+  area: Robotics
+  kind: law or definition
+  equation: Delta_V = L * dI/dt [V]
+  source: OpenStax, University Physics Volume 2 (2016), Sec. 14.2 Self-Inductance and Inductors. https://openstax.org/books/university-physics-volume-2/pages/14-2-self-inductance-and-inductors
+  url: https://openstax.org/books/university-physics-volume-2/pages/14-2-self-inductance-and-inductors
+  locator: 'Eq. 14.10: emf = -L dI/dt (magnitude used)'
+  source_opened: true
+  holds_when: lumped loop inductance, a single current ramp
+  fails_when: real power-delivery networks with decoupling capacitance and resonances; the book says the same at
+    13_placement.qmd:1036
+- name: calc_alpha_power_gate_delay_stretch
+  module: robotics/actuation.py
+  area: Robotics
+  kind: published model
+  equation: stretch = [V_d / (V_d - V_th)^alpha] / [V_n / (V_n - V_th)^alpha] [dimensionless]; V_n, V_d = nominal
+    and drooped supply [V], V_th = threshold [V] (default 0.42), alpha = velocity-saturation index (default 1.3)
+  source: 'Sakurai, T. (2004). Alpha Power-Law MOS Model (author''s retrospective in ''A JSSC Classic Paper: The Simple
+    Model of CMOS Drain Current''). IEEE Solid-State Circuits Society Newsletter 9(4):4-5, October 2004.'
+  url: https://www.eng.auburn.edu/~agrawvd/COURSE/READING/LOWP/alpha_power_law.pdf
+  locator: Pages 4 and 5, Alpha Power-Law MOS Model, delay display. Divide the delay at the drooped supply by the nominal
+    delay. Sakurai gives a typical exponent near 1.3 and leaves threshold variable. Sakurai and Newton (1990), JSSC not
+    opened. The 0.42 V threshold is an MLSysIM assumption with no published source. CMOS Analog IC Design, Problem 3.5,
+    PDF p. 30, uses -0.42 V for PMOS and 0.4 V for NMOS. https://backend.orbit.dtu.dk/ws/portalfiles/portal/281854306/cmos_analog_ic_design_problems_and_solutions.pdf#page=30
+  source_opened: true
+  holds_when: supply well above threshold, step-like inputs, alpha and V_th fitted to the process
+  fails_when: near-threshold operation, long input slews, paths dominated by wire RC (delay then does not scale
+    this way), temperature inversion; defaults 0.42 V and 1.3 are assumed, not from a process kit
+- name: calc_reduced_mass
+  module: robotics/actuation.py
+  area: Robotics
+  kind: published model
+  equation: mu = (1/m_a + 1/m_b)^-1 [kg]
+  source: 'Kirschner, R. J., Mansfeld, N., Abdolshah, S. and Haddadin, S., ''ISO/TS 15066: How Different Interpretations
+    Affect Risk Assessment'', arXiv:2203.02706 (2022). https://arxiv.org/abs/2203.02706 (reproduces the ISO/TS 15066:2016
+    Annex A model; the ISO document itself is paywalled and was not opened)'
+  url: https://arxiv.org/abs/2203.02706
+  locator: 'Eq. (2): mu = (1/m_r + 1/m_h)^-1, attributed to ISO/TS 15066 [1]'
+  source_opened: true
+  holds_when: two bodies free to move along the line of contact
+  fails_when: a clamped body part (then m_b is effectively infinite); robot effective mass is pose dependent; ISO/TS
+    15066 uses m_R = M/2 + m_L (Kirschner Eq. 3), which this function leaves to the caller
+- name: calc_transient_impact_force
+  module: robotics/actuation.py
+  area: Robotics
+  kind: published model
+  equation: F_peak = v * sqrt(k * m) [N]; m = reduced mass mu (free body part) or the robot effective mass alone
+    (clamped case); k = body-region stiffness [N/m]; v = relative speed [m/s]
+  source: 'Kirschner, R. J., Mansfeld, N., Abdolshah, S. and Haddadin, S., ''ISO/TS 15066: How Different Interpretations
+    Affect Risk Assessment'', arXiv:2203.02706 (2022). https://arxiv.org/abs/2203.02706 (reproduces the ISO/TS 15066:2016
+    Annex A model; the ISO document itself is paywalled and was not opened)'
+  url: https://arxiv.org/abs/2203.02706
+  locator: 'Eq. (1): F_col = v_rel * sqrt(mu * k), with mu from Eq. (2)'
+  source_opened: true
+  holds_when: linear spring contact with no damping, no braking during the contact, speeds and stiffness from the
+    ISO/TS 15066 body model
+  fails_when: the cited paper itself reports that this model underestimated measured contact force by more than
+    100 N for some robots and poses and states that 'equation (2) should not be used to estimate dynamic contact'
+    forces (Kirschner et al., results discussion); also fails with damping, robot controller reaction, sharp geometry
+    (pressure limits bind first)
+- name: calc_transient_contact_speed_limit
+  module: robotics/actuation.py
+  area: Robotics
+  kind: published model
+  equation: v_max = F_max / sqrt(k * m) [m/s]
+  source: 'Kirschner, R. J., Mansfeld, N., Abdolshah, S. and Haddadin, S., ''ISO/TS 15066: How Different Interpretations
+    Affect Risk Assessment'', arXiv:2203.02706 (2022). https://arxiv.org/abs/2203.02706 (reproduces the ISO/TS 15066:2016
+    Annex A model; the ISO document itself is paywalled and was not opened)'
+  url: https://arxiv.org/abs/2203.02706
+  locator: Eq. (1) solved for v_rel; the paper tabulates v_rel,max from it (table with columns m_r, mu, F_max, v_rel,max)
+  source_opened: true
+  holds_when: same as calc_transient_impact_force
+  fails_when: same as calc_transient_impact_force; because the forward model can underestimate force, the speed
+    it returns can be too high
+- name: calc_tripwire_contact_force_accumulation
+  module: robotics/actuation.py
+  area: Robotics
+  kind: derived from published parts
+  equation: F_lat = F_trip + k * v * t_lat [N]
+  source: OpenStax, University Physics Volume 1 (2016), Sec. 8.1 Potential Energy of a System. https://openstax.org/books/university-physics-volume-1/pages/8-1-potential-energy-of-a-system
+  url: https://openstax.org/books/university-physics-volume-1/pages/8-1-potential-energy-of-a-system
+  locator: Hooke's-law spring force with extra compression v * t_lat during the loop delay (package's step)
+  source_opened: true
+  holds_when: linear stiffness and constant speed through the delay
+  fails_when: stiffening contact, drive already decelerating, force at the end of braking (not included)
+- name: calc_quintic_blend_duration
+  module: robotics/actuation.py
+  area: Robotics
+  kind: derived from published parts
+  equation: T >= 1.875 * |delta_tau| / rate_limit [ms]; quintic smoothstep s(u) = 10u^3 - 15u^4 + 6u^5
+  source: 'Lynch, K. M. and Park, F. C., Modern Robotics: Mechanics, Planning, and Control, Cambridge University
+    Press, 2017 (May 2017 preprint). https://hades.mech.northwestern.edu/images/7/7f/MR.pdf'
+  url: https://hades.mech.northwestern.edu/images/7/7f/MR.pdf
+  locator: 'Sec. 9.2.2.1 ''Polynomial Time Scaling'', fifth-order polynomials, Figure 9.4: peak s_dot = 15/(8T)
+    = 1.875/T'
+  source_opened: true
+  holds_when: the command follows the fixed-endpoint quintic exactly
+  fails_when: any other blend shape; actuator tracking lag; note the parameter is named max_allowable_jerk but takes
+    a torque rate [N m/s]
+- name: calc_quasistatic_spill_acceleration
+  module: robotics/actuation.py
+  area: Robotics
+  kind: derived from published parts
+  equation: tan(theta) = a/g; wall rise = R*a/g; a_max = g * h_f / R [m/s^2]; R = inner radius [m], h_f = freeboard
+    [m]
+  source: Bar-Meir, G., Fluid Mechanics, Sec. 4.4.1 'Fluid in a Linearly Accelerated System' (Engineering LibreTexts).
+    https://eng.libretexts.org/Bookshelves/Civil_Engineering/Book:_Fluid_Mechanics_(Bar-Meir)/04:_Fluids_Statics/4.4:_Fluid_in_an_Accelerated_System/4.4.1:_Fluid_in_a_Linearly_Accelerated_System
+  url: https://eng.libretexts.org/Bookshelves/Civil_Engineering/Book:_Fluid_Mechanics_(Bar-Meir)/04:_Fluids_Statics/4.4:_Fluid_in_an_Accelerated_System/4.4.1:_Fluid_in_a_Linearly_Accelerated_System
+  locator: 'Sec. 4.4.1: effective gravity g_eff = a i + g k, tan(beta) = a/g. The wall rise R*tan(theta) and the
+    inversion are geometry added by the package'
+  source_opened: true
+  holds_when: sustained horizontal acceleration long compared with the slosh period, cylindrical cup, bottom stays
+    covered
+  fails_when: short pulses and accelerations near the first slosh frequency, where dynamic amplitude exceeds the
+    static tilt (so this ceiling is not a no-spill guarantee, as the docstring says); tilted cups
+- name: calc_smoothstep_blend_window
+  module: robotics/actuation.py
+  area: Robotics
+  kind: derived from published parts
+  equation: T >= 1.875 * |change| / rate_limit [s]
+  source: 'Lynch, K. M. and Park, F. C., Modern Robotics: Mechanics, Planning, and Control, Cambridge University
+    Press, 2017 (May 2017 preprint). https://hades.mech.northwestern.edu/images/7/7f/MR.pdf'
+  url: https://hades.mech.northwestern.edu/images/7/7f/MR.pdf
+  locator: 'Sec. 9.2.2.1, Figure 9.4: peak s_dot = 15/(8T)'
+  source_opened: true
+  holds_when: same as calc_quintic_blend_duration
+  fails_when: same as calc_quintic_blend_duration
+- name: calc_action_chunk_streaming_amortization
+  module: robotics/control.py
+  area: Robotics
+  kind: our modeling choice
+  equation: t_stream = M / (BW * eta) [ms]; tau_step = t_stream / H; f_waypoint = H / t_stream; M = weight bytes,
+    BW = peak memory bandwidth, eta = sustained fraction (default 0.70), H = chunk horizon
+  source: 'none (no published source states this; see kind); parts: bytes divided by bandwidth (definition); action
+    chunking from Zhao, T. Z., Kumar, V., Levine, S. and Finn, C., ''Learning Fine-Grained Bimanual Manipulation
+    with Low-Cost Hardware'', RSS 2023, arXiv:2304.13705. https://arxiv.org/abs/2304.13705'
+  url: https://arxiv.org/abs/2304.13705
+  locator: Zhao et al. Sec. IV-A describes chunking (k actions per inference); it says nothing about memory bandwidth
+  source_opened: true
+  holds_when: one full pass over the weights per chunk bounds inference time from below (memory-bound decoding)
+  fails_when: compute-bound inference, cached or partially read weights, autoregressive decoders that reread weights
+    per token or per denoising step; eta = 0.70 is an unsourced default
+- name: calc_chunk_renewal_schedule
+  module: robotics/control.py
+  area: Robotics
+  kind: our modeling choice
+  equation: n = T_r / dt; T_open = T_r + t_infer; h_min = ceil(T_open / dt); T_span = H * dt; n_overlap = floor(H
+    / n)
+  source: 'none (no published source states this; see kind); context: Zhao, T. Z., Kumar, V., Levine, S. and Finn,
+    C., ''Learning Fine-Grained Bimanual Manipulation with Low-Cost Hardware'', RSS 2023, arXiv:2304.13705. https://arxiv.org/abs/2304.13705'
+  url: https://arxiv.org/abs/2304.13705
+  locator: 'Sec. IV-A: ''every k steps, the agent receives an observation, generates the next k actions''; with
+    temporal ensembling ''we query the policy at every timestep'''
+  source_opened: true
+  holds_when: periodic renewal aligned to the setpoint grid, inference shorter than the renewal period
+  fails_when: jittered or missed renewals, transport delay, inference longer than a period (the function raises)
+- name: calc_watchdog_lease_bound
+  module: robotics/control.py
+  area: Robotics
+  kind: derived from published parts
+  equation: d_brake = v^2 / (2a) [m]; t_delay_max = (d_clear - d_brake) / v [ms]
+  source: OpenStax, University Physics Volume 1 (2016), Sec. 3.4 Motion with Constant Acceleration. https://openstax.org/books/university-physics-volume-1/pages/3-4-motion-with-constant-acceleration
+  url: https://openstax.org/books/university-physics-volume-1/pages/3-4-motion-with-constant-acceleration
+  locator: Eq. 3.14 (v^2 = v0^2 + 2a(x - x0)) for the braking distance; Eq. 3.10 for constant-speed travel
+  source_opened: true
+  holds_when: constant speed during the delay, then constant deceleration
+  fails_when: jerk-limited brake onset, speed-dependent deceleration, an obstacle that moves toward the robot (use
+    the ISO 13855 form S = K*T + C then)
+- name: calc_phase_lag_total
+  module: robotics/control.py
+  area: Robotics
+  kind: published model
+  equation: tau = T_s/2 + tau_compute + tau_bus; phase = 2*pi*f_c*tau [rad], reported in degrees; f_c,max = phi_allow
+    / (2*pi*tau)
+  source: How, J. and Frazzoli, E., MIT 16.30/31 Feedback Control Systems, Fall 2010, Topic 20 'Digital Control
+    Basics'. https://ocw.mit.edu/courses/16-30-feedback-control-systems-fall-2010/25129dabd19249e15c1df8034335aafa_MIT16_30F10_lec20.pdf
+    (Franklin, Powell and Workman, Digital Control of Dynamic Systems, 3rd ed., 1998, was not opened)
+  url: https://ocw.mit.edu/courses/16-30-feedback-control-systems-fall-2010/25129dabd19249e15c1df8034335aafa_MIT16_30F10_lec20.pdf
+  locator: 'Topic 20, slide 20-4: ''effective delay of sample and hold is Ts/2 on average''; slide 20-8: ''Sample
+    and hold ~ Ts/2 delay ... So the delay is ~ Ts/2 - 3Ts/2'', with phase omega_c*T_s/2'
+  source_opened: true
+  holds_when: crossover well below the sampling rate (the half-sample approximation is a low-frequency one)
+  fails_when: crossover near Nyquist, multirate loops, delays that vary cycle to cycle; it is a phase budget, not
+    a stability proof
+- name: calc_canfd_frame_bits
+  module: robotics/control.py
+  area: Robotics
+  kind: published model
+  equation: bits_nominal = arb (17 base, 36 extended) + 12 (ACK, ACK delimiter, EOF 7, intermission 3) + floor((arb
+    - 2)/4); bits_data = 1 + 4 + 8n + 4 (stuff count) + CRC (17 or 21) + fixed stuff (6 or 7) + 1 (CRC delimiter)
+    + [floor((arb + 5 + 8n - 1)/4) - floor((arb - 2)/4)]; n = padded data bytes
+  source: 'Ikumapayi, O., Olufowobi, H., Daily, J., Hu, T., Cibrario Bertolotti, I. and Bloom, G., ''Work in Progress:
+    Schedulability Analysis of CAN and CAN FD Authentication'' (2024), Sec. IV. https://par.nsf.gov/servlets/purl/10498715
+    (cites ISO 11898-1; ISO 11898-1:2015 itself is paywalled and was not opened; Bosch CAN FD Specification 1.0
+    was not opened) ; Hartwich, F. (Robert Bosch GmbH), ''CAN with Flexible Data-Rate'', Proc. 13th international
+    CAN Conference (iCC), 2012. https://www.can-cia.org/fileadmin/resources/documents/proceedings/2012_hartwich.pdf
+    (read through the Internet Archive copy)'
+  url: https://par.nsf.gov/servlets/purl/10498715
+  locator: 'Ikumapayi et al. Sec. IV, Eqs. (10)-(15): base frame <= 16 bytes C = 33 tau_bit + (35 + 10 z) tau_dbit;
+    base > 16: 33 + (40 + 10 z); extended <= 16: 57 + (34 + 10 z); extended > 16: 57 + (39 + 10 z). Hartwich (frame
+    format and Sec. 5 ''CAN Bit Time Switching''): CRC-17 up to 16 bytes, CRC-21 above, fixed stuff bits, rate switch
+    at the sample points of BRS and CRC delimiter'
+  source_opened: true
+  holds_when: ISO CAN FD frames (with stuff count), same sample point in both phases
+  fails_when: non-ISO (Bosch 1.0) controllers, which have no stuff count and one fewer fixed stuff bit; error frames
+    and retransmissions; transmitter delay effects
+- name: calc_canfd_bus_utilization
+  module: robotics/control.py
+  area: Robotics
+  kind: derived from published parts
+  equation: t_frame = bits_nominal/R_nom + bits_data/R_data; rho = num_axes * frames_per_axis * t_frame / cycle_time
+  source: 'Ikumapayi, O., Olufowobi, H., Daily, J., Hu, T., Cibrario Bertolotti, I. and Bloom, G., ''Work in Progress:
+    Schedulability Analysis of CAN and CAN FD Authentication'' (2024), Sec. IV. https://par.nsf.gov/servlets/purl/10498715
+    (cites ISO 11898-1; ISO 11898-1:2015 itself is paywalled and was not opened; Bosch CAN FD Specification 1.0
+    was not opened)'
+  url: https://par.nsf.gov/servlets/purl/10498715
+  locator: 'Eq. (14): C = (n_b + s_b + n_u) tau_bit + (n_d + s_d + n_f + s_f) tau_dbit; the per-axis frame count
+    and the utilization ratio are the package''s'
+  source_opened: true
+  holds_when: one command and one feedback frame per axis per cycle, no other traffic
+  fails_when: the flag is_schedulable = (rho <= 1) is a necessary condition only; real schedulability needs response-time
+    analysis with blocking and jitter (Davis et al. 2007, not opened in full)
+- name: calc_ethercat_cycle_time
+  module: robotics/control.py
+  area: Robotics
+  kind: our modeling choice
+  equation: t_tx = 8 * (header_bytes + axes * bytes_per_axis) / bit_rate; t_forward = axes * hop_delay; t_total
+    = t_tx + t_forward; rho = t_total / cycle_time
+  source: 'none (no published source states this; see kind); parts: serialization time = bits / bit rate (definition);
+    per-node delay from Beckhoff, ''EtherCAT - the Ethernet Fieldbus'' (https://www.beckhoff.com/en-en/products/i-o/ethercat/)
+    and Beckhoff ET1100 Hardware Data Sheet v2.1, Table 91 ''Forwarding delays'' (https://download.beckhoff.com/download/document/io/ethercat-development-products/ethercat_et1100_datasheet_v2i1.pdf)'
+  url: https://www.beckhoff.com/en-en/products/i-o/ethercat/
+  locator: 'Beckhoff page: ''The frame is delayed only by hardware propagation delay times.'' ET1100 Table 91: MII-to-MII
+    delay through the processing unit 280/305/335 ns (min/avg/max), EBUS-to-EBUS 140/150/160 ns; PHY delays are
+    extra'
+  source_opened: true
+  holds_when: one frame carries all process data (payload within one Ethernet frame), identical nodes, line topology
+    with the frame returning through the same nodes counted in hop_delay
+  fails_when: process data above one Ethernet frame (1500-byte payload; the function does not check), cable propagation
+    (ignored), master stack jitter, distributed-clock sync frames; the return pass through each node adds forwarding
+    delay that a one-way hop_delay misses
+- name: calc_response_time_bound
+  module: robotics/control.py
+  area: Robotics
+  kind: published model
+  equation: R = C + B + I [microseconds]; margin = D - R; C = worst-case execution time, B = blocking, I = interference
+  source: Audsley, N., Burns, A., Richardson, M., Tindell, K. and Wellings, A. J., 'Applying New Scheduling Theory
+    to Static Priority Pre-emptive Scheduling', Software Engineering Journal 8(5):284-292, 1993. https://www.math.unipd.it/~tullio/RTS/2009/ABRTW-1993.pdf
+    (Buttazzo 2011 and Sha, Rajkumar and Lehoczky 1990 were not opened)
+  url: https://www.math.unipd.it/~tullio/RTS/2009/ABRTW-1993.pdf
+  locator: 'Sec. 3, Eq. (1): r_i = C_i + B_i + I_i, with B_i ''found according to the analysis given by Sha et al.'''
+  source_opened: true
+  holds_when: C, B and I are true upper bounds over the same response window, fixed-priority preemptive scheduling
+  fails_when: interference supplied as a guess instead of the fixed-point recurrence I_i = sum(ceil(R_i/T_j) C_j);
+    release jitter; multiprocessor or cache-related preemption delays
+- name: calc_cbf_qp_orthogonal_projection
+  module: robotics/control.py
+  area: Robotics
+  kind: published model
+  equation: u* = u_nom - max(0, (a.u_nom - b)/(a.a)) * a; solves min (1/2)||u - u_nom||^2 subject to a.u <= b
+  source: 'Boyd, S. and Vandenberghe, L., Convex Optimization, Cambridge University Press, 2004. https://web.stanford.edu/~boyd/cvxbook/bv_cvxbook.pdf
+    ; Ames, A. D. et al., ''Control Barrier Functions: Theory and Applications'', European Control Conference 2019,
+    arXiv:1903.11199. https://arxiv.org/abs/1903.11199'
+  url: https://web.stanford.edu/~boyd/cvxbook/bv_cvxbook.pdf
+  locator: 'Boyd and Vandenberghe Sec. 8.1.1, ''Euclidean projection on a polyhedron'', pp. 398-399: projection
+    on a halfspace P_C(x0) = x0 + (b - a^T x0) a / ||a||^2 if a^T x0 > b, else x0. Ames et al. Sec. II-C ''Optimization
+    Based Control'', problem (CBF-QP), which notes that with a single inequality constraint the QP has a closed-form
+    solution'
+  source_opened: true
+  holds_when: one affine constraint, no input limits, Euclidean norm
+  fails_when: several constraints or actuator bounds (needs a QP solver), weighted norms, a = 0 with a violated
+    constraint (the function raises)
+- name: calc_axi_fifo_contention
+  module: robotics/control.py
+  area: Robotics
+  kind: our modeling choice
+  equation: wait_FIFO = (tile + camera + telemetry bytes)/BW + switches * t_switch; wait_bypass = transaction_bytes/BW;
+    total = compute + wait + own_read/BW
+  source: 'none (no published source states this; see kind); parts: service time = bytes / bandwidth; non-preemptive
+    blocking by one in-flight transaction (the same idea as the blocking term in Audsley et al. 1993, Eq. 1)'
+  url: ''
+  locator: n/a
+  source_opened: false
+  holds_when: a single shared memory port, all earlier traffic admitted ahead of the safety read, peak bandwidth
+    sustained
+  fails_when: real AXI interconnects with QoS, interleaving, refresh and arbitration overhead; the docstring says
+    these times are floors and not AXI guarantees
+- name: calc_spatial_information_age_displacement
+  module: robotics/perception.py
+  area: Robotics
+  kind: law or definition
+  equation: dx = v * age [m]
+  source: OpenStax, University Physics Volume 1 (2016), Sec. 3.1 Position, Displacement, and Average Velocity. https://openstax.org/books/university-physics-volume-1/pages/3-1-position-displacement-and-average-velocity
+  url: https://openstax.org/books/university-physics-volume-1/pages/3-1-position-displacement-and-average-velocity
+  locator: 'Eq. 3.3: average velocity = displacement / elapsed time, rearranged (Sec. 3.4 Eq. 3.10 states x = x0
+    + v_avg t directly)'
+  source_opened: true
+  holds_when: speed constant over the age interval
+  fails_when: accelerating robot or moving objects; rotation (angular rate times range adds lateral displacement)
+- name: calc_3dgs_memory_footprint
+  module: robotics/perception.py
+  area: Robotics
+  kind: our modeling choice
+  equation: memory = N_gaussians * bytes_per_gaussian [bytes]; default 56 bytes
+  source: 'none (no published source states this; see kind); parts: per-Gaussian fields from Kerbl, B., Kopanas,
+    G., Leimkuehler, T. and Drettakis, G., ''3D Gaussian Splatting for Real-Time Radiance Field Rendering'', ACM
+    Trans. Graphics 42(4), 2023, arXiv:2308.04079. https://arxiv.org/abs/2308.04079'
+  url: https://arxiv.org/abs/2308.04079
+  locator: 'Paper text: each Gaussian has a 3D position, opacity, anisotropic covariance stored as a 3-vector scale
+    and a quaternion, and spherical-harmonic color coefficients (''all 4 bands of SH'')'
+  source_opened: true
+  holds_when: inference-time storage with the stated packing
+  fails_when: training (gradients and optimizer state multiply this), full spherical harmonics, GPU sort and tile
+    buffers
+- name: calc_tsdf_voxel_grid_budget
+  module: robotics/perception.py
+  area: Robotics
+  kind: our modeling choice
+  equation: N_dense = round(V / dv^3); M_dense = N_dense * B_voxel; N_active = round(N_dense * s); N_blocks = ceil(N_active
+    / B_block); M_sparse = N_blocks * (B_block * B_voxel + B_header); BW_dense = rays * lookups * bytes; BW_sparse
+    = rays * (free + band lookups) * bytes * (1 - cache_hit)
+  source: 'none (no published source states this; see kind); parts: voxel-block layout from Niessner, M., Zollhoefer,
+    M., Izadi, S. and Stamminger, M., ''Real-time 3D Reconstruction at Scale using Voxel Hashing'', ACM Trans. Graphics
+    32(6):169, 2013. https://vcai.mpi-inf.mpg.de/projects/MZ/Papers/SGASIA2013_VH/paper.pdf'
+  url: https://vcai.mpi-inf.mpg.de/projects/MZ/Papers/SGASIA2013_VH/paper.pdf
+  locator: 'Sec. 4.1 ''Data Structure'': ''a voxel block is composed of 8^3 voxels. Each voxel stores a TSDF, color,
+    and weight and requires 8 bytes of memory'''
+  source_opened: true
+  holds_when: surfaces fill few blocks and active voxels pack perfectly into blocks
+  fails_when: real maps where partly filled blocks dominate (the docstring says so), hash-table and allocator overhead,
+    any use of the bandwidth numbers as predictions (the hit rate is an input, not an output)
+- name: calc_target_evidence_horizon
+  module: robotics/perception.py
+  area: Robotics
+  kind: our modeling choice
+  equation: T = (r_tol - sigma) / v_drift [ms]
+  source: 'none (no published source states this; see kind); parts: constant-velocity displacement (OpenStax Vol.
+    1 Sec. 3.1)'
+  url: ''
+  locator: n/a
+  source_opened: false
+  holds_when: the initial error is a hard bound and the target drifts no faster than v_drift
+  fails_when: 'sensor_noise given as a standard deviation: subtracting one sigma from a tolerance covers only about
+    68% of a Gaussian error, so the horizon is then optimistic; accelerating targets'
+- name: calc_tracked_evidence_horizon
+  module: robotics/perception.py
+  area: Robotics
+  kind: derived from published parts
+  equation: T = sqrt(2 * (r_tol - e_0) / a_slip) [ms]
+  source: OpenStax, University Physics Volume 1 (2016), Sec. 3.4 Motion with Constant Acceleration. https://openstax.org/books/university-physics-volume-1/pages/3-4-motion-with-constant-acceleration
+  url: https://openstax.org/books/university-physics-volume-1/pages/3-4-motion-with-constant-acceleration
+  locator: Eq. 3.13 (x = x0 + v0 t + a t^2/2) with v0 = 0, solved for t
+  source_opened: true
+  holds_when: the tracker removes relative velocity exactly and residual acceleration is bounded by a_slip
+  fails_when: velocity-estimate error (adds a linear term that usually dominates at short horizons), jerk
+- name: calc_linear_invalidation_horizon
+  module: robotics/perception.py
+  area: Robotics
+  kind: our modeling choice
+  equation: T_inv = max(E_max - E_0, 0) / r [ms]
+  source: 'none (no published source states this; see kind); lineage: Orzechowski, P. F., Meyer, A. and Lauer, M.,
+    ''Tackling Occlusions & Limited Sensor Range with Set-based Safety Verification'', IEEE ITSC 2018, arXiv:1807.01262.
+    https://arxiv.org/abs/1807.01262'
+  url: https://arxiv.org/abs/1807.01262
+  locator: The paper over-approximates reachable sets of possibly hidden obstacles with intervals over all possible
+    states; it does not state this scalar formula
+  source_opened: true
+  holds_when: error grows at a known constant bound
+  fails_when: accelerating disturbances (use the quadratic form), new evidence arriving, bounds that are not really
+    bounds
+- name: calc_free_space_expiry
+  module: robotics/perception.py
+  area: Robotics
+  kind: our modeling choice
+  equation: T_inv = max(0, (d_free - delta_loc - delta_margin) / v_h) [ms]
+  source: 'none (no published source states this; see kind); parts: calc_linear_invalidation_horizon; approach speed
+    constant from ISO 13855 (Safety of machinery - Positioning of safeguards with respect to the approach speeds
+    of parts of the human body): not opened (paywalled). Opened: Keyence vendor summary stating S = K x T + C with
+    K = 1600 mm/s walking speed and 2000 mm/s hand speed, https://www.keyence.com/ss/products/safetyknowledge/caution/'
+  url: https://www.keyence.com/ss/products/safetyknowledge/caution/
+  locator: ISO 13855 walking-speed constant K = 1600 mm/s (vendor summary; standard not opened)
+  source_opened: false
+  holds_when: an unseen person enters from the boundary of observed free space at no more than v_h
+  fails_when: 'faster intruders (running, vehicles: forklifts exceed 1.6 m/s), occlusion geometry that is not a
+    single depth, the robot''s own motion toward the boundary (not included)'
+- name: calc_teleop_ingestion_budget
+  module: robotics/perception.py
+  area: Robotics
+  kind: our modeling choice
+  equation: BW = cameras * W * H * bytes_per_pixel * fps (RGB and depth) + kinematics + tactile [MB/s]; storage
+    per hour = BW * 3600 s
+  source: none (no published source states this; see kind) (byte accounting)
+  url: ''
+  locator: n/a
+  source_opened: false
+  holds_when: uncompressed fixed-size frames, identical cameras
+  fails_when: compressed video (10 to 100 times smaller), variable frame rates, container and index overhead
+- name: calc_sphere_scan_cells
+  module: robotics/perception.py
+  area: Robotics
+  kind: law or definition
+  equation: cells = (4*pi/3) * (reach / pitch)^3
+  source: Volume of a sphere divided by the volume of a cube (elementary geometry; no source opened or needed)
+  url: ''
+  locator: Divide sphere volume by cube volume. Boundary cells affect the exact grid count.
+  source_opened: false
+  holds_when: many cells across the radius
+  fails_when: reach within a few cell pitches, where boundary cells dominate the count
+- name: calc_octree_depth
+  module: robotics/perception.py
+  area: Robotics
+  kind: derived from published parts
+  equation: depth = max(0, ceil(log2(map_edge / pitch)))
+  source: 'Hornung, A., Wurm, K. M., Bennewitz, M., Stachniss, C. and Burgard, W., ''OctoMap: an efficient probabilistic
+    3D mapping framework based on octrees'', Autonomous Robots 34(3):189-206, 2013. https://www.arminhornung.de/Research/pub/hornung13auro.pdf'
+  url: https://www.arminhornung.de/Research/pub/hornung13auro.pdf
+  locator: 'Sec. 3.1 ''Octrees'': ''a maximum depth of 16 was used, which is sufficient to cover a cube with a volume
+    of (655.36 m)^3 at 1 cm resolution'''
+  source_opened: true
+  holds_when: each level halves the edge; map edge and pitch are the root and leaf sizes
+  fails_when: pruned or multiresolution queries that stop early; depth is not a latency
+- name: calc_voxel_quantization_error
+  module: robotics/perception.py
+  area: Robotics
+  kind: law or definition
+  equation: error = sqrt(3) * pitch / 2 [mm]
+  source: Half the space diagonal of a cube (Pythagorean theorem; no source opened or needed)
+  url: ''
+  locator: The Pythagorean theorem gives half the cube diagonal as the maximum center quantization error.
+  source_opened: false
+  holds_when: points represented by the voxel center
+  fails_when: anisotropic voxels
+- name: calc_stereo_depth_sigma
+  module: robotics/sensing.py
+  area: Robotics
+  kind: published model
+  equation: sigma_z = z^2 * sigma_d / (f * b) [mm]; z = depth [m], f = focal length [px], b = baseline [m], sigma_d
+    = disparity noise [px]
+  source: Gallup, D., Frahm, J.-M., Mordohai, P. and Pollefeys, M., 'Variable Baseline/Resolution Stereo', IEEE
+    CVPR 2008. https://www.cvlibs.net/projects/autonomous_vision_survey/literature/Gallup2008CVPR.pdf
+  url: https://www.cvlibs.net/projects/autonomous_vision_survey/literature/Gallup2008CVPR.pdf
+  locator: 'Sec. 1.1, Eq. (1): epsilon_z = z^2/(b f) * epsilon_d; Sec. 3, Eq. (2) derives it from z = b f / d by
+    first-order expansion'
+  source_opened: true
+  holds_when: rectified pair, small disparity error compared with disparity
+  fails_when: long range where sigma_d approaches the disparity itself (the linearization fails and error is skewed),
+    calibration bias, mismatches
+- name: calc_stereo_range_for_sigma
+  module: robotics/sensing.py
+  area: Robotics
+  kind: derived from published parts
+  equation: z = sqrt(sigma_z * f * b / sigma_d) [m]
+  source: Gallup, D., Frahm, J.-M., Mordohai, P. and Pollefeys, M., 'Variable Baseline/Resolution Stereo', IEEE
+    CVPR 2008. https://www.cvlibs.net/projects/autonomous_vision_survey/literature/Gallup2008CVPR.pdf
+  url: https://www.cvlibs.net/projects/autonomous_vision_survey/literature/Gallup2008CVPR.pdf
+  locator: Eq. (1) solved for z
+  source_opened: true
+  holds_when: same as calc_stereo_depth_sigma
+  fails_when: same as calc_stereo_depth_sigma
+- name: calc_stereo_baseline_bias
+  module: robotics/sensing.py
+  area: Robotics
+  kind: derived from published parts
+  equation: '|dz| = z * |db| / b [mm]'
+  source: Gallup, D., Frahm, J.-M., Mordohai, P. and Pollefeys, M., 'Variable Baseline/Resolution Stereo', IEEE
+    CVPR 2008. https://www.cvlibs.net/projects/autonomous_vision_survey/literature/Gallup2008CVPR.pdf
+  url: https://www.cvlibs.net/projects/autonomous_vision_survey/literature/Gallup2008CVPR.pdf
+  locator: 'Sec. 3: z = b f / d; linear in b at fixed f and d (package''s step)'
+  source_opened: true
+  holds_when: only the baseline is wrong; images and focal length unchanged
+  fails_when: thermal or mechanical changes that also rotate the cameras (toe-in errors change disparity and usually
+    dominate)
+- name: calc_scan_sector_angle
+  module: robotics/sensing.py
+  area: Robotics
+  kind: law or definition
+  equation: phi = 2 * atan(w / (2 d)) [deg]
+  source: Plane trigonometry (no source opened or needed)
+  url: ''
+  locator: Take the arctangent of half the width divided by distance, double the angle and convert radians to degrees.
+  source_opened: false
+  holds_when: flat target centered on and perpendicular to the view axis
+  fails_when: off-axis or tilted targets, lens distortion
+- name: calc_scalar_kalman_update
+  module: robotics/estimation.py
+  area: Robotics
+  kind: published model
+  equation: K = P / (P + R); P_post = P * R / (P + R); P = prior variance, R = measurement variance
+  source: Welch, G. and Bishop, G., 'An Introduction to the Kalman Filter', UNC-Chapel Hill TR 95-041 (rev. 2004).
+    https://techreports.cs.unc.edu/papers/95-041.pdf (Kalman 1960 and Thrun, Burgard and Fox 2005, Table 3.1, were
+    not opened)
+  url: https://techreports.cs.unc.edu/papers/95-041.pdf
+  locator: 'Eq. (1.11): K = P H^T (H P H^T + R)^-1 and Eq. (1.13): P = (I - K H) P, with H = 1'
+  source_opened: true
+  holds_when: scalar state observed directly, independent zero-mean errors, correct variances
+  fails_when: biased or correlated sensors, wrong R (the filter becomes overconfident), nonlinear measurements
+- name: calc_dls_joint_rate
+  module: robotics/kinematics.py
+  area: Robotics
+  kind: published model
+  equation: qdot = v * sigma / (sigma^2 + lambda^2) [rad/s]; realized fraction = sigma^2 / (sigma^2 + lambda^2);
+    sigma = Jacobian singular value [m/rad], lambda = damping (same units)
+  source: Buss, S. R., 'Introduction to Inverse Kinematics with Jacobian Transpose, Pseudoinverse and Damped Least
+    Squares methods' (2004, rev. 2009). https://mathweb.ucsd.edu/~sbuss/ResearchWeb/ikmethods/iksurvey.pdf
+  url: https://mathweb.ucsd.edu/~sbuss/ResearchWeb/ikmethods/iksurvey.pdf
+  locator: 'Sec. 5 Eqs. (9)-(11) (objective ||J dtheta - e||^2 + lambda^2 ||dtheta||^2 and its solution) and Sec.
+    6 Eq. (14): J^T (J J^T + lambda^2 I)^-1 = sum_i sigma_i/(sigma_i^2 + lambda^2) v_i u_i^T'
+  source_opened: true
+  holds_when: motion along one singular direction of the Jacobian
+  fails_when: joint rate or acceleration limits, task-space weighting, the general case where the command mixes
+    several singular directions

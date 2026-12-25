@@ -201,9 +201,8 @@ class NetworkRooflineModel(ForwardModel):
 
     Literature Source:
 
-    1. Williams et al. (2009), "Roofline Model." (Theoretical basis)
-    2. Ghose et al. (2019), "A Survey of Communication-Efficient Distributed
-       Training."
+    1. Williams et al. (2009), "Roofline: An Insightful Visual Performance
+       Model for Multicore Architectures." (Theoretical basis)
     """
 
     requires = ("workload", "fleet")
@@ -369,7 +368,6 @@ class EfficiencyModel(ForwardModel):
        (First systematic MFU reporting for large Transformers.)
     2. Dao et al. (2022), "FlashAttention: Fast and Memory-Efficient Exact
        Attention with IO-Awareness." (FlashAttention MFU improvement.)
-    3. NVIDIA (2023), "Hopper Architecture Tuning Guide." (SM Occupancy model.)
     """
 
     requires = ("workload", "hardware")
@@ -540,7 +538,8 @@ class SensitivitySolver(BaseSolver):
 
     Literature Source:
 
-    1. Williams et al. (2009), "Roofline Model."
+    1. Williams et al. (2009), "Roofline: An Insightful Visual Performance
+       Model for Multicore Architectures."
     2. Ofenbeck et al. (2014), "Applying the Roofline Model."
     """
 
@@ -702,7 +701,8 @@ class SynthesisSolver(BaseSolver):
 
     Literature Source:
 
-    1. Williams et al. (2009), "Roofline Model."
+    1. Williams et al. (2009), "Roofline: An Insightful Visual Performance
+       Model for Multicore Architectures."
     2. Jouppi et al. (2017), "In-Datacenter Performance Analysis of a TPU."
     """
 

@@ -37,9 +37,20 @@ for batch in (1, 32):
 
 The example prints `1 Memory` and `32 Compute`. For one image, moving data
 takes longer than the arithmetic. For 32 images, the arithmetic takes longer.
-These estimates use the A100’s peak FP16 throughput and memory bandwidth.
-The [calibration report](https://mlsysbook.ai/mlsysim/empirical-calibration.html)
-shows how selected estimates compare with measurements.
+These estimates use the A100’s peak FP16 throughput and memory bandwidth, so
+they are idealized calculations and not measured run times. The default `efficiency` of 0.5 is a placeholder. The [accuracy page](https://mlsysbook.ai/mlsysim/accuracy.html)
+compares estimates with published measurements and reports the error in each case.
+
+## What it is and is not
+
+MLSys·im is a first-principles estimator. Each answer follows from a short
+formula and published specifications, so a student can redo it by hand. Its
+estimates leave out the time a server waits to fill a batch, the software
+overhead of a real framework, and scheduling. It is not a profiler, a
+benchmark, or a simulator that follows individual requests, and it has no
+measured error for a workload that nobody has timed. When a decision depends
+on the number, measure it or use a published benchmark. The package is alpha,
+and interfaces and defaults can change between minor releases.
 
 ## Training and serving
 

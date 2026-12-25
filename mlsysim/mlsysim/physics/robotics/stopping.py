@@ -233,6 +233,8 @@ def calc_c2_stop_suffix(entry_velocity, peak_deceleration):
     Excludes: An independent jerk bound, actuator tracking, and an optimality claim across other
     smooth profiles.
 
+    This stop is a modeling choice of this package, not a published result.
+
     References
     ----------
     This polynomial construction satisfies q' = v_c, q'' = 0 at u = 0
@@ -324,7 +326,9 @@ def calc_scurve_stop_distance(entry_velocity, max_deceleration, max_jerk):
     In the first case the stop equals constant-deceleration braking at a plus
     cruise over half of one jerk ramp, a / (2 j). Under the bounds |a| <= a_max
     and |j| <= j_max this is the time-optimal stop, and for a stop that does not
-    reverse it is also the shortest.
+    reverse it is also the shortest. These two claims have no cited source. They were
+    checked numerically with a discretized linear program on three parameter sets,
+    which is evidence and not a proof.
 
     Assumptions: Entry speed is nonnegative, acceleration and jerk limits are positive, and both
     boundary accelerations are zero.
@@ -333,13 +337,16 @@ def calc_scurve_stop_distance(entry_velocity, max_deceleration, max_jerk):
 
     References
     ----------
-    Biagiotti, L. and Melchiorri, C., Trajectory Planning for Automatic
-    Machines and Robots, Springer (2008; DOI 10.1007/978-3-540-85629-0),
-    ch. 3, trajectory with double S velocity profile, specialized here to a
-    stop from v to rest with zero boundary accelerations.
+    Zöllner (2025), A New Perspective on Double-S Curve Motions of Higher Order and Optimal Motion
+    Planning, Section 3.2.
+    https://arxiv.org/pdf/2511.12615v3
 
-    Derivation: Integrate symmetric jerk ramps with an optional constant-deceleration plateau;
-    symmetry makes distance v T/2.
+    Derivation: Braking covers half the symmetric displacement at mean speed v/2.
+    In the six-phase case, Eq. (15) gives t1 = a/j and t2 = v/a. Eqs. (23) and (24)
+    give the half displacement ``v**2/(2*a) + v*a/(2*j)``.
+    In the four-phase case, Eq. (7) gives t1 = sqrt(v/j). Eqs. (11) and (12)
+    give the half displacement ``j*t1**3 = v*sqrt(v/j)``.
+    Biagiotti and Melchiorri (2008), Section 3.4, not opened.
 
     Examples
     --------
@@ -388,13 +395,16 @@ def calc_scurve_stop_time(entry_velocity, max_deceleration, max_jerk):
 
     References
     ----------
-    Biagiotti and Melchiorri (2008), ch. 3, double S velocity profile;
-    see calc_scurve_stop_distance.
+    Zöllner (2025), A New Perspective on Double-S Curve Motions of Higher Order and Optimal Motion
+    Planning. Section 3.2, Eqs. (7), (12) and (15). The deceleration half takes ``v/a + a/j`` in
+    the six-phase case and ``2 * sqrt(v/j)`` in the four-phase case. MLSysIM converts elapsed time
+    to milliseconds. Biagiotti and Melchiorri (2008), Section 3.4, not opened.
+    https://arxiv.org/pdf/2511.12615v3
 
     Derivation: The area under the deceleration curve is the speed lost. Each full ramp
     lasts a/j and has average deceleration a/2. Together they remove a^2/j of speed.
     Above that speed the brakes hold a for the difference divided by a. Below it, the
-    triangle has height j times its half-duration, so its area gives T = 2 sqrt(v/j).
+    triangle has height j times its half-duration, so its area gives ``T = 2 * sqrt(v/j)``.
 
     Examples
     --------
@@ -470,9 +480,11 @@ def calc_scurve_max_permitted_velocity(
 
     References
     ----------
-    This inverse uses calc_scurve_stop_distance (Biagiotti and
-    Melchiorri 2008, ch. 3) and the additive delay-plus-braking budget of
-    calc_safe_stopping_distance.
+    Zöllner (2025), A New Perspective on Double-S Curve Motions of Higher Order and Optimal Motion
+    Planning. Section 3.2, Eqs. (7), (11), (12), (15) and (23). Use the deceleration half for stop
+    time and distance. MLSysIM chooses the clearance inequality and bisection method. Biagiotti and
+    Melchiorri (2008), Section 3.4, not opened.
+    https://arxiv.org/pdf/2511.12615v3
 
     Derivation: Find the largest root of delay travel plus S-curve travel plus obstacle closure
     minus available clearance by bisection.
@@ -565,8 +577,11 @@ def calc_scurve_rest_to_rest_time(distance, max_acceleration, max_jerk):
 
     References
     ----------
-    Biagiotti and Melchiorri, Trajectory Planning for Automatic Machines
-    and Robots (Springer, 2008), ch. 3, double-S velocity profile.
+    Zöllner (2025), A New Perspective on Double-S Curve Motions of Higher Order and Optimal Motion
+    Planning. Section 3.2, Eqs. (7), (11), (12), (15), (24) and (25). The four-phase and six-phase
+    profiles meet when the acceleration plateau has zero duration. Biagiotti and Melchiorri (2008),
+    Section 3.4, not opened.
+    https://arxiv.org/pdf/2511.12615v3
 
     Derivation: Integrate the symmetric double-S profile; solve a quadratic when the
     acceleration plateau exists and a cubic otherwise.
@@ -676,6 +691,13 @@ def calc_latch_contact_stopping_profile(
     ----------
     Derivation: Use Hooke's law for the remaining compression and solve v squared/(2 a) =
     remaining compression for required deceleration.
+
+    This function combines Hooke's law with constant-deceleration kinematics; the
+    combination is this package's model.
+    OpenStax, University Physics Volume 1, Sec. 7.1, "Work" (Hooke's law, stated inline).
+    https://openstax.org/books/university-physics-volume-1/pages/7-1-work
+    OpenStax, University Physics Volume 1, Sec. 3.4, Eq. 3.14.
+    https://openstax.org/books/university-physics-volume-1/pages/3-4-motion-with-constant-acceleration
 
     Examples
     --------
@@ -867,7 +889,8 @@ def calc_travel_between_speeds(start_velocity, end_velocity, duration):
     References
     ----------
     Constant-acceleration travel is x = (v0 + v) / 2 * t (OpenStax,
-    University Physics Volume 1, Sec. 3.4, Eq. 3.11 with Eq. 3.12).
+    University Physics Volume 1, Sec. 3.4, Eq. 3.10 with Eq. 3.11).
+    https://openstax.org/books/university-physics-volume-1/pages/3-4-motion-with-constant-acceleration
 
     Derivation: Integrate the linear velocity interpolation: mean endpoint speed times elapsed
     duration.
@@ -923,10 +946,17 @@ def calc_smoothstep_braking_blend(entry_velocity, deceleration, window):
     Excludes: A stop at zero velocity. A long window lets the robot reverse and can
     even give negative displacement.
 
+    Using the quintic to ramp a braking command is a modeling choice of this package, not a
+    published result.
+
     References
     ----------
     Derivation: Integrate the quintic once for velocity and twice for displacement; the full-
     window integrals are one-half and one-seventh.
+
+    Perlin (2002), "Improving Noise." ACM SIGGRAPH 2002.
+    https://mrl.cs.nyu.edu/~perlin/paper445.pdf, Sec. 3, "Modifications", is the source of
+    the quintic polynomial only.
 
     Examples
     --------
@@ -993,10 +1023,16 @@ def calc_blend_reserve_use(entry_velocity, deceleration, max_jerk, window, tick)
     Excludes: Between-tick maxima, acceleration-aware resident stopping, tracking error, and
     safety certification.
 
+    The reserve-use measure is a modeling choice of this package, not a published result.
+
     References
     ----------
     Derivation: At each sampled permission time, integrate the blend and add the resident zero-
     acceleration stop; subtract the original stop distance and take the largest sampled growth.
+
+    Perlin (2002), "Improving Noise." ACM SIGGRAPH 2002.
+    https://mrl.cs.nyu.edu/~perlin/paper445.pdf, Sec. 3, "Modifications", is the source of
+    the quintic polynomial only.
 
     Examples
     --------

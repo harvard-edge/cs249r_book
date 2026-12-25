@@ -4,17 +4,21 @@ subtitle: "Should I believe this number?"
 description: "What the comparisons with published results show, what they do not, and how to check an estimate against your own run."
 ---
 
-Believe the comparison between two designs before you believe either number. An estimate counts operations and bytes exactly and takes the rest from you: the share of peak speed your software reaches, the batch, the schedule. When two designs share those inputs, their errors mostly cancel. An absolute time is only as good as the inputs.
+An estimate is an idealized calculation, not a measurement. It combines a simplified count of operations and bytes with the rates on the datasheet, scaled by an assumed compute efficiency. It leaves out what a real system adds: the time a server waits to fill a batch, the software overhead of each layer and each step, and scheduling. A latency estimate is therefore a floor when `efficiency` is 1. At the default `efficiency` of 0.5, which is a placeholder, an estimate limited by arithmetic can land on either side of a measurement. The comparisons on this page show how far each estimate sits from a published measurement.
 
-- **Sizes and operation counts** follow from the shape of the model. They match published counts closely.
-- **Times limited by memory** are best cases, because the datasheet bandwidth is a ceiling.
-- **Times limited by arithmetic** move in step with `efficiency`. Measure it on your own system with a run that arithmetic limits, and check it on a second run before you rely on it.
+- **Sizes and operation counts** follow from the shape of the model. The only check of them on this page is the GPT-3 row below, which applies one formula twice.
+- **Times limited by memory** are floors, because the datasheet bandwidth is a ceiling. For decode with one stream, the published times in the second table are well above the floor.
+- **Times limited by arithmetic** move in step with `efficiency`. Measure it on your own system with a run that arithmetic limits, and check it on a second run before you rely on it. In the second table, a value fitted on one chip did not carry to the next chip.
 
-No error percentage applies to workloads that nobody has measured, and this page does not claim one.
+No error percentage applies to workloads that nobody has measured, and this page does not claim one. The errors below belong to the cases listed and to no others.
 
 ```{python}
 #| echo: false
 #| output: false
+import warnings
+warnings.simplefilter("ignore")
+
+from mlsysim import Hardware, Models, Systems
 from mlsysim.engine.empirical import (
     RESNET50_A100_TRAIN_BS256,
     RESNET50_H100_TRAIN_BS256,
@@ -22,7 +26,14 @@ from mlsysim.engine.empirical import (
     GPT3_175B_TRAINING_FLOPS,
 )
 from mlsysim.physics import calc_transformer_training_flops
-from mlsysim.solvers import SingleNodeModel, ServingModel
+from mlsysim.solvers import (
+    DistributedModel,
+    ReliabilityModel,
+    ServingModel,
+    SingleNodeModel,
+    TailLatencyModel,
+)
+from mlsysim.systems.types import Fleet
 
 _a100 = RESNET50_A100_TRAIN_BS256
 _h100 = RESNET50_H100_TRAIN_BS256
@@ -37,20 +48,242 @@ _itl = ServingModel().solve(_decode.workload, _decode.hardware, **_decode.solver
 _flops = calc_transformer_training_flops(_gpt3.workload.parameters, _gpt3.workload.training_tokens).to("flop").magnitude
 ```
 
-## Comparisons with published results {#validation-against-published-benchmarks}
+## Calibration checks, which are not tests {#validation-against-published-benchmarks}
 
-| Case and evidence | Modeled | Reference |
-|:--|:--|:--|
-| ResNet-50 training, A100, batch 256. **Calibrated regression.** | `{python} f"{training_rate(_a100):,.0f} images/s"` | `{python} f"{float(_a100.target):,.0f} images/s"` |
-| ResNet-50 training, H100, batch 256. **Calibrated regression.** | `{python} f"{training_rate(_h100):,.0f} images/s"` | `{python} f"{float(_h100.target):,.0f} images/s per GPU"` |
-| Llama 3 8B decode, H100, batch one. **Family sanity range.** | `{python} f"{_itl:.1f} ms/token"` | `{python} f"{float(_decode.lower):.0f}–{float(_decode.upper):.0f} ms/token"` |
-| GPT-3 training work. **Formula accounting.** | `{python} f"{_flops:.2e} FLOPs"` | `{python} f"{float(_gpt3.target):.2e} FLOPs"` |
+The four rows below ship with the package as regression checks. None of them is a held-out test of a time. Two are calibration, which means a parameter was fitted to the reference in the row. One is a range check, and one is formula accounting.
 
-: {tbl-colwidths="[38,31,31]"}
+| Case | Kind of evidence | Modeled | Reference |
+|:--|:--|:--|:--|
+| ResNet-50 training, A100, batch 256 | **Calibration.** `efficiency` was fitted to this reference. | `{python} f"{training_rate(_a100):,.0f} images/s"` | `{python} f"{float(_a100.target):,.0f} images/s"` |
+| ResNet-50 training, H100, per GPU of a 64-GPU run | **Calibration.** `efficiency` was fitted to this reference. | `{python} f"{training_rate(_h100):,.0f} images/s"` | `{python} f"{float(_h100.target):,.0f} images/s per GPU"` |
+| Llama 3 8B decode, H100, batch one | **Range check.** Nothing was fitted, and the range is too wide to test the estimate. | `{python} f"{_itl:.1f} ms/token"` | `{python} f"{float(_decode.lower):.0f} to {float(_decode.upper):.0f} ms/token"` |
+| GPT-3 training work | **Formula accounting.** Both sides apply the same rule. | `{python} f"{_flops:.2e} FLOPs"` | `{python} f"{float(_gpt3.target):.2e} FLOPs"` |
 
-The ResNet-50 regressions reuse compute efficiencies fitted to the reference runs (`{python} _a100.solver_kwargs["efficiency"]` on A100 and `{python} _h100.solver_kwargs["efficiency"]` on H100). The H100 reference divides distributed throughput by GPU count. The Llama interval puts decode latency in the context of related serving configurations. The GPT-3 reference counts training operations.
+: {tbl-colwidths="[30,34,18,18]"}
 
-A held-out timing check requires a run excluded from fitting. Choose the efficiency on a calibration case and keep it fixed when predicting the held-out run. The [empirical calibration report](empirical-calibration.md) lists the sources and solver arguments for the comparisons above.
+Read the rows with these limits in mind.
+
+- **The two ResNet-50 rows agree because they were made to agree.** The compute efficiencies (`{python} _a100.solver_kwargs["efficiency"]` on A100 and `{python} _h100.solver_kwargs["efficiency"]` on H100) were chosen to reproduce the references. The agreement shows that the fit was done. It shows nothing about accuracy.
+- **The H100 reference is a 64-GPU run divided by its GPU count.** The log of that run records a global batch of 3,200 images across 64 GPUs. The solver is run at batch 256 on one GPU, so the row does not match the run it is fitted to. The same software on one 8-GPU node logs a higher rate per GPU, and the second table uses that run.
+- **A fitted efficiency describes a software stack as much as a chip.** The paper that describes this package fits 0.18 for the same A100, model, and batch size against a different published run. Two fits for one configuration differ because the frameworks differ.
+- **The Llama range passes almost any estimate.** The matched published rows for this model and chip are in the second table, and the estimate is below every one of them.
+- **The GPT-3 row checks arithmetic.** Both numbers are six times parameters times tokens. The row says nothing about time.
+
+The [empirical calibration report](empirical-calibration.md) lists the sources and solver arguments for these four rows.
+
+## Compared with published measurements, nothing fitted {#held-out}
+
+In the rows below, no parameter was fitted to the reference in the row. Each modeled value is computed when this page is built. Each reference is a published number, and the last column links to the log or paper that states it. The package authors measured none of these references. Where a setting had to be chosen to match the published run, the row says "assumed".
+
+```{python}
+#| echo: false
+#| output: false
+_SOURCES = {
+    "train31_8": "[MLPerf Training v3.1, NVIDIA Eos, 8 H100, result log](https://github.com/mlcommons/training_results_v3.1/tree/main/NVIDIA/results/eos_ngc23.09_mxnet/resnet)",
+    "train31_64": "[MLPerf Training v3.1, NVIDIA Eos, 8 and 64 H100, result logs](https://github.com/mlcommons/training_results_v3.1/tree/main/NVIDIA/results)",
+    "inf50": "[MLPerf Inference v5.0, Cisco C885A, 8 H100, Offline log](https://github.com/mlcommons/inference_results_v5.0/tree/main/closed/Cisco/results/C885A_H100_SXMx8_TRT/resnet50)",
+    "inf40": "[MLPerf Inference v4.0, NVIDIA DGX H100, one H100, Server and Offline logs](https://github.com/mlcommons/inference_results_v4.0/tree/main/closed/NVIDIA/results/DGX-H100_H100-SXM-80GBx1_TRT/resnet50)",
+    "nim": "[NVIDIA NIM LLM benchmarking tables](https://docs.nvidia.com/nim/benchmarking/llm/1.0.0/performance.html)",
+    "megatron": "[Narayanan et al. 2021, Table 1](https://arxiv.org/abs/2104.04473)",
+    "llama3_t4": "[Dubey et al. 2024, Table 4](https://arxiv.org/abs/2407.21783)",
+    "llama3_t5": "[Dubey et al. 2024, Section 3.3.4](https://arxiv.org/abs/2407.21783)",
+    "kokolis": "[Kokolis et al. 2025, Section III](https://arxiv.org/abs/2410.21680)",
+}
+
+_rows = []
+
+def _add(case, setting, modeled, reference, unit, source, digits=2):
+    _rows.append({
+        "case": case, "setting": setting, "modeled": modeled, "reference": reference,
+        "unit": unit, "source": _SOURCES[source], "digits": digits,
+        "error": 100 * (modeled - reference) / reference,
+    })
+    return _rows[-1]
+
+# ResNet-50 on H100. References: median logged throughput of the 8-GPU training run,
+# and the Offline rate of an 8-GPU inference system, each divided by 8.
+_resnet = Models.Vision.ResNet50
+_a100_fit = _a100.solver_kwargs["efficiency"]
+_h100_node_per_gpu = 56_667 / 8
+_train_carried = SingleNodeModel().solve(
+    _resnet, Hardware.Cloud.H100, batch_size=256, is_training=True, efficiency=_a100_fit)
+_row_train = _add(
+    "ResNet-50 training, H100, per GPU of one 8-GPU node",
+    f"`efficiency` {_a100_fit}, carried over from the A100 fit",
+    _train_carried.throughput.to("1/s").magnitude, _h100_node_per_gpu, "images/s", "train31_8", 0)
+_infer = SingleNodeModel().solve(_resnet, Hardware.Cloud.H100, batch_size=256, precision="int8")
+_add("ResNet-50 inference, H100, INT8, per GPU", "defaults, batch 256 (assumed)",
+     _infer.throughput.to("1/s").magnitude, 715_761 / 8, "images/s", "inf50", 0)
+
+# Llama 3.1 8B decode, one stream, 1,000 tokens in and 1,000 out. The context is
+# taken as 1,500 tokens, the mean during the reply (assumed).
+_llama = Models.Language.Llama3_8B
+
+def _decode_ms(hardware, precision, batch=1):
+    result = ServingModel().solve(_llama, hardware, seq_len=1500, batch_size=batch, precision=precision)
+    return result.itl.m_as("ms")
+
+_published_itl = {("H100", "bf16"): 6.52, ("H100", "fp8"): 4.53, ("H200", "bf16"): 7.11, ("H200", "fp8"): 4.24}
+_modeled_itl = {}
+_decode_rows = []
+for (_chip, _precision), _reference in _published_itl.items():
+    _modeled_itl[_chip, _precision] = _decode_ms(getattr(Hardware.Cloud, _chip), _precision)
+    _decode_rows.append(_add(
+        f"Llama 3.1 8B decode, {_chip}, {_precision}, one stream", "defaults",
+        _modeled_itl[_chip, _precision], _reference, "ms/token", "nim"))
+_row_streams = _add(
+    "Llama 3.1 8B throughput, H100, bf16, 100 streams", "defaults, batch 100",
+    100 / (_decode_ms(Hardware.Cloud.H100, "bf16", batch=100) / 1000), 5914.93, "tokens/s", "nim", 0)
+
+# Tail latency. The service time is taken from the measured Offline rate of the same system.
+_tail = TailLatencyModel().solve(arrival_rate_qps=72_976, service_latency_ms=1000 / 88_714, num_replicas=1)
+_row_tail = _add(
+    "ResNet-50 serving, one H100, 99th-percentile latency",
+    "one server, service time from the measured Offline rate",
+    _tail.p99_latency.m_as("ms"), 10.03, "ms", "inf40")
+
+# Megatron-LM weak scaling on A100 with HDR InfiniBand.
+_gpt = Models.Language.GPT3
+_a100_cluster = Systems.Clusters.Meta_RSC_A100_16K
+_megatron_rows = []
+for _billions, _hidden, _layers, _heads, _tp, _pp, _gpus, _batch, _reference in [
+    (1.7, 2304, 24, 24, 1, 1, 32, 512, 137),
+    (7.5, 4096, 36, 32, 4, 1, 128, 512, 142),
+    (39.1, 8192, 48, 64, 8, 2, 512, 1536, 138),
+    (145.6, 12288, 80, 96, 8, 8, 1536, 2304, 148),
+    (1008.0, 25600, 128, 160, 8, 64, 3072, 3072, 163),
+]:
+    _model = _gpt.model_copy(update={
+        "name": f"GPT {_billions}B", "parameters": _gpt.parameters.units * _billions * 1e9,
+        "layers": _layers, "hidden_dim": _hidden, "heads": _heads, "kv_heads": _heads,
+        "inference_flops": None, "training_ops": None, "training_tokens": None})
+    _fleet = _a100_cluster.model_copy(update={"count": _gpus // 8})
+    _local = _batch // (_gpus // (_tp * _pp))
+    # The paper recomputes activations, and so does the modeled row. Without it
+    # the largest configuration does not fit in 80 GiB.
+    _megatron = DistributedModel().solve(
+        _model, _fleet, batch_size=_batch, tp_size=_tp, pp_size=_pp, seq_len=2048,
+        microbatch_count=_local, overlap_comm=True, activation_recomputation=True)
+    assert _megatron.node_profile.feasible, f"GPT {_billions}B does not fit in memory"
+    _step = _megatron.step_latency_total.m_as("s")
+    # The paper reports a rate per GPU under its own operation count (Eq. 3,
+    # vocabulary 51,200, which includes recomputing activations). Dividing that
+    # count by the published rate recovers the published time for one step.
+    _paper_flops = 96 * _batch * 2048 * _layers * _hidden**2 * (
+        1 + 2048 / (6 * _hidden) + 51_200 / (16 * _layers * _hidden))
+    _megatron_rows.append(_add(
+        f"GPT {_billions:g}B training step, {_gpus:,} A100",
+        "default `efficiency`, activations recomputed, `overlap_comm=True`, one sequence per microbatch (assumed)",
+        _step, _paper_flops / (_reference * 1e12 * _gpus),
+        "s", "megatron", 2))
+
+# Llama 3 405B. The settings were chosen on the 16,384-GPU row of the same table
+# and are applied unchanged to the 8,192-GPU row.
+_meta_16k = Systems.Clusters.Meta_Llama3_16K_H100
+_meta_8k = _meta_16k.model_copy(update={"count": _meta_16k.count // 2})
+_llama405 = DistributedModel().solve(
+    Models.Language.Llama3_405B, _meta_8k, batch_size=64 * 32, microbatch_count=32, v_stages=8,
+    precision="fp16", efficiency=0.5, tp_size=8, pp_size=16, zero_stage=2, overlap_comm=True,
+    overlap_efficiency=0.85, seq_len=8192, activation_recomputation=False, use_flash_attention=True)
+_row_405 = _add(
+    "Llama 3 405B training, 8,192 H100, share of peak FLOPs",
+    "settings chosen on the 16,384-GPU row",
+    _llama405.scaling_efficiency * _llama405.node_profile.mfu, 0.43, "", "llama3_t4", 3)
+
+# Fleet time between failures from the registry's component lifetimes.
+def _fleet_mtbf(fleet):
+    plain = fleet.model_copy(update={"mtbf_hours": None})
+    return ReliabilityModel().solve(plain, 54 * 24).fleet_mtbf.m_as("hour")
+
+_mtbf_rows = [
+    _add("Time between failures, 16,384 H100", "registry component lifetimes",
+         _fleet_mtbf(_meta_16k), 54 * 24 / 419, "h", "llama3_t5"),
+    _add("Time between failures, 16,384 A100 (reference is a projection; not independent)", "registry component lifetimes",
+         _fleet_mtbf(_a100_cluster.model_copy(update={"count": 16_384 // 8})), 1.8, "h", "kokolis"),
+]
+
+# Comparisons between two designs.
+_pairs = []
+
+def _pair(case, modeled, reference, source):
+    _pairs.append({"case": case, "modeled": modeled, "reference": reference,
+                   "source": _SOURCES[source], "error": 100 * (modeled - reference) / reference})
+    return _pairs[-1]
+
+_pair_h200 = _pair("H100 to H200, Llama 3.1 8B decode, bf16",
+                   _modeled_itl["H100", "bf16"] / _modeled_itl["H200", "bf16"], 6.52 / 7.11, "nim")
+_pair("H100 to H200, Llama 3.1 8B decode, fp8",
+      _modeled_itl["H100", "fp8"] / _modeled_itl["H200", "fp8"], 4.53 / 4.24, "nim")
+_pair_bits = _pair("bf16 to fp8 on H100, Llama 3.1 8B decode",
+                   _modeled_itl["H100", "bf16"] / _modeled_itl["H100", "fp8"], 6.52 / 4.53, "nim")
+
+def _eos_rate(nodes):
+    fleet = Fleet(name=f"Eos {nodes}", node=Systems.Nodes.DGX_H100, count=nodes,
+                  fabric=Systems.Fabrics.InfiniBand_NDR)
+    return DistributedModel().solve(_resnet, fleet, batch_size=3200).effective_throughput.to("1/s").magnitude
+
+_pair_scale = _pair("8 to 64 H100, ResNet-50 training, global batch 3,200",
+                    _eos_rate(8) / _eos_rate(1), 318_148 / 56_667, "train31_64")
+
+# How far the default efficiency sits above the two ResNet-50 training references.
+_default_a100 = SingleNodeModel().solve(_resnet, Hardware.Cloud.A100, batch_size=256, is_training=True)
+_default_h100 = SingleNodeModel().solve(_resnet, Hardware.Cloud.H100, batch_size=256, is_training=True)
+_over_a100 = _default_a100.throughput.to("1/s").magnitude / float(_a100.target)
+_over_h100 = _default_h100.throughput.to("1/s").magnitude / _h100_node_per_gpu
+_decode_errors = [row["error"] for row in _decode_rows]
+_megatron_errors = [row["error"] for row in _megatron_rows]
+```
+
+```{python}
+#| echo: false
+#| output: asis
+def _show(value, digits):
+    return f"{value:,.{digits}f}"
+
+print("| Case | Settings | Modeled | Published | Error | Source |")
+print("|:--|:--|--:|--:|--:|:--|")
+for _row in _rows:
+    _unit = f" {_row['unit']}" if _row["unit"] else ""
+    print(f"| {_row['case']} | {_row['setting']} | {_show(_row['modeled'], _row['digits'])}{_unit} "
+          f"| {_show(_row['reference'], _row['digits'])}{_unit} | {_row['error']:+.0f}% | {_row['source']} |")
+print()
+print(': {tbl-colwidths="[24,20,13,13,8,22]"}')
+```
+
+The decode and throughput references come from the NIM 1.8.0 tables for 1,000 input tokens and 1,000 output tokens. The modeled context is 1,500 tokens, the mean during the reply, which is an assumption. The number of streams is used as the batch size.
+
+The rows support these readings.
+
+- **Decode with one stream is a floor that sits well below practice.** The four decode rows are `{python} f"{-max(_decode_errors):.0f}% to {-min(_decode_errors):.0f}%"` below the published times. The sign is the same in every row, as a lower bound requires. The size of the gap is what a fixed cost per step would produce, and the estimate has no such cost when `layer_overhead_ms` is zero, which is the default.
+- **An efficiency fitted on one chip did not carry to the next.** The A100 value applied to an H100 gives `{python} f"{_row_train['error']:+.0f}%"`.
+- **The default `efficiency` of 0.5 is a placeholder and it is optimistic for ResNet-50 training.** It gives `{python} f"{_over_a100:.1f}"` times the A100 calibration reference and `{python} f"{_over_h100:.1f}"` times the measured H100 rate per GPU on one node.
+- **Modeled throughput keeps rising as streams are added.** The estimate at 100 streams is `{python} f"{_row_streams['error']:+.0f}%"`. The estimate has no term for the limit that a real server reaches.
+- **The queue model does not describe a server that forms batches.** The tail latency row is `{python} f"{_row_tail['error']:+.0f}%"` because the model has no term for the time a request waits while a batch fills. Do not use `TailLatencyModel` alone for a server with dynamic batching.
+- **Distributed training at the default efficiency runs from `{python} f"{min(_megatron_errors):+.0f}%"` for the smallest Megatron-LM model to `{python} f"{max(_megatron_errors):+.0f}%"` for the largest.** The published step time is the paper's operation count (its Eq. 3) divided by its published rate. Both sides recompute activations. The modeled count leaves out the attention and embedding terms of Eq. 3, which are about a fifth of the work for the smallest model and about 1% for the largest, so the small rows are too fast. The large rows are too slow because the modeled pipeline wait and tensor-parallel exchanges grow with the number of stages.
+- **The Llama 3 405B row is the one held-out check that passes closely, at `{python} f"{_row_405['error']:+.1f}%"`.** Its settings were chosen on the 16,384-GPU row and then applied to the 8,192-GPU row. Two of those settings are assumptions: `v_stages=8` and `overlap_efficiency=0.85`. The Llama 3 paper says the schedule is interleaved and gives no stage count. With every default left in place (`microbatch_count=1`), the same model gives a rate far below the published one, so set `microbatch_count` whenever `pp_size` is above one.
+- **Fleet time between failures lands within about `{python} f"{max(abs(row['error']) for row in _mtbf_rows):.0f}%"` of one published fleet measurement (H100) and one published projection (A100),** once low and once high. The A100 row is not independent of its reference, because the registry cites Kokolis et al. among the sources of its component lifetimes, and the 1.8 hours in that paper is a projection to 16,384 GPUs.
+
+This page carries no comparison for time to first token, energy, cost, or carbon.
+
+## Comparing two designs
+
+A comparison between two designs is reliable only when the resource the model treats as the limit is the one that limits the real system. When it is not, the errors of the two estimates do not cancel. The table below takes pairs of published runs and compares the modeled ratio with the published ratio.
+
+```{python}
+#| echo: false
+#| output: asis
+print("| Change | Modeled gain | Published gain | Error | Source |")
+print("|:--|--:|--:|--:|:--|")
+for _row in _pairs:
+    print(f"| {_row['case']} | {_row['modeled']:.2f}× | {_row['reference']:.2f}× "
+          f"| {_row['error']:+.0f}% | {_row['source']} |")
+print()
+print(': {tbl-colwidths="[36,13,13,10,28]"}')
+```
+
+The model says an H200 decodes `{python} f"{_pair_h200['modeled']:.2f}"` times as fast as an H100 at bf16, because it has that much more memory bandwidth. The published tables give `{python} f"{_pair_h200['reference']:.2f}"`, which means the H200 row is slower. The model says halving the bytes per weight gives `{python} f"{_pair_bits['modeled']:.2f}"` times the speed, and the tables give `{python} f"{_pair_bits['reference']:.2f}"`. Both results are what a fixed cost per step would produce, and the estimate has no such cost by default. Before you trust a ratio, check with one timed run that the modeled limit is the real one.
+
+A held-out timing check requires a run excluded from fitting. Choose the efficiency on a calibration case and keep it fixed when predicting the held-out run.
 
 ## Check an estimate against your own run
 

@@ -71,7 +71,7 @@ window.MLSysFigureLessons['original-v2-time-travel'] = async (root, context) => 
   source.append(art);
   const overlay = document.createElementNS(NS, 'g');
   const focusGuard = document.createElementNS(NS, 'rect');
-  Object.entries({ x: 24, y: 20, width: 632, height: 322, fill: 'none', stroke: 'none', 'data-mlsys-focus': '' }).forEach(([k, v]) => focusGuard.setAttribute(k, v));
+  Object.entries({ x: 36, y: 32, width: 608, height: 298, fill: 'none', stroke: 'none', 'data-mlsys-focus': '' }).forEach(([k, v]) => focusGuard.setAttribute(k, v));
   // The source boxes sit inside a translated group. Trace them in that frame.
   const timeline = art.querySelector('g[transform="translate(0,6)"]');
   if (!timeline) throw Error('Timeline geometry changed; review required');

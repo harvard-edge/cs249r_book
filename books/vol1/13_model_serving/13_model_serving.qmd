@@ -2,7 +2,7 @@
 number-offset: [12]
 concepts: model_serving_concepts.yml
 engine: jupyter
-notation-local: [\BatchedRequestLatency, \BatchFormationDelay, \BatchingLatencyBudget, \BatchingQueueWait, \BatchingWindow, \BatchLatencyEnvelope, \ConversationTurnIndex, \DraftAcceptanceRate, \DraftTokenCount, \KernelActiveTime, \LatencyBoundedBatchSize, \LatencySlo, \MaxBatchSize, \NucleusProbabilityMass, \QueueWaitTime, \RecommenderItemCount, \RecommenderUserCount, \RequestResponseTime, \RequestSeenBatchSize, \RequiredServiceRate, \ResponseTimeDistributionFunction, \SharedPrefixLength, \SharedPrefixRequestCount, \TailRequestLatency, \TailRequestSeenBatchSize, \TopTokenSampleCount, \WindowArrivalCount, \WindowArrivalOffset]
+notation-local: [\BatchedRequestLatency, \BatchFormationDelay, \BatchingLatencyBudget, \BatchingQueueWait, \BatchingWindow, \BatchLatencyEnvelope, \ConversationTurnIndex, \DraftAcceptanceRate, \DraftTokenCount, \KernelActiveTime, \LatencyBoundedBatchSize, \LatencySlo, \MaxBatchSize, \MicroUnitPrefix, \NucleusProbabilityMass, \QueueWaitTime, \RecommenderItemCount, \RecommenderUserCount, \RequestResponseTime, \RequestSeenBatchSize, \RequiredServiceRate, \ResponseTimeDistributionFunction, \SharedPrefixLength, \SharedPrefixRequestCount, \TailRequestLatency, \TailRequestSeenBatchSize, \TopClassCount, \TopTokenSampleCount, \WindowArrivalCount, \WindowArrivalOffset]
 ---
 
 # Model Serving {#sec-model-serving}
@@ -255,9 +255,10 @@ The serving inversion also reshapes the data and algorithm layers of the D·A·M
 # │ Show: Eager batch-one latency is overhead-bound; batching and compiled
 # │       engines remove the overhead; INT8 matters at batch, not at batch one.
 # │ How: time = kernels x host issue cost + kernels x per-kernel device floor
-# │      + weight read + batch x per-image device time. Per-image FP16 time
-# │      uses the training chapter's sustained fraction (the registry's A100
-# │      ResNet-50 training rate); per-image INT8 time is the MLPerf Inference v5.0 measured rate.
+# │      + weight read + batch x per-image device time. Per-image TF32, FP16,
+# │      and INT8 times share the training chapter's sustained fraction so
+# │      precision scaling stays matched in utilization; the MLPerf Inference
+# │      v5.0 Offline rate is retained separately as a stack-utilization anchor.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Hardware, Models, Ops, Literature, BYTES_FP16, BYTES_INT8, BYTES_FP32
 from mlsysim.core.units import flop, second, millisecond, microsecond
@@ -279,6 +280,7 @@ class ResNetH100Profile:
     eager_kernels = _p.eager_kernels
     fused_kernels = _p.fused_kernels
     int8_offline_img_s = _p.int8_offline_img_s
+    int8_offline_sustained_fraction = _p.int8_offline_sustained_fraction
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     sustained_fraction = _p.sustained_fraction
@@ -303,7 +305,7 @@ class ResNetH100Profile:
     trt_fp16_b16 = _p.tensorrt("fp16", 16)
     eager_ceiling_img_s = _p.large_batch_throughput("fp16")
     tf32_ceiling_img_s = _p.large_batch_throughput("fp32")
-    int8_ceiling_img_s = int8_offline_img_s
+    int8_ceiling_img_s = _p.large_batch_throughput("int8")
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(0.245 < sustained_fraction < 0.26, f"Sustained fraction must match the training chapter (~0.25), got {sustained_fraction:.3f}.")
@@ -2928,7 +2930,11 @@ Consider the reference ResNet-50 classifier on an H100\index{H100!batching throu
 
 ### Benefits of batching {#sec-model-serving-batching-helps-f1dc}
 
-A single request often leaves an accelerator's compute units idle because its operations expose too little parallel work to hide kernel launch overhead or reuse weights streamed from memory (though large spatial inputs or smaller edge accelerators may already saturate at batch one). For workloads that underuse the device at small batches, increasing the batch size improves hardware efficiency\index{GPU utilization!batch size dependency} [@shen2019] by amortizing fixed costs across multiple requests and running inputs in parallel across the batch dimension. Because a server is rented by the hour, that efficiency also affects the cost of each query, which example \ref{exmp-cost-latency} weighs against latency.
+A single request often leaves an accelerator's compute units idle because its operations expose too little parallel work to hide kernel launch overhead or reuse weights streamed from memory (though large spatial inputs or smaller edge accelerators may already saturate at batch one). For workloads that underuse the device at small batches, increasing the batch size improves hardware efficiency\index{GPU utilization!batch size dependency} [@shen2019] by amortizing fixed costs across multiple requests and running inputs in parallel across the batch dimension.
+
+In the reference ResNet-50\index{ResNet-50!batching efficiency} profile on the H100, batch execution time is affine in batch size, `{python} ResNetH100Profile.affine_math` (with coefficients rounded for display; every calculation below retains full precision). The `{python} ResNetH100Profile.eager_fixed_ms_str` intercept combines the two fixed costs from the iron law (principle \ref{pri-iron-law}): kernel issue and the per-kernel device floor in $\Latency$, plus one weight read in $\DataVolume/\Bandwidth$. Each additional image adds only `{python} ResNetH100Profile.eager_per_image_ms_str` of device work. When batch formation overlaps execution and the next batch is ready as soon as the worker finishes, dividing batch size by batch service time gives the saturated service capacity $\EffectiveServiceRate(\BatchSize)$ in @eq-batch-throughput, while delivered throughput cannot exceed the offered arrival rate $\ArrivalRate$:
+$$\EffectiveServiceRate(\BatchSize) \approx \frac{\BatchSize}{\BatchServiceTime(\BatchSize)}, \qquad \text{throughput} = \min(\ArrivalRate, \EffectiveServiceRate(\BatchSize))$$ {#eq-batch-throughput}
+Because the numerator grows linearly while the fixed intercept stays constant, larger batches raise $\EffectiveServiceRate(\BatchSize)$ and shift execution from overhead- and weight-bandwidth-bound small batches toward compute-dense matrix multiplication. Because a server is rented by the hour, that capacity gain directly reduces cost per query, which example \ref{exmp-cost-latency} weighs against latency.
 
 ```{python}
 #| echo: false
@@ -3089,15 +3095,13 @@ class BatchThroughputCalc:
     host_per_kernel_us_str = fmt_time(P.python_dispatch + P.kernel_launch, 'microsecond', precision=0, commas=False)
 ```
 
-Two fixed costs dominate at small batch sizes. Kernel launch overhead\index{Kernel launch!fixed overhead}\index{Kernel launch!serving overhead} is the time for the CPU to prepare and submit work to the GPU. The number of launches depends on graph lowering and fusion rather than the layer count. For each launch, the CPU must assemble kernel parameters, copy them to GPU-accessible memory, and signal the GPU to begin execution. The cost per kernel does not depend on batch size. The reference ResNet-50\index{ResNet-50!batching efficiency} profile issues `{python} BatchThroughputCalc.eager_kernels_str` kernels at `{python} BatchThroughputCalc.host_per_kernel_us_str` of host time each, `{python} BatchThroughputCalc.issue_ms_str` per forward pass. At batch size 1, this overhead far exceeds the actual compute time; at batch size 32, the same overhead is amortized across thirty-two images.
-
-The second fixed cost, weight loading\index{Weight loading!memory efficiency}, reads model parameters from GPU memory (VRAM) to the compute units. In a weight-streaming approximation, batch size 1 reads the weights for one image; batch size 32 reuses that weight stream across thirty-two images, increasing weight-only arithmetic intensity by 32$\times$. Activation traffic, caches, and workspace determine the executed operation's full intensity.
+Both fixed components of that intercept shrink per image in inverse proportion to batch size. For kernel launch overhead\index{Kernel launch!fixed overhead}\index{Kernel launch!serving overhead}, the CPU assembles kernel parameters and signals the GPU `{python} BatchThroughputCalc.eager_kernels_str` times at `{python} BatchThroughputCalc.host_per_kernel_us_str` each (`{python} BatchThroughputCalc.issue_ms_str` per pass), a cost determined by graph lowering and fusion rather than batch size. For weight loading\index{Weight loading!memory efficiency}, streaming parameters from GPU memory (VRAM) once for batch size 32 reuses those weights across thirty-two images instead of one, raising weight-only arithmetic intensity by 32$\times$ (with activation traffic, caches, and workspace setting full executed intensity).
 
 ::: {.column-margin .margin-pointer}
 ↩ Per-kernel launch overhead, and why fusion and graph execution attack it, are established in @sec-ml-frameworks-dispatch-overhead-law-9e0a.
 :::
 
-Larger batches improve hardware efficiency but inflate per-request latency. The engineering objective is to identify the operating point that maximizes sustainable throughput while satisfying the request deadline. Suppose a fixed clock closes each `{python} BatchThroughputCalc.batch_window_ms_str` window, the worker is available, and the window collects eight requests. Under Poisson arrivals, those requests wait `{python} BatchThroughputCalc.half_window_ms_str` on average (@sec-model-serving-queue-waiting-time-analysis-8d5c). Adding `{python} BatchThroughputCalc.batch8_inference_ms_str` of inference from @tbl-model-serving-batching-throughput-tradeoff gives a mean of `{python} BatchThroughputCalc.batch8_budget_ms_str`. A `{python} BatchThroughputCalc.slo_ms_str` mean budget leaves `{python} BatchThroughputCalc.batch8_headroom_ms_str` on average for worker backlog and other stages. An early arrival can spend nearly the full window waiting, so a percentile deadline requires a separate calculation. With batches ready back to back, this worker has `{python} BatchThroughputCalc.batch8_vs_batch1_mult_str` the service capacity of batch 1 on identical hardware. On this accelerator the batching window takes more of the batch-8 budget than the computation does.
+Larger batches improve hardware efficiency but inflate per-request latency. The engineering objective is to identify the operating point that maximizes sustainable throughput while satisfying the request deadline. Suppose a fixed clock closes each `{python} BatchThroughputCalc.batch_window_ms_str` window, the worker is available, and the window collects eight requests. Under Poisson arrivals, those requests wait `{python} BatchThroughputCalc.half_window_ms_str` on average (half the window, derived in @sec-model-serving-queue-waiting-time-analysis-8d5c). Adding `{python} BatchThroughputCalc.batch8_inference_ms_str` of inference from @tbl-model-serving-batching-throughput-tradeoff gives a mean of `{python} BatchThroughputCalc.batch8_budget_ms_str`. A `{python} BatchThroughputCalc.slo_ms_str` mean budget leaves `{python} BatchThroughputCalc.batch8_headroom_ms_str` on average for worker backlog and other stages. An early arrival can spend nearly the full window waiting, so a percentile deadline requires a separate calculation. With batches ready back to back, this worker has `{python} BatchThroughputCalc.batch8_vs_batch1_mult_str` the service capacity of batch 1 on identical hardware. On this accelerator the batching window takes more of the batch-8 budget than the computation does.
 
 Batch size cannot grow indefinitely, and @fig-throughput-latency-knee shows why by modeling this relationship across batch sizes on a logarithmic axis. To isolate the planning knee under worst-case scheduling conditions, the figure assumes a strictly serialized single worker that waits out the full `{python} BatchThroughputCalc.batch_window_ms_str` batching window before executing each batch, without pipelined overlap ($\text{Latency} = \BatchingWindow + \BatchServiceTime(\BatchSize)$). Under this unpipelined assumption, batch-1 throughput is `{python} BatchThroughputCalc.serial_b1_rps_str` rather than the `{python} BatchThroughputCalc.b1_rps_str` sustained when inference runs back to back.
 
@@ -3183,7 +3187,7 @@ plt.close()
 
 :::
 
-The knee in @fig-throughput-latency-knee marks a general systems trade-off, not a fixed operating setting. Under unpipelined serial dispatch, throughput is bounded by $\BatchSize / (\BatchingWindow + \BatchServiceTime(\BatchSize))$. If the runtime overlaps batch formation with execution and always has another batch ready, the worker can reach the higher service capacity $\EffectiveServiceRate(\BatchSize) = \BatchSize / \BatchServiceTime(\BatchSize)$ shown in @tbl-model-serving-batching-throughput-tradeoff.
+The knee in @fig-throughput-latency-knee marks a general systems trade-off, not a fixed operating setting. Under unpipelined serial dispatch, throughput is bounded by $\BatchSize / (\BatchingWindow + \BatchServiceTime(\BatchSize))$. If the runtime overlaps batch formation with execution and always has another batch ready, the worker reaches the higher saturated capacity $\EffectiveServiceRate(\BatchSize)$ of @eq-batch-throughput shown in @tbl-model-serving-batching-throughput-tradeoff.
 
 ::: {#nbk-model-serving-resnet-50-batching-efficiency .callout-notebook title="ResNet-50 batching efficiency"}
 
@@ -3355,14 +3359,14 @@ The throughput gains in @tbl-model-serving-batching-throughput-tradeoff come\ind
 
 How long that wait lasts depends on what triggers dispatch, so the same batch size carries different latencies under different batcher models. Production servers run the dual-trigger batcher, and the analysis also uses three simpler models, each the easiest way to answer one question:
 
-- **Dual-trigger batcher**: The batch becomes eligible for dispatch when it reaches a maximum size or when its oldest request has waited $\BatchingWindow$, whichever comes first. A busy worker can delay execution beyond that point, as the dispatch trace in example \ref{exmp-model-serving-batch-dispatch-decision} illustrates.
+- **Dual-trigger batcher**: Dispatches when the queue reaches a maximum batch size $\MaxBatchSize$ or when its oldest buffered request hits timeout $\BatchingWindow$, whichever comes first. @Sec-model-serving-static-vs-dynamic-batching-fd0a contrasts this production policy with static batching, and example \ref{exmp-model-serving-batch-dispatch-decision} traces how a busy worker can still delay execution beyond eligibility.
 - **Full-window worst case**: Every request waits out the whole batching window $\BatchingWindow$ before its batch runs. The batching sweep (@tbl-model-serving-batching-throughput-tradeoff) and @fig-throughput-latency-knee use it to bound latency for a single worker.
 - **Count-triggered batcher**: The batch launches once $\BatchSize$ requests have arrived. @Eq-batching-tax uses it to show how formation delay depends on the arrival rate, so a large batch at modest traffic waits far longer than one window.
 - **Calendar-window batcher**: Batches launch on a fixed clock, one every $\BatchingWindow$. It gives the average wait, the distribution of batch sizes, and the tail envelope used to choose a window (@sec-model-serving-queue-waiting-time-analysis-8d5c through @sec-model-serving-practical-configuration-guidelines-9791).
 
 All four are planning models. Each screens candidate configurations under its stated assumptions, and none certifies a percentile SLO; only a load test of the deployed policy under the intended traffic, with worker backlog and the other request stages included, establishes that.
 
-Formalizing the latency penalty of batch formation requires extending the single-server queuing notation. Let $\BatchServiceTime(\BatchSize)$ denote the execution duration for a batch of size $\BatchSize$. The unbatched service rate is $\ServiceRate= \EffectiveServiceRate(1) = 1/\BatchServiceTime(1)$, while batching $\BatchSize$ inputs yields an effective aggregate throughput of $\EffectiveServiceRate(\BatchSize) = \BatchSize/\BatchServiceTime(\BatchSize)$. In a count-triggered batcher, the modeled batching-and-service latency $\BatchedRequestLatency$ (excluding network transit and outside host stages) decomposes into two distinct penalties. **Batch formation delay**\index{Batching!batch formation delay, definition} $(\BatchFormationDelay)$ is the time earlier requests wait while the batch accumulates to capacity. **Inference inflation**\index{Inference inflation!definition} is the modest increase in kernel execution duration $\BatchServiceTime(\BatchSize)$ as batch size expands from 1 to $\BatchSize$. Under stationary Poisson arrivals at rate $\ArrivalRate$, the first request in a batch waits an average of $(\BatchSize-1)/\ArrivalRate$ seconds while the final arrival waits zero, yielding an average formation delay of $(\BatchSize-1)/(2\ArrivalRate)$. Assuming an execution worker is immediately available upon batch assembly, @eq-batching-tax models the resulting latency-throughput Pareto frontier\index{Pareto Frontier!serving trade-offs}:
+Using the batched service capacity $\EffectiveServiceRate(\BatchSize)$ from @eq-batch-throughput (with unbatched service rate $\ServiceRate = \EffectiveServiceRate(1) = 1/\BatchServiceTime(1)$), a count-triggered batcher's modeled batching-and-service latency $\BatchedRequestLatency$ (excluding network transit and outside host stages) decomposes into two distinct penalties. **Batch formation delay**\index{Batching!batch formation delay, definition} $(\BatchFormationDelay)$ is the time earlier requests wait while the batch accumulates to capacity. **Inference inflation**\index{Inference inflation!definition} is the modest increase in kernel execution duration $\BatchServiceTime(\BatchSize)$ as batch size expands from 1 to $\BatchSize$. Under stationary Poisson arrivals at rate $\ArrivalRate$, the first request in a batch waits an average of $(\BatchSize-1)/\ArrivalRate$ seconds while the final arrival waits zero, yielding an average formation delay of $(\BatchSize-1)/(2\ArrivalRate)$. Assuming an execution worker is immediately available upon batch assembly, @eq-batching-tax models the resulting latency-throughput Pareto frontier\index{Pareto Frontier!serving trade-offs}:
 $$ \BatchedRequestLatency\approx \underbrace{ \frac{\BatchSize-1}{2\ArrivalRate} }_{\text{Formation delay}} + \underbrace{ \BatchServiceTime(\BatchSize) }_{\text{Inference time}} $$ {#eq-batching-tax}
 
 @Eq-batching-tax separates the mean formation delay, which grows with $\BatchSize$ at a fixed arrival rate, from the batch service time $\BatchServiceTime(\BatchSize)$. At `{python} BatchingTax.lambda_qps_str`, increasing the batch size from 1 to 32 raises mean formation delay from `{python} BatchingTax.wait_time_b1_ms_str` to `{python} BatchingTax.wait_time_b32_ms_str`. Adding the service times from @tbl-model-serving-batching-throughput-tradeoff gives a `{python} BatchingTax.penalty_ratio_mult_str` increase in formation-plus-service latency alone, from `{python} BatchingTax.lat_b1_ms_str` to `{python} BatchingTax.lat_b32_ms_str`.
@@ -3373,9 +3377,7 @@ Batch-one service, however, cannot sustain `{python} BatchingTax.lambda_qps_str`
 
 If an inference server holds execution until its queue accumulates a fixed batch of $\BatchSize$ requests, a lull in traffic can leave early arrivals waiting indefinitely until enough subsequent queries arrive to fill the batch. **Static batching**\index{Static batching!fixed batch size} (where *static* describes the batch dimension rather than the precomputed predictions of static inference) fixes the batch size at compile time so compilers can allocate static memory buffers and emit specialized compute kernels. That is a natural fit for offline processing and model training, where inputs are already staged, but a liability when interactive requests arrive stochastically. Conversely, setting a small fixed batch size to cap waiting time leaves accelerator compute units underutilized and fails to amortize weight transfers from high-bandwidth memory when traffic spikes.
 
-Dynamic batching\index{Dynamic batching!time window} allows the scheduler to dispatch a batch before it fills by buffering incoming requests under a dual-trigger policy [@olston2017tensorflow; @nvidia_triton]. Rather than waiting indefinitely for a fixed tensor shape, the serving runtime makes a batch eligible for dispatch when either of two thresholds is satisfied. Either the queue accumulates a maximum batch size $\MaxBatchSize$, or a timeout window $\BatchingWindow$ expires relative to the oldest buffered request. When traffic bursts, the queue fills to $\MaxBatchSize$ almost instantaneously, achieving high arithmetic intensity with minimal queuing delay. When arrival rates drop, the timeout window forces the dispatch of an undersized batch ($\BatchSize< \MaxBatchSize$), bounding formation time at the expense of per-request compute efficiency. If the accelerator is busy, the ready batch can still wait for service.
-
-The timeout window $\BatchingWindow$ and maximum batch size $\MaxBatchSize$ form the primary operational levers. Shorter windows limit formation delay, whereas longer windows allow larger batches when enough requests arrive. A longer window is useful only when the resulting throughput gain remains within the latency and memory constraints.
+Dynamic batching\index{Dynamic batching!time window} [@olston2017tensorflow; @nvidia_triton] resolves both traffic extremes with the dual-trigger rule of @sec-model-serving-batching-tax. When traffic bursts, the queue fills to $\MaxBatchSize$ almost instantaneously, achieving high arithmetic intensity with minimal queuing delay. When arrival rates drop, the timeout window forces the dispatch of an undersized batch ($\BatchSize< \MaxBatchSize$), bounding formation time at the expense of per-request compute efficiency, though a busy accelerator can still delay execution of a ready batch. Together, $\BatchingWindow$ and $\MaxBatchSize$ act as the primary serving levers: shorter windows bound formation wait, whereas longer windows admit larger batches only while latency and memory constraints allow.
 
 ### Dynamic batching latency-throughput trade-offs {#sec-model-serving-dynamic-batching-latencythroughput-tradeoffs-986d}
 
@@ -3502,12 +3504,7 @@ With a fixed `{python} BatchVariability.window_ms_str` window, the number of arr
 
 #### Throughput maximization strategy {#sec-model-serving-throughput-maximization-strategy-27f5}
 
-Throughput optimization requires separating per-request latency from saturated service capacity. A request waits for batch formation, then pays the service time of the formed batch. If batch formation overlaps execution and the next batch is always ready when the worker finishes, the service time of a ready batch sets the capacity.
-$$\EffectiveServiceRate(\BatchSize) \approx \frac{\BatchSize}{\BatchServiceTime(\BatchSize)}, \qquad \text{throughput} = \min(\ArrivalRate, \EffectiveServiceRate(\BatchSize))$$ {#eq-batch-throughput}
-
-In @eq-batch-throughput, $\ArrivalRate$ is the offered arrival rate and $\EffectiveServiceRate(\BatchSize)$ is the saturated service capacity for batch size $\BatchSize$. The numerator increases linearly with batch size while service time often increases sublinearly over a useful range, because larger batches amortize fixed kernel-launch overheads and DRAM weight transfers. This shifts execution from memory-bandwidth-bound matrix-vector operations toward compute-bound matrix-matrix multiplication. The batching window still appears in request latency and in low-traffic regimes, where the expected batch size is limited by arrivals during the window, roughly $\ArrivalRate \BatchingWindow$.
-
-The reference ResNet-50 profile is affine in batch size, `{python} ResNetH100Profile.affine_math`, so batching strategies can be evaluated across arbitrary batch sizes without interpolating discrete benchmark tables. The model has `{python} ResNetH100Profile.eager_fixed_ms_str` of fixed kernel issue, per-kernel device floor, and weight read, plus `{python} ResNetH100Profile.eager_per_image_ms_str` of device work per image. The equation shows rounded coefficients. The batching sweep (@tbl-model-serving-batching-throughput-tradeoff) uses their full precision. This analytical service model unifies the queueing, window screening, and dispatch calculations throughout the remainder of this section. The sweep's window-plus-inference column already evaluates it for a `{python} BatchThroughputCalc.batch_window_ms_str` batching window $\BatchingWindow$, pairing formation-plus-service latency with saturated pipelined capacity. The sweep's throughput gains trace back to two fixed costs in the iron law (principle \ref{pri-iron-law}), kernel issue and the per-kernel floor in the latency term $\Latency$ and the weight read in the bandwidth term $\DataVolume/\Bandwidth$, and batching amortizes both across requests.
+Maximizing throughput under dynamic arrivals couples the Poisson window statistics above with the saturated capacity of @eq-batch-throughput. When batch formation overlaps execution and the next batch is ready as soon as the worker finishes, throughput approaches $\EffectiveServiceRate(\BatchSize)$; at light traffic, expected batch size is instead arrival-limited to roughly $\ArrivalRate \BatchingWindow$, so delivered throughput tracks $\ArrivalRate$ while the batching window still adds formation wait. Evaluating this trade-off across arbitrary batch sizes without interpolating discrete benchmark tables relies on the affine ResNet-50 service model introduced in @sec-model-serving-batching-helps-f1dc, whose equation prints rounded coefficients. The batching sweep (@tbl-model-serving-batching-throughput-tradeoff) uses their full precision. That single analytical service model unifies the latency-constrained screening, tail-envelope, and dispatch calculations that follow.
 
 ```{python}
 #| echo: false
@@ -3780,11 +3777,11 @@ class ParetoBatching:
     late_gain_str = fmt_rate(round(late_gain_value, -1), 'img/s', precision=0, commas=True)
 ```
 
-Whether the window is fixed or adaptive, the nondominated batching configurations form a Pareto frontier\index{Pareto frontier!throughput-latency} where improving throughput requires accepting higher latency. Under a pipelined calendar-window model in which each window carries the largest batch the worker can finish within that window ($\BatchServiceTime(\BatchSize) \leq \BatchingWindow$), sweeping five configurations on the reference profile from a `{python} ParetoBatching.window_ms_str[0]` window capped at batch `{python} ParetoBatching.max_batch_str[0]` to a `{python} ParetoBatching.window_ms_str[4]` window capped at batch `{python} ParetoBatching.max_batch_str[4]` raises modeled throughput from `{python} ParetoBatching.throughput_str[0]` to `{python} ParetoBatching.throughput_str[4]`, `{python} ParetoBatching.throughput_ratio_mult_str` the initial rate. Over the same range, the modeled formation-plus-service envelope rises from `{python} ParetoBatching.p99_ms_str[0]` to `{python} ParetoBatching.p99_ms_str[4]`, `{python} ParetoBatching.p99_ratio_mult_str` its initial value, while average latency grows from `{python} ParetoBatching.avg_ms_str[0]` to `{python} ParetoBatching.avg_ms_str[4]`. Most of that throughput gain arrives before the knee, as widening the window from `{python} ParetoBatching.window_ms_str[0]` to `{python} ParetoBatching.window_ms_str[2]` already reaches `{python} ParetoBatching.throughput_str[2]` while doubling the window again to `{python} ParetoBatching.window_ms_str[4]` adds only `{python} ParetoBatching.late_gain_str`.
+Whether the window is fixed or adaptive, the nondominated batching configurations form a Pareto frontier\index{Pareto frontier!throughput-latency} where improving throughput requires accepting higher latency. Under a pipelined calendar-window model in which each window carries the largest batch the worker can finish within that window ($\BatchServiceTime(\BatchSize) \leq \BatchingWindow$), sweeping five configurations on the reference profile—`{python} ParetoBatching.window_ms_str[0]` (batch `{python} ParetoBatching.max_batch_str[0]`, `{python} ParetoBatching.throughput_str[0]`), `{python} ParetoBatching.window_ms_str[1]` (batch `{python} ParetoBatching.max_batch_str[1]`, `{python} ParetoBatching.throughput_str[1]`), `{python} ParetoBatching.window_ms_str[2]` (batch `{python} ParetoBatching.max_batch_str[2]`, `{python} ParetoBatching.throughput_str[2]`), `{python} ParetoBatching.window_ms_str[3]` (batch `{python} ParetoBatching.max_batch_str[3]`, `{python} ParetoBatching.throughput_str[3]`), and `{python} ParetoBatching.window_ms_str[4]` (batch `{python} ParetoBatching.max_batch_str[4]`, `{python} ParetoBatching.throughput_str[4]`)—raises modeled throughput `{python} ParetoBatching.throughput_ratio_mult_str` across the sweep. Over the same range, the modeled formation-plus-service envelope rises from `{python} ParetoBatching.p99_ms_str[0]` to `{python} ParetoBatching.p99_ms_str[4]`, `{python} ParetoBatching.p99_ratio_mult_str` its initial value, while average latency grows from `{python} ParetoBatching.avg_ms_str[0]` to `{python} ParetoBatching.avg_ms_str[4]`. Unlike the fixed-window unpipelined knee of @fig-throughput-latency-knee (batch `{python} BatchThroughputCalc.knee_batch_str`), this pipelined variable-window frontier bends much earlier, around the `{python} ParetoBatching.window_ms_str[1]` to `{python} ParetoBatching.window_ms_str[2]` windows: widening from `{python} ParetoBatching.window_ms_str[0]` to `{python} ParetoBatching.window_ms_str[2]` already captures most of the gain, whereas doubling the window again to `{python} ParetoBatching.window_ms_str[4]` adds only `{python} ParetoBatching.late_gain_str`.
 
 #### Practical configuration guidelines {#sec-model-serving-practical-configuration-guidelines-9791}
 
-The frontier, like the knee of @fig-throughput-latency-knee, shows why configuration must work backward from the latency budget. Past the knee, widening the window buys diminishing throughput for sharply rising tail latency. In the scenario below, reserving 30 percent of the SLO for batching wait gives $\BatchingWindow\leq 0.3 \times \LatencySlo$; another workload may allocate a different fraction after accounting for network, preprocessing, inference, and postprocessing. The traffic estimate should include peaks and burst duration rather than rely only on the mean. GPU memory supplies a separate ceiling on batch size through activations and runtime workspace. Finally, monitoring the realized batch-size and wait-time distributions reveals whether the assumed arrival model holds and whether a fixed or adaptive window is appropriate.
+The frontier, like the knee of @fig-throughput-latency-knee, shows why configuration must work backward from the latency budget. Past the knee, widening the window buys diminishing throughput for sharply rising tail latency. In the scenario below, reserving 30 percent of the SLO for batching wait gives $\BatchingWindow\leq 0.3 \times \LatencySlo$; another workload may allocate a different fraction after accounting for network, preprocessing, inference, and postprocessing. The traffic estimate should include peaks and burst duration rather than rely only on the mean. Deployment batch caps—set by compiled engine shape profiles, tail service bounds, or a shared GPU partition's memory budget—supply a separate ceiling on batch size. Finally, monitoring the realized batch-size and wait-time distributions reveals whether the assumed arrival model holds and whether a fixed or adaptive window is appropriate.
 
 <!-- For ResNet-50 with 50 ms SLO and 500 QPS traffic: -->
 
@@ -3799,7 +3796,7 @@ The frontier, like the knee of @fig-throughput-latency-knee, shows why configura
 # │
 # │ Goal: Outline the systematic procedure for deriving a production batching config.
 # │ Show: How allocating 30% of the SLO budget to batching yields a safe 12 ms window.
-# │ How: Calculate expected batch size from QPS and cap by memory limits.
+# │ How: Calculate expected batch size from QPS and cap by a configured deployment limit.
 # │
 # └─────────────────────────────────────────────────────────────────────────────
 import math
@@ -3812,7 +3809,7 @@ class PracticalConfigCalc:
     pc_slo_ms_value = 50 * ms  # scenario assumption: latency SLO
     pc_qps_value = 500 * (count / second)  # scenario assumption: arrival rate
     pc_budget_pct_value = 0.3  # scenario assumption: SLO share reserved for batching wait
-    pc_mem_limit_batch_count_value = 32
+    pc_engine_cap_batch_count_value = 32  # scenario assumption: configured engine/deployment batch cap
     pc_config_window_ms_value = 12 * ms  # scenario assumption: tuned batching window
     pc_config_batch_count_value = 32
     pc_base_service_ms_value = _FIXED  # reference profile: fixed service time
@@ -3846,7 +3843,7 @@ class PracticalConfigCalc:
     check(pc_tail_envelope_ms_value < pc_slo_ms_value, "Conservative tail envelope should stay within the serving SLO.")
     check(pc_budget_pct_value == 0.3, "Prose: reserve 30 percent for waiting")
     check(pc_expected_batch_value <= pc_config_batch_count_value, "Prose: mean request-seen batch cannot exceed the cap")
-    check(pc_config_batch_count_value <= pc_mem_limit_batch_count_value, "Prose: selected batch fits memory cap")
+    check(pc_config_batch_count_value <= pc_engine_cap_batch_count_value, "Prose: selected batch fits configured cap")
     check(0 < pc_throughput_efficiency_factor_value < 1, "Prose: efficiency derates ideal capacity")
     check(pc_config_window_ms_value < pc_max_window_ms_value, "Prose: selected window below allocation")
 
@@ -3858,7 +3855,7 @@ class PracticalConfigCalc:
     pc_batch_budget_ms_str = fmt_time(pc_batch_budget_ms_value, 'millisecond', precision=0, commas=False)
     pc_max_window_ms_str = fmt_time(pc_max_window_ms_value, 'millisecond', precision=0, commas=False)
     pc_expected_batch_str = fmt_int(round(pc_expected_batch_value), commas=False)
-    pc_mem_limit_batch_str = fmt(pc_mem_limit_batch_count_value, precision=0, commas=False)
+    pc_engine_cap_batch_str = fmt(pc_engine_cap_batch_count_value, precision=0, commas=False)
     pc_config_window_ms_str = fmt_time(pc_config_window_ms_value, 'millisecond', precision=0, commas=False)
     pc_config_batch_str = fmt(pc_config_batch_count_value, precision=0, commas=False)
     pc_p99_batch_str = fmt(pc_p99_batch_count_value, precision=0, commas=False)
@@ -3876,17 +3873,17 @@ For an illustrative ResNet-50 serving system with a `{python} PracticalConfigCal
 \renewcommand{\arraystretch}{1.4}
 ```
 
-| **Quantity**                        | **Value**                                                                                                                                        | **Engineering role**                                  |
-|:------------------------------------|:-------------------------------------------------------------------------------------------------------------------------------------------------|:------------------------------------------------------|
-| **Latency budget for batching**     | `{python} PracticalConfigCalc.pc_batch_budget_ms_str`                                                                                            | Portion allocated to batch formation.                 |
-| **Maximum window**                  | `{python} PracticalConfigCalc.pc_max_window_ms_str`                                                                                              | Upper bound implied by the latency budget.            |
-| **Expected request-seen batch**     | `{python} PracticalConfigCalc.pc_expected_batch_str`                                                                                             | Average batch seen by an arriving request.            |
-| **Request-seen p99 batch**          | `{python} PracticalConfigCalc.pc_p99_batch_str`                                                                                                  | Tail batch size under Poisson arrivals.               |
-| **Assumed memory-limited batch**    | `{python} PracticalConfigCalc.pc_mem_limit_batch_str`                                                                                            | Scenario cap for accelerator memory.                  |
-| **Selected configuration**          | $\BatchingWindow$ = `{python} PracticalConfigCalc.pc_config_window_ms_str`, $\MaxBatchSize$ = `{python} PracticalConfigCalc.pc_config_batch_str` | Candidate knob setting for load testing.              |
-| **Conservative tail envelope**      | `{python} PracticalConfigCalc.pc_tail_envelope_ms_str`                                                                                           | Full window plus request-seen p99 batch service time. |
-| **Illustrative saturated capacity** | `{python} PracticalConfigCalc.pc_predicted_throughput_img_per_s_str`                                                                             | Ideal batch rate derated by the efficiency factor.    |
-| **Offered throughput**              | `{python} PracticalConfigCalc.pc_qps_img_per_s_str`                                                                                              | Offered load; acceptance requires load validation.    |
+| **Quantity**                        | **Value**                                                                                                                                        | **Engineering role**                                                                                    |
+|:------------------------------------|:-------------------------------------------------------------------------------------------------------------------------------------------------|:--------------------------------------------------------------------------------------------------------|
+| **Latency budget for batching**     | `{python} PracticalConfigCalc.pc_batch_budget_ms_str`                                                                                            | Portion allocated to batch formation.                                                                   |
+| **Maximum window**                  | `{python} PracticalConfigCalc.pc_max_window_ms_str`                                                                                              | Upper bound implied by the latency budget.                                                              |
+| **Expected request-seen batch**     | `{python} PracticalConfigCalc.pc_expected_batch_str`                                                                                             | Average batch seen by an arriving request.                                                              |
+| **Request-seen p99 batch**          | `{python} PracticalConfigCalc.pc_p99_batch_str`                                                                                                  | Tail batch size under Poisson arrivals.                                                                 |
+| **Configured engine batch cap**     | `{python} PracticalConfigCalc.pc_engine_cap_batch_str`                                                                                           | Scenario deployment cap (bounds tail service or fits a small MIG slice; an 80 GB H100 fits far larger). |
+| **Selected configuration**          | $\BatchingWindow$ = `{python} PracticalConfigCalc.pc_config_window_ms_str`, $\MaxBatchSize$ = `{python} PracticalConfigCalc.pc_config_batch_str` | Candidate knob setting for load testing.                                                                |
+| **Conservative tail envelope**      | `{python} PracticalConfigCalc.pc_tail_envelope_ms_str`                                                                                           | Full window plus request-seen p99 batch service time.                                                   |
+| **Illustrative saturated capacity** | `{python} PracticalConfigCalc.pc_predicted_throughput_img_per_s_str`                                                                             | Ideal batch rate derated by the efficiency factor.                                                      |
+| **Offered throughput**              | `{python} PracticalConfigCalc.pc_qps_img_per_s_str`                                                                                              | Offered load; acceptance requires load validation.                                                      |
 
 : **Practical Batching Configuration**: A `{python} PracticalConfigCalc.pc_budget_pct_str` allocation sets a `{python} PracticalConfigCalc.pc_max_window_ms_str` maximum window; this illustrative scenario selects a `{python} PracticalConfigCalc.pc_config_window_ms_str` window below that bound and assumes a batch-`{python} PracticalConfigCalc.pc_config_batch_str` cap. The reported latency is a conservative envelope, not the request-latency p99. {#tbl-practical-batching-config tbl-colwidths="[30,25,45]"}
 
@@ -4341,15 +4338,15 @@ class PrecisionSelectionOpener:
     int8_acc_loss_bound_str = fmt_pp(int8_acc_loss_bound_value, precision=1)
 ```
 
-On the reference H100, Tensor Cores execute FP16, FP8, and INT8 matrix operations, and each halving of the bytes per value doubles the dense peak rate. For ResNet-50, moving from FP32 to INT8 multiplies large-batch throughput several times over while sacrificing less than `{python} PrecisionSelectionOpener.int8_acc_loss_bound_str` of top-1 accuracy. Numerical precision is therefore coupled directly to infrastructure economics. At the serving layer, precision engineering introduces operational constraints: calibration data fidelity, layer sensitivity under live inputs, and dynamic precision dispatch.
+On the reference H100, Tensor Cores execute FP16, FP8, and INT8 matrix operations, and each halving of the bytes per value doubles the dense peak rate. For ResNet-50 at matched utilization, moving from FP32 (running on TF32 Tensor Cores) to INT8 raises large-batch throughput up to fourfold (and doubles it relative to FP16) while well-calibrated PTQ keeps top-1 accuracy loss below `{python} PrecisionSelectionOpener.int8_acc_loss_bound_str`. Numerical precision is therefore coupled directly to serving capacity and runtime policy: which precision format the compiled engine executes, when FP8 replaces INT8 for transformers, how live traffic calibrates activation ranges, and when a server routes dynamically between precisions.
 
 ::: {.column-margin .margin-pointer}
-↩ The quantization techniques this selection draws on, from numerical formats through calibration and quantization-aware training, are established in @sec-model-compression-quantization-precision-cd46.
+↩ Quantization formats, range calibration, and quantization-aware training are established in @sec-model-compression-quantization-precision-cd46.
 :::
 
 #### Precision-throughput relationship {#sec-model-serving-precisionthroughput-relationship-b503}
 
-As established in @sec-model-compression-performance-gains-0656, reducing precision\index{Precision!throughput trade-off}\index{Quantization!serving precision} speeds memory-bandwidth-bound kernels\index{Memory-bandwidth bound!precision impact} in proportion to the byte cut and speeds large-batch compute-bound kernels according to the hardware's native low-precision arithmetic throughput, provided matrix dimensions align with Tensor Core warp tiles. Those byte-width and compute-path gains split unevenly between batch-one latency and large-batch throughput on the reference H100, as example \ref{exmp-model-serving-resnet-50-precision-trade-offs-v100} shows.
+As established in @sec-model-compression-performance-gains-0656, reducing precision\index{Precision!throughput trade-off}\index{Quantization!serving precision} speeds memory-bandwidth-bound kernels\index{Memory-bandwidth bound!precision impact} in proportion to the byte cut and speeds large-batch compute-bound kernels up to the hardware's native low-precision arithmetic peak ratio, provided matrix dimensions align with Tensor Core warp tiles. Those byte-width and compute-path gains split unevenly between batch-one latency and large-batch throughput on the reference H100, as example \ref{exmp-model-serving-resnet-50-precision-trade-offs-v100} shows.
 
 ::: {.column-margin .margin-pointer}
 ↩ Tensor Core tile architectures and their matrix-dimension alignment constraints are established in @sec-hardware-acceleration-tensor-cores-771f.
@@ -4364,45 +4361,53 @@ As established in @sec-model-compression-performance-gains-0656, reducing precis
 # │ Context: Callout "ResNet-50: Precision trade-offs on the H100"—precision-
 # │          throughput relationship section
 # │
-# │ Goal: Quantify the three-way trade-off between latency, memory, and accuracy.
-# │ Show: That precision barely moves batch-one latency but multiplies large-batch throughput.
-# │ How: Profile engines at batch one; FP32/FP16 ceilings modeled, INT8 measured by MLPerf.
+# │ Goal: Quantify serving precision scaling at matched utilization and separate
+# │       it from inference-stack utilization gains.
+# │ Show: Batch-one latency vs. matched-utilization large-batch throughput
+# │       (exact 4x INT8/TF32, 2x INT8/FP16), plus the separate MLPerf Offline
+# │       stack-utilization anchor and fleet-sizing equivalents.
+# │ How: Profile engines at batch one and large batch at matched sustained
+# │      utilization; report MLPerf Inference v5.0 Offline separately.
 # │
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import BYTES_FP32
-from mlsysim.fmt import check, fmt, fmt_multiple, fmt_percent, fmt_pp, fmt_time, fmt_memory, fmt_rate
+from mlsysim.fmt import check, fmt, fmt_multiple, fmt_percent, fmt_time, fmt_memory, fmt_rate
 
 class PrecisionTradeoffCalc:
-    """ResNet-50 precision trade-offs on the H100: batch-one latency, large-batch throughput, weights, accuracy."""
+    """ResNet-50 serving precision trade-offs on the H100 at matched utilization."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     P = ResNetH100Profile
     pt_fp32_ms_value = P.trt_fp32_b1
     pt_fp16_ms_value = P.trt_fp16_b1
     pt_int8_ms_value = P.trt_int8_b1
-    pt_fp32_tput = P.tf32_ceiling_img_s  # modeled, TF32 Tensor Cores at the sustained fraction
-    pt_fp16_tput = P.eager_ceiling_img_s  # modeled, FP16 at the sustained fraction
-    pt_int8_tput = P.int8_offline_img_s  # measured, MLPerf Inference v5.0 Offline
+    pt_fp32_tput = P.tf32_ceiling_img_s  # matched-utilization TF32 Tensor Core rate
+    pt_fp16_tput = P.eager_ceiling_img_s  # matched-utilization FP16 Tensor Core rate
+    pt_int8_tput = P.int8_ceiling_img_s  # matched-utilization INT8 Tensor Core rate
+    pt_int8_offline_tput = P.int8_offline_img_s  # measured MLPerf Inference v5.0 Offline rate
+    sustained_mfu = P.sustained_fraction
+    int8_offline_mfu = P.int8_offline_sustained_fraction
     pt_fp32_mem = P.resnet.size_in_bytes(BYTES_FP32)
     pt_fp16_mem = P.weights_fp16
     pt_int8_mem = P.weights_int8
-    pt_fp32_acc_pct_value = PrecisionSelectionOpener.fp32_acc_pct_value
-    pt_fp16_acc_pct_value = PrecisionSelectionOpener.fp16_acc_pct_value
-    pt_int8_ptq_acc_pct_value = PrecisionSelectionOpener.int8_ptq_acc_pct_value
-    pt_int8_qat_acc_pct_value = PrecisionSelectionOpener.int8_qat_acc_pct_value
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     pt_int8_b1_speedup_value = (pt_fp32_ms_value / pt_int8_ms_value).to("").magnitude
     pt_int8_tput_gain_value = pt_int8_tput / pt_fp32_tput
-    pt_int8_acc_loss_value = pt_fp32_acc_pct_value - pt_int8_ptq_acc_pct_value
+    pt_int8_vs_fp16_gain_value = pt_int8_tput / pt_fp16_tput
+    pt_int8_offline_lift_value = pt_int8_offline_tput / pt_int8_tput
     pt_gpus_int8 = 10  # sizing example
     pt_gpus_fp32_equiv = round(pt_gpus_int8 * pt_int8_tput_gain_value)
+    pt_gpus_fp16_equiv = round(pt_gpus_int8 * pt_int8_vs_fp16_gain_value)
+    pt_gpus_fp32_offline_equiv = round(pt_gpus_int8 * (pt_int8_offline_tput / pt_fp32_tput))
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(pt_int8_b1_speedup_value < 1.5, "Prose: at batch one INT8 barely beats FP32.")
-    check(pt_int8_tput_gain_value > 4, "Prose: at large batch INT8 sustains several times FP32's throughput.")
-    check(round(pt_int8_acc_loss_value, 2) == 0.33, f"Expected 0.33pp accuracy loss, got {pt_int8_acc_loss_value}")
-    check(pt_int8_qat_acc_pct_value - pt_int8_ptq_acc_pct_value > pt_int8_acc_loss_value / 2, "Prose: QAT recovers most of PTQ loss")
+    check(abs(pt_int8_tput_gain_value - 4.0) < 0.05, f"Matched INT8/TF32 must equal H100's 4x peak ratio, got {pt_int8_tput_gain_value:.3f}.")
+    check(abs(pt_int8_vs_fp16_gain_value - 2.0) < 0.05, f"Matched INT8/FP16 must equal H100's 2x peak ratio, got {pt_int8_vs_fp16_gain_value:.3f}.")
+    check(pt_int8_offline_tput > pt_int8_tput, "MLPerf Offline must exceed the matched training-utilization rate.")
+    check(pt_gpus_fp32_equiv == 40, f"Expected 40 FP32 GPUs for 10 INT8 GPUs at matched utilization, got {pt_gpus_fp32_equiv}.")
+    check(pt_gpus_fp16_equiv == 20, f"Expected 20 FP16 GPUs for 10 INT8 GPUs at matched utilization, got {pt_gpus_fp16_equiv}.")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     pt_fp32_ms_str = fmt_time(pt_fp32_ms_value, 'millisecond', precision=2, commas=False)
@@ -4411,34 +4416,35 @@ class PrecisionTradeoffCalc:
     pt_fp32_tput_str = fmt_rate(round(pt_fp32_tput, -2), 'img/s', precision=0, commas=True)
     pt_fp16_tput_str = fmt_rate(round(pt_fp16_tput, -2), 'img/s', precision=0, commas=True)
     pt_int8_tput_str = fmt_rate(round(pt_int8_tput, -2), 'img/s', precision=0, commas=True)
+    pt_int8_offline_tput_str = fmt_rate(round(pt_int8_offline_tput, -2), 'img/s', precision=0, commas=True)
+    sustained_mfu_pct_str = fmt_percent(sustained_mfu, precision=1, commas=False, style='prose')
+    int8_offline_mfu_pct_str = fmt_percent(int8_offline_mfu, precision=1, commas=False, style='prose')
     pt_fp32_mem_mb_str = fmt_memory(pt_fp32_mem, unit=MB, precision=1, commas=False)
     pt_fp16_mem_mb_str = fmt_memory(pt_fp16_mem, unit=MB, precision=1, commas=False)
     pt_int8_mem_mb_str = fmt_memory(pt_int8_mem, unit=MB, precision=1, commas=False)
-    pt_fp32_acc_pct_str = fmt_percent(pt_fp32_acc_pct_value / 100, precision=2, commas=False, style='symbol')
-    pt_fp16_acc_pct_str = fmt_percent(pt_fp16_acc_pct_value / 100, precision=2, commas=False, style='symbol')
-    pt_int8_ptq_acc_pct_str = fmt_percent(pt_int8_ptq_acc_pct_value / 100, precision=2, commas=False, style='symbol')
-    pt_int8_qat_acc_pct_str = fmt_percent(pt_int8_qat_acc_pct_value / 100, precision=2, commas=False, style='symbol')
     pt_int8_b1_speedup_mult_str = fmt_multiple(round(pt_int8_b1_speedup_value, 1), precision=None, commas=False)
     pt_int8_tput_gain_mult_str = fmt_multiple(round(pt_int8_tput_gain_value), precision=0, commas=False)
-    pt_int8_acc_loss_str = fmt_pp(pt_int8_acc_loss_value, precision=2)
+    pt_int8_vs_fp16_gain_mult_str = fmt_multiple(round(pt_int8_vs_fp16_gain_value), precision=0, commas=False)
+    pt_int8_offline_lift_mult_str = fmt_multiple(round(pt_int8_offline_lift_value, 1), precision=None, commas=False)
     pt_gpus_int8_str = fmt(pt_gpus_int8, precision=0, commas=False)
     pt_gpus_fp32_equiv_str = fmt(pt_gpus_fp32_equiv, precision=0, commas=False)
+    pt_gpus_fp16_equiv_str = fmt(pt_gpus_fp16_equiv, precision=0, commas=False)
+    pt_gpus_fp32_offline_equiv_str = fmt(pt_gpus_fp32_offline_equiv, precision=0, commas=False)
 ```
 
 ::: {#exmp-model-serving-resnet-50-precision-trade-offs-v100 .callout-example title="ResNet-50: Precision trade-offs on the H100"}
 
-@Tbl-model-serving-precision-tradeoffs compares FP32, FP16, and two INT8 paths for ResNet-50 on the reference H100 across batch-one latency for each TensorRT engine of the chapter's profile, large-batch throughput, weight bytes, and assumed accuracy.
+@Tbl-model-serving-precision-tradeoffs compares FP32 (executed on TF32 Tensor Cores), FP16, and INT8 for ResNet-50 on the reference H100 across batch-one latency, matched-utilization large-batch throughput, weight footprint, and serving preparation. Multi-metric compression accuracy and confidence-calibration checks appear in @tbl-resnet50-int8-profile (@sec-model-compression-measuring-optimization-effectiveness-a3b2).
 
-| **Precision**  |               **Batch-1 Latency**               |             **Large-Batch Throughput**            |                     **Weights**                     |                       **Accuracy**                       | **Preparation**            |
-|:---------------|:-----------------------------------------------:|:-------------------------------------------------:|:---------------------------------------------------:|:--------------------------------------------------------:|:---------------------------|
-| **FP32**       | `{python} PrecisionTradeoffCalc.pt_fp32_ms_str` | `{python} PrecisionTradeoffCalc.pt_fp32_tput_str` | `{python} PrecisionTradeoffCalc.pt_fp32_mem_mb_str` |   `{python} PrecisionTradeoffCalc.pt_fp32_acc_pct_str`   | None                       |
-| **FP16**       | `{python} PrecisionTradeoffCalc.pt_fp16_ms_str` | `{python} PrecisionTradeoffCalc.pt_fp16_tput_str` | `{python} PrecisionTradeoffCalc.pt_fp16_mem_mb_str` |   `{python} PrecisionTradeoffCalc.pt_fp16_acc_pct_str`   | None                       |
-| **INT8 (PTQ)** | `{python} PrecisionTradeoffCalc.pt_int8_ms_str` | `{python} PrecisionTradeoffCalc.pt_int8_tput_str` | `{python} PrecisionTradeoffCalc.pt_int8_mem_mb_str` | `{python} PrecisionTradeoffCalc.pt_int8_ptq_acc_pct_str` | Calibration, 1,000 samples |
-| **INT8 (QAT)** | `{python} PrecisionTradeoffCalc.pt_int8_ms_str` | `{python} PrecisionTradeoffCalc.pt_int8_tput_str` | `{python} PrecisionTradeoffCalc.pt_int8_mem_mb_str` | `{python} PrecisionTradeoffCalc.pt_int8_qat_acc_pct_str` | Additional training        |
+| **Precision**   |               **Batch-1 Latency**               |            **Matched Large-Batch Rate**           |                     **Weights**                     | **Serving Preparation**        |
+|:----------------|:-----------------------------------------------:|:-------------------------------------------------:|:---------------------------------------------------:|:-------------------------------|
+| **FP32 (TF32)** | `{python} PrecisionTradeoffCalc.pt_fp32_ms_str` | `{python} PrecisionTradeoffCalc.pt_fp32_tput_str` | `{python} PrecisionTradeoffCalc.pt_fp32_mem_mb_str` | Default; no calibration        |
+| **FP16**        | `{python} PrecisionTradeoffCalc.pt_fp16_ms_str` | `{python} PrecisionTradeoffCalc.pt_fp16_tput_str` | `{python} PrecisionTradeoffCalc.pt_fp16_mem_mb_str` | Cast weights; verify range     |
+| **INT8**        | `{python} PrecisionTradeoffCalc.pt_int8_ms_str` | `{python} PrecisionTradeoffCalc.pt_int8_tput_str` | `{python} PrecisionTradeoffCalc.pt_int8_mem_mb_str` | Range calibration (PTQ) or QAT |
 
-: **Precision trade-offs on the H100**: Modeled batch-one latency for each TensorRT engine of the chapter's profile; large-batch throughput modeled at the sustained fraction for FP32 (on TF32 Tensor Cores) and FP16, and measured by MLPerf Inference for INT8, with one result shared by the PTQ and QAT rows; weight bytes from the registry; assumed top-1 accuracy. {#tbl-model-serving-precision-tradeoffs tbl-colwidths="[16,16,18,14,16,20]"}
+: **Precision trade-offs on the H100**: Modeled batch-one latency and large-batch throughput for each TensorRT engine of the chapter's profile evaluated at the same sustained hardware utilization (`{python} PrecisionTradeoffCalc.sustained_mfu_pct_str` of dense Tensor Core peak), paired with registry weight sizes and serving preparation. {#tbl-model-serving-precision-tradeoffs tbl-colwidths="[18,17,22,15,28]"}
 
-**Systems insight**: At batch one, INT8 is only `{python} PrecisionTradeoffCalc.pt_int8_b1_speedup_mult_str` faster than FP32, because the fixed per-kernel cost dominates a single image. At large batch it sustains about `{python} PrecisionTradeoffCalc.pt_int8_tput_gain_mult_str` FP32's throughput and loses `{python} PrecisionTradeoffCalc.pt_int8_acc_loss_str` of accuracy with PTQ. QAT recovers most of that loss but requires retraining. The throughput ratio divides a measured INT8 rate by a modeled FP32 rate, so it exceeds the gain that the peak arithmetic rates alone would give and should not be read as the effect of precision by itself.
+**Systems insight**: At batch one, INT8 is only `{python} PrecisionTradeoffCalc.pt_int8_b1_speedup_mult_str` faster than FP32, because the fixed per-kernel device floor dominates a single image. At large batch and matched utilization, INT8 reaches `{python} PrecisionTradeoffCalc.pt_int8_tput_str`, exactly `{python} PrecisionTradeoffCalc.pt_int8_tput_gain_mult_str` TF32 (`{python} PrecisionTradeoffCalc.pt_fp32_tput_str`) and `{python} PrecisionTradeoffCalc.pt_int8_vs_fp16_gain_mult_str` FP16 (`{python} PrecisionTradeoffCalc.pt_fp16_tput_str`), matching the H100's dense Tensor Core peak ceiling. Separately, MLPerf Inference v5.0 Offline records `{python} PrecisionTradeoffCalc.pt_int8_offline_tput_str` per H100 (`{python} PrecisionTradeoffCalc.int8_offline_mfu_pct_str` of dense INT8 peak), a further `{python} PrecisionTradeoffCalc.pt_int8_offline_lift_mult_str` lift over the matched INT8 rate that reflects inference-stack utilization gains rather than precision scaling alone.
 
 :::
 
@@ -4502,11 +4508,11 @@ Integer formats are not the only 8-bit option. On the reference H100, an 8-bit f
 
 #### Precision selection constraints {#sec-model-serving-layer-sensitivity-6a31}
 
-Quantizing every layer of a network to INT8 indiscriminately, or calibrating scale factors on daytime studio photos before serving nighttime camera feeds, can cost several percentage points of accuracy. Precision selection is constrained by layer sensitivity\index{Quantization!layer sensitivity}\index{Layer sensitivity!precision tolerance}, calibration data, and runtime policy. Per-layer quantization sensitivity and post-training quantization\index{Post-training quantization!calibration} clipping and scale mechanics are established in @sec-model-compression-quantization-precision-cd46, where input and output layers often stay at FP16 while intermediate layers tolerate INT8. At the serving layer, the limiting constraint is data fidelity: the calibration dataset\index{Calibration!dataset, representative traffic}\index{Calibration!INT8 quantization} must mirror the statistical profile of live serving traffic rather than arbitrary offline splits, because a calibration-serving distribution mismatch causes excessive clipping or underflow and silently degrades accuracy (@sec-model-serving-fallacies-pitfalls-336b).
+Quantizing every layer of a network to INT8 indiscriminately, or calibrating scale factors on daytime studio photos before serving nighttime camera feeds, can cost several percentage points of accuracy. While @sec-model-compression-quantization-precision-cd46 establishes per-layer sensitivity\index{Quantization!layer sensitivity}\index{Layer sensitivity!precision tolerance} and post-training quantization\index{Post-training quantization!calibration} mechanics (leaving sensitive input and output layers at FP16 where needed), the limiting constraint at the serving layer is calibration data fidelity: the calibration dataset\index{Calibration!dataset, representative traffic}\index{Calibration!INT8 quantization} must mirror live serving traffic rather than arbitrary offline splits, because a calibration-serving distribution mismatch causes excessive clipping or underflow and silently degrades accuracy (@sec-model-serving-fallacies-pitfalls-336b).
 
 Production serving architectures can also turn precision\index{Precision!dynamic, adaptive quality} from a static compilation setting into a dynamic runtime policy. When request queues are shallow and the system operates with ample latency headroom against its SLO, the engine can dispatch requests at FP16 to maximize task accuracy. During traffic spikes that threaten queue saturation, a server that keeps an INT8 engine resident beside the FP16 engine can route requests to it to preserve latency bounds. Similarly, requests that yield low classification confidence under INT8 can be selectively re-evaluated at FP16, so the system pays the extra FP16 latency only on the uncertain requests. Either policy holds two engines in memory, and the INT8 engine must be calibrated and validated for accuracy before it takes live traffic.
 
-Precision selection carries direct infrastructure sizing consequences. Under the large-batch throughput gain of @tbl-model-serving-precision-tradeoffs, `{python} PrecisionTradeoffCalc.pt_gpus_int8_str` GPUs at INT8 offer the same aggregate saturated capacity as about `{python} PrecisionTradeoffCalc.pt_gpus_fp32_equiv_str` GPUs at FP32. Equal capacity does not establish equal queueing latency; service-time distributions, batching policy, and failure reserve must still satisfy the same SLO. Precision engineering is therefore an infrastructure sizing discipline, directly coupling numerical representation to cluster capital expense and energy consumption. Yet configuring the runtime and numerical bit width addresses only the model level; achieving low-latency serving in production requires optimizing the host-to-device boundaries within the physical server node itself.
+Precision selection carries direct infrastructure sizing consequences. Under the matched-utilization large-batch scaling of @tbl-model-serving-precision-tradeoffs, `{python} PrecisionTradeoffCalc.pt_gpus_int8_str` GPUs at INT8 offer the same aggregate saturated capacity as about `{python} PrecisionTradeoffCalc.pt_gpus_fp32_equiv_str` GPUs at FP32 (TF32 compute), or `{python} PrecisionTradeoffCalc.pt_gpus_fp16_equiv_str` GPUs at FP16, from precision alone. Pairing INT8 with a highly tuned offline engine that lifts sustained utilization from `{python} PrecisionTradeoffCalc.sustained_mfu_pct_str` to MLPerf Offline's `{python} PrecisionTradeoffCalc.int8_offline_mfu_pct_str` (`{python} PrecisionTradeoffCalc.pt_int8_offline_tput_str`) raises that combined equivalent capacity to about `{python} PrecisionTradeoffCalc.pt_gpus_fp32_offline_equiv_str` baseline FP32 GPUs, though the extra lift belongs to runtime utilization rather than bit width. Equal capacity does not establish equal queueing latency; service-time distributions, batching policy, and failure reserve must still satisfy the same SLO. Precision engineering is therefore an infrastructure sizing discipline, directly coupling numerical representation to cluster capital expense and energy consumption. Yet configuring the runtime and numerical bit width addresses only the model level; achieving low-latency serving in production requires optimizing the host-to-device boundaries within the physical server node itself.
 
 ```{python}
 #| echo: false
@@ -4528,6 +4534,7 @@ class SelfCheckInferenceRuntimeSelection:
     large_gain = round(precision.pt_int8_tput_gain_value)
 
     # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(large_gain == 4, f"Self-check: Matched dense INT8/TF32 ceiling must be 4x, got {large_gain}x.")
     check(large_gain > precision.pt_int8_b1_speedup_value, "Self-check: INT8 must gain more at large batch.")
 
     # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
@@ -4536,10 +4543,10 @@ class SelfCheckInferenceRuntimeSelection:
 ```
 
 ::: {.quiz type="short"}
-On the reference H100, TensorRT INT8 is only `{python} SelfCheckInferenceRuntimeSelection.int8_gain_str` times faster than TensorRT FP32 at batch one, yet about `{python} SelfCheckInferenceRuntimeSelection.large_gain_str` times faster at large batch. Why?
+On the reference H100 at matched hardware utilization, TensorRT INT8 is only `{python} SelfCheckInferenceRuntimeSelection.int8_gain_str` times faster than TensorRT FP32 (TF32 compute) at batch one, yet `{python} SelfCheckInferenceRuntimeSelection.large_gain_str` times faster at large batch. Why?
 
 ::: {.answer}
-At batch one each kernel's fixed cost dominates a single image, so faster arithmetic barely helps. At large batch per-image work dominates, so INT8's higher Tensor Core rate shows. Check that you named the fixed per-kernel floor.
+At batch one each kernel's fixed device floor dominates a single image, so faster arithmetic barely moves latency. At large batch per-image arithmetic dominates, so throughput scales up to the H100's `{python} SelfCheckInferenceRuntimeSelection.large_gain_str`-fold dense INT8-over-TF32 Tensor Core ceiling; any further speedup in an offline benchmark comes from higher runtime utilization rather than precision itself. Check that you named the fixed per-kernel floor and the `{python} SelfCheckInferenceRuntimeSelection.large_gain_str`-fold Tensor Core ceiling.
 
 *Learning Objective*: Explain where lower precision pays off in serving.
 :::
@@ -4650,17 +4657,18 @@ Serving traces show three recurring signatures:
 
 :::
 
-@Tbl-optimization-impact summarizes representative warmed-node optimization techniques alongside the zero-copy weight loading developed for cold starts in @sec-model-serving-loading-strategies-eb38, pairing each with its primary target metric and engineering cost. The table serves as a decision matrix rather than an exhaustive checklist. Engineering effort should be directed exclusively to the row that addresses the bottleneck identified on the measured execution trace.
+@Tbl-optimization-impact summarizes representative warmed-node optimization techniques alongside the startup-only zero-copy weight loading developed in @sec-model-serving-loading-strategies-eb38, anchoring each illustrative range to its baseline, target metric, and engineering cost. The table serves as a decision matrix rather than an exhaustive checklist. Engineering effort should be directed exclusively to the row that addresses the bottleneck identified on the measured execution trace.
 
-| **Technique**         | **Target Metric**    | **Illustrative Gain** | **Implement. Cost** | **Best For**           |
-|:----------------------|:---------------------|:---------------------:|:--------------------|:-----------------------|
-| **Kernel Fusion**     | Latency & Throughput |      2–5$\times$      | Medium (Compiler)   | Memory-bound layers    |
-| **INT8 Quantization** | Throughput           |      3–4$\times$      | High (Calibration)  | Inference-heavy nodes  |
-| **Graph Compilation** | Latency              |     1.5–3$\times$     | Low (One-line)      | Static graph models    |
-| **Zero-Copy Loading** | Checkpoint Load Time |     10–50$\times$     | Low (File format)   | Autoscaling/Cold Start |
-| **CPU Pinning**       | Tail Latency (p99)   |    20–50% reduction   | Low (Config)        | Latency-critical apps  |
+| **Technique**                     | **Target Metric**          | **Illustrative Gain (vs. Baseline)**                     | **Implement. Cost**                 | **Best For**                   |
+|:----------------------------------|:---------------------------|:---------------------------------------------------------|:------------------------------------|:-------------------------------|
+| **Kernel Fusion**                 | Latency & throughput       | 1.5–5$\times$ vs. unfused kernels                        | Medium (Compiler/graph)             | Memory-bound layers            |
+| **INT8 Quantization**             | Large-batch throughput     | Up to 2$\times$ vs. FP16; up to 4$\times$ vs. TF32       | High (Calibration/QAT)              | Compute- or weight-bound nodes |
+| **JIT Graph Compilation**         | Latency                    | 1.5–3$\times$ vs. eager Python                           | Low (One-line; warmup spikes)       | Dynamic or evolving graphs     |
+| **AOT Static Engine (e.g., TRT)** | Batch-1 latency            | 9–11$\times$ vs. eager Python                            | Medium–High (Export, 15–30 s build) | Fixed-shape production models  |
+| **Zero-Copy Loading (Startup)**   | Host checkpoint parse time | Up to 10$\times$ vs. Pickle (excl. NVMe and page faults) | Low (Safetensors format)            | Cold start/sparse shard loads  |
+| **CPU Pinning & Isolation**       | Tail latency (p99)         | 20–50% jitter cut vs. unpinned threads                   | Low (OS config)                     | Latency-critical host paths    |
 
-: **Node-Level Optimization Impact**: Illustrative ranges for matching techniques to measured bottlenecks. Realized gains and implementation cost depend on the model, runtime, hardware, and workload. {#tbl-optimization-impact tbl-colwidths="[18,22,17,20,23]"}
+: **Node-Level Optimization Impact**: Illustrative baseline-anchored ranges for matching techniques to measured bottlenecks, aligned with the runtime, precision, and startup models of this chapter. Realized gains and implementation cost depend on the model, runtime, hardware, and workload. {#tbl-optimization-impact tbl-colwidths="[18,16,26,20,20]"}
 
 The order of diagnosis runs from the outside in. The end-to-end budget comes first, then batching at the application level, then the engine that executes the model, and last the individual kernels, so that engineering effort addresses structural bottlenecks along the entire request path before isolated micro-optimizations. Examining the outermost stages first avoids tuning a kernel whose share of the request is too small to matter.
 

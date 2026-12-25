@@ -1,44 +1,37 @@
 name: '🔧 Infra · 🏷️ Repository Name Sync'
 
 # =============================================================================
-# 🏷️ Repository Name Sync — follow a repository rename automatically
+# Infra — Repository Name Sync
 # =============================================================================
 #
-# GitHub's own name for this repository (github.repository) is the single
-# source of truth. Workflows and CI scripts read it directly. Files that
-# cannot (READMEs, badges, pyproject metadata, citation files, page links)
-# spell the name out, and .github/repository records which name they use.
+# Follows repository renames automatically by comparing github.repository with
+# .github/repository. On a rename (outside forks), rewrites hardcoded repo
+# references, commits and pushes to dev, and dispatches Linux/Windows container
+# rebuilds. PyPI trusted publishing must still be re-registered manually.
 #
 # Flow:
-#   1. SKIP FORKS — a fork carries its own name, so its copy does nothing
-#   2. SYNC       — compare github.repository with the record; after a rename,
-#                   rewrite every reference (.github/scripts/sync-repository-name.py)
-#   3. COMMIT     — commit to dev and push; a rejected push redoes the rewrite
-#                   on the new dev tip, so a concurrent push cannot conflict
-#   4. REBUILD    — dispatch the container builds, whose image path is
-#                   ghcr.io/<owner>/<name>
-#
-# Every run also fails if a workflow file spells the name out: a push made
-# with GITHUB_TOKEN may not modify .github/workflows/, so a rewrite could
-# never reach it.
-#
-# A push made with GITHUB_TOKEN starts no workflows, so the next push to dev
-# validates the rewrite.
-#
-# Not automated: PyPI trusted publishing for mlsysim matches the repository
-# name, so the publisher must be re-registered on pypi.org after a rename.
+#   1. SYNC — Skip forks, run .github/scripts/sync-repository-name.py, commit
+#             and push any rewrite to dev (retrying on concurrent push), and
+#             dispatch container rebuilds
 #
 # Triggers:
-#   - push (dev): a no-op unless the name changed
-#   - schedule: daily, so a rename is followed even without a push
-#   - workflow_dispatch: manual trigger from Actions UI
+#   - push (dev): checks after pushes to dev (no-op unless renamed)
+#   - schedule: daily at 06:17 UTC
+#   - workflow_dispatch: manual trigger
 #
-# Secrets:    GITHUB_TOKEN (automatic)
+# Writes to:
+#   - Repository dev branch (commits rewritten references) and dispatches
+#     infra-container-linux.yml / infra-container-windows.yml on rename
+#
+# Requires:
+#   - Secrets: GITHUB_TOKEN only
+#   - Vars: none
+#   - Container: ubuntu-latest
 #
 # Related:
-#   - .github/repository — the name the files currently use
-#   - infra-container-linux.yml, infra-container-windows.yml — rebuilt after a rename
-#
+#   - .github/scripts/sync-repository-name.py — Performs the reference rewrite
+#   - infra-container-linux.yml, infra-container-windows.yml — Rebuilt on rename
+#   - binder/tests/repo/test_workflow_names.py — Bans hardcoded repo slug in workflows
 # =============================================================================
 
 on:
@@ -63,6 +56,7 @@ jobs:
     timeout-minutes: 20  # longest successful run 3.0 min over 40 runs (measured 2026-12-05)
 
     steps:
+    # --- Phase: Detect fork and rewrite repository name references ---
       - name: 🔎 Skip forks
         id: fork
         env:
@@ -85,6 +79,7 @@ jobs:
         if: steps.fork.outputs.fork != 'true'
         run: python3 .github/scripts/sync-repository-name.py
 
+    # --- Phase: Commit, push, and trigger container rebuilds ---
       - name: 💾 Commit and push to dev
         if: steps.sync.outputs.changed == 'true'
         run: |

@@ -12,7 +12,7 @@ window.MLSysFigureLessons = window.MLSysFigureLessons || {};
 window.MLSysFigureLessons['original-v2-moe-all-to-all-routing'] = async (root, context) => {
   if (!context.verifiedArtwork || !window.MLSysOriginalPlayer) throw Error('Verified source artwork and shared player required');
   if (context.verifiedArtwork.getAttribute('viewBox') !== '0 0 760 438') throw Error('Source geometry changed; review required');
-  root.classList.add('v2c-lesson');
+  root.classList.add('v2c-moe');
   const art = context.verifiedArtwork.cloneNode(true);
   art.removeAttribute('width');
   art.removeAttribute('height');
@@ -44,6 +44,9 @@ window.MLSysFigureLessons['original-v2-moe-all-to-all-routing'] = async (root, c
     const [x, y] = expert(i);
     return art.querySelector(`text[x="${x}"][y="${y + 5}"]`);
   });
+  art.querySelectorAll('text').forEach(t => {
+    if (/^[a-p]$/.test(t.textContent.trim())) t.style.opacity = '0';
+  });
 
   const tile = (x, y, txt, isAmber = false, isDone = false, attrs = {}) => {
     const g = el('g', attrs);
@@ -61,7 +64,6 @@ window.MLSysFigureLessons['original-v2-moe-all-to-all-routing'] = async (root, c
 
   const status = document.createElement('p');
   status.className = 'v2c-status';
-  status.setAttribute('aria-live', 'polite');
   const note = document.createElement('p');
   note.className = 'v2c-reading';
   note.textContent = 'Amber follows token a. The saved source rank and slot identify where each expert output belongs.';
@@ -159,7 +161,6 @@ window.MLSysFigureLessons['original-v2-moe-all-to-all-routing'] = async (root, c
         ? [{ label: 'y_a', amber: true, path: [returned(0), [returned(0)[0], returned(0)[1] - 16], returned(0)] }]
         : [];
       if (exchange) overlay.querySelectorAll('[data-live-token]').forEach(n => n.setAttribute('visibility', 'hidden'));
-      status.textContent = 'Transition in progress; destination state is pending. ' + status.textContent;
       const packets = motions.map(m => {
         const g = tile(0, 0, m.label, m.amber, false, { 'data-motion-object': 'true' });
         moving.append(g);

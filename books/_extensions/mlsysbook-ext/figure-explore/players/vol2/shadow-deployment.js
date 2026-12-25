@@ -12,7 +12,7 @@ window.MLSysFigureLessons = window.MLSysFigureLessons || {};
 window.MLSysFigureLessons['original-v2-shadow-deployment'] = async (root, context) => {
   if (!context.verifiedArtwork || !window.MLSysOriginalPlayer) throw Error('Verified source artwork and shared player required');
   if (context.verifiedArtwork.getAttribute('viewBox') !== '0 0 712 362') throw Error('Source geometry changed; review required');
-  root.classList.add('v2c-lesson');
+  root.classList.add('v2c-shadow');
   const art = context.verifiedArtwork.cloneNode(true);
   art.removeAttribute('width');
   art.removeAttribute('height');
@@ -24,6 +24,7 @@ window.MLSysFigureLessons['original-v2-shadow-deployment'] = async (root, contex
   // Align the active request with its tick in the diagram's local coordinates.
   const lanes = art.querySelector('g[transform="translate(6,6)"]');
   if (!lanes) throw Error('Request lane geometry changed; review required');
+  const staticCanaryPct = [...lanes.querySelectorAll('text')].find(t => t.textContent.trim() === '5%' && +t.getAttribute('y') > 250);
   lanes.append(overlay, moving);
   art.append(focusGuard);
 
@@ -41,7 +42,6 @@ window.MLSysFigureLessons['original-v2-shadow-deployment'] = async (root, contex
 
   const status = document.createElement('p');
   status.className = 'v2c-status';
-  status.setAttribute('aria-live', 'polite');
   const note = document.createElement('p');
   note.className = 'v2c-reading';
   note.textContent = 'After the proxy makes its copy, the last tick in each shadow lane marks R19 in amber. Shadow mode mirrors all 20 requests (40 model invocations, 0 candidate user responses); Canary mode assigns each request once (19 production, 1 candidate at the 5% stage).';
@@ -88,6 +88,7 @@ window.MLSysFigureLessons['original-v2-shadow-deployment'] = async (root, contex
       }
       overlay.replaceChildren();
       moving.replaceChildren();
+      if (staticCanaryPct) staticCanaryPct.style.opacity = index === 5 ? '0' : '';
       root.dataset.modelState = String(index);
       root.dataset.shadowUserOwners = index >= 2 ? 'production' : '';
       root.dataset.shadowCandidateUsers = '0';
@@ -190,7 +191,6 @@ window.MLSysFigureLessons['original-v2-shadow-deployment'] = async (root, contex
             { label: 'R19 → user', fill: '#fef3c7', stroke: '#d97706', path: [[448, 288], [495, 288]] }
           ]
         : [];
-      status.textContent = 'Transition in progress; destination state is pending. ' + status.textContent;
       const packets = motions.map(m => {
         const g = chip(0, 0, m.label, m.fill, m.stroke, '#0f172a', { 'data-motion-object': 'true' });
         moving.append(g);

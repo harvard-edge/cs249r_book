@@ -4,26 +4,30 @@ name: '💬 SocratiQ Gateway · 🚀 Publish (Live)'
 # SocratiQ AI Gateway — Production Deploy
 # =============================================================================
 #
-# Deploys the Cloudflare Worker that answers the reader's AI requests. It never
+# Deploys the Cloudflare Worker that answers the reader's AI requests. Never
 # changes the ENABLED switch and holds no AI provider credentials.
 #
 # Flow:
-#   1. CONFIRM & CHECK — main branch, typed confirmation, approved
-#                        configuration, gateway tests and a dry-run bundle
-#   2. GUARD           — infra-publish-guard.yml: latest socratiq-validate-dev
-#                        run on dev must be green
-#   3. DEPLOY          — wrangler deploy, then a health check
+#   1. VALIDATE — Require main-branch dispatch + PUBLISH, verify wrangler.toml
+#                 allowlist, run Worker tests and dry-run bundle
+#   2. GUARD    — infra-publish-guard.yml: latest socratiq-validate-dev on dev green
+#   3. DEPLOY   — Check revision is not superseded, wrangler deploy, health check
 #
 # Triggers:
-#   - workflow_dispatch: manual, type PUBLISH to confirm
+#   - workflow_dispatch: manual on main, type PUBLISH to confirm
 #
-# Deploys to: mlsysbook.ai/api/socratiq/ (Worker `socratiq-api`)
-# Secrets:    CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID
+# Writes to:
+#   - Cloudflare Worker `socratiq-api` at mlsysbook.ai/api/socratiq/
+#
+# Requires:
+#   - Secrets: CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_API_TOKEN
+#   - Vars: none
+#   - Container: ubuntu-latest
 #
 # Related:
-#   - socratiq/cloudflare/README.md — configuration and account checks
-#   - socratiq-publish-live.yml     — the reader that calls this gateway
-#
+#   - socratiq/cloudflare/README.md — Configuration and account checks
+#   - socratiq-publish-live.yml     — The reader that calls this gateway
+#   - infra-publish-guard.yml       — Validate-dev green gate
 # =============================================================================
 
 on:
@@ -48,6 +52,9 @@ env:
   CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV: 'false'
 
 jobs:
+  # ===========================================================================
+  # Stage 1: VALIDATE — Verify dispatch, wrangler.toml allowlist, Worker tests
+  # ===========================================================================
   validate:
     name: '✅ Check Configuration & Gateway'
     runs-on: ubuntu-latest
@@ -141,6 +148,9 @@ jobs:
       - name: Bundle production Worker without deploying
         run: wrangler deploy --dry-run --config socratiq/cloudflare/wrangler.toml --outdir "$RUNNER_TEMP/socratiq-worker"
 
+  # ===========================================================================
+  # Stage 2: GUARD — Verify latest dev validation is green before deploying
+  # ===========================================================================
   guard:
     name: '🛡️ Validate-Dev Green Gate'
     needs: validate
@@ -148,6 +158,9 @@ jobs:
     with:
       validate_workflow: socratiq-validate-dev.yml
 
+  # ===========================================================================
+  # Stage 3: DEPLOY — Deploy Worker via wrangler and check public health endpoint
+  # ===========================================================================
   deploy:
     name: '🚀 Deploy Gateway (Live)'
     needs: [validate, guard]

@@ -62,6 +62,11 @@ def calc_dense_weights(widths) -> list[int]:
     independently stored weight for every input-output pair, giving n_in times n_out
     entries.
 
+    Goodfellow, Bengio, and Courville (2016), Deep Learning, MIT Press, Sec. 6.3.3,
+    pp. 191-192: a layer with n inputs and p outputs has a weight matrix with np
+    parameters. https://www.deeplearningbook.org/contents/mlp.html
+    (bibliography key: goodfellow2016deep).
+
     Examples
     --------
     >>> calc_dense_weights([2, 3]) == [2 * 3]
@@ -96,6 +101,11 @@ def calc_dense_biases(widths) -> list[int]:
     ----------
     Derivation: Each output unit adds one independently stored scalar bias; therefore a
     layer with n_out units contains n_out bias parameters.
+
+    Goodfellow, Bengio, and Courville (2016), Deep Learning, MIT Press, Sec. 6.3.3,
+    pp. 191-192, define the layer with a bias vector for its p outputs; the count p is
+    implied there, not printed. https://www.deeplearningbook.org/contents/mlp.html
+    (bibliography key: goodfellow2016deep).
 
     Examples
     --------
@@ -133,6 +143,11 @@ def calc_dense_params(widths) -> int:
     References
     ----------
     Derivation: Each output unit stores a weight for each input and a bias.
+
+    Goodfellow, Bengio, and Courville (2016), Deep Learning, MIT Press, Sec. 6.3.3,
+    pp. 191-192: a layer with n inputs and p outputs has a weight matrix with np
+    parameters. https://www.deeplearningbook.org/contents/mlp.html
+    (bibliography key: goodfellow2016deep).
 
     Examples
     --------
@@ -467,6 +482,13 @@ def calc_training_state(parameters: int, bytes_per_value, optimizer_bytes_per_pa
     ----------
     Derivation: Each parameter has a weight and gradient at the same precision.
     The optimizer keeps its own state across steps.
+
+    This function combines byte counting with the optimizer state a published optimizer
+    stores; the combination is this package's. Kingma and Ba (2014), "Adam: A Method for
+    Stochastic Optimization." https://arxiv.org/abs/1412.6980, Algorithm 1, keeps a
+    first-moment and a second-moment value per parameter, so Adam at the weight precision
+    has optimizer bytes equal to twice the weight bytes
+    (bibliography key: kingma2014adam).
 
     Examples
     --------

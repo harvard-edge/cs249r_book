@@ -12,7 +12,7 @@
 #   make clean             Remove build artifacts from source dirs
 #
 # Build outputs go to _build/vol{1,2,3,4}/ (source dirs stay clean).
-# PPTX outputs go to _build/vol{1,2}/ alongside PDFs.
+# PPTX outputs go to _build/vol{1,2,3,4}/ alongside PDFs.
 # SVG→PDF conversion happens automatically before LaTeX compilation.
 # =============================================================================
 
@@ -90,7 +90,7 @@ help:
 	@echo "Volume IV chapters:"
 	@for ch in $(VOL4_CHAPTERS); do echo "  $$ch"; done
 
-vol1: svgs $(addprefix build-,$(VOL1_CHAPTERS))
+vol1: svgs $(addprefix v1-,$(VOL1_CHAPTERS))
 vol2: svgs $(addprefix v2-,$(VOL2_CHAPTERS))
 vol3: svgs $(addprefix v3-,$(VOL3_CHAPTERS))
 vol4: svgs $(addprefix v4-,$(VOL4_CHAPTERS))
@@ -111,72 +111,19 @@ svgs:
 	@echo "Done."
 
 # =============================================================================
-# Per-chapter build rules
+# Per-chapter build rules (unified across Volumes I–IV)
 # =============================================================================
 
-# Generic build rule for any chapter
-build-%: svgs
-	@mkdir -p $(VOL1_OUT)
-	@ch_dir="$(VOL1_SRC)/$*"; \
-	tex_file=$$(ls $$ch_dir/*.tex 2>/dev/null | head -1); \
-	if [ -z "$$tex_file" ]; then \
-		echo "No .tex file found in $$ch_dir"; exit 1; \
-	fi; \
-	tex_name=$$(basename $$tex_file .tex); \
-	echo "Building $$tex_name..."; \
-	cd $$ch_dir && \
-	$(LATEX) $(LATEX_FLAGS) $$tex_name.tex > /dev/null 2>&1 && \
-	$(LATEX) $(LATEX_FLAGS) $$tex_name.tex > /dev/null 2>&1 && \
-	echo "  ✓ $$tex_name.pdf (pass 2)" || \
-	{ echo "  ✗ Build failed. Check $$ch_dir/$$tex_name.log"; exit 1; }; \
-	cd - > /dev/null; \
-	cp $$ch_dir/$$tex_name.pdf $(VOL1_OUT)/$$tex_name.pdf; \
-	echo "  → $(VOL1_OUT)/$$tex_name.pdf"; \
-	echo ""; \
-	overfull=$$(grep -c "Overfull" $$ch_dir/$$tex_name.log 2>/dev/null || true); \
-	underfull=$$(grep -c "Underfull" $$ch_dir/$$tex_name.log 2>/dev/null || true); \
-	if [ "$$overfull" -gt 0 ]; then \
-		echo "  ⚠ $$overfull overfull boxes:"; \
-		grep "Overfull" $$ch_dir/$$tex_name.log | sed 's/^/    /' | head -10; \
-		echo ""; \
-	fi; \
-	if [ "$$overfull" -eq 0 ] && [ "$$underfull" -eq 0 ]; then \
-		echo "  ✓ No overflow warnings"; \
-	fi; \
-	cd $$ch_dir && rm -f *.aux *.nav *.out *.snm *.toc *.vrb *.fls *.fdb_latexmk *.synctex.gz $$tex_name.pdf && cd - > /dev/null; \
-	if [ "$$overfull" -gt 5 ]; then \
-		echo "  ⛔ Too many overflows ($$overfull) — review slide content"; \
-	fi
-
-# Convenience aliases: ch01, ch02, ..., ch16
-ch01: build-01_introduction
-ch02: build-02_system_paradigms
-ch03: build-03_ml_lifecycle
-ch04: build-04_data_engineering
-ch05: build-05_nn_computation
-ch06: build-06_nn_architectures
-ch07: build-07_frameworks
-ch08: build-08_training
-ch09: build-09_data_selection
-ch10: build-10_model_compression
-ch11: build-11_hw_acceleration
-ch12: build-12_benchmarking
-ch13: build-13_model_serving
-ch14: build-14_ml_ops
-ch15: build-15_responsible_engr
-ch16: build-16_conclusion
-
-# =============================================================================
-# Volume II: Per-chapter build rules
-# =============================================================================
-
-# Helper function for building any chapter from any volume source dir
-# Usage: $(call build-chapter,SOURCE_DIR,OUTPUT_DIR,CHAPTER_DIR)
+# Helper function for building any deck from any volume source dir
+# Usage: $(call build-chapter-impl,SOURCE_DIR,OUTPUT_DIR,CHAPTER_DIR)
 define build-chapter-impl
 	@mkdir -p $(2)
 	@ch_dir="$(1)/$(3)"; \
-	tex_file=$$(ls $$ch_dir/*.tex 2>/dev/null | head -1); \
-	if [ -z "$$tex_file" ]; then \
+	tex_file="$$ch_dir/$(3).tex"; \
+	if [ ! -f "$$tex_file" ]; then \
+		tex_file=$$(ls $$ch_dir/*.tex 2>/dev/null | grep -v -- '-student-src\.tex$$' | head -1); \
+	fi; \
+	if [ -z "$$tex_file" ] || [ ! -f "$$tex_file" ]; then \
 		echo "No .tex file found in $$ch_dir"; exit 1; \
 	fi; \
 	tex_name=$$(basename $$tex_file .tex); \
@@ -206,30 +153,30 @@ define build-chapter-impl
 	fi
 endef
 
-# Volume II, III, and IV decks by directory name: make v2-00_course_overview, make v3-05_kv_cache, make v4-01_boundary
+# Decks by directory name: make v1-01_introduction, make v2-00_course_overview, make v3-05_kv_cache, make v4-01_boundary
+v1-%: svgs ; $(call build-chapter-impl,$(VOL1_SRC),$(VOL1_OUT),$*)
 v2-%: svgs ; $(call build-chapter-impl,$(VOL2_SRC),$(VOL2_OUT),$*)
 v3-%: svgs ; $(call build-chapter-impl,$(VOL3_SRC),$(VOL3_OUT),$*)
 v4-%: svgs ; $(call build-chapter-impl,$(VOL4_SRC),$(VOL4_OUT),$*)
+# Backward-compatible alias for Volume I
+build-%: v1-% ; @:
 
-# Convenience aliases: v2ch01, v2ch02, ..., v2ch17
-# Each target explicitly calls the build function with vol2 paths
-v2ch01: svgs ; $(call build-chapter-impl,$(VOL2_SRC),$(VOL2_OUT),01_introduction)
-v2ch02: svgs ; $(call build-chapter-impl,$(VOL2_SRC),$(VOL2_OUT),02_compute_infrastructure)
-v2ch03: svgs ; $(call build-chapter-impl,$(VOL2_SRC),$(VOL2_OUT),03_network_fabrics)
-v2ch04: svgs ; $(call build-chapter-impl,$(VOL2_SRC),$(VOL2_OUT),04_data_storage)
-v2ch05: svgs ; $(call build-chapter-impl,$(VOL2_SRC),$(VOL2_OUT),05_collective_communication)
-v2ch06: svgs ; $(call build-chapter-impl,$(VOL2_SRC),$(VOL2_OUT),06_distributed_training)
-v2ch07: svgs ; $(call build-chapter-impl,$(VOL2_SRC),$(VOL2_OUT),07_fault_tolerance)
-v2ch08: svgs ; $(call build-chapter-impl,$(VOL2_SRC),$(VOL2_OUT),08_fleet_orchestration)
-v2ch09: svgs ; $(call build-chapter-impl,$(VOL2_SRC),$(VOL2_OUT),09_performance_engineering)
-v2ch10: svgs ; $(call build-chapter-impl,$(VOL2_SRC),$(VOL2_OUT),10_inference)
-v2ch11: svgs ; $(call build-chapter-impl,$(VOL2_SRC),$(VOL2_OUT),11_edge_intelligence)
-v2ch12: svgs ; $(call build-chapter-impl,$(VOL2_SRC),$(VOL2_OUT),12_ops_scale)
-v2ch13: svgs ; $(call build-chapter-impl,$(VOL2_SRC),$(VOL2_OUT),13_security_privacy)
-v2ch14: svgs ; $(call build-chapter-impl,$(VOL2_SRC),$(VOL2_OUT),14_robust_ai)
-v2ch15: svgs ; $(call build-chapter-impl,$(VOL2_SRC),$(VOL2_OUT),15_sustainable_ai)
-v2ch16: svgs ; $(call build-chapter-impl,$(VOL2_SRC),$(VOL2_OUT),16_responsible_ai)
-v2ch17: svgs ; $(call build-chapter-impl,$(VOL2_SRC),$(VOL2_OUT),17_conclusion)
+# Auto-generated convenience aliases across all decks (ch00..ch16, ch04b..ch15b, v2ch00..v2ch17, v3ch00..v3ch20, v4ch00..v4ch18)
+define make-vol1-alias
+.PHONY: ch$(firstword $(subst _, ,$(1))) pptx-ch$(firstword $(subst _, ,$(1)))
+ch$(firstword $(subst _, ,$(1))): v1-$(1)
+pptx-ch$(firstword $(subst _, ,$(1))): ch$(firstword $(subst _, ,$(1))) ; @$$(PDF2PPTX) $$(VOL1_OUT)/$(1).pdf --output-dir $$(VOL1_OUT) --dpi $$(PPTX_DPI)
+endef
+$(foreach d,$(VOL1_CHAPTERS),$(eval $(call make-vol1-alias,$(d))))
+
+define make-volN-alias
+.PHONY: v$(1)ch$(firstword $(subst _, ,$(2))) pptx-v$(1)ch$(firstword $(subst _, ,$(2)))
+v$(1)ch$(firstword $(subst _, ,$(2))): v$(1)-$(2)
+pptx-v$(1)ch$(firstword $(subst _, ,$(2))): v$(1)ch$(firstword $(subst _, ,$(2))) ; @$$(PDF2PPTX) $$(VOL$(1)_OUT)/$(2).pdf --output-dir $$(VOL$(1)_OUT) --dpi $$(PPTX_DPI)
+endef
+$(foreach d,$(VOL2_CHAPTERS),$(eval $(call make-volN-alias,2,$(d))))
+$(foreach d,$(VOL3_CHAPTERS),$(eval $(call make-volN-alias,3,$(d))))
+$(foreach d,$(VOL4_CHAPTERS),$(eval $(call make-volN-alias,4,$(d))))
 
 # =============================================================================
 # PPTX conversion (PDF → PowerPoint, image-based)
@@ -252,42 +199,6 @@ pptx-vol3: vol3
 pptx-vol4: vol4
 	@echo "Converting Vol4 PDFs to PPTX..."
 	@$(PDF2PPTX) $(VOL4_OUT)/*.pdf --output-dir $(VOL4_OUT) --dpi $(PPTX_DPI)
-
-# Per-chapter PPTX: pptx-ch01, pptx-ch02, ..., pptx-v2ch01, ...
-pptx-ch01: ch01 ; @$(PDF2PPTX) $(VOL1_OUT)/01_introduction.pdf --output-dir $(VOL1_OUT) --dpi $(PPTX_DPI)
-pptx-ch02: ch02 ; @$(PDF2PPTX) $(VOL1_OUT)/02_system_paradigms.pdf --output-dir $(VOL1_OUT) --dpi $(PPTX_DPI)
-pptx-ch03: ch03 ; @$(PDF2PPTX) $(VOL1_OUT)/03_ml_lifecycle.pdf --output-dir $(VOL1_OUT) --dpi $(PPTX_DPI)
-pptx-ch04: ch04 ; @$(PDF2PPTX) $(VOL1_OUT)/04_data_engineering.pdf --output-dir $(VOL1_OUT) --dpi $(PPTX_DPI)
-pptx-ch05: ch05 ; @$(PDF2PPTX) $(VOL1_OUT)/05_nn_computation.pdf --output-dir $(VOL1_OUT) --dpi $(PPTX_DPI)
-pptx-ch06: ch06 ; @$(PDF2PPTX) $(VOL1_OUT)/06_nn_architectures.pdf --output-dir $(VOL1_OUT) --dpi $(PPTX_DPI)
-pptx-ch07: ch07 ; @$(PDF2PPTX) $(VOL1_OUT)/07_frameworks.pdf --output-dir $(VOL1_OUT) --dpi $(PPTX_DPI)
-pptx-ch08: ch08 ; @$(PDF2PPTX) $(VOL1_OUT)/08_training.pdf --output-dir $(VOL1_OUT) --dpi $(PPTX_DPI)
-pptx-ch09: ch09 ; @$(PDF2PPTX) $(VOL1_OUT)/09_data_selection.pdf --output-dir $(VOL1_OUT) --dpi $(PPTX_DPI)
-pptx-ch10: ch10 ; @$(PDF2PPTX) $(VOL1_OUT)/10_model_compression.pdf --output-dir $(VOL1_OUT) --dpi $(PPTX_DPI)
-pptx-ch11: ch11 ; @$(PDF2PPTX) $(VOL1_OUT)/11_hw_acceleration.pdf --output-dir $(VOL1_OUT) --dpi $(PPTX_DPI)
-pptx-ch12: ch12 ; @$(PDF2PPTX) $(VOL1_OUT)/12_benchmarking.pdf --output-dir $(VOL1_OUT) --dpi $(PPTX_DPI)
-pptx-ch13: ch13 ; @$(PDF2PPTX) $(VOL1_OUT)/13_model_serving.pdf --output-dir $(VOL1_OUT) --dpi $(PPTX_DPI)
-pptx-ch14: ch14 ; @$(PDF2PPTX) $(VOL1_OUT)/14_ml_ops.pdf --output-dir $(VOL1_OUT) --dpi $(PPTX_DPI)
-pptx-ch15: ch15 ; @$(PDF2PPTX) $(VOL1_OUT)/15_responsible_engr.pdf --output-dir $(VOL1_OUT) --dpi $(PPTX_DPI)
-pptx-ch16: ch16 ; @$(PDF2PPTX) $(VOL1_OUT)/16_conclusion.pdf --output-dir $(VOL1_OUT) --dpi $(PPTX_DPI)
-
-pptx-v2ch01: v2ch01 ; @$(PDF2PPTX) $(VOL2_OUT)/01_introduction.pdf --output-dir $(VOL2_OUT) --dpi $(PPTX_DPI)
-pptx-v2ch02: v2ch02 ; @$(PDF2PPTX) $(VOL2_OUT)/02_compute_infrastructure.pdf --output-dir $(VOL2_OUT) --dpi $(PPTX_DPI)
-pptx-v2ch03: v2ch03 ; @$(PDF2PPTX) $(VOL2_OUT)/03_network_fabrics.pdf --output-dir $(VOL2_OUT) --dpi $(PPTX_DPI)
-pptx-v2ch04: v2ch04 ; @$(PDF2PPTX) $(VOL2_OUT)/04_data_storage.pdf --output-dir $(VOL2_OUT) --dpi $(PPTX_DPI)
-pptx-v2ch05: v2ch05 ; @$(PDF2PPTX) $(VOL2_OUT)/05_collective_communication.pdf --output-dir $(VOL2_OUT) --dpi $(PPTX_DPI)
-pptx-v2ch06: v2ch06 ; @$(PDF2PPTX) $(VOL2_OUT)/06_distributed_training.pdf --output-dir $(VOL2_OUT) --dpi $(PPTX_DPI)
-pptx-v2ch07: v2ch07 ; @$(PDF2PPTX) $(VOL2_OUT)/07_fault_tolerance.pdf --output-dir $(VOL2_OUT) --dpi $(PPTX_DPI)
-pptx-v2ch08: v2ch08 ; @$(PDF2PPTX) $(VOL2_OUT)/08_fleet_orchestration.pdf --output-dir $(VOL2_OUT) --dpi $(PPTX_DPI)
-pptx-v2ch09: v2ch09 ; @$(PDF2PPTX) $(VOL2_OUT)/09_performance_engineering.pdf --output-dir $(VOL2_OUT) --dpi $(PPTX_DPI)
-pptx-v2ch10: v2ch10 ; @$(PDF2PPTX) $(VOL2_OUT)/10_inference.pdf --output-dir $(VOL2_OUT) --dpi $(PPTX_DPI)
-pptx-v2ch11: v2ch11 ; @$(PDF2PPTX) $(VOL2_OUT)/11_edge_intelligence.pdf --output-dir $(VOL2_OUT) --dpi $(PPTX_DPI)
-pptx-v2ch12: v2ch12 ; @$(PDF2PPTX) $(VOL2_OUT)/12_ops_scale.pdf --output-dir $(VOL2_OUT) --dpi $(PPTX_DPI)
-pptx-v2ch13: v2ch13 ; @$(PDF2PPTX) $(VOL2_OUT)/13_security_privacy.pdf --output-dir $(VOL2_OUT) --dpi $(PPTX_DPI)
-pptx-v2ch14: v2ch14 ; @$(PDF2PPTX) $(VOL2_OUT)/14_robust_ai.pdf --output-dir $(VOL2_OUT) --dpi $(PPTX_DPI)
-pptx-v2ch15: v2ch15 ; @$(PDF2PPTX) $(VOL2_OUT)/15_sustainable_ai.pdf --output-dir $(VOL2_OUT) --dpi $(PPTX_DPI)
-pptx-v2ch16: v2ch16 ; @$(PDF2PPTX) $(VOL2_OUT)/16_responsible_ai.pdf --output-dir $(VOL2_OUT) --dpi $(PPTX_DPI)
-pptx-v2ch17: v2ch17 ; @$(PDF2PPTX) $(VOL2_OUT)/17_conclusion.pdf --output-dir $(VOL2_OUT) --dpi $(PPTX_DPI)
 
 # =============================================================================
 # Clean build artifacts from source directories (keep them pristine)
@@ -316,8 +227,10 @@ check: svgs
 	@fail=0; \
 	for ch_dir in $(VOL1_SRC)/*_*/ $(VOL2_SRC)/*_*/ $(VOL3_SRC)/*_*/ $(VOL4_SRC)/*_*/; do \
 		[ -d "$$ch_dir" ] || continue; \
-		tex_file=$$(ls $$ch_dir/*.tex 2>/dev/null | head -1); \
-		[ -z "$$tex_file" ] && continue; \
+		ch_base=$$(basename "$$ch_dir"); \
+		tex_file="$${ch_dir}$${ch_base}.tex"; \
+		[ -f "$$tex_file" ] || tex_file=$$(ls $$ch_dir/*.tex 2>/dev/null | grep -v -- '-student-src\.tex$$' | head -1); \
+		[ -z "$$tex_file" ] || [ ! -f "$$tex_file" ] && continue; \
 		tex_name=$$(basename $$tex_file .tex); \
 		cd $$ch_dir && \
 		$(LATEX) $(LATEX_FLAGS) $$tex_name.tex > /dev/null 2>&1 && \

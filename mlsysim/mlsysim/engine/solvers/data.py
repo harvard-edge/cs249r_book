@@ -13,6 +13,7 @@ from ..results import (
     DataResult,
     TransformationResult,
 )
+from ...core._validation import validate_nonnegative
 from ...core.units import Q_
 from ...core.types import Quantity
 from ...hardware.types import HardwareNode
@@ -41,8 +42,7 @@ class DataModel(ForwardModel):
     Literature Source:
 
     1. Janapa Reddi et al. (2025), "Machine Learning Systems," Chapter 4 (Data Engineering).
-    2. Beitzel et al. (2024), "The Data Wall: Scaling Laws for Data Ingestion in AI."
-    3. Mohan et al. (2022), "Analyzing and Mitigating Data Bottlenecks in Deep Learning Training."
+    2. Mohan et al. (2021), "Analyzing and Mitigating Data Stalls in DNN Training."
     """
     requires = ("workload_data_rate", "hardware")
     produces = DataResult
@@ -106,6 +106,7 @@ class DataModel(ForwardModel):
         else:
             bottleneck, supply_bw = "Unknown", Q_("0 GB/s")
         demand_bw = workload_data_rate.to("GB/s")
+        validate_nonnegative(demand_bw, "workload_data_rate")
 
         # This ratio measures load on the link. It can exceed capacity.
         utilization = (demand_bw / supply_bw).magnitude if supply_bw.magnitude > 0 else float('inf')
@@ -140,8 +141,8 @@ class TransformationModel(ForwardModel):
 
     Literature Source:
 
-    1. Mohan et al. (2022), "Analyzing and Mitigating Data Bottlenecks in
-       Deep Learning Training."
+    1. Mohan et al. (2021), "Analyzing and Mitigating Data Stalls in DNN
+       Training."
     2. Murray et al. (2021), "tf.data: A Machine Learning Data Processing
        Framework." (Pipeline stall analysis.)
     3. NVIDIA DALI Documentation (2024). (GPU-accelerated preprocessing.)

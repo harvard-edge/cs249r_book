@@ -1,3 +1,5 @@
+import codecs
+import sys
 from contextlib import contextmanager
 from importlib import import_module
 
@@ -31,6 +33,10 @@ def _bad_input_on_usage_error():
 
 class _CliGroup(TyperGroup):
     def parse_args(self, ctx, args):
+        # Rich draws tables and diagnostics with Unicode box characters.
+        for stream in (sys.stdout, sys.stderr):
+            if stream.encoding and hasattr(stream, "reconfigure") and codecs.lookup(stream.encoding).name != "utf-8":
+                stream.reconfigure(encoding="utf-8", errors="replace")
         with _bad_input_on_usage_error():
             return super().parse_args(ctx, args)
 

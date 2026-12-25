@@ -4,31 +4,34 @@ name: '🌐 Landing Site · ✅ Validate (Dev)'
 # Unified Site — Content & Build Validation
 # =============================================================================
 #
-# Validates the unified mlsysbook.ai landing site (landing + about + community
-# + newsletter) before the preview/publish workflows ever touch it.
+# Validates taxonomy consistency, offline site stats/adopters scripts, Quarto
+# HTML rendering, and external links before site-preview-dev.yml or live
+# publish runs.
 #
 # Flow:
-#   1. BUILD_SITE   — Quarto render of the unified site
-#   2. CHECK_LINKS  — Lychee external-link reachability (Tier 2, non-blocking)
-#   3. SUMMARY      — Aggregate results
-#
-# Why this exists:
-#   site-preview-dev.yml jumps straight to building & SSH-deploying. With no
-#   validation gate the dev preview can land broken. This workflow is the
-#   missing CI counterpart added as part of the staged-rollout safety net.
+#   1. BUILD_SITE  — Taxonomy checks, Python unit tests, Quarto HTML render
+#   2. CHECK_LINKS — Lychee external-link reachability (Tier 2, non-blocking)
+#   3. SUMMARY     — Aggregate status and fail if build-site failed
 #
 # Triggers:
-#   - push: dev branch, site/** or shared/** paths
-#   - pull_request: site/** or shared/** changes
+#   - push: dev branch, site/**, courses/**, taxonomy/**, shared/**, or related files
+#   - pull_request: same paths
+#   - workflow_call: called by site-preview-dev.yml to gate dev preview deploys
 #   - workflow_dispatch: manual
 #
-# Deploys to: N/A (validate only)
+# Writes to:
+#   - None (read-only check)
+#
+# Requires:
+#   - Secrets: GITHUB_TOKEN only (fork-PR safe)
+#   - Vars: PYTHON_VERSION
+#   - Container: ubuntu-latest
 #
 # Related:
-#   - site-preview-dev.yml  — Dev preview deploy (gates on this passing)
-#   - site-publish-live.yml — Production deploy
-#   - taxonomy-validate-dev.yml — Taxonomy-only validation (gates taxonomy-publish-live.yml)
-#
+#   - site-preview-dev.yml      — Dev preview deploy (gates on this passing)
+#   - site-publish-live.yml     — Production deploy
+#   - taxonomy-validate-dev.yml — Taxonomy-only validation
+#   - infra-link-check.yml      — Reusable Lychee link checker
 # =============================================================================
 
 on:
@@ -42,6 +45,12 @@ on:
       - 'site/**'
       - 'courses/**'
       - 'taxonomy/**'
+      - 'studysheets/build.py'
+      - 'studysheets/vol*/**/*_studysheet.tex'
+      - 'books/config/_quarto-pdf-vol*.yml'
+      - 'books/config/_quarto-html-vol*.yml'
+      - 'slides/tools/lectures.py'
+      - 'slides/vol*/**/lecture_map.yml'
       - 'staffml/app/src/data/mlsys-taxonomy.json'
       - 'shared/**'
       - '.github/workflows/site-validate-dev.yml'
@@ -52,6 +61,12 @@ on:
       - 'site/**'
       - 'courses/**'
       - 'taxonomy/**'
+      - 'studysheets/build.py'
+      - 'studysheets/vol*/**/*_studysheet.tex'
+      - 'books/config/_quarto-pdf-vol*.yml'
+      - 'books/config/_quarto-html-vol*.yml'
+      - 'slides/tools/lectures.py'
+      - 'slides/vol*/**/lecture_map.yml'
       - 'staffml/app/src/data/mlsys-taxonomy.json'
       - 'shared/**'
       - '.github/workflows/site-validate-dev.yml'
@@ -70,7 +85,7 @@ concurrency:
 
 jobs:
   # ===========================================================================
-  # Stage 1: Quarto site build
+  # Stage 1: BUILD_SITE — Quarto site build
   # ===========================================================================
   build-site:
     name: '🔨 Build Unified Site'
@@ -105,6 +120,7 @@ jobs:
           ./taxonomy/taxonomy coverage --check
           ./taxonomy/taxonomy agreement --check
           python3 staffml/vault-cli/scripts/check_schema_sync.py
+          python3 site/scripts/build_studysheets.py --check
           python3 -m pytest taxonomy/tests/ site/scripts/test_build_stats.py site/scripts/test_old_addresses.py site/scripts/test_course_search.py site/scripts/test_build_adopters.py -q
 
       - name: 🔧 Setup Quarto
@@ -124,14 +140,14 @@ jobs:
           # BUTTONDOWN_API_KEY is deliberately absent. This workflow runs on
           # pull_request, so a fork PR could read any secret exposed here.
           # Without the key the stats step keeps the committed subscriber
-          # count, which is the correct behaviour for a validation build.
+          # count, which is the correct behavior for a validation build.
         run: quarto render
 
       - name: 🔍 Validate build output
         run: |
           python3 site/scripts/build_concept_explorer.py --check-staged
           MISSING=0
-          for page in index.html about/index.html community/index.html newsletter/index.html courses/index.html courses/physical-ai/eth-spring-2027/index.html courses/tinyml/index.html taxonomy/index.html; do
+          for page in index.html about/index.html community/index.html newsletter/index.html studysheets/index.html courses/index.html courses/physical-ai/eth-spring-2027/index.html courses/tinyml/index.html taxonomy/index.html; do
             if [ ! -f "site/_build/$page" ]; then
               echo "❌ MISSING: $page"
               MISSING=$((MISSING + 1))
@@ -146,7 +162,7 @@ jobs:
           echo "📄 Pages: $(find site/_build -name '*.html' | wc -l)"
 
   # ===========================================================================
-  # Stage 2: Link integrity (Tier 2 — non-blocking baseline)
+  # Stage 2: CHECK_LINKS — Link integrity (Tier 2 — non-blocking baseline)
   # ===========================================================================
   # Tier 1 pre-commit (shared/scripts/check-internal-links.py) already blocks
   # broken internal links + anchors. This Lychee pass adds external
@@ -161,7 +177,7 @@ jobs:
       max_concurrency: 8
 
   # ===========================================================================
-  # Summary
+  # Stage 3: SUMMARY — Aggregate status and fail if build-site failed
   # ===========================================================================
   summary:
     name: '📊 Summary'

@@ -42,9 +42,9 @@ def calc_network_latency_ms(distance_km):
 
     References
     ----------
-    Derivation: distance divided by speed gives one-way travel time; the return
-    path doubles it. The propagation-speed convention is sourced with
-    SPEED_OF_LIGHT_FIBER_KM_S in mlsysim.physics.constants.
+    Brown CS 168, Homework 1 solutions. Page 2, Question 2(a), uses 200,000 km/s for fiber. MLSysIM
+    assumes this teaching speed and doubles the one-way travel time for a round trip.
+    https://cs.brown.edu/courses/cs168/f12/handouts/hw1-sol.pdf#page=2
 
     Examples
     --------

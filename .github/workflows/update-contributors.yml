@@ -1,29 +1,34 @@
 name: '🔧 Infra · 👥 Update Contributors'
 
 # =============================================================================
-# 👥 Update Contributors — Regenerate contributor tables across all projects
+# Infra — Regenerate Contributor Tables Across All Projects
 # =============================================================================
 #
-# Fetches contributor data from GitHub API, regenerates sectioned tables in
-# the main README and per-project READMEs, and commits changes automatically.
+# Fetches contributor data from the GitHub API, regenerates sectioned tables in
+# the main README, per-project READMEs, volume acknowledgements, and the About
+# page contributors.json, and commits updated files back to the branch.
 #
 # Flow:
-#   1. FETCH     — Update root .all-contributorsrc from GitHub API
-#   2. GENERATE  — Build main README tables and per-project README tables
-#   3. MERGE     — Generate contributors.json for the About page
-#   4. COMMIT    — Stage and push changes (with rebase retry)
+#   1. UPDATE_CONTRIBUTORS — Fetch contributor data, regenerate READMEs,
+#                            acknowledgements & JSON, and commit/push changes
 #
 # Triggers:
-#   - push (dev, main): When any .all-contributorsrc file changes
-#   - workflow_dispatch: Manual trigger from Actions UI
-#   - workflow_call: Called by other workflows
+#   - push: dev and main branches, .all-contributorsrc or projects.json changes
+#   - workflow_dispatch: manual
+#   - workflow_call: called by other workflows
 #
-# Secrets:    GITHUB_TOKEN (automatic)
-# Vars:       BOOK_QUARTO
+# Writes to:
+#   - Commits updated READMEs, acknowledgements, and contributors data to branch
+#
+# Requires:
+#   - Secrets: GITHUB_TOKEN only
+#   - Vars: none
+#   - Container: ubuntu-latest
 #
 # Related:
-#   - all-contributors-add.yml — Adds contributors via issue comments
-#
+#   - all-contributors-add.yml         — Adds contributors via issue comments
+#   - all-contributors-auto-credit.yml — Credits PR contributors automatically
+#   - .github/scripts/contributors/    — Scripts and projects.json SSOT
 # =============================================================================
 
 on:
@@ -33,11 +38,11 @@ on:
     branches: [dev, main]
     # Trigger on the root config or any per-project config. The glob covers
     # every directory automatically — to add a new project just add an entry
-    # to .github/workflows/contributors/projects.json (no edit needed here).
+    # to .github/scripts/contributors/projects.json (no edit needed here).
     paths:
       - '.all-contributorsrc'
       - '*/.all-contributorsrc'
-      - '.github/workflows/contributors/projects.json'
+      - '.github/scripts/contributors/projects.json'
 
 permissions:
   contents: write
@@ -53,6 +58,7 @@ jobs:
     timeout-minutes: 30  # longest successful run 12.5 min over 42 runs (measured 2026-12-05)
 
     steps:
+      # --- Phase: Setup & Update Root Config ---
       - name: Checkout repository
         uses: actions/checkout@v6
         with:
@@ -66,9 +72,9 @@ jobs:
 
       - name: Install dependencies
         run: |
-          python -m pip install --upgrade pip
-          pip install -r .github/workflows/contributors/requirements.txt
-          pip install "requests>=2.31.0"
+          python3 -m pip install --upgrade pip
+          python3 -m pip install -r .github/scripts/contributors/requirements.txt
+          python3 -m pip install "requests>=2.31.0"
 
       - name: Configure Git
         run: |
@@ -79,15 +85,16 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           BOOK_QUARTO: books
-        run: python ${{ github.workspace }}/.github/workflows/contributors/update_contributors.py
+        run: python3 ${{ github.workspace }}/.github/scripts/contributors/update_contributors.py
 
+      # --- Phase: Generate README Tables & About JSON ---
       - name: Generate sectioned main README
-        run: python ${{ github.workspace }}/.github/workflows/contributors/generate_main_readme.py
+        run: python3 ${{ github.workspace }}/.github/scripts/contributors/generate_main_readme.py
 
       - name: Generate per-project README tables
         run: |
           # Generate tables for each project README from their configs
-          python ${{ github.workspace }}/.github/workflows/contributors/generate_readme_tables.py --update 2>/dev/null || true
+          python3 ${{ github.workspace }}/.github/scripts/contributors/generate_readme_tables.py --update 2>/dev/null || true
 
       - name: Generate About page contributors.json
         env:
@@ -95,14 +102,15 @@ jobs:
         run: |
           # Install gh CLI if not present
           which gh || (curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg | sudo dd of=/usr/share/keyrings/githubcli-archive-keyring.gpg && echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" | sudo tee /etc/apt/sources.list.d/github-cli.list > /dev/null && sudo apt update && sudo apt install gh -y)
-          python3 .github/workflows/contributors/merge_contributors.py
+          python3 .github/scripts/contributors/merge_contributors.py
 
+      # --- Phase: Detect & Commit Changes ---
       - name: Check for changes
         id: update
         run: |
           # Build the file list dynamically from projects.json so adding a new
           # project (or renaming a directory) in the SSOT is a one-line change.
-          mapfile -t FILES_TO_CHECK < <(python3 .github/workflows/contributors/projects.py active-update-files)
+          mapfile -t FILES_TO_CHECK < <(python3 .github/scripts/contributors/projects.py active-update-files)
 
           # update_contributors.py writes the rendered per-volume acknowledgements.
           for ack in books/vol1/frontmatter/acknowledgements.qmd books/vol2/frontmatter/acknowledgements.qmd; do
@@ -129,7 +137,7 @@ jobs:
           # Stage every contributor-related file derived from projects.json.
           # Same source of truth as the change-detection step above; keeps the
           # two from drifting and makes a new project a one-line edit.
-          mapfile -t TRACKED < <(python3 .github/workflows/contributors/projects.py active-update-files)
+          mapfile -t TRACKED < <(python3 .github/scripts/contributors/projects.py active-update-files)
           if [ "${#TRACKED[@]}" -gt 0 ]; then
             git add -A "${TRACKED[@]}"
           fi

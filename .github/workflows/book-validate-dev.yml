@@ -1,43 +1,55 @@
 name: '📚 Book · ✅ Validate (Dev)'
 
 # =============================================================================
-# ✅ Validate (Dev) — Lint, build, and test the book on every dev push
-# =============================================================================
-# Re-run trigger: 2026-05-18 — refresh after projects.json design-grammar fix
+# Book — Lint, build, and validate all four volumes (Vol I-IV) on dev
 # =============================================================================
 #
-# Runs pre-commit checks, then builds both volumes in all formats (HTML, PDF,
-# EPUB) on Linux and Windows using containerized Quarto. Uploads artifacts
-# for the Preview workflow to deploy.
+# Runs pre-commit hooks and bibliography verification, resolves affected
+# volumes via `site/scripts/book_scope.py`, builds Vol I-IV in HTML, PDF, and
+# EPUB via `book-build-container.yml`, validates EPUBs with epubcheck, checks
+# external links, and publishes per-volume status badges on dev pushes.
 #
 # Flow:
-#   1. PRE_COMMIT       — Run pre-commit hooks on all files
-#   2. BUILD_CONFIG      — Determine formats, OS targets, and container settings
-#   3. CONTAINER_BUILD   — Matrix build via book-build-container.yml (up to 12 jobs)
-#   4. COLLECT_RESULTS    — Aggregate per-platform success and artifact names
-#   5. VALIDATION_SUMMARY — Report pass/fail and trigger preview deployment
-#   6. PUBLISH_BADGES     — Push-only job publishing per-volume badges to gh-pages
+#   1. PRE_COMMIT         — Run pre-commit hooks and bibliography ledger check
+#   2. PARALLEL_PREP      — Push-only `update-contributors`, non-blocking
+#                           `check-links`, and `build-config` (resolves
+#                           `build_target` & OS; all depend on `pre-commit`)
+#   3. CONTAINER_BUILD    — Matrix build via `book-build-container.yml` (and
+#                           optional `container-health-check` in parallel; both
+#                           depend on `build-config`)
+#   4. COLLECT_RESULTS    — Aggregate Linux/Windows status and artifact names
+#   5. EPUB_VALIDATE      — Run `binder check epub --scope epubcheck` on outputs
+#   6. SUMMARY_AND_BADGES — Emit `validation-summary` and push-only
+#                           `publish-volume-badges` to `gh-pages`
 #
 # Triggers:
-#   - pull_request into dev, paths under book/ and workflow files
-#   - push: dev branch, paths under book/ and workflow files
-#   - workflow_dispatch: manual with format/OS/container options
+#   - pull_request (dev): render gate for book and shared paths (guards against
+#     breakage like PR #2002 where a commented-out vol1 chapter list and
+#     vol1-only `\newif\ifmlsyscoverpage` broke Volume II PDFs unnoticed)
+#   - push (dev): same monitored paths; always builds all four volumes
+#   - workflow_dispatch: manual run with branch, target, format, OS, and
+#     container overrides
 #
-# The pull_request trigger exists because book/** changes previously merged
-# with no render gate. PR #2002 landed with the vol1 chapter list commented
-# out (the PDF built the foreword alone) and with \newif\ifmlsyscoverpage
-# declared in a vol1-only header while the shared before-body.tex set it,
-# which broke the Volume II PDF build outright. Neither was visible until
-# someone built the PDFs by hand days later.
+# Writes to:
+#   - Artifacts: build artifacts from `book-build-container.yml` (consumed by
+#     `book-preview-dev.yml`) and `epubcheck-report` (14-day retention)
+#   - `gh-pages` status badges and contributor tables (on `push` to `dev` only)
 #
-# Deploys to: N/A (artifacts consumed by book-preview-dev.yml)
+# Requires:
+#   - Secrets: GITHUB_TOKEN only (fork-PR safe on `pull_request`; push jobs
+#     require write scope for contributors and badges)
+#   - Vars: none
+#   - Container: ubuntu-latest (orchestration/checks); Linux & Windows Quarto
+#     containers inside `book-build-container.yml`
 #
 # Related:
-#   - book-build-container.yml — Reusable build matrix called by this workflow
-#   - book-preview-dev.yml     — Deploys artifacts produced here to staging
-#   - book-publish-live.yml    — Production pipeline (builds from main)
-#
+#   - book-build-container.yml — Reusable Vol I-IV build matrix
+#   - book-preview-dev.yml — Deploys dev artifacts produced here to staging
+#   - book-publish-live.yml — Production pipeline (builds from `main`)
+#   - site/scripts/book_scope.py — Path filter and PR `build-target` SSOT
 # =============================================================================
+
+# Re-run trigger: 2026-05-18 — refresh after projects.json design-grammar fix
 
 on:
   pull_request:
@@ -78,6 +90,7 @@ on:
       - 'site/scripts/test_book_scope.py**'
       - 'site/scripts/update_volume_status.py**'
       - 'site/scripts/test_volume_status.py**'
+      - '!.github/scripts/contributors/**'
       - '!**/README.md'
       - '!**/.all-contributorsrc'
   push:
@@ -116,6 +129,7 @@ on:
       - 'site/scripts/test_book_scope.py**'
       - 'site/scripts/update_volume_status.py**'
       - 'site/scripts/test_volume_status.py**'
+      - '!.github/scripts/contributors/**'
       - '!**/README.md'
       - '!**/.all-contributorsrc'
   workflow_dispatch:  # Manual trigger for testing
@@ -195,7 +209,9 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Step 1: Pre-commit validation
+  # ===========================================================================
+  # Stage 1: PRE_COMMIT — Run pre-commit hooks and bibliography verification
+  # ===========================================================================
   pre-commit:
     name: '🔍 Pre-commit Checks'
     runs-on: ubuntu-latest
@@ -259,7 +275,9 @@ jobs:
           echo "📚 Running full bibliography verification against canonical databases..."
           ./binder/binder check bib --scope verify --json
 
-  # Step 2: Container Health Check (validate containers before builds)
+  # ===========================================================================
+  # Stage 3: CONTAINER_BUILD — Optional container health check (depends on build-config; runs in parallel with build-container)
+  # ===========================================================================
   container-health-check:
     name: '💊 Container Health Check'
     needs: [build-config]
@@ -274,7 +292,9 @@ jobs:
       container_registry: 'ghcr.io'
       container_tag: 'latest'
 
-  # Step 3: Update contributors (runs in parallel with builds after pre-commit passes)
+  # ===========================================================================
+  # Stage 2: PARALLEL_PREP — Refresh contributor tables (push to dev only)
+  # ===========================================================================
   update-contributors:
     name: '👥 Update Contributors'
     needs: [pre-commit]
@@ -283,7 +303,9 @@ jobs:
       contents: write
     uses: ./.github/workflows/update-contributors.yml
 
-  # Step 4: Determine build configuration (shared logic)
+  # ===========================================================================
+  # Stage 2: PARALLEL_PREP — Resolve target volumes, formats, and OS matrix
+  # ===========================================================================
   build-config:
     name: '🎯 Build Configuration'
     needs: [pre-commit]
@@ -387,7 +409,9 @@ jobs:
           echo "container_tag=$CONTAINER_TAG" >> $GITHUB_OUTPUT
           echo "target=$TARGET" >> $GITHUB_OUTPUT
 
-  # Step 4: Matrix-driven build calls (clean and simple!)
+  # ===========================================================================
+  # Stage 3: CONTAINER_BUILD — Build enabled volumes and formats in containers
+  # ===========================================================================
   build-container:
     name: '🐳 Container Build Matrix'
     needs: [build-config]
@@ -411,7 +435,9 @@ jobs:
       container_registry: ${{ needs.build-config.outputs.container_registry }}
       container_tag: ${{ needs.build-config.outputs.container_tag }}
 
-  # Step 4: Collect build results (needed for outputs)
+  # ===========================================================================
+  # Stage 4: COLLECT_RESULTS — Aggregate matrix build outcomes and artifacts
+  # ===========================================================================
   collect-results:
     name: '📊 Collect Results'
     needs: [build-config, build-container]
@@ -505,7 +531,9 @@ jobs:
           echo "linux_epub_vol3_artifact=$LINUX_EPUB_VOL3" >> $GITHUB_OUTPUT
           echo "linux_epub_vol4_artifact=$LINUX_EPUB_VOL4" >> $GITHUB_OUTPUT
 
-  # Step 4a: Epubcheck, the official EPUB validator. Any error or warning fails.
+  # ===========================================================================
+  # Stage 5: EPUB_VALIDATE — Run official epubcheck on built EPUB artifacts
+  # ===========================================================================
   # The pre-commit hook `book-check-epub` already finds the mistakes that come
   # from our own figures and bibliography; this reads the finished book.
   epub-validate:
@@ -592,7 +620,9 @@ jobs:
           path: epubcheck-report.json
           retention-days: 14
 
-  # Step 4b: Link integrity (Tier 2 — non-blocking baseline)
+  # ===========================================================================
+  # Stage 2: PARALLEL_PREP — Non-blocking external link check across books (depends on pre-commit; parallel with build-config)
+  # ===========================================================================
   # Tier 1 pre-commit (shared/scripts/check-internal-links.py) already blocks
   # broken internal links + anchors. This Lychee pass adds external reachability
   # as a warning. Flip fail_on_broken=true once the baseline is clean.
@@ -607,7 +637,9 @@ jobs:
       fail_on_broken: false
       max_concurrency: 10
 
-  # Step 5: Final results and summary (read-only; runs on PRs and pushes)
+  # ===========================================================================
+  # Stage 6: SUMMARY_AND_BADGES — Emit final validation report and status
+  # ===========================================================================
   validation-summary:
     name: '🎯 Validation Summary'
     if: always()
@@ -731,7 +763,9 @@ jobs:
           echo "## 🔗 Link Check (non-blocking)" >> $GITHUB_STEP_SUMMARY
           echo "- Result: \`${{ needs.check-links.result }}\` (see job for detail)" >> $GITHUB_STEP_SUMMARY
 
-  # Step 6: Publish per-volume status badges to gh-pages (push-only)
+  # ===========================================================================
+  # Stage 6: SUMMARY_AND_BADGES — Publish per-volume status badges to gh-pages
+  # ===========================================================================
   publish-volume-badges:
     name: '🏷️ Publish Volume Status Badges'
     if: always() && github.event_name == 'push'

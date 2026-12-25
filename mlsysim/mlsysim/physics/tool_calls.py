@@ -97,7 +97,7 @@ def calc_blind_retry_duplicate_probability(request_loss: float, reply_loss: floa
 
 
 def calc_pending_polls(job_duration, poll_interval) -> int:
-    """Count polling calls that occur before job completion.
+    """Count polling calls that occur strictly before job completion.
 
     The first poll comes after a full interval. The poll that first sees completion no longer
     counts as pending, even when it lands exactly at the finish.
@@ -112,7 +112,7 @@ def calc_pending_polls(job_duration, poll_interval) -> int:
     Returns
     -------
     int
-        Number of polls returning a pending status before completion.
+        Number of polls returning a pending status strictly before completion.
 
     Notes
     -----
@@ -121,11 +121,12 @@ def calc_pending_polls(job_duration, poll_interval) -> int:
     Assumptions: Polling starts one interval after dispatch; a poll at completion sees a completed
     result.
 
-    Excludes: Polling latency, timer jitter, adaptive intervals, and zero-duration jobs.
+    Excludes: The final status-query call that retrieves completion, polling latency, timer jitter,
+    adaptive intervals, and zero-duration jobs.
 
     References
     ----------
-    Derivation: Count positive interval multiples below the completion time.
+    Derivation: Count positive interval multiples strictly below the completion time.
 
     Examples
     --------
@@ -138,6 +139,54 @@ def calc_pending_polls(job_duration, poll_interval) -> int:
     ratio = (job_duration / poll_interval).to("").magnitude
     # Round near-integer ratios consistently so a poll at completion is never pending.
     return max(0, ceil_count(ratio) - 1)
+
+
+def calc_polling_calls(job_duration, poll_interval) -> int:
+    """Count all incremental model-directed status-query calls avoided by runtime detection.
+
+    Includes both the ``ceil(T / dt) - 1`` checks that return "still running" and the final
+    model-directed ``check_status`` call at ``ceil(T / dt) * dt`` that retrieves completion;
+    excludes the shared initial dispatch call and the shared post-completion decision call.
+
+    Parameters
+    ----------
+    job_duration : Quantity
+        Positive duration of the job, with time units.
+    poll_interval : Quantity
+        Positive interval between polls, with compatible time units.
+
+    Returns
+    -------
+    int
+        Total incremental model-directed status calls (``ceil(job_duration / poll_interval)``).
+
+    Notes
+    -----
+    Equation: polls = ceil(job_duration / poll_interval).
+
+    Assumptions: Polling starts one interval after dispatch and continues until a status query
+    observes completion; event-driven runtime detection avoids all status-query model calls.
+
+    Excludes: The shared dispatch call, the shared post-completion decision call, polling latency,
+    and timer jitter.
+
+    References
+    ----------
+    Derivation: The first poll at or after completion is ``k = ceil(job_duration / poll_interval)``;
+    all ``k`` status-query model invocations are eliminated when the runtime monitors completion.
+
+    Examples
+    --------
+    >>> from mlsysim.core.units import Q_
+    >>> calc_polling_calls(Q_("3 s"), Q_("1 s")) == 3
+    True
+    >>> calc_polling_calls(Q_("3 s"), Q_("5 s")) == 1
+    True
+    """
+    validate_positive(job_duration, "job_duration")
+    validate_positive(poll_interval, "poll_interval")
+    ratio = (job_duration / poll_interval).to("").magnitude
+    return max(1, ceil_count(ratio))
 
 
 def calc_selection_break_even(selection_overhead: float, descriptor_tokens: float) -> float:

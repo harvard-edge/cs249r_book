@@ -6,7 +6,7 @@
 >
 > **Feedback:** [GitHub issues](https://github.com/harvard-edge/cs249r_book/issues) (teaching notes, errata, and requests).
 >
-> [![dev branch](https://img.shields.io/badge/branch-dev-orange?logo=git&logoColor=white)](https://github.com/harvard-edge/cs249r_book/tree/dev) [![live site](https://img.shields.io/badge/live_site-mlsysbook.ai-blue?logo=safari&logoColor=white)](https://mlsysbook.ai)
+> [![Slides](https://img.shields.io/github/actions/workflow/status/harvard-edge/cs249r_book/slides-validate-dev.yml?branch=dev&event=push&label=Slides&logo=googleslides)](https://github.com/harvard-edge/cs249r_book/actions/workflows/slides-validate-dev.yml) [![dev branch](https://img.shields.io/badge/branch-dev-orange?logo=git&logoColor=white)](https://github.com/harvard-edge/cs249r_book/tree/dev) [![live site](https://img.shields.io/badge/live_site-mlsysbook.ai-blue?logo=safari&logoColor=white)](https://mlsysbook.ai)
 <!-- EARLY-RELEASE-CALLOUT:END -->
 
 # ML Systems Lecture Slides
@@ -17,7 +17,15 @@ Beamer slide decks for the ML Systems textbook. One deck per chapter, ready to u
 
 ```bash
 cd slides/vol1/01_introduction
-xelatex 01_introduction.tex   # Compile (run twice for navigation)
+pdflatex 01_introduction.tex   # Compile (run twice for navigation)
+```
+
+Or build from `slides/` via GNU Make (which converts SVG figures to vector PDFs automatically):
+
+```bash
+cd slides
+make ch01          # Volume I Chapter 1 (or ch04b, v2ch01, v3ch01, v4ch01)
+make vol1          # All Volume I decks
 ```
 
 ## Coverage
@@ -26,46 +34,57 @@ xelatex 01_introduction.tex   # Compile (run twice for navigation)
   <thead>
     <tr>
       <th align="left" width="25%">Volume</th>
-      <th align="left" width="15%">Chapters</th>
+      <th align="left" width="15%">Decks</th>
       <th align="left" width="60%">Topics</th>
     </tr>
   </thead>
   <tbody>
     <tr>
       <td><b>Volume I</b></td>
-      <td align="center">17 decks</td>
-      <td>Course overview, Introduction through Responsible Engineering, Conclusion</td>
+      <td align="center">26 decks</td>
+      <td>Course overview + 16 chapters (9 two-part chapters), Introduction through Responsible Engineering &amp; Conclusion</td>
     </tr>
     <tr>
       <td><b>Volume II</b></td>
       <td align="center">18 decks</td>
-      <td>Course overview, Introduction through Responsible AI, Conclusion</td>
+      <td>Course overview + 17 chapters, Introduction through Responsible AI &amp; Conclusion</td>
+    </tr>
+    <tr>
+      <td><b>Volume III</b></td>
+      <td align="center">21 decks</td>
+      <td>Course overview + 20 chapters, Agentic ML Systems (draft)</td>
+    </tr>
+    <tr>
+      <td><b>Volume IV</b></td>
+      <td align="center">19 decks</td>
+      <td>Course overview + 18 chapters, Physical AI Systems (draft)</td>
     </tr>
   </tbody>
 </table>
 
 ## Structure
 
-Each chapter is **self-contained**. All images live in `<chapter>/images/`. The only shared assets are the Beamer theme and logos.
+Each chapter is **self-contained**. All images live in `<chapter>/images/`. The only shared assets are the Beamer theme, shared volume kit figures, and logos.
 
 ```text
 slides/
 ├── assets/
-│   ├── beamerthememlsys.sty    # Beamer theme (Crimson)
-│   └── img/                    # Shared logos
-├── vol1/                       # Volume I decks (17 chapters)
-│   ├── 01_introduction/
-│   │   ├── 01_introduction.tex
-│   │   └── images/
-│   └── ...
-└── vol2/                       # Volume II decks (18 chapters)
-    ├── 01_introduction/
-    └── ...
+│   ├── beamerthememlsys.sty    # Beamer theme (per-volume accents matching shared/config/volume-themes.yml)
+│   ├── img/                    # Shared logos
+│   └── kit/                    # Shared recurring volume diagrams (make_kit.py)
+├── tools/
+│   ├── lectures.py             # Canonical chapter ordering & portal/book manifest generator
+│   ├── deckcheck.py            # Static deck contract validator
+│   └── fitcheck.py             # Overflow and rendered pixel-bleed checker
+├── vol1/                       # Volume I decks (26 decks across 16 chapters + overview)
+├── vol2/                       # Volume II decks (18 decks across 17 chapters + overview)
+├── vol3/                       # Volume III decks (21 decks across 20 chapters + overview)
+└── vol4/                       # Volume IV decks (19 decks across 18 chapters + overview)
 ```
 
 ## Theme
 
-The default theme is **Crimson**: Harvard crimson accents, white background, branded footer. All decks share a common API (`\mlsystitle`, `\mlsysfocus`, `\mlsyscard`, etc.).
+Each volume automatically wears its canonical print accent via `\mlsyssetup{volume={Volume I..IV}}` in `beamerthememlsys.sty` (Harvard Crimson `#A51C30`, ETH Zurich Blue `#1F407A`, Royal Amethyst `#581C87`, Emerald Pine `#1A4D3E`), kept in parity with `books/` and `studysheets/` through `shared/config/volume-themes.yml`. All decks share a common API (`\mlsystitle`, `\mlsysfocus`, `\mlsyscard`, etc.).
 
 Adopting instructors who want a different look can create their own variant by copying `beamerthememlsys.sty` and adjusting the color definitions. The API stays the same, so no `.tex` files need to change.
 

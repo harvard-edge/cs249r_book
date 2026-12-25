@@ -12,7 +12,7 @@ const fullView=art.getAttribute('viewBox');
 // Keep the settled column at x=576 and the wider key above the first bar.
 // Vertical cuts fall between row titles, bars, and the allocation labels.
 const phoneViews=[
-  [12,33,642,60],
+  [12,29,642,68],
   [12,93,612,72],
   [12,165,612,54],
   [12,219,612,164],
@@ -26,7 +26,7 @@ function frameStep(i){
   const box=phone.matches?phoneViews[i]:null;
   art.setAttribute('viewBox',box?box.join(' '):fullView);
   const [x,y,w,h]=box||fullView.trim().split(/[\s,]+/).map(Number);
-  const inset=box?18:h*0.08;
+  const inset=box?22:h*0.08;
   focus.setAttribute('d',`M${x+w*0.08},${y+inset}h${w*0.84}v${h-2*inset}h${-w*0.84}z`);
 }
 function reframe(){frameStep(framedStep)}

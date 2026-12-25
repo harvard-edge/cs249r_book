@@ -63,7 +63,12 @@ def test_lora_costs_do_not_depend_on_the_layout():
         # Adapters are 1% of the weights. Their training state gets 10%.
         extra = profile(stages, True).latency_memory - profile(stages, False).latency_memory
         assert extra.m_as("ms") == pytest.approx(0.01 * weights / stages / 3.35e12 * 1e3, rel=1e-6)
-        assert profile(stages, True).memory_footprint.m_as("byte") == pytest.approx(1.1 * weights / stages)
+        # Eight devices in replicas of `stages` leave `stages` images per replica. Each keeps one
+        # FP16 copy of its feature maps for the backward pass, shared over the replica's devices.
+        feature_maps = model.feature_map_elements.m_as("count") * 2
+        assert profile(stages, True).memory_footprint.m_as("byte") == pytest.approx(
+            1.1 * weights / stages + stages * feature_maps / stages
+        )
 
 
 @pytest.mark.parametrize("stages", [1, 2])
@@ -81,7 +86,10 @@ def test_zero_splits_the_state_of_image_models(stages, is_lora, percent_of_weigh
             Models.Vision.ResNet50, fleet, batch_size=8, pp_size=stages, tp_size=2 // stages,
             zero_stage=stage, is_lora=is_lora,
         ).node_profile.memory_footprint.m_as("byte")
-        assert footprint == pytest.approx(percent / 100 * 25_557_032 * 2 / 2)
+        # Each replica trains two images on two devices, so a device also keeps
+        # one image's FP16 feature maps for the backward pass.
+        feature_maps = Models.Vision.ResNet50.feature_map_elements.m_as("count") * 2
+        assert footprint == pytest.approx(percent / 100 * 25_557_032 * 2 / 2 + 2 * feature_maps / 2)
 
 
 @pytest.mark.parametrize("tp_size", [1, 2])

@@ -86,6 +86,14 @@ def calc_kv_cache_bytes_per_token(
     multiply by element width. For latent attention count the shared latent
     vector and rotary key per layer.
 
+    DeepSeek-AI (2024), "DeepSeek-V2: A Strong, Economical, and Efficient
+    Mixture-of-Experts Language Model." https://arxiv.org/abs/2405.04434, Sec. 2.1.4,
+    Table 1, "KV Cache per Token (# Element)" (bibliography key: deepseek2024v2). The
+    table counts cached elements per token for multi-head, grouped-query, multi-query,
+    and latent attention; this function multiplies those counts by bytes per element.
+    Ainslie et al. (2023), "GQA." https://arxiv.org/abs/2305.13245, is the source of
+    the reduced key-value head count (bibliography key: ainslie2023gqa).
+
     Examples
     --------
     >>> from mlsysim.core.units import ureg
@@ -155,12 +163,21 @@ def calc_unchecked_success(step_success: float, horizon: float) -> float:
     Assumptions: The same success probability applies independently to each unchecked
     step.
 
-    Excludes: Correlated errors, checks, recovery, and changing difficulty.
+    Excludes: Correlated errors, checks, recovery, and changing difficulty. Ord (2025)
+    fits this constant-hazard form to agent data and reports that it under-predicts human
+    success on long tasks, so treat it as a fitted model and not as a law.
 
     References
     ----------
     Derivation: The intersection probability of independent step successes is their
     product.
+
+    This function combines the product rule for independent events with the assumption
+    that agent steps share one success rate; the combination is this package's.
+    Ord (2025), "Is there a half-life for the success rates of AI agents?"
+    https://arxiv.org/abs/2505.05115, section "Explaining these results via a constant
+    hazard rate", states the same product for equal subtasks with a constant and
+    independent chance of failure.
 
     Examples
     --------
@@ -199,8 +216,9 @@ def calc_step_error_for_target(target_success: float, horizon: float) -> float:
 
     References
     ----------
-    Derivation: invert target = (1 - epsilon) ** H. Evaluating the difference
-    with expm1 preserves small per-step error budgets over long horizons.
+    Pishro-Nik, Introduction to Probability. Section 1.4.1, Independence, n-event product. Take the
+    positive Hth root of the target success probability and subtract it from one.
+    https://www.probabilitycourse.com/chapter1/1_4_1_independence.php
 
     Examples
     --------
@@ -243,8 +261,10 @@ def calc_first_horizon_below(step_success: float, threshold: float) -> int:
 
     References
     ----------
-    Derivation: Solve ``p**n < threshold`` for n; log(p) is negative, so n must exceed the
-    log ratio.
+    Pishro-Nik, Introduction to Probability. Section 1.4.1, Independence, n-event product. Dividing
+    by the negative log of the success probability reverses the inequality. The first strict
+    crossing requires the next integer even at equality.
+    https://www.probabilitycourse.com/chapter1/1_4_1_independence.php
 
     Examples
     --------
@@ -289,7 +309,8 @@ def calc_cost_per_accepted(attempt_cost, acceptance_probability: float):
     Equation: C_accepted = C_attempt / p_accept.
 
     Assumptions: Attempts repeat until acceptance with constant expected cost and success
-    probability.
+    probability. The cost of an attempt does not depend on whether it is accepted or on
+    when the attempts stop.
 
     Excludes: Retry limits, dependencies between attempts, and changes in cost after
     failure.
@@ -297,6 +318,11 @@ def calc_cost_per_accepted(attempt_cost, acceptance_probability: float):
     References
     ----------
     Derivation: A geometric number of attempts has mean 1 / p_accept.
+
+    This function combines the mean of the geometric distribution with a constant expected
+    cost per attempt; the combination is this package's.
+    OpenStax, Introductory Statistics 2e, Sec. 4.4, "Geometric Distribution" (mean 1/p).
+    https://openstax.org/books/introductory-statistics-2e/pages/4-4-geometric-distribution
 
     Examples
     --------
@@ -340,6 +366,8 @@ def calc_break_even_acceptance(acceptance_probability: float, cut: float, share:
 
     Excludes: Interactions between quality and price, and clipping an unattainable
     target to 1.
+
+    This is a modeling choice of this package, not a published result.
 
     References
     ----------
@@ -430,10 +458,19 @@ def calc_independent_success(acceptance_probability: float, attempts: int) -> fl
     Assumptions: Identical independent attempts.
 
     Excludes: Shared failure causes, search adaptation, and dependence among attempts.
+    The formula is exact for a known per-attempt probability. It is not the pass@k
+    estimator: Chen et al. (2021), Sec. 2.1, warn that inserting an empirical pass rate
+    into this formula gives a biased estimate of pass@k.
 
     References
     ----------
     Derivation: Subtract the probability that every attempt fails from one.
+
+    This function combines the complement rule for independent trials with the pass@k
+    reading used for code generation; the combination is this package's.
+    Chen et al. (2021), "Evaluating Large Language Models Trained on Code."
+    https://arxiv.org/abs/2107.03374, Sec. 2.1, Eq. (1) and the sentence after it
+    (bibliography key: chen2021evaluating).
 
     Examples
     --------
@@ -479,6 +516,13 @@ def calc_append_only_context(initial_tokens, tokens_per_turn, turns: int):
     References
     ----------
     Derivation: Sum the arithmetic progression s0, s0 + delta, ..., s0 + (H - 1) delta.
+
+    This function combines the arithmetic series sum with the choice that every request
+    resends the whole context with a constant append; the combination is this package's
+    model of an agent loop, not a published result.
+    OpenStax, College Algebra 2e, Sec. 9.4, "Formula for the Sum of the First n Terms of
+    an Arithmetic Series."
+    https://openstax.org/books/college-algebra-2e/pages/9-4-series-and-their-notations
 
     Examples
     --------
@@ -903,6 +947,9 @@ def calc_setup_share(setup, work):
 
     Excludes: Pipelining, shared setup across calls, and concurrent execution.
 
+    This ratio is a definition and a modeling choice of this package, not a published
+    result. It has the form of a serial fraction but is not Amdahl's law.
+
     References
     ----------
     Derivation: Partition total serial elapsed time into setup and useful-work
@@ -943,6 +990,8 @@ def calc_work_for_setup_cap(setup, cap: float):
     Assumptions: Setup and work add in the same accounting dimension.
 
     Excludes: Overlap, discrete work-item rounding, and changing setup cost.
+
+    This is a modeling choice of this package, not a published result.
 
     References
     ----------
@@ -990,7 +1039,10 @@ def calc_injection_exposure(payload_fraction: float, reads: float) -> float:
 
     References
     ----------
-    Derivation: Exposure is the complement of all n reads being payload-free.
+    Pishro-Nik, Introduction to Probability. Section 1.4.1, union of independent events, final
+    display. MLSysIM assumes independent reads with equal payload probability. Exposure means
+    encountering a payload.
+    https://www.probabilitycourse.com/chapter1/1_4_1_independence.php
 
     Examples
     --------
@@ -1137,6 +1189,10 @@ def calc_drr_calls_per_round(weight: float, quantum: float, charge: float) -> fl
 
     Shreedhar and Varghese (1995), "Efficient Fair Queuing Using Deficit Round Robin."
     https://doi.org/10.1145/217382.217453 (bibliography key: shreedhar1995efficient).
+    The journal version (IEEE/ACM Transactions on Networking 4(3), 1996) gives each flow
+    its own quantum Q_i in Sec. III and bounds the service of a backlogged flow in
+    Sec. IV, Lemma 2. The paper has no separate weight symbol; this function writes Q_i as
+    weight times quantum.
 
     Examples
     --------
@@ -1489,6 +1545,13 @@ def calc_mixed_outcome_fraction(pass_probability: float, attempts: int) -> float
     Derivation: Exclude the disjoint all-failure and all-success groups from the full
     outcome space.
 
+    This function combines the two binomial end points for independent trials; the
+    combination is this package's and no published source states it as a named result.
+    Its use follows from Shao et al. (2024), "DeepSeekMath: Pushing the Limits of
+    Mathematical Reasoning in Open Language Models." https://arxiv.org/abs/2402.03300,
+    Sec. 4.1.2, where a group with all-equal rewards gives zero advantage
+    (bibliography key: shao2024deepseekmath).
+
     Examples
     --------
     >>> calc_mixed_outcome_fraction(0.5, 2) == 0.5
@@ -1571,6 +1634,12 @@ def calc_short_circuit_cost(pass_probabilities, check_costs):
     ----------
     Derivation: A check incurs cost only on the fraction of records reaching it, found
     by multiplying preceding conditional pass rates.
+
+    Hellerstein and Stonebraker (1993), "Predicate Migration: Optimizing Queries with
+    Expensive Predicates." https://doi.org/10.1145/170035.170078, Sec. 3.1, "Optimal
+    Predicate Ordering in Table Accesses" (bibliography key: hellerstein1993predicate).
+    The paper states the same expected-cost sum per tuple under independent predicates,
+    with selectivity in place of pass probability.
 
     Examples
     --------

@@ -5,26 +5,40 @@ name: '🎯 StaffML · 🚀 Publish (Live)'
 # =============================================================================
 #
 # Builds the StaffML Next.js app, runs vault validation and smoke tests,
-# and deploys to production. Also deploys a redirect at /interviews/ for
-# backward compatibility with the old URL.
+# deploys to GitHub Pages (plus a legacy /interviews/ redirect), syncs D1
+# and the Cloudflare Worker, and tags the release.
 #
 # Flow:
-#   1. SYNC_VAULT  — Sync vault data into StaffML src
-#   2. BUILD       — npm ci + Next.js static export
-#   3. VALIDATE    — Build output + vault integrity + smoke tests
-#   4. DEPLOY      — Push to gh-pages/staffml/ + /interviews/ redirect
+#   1. GUARD_DEV        — Gate on latest green staffml-validate-dev.yml on dev
+#   2. GUARD_VAULT      — Gate on latest green staffml-validate-vault.yml on dev
+#   3. PREPARE          — Compute release_id from latest staffml-v* tag
+#   4. BUILD_AND_DEPLOY — Sync vault, build, smoke test, deploy GH Pages + D1/Worker,
+#                         and commit updated release artifacts
+#   5. CREATE_TAG       — Tag staffml-vX.Y.Z and create draft GitHub Release (unless site_only)
 #
 # Triggers:
-#   - workflow_dispatch: manual only
+#   - workflow_dispatch: manual with confirm='PUBLISH', description, site_only,
+#     release_type (patch/minor/major), explicit_version
+#   - workflow_call: publish-all-live.yml (same inputs)
 #
-# Deploys to: mlsysbook.ai/staffml/ (+ /interviews/ redirect)
-# Secrets:    GITHUB_TOKEN
+# Writes to:
+#   - gh-pages branch (staffml/ and interviews/ redirect)
+#   - Cloudflare D1 database + staffml-vault Worker
+#   - Commits release artifacts to source branch + pushes tag & draft GitHub Release
+#
+# Requires:
+#   - Secrets: CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_API_TOKEN
+#   - Vars: DEV_STAFFML_PATH, PRODUCTION_DOMAIN, PYTHON_VERSION,
+#     STAFFML_VAULT_WORKER_URL
+#   - Container: ubuntu-latest
 #
 # Related:
-#   - staffml-preview-dev.yml — Dev preview deploy
-#   - staffml-auto-pr.yml    — Auto-PR from community question issues
-#   - staffml-welcome.yml    — Welcome comment on contributor PRs
-#
+#   - staffml-validate-dev.yml   — Required green site gate
+#   - staffml-validate-vault.yml — Required green vault gate
+#   - _release-prepare.yml       — Shared version-bump calculation
+#   - staffml-preview-dev.yml    — Dev preview deploy
+#   - staffml-auto-pr.yml        — Auto-PR from community question issues
+#   - staffml-welcome.yml        — Welcome comment on contributor PRs
 # =============================================================================
 
 on:
@@ -86,6 +100,9 @@ permissions:
 # only. The guard runs without holding the lock.
 
 jobs:
+  # ===========================================================================
+  # Stage 1: GUARD_DEV — Require latest staffml-validate-dev run on dev green
+  # ===========================================================================
   # Block publish unless BOTH validation workflows were last green on dev.
   # `staffml-validate-dev` covers the Next.js app + E2E smoke;
   # `staffml-validate-vault` covers corpus integrity + vault-cli + worker.
@@ -100,6 +117,9 @@ jobs:
     with:
       validate_workflow: staffml-validate-dev.yml
 
+  # ===========================================================================
+  # Stage 2: GUARD_VAULT — Require latest staffml-validate-vault run green
+  # ===========================================================================
   guard-vault:
     name: '🛡️ Validate-Vault Green Gate'
     if: inputs.confirm == 'PUBLISH'
@@ -107,6 +127,9 @@ jobs:
     with:
       validate_workflow: staffml-validate-vault.yml
 
+  # ===========================================================================
+  # Stage 3: PREPARE — Compute next release_id from staffml-v* tags
+  # ===========================================================================
   # Compute the release_id from the latest staffml-v* tag plus release_type.
   # The build job stamps that id into the StaffML artifacts before deploying.
   prepare:
@@ -122,6 +145,9 @@ jobs:
       confirm: ${{ inputs.confirm }}
       site_only: ${{ inputs.site_only }}
 
+  # ===========================================================================
+  # Stage 4: BUILD_AND_DEPLOY — Build bundle, smoke test, deploy GH Pages + D1
+  # ===========================================================================
   build-and-deploy:
     name: '🔧 Build & Deploy StaffML'
     needs: [guard-dev, guard-vault, prepare]
@@ -147,6 +173,7 @@ jobs:
       PYTHON_VERSION:  ${{ vars.PYTHON_VERSION  || '3.12' }}
 
     steps:
+      # --- Phase: Setup & Vault Site Bundle ---
       - name: 📥 Checkout
         uses: actions/checkout@v6
         with:
@@ -186,6 +213,7 @@ jobs:
           python3 -m pip install --quiet $(python3 "$GITHUB_WORKSPACE/staffml/app/scripts/export_mlsysim_data.py" --print-deps)
           python3 "$GITHUB_WORKSPACE/staffml/app/scripts/export_mlsysim_data.py"
 
+      # --- Phase: Typecheck, Unit Tests & Next.js Build ---
       - name: 🔍 Type check
         working-directory: ${{ env.STAFFML_ROOT }}
         run: npx tsc --noEmit
@@ -272,6 +300,7 @@ jobs:
           echo "📦 Downloads folder contents:"
           ls -la "$STAFFML_ROOT/out/downloads/" || echo "No downloads folder"
 
+      # --- Phase: Vault Integrity & Corpus Smoke Tests ---
       - name: 🔍 Validate build
         run: |
           if [ ! -f "$STAFFML_ROOT/out/index.html" ]; then
@@ -383,6 +412,7 @@ jobs:
           print("All smoke tests passed")
           PY
 
+      # --- Phase: GitHub Pages, Cloudflare D1 & Release Commit ---
       - name: 📁 Prepare redirect from /interviews/ → /${{ env.DEV_STAFFML_PATH }}/
         env:
           DOMAIN: ${{ vars.PRODUCTION_DOMAIN || 'https://mlsysbook.ai' }}
@@ -474,6 +504,9 @@ jobs:
           git push origin "HEAD:${GITHUB_REF_NAME}"
           echo "✅ StaffML release artifact commit pushed to ${GITHUB_REF_NAME}."
 
+  # ===========================================================================
+  # Stage 5: CREATE_TAG — Tag release and draft GitHub Release
+  # ===========================================================================
   # Tag the release and create a draft GitHub Release. Skipped on
   # site-only redeploys (which intentionally reuse the previous release_id
   # — re-tagging would violate citation integrity).

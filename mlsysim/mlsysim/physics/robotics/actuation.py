@@ -161,7 +161,7 @@ def calc_seam_acceleration_torque_jump(gear_ratio: float, rotor_inertia, delta_a
     Press, 2017, Sec. 8.9.2). Link inertia, load, friction, and gear
     compliance are omitted, so this is the reflected-rotor share of the spike;
     treating the seam as an instantaneous acceleration step is a modeling
-    assumption.
+    assumption. The combination of the two published parts is this package's.
 
     Derivation: Multiply the gear-reflected inertia N squared J by the acceleration jump.
 
@@ -215,11 +215,12 @@ def calc_inverted_pendulum_fall_time(
 
     Near vertical, gravity makes angular acceleration proportional to tilt.
     The equation ``d^2 theta / dt^2 = (g / L) * theta`` gives the growth time
-    ``tau_0 = sqrt(L / g)``. For a fall from rest to a much larger angle,
-    ``t_fall = tau_0 * ln(2 * theta_fall / theta_0)``.
+    ``tau_0 = sqrt(L / g)``. For a fall from rest at theta_0 to theta_fall,
+    ``t_fall = tau_0 * acosh(theta_fall / theta_0)``.
 
     Assumptions: The pendulum has positive length and gravity. The optional fall estimate
-    assumes a small initial angle, zero angular velocity, and a much larger final angle.
+    assumes small angles and zero initial angular velocity. It is the exact solution of the
+    linearized equation for any theta_fall above theta_0.
 
     Excludes: Nonlinear large-angle motion, active balancing, and a proof that the chosen angle
     implies irrecoverability.
@@ -229,15 +230,15 @@ def calc_inverted_pendulum_fall_time(
     The linear inverted pendulum has natural frequency
     omega_0 = sqrt(g / h), so tau_0 = sqrt(L / g) (Caron, "Biped Stabilization
     by Linear Feedback of the Variable-Height Inverted Pendulum Model",
-    arXiv:1909.07732, Sec. II). The t_fall expression is derived here, not
+    arXiv:1909.07732, Sec. II, the sentence after Eq. (3);
+    https://arxiv.org/abs/1909.07732). The t_fall expression is derived here, not
     taken from a published model. With zero initial angular velocity the
     linearized solution is theta(t) = theta_0 * cosh(t / tau_0), so
-    t = tau_0 * acosh(theta_fall / theta_0), and ln(2x) approximates acosh(x)
-    for x >> 1 (it overestimates by about 5% at x = 2). The small-angle
-    linearization also loses accuracy as theta_fall grows.
+    t = tau_0 * acosh(theta_fall / theta_0). The small-angle
+    linearization loses accuracy as theta_fall grows.
 
-    Derivation: The linearized equation has timescale sqrt(L/g); replacing
-    acosh(theta_f/theta_0) by log(2 theta_f/theta_0) gives the optional approximation.
+    Derivation: The linearized equation has timescale sqrt(L/g); solving
+    theta_0 * cosh(t / tau_0) = theta_fall for t gives the fall time.
 
     Examples
     --------
@@ -264,7 +265,7 @@ def calc_inverted_pendulum_fall_time(
         th_f = theta_fall.to(ureg.radian).magnitude if hasattr(theta_fall, "to") else float(theta_fall)
         if th0 <= 0.0 or th_f <= th0:
             raise ValueError(f"theta_fall ({th_f}) must be greater than theta_0 ({th0}) > 0")
-        t_fall = tau_0 * math.log(2.0 * th_f / th0)
+        t_fall = tau_0 * math.acosh(th_f / th0)
         return t_fall.to(ureg.second)
 
     return tau_0.to(ureg.second)
@@ -299,7 +300,9 @@ def calc_voltage_droop(current, internal_resistance):
 
     References
     ----------
-    Ohm's law, V = I * R (OpenStax, University Physics Volume 2, Sec. 9.3).
+    Ohm's law, V = I R (OpenStax (2016), "University Physics Volume 2," Sec. 9.4
+    "Ohm's Law," Eq. 9.11).
+    https://openstax.org/books/university-physics-volume-2/pages/9-4-ohms-law
 
     Derivation: Ohm's law applied to the series resistance gives I R.
 
@@ -394,6 +397,12 @@ def calc_contact_yield_deadline(yield_force, stiffness, approach_velocity):
     References
     ----------
     Derivation: Substitute compression v t into Hooke's law and solve k v t = F_yield.
+    This function combines the Hooke's-law spring force of the source with compression
+    at constant speed and solves for time; the combination is this package's.
+
+    OpenStax (2016), "University Physics Volume 1," Sec. 8.1 "Potential Energy of a
+    System" (spring force; potential energy Eq. 8.7).
+    https://openstax.org/books/university-physics-volume-1/pages/8-1-potential-energy-of-a-system
 
     Examples
     --------
@@ -444,7 +453,11 @@ def calc_inductive_voltage_droop(loop_inductance, current_slew_rate):
     References
     ----------
     Derivation: The ideal inductor terminal relation is voltage L times the time derivative of
-    current.
+    current. The source states it with a minus sign; this function returns the magnitude.
+
+    OpenStax (2016), "University Physics Volume 2," Sec. 14.2 "Self-Inductance and
+    Inductors," Eq. 14.10.
+    https://openstax.org/books/university-physics-volume-2/pages/14-2-self-inductance-and-inductors
 
     Examples
     --------
@@ -497,13 +510,27 @@ def calc_alpha_power_gate_delay_stretch(
         stretch_ratio = (V_droop / V_nom) * ((V_nom - V_th) / (V_droop - V_th))^alpha
 
     Assumptions: Both rail voltages exceed the threshold in the intended regime; threshold
-    defaults to an assumed 0.42 V and exponent alpha to an assumed 1.3.
+    defaults to an assumed 0.42 V and exponent alpha to an assumed 1.3. Both defaults are
+    this package's assumptions and have no published source.
 
     Excludes: Process-specific calibration, frequency control, temperature dependence, and
-    behavior at or below threshold.
+    behavior at or below threshold. The ratio keeps only the load-capacitance term of the
+    alpha-power delay; the term that depends on input transition time is dropped, so the
+    ratio holds for step inputs.
 
     References
     ----------
+    Sakurai, T. (2004). Alpha Power-Law MOS Model (author's retrospective in 'A JSSC Classic Paper:
+    The Simple Model of CMOS Drain Current'). IEEE Solid-State Circuits Society Newsletter
+    9(4):4-5, October 2004.. Pages 4 and 5, Alpha Power-Law MOS Model, delay display. Divide the
+    delay at the drooped supply by the nominal delay. Sakurai gives a typical exponent near 1.3 and
+    leaves threshold variable. Sakurai and Newton (1990), JSSC not opened.
+    https://www.eng.auburn.edu/~agrawvd/COURSE/READING/LOWP/alpha_power_law.pdf
+
+    The 0.42 V threshold is an MLSysIM assumption with no published source. CMOS Analog IC Design,
+    Problem 3.5, PDF p. 30, uses -0.42 V for PMOS and 0.4 V for NMOS.
+    https://backend.orbit.dtu.dk/ws/portalfiles/portal/281854306/cmos_analog_ic_design_problems_and_solutions.pdf#page=30
+
     Derivation: Under the alpha-power approximation delay is proportional to ``V/(V-V_th)**alpha``;
     divide drooped delay by nominal delay.
 
@@ -631,11 +658,20 @@ def calc_transient_impact_force(contact_velocity, effective_mass, contact_stiffn
     Excludes: Damping, geometry-dependent stiffness, active control, injury prediction, and
     safety certification.
 
+    The source that reproduces this model, Kirschner et al. (2022), reports that it
+    underestimates measured contact force, by more than 100 N for some robots and
+    poses, and states that its Eq. (2) "should not be used to estimate dynamic
+    contact" forces. Treat the returned
+    force as a lower estimate, not a bound.
+
     References
     ----------
     ISO/TS 15066:2016 Annex A energy model F = v * sqrt(mu * k)
     (content carried into ISO 10218-2:2025), as reproduced in Kirschner et al.
-    2022, eqs. 1-2 (arXiv:2203.02706).
+    2022, "ISO/TS 15066: How Different Interpretations Affect Risk Assessment,"
+    Eqs. (1)-(2) (arXiv:2203.02706). The clamped case is the limit of Eq. (2) for an
+    infinite human mass; the source does not give it as a separate formula.
+    https://arxiv.org/abs/2203.02706 (bibliography key: kirschner2022iso15066).
 
     Derivation: Equate relative kinetic energy m v squared/2 with spring energy F squared/(2 k).
 
@@ -696,10 +732,18 @@ def calc_transient_contact_speed_limit(force_limit, effective_mass, contact_stif
     Excludes: Damping, control response, biological variability, and certification of a safe
     operating speed.
 
+    The source that reproduces this model, Kirschner et al. (2022), reports that it
+    underestimates measured contact force, by more than 100 N for some robots and
+    poses, and states that its Eq. (2) "should not be used to estimate dynamic
+    contact" forces. A speed limit
+    computed from a model that underestimates force is too high.
+
     References
     ----------
     ISO/TS 15066:2016 Annex A (carried into ISO 10218-2:2025), as used
-    for v_rel,max in Kirschner et al. 2022 (arXiv:2203.02706).
+    for v_rel,max in Kirschner et al. 2022, "ISO/TS 15066: How Different
+    Interpretations Affect Risk Assessment," Eq. (1) solved for v_rel (arXiv:2203.02706).
+    https://arxiv.org/abs/2203.02706 (bibliography key: kirschner2022iso15066).
 
     Derivation: Solve the elastic energy equation F = v sqrt(k m) for v.
 
@@ -763,7 +807,12 @@ def calc_tripwire_contact_force_accumulation(
     References
     ----------
     Derivation: Add the spring-force increment k times additional penetration v t to the
-    tripwire force.
+    tripwire force. This function combines the Hooke's-law spring force of the source with
+    the extra compression during the loop delay; the combination is this package's.
+
+    OpenStax (2016), "University Physics Volume 1," Sec. 8.1 "Potential Energy of a
+    System" (spring force; potential energy Eq. 8.7).
+    https://openstax.org/books/university-physics-volume-1/pages/8-1-potential-energy-of-a-system
 
     Examples
     --------
@@ -819,7 +868,14 @@ def calc_quintic_blend_duration(delta_torque, max_allowable_jerk):
     References
     ----------
     Derivation: The peak derivative of 10 s cubed - 15 s fourth + 6 s fifth is 1.875; divide
-    peak scaled torque slope by the allowed torque rate.
+    peak scaled torque slope by the allowed torque rate. This function combines the peak
+    rate of fifth-order polynomial time scaling from the source with a torque change and
+    a torque-rate limit; the combination is this package's.
+
+    Lynch and Park (2017), "Modern Robotics: Mechanics, Planning, and Control,"
+    Sec. 9.2.2.1 "Polynomial Time Scaling," fifth-order polynomials, Figure 9.4
+    (peak rate 15/(8T)).
+    https://hades.mech.northwestern.edu/images/7/7f/MR.pdf (bibliography key: lynch2017modern).
 
     Examples
     --------
@@ -874,6 +930,13 @@ def calc_quasistatic_spill_acceleration(inner_radius, freeboard, gravity=None):
     Hydrostatics of a uniformly accelerated liquid gives a free surface normal
     to effective gravity. Container slosh is discussed by Mayer and Krechetnikov
     2012, "Walking with coffee: why does it spill?", Phys. Rev. E 85, 046117.
+    This function combines the hydrostatic surface tilt tan(beta) = a/g of Bar-Meir
+    with the wall rise in a cylinder and the inversion for acceleration; the combination
+    is this package's.
+
+    Bar-Meir, "Fluid Mechanics," Sec. 4.4.1 "Fluid in a Linearly Accelerated System"
+    (Engineering LibreTexts).
+    https://eng.libretexts.org/Bookshelves/Civil_Engineering/Book:_Fluid_Mechanics_(Bar-Meir)/04:_Fluids_Statics/4.4:_Fluid_in_an_Accelerated_System/4.4.1:_Fluid_in_a_Linearly_Accelerated_System
 
     Derivation: The free surface is perpendicular to effective gravity, so wall rise R a/g
     reaches freeboard h at a = g h/R.
@@ -930,7 +993,14 @@ def calc_smoothstep_blend_window(change, rate_limit):
     References
     ----------
     Derivation: The quintic smoothstep peak slope is 1.875; scaling by absolute change and
-    dividing by rate gives the required window.
+    dividing by rate gives the required window. This function combines the peak rate of
+    fifth-order polynomial time scaling from the source with a generic change and rate
+    limit; the combination is this package's.
+
+    Lynch and Park (2017), "Modern Robotics: Mechanics, Planning, and Control,"
+    Sec. 9.2.2.1 "Polynomial Time Scaling," fifth-order polynomials, Figure 9.4
+    (peak rate 15/(8T)).
+    https://hades.mech.northwestern.edu/images/7/7f/MR.pdf (bibliography key: lynch2017modern).
 
     Examples
     --------

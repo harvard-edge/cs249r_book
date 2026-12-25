@@ -2,7 +2,7 @@
 number-offset: [7]
 concepts: training_concepts.yml
 engine: jupyter
-notation-local: [\AcceleratorConsumptionRate, \AccumulatedSyncTime, \AccumulatedUpdateTime, \AccumulationStepCount, \ActivationCheckpointCount, \AdamBiasCorrectedFirstMoment, \AdamBiasCorrectedSecondMoment, \AdamFirstMoment, \AdamMomentDecayRate, \AdamSecondMoment, \AttentionOutputAccumulator, \AttentionScoreOperations, \AttentionTileSize, \AttentionValuesOperations, \BaseBatchSize, \BaseLearningRate, \BatchBufferMemory, \BatchDataVolume, \BatchFetchTime, \BatchOperations, \BatchProcessingTime, \CheckpointLayerSet, \CommunicationTime, \EffectiveStorageThroughput, \FeedForwardOperations, \FullBatchLoss, \HostTransferBandwidth, \InputPipelineRate, \LayerIntermediateStateMemory, \MicrobatchGradient, \MicrobatchIndex, \MicrobatchPassTime, \MicrobatchSize, \ModelStepOperations, \OptimizerStepTime, \OutputProjectionOperations, \PipelineBufferMemory, \PipelineIterationTime, \PrefetchBufferCount, \PreprocessingThroughput, \ProcessingBufferCount, \QkvProjectionOperations, \RmspropSquaredGradientAverage, \ScaledBatchSize, \ScaledLearningRate, \StorageReadTime, \StorageThroughput, \SystemMemoryBandwidth, \TokenizationTime, \TrainingThroughput, \TransferBufferCount, \UpdatedSoftmaxRunningMaximum, \WorkerTransformCapacity, \WorkerTransformTime, \ZeroMatrix]
+notation-local: [\AcceleratorConsumptionRate, \AccumulatedSyncTime, \AccumulatedUpdateTime, \AccumulationStepCount, \ActivationCheckpointCount, \ActivationMatrix, \AdamBiasCorrectedFirstMoment, \AdamBiasCorrectedSecondMoment, \AdamFirstMoment, \AdamMomentDecayRate, \AdamSecondMoment, \AttentionOutputAccumulator, \AttentionScoreOperations, \AttentionTileSize, \AttentionValuesOperations, \AttentionWeightMatrix, \BaseBatchSize, \BaseLearningRate, \BatchBufferMemory, \BatchDataVolume, \BatchFetchTime, \BatchOperations, \BatchProcessingTime, \CheckpointLayerSet, \CommunicationTime, \EffectiveStorageThroughput, \FeedForwardOperations, \FullBatchLoss, \HostTransferBandwidth, \InputPipelineRate, \LayerIntermediateStateMemory, \LayerWidth, \MicrobatchGradient, \MicrobatchIndex, \MicrobatchPassTime, \MicrobatchSize, \ModelStepOperations, \OptimizerStepIndex, \OptimizerStepTime, \OutputProjectionOperations, \PipelineBufferMemory, \PipelineIterationTime, \PrefetchBufferCount, \PreprocessingThroughput, \ProcessingBufferCount, \QkvProjectionOperations, \RmspropSquaredGradientAverage, \ScaledBatchSize, \ScaledLearningRate, \SoftmaxInputVector, \SoftmaxNormalizer, \SoftmaxRunningMaximum, \SquareGemmDimension, \StorageReadTime, \StorageThroughput, \SystemMemoryBandwidth, \TokenizationTime, \TrainingThroughput, \TransferBufferCount, \UpdatedSoftmaxRunningMaximum, \WorkerTransformCapacity, \WorkerTransformTime, \ZeroMatrix]
 ---
 
 # Model Training {#sec-model-training}
@@ -3316,17 +3316,18 @@ A run that takes `{python} GPT2RunTimeEnergy.run_days_str` on one accelerator do
 # │
 # │ Goal:    Size a mixed-precision Adam checkpoint for the lighthouse and the
 # │          time to write it to local storage.
-# │ Show:    FP16 weights + FP32 master weights + Adam moments = payload, its
-# │          multiple of the FP16 weights, and the NVMe write time.
-# │ How:     Parameter count times BYTES_FP16, BYTES_FP32, and BYTES_ADAM_STATE;
-# │          gradients are recomputed every step and are not saved; write time
-# │          = payload / NVMe Gen4 sequential bandwidth.
+# │ Show:    FP32 master weights + Adam moments = 12 B/param minimal resume
+# │          payload (18 GB, 6x FP16 weights), optional explicit-FP16 export
+# │          payload (14 B/param, 21 GB), and NVMe write time at sustained and
+# │          optimistic peak bandwidth.
+# │ How:     Parameter count times BYTES_FP32 and BYTES_ADAM_STATE; gradients
+# │          are recomputed every step and FP16 working weights are cast from
+# │          the FP32 master copy; write time = payload / sustained NVMe rate
+# │          (and peak Gen4 rate as a lower bound).
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim import Hardware, Models, Scenarios
+from mlsysim import Hardware, Models, Scenarios, BYTES_FP16, BYTES_FP32, BYTES_ADAM_STATE
 from mlsysim.core.units import GB, second
 from mlsysim.fmt import check, fmt_bandwidth, fmt_memory, fmt_multiple, fmt_time, fmt_int
-
-from mlsysim import ReferenceStats
 
 class GPT2CheckpointPayload:
     """Mixed-precision Adam checkpoint for GPT-2 XL and its write time."""
@@ -3334,32 +3335,42 @@ class GPT2CheckpointPayload:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     state = Scenarios.Gpt2MixedPrecisionAdamOnH100
     nvme_bw = Hardware.Tech.Storage.NvmeGen4.bandwidth
-    checkpoint_bytes = ReferenceStats.MixedPrecisionAdam.CheckpointBytesPerParameter.to("byte/param").magnitude
+    nvme_bw_sustained = StorageBandwidthPractical.nvme_bw_sustained
+    checkpoint_bytes = (BYTES_FP32 + BYTES_ADAM_STATE).to("byte").magnitude
+    export_bytes = (BYTES_FP16 + BYTES_FP32 + BYTES_ADAM_STATE).to("byte").magnitude
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     fp16 = state.weights
     master = state.master_weights
     adam = state.optimizer_state
-    total = state.checkpoint
+    total = master + adam
+    export_total = state.checkpoint
     ckpt_multiplier = (total / fp16).to("").magnitude
-    write_time = state.checkpoint_write_time(nvme_bw)
+    write_time_sustained = (total / nvme_bw_sustained).to(second)
+    write_time_peak = (total / nvme_bw).to(second)
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(ckpt_multiplier == 7, "Mixed-precision Adam checkpoint (no gradients) should be 7x the FP16 weights.")
-    check(2 < write_time.to(second).magnitude < 4, f"Prose says about 3 s to write, got {write_time:.1f}.")
+    check(checkpoint_bytes == 12, f"Minimal exact-resume checkpoint should be 12 B/param, got {checkpoint_bytes}.")
+    check(export_bytes == 14, f"Explicit-FP16 export checkpoint should be 14 B/param, got {export_bytes}.")
+    check(ckpt_multiplier == 6, "Minimal mixed-precision Adam resume checkpoint (master + moments) should be 6x the FP16 weights.")
+    check(4.5 < write_time_sustained.to(second).magnitude < 5.5, f"Prose says about 5 s at sustained NVMe rate, got {write_time_sustained:.1f}.")
+    check(2.2 < write_time_peak.to(second).magnitude < 3.0, f"Prose says ~2.6 s optimistic lower bound at peak NVMe rate, got {write_time_peak:.1f}.")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     fp16_gb_str = fmt_memory(round((fp16).to(GB).magnitude) * GB, unit=GB, precision=0, commas=False)
     master_gb_str = fmt_memory(round((master).to(GB).magnitude) * GB, unit=GB, precision=0, commas=False)
     adam_gb_str = fmt_memory(round((adam).to(GB).magnitude) * GB, unit=GB, precision=0, commas=False)
     total_gb_str = fmt_memory(round((total).to(GB).magnitude) * GB, unit=GB, precision=0, commas=False)
+    export_total_gb_str = fmt_memory(round((export_total).to(GB).magnitude) * GB, unit=GB, precision=0, commas=False)
     ckpt_mult_str = fmt_multiple(round(ckpt_multiplier), precision=0, commas=False)
     nvme_bw_str = fmt_bandwidth(nvme_bw, unit=GB / second, precision=0, commas=False)
-    write_time_s_str = fmt_time(round((write_time).to(second).magnitude), second, precision=0, commas=False)
+    write_time_sustained_s_str = fmt_time(round((write_time_sustained).to(second).magnitude), second, precision=0, commas=False)
+    write_time_peak_s_str = fmt_time(write_time_peak, second, precision=1, commas=False)
     checkpoint_bytes_str = fmt_int(checkpoint_bytes)
+    export_bytes_str = fmt_int(export_bytes)
 ```
 
-Resuming requires restoring model weights and optimizer state in lockstep: first-moment vectors, second-moment variance estimates, and step counters. In the mixed-precision Adam recipe of @sec-model-training-optimization-algorithm-system-implications-f9f2, a checkpoint holds the FP16 working weights (`{python} OptimizerScenarios.fp16_bytes_str` bytes per parameter), the FP32 master weights (`{python} OptimizerScenarios.fp32_bytes_str` bytes), and the two FP32 moments (`{python} OptimizerScenarios.moment_bytes_str` bytes), `{python} GPT2CheckpointPayload.checkpoint_bytes_str` bytes per parameter. The FP16 gradients, 2 of the `{python} OptimizerScenarios.state_bytes_str` bytes per parameter that training holds in device memory, are recomputed every step and so are left out of the checkpoint. For GPT-2 XL the checkpoint payload is therefore about `{python} GPT2CheckpointPayload.total_gb_str` (`{python} GPT2CheckpointPayload.fp16_gb_str` + `{python} GPT2CheckpointPayload.master_gb_str` + `{python} GPT2CheckpointPayload.adam_gb_str`), `{python} GPT2CheckpointPayload.ckpt_mult_str` the FP16 weights alone, and writing it to a local NVMe drive at `{python} GPT2CheckpointPayload.nvme_bw_str` takes about `{python} GPT2CheckpointPayload.write_time_s_str`. Checkpoint volume governs how long a save stalls the run and how long recovery takes, and in the training-time law every second spent stalled on a save lowers the utilization factor $\EfficiencyHw$.
+Resuming requires restoring model weights and optimizer state in lockstep: first-moment vectors, second-moment variance estimates, and step counters. In the mixed-precision Adam recipe of @sec-model-training-optimization-algorithm-system-implications-f9f2, an exact-resume checkpoint requires only the FP32 master weights (`{python} OptimizerScenarios.fp32_bytes_str` bytes per parameter) and the two FP32 Adam moments (`{python} OptimizerScenarios.moment_bytes_str` bytes), totaling `{python} GPT2CheckpointPayload.checkpoint_bytes_str` bytes per parameter. Neither the FP16 gradients (recomputed on the next backward pass) nor the FP16 working weights (a deterministic cast of the FP32 master copy, and not stored as separate persistent tensors under PyTorch `autocast` in @sec-model-training-mixedprecision-hardware-support-d7c1) carry independent state across steps. Frameworks that maintain an explicit FP16 parameter buffer sometimes also serialize those extra `{python} OptimizerScenarios.fp16_bytes_str` bytes per parameter (`{python} GPT2CheckpointPayload.export_bytes_str` bytes per parameter, or `{python} GPT2CheckpointPayload.export_total_gb_str` for GPT-2 XL) for direct inference convenience. For GPT-2 XL the minimal resume payload is therefore about `{python} GPT2CheckpointPayload.total_gb_str` (`{python} GPT2CheckpointPayload.master_gb_str` + `{python} GPT2CheckpointPayload.adam_gb_str`), `{python} GPT2CheckpointPayload.ckpt_mult_str` the `{python} GPT2CheckpointPayload.fp16_gb_str` FP16 weights alone. Writing it to a local NVMe drive takes about `{python} GPT2CheckpointPayload.write_time_sustained_s_str` at the `{python} StorageBandwidthPractical.nvme_bw_sustained_gb_per_s_str` sustained rate assumed earlier (or `{python} GPT2CheckpointPayload.write_time_peak_s_str` as an optimistic lower bound at the `{python} GPT2CheckpointPayload.nvme_bw_str` rated peak). Checkpoint volume governs how long a save stalls the run and how long recovery takes, and in the training-time law every second spent stalled on a save lowers the utilization factor $\EfficiencyHw$.
 
 At the framework level, optimizers expose internal state dictionaries via `state_dict()` for serialization (@lst-state-dict-interface).
 
@@ -3556,7 +3567,7 @@ class SelfCheckPipelineArchitecture:
     overlapped_step_time_math = fmt_math(rf"\max({load_ms_value_str}, {compute_ms_value_str}) = {step_ms_value_str}")
     required_loader_workers_math = fmt_math(rf"{prep_ms_value_str} / {accel_ms_value_str} = {PreprocessingWorkerCount.workers_str}")
     checkpoint_parameter_bytes_math = fmt_math(
-        rf"{OptimizerScenarios.fp16_bytes_str}+{OptimizerScenarios.fp32_bytes_str}+{OptimizerScenarios.moment_bytes_str} = {GPT2CheckpointPayload.checkpoint_bytes_str}"
+        rf"{OptimizerScenarios.fp32_bytes_str}+{OptimizerScenarios.moment_bytes_str} = {GPT2CheckpointPayload.checkpoint_bytes_str}"
     )
 ```
 
@@ -3586,15 +3597,15 @@ Preprocessing takes `{python} PreprocessingWorkerCount.prep_time_ms_str` per bat
 :::
 
 ::: {.quiz type="mcq" answer="C"}
-Training GPT-2 XL holds `{python} SelfCheckMathematicalFoundations.state_bytes_str` bytes per parameter in device memory, but its checkpoint holds `{python} GPT2CheckpointPayload.checkpoint_bytes_str`. Which omission explains the difference?
+Training GPT-2 XL holds `{python} SelfCheckMathematicalFoundations.state_bytes_str` bytes per parameter in device memory, but an exact-resume checkpoint requires only `{python} GPT2CheckpointPayload.checkpoint_bytes_str`. Which omission explains the difference?
 
 a. The FP32 master weights, since FP16 weights suffice
 b. One Adam moment, rebuilt from the other on resume
-c. The FP16 gradients, which every step recomputes
+c. The FP16 gradients (recomputed every step) and FP16 working weights (re-cast from the FP32 master copy)
 d. The saved activations from the most recent step
 
 ::: {.answer}
-Each backward pass produces gradients afresh, so resuming needs weights, master weights, and moments: `{python} SelfCheckPipelineArchitecture.checkpoint_parameter_bytes_math` bytes. Dropping the master weights would lose the precise copy the optimizer updates.
+Each backward pass produces gradients afresh, and the FP16 working weights are a deterministic cast of the FP32 master copy, so exact resume requires only the FP32 master weights and two Adam moments: `{python} SelfCheckPipelineArchitecture.checkpoint_parameter_bytes_math` bytes. Dropping the master weights would lose the precise copy the optimizer updates.
 
 *Learning Objective*: Explain why a checkpoint is smaller than training state.
 :::
@@ -3735,7 +3746,7 @@ The GPU streams in @fig-tf-bottleneck-trace show brief bursts of work separated 
 
 :::
 
-Two classes of tools expose these signatures\index{Training profiler!bottleneck analysis}\index{Training profiler!timeline visualization}\index{GPU profiler!system-level analysis}\index{GPU profiler!kernel-level analysis}. Framework-level profilers record a timeline of operations, memory allocations, and input-pipeline stalls, which locates idle gaps and attributes them to host work. System- and kernel-level GPU profilers record kernel execution, memory transfers, synchronization points, and per-kernel counters such as achieved memory throughput and arithmetic-unit utilization (the share of arithmetic capacity in use), which explains why a kernel that runs is slow. The method below uses the first class to find where time goes and the second to explain it.
+Two classes of tools expose these signatures\index{Training profiler!bottleneck analysis}\index{Training profiler!timeline visualization}\index{GPU profiler!system-level analysis}\index{GPU profiler!kernel-level analysis}. Framework-level profilers such as PyTorch Profiler\index{PyTorch!profiler} and TensorFlow Profiler\index{TensorFlow!profiler} record a timeline of operations, memory allocations, host CPU thread scheduling, and input-pipeline stalls, which locates idle gaps and attributes them to host work. System- and kernel-level GPU profilers such as NVIDIA Nsight Systems\index{NVIDIA Nsight Systems} record kernel execution, DMA transfers across PCIe or NVLink buses, synchronization points, and per-kernel counters such as achieved memory throughput and arithmetic-unit utilization (the share of arithmetic capacity in use), which explains why a kernel that runs is slow. The method below uses the first class to find where time goes and the second to explain it.
 
 ::: {.column-margin .margin-pointer}
 ↪ How profilers and benchmark harnesses turn these measurements into reproducible results is developed in @sec-benchmarking-training-benchmarks-96da.
@@ -3840,15 +3851,7 @@ Because training throughput is governed by whichever resource currently limits t
 
 ### Systematic optimization framework {#sec-model-training-systematic-optimization-framework-83b0}
 
-Once the step fits in memory, that diagnostic loop proceeds in three steps: profile the step to locate the limiting constraint, pick an intervention that relieves that specific limit, and check how combined interventions compete for shared memory and bandwidth.
-
-First, profiling tools such as PyTorch Profiler\index{PyTorch!profiler}, TensorFlow Profiler\index{TensorFlow!profiler}, or NVIDIA Nsight Systems\index{NVIDIA Nsight Systems} record timestamps and hardware counters across each iteration. Traces capture kernel execution times on accelerator execution units, DMA transfers across PCIe or NVLink buses, and host CPU thread scheduling. Comparing elapsed time across these lanes isolates which subsystem sets the critical path. When data-loading intervals lie on the critical path and coincide with accelerator input waits, as in the modeled GPT-2 XL timeline above, the run is data-starved; speeding up matrix multiplication shortens the computation portion of this serial step but leaves the longer input wait unchanged.
-
-Second, each diagnosed bottleneck points to the remedy that @tbl-optimization lists for it. Input waits call for overlap, including double-buffering over PCIe (keeping one batch in use while the next waits ready). HBM traffic calls for kernel fusion and tiled attention, and exhausted HBM capacity for checkpointing or accumulation. Saturated arithmetic calls for 16-bit formats, which move eligible operations onto Tensor Cores at several times the peak of FP32 CUDA cores, the GPU's general-purpose scalar floating-point units (@tbl-precision-comparison).
-
-Third, combining interventions requires checking their side effects on shared hardware resources. Asynchronous prefetching hides data movement latency behind computation, but double-buffered batch queues consume pinned host memory and device HBM. Other pairs reinforce one another: combining 16-bit mixed precision with activation checkpointing cuts activation memory enough to admit a larger per-device batch size, raising the arithmetic intensity of matrix multiplications on underfed Tensor Cores. After each change, a fresh profile verifies that the secondary resource cost has not created a new bottleneck.
-
-@Fig-optimization-flowchart formalizes this diagnostic playbook into a triage flowchart. Memory feasibility comes first: a configuration that fails with an out-of-memory (OOM) error must apply memory-saving techniques before a profile exists. Once the step fits, profiling separates idle gaps (tracing input preparation, host work, and synchronization) from post-profile capacity pressure that limits batch size; when neither signal explains a missed target, kernel profiling distinguishes bandwidth, arithmetic, and launch limits.
+Turning a bottleneck diagnosis (@sec-model-training-identifying-bottlenecks-f57f) and the intervention catalog of @tbl-optimization into a disciplined tuning pass requires sequencing fixes by feasibility, checking how combined interventions interact on shared resources, and re-profiling after every change. @Fig-optimization-flowchart formalizes this triage playbook. Memory feasibility comes first: a configuration that fails with an out-of-memory (OOM) error must apply memory-saving techniques before any profile exists. Once the step fits, profiling separates idle gaps (tracing input preparation, host work, and synchronization) from post-profile capacity pressure that limits batch size; when neither signal explains a missed target, kernel profiling distinguishes bandwidth, arithmetic, and launch limits.
 
 ::: {#fig-optimization-flowchart fig-env="figure" fig-pos="htb" fig-cap="**Training Optimization Decision Flowchart**: A heuristic triage path enforcing feasibility before speed. Verify memory fit first so out-of-memory failures route directly to memory-saving techniques before profiling; once the step runs, use accelerator activity and memory pressure to select the next investigation before re-testing and re-profiling. The 70 percent utilization and 90 percent memory thresholds are illustrative triage values rather than universal definitions of data-, memory-, or compute-bound execution." fig-alt="Heuristic flowchart starting with a memory-fit check that routes out-of-memory failures directly to capacity-pressure fixes before profiling. Runs that fit proceed to Profile Training Run, then branch on illustrative 70 percent accelerator-utilization and 90 percent memory-pressure thresholds to investigate idle gaps, capacity pressure, or kernel limits before verifying fit and re-profiling."}
 
@@ -3950,7 +3953,9 @@ Third, combining interventions requires checking their side effects on shared ha
 
 :::
 
-Each fix moves the bottleneck, so optimization is iterative and governed by Amdahl's law. A speedup applied to one stage is capped by the share of step time that stage occupies, because even an infinitely fast stage leaves the rest of the step untouched (@sec-hardware-acceleration-end-to-end-speedup-limit formalizes this bound). When the host can supply batches fast enough, asynchronous prefetching can hide input preparation behind computation, raising accelerator utilization until memory bandwidth or compute saturation limits step time. Each intervention requires re-profiling to identify the newly emerged critical path, continuing the cycle until performance targets are met or further changes no longer repay their effort.
+Applying one remedy from @tbl-optimization rarely closes the pass, because composed interventions compete for or free shared hardware resources. Asynchronous prefetching hides data-movement latency behind computation, but double-buffered batch queues (keeping one batch in use while the next waits ready over PCIe) consume pinned host memory and device HBM. Other pairs reinforce one another: combining 16-bit mixed precision (which shifts matrix operations from FP32 CUDA cores, the GPU's general-purpose scalar floating-point units, onto Tensor Cores in @tbl-precision-comparison) with activation checkpointing cuts activation memory enough to admit a larger per-device batch size, raising the arithmetic intensity of matrix multiplications on underfed Tensor Cores.
+
+Each fix also shifts which stage limits the step, so optimization is iterative and governed by Amdahl's law. A speedup applied to one stage is capped by the share of step time that stage occupies, because even an infinitely fast stage leaves the rest of the step untouched (@sec-hardware-acceleration-end-to-end-speedup-limit formalizes this bound). When the host can supply batches fast enough, asynchronous prefetching hides input preparation behind computation, raising accelerator utilization until memory bandwidth or compute saturation limits step time. After each change, a fresh profile verifies that neither secondary resource costs nor a newly exposed stage has become the critical path, continuing the cycle until performance targets are met or further changes no longer repay their effort.
 
 ### Data prefetching and overlapping {#sec-model-training-data-prefetching-pipeline-overlapping-e984}
 
@@ -4665,7 +4670,6 @@ class MixedPrecisionHardwareTable:
     bf16_min = calc_float_range(*FLOAT_FORMAT_BITS["bf16"])[1]
     fp32_power = math.floor(math.log10(fp32_min))
     bf16_power = math.floor(math.log10(bf16_min))
-    binary_power = int(math.log2(normal))
     normal_power = math.floor(math.log10(normal))
     sub_power = math.floor(math.log10(subnormal))
     normal_coeff = normal / 10**normal_power
@@ -4689,8 +4693,6 @@ class MixedPrecisionHardwareTable:
     fp16_max_math = fmt_math(fmt_int(fp16_max).replace(",", "{,}"))
     fp16_min_math = fmt_math(rf"{fmt(normal_coeff, precision=1, commas=False)} \times 10^{{{normal_power}}}")
     fp16_sub_math = fmt_math(rf"{fmt_int(round(sub_coeff))} \times 10^{{{sub_power}}}")
-    normal_equiv_math = fmt_math(rf"2^{{{binary_power}}} \approx {fp16_min_math[1:-1]}")
-    sub_approx_math = fmt_math(rf"\approx {fp16_sub_math[1:-1]}")
 ```
 
 The numerical differences between these formats shape their use cases. @Tbl-precision-comparison shows that BF16's `{python} TrainingMemoryPressure.bf16_exp_str`-bit exponent\index{BF16!exponent range preservation} gives it approximately the same normal exponent range as FP32, while FP16's `{python} MixedPrecisionHardwareTable.fp16_exp_str`-bit exponent gives a minimum positive normal value of about `{python} MixedPrecisionHardwareTable.fp16_min_math` and a maximum finite value of `{python} MixedPrecisionHardwareTable.fp16_max_math`. FP16 subnormals extend toward `{python} MixedPrecisionHardwareTable.fp16_sub_math`, although their treatment depends on the operation and hardware mode. FP32 provides about seven decimal digits of precision, FP16 about three, and BF16 about two to three. BF16 therefore trades mantissa precision for the exponent range that often simplifies deep-learning training.
@@ -4796,13 +4798,11 @@ minimum size=3mm,inner sep=1pt] (char){#1};}
 
 :::
 
-The cycle pays off because modern accelerator architectures pair dense matrix execution units with reduced-precision numerical formats to maximize arithmetic throughput. NVIDIA introduced Tensor Cores for FP16 operations in the Volta architecture [@nvidia_tensors_fp16_2017] and added native BF16 execution in Ampere [@NVIDIA2020], matching the native BF16 support Google developed for Tensor Processing Units [@google_bfloat16]. These specialized functional units execute low-precision matrix multiply-accumulate operations at roughly one order of magnitude or more above the rate of standard 32-bit floating-point ALUs (@fig-precision-ladder).
-
-The advantage follows from the circuits, because lower-precision units pack more multiply-accumulates into each unit of silicon area, and narrower tensors halve the data moved through caches and high-bandwidth memory.
+The cycle pays off because specialized matrix units pack far more low-precision multiply-accumulates into each unit of silicon area while narrower tensors halve memory traffic through caches and high-bandwidth memory (@fig-precision-ladder). Whether a training run needs the loss-scaling loop of @fig-mixed-precision depends on the 16-bit formats that its hardware supports (@sec-model-training-mixedprecision-hardware-support-d7c1), starting with why FP16 requires it.
 
 #### Loss scaling {#sec-model-training-loss-scaling-f9f5}
 
-FP16's `{python} MixedPrecisionHardwareTable.fp16_exp_str`-bit exponent limits its representable dynamic range\index{FP16!dynamic range limitation}, creating underflow hazards during backpropagation. When computing gradients across deep networks, successive chain-rule multiplications frequently produce gradient magnitudes smaller than FP16's minimum positive normal value (`{python} MixedPrecisionHardwareTable.normal_equiv_math`). IEEE 754 FP16 defines subnormal numbers down to `{python} MixedPrecisionHardwareTable.sub_approx_math`, but they carry fewer significant bits as they shrink, some kernels flush them to zero, and under round-to-nearest any gradient smaller than half the smallest subnormal rounds to zero on all hardware. Widespread underflow can stall learning, although an optimizer with momentum can still update a weight using earlier gradients.
+Because of FP16's narrow exponent range\index{FP16!dynamic range limitation} (@tbl-precision-comparison), successive chain-rule multiplications across deep networks frequently produce gradient magnitudes smaller than FP16's minimum positive normal value. Subnormal values carry fewer significant bits as they shrink, some kernels flush them to zero, and under round-to-nearest any gradient smaller than half the smallest subnormal rounds to zero on all hardware. Widespread underflow can stall learning, although an optimizer with momentum can still update a weight using earlier gradients.
 
 Loss scaling\index{Loss scaling!gradient underflow prevention}\index{Mixed-precision training!loss scaling} counters underflow by exploiting the linearity of differentiation: $\nabla_{\ModelParameters} (\LossScaleFactor \cdot \LossFunction) = \LossScaleFactor \cdot \nabla_{\ModelParameters} \LossFunction$. Multiplying the scalar loss $\LossFunction$ by a large scaling factor $\LossScaleFactor$ (such as $2^{10}$ or $2^{15}$) prior to backpropagation shifts the gradient distribution rightward into FP16's normal representable range. Once backpropagation completes, the accumulated gradients are divided by $\LossScaleFactor$ (unscaled) before applying the optimizer update.
 
@@ -4817,13 +4817,12 @@ Deep learning frameworks automate this process through dynamic loss scaling\inde
 # │ MIXED-PRECISION MEMORY BENEFITS
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: @sec-model-training-mixedprecision-benefits-d57b.
-# │ Goal:    50% weight-memory savings for 1B-parameter transformer example.
-# │ Show:    The weight-memory saving and the FP32 and FP16 weight sizes.
+# │ Goal:    Compute the 50% per-tensor storage reduction from FP32 to 16-bit.
+# │ Show:    The 50 percent activation-storage saving.
 # │ How:     Saving = 1 - FP16 bytes / FP32 bytes for the same model.
 # │ Note:    Reads MixedPrecisionIntro from an earlier cell.
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.physics import memory_from_params
-from mlsysim.fmt import check, fmt_memory, fmt_percent
+from mlsysim.fmt import check, fmt_percent
 
 class MixedPrecisionBenefits:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -4838,11 +4837,9 @@ class MixedPrecisionBenefits:
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     mp_mem_savings_pct_str = fmt_percent(mp_mem_savings, precision=0, commas=False, style='prose')
-    model_1b_fp32_gb_str = MixedPrecisionIntro.model_1b_fp32_gb_str
-    model_1b_fp16_gb_str = MixedPrecisionIntro.model_1b_fp16_gb_str
 ```
 
-Once dynamic loss scaling or BF16 preserves gradient fidelity, mixed-precision training compounds gains across memory footprint, arithmetic throughput, and communication volume. Although the `{python} MixedPrecisionBenefits.mp_mem_savings_pct_str` reduction in working weight storage (from `{python} MixedPrecisionBenefits.model_1b_fp32_gb_str` to `{python} MixedPrecisionBenefits.model_1b_fp16_gb_str` on a one-billion-parameter model) is absorbed by the `{python} OptimizerScenarios.state_bytes_str`-bytes-per-parameter training state derived above (FP32 master weights and Adam moments included), forward activations shrink by the full `{python} MixedPrecisionBenefits.mp_mem_savings_pct_str`. Computationally, reduced precision routes dense matrix multiplication kernels to high-throughput Tensor Core pipelines (@sec-model-training-mixedprecision-hardware-support-d7c1), while in distributed topologies, transferring 16-bit rather than 32-bit gradients halves the traffic of AllReduce, the collective step that sums gradients across accelerators (@sec-model-training-data-parallelism-ad1c). Because reclaimed activation memory permits larger micro-batches, Tensor Cores run at higher arithmetic intensity while narrower tensors reduce gradient exchange latency. Napkin math \ref{nbk-training-gpt-2-mixed-precision-memory} evaluates these memory effects on GPT-2 XL at batch 32, the configuration that the activation memory breakdown left far over the H100's capacity.
+Once dynamic loss scaling or BF16 preserves gradient fidelity, mixed-precision training compounds gains across memory footprint, arithmetic throughput, and communication volume. Although static training state remains fixed at `{python} OptimizerScenarios.state_bytes_str` bytes per parameter as derived earlier, forward activations shrink by the full `{python} MixedPrecisionBenefits.mp_mem_savings_pct_str`. Computationally, reduced precision routes dense matrix multiplication kernels to high-throughput Tensor Core pipelines (@sec-model-training-mixedprecision-hardware-support-d7c1), while in distributed topologies, transferring 16-bit rather than 32-bit gradients halves the traffic of AllReduce, the collective step that sums gradients across accelerators (@sec-model-training-data-parallelism-ad1c). Because reclaimed activation memory permits larger micro-batches, Tensor Cores run at higher arithmetic intensity while narrower tensors reduce gradient exchange latency. Napkin math \ref{nbk-training-gpt-2-mixed-precision-memory} compares these FP32 and FP16 totals on GPT-2 XL at batch 32.
 
 ```{python}
 #| echo: false
@@ -4908,7 +4905,6 @@ class MixedPrecisionMemory:
     fp16_act_gb_str = fmt_memory(round((act_fp16).to(GB).magnitude) * GB, unit=GB, precision=0, commas=False)
     fp32_p_gb_str = fmt_memory(round((p_fp32).to(GB).magnitude) * GB, unit=GB, precision=0, commas=False)
     fp32_g_gb_str = fmt_memory(round((g_fp32).to(GB).magnitude) * GB, unit=GB, precision=0, commas=False)
-    fp32_pg_gb_str = fmt_memory(round((p_fp32 + g_fp32).to(GB).magnitude) * GB, unit=GB, precision=0, commas=False)
     fp32_opt_gb_str = fmt_memory(round((opt_fp32).to(GB).magnitude) * GB, unit=GB, precision=0, commas=False)
     fp32_t_gb_str = fmt_memory(round((total_fp32).to(GB).magnitude) * GB, unit=GB, precision=0, commas=False)
     fp16_p_gb_str = fmt_memory(round((p_fp16).to(GB).magnitude) * GB, unit=GB, precision=0, commas=False)
@@ -4926,21 +4922,11 @@ class MixedPrecisionMemory:
 
 **Problem**: What does mixed precision save when GPT-2 XL (`{python} MixedPrecisionMemory.gpt2_b_str` parameters) trains at batch `{python} MixedPrecisionMemory.mp_batch_size_str` and sequence length `{python} MixedPrecisionMemory.seq_len_str` on one H100, and what does it leave unchanged?
 
-**FP32 baseline**:
+**Comparison against FP32** (using the FP16 tensor breakdown from napkin math \ref{nbk-training-gpt-2-activation-memory-breakdown}):
 
-- Parameters and gradients (FP32): `{python} MixedPrecisionMemory.fp32_pg_gb_str` (`{python} MixedPrecisionMemory.fp32_p_gb_str` parameters + `{python} MixedPrecisionMemory.fp32_g_gb_str` gradients)
-- Activations: ~`{python} MixedPrecisionMemory.fp32_act_gb_str`
-- Optimizer states (Adam first and second moments in FP32): `{python} MixedPrecisionMemory.fp32_opt_gb_str`
-- Total: ~`{python} MixedPrecisionMemory.fp32_t_gb_str`
-
-**FP16 mixed precision**:
-
-- Parameters (FP16): `{python} MixedPrecisionMemory.gpt2_b_str` parameters at `{python} OptimizerScenarios.fp16_bytes_str` bytes each = `{python} MixedPrecisionMemory.fp16_p_gb_str`
-- Activations (FP16): ~`{python} MixedPrecisionMemory.fp16_act_gb_str`
-- Gradients (FP16): `{python} MixedPrecisionMemory.fp16_g_gb_str`
-- FP32 master weights: `{python} MixedPrecisionMemory.master_gb_str` (for precise optimizer updates)
-- Optimizer states (Adam first and second moments in FP32): `{python} MixedPrecisionMemory.mp_opt_gb_str`
-- Total: ~`{python} MixedPrecisionMemory.fp16_t_gb_str`, about `{python} MixedPrecisionMemory.mp_over_capacity_mult_str` the H100's `{python} MixedPrecisionMemory.capacity_str` binary (`{python} MixedPrecisionMemory.capacity_gb_str` decimal) capacity
+- **Static training state**: `{python} MixedPrecisionMemory.static_gb_str` in both FP32 (`{python} MixedPrecisionMemory.fp32_p_gb_str` parameters + `{python} MixedPrecisionMemory.fp32_g_gb_str` gradients + `{python} MixedPrecisionMemory.fp32_opt_gb_str` Adam moments) and FP16 mixed precision (`{python} MixedPrecisionMemory.fp16_p_gb_str` parameters + `{python} MixedPrecisionMemory.fp16_g_gb_str` gradients + `{python} MixedPrecisionMemory.master_gb_str` master weights + `{python} MixedPrecisionMemory.mp_opt_gb_str` moments), yielding zero static saving.
+- **Activations**: ~`{python} MixedPrecisionMemory.fp32_act_gb_str` in FP32 vs. ~`{python} MixedPrecisionMemory.fp16_act_gb_str` in FP16, a `{python} MixedPrecisionBenefits.mp_mem_savings_pct_str` reduction under uniform scaling.
+- **Total step memory**: ~`{python} MixedPrecisionMemory.fp32_t_gb_str` in FP32 vs. ~`{python} MixedPrecisionMemory.fp16_t_gb_str` in FP16 mixed precision, still about `{python} MixedPrecisionMemory.mp_over_capacity_mult_str` the H100's `{python} MixedPrecisionMemory.capacity_str` binary (`{python} MixedPrecisionMemory.capacity_gb_str` decimal) capacity.
 
 **Systems insight**: This estimate scales all activation bytes with precision, including dropout masks. A mask stored as one byte in both formats would save no space. Under the uniform scaling assumption, mixed precision halves activation storage and leaves the static state unchanged at `{python} MixedPrecisionMemory.static_gb_str`. At batch 32 the remaining activations still dominate, and most of them are the quadratic attention-score matrices, which FlashAttention (@sec-model-training-flash-attention-ioaware-attention-optimization-3da0) removes next.
 
@@ -5072,7 +5058,7 @@ class MixedPrecisionHardwareDetail:
 
 Specialized matrix execution units such as Tensor Cores\index{Tensor Core!mixed precision acceleration} deliver the wall-clock speedup of mixed precision by pairing low-precision multiplies with FP32 accumulation registers, while halving operand width from 32 bits to 16 bits cuts HBM byte traffic in half for memory-bound elementwise and normalization kernels (@sec-hardware-acceleration-tensor-cores-771f; @sec-hardware-acceleration-roofline-model-42ff). Realized end-to-end training speedups sit below peak Tensor Core ratios because non-matrix kernels, communication collectives, loss scaling, and optimizer updates remain in the step.
 
-Microarchitecture generation also determines whether a training recipe must run the dynamic loss-scaling loop of @sec-model-training-loss-scaling-f9f5. FP16 is the only floating-point input format that Volta and Turing Tensor Cores accept, so small gradients risk underflowing to zero\index{FP16!subnormal flushing} unless the loss is scaled. On Google TPUs and on NVIDIA GPUs from Ampere (A100) onward, native Brain Float 16 (BF16)\index{BF16!dynamic range preservation}\index{BF16!hardware support} Tensor Core paths preserve FP32's normal exponent range (@tbl-precision-comparison), avoiding loss scaling while still relying on FP32 accumulation registers to limit rounding error. NVIDIA's Hopper architecture (H100) adds FP8\index{FP8!hardware acceleration} Tensor Core paths for 8-bit floating-point values at about `{python} MixedPrecisionHardwareDetail.h100_fp8_speedup_vs_fp16_mult_str` the FP16/BF16 rate (`{python} MixedPrecisionHardwareDetail.h100_fp8_pflop_per_s_str` on H100 dense vs. `{python} MixedPrecisionHardwareDetail.h100_fp16_pflop_per_s_str` for FP16 dense, without sparsity); FP8's two bit layouts and the per-tensor scaling they require are developed in @sec-model-compression-numerical-format-comparison-8fa2.
+Microarchitecture generation also determines whether a training recipe must run the dynamic loss-scaling loop of @sec-model-training-loss-scaling-f9f5. NVIDIA introduced FP16 Tensor Cores in Volta [@nvidia_tensors_fp16_2017], and FP16 remains the only 16-bit floating-point input format that Volta and Turing Tensor Cores accept, so small gradients risk underflowing to zero\index{FP16!subnormal flushing} unless the loss is scaled. On Google TPUs [@google_bfloat16] and on NVIDIA GPUs from Ampere (A100) onward [@NVIDIA2020], native BF16\index{BF16!dynamic range preservation}\index{BF16!hardware support} Tensor Core paths preserve FP32's normal exponent range (@tbl-precision-comparison), avoiding loss scaling while still relying on FP32 accumulation registers to limit rounding error. NVIDIA's Hopper architecture (H100) adds FP8\index{FP8!hardware acceleration} Tensor Core paths for 8-bit floating-point values at about `{python} MixedPrecisionHardwareDetail.h100_fp8_speedup_vs_fp16_mult_str` the FP16/BF16 rate (`{python} MixedPrecisionHardwareDetail.h100_fp8_pflop_per_s_str` on H100 dense vs. `{python} MixedPrecisionHardwareDetail.h100_fp16_pflop_per_s_str` for FP16 dense, without sparsity); FP8's two bit layouts and the per-tensor scaling they require are developed in @sec-model-compression-numerical-format-comparison-8fa2.
 
 @Sec-ml-frameworks-mixedprecision-training-support-d31d describes how `autocast` and `GradScaler` implement the split between 16-bit and FP32 operations inside the framework, and @lst-autocast-usage places both in the training loop. The policy decision that remains for the training recipe is which format to run, and @lst-mixed-precision makes it a single switch. The FP16 path enables gradient scaling, and the BF16 path disables it. The listing stores its state differently from the recipe used in this chapter's memory accounting. Under `autocast` the parameters themselves stay in FP32 and serve as the master weights, and their gradients are FP32 as well. The static state is still `{python} OptimizerScenarios.state_bytes_str` bytes per parameter, 4 + 4 + 8 with the Adam moments, but gradients exchanged between accelerators shrink to 16 bits only if the recipe casts them.
 
@@ -7135,90 +7121,179 @@ below=4mm of B5.south,anchor= north](DT3){Loss gradient};
 
 :::
 
-At transformer block granularity, that layerwise split assigns contiguous groups of blocks to sequential devices. @Fig-layers-blocks stages this pipeline allocation across a four-accelerator execution chain, grouping 24 transformer blocks into contiguous six-block partitions (Blocks 1–6 through 19–24) that exchange boundary activations over the interconnect. This chain is a separate illustration, smaller than the 48-layer, three-device split of @fig-model-parallelism; both follow the same rule of giving each device one contiguous group of layers.
+```{python}
+#| echo: false
+#| label: pipeline-bubble-calc
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ PIPELINE BUBBLE VS. MICRO-BATCHED PIPELINE
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @fig-pipeline-bubble and surrounding pipeline-parallelism prose in
+# │          @sec-model-training-model-parallelism-c97e.
+# │
+# │ Goal:    Quantify the idle pipeline bubble under naive layer-wise execution
+# │          vs. GPipe micro-batching on four devices.
+# │ Show:    Naive 25 percent active (75 percent bubble, 32 stage units) vs.
+# │          4-micro-batch 57 percent active (43 percent bubble, 14 stage units,
+# │          2.3x faster for the same batch).
+# │ How:     Active fraction M / (M + N - 1) and step duration 2 * (M + N - 1)
+# │          at equal per-stage batch work across N = 4 stages and M = 4 micro-batches.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt_int, fmt_multiple, fmt_percent
 
-::: {#fig-layers-blocks fig-env="figure" fig-pos="htb" fig-cap="**Layer-Wise Model Partitioning**: Distributing consecutive transformer layers across sequential devices limits communication between devices to the tensors at each partition boundary. The arrows show the activations of the forward pass; the boundary gradients of the backward pass, which are not drawn, cross the same links in the opposite direction. However, sequential layer dependencies leave downstream devices idle during forward passes unless micro-batches are pipelined." fig-alt="Diagram showing transformer blocks 1 to 6 on Device 1, blocks 7 to 12 on Device 2, blocks 13 to 18 on Device 3, and blocks 19 to 24 on Device 4, with arrows labeled Activations between devices."}
+class PipelineBubbleCalc:
+    """Naive layer-wise pipeline bubble vs. GPipe micro-batching across four stages."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    n_stages = 4  # scenario assumption: four pipeline stages matching the chapter quiz
+    m_microbatches = 4  # scenario assumption: four micro-batches per step
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # Equal total batch work: one full-batch stage pass = m_microbatches micro-batch units.
+    naive_step_units = 2 * n_stages * m_microbatches
+    gpipe_step_units = 2 * (m_microbatches + n_stages - 1)
+    naive_active = 1 / n_stages
+    naive_bubble = 1 - naive_active
+    gpipe_active = m_microbatches / (m_microbatches + n_stages - 1)
+    gpipe_bubble = 1 - gpipe_active
+    step_speedup = naive_step_units / gpipe_step_units
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(naive_step_units == 32 and gpipe_step_units == 14, "Figure axis: 32 naive units vs. 14 micro-batched units.")
+    check(abs(naive_active - 0.25) < 1e-9 and abs(naive_bubble - 0.75) < 1e-9, "Figure: 25 percent active, 75 percent bubble.")
+    check(0.57 < gpipe_active < 0.58 and 0.42 < gpipe_bubble < 0.43, "Figure: 57 percent active, 43 percent bubble.")
+    check(2.25 < step_speedup < 2.35, f"Figure: expected ~2.3x step speedup, got {step_speedup:.2f}.")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    n_stages_str = fmt_int(n_stages)
+    m_microbatches_str = fmt_int(m_microbatches)
+    naive_step_units_str = fmt_int(naive_step_units)
+    gpipe_step_units_str = fmt_int(gpipe_step_units)
+    naive_active_pct_str = fmt_percent(naive_active, precision=0, commas=False, style="prose")
+    naive_bubble_pct_str = fmt_percent(naive_bubble, precision=0, commas=False, style="prose")
+    gpipe_active_pct_str = fmt_percent(round(gpipe_active, 2), precision=0, commas=False, style="prose")
+    gpipe_bubble_pct_str = fmt_percent(round(gpipe_bubble, 2), precision=0, commas=False, style="prose")
+    step_speedup_mult_str = fmt_multiple(step_speedup, precision=1, commas=False)
+```
+
+The main bottleneck in naive layer-wise partitioning is device serialization. Because layer evaluation is sequential, Device 1 computes its layers while downstream devices sit idle waiting for forward activations, and during the backward pass the dependency reverses as the final device computes first while upstream devices wait for returning gradients. This idle duration constitutes the *pipeline bubble*, which caps theoretical hardware utilization at $1/\AcceleratorCount$ under naive sequential execution (`{python} PipelineBubbleCalc.naive_active_pct_str` active and `{python} PipelineBubbleCalc.naive_bubble_pct_str` bubble across `{python} PipelineBubbleCalc.n_stages_str` stages). It differs from the accelerator bubbles of the staged training pipeline, which arise when one device's data-loading, transfer, and compute stages run at mismatched rates. A pipeline bubble arises even with perfectly fed devices, because each device must wait for another device's layers. Mitigating this idle time requires either pipelining micro-batches across stages or partitioning tensor dimensions within layers so that all devices compute simultaneously.
+
+Both remedies fit inside one node. Pipeline parallelism\index{Pipeline parallelism!micro-batching}\index{Pipeline parallelism!micro-batch scheduling} splits each batch into micro-batches and streams them through the stages, so Device 2 works on the first micro-batch while Device 1 starts the second (@fig-pipeline-bubble). Splitting a batch into `{python} PipelineBubbleCalc.m_microbatches_str` micro-batches across `{python} PipelineBubbleCalc.n_stages_str` devices shrinks the bubble to the fill and drain ramps at the start and end of each pass, raising active utilization from `{python} PipelineBubbleCalc.naive_active_pct_str` to about `{python} PipelineBubbleCalc.gpipe_active_pct_str` and cutting step time from `{python} PipelineBubbleCalc.naive_step_units_str` to `{python} PipelineBubbleCalc.gpipe_step_units_str` micro-batch stage units (`{python} PipelineBubbleCalc.step_speedup_mult_str` faster for the same batch). The bubble share falls further as the number of micro-batches grows relative to the number of stages [@huang2019gpipe].
+
+::: {#fig-pipeline-bubble fig-env="figure" fig-pos="htb" fig-cap="**Pipeline Bubble vs. Micro-Batched Pipeline Execution**: Comparing naive sequential layer-wise execution (top) against GPipe micro-batching with four micro-batches (bottom) on four devices at equal total batch work, assuming equal forward and backward stage times for clarity. Under naive execution, only one device computes at a time (`{python} PipelineBubbleCalc.naive_active_pct_str` active, `{python} PipelineBubbleCalc.naive_bubble_pct_str` bubble). Streaming `{python} PipelineBubbleCalc.m_microbatches_str` micro-batches overlaps stages and confines idle time to the fill and drain ramps (`{python} PipelineBubbleCalc.gpipe_active_pct_str` active, `{python} PipelineBubbleCalc.gpipe_bubble_pct_str` bubble), cutting step time from `{python} PipelineBubbleCalc.naive_step_units_str` to `{python} PipelineBubbleCalc.gpipe_step_units_str` micro-batch stage units (`{python} PipelineBubbleCalc.step_speedup_mult_str` faster)." fig-alt="Two aligned Gantt timelines across four devices (Device 1 through Device 4) on a shared horizontal axis from 0 to 32 micro-batch stage units. Panel (a), naive layer-wise execution of one batch, shows one forward block and one backward block stepping sequentially down and back up the four devices with hatched idle bubbles filling 75 percent of the timeline (25 percent active), finishing at time 32. Panel (b), micro-batched pipeline with four micro-batches, shows numbered forward micro-batches 1 through 4 overlapping diagonally down Devices 1 to 4 and backward micro-batches 4 through 1 returning diagonally up Devices 4 to 1, finishing at time 14 (57 percent active, 43 percent bubble), with a green arrow marking the 2.3 times step-time reduction from 32 to 14 units."}
 
 ```{.tikz}
-% ---------------------------------------------------------------------------
-% 01. TikZ canvas and typography
-% ---------------------------------------------------------------------------
-\begin{tikzpicture}[font=\sffamily\small]
+\begin{tikzpicture}[font=\footnotesize\sffamily, line join=round]
+  % Geometry: 1 time unit = 0.35 cm -> 32 units = 11.20 cm; total width ~13.0 cm (< 13.65 cm text block)
+  \def\u{0.35}
+  \def\rh{0.46}    % row height
+  \def\rg{0.56}    % row pitch
+  \def\xzero{1.55} % left edge of timeline
 
-% ---------------------------------------------------------------------------
-% 02. Local styles for boxes and activation-flow arrows
-% ---------------------------------------------------------------------------
-\tikzset{
-  Box/.style={ inner xsep=2pt,
-    node distance=1.4,
-    draw=none,
-    line width=0.5pt,,
-    fill=none,
-    minimum width=22mm, minimum height=10mm
-  },
-    LineA/.style={myblue!40,line width=3pt,
-     {-{Triangle[width=1.0*6pt,length=1.0*8pt]}},shorten <=1pt,shorten >=1pt},
-}
+  \tikzset{
+    Fwd/.style={draw=BlueLine, fill=BlueL, line width=0.65pt, inner sep=0pt, font=\scriptsize\sffamily\bfseries, text=BlueLine!85!black},
+    Bwd/.style={draw=OrangeLine, fill=OrangeL, line width=0.65pt, inner sep=0pt, font=\scriptsize\sffamily\bfseries, text=OrangeLine!80!black},
+    Bubble/.style={draw=GrayLine!45, fill=GrayL!45, postaction={pattern=north east lines, pattern color=GrayLine!35}, line width=0.45pt},
+    DevLabel/.style={anchor=east, font=\footnotesize\sffamily, text=black!85},
+    PanelTitle/.style={anchor=west, font=\footnotesize\bfseries\sffamily, text=black!90},
+    AxisLine/.style={-{Latex[length=2.2mm,width=1.5mm]}, draw=GrayLine, line width=0.7pt}
+  }
 
-% ---------------------------------------------------------------------------
-% 03. Foreground icons: layer groups and associated GPUs
-%     The horizontal spacing is 4.5 coordinate units per device.
-% ---------------------------------------------------------------------------
-\foreach \x [count=\i] in{0,1,2,3}{
-  % Layer-group icon for the current device.
-	\pic[shift={(4.5*\x,0)}]  at  (0,-0.1){stackedLayers={
-	scalefac=0.8,
-	picname=L\i,
-	Linewidth=1pt,
-	fillColor=cyan!30,
-	drawColor=black,
-	accentColor=myorange}};
+  % Legend centered across figure
+  \def\yleg{5.92}
+  \draw[Fwd] (1.65, \yleg-0.14) rectangle +(0.36, 0.28);
+  \node[anchor=west, font=\scriptsize\sffamily] at (2.08, \yleg) {Forward pass (1--4: micro-batch ID)};
+  \draw[Bwd] (6.65, \yleg-0.14) rectangle +(0.36, 0.28);
+  \node[anchor=west, font=\scriptsize\sffamily] at (7.08, \yleg) {Backward pass};
+  \draw[Bubble] (9.50, \yleg-0.14) rectangle +(0.36, 0.28);
+  \node[anchor=west, font=\scriptsize\sffamily] at (9.93, \yleg) {Idle (pipeline bubble)};
 
-  % GPU icon placed beneath the corresponding layer group.
-	\pic[shift={(4.5*\x,0)}] at  (0,-1.7){cpuOutline={
-	scalefac=0.6,
-	picname=C\i,
-	drawColor=BlueLine,
-	fillColor=white,
-	circleSize=5.5pt,
-	Linewidth=1.21pt}};
- }
+  % ===========================================================================
+  % TOP PANEL: Naive layer-wise execution (1 batch across 4 stages)
+  % ===========================================================================
+  \def\ytop{4.85}
+  \node[PanelTitle] at (0.18, \ytop+0.42) {(a) Naive layer-wise execution (1 batch, 4 stages): 25\% active, 75\% bubble};
 
-% ---------------------------------------------------------------------------
-% 04. Background device panels and partition labels
-%     B1-B4 are used as anchors for inter-device connections.
-% ---------------------------------------------------------------------------
- \begin{scope}[on background layer]
-\foreach \x/\d [count=\i] in{0/1-6,1/7-12,2/13-18,3/19-24}{
- \node[draw=myolive,minimum width=26mm,minimum height=43mm,
- fill=BackColor!10] (B\i)  at(4.5*\x,-0.77){};
- \node[below=1pt of B\i.north,font=\sffamily\bfseries\footnotesize]{Device \i};
- \node[above=2pt of B\i.south]{GPU \i};
- \node[] at ($(B\i.north)!0.5!(B\i.south)$) {Blocks \d};
- }
-\end{scope}
+  \foreach \s in {0,1,2,3}{
+    \pgfmathsetmacro{\yc}{\ytop - \s*\rg}
+    \pgfmathtruncatemacro{\dev}{\s+1}
+    \node[DevLabel] at (\xzero - 0.14, \yc) {Device \dev};
+    \fill[GrayL!35] (\xzero, \yc - \rh/2) rectangle (\xzero + 32*\u, \yc + \rh/2);
+    \draw[Bubble] (\xzero, \yc - \rh/2) rectangle (\xzero + 32*\u, \yc + \rh/2);
+  }
 
-% ---------------------------------------------------------------------------
-% 05. Activation transfers between consecutive device partitions
-%     B1 -> B2 -> B3 -> B4 (no additional forward links).
-% ---------------------------------------------------------------------------
- \foreach \i [evaluate=\i as \t using int(\i+1)] in {1,2,3}{
-	\draw[LineA](B\i)--
-	   node[above,pos=0.45,text=black!50,font=\sffamily
-	   \fontsize{9pt}{7}\selectfont]{Activations} (B\t);
- }
+  \foreach \s/\tf/\tb in {0/0/28, 1/4/24, 2/8/20, 3/12/16}{
+    \pgfmathsetmacro{\yc}{\ytop - \s*\rg}
+    \draw[Fwd] (\xzero + \tf*\u, \yc - \rh/2) rectangle (\xzero + \tf*\u + 4*\u, \yc + \rh/2)
+      node[midway] {Fwd};
+    \draw[Bwd] (\xzero + \tb*\u, \yc - \rh/2) rectangle (\xzero + \tb*\u + 4*\u, \yc + \rh/2)
+      node[midway] {Bwd};
+  }
 
-% ---------------------------------------------------------------------------
-% End of figure
-% ---------------------------------------------------------------------------
+  \node[fill=white, fill opacity=0.94, text opacity=1, draw=GrayLine!60, rounded corners=2pt,
+        inner xsep=5pt, inner ysep=2.5pt, font=\scriptsize\sffamily, text=GrayLine!90!black]
+    at (\xzero + 16*\u, \ytop - 0.5*\rg) {Only 1 of 4 devices active at a time};
+
+  % ===========================================================================
+  % BOTTOM PANEL: Micro-batched pipeline (GPipe, 4 micro-batches, 4 stages)
+  % ===========================================================================
+  \def\ybot{1.95}
+  \node[PanelTitle] at (0.18, \ybot+0.42) {(b) Micro-batched pipeline (4 micro-batches, 4 stages): 57\% active, 43\% bubble};
+
+  \foreach \s in {0,1,2,3}{
+    \pgfmathsetmacro{\yc}{\ybot - \s*\rg}
+    \pgfmathtruncatemacro{\dev}{\s+1}
+    \node[DevLabel] at (\xzero - 0.14, \yc) {Device \dev};
+    \fill[GrayL!35] (\xzero, \yc - \rh/2) rectangle (\xzero + 14*\u, \yc + \rh/2);
+    \draw[Bubble] (\xzero, \yc - \rh/2) rectangle (\xzero + 14*\u, \yc + \rh/2);
+  }
+
+  \foreach \s in {0,1,2,3}{
+    \pgfmathsetmacro{\yc}{\ybot - \s*\rg}
+    \foreach \m in {1,2,3,4}{
+      \pgfmathsetmacro{\tstart}{\s + \m - 1}
+      \draw[Fwd] (\xzero + \tstart*\u, \yc - \rh/2) rectangle (\xzero + \tstart*\u + \u, \yc + \rh/2)
+        node[midway] {\m};
+    }
+  }
+
+  \foreach \s in {0,1,2,3}{
+    \pgfmathsetmacro{\yc}{\ybot - \s*\rg}
+    \foreach \k/\mb in {0/4, 1/3, 2/2, 3/1}{
+      \pgfmathsetmacro{\tstart}{7 + (3 - \s) + \k}
+      \draw[Bwd] (\xzero + \tstart*\u, \yc - \rh/2) rectangle (\xzero + \tstart*\u + \u, \yc + \rh/2)
+        node[midway] {\mb};
+    }
+  }
+
+  % Vertical completion guides on background layer so they never overprint box borders
+  \def\yaxis{-0.26}
+  \begin{scope}[on background layer]
+    \draw[GreenLine, densely dashed, line width=0.75pt]
+      (\xzero + 14*\u, \ybot + \rh/2 + 0.08) -- (\xzero + 14*\u, \yaxis);
+    \draw[GrayLine!70, densely dashed, line width=0.65pt]
+      (\xzero + 32*\u, \ytop - 3*\rg - \rh/2 - 0.08) -- (\xzero + 32*\u, \yaxis);
+  \end{scope}
+
+  \draw[{Latex[length=2mm]}-{Latex[length=2mm]}, GreenLine, line width=0.95pt, shorten <=3pt, shorten >=3pt]
+    (\xzero + 14*\u, \ybot - 1.5*\rg) -- (\xzero + 32*\u, \ybot - 1.5*\rg)
+    node[midway, above=4pt, align=center, font=\scriptsize\bfseries\sffamily, text=GreenLine!85!black]
+      {Step time cut from 32 to 14 units\\(2.3$\times$ faster for the same batch)};
+
+  % Shared horizontal time axis at bottom
+  \draw[AxisLine] (\xzero, \yaxis) -- (\xzero + 32.9*\u, \yaxis);
+  \foreach \t in {0,4,8,12,16,20,24,28,32}{
+    \draw[GrayLine, line width=0.6pt] (\xzero + \t*\u, \yaxis) -- (\xzero + \t*\u, \yaxis - 0.10);
+    \node[anchor=north, font=\scriptsize\sffamily, text=GrayLine!90!black] at (\xzero + \t*\u, \yaxis - 0.10) {\t};
+  }
+  \draw[GreenLine, line width=0.75pt] (\xzero + 14*\u, \yaxis) -- (\xzero + 14*\u, \yaxis - 0.10);
+  \node[anchor=north, font=\scriptsize\bfseries\sffamily, text=GreenLine!85!black] at (\xzero + 14*\u, \yaxis - 0.10) {14};
+  \node[anchor=north, font=\footnotesize\sffamily, text=black!85] at (\xzero + 16*\u, \yaxis - 0.44) {Time (micro-batch stage units)};
 \end{tikzpicture}
 ```
 
 :::
 
-The main bottleneck in naive layer-wise partitioning is device serialization. Because layer evaluation is sequential, Device 1 computes layers 1--6 while Devices 2--4 sit idle waiting for forward activations, and during the backward pass the dependency reverses as Device 4 computes first while upstream devices wait for returning gradients. This idle duration constitutes the *pipeline bubble*, which caps theoretical hardware utilization at $1/\AcceleratorCount$ under naive sequential execution. It differs from the accelerator bubbles of the staged training pipeline, which arise when one device's data-loading, transfer, and compute stages run at mismatched rates. A pipeline bubble arises even with perfectly fed devices, because each device must wait for another device's layers. Mitigating this idle time requires either pipelining micro-batches across stages or partitioning tensor dimensions within layers so that all devices compute simultaneously.
-
-Both remedies fit inside one node. Pipeline parallelism\index{Pipeline parallelism!micro-batching}\index{Pipeline parallelism!micro-batch scheduling} splits each batch into micro-batches and streams them through the stages, so Device 2 works on the first micro-batch while Device 1 starts the second. The bubble then shrinks to the time spent filling and draining the pipeline at the start and end of each batch, a share of the step that shrinks as the number of micro-batches grows relative to the number of stages [@huang2019gpipe]. PipeDream avoids draining the pipeline between batches by alternating forward and backward work from different batches [@narayanan2019]. Tensor parallelism\index{Tensor parallelism!operation splitting}\index{Tensor parallelism!intra-layer splitting} instead splits the matrix operations of each layer across devices, so every device works on every layer at once [@shoeybi2019megatron]. The price is communication inside every layer, because the partial results must be combined before the next layer can begin. That frequency is why tensor parallelism is normally kept within one node, on its fastest links. Perspective \ref{psp-training-data-vs-model-parallelism} contrasts how data and model parallelism divide examples, parameters, and communication across $\AcceleratorCount$ devices.
+PipeDream avoids draining the pipeline between batches by alternating forward and backward work from different batches [@narayanan2019]. Tensor parallelism\index{Tensor parallelism!operation splitting}\index{Tensor parallelism!intra-layer splitting} instead splits the matrix operations of each layer across devices, so every device works on every layer at once [@shoeybi2019megatron]. The price is communication inside every layer, because the partial results must be combined before the next layer can begin. That frequency is why tensor parallelism is normally kept within one node, on its fastest links. Perspective \ref{psp-training-data-vs-model-parallelism} contrasts how data and model parallelism divide examples, parameters, and communication across $\AcceleratorCount$ devices.
 
 ::: {#psp-training-data-vs-model-parallelism .callout-perspective title="Data vs. model parallelism"}
 
@@ -7622,7 +7697,7 @@ Sizing training memory from weights alone omits gradients, optimizer state, mast
 
 **Fallacy**: *The accelerator is always the training bottleneck.*
 
-Data loading often creates idle time, yet teams optimize computation first. On the reference H100, ResNet-50's demand outruns the host cores available to it and leaves the accelerator busy only about `{python} ResNetFeedH100.busy_pct_str` of the time, and GPT-2 XL with single-core tokenization is busy only about `{python} GPT2WalkthroughCalc.busy_before_pct_str`. A faster accelerator fixes neither, while parallel preparation and overlap (@sec-model-training-data-prefetching-pipeline-overlapping-e984) address both. Profile before assuming the GPU is the bottleneck.
+Data loading often creates idle time, yet teams optimize computation first. On the reference H100, GPT-2 XL with serial single-core tokenization leaves the accelerator busy only about `{python} GPT2WalkthroughCalc.busy_before_pct_str` of the time, and ResNet-50 outruns all host cores available to it and leaves the accelerator busy only about `{python} ResNetFeedH100.busy_pct_str` of the time even with pipeline overlap. A faster accelerator fixes neither: parallel workers and overlap (@sec-model-training-data-prefetching-pipeline-overlapping-e984) fix GPT-2 XL's serial stall, whereas closing ResNet-50's remaining gap requires more host cores per accelerator, accelerator-side decoding, or cached decoded data. Profile before assuming the GPU is the bottleneck.
 
 :::
 
@@ -7663,7 +7738,10 @@ class SelfCheckFallaciesPitfalls:
 
     # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
     check(no_moments + model.fp_model_20b_optim == model.fp_model_20b_total, "Both moments complete the state.")
-    check(state - BYTES_FP16 == GPT2CheckpointPayload.checkpoint_bytes * byte, "Only gradients are omitted from checkpoints.")
+    check(
+        state - 2 * BYTES_FP16 == GPT2CheckpointPayload.checkpoint_bytes * byte,
+        "FP16 gradients and re-castable FP16 working weights are omitted from minimal resume checkpoints.",
+    )
 
     # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
     moment_count_str = fmt_word(OptimizerScenarios.moment_count)

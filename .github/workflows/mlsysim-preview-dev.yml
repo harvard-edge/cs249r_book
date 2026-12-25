@@ -4,27 +4,31 @@ name: '🧮 MLSYSIM · 👁️ Preview (Dev)'
 # MLSYSIM — Dev Preview Deploy
 # =============================================================================
 #
-# Builds the MLSYSIM simulation engine docs site (Quarto) with the research
-# paper PDF and deploys to the dev preview site via SSH.
+# Runs mlsysim-validate-dev.yml and mlsysim-build-pdfs.yml in parallel, then
+# renders the MLSYSIM Quarto docs site, injects the paper and tutorial slide
+# PDFs, rewrites dev URLs/banner, and deploys to the dev preview repo via SSH.
 #
 # Flow:
-#   1. BUILD_PDF    — Compile research paper PDF (reusable workflow)
-#   2. BUILD_SITE   — Quarto render + inject PDF into docs
-#   3. DEPLOY       — Push to dev preview repo via SSH
+#   1. VALIDATE         — Run mlsysim-validate-dev.yml inline to gate deploy
+#   2. BUILD_PDF        — Build paper + tutorial slide PDFs via mlsysim-build-pdfs.yml (parallel)
+#   3. BUILD_AND_DEPLOY — Inject PDFs, render Quarto docs, rewrite dev URLs/banner, push via SSH
 #
 # Triggers:
-#   - push: dev branch, mlsysim/** paths
-#   - workflow_dispatch: manual
+#   - push (dev): changes under mlsysim/**, shared/{styles,config,release}/**, or workflow files
+#   - workflow_dispatch: manual trigger
 #
-# Deploys to: harvard-edge.github.io/{DEV_REPO}/{DEV_MLSYSIM_PATH}/
-# Secrets:    SSH_DEPLOY_KEY
-# Vars:       MLSYSIM_DOCS, BOOK_TOOLS, DEV_REPO, DEV_REPO_URL, DEV_MLSYSIM_PATH
+# Writes to:
+#   - Dev preview repo via SSH (DEV_MLSYSIM_PATH on main branch)
+#
+# Requires:
+#   - Secrets: SSH_DEPLOY_KEY
+#   - Vars: DEV_MLSYSIM_PATH, DEV_REPO, DEV_REPO_URL, PYTHON_VERSION
+#   - Container: ubuntu-latest
 #
 # Related:
-#   - mlsysim-validate-dev.yml — Tests + build validation
+#   - mlsysim-validate-dev.yml — Gates dev deploy (Stage 1)
+#   - mlsysim-build-pdfs.yml   — Builds MLSYSIM-Paper and MLSYSIM-Slides (Stage 2)
 #   - mlsysim-publish-live.yml — Production deploy to mlsysbook.ai/mlsysim/
-#   - mlsysim-build-pdfs.yml   — Reusable PDF build
-#
 # =============================================================================
 
 on:
@@ -48,6 +52,9 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # ===========================================================================
+  # Stage 1: VALIDATE — Gate deploy on mlsysim-validate-dev.yml passing
+  # ===========================================================================
   # Run the full validate-dev workflow inline. Deploy depends on it so
   # Preview can never deploy on a SHA where validate failed (the bug
   # this gating closes is the screenshot pattern of "Preview ✅ but
@@ -57,6 +64,9 @@ jobs:
     name: '✅ Validate (Dev)'
     uses: ./.github/workflows/mlsysim-validate-dev.yml
 
+  # ===========================================================================
+  # Stage 2: BUILD_PDF — Compile paper & tutorial slide PDFs (parallel)
+  # ===========================================================================
   # Build PDF first (reusable workflow)
   build-pdf:
     name: '📄 Build PDF'
@@ -64,6 +74,9 @@ jobs:
     with:
       ref: ${{ github.ref }}
 
+  # ===========================================================================
+  # Stage 3: BUILD_AND_DEPLOY — Inject PDFs, render docs, push to dev preview
+  # ===========================================================================
   build-and-deploy:
     name: '🧮 Build & Deploy MLSYSIM (Dev)'
     runs-on: ubuntu-latest

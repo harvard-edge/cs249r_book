@@ -76,11 +76,23 @@ mlsysim.Models.Language.Llama3_8B
 mlsysim.Models.Vision.ResNet50
 ```
 
-Flat aliases at the registry root (for example bare `H100` or `ResNet50` leaf names) were removed in the registry migration.
-The CLI still resolves short names (`mlsysim eval Llama3_8B H100`) for convenience.
+The registries have no flat aliases at the root, so a bare `H100` or `ResNet50` is not a
+valid Python name. The CLI resolves short names (`mlsysim eval Llama3_8B H100`).
 
-Solvers not listed in `mlsysim.__init__` (for example `CompressionModel`, `MoERoutingModel`)
-import from `mlsysim.solvers`. Workload types import from `mlsysim.models.types`.
+### The solver import path
+
+```python
+from mlsysim.solvers import ServingModel
+```
+
+The import path `mlsysim.solvers` is stable. No solver class is exported at the package
+root, so import every solver from `mlsysim.solvers`. Workload types import from
+`mlsysim.models.types`.
+
+The path is stable and the classes behind it are not. Constructor arguments, keyword
+arguments of `solve`, defaults, and result fields of the individual solvers are
+experimental, as the next section states. The module docstring of `mlsysim/solvers.py` and
+`CONTRIBUTING.md` call this path "stable", and they mean the import path.
 
 ### Scenario Registry
 
@@ -141,13 +153,17 @@ reproducibility) when building automated grading or CI pipelines against them.
 from mlsysim.solvers import DistributedModel, ForwardModel, ServingModel
 ```
 
-Solver constructors and specialized keyword arguments may evolve across minor
-releases. The `Engine.solve()` facade insulates single-node callers from those changes.
+Solver constructors, keyword arguments, and defaults may change across minor
+releases. A default can also change in a patch release when it is corrected, and the
+changelog lists each such change. The import path stays the same. Single-node callers
+who use `Engine.solve()` are not affected by changes to solver arguments.
 
-Solver classes are exported from `mlsysim.solvers`, not the package root. Use
-`from mlsysim.solvers import ServingModel` so solver-specific dependencies stay
-explicit and the root namespace remains reserved for registries, units, and
-formatting helpers.
+### Formulas, formatters, and constants at the package root
+
+The package root also exports the `calc_*` formula functions, the `fmt_*` formatting
+helpers, unit names, and numeric constants. This policy makes no stability promise for
+them in the 0.4 series. Treat them as experimental, and pin an exact version if a result
+depends on one. Corrections to a formula are listed in the changelog.
 
 ### Training Mode Parameter
 
@@ -191,6 +207,17 @@ scheduled for removal in the next minor release.
 | Deprecated name | Use instead |
 |---|---|
 | `Systems.Fabrics.InfiniBand_GXDR` | `Systems.Fabrics.InfiniBand_GDR` |
+
+---
+
+## License of the registry data
+
+The registry data files ship inside the package: the hardware, model, system, and
+infrastructure specifications and the literature values. They are distributed under the
+same Apache License 2.0 as the code. The values are quoted from the vendor documents and
+papers named in each entry's provenance record, and the product names are trademarks of
+their owners. The documentation pages are licensed separately under CC BY-NC-SA 4.0, as
+the README states.
 
 ---
 

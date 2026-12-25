@@ -381,6 +381,17 @@ _UNIT_LABEL_NORMALIZATION = {
     "pJ/B": "pJ/byte",
     "pJ/flop": "pJ/FLOP",
     "µs": "μs",
+    "dollar": "USD",
+    "dollar/kWh": "USD/kWh",
+    "dollar/GB": "USD/GB",
+    "dollar/TB": "USD/TB",
+    "dollar/h": "USD/h",
+    "dollar/hr": "USD/h",
+    "dollar/month": "USD/month",
+    "dollar/year": "USD/year",
+    "dollar/token": "USD/token",
+    "dollar/Mtoken": "USD/Mtoken",
+    "dollar/sample": "USD/sample",
 }
 
 

@@ -28,7 +28,8 @@ from ...core._validation import (
 from .. import calibration as cal
 from ..engine import (
     Engine, PerformanceProfile, _LORA_RANK, _NO_ACTIVATION_ESTIMATE, _fallback_training_state,
-    _lora_adapter_fraction, _training_pass_policy, _training_work_per_sample, _weight_count,
+    _lora_adapter_fraction, _saved_feature_map_bytes, _training_pass_policy,
+    _training_work_per_sample, _weight_count,
 )
 from ..results import (
     DistributedResult,
@@ -128,8 +129,14 @@ def _replica_profile(model: Workload, fleet: Fleet, *, batch_size: int,
             weight_shard, _weight_count(model, graph.weight_bytes, bpp) / replica_accelerators,
             is_lora=is_lora, zero_stage=zero_stage, dp_size=dp_size,
         )
-        memory_footprint = (frozen + trained).to("GB")
+        memory_footprint = frozen + trained
         memory_trace = [_NO_ACTIVATION_ESTIMATE]
+        saved_activations = _saved_feature_map_bytes(model, bpp, local_batch)
+        if saved_activations is not None:
+            # Each accelerator of the replica keeps the outputs of its own layers.
+            memory_footprint = memory_footprint + saved_activations / replica_accelerators
+            memory_trace = []
+        memory_footprint = memory_footprint.to("GB")
         feasible = at_most(memory_footprint, accelerator.memory.capacity)
 
     if is_lora:
@@ -306,9 +313,9 @@ class DistributedModel(ForwardModel):
 
     1. Shoeybi et al. (2019), "Megatron-LM: Training Multi-Billion Parameter
        Language Models Using Model Parallelism." (3D Parallelism Framework)
-    2. Narayanan et al. (2019), "PipeDream: Efficient Pipeline Parallelism for
-       Training Large Models." (1F1B Pipeline Bubble Model)
-    3. Patarasuk & Mueller (2009), "Bandwidth-Optimal All-Reduce Algorithms
+    2. Narayanan et al. (2019), "PipeDream: Generalized Pipeline Parallelism
+       for DNN Training." (1F1B Pipeline Bubble Model)
+    3. Patarasuk & Yuan (2009), "Bandwidth-Optimal All-Reduce Algorithms
        for Clusters of Workstations." (Ring All-Reduce)
 
     Formula contract:
@@ -392,9 +399,9 @@ class DistributedModel(ForwardModel):
             ``microbatch_count * v_stages`` useful slots.
         microbatch_count : int
             Pipeline schedule slots per replica. More slots reduce the modeled
-            pipeline bubble. Each slot incurs TP and EP collective startup,
-            including slots beyond the number of local samples. Each slot that holds a
-            sample also reads the weights again.
+            pipeline bubble. Each slot incurs TP and EP collective startup and
+            reads the weights again. A slot needs at least one sample, so a count
+            above the replica's local batch is reduced to it with a warning.
         topology_override : str, optional
             Reserved for topology selection. Supplying this parameter currently
             leaves the collective calculation unchanged.
@@ -555,6 +562,15 @@ class DistributedModel(ForwardModel):
         # Global batch is divided by DP size (TP/PP/EP split the model, not the batch).
         # Synchronous DP is gated by the largest local batch when the split is uneven.
         local_batch = math.ceil(batch_size / dp_size)
+        if microbatch_count > local_batch:
+            # A slot with no sample does no work. Counting it as useful would
+            # shrink the fill and drain time below one sample's trip through the stages.
+            warnings.warn(
+                f"microbatch_count ({microbatch_count}) exceeds the {local_batch} "
+                f"sample(s) each replica holds. Using {local_batch} microbatch(es).",
+                stacklevel=2,
+            )
+            microbatch_count = local_batch
         if batch_size < dp_size:
             warnings.warn(
                 f"batch_size ({batch_size}) < dp_size ({dp_size}): "
@@ -672,7 +688,7 @@ class DistributedModel(ForwardModel):
         else:
             t_comm_ep = Q_("0 ms")
 
-        # Source: Narayanan et al. (2019), "PipeDream: Efficient Pipeline Parallelism"
+        # Source: Narayanan et al. (2019), "PipeDream: Generalized Pipeline Parallelism for DNN Training"
         # Fill/drain adds the remaining layers' collectives once per accumulation
         # schedule. DP gradients synchronize outside the pipeline.
         # Compute is split evenly over the stages. The fixed cost of launching a
@@ -960,7 +976,7 @@ class TopologyModel(ForwardModel):
         topology : str
             Network topology ('fat_tree', 'dragonfly', 'torus_3d', 'ring').
         num_nodes : int
-            Number of nodes in the network.
+            Positive number of nodes in the network.
 
         Returns
         -------
@@ -997,6 +1013,7 @@ class TopologyModel(ForwardModel):
         >>> result.bisection_bw_fraction == 4 / 8
         True
         """
+        validate_count(num_nodes, "num_nodes")
         known = sorted({"ring", "torus_3d", *self.TOPOLOGY_BETA})
         if topology not in known:
             raise ValueError(f"Unknown topology {topology!r}. Choose one of: {', '.join(known)}.")

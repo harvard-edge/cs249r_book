@@ -53,13 +53,13 @@
         evidence: { i: 1, j: 2, rowOffset: 5, columnOffset: 5, value: 6 }
       },
       {
-        label: 'Sweep row 0: contiguous vs stride-2',
+        label: 'Sweep row 0: contiguous vs. stride-2',
         description: 'Scanning row 0 ((0,0) → (0,1) → (0,2)) walks contiguous offsets [0, 1, 2] (step +1) in row-major memory, but hops across offsets [0, 2, 4] (step +2) in column-major memory.',
         mode: 'rowSweep',
         evidence: { rowOffsets: [0, 1, 2], colOffsets: [0, 2, 4], rowStep: 1, colStep: 2 }
       },
       {
-        label: 'Sweep column 1: stride-3 vs contiguous',
+        label: 'Sweep column 1: stride-3 vs. contiguous',
         description: 'Scanning column 1 ((0,1) → (1,1)) jumps across offsets [1, 4] (step +3) in row-major memory, whereas column-major memory reads adjacent offsets [2, 3] (step +1).',
         mode: 'colSweep',
         evidence: { rowOffsets: [1, 4], colOffsets: [2, 3], rowStep: 3, colStep: 1 }
@@ -75,10 +75,10 @@
     const svg = verifiedArtwork.cloneNode(true);
     svg.removeAttribute('width');
     svg.removeAttribute('height');
-    svg.setAttribute('viewBox', '-12 -10 450 158');
+    svg.setAttribute('viewBox', '-16 -10 462 158');
     svg.setAttribute('role', 'img');
     svg.setAttribute('aria-label', '2 by 3 logical tensor mapped to row-major and column-major 1D memory layouts');
-    svg.prepend(svgNode('rect', { x: -12, y: -10, width: 450, height: 158, fill: '#ffffff' }));
+    svg.prepend(svgNode('rect', { x: -16, y: -10, width: 462, height: 158, fill: '#ffffff' }));
 
     const overlay = svgNode('g', { class: 'tml-overlay' });
     const dynamic = svgNode('g', {});
@@ -105,13 +105,13 @@
       panel.append(svgNode('use', { href }));
       return panel;
     });
-    svg.append(defs, svgNode('rect', { x: -12, y: -10, width: 450, height: 300, fill: '#ffffff' }), single, ...panels, flights, focusBox);
+    svg.append(defs, svgNode('rect', { x: -16, y: -10, width: 462, height: 300, fill: '#ffffff' }), single, ...panels, flights, focusBox);
     // Moving values cross between windows, so place them in the stacked layout's coordinates.
     const placed = ([px, py], w) => phone.matches ? [px - WINDOWS[w].from[0] + WINDOWS[w].x, py - WINDOWS[w].from[1] + WINDOWS[w].y] : [px, py];
     function frameDrawing() {
       single.style.display = phone.matches ? 'none' : '';
       panels.forEach(panel => { panel.style.display = phone.matches ? '' : 'none'; });
-      svg.setAttribute('viewBox', phone.matches ? '0 0 270 288' : '-12 -10 450 158');
+      svg.setAttribute('viewBox', phone.matches ? '0 0 270 288' : '-16 -10 462 158');
       if (phone.matches) Object.entries({ x: 4, y: 4, width: 262, height: 280 }).forEach(([k, v]) => focusBox.setAttribute(k, v));
     }
 
@@ -187,11 +187,11 @@
           svgNode('path', { d: rowPath, fill: 'none', stroke: '#CB202D', 'stroke-width': 1.8, 'stroke-dasharray': '4 2.5' }),
           svgNode('path', { d: colPath, fill: 'none', stroke: '#008F45', 'stroke-width': 1.8, 'stroke-dasharray': '4 2.5' })
         );
-        focusBox.setAttribute('x', '0');
-        focusBox.setAttribute('y', '-3');
-        focusBox.setAttribute('width', '426');
-        focusBox.setAttribute('height', '107');
-        status.textContent = `Index (${s.i}, ${s.j}) = ${s.val}: row-major offset ${s.rOff} vs column-major offset ${s.cOff}.`;
+        focusBox.setAttribute('x', '2');
+        focusBox.setAttribute('y', '4');
+        focusBox.setAttribute('width', '422');
+        focusBox.setAttribute('height', '100');
+        status.textContent = `Index (${s.i}, ${s.j}) = ${s.val}: row-major offset ${s.rOff} vs. column-major offset ${s.cOff}.`;
         cards.logical.b.textContent = `shape (2, 3) · query (${s.i}, ${s.j}) = ${s.val}`;
         cards.row.b.textContent = `${s.i}×3 + ${s.j}×1 = offset ${s.rOff}`;
         cards.col.b.textContent = `${s.i}×1 + ${s.j}×2 = offset ${s.cOff}`;

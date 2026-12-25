@@ -59,6 +59,9 @@
     stages['record-exclusion'].setAttribute('height', 39);
     const exclusionLabel = stages['record-exclusion'].nextElementSibling;
     exclusionLabel.setAttribute('y', Number(exclusionLabel.getAttribute('y')) - 2);
+    svg.setAttribute('viewBox', '0 0 680 596');
+    const bgRect = svg.querySelector('rect[fill="#ffffff"], rect[fill="#fff"]');
+    if (bgRect) bgRect.setAttribute('height', '596');
     const decisions = [297, 329, 361].map(y => {
       const label = svg.querySelector(`text[x="528"][y="${y}"]`);
       if (!label) throw Error('Missing original version decision at ' + y);

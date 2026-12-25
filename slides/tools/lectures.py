@@ -24,7 +24,7 @@ Two outputs, both written at build time:
    (the sections of the book's sidebar in the same HTML config),
    each lecture linking to its PDF, its PowerPoint file, and its source
    folder, and each chapter row linking to the chapter in the book and to
-   its study sheet (books/shared/studysheet/build.py names the sheet URL). Runs as
+   its study sheet (studysheets/build.py names the sheet URL). Runs as
    the slides site's Quarto pre-render, so the page never carries a
    hand-typed deck list.
 
@@ -34,6 +34,7 @@ Two outputs, both written at build time:
    filter books/shared/filters/inject_slides.lua reads it.
 
 Usage: python3 tools/lectures.py                         (from slides/)
+       python3 tools/lectures.py --check                 (verify slides/volN.qmd are current)
        python3 ../slides/tools/lectures.py --manifest _build/slides/lectures.json
                                                          (from books/)
 """
@@ -96,26 +97,37 @@ def site_url(config: dict) -> str:
     return url if url.endswith("/") else url + "/"
 
 
+def canonical_chapters(vol: str) -> list[str]:
+    """Ordered canonical chapter folders for *vol* from books/config/_quarto-pdf-{vol}.yml."""
+    pdf_cfg = BOOKS / "config" / f"_quarto-pdf-{vol}.yml"
+    if not pdf_cfg.exists():
+        return []
+    return re.findall(rf"^\s*-\s*{vol}/(\d+_[^/\s]+)/\1\.qmd\s*$", pdf_cfg.read_text(), flags=re.M)
+
+
 def book_chapters(vol: str) -> dict:
-    """Map chapter folder -> book page URL, for every chapter the config lists."""
+    """Map chapter folder -> book page URL, in canonical _quarto-pdf-volN.yml order."""
     config_file = BOOKS / "config" / f"_quarto-html-{vol}.yml"
     if not config_file.exists():
         return {}
     config = read_yaml(config_file)
     base = site_url(config)
     chapter = re.compile(rf"^{vol}/((\d+_[^/]+)/\2)\.qmd$")
-    out = {}
+    html_urls = {}
     for qmd in (config.get("project") or {}).get("render") or []:
         found = chapter.match(str(qmd))
         if found:
-            out[found.group(2)] = f"{base}{found.group(1)}.html"
-    return out
+            html_urls[found.group(2)] = f"{base}{found.group(1)}.html"
+    canon = canonical_chapters(vol)
+    if canon:
+        return {ch: html_urls[ch] for ch in canon if ch in html_urls}
+    return html_urls
 
 
 def study_sheets(vol: str) -> dict:
     """Map chapter folder -> study-sheet URL, from the sheet build's own manifest logic."""
     spec = importlib.util.spec_from_file_location("studysheet_build",
-                                                  BOOKS / "shared" / "studysheet" / "build.py")
+                                                  ROOT.parent / "studysheets" / "build.py")
     build = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(build)
     return {tex.parent.name: build.sheet_url(tex) for tex in build.sheets(vol)}
@@ -151,10 +163,13 @@ def lecture_links(vol: str, deck: str) -> dict:
 
 
 def volume(vol: str, slides_page: str) -> list:
-    """The chapters of one volume in order, each with its book URL and lectures."""
+    """The chapters of one volume in canonical book order, each with its book URL and lectures."""
     book = book_chapters(vol)
+    canon = canonical_chapters(vol)
+    canon_index = {ch: idx for idx, ch in enumerate(canon, start=1)}
     sheets = study_sheets(vol)
-    by_num = {}
+    overview_decks = []
+    by_chapter: dict[str, list[dict]] = {}
     for deck in sorted((ROOT / vol).iterdir()):
         tex = deck / f"{deck.name}.tex"
         num = re.match(r"(\d+)(b?)_", deck.name)
@@ -164,15 +179,28 @@ def volume(vol: str, slides_page: str) -> list:
         n = int(num.group(1))
         if n == 0:
             info["chapter"] = ""
-        elif info["chapter"] not in book:
+            overview_decks.append(info)
+            continue
+        ch = info["chapter"]
+        if ch not in book or (canon_index and ch not in canon_index):
             sys.exit(f"lectures.py: {vol}/{deck.name} names chapter "
-                     f"'{info['chapter']}', which books/config/_quarto-html-{vol}.yml "
-                     "does not list.")
-        by_num.setdefault(n, []).append(info)
+                     f"'{ch}', which books/config/_quarto-pdf-{vol}.yml "
+                     f"or _quarto-html-{vol}.yml does not list.")
+        if canon_index and canon_index[ch] != n:
+            sys.exit(f"lectures.py: {vol}/{deck.name} has folder prefix {n:02d}, "
+                     f"but '{ch}' is chapter {canon_index[ch]:02d} in _quarto-pdf-{vol}.yml.")
+        by_chapter.setdefault(ch, []).append(info)
+
+    ordered_groups: list[tuple[int, list[dict]]] = []
+    if overview_decks:
+        ordered_groups.append((0, overview_decks))
+    ordered_chapters = [ch for ch in canon if ch in by_chapter] if canon else sorted(by_chapter)
+    for ch in ordered_chapters:
+        n = canon_index.get(ch, int(ch.split("_", 1)[0]))
+        ordered_groups.append((n, by_chapter[ch]))
 
     chapters = []
-    for n in sorted(by_num):
-        decks = by_num[n]
+    for n, decks in ordered_groups:
         anchor = f"ch-{n:02d}"
         if len(decks) == 1:
             title = decks[0]["title"]
@@ -276,7 +304,8 @@ def volumes() -> dict:
     return out
 
 
-def write_pages(vols: dict) -> None:
+def write_pages(vols: dict, *, check: bool = False) -> int:
+    stale = []
     for vol, chapters in vols.items():
         page = ROOT / f"{vol}.qmd"
         body = page_block(chapters, vol)
@@ -289,9 +318,18 @@ def write_pages(vols: dict) -> None:
         new = re.sub(r"<!-- decks:start -->.*?<!-- decks:end -->", lambda _: block,
                      text, flags=re.S)
         if new != text:
-            page.write_text(new)
-        n = sum(len(ch["lectures"]) for ch in chapters)
-        print(f"{page.name}: {n} decks")
+            stale.append(page.name)
+            if not check:
+                page.write_text(new)
+        if not check:
+            n = sum(len(ch["lectures"]) for ch in chapters)
+            print(f"{page.name}: {n} decks")
+    if check:
+        if stale:
+            print(f"Out of date: {', '.join(stale)}. Run python3 slides/tools/lectures.py")
+            return 1
+        print("lecture lists: up to date")
+    return 0
 
 
 def write_manifest(vols: dict, path: Path) -> None:
@@ -308,17 +346,19 @@ def write_manifest(vols: dict, path: Path) -> None:
     print(f"lectures.py: {n} chapters with lectures -> {path}")
 
 
-def main():
+def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--manifest", type=Path,
                         help="write the book's JSON manifest here instead of the slides pages")
+    parser.add_argument("--check", action="store_true",
+                        help="fail if any slides/volN.qmd lecture list is out of date")
     args = parser.parse_args()
     vols = volumes()
     if args.manifest:
         write_manifest(vols, args.manifest)
-    else:
-        write_pages(vols)
+        return 0
+    return write_pages(vols, check=args.check)
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
