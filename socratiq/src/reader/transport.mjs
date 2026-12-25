@@ -382,6 +382,7 @@ export function createExplanationRequest({
                     model: modelName,
                     messages: budgeted.messages,
                     max_tokens: MAX_TOKENS,
+                    ...(SHARED_PROVIDER.reasoningEffort ? { reasoning_effort: SHARED_PROVIDER.reasoningEffort } : {}),
                     stream: true,
                   }),
               signal: controller.signal,

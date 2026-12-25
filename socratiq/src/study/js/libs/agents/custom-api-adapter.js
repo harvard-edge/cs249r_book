@@ -162,7 +162,9 @@ export class CustomAPIAdapter {
           ...(system ? { system } : {}),
           stream: streaming,
           options: {
-            temperature: 0.7
+            temperature: 0.2,
+            num_predict: 2048,
+            num_ctx: 16384,
           }
         };
         
@@ -180,7 +182,7 @@ export class CustomAPIAdapter {
       case 'anthropic':
         return {
           model: config.model,
-          ...byokOutputFields(config, 1000),
+          ...byokOutputFields(config, 2048),
           messages: conversation,
           ...(system ? { system } : {}),
           stream: streaming
