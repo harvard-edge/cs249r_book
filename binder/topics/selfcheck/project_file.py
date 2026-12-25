@@ -151,6 +151,25 @@ _DICT_LIST_SPECS: dict[tuple[str, str], tuple[frozenset[str], frozenset[str], bo
 }
 
 
+_OPTIONAL_RULE_FIELDS: frozenset[tuple[str, str]] = frozenset(
+    {("heading_rules.yaml", "acronyms_and_proper_nouns")}
+)
+
+_NON_EMPTY_FIELDS: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("abbreviations.yaml", "canonical_expansions"),
+        ("bib_terms.yaml", "required_fields"),
+        ("concept_terms.yaml", "terms"),
+        ("heading_rules.yaml", "headline_lowercase_words"),
+        ("mitpress_terms.yaml", "spelling_terms"),
+        ("prose_rules.yaml", "compound_prefix_closeup"),
+        ("spelling_allowlist.yaml", "prose"),
+        ("terms.yaml", "strict_case"),
+        ("unit_allowlist.yaml", "tokens"),
+    }
+)
+
+
 class _UniqueKeySafeLoader(yaml.SafeLoader):
     """YAML SafeLoader that raises ConstructorError on duplicate mapping keys."""
 
@@ -317,6 +336,16 @@ def _rule_file_faults(root: Path, rules_dir: Path) -> Iterator[tuple[str, Findin
             )
 
         field_types = RULE_FIELD_TYPES[item.name]
+        required_top = {
+            k for k in field_types if (item.name, k) not in _OPTIONAL_RULE_FIELDS
+        }
+        missing_top = sorted(required_top - {k for k in parsed if k != "schema_version"})
+        if missing_top:
+            yield rel, Finding(
+                1,
+                "BINDER-BOUND-007",
+                f"Missing required top-level key(s) {missing_top} in {rel}.",
+            )
         for key, val in parsed.items():
             if key == "schema_version":
                 continue
@@ -336,8 +365,21 @@ def _rule_file_faults(root: Path, rules_dir: Path) -> Iterator[tuple[str, Findin
                     f"Key {key!r} in {rel} must be a {expected_type.__name__} (got {type(val).__name__}).",
                 )
                 continue
+            if (item.name, key) in _NON_EMPTY_FIELDS and len(val) == 0:
+                yield rel, Finding(
+                    line_no,
+                    "BINDER-BOUND-007",
+                    f"Core registry key {key!r} in {rel} must not be empty.",
+                )
             nested_spec = _NESTED_DICT_SCHEMAS.get((item.name, key))
             if nested_spec is not None and isinstance(val, dict):
+                missing_nested = sorted(set(nested_spec) - set(val))
+                if missing_nested:
+                    yield rel, Finding(
+                        line_no,
+                        "BINDER-BOUND-007",
+                        f"Missing required nested key(s) {missing_nested} under {key!r} in {rel}.",
+                    )
                 for nkey, nval in val.items():
                     nline = key_lines.get(f"{key}.{nkey}", line_no)
                     if nkey not in nested_spec:

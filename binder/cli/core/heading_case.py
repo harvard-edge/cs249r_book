@@ -179,8 +179,9 @@ _LINK_TARGET_PAT = (
     r"|\]\[[^\]]*\]"
 )
 _NESTED_TEX_BRACES = r"\{(?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*\}"
+_HTML_TAG_PAT = r"""</?[A-Za-z](?:[^>"'\n]|"[^"\n]*"|'[^'\n]*')*>"""
 _PROTECTED_HEADING_SPAN_RE = re.compile(
-    rf"<!--.*?--!?>|(`+)(?!`).*?(?<!`)\1(?!`)|\$[^$]+\$|{_LINK_TARGET_PAT}|<https?://[^>]+>|<[^>\s]+@[^>\s]+>|</?[A-Za-z][^>\n]*>|https?://\S+|\{{\s*(?:[#.]|[A-Za-z_][\w-]*=)[^}}]*\}}|\{{\\[A-Za-z]+\b(?:[^{{}}]|\{{[^{{}}]*\}})*\}}|@[\w:.\-/]+|\[\^[^\]]*\]|\\[A-Za-z]+{_NESTED_TEX_BRACES}"
+    rf"<!--.*?--!?>|(`+)(?!`).*?(?<!`)\1(?!`)|\$[^$]+\$|{_LINK_TARGET_PAT}|<https?://[^>]+>|<[^>\s]+@[^>\s]+>|{_HTML_TAG_PAT}|https?://\S+|\{{\s*(?:[#.]|[A-Za-z_][\w-]*=)[^}}]*\}}|\{{\\[A-Za-z]+\b(?:[^{{}}]|\{{[^{{}}]*\}})*\}}|@[\w:.\-/]+|\[\^[^\]]*\]|\\[A-Za-z]+(?:\[[^\]]*\])?(?:{_NESTED_TEX_BRACES})*"
 )
 TOKEN_RE = re.compile(
     r"""
@@ -793,12 +794,18 @@ def _capitalize_names(text: str, rules: HeadingRules) -> str:
     return text
 
 
+_NON_HEADING_BLOCK_RE = re.compile(
+    r"<(script|style)\b[^>]*>.*?</\1\s*>|\\begin\{tikzpicture\}.*?\\end\{tikzpicture\}|(?<!\\)\$\$.*?(?<!\\)\$\$",
+    re.IGNORECASE | re.DOTALL,
+)
+
+
 def _strip_ignore(src: str) -> set[int]:
-    """Return line numbers (1-indexed) to skip: YAML front matter, CommonMark code fences, HTML comments."""
+    """Return line numbers (1-indexed) to skip: YAML front matter, fences, comments, scripts, TikZ, display math."""
     _, body_start = extract_frontmatter(src)
     skip: set[int] = set(range(1, body_start))
     src_no_html = re.sub(
-        r"<!--.*?-->",
+        r"<!--.*?--!?>",
         lambda m: "\n" * (m.group(0).count("\n")),
         src,
         flags=re.DOTALL,
@@ -806,9 +813,18 @@ def _strip_ignore(src: str) -> set[int]:
     lines = src_no_html.split("\n")
     body_lines = ["" if idx < body_start - 1 else l for idx, l in enumerate(lines)]
     fence_mask = container_fenced_line_mask(body_lines)
-    for i in range(body_start, len(lines) + 1):
-        if fence_mask[i - 1]:
+    unmasked_lines: list[str] = []
+    for i, line in enumerate(lines, 1):
+        if i < body_start or fence_mask[i - 1]:
             skip.add(i)
+            unmasked_lines.append("")
+        else:
+            unmasked_lines.append(line)
+    unmasked_doc = "\n".join(unmasked_lines)
+    for m in _NON_HEADING_BLOCK_RE.finditer(unmasked_doc):
+        start_line = unmasked_doc.count("\n", 0, m.start()) + 1
+        end_line = unmasked_doc.count("\n", 0, m.end()) + 1
+        skip.update(range(start_line, end_line + 1))
     return skip
 
 

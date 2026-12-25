@@ -34,7 +34,7 @@ _INLINE_MATH_DOC_RE = re.compile(
     re.DOTALL,
 )
 _NESTED_LATEX_CMD_RE = re.compile(
-    r"\\[A-Za-z]+\{(?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*\}",
+    r"\\[A-Za-z]+(?:\[[^\]]*\])?(?:\{(?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*\})*",
     re.DOTALL,
 )
 _ANGLE_LINK_DEST = r"<(?:[^<>\n\\]|\\.)*>"
@@ -56,15 +56,15 @@ _DOC_PROTECTED_RE = re.compile(
     r"<!--.*?--!?>"
     r"|(`+)(?!`)(?:(?!\n[ \t]*\n).)*?(?<!`)\1(?!`)"
     r"|\\begin\{tikzpicture\}.*?\\end\{tikzpicture\}"
-    r"|<(script|style)\b[^>]*>.*?</\2\s*>"
+    r"|<(script|style)\b(?:[^>'\"\n]|\"[^\"\n]*\"|'[^'\n]*')*>.*?</\2\s*>"
     r"|(?<!\\)\$\$.*?(?<!\\)\$\$"
     r"|(?<!\\)(?<!\$)\$(?!\$)(?:(?!\n[ \t]*\n)(?:[^$\\]|\\.))+?(?<!\\)\$(?!\$)"
-    r"|\\[A-Za-z]+\{(?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*\}"
+    r"|\\[A-Za-z]+(?:\[[^\]]*\])?(?:\{(?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*\})*"
     rf"|{_REF_LINK_DEF_PAT}"
     rf"|{_LINK_TARGET_PAT}",
     re.IGNORECASE | re.DOTALL,
 )
-_HTML_TAG_RE = re.compile(r"</?[A-Za-z][^>\n]*>")
+_HTML_TAG_RE = re.compile(r"""</?[A-Za-z](?:[^>"'\n]|"[^"\n]*"|'[^'\n]*')*>""")
 _BRACE_ATTR_BLOCK_RE = re.compile(
     rf"\{{(?:\s*(?:[#.]|[A-Za-z_][\w-]*=))(?:[^{{}}\"'\\]|\\.|{_QUOTED_ATTR_STR})*\}}"
 )
@@ -245,7 +245,7 @@ def _body_without_code_or_tikz(
     masked_lines = _mask_multiline_protected(lines, body_start, fence_mask)
     in_indented_code = False
     in_chunk_cap = False
-    prev_blank = True
+    in_paragraph = False
     prev_q_depth = 0
     list_stack: list[tuple[int, int]] = []
     div_buf: list[tuple[int, str]] = []
@@ -256,8 +256,7 @@ def _body_without_code_or_tikz(
         if fence_mask[idx]:
             div_buf.clear()
             in_indented_code = False
-            prev_blank = False
-            list_stack.clear()
+            in_paragraph = False
             if yield_chunk_captions:
                 cm = _CHUNK_CAPTION_RE.match(line)
                 if cm is not None:
@@ -284,7 +283,7 @@ def _body_without_code_or_tikz(
                 _, in_q = _div_attr_state(div_buf)
                 if not in_q:
                     div_buf.clear()
-                    prev_blank = True
+                    in_paragraph = False
                     continue
             div_buf.append((idx + 1, line))
             closed, _ = _div_attr_state(div_buf)
@@ -292,11 +291,11 @@ def _body_without_code_or_tikz(
                 if yield_chunk_captions:
                     yield div_buf[0][0], "", "", "div_attr", tuple(div_buf)
                 div_buf.clear()
+                in_paragraph = False
             continue
         if _DIV_ATTR_OPEN_RE.match(masked_line):
             in_indented_code = False
-            prev_blank = False
-            list_stack.clear()
+            in_paragraph = False
             candidate = [(idx + 1, line)]
             closed, _ = _div_attr_state(candidate)
             if closed:
@@ -306,7 +305,7 @@ def _body_without_code_or_tikz(
                 div_buf = candidate
             continue
         if not line.strip():
-            prev_blank = True
+            in_paragraph = False
             list_stack = [(qd, li) for qd, li in list_stack if qd == 0]
             if prev_q_depth > 0:
                 in_indented_code = False
@@ -314,7 +313,7 @@ def _body_without_code_or_tikz(
             continue
         if _BLOCKQUOTE_LEAD_RE.match(line) and not _BLOCKQUOTE_LEAD_RE.sub("", line).strip():
             q_only, _, _, _, _ = strip_markdown_containers(line)
-            prev_blank = True
+            in_paragraph = False
             list_stack = [(qd, li) for qd, li in list_stack if qd <= q_only]
             if q_only < prev_q_depth:
                 in_indented_code = False
@@ -322,11 +321,12 @@ def _body_without_code_or_tikz(
             continue
         q_probe, _, _, _, _ = strip_markdown_containers(line)
         prior_li = next((li for qd, li in reversed(list_stack) if qd == q_probe), 0)
-        q_depth, base_col, _, extra_indent, marker_indents = strip_markdown_containers(
+        q_depth, base_col, stripped_content, extra_indent, marker_indents = strip_markdown_containers(
             line, parent_list_indent=prior_li
         )
         if q_depth < prev_q_depth:
             in_indented_code = False
+            in_paragraph = False
         prev_q_depth = q_depth
         list_stack = [(qd, li) for qd, li in list_stack if qd <= q_depth]
         if marker_indents:
@@ -334,7 +334,7 @@ def _body_without_code_or_tikz(
                 list_stack.append((q_depth, mi))
             if extra_indent >= 4:
                 in_indented_code = True
-                prev_blank = False
+                in_paragraph = False
                 continue
             in_indented_code = False
         else:
@@ -344,17 +344,17 @@ def _body_without_code_or_tikz(
                 for qd, li in list_stack
                 if qd < q_depth or indent_cols >= li
             ]
-            # Any 4+-space indented block after a blank line (or 4+ past an active list item) is treated conservatively as code
+            # Any 4+-space indented block outside an open paragraph is treated conservatively as code
             active_list_indent = next(
                 (li for qd, li in reversed(list_stack) if qd == q_depth), None
             )
             code_threshold = min(4, active_list_indent + 4) if active_list_indent is not None else 4
-            if indent_cols >= code_threshold and (in_indented_code or prev_blank):
+            if indent_cols >= code_threshold and (in_indented_code or not in_paragraph):
                 in_indented_code = True
-                prev_blank = False
+                in_paragraph = False
                 continue
             in_indented_code = False
-        prev_blank = False
+        in_paragraph = not stripped_content.startswith(("#", ":::", "---"))
         yield idx + 1, line, masked_line, "prose", ()
         unclosed_m = _INLINE_ATTR_UNCLOSED_RE.search(masked_line)
         if unclosed_m is not None:

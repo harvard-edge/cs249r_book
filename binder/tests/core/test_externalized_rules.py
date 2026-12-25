@@ -440,10 +440,13 @@ def test_precommit_config_matches_all_rule_files_and_bib_terms_triggers_bib_hook
     cfg = yaml.safe_load((REPO_ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8"))
     hooks_by_id = {hook["id"]: hook for repo in cfg["repos"] for hook in repo["hooks"]}
 
+    cli_re = re.compile(hooks_by_id["book-check-cli-contract"]["files"])
     chk_re = re.compile(hooks_by_id["book-check-all"]["files"])
     for fname in ALL_ELEVEN_RULE_FILES:
         rel = f"books/config/binder/rules/{fname}"
-        assert chk_re.search(rel), f"book-check-all missed {rel}"
+        assert cli_re.search(rel), f"book-check-cli-contract missed {rel}"
+        if fname not in {"spelling_allowlist.yaml", "bib_terms.yaml"}:
+            assert chk_re.search(rel), f"book-check-all missed {rel}"
     assert chk_re.search("books/config/shared/base/custom-numbered-blocks.yml")
 
     bib_re = re.compile(hooks_by_id["book-check-bib"]["files"])
@@ -483,6 +486,15 @@ def test_round2_review_regressions_scripts_headline_numbers_prefixes_and_schema(
     assert heading_case.heading_changes("## k-Anonymity and k-Center in pJ/MAC") == []
     assert heading_case.heading_changes("## Training on [GPU](guides/(v1)/gpu)") == []
     assert heading_case.heading_changes("## GPU Transfer \\index{GPU!{PCIe} bandwidth}") == []
+    assert heading_case.heading_changes("<script>\n# pytorch\n</script>\n$$\n# pytorch\n$$") == []
+    assert heading_case.heading_changes("## A Look at \\alpha and \\href{gpu}{pytorch}") == []
+    assert heading_case.heading_changes('## A Look at <a title="gpu > pytorch">link</a>') == [
+        (
+            1,
+            '## A Look at <a title="gpu > pytorch">link</a>',
+            '## A Look at <a title="gpu > pytorch">Link</a>',
+        )
+    ]
     assert heading_case.heading_changes("### used **GPU** and __cuda__") == [
         (1, "### used **GPU** and __cuda__", "### Used **GPU** and __CUDA__")
     ]
@@ -583,6 +595,12 @@ def test_round2_review_regressions_scripts_headline_numbers_prefixes_and_schema(
         "    - ```python\n"
         "      cuda = 2\n"
         "      ```\n\n"
+        "- list\n"
+        "  ```\n"
+        "  # pytorch\n"
+        "  ```\n"
+        "      pytorch\n\n"
+        '## A Look at <a title="gpu > pytorch">link</a> and \\href{gpu}{pytorch}\n\n'
         "A bert-base-based, u-net-based, and t-sne-based pipeline.\n"
         "- list item\n\n"
         "        gpu = 1\n\n"
@@ -618,6 +636,8 @@ def test_round2_review_regressions_scripts_headline_numbers_prefixes_and_schema(
     assert "    gpu = 4\n    print(gpu)" in fixed_multi
     assert "      cuda = 1" in fixed_multi
     assert "      cuda = 2" in fixed_multi
+    assert "  ```\n      pytorch\n" in fixed_multi
+    assert '## A Look at <a title="gpu > pytorch">link</a> and \\href{gpu}{pytorch}' in fixed_multi
     assert "A BERT-Base-based, U-Net-based, and t-SNE-based pipeline." in fixed_multi
     assert heading_case.heading_changes("### A bert-base-based and t-sne-based pipeline") == [
         (
@@ -754,8 +774,13 @@ def test_round2_review_regressions_scripts_headline_numbers_prefixes_and_schema(
         "schema_version: 1\n? [a, b]\n: bad\nprose: []\ntikz: []\n",
         encoding="utf-8",
     )
-    faults_unhashable = [f.message for _, f in project_file.faults(tmp_path.resolve())]
-    assert any("unhashable YAML key" in m for m in faults_unhashable)
+    # Empty schema_version-only registry is rejected by BINDER-BOUND-007
+    (rules_dir / "spelling_allowlist.yaml").write_text(
+        "schema_version: 1\n",
+        encoding="utf-8",
+    )
+    faults_empty = [f.message for _, f in project_file.faults(tmp_path.resolve())]
+    assert any("Missing required top-level key(s)" in m for m in faults_empty)
 
     # Importing the full topic registry parses zero rule YAML files at import time
     import subprocess

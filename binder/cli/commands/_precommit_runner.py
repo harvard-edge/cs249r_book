@@ -417,6 +417,9 @@ SCOPE_SPECS: dict[tuple[str, str], ScopeSpec] = dict(
         _spec("pdf", "verify", Locality.SPECIALIZED_HOOK, "none"),
         _spec("pdf", "numbering", Locality.SPECIALIZED_HOOK, "none"),
         _spec("pdf", "table-spacing", Locality.SPECIALIZED_HOOK, "none"),
+        # Note: opt-in default=False audit checks (e.g. spelling:prose, spelling:tikz)
+        # are excluded from pre-commit; their rule YAML schemas are enforced at
+        # pre-commit by book-check-cli-contract (BINDER-BOUND-007).
 
         # ---- checks from binder/topics ----
         *(
