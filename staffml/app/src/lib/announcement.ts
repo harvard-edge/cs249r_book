@@ -1,17 +1,16 @@
 /**
  * Content of the strip under the navbar on StaffML.
  *
- * The Quarto sites each write a one-line context bar in their
- * config/announcement.yml: which part of the family this is on the left, its
- * sibling sites as plain links on the right (shared/styles/_context-bar.scss).
- * StaffML is Next.js rather than Quarto, so the same markup lives here and the
- * same rules are restated in src/app/globals.css. AnnouncementBar.tsx wraps it
- * in the element Quarto emits (#quarto-announcement).
+ * The same one-line context bar as the Quarto sites: which part of the family
+ * this is on the left, its sibling sites as plain links on the right.
+ * AnnouncementBar.tsx wraps it in the element Quarto emits
+ * (#quarto-announcement); the rules are src/app/context-bar.css.
  *
- * The sibling list follows the navbar's Prepare menu.
+ * GENERATED LINE: the markup in `lines` below is written by
+ * shared/scripts/build_context_bar.py from shared/config/context-bar.yml.
+ * Change the name, description, or sibling list there and run the script.
  */
 
-const BASE = "https://mlsysbook.ai";
 export interface AnnouncementConfig {
   /** Bootstrap Icons class suffix, e.g. "megaphone" → "bi-megaphone". Omit for no icon. */
   icon?: string;
@@ -32,6 +31,6 @@ export const ANNOUNCEMENT: AnnouncementConfig = {
   dismissable: false,
   type: "primary",
   lines: [
-    `<span class="mls-ctx"><span class="mls-ctx-here"><span class="mls-ctx-group">Prepare</span> <strong>StaffML</strong> <span class="mls-ctx-blurb">ML systems interview practice, with worked problems</span></span><span class="mls-ctx-next" role="navigation" aria-label="Prepare"><a class="mls-ctx-pill" href="${BASE}/taxonomy/">Taxonomy</a><a class="mls-ctx-pill is-current" aria-current="true" href="${BASE}/staffml/">StaffML</a></span></span>`,
+    `<span class="mls-ctx"><span class="mls-ctx-here"><span class="mls-ctx-group">Prepare</span> <strong>StaffML</strong> <span class="mls-ctx-blurb">ML systems interview practice, with worked problems</span></span><span class="mls-ctx-next" role="navigation" aria-label="Prepare"><a class="mls-ctx-link no-external" href="https://mlsysbook.ai/taxonomy/">Taxonomy</a><a class="mls-ctx-link is-current no-external" aria-current="true" href="https://mlsysbook.ai/staffml/">StaffML</a></span></span>`,
   ],
 };
