@@ -43,12 +43,12 @@ ImageNetTop5RoundedScores = _st.OutputShapingScenario(
 
 
 ReferenceJobAttackSurface = _st.DataParallelAttackSurfaceScenario(
-    name="175B pretraining on the 1,024-GPU reference cluster with 64 data-parallel replicas",
+    name="175B pretraining on the 1,024-GPU reference cluster with 16 data-parallel replicas",
     description="FP16 gradients exchanged each step, the 14-byte-per-parameter checkpoint, and a "
-    "gather of every replica's gradient for a robust aggregate.",
+    "gather of every replica's gradient for a robust aggregate on a memory-feasible 64-GPU (TP8 x PP8) replica.",
     workload=DenseLLMPretrainingReference.workload,
     fleet=DenseLLMPretrainingReference.system,
-    dp_degree=64,  # scenario assumption: two 8-GPU nodes of tensor parallelism per replica
+    dp_degree=16,  # scenario assumption: eight 8-GPU nodes (TP=8 x PP=8 = 64 GPUs) per replica, matching Archetype A
     gradient_bytes_per_param=(
         _ReferenceStats.MixedPrecisionAdam.TrainingStateBytesPerParameter
         - _ReferenceStats.StorageTrainingCorpus.CheckpointBytesPerParameter

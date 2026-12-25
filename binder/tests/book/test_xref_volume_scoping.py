@@ -209,3 +209,42 @@ def test_title_survives_a_computed_value_in_the_caption(tmp_path):
     chapter.write_text('::: {#fig-power fig-cap="**The Power Path**: Draws `{python} Rack.power_str` at peak."}\n:::\n')
     _, titles = rcr.build_qmd_mapping([(tmp_path / "vol1", tmp_path)])
     assert titles["fig-power"] == "The Power Path"
+
+
+def test_cross_part_principle_anchor_rewrites_href_and_global_number(monkeypatch, tmp_path):
+    """Lua website-mode `#pri-X` links with stale local numbers must rewrite to target page + global number."""
+    books = tmp_path / "books"
+    (books / "vol1").mkdir(parents=True)
+    parts = books / "vol2" / "parts"
+    parts.mkdir(parents=True)
+    (parts / "fleet_principles.qmd").write_text(
+        "::: {#pri-p1 .callout-principle}\n:::\n"
+        "::: {#pri-p2 .callout-principle}\n:::\n"
+        "::: {#pri-p3 .callout-principle}\n:::\n"
+        "::: {#pri-p4 .callout-principle}\n:::\n"
+        "::: {#pri-alpha-beta-model .callout-principle}\n:::\n",
+        encoding="utf-8",
+    )
+    (parts / "distributed_ml_principles.qmd").write_text(
+        "::: {#pri-fleet-law .callout-principle}\n:::\n"
+        "::: {#pri-allreduce .callout-principle}\n:::\n",
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(books)
+    monkeypatch.setattr(rcr, "_MAPPING_CACHE", {})
+    monkeypatch.setattr(rcr, "_PRINCIPLE_CACHE", {})
+    rcr.set_active_volume("vol2")
+    try:
+        build_dir = books / "_build" / "html-vol2"
+        page = build_dir / "vol2" / "parts" / "distributed_ml_principles.html"
+        raw = (
+            '<p>Cross-part: (principle <a href="#pri-alpha-beta-model">3</a>). '
+            'Same-part stale num: (principle <a href="#pri-fleet-law">1</a>).</p>'
+        )
+        out, fixed, unmapped = rcr.resolve_cross_references(raw, page, build_dir)
+        assert unmapped == []
+        assert fixed == 2
+        assert '<a href="fleet_principles.html#pri-alpha-beta-model">5</a>' in out
+        assert '<a href="#pri-fleet-law">6</a>' in out
+    finally:
+        rcr.set_active_volume(None)
