@@ -4411,6 +4411,8 @@ GDS benefits depend on the bottleneck, request sizes, alignment, concurrency, an
 
 :::
 
+At the target image rate, suppose the buffered path leaves preprocessing short of CPU time by less than the roughly `{python} GDSLatency.gds_freed_cpu_cores_str` cores that GDS frees. If storage, PCIe, and GPU compute can sustain that rate, the freed cores cover the shortfall and batch throughput rises to the target. If the GPU already consumes batches as fast as it can compute, the same savings leave batch throughput unchanged.
+
 GDS has practical limitations. Not all NVMe controllers support peer-to-peer PCIe transfers, and the data must already be in a format that the GPU can consume directly (raw pixel values, token IDs, or formats handled by GPU decoders, rather than arbitrary compressed JPEG or gzip streams). In practice, many pipelines use a hybrid approach: CPU-side decoding for compressed formats followed by a normal pinned-memory GPU transfer, while GDS is reserved for direct reads of GPU-consumable data from supported local or remote storage.
 
 GDS is part of a broader trend of removing CPU payload copies from the critical data path wherever possible. RDMA allows network payloads to move without CPU copying, while GDS provides the same bypass for storage payloads. Together, RDMA and GDS let data flow from remote storage (such as NVMe over Fabrics, or NVMe-oF)\index{NVMe-oF!remote fabric data path}, through the network fabric, and into GPU memory without a host-memory bounce copy. The CPU still submits and coordinates the operation, while more of its capacity remains available for data augmentation, pipeline orchestration, and error handling.
@@ -6092,7 +6094,11 @@ How often a hop misses DRAM depends on how much of the index fits there. A `{pyt
 
 :::
 
-Graph-based retrieval therefore spends storage budget on index levels that keep random traversal inside the serving latency service-level objective. When retrieval feeds a language model, the two stages need separate queues and batch sizes because they saturate different hardware, and each additional retrieved passage lengthens the prompt that the model must process before it generates its first token. A disk-backed graph is economical only if the extra SSD accesses do not erase the quality gain from searching a larger corpus. The same hierarchy now supports bulk model loading, request-scoped KV state, and retrieval, each with a distinct service-rate contract. Every design so far also assumes today's six tiers, and the boundaries between those tiers are themselves moving.
+Graph-based retrieval therefore spends storage budget on index levels that keep random traversal inside the serving latency service-level objective. When retrieval feeds a language model, the two stages need separate queues and batch sizes because they saturate different hardware, and each additional retrieved passage lengthens the prompt that the model must process before it generates its first token. A disk-backed graph is economical only if the extra SSD accesses do not erase the quality gain from searching a larger corpus.
+
+Suppose a fleet must bring a new replica online within the `{python} InferenceColdStart.t_striped_str` it takes to load the weights from striped NVMe. Reading them from object storage takes `{python} InferenceColdStart.t_object_str`, so weight loading alone misses the deadline. On a replica with weights already in HBM, a request with less than `{python} VectorIndexFootprint.hops_storage_time_word_str` left for retrieval misses its latency target if the traversal above incurs all ten dependent SSD reads.
+
+The same hierarchy now supports bulk model loading, request-scoped KV state, and retrieval, each with a distinct service-rate contract. Every design so far also assumes today's six tiers, and the boundaries between those tiers are themselves moving.
 
 ```{python}
 #| echo: false
