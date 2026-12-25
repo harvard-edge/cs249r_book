@@ -4,26 +4,31 @@ name: '💬 SocratiQ · 👁️ Preview (Dev)'
 # SocratiQ — Dev Preview Deploy
 # =============================================================================
 #
-# Deploys the reader to all four volumes of the dev site. Live releases must
-# match this preview byte for byte.
+# Validates and packages the SocratiQ reader component and deploys it to all
+# four volumes of the dev preview mirror. Live releases must match this dev
+# preview byte-for-byte.
 #
 # Flow:
-#   1. VALIDATE — socratiq-validate-dev.yml
-#   2. PACKAGE  — socratiq-build-component.yml
-#   3. CHECK    — stop if dev has newer reader files
-#   4. DEPLOY   — replace the reader files in each volume, then check them online
+#   1. BUILD   — socratiq-build-component.yml validates and packages the reader
+#   2. CURRENT — Stop if dev already has newer reader files (release_guard.sh)
+#   3. PREVIEW — Stage reader files into all four volumes via SSH, push, verify
 #
 # Triggers:
-#   - push: dev branch, the shipped reader files or the scripts that deploy them
-#   - workflow_dispatch: manual, from dev
+#   - push: dev branch, shipped reader bundles or SocratiQ deploy scripts/workflows
+#   - workflow_dispatch: manual from dev
 #
-# Deploys to: harvard-edge.github.io/cs249r_book_dev/ (reader files only)
-# Secrets:    SSH_DEPLOY_KEY
-# Vars:       DEV_REPO_URL
+# Writes to:
+#   - Dev preview mirror repository via SSH (reader files in vol1..vol4 only)
+#
+# Requires:
+#   - Secrets: SSH_DEPLOY_KEY
+#   - Vars: DEV_REPO_URL
+#   - Container: ubuntu-24.04 (plus reusable socratiq-build-component.yml)
 #
 # Related:
-#   - socratiq-publish-live.yml — production release
-#
+#   - socratiq-build-component.yml — Reusable validation and component packager
+#   - socratiq-publish-live.yml    — Production release (verifies against preview)
+#   - socratiq/scripts/deploy_component.py — Stages and verifies reader files
 # =============================================================================
 
 on:
@@ -42,11 +47,17 @@ permissions:
   actions: read
 
 jobs:
+  # ===========================================================================
+  # Stage 1: BUILD — Validate and package SocratiQ browser component
+  # ===========================================================================
   build:
     name: '🔨 Validate & Package'
     if: github.ref == 'refs/heads/dev'
     uses: ./.github/workflows/socratiq-build-component.yml
 
+  # ===========================================================================
+  # Stage 2: CURRENT — Stop early if dev has newer reader files
+  # ===========================================================================
   # GitHub keeps one waiting deployment. An outdated run must stop before it
   # joins the queue, or it would push a newer preview out of that place.
   current:
@@ -65,6 +76,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: bash socratiq/scripts/release_guard.sh dev books/shared/assets/scripts/socratiq
 
+  # ===========================================================================
+  # Stage 3: PREVIEW — Stage reader into dev mirror volumes via SSH and verify
+  # ===========================================================================
   preview:
     name: '👁️ Deploy Reader (Dev)'
     needs: current

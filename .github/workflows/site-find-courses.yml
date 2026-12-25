@@ -1,26 +1,35 @@
 name: '🌐 Landing Site · 🤖 Course Finder Agent'
 
 # =============================================================================
-# Once a week, propose new courses that use the book in one pull request
+# Landing Site — Weekly Course Finder Agent
 # =============================================================================
 #
-# Courses come from the web, the "Add your course" forms, and GitHub.
+# Searches the web (via Claude), "Add your course" forms, and GitHub once a
+# week for courses adopting the book, then updates an unconfirmed-leads issue
+# and opens a draft PR on dev adding verified courses to site/community/adopters.yml.
+# Split into separate jobs so only the read-only search job sees ANTHROPIC_API_KEY.
 #
-# The agent is Claude: it decides what to search for, opens pages, and reports
-# what it found. site/scripts/course_search.py starts it, checks each page it
-# reports, and adds the courses that hold up to site/community/adopters.yml.
-# A draft pull request into dev then waits for a person. Nothing is merged or
-# published here, and no pull request is opened when nothing new is found.
+# Flow:
+#   1. SEARCH   — Read-only web/GitHub search (skipped if prior PR is still open)
+#   2. REMEMBER — Update the tracking issue with unconfirmed course leads
+#   3. PROPOSE  — Open a draft PR against dev when new courses are verified
 #
-# The search reads pages written by strangers, so the work is split in two:
-#   search   has the API key and can only read the repository
-#   propose  can open the pull request and never sees the key
+# Triggers:
+#   - schedule: Mondays at 06:17 UTC (cron '17 6 * * 1')
+#   - workflow_dispatch: manual with optional report_only boolean
 #
-# While an earlier pull request from this workflow is open, the search is
-# skipped, so they do not pile up and no money is spent.
+# Writes to:
+#   - Artifact: new-courses (intermediate output between jobs)
+#   - GitHub Issue ("Courses that might use the book") and draft PR on dev
 #
-# Secrets: ANTHROPIC_API_KEY (the search is skipped without it), GITHUB_TOKEN,
-#          DISCOVERY_TOKEN (searching code on GitHub)
+# Requires:
+#   - Secrets: ANTHROPIC_API_KEY, DISCOVERY_TOKEN, GITHUB_TOKEN
+#   - Vars: PYTHON_VERSION
+#   - Container: ubuntu-latest
+#
+# Related:
+#   - site/scripts/course_search.py  — Claude search + page verification script
+#   - site/scripts/build_adopters.py — Collects courses from forms and GitHub
 # =============================================================================
 
 on:
@@ -45,6 +54,9 @@ env:
   LEADS_TITLE: Courses that might use the book
 
 jobs:
+  # ===========================================================================
+  # Stage 1: SEARCH — Read-only web, form, and GitHub search for adopters
+  # ===========================================================================
   search:
     name: '🤖 Search the web'
     if: ${{ !github.event.repository.fork }}
@@ -146,6 +158,9 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 
+  # ===========================================================================
+  # Stage 2: REMEMBER — Update tracking issue with unconfirmed course leads
+  # ===========================================================================
   remember:
     name: '📝 Keep the list of unconfirmed courses'
     needs: search
@@ -177,6 +192,9 @@ jobs:
             gh issue create --title "$LEADS_TITLE" --body-file "$leads"
           fi
 
+  # ===========================================================================
+  # Stage 3: PROPOSE — Open draft PR on dev with verified adopter entries
+  # ===========================================================================
   propose:
     name: '📬 Open a draft pull request'
     needs: search
