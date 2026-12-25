@@ -31,13 +31,17 @@ import yaml
 ROOT = Path(__file__).resolve().parents[2]
 CONFIG_PATH = "shared/config/context-bar.yml"
 MARKER = '<span class="mls-ctx">'
-# In a .ts target the bar is one whole line: indentation, a backtick, the
-# markup, a backtick, a comma. Nothing else may share the line.
-TS_LINE = re.compile(r'^(?P<lead>[ \t]*)`<span class="mls-ctx">(?:[^`\\\n]|\\.)*`,[ \t]*$', re.M)
+# In a .ts target the bar is the only entry of a `lines: [ ... ]` array, on its
+# own line: indentation, a backtick, the markup, a backtick, a comma. A second
+# entry would render as a second line of the bar, so it does not match.
+TS_LINE = re.compile(
+    r'^(?P<open>[ \t]*lines:[ \t]*\[[ \t]*\n)(?P<lead>[ \t]*)`<span class="mls-ctx">(?:[^`\\\n]|\\.)*`,[ \t]*\n(?P<close>[ \t]*\],?[ \t]*)$',
+    re.M,
+)
 PATH_OK = re.compile(r"^/[a-z0-9][a-z0-9/_-]*/$")
 # Tracked file types that could carry a hand-written bar.
 SCAN_SUFFIXES = (".yml", ".yaml", ".ts", ".tsx", ".js", ".jsx", ".qmd", ".html", ".md")
-BASE_OK = re.compile(r"https://[a-z0-9.-]+")
+BASE_OK = re.compile(r"https://[a-z0-9]+(?:-[a-z0-9]+)*(?:\.[a-z0-9]+(?:-[a-z0-9]+)*)+")
 # First line of every generated announcement file; an existing file without it
 # is not ours to overwrite.
 GENERATED = "CONTEXT BAR: the one line under the navbar. GENERATED, do not edit."
@@ -85,7 +89,14 @@ def links_by_key(config: dict) -> dict:
                 raise ConfigError(f'groups.{name}: key "{key}" is used twice')
             if not PATH_OK.fullmatch(item["path"]):
                 raise ConfigError(f'groups.{name}.{key}: path "{item["path"]}" must look like /name/')
+            text(item["text"], f"groups.{name}.{key}.text")
+            if not isinstance(item.get("unreleased", False), bool):
+                raise ConfigError(f"groups.{name}.{key}: unreleased must be true or false")
             found[key] = item
+        # Every link after the first draws a dot in front of itself. If the
+        # first were unreleased and hidden, the row would start with a dot.
+        if group["links"][0].get("unreleased", False):
+            raise ConfigError(f"groups.{name}: the first link must be a released site")
     return found
 
 
@@ -133,17 +144,24 @@ def bar(site: dict, config: dict) -> str:
 def render_ts(current: str, markup: str, where: str) -> str:
     if current.count(MARKER) != 1 or len(TS_LINE.findall(current)) != 1:
         raise ConfigError(
-            f"{where}: expected exactly one line of the form `{MARKER}...`, "
-            f"found {current.count(MARKER)} bar(s) and {len(TS_LINE.findall(current))} such line(s)"
+            f"{where}: expected `lines: [` holding exactly one line of the form `{MARKER}...`, and nothing else; "
+            f"found {current.count(MARKER)} bar(s) and {len(TS_LINE.findall(current))} such array(s)"
         )
     # Inside a template literal a backslash, a backtick, and ${ are syntax.
     literal = markup.replace("\\", "\\\\").replace("`", "\\`").replace("${", "\\${")
-    return TS_LINE.sub(lambda m: f'{m.group("lead")}`{literal}`,', current)
+    return TS_LINE.sub(lambda m: f'{m.group("open")}{m.group("lead")}`{literal}`,\n{m.group("close")}', current)
 
 
 def render_companions(current: str, config: dict, where: str) -> str:
     links = links_by_key(config)
-    data = json.loads(current)
+    def no_repeats(pairs: list) -> dict:
+        keys = [key for key, _ in pairs]
+        repeats = sorted({key for key in keys if keys.count(key) > 1})
+        if repeats:
+            raise ConfigError(f'{where}: key written twice: {", ".join(repeats)}')
+        return dict(pairs)
+
+    data = json.loads(current, object_pairs_hook=no_repeats)
     for volume, entries in data.items():
         if volume.startswith("_"):
             continue
@@ -161,8 +179,14 @@ def target(name: object) -> Path:
     if not isinstance(name, str) or not name or name != Path(name).as_posix() or Path(name).is_absolute() or ".." in Path(name).parts:
         raise ConfigError(f"{name!r}: targets are plain paths relative to the repository root")
     path = ROOT / name
-    if path.is_symlink() or not path.resolve().is_relative_to(ROOT):
-        raise ConfigError(f"{name}: must be a regular file inside the repository")
+    # No symlink anywhere along the way, so two names can never be one file.
+    step = ROOT
+    for part in Path(name).parts:
+        step = step / part
+        if step.is_symlink():
+            raise ConfigError(f"{name}: {step.relative_to(ROOT)} is a symlink; targets must be regular files")
+    if path.exists() and not path.is_file():
+        raise ConfigError(f"{name}: is not a regular file")
     return path
 
 
@@ -171,7 +195,8 @@ def tracked_files_with_a_bar() -> set[str]:
     found = set()
     for name in listed:
         path = ROOT / name
-        if not name.endswith(SCAN_SUFFIXES) or not path.is_file():
+        # A tracked file deleted in the working tree is simply absent.
+        if not name.endswith(SCAN_SUFFIXES) or path.is_symlink() or not path.exists():
             continue
         try:
             if MARKER in path.read_text(encoding="utf-8", errors="ignore"):
@@ -197,7 +222,7 @@ def plan(config: dict) -> dict[str, str]:
         markup = bar(site, config)
         if name.endswith(".yml"):
             # Whole-file targets: refuse to replace a file this script did not write.
-            if path.is_file() and GENERATED not in path.read_text(encoding="utf-8"):
+            if path.is_file() and not path.read_text(encoding="utf-8").startswith(YML_TEMPLATE.split("{markup}")[0].format(generated=GENERATED)):
                 raise ConfigError(f"{name}: exists but is not a generated context bar file; not overwriting it")
             wanted[name] = YML_TEMPLATE.format(generated=GENERATED, markup=markup)
         elif name.endswith(".ts"):

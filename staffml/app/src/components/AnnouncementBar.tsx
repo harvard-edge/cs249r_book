@@ -31,10 +31,8 @@ const SS_KEY_PREFIX = "quarto-announcement-dismissed-";
 export default function AnnouncementBar() {
   const { icon, dismissable: configDismissable, type, lines } = ANNOUNCEMENT;
 
-  // Dismiss is gated on the live-deploy flag: on the dev-preview deploy
-  // (harvard-edge.github.io/cs249r_book_dev) the bar is intentionally
-  // persistent so every pageview sees the ecosystem pitch; the live site
-  // respects the author's `dismissable: true` config and offers the ×.
+  // A close button needs both: `dismissable: true` in announcement.ts (the
+  // context bar sets false) and the live deploy, never the dev preview.
   const dismissable = configDismissable && IS_LIVE_DEPLOY;
 
   // Quarto joins multi-line content with <br> inside a single <p>.
