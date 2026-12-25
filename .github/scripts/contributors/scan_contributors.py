@@ -1,17 +1,32 @@
 #!/usr/bin/env python3
-"""
-Scan git history to identify contributors per project.
+"""Scan git history to identify contributors per project.
 
-This script analyzes git commits to:
-1. Find unique contributors per project folder
-2. Categorize contribution types based on commit messages and files changed
-3. Map git emails to GitHub usernames where possible
-4. Filter out bots and AI tools
-5. Output data for .all-contributorsrc files
+Purpose:
+    Analyze git commits per project folder, classify contribution types from
+    commit messages and changed files, map git emails to GitHub logins where
+    known, filter bots/AI tools, and emit or update per-project
+    ``.all-contributorsrc`` data.
+
+Called by:
+    - Manual maintainer run (per-project contributor discovery/backfill)
+
+Inputs / Env:
+    - ``--project`` (optional): ``book`` | ``kits`` | ``labs`` | ``tinytorch`` |
+      ``staffml``
+    - ``--output`` (optional): ``json`` | ``table`` | ``rc`` (default ``table``)
+    - ``--min-commits`` (optional): minimum commit threshold (default ``1``)
+    - ``--update``: write new contributors into ``<project>/.all-contributorsrc``
+    - ``--dry-run``: preview additions without writing
+
+Outputs / Exit codes:
+    - Prints table/JSON/rc report to stdout, or updates ``.all-contributorsrc``
+      when ``--update`` is passed without ``--dry-run``
+    - 0: Completed cleanly
+    - Non-zero: Invalid CLI arguments or git failure
 
 Usage:
     python scan_contributors.py [--project PROJECT] [--output json|table|rc]
-    
+
 Examples:
     python scan_contributors.py                      # Scan all projects
     python scan_contributors.py --project tinytorch  # Scan only tinytorch

@@ -1,4 +1,5 @@
 ---
+notation-local: [\BatchArrivalRate, \BatchFillArrivalCount, \InterarrivalVariationCoefficient, \LatencyBoundedBatchSize, \MinimumStableBatchSize, \QueueServerCount, \QueueSystemCapacity, \RealizedArrivalCount, \RequestResponseTime, \ResponseTimeStandardDeviation, \ServiceTimeVariationCoefficient, \SubsequentArrivalTime, \TargetServingUtilization, \TargetUtilizationBatchSize, \TriggeredWindowArrivalCount]
 format:
   html:
     number-sections: false
@@ -18,7 +19,7 @@ This appendix is a quantitative reference for serving systems. Use the queuing s
 
 ## Serving Performance Analysis {#sec-appdx-appendix-inference-serving}
 
-When a GPT-3 serving replica accepts a sustained load of 100 queries per second, an aggressive batch size can saturate high-bandwidth memory with key-value states while a conservative batch size causes the arrival queue to grow without bound. Serving performance analysis therefore has two coupled layers. The queue determines how requests wait, batch, and shed under stochastic arrivals; the key-value cache determines how much live state the accelerator can hold while meeting the latency budget. Because a replica must both keep its arrival queue stable and hold the key-value cache of every actively executing request in device memory, sizing it requires solving the queuing delay curve and then bounding the number of concurrently executing requests against cache capacity.
+When a serving replica accepts a sustained load of 100 queries per second, too small a batch size leaves fixed per-batch overhead unamortized so the arrival queue grows without bound, while too large a batch size inflates batch-formation delay and, for autoregressive models, can exhaust high-bandwidth memory with key-value states. Serving performance analysis therefore has two coupled layers. The queue determines how requests wait, batch, and shed under stochastic arrivals; the key-value cache determines how much live state the accelerator can hold while meeting the latency budget. Because a replica must both keep its arrival queue stable and hold the key-value cache of every actively executing request in device memory, sizing it requires solving the queuing delay curve and then bounding the number of concurrently executing requests against cache capacity.
 
 ### Queuing theory for batched inference {#sec-appdx-inference-scale-queuing-theory-batched-inference-bbf0}
 
@@ -45,7 +46,7 @@ For a batched inference system with batch size $\BatchSize$, service time become
 
 $$\BatchServiceTime(\BatchSize) = \BatchFixedOverheadTime+ \MarginalRequestServiceTime\cdot \BatchSize$$ {#eq-service-time-batch}
 
-where $\BatchFixedOverheadTime$ represents fixed service overhead (kernel launch, weight loading from high-bandwidth memory (HBM)) and $\MarginalRequestServiceTime$ represents marginal per-request computation time. This linear model captures the first-order behavior observed in production systems, though actual service times may grow faster than linearly when memory bandwidth saturates at large batch sizes.
+where $\BatchFixedOverheadTime$ represents fixed service overhead (kernel launch, weight loading from high-bandwidth memory (HBM)) and $\MarginalRequestServiceTime$ represents marginal per-request computation time. This linear model captures the first-order behavior observed in production systems, though actual service times depart from this line once compute saturates or KV-cache and memory-hierarchy contention grow at large batch sizes.
 
 The **effective service rate**\index{Effective service rate} for batched processing divides the batch size by the batch execution time. That ratio determines the maximum sustained request throughput at a given batch size:
 
@@ -98,15 +99,19 @@ For a high-traffic regime in which batches of size $\BatchSize$ reliably fill be
 
 $$\mathbb{E}[\RequestResponseTime(\BatchSize)] = \QueueWaitTime(\BatchSize) + \frac{\BatchSize-1}{2\ArrivalRate} + \BatchServiceTime(\BatchSize)$$
 
-For a tractable waiting-time estimate, use an M/G/1 surrogate that treats batches as Poisson "super-requests." If the request arrival rate is $\ArrivalRate$ and the average batch size is $\BatchSize$, this surrogate uses batch arrival rate $\BatchArrivalRate=\ArrivalRate/\BatchSize$. That Poisson-batch approximation is not the exact process produced by grouping Poisson request arrivals, because fixed-size grouping yields Erlang inter-batch times; finite $\QueueSystemCapacity$ or $\QueueServerCount>1$ requires a bulk-service model or simulation. Within the explicit surrogate, the Pollaczek-Khinchine formula gives:
+For a tractable waiting-time estimate, use an M/G/1 surrogate that treats batches as Poisson "super-requests." If the request arrival rate is $\ArrivalRate$ and the average batch size is $\BatchSize$, this surrogate uses batch arrival rate $\BatchArrivalRate=\ArrivalRate/\BatchSize$. That Poisson-batch approximation is not the exact process produced by grouping Poisson request arrivals, because fixed-size grouping yields Erlang-$\BatchSize$ inter-batch times with squared coefficient of variation $\InterarrivalVariationCoefficient^2 = 1/\BatchSize \ll 1$ rather than $\InterarrivalVariationCoefficient^2 = 1$; finite $\QueueSystemCapacity$ or $\QueueServerCount>1$ likewise requires a bulk-service model or simulation. Under Kingman's G/G/1 approximation (connecting to the variability factor in @sec-fleet-orchestration), expected queuing wait scales with the sum of arrival and service squared coefficients of variation:
+
+$$\QueueWaitTime \approx \frac{\ServingUtilization}{1 - \ServingUtilization} \cdot \frac{\InterarrivalVariationCoefficient^2 + \ServiceTimeVariationCoefficient^2}{2} \cdot \mathbb{E}[\BatchServiceTime]$$
+
+where $\ServingUtilization = \BatchArrivalRate\cdot \mathbb{E}[\BatchServiceTime] = \ArrivalRate \cdot \mathbb{E}[\BatchServiceTime]/\BatchSize$ is the server utilization and $\ServiceTimeVariationCoefficient$ is the coefficient of variation of batch service time. Setting $\InterarrivalVariationCoefficient^2 = 1$ (the Poisson-super-request surrogate) recovers the Pollaczek-Khinchine formula:
 
 $$\QueueWaitTime = \frac{\BatchArrivalRate\cdot \mathbb{E}[\BatchServiceTime^2]}{2(1 - \ServingUtilization)}$$
 
-where $\ServingUtilization = \BatchArrivalRate\cdot \mathbb{E}[\BatchServiceTime] = \ArrivalRate \cdot \mathbb{E}[\BatchServiceTime]/\BatchSize$ is the server utilization. The second moment $\mathbb{E}[\BatchServiceTime^2]$ captures service time variability.
-
-For the linear service time model with deterministic service in this surrogate, the second moment simplifies to $\BatchServiceTime(\BatchSize)^2$. Substituting that deterministic service time into the Pollaczek-Khinchine relation gives the explicit waiting-time curve:
+where the second moment $\mathbb{E}[\BatchServiceTime^2]$ captures service time variability. For deterministic service ($\ServiceTimeVariationCoefficient = 0$), $\mathbb{E}[\BatchServiceTime^2] = \BatchServiceTime(\BatchSize)^2$, giving the explicit M/D/1 super-request surrogate:
 
 $$\QueueWaitTime(\BatchSize) = \frac{\ArrivalRate \cdot \BatchServiceTime(\BatchSize)^2}{2\BatchSize(1 - \ArrivalRate \cdot \BatchServiceTime(\BatchSize)/\BatchSize)}$$
+
+Because grouping $\BatchSize$ Poisson arrivals cuts arrival variance by $\InterarrivalVariationCoefficient^2 = 1/\BatchSize$, this M/D/1 super-request formula is a **strongly conservative upper bound** on true Erlang-$\BatchSize$/D/1 waiting time under smooth Poisson arrivals and deterministic service—overstating exact Erlang-$\BatchSize$/D/1 queue wait by more than an order of magnitude at moderate batch sizes, as the worked example below quantifies. Conversely, bursty arrivals ($\InterarrivalVariationCoefficient^2 > 1/\BatchSize$) or variable batch execution times ($\ServiceTimeVariationCoefficient^2 > 0$) push actual wait back toward or above the M/D/1 curve.
 
 For production sizing, teams often first enforce a utilization headroom target rather than solving the full latency minimization problem. With $\BatchServiceTime(\BatchSize)=\BatchFixedOverheadTime+\MarginalRequestServiceTime \BatchSize$, the constraint $\ServingUtilization=\ArrivalRate \BatchServiceTime(\BatchSize)/\BatchSize\leq \TargetServingUtilization$ yields the target-utilization batch bound (@eq-optimal-batch-approx):
 
@@ -126,78 +131,145 @@ This utilization-constrained sizing explains why large language models (LLMs) (h
 
 :::
 
-#### GPT-3 serving at 100 QPS {#sec-appdx-inference-scale-worked-example-gpt3-serving-100-qps-edcf}
+#### Batched single-pass serving at 100 QPS {#sec-appdx-inference-scale-worked-example-gpt3-serving-100-qps-edcf}
 
 ```{python}
 #| echo: false
 #| label: gpt3-scenario
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ GPT-3 PARAMETERS
+# │ GPT-3 PREFILL VS. WEIGHT-STREAMING PHYSICS CONTRAST
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: @sec-appdx-inference-scale-worked-example-gpt3-serving-100-qps-edcf
 # │
-# │ Goal: Provide GPT-3 parameter count for the worked example.
-# │ Show: "175"B parameters.
-# │ How: pulling Models.Language.GPT3.parameters from mlsysim.core.units.
-# │
+# │ Goal: Contrast compute-bound GPT-3 prefill (2PS FLOPs) against weight-
+# │       streaming decode on an 8x A100 node so readers see why T_fixed >> t_req
+# │       belongs to memory-bandwidth-amortized workloads, not long-prompt prefill.
+# │ Show: GPT-3 params, 2,048-token prefill time at 100% peak and 50% MFU, and
+# │       the ideal FP16 weight-streaming floor on 8x A100 GPUs.
+# │ How: Models.Language.GPT3, Hardware.Cloud.A100, Systems.Nodes.DGX_A100,
+# │      Literature.Chinchilla.DecodeConstant, Literature.Training.MfuHigh.
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim import Models
-from mlsysim.core.units import param, BILLION
-from mlsysim.fmt import fmt, fmt_int, fmt_params
+from mlsysim import Hardware, Literature, Models, Systems
+from mlsysim.core.units import BILLION, BYTES_FP16, GB, TB, TFLOP, flop, ms, param, second
+from mlsysim.fmt import check, fmt, fmt_int, fmt_memory, fmt_params, fmt_percent, fmt_time
 
-class Gpt3Scenario:
-    """GPT-3 parameter reference."""
+class Gpt3PrefillContrast:
+    """Contrast compute-bound GPT-3 prefill with weight-streaming decode on 8x A100."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    params = Models.Language.GPT3.parameters
+    gpt3 = Models.Language.GPT3
+    a100 = Hardware.Cloud.A100
+    n_gpus = Systems.Nodes.DGX_A100.accelerators_per_node
+    fwd_flops_per_param_tok = Literature.Chinchilla.DecodeConstant  # 2 FLOPs / param / token
+    mfu_ref = Literature.Training.MfuHigh  # 50% MFU reference
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    params = gpt3.parameters
     params_b = params.to(param).magnitude / BILLION
+    seq_len = gpt3.context_length
+    peak_node = n_gpus * a100.compute.peak_flops
+    hbm_bw_node = n_gpus * a100.memory.bandwidth
+    prefill_flops = fwd_flops_per_param_tok * params.to(param).magnitude * seq_len * flop
+    prefill_ideal = (prefill_flops / peak_node).to(ms)
+    prefill_50_mfu = (prefill_flops / (peak_node * mfu_ref)).to(ms)
+    weights_fp16 = (params.to(param).magnitude * BYTES_FP16).to(GB)
+    weights_stream_ideal = (weights_fp16 / hbm_bw_node).to(ms)
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    from mlsysim.fmt import fmt_int, check
-
     check(params_b == 175, "GPT-3 should have 175B parameters")
+    check(seq_len == 2048, "GPT-3 context length should be 2,048 tokens")
+    check(285 < prefill_ideal.magnitude < 290, "Ideal 2,048-token GPT-3 prefill on 8x A100 should be ~287 ms")
+    check(570 < prefill_50_mfu.magnitude < 580, "50% MFU 2,048-token GPT-3 prefill on 8x A100 should be ~574 ms")
+    check(20 < weights_stream_ideal.magnitude < 23, "Ideal FP16 weight stream on 8x A100 should be ~21.5 ms")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     gpt3_params_b_str = fmt_params(params, scale="B", precision=0, commas=False)
+    seq_len_str = fmt_int(seq_len, commas=True)
+    prefill_ideal_ms_str = fmt_time(prefill_ideal, ms, precision=1, commas=False)
+    prefill_50_mfu_ms_str = fmt_time(prefill_50_mfu, ms, precision=1, commas=False)
+    mfu_ref_pct_str = fmt_percent(mfu_ref, precision=0, commas=False, style="prose")
+    weights_fp16_gb_str = fmt_memory(weights_fp16, unit=GB, precision=0, commas=False)
+    weights_stream_ideal_ms_str = fmt_time(weights_stream_ideal, ms, precision=1, commas=False)
 ```
 
 ```{python}
 #| echo: false
 #| label: prefill-serving-scenario
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ PREFILL SERVING SCENARIO
+# │ BATCHED SINGLE-PASS SERVING SCENARIO (M/D/1 SURROGATE VS. EXACT E_B/D/1)
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: @sec-appdx-inference-scale-worked-example-gpt3-serving-100-qps-edcf,
 # │          @tbl-batch-size-comparison, the regime list, and the Little's Law check.
 # │
-# │ Goal: Define the scenario inputs once and derive every table cell from them.
-# │ Show: T_svc(B), throughput, utilization, E[W], accumulation delay, E[T].
-# │ How: Linear service model T_svc = T_fixed + t_req B; M/G/1 super-request
-# │      surrogate with deterministic service for E[W]; full-batch accumulation.
-# │
+# │ Goal: Define the memory-bandwidth-amortized single-pass scenario inputs once
+# │       and derive every table cell plus exact E_B/D/1 and Kingman comparisons.
+# │ Show: T_svc(B), throughput, utilization, M/D/1 surrogate W_q, accumulation
+# │       delay, E[T], and exact E_B/D/1 wait/optimum vs. M/D/1 bias.
+# │ How: Linear service model T_svc = T_fixed + t_req B; M/D/1 super-request
+# │      surrogate; Spitzer's identity for exact E_B/D/1 wait; Kingman c_a^2=1/B.
 # └─────────────────────────────────────────────────────────────────────────────
 import math
 from mlsysim import Systems
-from mlsysim.fmt import check, fmt, fmt_display_math, fmt_int, fmt_math, fmt_percent
+from mlsysim.fmt import check, fmt, fmt_display_math, fmt_int, fmt_math, fmt_multiple, fmt_percent, fmt_time
 
-def _prefill_row(B, lam, t_fixed_s, t_req_s):
-    """One row of the surrogate: service time, throughput, utilization, E[W], accumulation, E[T] (seconds)."""
+def _exact_eb_d_1_wait_s(B, lam, t_svc, max_n=250):
+    """Exact mean wait W_q (seconds) of an E_B/D/1 queue via Spitzer's identity."""
+    if lam * t_svc / B >= 1.0:
+        return math.inf
+    total = 0.0
+    for n in range(1, max_n + 1):
+        x = n * t_svc
+        mu = lam * x
+        k = n * B
+        log_pk = -mu + k * math.log(mu) - math.lgamma(k + 1)
+        if log_pk < -40:
+            if n > 5:
+                break
+            continue
+        p_j = math.exp(log_pk)
+        tail_k = p_j
+        tail_k1 = 0.0
+        j = k
+        while p_j > 1e-16:
+            j += 1
+            p_j *= mu / j
+            tail_k += p_j
+            tail_k1 += p_j
+        term = (x * tail_k - (k / lam) * tail_k1) / n
+        total += term
+        if term < 1e-13 and n > 5:
+            break
+    return total
+
+def _batched_row(B, lam, t_fixed_s, t_req_s):
+    """One row of the surrogate plus Kingman (c_a^2=1/B) and exact E_B/D/1 wait (seconds)."""
     t_svc = t_fixed_s + t_req_s * B
     rho = lam * t_svc / B
     wait = lam * t_svc**2 / (2 * B * (1 - rho)) if rho < 1 else math.inf
+    kingman = wait / B if rho < 1 else math.inf
+    exact = _exact_eb_d_1_wait_s(B, lam, t_svc)
     accum = (B - 1) / (2 * lam)
-    return {"B": B, "t_svc": t_svc, "thru": B / t_svc, "rho": rho, "wait": wait, "accum": accum, "total": wait + accum + t_svc}
+    return {
+        "B": B,
+        "t_svc": t_svc,
+        "thru": B / t_svc,
+        "rho": rho,
+        "wait": wait,
+        "kingman": kingman,
+        "exact": exact,
+        "accum": accum,
+        "total": wait + accum + t_svc,
+        "exact_total": exact + accum + t_svc,
+    }
 
 def _ms_cell(x_s, precision=None):
     return fmt_math("\\infty") if math.isinf(x_s) else fmt(x_s * 1e3, precision=precision, commas=False)
 
-class PrefillServing:
+class BatchedServing:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     lam = 100.0  # scenario assumption: request arrival rate (requests/s)
-    t_fixed_s = 0.050  # scenario assumption: fixed prefill-stage service overhead (s)
-    t_req_s = 0.0005  # scenario assumption: marginal prefill service time per request (s)
+    t_fixed_s = 0.050  # scenario assumption: fixed per-batch weight-streaming overhead (s)
+    t_req_s = 0.0005  # scenario assumption: marginal per-request service time (s)
     rho_target = 0.75  # scenario assumption: target utilization
     table_batches = (1, 4, 8, 16, 32)  # tabulated candidate batch sizes
     n_gpus = Systems.Nodes.DGX_A100.accelerators_per_node
@@ -210,18 +282,26 @@ class PrefillServing:
     b_last_unstable = b_first_stable - 1
     rows = {}
     for _B in table_batches:
-        rows[_B] = _prefill_row(_B, lam, t_fixed_s, t_req_s)
+        rows[_B] = _batched_row(_B, lam, t_fixed_s, t_req_s)
     b_best, _best_total = None, math.inf
+    b_exact_best, exact_best_total = None, math.inf
     for _B in range(b_first_stable, 257):
-        _t = _prefill_row(_B, lam, t_fixed_s, t_req_s)["total"]
-        if _t < _best_total:
-            b_best, _best_total = _B, _t
+        _r = _batched_row(_B, lam, t_fixed_s, t_req_s)
+        if _r["total"] < _best_total:
+            b_best, _best_total = _B, _r["total"]
+        if _r["exact_total"] < exact_best_total:
+            b_exact_best, exact_best_total = _B, _r["exact_total"]
     b_lo, b_hi, b_top = table_batches[2], table_batches[3], table_batches[4]
+    b8_exact_wait = rows[b_lo]["exact"]
+    b8_kingman_wait = rows[b_lo]["kingman"]
+    b8_bias_ratio = rows[b_lo]["wait"] / b8_exact_wait
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(b_target == b_lo, "Regime list names the target-utilization batch as the low end of the knee band")
     check(rows[b_target]["rho"] <= rho_target, "Target batch meets the utilization target")
-    check(b_lo < b_best < b_hi, "Mean-latency minimum must fall inside the tabulated knee band")
+    check(b_lo < b_best < b_hi, "M/D/1 surrogate mean-latency minimum must fall inside the tabulated knee band")
+    check(b_exact_best == 7, "Exact E_B/D/1 minimum mean latency shifts down to B=7")
+    check(b8_bias_ratio > 20, "M/D/1 surrogate overstates exact E_B/D/1 wait by >20x at B=8")
     check(rows[table_batches[1]]["rho"] >= 1 and table_batches[1] <= b_last_unstable, "B=4 row is unstable")
     check(b_last_unstable < b_stab_exact < b_first_stable, "The continuous threshold must lie between the stated integer batch sizes")
     check(abs(rows[b_hi]["total"] - rows[b_lo]["total"]) < 0.010, "B=16 mean latency is within a few ms of B=8")
@@ -240,6 +320,11 @@ class PrefillServing:
     b_first_stable_str = fmt_int(b_first_stable)
     b_last_unstable_str = fmt_int(b_last_unstable)
     b_best_str = fmt_int(b_best)
+    b_exact_best_str = fmt_int(b_exact_best)
+    exact_best_total_ms_str = fmt_time(exact_best_total * second, ms, precision=1, commas=False)
+    b8_exact_wait_ms_str = fmt_time(b8_exact_wait * second, ms, precision=1, commas=False)
+    b8_kingman_wait_ms_str = fmt_time(b8_kingman_wait * second, ms, precision=1, commas=False)
+    b8_bias_mult_str = fmt_multiple(b8_bias_ratio, precision=1, commas=False)
     b_lo_str = fmt_int(b_lo)
     b_hi_str = fmt_int(b_hi)
     b_top_str = fmt_int(b_top)
@@ -265,59 +350,59 @@ class PrefillServing:
             "total": _ms_cell(_r["total"]),
         }
 
-PrefillServing.cells = PrefillServing._cells
+BatchedServing.cells = BatchedServing._cells
 ```
 
-Consider a hypothetical prefill-stage sizing exercise for a GPT-3 class model (`{python} Gpt3Scenario.gpt3_params_b_str` parameters). The following assumed service-time coefficients illustrate the queuing calculation; they are not a measured GPT-3 benchmark:
+Consider a memory-bandwidth-amortized single-pass inference service—such as a fixed-shape batched decode step or a large batched vision or embedding scoring service—running on one `{python} BatchedServing.n_gpus_str`$\times$ A100 node where streaming model weights once per batch dominates the step ($\BatchFixedOverheadTime \gg \MarginalRequestServiceTime$). Compute-bound LLM prefill behaves in the opposite regime: on `{python} BatchedServing.n_gpus_str`$\times$ A100 GPUs, prefilling a single `{python} Gpt3PrefillContrast.seq_len_str`-token prompt for `{python} Gpt3PrefillContrast.gpt3_params_b_str`-parameter GPT-3 executes $2\Parameters\SequenceLength$ FLOPs and takes `{python} Gpt3PrefillContrast.prefill_ideal_ms_str` even at 100 percent peak FP16 (about `{python} Gpt3PrefillContrast.prefill_50_mfu_ms_str` at `{python} Gpt3PrefillContrast.mfu_ref_pct_str` model FLOPs utilization (MFU)), so $\MarginalRequestServiceTime \gg \BatchFixedOverheadTime$ and batching multiple long prompts amortizes almost nothing. Streaming `{python} Gpt3PrefillContrast.weights_fp16_gb_str` of FP16 weights for one decode step, by contrast, has an ideal HBM floor of `{python} Gpt3PrefillContrast.weights_stream_ideal_ms_str` (roughly `{python} BatchedServing.t_fixed_ms_value_str` ms at realistic memory-bandwidth utilization) plus a small marginal cost per sequence, which is the physical regime where batching delivers steep throughput gains. The following illustrative single-pass parameters demonstrate the queuing calculation:
 
-- Arrival rate: $\ArrivalRate =$ `{python} PrefillServing.lam_str` requests/second
-- Hardware: `{python} PrefillServing.n_gpus_str`$\times$ A100 GPUs (one DGX A100 node) with tensor parallelism
-- Fixed prefill-stage service overhead: $\BatchFixedOverheadTime=$ `{python} PrefillServing.t_fixed_ms_value_str` ms
-- Marginal prefill-stage service time: $\MarginalRequestServiceTime=$ `{python} PrefillServing.t_req_ms_value_str` ms per request
-- Target utilization: $\TargetServingUtilization=$ `{python} PrefillServing.rho_target_str`
+- Arrival rate: $\ArrivalRate =$ `{python} BatchedServing.lam_str` requests/second
+- Hardware: `{python} BatchedServing.n_gpus_str`$\times$ A100 GPUs (one DGX A100 node) with tensor parallelism
+- Fixed per-batch service overhead: $\BatchFixedOverheadTime=$ `{python} BatchedServing.t_fixed_ms_value_str` ms (weight streaming and launch)
+- Marginal per-request service time: $\MarginalRequestServiceTime=$ `{python} BatchedServing.t_req_ms_value_str` ms per request
+- Target utilization: $\TargetServingUtilization=$ `{python} BatchedServing.rho_target_str`
 
-For the prefill phase (processing the input prompt), service time follows the linear batch model of @eq-service-time-batch. Substituting the fixed `{python} PrefillServing.t_fixed_ms_value_str` ms overhead and `{python} PrefillServing.t_req_ms_value_str` ms marginal cost gives the per-batch execution time:
+For this single-pass weight-streaming workload, service time follows the linear batch model of @eq-service-time-batch. Substituting the fixed `{python} BatchedServing.t_fixed_ms_value_str` ms overhead and `{python} BatchedServing.t_req_ms_value_str` ms marginal cost gives the per-batch execution time:
 
-`{python} PrefillServing.t_svc_eq_math`
+`{python} BatchedServing.t_svc_eq_math`
 
-Applying @eq-optimal-batch-approx yields the minimum batch size that meets the `{python} PrefillServing.rho_target_pct_str` target utilization while leaving `{python} PrefillServing.headroom_pct_str` headroom. The numerator captures the fixed overhead rate and the denominator captures the available utilization margin:
+Applying @eq-optimal-batch-approx yields the minimum batch size that meets the `{python} BatchedServing.rho_target_pct_str` target utilization while leaving `{python} BatchedServing.headroom_pct_str` headroom. The numerator captures the fixed overhead rate and the denominator captures the available utilization margin:
 
-`{python} PrefillServing.b_min_eq_math`
+`{python} BatchedServing.b_min_eq_math`
 
-Rounding up gives $\BatchSize=$ `{python} PrefillServing.b_target_str` as the smallest batch size that meets the target utilization headroom. Evaluating the surrogate response-time expression under the full-batch assumption then shows how larger batches reduce utilization and queuing delay but add batch-accumulation delay (@tbl-batch-size-comparison).
+Rounding up gives $\BatchSize=$ `{python} BatchedServing.b_target_str` as the smallest batch size that meets the target utilization headroom. Evaluating the conservative M/D/1 super-request surrogate under the full-batch assumption then shows how larger batches reduce utilization and queuing delay but add batch-accumulation delay (@tbl-batch-size-comparison).
 
 | **Size $\BatchSize$** |  **$\BatchServiceTime(\BatchSize)$ (ms)**  | **$\EffectiveServiceRate(\BatchSize)$ (req/s)** |         **$\ServingUtilization$**          |          **$\QueueWaitTime$ (ms)**          |  **$(\BatchSize-1)/(2\ArrivalRate)$ (ms)**   | **$\mathbb{E}[\RequestResponseTime]$ (ms)**  |
 |:----------------------|:------------------------------------------:|:-----------------------------------------------:|:------------------------------------------:|:-------------------------------------------:|:--------------------------------------------:|:--------------------------------------------:|
-| **1**                 | `{python} PrefillServing.cells[1]["svc"]`  |    `{python} PrefillServing.cells[1]["thru"]`   | `{python} PrefillServing.cells[1]["rho"]`  |  `{python} PrefillServing.cells[1]["wait"]` | `{python} PrefillServing.cells[1]["accum"]`  | `{python} PrefillServing.cells[1]["total"]`  |
-| **4**                 | `{python} PrefillServing.cells[4]["svc"]`  |    `{python} PrefillServing.cells[4]["thru"]`   | `{python} PrefillServing.cells[4]["rho"]`  |  `{python} PrefillServing.cells[4]["wait"]` | `{python} PrefillServing.cells[4]["accum"]`  | `{python} PrefillServing.cells[4]["total"]`  |
-| **8**                 | `{python} PrefillServing.cells[8]["svc"]`  |    `{python} PrefillServing.cells[8]["thru"]`   | `{python} PrefillServing.cells[8]["rho"]`  |  `{python} PrefillServing.cells[8]["wait"]` | `{python} PrefillServing.cells[8]["accum"]`  | `{python} PrefillServing.cells[8]["total"]`  |
-| **16**                | `{python} PrefillServing.cells[16]["svc"]` |   `{python} PrefillServing.cells[16]["thru"]`   | `{python} PrefillServing.cells[16]["rho"]` | `{python} PrefillServing.cells[16]["wait"]` | `{python} PrefillServing.cells[16]["accum"]` | `{python} PrefillServing.cells[16]["total"]` |
-| **32**                | `{python} PrefillServing.cells[32]["svc"]` |   `{python} PrefillServing.cells[32]["thru"]`   | `{python} PrefillServing.cells[32]["rho"]` | `{python} PrefillServing.cells[32]["wait"]` | `{python} PrefillServing.cells[32]["accum"]` | `{python} PrefillServing.cells[32]["total"]` |
+| **1**                 | `{python} BatchedServing.cells[1]["svc"]`  |    `{python} BatchedServing.cells[1]["thru"]`   | `{python} BatchedServing.cells[1]["rho"]`  |  `{python} BatchedServing.cells[1]["wait"]` | `{python} BatchedServing.cells[1]["accum"]`  | `{python} BatchedServing.cells[1]["total"]`  |
+| **4**                 | `{python} BatchedServing.cells[4]["svc"]`  |    `{python} BatchedServing.cells[4]["thru"]`   | `{python} BatchedServing.cells[4]["rho"]`  |  `{python} BatchedServing.cells[4]["wait"]` | `{python} BatchedServing.cells[4]["accum"]`  | `{python} BatchedServing.cells[4]["total"]`  |
+| **8**                 | `{python} BatchedServing.cells[8]["svc"]`  |    `{python} BatchedServing.cells[8]["thru"]`   | `{python} BatchedServing.cells[8]["rho"]`  |  `{python} BatchedServing.cells[8]["wait"]` | `{python} BatchedServing.cells[8]["accum"]`  | `{python} BatchedServing.cells[8]["total"]`  |
+| **16**                | `{python} BatchedServing.cells[16]["svc"]` |   `{python} BatchedServing.cells[16]["thru"]`   | `{python} BatchedServing.cells[16]["rho"]` | `{python} BatchedServing.cells[16]["wait"]` | `{python} BatchedServing.cells[16]["accum"]` | `{python} BatchedServing.cells[16]["total"]` |
+| **32**                | `{python} BatchedServing.cells[32]["svc"]` |   `{python} BatchedServing.cells[32]["thru"]`   | `{python} BatchedServing.cells[32]["rho"]` | `{python} BatchedServing.cells[32]["wait"]` | `{python} BatchedServing.cells[32]["accum"]` | `{python} BatchedServing.cells[32]["total"]` |
 
-: **Batch Size Impact on GPT-3 Serving Performance**: Batch sizes of `{python} PrefillServing.b_last_unstable_str` or fewer cannot sustain `{python} PrefillServing.lam_str` QPS (utilization exceeds 100 percent); $\BatchSize=$ `{python} PrefillServing.b_first_stable_str` is the smallest stable batch and $\BatchSize=$ `{python} PrefillServing.b_target_str` the smallest that meets the `{python} PrefillServing.rho_target_pct_str` utilization target. Among the tabulated sizes, $\BatchSize=$ `{python} PrefillServing.b_lo_str` has the lowest mean latency, and searching a range of stable integer batch sizes places the minimum of this model near $\BatchSize=$ `{python} PrefillServing.b_best_str`. $\BatchSize=$ `{python} PrefillServing.b_hi_str` has similar mean latency with lower utilization, while $\BatchSize=32$ leaves more headroom but pays a large accumulation-delay penalty. {#tbl-batch-size-comparison}
+: **Batch Size Impact on Single-Pass Serving Performance (M/D/1 Surrogate)**: Batch sizes of `{python} BatchedServing.b_last_unstable_str` or fewer cannot sustain `{python} BatchedServing.lam_str` QPS (utilization exceeds 100 percent); $\BatchSize=$ `{python} BatchedServing.b_first_stable_str` is the smallest stable batch and $\BatchSize=$ `{python} BatchedServing.b_target_str` the smallest that meets the `{python} BatchedServing.rho_target_pct_str` utilization target. Under the conservative M/D/1 super-request surrogate, $\BatchSize=$ `{python} BatchedServing.b_lo_str` has the lowest tabulated mean latency and the integer minimum sits near $\BatchSize=$ `{python} BatchedServing.b_best_str`. Under exact Erlang-$\BatchSize$/D/1 batch formation with deterministic service, $\InterarrivalVariationCoefficient^2 = 1/\BatchSize$ reduces queuing wait sharply (`{python} BatchedServing.b8_exact_wait_ms_str` vs. `{python} BatchedServing.cells[8]["wait"]` ms at $\BatchSize=$ `{python} BatchedServing.b_lo_str`), shifting the exact minimum mean latency down to $\BatchSize=$ `{python} BatchedServing.b_exact_best_str` (about `{python} BatchedServing.exact_best_total_ms_str`). {#tbl-batch-size-comparison}
 
 ```{python}
 #| echo: false
 #| label: littles-law-verify
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ GPT-3 SERVING RESULTS AND LITTLE'S LAW VERIFICATION
+# │ BATCHED SERVING RESULTS AND LITTLE'S LAW VERIFICATION
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: @sec-appdx-inference-scale-worked-example-gpt3-serving-100-qps-edcf
-# │          (GPT-3 serving at 100 QPS analysis and Little's Law verification).
+# │          (batched serving at 100 QPS analysis and Little's Law verification).
 # │ Goal:    Summarize serving performance and verify consistency via Little's
 # │          Law.
 # │ Show:    Throughput, utilization, and queue lengths for various batch
 # │          sizes.
-# │ How:     Load precomputed results into GPT3ServingResults class; apply
+# │ How:     Load precomputed results from BatchedServing rows; apply
 # │          Little's Law to verify requests in system.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import check, fmt, fmt_int, fmt_percent, fmt_time
 
-class GPT3ServingResults:
+class BatchedServingResults:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    # Derived from the PrefillServing scenario rows (no precomputed literals)
-    _r8 = PrefillServing.rows[PrefillServing.b_lo]
-    _r16 = PrefillServing.rows[PrefillServing.b_hi]
+    # Derived from the BatchedServing scenario rows (no precomputed literals)
+    _r8 = BatchedServing.rows[BatchedServing.b_lo]
+    _r16 = BatchedServing.rows[BatchedServing.b_hi]
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     b8_service_ms = _r8["t_svc"] * 1e3
@@ -340,10 +425,10 @@ class GPT3ServingResults:
 
 Four operational regimes emerge across these batch sizes:
 
-1. **Unstable regime (batch sizes 1 to `{python} PrefillServing.b_last_unstable_str`)**\index{Batching!stability threshold}: Utilization exceeds 100 percent, so the system cannot keep up with arrivals and queues grow without bound. Setting $\TargetServingUtilization = 1$ in @eq-optimal-batch-approx gives a stability boundary of $\MinimumStableBatchSize\approx$ `{python} PrefillServing.b_stab_str`, which lies between the last unstable batch size, `{python} PrefillServing.b_last_unstable_str`, and the first stable one, `{python} PrefillServing.b_first_stable_str`.
-2. **Utilization-target threshold (batch size `{python} PrefillServing.b_target_str`)**\index{Batching!utilization headroom}: At `{python} GPT3ServingResults.b8_util_pct_str` utilization, the system meets the `{python} PrefillServing.rho_target_pct_str` target, but queuing delay still contributes substantially to latency (`{python} GPT3ServingResults.b8_wait_ms_str`). The single-server M/M/1 curve in @fig-queuing-hockey-stick illustrates the shape of this effect. Batch sizes between the stability boundary and this threshold run above the utilization target, near or past the $\ServingUtilization \approx 0.80$ hockey-stick knee and into the caution or danger band, where queuing delay surges nonlinearly as the curve approaches saturation.
-3. **Latency knee (batch sizes `{python} PrefillServing.b_lo_str` to `{python} PrefillServing.b_hi_str`)**\index{Batching!latency knee}: Mean latency is lowest in this range, with the model's minimum near $\BatchSize=$ `{python} PrefillServing.b_best_str`. Batch size `{python} PrefillServing.b_hi_str` trades a few milliseconds of additional total latency for lower utilization and queue wait time (`{python} GPT3ServingResults.b16_wait_ms_str` vs. `{python} GPT3ServingResults.b8_wait_ms_str`), while $\BatchSize=$ `{python} PrefillServing.b_top_str` leaves still more utilization headroom but pays too much batch-accumulation delay.
-4. **Diminishing returns (batch sizes beyond `{python} PrefillServing.b_top_str`)**\index{Batching!diminishing returns}: Further batch size increases reduce utilization in this surrogate but increase accumulation delay. The separate KV-cache example below supplies a decode-memory bound; it is not part of this prefill-time calculation.
+1. **Unstable regime (batch sizes 1 to `{python} BatchedServing.b_last_unstable_str`)**\index{Batching!stability threshold}: Utilization exceeds 100 percent, so the system cannot keep up with arrivals and queues grow without bound. Setting $\TargetServingUtilization = 1$ in @eq-optimal-batch-approx gives a stability boundary of $\MinimumStableBatchSize\approx$ `{python} BatchedServing.b_stab_str`, which lies between the last unstable batch size, `{python} BatchedServing.b_last_unstable_str`, and the first stable one, `{python} BatchedServing.b_first_stable_str`.
+2. **Utilization-target threshold (batch size `{python} BatchedServing.b_target_str`)**\index{Batching!utilization headroom}: At `{python} BatchedServingResults.b8_util_pct_str` utilization, the system meets the `{python} BatchedServing.rho_target_pct_str` target. Under the conservative M/D/1 super-request surrogate, queuing delay still reads `{python} BatchedServingResults.b8_wait_ms_str`, whereas accounting for Erlang-$\BatchSize$ batch formation ($\InterarrivalVariationCoefficient^2 = 1/\BatchSize$) shrinks the Kingman estimate to `{python} BatchedServing.b8_kingman_wait_ms_str` and exact Erlang-$\BatchSize$/D/1 wait to `{python} BatchedServing.b8_exact_wait_ms_str` (`{python} BatchedServing.b8_bias_mult_str` below the M/D/1 upper bound). The single-server M/M/1 curve in @fig-queuing-hockey-stick illustrates why batch sizes between the stability boundary and this threshold run near or past the $\ServingUtilization \approx 0.80$ hockey-stick knee and into the caution or danger band, where queuing delay surges nonlinearly as the curve approaches saturation.
+3. **Latency knee (batch sizes `{python} BatchedServing.b_lo_str` to `{python} BatchedServing.b_hi_str`)**\index{Batching!latency knee}: In the M/D/1 surrogate, mean latency bottoms out near $\BatchSize=$ `{python} BatchedServing.b_best_str`, and batch size `{python} BatchedServing.b_hi_str` trades a few milliseconds of additional total latency for lower utilization and surrogate queue wait (`{python} BatchedServingResults.b16_wait_ms_str` vs. `{python} BatchedServingResults.b8_wait_ms_str`). Under exact Erlang-$\BatchSize$/D/1 deterministic service, the true mean-latency minimum shifts down to $\BatchSize=$ `{python} BatchedServing.b_exact_best_str` (`{python} BatchedServing.exact_best_total_ms_str`), because batch-accumulation delay already outweighs the small exact queuing wait by $\BatchSize=$ `{python} BatchedServing.b_lo_str`; bursty traffic or variable service times ($\ServiceTimeVariationCoefficient > 0$) pull the operating knee back upward toward the M/D/1 curve. By $\BatchSize=$ `{python} BatchedServing.b_top_str`, batch-accumulation delay dominates under either model.
+4. **Diminishing returns (batch sizes beyond `{python} BatchedServing.b_top_str`)**\index{Batching!diminishing returns}: Further batch size increases reduce utilization in this model but increase accumulation delay. The separate GPT-3 KV-cache example below supplies an autoregressive decode-memory ceiling; it bounds concurrent sequences independently of this single-pass queuing calculation.
 
 ::: {#fig-queuing-hockey-stick fig-env="figure" fig-pos="htb" fig-cap="**The Queuing Hockey Stick**: For an M/M/1 queue, $\RequestConcurrency = \ServingUtilization/(1-\ServingUtilization)$ is the expected number of requests in the system, including the request in service. Its hyperbolic rise near saturation explains why production systems retain utilization headroom; the shaded operating bands are illustrative rather than universal thresholds." fig-alt="Plot of the expected number of requests in an M/M/1 system Q_req versus serving utilization rho_serv from 0 to 1. The curve rises gradually at low utilization, bends upward through illustrative Safe, Caution, and Danger bands, and rises sharply as utilization approaches 1."}
 ```{python}
@@ -522,10 +607,10 @@ from mlsysim.fmt import check, fmt, fmt_int, fmt_ratio, fmt_time
 
 class LittlesLawVerify:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    arrival_rate = PrefillServing.lam / second
-    batch_size = PrefillServing.b_hi
-    expected_total_latency = PrefillServing.rows[batch_size]["total"] * 1e3 * ms
-    utilization = PrefillServing.rows[batch_size]["rho"]
+    arrival_rate = BatchedServing.lam / second
+    batch_size = BatchedServing.b_hi
+    expected_total_latency = BatchedServing.rows[batch_size]["total"] * 1e3 * ms
+    utilization = BatchedServing.rows[batch_size]["rho"]
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     n_req = (arrival_rate * expected_total_latency).to("").magnitude
     in_service = batch_size * utilization
@@ -562,7 +647,7 @@ At $\BatchSize=$ `{python} LittlesLawVerify.batch_size_str` with $\ArrivalRate =
 
 $\RequestConcurrency =$ `{python} LittlesLawVerify.lam_str` $\times$ `{python} LittlesLawVerify.expected_total_s_str` = `{python} LittlesLawVerify.n_req_str` requests in system
 
-With batch size `{python} LittlesLawVerify.batch_size_str` and utilization `{python} GPT3ServingResults.b16_util_pct_str`:
+With batch size `{python} LittlesLawVerify.batch_size_str` and utilization `{python} BatchedServingResults.b16_util_pct_str`:
 
 - Expected requests in service: `{python} LittlesLawVerify.batch_size_str` $\times$ `{python} LittlesLawVerify.utilization_str` = `{python} LittlesLawVerify.in_service_str`
 - Expected requests in queue: `{python} LittlesLawVerify.n_req_str` - `{python} LittlesLawVerify.in_service_str` = `{python} LittlesLawVerify.in_queue_str`
@@ -595,26 +680,30 @@ $$\mathbb{E}[\RequestResponseTime(\BatchSize)] = \frac{\ArrivalRate \cdot \Batch
 
 ##### Step 4: Account for tail latency {.unnumbered}
 
-If measured response times are approximately Gaussian, their p99 can be estimated from the mean and standard deviation. Adding 2.33 standard deviations captures the 99th percentile of a normal distribution:
+Steps 1 through 3 estimate only the analytical mean $\mathbb{E}[\RequestResponseTime(\BatchSize)]$, not the tail distribution. Queuing response times are right-skewed, so a symmetric Gaussian shortcut using a measured response-time standard deviation $\ResponseTimeStandardDeviation$ both understates heavy tails and requires measurements that already yield empirical percentiles directly. Instead, screen candidate batch sizes in two stages:
 
-$$\TailRequestLatency \approx \mathbb{E}[\RequestResponseTime] + 2.33 \cdot \ResponseTimeStandardDeviation$$
+1. **Analytical screening bound**: For an exponential tail, the 99th percentile scales as $-\ln(0.01)\mathbb{E}[\RequestResponseTime(\BatchSize)] \approx 4.6 \cdot \mathbb{E}[\RequestResponseTime(\BatchSize)]$. Discard candidate batch sizes whose mean already makes meeting $\LatencySlo$ implausible under this screening ratio:
 
-where $\ResponseTimeStandardDeviation$ is the standard deviation of response time. This Gaussian rule is not a general heavy-traffic approximation because queuing response times are commonly skewed. For exponential response times, p99 is $-\ln(0.01)\mathbb{E}[\RequestResponseTime] \approx 4.6 \cdot \mathbb{E}[\RequestResponseTime]$; use measured percentiles for production sizing.
+$$\TailRequestLatency(\BatchSize) \approx 4.6 \cdot \mathbb{E}[\RequestResponseTime(\BatchSize)]$$
 
-##### Step 5: Select optimal batch size {.unnumbered}
+2. **Empirical tail validation**: Measure actual p99 latency $\TailRequestLatency(\BatchSize)$ across the surviving candidates via discrete-event simulation or a live load test under the production arrival process and request-length distribution.
 
-When the objective is maximum throughput under the increasing service-rate model, choose the largest stable, memory-feasible integer batch size whose p99 latency meets the latency target $\LatencySlo$. Writing that constraint as an optimization problem over the candidate grid gives:
+##### Step 5: Select SLO-feasible batch size {.unnumbered}
 
-$$\BatchSize^* = \max\{\BatchSize: \TailRequestLatency(\BatchSize) \leq \LatencySlo\}$$
+Distinct from the minimum-mean-latency batch size $\BatchSize^*$ above, when the objective is maximum throughput under the increasing service-rate model, choose the largest stable, memory-feasible integer batch size $\LatencyBoundedBatchSize^*$ whose validated p99 latency meets the latency target $\LatencySlo$:
+
+$$\LatencyBoundedBatchSize^* = \max\left\{\BatchSize \in \{\lfloor \MinimumStableBatchSize \rfloor + 1, \ldots, \MaxBatchSize\} : \TailRequestLatency(\BatchSize) \leq \LatencySlo \text{ and memory fits}\right\}$$
+
+For autoregressive models, the upper bound also enforces the KV-cache concurrency ceiling of @sec-appdx-inference-scale-kv-cache-fundamentals-2ccd. If this feasible set is empty, no single-replica batch size satisfies stability, memory capacity, and $\LatencySlo$ simultaneously; the deployment must add replicas (reducing per-replica $\ArrivalRate$), optimize per-step latency ($\BatchFixedOverheadTime$ or $\MarginalRequestServiceTime$), or relax $\LatencySlo$.
 
 Operating rules for batch size selection (@tbl-batch-decision-framework) balance stability, latency SLOs, and cost efficiency. These rules generate candidate configurations, and load tests must then verify their latency, capacity, and cost under the actual request distribution:
 
-| **Condition**                            | **Recommended action**                         |         **Rationale**         |
-|:-----------------------------------------|:-----------------------------------------------|:-----------------------------:|
-| $\BatchSize\leq \MinimumStableBatchSize$ | Increase batch size or add replicas            |       System is unstable      |
-| $\TailRequestLatency > \LatencySlo$      | Re-evaluate stable batch sizes or add replicas |     Latency exceeds target    |
-| $\ServingUtilization < 0.5$              | Consider reducing replicas to save cost        | System may be overprovisioned |
-| $\ServingUtilization > 0.85$             | Add replicas for headroom                      |    Approaching instability    |
+| **Condition**                            | **Recommended action**                                                     |         **Rationale**         |
+|:-----------------------------------------|:---------------------------------------------------------------------------|:-----------------------------:|
+| $\BatchSize\leq \MinimumStableBatchSize$ | Increase batch size or add replicas                                        |       System is unstable      |
+| $\TailRequestLatency > \LatencySlo$      | Re-evaluate stable batch sizes or add replicas                             |     Latency exceeds target    |
+| $\ServingUtilization < 0.5$              | Consider reducing replicas to save cost                                    | System may be overprovisioned |
+| $\ServingUtilization > 0.85$             | Increase batch size (if SLO and memory allow) or add replicas for headroom |    Approaching instability    |
 
 : **Batch Size Decision Framework**: Systematic approach to selecting batch size based on stability, latency SLO, and utilization targets. {#tbl-batch-decision-framework}
 
@@ -759,7 +848,7 @@ Evaluating @eq-kv-cache-size for a concrete multi-GPU node shows how quickly the
 
 `{python} AppdxKVCacheSizing.kv_per_req_display_math`
 
-Across `{python} AppdxKVCacheSizing.num_gpus_str`$\times$ A100 `{python} AppdxKVCacheSizing.gpu_mem_str` GPUs (`{python} AppdxKVCacheSizing.total_hbm_str` total HBM), storing model weights in FP16 consumes `{python} AppdxKVCacheSizing.weights_mem_str`, leaving `{python} AppdxKVCacheSizing.remaining_mem_str` for activation and KV cache memory. Dividing that residual capacity by the per-request cache gives a capacity-only upper bound of `{python} AppdxKVCacheSizing.max_batch_size_str` concurrent requests. This bound assumes balanced sharding, budgets against the published `{python} AppdxKVCacheSizing.gpu_mem_str` device nameplate (@sec-appdx-fleet-unit-conventions), and reserves no memory for activations, workspaces, runtime state, or allocator losses; an implementable batch may need to be smaller. This capacity ceiling is a decode-memory bound, separate from the prefill analysis of @tbl-batch-size-comparison: queuing dynamics set the minimum batch size needed for stability and utilization headroom, while HBM capacity caps the number of concurrent requests whose KV caches fit at long context lengths. A serving replica must satisfy both bounds.
+Across `{python} AppdxKVCacheSizing.num_gpus_str`$\times$ A100 `{python} AppdxKVCacheSizing.gpu_mem_str` GPUs (`{python} AppdxKVCacheSizing.total_hbm_str` total HBM), storing model weights in FP16 consumes `{python} AppdxKVCacheSizing.weights_mem_str`, leaving `{python} AppdxKVCacheSizing.remaining_mem_str` for activation and KV cache memory. Dividing that residual capacity by the per-request cache gives a capacity-only upper bound of `{python} AppdxKVCacheSizing.max_batch_size_str` concurrent requests. This bound assumes balanced sharding, budgets against the published `{python} AppdxKVCacheSizing.gpu_mem_str` device nameplate (@sec-appdx-fleet-unit-conventions), and reserves no memory for activations, workspaces, runtime state, or allocator losses; an implementable batch may need to be smaller. This capacity ceiling is an autoregressive decode-memory bound, complementary to the single-pass queuing analysis of @tbl-batch-size-comparison: queuing dynamics set the minimum batch size needed for stability and utilization headroom, while HBM capacity caps the number of concurrent requests whose KV caches fit at long context lengths. A serving replica must satisfy both bounds.
 
 ## Summary {.unnumbered}
 

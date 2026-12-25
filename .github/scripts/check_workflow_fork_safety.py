@@ -1,7 +1,24 @@
 #!/usr/bin/env python3
-"""
-Check that workflows triggered by pull_request events do not reference
-repository variables that won't be available on fork PRs.
+"""Verify pull_request workflows do not reference fork-unavailable vars or secrets.
+
+Purpose:
+    Prevent silent CI failures on fork PRs by catching bare ``${{ vars.* }}``
+    and non-``GITHUB_TOKEN`` ``${{ secrets.* }}`` references in workflows
+    triggered by ``pull_request``.
+
+Called by:
+    - .github/workflows/ci-sanity.yml
+    - .pre-commit-config.yaml (fork-safety hook)
+
+Inputs / Env:
+    - Reads every ``*.yml`` / ``*.yaml`` under ``.github/workflows/`` (relative
+      to this script)
+
+Outputs / Exit codes:
+    - Prints violation details or a summary line to stdout/stderr
+    - 0: All clean
+    - 1: At least one fork-unsafe reference found
+    - 2: Script error (missing PyYAML, missing directory, parse failure)
 
 Why this exists
 ---------------
@@ -48,12 +65,6 @@ Replace the ``vars.*`` reference with a workflow-level ``env:`` block::
           - working-directory: ${{ env.LABS_ROOT }}
 
 Workflow-level env vars ARE exposed to fork PRs.
-
-Exit codes
-----------
-0   All clean.
-1   At least one violation found.
-2   Script error (could not parse a workflow, missing directory, etc).
 """
 
 from __future__ import annotations

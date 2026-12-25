@@ -1,19 +1,30 @@
 #!/usr/bin/env bash
-# Rewrite absolute mlsysbook.ai URLs to relative paths for the dev preview site.
+# =============================================================================
+# rewrite-dev-urls.sh — Rewrite mlsysbook.ai URLs to relative dev-preview paths
+# =============================================================================
 #
-# Usage: rewrite-dev-urls.sh <subsite> <build-dir> [--shallow] [--live-external]
+# Called by:
+#   - .github/workflows/*-preview-dev.yml (book, tinytorch, kits, labs,
+#     mlsysim, slides, instructors, taxonomy, staffml, site)
 #
-#   subsite   — the caller's subsite name on the dev site (e.g. "slides", "instructors").
-#               Use "root" for content deployed at the dev site root (the landing page).
-#   build-dir — path to the directory containing rendered HTML files to rewrite.
-#   --shallow       — only process HTML files directly in build-dir (no recursion into subdirs).
-#                     Useful for unified site builds where subsites are rewritten separately.
-#   --live-external — rewrite the current volume pair for dev preview, but leave
-#                     other ecosystem subsites on mlsysbook.ai when they are not
-#                     deployed in that preview repository.
+# Args / Env:
+#   - $1 (<subsite>): caller's subsite key on the dev site (or "root")
+#   - $2 (<build-dir>): directory containing rendered HTML files to rewrite
+#   - [--shallow]: only rewrite HTML files directly in <build-dir>
+#   - [--live-external]: rewrite vol1-vol4 links for dev preview while leaving
+#     other ecosystem subsites pointing at mlsysbook.ai
+#   - Usage: rewrite-dev-urls.sh <subsite> <build-dir> [--shallow] [--live-external]
 #
-# The script knows the full site map and computes relative paths automatically.
-# When a new subsite is added, update SUBSITES below — one place, all workflows.
+# Writes / Exit:
+#   - Rewrites HTML files in-place under <build-dir> (including release-manifest
+#     meta tags for volN and tinytorch)
+#   - Exit 0 on completion; exit 1 on unknown option or unknown subsite
+#
+# Rationale:
+#   The script knows the full site map and computes relative paths per file
+#   depth automatically. When a new subsite is added, update SUBSITES below —
+#   one place, all workflows.
+# =============================================================================
 
 set -euo pipefail
 
