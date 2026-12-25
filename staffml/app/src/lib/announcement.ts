@@ -1,31 +1,20 @@
 /**
- * Announcement-bar content for StaffML.
+ * Content of the strip under the navbar on StaffML.
  *
- * Mirrors the 4-line unified template used across the nine Quarto sites
- * (see books/config/shared/html/announcement-vol2.yml and siblings,
- * merged in PR #1505). StaffML is Next.js + React 19 rather than Quarto,
- * so the content lives in TypeScript instead of YAML — but the rendered
- * DOM produced by AnnouncementBar.tsx is byte-identical to what Quarto
- * emits for the same config, and the CSS (in globals.css) recreates
- * Bootstrap 5's .alert.alert-primary so the bar reads visually the same.
+ * The Quarto sites each write a one-line context bar in their
+ * config/announcement.yml: which part of the family this is on the left, its
+ * sibling sites as plain links on the right (shared/styles/_context-bar.scss).
+ * StaffML is Next.js rather than Quarto, so the same markup lives here and the
+ * same rules are restated in src/app/globals.css. AnnouncementBar.tsx wraps it
+ * in the element Quarto emits (#quarto-announcement).
  *
- * Template (the same three lines as the other companion sites, e.g.
- * kits/config/announcement.yml):
- *   Line 1 — identity + primary CTA (what is THIS site)
- *   Line 2 — the books (Volumes III and IV wrapped in .mls-unreleased)
- *   Line 3 — "Companion resources:" the full sibling row, newsletter last
+ * The sibling list follows the navbar's Prepare menu.
  */
 
 const BASE = "https://mlsysbook.ai";
-const STAFFML_BASE_PATH = (process.env.NEXT_PUBLIC_BASE_PATH || "").replace(/\/$/, "");
-
-function staffmlPath(path: string): string {
-  return `${STAFFML_BASE_PATH}${path}`;
-}
-
 export interface AnnouncementConfig {
-  /** Bootstrap Icons class suffix, e.g. "megaphone" → "bi-megaphone" */
-  icon: string;
+  /** Bootstrap Icons class suffix, e.g. "megaphone" → "bi-megaphone". Omit for no icon. */
+  icon?: string;
   /** Whether the × close button is shown and dismissal is persisted. */
   dismissable: boolean;
   /** Bootstrap alert variant suffix — "primary", "info", "warning", ... */
@@ -39,12 +28,10 @@ export interface AnnouncementConfig {
 }
 
 export const ANNOUNCEMENT: AnnouncementConfig = {
-  icon: "megaphone",
-  dismissable: true,
+  // Navigation, not news: no icon, and it cannot be dismissed.
+  dismissable: false,
   type: "primary",
   lines: [
-    `<strong>StaffML</strong>: ML systems interview practice, with worked problems grounded in the physics of the hardware. <a href="${staffmlPath("/practice/")}">Start practicing →</a>`,
-    `<strong>The books:</strong> <a href="${BASE}/vol1/">Introduction to Machine Learning Systems</a> · <a href="${BASE}/vol2/">Scaling Machine Learning Systems</a> (preview)<span class="mls-unreleased"> · <a href="${BASE}/vol3/">Agentic Machine Learning Systems</a> (in preparation) · <a href="${BASE}/vol4/">Physical AI</a> (in preparation)</span>. All are open access.`,
-    `<strong>Companion resources:</strong> <a href="${BASE}/tinytorch/">TinyTorch</a> (build) · <a href="${BASE}/kits/">Hardware Kits</a> (deploy) · <a href="${BASE}/mlsysim/">MLSys·im</a> (model) · <a href="${BASE}/studysheets/">Study Sheets</a> (review) · <a href="${BASE}/slides/">Lecture Slides</a> (teach) · <a href="${BASE}/instructors/">Instructor Hub</a> (teach) · <a href="${BASE}/staffml/">StaffML</a> (practice) · <a href="${BASE}/newsletter/">Newsletter</a>`,
+    `<span class="mls-ctx"><span class="mls-ctx-here"><span class="mls-ctx-group">Prepare</span> <strong>StaffML</strong> <span class="mls-ctx-blurb">ML systems interview practice, with worked problems</span></span><span class="mls-ctx-next" role="navigation" aria-label="Prepare"><a class="mls-ctx-pill" href="${BASE}/taxonomy/">Taxonomy</a><a class="mls-ctx-pill is-current" aria-current="true" href="${BASE}/staffml/">StaffML</a></span></span>`,
   ],
 };

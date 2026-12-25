@@ -98,12 +98,13 @@ export default function AnnouncementBar() {
       id="quarto-announcement"
       data-announcement-id={announcementId}
       className={rootClass}
-      role="alert"
     >
-      <i
-        className={`bi bi-${icon} quarto-announcement-icon`}
-        aria-hidden="true"
-      />
+      {icon ? (
+        <i
+          className={`bi bi-${icon} quarto-announcement-icon`}
+          aria-hidden="true"
+        />
+      ) : null}
       <div
         className="quarto-announcement-content"
         // Content is author-controlled at build time (lib/announcement.ts)
