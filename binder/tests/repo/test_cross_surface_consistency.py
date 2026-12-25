@@ -150,12 +150,14 @@ def test_beamer_theme_preserves_standalone_deck_compilation() -> None:
     assert "../../../" not in non_comment, "beamerthememlsys.sty must remain self-contained inside slides/"
     for macro, expected_rel in (
         ("mlsyslogopath", "assets/img/logo-mlsysbook.png"),
-        ("mlsysinstlogo", "assets/img/logo-harvard.png"),
         ("mlsyskit", "assets/kit/vol1"),
     ):
         m = re.search(rf"\\newcommand\{{\\{macro}\}}\{{\.\./\.\./([^}}]+)\}}", non_comment)
         assert m and m.group(1) == expected_rel, f"\\{macro} must default to ../../{expected_rel}"
         assert (ROOT / "slides" / expected_rel).exists()
+    # The released decks carry no institution logo (2026-12-25): they are taught
+    # at many schools, and an instructor sets their own with instlogo.
+    assert "\\newcommand{\\mlsysinstlogo}{}" in non_comment, "\\mlsysinstlogo must default to empty"
 
 
 def _tracked_subdirs(rel_dir: str, pattern: str, source_glob: str) -> list[str]:
