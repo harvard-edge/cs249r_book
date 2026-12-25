@@ -24,7 +24,8 @@ _NOT_PROSE = (
     re.compile(r"`[^`]*`"),
     re.compile(r"\$\$?[^$]*\$\$?"),
     re.compile(r"\]\([^)]*\)"),  # link and image targets
-    re.compile(r"<https?://[^>]+>|https?://\S+"),
+    re.compile(r"<[A-Za-z][A-Za-z0-9+.-]*://[^>]+>|\b[A-Za-z][A-Za-z0-9+.-]*://\S+"),
+    re.compile(r"(?<![\w:])/(?:[\w.-]+/)+[\w.-]*"),  # absolute filesystem paths (/usr/local/cuda/bin)
     re.compile(r"\{[^}]*\}"),
     re.compile(r"@[\w:.\-/]+"),
     re.compile(r"\[\^[^\]]*\]"),
@@ -33,11 +34,14 @@ _NOT_PROSE = (
 
 _ATTR_TEXT = re.compile(r'\b(fig-cap|tbl-cap|lst-cap|fig-alt|title)="([^"]+)"')
 _CHUNK_CAPTION_RE = re.compile(r"^(\s*#\|\s*(?:fig-cap|tbl-cap|lst-cap|fig-alt)\s*:\s*)(.+?)\s*$")
+_HTML_OPEN_RE = re.compile(r"<(style|script)\b", re.IGNORECASE)
+_HTML_CLOSE_RE = re.compile(r"</(style|script)>", re.IGNORECASE)
 _ATTR_MASK = (
     re.compile(r"`[^`]*`"),
     re.compile(r"\$\$?[^$]*\$\$?"),
     re.compile(r"\]\([^)]*\)"),
-    re.compile(r"<https?://[^>]+>|https?://\S+"),
+    re.compile(r"<[A-Za-z][A-Za-z0-9+.-]*://[^>]+>|\b[A-Za-z][A-Za-z0-9+.-]*://\S+"),
+    re.compile(r"(?<![\w:])/(?:[\w.-]+/)+[\w.-]*"),
     re.compile(r"\\(?:ref|index)\{[^}]*\}"),
     re.compile(r"@[\w:.\-/]+"),
 )
@@ -103,6 +107,7 @@ def _body_without_code_or_tikz(
     _, body_start = extract_frontmatter("\n".join(lines))
     fence_mask = fenced_line_mask(lines)
     in_tikz = False
+    in_html_block = False
     in_indented_code = False
     prev_blank = True
     in_list = False
@@ -123,6 +128,13 @@ def _body_without_code_or_tikz(
             if "\\end{tikzpicture}" in line:
                 in_tikz = False
             continue
+        if _HTML_OPEN_RE.search(line):
+            in_html_block = not bool(_HTML_CLOSE_RE.search(line))
+            continue
+        if in_html_block:
+            if _HTML_CLOSE_RE.search(line):
+                in_html_block = False
+            continue
         if not line.strip():
             prev_blank = True
             continue
@@ -138,13 +150,13 @@ def _body_without_code_or_tikz(
         yield idx + 1, line, False
 
 
-def misspelled_terms(
+def iter_term_issues(
     lines: Sequence[str],
     *,
     include_variants: bool = True,
-    include_attributes: bool = False,
-) -> Iterator[tuple[int, str, list[tuple[int, int, str]]]]:
-    """Yield ``(index, line, edits)`` for each line with a term to change."""
+    include_attributes: bool = True,
+) -> Iterator[tuple[int, str, int, int, str, bool]]:
+    """Yield ``(index, line, start, end, right, auto_fixable)`` for each term mismatch."""
     rules = _rules()
     exempt = rules.exempt
     for number, line, is_chunk_cap in _body_without_code_or_tikz(
@@ -155,26 +167,25 @@ def misspelled_terms(
             if cm:
                 val_start = cm.start(2)
                 cap_prose = blank(cm.group(2), *exempt, *_ATTR_MASK)
-                cap_edits = [
-                    (val_start + s, val_start + e, right)
-                    for s, e, right in _edits(
-                        cap_prose,
-                        rules,
-                        include_variants=include_variants,
-                        include_spellings=False,
-                    )
-                ]
-                if cap_edits:
-                    yield number - 1, line, cap_edits
+                for s, e, right in _edits(
+                    cap_prose,
+                    rules,
+                    include_variants=include_variants,
+                    include_spellings=False,
+                ):
+                    yield number - 1, line, val_start + s, val_start + e, right, False
             continue
         if line.lstrip().startswith("#|"):
             continue
-        edits = _edits(
-            blank(line, *exempt, *_NOT_PROSE),
-            rules,
-            include_variants=include_variants,
-            include_spellings=True,
-        )
+        prose_edits = [
+            (s, e, right, " / " not in right)
+            for s, e, right in _edits(
+                blank(line, *exempt, *_NOT_PROSE),
+                rules,
+                include_variants=include_variants,
+                include_spellings=True,
+            )
+        ]
         if include_attributes:
             for attr_m in _ATTR_TEXT.finditer(line):
                 val_start = attr_m.start(2)
@@ -185,10 +196,39 @@ def misspelled_terms(
                     include_variants=include_variants,
                     include_spellings=False,
                 ):
-                    edits.append((val_start + s, val_start + e, right))
-            edits = _dedup_edits(edits)
-        if edits:
-            yield number - 1, line, edits
+                    prose_edits.append((val_start + s, val_start + e, right, False))
+            deduped: list[tuple[int, int, str, bool]] = []
+            for item in sorted(prose_edits, key=lambda it: (it[0], it[1])):
+                if not deduped or item[0] >= deduped[-1][1]:
+                    deduped.append(item)
+            prose_edits = deduped
+        for s, e, right, auto_fixable in prose_edits:
+            yield number - 1, line, s, e, right, auto_fixable
+
+
+def misspelled_terms(
+    lines: Sequence[str],
+    *,
+    include_variants: bool = True,
+    include_attributes: bool = False,
+) -> Iterator[tuple[int, str, list[tuple[int, int, str]]]]:
+    """Yield ``(index, line, edits)`` for each line with a term to change."""
+    cur_index: int | None = None
+    cur_line = ""
+    cur_edits: list[tuple[int, int, str]] = []
+    for index, line, s, e, right, _ in iter_term_issues(
+        lines,
+        include_variants=include_variants,
+        include_attributes=include_attributes,
+    ):
+        if cur_index is not None and index != cur_index:
+            yield cur_index, cur_line, cur_edits
+            cur_edits = []
+        cur_index = index
+        cur_line = line
+        cur_edits.append((s, e, right))
+    if cur_index is not None and cur_edits:
+        yield cur_index, cur_line, cur_edits
 
 
 def _dedup_edits(found: list[tuple[int, int, str]]) -> list[tuple[int, int, str]]:

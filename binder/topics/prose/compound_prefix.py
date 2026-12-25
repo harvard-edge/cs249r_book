@@ -9,6 +9,7 @@ such as Generative Pre-trained Transformer.
 
 from __future__ import annotations
 
+from functools import lru_cache
 import re
 from typing import Iterator
 
@@ -25,16 +26,20 @@ from binder.topics.prose.markdown import replace_spans
 
 RULES_FILE = "prose_rules.yaml"
 _DEFAULT_CLOSEUP = (
+    "pre-train",
     "pre-training",
     "pre-trained",
     "pre-deployment",
     "pre-learning",
+    "pre-process",
+    "pre-processed",
     "pre-processing",
     "non-zero",
 )
 _BOLD = re.compile(r"\*\*[^*\n]+?\*\*")
 
 
+@lru_cache(maxsize=1)
 def _hyphenated_pattern() -> re.Pattern[str]:
     raw = rule_data(RULES_FILE).get("compound_prefix_closeup")
     words = [str(x) for x in raw if str(x)] if isinstance(raw, list) and raw else list(_DEFAULT_CLOSEUP)

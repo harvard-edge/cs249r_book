@@ -38,13 +38,25 @@ def rule_data(
 
 
 @lru_cache(maxsize=None)
-def rule_terms(filename: str, section: str | None = None) -> frozenset[str]:
+def rule_terms(
+    filename: str,
+    section: str | None = None,
+    *,
+    repo_root: Path | None = None,
+    allow_repo_fallback: bool = True,
+) -> frozenset[str]:
     """Return a set of terms from a YAML rule section (or a legacy line-based ``.txt`` fixture)."""
-    path = resolve_rule_path(default_repo_root(), filename)
+    if repo_root is None and allow_repo_fallback:
+        path = resolve_rule_path(default_repo_root(), filename)
+    else:
+        root = default_repo_root() if repo_root is None else Path(repo_root).resolve()
+        path = resolve_rule_path(root, filename, allow_repo_fallback=allow_repo_fallback)
     if not path.is_file():
         return frozenset()
     if path.suffix.lower() in {".yaml", ".yml"}:
-        data = rule_data(filename)
+        data = rule_data(
+            filename, repo_root=repo_root, allow_repo_fallback=allow_repo_fallback
+        )
         if section is not None:
             raw = data.get(section)
             if isinstance(raw, dict):
@@ -73,9 +85,6 @@ def strict_case_map(
 ) -> dict[str, tuple[str, ...]]:
     """Return ``lowercase_token -> tuple_of_valid_canonical_forms`` from ``terms.yaml``."""
     data = rule_data("terms.yaml", repo_root=repo_root, allow_repo_fallback=allow_repo_fallback)
-    mit = rule_data(
-        "mitpress_terms.yaml", repo_root=repo_root, allow_repo_fallback=allow_repo_fallback
-    )
     mapping: dict[str, tuple[str, ...]] = {}
     plural_roots = set(data.get("strict_plural_roots") or [])
     for term in data.get("strict_case") or []:
@@ -84,10 +93,6 @@ def strict_case_map(
             mapping[t.lower()] = (t,)
             if t in plural_roots:
                 mapping[t.lower() + "s"] = (t + "s",)
-    for term in mit.get("case_terms") or []:
-        t = str(term).strip()
-        if t and t.lower() not in mapping:
-            mapping[t.lower()] = (t,)
     for grp in data.get("variant_groups") or []:
         if isinstance(grp, list) and grp:
             variants = tuple(str(x).strip() for x in grp if str(x).strip())
@@ -172,8 +177,12 @@ def clear_rule_caches() -> None:
 
     for mod_name, fn_names in (
         ("binder.topics.prose.format", ("_rules",)),
+        ("binder.topics.prose.compound_prefix", ("_hyphenated_pattern",)),
         ("binder.topics.prose.concept_caps", ("_exempt_principles_pattern",)),
         ("binder.topics.prose.abbreviation_first_use", ("_abbreviations", "_any_abbreviation")),
+        ("binder.topics.refs.callout_ref_case", ("_compiled",)),
+        ("binder.topics.refs.callout_ref_noun", ("_compiled",)),
+        ("binder.topics.refs.callout_ref_form", ("_compiled",)),
     ):
         mod = sys.modules.get(mod_name)
         if mod is not None:

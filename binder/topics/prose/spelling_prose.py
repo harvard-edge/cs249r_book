@@ -26,6 +26,7 @@ _NOT_PROSE = (
     re.compile(r"\$\$.*?\$\$", re.DOTALL),
     re.compile(r"(?<!\$)\$(?!\$)[^$]+?\$(?!\$)"),
     re.compile(r"(?<=\])\([^)]+\)"),  # link target
+    re.compile(r"\\(?:ref|index)\{[^}]*\}"),  # LaTeX refs and index entries
     re.compile(r"\[@[^\]]+\]|\{#[^}]+\}|@[a-z]+-[a-z0-9-]+"),  # citations and labels
     re.compile(r"https?://[^\s)>]+"),
     re.compile(r":::\s*\{[^}]+\}"),

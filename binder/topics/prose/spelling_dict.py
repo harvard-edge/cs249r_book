@@ -14,24 +14,27 @@ from __future__ import annotations
 from typing import Iterator
 
 from binder.topics.check import Check, Finding, Page
-from binder.topics.prose.format import TECH_TERMS_FILE, TERMS_FILE, misspelled_terms
+from binder.topics.prose.format import TECH_TERMS_FILE, TERMS_FILE, iter_term_issues
 
 
 def find(page: Page) -> Iterator[Finding]:
     """Report each word that does not use the book's spelling or canonical casing."""
-    for index, line, edits in misspelled_terms(
+    for index, line, start, end, right, auto_fixable in iter_term_issues(
         page.lines, include_variants=True, include_attributes=True
     ):
-        for start, end, right in edits:
-            wrong = line[start:end]
-            yield Finding(
-                index + 1,
-                "mitpress_spelling",
-                f"Canonical spelling (§10.7): '{wrong}' → '{right}'. Auto-fix with "
-                "'./binder/binder format mitpress-terms'.",
-                context=line[max(0, start - 20) : end + 12].strip(),
-                suggestion=f"{wrong} → {right}",
-            )
+        wrong = line[start:end]
+        guidance = (
+            "Auto-fix with './binder/binder format mitpress-terms'."
+            if auto_fixable
+            else "Edit manually (context-dependent variant or caption/title attribute)."
+        )
+        yield Finding(
+            index + 1,
+            "mitpress_spelling",
+            f"Canonical spelling (§10.7): '{wrong}' → '{right}'. {guidance}",
+            context=line[max(0, start - 20) : end + 12].strip(),
+            suggestion=f"{wrong} → {right}",
+        )
 
 
 CHECK = Check(

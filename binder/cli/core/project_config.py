@@ -66,11 +66,7 @@ _ROMAN_NUMERALS: dict[int, str] = {
 _LEGACY_RULE_PATHS: dict[str, Path] = {
     "abbreviations.yaml": Path("binder/cli/data/abbreviations.yaml"),
     "concept_terms.yaml": Path("binder/cli/data/concept_terms.yaml"),
-    "footnote_allowlist.yaml": Path("binder/cli/data/footnote_caps_allowlist.txt"),
-    "footnote_caps_allowlist.txt": Path("binder/cli/data/footnote_caps_allowlist.txt"),
     "heading_rules.yaml": Path("binder/cli/data/heading_rules.yaml"),
-    "unit_allowlist.yaml": Path("binder/cli/data/unit_token_allowlist.txt"),
-    "unit_token_allowlist.txt": Path("binder/cli/data/unit_token_allowlist.txt"),
 }
 
 _LEGACY_BASELINE_PATHS: dict[str, Path] = {

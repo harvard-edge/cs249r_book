@@ -399,6 +399,8 @@ def test_custom_numbered_blocks_escalates_callout_scopes_end_to_end(
     assert part.full_corpus is False
     assert SCOPE_SPECS[("markup", "callouts")].escalate_on == (blocks,)
     assert SCOPE_SPECS[("refs", "callout-ref-form")].escalate_on == (blocks,)
+    assert SCOPE_SPECS[("refs", "callout-ref-case")].escalate_on == (blocks,)
+    assert SCOPE_SPECS[("refs", "callout-ref-noun")].escalate_on == (blocks,)
 
     ch = books / "vol1" / "01_intro" / "01_intro.qmd"
     ch.parent.mkdir(parents=True)
@@ -435,3 +437,105 @@ def test_precommit_config_matches_all_rule_files_and_bib_terms_triggers_bib_hook
 
     bib_re = re.compile(hooks_by_id["book-check-bib"]["files"])
     assert bib_re.search("books/config/binder/rules/bib_terms.yaml")
+
+
+def test_round2_review_regressions_scripts_headline_numbers_prefixes_and_schema(
+    tmp_path: Path,
+) -> None:
+    import shutil
+    from binder.topics.check import Page
+    from binder.topics.prose import compound_prefix, format as prose_format, spelling_dict, spelling_prose
+    from binder.cli.core import heading_case
+
+    # 1. Embedded <script> / <style>, URIs, and Unix paths are untouched by fix_terms
+    doc = (
+        "---\ntitle: Demo\n---\n\n"
+        "<script>\nconst gpu = getDevice();\nrender({gpu});\n</script>\n\n"
+        "<style>.gpu { color: red; }</style>\n\n"
+        "Install /usr/local/cuda/bin and read s3://data/csv/train with JSON/protobuf.\n"
+    )
+    fixed = prose_format.fix_terms(doc)
+    assert "const gpu = getDevice();" in fixed
+    assert "render({gpu});" in fixed
+    assert ".gpu { color: red; }" in fixed
+    assert "/usr/local/cuda/bin" in fixed
+    assert "s3://data/csv/train" in fixed
+    assert "JSON/Protobuf" in fixed
+
+    # 2. Standalone numbers in H1/H2 headlines count as clause boundaries
+    assert heading_case.transform_headline_case("Scaling from 1 to 8") == "Scaling from 1 to 8"
+    assert heading_case.transform_headline_case("Where We Go to") == "Where We Go To"
+
+    # 3. Auto-fix guidance distinguishes single-form prose from variants and attributes
+    page = Page(
+        "books/vol1/01_intro/01_intro.qmd",
+        'Use pytorch and lora.\n::: {#fig-x fig-cap="Run pytorch"}\n:::\n',
+    )
+    findings = list(spelling_dict.find(page))
+    msgs = {(f.line, f.suggestion): f.message for f in findings}
+    assert "Auto-fix with" in msgs[(1, "pytorch → PyTorch")]
+    assert "Edit manually" in msgs[(1, "lora → LoRA / LoRa")]
+    assert "Edit manually" in msgs[(2, "pytorch → PyTorch")]
+
+    # 4. pre-process, pre-processed, and pre-train are caught by compound_prefix
+    cp_page = Page(
+        "books/vol1/01_intro/01_intro.qmd",
+        "We pre-process the data, then pre-processed it before we pre-train.\n",
+    )
+    cp_msgs = [f.message for f in compound_prefix.find(cp_page)]
+    assert "pre-process -> preprocess" in cp_msgs
+    assert "pre-processed -> preprocessed" in cp_msgs
+    assert "pre-train -> pretrain" in cp_msgs
+
+    # 5. spelling_prose masks \ref{...} label IDs
+    passages = [txt for _, txt in spelling_prose._passages(r"See napkin math \ref{nbk-14-order-tradeoff}.")]
+    assert all("tradeoff" not in p for p in passages)
+
+    # 6. BINDER-BOUND-007 catches duplicate keys, missing registered files, non-strings, bad regexes, and terms invariants
+    rules_dir = tmp_path / "books" / "config" / "binder" / "rules"
+    rules_dir.mkdir(parents=True)
+    for src in (REPO_ROOT / "books" / "config" / "binder" / "rules").glob("*.yaml"):
+        shutil.copy2(src, rules_dir / src.name)
+    (tmp_path / "books" / "config" / "binder" / "binder.yaml").write_text(
+        "schema_version: 1\npaths:\n  rules_dir: books/config/binder/rules\n",
+        encoding="utf-8",
+    )
+    assert list(project_file.faults(tmp_path.resolve())) == []
+
+    # Delete a non-terms registered file -> caught
+    (rules_dir / "prose_rules.yaml").unlink()
+    faults_missing = list(project_file.faults(tmp_path.resolve()))
+    assert any("prose_rules.yaml' is missing" in f.message for _, f in faults_missing)
+    shutil.copy2(REPO_ROOT / "books" / "config" / "binder" / "rules" / "prose_rules.yaml", rules_dir / "prose_rules.yaml")
+
+    # Duplicate YAML key -> caught
+    (rules_dir / "spelling_allowlist.yaml").write_text(
+        "schema_version: 1\nprose:\n  - alpha\nprose:\n  - beta\ntikz: []\n",
+        encoding="utf-8",
+    )
+    faults_dup = list(project_file.faults(tmp_path.resolve()))
+    assert any("duplicate YAML key" in f.message for _, f in faults_dup)
+
+    # Non-string item (YAML 1.1 boolean NO -> False) + invalid regex + terms invariant violations
+    (rules_dir / "spelling_allowlist.yaml").write_text(
+        "schema_version: 1\nprose:\n  - NO\ntikz: []\n",
+        encoding="utf-8",
+    )
+    (rules_dir / "mitpress_terms.yaml").write_text(
+        'schema_version: 1\nspelling_terms:\n  - pattern: "[unclosed"\n    replacement: "x"\nexempt_patterns: []\n',
+        encoding="utf-8",
+    )
+    (rules_dir / "terms.yaml").write_text(
+        "schema_version: 1\n"
+        "strict_case:\n  - PyTorch\n  - pytorch\n"
+        "strict_plural_roots:\n  - MissingRoot\n"
+        "variant_groups:\n  - [LoRA, DifferentWord]\n"
+        "heading_preserve_only: []\n",
+        encoding="utf-8",
+    )
+    faults_schema = [f.message for _, f in project_file.faults(tmp_path.resolve())]
+    assert any("must be a non-empty string (got False)" in m for m in faults_schema)
+    assert any("invalid regex" in m for m in faults_schema)
+    assert any("Duplicate case-insensitive 'strict_case'" in m for m in faults_schema)
+    assert any("absent from 'strict_case'" in m for m in faults_schema)
+    assert any("distinct case variants of the same token" in m for m in faults_schema)

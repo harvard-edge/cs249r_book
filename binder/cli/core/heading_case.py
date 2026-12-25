@@ -313,7 +313,6 @@ def _is_headline_wordlike(tok: str) -> bool:
     return (
         not tok.startswith("\x00PROTSPAN")
         and bool(re.match(r"[A-Za-zÀ-ÖØ-öø-ɏ\u00b5\u0370-\u03ff0-9_]", tok))
-        and not re.fullmatch(r"\d+", tok)
         and tok not in {":", "—"}
     )
 
