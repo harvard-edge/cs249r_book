@@ -84,8 +84,36 @@
     const dynamic = svgNode('g', {});
     const flights = svgNode('g', { 'aria-hidden': 'true' });
     const focusBox = svgNode('rect', { fill: 'none', stroke: 'none', 'pointer-events': 'none', 'data-mlsys-focus': '' });
-    overlay.append(dynamic, flights, focusBox);
+    overlay.append(dynamic);
     svg.append(overlay);
+
+    // On a phone the drawing is too wide to read. Show it through two windows:
+    // the logical tensor above, the memory strips below.
+    const phone = window.matchMedia('(max-width: 600px)');
+    const composition = svgNode('g', { id: `${outer.id}-tensor-composition` });
+    [...svg.children].filter(n => n.tagName.toLowerCase() !== 'defs').forEach(n => composition.append(n));
+    const defs = svgNode('defs', {});
+    defs.append(composition);
+    const href = `#${composition.id}`;
+    const single = svgNode('use', { href });
+    const WINDOWS = [
+      { x: 49, y: 0, from: [-6, -8, 172, 144] },
+      { x: 0, y: 146, from: [168, -8, 270, 142] }
+    ];
+    const panels = WINDOWS.map(({ x, y, from }) => {
+      const panel = svgNode('svg', { x, y, width: from[2], height: from[3], viewBox: from.join(' '), overflow: 'hidden' });
+      panel.append(svgNode('use', { href }));
+      return panel;
+    });
+    svg.append(defs, svgNode('rect', { x: -12, y: -10, width: 450, height: 300, fill: '#ffffff' }), single, ...panels, flights, focusBox);
+    // Moving values cross between windows, so place them in the stacked layout's coordinates.
+    const placed = ([px, py], w) => phone.matches ? [px - WINDOWS[w].from[0] + WINDOWS[w].x, py - WINDOWS[w].from[1] + WINDOWS[w].y] : [px, py];
+    function frameDrawing() {
+      single.style.display = phone.matches ? 'none' : '';
+      panels.forEach(panel => { panel.style.display = phone.matches ? '' : 'none'; });
+      svg.setAttribute('viewBox', phone.matches ? '0 0 270 288' : '-12 -10 450 158');
+      if (phone.matches) Object.entries({ x: 4, y: 4, width: 262, height: 280 }).forEach(([k, v]) => focusBox.setAttribute(k, v));
+    }
 
     const surface = htmlNode('div', 'v1-art-surface');
     surface.append(svg);
@@ -154,7 +182,8 @@
           rowPath = connect(`M ${lb[0] + lb[2]} ${ly - 4}`, ly - 4, -1.5, rx, rb[1]);
           colPath = connect(`M ${lb[0] + lb[2]} ${ly + 4}`, ly + 4, 53, cx, cb[1]);
         }
-        dynamic.append(
+        // The connectors cross the gap between the phone's two windows; matching outlines carry the link there.
+        if (!phone.matches) dynamic.append(
           svgNode('path', { d: rowPath, fill: 'none', stroke: '#CB202D', 'stroke-width': 1.8, 'stroke-dasharray': '4 2.5' }),
           svgNode('path', { d: colPath, fill: 'none', stroke: '#008F45', 'stroke-width': 1.8, 'stroke-dasharray': '4 2.5' })
         );
@@ -203,15 +232,39 @@
         cards.row.b.textContent = 'offsets [1, 4] · stride +3 jump';
         cards.col.b.textContent = 'offsets [2, 3] · contiguous, unit stride +1';
       } else if (s.mode === 'transpose') {
+        // Column-major storage plays no part here, so the transposed view takes its place.
+        const purple = '#7E317B';
+        const label = (x, y, text, anchor = 'start', size = 7.8) => svgNode('text', { x, y, 'text-anchor': anchor, 'dominant-baseline': 'middle', 'font-family': 'system-ui, sans-serif', 'font-size': size, 'font-weight': '700', fill: '#5b1f59' }, text);
+        const [firstX] = center(rowBox(0));
+        const [jumpX] = center(rowBox(3));
+        const [lastX] = center(rowBox(5));
+        const cell = (i, j) => [268 + j * 30, 78 + i * 17, 30, 17];
         dynamic.append(
-          svgNode('rect', { x: 236.5, y: 13.5, width: 190, height: 26.2, rx: 3, fill: 'none', stroke: '#7E317B', 'stroke-width': 2.6 }),
-          svgNode('rect', { x: 236.5, y: 108, width: 190, height: 16, rx: 3.5, fill: '#EFE0EF', stroke: '#7E317B', 'stroke-width': 1.5 }),
-          svgNode('text', { x: 331.5, y: 116.5, 'text-anchor': 'middle', 'dominant-baseline': 'middle', 'font-family': 'system-ui, sans-serif', 'font-size': 7.8, 'font-weight': '700', fill: '#5b1f59' }, 'Zero-copy .T view: shape (3, 2), strides [1, 3]')
+          svgNode('rect', { x: 226, y: 57, width: 212, height: 74, fill: '#fff' }),
+          svgNode('rect', { x: 236.5, y: 13.5, width: 190, height: 26.2, rx: 3, fill: 'none', stroke: purple, 'stroke-width': 2.6 }),
+          label(316, 69, 'Transposed view (3 × 2), strides [1, 3]', 'middle')
         );
-        focusBox.setAttribute('x', '234');
+        for (let i = 0; i < 3; i += 1) {
+          for (let j = 0; j < 2; j += 1) {
+            const [x, y, w, h] = cell(i, j);
+            const last = i === 2 && j === 1;
+            dynamic.append(
+              svgNode('rect', { x, y, width: w, height: h, fill: last ? '#E3C6E2' : i === 0 ? '#F6ECF6' : '#fff', stroke: purple, 'stroke-width': last ? 2 : 0.8 }),
+              label(x + w / 2, y + h / 2 + 0.5, String(i + 3 * j + 1), 'middle', 8.5)
+            );
+          }
+        }
+        const [, lastY] = center(cell(2, 1));
+        dynamic.append(
+          svgNode('path', { d: `M ${firstX} 49.5 Q ${(firstX + jumpX) / 2} 61 ${jumpX} 49.5`, fill: 'none', stroke: '#CB202D', 'stroke-width': 2, 'stroke-dasharray': '3 2' }),
+          svgNode('text', { x: firstX - 8, y: 54.5, 'text-anchor': 'end', 'font-family': 'system-ui, sans-serif', 'font-size': 7.5, 'font-weight': '700', fill: '#CB202D' }, 'row 0: +3 jump'),
+          svgNode('path', { d: `M 328 ${lastY} H ${lastX} V 50`, fill: 'none', stroke: purple, 'stroke-width': 1.8, 'stroke-dasharray': '4 2.5' }),
+          label(333, lastY - 6, '(2, 1) is offset 5')
+        );
+        focusBox.setAttribute('x', '170');
         focusBox.setAttribute('y', '11');
-        focusBox.setAttribute('width', '194');
-        focusBox.setAttribute('height', '115');
+        focusBox.setAttribute('width', '258');
+        focusBox.setAttribute('height', '120');
         status.textContent = 'Metadata-only transpose: 0 bytes copied; row-major backing buffer [1, 2, 3, 4, 5, 6] stays untouched under strides [1, 3].';
         cards.logical.b.textContent = 'transposed view: shape (3, 2), strides [1, 3]';
         cards.row.b.textContent = 'same buffer [1, 2, 3, 4, 5, 6] · 0 copies';
@@ -227,11 +280,12 @@
         cards.col.b.textContent = 'order [1, 4, 2, 5, 3, 6] · offset = i + 2j';
       }
 
+      frameDrawing();
       root.dataset.lessonState = String(idx);
       root.dataset.stateEvidence = JSON.stringify(s.evidence);
     }
 
-    return window.MLSysOriginalPlayer.create({
+    const player = window.MLSysOriginalPlayer.create({
       root,
       outer,
       layout: 'compact',
@@ -248,9 +302,9 @@
         flights.replaceChildren();
         const s = steps[to];
         if (s.mode === 'point') {
-          const a = center(logBox(s.i, s.j));
-          const b1 = center(rowBox(s.rOff));
-          const b2 = center(colBox(s.cOff));
+          const a = placed(center(logBox(s.i, s.j)), 0);
+          const b1 = placed(center(rowBox(s.rOff)), 1);
+          const b2 = placed(center(colBox(s.cOff)), 1);
           const d1 = svgNode('circle', { r: 5.5, fill: '#CB202D', stroke: '#fff', 'stroke-width': 1.2 });
           const d2 = svgNode('circle', { r: 5.5, fill: '#008F45', stroke: '#fff', 'stroke-width': 1.2 });
           flights.append(d1, d2);
@@ -271,8 +325,8 @@
             const pos = Math.min(segs, p * segs);
             const k = Math.min(segs - 1, Math.floor(pos));
             const u = pos - k;
-            const p0 = center(boxFn(seq[k]));
-            const p1 = center(boxFn(seq[k + 1]));
+            const p0 = placed(center(boxFn(seq[k])), 1);
+            const p1 = placed(center(boxFn(seq[k + 1])), 1);
             return [p0[0] + (p1[0] - p0[0]) * u, p0[1] + (p1[1] - p0[1]) * u];
           };
           onFrame(p => {
@@ -286,5 +340,13 @@
         }
       }
     });
+    const reframe = () => paintEndpoint(Number(root.dataset.lessonState));
+    phone.addEventListener('change', reframe);
+    const destroy = player.destroy;
+    player.destroy = () => {
+      phone.removeEventListener('change', reframe);
+      destroy();
+    };
+    return player;
   };
 })();

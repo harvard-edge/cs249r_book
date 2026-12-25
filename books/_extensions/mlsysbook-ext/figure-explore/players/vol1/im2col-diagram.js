@@ -87,9 +87,13 @@
     svg.removeAttribute('height');
     const phone = window.matchMedia('(max-width: 600px)');
     function frameDrawing() {
-      // Pad the multiplication focus box by 10 drawing units on each side.
       const multiply = Number(root.dataset.lessonState) >= 5;
-      svg.setAttribute('viewBox', phone.matches && multiply ? '212 -4 280 206' : '-14 -12 510 226');
+      const stacked = phone.matches && !multiply;
+      single.style.display = stacked ? 'none' : '';
+      panels.forEach(panel => { panel.style.display = stacked ? '' : 'none'; });
+      // Pad the multiplication focus box by 10 drawing units on each side.
+      svg.setAttribute('viewBox', stacked ? '0 0 262 267' : phone.matches ? '212 -4 280 206' : '-14 -12 510 226');
+      if (stacked) Object.entries({ x: 2, y: 4, width: 258, height: 259 }).forEach(([k, v]) => focusBox.setAttribute(k, v));
     }
     svg.setAttribute('role', 'img');
     svg.setAttribute('aria-label', 'Each row of the 4 by 8 im2col matrix combines patches at the same position in both channels. The 8 by 1 column holds the weights of a single filter.');
@@ -121,8 +125,32 @@
     outBadge.append(outBadgeBg, outBadgeTxt);
     const flights = svgNode('g', { 'aria-hidden': 'true' });
     const focusBox = svgNode('rect', { fill: 'none', stroke: 'none', 'pointer-events': 'none', 'data-mlsys-focus': '' });
-    overlay.append(...rowMasks, winCh0, winCh1, activeRowRect, weightColRect, outBadge, flights, focusBox);
+    overlay.append(...rowMasks, winCh0, winCh1, activeRowRect, weightColRect, outBadge);
     svg.append(overlay);
+
+    // On a phone the drawing is too wide to read while patches are copied. Show the same
+    // drawing through five windows: both inputs and the kernels above the matrix, W beside them.
+    const composition = svgNode('g', { id: `${outer.id}-im2col-composition` });
+    [...svg.children].filter(n => n.tagName.toLowerCase() !== 'defs').forEach(n => composition.append(n));
+    const defs = svgNode('defs', {});
+    defs.append(composition);
+    const href = `#${composition.id}`;
+    const single = svgNode('use', { href });
+    const WINDOWS = [
+      { x: 0, y: 0, from: [-2, 15, 78, 93] },
+      { x: 82, y: 0, from: [-2, 113, 78, 93] },
+      { x: 164, y: 0, from: [111, 24, 58, 150] },
+      { x: 14, y: 151, from: [220, 40, 195, 116] },
+      { x: 226, y: 20, from: [451, 3, 34, 196] }
+    ];
+    const panels = WINDOWS.map(({ x, y, from }) => {
+      const panel = svgNode('svg', { x, y, width: from[2], height: from[3], viewBox: from.join(' '), overflow: 'hidden' });
+      panel.append(svgNode('use', { href }));
+      return panel;
+    });
+    svg.append(defs, svgNode('rect', { x: -14, y: -12, width: 510, height: 260, fill: '#ffffff' }), single, ...panels, flights, focusBox);
+    // Moving values cross between windows, so place them in the stacked layout's coordinates.
+    const placed = ([px, py], w) => phone.matches ? [px - WINDOWS[w].from[0] + WINDOWS[w].x, py - WINDOWS[w].from[1] + WINDOWS[w].y] : [px, py];
 
     const surface = htmlNode('div', 'v1-art-surface');
     surface.append(svg);
@@ -228,7 +256,7 @@
             const t = svgNode('text', { 'text-anchor': 'middle', 'dominant-baseline': 'central', 'font-family': 'system-ui, sans-serif', 'font-size': 6.6, 'font-weight': '700', fill: '#fff' }, String(k + 1));
             g.append(c, t);
             flights.append(g);
-            return { g, a: inPos(k), b: matPos(r, col) };
+            return { g, a: placed(inPos(k), col < 4 ? 0 : 1), b: placed(matPos(r, col), 3) };
           });
           onFrame(p => {
             dots.forEach(({ g, a, b }) => {
