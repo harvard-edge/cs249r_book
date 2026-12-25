@@ -126,10 +126,20 @@ def test_release_epub_shows_its_version(tmp_path, monkeypatch):
 def test_draft_epub_says_it_is_a_draft(tmp_path, monkeypatch):
     monkeypatch.setenv("BOOK_VERSION_VOL4", "")
     monkeypatch.setattr("write_edition.latest_tag", lambda vol: "")
+    monkeypatch.setattr("write_edition.draft_label", lambda _index: "Draft 0.1.0, not yet released")
     page = _write_title_page(tmp_path)
     add_version(tmp_path, "Machine-Learning-Systems-Vol4.epub")
     text = page.read_text(encoding="utf-8")
     assert "not yet released" in text and "still being written" in text
+
+
+def test_open_preview_epub_shows_version(tmp_path, monkeypatch):
+    monkeypatch.setenv("BOOK_VERSION_VOL4", "")
+    monkeypatch.setattr("write_edition.latest_tag", lambda vol: "")
+    page = _write_title_page(tmp_path)
+    assert add_version(tmp_path, "Machine-Learning-Systems-Vol4.epub") == "Version 0.1.0 (Open Preview)"
+    text = page.read_text(encoding="utf-8")
+    assert "Version 0.1.0 (Open Preview)" in text and "still being written" not in text
 
 
 def test_epub_without_a_place_for_the_version_fails(tmp_path):
