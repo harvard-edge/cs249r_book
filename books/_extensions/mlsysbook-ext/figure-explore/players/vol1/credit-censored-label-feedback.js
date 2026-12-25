@@ -18,6 +18,9 @@
     svg.setAttribute('viewBox', `${-PAD} ${-PAD} ${(origW + PAD * 2).toFixed(3)} ${(origH + PAD * 2).toFixed(3)}`);
 
     root.classList.add('mlsys-original-v1-credit-feedback');
+    if (!svg.getAttribute('font-family')) {
+      svg.setAttribute('font-family', 'Helvetica Neue, Helvetica, Arial, sans-serif');
+    }
     svg.setAttribute('role', 'img');
     svg.setAttribute(
       'aria-label',
@@ -243,12 +246,13 @@
     const readout = document.createElement('p');
     readout.className = 'v1-cf-readout';
 
+    // Pure Volume I base viz.COLORS semantic roles (GreenLine #008F45, OrangeLine #E67817, RedLine #CB202D, VioletLine #7E317B):
     const TONES = {
-      pass: { stroke: '#008f45', fill: 'rgba(0, 143, 69, 0.12)', pillBg: '#eef8f2', pillFg: '#14532d' },
-      censor: { stroke: '#d9534f', fill: 'rgba(217, 83, 79, 0.13)', pillBg: '#fdf0f2', pillFg: '#991b1b' },
-      warn: { stroke: '#d97706', fill: 'rgba(230, 120, 23, 0.13)', pillBg: '#fff7ed', pillFg: '#9a3412' },
-      breach: { stroke: '#a51c30', fill: 'rgba(165, 28, 48, 0.14)', pillBg: '#fdf0f2', pillFg: '#8e1628' },
-      sampled: { stroke: '#7e317b', fill: 'rgba(126, 49, 123, 0.13)', pillBg: '#f8effa', pillFg: '#5e215c' }
+      pass: { stroke: '#008F45', fill: 'rgba(0, 143, 69, 0.12)', pillBg: '#D4EFDF', pillFg: '#0B532B' },
+      censor: { stroke: '#CB202D', fill: 'rgba(203, 32, 45, 0.12)', pillBg: '#F5D2D5', pillFg: '#8B131D' },
+      warn: { stroke: '#E67817', fill: 'rgba(230, 120, 23, 0.13)', pillBg: '#FCE4CC', pillFg: '#7A3E08' },
+      breach: { stroke: '#CB202D', fill: 'rgba(203, 32, 45, 0.15)', pillBg: '#F5D2D5', pillFg: '#8B131D' },
+      sampled: { stroke: '#7E317B', fill: 'rgba(126, 49, 123, 0.13)', pillBg: '#E6D4E5', pillFg: '#4D1C4B' }
     };
 
     function resolveVisualState(index) {
@@ -366,7 +370,7 @@
           y: '90.0',
           width: '84.5',
           height: '18.5',
-          rx: '3.5',
+          rx: '3',
           fill: t.pillBg,
           stroke: t.stroke,
           'stroke-width': '1.2'
@@ -377,7 +381,6 @@
             x: '42.75',
             y: '101.6',
             'text-anchor': 'middle',
-            'font-family': 'system-ui, -apple-system, sans-serif',
             'font-size': '5.7',
             'font-weight': '700',
             fill: t.pillFg

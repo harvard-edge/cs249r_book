@@ -14,6 +14,9 @@
     if (!W || !H) throw new Error('Incast congestion cascade SVG viewBox required');
 
     root.classList.add('mlsys-original-v2-congestion-cascade');
+    if (!svg.getAttribute('font-family')) {
+      svg.setAttribute('font-family', 'Helvetica Neue, Helvetica, Arial, sans-serif');
+    }
     svg.setAttribute('role', 'img');
     svg.setAttribute(
       'aria-label',
