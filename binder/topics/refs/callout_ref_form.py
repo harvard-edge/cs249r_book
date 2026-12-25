@@ -10,20 +10,16 @@ from __future__ import annotations
 import re
 from typing import Iterator
 
+from binder.cli.core.callout_blocks import BLOCKS_FILE, duplicate_callout_nouns, numbered_prefixes
 from binder.cli.core.qmd import lines_outside_code
 from binder.topics.check import Check, Finding, Page
-from binder.topics.refs.callouts import BLOCKS_FILE, prefixes
-
-_NOUN_TWICE = re.compile(
-    r"\b(example|notebook|napkin math|principle|theorem|checkpoint|war story|perspective"
-    r"|definition|case study|lighthouse)\s*\(\s*\1\s*\\ref\{",
-    re.IGNORECASE,
-)
 
 
 def find(page: Page) -> Iterator[Finding]:
     """Report each ``@`` reference to a callout and each repeated noun."""
-    at_reference = re.compile(rf"@((?:{'|'.join(prefixes())})-[\w-]+)")
+    at_reference = re.compile(rf"@((?:{'|'.join(numbered_prefixes())})-[\w-]+)")
+    nouns_union = "|".join(re.escape(n) for n in duplicate_callout_nouns())
+    noun_twice = re.compile(rf"\b({nouns_union})\s*\(\s*\1\s*\\ref\{{", re.IGNORECASE)
     for number, line in lines_outside_code(page.lines):
         text = line.strip()
         if text.startswith("#|"):
@@ -39,7 +35,7 @@ def find(page: Page) -> Iterator[Finding]:
                 context=text[:100],
                 suggestion=f"Replace @{label} with \\ref{{{label}}}",
             )
-        if twice := _NOUN_TWICE.search(line):
+        if twice := noun_twice.search(line):
             yield Finding(
                 line=number,
                 code="duplicate_callout_noun",
@@ -48,9 +44,7 @@ def find(page: Page) -> Iterator[Finding]:
                     "when noun is already outside parentheses"
                 ),
                 context=text[:100],
-                suggestion=(
-                    "Remove duplicate callout noun inside parens: change to '(\\ref{...})'"
-                ),
+                suggestion="Remove duplicate callout noun inside parens: change to '(\\ref{...})'",
             )
 
 

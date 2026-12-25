@@ -42,7 +42,7 @@ The model needs `{python} size_str` and runs `{python} speedup_mult_str` faster.
 `binder format percent-tables` makes the changes that `percent-in-tables` reports,
 through `format.py`. `formatters.py` lists the formatters and finds those a cell uses
 without importing. Part numbers such as `A100-SXM4-80GB` are exempt from `unit-spacing`
-through `books/config/binder/rules/unit_token_allowlist.txt`.
+through `books/config/binder/rules/unit_allowlist.yaml`.
 
 `check math --scope attr-leaks --include-lightbox` also reports math in figure captions,
 which the pop-up view of a figure shows as LaTeX.

@@ -14,7 +14,7 @@ from typing import Iterator
 
 from binder.cli.core.protected_contexts import LineWalker
 from binder.topics.check import Check, Finding, Page
-from binder.topics.prose.concept_caps import concept_terms, is_named_work
+from binder.topics.prose.concept_caps import TERMS_FILE, concept_terms, is_named_work
 
 _ALT_TEXT = re.compile(r'fig-alt="((?:[^"\\]|\\.)*?)"')
 
@@ -53,4 +53,5 @@ CHECK = Check(
     description="Alt text writes concept terms in lowercase",
     find=find,
     note="alt text follows the concept-caps rule",
+    rule_file=TERMS_FILE,
 )

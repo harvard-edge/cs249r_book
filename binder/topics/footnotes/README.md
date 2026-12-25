@@ -22,7 +22,8 @@ Training stalled on the memory wall.[^fn-memory-wall-origin]
 | `check footnotes --scope lead-in-capitalization` | `lead_in_capitalization.py` | A capital letter after a bold lead-in |
 
 `capitalization` and `slug-taxonomy` exempt the IDs listed in
-`books/config/binder/rules/footnote_caps_allowlist.txt`.
+`books/config/binder/rules/footnote_allowlist.yaml`, and `silence-rule` reads
+`books/config/binder/rules/prose_rules.yaml`.
 
 `lead-in-capitalization` reads the whole page, not only footnotes.
 `check footnotes --scope physical-units` is about units, so its file is in
