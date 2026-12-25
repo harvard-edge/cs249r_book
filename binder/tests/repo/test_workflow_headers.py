@@ -199,6 +199,93 @@ def test_triggers_secrets_vars_and_related_paths_match_yaml(path: Path) -> None:
         )
 
 
+EXPR_RE = re.compile(r"\$\{\{(.*?)\}\}", re.S)
+VAR_FALLBACK_RE = re.compile(r"\bvars\.[A-Za-z0-9_]+\s*\|\|\s*(?:'[^']*'|\"[^\"]*\")")
+
+
+@pytest.mark.parametrize("path", WORKFLOW_PATHS, ids=lambda p: p.name)
+def test_workflow_permissions_timeouts_fallbacks_and_retention(path: Path) -> None:
+    text = path.read_text(encoding="utf-8")
+    parsed = yaml.safe_load(text) or {}
+
+    # 1. Every workflow must declare explicit top-level `permissions:`.
+    assert "permissions" in parsed, (
+        f"{path.name}: must declare explicit top-level `permissions:` (least-privilege default)"
+    )
+
+    # 2. Every non-reusable job must declare `timeout-minutes:`, and every
+    #    `actions/upload-artifact` step with `retention-days` must stay <= 30.
+    jobs = parsed.get("jobs") or {}
+    for job_id, job_cfg in jobs.items():
+        if not isinstance(job_cfg, dict):
+            continue
+        if "uses" not in job_cfg:
+            assert "timeout-minutes" in job_cfg, (
+                f"{path.name}: job `{job_id}` must declare explicit `timeout-minutes:`"
+            )
+        for step in job_cfg.get("steps") or []:
+            if not isinstance(step, dict):
+                continue
+            uses = str(step.get("uses") or "")
+            with_cfg = step.get("with") or {}
+            if "actions/upload-artifact" in uses and isinstance(with_cfg, dict) and "retention-days" in with_cfg:
+                days = int(with_cfg["retention-days"])
+                assert 1 <= days <= 30, (
+                    f"{path.name}: job `{job_id}` upload-artifact `retention-days: {days}` "
+                    f"exceeds repository limit of 30 days"
+                )
+
+    # 3. Every `${{ ... vars.NAME ... }}` expression (and any bare `if:` condition)
+    #    must provide an explicit `|| 'fallback'` literal.
+    for val in _iter_yaml_strings(parsed):
+        for match in EXPR_RE.finditer(val):
+            expr = match.group(1).strip()
+            if "vars." not in expr:
+                continue
+            var_tokens = re.findall(r"\bvars\.[A-Za-z0-9_]+\b", expr)
+            fallback_tokens = VAR_FALLBACK_RE.findall(expr)
+            assert len(fallback_tokens) == len(var_tokens), (
+                f"{path.name}: `${{{{ {expr} }}}}` uses `vars.*` without an explicit "
+                f"`|| 'fallback'` literal (see docs/CI-VARIABLES.md)"
+            )
+    if_exprs: list[str] = []
+    for job_cfg in jobs.values():
+        if isinstance(job_cfg, dict):
+            if isinstance(job_cfg.get("if"), str):
+                if_exprs.append(job_cfg["if"])
+            for step in job_cfg.get("steps") or []:
+                if isinstance(step, dict) and isinstance(step.get("if"), str):
+                    if_exprs.append(step["if"])
+    for raw_if in if_exprs:
+        unwrapped_if = EXPR_RE.sub("", raw_if)
+        if re.search(r"\bvars\.[A-Za-z0-9_]+\b", unwrapped_if):
+            var_tokens = re.findall(r"\bvars\.[A-Za-z0-9_]+\b", unwrapped_if)
+            fallback_tokens = VAR_FALLBACK_RE.findall(unwrapped_if)
+            assert len(fallback_tokens) == len(var_tokens), (
+                f"{path.name}: `if: {raw_if.strip()}` uses `vars.*` without an explicit "
+                f"`|| 'fallback'` literal (see docs/CI-VARIABLES.md)"
+            )
+
+
+ISSUE_TEMPLATE_DIR = ROOT / ".github" / "ISSUE_TEMPLATE"
+ISSUE_FORM_PATHS = sorted(
+    p for p in ISSUE_TEMPLATE_DIR.glob("*.yml") if p.name != "config.yml"
+)
+
+
+@pytest.mark.parametrize("path", ISSUE_FORM_PATHS, ids=lambda p: p.name)
+def test_issue_form_templates_match_github_schema(path: Path) -> None:
+    parsed = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    assert "about" not in parsed, (
+        f"{path.name}: GitHub YAML issue forms require `description:`, not `about:`"
+    )
+    for key in ("name", "description", "body"):
+        assert parsed.get(key), f"{path.name}: missing required YAML issue form key `{key}:`"
+    assert isinstance(parsed["body"], list) and parsed["body"], (
+        f"{path.name}: `body:` must be a non-empty list of form elements"
+    )
+
+
 @pytest.mark.parametrize("path", WORKFLOW_PATHS, ids=lambda p: p.name)
 def test_multi_job_workflows_have_stage_banners(path: Path) -> None:
     text = path.read_text(encoding="utf-8")

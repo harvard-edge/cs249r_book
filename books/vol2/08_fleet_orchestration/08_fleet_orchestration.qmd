@@ -2,7 +2,7 @@
 number-offset: [7]
 concepts: fleet_orchestration_concepts.yml
 engine: jupyter
-notation-local: [\AssignedJobGpu, \BilledAllocationTime, \ContendingApplicationCount, \DepartmentQuotaLimit, \DominantShare, \EffectiveAdmissionCeiling, \EffectiveSpotTrainingCost, \ElasticMaximumWorkerCount, \ElasticMinimumWorkerCount, \FairShareStabilizingConstant, \FleetResourceCapacity, \GpuTopologicalDistance, \IsolatedJobRunTime, \JobIndex, \JobSlowdown, \LocalityPenaltyFunction, \PerWorkerBatchSize, \PlacementLocalityPenalty, \PreemptionFanoutCount, \RecentUsageShare, \ResourceTypeIndex, \RetainedProductiveTime, \RigidGangJob, \ScalingCurveWorkerCount, \ServiceTimeStandardDeviation, \ServiceTimeVariationCoefficient, \SiblingTeamAllocation, \SpotHourlyPrice, \TargetFairShare, \TeamQuotaCap, \TenantIndex, \TenantResourceAllocation]
+notation-local: [\AssignedJobGpu, \BilledAllocationTime, \ContendingApplicationCount, \DepartmentQuotaLimit, \DominantShare, \EffectiveAdmissionCeiling, \EffectiveSpotTrainingCost, \ElasticMaximumWorkerCount, \ElasticMinimumWorkerCount, \FairShareStabilizingConstant, \FleetResourceCapacity, \GpuTopologicalDistance, \IsolatedJobRunTime, \JobIndex, \JobSlowdown, \LocalRankIndex, \LocalityPenaltyFunction, \NetworkTrafficVolume, \PerWorkerBatchSize, \PlacementLocalityPenalty, \PreemptionFanoutCount, \RecentUsageShare, \ResourceTypeIndex, \RetainedProductiveTime, \RigidGangJob, \ScalingCurveWorkerCount, \ServiceTimeStandardDeviation, \ServiceTimeVariationCoefficient, \SiblingTeamAllocation, \SpotHourlyPrice, \TargetFairShare, \TeamQuotaCap, \TenantIndex, \TenantResourceAllocation]
 ---
 
 # Fleet Orchestration {#sec-fleet-orchestration}
@@ -501,7 +501,79 @@ The recovery-time decomposition of fault tolerance (@eq-recovery-time) shows whe
 ↪ The same decomposition in scheduler-facing phases (detect, reschedule, reload, and replay of work since the last checkpoint) is developed in @sec-appdx-reliability-foundations-recovery-anatomy.
 :::
 
-Scheduling decisions about spare capacity, preemption policies, and elastic training support determine how quickly the system recovers from statistically expected failures. A scheduler that reserves spare capacity or supports elastic recovery can restore throughput much faster than one that requires every failed job to wait for a full fresh allocation and reload. The reserve fraction follows from the measured failure rate and recovery time of the fleet's own workloads. Once the control plane can maintain coherent ownership across admission, placement, reconciliation, and node failures, it still needs an explicit policy objective to decide which competing jobs receive capacity when demand exceeds what the fleet can run at once.
+```{python}
+#| echo: false
+#| label: lego-spare-pool-sizing
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SPARE-POOL SIZING BY LITTLE'S LAW
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-fleet-orchestration-failure-rates spare-capacity paragraph
+# │          immediately below.
+# │
+# │ Goal: Size the steady-state out-of-service pool and correlated-fault reserve
+# │       on the chapter's 10,000-GPU reference fleet.
+# │ Show: Expected 6.2 nodes (50 GPUs, 0.5%) out of service at 24 h node MTTR
+# │       under Ch 7's 6.2 failures/day cascade; adding one 8-node (64-GPU)
+# │       rack-fault margin yields 15 spare nodes (120 GPUs, 1.2%).
+# │ How:  Little's Law: N_out = (MTTR / MTBF_system) * G_node on
+# │       Scenarios.FullSystemFailures10K with Systems.Nodes.DGX_H100.
+# └─────────────────────────────────────────────────────────────────────────────
+import math
+from mlsysim import Scenarios, Systems
+from mlsysim.core.units import hour
+from mlsysim.fmt import check, fmt, fmt_count, fmt_percent, fmt_rate, fmt_time
+
+class SparePoolSizing:
+    """Little's Law spare-capacity estimate plus one rack-level fault margin."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    scn = Scenarios.FullSystemFailures10K
+    fleet_gpus = scn.n_devices
+    g_node = Systems.Nodes.DGX_H100.accelerators_per_node
+    mttr = 24 * hour  # scenario assumption: hardware swap, diagnostics, and requalification turnaround
+    rack_margin_nodes = 8  # scenario assumption: one 64-GPU top-of-rack switch failure domain
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    mtbf = scn.result.mtbf
+    failures_per_day = scn.result.failures_per_day
+    expected_nodes_out = (mttr / mtbf).to("").magnitude
+    expected_gpus_out = expected_nodes_out * g_node
+    expected_share = expected_gpus_out / fleet_gpus
+    rack_margin_gpus = rack_margin_nodes * g_node
+    spare_nodes_total = math.ceil(expected_nodes_out) + rack_margin_nodes
+    spare_gpus_total = spare_nodes_total * g_node
+    spare_share_total = spare_gpus_total / fleet_gpus
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(abs(failures_per_day - 6.2) < 0.05, f"Expected ~6.2 failures/day, got {failures_per_day:.2f}")
+    check(abs(expected_nodes_out - 6.2) < 0.05, f"Expected ~6.2 nodes out of service, got {expected_nodes_out:.2f}")
+    check(49 < expected_gpus_out < 51, f"Expected ~50 GPUs out of service, got {expected_gpus_out:.1f}")
+    check(spare_nodes_total == 15 and spare_gpus_total == 120, f"Expected 15 spare nodes (120 GPUs), got {spare_nodes_total} ({spare_gpus_total})")
+    check(abs(spare_share_total - 0.012) < 1e-9, f"Expected 1.2% reserve share, got {spare_share_total}")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    fleet_gpus_str = fmt(fleet_gpus, precision=0, commas=True)
+    g_node_str = fmt(g_node, precision=0, commas=False)
+    mtbf_h_str = fmt_time(mtbf, unit=hour, precision=2, commas=False)
+    mttr_h_str = fmt_time(mttr, unit=hour, precision=0, commas=False, style="word")
+    failures_per_day_str = fmt_rate(failures_per_day, "failures/day", precision=1, commas=False)
+    expected_nodes_out_str = fmt(expected_nodes_out, precision=1, commas=False)
+    expected_gpus_out_str = fmt_count(round(expected_gpus_out), label="GPU")
+    expected_share_pct_str = fmt_percent(expected_share, precision=1, commas=False, style="prose")
+    rack_margin_nodes_str = fmt_count(rack_margin_nodes, label="node")
+    rack_margin_gpus_str = fmt_count(rack_margin_gpus, label="GPU")
+    spare_nodes_total_str = fmt_count(spare_nodes_total, label="spare node")
+    spare_gpus_total_str = fmt_count(spare_gpus_total, label="GPU")
+    spare_share_total_pct_str = fmt_percent(spare_share_total, precision=1, commas=False, style="prose")
+```
+
+Little's Law turns the measured interruption interval $\SystemMtbf$ and node repair turnaround $\MeanTimeToRepair$ into a baseline spare-pool size. When every node fault removes all $\AcceleratorsPerNode$ accelerators in the host until repair and requalification complete, the steady-state expected number of out-of-service GPUs is:
+
+$$ \text{Expected out-of-service GPUs} = \frac{\MeanTimeToRepair}{\SystemMtbf} \cdot \AcceleratorsPerNode $$ {#eq-fleet-orchestration-spare-pool}
+
+On the `{python} SparePoolSizing.fleet_gpus_str`-GPU full-system cascade of @sec-fault-tolerance-reliability-reliability-worked-example-cluster-mtbf-calculation-9255 ($\SystemMtbf \approx$ `{python} SparePoolSizing.mtbf_h_str`, or `{python} SparePoolSizing.failures_per_day_str`) with `{python} SparePoolSizing.g_node_str`-GPU nodes and an illustrative `{python} SparePoolSizing.mttr_h_str` node repair and requalification turnaround, @eq-fleet-orchestration-spare-pool gives an average of `{python} SparePoolSizing.expected_nodes_out_str` nodes—about `{python} SparePoolSizing.expected_gpus_out_str`, or `{python} SparePoolSizing.expected_share_pct_str` of the fleet—out of service at any instant. That mean assumes independent single-node faults, so a bare mean-sized buffer empties whenever two failures overlap or one top-of-rack switch drops an entire rack (@tbl-failure-domains). Adding a correlated-fault margin of one `{python} SparePoolSizing.rack_margin_nodes_str` (`{python} SparePoolSizing.rack_margin_gpus_str`) rack failure domain brings the pool to `{python} SparePoolSizing.spare_nodes_total_str` (`{python} SparePoolSizing.spare_gpus_total_str`, `{python} SparePoolSizing.spare_share_total_pct_str` of the fleet), letting the scheduler replace failed nodes immediately without stalling active gangs.
+
+Scheduling decisions about spare capacity, preemption policies, and elastic training support determine how quickly the system recovers from statistically expected failures. A scheduler that reserves that spare buffer or supports elastic recovery can restore throughput much faster than one that requires every failed job to wait for a full fresh allocation and reload. Once the control plane can maintain coherent ownership across admission, placement, reconciliation, and node failures, it still needs an explicit policy objective to decide which competing jobs receive capacity when demand exceeds what the fleet can run at once.
 
 ::: {.column-margin .margin-pointer}
 ↩ Failure detection, recovery procedures, and spare pools are established in @sec-fault-tolerance-reliability-reliability-failure-detection-recovery-0f54.
@@ -692,7 +764,7 @@ class QueuingTheory:
 
 Judging whether those delays are fair across job classes requires an outcome metric rather than an input quota rule alone. For job $\JobIndex$, **slowdown**\index{Slowdown!definition} $\JobSlowdown_j=(\JobQueueWaitTime_j+\IsolatedJobRunTime_j)/\IsolatedJobRunTime_j$ compares its queueing-plus-running time with its isolated runtime $\IsolatedJobRunTime_j$, assuming the running time is unchanged by sharing. A one-hour job that waits nine hours has `{python} QueuingTheory.slowdown_math`, even if its team eventually receives its nominal GPU share. When contention or resizing changes execution time, the numerator must instead use the observed queueing-plus-running duration while the denominator retains the isolated baseline. A scheduler should report the distribution of slowdown by user and job class, together with the age of the oldest pending feasible job. Dominant-share parity detects unequal resource allocation, slowdown exposes unequal delay, and the maximum feasible wait exposes starvation risk. These metrics separate a policy that is fair in allocated GPU-hours from one that is fair in the time users wait to obtain useful results.
 
-Queueing adds a further conflict between utilization and latency, because a fleet run close to full load leaves arriving jobs little spare capacity. In a single-server queue with Poisson arrivals and first-come-first-served service, mean waiting time\index{Waiting time!utilization knee}, expressed as a multiple of the mean job duration, is the product of a load factor $\ServingUtilization/(1-\ServingUtilization)$ and a variability factor $(1+\ServiceTimeVariationCoefficient^2)/2$. Here $\ServingUtilization$ is offered load relative to service capacity, and $\ServiceTimeVariationCoefficient$ is the coefficient of variation of job duration. The load factor stays small through moderate load and grows without bound as load approaches capacity, so waiting time bends sharply upward near saturation instead of rising in proportion to utilization. The variability factor scales the whole curve. A queue that mixes minute-long debugging jobs with week-long training runs waits several times longer at the same load than a queue of similar-length jobs. Each added point of utilization therefore costs more waiting time in an ML fleet than in a uniform one. Napkin math \ref{nbk-fleet-orchestration-queuing-theory-gpu-clusters} states the relation formally and prices both factors.
+Queueing adds a further conflict between utilization and latency, because a fleet run close to full load leaves arriving jobs little spare capacity. In a single-server queue with Poisson arrivals and first-come-first-served service, mean waiting time\index{Waiting time!utilization knee}, expressed as a multiple of the mean job duration, is the product of a load factor $\ServingUtilization/(1-\ServingUtilization)$ and a variability factor $(1+\ServiceTimeVariationCoefficient^2)/2$. Here $\ServingUtilization$ is offered load relative to service capacity, and $\ServiceTimeVariationCoefficient$ is the coefficient of variation of job duration. The load factor stays small through moderate load and grows without bound as load approaches capacity, so waiting time bends sharply upward near saturation instead of rising in proportion to utilization (@fig-utilization-paradox). The variability factor scales the whole curve. A queue that mixes minute-long debugging jobs with week-long training runs waits several times longer at the same load than a queue of similar-length jobs. Each added point of utilization therefore costs more waiting time in an ML fleet than in a uniform one. Napkin math \ref{nbk-fleet-orchestration-queuing-theory-gpu-clusters} states the relation formally and prices both factors.
 
 ::: {#nbk-fleet-orchestration-queuing-theory-gpu-clusters .callout-notebook title="The queuing theory of GPU clusters"}
 
@@ -1724,15 +1796,15 @@ In the contended fabric of @fig-topology-placement-paths, scattering the ranks o
 
 ### Placement algorithms {#sec-fleet-orchestration-placement-algorithms}
 
-The illustrated `{python} FleetTopologyInterconnect.rack_vs_spine_mult_str` bandwidth difference between the 1-hop leaf path and the 3-hop spine route (@fig-topology-placement-paths) stretches the transfer component by the same factor when transfer time is bandwidth-dominated. Crossing a spine does not impose that ratio independently of load and topology. Whether communication exceeds computation also depends on the model and overlap schedule, and repeated exchanges can amplify the exposed cost. Topology-aware placement algorithms assign jobs to nodes that reduce this cost, turning resource packing into graph optimization over the physical topology. A simple **locality cost**\index{Locality cost!definition}, defined in @eq-fleet-orchestration-locality-score, penalizes allocations spanning multiple topology domains:
+The illustrated `{python} FleetTopologyInterconnect.rack_vs_spine_mult_str` bandwidth difference between the 1-hop leaf path and the 3-hop spine route (@fig-topology-placement-paths) stretches the transfer component by the same factor when transfer time is bandwidth-dominated. Crossing a spine does not impose that ratio independently of load and topology. Whether communication exceeds computation also depends on the model and overlap schedule, and repeated exchanges can amplify the exposed cost. Topology-aware placement algorithms assign jobs to nodes that reduce this cost, turning resource packing into graph optimization over the physical topology. A traffic-weighted **locality cost**\index{Locality cost!definition}, defined in @eq-fleet-orchestration-locality-score, penalizes allocations that place heavily communicating rank pairs across slower topology boundaries:
 
-$$ \PlacementLocalityPenalty = \sum_{i < j} \LocalityPenaltyFunction(\GpuTopologicalDistance(\AssignedJobGpu_i, \AssignedJobGpu_j)) $$ {#eq-fleet-orchestration-locality-score}
+$$ \PlacementLocalityPenalty = \sum_{i < j} \NetworkTrafficVolume_{ij} \, \LocalityPenaltyFunction(\GpuTopologicalDistance(\AssignedJobGpu_i, \AssignedJobGpu_j)) $$ {#eq-fleet-orchestration-locality-score}
 
-where $\AssignedJobGpu_i$ and $\AssignedJobGpu_j$ are GPUs assigned to the job, $\GpuTopologicalDistance(\AssignedJobGpu_i, \AssignedJobGpu_j)$ is their topological distance (0 for same node, 1 for same rack, 2 for different racks), and $\LocalityPenaltyFunction(\cdot)$ is a weighting function that increases with distance. The scheduler minimizes this score when selecting an allocation from the set of feasible placements. An illustrative heuristic assigns locality penalties of $\LocalityPenaltyFunction(0) = 0$ (same node, NVLink, no penalty), $\LocalityPenaltyFunction(1) = 1$ (same rack, one switch hop), and $\LocalityPenaltyFunction(2) = 10$ (different racks, multiple switch hops). These dimensionless weights are policy assumptions rather than measured latency or bandwidth ratios, so a deployment must calibrate them to its traffic and topology. An unweighted pairwise score still cannot distinguish heavily communicating rank pairs from pairs that rarely exchange data.
+where $\NetworkTrafficVolume_{ij}$ is the per-step communication traffic volume exchanged between each pair of logical ranks, $\AssignedJobGpu_i$ and $\AssignedJobGpu_j$ are the physical GPUs assigned to those ranks by the candidate rank mapping, $\GpuTopologicalDistance(\AssignedJobGpu_i, \AssignedJobGpu_j)$ is their topological distance (0 for same node, 1 for same rack, 2 for different racks), and $\LocalityPenaltyFunction(\cdot)$ is a weighting function that increases with distance. Weighting each pair by $\NetworkTrafficVolume_{ij}$ makes $\PlacementLocalityPenalty$ sensitive to how logical ranks map onto physical GPUs: permuting two ranks inside the same physical slot changes the score whenever those ranks carry different traffic patterns, whereas an unweighted sum ($\NetworkTrafficVolume_{ij} = 1$) measures physical slot compactness alone. An illustrative heuristic assigns locality penalties of $\LocalityPenaltyFunction(0) = 0$ (same node, NVLink, no penalty), $\LocalityPenaltyFunction(1) = 1$ (same rack, one switch hop), and $\LocalityPenaltyFunction(2) = 10$ (different racks, multiple switch hops). These dimensionless distance weights are policy assumptions rather than measured latency or bandwidth ratios, so a deployment must calibrate them to its traffic and topology.
 
-More sophisticated algorithms distinguish the communication requirements of different parallelism strategies. Frequent tensor-parallel activation exchanges favor a high-bandwidth, low-latency domain that meets the measured communication budget; that domain need not coincide with one server. Pipeline parallelism exchanges activations across stage boundaries rather than between every layer, but its tolerance for link delay depends on microbatch size and the pipeline schedule. Data-parallel gradient synchronization can overlap computation, making wider placement feasible when the exposed communication remains within budget. These patterns guide placement without establishing a universal ranking for every model or fabric.
+More sophisticated algorithms distinguish the communication requirements of different parallelism strategies directly through those pairwise traffic weights and feasibility rules. Frequent tensor-parallel activation exchanges carry high per-step volume $\NetworkTrafficVolume_{ij}$ and favor a high-bandwidth, low-latency domain that meets the measured communication budget; that domain need not coincide with one server. Pipeline parallelism exchanges activations across adjacent stage boundaries rather than between every layer, and its tolerance for link delay depends on microbatch size and the pipeline schedule. Data-parallel gradient synchronization can overlap computation, making wider placement feasible when the exposed communication remains within budget. These patterns guide placement without establishing a universal ranking for every model or fabric.
 
-@Algo-topology-aware-placement combines the all-or-nothing gang constraint of @sec-fleet-orchestration-gang-scheduling, the locality cost of @eq-fleet-orchestration-locality-score, and an illustrative parallelism-to-topology mapping. The algorithm constructs feasible rank mappings, scores each allocation, and chooses the lowest illustrative locality score, leaving the job queued when none fits. This surrogate does not guarantee minimum communication time or completion time. A fleet-scale implementation must restrict that search using heuristics rather than enumerate every allocation.
+@Algo-topology-aware-placement combines the all-or-nothing gang constraint of @sec-fleet-orchestration-gang-scheduling, the traffic-weighted locality cost of @eq-fleet-orchestration-locality-score, and an illustrative parallelism-to-topology mapping. The algorithm constructs a feasible rank mapping for each candidate slot, scores the slot and rank mapping together, and returns the pair with the lowest traffic-weighted locality score, leaving the job queued when no feasible placement exists. This surrogate does not guarantee minimum communication time or completion time. A fleet-scale implementation must restrict that search using heuristics rather than enumerate every allocation.
 
 ```pseudocode
 #| label: algo-topology-aware-placement
@@ -1742,8 +1814,8 @@ More sophisticated algorithms distinguish the communication requirements of diff
 \begin{algorithm}
 \caption{Topology-aware placement}
 \begin{algorithmic}
-\Require job requesting $\DeviceCount$ accelerators with tensor-, pipeline-, and data-parallel groups; cluster topology with illustrative per-level locality weights $\LocalityPenaltyFunction(\cdot)$
-\Ensure an all-or-nothing feasible placement with the lowest illustrative locality score, or the job stays queued
+\Require job requesting $\DeviceCount$ accelerators with pairwise communication volumes $\NetworkTrafficVolume_{ij}$ across tensor-, pipeline-, and data-parallel groups; cluster topology with illustrative per-level locality weights $\LocalityPenaltyFunction(\cdot)$
+\Ensure an all-or-nothing feasible slot and rank mapping with the lowest traffic-weighted locality score, or the job stays queued
 \State enumerate candidate slots: sets of $\DeviceCount$ free accelerators that satisfy every resource dimension \Comment{gang: all or nothing}
 \State retain only slots that admit a rank mapping satisfying the job's tensor-, pipeline-, and data-parallel communication constraints
 \If{no feasible slot exists}
@@ -1751,13 +1823,94 @@ More sophisticated algorithms distinguish the communication requirements of diff
     \State \Return no placement
 \EndIf
 \For{each feasible slot}
-    \State use a feasible rank mapping: tensor-parallel ranks within an NVLink domain, pipeline stages within a rack, data-parallel replicas across racks where permitted
-    \State score the slot by $\PlacementLocalityPenalty = \sum_{i < j} \LocalityPenaltyFunction(\GpuTopologicalDistance(\AssignedJobGpu_i, \AssignedJobGpu_j))$
+    \State construct a feasible rank mapping $(\AssignedJobGpu_1, \dots, \AssignedJobGpu_{\DeviceCount})$: tensor-parallel ranks within an NVLink domain, pipeline stages within a rack, data-parallel replicas across racks where permitted
+    \State score the slot and rank mapping by $\PlacementLocalityPenalty = \sum_{i < j} \NetworkTrafficVolume_{ij} \, \LocalityPenaltyFunction(\GpuTopologicalDistance(\AssignedJobGpu_i, \AssignedJobGpu_j))$
 \EndFor
-\State \Return the feasible slot of least $\PlacementLocalityPenalty$ \Comment{minimum score among enumerated feasible placements; atomic allocation}
+\State \Return the feasible (slot, rank mapping) pair of least $\PlacementLocalityPenalty$ \Comment{minimum traffic-weighted score among enumerated feasible placements; atomic allocation}
 \end{algorithmic}
 \end{algorithm}
 ```
+
+A **hierarchical placement**\index{Hierarchical placement!definition} algorithm applies these constraints from the most restrictive communication domain outward, matching each 3D parallelism dimension to the interconnect tier its traffic can tolerate (@fig-fleet-orchestration-hierarchical-placement). In the illustrated fleet, it places each tensor-parallel group within an NVLink-connected node, where NVLink provides `{python} FleetTopologyInterconnect.nvlink_h100_perdir_gb_per_s_str` per direction for per-layer activation exchanges. It places consecutive pipeline stages under the same leaf switch, where each InfiniBand port provides `{python} FleetTopologyInterconnect.ib_ndr_gb_per_s_str` per direction for stage transfers. It distributes data-parallel replicas across racks only when the once-per-step gradient synchronization fits the roughly `{python} FleetTopologyInterconnect.oversub_lo_num_str`--`{python} FleetTopologyInterconnect.oversub_hi_gb_per_s_str` per endpoint that an oversubscribed spine leaves. This alignment reduces costly boundary crossings, but placement alone cannot reserve the fabric's full bisection bandwidth against other jobs.
+
+::: {#fig-fleet-orchestration-hierarchical-placement fig-env="figure" fig-pos="htb" fig-cap="**Hierarchical Placement for 3D Parallelism**: This placement example maps distributed training dimensions to physical interconnect layers. Tensor parallelism (TP), which exchanges activations at every layer, stays inside a node on NVLink (`{python} FleetTopologyInterconnect.nvlink_h100_perdir_gb_per_s_str`); pipeline parallelism (PP) maps across adjacent nodes under one leaf switch (`{python} FleetTopologyInterconnect.ib_ndr_gb_per_s_str`); and data parallelism (DP), which exchanges gradients only once per step, spans racks through the oversubscribed spine. The amber bar inside each node is its NVSwitch, and the arrows between nodes mark the order of stage transfers, which travel through the leaf switch. Bandwidths are per direction, as in @fig-fleet-orchestration-topology-hierarchy." fig-alt="Physical layout of one 3D-parallel job. Two racks, Rack 1 replica 1 and Rack N replica N, separated by an ellipsis, each contain a leaf switch above three nodes labeled stage 0, stage 1, and stage 2. Each node is a blue box of `{python} FleetTopologyInterconnect.node_width_word_str` GPUs in two rows of four with a thick amber NVSwitch bar between them, and small amber arrows near the bottom of the nodes, below the NVSwitch bars, hand off from stage 0 to stage 1 to stage 2. Above the racks, an amber spine switch labeled oversubscribed joins the two leaf switches by an undirected dashed amber path labeled DP gradients once per step, about `{python} FleetTopologyInterconnect.oversub_lo_num_str` to 25 GB/s. A bracket under one node of Rack 1 reads TP every layer, NVLink `{python} FleetTopologyInterconnect.nvlink_h100_perdir_gb_per_s_str`, and a bracket under the three nodes of Rack N reads PP stage boundaries, leaf `{python} FleetTopologyInterconnect.ib_ndr_gb_per_s_str`."}
+![](images/svg/hierarchical-placement.svg)
+
+:::
+
+Evaluating all possible placements for a 256-GPU job across a 10,000-GPU cluster is combinatorially intractable, so production schedulers rely on heuristic approaches. Common choices include greedy algorithms that build placements bottom-up (first fill NVLink domains, then fill racks, then spread across racks), tree-search algorithms with pruning that explore the most promising placements first, and scoring-based approaches that evaluate a sample of feasible placements and select the best. Long jobs can amortize a more expensive search, but frequent submissions, short jobs, and recovery bursts also consume scheduler capacity. The useful comparison is therefore end-to-end completion time, including placement delay, rather than execution throughput alone. The same comparison governs how long a job should wait for a compact placement. Holding a job until enough GPUs free up under one leaf switch delays its start, and the wait pays off only if faster collectives recover more than that delay over the job's run.
+
+```{python}
+#| echo: false
+#| label: lego-placement-3d-groups
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ 3D-PARALLEL PLACEMENT GROUPS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @nbk-fleet-orchestration-topology-placement-3d-parallel.
+# │
+# │ Goal:    Count the tensor-parallel groups the good placement confines to
+# │          single nodes.
+# │ Show:    256 GPUs / 8-way TP = 32 groups (= 4-way PP x 8-way DP).
+# │ How:     Divide the job size by the tensor-parallel degree; check against
+# │          the product of the pipeline and data-parallel degrees.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt
+
+class Placement3DGroups:
+    """Tensor-parallel group count for the 256-GPU 3D-parallel placement notebook."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    job_gpus = 256  # scenario: notebook training job
+    tp = 8  # scenario: tensor-parallel degree
+    pp = 4  # scenario: pipeline-parallel degree
+    dp = 8  # scenario: data-parallel degree
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    tp_groups = job_gpus // tp
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(tp * pp * dp == job_gpus, "TP x PP x DP must equal the job size")
+    check(tp_groups == pp * dp, "Each TP group is one (PP stage, DP replica) pair")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    tp_groups_str = fmt(tp_groups, precision=0, commas=False)
+```
+
+::: {#nbk-fleet-orchestration-topology-placement-3d-parallel .callout-notebook title="Placement impact on 3D-parallel training"}
+
+**Scenario**: Consider a 256-GPU training job using 3D parallelism: 8-way tensor parallel, 4-way pipeline parallel, 8-way data parallel.
+
+**Good placement** (topology-aware):
+
+- Tensor parallel groups: `{python} Placement3DGroups.tp_groups_str` groups of 8 GPUs, each confined to one 8-GPU node (NVLink: `{python} FleetTopologyInterconnect.nvlink_h100_perdir_gb_per_s_str` per direction)
+- Pipeline stages: 4 consecutive nodes within the same rack (1 switch hop, InfiniBand: `{python} FleetTopologyInterconnect.ib_ndr_gb_per_s_str` per direction)
+- Data parallel replicas: 8 racks (3 switch hops through leaf-spine-leaf paths)
+
+**Bad placement** (topology-unaware):
+
+- Tensor parallel groups split across 2 nodes (InfiniBand instead of NVLink)
+- Pipeline stages scattered across racks (3 switch hops instead of 1)
+- Data parallel replicas randomly distributed
+
+**Math**: The tensor parallel communication alone illustrates the impact. With NVLink delivering `{python} FleetTopologyInterconnect.nvlink_h100_perdir_gb_per_s_str` per direction, a `{python} FleetTopologyInterconnect.activation_gb_str` activation transfer takes approximately `{python} FleetTopologyInterconnect.nvlink_xfer_ms_str`. Over InfiniBand at `{python} FleetTopologyInterconnect.ib_ndr_gb_per_s_str`, the same transfer takes approximately `{python} FleetTopologyInterconnect.ib_xfer_ms_str`, a `{python} FleetTopologyInterconnect.xfer_slowdown_mult_str` slowdown.
+
+**Systems insight**: This calculation prices only the tensor-parallel component of the bad placement. Splitting a tensor-parallel group across nodes makes each cross-node activation transfer in this model `{python} FleetTopologyInterconnect.xfer_slowdown_mult_str` slower, and the group performs such exchanges at every transformer layer of every step, so the penalty multiplies with model depth rather than appearing once. How much of it reaches step time depends on how much of the exchange was hidden behind computation, and it is why hierarchical placement gives tensor-parallel groups the fastest tier first. The scattered pipeline stages and data-parallel replicas add their own penalties on top, and the scheduler must profile the complete job before assigning a throughput benefit to the placement.
+
+:::
+
+### Rail-optimized scheduling {#sec-fleet-orchestration-rail-optimized}
+
+Even when two nodes sit in the same pod, placing corresponding data-parallel shards on mismatched local GPU indices can force their gradient collective to cross between network rails through the spine instead of staying on a single rail switch. A collective library can sometimes avoid that crossing by forwarding data over NVLink to a GPU attached to the destination rail. In rail-optimized topologies\index{Rail-optimized topology!rail-aware scheduling}, corresponding GPU positions across nodes connect through parallel network "rails" that a suitable rank mapping can use concurrently. Balanced bandwidth depends on distributing traffic across those paths rather than concentrating it on a subset. Keeping a collective group on one rail avoids cross-rail transfers for that group, while the placement of other groups determines how much rail capacity it must share.
+
+::: {.column-margin .margin-pointer}
+↩ Rail-optimized fabric architectures and rail-to-rail traffic isolation are established in @sec-network-fabrics-rail-optimized.
+:::
+
+Rail-aware scheduling\index{Topology-aware scheduling!rail-aware} assigns corresponding model shards across data-parallel replicas to GPUs attached to the same rail. When intra-node parallelism partitions a model replica across the eight GPUs of a node, each data-parallel gradient collective reduces only one shard $\LocalRankIndex$ across replicas rather than combining all eight GPUs on the node. In the eight-GPU-per-node example, local GPU index $\LocalRankIndex$ connects to rail $\LocalRankIndex$. When every replica places its copy of shard $\LocalRankIndex$ at that same local index, the members of the collective for shard $\LocalRankIndex$ sit on different nodes but at one GPU position, so the collective stays entirely within rail $\LocalRankIndex$. This alignment removes cross-rail transfers for that group, though other groups or tenants can still contend for the same rail's links, and full dedicated bandwidth requires an explicit capacity and sharing contract.
+
+Rail alignment therefore acts at two levels, and they belong to different components. Within a node it is a rank-mapping decision. The launcher or framework must give every member of a data-parallel group the same local GPU index on its node, which is what removes the cross-rail hops quantified in @fig-topology-placement. A mapping that puts shard $\LocalRankIndex$ at index $\LocalRankIndex$ on one node and at another index elsewhere sends that group's traffic between rails, unless the collective library first forwards it over NVLink to a GPU on the destination rail.
+
+Across nodes, rail alignment constrains the scheduler only when allocations are smaller than a node. When each replica's pipeline stage occupies a complete node and every node wires local GPU $\LocalRankIndex$ to rail $\LocalRankIndex$, any free node already offers every rail, so rail alignment does not narrow which racks the scheduler can choose. With partial-node allocations, a job can receive different local indices on different nodes, and the scheduler must then choose GPU positions as well as nodes so that each group's members share a rail. Those positions can conflict with the tensor-parallel budget and the paths between pipeline stages when only particular GPU positions remain free. The packing cost therefore follows the allocation granularity and the available topology rather than an inherent conflict among the three parallelism dimensions. Even a single-node allocation can have meaningful topology constraints when GPUs occupy different interconnect, PCIe, or non-uniform memory access (NUMA) domains, so packing efficiency should be optimized only among placements that satisfy the job's local and external communication contract.
 
 ```{python}
 #| echo: false
@@ -1765,35 +1918,38 @@ More sophisticated algorithms distinguish the communication requirements of diff
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ TOPOLOGY PLACEMENT
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: @sec-fleet-orchestration-placement-algorithms,
-# │          @fig-topology-placement prose and the 3D-parallel placement
-# │          notebook.
-# │ Goal:    Compute speedup from topology-aware placement.
-# │ Show:    The AllReduce job size, the latency under random, rack-aware,
-# │          rail-optimized, and optimal placement, and the random-to-optimal
-# │          speedup.
-# │ How:     speedup = worst_latency/best_latency; the optimal latency is
-# │          checked against the ring-AllReduce bound at one NDR port.
+# │ Context: @sec-fleet-orchestration-rail-optimized and @fig-topology-placement.
+# │
+# │ Goal:    Compute speedup from topology-aware and rail-optimized placement
+# │          on a rail-wired fabric.
+# │ Show:    The 64-GPU (8 nodes x 8 GPUs, 8-way TP x 8-way DP) job geometry,
+# │          per-rail 8-rank DP AllReduce latencies under random, rack-aware,
+# │          rail-optimized, and topology-optimal placement, and the speedup.
+# │ How:     speedup = worst_latency/best_latency; optimal latency is checked
+# │          against the 8-rank per-rail ring-AllReduce bound at one NDR port.
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.core.units import ms
-from mlsysim.fmt import check, fmt, fmt_multiple, fmt_time
+from mlsysim import Systems
+from mlsysim.core.units import GB, ms
+from mlsysim.fmt import check, fmt, fmt_count, fmt_multiple, fmt_time
 
 class TopologyPlacement:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    n_gpus = 64  # scenario assumption: AllReduce job size for the placement comparison
+    n_gpus = 64  # scenario assumption: 64-GPU job across eight 8-GPU nodes (TP=8 x DP=8)
+    gpus_per_node = Systems.Nodes.DGX_H100.accelerators_per_node
+    shard_payload = 0.5 * GB  # scenario assumption: per-rail DP gradient shard
     lat_random = 120 * ms
     lat_rack = 85 * ms
     lat_rail = 40 * ms
     lat_optimal = 25 * ms
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    dp_ranks = n_gpus // gpus_per_node  # eight concurrent 8-rank per-rail DP collectives
     speedup = (lat_random / lat_optimal).to("").magnitude
-    ring_bytes = 2 * (n_gpus - 1) / n_gpus * (0.5 * GB)
+    ring_bytes = 2 * (dp_ranks - 1) / dp_ranks * shard_payload
     ring_lower_bound = ring_bytes / Systems.Fabrics.InfiniBand_NDR.bandwidth
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    # 2026-09-28: constructed times must respect the stated ring payload and port.
-    check(lat_optimal >= ring_lower_bound, "Illustrative AllReduce cannot exceed the endpoint bandwidth bound")
-    check(n_gpus == 64, "Prose: 64 GPUs")
-    check(round((ring_bytes * n_gpus / (2 * (n_gpus - 1))).to(GB).magnitude, 1) == 0.5, "Prose: 0.5 GB gradient")
+    check(lat_optimal >= ring_lower_bound, "Illustrative per-rail AllReduce cannot exceed the endpoint bandwidth bound")
+    check(n_gpus == 64 and dp_ranks == 8, "Prose: 64 GPUs = 8 nodes (TP=8 x DP=8)")
+    check(round(ring_lower_bound.to(ms).magnitude, 1) == 17.5, "8-rank 0.5 GB ring bound at 50 GB/s is 17.5 ms")
     check(round(lat_rack.to(ms).magnitude) == 85, "Prose: rack-aware 85 ms")
     check(round(lat_rail.to(ms).magnitude) == 40, "Prose: rail-optimized 40 ms")
     check(lat_random > lat_rack > lat_rail > lat_optimal, "Prose: each successive placement cuts latency")
@@ -1805,13 +1961,15 @@ class TopologyPlacement:
     optimal_latency_ms_str = fmt_time(lat_optimal, ms, precision=0, commas=False)
     speedup_mult_str = fmt_multiple(speedup, precision=1, commas=False)
     n_gpus_str = fmt(n_gpus, precision=0, commas=False)
+    dp_ranks_str = fmt(dp_ranks, precision=0, commas=False)
+    nodes_count_str = fmt_count(dp_ranks, label="node")
 ```
 
-Applied to a whole job, the same locality reasoning ranks four placement strategies on a `{python} TopologyPlacement.n_gpus_str`-GPU, 0.5 GB gradient synchronization (@fig-topology-placement). The latencies in this comparison are illustrative rather than derived from topology names alone. They are constructed above the payload's ring-AllReduce bandwidth bound to show the order in which placement removes delay, and the resulting speedup ratio compares whole collectives rather than matching the link-bandwidth ratio of the earlier two-rack paths.
+Putting node locality, rack locality, and rail alignment together ranks four placement strategies on a rail-wired fabric, where each `{python} TopologyPlacement.dp_ranks_str`-GPU node attaches its eight local GPU indices to eight separate rail leaf switches rather than sharing the single leaf switch per rack illustrated earlier in @fig-topology-placement-paths and @fig-fleet-orchestration-hierarchical-placement. Consider a `{python} TopologyPlacement.n_gpus_str`-GPU job spanning `{python} TopologyPlacement.nodes_count_str` with `{python} TopologyPlacement.dp_ranks_str`-way intra-node tensor parallelism and `{python} TopologyPlacement.dp_ranks_str`-way cross-node data parallelism, yielding `{python} TopologyPlacement.dp_ranks_str` concurrent `{python} TopologyPlacement.dp_ranks_str`-rank data-parallel AllReduces of 0.5 GB per shard (@fig-topology-placement). The latencies in this comparison are illustrative rather than derived from topology names alone. They are constructed above the 0.5 GB `{python} TopologyPlacement.dp_ranks_str`-rank ring-AllReduce bandwidth bound to show the order in which each placement decision removes delay, and the resulting speedup ratio compares whole collectives rather than matching the link-bandwidth ratio of the earlier two-rack paths.
 
-Random placement spans multiple racks and spine switches at an assumed `{python} TopologyPlacement.random_placement_latency_ms_str`, and each successive strategy removes one source of delay that the previous one leaves. Confining the group to a single rack eliminates cross-rack spine hops and reduces latency to `{python} TopologyPlacement.rack_aware_latency_ms_str`. Rail-optimized alignment maps ranks so that every member of each collective group sits at the same local GPU index and therefore on the same network rail (developed in @sec-fleet-orchestration-rail-optimized). Ranks at different local indices attach to different leaf switches even inside one rack, so their traffic still crosses a second switch tier. Once the ranks are aligned, it stays within one rail's switches, which cuts latency to `{python} TopologyPlacement.rail_optimized_latency_ms_str`. Topology-optimal placement additionally avoids leaf ports that other jobs are using and reaches `{python} TopologyPlacement.optimal_latency_ms_str`, a `{python} TopologyPlacement.speedup_mult_str` reduction across the four bars (each of which also carries its algorithm throughput).
+Random placement scatters the eight nodes across racks and spine switches at an assumed `{python} TopologyPlacement.random_placement_latency_ms_str`, and each successive strategy removes one source of delay that the previous one leaves. Confining the eight nodes to one rack or rail-switch pod eliminates cross-pod spine hops and reduces latency to `{python} TopologyPlacement.rack_aware_latency_ms_str`, yet ranks assigned to different local GPU indices still attach to different rail leaf switches and must cross a second switch tier. Rail-optimized alignment maps every member of each `{python} TopologyPlacement.dp_ranks_str`-rank data-parallel collective to the same local GPU index $\LocalRankIndex$, keeping all eight concurrent collectives inside their respective rail leaf switches and cutting latency to `{python} TopologyPlacement.rail_optimized_latency_ms_str`. Topology-optimal placement additionally avoids rail leaf ports that other jobs are contending for and reaches `{python} TopologyPlacement.optimal_latency_ms_str`, a `{python} TopologyPlacement.speedup_mult_str` reduction across the four bars (each of which also carries its algorithm throughput).
 
-::: {#fig-topology-placement fig-env="figure" fig-pos="htb" fig-cap="**Topology Placement Impact**: Assumed AllReduce latency across four placement strategies (Random, Rack-Aware, Rail-Optimized, and Topology-Optimal) for a 0.5 GB gradient sync on 64 GPUs. The assumed latency falls from 120 ms to 25 ms, a `{python} TopologyPlacement.speedup_mult_str` ratio. Labels report payload divided by completion time (algorithm throughput), not physical link bandwidth. The dashed ghost above each bar after the first names the source of delay that the strategy removes." fig-alt="Bar chart of AllReduce latency for four placement strategies: random at 120 ms, rack-aware at 85 ms, and rail-optimized at 40 ms in gray, and topology-optimal at 25 ms in light green. Each bar carries its latency and algorithm throughput inside its top. Above each bar after the first, a dashed hatched ghost reaches up to the previous bar's height and names the delay that strategy removes: cross-rack spine hops, cross-rail hops, and contended leaf ports, joined by dotted steps into a staircase. A dashed line carries the 120 ms level across the chart, and a green double arrow between it and the top of the topology-optimal bar is labeled `{python} TopologyPlacement.speedup_str` times lower."}
+::: {#fig-topology-placement fig-env="figure" fig-pos="htb" fig-cap="**Topology Placement Impact on a Rail-Wired Fabric**: Assumed AllReduce latency across four placement strategies (Random, Rack-Aware, Rail-Optimized, and Topology-Optimal) for a 64-GPU job across eight 8-GPU nodes (8-way intra-node TP and 8-way cross-node DP, forming eight concurrent 8-rank per-rail collectives of 0.5 GB each). Unlike the single-leaf-per-rack schematic of @fig-topology-placement-paths, a rail-wired fabric connects each local GPU index to its own rail leaf switch. The assumed latency falls from 120 ms to 25 ms, a `{python} TopologyPlacement.speedup_mult_str` ratio. Labels report shard payload divided by completion time (algorithm throughput), not physical link bandwidth. The dashed ghost above each bar after the first names the source of delay that the strategy removes." fig-alt="Bar chart of AllReduce latency for four placement strategies on a rail-wired fabric: random at 120 ms, rack-aware at 85 ms, and rail-optimized at 40 ms in gray, and topology-optimal at 25 ms in light green. Each bar carries its latency and algorithm throughput inside its top. Above each bar after the first, a dashed hatched ghost reaches up to the previous bar's height and names the delay that strategy removes: cross-rack spine hops, cross-rail hops, and contended leaf ports, joined by dotted steps into a staircase. A dashed line carries the 120 ms level across the chart, and a green double arrow between it and the top of the topology-optimal bar is labeled `{python} TopologyPlacement.speedup_str` times lower."}
 
 ```{python}
 #| echo: false
@@ -1821,12 +1979,14 @@ Random placement spans multiple racks and spine switches at an assumed `{python}
 # │ Context: @fig-topology-placement—AllReduce latency vs placement strategy
 # │
 # │ Goal: Bar chart comparing Random, Rack-Aware, Rail-Optimized, Topology-
-# │       Optimal; show the latency ratio for 0.5 GB gradient sync on 64 GPUs.
+# │       Optimal; show the latency ratio for 8-rank per-rail 0.5 GB DP
+# │       AllReduces on a 64-GPU (8 x 8) rail-wired job.
 # │ Show: Four bars with latency (ms) and effective bandwidth labels, plus
 # │       dashed ghosts naming the delay each strategy removes.
 # │ How: TopologyPlacement LEGO latencies; ax.bar; book_style.setup_plot().
-# │ Provenance: Modeled 64-GPU 0.5 GB AllReduce latency and effective bandwidth across
-# │             four placement policies from TopologyPlacement.
+# │ Provenance: Modeled 64-GPU (TP=8 x DP=8) 0.5 GB per-rail AllReduce latency
+# │             and effective bandwidth across four placement policies from
+# │             TopologyPlacement.
 # └─────────────────────────────────────────────────────────────────────────────
 # ┌── 1. CANVAS ────────────────────────────────────────────────────────────────
 # │ Bar chart comparing Random, Rack-Aware, Rail-Optimized, Topology-
@@ -1837,7 +1997,7 @@ from binder.tools.figures import style as book_style
 strategies = ['Random', 'Rack-Aware', 'Rail-Optimized', 'Topology-Optimal']
 lat = [TopologyPlacement.lat_random, TopologyPlacement.lat_rack, TopologyPlacement.lat_rail, TopologyPlacement.lat_optimal]
 times = [t.to(ms).magnitude for t in lat]
-gradient_payload = 0.5 * GB  # constructed placement scenario, not a measured benchmark
+gradient_payload = TopologyPlacement.shard_payload
 bandwidths = [(gradient_payload / t).to(GB / second).magnitude for t in lat]
 
 fig, ax, COLORS, plt = book_style.setup_plot(figsize=(6.2, 4.3))
@@ -1930,87 +2090,6 @@ plt.close()
 ```
 
 :::
-
-A **hierarchical placement**\index{Hierarchical placement!definition} algorithm applies these constraints from the most restrictive communication domain outward, matching each 3D parallelism dimension to the interconnect tier its traffic can tolerate (@fig-fleet-orchestration-hierarchical-placement). In the illustrated fleet, it places each tensor-parallel group within an NVLink-connected node, where NVLink provides `{python} FleetTopologyInterconnect.nvlink_h100_perdir_gb_per_s_str` per direction for per-layer activation exchanges. It places consecutive pipeline stages under the same leaf switch, where each InfiniBand port provides `{python} FleetTopologyInterconnect.ib_ndr_gb_per_s_str` per direction for stage transfers. It distributes data-parallel replicas across racks only when the once-per-step gradient synchronization fits the roughly `{python} FleetTopologyInterconnect.oversub_lo_num_str`--`{python} FleetTopologyInterconnect.oversub_hi_gb_per_s_str` per endpoint that an oversubscribed spine leaves. This alignment reduces costly boundary crossings, but placement alone cannot reserve the fabric's full bisection bandwidth against other jobs.
-
-::: {#fig-fleet-orchestration-hierarchical-placement fig-env="figure" fig-pos="htb" fig-cap="**Hierarchical Placement for 3D Parallelism**: This placement example maps distributed training dimensions to physical interconnect layers. Tensor parallelism (TP), which exchanges activations at every layer, stays inside a node on NVLink (`{python} FleetTopologyInterconnect.nvlink_h100_perdir_gb_per_s_str`); pipeline parallelism (PP) maps across adjacent nodes under one leaf switch (`{python} FleetTopologyInterconnect.ib_ndr_gb_per_s_str`); and data parallelism (DP), which exchanges gradients only once per step, spans racks through the oversubscribed spine. The amber bar inside each node is its NVSwitch, and the arrows between nodes mark the order of stage transfers, which travel through the leaf switch. Bandwidths are per direction, as in @fig-fleet-orchestration-topology-hierarchy." fig-alt="Physical layout of one 3D-parallel job. Two racks, Rack 1 replica 1 and Rack N replica N, separated by an ellipsis, each contain a leaf switch above three nodes labeled stage 0, stage 1, and stage 2. Each node is a blue box of `{python} FleetTopologyInterconnect.node_width_word_str` GPUs in two rows of four with a thick amber NVSwitch bar between them, and small amber arrows near the bottom of the nodes, below the NVSwitch bars, hand off from stage 0 to stage 1 to stage 2. Above the racks, an amber spine switch labeled oversubscribed joins the two leaf switches by an undirected dashed amber path labeled DP gradients once per step, about `{python} FleetTopologyInterconnect.oversub_lo_num_str` to 25 GB/s. A bracket under one node of Rack 1 reads TP every layer, NVLink `{python} FleetTopologyInterconnect.nvlink_h100_perdir_gb_per_s_str`, and a bracket under the three nodes of Rack N reads PP stage boundaries, leaf `{python} FleetTopologyInterconnect.ib_ndr_gb_per_s_str`."}
-![](images/svg/hierarchical-placement.svg)
-
-:::
-
-Evaluating all possible placements for a 256-GPU job across a 10,000-GPU cluster is combinatorially intractable, so production schedulers rely on heuristic approaches. Common choices include greedy algorithms that build placements bottom-up (first fill NVLink domains, then fill racks, then spread across racks), tree-search algorithms with pruning that explore the most promising placements first, and scoring-based approaches that evaluate a sample of feasible placements and select the best. Long jobs can amortize a more expensive search, but frequent submissions, short jobs, and recovery bursts also consume scheduler capacity. The useful comparison is therefore end-to-end completion time, including placement delay, rather than execution throughput alone. The same comparison governs how long a job should wait for a compact placement. Holding a job until enough GPUs free up under one leaf switch delays its start, and the wait pays off only if faster collectives recover more than that delay over the job's run.
-
-```{python}
-#| echo: false
-#| label: lego-placement-3d-groups
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ 3D-PARALLEL PLACEMENT GROUPS
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: @nbk-fleet-orchestration-topology-placement-3d-parallel.
-# │
-# │ Goal:    Count the tensor-parallel groups the good placement confines to
-# │          single nodes.
-# │ Show:    256 GPUs / 8-way TP = 32 groups (= 4-way PP x 8-way DP).
-# │ How:     Divide the job size by the tensor-parallel degree; check against
-# │          the product of the pipeline and data-parallel degrees.
-# └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import check, fmt
-
-class Placement3DGroups:
-    """Tensor-parallel group count for the 256-GPU 3D-parallel placement notebook."""
-
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    job_gpus = 256  # scenario: notebook training job
-    tp = 8  # scenario: tensor-parallel degree
-    pp = 4  # scenario: pipeline-parallel degree
-    dp = 8  # scenario: data-parallel degree
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    tp_groups = job_gpus // tp
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(tp * pp * dp == job_gpus, "TP x PP x DP must equal the job size")
-    check(tp_groups == pp * dp, "Each TP group is one (PP stage, DP replica) pair")
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    tp_groups_str = fmt(tp_groups, precision=0, commas=False)
-```
-
-::: {#nbk-fleet-orchestration-topology-placement-3d-parallel .callout-notebook title="Placement impact on 3D-parallel training"}
-
-**Scenario**: Consider a 256-GPU training job using 3D parallelism: 8-way tensor parallel, 4-way pipeline parallel, 8-way data parallel.
-
-**Good placement** (topology-aware):
-
-- Tensor parallel groups: `{python} Placement3DGroups.tp_groups_str` groups of 8 GPUs, each confined to one 8-GPU node (NVLink: `{python} FleetTopologyInterconnect.nvlink_h100_perdir_gb_per_s_str` per direction)
-- Pipeline stages: 4 consecutive nodes within the same rack (1 switch hop, InfiniBand: `{python} FleetTopologyInterconnect.ib_ndr_gb_per_s_str` per direction)
-- Data parallel replicas: 8 racks (3 switch hops through leaf-spine-leaf paths)
-
-**Bad placement** (topology-unaware):
-
-- Tensor parallel groups split across 2 nodes (InfiniBand instead of NVLink)
-- Pipeline stages scattered across racks (3 switch hops instead of 1)
-- Data parallel replicas randomly distributed
-
-**Math**: The tensor parallel communication alone illustrates the impact. With NVLink delivering `{python} FleetTopologyInterconnect.nvlink_h100_perdir_gb_per_s_str` per direction, a `{python} FleetTopologyInterconnect.activation_gb_str` activation transfer takes approximately `{python} FleetTopologyInterconnect.nvlink_xfer_ms_str`. Over InfiniBand at `{python} FleetTopologyInterconnect.ib_ndr_gb_per_s_str`, the same transfer takes approximately `{python} FleetTopologyInterconnect.ib_xfer_ms_str`, a `{python} FleetTopologyInterconnect.xfer_slowdown_mult_str` slowdown.
-
-**Systems insight**: This calculation prices only the tensor-parallel component of the bad placement. Splitting a tensor-parallel group across nodes makes each cross-node activation transfer in this model `{python} FleetTopologyInterconnect.xfer_slowdown_mult_str` slower, and the group performs such exchanges at every transformer layer of every step, so the penalty multiplies with model depth rather than appearing once. How much of it reaches step time depends on how much of the exchange was hidden behind computation, and it is why hierarchical placement gives tensor-parallel groups the fastest tier first. The scattered pipeline stages and data-parallel replicas add their own penalties on top, and the scheduler must profile the complete job before assigning a throughput benefit to the placement.
-
-:::
-
-### Rail-optimized scheduling {#sec-fleet-orchestration-rail-optimized}
-
-Even when two nodes sit in the same pod, placing corresponding data-parallel shards on mismatched local GPU indices can force their gradient collective to cross between network rails through the spine instead of staying on a single rail switch. A collective library can sometimes avoid that crossing by forwarding data over NVLink to a GPU attached to the destination rail. In rail-optimized topologies\index{Rail-optimized topology!rail-aware scheduling}, corresponding GPU positions across nodes connect through parallel network "rails" that a suitable rank mapping can use concurrently. Balanced bandwidth depends on distributing traffic across those paths rather than concentrating it on a subset. Keeping a collective group on one rail avoids cross-rail transfers for that group, while the placement of other groups determines how much rail capacity it must share.
-
-::: {.column-margin .margin-pointer}
-↩ Rail-optimized fabric architectures and rail-to-rail traffic isolation are established in @sec-network-fabrics-rail-optimized.
-:::
-
-Rail-aware scheduling\index{Topology-aware scheduling!rail-aware} assigns corresponding model shards across data-parallel replicas to GPUs attached to the same rail. When intra-node parallelism partitions a model replica across the eight GPUs of a node, each data-parallel gradient collective reduces only one shard $\LocalRankIndex$ across replicas rather than combining all eight GPUs on the node. In the eight-GPU-per-node example, local GPU index $\LocalRankIndex$ connects to rail $\LocalRankIndex$. When every replica places its copy of shard $\LocalRankIndex$ at that same local index, the members of the collective for shard $\LocalRankIndex$ sit on different nodes but at one GPU position, so the collective stays entirely within rail $\LocalRankIndex$. This alignment removes cross-rail transfers for that group, though other groups or tenants can still contend for the same rail's links, and full dedicated bandwidth requires an explicit capacity and sharing contract.
-
-Rail alignment therefore acts at two levels, and they belong to different components. Within a node it is a rank-mapping decision. The launcher or framework must give every member of a data-parallel group the same local GPU index on its node, which is what removes the cross-rail hops in the placement comparison of @fig-topology-placement. A mapping that puts shard $\LocalRankIndex$ at index $\LocalRankIndex$ on one node and at another index elsewhere sends that group's traffic between rails, unless the collective library first forwards it over NVLink to a GPU on the destination rail.
-
-Across nodes, rail alignment constrains the scheduler only when allocations are smaller than a node. When each replica's pipeline stage occupies a complete node and every node wires local GPU $\LocalRankIndex$ to rail $\LocalRankIndex$, any free node already offers every rail, so rail alignment does not narrow which racks the scheduler can choose. With partial-node allocations, a job can receive different local indices on different nodes, and the scheduler must then choose GPU positions as well as nodes so that each group's members share a rail. Those positions can conflict with the tensor-parallel budget and the paths between pipeline stages when only particular GPU positions remain free. The packing cost therefore follows the allocation granularity and the available topology rather than an inherent conflict among the three parallelism dimensions. Even a single-node allocation can have meaningful topology constraints when GPUs occupy different interconnect, PCIe, or non-uniform memory access (NUMA) domains, so packing efficiency should be optimized only among placements that satisfy the job's local and external communication contract.
 
 ### Topology discovery and dynamic adaptation {#sec-fleet-orchestration-topology-discovery}
 
@@ -4075,9 +4154,9 @@ The ceiling is `{python} SelfCheckMultiTenancy.department_capacity_ceiling_math`
 
 A cluster dashboard shows average GPU utilization stuck at 60 percent, yet developers complain about three-day queue times for small debugging jobs. Hundreds of GPUs sit idle, but no jobs are starting. Explaining the gap requires tracing the interactions among hardware topology, scheduler policies, and user behavior.
 
-The queueing arithmetic of napkin math \ref{nbk-fleet-orchestration-queuing-theory-gpu-clusters} shows how much of the delay high load alone can explain. The $\ServingUtilization/(1-\ServingUtilization)$ factor grows without bound as offered load approaches service capacity, so mean wait rises gently through moderate load and then steeply above 80 percent for small, mixed, and large workloads alike (@fig-utilization-paradox, plotted on a logarithmic scale). The three curves differ only in mean job duration, as their labels show, and all use the exponential reference case (`{python} QueuingTheory.uniform_ref_math`), so they show the gentler of the two cases. A mixed ML queue with the representative `{python} QueuingTheory.mixed_ref_math` multiplies every curve by the larger variability factor, shifting each one upward without changing where it bends. The curves also describe offered service load rather than allocated or kernel-active GPU percentages, and their 75 percent offered-load target is an illustrative choice rather than a universal cluster threshold. Queueing explains why a busy fleet waits. A fleet whose queue is full while devices sit idle is waiting for a different reason, and finding it requires looking past the dashboard.
+The queueing arithmetic of napkin math \ref{nbk-fleet-orchestration-queuing-theory-gpu-clusters} shows how much of the delay high load and service-time variability together explain. The $\ServingUtilization/(1-\ServingUtilization)$ factor grows without bound as offered load approaches service capacity, so mean wait rises gently through moderate load and then steeply above 80 percent across all job sizes (@fig-utilization-paradox, plotted on a logarithmic scale). The three neutral curves use the exponential reference case (`{python} QueuingTheory.uniform_ref_math`) and differ only in mean job duration (small 1 h, medium 4 h, and large 12 h jobs). Overlaying the mixed ML workload from napkin math \ref{nbk-fleet-orchestration-queuing-theory-gpu-clusters}—the same 4 h mean duration but high runtime variability (`{python} QueuingTheory.mixed_ref_math`)—multiplies waiting time by the Pollaczek-Khinchine variability factor $(1 + 3^2)/2 = 5$, lifting the 4 h mixed curve well above even the 12 h exponential curve without changing where the knee bends. The curves describe offered service load rather than allocated or kernel-active GPU percentages, and their 75 percent offered-load target is an illustrative choice rather than a universal cluster threshold. Queueing explains why a busy fleet waits. A fleet whose queue is full while devices sit idle is waiting for a different reason, and finding it requires looking past the dashboard.
 
-::: {#fig-utilization-paradox fig-env="figure" fig-pos="htb" fig-cap="**The Utilization Paradox**: As offered service load approaches capacity (100 percent), average job wait time grows hyperbolically rather than linearly and diverges at saturation. The three curves differ only in average job duration. The shaded region above 80 percent and the dashed 75 percent target illustrate headroom choices in this toy queue model, not measured GPU-utilization thresholds. Real queue delay also depends on job sizes, gang constraints, and arrival variability." fig-alt="Semi-log plot of toy-queue wait time vs. offered service load relative to capacity. Three directly labeled curves for small, mixed, and large jobs. Wait times explode near 100 percent. An illustrative high-load region is shaded above 80 percent. A dashed line shows an assumed offered-load target at 75 percent."}
+::: {#fig-utilization-paradox fig-env="figure" fig-pos="htb" fig-cap="**The Utilization Paradox**: As offered service load approaches capacity (100 percent), average job wait time grows hyperbolically rather than linearly and diverges at saturation. The three neutral curves show exponential service times ($\ServiceTimeVariationCoefficient = 1$) for small (1 h), medium (4 h), and large (12 h) average job durations. The red dash-dotted curve overlays the mixed ML workload from napkin math \ref{nbk-fleet-orchestration-queuing-theory-gpu-clusters} (average 4 h, $\ServiceTimeVariationCoefficient = 3$), whose variability factor of 5 shifts its wait above even the 12 h exponential curve. The shaded region above 80 percent and the dashed 75 percent target illustrate headroom choices in this toy queue model, not measured GPU-utilization thresholds. Real queue delay also depends on job sizes, gang constraints, and arrival variability." fig-alt="Semi-log plot of toy-queue wait time vs. offered service load relative to capacity. Four directly labeled curves: small jobs (average 1 h, c_s = 1), medium jobs (average 4 h, c_s = 1), large jobs (average 12 h, c_s = 1), and above all three a red dash-dotted mixed ML curve (average 4 h, c_s = 3) shifted five times higher than the 4 h exponential curve. Wait times explode near 100 percent. An illustrative high-load region is shaded above 80 percent. A dashed line shows an assumed offered-load target at 75 percent."}
 
 ```{python}
 #| echo: false
@@ -4086,15 +4165,18 @@ The queueing arithmetic of napkin math \ref{nbk-fleet-orchestration-queuing-theo
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: @fig-utilization-paradox—wait time vs utilization
 # │
-# │ Goal: Plot job wait time vs cluster utilization; show M/M/1-style explosion
-# │       near 100%; Danger Zone >80%; Target 75%.
-# │ Show: Three curves (small/mixed/large jobs); log-scale y; shaded zone.
-# │ How: Convert utilization into M/M/1-style waiting-time curves; book_style.setup_plot().
-# │ Provenance: Modeled M/M/1 queueing wait-time curves W ~ (rho / (1 - rho)) * s
-# │             for illustrative service-time scales s in {1, 4, 12} hours over rho in [0, 0.98].
+# │ Goal: Plot job wait time vs offered service load; show M/G/1 knee near
+# │       100%, exponential c_s = 1 duration scaling, and the 5x upward shift
+# │       of a mixed ML workload (average 4 h, c_s = 3).
+# │ Show: Four curves (small/medium/large c_s=1 plus mixed ML c_s=3); log y;
+# │       high-load shaded zone >80%; target 75%.
+# │ How: Pollaczek-Khinchine wait formula W = (rho/(1-rho)) * ((1+c_s^2)/2) * s;
+# │      book_style.setup_plot().
+# │ Provenance: Modeled M/G/1 Pollaczek-Khinchine queueing wait-time curves for
+# │             c_s = 1 (s in {1, 4, 12} h) and mixed ML c_s = 3 (s = 4 h) over
+# │             rho in [0, 0.98].
 # └─────────────────────────────────────────────────────────────────────────────
 # ┌── 1. CANVAS ────────────────────────────────────────────────────────────────
-# │ Plot job wait time vs cluster utilization; show M/M/1-style explosion
 import numpy as np
 from binder.tools.figures import style as book_style
 
@@ -4103,24 +4185,25 @@ utilization = np.linspace(0, 0.98, 500)
 rho = utilization
 
 wait_small = (rho / (1 - rho)) * 1.0
-wait_mixed = (rho / (1 - rho)) * 4.0
+wait_medium = (rho / (1 - rho)) * 4.0
 wait_large = (rho / (1 - rho)) * 12.0
+wait_mixed_ml = (rho / (1 - rho)) * 4.0 * ((1.0 + 3.0**2) / 2.0)
 
 fig, ax, COLORS, plt = book_style.setup_plot(figsize=(6.9, 5))
 
 # ┌── 3. RENDER ────────────────────────────────────────────────────────────────
-# Curves are labeled directly; line style and gray value separate them in print.
-# Each label sits just above its own curve (3 pt perpendicular offset), staggered
-# along x so the three never share a column.
+# Curves are labeled directly; line style and color separate them in print.
 curves = [
-    (wait_large, 'large jobs (average 12 h)', COLORS['primary'], '-', 31),
-    (wait_mixed, 'mixed workload (average 4 h)', COLORS['primary'], '--', 46),
-    (wait_small, 'small jobs (average 1 h)', COLORS['secondary'], ':', 59),
+    (wait_mixed_ml, r'mixed ML (average 4 h, $c_s = 3$)', COLORS['RedLine'], '-.', 31),
+    (wait_large, r'large jobs (average 12 h, $c_s = 1$)', COLORS['primary'], '-', 36),
+    (wait_medium, r'medium jobs (average 4 h, $c_s = 1$)', COLORS['primary'], '--', 51),
+    (wait_small, r'small jobs (average 1 h, $c_s = 1$)', COLORS['secondary'], ':', 57),
 ]
 lines = []
 for w, label, color, ls, _ in curves:
     keep = (w >= 0.1) if ls == ':' else (w > 0)  # dotted: visible part only, so its dash phase is measured from the frame
-    (ln,) = ax.plot(utilization[keep] * 100, w[keep], linewidth=1.8, color=color, linestyle=ls, dash_capstyle='butt', solid_capstyle='butt')
+    lw = 2.1 if ls == '-.' else 1.8
+    (ln,) = ax.plot(utilization[keep] * 100, w[keep], linewidth=lw, color=color, linestyle=ls, dash_capstyle='butt', solid_capstyle='butt')
     lines.append(ln)
 
 target_util = 75
@@ -4130,23 +4213,29 @@ ax.set_ylim(0.1, 1000)
 fig.canvas.draw()  # fix the transform so label angles and dash phase follow the drawn curves
 # Phase the dotted curve so its path ends in a gap rather than a clipped sliver of a dot.
 _dot_on, _dot_off, _lw = 1.0, 1.65, 1.8
-_xy = ax.transData.transform(lines[2].get_xydata())
+_xy = ax.transData.transform(lines[3].get_xydata())
 _len_pt = float(np.sum(np.hypot(*np.diff(_xy, axis=0).T))) * 72 / fig.dpi / _lw
-lines[2].set_linestyle(((_dot_on + 0.3 - _len_pt) % (_dot_on + _dot_off), (_dot_on, _dot_off)))
+lines[3].set_linestyle(((_dot_on + 0.3 - _len_pt) % (_dot_on + _dot_off), (_dot_on, _dot_off)))
 for w, label, color, ls, x_lab in curves:
     y0, y1 = (float(np.interp(v / 100, rho, w)) for v in (x_lab - 4, x_lab + 4))
     p0, p1 = ax.transData.transform([(x_lab - 4, y0), (x_lab + 4, y1)])
     theta = float(np.arctan2(p1[1] - p0[1], p1[0] - p0[0]))
     y_mid = float(np.interp(x_lab / 100, rho, w))
-    off = (-3 * np.sin(theta), 3 * np.cos(theta))  # 3 pt above the curve, perpendicular to it
+    # Place the large-jobs label below its solid curve so it stays clear of the mixed-ML curve above.
+    if ls == '-':
+        off = (3 * np.sin(theta), -3 * np.cos(theta))
+        va = 'top'
+    else:
+        off = (-3 * np.sin(theta), 3 * np.cos(theta))
+        va = 'bottom'
     ax.annotate(
         label,
         (x_lab, y_mid),
         xytext=off,
         textcoords='offset points',
         ha='center',
-        va='bottom',
-        fontsize=9.5,
+        va=va,
+        fontsize=9.2,
         color=color,
         rotation=float(np.degrees(theta)),
         rotation_mode='anchor',
@@ -4157,7 +4246,7 @@ ax.axvline(x=target_util, color=COLORS['secondary'], linestyle=(0, (4, 3)), lw=1
 
 # ┌── 4. DECORATE ──────────────────────────────────────────────────────────────
 ax.text(90, 0.13, 'high-load\nregion\n(illustrative)', color=COLORS['RedLine'], ha='center', va='bottom', fontsize=9.5)
-ax.text(target_util - 1.2, 600, 'offered-load\ntarget (75%)', color=COLORS['secondary'], ha='right', va='top', fontsize=9)
+ax.text(target_util - 1.2, 650, 'offered-load\ntarget (75%)', color=COLORS['secondary'], ha='right', va='top', fontsize=9)
 
 ax.set_xlabel('Offered service load / capacity (%)')
 ax.set_ylabel('Average job wait time (hours, log scale)')
@@ -4318,6 +4407,16 @@ class DebugValueCalc:
     allocated_before = a100_80_count * a100_80_alloc_before + a100_40_count * a100_40_alloc_before + v100_count * v100_alloc_before
     allocated_after = a100_80_count * a100_80_alloc_after + a100_40_count * a100_40_alloc_after + v100_count * v100_alloc_after
     allocation_only_share = allocated_after * a100_80_eff_before / debug_cluster
+    alloc_only_gain_gpus = (allocated_after - allocated_before) * a100_80_eff_before
+    alloc_only_active_annual = alloc_only_gain_gpus * _gpu_rate * HOURS_PER_YEAR
+    alloc_only_raw_gpus = alloc_only_gain_gpus / debug_util_before
+    alloc_only_raw_annual = alloc_only_raw_gpus * _gpu_rate * HOURS_PER_YEAR
+    activity_jump_gain_gpus = allocated_after * (a100_80_eff_after - a100_80_eff_before)
+    activity_jump_share_of_gain = activity_jump_gain_gpus / debug_productive_gain
+    v100_alloc_gain = v100_count * (v100_alloc_after - v100_alloc_before)
+    v100_alloc_share_of_gain = v100_alloc_gain / (allocated_after - allocated_before)
+    v100_active_gain = v100_count * (v100_alloc_after * a100_80_eff_after - v100_alloc_before * a100_80_eff_before)
+    v100_active_share_of_gain = v100_active_gain / debug_productive_gain
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(
@@ -4329,6 +4428,14 @@ class DebugValueCalc:
     )
     check(0 < debug_util_before < allocation_only_share < debug_util_after <= 1, "Both allocation and activity must contribute to the gain.")
     check(abs(debug_recovered * debug_util_before - debug_productive_gain) < 1e-8, "Replacement capacity must supply the same active hours.")
+    check(
+        abs(alloc_only_gain_gpus + activity_jump_gain_gpus - debug_productive_gain) < 1e-8,
+        "Allocation-only plus activity-jump must equal total active gain.",
+    )
+    check(157 < alloc_only_gain_gpus < 159, f"Expected ~158 allocation-only active GPU-equivalents, got {alloc_only_gain_gpus:.2f}")
+    check(0.54 < activity_jump_share_of_gain < 0.56, f"Expected ~55% of gain from activity jump, got {activity_jump_share_of_gain:.3f}")
+    check(0.64 < v100_alloc_share_of_gain < 0.66, f"Expected ~65% of newly allocated GPUs from V100 pool, got {v100_alloc_share_of_gain:.3f}")
+    check(0.37 < v100_active_share_of_gain < 0.39, f"Expected ~38% of active gain from V100 pool, got {v100_active_share_of_gain:.3f}")
     check(large_job_total_gpus == 1200, "Large-job demand should match scenario")
     check(medium_job_total_gpus == 256, "Medium-job demand should match scenario")
     check(idle_a100_40_count == 153, f"Idle A100-40 count should follow allocation state, got {idle_a100_40_count}")
@@ -4343,6 +4450,13 @@ class DebugValueCalc:
     check(len({p["active_after"] for p in _pools.values()}) == 1, "Prose: same activity after policy")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    alloc_only_gain_str = fmt_int(round(alloc_only_gain_gpus), commas=False)
+    alloc_only_active_annual_usd_str = fmt_usd(alloc_only_active_annual, scale="M", precision=2, commas=False)
+    alloc_only_raw_gpus_str = fmt_int(round(alloc_only_raw_gpus), commas=False)
+    alloc_only_raw_annual_usd_str = fmt_usd(alloc_only_raw_annual, scale="M", precision=2, commas=False)
+    activity_jump_share_pct_str = fmt_percent(activity_jump_share_of_gain, precision=1, commas=False, style="prose")
+    v100_alloc_share_pct_str = fmt_percent(v100_alloc_share_of_gain, precision=1, commas=False, style="prose")
+    v100_active_share_pct_str = fmt_percent(v100_active_share_of_gain, precision=1, commas=False, style="prose")
     debug_productive_gain_str = fmt_int(debug_productive_gain, commas=False)
     debug_productive_annual_usd_str = fmt_usd(debug_productive_annual, scale="M", precision=1, commas=False)
     debug_recovered_str = fmt_int(debug_recovered, commas=False)
@@ -4404,13 +4518,13 @@ Across those three pools, only `{python} DebugValueCalc.a100_80_count_str` carry
 
 **Diagnosis**: Over-specification (users copying A100-80 GB templates for `{python} DebugValueCalc.large_job_peak_memory_str` memory jobs), pool fragmentation, and legacy V100 avoidance leave A100-40 GB and V100 nodes idle while large jobs wait for A100-80 GB allocations. The `{python} DebugValueCalc.large_job_peak_memory_str` jobs fit an A100-40 GB device but not a V100-32 GB device, so capacity on the V100 nodes returns only through other jobs whose memory and communication needs those nodes can meet. The scheduler correctly enforced policies written for a homogeneous fleet that no longer matched the heterogeneous infrastructure.
 
-**Systems lesson**: Surface-level diagnosis often mistakes policy-infrastructure mismatches for scheduling algorithm bugs. Suppose capability matching, memory profiling, and backfilling produce the allocation and activity levels in @tbl-fleet-orchestration-debug-results, using the two measures defined in @sec-fleet-orchestration-resource-accounting. The fleet would spend `{python} DebugValueCalc.debug_util_after_pct_prose_str` of its GPU-hours active. At the old utilization, renting enough GPUs to supply the same increase in active hours would cost roughly `{python} DebugValueCalc.debug_annual_usd_str` per year.
+**Systems lesson**: Surface-level diagnosis often mistakes policy-infrastructure mismatches for scheduling algorithm bugs. Fixing admission and placement policies alone (capability matching, right-sized memory requests, and backfilling) while holding kernel activity at `{python} DebugValueCalc.active_before_prose_str` lifts the fleet's active share from `{python} DebugValueCalc.debug_util_before_pct_str` to `{python} DebugValueCalc.allocation_only_pct_str`—adding `{python} DebugValueCalc.alloc_only_gain_str` active GPU-equivalents (`{python} DebugValueCalc.alloc_only_active_annual_usd_str` per year on an active-equivalent basis, or `{python} DebugValueCalc.alloc_only_raw_annual_usd_str` per year to rent `{python} DebugValueCalc.alloc_only_raw_gpus_str` raw GPUs at the old utilization). If separate runtime and pipeline optimizations also raise kernel activity from `{python} DebugValueCalc.active_before_prose_str` to `{python} DebugValueCalc.active_after_prose_str` across every pool (@tbl-fleet-orchestration-debug-results), the combined active share reaches `{python} DebugValueCalc.debug_util_after_pct_prose_str`, which corresponds to `{python} DebugValueCalc.debug_annual_usd_str` per year in raw replacement rentals only under the simplifying upper-bound assumption that every hardware pool is priced uniformly at `{python} DebugValueCalc.debug_gpu_hour_rate_usd_str` and achieves identical activity.
 
 :::
 
-The example assumes that the policy changes both allocation and activity, and that within each period every pool spends the same fraction of its allocated time active. A pool's active GPU-equivalents are its GPU count multiplied by its allocated fraction and by that period's active fraction. Their sum over the three pools, divided by the cluster size, is the fleet's active share (@tbl-fleet-orchestration-debug-results).
+The example separates two distinct interventions—policy-driven allocation recovery and runtime activity improvement—and assumes for simplicity that within each period every pool spends the same fraction of its allocated time active. A pool's active GPU-equivalents are its GPU count multiplied by its allocated fraction and by that period's active fraction. Their sum over the three pools, divided by the cluster size, is the fleet's active share (@tbl-fleet-orchestration-debug-results).
 
-To isolate the effect of allocation, apply the new allocations while holding activity at `{python} DebugValueCalc.active_before_prose_str` of allocated time. The fleet's active share would reach `{python} DebugValueCalc.allocation_only_pct_str`. Raising activity to `{python} DebugValueCalc.active_after_prose_str` of allocated time accounts for the rest of the modeled gain. That second rise is a separate assumption. It rests on memory profiling, which shows which devices can hold a job, and on execution traces, which show how much of its allocation the job keeps busy.
+Holding activity at `{python} DebugValueCalc.active_before_prose_str` isolates the scheduler policy fix: the new allocations alone lift active share to `{python} DebugValueCalc.allocation_only_pct_str`. Raising kernel activity from `{python} DebugValueCalc.active_before_prose_str` to `{python} DebugValueCalc.active_after_prose_str` accounts for `{python} DebugValueCalc.activity_jump_share_pct_str` of the total modeled gain. That second jump does not come from passive memory profiling or execution traces—measurements only expose where capacity is wasted. Achieving it requires concrete runtime and pipeline remedies such as reaping zombie jobs, eliminating host data-loading stalls, and overlapping collectives (@sec-fleet-orchestration-anti-patterns).
 
 | **Measure**                                    |                          **Before**                         |                       **After**                        |                       **Change**                       |
 |:-----------------------------------------------|:-----------------------------------------------------------:|:------------------------------------------------------:|:------------------------------------------------------:|
@@ -4420,9 +4534,9 @@ To isolate the effect of allocation, apply the new allocations while holding act
 | **Active share of allocated time (all pools)** |     `{python} DebugValueCalc.a100_80_eff_before_pct_str`    |  `{python} DebugValueCalc.a100_80_eff_after_pct_str`   |  +`{python} DebugValueCalc.a100_80_eff_change_pp_str`  |
 | **Cluster-wide active share**                  | **`{python} DebugValueCalc.debug_util_before_pct_tbl_str`** | **`{python} DebugValueCalc.debug_util_after_pct_str`** |  **+`{python} DebugValueCalc.cluster_change_pp_str`**  |
 
-: **Utilization Recovery Results**: The first three rows report each hardware pool's allocated share before and after the policy change. The fourth row reports the active share of allocated time, applied uniformly across all three pools. The last row combines both effects into the active share of all fleet hours. The Change column reports differences in percentage points (pp). The capacity calculations use the unrounded shares. {#tbl-fleet-orchestration-debug-results}
+: **Utilization Recovery Results**: The first three rows report each hardware pool's allocated share before and after the policy change. The fourth row reports the active share of allocated time, applied uniformly across all three pools as a simplified upper-bound assumption. The last row combines both effects into the active share of all fleet hours. The Change column reports differences in percentage points (pp). The capacity calculations use the unrounded shares. {#tbl-fleet-orchestration-debug-results}
 
-For this capacity valuation, assume that each active GPU-hour delivers the same retained useful work before and after the policy change, including across hardware pools. Under that simplifying assumption, the modeled utilization gain is equivalent to approximately `{python} DebugValueCalc.debug_productive_gain_str` fully active GPUs of productive work (@tbl-fleet-orchestration-debug-results), or `{python} DebugValueCalc.debug_productive_annual_usd_str` annually on the active-GPU-equivalent basis priced in @sec-fleet-orchestration-introduction. A heterogeneous production fleet must validate that conversion against workload progress and measured throughput in each pool. At the old utilization of `{python} DebugValueCalc.debug_util_before_pct_str`, the fleet would need `{python} DebugValueCalc.debug_recovered_str` additional GPUs to supply the same increase in active hours. Renting that capacity year-round at `{python} DebugValueCalc.debug_gpu_hour_rate_usd_str` would cost approximately `{python} DebugValueCalc.debug_annual_usd_str`.
+Hardware heterogeneity imposes a second qualification on that uniform valuation. Legacy PCIe Gen3 V100-32 GB nodes (`{python} DebugValueCalc.pcie_v100_gb_per_s_str` per direction) supply `{python} DebugValueCalc.v100_alloc_share_pct_str` of the net newly allocated GPUs and `{python} DebugValueCalc.v100_active_share_pct_str` of the modeled active GPU-hour gain in @tbl-fleet-orchestration-debug-results. Those hours are not interchangeable with NVLink A100-80 GB hours (`{python} DebugValueCalc.nvlink_a100_gb_per_s_str` per direction): the V100 pool offers less memory, lower compute throughput, and far slower inter-GPU bandwidth, so it rarely matches A100 kernel activity on distributed communication-heavy jobs and carries a lower market rental price. Treating every pool as equivalent at `{python} DebugValueCalc.debug_gpu_hour_rate_usd_str` yields an illustrative homogeneous upper bound of `{python} DebugValueCalc.debug_productive_gain_str` fully active GPU-equivalents (`{python} DebugValueCalc.debug_productive_annual_usd_str` annually on the active-GPU-equivalent basis priced in @sec-fleet-orchestration-introduction), or `{python} DebugValueCalc.debug_recovered_str` additional raw GPUs (`{python} DebugValueCalc.debug_annual_usd_str` per year) at the old `{python} DebugValueCalc.debug_util_before_pct_str` utilization. A real heterogeneous fleet must price and validate each pool's recovered hours separately against its own throughput and workload fit.
 
 ### Common utilization anti-patterns {#sec-fleet-orchestration-anti-patterns}
 

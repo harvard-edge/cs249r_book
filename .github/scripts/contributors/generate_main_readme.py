@@ -1,16 +1,26 @@
 #!/usr/bin/env python3
-"""
-Generate the main README.md contributor section from all project configs.
+"""Generate the main README.md contributor section from all project configs.
 
-This script reads each project's .all-contributorsrc file and generates a
-sectioned contributor table for the main README.md.
+Purpose:
+    Read each project's ``.all-contributorsrc`` file in the order defined by
+    ``projects.json`` (the single source of truth for project keys, dirs,
+    emojis, titles, and markers) and rewrite the ``## Contributors`` section of
+    the root ``README.md``.
 
-The list of projects (key, dir, section emoji/title/marker, render order)
-lives in ``projects.json`` and is the single source of truth — edit that
-file, not this one, to add or reorder a section.
+Called by:
+    - .github/workflows/update-contributors.yml
+    - .github/scripts/contributors/add_contributor.py
+    - Manual run: ``python generate_main_readme.py [--dry-run]``
 
-Usage:
-    python generate_main_readme.py [--dry-run]
+Inputs / Env:
+    - ``--dry-run`` (optional): print generated section preview without writing
+    - Reads ``projects.json``, ``<project_dir>/.all-contributorsrc``, and
+      root ``README.md``
+
+Outputs / Exit codes:
+    - Updates root ``README.md`` in-place (unless ``--dry-run``)
+    - 0: Updated (or dry-run succeeded)
+    - 1: Root ``README.md`` or ``## Contributors`` section not found
 """
 
 import json

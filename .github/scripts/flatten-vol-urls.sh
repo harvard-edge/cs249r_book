@@ -1,35 +1,53 @@
 #!/usr/bin/env bash
-# flatten-vol-urls.sh — Publish a volume at clean chapter URLs.
+# =============================================================================
+# flatten-vol-urls.sh — Publish a book volume at clean chapter URLs
+# =============================================================================
 #
-# Quarto renders a volume's pages under the volume's own source folder:
-#   html-vol{N}/vol{N}/{chapter}/{chapter}.html
-# which would deploy as:
-#   mlsysbook.ai/vol{N}/vol{N}/{chapter}/{chapter}.html
+# Called by:
+#   - .github/workflows/book-preview-dev.yml
+#   - .github/workflows/book-publish-live.yml
 #
-# This script moves everything under vol{N}/ up to the site root, so pages
-# deploy at:
-#   mlsysbook.ai/vol{N}/{chapter}/{chapter}.html
+# Args / Env:
+#   - $1 (<site-dir>): built volume site directory (e.g. ./vol1-site)
+#   - $2 (<vol>): volume folder name (e.g. vol1)
+#   - Usage: flatten-vol-urls.sh <site-dir> <vol>
 #
-# Every relative href/src and inline CSS url() is resolved against the page's
-# original location and re-expressed from its new location, so pages at any
-# depth stay correct.
-# Links to vol{N}/index.qmd (Quarto's sidebar "Homepage") point at the site
-# root. search.json and sitemap.xml are rewritten to the clean paths.
+# Writes / Exit:
+#   - Rewrites relative links, CSS url()s, quarto:offset, search.json, and
+#     sitemap.xml; moves <vol>/* to <site-dir>/; writes static redirect stubs
+#     for legacy /vol{N}/vol{N}/, /vol{N}/contents/vol{N}/, and unprefixed
+#     chapter URLs
+#   - Exit 0 on success (or if already flattened); exit 1 if <vol>/ is missing
+#     or any non-stub page still links into a redirect tree
 #
-# Both legacy URL trees keep working as static redirects to the clean pages:
-#   /vol{N}/contents/vol{N}/...  the published form before URLs were flattened
-#   /vol{N}/vol{N}/...           the unflattened render layout
-# Chapter folders carry a two-digit order prefix (08_training). The unprefixed
-# chapter URL (/vol{N}/training/training.html, in all three trees) redirects to
-# the numbered page, so links published before that rename keep working.
+# Details:
+#   Quarto renders a volume's pages under the volume's own source folder:
+#     html-vol{N}/vol{N}/{chapter}/{chapter}.html
+#   which would deploy as:
+#     mlsysbook.ai/vol{N}/vol{N}/{chapter}/{chapter}.html
 #
-# The script fails if the site has no vol{N}/ tree to flatten, and it fails
-# before deployment if any generated link still targets a redirect tree.
-# Re-running it on an already flattened site does nothing.
+#   This script moves everything under vol{N}/ up to the site root, so pages
+#   deploy at:
+#     mlsysbook.ai/vol{N}/{chapter}/{chapter}.html
 #
-# Usage:
-#   flatten-vol-urls.sh <site-dir> <vol>
-#   flatten-vol-urls.sh ./vol1-site vol1
+#   Every relative href/src and inline CSS url() is resolved against the page's
+#   original location and re-expressed from its new location, so pages at any
+#   depth stay correct. Links to vol{N}/index.qmd (Quarto's sidebar "Homepage")
+#   point at the site root. search.json and sitemap.xml are rewritten to the
+#   clean paths.
+#
+#   Both legacy URL trees keep working as static redirects to the clean pages:
+#     /vol{N}/contents/vol{N}/...  the published form before URLs were flattened
+#     /vol{N}/vol{N}/...           the unflattened render layout
+#   Chapter folders carry a two-digit order prefix (08_training). The
+#   unprefixed chapter URL (/vol{N}/training/training.html, in all three trees)
+#   redirects to the numbered page, so links published before that rename keep
+#   working.
+#
+#   The script fails if the site has no vol{N}/ tree to flatten, and it fails
+#   before deployment if any generated link still targets a redirect tree.
+#   Re-running it on an already flattened site does nothing.
+# =============================================================================
 
 set -euo pipefail
 
