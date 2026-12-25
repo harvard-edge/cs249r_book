@@ -20,12 +20,12 @@ Assumes:
   calls.
 Argument:
   An idle agent still holds memory, so start with that cost and who controls it. Size the state
-  each token adds, because every later saving is measured against that ceiling. Simple
-  allocation falls short of the ceiling, so diagnose the waste before fixed blocks remove it and
-  let branches share. Sharing within one call leads to reuse across calls, and whatever reuse
-  misses must be computed without stalling running streams. Only then can a pause be priced,
-  because its cost depends on what is shared and how fast state rebuilds. Last, time held turns
-  the count that fits into a turn rate.
+  each token adds, because the count that fits without sharing is the baseline every later step
+  changes. Simple allocation falls short of that baseline, so diagnose the waste before fixed
+  blocks bound it and let branches share. Sharing within one call leads to reuse across calls,
+  and whatever reuse misses must be computed without stalling running streams. Only then can a
+  pause be priced, because its cost depends on what is shared and how fast state rebuilds. Last,
+  time held turns the count that fits into a turn rate.
 Leaves out:
   - Designing attention kernels for particular accelerators
   - Choosing which evidence to preserve across sessions
@@ -249,7 +249,7 @@ Teaches:
   - KV footprint and resident fit
 Reader can:
   Calculate how many unshared sequences of a given length fit in the memory left after the
-  weights.
+  weights and the runtime reserve.
 -->
 
 The r18 request's `{python} KvGeometry.ctx_agent_str` tokens do not reach the accelerator as raw text. During causal self-attention in a Transformer decoder\index{Causal self-attention!key and value reuse}, each newly generated token attends to earlier tokens through their key and value projections [@vaswani2017]. Recomputing these projections at every decode step would repeat the linear transformations over the entire historical prefix, creating an unsustainable quadratic compute bottleneck. Serving engines avoid this recomputation by retaining the computed key and value tensors\index{KV cache!avoided projection recomputation} in accelerator memory across decode cycles.[^fn-kv-memory-bound] For a long-running agent, the server must also manage how much memory that state occupies, how much the allocator adds to it, and how long it stays resident beside the state of other tenants.
@@ -950,8 +950,8 @@ Teaches:
   - Radix prefix cache
   - Reusable is not applicable
 Reader can:
-  Calculate the share of prompt tokens served from cache after excluding matches that are
-  evicted, not permitted, or cut at a block boundary.
+  Calculate the share of prompt tokens served from cache after removing tokens that are evicted,
+  not permitted, or lost to block rounding.
 -->
 
 In the connection-pool repair scenario, the agent invocation that processes an integration-test result often begins with the identical system prompt, tool definitions, and historical observations present in the preceding turn. If the serving engine retained the corresponding KV activations from that earlier call, it can attach those existing tensors directly to the new request, prefilling only the newly arrived tokens\index{Prefill!reuse across agent turns}. On the bill, this saving appears as a discounted cached-input rate. Inside the server, it depends on an index, an explicit ownership contract, and an eviction policy.

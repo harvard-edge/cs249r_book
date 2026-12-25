@@ -21,11 +21,11 @@ Argument:
   A task whose parts depend on each other shows what separate workers must coordinate. An
   estimate of serial work and handoff cost comes next, because a split that cannot pay needs no
   design. Then come which tasks may overlap and who owns each worker, then what each handoff
-  carries, because results can be checked only against what was handed over. Parallel results
-  must be shown to fit together, and results that fit can still share one mistake, so reviewer
-  agreement is tested next. Stopped work keeps running and spending, so work in flight is
-  bounded next, and then what descendants may do and spend. Only then is a comparison with a
-  single controller under equal limits fair.
+  carries, because later checks need a record of what each worker started from. Parallel results
+  must be rechecked together against current shared state, and results that fit can still share
+  one mistake, so reviewer agreement is tested next. Stopped work keeps running and spending, so
+  work in flight is bounded next, then what descendants may do and spend. Only then is a
+  comparison with a single controller under equal limits fair.
 Leaves out:
   - Training agents to choose collaborators or divide work
   - Implementing distributed agreement protocols
@@ -97,7 +97,8 @@ Job:
   Show what the controls for one agent leave unmanaged between workers once a task is split.
 Teaches: none
 Reader can:
-  Name the hazards between workers that one agent's controls leave open in a proposed split.
+  Tell whether a problem in a proposed split lies inside one worker, where existing controls
+  apply, or between workers, where none do.
 -->
 
 The repair agent (@sec-vol3-intro-lighthouses) has so far fixed a connection-pool race, a change confined to one module that a single controller holds comfortably in one context. Its next assignment is wider: migrate an authentication module across a repository, a change that reaches every caller of the module's interface and is exactly the kind of repair task that tempts a split. The task naturally splits into two coupled changes: revising an internal interface and updating its downstream callers. A single coordinator could retain the entire task, dispatching parallel searches and test runs to collect evidence before synthesizing a unified patch. Alternatively, it could partition the problem, assigning the interface update and caller modifications to separate workers. Each worker operates within a focused context window, editing candidate files and reacting to compiler diagnostics independently. This division introduces an immediate distributed consistency challenge: the caller modifications must remain compatible with the interface that ultimately lands, not merely the snapshot the caller worker read at dispatch.
@@ -125,8 +126,8 @@ Teaches:
   - Coordination overhead
   - Amdahl's law
 Reader can:
-  Pick the worker count that finishes a fixed split soonest, given its serial share and its cost
-  per added worker.
+  Pick the worker count that finishes a fixed split soonest, given its serial share and the
+  delay each added worker brings.
 -->
 
 Handing the interface update and the caller update to dedicated workers differs from issuing concurrent model queries, and that difference defines the unit of delegation. A **delegated worker**\index{Delegated worker!definition} owns a bounded child trajectory with its own context window, model-and-tool loop, task contract, and independent lifecycle. Several candidate samples dispatched by one controller, such as the self-consistency votes\index{Self-consistency!sample voting} of test-time compute, are instead parallel calls inside one trajectory. They are an inexpensive ensemble, but their errors can correlate strongly because every sample shares the model, the prompt, and the input's difficulty, a dependence that @sec-vol3-multiagent-consensus quantifies. What distinguishes delegation is the explicit boundary between separately managed trajectories, whether the workers run on a single host or across a distributed cluster.
@@ -1038,7 +1039,7 @@ The correct order is: (3) Revalidate dependencies against the current head, (4) 
 
 <!-- # SECTION CONTRACT
 Job:
-  Show why reviewers who find the same cases hard cannot vote their way to a correct result.
+  Show why reviewers who find the same cases hard cannot vote away the mistakes they share.
 Teaches:
   - Correlated reviewers
 Reader can:
@@ -1601,8 +1602,8 @@ Teaches:
   - Attenuated delegation
   - Lineage-bound revocation
 Reader can:
-  Decide whether to admit a descendant's request after an ancestor is revoked or the shared
-  allowance is spent.
+  Decide what a child may do and spend when the worker that spawned it holds less authority than
+  the parent the request names.
 -->
 
 Suppose `worker_caller_01`, an agent authorized only to update selected caller functions, spawns a new child task to inspect upstream source code and designates the root orchestrator as that child's parent. If the runtime naively resolves authority from the client-supplied parent identifier\index{Confused deputy!forged delegation parent}, the inspection child inherits the root's global authority, including publication credentials intended exclusively for the release integration service. By resolving authority from a parent identifier the requester chose for itself, the delegation tree (the supervision tree's parent-child edges, along which grants now flow) manufactures a confused deputy (@sec-vol3-tool-calling-discovery-authority). Similarly, two sibling workers dispatched concurrently might both observe the parent's uncommitted budget before either issues an external call, overdrawing the task's shared financial or token allowance. Task cancellation exposes a matching temporal hazard: a descendant grant that was perfectly valid when minted must admit no further work once the runtime revokes an ancestor in its lineage.
