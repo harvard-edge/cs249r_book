@@ -483,6 +483,15 @@ def test_round2_review_regressions_scripts_headline_numbers_prefixes_and_schema(
     assert heading_case.heading_changes("## k-Anonymity and k-Center in pJ/MAC") == []
     assert heading_case.heading_changes("## Training on [GPU](guides/(v1)/gpu)") == []
     assert heading_case.heading_changes(
+        "## A Guide to [gpu-based][gpu] models"
+    ) == [
+        (
+            1,
+            "## A Guide to [gpu-based][gpu] models",
+            "## A Guide to [GPU-Based][gpu] Models",
+        )
+    ]
+    assert heading_case.heading_changes(
         "## Training on [pytorch](guides/(v1)/gpu)"
     ) == [
         (
@@ -517,7 +526,16 @@ def test_round2_review_regressions_scripts_headline_numbers_prefixes_and_schema(
         "Index cross-ref\\index{gpu|see{GPU}} in pytorch prose.\n"
         'See <a href="#sec-gpu">pytorch</a> and [guide](guides/(v1)/gpu). Inline <script>const gpu = 1;</script>\n'
         "Quote `\\begin{tikzpicture}` and single-line \\begin{tikzpicture}\\node{gpu};\\end{tikzpicture} before pytorch.\n"
-        "Wrapped link [Read](gpu/guide.qmd\n) before pytorch.\n\n"
+        "Wrapped link [Read](gpu/guide.qmd\n) and [guide][ref] before pytorch.\n\n"
+        "[ref]: assets/gpu/overview.qmd\n\n"
+        "- Example:\n\n"
+        "    ~~~python\n"
+        "    gpu = get_device()\n"
+        "    print(gpu.name)\n"
+        "    ~~~\n\n"
+        "> ```python\n"
+        "> gpu = 2\n"
+        "> ```\n\n"
         "- list item\n\n"
         "        gpu = 1\n\n"
         '::: {#fig-multi\n  fig-cap="A\n  gpu plot"}\nBody.\n:::\n\n'
@@ -539,7 +557,10 @@ def test_round2_review_regressions_scripts_headline_numbers_prefixes_and_schema(
         "Quote `\\begin{tikzpicture}` and single-line \\begin{tikzpicture}\\node{gpu};\\end{tikzpicture} before PyTorch."
         in fixed_multi
     )
-    assert "Wrapped link [Read](gpu/guide.qmd\n) before PyTorch." in fixed_multi
+    assert "Wrapped link [Read](gpu/guide.qmd\n) and [guide][ref] before PyTorch." in fixed_multi
+    assert "[ref]: assets/gpu/overview.qmd" in fixed_multi
+    assert "    gpu = get_device()" in fixed_multi
+    assert "> gpu = 2" in fixed_multi
 
     # Sentence-start check accepts canonical dotted/hyphenated/slashed lowercase-initial terms
     from binder.topics.prose import sentence_start as ss_mod

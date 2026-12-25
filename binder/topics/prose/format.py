@@ -36,6 +36,11 @@ _NESTED_LATEX_CMD_RE = re.compile(
 _LINK_TARGET_PAT = (
     r"\]\(\s*(?:(?!\n[ \t]*\n)(?:[^()\s\\]|\\.|\((?:[^()\s\\]|\\.|\([^()\s]*\))*\)))*"
     r"(?:\s+(?:\"[^\"]*\"|'[^']*'))?\s*\)"
+    r"|\]\[[^\]]*\]"
+)
+_REF_LINK_DEF_PAT = (
+    r"(?:^|(?<=\n))(?:[ \t]*>)*[ \t]{0,3}\[[^\^\n\]]+\]:[ \t]*(?:\n[ \t]*)?(?:<[^>\n]+>|\S+)"
+    r"(?:[ \t]+(?:\"[^\"\n]*\"|'[^'\n]*'|\([^)\n]*\)))?"
 )
 _DOC_PROTECTED_RE = re.compile(
     r"<!--.*?--!?>"
@@ -45,6 +50,7 @@ _DOC_PROTECTED_RE = re.compile(
     r"|(?<!\\)\$\$.*?(?<!\\)\$\$"
     r"|(?<!\\)(?<!\$)\$(?!\$)(?:(?!\n[ \t]*\n)(?:[^$\\]|\\.))+?(?<!\\)\$(?!\$)"
     r"|\\[A-Za-z]+\{(?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*\}"
+    rf"|{_REF_LINK_DEF_PAT}"
     rf"|{_LINK_TARGET_PAT}",
     re.IGNORECASE | re.DOTALL,
 )
@@ -72,10 +78,16 @@ _NOT_PROSE = (
 _ATTR_TEXT = re.compile(
     r"""\b(?:fig-cap|tbl-cap|lst-cap|fig-alt|title)=(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)')"""
 )
-_CHUNK_CAPTION_RE = re.compile(r"^(\s*#\|\s*(?:fig-cap|tbl-cap|lst-cap|fig-alt)\s*:\s*)(.*?)\s*$")
+_CHUNK_CAPTION_RE = re.compile(
+    r"^((?:[ \t]*>)*\s*#\|\s*(?:fig-cap|tbl-cap|lst-cap|fig-alt)\s*:\s*)(.*?)\s*$"
+)
 _CHUNK_BLOCK_SCALAR_RE = re.compile(r"^[|>][-+]?$")
-_CHUNK_CONT_RE = re.compile(r"^(\s*#\|\s{2,})(?![A-Za-z_][\w-]*\s*:)(.+?)\s*$")
-_CHUNK_EMPTY_RE = re.compile(r"^\s*#\|\s*$")
+_CHUNK_CONT_RE = re.compile(
+    r"^((?:[ \t]*>)*\s*#\|\s{2,})(?![A-Za-z_][\w-]*\s*:)(.+?)\s*$"
+)
+_CHUNK_EMPTY_RE = re.compile(r"^(?:[ \t]*>)*\s*#\|\s*$")
+_CONTAINER_FENCE_OPEN_RE = re.compile(r"^(`{3,}|~{3,})(.*)$")
+_BLOCKQUOTE_LEAD_RE = re.compile(r"^(?:[ \t]*>)+")
 _DIV_ATTR_OPEN_RE = re.compile(r"^\s*:::+\s*\{")
 _INLINE_ATTR_UNCLOSED_RE = re.compile(
     rf"\{{(?:\s*(?:[#.]|[A-Za-z_][\w-]*=))(?:[^{{}}\"'\\]|\\.|{_QUOTED_ATTR_STR})*(?:{_UNCLOSED_QUOTE_TAIL})?$"
@@ -201,6 +213,53 @@ def _mask_multiline_protected(
     return doc.split("\n")
 
 
+def _container_fenced_line_mask(lines: Sequence[str]) -> list[bool]:
+    """Boolean mask for fenced code blocks, including fences indented in lists or blockquotes."""
+    mask = list(fenced_line_mask(lines))
+    in_fence = False
+    fence_char = ""
+    fence_len = 0
+    open_q_depth = 0
+    list_indent = 0
+    for idx, raw_line in enumerate(lines):
+        line = raw_line.rstrip("\r\n")
+        qm = _BLOCKQUOTE_LEAD_RE.match(line)
+        q_depth = qm.group(0).count(">") if qm else 0
+        after_q = line[qm.end() :] if qm else line
+        if qm and after_q.startswith(" "):
+            after_q = after_q[1:]
+        expanded = after_q.expandtabs(4)
+        stripped = expanded.lstrip(" ")
+        indent = len(expanded) - len(stripped)
+        if in_fence and q_depth < open_q_depth:
+            in_fence = False
+        if not in_fence:
+            max_fence_indent = (list_indent + 3) if list_indent else 3
+            fm = _CONTAINER_FENCE_OPEN_RE.match(stripped) if indent <= max_fence_indent else None
+            if fm:
+                marker, rest = fm.group(1), fm.group(2)
+                if not (marker[0] == "`" and "`" in rest):
+                    in_fence = True
+                    fence_char = marker[0]
+                    fence_len = len(marker)
+                    open_q_depth = q_depth
+                    mask[idx] = True
+                    continue
+            lm = _LIST_ITEM_RE.match(expanded)
+            if lm is not None:
+                list_indent = len(lm.group(0))
+            elif stripped and indent == 0:
+                list_indent = 0
+        else:
+            mask[idx] = True
+            if (
+                stripped.startswith(fence_char * fence_len)
+                and stripped.rstrip(" \t") == fence_char * len(stripped.rstrip(" \t"))
+            ):
+                in_fence = False
+    return mask
+
+
 def _body_without_code_or_tikz(
     lines: Sequence[str], *, yield_chunk_captions: bool = False
 ) -> Iterator[tuple[int, str, str, str, tuple[tuple[int, str], ...]]]:
@@ -211,7 +270,7 @@ def _body_without_code_or_tikz(
     if not lines:
         return
     _, body_start = extract_frontmatter("\n".join(lines))
-    fence_mask = fenced_line_mask(lines)
+    fence_mask = _container_fenced_line_mask(lines)
     masked_lines = _mask_multiline_protected(lines, body_start, fence_mask)
     in_indented_code = False
     in_chunk_cap = False

@@ -172,6 +172,7 @@ HEADING_RE = re.compile(
 _LINK_TARGET_PAT = (
     r"\]\((?:[^()\s\\]|\\.|\((?:[^()\s\\]|\\.|\([^()\s]*\))*\))*"
     r"(?:\s+(?:\"[^\"]*\"|'[^']*'))?\s*\)"
+    r"|\]\[[^\]]*\]"
 )
 _PROTECTED_HEADING_SPAN_RE = re.compile(
     rf"<!--.*?--!?>|(`+)(?!`).*?(?<!`)\1(?!`)|\$[^$]+\$|{_LINK_TARGET_PAT}|<https?://[^>]+>|https?://\S+|\{{\s*(?:[#.]|[A-Za-z_][\w-]*=)[^}}]*\}}|@[\w:.\-/]+|\[\^[^\]]*\]|\\[A-Za-z]+\{{[^}}]*\}}"
@@ -654,7 +655,7 @@ def transform_headline_case(text: str, *, for_apply: bool = False) -> str:
         raw = m.group(0)
         placeholder = f"\x00PROTSPAN{len(spans)}\x00"
         spans.append(raw)
-        if raw.startswith(("](", "\\index{", "@", "\\ref{", "[^", "<!--", "{")):
+        if raw.startswith(("](", "][", "\\index{", "@", "\\ref{", "[^", "<!--", "{")):
             invisible_tokens.add(placeholder)
         return placeholder
 
@@ -732,6 +733,55 @@ def _capitalize_names(text: str, rules: HeadingRules) -> str:
     return text
 
 
+def _container_fenced_mask(lines: Sequence[str]) -> list[bool]:
+    mask = list(fenced_line_mask(lines))
+    in_fence = False
+    fence_char = ""
+    fence_len = 0
+    open_q_depth = 0
+    list_indent = 0
+    bq_re = re.compile(r"^(?:[ \t]*>)+")
+    open_re = re.compile(r"^(`{3,}|~{3,})(.*)$")
+    list_re = re.compile(r"^ *(?:[-*+]|\d+[.)]) +")
+    for idx, raw_line in enumerate(lines):
+        line = raw_line.rstrip("\r\n")
+        qm = bq_re.match(line)
+        q_depth = qm.group(0).count(">") if qm else 0
+        after_q = line[qm.end() :] if qm else line
+        if qm and after_q.startswith(" "):
+            after_q = after_q[1:]
+        expanded = after_q.expandtabs(4)
+        stripped = expanded.lstrip(" ")
+        indent = len(expanded) - len(stripped)
+        if in_fence and q_depth < open_q_depth:
+            in_fence = False
+        if not in_fence:
+            max_fence_indent = (list_indent + 3) if list_indent else 3
+            fm = open_re.match(stripped) if indent <= max_fence_indent else None
+            if fm:
+                marker, rest = fm.group(1), fm.group(2)
+                if not (marker[0] == "`" and "`" in rest):
+                    in_fence = True
+                    fence_char = marker[0]
+                    fence_len = len(marker)
+                    open_q_depth = q_depth
+                    mask[idx] = True
+                    continue
+            lm = list_re.match(expanded)
+            if lm is not None:
+                list_indent = len(lm.group(0))
+            elif stripped and indent == 0:
+                list_indent = 0
+        else:
+            mask[idx] = True
+            if (
+                stripped.startswith(fence_char * fence_len)
+                and stripped.rstrip(" \t") == fence_char * len(stripped.rstrip(" \t"))
+            ):
+                in_fence = False
+    return mask
+
+
 def _strip_ignore(src: str) -> set[int]:
     """Return line numbers (1-indexed) to skip: CommonMark code fences, HTML comments, YAML front matter."""
     src_no_html = re.sub(
@@ -741,7 +791,7 @@ def _strip_ignore(src: str) -> set[int]:
         flags=re.DOTALL,
     )
     lines = src_no_html.split("\n")
-    fence_mask = fenced_line_mask(lines)
+    fence_mask = _container_fenced_mask(lines)
     skip: set[int] = set()
     in_yaml = False
     for i, line in enumerate(lines, 1):
