@@ -20,7 +20,7 @@ async function withinBrowserBudget(promise, milliseconds = 5000) {
   } finally { clearTimeout(timer); }
 }
 
-async function fixture(run) {
+async function fixture(run, { freshProfile = false } = {}) {
   // Missing builds must fail, rather than testing a stand-in legacy API.
   await Promise.all(['reader.js', 'study.js'].map(name => readFile(new URL(name, assets))));
   const requests = [];
@@ -45,15 +45,17 @@ async function fixture(run) {
       const session = await page.context().newCDPSession(page);
       await session.send('Emulation.setCPUThrottlingRate', {rate: Number(process.env.SOCRATIQ_TEST_CPU_RATE)});
     }
-    // These integration flows exercise a returning learner's study workspace;
-    // first-use tour behavior has its own focused browser coverage.
-    await page.addInitScript(expectedOrigin => {
-      // Init scripts also run in guide embeds. Only initialize this fixture's
-      // book origin; sandboxed and external frames must keep their own state.
-      if (location.origin !== expectedOrigin) return;
-      try {localStorage.setItem('socratiq_reader_tour_v1', 'true');}
-      catch { /* Let the returning-flow assertions fail if its store is blocked. */ }
-    }, origin);
+    if (!freshProfile) {
+      // These integration flows exercise a returning learner's study workspace;
+      // first-use tour behavior has its own focused browser coverage.
+      await page.addInitScript(expectedOrigin => {
+        // Init scripts also run in guide embeds. Only initialize this fixture's
+        // book origin; sandboxed and external frames must keep their own state.
+        if (location.origin !== expectedOrigin) return;
+        try {localStorage.setItem('socratiq_reader_tour_v1', 'true');}
+        catch { /* Let the returning-flow assertions fail if its store is blocked. */ }
+      }, origin);
+    }
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     await page.route('**/*', route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
@@ -560,4 +562,101 @@ test('a reader kept open across a release refuses mismatched Study and explains 
     assert.equal(await page.evaluate(() => window.openedOldStudy), undefined);
     await expect(page.getByRole('button', {name: 'Choose a paragraph', exact: true})).toBeEnabled();
   });
+});
+
+test('fresh browser profile starts with aligned Reader and Study defaults, 3-step tour, 4 clip actions, and calibrated sampling', {timeout: 90000}, async () => {
+  await fixture(async ({page, requests, origin, errors}) => {
+    const gatewayBodies = [];
+    await page.route('https://mlsysbook.ai/api/socratiq/ai**', async route => {
+      const url = new URL(route.request().url());
+      const body = JSON.parse(route.request().postData() || '{}');
+      gatewayBodies.push({ pathname: url.pathname, body });
+      if (url.pathname.endsWith('/ai')) {
+        return route.fulfill({
+          contentType: 'application/json',
+          body: JSON.stringify({
+            choices: [{
+              message: {
+                role: 'assistant',
+                content: JSON.stringify([{
+                  question: 'What does bandwidth measure?',
+                  sourceReference: 'Memory bandwidth measures how much data can move per unit time.',
+                  answers: [
+                    { text: 'Data moved per unit time', correct: true, explanation: 'Bandwidth is transfer rate.' },
+                    { text: 'Single request delay', correct: false, explanation: 'That is latency.' },
+                    { text: 'Cache capacity', correct: false, explanation: 'Capacity is bytes, not rate.' },
+                  ],
+                }]),
+              },
+              finish_reason: 'stop',
+            }],
+          }),
+        });
+      }
+      return route.fulfill({
+        contentType: 'text/event-stream',
+        body: `data: ${JSON.stringify({ choices: [{ delta: { content: 'Bandwidth is transfer rate.' }, finish_reason: 'stop' }] })}\n\ndata: [DONE]\n\n`,
+      });
+    });
+
+    await page.goto(`${origin}/preview/vol2/chapter/`);
+    assert.equal(requests.some(path => path.endsWith('/study.js')), false, 'study.js stays unloaded on first visit');
+
+    // Highlight text on a brand-new profile: exactly the 4 default selection-bar actions appear.
+    await page.locator('#passage').evaluate(node => {
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      window.getSelection().removeAllRanges();
+      window.getSelection().addRange(range);
+      document.dispatchEvent(new Event('selectionchange'));
+    });
+    await page.locator('#passage').dispatchEvent('mouseup');
+    const clip = page.locator('#socratiq-reader .selection-clip');
+    await expect(clip).toBeVisible();
+    for (const id of ['explain', 'ask', 'check', 'taxonomy']) {
+      await expect(clip.locator(`[data-clip-action="${id}"]`)).toBeVisible();
+    }
+    for (const id of ['simplify', 'example', 'study']) {
+      await expect(clip.locator(`[data-clip-action="${id}"]`)).toBeHidden();
+    }
+
+    // Open Focused Reader for the first time: 3-step tour opens, level is Intermediate, shared model active.
+    await page.getByRole('button', {name: 'Ask SocratiQ', exact: true}).click();
+    const tour = page.locator('#socratiq-reader .reader-tour');
+    await expect(tour).toBeVisible();
+    await expect(tour.locator('.reader-tour-count')).toHaveText('Step 1 of 3');
+    await tour.getByRole('button', {name: 'Skip tour', exact: true}).click();
+    await expect(tour).toBeHidden();
+
+    await expect(page.locator('#socratiq-reader .reader-model-status')).toHaveText('Free shared model');
+    await page.locator('#socratiq-reader .reader-preferences > summary').click();
+    await expect(page.locator('#socratiq-reader .reader-level')).toHaveValue('intermediate');
+    await expect(page.locator('#socratiq-reader .reader-byok-provider')).toHaveValue('google-gemini');
+    await expect(page.locator('#socratiq-reader .reader-byok-remember')).not.toBeChecked();
+
+    // Open Study Tools for the first time: slider is 1 (Intermediate), custom API off, sampling calibrated.
+    await page.getByRole('button', {name: 'Study tools', exact: true}).click();
+    const study = page.locator('#widget-chat-container');
+    await expect(study.getByRole('button', {name: 'Close study tools', exact: true})).toBeVisible({timeout: 60000});
+    await expect(study.locator('#understanding-slider')).toHaveValue('1');
+    await expect(study.locator('#custom-api-toggle')).not.toBeChecked();
+
+    await study.locator('#quiz-button').click();
+    await study.locator('#section-quiz-btn').click();
+    await expect(study.locator('form[data-quiz]').last()).toContainText('What does bandwidth measure?');
+
+    await study.locator('#user-input').fill('How does bandwidth differ from latency?');
+    await study.locator('#enter-btn').click();
+    await expect(study.locator('#message-container')).toContainText('Bandwidth is transfer rate.');
+
+    const quizCall = gatewayBodies.find(entry => entry.pathname.endsWith('/ai'));
+    const chatCall = gatewayBodies.find(entry => entry.pathname.endsWith('/ai/stream'));
+    assert.ok(quizCall && chatCall, 'captured both first-run quiz and chat requests');
+    assert.equal(quizCall.body.temperature, 0.2);
+    assert.equal(quizCall.body.reasoning_effort, 'low');
+    assert.match(quizCall.body.messages[0].content, /Assume the reader knows basic programming and machine learning/);
+    assert.equal(chatCall.body.temperature, 0.4);
+    assert.equal(chatCall.body.reasoning_effort, 'low');
+    assert.deepEqual(errors, []);
+  }, { freshProfile: true });
 });
