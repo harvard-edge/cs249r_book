@@ -484,8 +484,7 @@ dialog.sq-panel {
 }
 .sq-primary:hover,.sq-track .sq-next .sq-jump:hover {background:color-mix(in srgb,var(--sq-accent) 84%,black);color:white}
 .sq-slim {grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:2px 16px;padding:8px 14px}
-.sq-slim .sq-headline {display:contents}
-.sq-slim .sq-actions {justify-self:end;gap:8px}
+.sq-slim .sq-actions {justify-self:end;margin-inline-start:auto;gap:8px}
 .sq-slim .sq-primary {background:none;color:var(--sq-link)!important;justify-self:end;padding:6px 0;min-height:36px}
 .sq-slim .sq-primary:hover {text-decoration:underline;text-underline-offset:3px}
 .sq-slim .sq-meter,.sq-slim .sq-map {grid-column:1/-1;margin:0}
@@ -493,6 +492,8 @@ dialog.sq-panel {
 .sq-slim .sq-note {display:block;margin-top:8px}
 @media(min-width:700px) {
   .sq-slim {grid-template-columns:auto minmax(60px,1fr) auto auto}
+  .sq-slim .sq-headline {display:contents}
+  .sq-slim .sq-actions {margin-inline-start:0}
   .sq-slim .sq-summary {grid-area:1/1}
   .sq-slim .sq-meter {grid-area:1/2}
   .sq-slim .sq-map {grid-area:1/3}
