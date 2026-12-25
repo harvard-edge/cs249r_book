@@ -113,6 +113,9 @@ alt-text       (error)   A picture the deck shows has no description for
                (warning) A description whose picture no longer exists.
 lecture-map    (error)   The goals and minutes in lecture_map.yml differ from
                          the slides (tools/mapsync.py fixes this).
+presenter      (error)   The deck sets presenter, affiliation, or instlogo. A
+                         released deck keeps the theme's placeholder and carries
+                         no institution logo; an instructor adds their own.
 
 What it cannot see: anything on the rendered page (run fitcheck.py and look),
 whether a number is right, and whether a slide teaches its idea.
@@ -1607,6 +1610,21 @@ def _book_chapter_sections(vol, vol_name, ch_num):
     return cache.get(ch_num)
 
 
+def rule_presenter(deck, vol, out):
+    # 2026-12-25: the released decks are taught at many schools, so they show the
+    # theme's placeholder for the presenter and carry no institution logo; an
+    # instructor sets their own.
+    start = deck.src.find("\\mlsyssetup{")
+    if start == -1:
+        return
+    setup = deck.src[start:match_brace(deck.src, start + len("\\mlsyssetup"))]
+    for key in ("presenter", "affiliation", "instlogo"):
+        m = re.search(rf"(?<![A-Za-z]){key}\s*=", setup)
+        if m:
+            out("presenter", "error", None, deck.src.count("\n", 0, start + m.start()) + 1,
+                f"the deck sets {key}; a released deck keeps the placeholder and has no institution logo")
+
+
 def rule_section_refs(deck, vol, out):
     m = re.match(r"^(\d+)b?_", deck.path.name)
     if not m or int(m.group(1)) == 0:
@@ -1725,6 +1743,7 @@ RULES = {
     "activity": rule_activity, "title-vs-tag": rule_title_tag, "concepts": rule_concepts,
     "numbers-basis": rule_numbers,
     "dead-refs": rule_dead_refs, "dividerstack": rule_dividerstack,
+    "presenter": rule_presenter,
     "section-refs": rule_section_refs, "step-continuity": rule_step_continuity,
     "activity-label": rule_activity_label, "alt-text": rule_alt_text,
     "lecture-map": rule_lecture_map,
