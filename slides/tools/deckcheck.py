@@ -115,7 +115,8 @@ lecture-map    (error)   The goals and minutes in lecture_map.yml differ from
                          the slides (tools/mapsync.py fixes this).
 presenter      (error)   The deck sets presenter, affiliation, or instlogo. A
                          released deck keeps the theme's placeholder and carries
-                         no institution logo; an instructor adds their own.
+                         no institution logo; an instructor adds their own. Nor
+                         may it turn off the author's closing note.
 
 What it cannot see: anything on the rendered page (run fitcheck.py and look),
 whether a number is right, and whether a slide teaches its idea.
@@ -1623,6 +1624,12 @@ def rule_presenter(deck, vol, out):
         if m:
             out("presenter", "error", None, deck.src.count("\n", 0, start + m.start()) + 1,
                 f"the deck sets {key}; a released deck keeps the placeholder and has no institution logo")
+    # 2026-12-25: every released deck closes with the author's note, which the
+    # theme adds; only an instructor's own rebuild turns it off.
+    m = re.search(r"(?<![A-Za-z])aboutslide\s*=\s*\{?\s*false", setup)
+    if m:
+        out("presenter", "error", None, deck.src.count("\n", 0, start + m.start()) + 1,
+            "the deck turns off the author's closing note; a released deck keeps it")
 
 
 def rule_section_refs(deck, vol, out):
