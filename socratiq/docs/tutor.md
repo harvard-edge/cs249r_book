@@ -2,9 +2,9 @@
 
 This guide is for people who change or configure the tutor.
 
-- **Administrator teaching configuration (`src_shared/tutor-config.mjs`):** holds SocratiQ's persona, volume scopes, Socratic and active-learning guardrails, learner calibration levels, Focused Reader mode prompts and word limits, and Study tools task prompts in one plain declarative file.
-- **Protocol assembly & answer verification (`src_shared/tutor-policy.mjs`):** combines `tutor-config.mjs` with locked wire formats (`%%socratiq-notes%%`, `%%%`, `{{ref:...}}`, quiz/flashcard JSON schemas, and Mermaid fences), key-leak redaction, and quote-verified check grading.
-- **Reader state & display (`src_reader/`):** `check-steps.js` holds the steps of a check, `review-reply.js` decides what a reader sees of a reply, and `ui.js` runs the panel. Study tools (`src_shadow/js/answers/`) call `buildStudySystemPrompt` from `src_shared/tutor-policy.mjs` so both workspaces follow the same teaching principles.
+- **Administrator teaching configuration (`src/shared/tutor-config.mjs`):** holds SocratiQ's persona, volume scopes, Socratic and active-learning guardrails, learner calibration levels, Focused Reader mode prompts and word limits, and Study tools task prompts in one plain declarative file.
+- **Protocol assembly & answer verification (`src/shared/tutor-policy.mjs`):** combines `tutor-config.mjs` with locked wire formats (`%%socratiq-notes%%`, `%%%`, `{{ref:...}}`, quiz/flashcard JSON schemas, and Mermaid fences), key-leak redaction, and quote-verified check grading.
+- **Reader state & display (`src/reader/`):** `check-steps.js` holds the steps of a check, `review-reply.js` decides what a reader sees of a reply, and `ui.js` runs the panel. Study tools (`src/study/js/answers/`) call `buildStudySystemPrompt` from `src/shared/tutor-policy.mjs` so both workspaces follow the same teaching principles.
 
 ## Modes
 
@@ -146,7 +146,7 @@ acceptable because the practice is not graded.
 
 ## Change the tutor
 
-Edit `src_shared/tutor-config.mjs` (for teaching instructions, persona, or word limits) or `src_shared/tutor-policy.mjs` (for verification rules and wire protocols), and add a case to `tests/tutor-config.test.mjs` or `tests/tutor-policy.test.mjs`. Then run:
+Edit `src/shared/tutor-config.mjs` (for teaching instructions, persona, or word limits) or `src/shared/tutor-policy.mjs` (for verification rules and wire protocols), and add a case to `tests/tutor-config.test.mjs` or `tests/tutor-policy.test.mjs`. Then run:
 
 ```bash
 node --test tests/tutor-config.test.mjs tests/tutor-policy.test.mjs

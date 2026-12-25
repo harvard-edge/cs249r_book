@@ -3,7 +3,7 @@
  * sync-taxonomy.mjs
  *
  * Reads the canonical Machine Learning Systems Taxonomy from
- * `taxonomy/framework-data.json` and generates `socratiq/src_shared/taxonomy-map.js`
+ * `taxonomy/framework-data.json` and generates `socratiq/src/shared/taxonomy-map.js`
  * with zero runtime dependencies. From the repository root, run
  * ./taxonomy/taxonomy build before node socratiq/scripts/sync-taxonomy.mjs.
  * The portable taxonomy build does not include the same chapter overlay.
@@ -16,7 +16,7 @@ import { fileURLToPath } from 'node:url';
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(__dirname, '../..');
 const FRAMEWORK_JSON_PATH = resolve(REPO_ROOT, 'taxonomy/framework-data.json');
-const OUTPUT_PATH = resolve(__dirname, '../src_shared/taxonomy-map.js');
+const OUTPUT_PATH = resolve(__dirname, '../src/shared/taxonomy-map.js');
 
 const GROUP_COLORS = {
   F: '#2563eb',

@@ -7,10 +7,10 @@ import {
   isLoopbackHost,
   isSharedPublicOrigin,
   validateByokEndpoint,
-} from '../src_shared/byok-provider.js';
-import { CustomAPIAdapter } from '../src_shadow/js/libs/agents/custom-api-adapter.js';
+} from '../src/shared/byok-provider.js';
+import { CustomAPIAdapter } from '../src/study/js/libs/agents/custom-api-adapter.js';
 import { rateLimitKey } from '../cloudflare/worker.mjs';
-import { buildStarterDeck } from '../src_shadow/js/components/spaced_repetition/starter-cards.js';
+import { buildStarterDeck } from '../src/study/js/components/spaced_repetition/starter-cards.js';
 
 test('IPv6 loopback [::1] works keyless across BYOK helpers, Reader, and Study Tools', () => {
   for (const host of ['localhost', 'LOCALHOST.', '127.0.0.1', '[::1]', '::1']) {
@@ -57,7 +57,7 @@ test('gateway and shared hosting domains are rejected as BYOK endpoints, includi
     /not in the approved HTTPS provider allowlist/,
   );
   assert.equal(
-    validateByokEndpoint('https://proxy.university.edu/v1/chat/completions', 'custom').url,
+    validateByokEndpoint('https://proxy.university.edu/v1/chat/completions', 'openai', { allowCustomHttps: true }).url,
     'https://proxy.university.edu/v1/chat/completions',
   );
 });

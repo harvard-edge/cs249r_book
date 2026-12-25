@@ -7,7 +7,7 @@ import {
   STUDY_TASKS,
   TEACHING_PRINCIPLES,
   TUTOR_IDENTITY,
-} from '../src_shared/tutor-config.mjs';
+} from '../src/shared/tutor-config.mjs';
 import {
   buildStudySystemPrompt,
   buildTutorSystemPrompt,
@@ -16,12 +16,12 @@ import {
   STUDY_FLASHCARD_JSON_TEMPLATE,
   STUDY_QUIZ_JSON_TEMPLATE,
   TUTOR_MODES,
-} from '../src_shared/tutor-policy.mjs';
-import { withLearnerCalibration } from '../src_shared/calibration.mjs';
-import { reviewReply } from '../src_reader/review-reply.js';
-import { fillPromptTemplate } from '../src_shadow/js/libs/utils/prompt_templater.js';
-import { containsWordReference } from '../src_shadow/js/libs/diagram/mermaid.js';
-import { getConfigs, DIFFICULTY_LEVELS } from '../src_shadow/configs/client.config.js';
+} from '../src/shared/tutor-policy.mjs';
+import { withLearnerCalibration } from '../src/shared/calibration.mjs';
+import { reviewReply } from '../src/reader/review-reply.js';
+import { fillPromptTemplate } from '../src/study/js/libs/utils/prompt_templater.js';
+import { containsWordReference } from '../src/study/js/libs/diagram/mermaid.js';
+import { getConfigs, DIFFICULTY_LEVELS } from '../src/study/configs/client.config.js';
 
 test('administrator tutor-config matches gateway scope policy and exposes frozen declarative sections', () => {
   assert.equal(TUTOR_IDENTITY.gatewayScopePolicy, SCOPE_POLICY);

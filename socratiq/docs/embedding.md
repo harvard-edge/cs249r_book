@@ -98,7 +98,7 @@ SocratiQ** and open **Study tools** to check the second bundle.
   site in the gateway's `ALLOWED_ORIGINS`, and allow the gateway in the
   `connect-src` rule of your page's content security policy. The attribute sets
   the address for the reader only. Study tools keep the address in
-  `src_shared/provider-config.js`.
+  `src/shared/provider-config.js`.
 - Deploy the files together. A versioned directory and a single update
   to the script URL prevent cached files from mixing releases. Keep the
   previous directory for rollback. For the book’s deployment workflow,

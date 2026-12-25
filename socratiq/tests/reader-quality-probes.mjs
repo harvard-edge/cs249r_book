@@ -4,8 +4,8 @@ import {mkdir, writeFile, readFile} from 'node:fs/promises';
 import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {resolve} from 'node:path';
-import {createExplanationRequest} from '../src_reader/transport.mjs';
-import {normalizeCheckKey, splitTutorReply} from '../src_shared/tutor-policy.mjs';
+import {createExplanationRequest} from '../src/reader/transport.mjs';
+import {normalizeCheckKey, splitTutorReply} from '../src/shared/tutor-policy.mjs';
 
 const output = process.argv[2];
 if (!output) throw new Error('Provide a new receipt directory for this live run.');
@@ -87,7 +87,7 @@ for (const probe of probes) {
     process.exitCode = 1;
   }
 }
-const transport = await readFile(new URL('../src_reader/transport.mjs', import.meta.url));
+const transport = await readFile(new URL('../src/reader/transport.mjs', import.meta.url));
 await writeFile(resolve(output, 'manifest.json'), JSON.stringify({
   timestamp: new Date().toISOString(), command: process.argv,
   sha: execFileSync('git', ['rev-parse', 'HEAD'], {encoding: 'utf8'}).trim(),

@@ -26,8 +26,8 @@ import {mkdir, writeFile, readFile} from 'node:fs/promises';
 import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {resolve} from 'node:path';
-import {MODE_WORD_LIMITS, splitTutorReply, normalizeCheckKey, normalizeVerdict, findKeyTermLeaks, verifyCorrectVerdict} from '../src_shared/tutor-policy.mjs';
-import {parseMacroDefinitions} from '../src_reader/macros.js';
+import {MODE_WORD_LIMITS, splitTutorReply, normalizeCheckKey, normalizeVerdict, findKeyTermLeaks, verifyCorrectVerdict} from '../src/shared/tutor-policy.mjs';
+import {parseMacroDefinitions} from '../src/reader/macros.js';
 
 const args = process.argv.slice(2);
 const output = args.find(arg => !arg.startsWith('--'));

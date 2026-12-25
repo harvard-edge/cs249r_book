@@ -9,17 +9,17 @@ import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { SHARED_PROVIDER, SOCRATIQ_API_BASE, MAX_OUTPUT_TOKENS } from '../src_shared/provider-config.js';
-import { BYOK_PROVIDERS } from '../src_shared/byok-provider.js';
+import { SHARED_PROVIDER, SOCRATIQ_API_BASE, MAX_OUTPUT_TOKENS } from '../src/shared/provider-config.js';
+import { BYOK_PROVIDERS } from '../src/shared/byok-provider.js';
 import {
   LEARNER_CALIBRATION,
   READER_MODES,
   STUDY_TASKS,
   TEACHING_PRINCIPLES,
   TUTOR_IDENTITY,
-} from '../src_shared/tutor-config.mjs';
-import { HINT_LADDER_ATTEMPTS, TUTOR_MODES } from '../src_shared/tutor-policy.mjs';
-import { formatChapterTaxonomyPrompt } from '../src_shared/taxonomy-map.js';
+} from '../src/shared/tutor-config.mjs';
+import { HINT_LADDER_ATTEMPTS, TUTOR_MODES } from '../src/shared/tutor-policy.mjs';
+import { formatChapterTaxonomyPrompt } from '../src/shared/taxonomy-map.js';
 import { LIMITS, GROQ_URL } from '../cloudflare/worker.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -54,12 +54,12 @@ test('every local file link across README.md, docs/*.md, and cloudflare/README.m
   assert.deepEqual(broken, []);
 });
 
-test('README.md Code map paths exist and cover every src_shared module', () => {
+test('README.md Code map paths exist and cover every src/shared module', () => {
   const readme = read('README.md');
   const codeMapSection = readme.split('## Code map')[1] || '';
   assert.ok(codeMapSection.length > 0, 'README.md includes ## Code map');
 
-  const backtickedPaths = [...codeMapSection.matchAll(/`((?:src_reader|src_shared|src_shadow|cloudflare|scripts|tests)\/[^`]*)`/g)]
+  const backtickedPaths = [...codeMapSection.matchAll(/`((?:src\/(?:reader|shared|study)|cloudflare|scripts|tests)\/[^`]*)`/g)]
     .map(m => m[1]);
   assert.ok(backtickedPaths.length >= 15, 'Code map lists core directories and entry points');
 
@@ -67,7 +67,7 @@ test('README.md Code map paths exist and cover every src_shared module', () => {
     assert.equal(existsSync(resolve(root, relPath)), true, `Code map entry exists: ${relPath}`);
   }
 
-  assert.ok(readme.includes('src_shared/tutor-config.mjs'), 'README documents administrator tutor-config.mjs');
+  assert.ok(readme.includes('src/shared/tutor-config.mjs'), 'README documents administrator tutor-config.mjs');
   for (const sectionName of [
     'TUTOR_IDENTITY',
     'TEACHING_PRINCIPLES',
@@ -113,18 +113,18 @@ test('documented shared models, gateway URL, BYOK providers, and Worker limits m
     assert.ok(studyDoc.includes(member), `docs/study-tools.md documents window.SocratiqStudy.${member}`);
   }
 
-  assert.ok(tutorDoc.includes('src_shared/tutor-config.mjs'));
+  assert.ok(tutorDoc.includes('src/shared/tutor-config.mjs'));
   assert.equal(HINT_LADDER_ATTEMPTS, 2);
   assert.equal(TUTOR_MODES.length, 11);
   assert.ok(Object.keys(BYOK_PROVIDERS).length >= 6);
 });
 
-test('scripts/sync-taxonomy.mjs prompt generator stays in sync with src_shared/taxonomy-map.js', () => {
+test('scripts/sync-taxonomy.mjs prompt generator stays in sync with src/shared/taxonomy-map.js', () => {
   const generatorSource = read('scripts/sync-taxonomy.mjs');
   const fallbackLine = formatChapterTaxonomyPrompt('https://example.org/non-chapter');
   assert.ok(
     generatorSource.includes(fallbackLine),
-    'sync-taxonomy.mjs emits the exact non-chapter taxonomy fallback line in src_shared/taxonomy-map.js',
+    'sync-taxonomy.mjs emits the exact non-chapter taxonomy fallback line in src/shared/taxonomy-map.js',
   );
   assert.ok(
     generatorSource.includes('Groups: Foundations (F), Stack (S), Lifecycle (P), Qualities (Q), and System Types (T).'),

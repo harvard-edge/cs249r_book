@@ -1,20 +1,20 @@
 # How Study tools work
 
 Study tools are the chat, quizzes, flashcards, quiz statistics and knowledge
-graph that open beside a chapter. The source is in `src_shadow/js/`. The build
+graph that open beside a chapter. The source is in `src/study/js/`. The build
 turns it into one file, `study.js`.
 
 ## Startup
 
 The reader loads `study.js` when someone opens **Study tools** or downloads a
-reading report (`src_reader/study.js`). It also starts them, without showing them, on a
+reading report (`src/reader/study.js`). It also starts them, without showing them, on a
 page that opens from a source link (`?scroll-to=`), so that they can scroll to the passage, and opens them when a link carries a shared answer (`?shared_messages=`), displaying the shared note without overwriting the recipient's saved chat. On `mlsysbook.ai` it asks for the
 archived copy with its own version first, so a tab that stays open during a
 release still gets a matching pair. Elsewhere it loads the file beside
 `reader.js`. If the versions differ, the reader reports an error instead of
 opening Study tools.
 
-`src_shadow/js/index.js` then sets `window.SocratiqStudy`:
+`src/study/js/index.js` then sets `window.SocratiqStudy`:
 
 | Member | What it does |
 | --- | --- |
@@ -27,7 +27,7 @@ The interface lives in a shadow root, so book styles do not affect it. The parts
 talk through window events. The main one is `aiActionCompleted`, which asks
 `actions.js` to answer a question, make a quiz or draw a diagram.
 
-| File in `src_shadow/js/` | Role |
+| File in `src/study/js/` | Role |
 | --- | --- |
 | `index.js` | Startup and the four members above |
 | `session.js` | What the parts share: the shadow root, the model, the system prompt |
@@ -42,8 +42,8 @@ talk through window events. The main one is `aiActionCompleted`, which asks
 ## Database
 
 Study tools keep their records in the IndexedDB database `socratiqDB`. The stores
-are listed in `src_shadow/configs/database_schema.js` and opened by
-`src_shadow/js/libs/utils/indexDb.js`. Missing stores are added when the database
+are listed in `src/study/configs/database_schema.js` and opened by
+`src/study/js/libs/utils/indexDb.js`. Missing stores are added when the database
 opens. Readers already have data in these stores, so never rename a store or
 change its key.
 
@@ -131,7 +131,7 @@ backup in **My progress** contains no flashcards.
 
 ## Answers and diagrams
 
-Study tools assemble their `system` prompt through `buildStudySystemPrompt` (`src_shared/tutor-policy.mjs`) from `src_shared/tutor-config.mjs`, sharing SocratiQ's grounding, Socratic scaffolding, numerical accuracy, and learner-level calibration with the Focused Reader. Chat requests include up to the last six completed question-and-answer exchanges from the active conversation so follow-up questions keep context.
+Study tools assemble their `system` prompt through `buildStudySystemPrompt` (`src/shared/tutor-policy.mjs`) from `src/shared/tutor-config.mjs`, sharing SocratiQ's grounding, Socratic scaffolding, numerical accuracy, and learner-level calibration with the Focused Reader. Chat requests include up to the last six completed question-and-answer exchanges from the active conversation so follow-up questions keep context.
 
 `components/markdown/streamdown_markdown.js` turns Markdown into sanitized HTML.
 Besides math (outside code blocks) and Mermaid diagrams (with `themeCSS` locked and remote CSS blocked) it supports `{{ref:id:text:url}}`, a link to a

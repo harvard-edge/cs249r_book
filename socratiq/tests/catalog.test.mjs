@@ -2,11 +2,11 @@ import assert from 'node:assert/strict';
 import {readFileSync, readdirSync} from 'node:fs';
 import test from 'node:test';
 import {parse} from 'yaml';
-import {catalog, parts, volumes as published} from '../src_reader/progress/catalog.mjs';
-import {motifs1} from '../src_reader/progress/motifs1.js';
-import {motifs2} from '../src_reader/progress/motifs2.js';
-import {motifs3} from '../src_reader/progress/motifs3.js';
-import {motifs4} from '../src_reader/progress/motifs4.js';
+import {catalog, parts, volumes as published} from '../src/reader/progress/catalog.mjs';
+import {motifs1} from '../src/reader/progress/motifs1.js';
+import {motifs2} from '../src/reader/progress/motifs2.js';
+import {motifs3} from '../src/reader/progress/motifs3.js';
+import {motifs4} from '../src/reader/progress/motifs4.js';
 
 const books = new URL('../../books/', import.meta.url);
 const motifs = {vol1: motifs1, vol2: motifs2, vol3: motifs3, vol4: motifs4};

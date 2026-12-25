@@ -28,12 +28,12 @@ SocratiQ uses the code itself—backed by automated contract tests (`tests/modul
 
 ```text
 Book HTML page (vol1 .. vol4)
-├── reader.js (src_reader/ + src_shared/)      Loaded on every page (Shadow DOM)
+├── reader.js (src/reader/ + src/shared/)      Loaded on every page (Shadow DOM)
 │   ├── Focused Reader & Socratic Check        Passage explanations, 2-rung hint ladder, quote-verified checks
 │   ├── Local Progress, Plans & Reports        Section marks, self-checks, streaks, badges, backups
 │   └── On-demand Study Loader                 Loads version-matched study.js only when opened or exporting PDF
 │
-├── study.js (src_shadow/ + src_shared/)       Lazy-loaded workspace (Shadow DOM + IndexedDB socratiqDB)
+├── study.js (src/study/ + src/shared/)        Lazy-loaded workspace (Shadow DOM + IndexedDB socratiqDB)
 │   └── Multi-turn Chat, Quizzes, Flashcards, Knowledge Graph, Progress Reports
 │
 └── AI Transport Boundary
@@ -42,13 +42,13 @@ Book HTML page (vol1 .. vol4)
                                                or keyless loopback -> local Ollama (never routed through gateway)
 ```
 
-`src_reader/` and `src_shadow/` never import each other; everything they share—teaching prompts, BYOK key safety, learner preferences, volume detection, calendar math, and taxonomy data—lives in `src_shared/`.
+`src/reader/` and `src/study/` never import each other; everything they share—teaching prompts, BYOK key safety, learner preferences, volume detection, calendar math, and taxonomy data—lives in `src/shared/`.
 
 ## Customize how SocratiQ teaches (Administrator guide)
 
-Administrators and instructors have **one transparent file** to inspect or customize SocratiQ's system prompt, Socratic teaching style, course scope, and task instructions across both the Focused Reader and Study tools: [`src_shared/tutor-config.mjs`](src_shared/tutor-config.mjs).
+Administrators and instructors have **one transparent file** to inspect or customize SocratiQ's system prompt, Socratic teaching style, course scope, and task instructions across both the Focused Reader and Study tools: [`src/shared/tutor-config.mjs`](src/shared/tutor-config.mjs).
 
-| Section in `src_shared/tutor-config.mjs` | What it controls |
+| Section in `src/shared/tutor-config.mjs` | What it controls |
 | --- | --- |
 | `TUTOR_IDENTITY` | Tutor persona, language (`American English`), book/course title, active volume lenses (`vol1`–`vol4`), and the gateway scope policy |
 | `TEACHING_PRINCIPLES` | Source grounding, active-learning Socratic guidance, no-invented-numbers rule, causal conditions, TeX notation, formatting, and untrusted-input safety |
@@ -56,7 +56,7 @@ Administrators and instructors have **one transparent file** to inspect or custo
 | `READER_MODES` | Hint-ladder length (`2` hints before reveal), per-mode word limits, button labels, and instructions for all 11 Focused Reader modes |
 | `STUDY_TASKS` | Instructions and empty-state guidance for Study tools chat, follow-ups, section/cumulative quizzes, post-quiz explanations, flashcards, diagrams, and progress reports |
 
-Wire protocols that parsers depend on (`%%socratiq-notes%%` JSON schemas, `%%%` follow-up separators, `{{ref:id:text:url}}` source links, quiz/flashcard JSON schemas, and ```` ```mermaid ```` fences) are attached automatically in [`src_shared/tutor-policy.mjs`](src_shared/tutor-policy.mjs), so editing teaching prose in `tutor-config.mjs` cannot accidentally break the interface. After editing `tutor-config.mjs`, run `npm run build:component` and `npm run test:local`.
+Wire protocols that parsers depend on (`%%socratiq-notes%%` JSON schemas, `%%%` follow-up separators, `{{ref:id:text:url}}` source links, quiz/flashcard JSON schemas, and ```` ```mermaid ```` fences) are attached automatically in [`src/shared/tutor-policy.mjs`](src/shared/tutor-policy.mjs), so editing teaching prose in `tutor-config.mjs` cannot accidentally break the interface. After editing `tutor-config.mjs`, run `npm run build:component` and `npm run test:local`.
 
 ## How updates affect prior students
 
@@ -92,7 +92,7 @@ Without any setup, requests go through the book's gateway at
 `https://mlsysbook.ai/api/socratiq` to a shared, free model. The gateway holds
 the provider key. The reader uses `openai/gpt-oss-120b` and falls back once to
 `openai/gpt-oss-20b` when the first is busy. Study tools use the smaller one.
-Both names are set in `src_shared/provider-config.js`.
+Both names are set in `src/shared/provider-config.js`.
 
 The fallback is used only when the provider is busy, not when the gateway's own
 limit is reached. In either case, if the service asks for a wait of two minutes
@@ -192,7 +192,7 @@ python3 -m unittest discover -s tests -p 'test_deploy*.py'
 (cd .. && python3 -m pytest -q binder/tests/book/test_socratiq_html_integration.py --confcutdir=binder/tests)
 ```
 
-To work on the reader, edit `src_reader/`, run `npm run build:component`, and open
+To work on the reader, edit `src/reader/`, run `npm run build:component`, and open
 the [sample chapter](docs/embedding.md#try-a-local-chapter) or a chapter built
 with Quarto. To work on Study tools alone, run `npm run dev`.
 
@@ -223,31 +223,31 @@ learning.
 
 | Location | Responsibility |
 | --- | --- |
-| `src_reader/index.js` | Entry point on a book page |
-| `src_reader/ui.js`, `markup.js`, `turns.js` | Reader panel, its HTML and its conversation |
-| `src_reader/check-steps.js`, `review-reply.js` | The steps of a check, and what a reader sees of a reply |
-| `src_reader/preferences.js`, `model-settings.js` | Learning preferences and the reader's own AI model |
-| `src_reader/context.js`, `picker.js` | Passage capture and paragraph picking |
-| `src_reader/transport.mjs` | Requests, streaming, waiting and service errors |
-| `src_reader/render.js`, `macros.js`, `styles.js` | Markdown, math and layout |
-| `src_reader/passage-sessions.js` | Recent passages |
-| `src_reader/guides.js`, `onboarding.js` | Feature help and the tour |
-| `src_reader/study.js` | Loads Study tools on demand |
-| `src_reader/progress/` | Reading marks, practice, badges, backups and reports |
-| `src_shared/tutor-config.mjs` | Administrator teaching configuration: persona, principles, levels, Reader modes and Study tasks |
-| `src_shared/` | Code both parts use: tutor policy, models and keys, preferences, calendar, volume, taxonomy |
-| `src_shadow/js/index.js`, `session.js` | Study tools startup and what its parts share |
-| `src_shadow/js/actions.js`, `answers/` | Questions, quizzes, diagrams and progress reports |
-| `src_shadow/js/components/` | Quizzes, flashcards, saved chats, graph and settings |
-| `src_shadow/js/libs/` | Model requests, storage and utilities |
-| `src_shadow/configs/` | Database layout, provider settings and prompts |
+| `src/reader/index.js` | Entry point on a book page |
+| `src/reader/ui.js`, `markup.js`, `turns.js` | Reader panel, its HTML and its conversation |
+| `src/reader/check-steps.js`, `review-reply.js` | The steps of a check, and what a reader sees of a reply |
+| `src/reader/preferences.js`, `model-settings.js` | Learning preferences and the reader's own AI model |
+| `src/reader/context.js`, `picker.js` | Passage capture and paragraph picking |
+| `src/reader/transport.mjs` | Requests, streaming, waiting and service errors |
+| `src/reader/render.js`, `macros.js`, `styles.js` | Markdown, math and layout |
+| `src/reader/passage-sessions.js` | Recent passages |
+| `src/reader/guides.js`, `onboarding.js` | Feature help and the tour |
+| `src/reader/study.js` | Loads Study tools on demand |
+| `src/reader/progress/` | Reading marks, practice, badges, backups and reports |
+| `src/shared/tutor-config.mjs` | Administrator teaching configuration: persona, principles, levels, Reader modes and Study tasks |
+| `src/shared/` | Code both parts use: tutor policy, models and keys, preferences, calendar, volume, taxonomy |
+| `src/study/js/index.js`, `session.js` | Study tools startup and what its parts share |
+| `src/study/js/actions.js`, `answers/` | Questions, quizzes, diagrams and progress reports |
+| `src/study/js/components/` | Quizzes, flashcards, saved chats, graph and settings |
+| `src/study/js/libs/` | Model requests, storage and utilities |
+| `src/study/configs/` | Database layout, provider settings and prompts |
 | `cloudflare/` | AI gateway and its tests |
 | `scripts/` | Packaging, deployment checks and taxonomy sync |
 | `tests/` | `reader-*` for the reader, `study-*` for Study tools, `gateway-*` for the AI gateway, `test_deploy*.py` for releases |
 
 After the taxonomy changes, run `./taxonomy/taxonomy build` and then
 `node socratiq/scripts/sync-taxonomy.mjs` from the repository root. This
-regenerates `src_shared/taxonomy-map.js`. Do not edit that file by hand.
+regenerates `src/shared/taxonomy-map.js`. Do not edit that file by hand.
 
 To remove SocratiQ from the book, delete the reader script from the Quarto HTML
 configurations. Readers' saved records stay in their browsers.

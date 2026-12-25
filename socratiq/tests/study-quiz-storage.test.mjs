@@ -9,7 +9,7 @@ import {testBrowser} from './study-test-browser.mjs';
 test('legacy quizzes isolate same-title volumes, retain old records, and preserve selected source scope', {timeout:90000}, async () => {
   const server=await createServer({
     configFile:fileURLToPath(new URL('../vite.config.dev.mjs',import.meta.url)),
-    root:fileURLToPath(new URL('../src_shadow',import.meta.url)),
+    root:fileURLToPath(new URL('../src/study',import.meta.url)),
     server:{port:0,host:'127.0.0.1',open:false}
   });
   let browser;
