@@ -2,7 +2,7 @@
 number-offset: [6]
 concepts: fault_tolerance_concepts.yml
 engine: jupyter
-notation-local: [\BaseTrainingComputeCost, \ByzantineClientCount, \CheckpointExtraPauseTime, \CheckpointOverheadFraction, \ComponentHazardRate, \DegradedStepTime, \FailureEventCost, \FaultToleranceCost, \FaultToleranceInvestment, \FirstRankComputeTime, \GpuAvailability, \GpuFailureRate, \HammingDataBitCount, \HealthyStepTime, \HeartbeatInterval, \HourlyComponentFailureRate, \KrumClientCount, \LastRankComputeTime, \NetworkDelayStandardDeviation, \PcieLinkFailureRate, \PerGpuNetworkFailureRate, \PerGpuPowerFailureRate, \PerGpuTotalFailureRate, \RecoveryWarmupTime, \RedundantComponentCount, \SecondRankComputeTime, \SlowdownPersistenceUpdateCount, \StragglerStepTime, \SystemFailureRate, \TimeoutSafetyMultiplier, \TotalTrainingRunCost, \TrainingFailureCount]
+notation-local: [\BaseTrainingComputeCost, \ByzantineClientCount, \CheckpointExtraPauseTime, \CheckpointOverheadFraction, \ComponentHazardRate, \DegradedStepTime, \FailureEventCost, \FaultToleranceCost, \FaultToleranceInvestment, \FirstRankComputeTime, \GpuAvailability, \GpuFailureRate, \HammingDataBitCount, \HealthyStepTime, \HeartbeatInterval, \HourlyComponentFailureRate, \KrumClientCount, \LastRankComputeTime, \NetworkDelayStandardDeviation, \OperationalTaxonomyDimension, \PcieLinkFailureRate, \PerGpuNetworkFailureRate, \PerGpuPowerFailureRate, \PerGpuTotalFailureRate, \RecoveryWarmupTime, \RedundantComponentCount, \RedundantReplicaCount, \RequiredComponentCount, \SecondRankComputeTime, \SlowdownPersistenceUpdateCount, \StragglerStepTime, \SystemFailureRate, \TimeoutSafetyMultiplier, \TotalTrainingRunCost, \TrainingFailureCount]
 ---
 
 # Fault Tolerance {#sec-fault-tolerance-reliability}
@@ -1122,9 +1122,9 @@ Many of the network timeouts, memory upsets, and thermal slowdowns in that produ
 
 [^fn-seu-soft-error]: **Single-event upset (SEU)**\index{SEU!error rate}: From radiation-effects engineering, where "upset" denotes a nondestructive state change. Cosmic rays and alpha particles from chip packaging can flip bits in memory and logic; the observed rate depends on altitude, process technology, packaging materials, shielding, and workload [@ziegler1996; @baumann2005]. ECC memory corrects single-bit errors but cannot handle every multi-bit upset in the same word, leaving a residual silent-corruption risk that compounds across the terabytes of state in large-scale ML training.
 
-Transient faults are particularly difficult to diagnose in ML training when they leave no explicit error signal. If hardware protection and the computation itself do not mask a memory bit flip during gradient computation, the corrupted value propagates into later updates while training continues. Large-scale SDC studies document such escaped corruption in production processors, and DRAM field studies confirm that memory errors occur frequently enough to require fleet-level monitoring [@dixit2021silent; @sridharan2015; @schroeder2009]. In ML training, that undetected corruption surfaces as degraded gradients, anomalous loss curves, or rollback-worthy checkpoints rather than an explicit crash.
+Transient faults are particularly difficult to diagnose in ML training when they leave no explicit error signal. If hardware protection and the computation itself do not mask a memory bit flip during gradient computation, the corrupted value propagates into later updates while training continues. In ML training, that undetected corruption surfaces as degraded gradients, anomalous loss curves, or rollback-worthy checkpoints rather than an explicit crash.
 
-How the system responds to a transient failure therefore depends on whether the fault announces itself. Errors that raise explicit exceptions can be handled through bounded retry logic, whereas silent corruption requires end-to-end validation. Checksums catch altered bytes in storage or transport. Cross-rank digests compare a short hash of each rank's copy to expose disagreement across a supposedly identical reduced buffer, while statistical or replay checks test whether the computation itself remains plausible. Because a rank that computes the wrong local gradient and then checksums those wrong bytes will pass an ordinary transport check, only independent recomputation, invariants, or model-level evidence can expose the error.
+How the system responds to a transient failure therefore depends on whether the fault announces itself. Errors that raise explicit exceptions can be handled through bounded retry logic, whereas silent corruption requires checks that test the computation itself rather than transport or storage bytes alone. Hardware storage and link protections set the first boundary in @sec-ft-hardware-fault-detection-mitigation-8f7f, and @sec-ft-sdc-verification develops the verification methods that catch errors escaping those layers.
 
 ### Fail-stop failures {#sec-fault-tolerance-reliability-reliability-failstop-failures-5cdd}
 
@@ -1448,15 +1448,13 @@ These three hazard regimes in @fig-bathtub-curve translate directly into admissi
 
 ### Fleet-scale detection and mitigation {#sec-ft-hardware-fault-detection-mitigation-8f7f}
 
-Burn-in screening and lifecycle replacement keep the most failure-prone hardware out of long training runs, but even healthy mid-life devices still suffer random faults that compound across a fleet just as the interruption rates of @sec-fault-tolerance-reliability-reliability-mathematics-inevitable-failure-93ef do. Field studies of DRAM in large computing systems document frequent memory errors and motivate error-correcting memory and error-rate monitoring [@schroeder2009; @sridharan2015]. Some platforms also use background scrubbing, which periodically rereads memory to correct errors before they accumulate [@schroeder2009]. Protection consumes some capacity and bandwidth for check bits and scrubbing, but that cost is small compared with a corrupted multi-week run.
+Even healthy mid-life hardware experiences random memory and link disturbances that compound across a fleet. Field studies of DRAM in large computing systems document frequent memory errors and motivate error-correcting memory, error-rate monitoring, and background scrubbing, which periodically rereads memory to correct single-bit errors before they accumulate [@schroeder2009; @sridharan2015]. Protection consumes some capacity and bandwidth for check bits and scrubbing, but that standing cost is small compared with rolling back a multi-week run.
 
-Detection works in layers with different coverage and cost. At the hardware layer, error-correcting codes\index{ECC!error detection and correction}\index{Error correction code|see{ECC}}[^fn-hamming-ecc-memory] [@hamming1950] correct and detect the memory-error patterns covered by the implemented code, and link-level CRCs[^fn-crc-packet-validation] check corruption in transit. These protections operate within their enabled storage and transport boundaries; they do not validate an incorrect arithmetic result merely because its bytes arrive intact. Before deployment, built-in self-test and the burn-in screening of the hardware lifecycle expose manufacturing defects and permanent faults [@bushnell2002]. During service, operators periodically pull nodes from production and run known-answer stress tests on arithmetic, memory, and interconnect, because defective processors often fail only on particular instruction mixes, data patterns, or operating points [@hochschild2021; @dixit2021silent].
+Hardware protection works in layers with distinct boundaries. Error-correcting codes\index{ECC!error detection and correction}\index{Error correction code|see{ECC}}[^fn-hamming-ecc-memory] [@hamming1950] correct and detect the memory-error patterns covered by the implemented code, while link-level CRCs[^fn-crc-packet-validation] check corruption in transit. Both protections verify stored and transmitted bytes within their enabled boundaries; they cannot detect an incorrect arithmetic result whose bytes are stored and delivered intact. Built-in self-test exposes permanent logic and memory defects before deployment [@bushnell2002], and periodic in-service known-answer stress tests on nodes pulled from production target the instruction mixes, data patterns, and operating points that expose marginal processors. Faults that escape memory ECC, link CRCs, and periodic screening without raising a hardware trap surface as silent data corruption, where verification must inspect the computation rather than byte integrity alone.
 
 [^fn-hamming-ecc-memory]: **Hamming codes (1950)**\index{Hamming code!ECC origin}: Richard Hamming developed error-correcting codes at Bell Labs after relay computers repeatedly detected errors in his unattended weekend jobs and abandoned them rather than repairing them. A Hamming code uses parity checks to locate a single-bit error in an $\HammingDataBitCount$-bit data word with $\mathcal{O}(\log \HammingDataBitCount)$ check-bit overhead; adding an overall parity bit yields the extended single-error-correcting, double-error-detecting form. Memory ECC implementations vary in code and coverage, so the system must account for both corrected errors and residual faults outside that coverage.
 
 [^fn-crc-packet-validation]: **CRC (cyclic redundancy check)**\index{CRC!gradient validation}: Polynomial checksum family introduced by @peterson1961. CRC coverage depends on the polynomial, frame length, and error model; it is best understood as a low-cost detection layer rather than a universal guarantee. In distributed ML training, checksums or hashes can validate gradient payloads exchanged during collectives; without a verification layer, a corrupted gradient packet can silently poison the parameter update for every worker in the collective.
-
-The software layer draws its cheapest evidence from metrics the training loop already emits. Statistical checks on loss, gradient norms, and activations flag silent drift [@chandola2009], missed heartbeats identify suspected failures [@kawazoe_aguilera1997], and watchdog timers catch tasks that stall without crashing [@pont2002using]. A node that stays alive but runs slowly or erratically, the gray failure of the failure taxonomy, can degrade progress while still meeting a liveness timeout, so @sec-fault-tolerance-reliability-reliability-distinguishing-stragglers-failures-285d treats it through straggler detection. Redundant computation adds stronger evidence on selected paths, either periodically or in response to an anomaly, by replaying a step on another device or comparing independently computed results. Its frequency depends on the residual corruption risk, the value of the protected state, and the cost of detecting an error late.
 
 ::: {#chk-fault-tolerance-classifying-hardware-faults .callout-checkpoint title="Classifying a hardware fault"}
 
@@ -1623,7 +1621,7 @@ Even a small per-GPU SDC rate accumulates across repeated synchronous steps, and
 
 :::
 
-When one of those SDC events corrupts a worker's contribution before it enters the collective, standard AllReduce cannot catch it on its own; it reduces the supplied contributions without establishing that an *alive* worker computed a *correct* gradient. The fleet therefore needs validation appropriate to its fault model in addition to liveness checks. The robust aggregation rules of @sec-fault-tolerance-reliability-reliability-byzantine-failures-8a24, Krum and trimmed mean, tolerate a bounded number of wrong gradients at extra communication and computation cost. Check-and-verify methods\index{Silent data corruption!detection methods} instead look for the wrong values, testing data-path invariants, subject to the boundary drawn for transient failures in @sec-fault-tolerance-reliability-reliability-transient-failures-57b4. Digests test byte integrity and agreement within their error-detection limits; they cannot establish that the original computation was correct. Independent computation, an algorithmic invariant, or replay tests that additional claim under a declared fault model. Algorithm-based fault tolerance uses checksums to verify matrix operations [@huang1984algorithm]. For matrix multiplication, a row of column sums appended to the left input yields, after multiplication by the right input, a row that should match the column sums of the product within floating-point tolerance. A mismatch exposes an error in the product or in the check itself, and for large matrices the check costs far less than repeating the multiplication.
+When one of those SDC events corrupts a worker's contribution before it enters the collective, standard AllReduce cannot catch it on its own; it reduces the supplied contributions without establishing that an *alive* worker computed a *correct* gradient. The fleet therefore needs validation appropriate to its fault model in addition to liveness checks. The robust aggregation rules of @sec-fault-tolerance-reliability-reliability-byzantine-failures-8a24, Krum and trimmed mean, tolerate a bounded number of wrong gradients at extra communication and computation cost. Because byte-level checks such as ECC, link CRCs, and buffer digests verify storage and transmission rather than arithmetic (@sec-ft-hardware-fault-detection-mitigation-8f7f), check-and-verify methods\index{Silent data corruption!detection methods} instead test computation-level invariants directly through independent recomputation, replay, or algorithmic identities. Algorithm-based fault tolerance uses checksums to verify matrix operations [@huang1984algorithm]. For matrix multiplication, a row of column sums appended to the left input yields, after multiplication by the right input, a row that should match the column sums of the product within floating-point tolerance. A mismatch exposes an error in the product or in the check itself, and for large matrices the check costs far less than repeating the multiplication.
 
 Where targeted check-and-verify methods inspect selected invariants, full replication protects a broader computation path at a correspondingly high resource cost. Dual modular redundancy\index{DMR!fleet contrast} runs every computation twice and compares the results, and triple modular redundancy\index{TMR!fleet contrast} runs it three times and takes a majority vote. With dedicated replicas, these schemes add 100 and 200 percent hardware overhead, respectively, plus comparison or voting logic, to detect or mask a fault as the computation runs [@sheaffer2007; @arifeen2020]. These guarantees depend on the replicas avoiding a shared fault. The price is justified in safety-critical embedded control, such as a vehicle's onboard computers, where one wrong output can endanger people and the replicated hardware is a small computer. For fleet training, duplicating every step of a run on `{python} FleetReliabilityRates.fleet_gpus_str` doubles the compute devoted to those steps, before comparison and coordination costs. When corruption is rare and rollback can recover valid state, selective redundancy can protect useful progress at lower cost. Screening removes suspect devices, statistical checks run continuously, standby pools absorb drained nodes, and periodic or triggered recomputation checks selected execution paths.
 
@@ -1688,33 +1686,29 @@ A single tensor reference leaked on every training iteration lets a correctly si
 
 ### Software fault detection and prevention {#sec-ft-software-fault-detection-prevention}
 
-The prompt-truncation bug from the opening example and the memory leaks or synchronization bugs just traced should never survive unchallenged into a multi-week run. Because many software faults leave the pipeline running while corrupting inputs or gradients, each verification check must establish which invariant holds and which recovery action is safe when it fails. A unit test catches the tokenizer boundary before launch, an integration replay verifies that a recorded batch reproduces the expected shapes and state on known-good hardware, and a fault-injection test verifies that a corrupted buffer or lost worker triggers rollback before tainting committed state.
+The prompt-truncation bug from the opening example and the memory leaks or synchronization bugs just traced should never survive unchallenged into a multi-week run. Because many software faults leave the pipeline running while silently altering inputs, memory usage, or update order, each verification check must establish which software invariant holds and which operational action is safe when it fails. A boundary unit test catches tokenizer truncation, misaligned masks, or invalid tensor shapes before launch. Deterministic replay runs a recorded batch through loading, sharding, collation, and one model step on known-good hardware so engineers can separate a software or data defect from a suspect accelerator. Resource and concurrency stress tests exercise multi-iteration memory growth, asynchronous update paths, and pipeline stage handoffs under realistic load to expose leaks, races, and deadlocks before a long run begins. Dependency rollback tests verify that a pinned bundle of model code, framework, and numerical libraries can return cleanly to the last known-good version. Each check earns its place through the operational decision it authorizes (@tbl-software-faults-summary-ft).
 
-Several of these checks also test the recovery machinery itself before an incident relies on it. A restore drill verifies a checkpoint manifest, the record that names every saved shard and the training step they share (@sec-fault-tolerance-reliability-reliability-distributed-checkpointing-5dcc). A membership fault-injection test kills or partitions a worker and checks that, once replaced, the stale process can no longer write state the job will trust. The epoch, lease, and fencing rules of @sec-fault-tolerance-reliability-reliability-recovery-procedures-002d enforce that guarantee by stamping every write with the current membership counter, so storage rejects any write that carries an older one. Every recovery drill is judged against two bounds formalized in @sec-fault-tolerance-reliability-reliability-checkpoint-restart-fundamentals-0ac2: how much completed work a failure may lose and how long recovery may take before useful execution resumes. Each of the six tests earns its place through the operational decision it authorizes (@tbl-software-faults-summary-ft).
+| **Software verification check**   | **Invariant exercised**                                                                     | **Decision enabled**                                     |
+|:----------------------------------|:--------------------------------------------------------------------------------------------|:---------------------------------------------------------|
+| **Boundary unit test**            | Tokenizer limits, system prompts, tensor shapes, masks, and step metadata remain valid      | Reject the change before distributed execution           |
+| **Deterministic replay**          | A recorded batch produces equivalent state on known-good hardware                           | Separate input or software defects from suspect hardware |
+| **Resource and concurrency test** | Memory footprint stays bounded across steps and pipeline handoffs complete without deadlock | Block leaky, racy, or deadlocking code before fleet runs |
+| **Dependency rollback test**      | A versioned runtime and artifact set can return to the last known-good combination          | Authorize automated rollback instead of manual repair    |
 
-| **Reliability evidence**       | **Invariant exercised**                                                                                               | **Decision enabled**                                      |
-|:-------------------------------|:----------------------------------------------------------------------------------------------------------------------|:----------------------------------------------------------|
-| **Boundary unit test**         | Tokenizer limits, tensor shapes, masks, and step metadata remain valid                                                | Reject the change before distributed execution            |
-| **Deterministic replay**       | A recorded batch produces equivalent state on known-good hardware                                                     | Separate input or software defects from suspect hardware  |
-| **Checkpoint restore drill**   | A committed manifest restores every shard and resumes at its named step within the lost-work and recovery-time bounds | Accept the generation as satisfying the recovery contract |
-| **Membership fault injection** | A killed or partitioned worker loses ownership and cannot write after replacement                                     | Validate ownership handoff and stale-writer rejection     |
-| **Corruption injection**       | A changed shard, reduced buffer, or checkpoint fails the intended verifier                                            | Block the optimizer step or roll back before propagation  |
-| **Dependency rollback test**   | A versioned runtime and artifact set can return to the last known-good combination                                    | Authorize automated rollback instead of manual repair     |
+: **Software Verification Evidence and Operational Decisions**: ML-pipeline software checks earn operational value when each one exercises a concrete defect path and authorizes a specific pre-launch rejection, fault-isolation, or rollback decision. {#tbl-software-faults-summary-ft}
 
-: **Reliability Evidence and Recovery Decisions**: Tests earn operational value when each one establishes an invariant and authorizes a specific rejection, rollback, isolation, or restore decision. {#tbl-software-faults-summary-ft}
-
-These safeguards matter only when each check targets a concrete corruption path. A test that checks only whether the tokenizer runs is too weak; it must assert that system prompts, labels, masks, and sequence-length metadata survive preprocessing with the intended semantics. Integration replay then follows one recorded batch through loading, sharding, collation, and model input construction. Fault injection tests whether the detector fires before the protected commit and whether recovery stays within the named bounds on lost work and recovery time for the injected fault. Restore drills, stale-writer rejection, and corrupted-shard rejection therefore provide evidence that generic build success cannot supply, and @sec-ft-fault-injection-tools-frameworks exercises those claims directly once the recovery paths themselves have been built. Before building those paths, however, a fleet must decide how much protection each workload is worth.
+These safeguards matter only when each test asserts the semantic property that a silent bug can break. A unit test that checks only whether the tokenizer runs is too weak; it must assert that system prompts, labels, masks, and sequence-length metadata survive preprocessing intact. Likewise, a rollback check must verify the entire versioned stack—model code, runtime, and kernel libraries—rather than reverting one file in isolation. Once the chapter builds the distributed recovery machinery itself (checkpoint manifests, recovery bounds, and membership fencing), @sec-ft-fault-injection-tools-frameworks adds the infrastructure drills that verify those recovery paths directly. Before building those paths, however, a fleet must decide how much protection each workload is worth.
 
 ::: {.quiz type="mcq" answer="C"}
 A loss spike appears mid-run. Which reliability test shows whether it comes from the data and code or from the device?
 
 a. A boundary unit test of tokenizer limits
-b. A checkpoint restore drill against the committed manifest
+b. A memory-leak stress test across repeated training iterations
 c. Deterministic replay of the batch on known-good hardware
 d. A dependency rollback to the last known-good runtime
 
 ::: {.answer}
-Replaying the recorded batch on hardware known to be good shows whether the spike follows the input and code or the device. A boundary unit test can expose an input defect but cannot tell a software fault from a device fault.
+Replaying the recorded batch on hardware known to be good shows whether the spike follows the input and code or the device. A boundary unit test can expose an input defect, and a memory-leak test targets resource growth, but neither separates a software fault from a device fault on the failing step.
 
 *Learning Objective*: Select the test that separates software defects from hardware faults.
 :::
@@ -2244,11 +2238,15 @@ Because asynchronous staging moves the remote flush off the step's critical path
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: @tbl-checkpoint-overhead-by-model immediately below this cell.
 # │
-# │ Goal: Compute write time, optimal checkpoint interval, and save overhead
-# │       for six model archetypes using the Young-Daly square-root formula.
-# │ Show: All numeric cells in the checkpoint overhead comparison table.
-# │ How: Load named model sizes, reusable checkpoint archetype sizes, reliability
-# │      bandwidth/MTBF anchors; then compute write_time, tau_opt, and overhead.
+# │ Goal: Compute payload write time, effective checkpoint pause including a
+# │       fixed coordination/manifest pause, optimal checkpoint interval, and
+# │       save overhead across six model archetypes on one consistent resumable
+# │       checkpoint contract.
+# │ Show: All numeric cells in @tbl-checkpoint-overhead-by-model and its prose.
+# │ How: Load registry models and reliability bandwidth/MTBF anchors, apply the
+# │      14 B/param resumable checkpoint contract to all dense models plus the
+# │      4 TB recommender scenario, add a 2 s fixed T_pause per @eq-checkpoint-overhead,
+# │      then compute tau_opt and save overhead.
 # │
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
@@ -2257,10 +2255,9 @@ from mlsysim.physics import calc_young_daly_interval
 
 class CheckpointOverheadCalc:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    # Checkpoint sizes for each model archetype.
     checkpoint_archetypes = ReferenceStats.CheckpointArchetypes
-    # Archetype A: 14 B/param resumable checkpoint (calc_checkpoint_size default),
-    # the same 2.45 TB contract used throughout the chapter.
+    # Unified 14 B/param resumable checkpoint contract (BF16 weights, FP32 master
+    # weights, and two FP32 Adam moments) for every dense model row.
     ckpt_bpp = ReferenceStats.MixedPrecisionAdam.CheckpointBytesPerParameter
     archA_size = calc_checkpoint_size(Models.Language.GPT3.parameters)
     check(2.3 * TB < archA_size < 2.6 * TB, "Archetype A checkpoint must be about 2.45 TB")
@@ -2268,17 +2265,19 @@ class CheckpointOverheadCalc:
         abs((archA_size / (Models.Language.GPT3.parameters * ckpt_bpp)).to("").magnitude - 1) < 1e-9,
         "calc_checkpoint_size must match the registry bytes/param anchor",
     )
-    dense20b_size = checkpoint_archetypes.Dense20BTransformerCheckpointSize
-    bert_size = Models.Language.BERT_Large.size_in_bytes(BYTES_FP32)
+    dense20b_params = Q_(20e9, "param")  # scenario assumption: 20B dense transformer parameter count
+    dense20b_size = dense20b_params * ckpt_bpp
+    bert_size = calc_checkpoint_size(Models.Language.BERT_Large.parameters)
     archB_size = checkpoint_archetypes.EmbeddingHeavyRecommenderCheckpointSize
-    resnet_size = Models.Vision.ResNet50.size_in_bytes(BYTES_FP32)
-    vision_transformer_size = checkpoint_archetypes.MediumVisionTransformerCheckpointSize
+    resnet_size = calc_checkpoint_size(Models.Vision.ResNet50.parameters)
+    vision_transformer_size = calc_checkpoint_size(Models.Vision.ViT_Large.parameters)
 
     write_bw = float(Systems.Reliability.Recovery.checkpoint_write_bw_gbs) * (GB / second)
+    t_pause = Q_(2, "second")  # scenario assumption: fixed cluster barrier, serialization, and manifest-commit pause
     mtbf = (float(Systems.Reliability.Gpu.mttf_hours) / Systems.Clusters.Training_10K.total_accelerators) * hour
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    # Write time = checkpoint_size / write_bandwidth
+    # Payload write time = checkpoint_size / write_bandwidth
     archA_write = (archA_size / write_bw).to(second)
     dense20b_write = (dense20b_size / write_bw).to(second)
     bert_write = (bert_size / write_bw).to(second)
@@ -2286,32 +2285,43 @@ class CheckpointOverheadCalc:
     resnet_write = (resnet_size / write_bw).to(second)
     vision_transformer_write = (vision_transformer_size / write_bw).to(second)
 
-    # Optimal interval = sqrt(2 * write_time * MTBF) [Young-Daly formula]
-    # Bind the class-level MTBF at call time to avoid any upstream namespace collision
-    # with later tutorial cells that define bare `mtbf` scalars.
-    archA_interval = calc_young_daly_interval(archA_write, mtbf)
-    dense20b_interval = calc_young_daly_interval(dense20b_write, mtbf)
-    bert_interval = calc_young_daly_interval(bert_write, mtbf)
-    archB_interval = calc_young_daly_interval(archB_write, mtbf)
-    resnet_interval = calc_young_daly_interval(resnet_write, mtbf)
-    vision_transformer_interval = calc_young_daly_interval(vision_transformer_write, mtbf)
+    # Effective save pause = T_write + T_pause per @eq-checkpoint-overhead
+    archA_pause = archA_write + t_pause
+    dense20b_pause = dense20b_write + t_pause
+    bert_pause = bert_write + t_pause
+    archB_pause = archB_write + t_pause
+    resnet_pause = resnet_write + t_pause
+    vision_transformer_pause = vision_transformer_write + t_pause
 
-    # Save overhead = write_time / optimal_interval * 100
-    archA_overhead_ratio = (archA_write / archA_interval).to_base_units().magnitude
-    dense20b_overhead_ratio = (dense20b_write / dense20b_interval).to_base_units().magnitude
-    bert_overhead_ratio = (bert_write / bert_interval).to_base_units().magnitude
-    archB_overhead_ratio = (archB_write / archB_interval).to_base_units().magnitude
-    resnet_overhead_ratio = (resnet_write / resnet_interval).to_base_units().magnitude
-    vision_transformer_overhead_ratio = (vision_transformer_write / vision_transformer_interval).to_base_units().magnitude
+    # Optimal interval = sqrt(2 * (T_write + T_pause) * MTBF)
+    archA_interval = calc_young_daly_interval(archA_pause, mtbf)
+    dense20b_interval = calc_young_daly_interval(dense20b_pause, mtbf)
+    bert_interval = calc_young_daly_interval(bert_pause, mtbf)
+    archB_interval = calc_young_daly_interval(archB_pause, mtbf)
+    resnet_interval = calc_young_daly_interval(resnet_pause, mtbf)
+    vision_transformer_interval = calc_young_daly_interval(vision_transformer_pause, mtbf)
+
+    # Save overhead = (T_write + T_pause) / optimal_interval
+    archA_overhead_ratio = (archA_pause / archA_interval).to_base_units().magnitude
+    dense20b_overhead_ratio = (dense20b_pause / dense20b_interval).to_base_units().magnitude
+    bert_overhead_ratio = (bert_pause / bert_interval).to_base_units().magnitude
+    archB_overhead_ratio = (archB_pause / archB_interval).to_base_units().magnitude
+    resnet_overhead_ratio = (resnet_pause / resnet_interval).to_base_units().magnitude
+    vision_transformer_overhead_ratio = (vision_transformer_pause / vision_transformer_interval).to_base_units().magnitude
     embedding_floor = ReferenceStats.RecommenderAtScaleProfile.EmbeddingTableSize
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(920 * second < archA_interval < 960 * second, "Archetype A interval should be ~15.7 minutes")
-    check(280 * second < dense20b_interval < 310 * second, "20B dense transformer interval should be ~4.9 minutes")
-    check(20 * second < bert_interval < 25 * second, "BERT interval should be ~22 seconds")
-    check(1190 * second < archB_interval < 1210 * second, "Archetype B interval should be 20 minutes")
-    check(5 * second < resnet_interval < 8 * second, "ResNet-50 interval should be ~6 seconds")
-    check(18 * second < vision_transformer_interval < 23 * second, "Vision transformer interval should be ~21 seconds")
+    check(abs(dense20b_size.to(GB).magnitude - 280.0) < 0.1, "20B dense transformer at 14 B/param must be 280 GB")
+    check(4.7 * GB < bert_size < 4.9 * GB, "BERT-Large at 14 B/param must be ~4.8 GB")
+    check(4.2 * GB < vision_transformer_size < 4.4 * GB, "ViT-Large at 14 B/param must be ~4.3 GB")
+    check(350 * MB < resnet_size < 365 * MB, "ResNet-50 at 14 B/param must be ~358 MB")
+    check(960 * second < archA_interval < 995 * second, "Archetype A interval should be ~16.3 minutes")
+    check(400 * second < dense20b_interval < 430 * second, "20B dense transformer interval should be ~6.9 minutes")
+    check(260 * second < bert_interval < 285 * second, "BERT-Large interval should be ~4.5 minutes")
+    check(1210 * second < archB_interval < 1250 * second, "Embedding-heavy recommender interval should be ~20.5 minutes")
+    check(260 * second < resnet_interval < 280 * second, "ResNet-50 interval should be ~4.5 minutes")
+    check(260 * second < vision_transformer_interval < 285 * second, "ViT-Large interval should be ~4.5 minutes")
+    check(bert_write < 0.06 * second and resnet_write < 0.01 * second, "Small-model pure payload transfers are sub-60 ms")
     check(archA_overhead_ratio < 0.10, "Archetype A overhead must be < 10%")
     check(dense20b_overhead_ratio < 0.10, "20B dense transformer overhead must be < 10%")
     check(bert_overhead_ratio < 0.10, "BERT overhead must be < 10%")
@@ -2331,23 +2341,28 @@ class CheckpointOverheadCalc:
     vision_transformer_ckpt_gb_str = fmt_memory(vision_transformer_size, unit=GB, precision=1, commas=False)
 
     write_bw_gb_per_s_str = fmt_bandwidth(write_bw, unit=GB / second, precision=0, commas=False)
+    t_pause_s_str = fmt_time(t_pause, unit=second, precision=0, commas=False)
     mtbf_hr_str = fmt_time(mtbf, unit=hour, precision=0, commas=False)
 
-    # -- Write times
+    # -- Payload write times (referenced in prose)
     archA_write_s_str = fmt_time(archA_write, unit=second, precision=1, commas=False)
     dense20b_write_s_str = fmt_time(dense20b_write, unit=second, precision=1, commas=False)
-    bert_write_s_str = fmt_time(bert_write, unit=second, precision=3, commas=False)
-    archB_write_s_str = fmt_time(archB_write, unit=second, precision=0, commas=False)
-    resnet_write_s_str = fmt_time(resnet_write, unit=second, precision=3, commas=False)
-    vision_transformer_write_s_str = fmt_time(vision_transformer_write, unit=second, precision=3, commas=False)
 
-    # -- Optimal intervals (min for >= 60s, s for < 60s)
+    # -- Effective pause times (T_write + T_pause)
+    archA_pause_s_str = fmt_time(archA_pause, unit=second, precision=1, commas=False)
+    dense20b_pause_s_str = fmt_time(dense20b_pause, unit=second, precision=1, commas=False)
+    bert_pause_s_str = fmt_time(bert_pause, unit=second, precision=2, commas=False)
+    archB_pause_s_str = fmt_time(archB_pause, unit=second, precision=0, commas=False)
+    resnet_pause_s_str = fmt_time(resnet_pause, unit=second, precision=2, commas=False)
+    vision_transformer_pause_s_str = fmt_time(vision_transformer_pause, unit=second, precision=2, commas=False)
+
+    # -- Optimal intervals (all in minutes once fixed coordination pause is included)
     archA_interval_min_str = fmt_time(archA_interval, unit=minute, precision=1, commas=False)
     dense20b_interval_min_str = fmt_time(dense20b_interval, unit=minute, precision=1, commas=False)
-    bert_interval_s_str = fmt_time(round(bert_interval.to(second).magnitude), unit=second, precision=0, commas=False)
-    archB_interval_min_str = fmt_time(archB_interval, unit=minute, precision=0, commas=False)
-    resnet_interval_s_str = fmt_time(round(resnet_interval.to(second).magnitude), unit=second, precision=0, commas=False)
-    vision_transformer_interval_s_str = fmt_time(round(vision_transformer_interval.to(second).magnitude), unit=second, precision=0, commas=False)
+    bert_interval_min_str = fmt_time(bert_interval, unit=minute, precision=1, commas=False)
+    archB_interval_min_str = fmt_time(archB_interval, unit=minute, precision=1, commas=False)
+    resnet_interval_min_str = fmt_time(resnet_interval, unit=minute, precision=1, commas=False)
+    vision_transformer_interval_min_str = fmt_time(vision_transformer_interval, unit=minute, precision=1, commas=False)
 
     # -- Save overhead percentages
     archA_overhead_pct_str = fmt_percent(archA_overhead_ratio, precision=1, commas=False, style='symbol')
@@ -2358,20 +2373,20 @@ class CheckpointOverheadCalc:
     vision_transformer_overhead_pct_str = fmt_percent(vision_transformer_overhead_ratio, precision=2, commas=False, style='symbol')
 ```
 
-The Archetype A row in @tbl-checkpoint-overhead-by-model uses the same `{python} CheckpointOverheadCalc.ckpt_bpp_str`-byte-per-parameter resumable checkpoint (`{python} CheckpointOverheadCalc.archA_ckpt_tb_str`) as the rest of the chapter. Its interval calculation uses the GPU-only cluster MTBF rather than the shorter full-system MTBF of the worked cascade, so the square-root rule gives a longer interval than napkin math \ref{nbk-fault-tolerance-young-daly-optimal-interval}. The table keeps the GPU-only basis because its purpose is comparison across model types. Switching every row to the full-system MTBF would shorten each interval, and raise each overhead, by the same square-root factor, leaving the ranking across rows unchanged.
+Every dense model in @tbl-checkpoint-overhead-by-model uses the same `{python} CheckpointOverheadCalc.ckpt_bpp_str`-byte-per-parameter resumable checkpoint contract (BF16 weights, FP32 master weights, and two FP32 Adam moments) as the chapter's `{python} CheckpointOverheadCalc.archA_ckpt_tb_str` Archetype A running example; unlike @tbl-failure-impact-by-model, which reported FP32 weights alone for ViT-Large, this comparison puts every dense model on one resumable-state basis. Its interval calculation uses the GPU-only cluster MTBF rather than the shorter full-system MTBF of the worked cascade, so the square-root rule gives a longer interval than napkin math \ref{nbk-fault-tolerance-young-daly-optimal-interval}. The table keeps the GPU-only basis because its purpose is comparison across model types. Switching every row to the full-system MTBF would shorten each interval, and raise each overhead, by the same square-root factor, leaving the ranking across rows unchanged.
 
-The ResNet-50 and BERT-Large rows count only FP32 weights, so their write times and resulting intervals are lower bounds for a resumable checkpoint. Their intervals of seconds describe the balance for that smaller payload; selecting a recovery cadence requires including optimizer, schedule, and input-stream state. Small-state jobs rarely run on a cluster this large, and their actual storage bandwidth and complete recovery state determine whether saves every few minutes or every epoch have negligible overhead. The large-state rows show why interval selection becomes consequential when each save moves hundreds of gigabytes or terabytes.
+Dividing small checkpoints by a `{python} CheckpointOverheadCalc.write_bw_gb_per_s_str` aggregate storage bandwidth yields millisecond payload transfers that ignore distributed barrier, serialization, and manifest-commit latency. To reflect @eq-checkpoint-overhead physically, the table adds a fixed `{python} CheckpointOverheadCalc.t_pause_s_str` coordination and commit pause ($\CheckpointExtraPauseTime$) to every row's payload write time ($\CheckpointWriteTime$). On large models, payload transfer dominates (`{python} CheckpointOverheadCalc.archA_write_s_str` of write time for Archetype A and `{python} CheckpointOverheadCalc.dense20b_write_s_str` for the 20B transformer), so interval selection becomes consequential as saves grow into hundreds of gigabytes or terabytes. On small models such as BERT-Large, ViT-Large, and ResNet-50, pure payload transfer drops below 50 ms and the fixed `{python} CheckpointOverheadCalc.t_pause_s_str` coordination floor governs the entire pause, keeping every small-model optimum near `{python} CheckpointOverheadCalc.resnet_interval_min_str` rather than collapsing to unphysical multi-second intervals. Small-state jobs rarely occupy a cluster this large, and on smaller allocations with much longer cluster MTBFs their saves run every few minutes or once per epoch with negligible overhead.
 
-| **Model type**                  |                       **Checkpoint size**                        | **Write time (`{python} CheckpointOverheadCalc.write_bw_gb_per_s_str`)** | **Optimal interval (`{python} CheckpointOverheadCalc.mtbf_hr_str` GPU-only MTBF)** |                           **Save overhead**                           |
-|:--------------------------------|:----------------------------------------------------------------:|:------------------------------------------------------------------------:|:----------------------------------------------------------------------------------:|:---------------------------------------------------------------------:|
-| **Archetype A (GPT-4/Llama-3)** |       `{python} CheckpointOverheadCalc.archA_ckpt_tb_str`        |           `{python} CheckpointOverheadCalc.archA_write_s_str`            |              `{python} CheckpointOverheadCalc.archA_interval_min_str`              |        `{python} CheckpointOverheadCalc.archA_overhead_pct_str`       |
-| **20B dense transformer class** |      `{python} CheckpointOverheadCalc.dense20b_ckpt_gb_str`      |          `{python} CheckpointOverheadCalc.dense20b_write_s_str`          |            `{python} CheckpointOverheadCalc.dense20b_interval_min_str`             |      `{python} CheckpointOverheadCalc.dense20b_overhead_pct_str`      |
-| **BERT-Large**                  |        `{python} CheckpointOverheadCalc.bert_ckpt_gb_str`        |            `{python} CheckpointOverheadCalc.bert_write_s_str`            |               `{python} CheckpointOverheadCalc.bert_interval_s_str`                |        `{python} CheckpointOverheadCalc.bert_overhead_pct_str`        |
-| **Embedding-heavy recommender** |       `{python} CheckpointOverheadCalc.archB_ckpt_tb_str`        |           `{python} CheckpointOverheadCalc.archB_write_s_str`            |              `{python} CheckpointOverheadCalc.archB_interval_min_str`              |        `{python} CheckpointOverheadCalc.archB_overhead_pct_str`       |
-| **ResNet-50**                   |       `{python} CheckpointOverheadCalc.resnet_ckpt_mb_str`       |           `{python} CheckpointOverheadCalc.resnet_write_s_str`           |              `{python} CheckpointOverheadCalc.resnet_interval_s_str`               |       `{python} CheckpointOverheadCalc.resnet_overhead_pct_str`       |
-| **Vision transformer class**    | `{python} CheckpointOverheadCalc.vision_transformer_ckpt_gb_str` |     `{python} CheckpointOverheadCalc.vision_transformer_write_s_str`     |        `{python} CheckpointOverheadCalc.vision_transformer_interval_s_str`         | `{python} CheckpointOverheadCalc.vision_transformer_overhead_pct_str` |
+| **Model type**                     |                        **Resumable size**                        | **Effective pause ($\CheckpointWriteTime + \CheckpointExtraPauseTime$)** | **Optimal interval (`{python} CheckpointOverheadCalc.mtbf_hr_str` GPU-only MTBF)** |                           **Save overhead**                           |
+|:-----------------------------------|:----------------------------------------------------------------:|:------------------------------------------------------------------------:|:----------------------------------------------------------------------------------:|:---------------------------------------------------------------------:|
+| **Archetype A (GPT-4/Llama-3)**    |       `{python} CheckpointOverheadCalc.archA_ckpt_tb_str`        |           `{python} CheckpointOverheadCalc.archA_pause_s_str`            |              `{python} CheckpointOverheadCalc.archA_interval_min_str`              |        `{python} CheckpointOverheadCalc.archA_overhead_pct_str`       |
+| **Embedding-heavy recommender**    |       `{python} CheckpointOverheadCalc.archB_ckpt_tb_str`        |           `{python} CheckpointOverheadCalc.archB_pause_s_str`            |              `{python} CheckpointOverheadCalc.archB_interval_min_str`              |        `{python} CheckpointOverheadCalc.archB_overhead_pct_str`       |
+| **20B dense transformer class**    |      `{python} CheckpointOverheadCalc.dense20b_ckpt_gb_str`      |          `{python} CheckpointOverheadCalc.dense20b_pause_s_str`          |            `{python} CheckpointOverheadCalc.dense20b_interval_min_str`             |      `{python} CheckpointOverheadCalc.dense20b_overhead_pct_str`      |
+| **BERT-Large**                     |        `{python} CheckpointOverheadCalc.bert_ckpt_gb_str`        |            `{python} CheckpointOverheadCalc.bert_pause_s_str`            |              `{python} CheckpointOverheadCalc.bert_interval_min_str`               |        `{python} CheckpointOverheadCalc.bert_overhead_pct_str`        |
+| **Vision transformer (ViT-Large)** | `{python} CheckpointOverheadCalc.vision_transformer_ckpt_gb_str` |     `{python} CheckpointOverheadCalc.vision_transformer_pause_s_str`     |       `{python} CheckpointOverheadCalc.vision_transformer_interval_min_str`        | `{python} CheckpointOverheadCalc.vision_transformer_overhead_pct_str` |
+| **ResNet-50**                      |       `{python} CheckpointOverheadCalc.resnet_ckpt_mb_str`       |           `{python} CheckpointOverheadCalc.resnet_pause_s_str`           |             `{python} CheckpointOverheadCalc.resnet_interval_min_str`              |       `{python} CheckpointOverheadCalc.resnet_overhead_pct_str`       |
 
-: **Checkpoint Overhead by Model Type**: The Archetype A row is the `{python} FaultToleranceIntroRecap.gpt3_params_b_str`B running example at `{python} CheckpointOverheadCalc.ckpt_bpp_str` bytes per parameter (weights, FP32 master weights, and Adam moments); the 20B, recommender, and vision transformer rows are representative scenario sizes, and the `{python} CheckpointOverheadCalc.archB_ckpt_tb_str` embedding-heavy recommender is a smaller scenario than the `{python} FaultToleranceIntroRecap.recsys_table_str` embedding tables of Archetype B (DLRM at Scale) in @tbl-failure-impact-by-model; the BERT-Large and ResNet-50 rows count FP32 weights only and omit optimizer state, so their write times understate a full resumable checkpoint. Larger models require longer save times but also benefit from longer optimal checkpoint intervals. The percentage column reports the save-side overhead $\CheckpointOverheadFraction$ of @eq-checkpoint-overhead with no extra pause, not total Young-Daly waste; at the optimum, expected rework adds a comparable term. {#tbl-checkpoint-overhead-by-model}
+: **Checkpoint Overhead by Model Type**: Every dense model uses the same `{python} CheckpointOverheadCalc.ckpt_bpp_str`-byte-per-parameter resumable checkpoint contract (BF16 weights, FP32 master weights, and two FP32 Adam moments); the `{python} CheckpointOverheadCalc.archB_ckpt_tb_str` embedding-heavy recommender is a representative sparse-table scenario smaller than the `{python} FaultToleranceIntroRecap.recsys_table_str` embedding tables of Archetype B (DLRM at Scale) in @tbl-failure-impact-by-model. Effective pause combines payload write time at `{python} CheckpointOverheadCalc.write_bw_gb_per_s_str` aggregate storage bandwidth with an illustrative `{python} CheckpointOverheadCalc.t_pause_s_str` fixed coordination and manifest-commit pause ($\CheckpointExtraPauseTime$ in @eq-checkpoint-overhead), which floors small-model intervals once payload transfer falls into the millisecond range. The percentage column reports save-side overhead $\CheckpointOverheadFraction$ at the Young-Daly optimum; expected rework adds an equal first-order term. {#tbl-checkpoint-overhead-by-model}
 
 These per-model overheads assume the write path is uncontended. When thousands of workers save at the same step, their combined burst becomes the checkpoint storm that @sec-storage-checkpointing defines and sizes; for recovery, the burst matters because a stalled write delays the generation that a failure would fall back on. Staging hides the write from training, yet a snapshot held only on local staging does not survive loss of its node.
 
@@ -2876,16 +2891,23 @@ class RecoveryBudget:
     # One source for the four-term budget: the preemption overhead in fleet
     # orchestration and the runtime-goodput composition call the same helper
     # (RecoveryProfile.cold_restart_time, inside RecoveryBudgetModel).
+    # Exact two-state renewal availability: 1 - MTBF / (MTBF + MTTR)
     r_1k, r_10k = scn_1k.result, scn_10k.result
     t_detect, t_restart, t_load, t_warmup = r_1k.detect, r_1k.restart, r_1k.reload, r_1k.warmup
     t_total = r_1k.total
     mtbf_1k, mtbf_10k = r_1k.failure_interval, r_10k.failure_interval
-    failures_per_day_1k, failures_per_day_10k = r_1k.failures_per_day, r_10k.failures_per_day
-    daily_loss_1k = r_1k.lost_per_day
-    daily_loss_10k = r_10k.lost_per_day
-    overhead_pct_1k = r_1k.day_share * 100
-    overhead_pct_10k = r_10k.day_share * 100
-    waste_gpu_hours_10k = r_10k.gpu_hours_per_day
+    cycle_1k = mtbf_1k + t_total
+    cycle_10k = mtbf_10k + t_total
+    unavail_1k = (t_total / cycle_1k).to("").magnitude
+    unavail_10k = (t_total / cycle_10k).to("").magnitude
+    failures_per_day_1k = (Q_(24, "hour") / cycle_1k).to("").magnitude
+    failures_per_day_10k = (Q_(24, "hour") / cycle_10k).to("").magnitude
+    op_failures_per_day_10k = r_10k.failures_per_day
+    daily_loss_1k = (unavail_1k * Q_(24, "hour")).to(minute)
+    daily_loss_10k = (unavail_10k * Q_(24, "hour")).to(minute)
+    overhead_pct_1k = unavail_1k * 100
+    overhead_pct_10k = unavail_10k * 100
+    waste_gpu_hours_10k = unavail_10k * 24 * n_gpus_10k
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(t_total.to(minute).magnitude - 6.4) < 0.1, f"Expected ~6.4 min total recovery time, got {t_total.to(minute).magnitude:.1f}")
@@ -2894,9 +2916,11 @@ class RecoveryBudget:
         abs((t_detect + t_restart + t_load + t_warmup - t_total).to(second).magnitude) < 1e-9,
         "Notebook terms must sum to the registry's cold_restart_time",
     )
-    check(abs(daily_loss_1k.to(minute).magnitude - 3.0) < 0.5, f"1k daily loss ({daily_loss_1k.to(minute).magnitude:.1f} min)")
+    check(abs(daily_loss_1k.to(minute).magnitude - 3.1) < 0.5, f"1k daily loss ({daily_loss_1k.to(minute).magnitude:.1f} min)")
     check(22 < t_load.to(second).magnitude < 27, f"Aggregate checkpoint load should be ~24.5 s, got {t_load.to(second).magnitude:.1f}")
-    check(abs(daily_loss_10k.to(minute).magnitude - 31.0) < 2.0, f"10k daily loss ({daily_loss_10k.to(minute).magnitude:.1f} min)")
+    check(abs(daily_loss_10k.to(minute).magnitude - 30.1) < 0.5, f"10k renewal daily loss ({daily_loss_10k.to(minute).magnitude:.1f} min)")
+    check(abs(failures_per_day_10k - 4.7) < 0.05, f"10k renewal failures/day ({failures_per_day_10k:.2f})")
+    check(abs(round(waste_gpu_hours_10k, -2) - 5000) < 1, f"10k rounded GPU-hours ({waste_gpu_hours_10k:.1f})")
     check(
         round(t_load.to(second).magnitude, 1)
         == round((calc_checkpoint_size(Models.Language.GPT3.parameters) / aggregate_ckpt_bw).to(second).magnitude, 1),
@@ -2919,11 +2943,12 @@ class RecoveryBudget:
     mtbf_10k_hrs_str = fmt_time(round(mtbf_10k.to(hour).magnitude), hour, precision=0, commas=False, style='word')
     failures_per_day_1k_str = fmt_rate(failures_per_day_1k, "failures/day", precision=2, commas=False)
     failures_per_day_10k_str = fmt_rate(failures_per_day_10k, "failures/day", precision=1, commas=False)
+    op_failures_per_day_10k_str = fmt_rate(op_failures_per_day_10k, "failures/day", precision=1, commas=False)
     daily_loss_min_1k_str = fmt_time(round(daily_loss_1k.to(minute).magnitude), minute, precision=0, commas=False, style='word')
     daily_loss_min_10k_str = fmt_time(round(daily_loss_10k.to(minute).magnitude), minute, precision=0, commas=False, style='word')
     overhead_pct_1k_str = fmt_percent(overhead_pct_1k / 100, precision=1, commas=False, style='prose')
     overhead_pct_10k_str = fmt_percent(overhead_pct_10k / 100, precision=1, commas=False, style='prose')
-    waste_gpu_hours_10k_str = fmt_count(round(waste_gpu_hours_10k), label="GPU-hour", plural_label="GPU-hours")
+    waste_gpu_hours_10k_str = fmt_count(int(round(waste_gpu_hours_10k, -2)), label="GPU-hour", plural_label="GPU-hours")
 ```
 
 ::: {#nbk-fault-tolerance-recovery-time-budget .callout-notebook title="The recovery time budget"}
@@ -2979,7 +3004,7 @@ class FaultToleranceRecoveryRecap:
 
 **Impact**: For this recovery path, $\FailureRecoveryTime$ is the operational MTTR\index{MTTR!recovery time budget} term in the steady-state availability relation (perspective \ref{psp-fault-tolerance-scale-transforms-failure}). It is not the whole cost of a failure. Every failure also discards the work done since the last completed checkpoint, on average half the checkpoint interval (@fig-checkpoint-recovery-timeline), and the Young-Daly waste of @eq-ft-checkpoint-waste already counts that rework, so the scaling comparison that follows prices only the recovery term.
 
-That recovery-only comparison shows why recovery time optimization matters more as clusters grow. The GPU-only baseline from @tbl-cluster-mtbf-scaling compares the two sizes on a common basis and understates both failure counts. On that basis, a `{python} RecoveryBudget.n_gpus_1k_str`-GPU cluster has MTBF of `{python} RecoveryBudget.mtbf_1k_hrs_str` and experiences about `{python} RecoveryBudget.failures_per_day_1k_str`, losing about `{python} RecoveryBudget.daily_loss_min_1k_str` daily, a modest `{python} RecoveryBudget.overhead_pct_1k_str` overhead. However, a `{python} RecoveryBudget.n_gpus_10k_str`-GPU cluster has GPU-only MTBF of `{python} RecoveryBudget.mtbf_10k_hrs_str` and experiences about `{python} RecoveryBudget.failures_per_day_10k_str`, losing about `{python} RecoveryBudget.daily_loss_min_10k_str` daily (`{python} RecoveryBudget.overhead_pct_10k_str` overhead). That daily loss is equivalent to wasting roughly `{python} RecoveryBudget.waste_gpu_hours_10k_str` every day (the daily lost minutes multiplied across all `{python} RecoveryBudget.n_gpus_10k_str` GPUs). Failures arrive in proportion to the number of GPUs, so when each one costs the same recovery time, recovery overhead grows linearly with cluster size. The optimized checkpoint terms grow only with the square root of cluster size (@sec-fault-tolerance-young-daly), so under that fixed recovery time, recovery eventually becomes the larger loss.
+That recovery-only comparison shows why recovery time optimization matters more as clusters grow. The GPU-only baseline from @tbl-cluster-mtbf-scaling compares the two sizes on a common basis and understates both failure counts. Applying the steady-state renewal unavailability $1 - \SystemMtbf / (\SystemMtbf + \FailureRecoveryTime)$ on that basis, a `{python} RecoveryBudget.n_gpus_1k_str`-GPU cluster has GPU-only operating MTBF of `{python} RecoveryBudget.mtbf_1k_hrs_str` and experiences about `{python} RecoveryBudget.failures_per_day_1k_str`, losing about `{python} RecoveryBudget.daily_loss_min_1k_str` daily, a modest `{python} RecoveryBudget.overhead_pct_1k_str` wall-clock downtime share. A `{python} RecoveryBudget.n_gpus_10k_str`-GPU cluster has GPU-only operating MTBF of `{python} RecoveryBudget.mtbf_10k_hrs_str` and experiences about `{python} RecoveryBudget.failures_per_day_10k_str` over wall-clock time (nearly identical to the small-overhead operating-time rate of `{python} RecoveryBudget.op_failures_per_day_10k_str` because $\FailureRecoveryTime \ll \SystemMtbf$), losing about `{python} RecoveryBudget.daily_loss_min_10k_str` daily (`{python} RecoveryBudget.overhead_pct_10k_str` downtime share). That daily loss wastes roughly `{python} RecoveryBudget.waste_gpu_hours_10k_str` every day (about half an hour multiplied across all `{python} RecoveryBudget.n_gpus_10k_str` GPUs). Failures arrive in proportion to the number of GPUs, so when each one costs the same recovery time, recovery overhead grows linearly with cluster size relative to operating time (whereas wall-clock downtime share saturates toward 100 percent as $\FailureRecoveryTime$ approaches $\SystemMtbf$). The optimized checkpoint terms grow only with the square root of cluster size (@sec-fault-tolerance-young-daly), so under that fixed recovery time, recovery eventually becomes the larger loss.
 
 :::
 
@@ -3478,6 +3503,64 @@ Gradient accumulation offers that alternative. Each surviving worker processes a
 Data loader redistribution must agree with the recovered training step and new membership. When workers are lost, the loader reassigns the remaining logical input stream so that the resize itself neither omits samples nor counts them twice in an update. Replaying work discarded by checkpoint rollback is expected; duplicating contributions within the resumed stream is a different error. The saved data position and sampling state distinguish those cases.
 
 State resharding adds further complexity when the job uses sharded data parallelism (ZeRO/FSDP). When parameters and optimizer states are sharded once across the entire job without replication, losing a worker removes the only live in-memory copy of its shard, so the job must reload a complete durable checkpoint generation before repartitioning the state across the smaller worker set. When the job instead uses hybrid sharding that replicates each shard across two or more data-parallel groups, a surviving replica group still holds a live copy in GPU memory and can supply the missing shard over the network without reading from storage. Only after the missing values are recovered from a peer replica or a durable checkpoint can the runtime redistribute shard ownership across the surviving workers. Changing shard ownership alone cannot recover missing values.
+
+```{python}
+#| echo: false
+#| label: elastic-3d-replica-quantum
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ 3D-PARALLEL ELASTIC RESIZE QUANTUM AND NODE STRANDING
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: ### Recovery adaptation mechanisms paragraph immediately below.
+# │
+# │ Goal: Quantify the replica resize quantum and healthy-node stranding when a
+# │       3D-parallel LLM job loses one node without a hot spare.
+# │ Show: TP=8 x PP=8 = 64-GPU replica quantum across 8 nodes; losing 1 node on
+# │       the 1,024-GPU (DP=16) job contracts to DP=15 (960 GPUs, 93.75%) and
+# │       strands 7 healthy sibling nodes (56 GPUs).
+# │ How:  Scenarios.DenseLLMPretrainingReference system geometry with Ch 6's
+# │       canonical Configuration D (TP=8, PP=8, DP=16) 3D layout.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import Scenarios
+from mlsysim.fmt import check, fmt, fmt_count, fmt_percent
+
+class Elastic3DReplicaQuantum:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    job_gpus = Scenarios.DenseLLMPretrainingReference.system.total_accelerators
+    gpus_per_node = Scenarios.DenseLLMPretrainingReference.system.node.accelerators_per_node
+    tp = gpus_per_node  # Ch 6 Configuration D: tensor parallel within one DGX H100 node
+    pp = 8  # Ch 6 Configuration D: 8 pipeline stages per model replica
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    replica_gpus = tp * pp
+    replica_nodes = replica_gpus // gpus_per_node
+    dp_full = job_gpus // replica_gpus
+    dp_after_loss = dp_full - 1
+    active_gpus_after_loss = dp_after_loss * replica_gpus
+    retained_3d_ratio = active_gpus_after_loss / job_gpus
+    stranded_nodes = replica_nodes - 1
+    stranded_gpus = stranded_nodes * gpus_per_node
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(replica_gpus == 64, f"Expected 64-GPU replica quantum, got {replica_gpus}")
+    check(dp_full == 16 and dp_after_loss == 15, f"Expected DP 16 -> 15, got {dp_full} -> {dp_after_loss}")
+    check(active_gpus_after_loss == 960, f"Expected 960 active GPUs, got {active_gpus_after_loss}")
+    check(abs(retained_3d_ratio - 0.9375) < 1e-12, f"Expected 93.75% retained, got {retained_3d_ratio}")
+    check(stranded_nodes == 7 and stranded_gpus == 56, f"Expected 7 nodes / 56 GPUs stranded, got {stranded_nodes} / {stranded_gpus}")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    tp_str = fmt(tp, precision=0)
+    pp_str = fmt(pp, precision=0)
+    dp_full_str = fmt(dp_full, precision=0)
+    dp_after_loss_str = fmt(dp_after_loss, precision=0)
+    replica_gpus_str = fmt(replica_gpus, precision=0)
+    replica_nodes_str = fmt_count(replica_nodes, label="node")
+    active_gpus_after_loss_str = fmt(active_gpus_after_loss, precision=0)
+    retained_3d_pct_str = fmt_percent(retained_3d_ratio, precision=2, style="prose")
+    stranded_nodes_str = fmt_count(stranded_nodes, label="healthy sibling node")
+    stranded_gpus_str = fmt_count(stranded_gpus, label="GPU")
+```
+
+Model-parallel dimensions tighten that resizing constraint sharply. Whereas a pure data-parallel or FSDP `{python} ElasticNodeLoss.job_gpus_str`-GPU job that loses one `{python} ElasticNodeLoss.gpus_per_node_str`-GPU node retains `{python} ElasticNodeLoss.survivors_str` GPUs (`{python} ElasticNodeLoss.retained_pct_str` of its devices), a 3D-parallel LLM job must resize in whole model-replica quanta of $\TensorParallelDegree \times \PipelineParallelDegree$ accelerators unless it re-partitions tensor or pipeline stages. On the canonical Configuration D layout of @sec-distributed-training-systems-systems-hybrid-parallelism-12a0 ($\TensorParallelDegree =$ `{python} Elastic3DReplicaQuantum.tp_str`, $\PipelineParallelDegree =$ `{python} Elastic3DReplicaQuantum.pp_str`, $\DataParallelDegree =$ `{python} Elastic3DReplicaQuantum.dp_full_str`), each complete model replica spans `{python} Elastic3DReplicaQuantum.replica_gpus_str` GPUs across `{python} Elastic3DReplicaQuantum.replica_nodes_str`. Losing a single node knocks out one pipeline stage and disables that entire `{python} Elastic3DReplicaQuantum.replica_gpus_str`-GPU replica: contracting elastically along the data-parallel axis drops the job from $\DataParallelDegree =$ `{python} Elastic3DReplicaQuantum.dp_full_str` to `{python} Elastic3DReplicaQuantum.dp_after_loss_str`, leaving `{python} Elastic3DReplicaQuantum.active_gpus_after_loss_str` active GPUs (`{python} Elastic3DReplicaQuantum.retained_3d_pct_str`) and stranding the other `{python} Elastic3DReplicaQuantum.stranded_nodes_str` (`{python} Elastic3DReplicaQuantum.stranded_gpus_str`) from the broken replica. Those stranded nodes stay idle for that job unless the scheduler reassigns them elsewhere or swaps in one hot-spare node to restore the full `{python} Elastic3DReplicaQuantum.replica_gpus_str`-GPU replica, which is why frontier 3D-parallel runs pair checkpointing with hot-spare replacement (@sec-fault-tolerance-investing-protection) rather than relying on elastic contraction alone.
 
 #### Spot instance preemption as a failure class {#sec-fault-tolerance-reliability-reliability-spot-instance-arbitrage-68ad}
 
@@ -4192,7 +4275,18 @@ A multi-node training cluster that claims to tolerate network partitions should 
 
 An injected failure yields useful evidence only when the level where it injects matches the production failure the system must survive. Its fault model\index{Fault model!abstraction} names the originating disturbance, such as a transient single-bit upset or a permanent multi-bit defect, and its error model\index{Error model!propagation} names the corrupted state that results. Even among transient faults, single-bit and multiple-bit injections can yield different rates of silent corruption [@sangchoolie2017]. Neither experiment alone establishes resilience to permanent defects. The injection level also decides which masking the experiment includes. Hardware absorbs many physical disturbances before software sees them, in unused units, overwritten values, and dead instructions [@mohanram2003; @ko2021]. Hardware-based injection through field-programmable gate array (FPGA) emulation or particle-beam exposure [@velazco2010] passes through that masking, while software tools such as PyTorchFI\index{PyTorchFI!fault injection} perturb weights and neuron activations directly [@mahmoud2020]. They cover many model states quickly, but by skipping the masking they can overstate how often a physical fault corrupts the model. Frameworks such as Fidelity\index{Fidelity!fault injection framework} [@he2020fidelity] narrow that abstraction gap\index{Fault injection!abstraction gap} by mapping hardware faults to the software-visible errors they produce. A tensor mutation still tests how the software responds to a corrupted value; on its own, it does not estimate production vulnerability.
 
-For fleet recovery, the most valuable experiments inject faults at the level where recovery decisions are made. Killing a rank in the middle of a collective or delaying its heartbeat past the timeout exercises the detection layers of @sec-fault-tolerance-reliability-reliability-failure-detection-mechanisms-efed. Partitioning a node from the rendezvous service until it is replaced, then reconnecting it so that it attempts a write, exercises the membership and fencing rules of @sec-fault-tolerance-reliability-reliability-recovery-procedures-002d; the test passes only if the store rejects the stale write and the replacement resumes within the recovery time objective. Corrupting one checkpoint shard exercises the manifest check of @sec-fault-tolerance-reliability-reliability-distributed-checkpointing-5dcc. Each of these experiments tests one row of @tbl-software-faults-summary-ft. Running these experiments continuously in staging, and in controlled form in production, keeps rarely executed recovery code from decaying between real incidents [@basiri2016]. A recovery path is trustworthy only for the fault model it has been exercised against, which is why the case studies that follow report both the failures production fleets met and the machinery that absorbed them.
+For fleet recovery, the most valuable experiments inject faults at the level where recovery decisions are made. Killing a rank in the middle of a collective or delaying its heartbeat past the timeout exercises the detection layers of @sec-fault-tolerance-reliability-reliability-failure-detection-mechanisms-efed. Partitioning a node from the rendezvous service until it is replaced, then reconnecting it so that it attempts a write, exercises the epoch, lease, and fencing rules of @sec-fault-tolerance-reliability-reliability-recovery-procedures-002d; the test passes only if the store rejects the stale write and the replacement resumes within the recovery time objective (RTO). Corrupting one checkpoint shard exercises the manifest check of @sec-fault-tolerance-reliability-reliability-distributed-checkpointing-5dcc, while a full restore drill tests whether a committed manifest reloads every shard and resumes at its named step within both the recovery point objective (RPO) and RTO bounds of @sec-fault-tolerance-reliability-reliability-checkpoint-restart-fundamentals-0ac2. Together with the software checks of @tbl-software-faults-summary-ft, these four infrastructure drills turn claimed recovery guarantees into verified operational decisions (@tbl-recovery-verification-drills).
+
+| **Recovery drill**                 | **Invariant exercised**                                                                                                           | **Decision enabled**                                      |
+|:-----------------------------------|:----------------------------------------------------------------------------------------------------------------------------------|:----------------------------------------------------------|
+| **Checkpoint restore drill**       | A committed manifest restores every shard and resumes at its named step within the lost-work (RPO) and recovery-time (RTO) bounds | Accept the generation as satisfying the recovery contract |
+| **Liveness and timeout injection** | Killing a rank or delaying heartbeats past the timeout triggers classification and replacement without stalling healthy ranks     | Validate detection thresholds and automated failover      |
+| **Membership fault injection**     | A killed or partitioned worker loses ownership and cannot write after replacement under epoch fencing                             | Validate ownership handoff and stale-writer rejection     |
+| **Corruption injection**           | A modified shard, reduced buffer, or checkpoint fails the intended manifest digest or numerical verifier                          | Block the optimizer step or roll back before propagation  |
+
+: **Distributed Recovery Verification Drills**: Injecting failures at the decision boundaries of checkpointing, detection, membership, and data verification exercises the recovery paths directly and authorizes concrete operational claims. {#tbl-recovery-verification-drills}
+
+Running these experiments continuously in staging, and in controlled form in production, keeps rarely executed recovery code from decaying between real incidents [@basiri2016]. A recovery path is trustworthy only for the fault model it has been exercised against, which is why the case studies that follow report both the failures production fleets met and the machinery that absorbed them.
 
 ::: {.quiz type="mcq" answer="D"}
 A team wants evidence that a stale worker cannot write after replacement. Which injected fault exercises that recovery decision?
