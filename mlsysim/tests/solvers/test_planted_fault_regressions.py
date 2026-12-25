@@ -684,14 +684,19 @@ def test_expert_ranks_inside_one_node_never_use_the_fabric():
 
 
 def test_checkpoint_trace_reports_total_time_in_seconds():
-    """Two saves at 2 s each plus one 5 s restore take 9 s, and the result is stated in seconds."""
+    """Inputs given in milliseconds come back as 17 s, stated in seconds."""
     from mlsysim.solvers import CheckpointTraceModel
 
     result = CheckpointTraceModel().solve(
-        turns=4, crashes=[4], strides=[2], pause=Q_(2, "second"), restore=Q_(5, "second"),
-        rebuild_per_turn=Q_(1, "second"), reexecute_per_turn=Q_(1, "second"),
+        turns=5, crashes=[3, 5], strides=[2], pause=Q_(2000, "millisecond"),
+        restore=Q_(5000, "millisecond"), rebuild_per_turn=Q_(1000, "millisecond"),
+        reexecute_per_turn=Q_(1000, "millisecond"),
     )
     total = result.total_time[2]
-    # Saves after turns 2 and 4: 2 x 2 s. The crash at the last turn loses no work: 5 s.
+    # Saves after turns 2 and 4, plus the final save at turn 5: 3 x 2 s.
+    # Two restores: 2 x 5 s. The crash at turn 3 loses one turn since the save
+    # at turn 2: 1 s. The crash at turn 5 falls on the final save and loses none.
+    assert result.checkpoints[2] == 3
+    assert result.lost_turns[2] == (1, 0)
     assert total.units == Q_(1, "second").units
-    assert total.magnitude == pytest.approx(2 * 2 + 5)
+    assert total.magnitude == pytest.approx(3 * 2 + 2 * 5 + 1 * 1)

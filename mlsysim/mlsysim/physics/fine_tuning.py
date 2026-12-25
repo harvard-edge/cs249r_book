@@ -126,8 +126,13 @@ def calc_first_fit_decreasing(lengths, capacity: int) -> list[int]:
 
     References
     ----------
-    Derivation: this is the explicit first-fit-decreasing packing procedure,
-        a heuristic rather than a claim of optimal allocation.
+    Dósa (2007), ESCAPE 2007, LNCS 4614, abstract. The abstract gives FFD(I) <= (11/9) OPT(I) +
+    6/9. Full proof not opened.
+    https://link.springer.com/chapter/10.1007/978-3-540-74450-4_1
+
+    Johnson (1973), Near-optimal bin packing algorithms, Sections 2.1 and 3.1, pp. 40 and 106,
+    gives first fit and decreasing order.
+    https://dspace.mit.edu/server/api/core/bitstreams/95b8e569-bf5a-40ac-a6f8-018bf98eb76c/content
 
     Examples
     --------

@@ -130,11 +130,12 @@ def calc_clopper_pearson_zero_failure_bound(n_trials: int, confidence: float = 0
 
     References
     ----------
-    Derivation: For all-success binomial trials P(X=n) = ``p**n``; invert this tail at
-    1-confidence, the Clopper-Pearson endpoint.
+    Clopper and Pearson (1934), Biometrika 26(4). Section 1, p. 406, Eq. (5) and Fig. 1. With all
+    trials successful, only the final term remains. Take the nth root of the one-sided tail
+    probability.
+    https://barestatistics.nl/uploads/1/1/7/9/11797954/clopper__pearson_1934.pdf#page=1
 
-    Restatement of the exact binomial limits, of which this is the k = n case:
-    NIST/SEMATECH e-Handbook of Statistical Methods, Sec. 7.2.4.1.
+    NIST/SEMATECH e-Handbook, Section 7.2.4.1, step 2, gives the two-sided counterpart.
     https://www.itl.nist.gov/div898/handbook/prc/section2/prc241.htm
     (bibliography key: guthrie2020nisthandbook).
 
@@ -334,11 +335,10 @@ def calc_zero_failure_rate_upper_bound(n_trials: int, confidence: float = 0.95) 
 
     References
     ----------
-    Derivation: Invert P(0) = ``exp(-rate*n_trials)``; Hanley and Lippman-Hand (1983) motivate
-    the rounded rule-of-three approximation.
-
-    Secondary statement of the general form -ln(alpha)/n: Wikipedia, "Rule of three
-    (statistics)", section "Derivation". https://en.wikipedia.org/wiki/Rule_of_three_(statistics)
+    NIST/SEMATECH e-Handbook of Statistical Methods, Section 8.4.5.1. Confidence Interval Equation
+    and Zero Fails Case. Take the reciprocal of the lower MTBF bound ``T/(-ln alpha)`` with
+    exposure T = n in trial units to obtain the upper rate ``-ln(alpha)/n``.
+    https://www.itl.nist.gov/div898/handbook/apr/section4/apr451.htm
 
     Examples
     --------
@@ -418,11 +418,12 @@ def calc_clopper_pearson_lower_bound(successes: int, trials: int, confidence: fl
 
     References
     ----------
-    Derivation: Invert the binomial upper tail as in Clopper and Pearson, Biometrika
-    26(4), 1934; this is a one-sided interval endpoint.
+    Clopper and Pearson (1934), Biometrika 26(4). Section 1, p. 406, Eq. (5) and Fig. 1. Invert the
+    upper binomial tail using the full one-sided tail probability in place of the central interval
+    example’s 0.025.
+    https://barestatistics.nl/uploads/1/1/7/9/11797954/clopper__pearson_1934.pdf#page=1
 
-    Restatement of the exact binomial limits in the two-sided form:
-    NIST/SEMATECH e-Handbook of Statistical Methods, Sec. 7.2.4.1.
+    NIST/SEMATECH e-Handbook, Section 7.2.4.1, step 2, gives the two-sided counterpart.
     https://www.itl.nist.gov/div898/handbook/prc/section2/prc241.htm
     (bibliography key: guthrie2020nisthandbook).
 
