@@ -1,29 +1,37 @@
 name: '🎓 Instructors · ✅ Validate (Dev)'
 
 # =============================================================================
-# Instructor Hub — Content & Build Validation
+# Instructors — Content & Build Validation
 # =============================================================================
 #
-# Validates instructor site content integrity: image references, Quarto
-# build output, and internal/external link health.
+# Validates the Instructor Hub before merge or preview deployment: checks local
+# image references, verifies committed volume maps are current, renders the
+# Quarto HTML site, and runs a non-blocking external link check.
 #
 # Flow:
-#   1. VALIDATE_CONTENT — Check all image references exist on disk
-#   2. BUILD_SITE       — Quarto HTML render succeeds
-#   3. CHECK_LINKS      — Lychee link validation (non-blocking)
-#   4. SUMMARY          — Aggregate results
+#   1. VALIDATE_CONTENT — Verify local image references in instructors/**/*.qmd
+#   2. BUILD_SITE       — Check volume maps (tools/volume_maps.py --check) and render Quarto HTML
+#   3. CHECK_LINKS      — Run infra-link-check.yml (non-blocking baseline)
+#   4. SUMMARY          — Publish summary table and fail if core checks failed
 #
 # Triggers:
-#   - push: dev branch, instructors/** paths
-#   - pull_request: instructors/** or workflow file changes
-#   - workflow_dispatch: manual
+#   - pull_request: changes to instructors/**, book/studysheet/slides maps, shared/**, or workflow files
+#   - push (dev): same path filters
+#   - workflow_call: invoked inline by instructors-preview-dev.yml
+#   - workflow_dispatch: manual trigger
 #
-# Deploys to: N/A (validate only)
+# Writes to:
+#   - None (read-only check; writes job step summary only)
+#
+# Requires:
+#   - Secrets: GITHUB_TOKEN only (fork-PR safe)
+#   - Vars: PYTHON_VERSION
+#   - Container: ubuntu-latest
 #
 # Related:
-#   - instructors-preview-dev.yml  — Dev preview deploy
-#   - instructors-publish-live.yml — Production deploy
-#
+#   - instructors-preview-dev.yml  — Calls this workflow to gate dev deploys
+#   - instructors-publish-live.yml — Gated on this workflow via infra-publish-guard.yml
+#   - infra-link-check.yml         — Reusable Lychee link checker
 # =============================================================================
 
 on:
@@ -35,6 +43,14 @@ on:
   pull_request:
     paths:
       - 'instructors/**'
+      - 'books/vol*/**/*.qmd'
+      - 'books/config/_quarto-pdf-vol*.yml'
+      - 'books/config/_quarto-html-vol*.yml'
+      - 'studysheets/build.py'
+      - 'studysheets/vol*/**/*_studysheet.tex'
+      - 'slides/tools/lectures.py'
+      - 'slides/vol*/**/lecture_map.yml'
+      - 'slides/_quarto.yml'
       - 'shared/scripts/resolve-draft-links.py'
       - '.github/workflows/instructors-validate-dev.yml'
       - '.github/workflows/instructors-preview-dev.yml'
@@ -45,6 +61,14 @@ on:
     branches: [dev]
     paths:
       - 'instructors/**'
+      - 'books/vol*/**/*.qmd'
+      - 'books/config/_quarto-pdf-vol*.yml'
+      - 'books/config/_quarto-html-vol*.yml'
+      - 'studysheets/build.py'
+      - 'studysheets/vol*/**/*_studysheet.tex'
+      - 'slides/tools/lectures.py'
+      - 'slides/vol*/**/lecture_map.yml'
+      - 'slides/_quarto.yml'
       - 'shared/scripts/resolve-draft-links.py'
       - '.github/workflows/instructors-validate-dev.yml'
       - '.github/workflows/instructors-preview-dev.yml'
@@ -118,6 +142,18 @@ jobs:
       - name: 📥 Checkout
         uses: actions/checkout@v6
 
+      - name: 🐍 Setup Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: ${{ vars.PYTHON_VERSION || '3.12' }}
+
+      - name: 📦 Install generator dependencies
+        run: pip install pyyaml
+
+      - name: 🔍 Verify committed volume maps are current
+        working-directory: instructors
+        run: python3 tools/volume_maps.py --check
+
       - name: 🔧 Setup Quarto
         uses: quarto-dev/quarto-actions/setup@v2
         with:
@@ -154,7 +190,7 @@ jobs:
       max_concurrency: 5
 
   # ===========================================================================
-  # Summary
+  # Stage 4: SUMMARY — Aggregate validation results
   # ===========================================================================
   summary:
     name: '📊 Summary'

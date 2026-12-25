@@ -46,13 +46,13 @@ each one.
 
 MLSys·im is a first-principles estimator. Each answer follows from a short
 formula and the published specifications of the model and the hardware, so a
-student can redo it by hand. Its estimates are idealized. They are bounds when `efficiency` is 1, and the default of 0.5 is a placeholder. They leave out
+student can redo it by hand. Its estimates are idealized. Compute and memory times are floors when `efficiency` is 1, and the default of 0.5 is a placeholder. They leave out
 the time a server waits to fill a batch, the software overhead of a real
 framework, and scheduling.
 
 It is not a profiler, a benchmark, or a simulator that follows individual
 requests. It has no measured error for a workload that nobody has timed. The
-[accuracy page](https://mlsysbook.ai/mlsysim/accuracy.html) compares its bounds
+[accuracy page](https://mlsysbook.ai/mlsysim/accuracy.html) compares its estimates
 with published measurements and reports the error in each case.
 
 The package is alpha. Interfaces and defaults can change between minor

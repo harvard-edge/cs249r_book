@@ -32,7 +32,7 @@ const states=[
  ['The last responses return',L=>`Nothing is outstanding. The open loop recorded ${n(L.recorded[0],'sample')}, all from arrivals during the pause. The closed loop recorded ${n(L.recorded[1],'sample')}: ${L.recordedFromPause[1]} from the pause and ${L.recorded[1]-L.recordedFromPause[1]} after it.`],
  ['Compare what each harness recorded',L=>`Same server, same pause, different workloads. The independent stream offered ${n(L.sentInPause[0],'request')} during the pause and recorded every delayed one; the waiting client offered ${L.sentInPause[1]}, so its sample omits the delays that ${L.sentInPause[0]-L.sentInPause[1]} more arrivals would have experienced. The closed-loop result remains valid for a population of clients that wait this way; it does not estimate latency for independent arrivals. The harness must reproduce the deployment arrival policy or state why it differs.`]
 ];
-const cues=['','','client awaits response','client awaits response','client still waiting','','','','',`sent during the pause: ${F.sentInPause[0]} vs ${F.sentInPause[1]}`];
+const cues=['','','client awaits response','client awaits response','client still waiting','','','','',`sent during the pause: ${F.sentInPause[0]} vs. ${F.sentInPause[1]}`];
 
 window.MLSysFigureLessons=window.MLSysFigureLessons||{};
 window.MLSysFigureLessons[NAME]=async(root,{outer,verifiedArtwork})=>{
@@ -99,7 +99,7 @@ window.MLSysFigureLessons[NAME]=async(root,{outer,verifiedArtwork})=>{
  }
  let committed=0,mounted=false;
  const steps=states.map(([label,describe],i)=>({label,get description(){return committed===i?describe(ledgers[i]):'In progress: '+label.toLowerCase()+'. The counts below still describe the last completed step.';}}));
- return window.MLSysOriginalPlayer.create({root,outer,layout:'compact',intro:`Step the time cursor across the shaded server pause to compare ${F.sentInPause[0]} open-loop arrivals against ${F.sentInPause[1]} closed-loop arrival during the stall.`,title:'Why does a closed-loop client record fewer delayed requests?',
+ return window.MLSysOriginalPlayer.create({root,outer,layout:'compact',intro:'Step the time cursor across the shaded server pause to compare four open-loop arrivals against one closed-loop arrival during the stall.',title:'Why does a closed-loop client record fewer delayed requests?',
   scope:'The original schematic timeline: one server pause and the drawn request intervals under two arrival policies. Every count is a count of drawn requests, not a measurement. Horizontal position is schematic time with no units, and animation speed represents no duration. Response order follows the drawing, not a queueing model.',steps,
   render(i,{stage,details}){committed=i;if(!mounted){stage.append(source);(details||stage).append(ledgerBox);mounted=true;}paint(D.cursors[i]);commit(i);delete root.dataset.pending;},
   transition({from,to,onFrame}){root.dataset.pending=String(to);const a=D.cursors[from],b=D.cursors[to];onFrame(p=>{paint(a+(b-a)*p);root.dataset.animationProgress=String(p);});}

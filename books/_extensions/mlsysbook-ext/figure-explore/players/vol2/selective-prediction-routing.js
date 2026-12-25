@@ -24,11 +24,12 @@ window.MLSysFigureLessons["original-v2-selective-prediction-routing"]=async(root
  function frame(){
   const i=frameIndex,phone=narrow.matches;
   // Request through check, then check through Answer or the two fallback paths.
-  const view=!phone?whole:i===0?'2 68 440 130':i===1?'302 12 398 488':'302 84 398 416';
+  const view=!phone?whole:i===0?'2 56 440 156':i===1?'302 12 398 488':'302 84 398 416';
   svg.setAttribute('viewBox',view);
   inset.style.display=phone&&i>0?'inline':'none';
   const [x,y,w,h]=view.split(/\s+/).map(Number);
-  focus.setAttribute('d',`M${x+w*.08},${y+h*.08}h${w*.84}v${h*.84}h-${w*.84}z`);
+  const mx=Math.max(w*.08,20),my=Math.max(h*.12,18);
+  focus.setAttribute('d',`M${x+mx},${y+my}h${w-2*mx}v${h-2*my}h-${w-2*mx}z`);
  }
  const lerp=(a,b,t)=>a+(b-a)*t;
  const routePt=(pts,p)=>{if(pts.length===1)return pts[0];const lens=pts.slice(1).map((b,i)=>Math.hypot(b[0]-pts[i][0],b[1]-pts[i][1]));const tot=lens.reduce((s,x)=>s+x,0)||1;let rem=Math.max(0,Math.min(1,p))*tot,j=0;while(j<lens.length-1&&rem>lens[j]){rem-=lens[j];j++;}const q=lens[j]?rem/lens[j]:1;return[lerp(pts[j][0],pts[j+1][0],q),lerp(pts[j][1],pts[j+1][1],q)];};

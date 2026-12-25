@@ -4,26 +4,34 @@ name: '🧮 MLSYSIM · ✅ Validate (Dev)'
 # MLSYSIM — Test & Build Validation
 # =============================================================================
 #
-# Runs the mlsysim test suite and builds the Quarto docs site to validate
-# changes before merge.
+# Runs the mlsysim Python and VS Code extension test suites, checks paper
+# values and textbook calculation guards, builds the Quarto docs site, and
+# verifies external links before merge or dev preview deployment.
 #
 # Flow:
-#   1. TEST        — pytest on mlsysim/tests/
-#   2. BUILD_SITE  — Quarto HTML render of docs site
+#   1. TEST        — Matrix pytest (Python 3.10/3.12/3.14), VS Code ext, paper + book guards
+#   2. BUILD_SITE  — Quarto HTML render of the MLSYSIM docs site
+#   3. CHECK_LINKS — Lychee external-link reachability (Tier 2, non-blocking)
 #
 # Triggers:
-#   - push: dev branch, mlsysim/** paths
-#   - pull_request: mlsysim/** paths
+#   - push: dev branch, mlsysim/**, shared/{styles,config,release}/**, or workflow files
+#   - pull_request: same paths
+#   - workflow_call: called by mlsysim-preview-dev.yml to gate dev preview deploys
 #   - workflow_dispatch: manual
 #
-# Deploys to: N/A (validate only)
-# Vars:       MLSYSIM_DOCS
+# Writes to:
+#   - None (read-only check)
+#
+# Requires:
+#   - Secrets: GITHUB_TOKEN only (fork-PR safe)
+#   - Vars: none
+#   - Container: ubuntu-latest
 #
 # Related:
-#   - mlsysim-preview-dev.yml  — Dev preview deploy
+#   - mlsysim-preview-dev.yml  — Dev preview deploy (gates on this passing)
 #   - mlsysim-publish-live.yml — Production deploy
 #   - mlsysim-build-pdfs.yml   — Reusable PDF build
-#
+#   - infra-link-check.yml     — Reusable Lychee link checker
 # =============================================================================
 
 on:
@@ -71,9 +79,16 @@ env:
   MLSYSIM_DOCS: mlsysim/docs
 
 jobs:
+  # ===========================================================================
+  # Stage 1: TEST — Run Python, VS Code ext, paper, and textbook guard checks
+  # ===========================================================================
   test:
     name: '🧪 Run Tests'
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ['3.10', '3.12', '3.14']
     timeout-minutes: 20  # longest successful run 3.8 min over 40 runs (measured 2026-12-05)
 
     steps:
@@ -83,7 +98,7 @@ jobs:
       - name: 🐍 Setup Python
         uses: actions/setup-python@v6
         with:
-          python-version: '3.12'
+          python-version: ${{ matrix.python-version }}
 
       # The test suite exercises both visualization and Labs modules. Install
       # their runtime extras alongside the development dependencies for CI.
@@ -152,14 +167,19 @@ jobs:
       # solver change that breaks a chapter's check() guard fails here rather
       # than only at book render time. Added 2026-12-10 after a mutation audit:
       # a 1000x carbon-unit bug passed the whole unit suite and was caught only
-      # by the Vol II sustainable-AI chapter's guard. About a minute; book cells
-      # also import pandas and IPython.
+      # by the Vol II sustainable-AI chapter's guard. Skipped on 3.10 because
+      # root pyproject.toml declares requires-python = ">=3.11" for textbook
+      # cells (e.g. PEP 682 `:z.1f`); 3.12 and 3.14 run the full guard.
       - name: 📚 Run textbook calculation guards
+        if: matrix.python-version != '3.10'
         run: |
           pip install pandas ipython
           MPLBACKEND=Agg python mlsysim/scripts/downstream_impact.py snapshot \
             --package mlsysim --workers 4 --output "$RUNNER_TEMP/book-guards.json"
 
+  # ===========================================================================
+  # Stage 2: BUILD_SITE — Render and verify Quarto docs site HTML
+  # ===========================================================================
   build-site:
     name: '🔨 Build Docs Site'
     runs-on: ubuntu-latest

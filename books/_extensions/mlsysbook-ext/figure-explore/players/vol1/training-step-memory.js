@@ -41,7 +41,7 @@ window.MLSysFigureLessons["original-v1-training-step-memory"]=async(root,{outer,
  let updateSource=()=>{},sourceTransition=()=>{};
 
  
- const dims=[784,128,64,10],layerParams=dims.slice(1).map((v,k)=>dims[k]*v+v),param=sum(layerParams)*4,events=['load batch','F1','F2','F3','B3','B2','B1','update'];
+ const dims=[784,128,64,10],layerParams=dims.slice(1).map((v,k)=>dims[k]*v+v),param=sum(layerParams)*4,events=['Load batch','F1','F2','F3','B3','B2','B1','Update'];
  const weights=region('Persistent state · both batch alternatives',2);weights.append(cell(`Weights: ${(param/1000).toFixed(3)} KB`),cell(`Adam: ${(2*param/1000).toFixed(3)} KB`,'violet'));
  const panels=[32,1024].map(batch=>{const grid=region(`Batch ${batch} · current live activation buffers`,4),acts=dims.map((d,k)=>{const n=cell(`a${k}: —`,'empty');grid.append(n);return n;}),grad=region(`Batch ${batch} · accumulated parameter gradients`,3),gs=layerParams.map((p,k)=>{const n=cell(`g${k+1}: —`,'empty');grad.append(n);return n;});const met=region(`Batch ${batch} · total live memory (shared scale)`,1),bar=el('div','v1c-memory'),segments=['','violet','orange','pink'].map(kind=>{const n=el('span','v1c-mem-segment '+kind);bar.append(n);return n;});const total=el('span','v1c-memory-total');met.append(bar,total);return{batch,acts,gs,segments,total};});
  const histories=[32,1024].map(batch=>{let live=[0],grads=[];const out=[];const save=()=>out.push({live:[...live],grads:[...grads],actKB:sum(live.map(k=>batch*dims[k]*4))/1000,gradKB:sum(grads.map(k=>layerParams[k]*4))/1000});save();for(let l=1;l<4;l++){live.push(l);save();}for(let l=2;l>=0;l--){live.pop();grads.push(l);save();}live=[];save();return out;});

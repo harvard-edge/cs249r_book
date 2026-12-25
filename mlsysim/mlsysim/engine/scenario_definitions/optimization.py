@@ -4797,7 +4797,7 @@ class QuantizedDeploymentProfileScenario(BaseScenario):
     >>> case = Scenarios.ResNet50Int8ProfileH100
     >>> value = case.latency_speedup
     >>> print(f"{value:.3g}")
-    1.25
+    1.23
     """
 
     # Retain the public class identity used by Pydantic schemas and pickle.

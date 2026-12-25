@@ -15,6 +15,7 @@ protects, not for the audit, review, or lab revision that prompted it.
 | --- | --- | --- |
 | `units/` | Do quantities keep their units, byte widths, and formatting? | `test_fmt.py`, `test_lego_unit_invariants.py`, `test_schema_units.py` |
 | `physics/` | Does each equation obey units, limiting cases, and independent accounting? | `test_formulas.py`, `test_quantity_formulas.py`, `test_physical_contracts.py`, `test_shared_accounting.py` |
+| `cli/` | Does the command line behave the same on every terminal? | `test_output_encoding.py` |
 | `registry/` | Are specs sourced, unique, and within physical bounds? | `test_registry_loader_contract.py`, `test_physics_bounds.py`, `test_provenance.py`, `test_provenance_audit.py` |
 | `solvers/` | Does each solver give the independently derived answer? | `test_known_answers.py`, `test_solver_suite.py`, `test_engine.py`, `test_release_accounting.py` |
 | `scenarios/` | Do named scenarios preserve their calculations and result types? | `test_calculation_scenarios.py`, `test_scenario_contract_repairs.py` |

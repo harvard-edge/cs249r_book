@@ -470,13 +470,13 @@ def calc_beta_binomial_pmf(trials: int, mean: float, correlation: float) -> list
 
     References
     ----------
-    Derivation: Averaging over the beta density gives B(k+a,n-k+b)/B(a,b) for a particular
-    sequence of outcomes. There are C(n,k) ways to place the successes.
+    R-INLA, Beta-binomial likelihood. Page 1, Parametrisation and Link-function. The shared beta
+    propensity gives the beta-binomial mass and pairwise correlation rho = 1/(alpha+beta+1).
+    https://inla.r-inla-download.org/r-inla.org/doc/likelihood/betabinomial.pdf#page=1
 
-    Secondary statement of the beta-binomial distribution: Wikipedia, "Beta-binomial
-    distribution", sections "As a compound distribution" (mass function) and "Moments
-    and properties" (intra-class correlation 1/(a+b+1)).
-    https://en.wikipedia.org/wiki/Beta-binomial_distribution
+    Gelman et al. (2013), Bayesian Data Analysis, 3rd ed., Appendix A, Table A.2, pp. 580 and 581,
+    gives the mass function.
+    http://www.stat.columbia.edu/~gelman/book/BDA3.pdf
 
     Examples
     --------
@@ -580,9 +580,9 @@ def calc_beta_tail(mean: float, correlation: float, threshold: float) -> float:
         return 1.0 - threshold
     if mean == threshold == 0.5:
         return 0.5
-    if math.isfinite(a + b):
+    if math.isfinite(a + b) and min(a, b) < 1e24:
         result = float(betaincc(a, b, threshold))
-        if math.isfinite(result):
+        if math.isfinite(result) and 0.0 <= result <= 1.0:
             return result
 
     # Chernoff's bound for the gamma difference is exp(-s D(mean || t)),

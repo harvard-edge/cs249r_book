@@ -58,7 +58,7 @@ window.MLSysFigureLessons["original-v3-ch01-execution-lifecycle"]=async(root,con
  const top={box:[0,0,570,154],bottom:115};
  const right={box:[290,0,570,400],bottom:358};
  const left={box:[0,0,570,370],bottom:320};
- const outcomes={box:[0,220,668,230]};
+ const outcomes={box:[0,220,668,240]};
  const views=[top,right,right,left,null,outcomes,outcomes];
  const artwork=Array.from(svg.children).filter(el=>el.matches('rect[x],path,line,text'));
  // Only the whole view includes both endpoints of the approval detour.
@@ -69,6 +69,8 @@ window.MLSysFigureLessons["original-v3-ch01-execution-lifecycle"]=async(root,con
   if(next===view)return;
   view=next;
   svg.setAttribute('viewBox',view?view.box.join(' '):whole);
+  const bgRect=svg.querySelector('rect[fill="#ffffff"],rect[fill="#fff"]');
+  if(bgRect)bgRect.setAttribute('height',view===outcomes?'460':String(H));
   // Omit partial boxes, arrows and labels at crop edges on the Explore clone only.
   const [x,y,w,h]=view?view.box:[0,0,W,H];
   const cuts=artwork.map(el=>{

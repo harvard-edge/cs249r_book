@@ -976,7 +976,7 @@ class TopologyModel(ForwardModel):
         topology : str
             Network topology ('fat_tree', 'dragonfly', 'torus_3d', 'ring').
         num_nodes : int
-            Number of nodes in the network.
+            Positive number of nodes in the network.
 
         Returns
         -------
@@ -1013,6 +1013,7 @@ class TopologyModel(ForwardModel):
         >>> result.bisection_bw_fraction == 4 / 8
         True
         """
+        validate_count(num_nodes, "num_nodes")
         known = sorted({"ring", "torus_3d", *self.TOPOLOGY_BETA})
         if topology not in known:
             raise ValueError(f"Unknown topology {topology!r}. Choose one of: {', '.join(known)}.")

@@ -208,23 +208,23 @@ def test_precision_dividend_is_finite_when_exactly_one_request_fits():
 
 def test_polling_input_price_is_the_fresh_price_without_cache_hits():
     """With no cache hits every polled input token is billed at the fresh input price."""
-    # Polls strictly before completion of a 10 s job at 2 s spacing: 2, 4, 6, 8 s = 4 polls.
-    # Input: 4 polls * 10 tokens * 1 USD/token = 40 USD.
+    # Incremental status-query polls for a 10 s job at 2 s spacing: 2, 4, 6, 8, 10 s = 5 polls.
+    # Input: 5 polls * 10 tokens * 1 USD/token = 50 USD.
     result = solvers.ModelPollingModel().solve(
         Q_(10, "s"), Q_(2, "s"), 10, 1, 0.0, Q_(1, "USD/token"), 0.5, Q_(1, "USD/token")
     )
-    assert result.polls == 4
+    assert result.polls == 5
     assert result.blended_input_price.to("USD/token").magnitude == pytest.approx(1.0)
-    assert result.input_cost.to("USD").magnitude == pytest.approx(40.0)
+    assert result.input_cost.to("USD").magnitude == pytest.approx(50.0)
 
 
 def test_polling_input_price_is_the_cached_price_when_every_poll_hits():
     """With every poll served from cache the input price is the cached fraction of the fresh price."""
-    # Cached price = 0.5 * 1 USD/token; input = 4 polls * 10 tokens * 0.5 = 20 USD.
+    # Cached price = 0.5 * 1 USD/token; input = 5 polls * 10 tokens * 0.5 = 25 USD.
     result = solvers.ModelPollingModel().solve(
         Q_(10, "s"), Q_(2, "s"), 10, 1, 1.0, Q_(1, "USD/token"), 0.5, Q_(1, "USD/token")
     )
-    assert result.input_cost.to("USD").magnitude == pytest.approx(20.0)
+    assert result.input_cost.to("USD").magnitude == pytest.approx(25.0)
 
 
 def test_toolkit_break_even_change_probability_equalizes_cost_per_accepted_task():
@@ -684,14 +684,19 @@ def test_expert_ranks_inside_one_node_never_use_the_fabric():
 
 
 def test_checkpoint_trace_reports_total_time_in_seconds():
-    """Two saves at 2 s each plus one 5 s restore take 9 s, and the result is stated in seconds."""
+    """Inputs given in milliseconds come back as 17 s, stated in seconds."""
     from mlsysim.solvers import CheckpointTraceModel
 
     result = CheckpointTraceModel().solve(
-        turns=4, crashes=[4], strides=[2], pause=Q_(2, "second"), restore=Q_(5, "second"),
-        rebuild_per_turn=Q_(1, "second"), reexecute_per_turn=Q_(1, "second"),
+        turns=5, crashes=[3, 5], strides=[2], pause=Q_(2000, "millisecond"),
+        restore=Q_(5000, "millisecond"), rebuild_per_turn=Q_(1000, "millisecond"),
+        reexecute_per_turn=Q_(1000, "millisecond"),
     )
     total = result.total_time[2]
-    # Saves after turns 2 and 4: 2 x 2 s. The crash at the last turn loses no work: 5 s.
+    # Saves after turns 2 and 4, plus the final save at turn 5: 3 x 2 s.
+    # Two restores: 2 x 5 s. The crash at turn 3 loses one turn since the save
+    # at turn 2: 1 s. The crash at turn 5 falls on the final save and loses none.
+    assert result.checkpoints[2] == 3
+    assert result.lost_turns[2] == (1, 0)
     assert total.units == Q_(1, "second").units
-    assert total.magnitude == pytest.approx(2 * 2 + 5)
+    assert total.magnitude == pytest.approx(3 * 2 + 2 * 5 + 1 * 1)

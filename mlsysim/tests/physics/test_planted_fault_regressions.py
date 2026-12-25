@@ -80,13 +80,14 @@ def test_beta_binomial_pmf_stays_finite_for_two_thousand_trials():
     assert pmf[900] == pytest.approx(pmf[1100])
 
 
-def test_beta_tail_one_standard_deviation_above_a_tight_mean():
+@pytest.mark.parametrize("rho", [1e-26, 1e-28])
+def test_beta_tail_one_standard_deviation_above_a_tight_mean(rho):
     """A very concentrated Beta is normal: one standard deviation above the mean leaves 15.87% above."""
     # Mean m and correlation rho give variance m * (1 - m) * rho.
-    # m = 0.3, rho = 1e-28: sigma = sqrt(0.21e-28) = 4.58e-15.
+    # m = 0.3, rho = 1e-28: sigma = sqrt(0.21e-28) = 4.58e-15 (and 1e-26 tests min(a,b)=3e25 >= 1e24).
     # Standard normal table: P(Z > 1) = 0.1587. The threshold is rounded to the
-    # nearest double near 0.3 (spacing 5.6e-17), about 1% of sigma, hence the tolerance.
-    mean, rho = 0.3, 1e-28
+    # nearest double near 0.3 (spacing 5.6e-17), about 1% of sigma at 1e-28, hence the tolerance.
+    mean = 0.3
     sigma = math.sqrt(mean * (1 - mean) * rho)
     assert physics.calc_beta_tail(mean, rho, mean + sigma) == pytest.approx(0.1587, rel=3e-2)
 

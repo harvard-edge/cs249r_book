@@ -19,7 +19,7 @@ where Quarto allows).
 What it does
 ------------
 1. Walk a configurable set of roots (default: shared/, books/, kits/,
-   labs/, mlsysim/docs/, slides/, instructors/,
+   labs/, mlsysim/docs/, slides/, studysheets/, instructors/,
    site/, tinytorch/,
    staffml/app/) and hash every file matching the configured
    suffix list.
@@ -81,7 +81,7 @@ DEFAULT_EXCLUDES = [
 
 DEFAULT_ROOTS = [
     "shared", "books", "kits", "labs", "mlsysim/docs", "slides",
-    "instructors", "site", "tinytorch", "staffml/app",
+    "studysheets", "instructors", "site", "tinytorch", "staffml/app",
     ".github",
 ]
 

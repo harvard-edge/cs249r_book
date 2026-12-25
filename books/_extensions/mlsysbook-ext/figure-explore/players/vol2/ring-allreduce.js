@@ -77,7 +77,7 @@
     const headings = [originalTexts.find(t => t.textContent.startsWith('(a)')), originalTexts.find(t => t.textContent.startsWith('(b)'))];
     const carriers = originalRects.filter(node => +node.getAttribute('width') === 22).concat(originalTexts.filter(node => [58,80.375,142.375,240.375,302.375].some(y => Math.abs(+node.getAttribute('y') - y) < .01)));
     const moving = make('g', {'aria-hidden': 'true', class: 'original-ring-moving'}); base.append(moving);
-    const cue = document.createElement('p'); cue.className = 'original-ring-provenance'; cue.setAttribute('aria-live', 'polite');
+    const cue = document.createElement('p'); cue.className = 'original-ring-provenance';
     const reading = document.createElement('p'); reading.className = 'original-ring-reading';
     reading.textContent = 'From left to right, the tiles on each link show the chunks sent in steps 1, 2, and 3 of each phase. The same order applies to the return link from GPU 3 to GPU 0. Gray fill rises with the number of GPU contributions already summed. Green marks a full sum. The line below the diagram tracks A’s contributors. The lower row begins after reduction. On narrow screens, use Expand or scroll inside the diagram.';
     let mounted = false, currentIndex=0, mountedStage=null;

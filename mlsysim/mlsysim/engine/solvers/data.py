@@ -13,6 +13,7 @@ from ..results import (
     DataResult,
     TransformationResult,
 )
+from ...core._validation import validate_nonnegative
 from ...core.units import Q_
 from ...core.types import Quantity
 from ...hardware.types import HardwareNode
@@ -105,6 +106,7 @@ class DataModel(ForwardModel):
         else:
             bottleneck, supply_bw = "Unknown", Q_("0 GB/s")
         demand_bw = workload_data_rate.to("GB/s")
+        validate_nonnegative(demand_bw, "workload_data_rate")
 
         # This ratio measures load on the link. It can exceed capacity.
         utilization = (demand_bw / supply_bw).magnitude if supply_bw.magnitude > 0 else float('inf')

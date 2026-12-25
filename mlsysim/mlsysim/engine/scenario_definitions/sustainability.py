@@ -445,7 +445,7 @@ class FacilityPowerScenario(BaseScenario):
     >>> from mlsysim import Scenarios
     >>> scenario = Scenarios.Mega100KFacilityPower
     >>> round(float(scenario.it_ratio), 4)
-    1.375
+    1.8214
     """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
@@ -499,7 +499,7 @@ class RunFootprintScenario(BaseScenario):
     >>> from mlsysim import Scenarios
     >>> scenario = Scenarios.Lab64A100TrainingFootprint
     >>> round(float(scenario.it_ratio), 4)
-    1.375
+    1.8214
     """
 
     # Retain the public class identity used by Pydantic schemas and pickle.

@@ -14,7 +14,7 @@ const ARROW={1:[[186.82,28.6],[186.82,53]],2:[[186.82,81.6],[186.82,106]],3:[[14
 const SIDE={1:[1,0],2:[[1,0],[-1,0]],3:[0,1],4:[1,0],5:[[-1,0],[1,0]],6:[0,-1]};
 const NODE={master:'FP32 Master Weights',w16:'FP16 Weights',fwd:'Forward Pass (FP16 Loss)',sloss:'Scaled Loss (FP32)',sgrad:'Scaled FP16 Gradients',grad32:'FP32 Gradients'};
 // Both views leave about 6 units (8+ px) of margin around the outlined boxes, so no highlight touches the frame.
-const WIDE='-112 -8 450.6 151.5',NARROW='-8 -8 242.3 151.5',TAG_W=104;
+const WIDE='-112 -8 450.6 151.5',NARROW='-12 -12 250.3 159.5',TAG_W=104;
 const svg=(tag,a={},text)=>{const n=document.createElementNS(NS,tag);for(const[k,v]of Object.entries(a))n.setAttribute(k,v);if(text!=null)n.textContent=text;return n;};
 const html=(tag,cl,text)=>{const n=document.createElement(tag);if(cl)n.className=cl;if(text!=null)n.textContent=text;return n;};
 const tight=s=>s.replace(/ × /g,'×'),short=s=>tight(s.includes(' ≈ ')?s.split(' ≈ ')[1]:s);

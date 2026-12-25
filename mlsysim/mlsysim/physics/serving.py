@@ -69,15 +69,11 @@ def calc_queue_latency_mmc(arrival_rate_hz, service_rate_hz, num_servers):
 
     References
     ----------
-    Harchol-Balter (2013), Performance Modeling and Design of Computer
-    Systems: Queueing Theory in Action.
-    https://www.cs.cmu.edu/~harchol/PerformanceModeling/book.html
-    (bibliography key: harchol-balter2013).
-
-    The waiting-time tail is the Erlang C result. A secondary statement of it is in Mandelbaum,
-    Service Engineering lecture notes, "Markovian Queues: Erlang-C," Technion,
-    https://serveng.technion.ac.il/files/Lectures/Lecture_Markovian_Queues_Erlang_C.pdf, section
-    "M/M/n (Erlang-C)."
+    Adan, I. and Resing, J. (2015), Queueing Systems (lecture notes, Eindhoven University of
+    Technology, 26 March 2015).. Section 5.1, Eq. (5.1), and Section 5.3, p. 46, final waiting-time
+    tail. Invert the unconditional tail only for quantiles above the probability mass at zero wait.
+    Otherwise the wait is zero. Harchol-Balter (2013) not opened.
+    https://www.win.tue.nl/~iadan/queueing.pdf
 
     Examples
     --------
@@ -169,10 +165,11 @@ def calc_mg1_wait_ratio(utilization, service_cv):
 
     References
     ----------
-    Harchol-Balter (2013), Performance Modeling and Design of Computer
-    Systems: Queueing Theory in Action.
-    https://www.cs.cmu.edu/~harchol/PerformanceModeling/book.html
-    (bibliography key: harchol-balter2013).
+    Adan, I. and Resing, J. (2015), Queueing Systems (lecture notes, Eindhoven University of
+    Technology, 26 March 2015).. Section 7.6, p. 70, Eqs. (7.14) and (7.16). Substitute mean
+    residual service time into mean waiting time and divide by mean service time. Harchol-Balter
+    (2013) not opened.
+    https://www.win.tue.nl/~iadan/queueing.pdf
 
     Examples
     --------

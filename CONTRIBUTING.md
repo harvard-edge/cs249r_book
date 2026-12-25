@@ -25,6 +25,9 @@ right place.
 | Author or fix a StaffML interview question | **StaffML** | [`staffml/CONTRIBUTING.md`](staffml/CONTRIBUTING.md) |
 | Improve teaching materials, syllabi, or rubrics | **Instructors** | [`instructors/README.md`](instructors/README.md) |
 | Update slides for a chapter | **Slides** | [`slides/README.md`](slides/README.md) |
+| Update a double-sided chapter study sheet | **Study Sheets** | [`studysheets/README.md`](studysheets/README.md) |
+| Extend or refine the ML Systems concept taxonomy | **Taxonomy** | [`taxonomy/README.md`](taxonomy/README.md) |
+| Improve the SocratiQ AI learning widget | **SocratiQ** | [`socratiq/README.md`](socratiq/README.md) |
 | Change the unified landing site, newsletter wiring, or games | **Site** | [`site/README.md`](site/README.md) |
 
 Not sure which one applies? Open a
@@ -61,12 +64,15 @@ README. Each links to the canonical doc rather than restating it.
   WASM additions land in Git LFS automatically. Generated artifacts
   (`bundle.js`, `corpus.json`, search indexes) are gitignored — regenerate
   them locally rather than committing.
-* **Where each area lives** — the table above is the authoritative map.
-  At a glance: `books/` for the textbook, `tinytorch/` for the framework,
-  `labs/` for browser labs, `kits/` for hardware recipes, `mlsysim/` for
-  the simulator, `instructors/` for teaching materials, `slides/` for
-  per-chapter decks, `staffml/` for StaffML, `site/` for the unified
-  landing and newsletter.
+* **Where each area lives** — the table above is the authoritative map
+  (full tree in [`docs/REPO_LAYOUT.md`](docs/REPO_LAYOUT.md)). At a glance:
+  `books/` for the textbook, `binder/` for the book compiler, `taxonomy/`
+  for the concept taxonomy, `tinytorch/` for the framework, `labs/` for
+  Marimo labs, `kits/` for hardware recipes, `mlsysim/` for the simulator,
+  `instructors/` for teaching materials, `slides/` for per-chapter decks,
+  `studysheets/` for per-chapter study sheets, `socratiq/` for the tutor
+  widget, `staffml/` for StaffML, and `site/` for the unified landing and
+  newsletter.
 
 ## Universal policies (apply to every project)
 
@@ -147,17 +153,23 @@ By contributing you agree to abide by the
 
 ### 6. License of contributions
 
-By submitting a PR you agree to license your contribution under the project's
-[license](LICENSE.md): Creative Commons Attribution-NonCommercial-ShareAlike
-4.0 International for content, with code components dual-licensed under their
-project-local terms (see each sub-project's `LICENSE` for specifics).
+This is a multi-component repository where each component carries a license
+matched to its purpose (see [`README.md#license`](README.md#license) and
+[`LICENSE.md`](LICENSE.md)): textbook manuscripts under `books/` are licensed
+under **CC BY-NC-ND 4.0** (matching the MIT Press edition), companion teaching
+materials (`kits/`, `labs/`, `slides/`, `studysheets/`, `instructors/`) are
+under **CC BY-NC-SA 4.0**, and software/data components carry their
+directory-local licenses (`tinytorch/LICENSE`, `mlsysim/LICENSE.md`,
+`taxonomy/LICENSE.md`, `staffml/app/LICENSE`, etc.). By submitting a PR you
+agree to license your contribution under the license of the component(s) you
+modify.
 
 ## Reporting bugs and asking questions
 
 * **Found a real bug or specific issue?** Open an
   [issue](https://github.com/harvard-edge/cs249r_book/issues) using the
-  template that fits (we have eight: book, TinyTorch bug, MLSys·im bug, new
-  challenge, interview question, StaffML report/contribute, and more).
+  template that fits (book volumes, TinyTorch, MLSys·im, Taxonomy, StaffML,
+  course adoption, and general bug reports).
 * **General question or design discussion?**
   [Discussions](https://github.com/harvard-edge/cs249r_book/discussions) is the
   better fit.
@@ -166,8 +178,9 @@ project-local terms (see each sub-project's `LICENSE` for specifics).
 
 ## Contributor recognition
 
-We use the [All Contributors](https://allcontributors.org) bot. After your PR
-merges, a maintainer (or you, on your own PR) can comment:
+Merged pull requests into `dev` are credited automatically by
+`all-contributors-auto-credit.yml`. For issue reports, reviews, or manual
+adjustments, a maintainer can also comment on any issue or PR:
 
 ```text
 @all-contributors please add @your-username for doc, code, ideas

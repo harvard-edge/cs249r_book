@@ -154,14 +154,10 @@ def calc_first_order_time_to_temperature(start, target, asymptote, time_constant
 
     References
     ----------
-    Derivation: rearrange the exponential solution of
-    :func:`calc_first_order_temperature` and take its natural logarithm. This
-    function combines the first-order response of a lumped-capacitance body
-    (Newton's law of cooling) with that inversion; the combination is this package's.
-
-    Wikipedia, "Newton's law of cooling," section "First-order transient response
-    of lumped-capacitance objects."
-    https://en.wikipedia.org/wiki/Newton%27s_law_of_cooling
+    OpenStax, College Algebra with Corequisite Support 2e. Section 6.7, Using Newton’s Law of
+    Cooling, Example 5, final solution. Use ambient temperature as the asymptote and k = -1/tau to
+    invert the exponential response.
+    https://openstax.org/books/college-algebra-corequisite-support-2e/pages/6-7-exponential-and-logarithmic-models
 
     Examples
     --------

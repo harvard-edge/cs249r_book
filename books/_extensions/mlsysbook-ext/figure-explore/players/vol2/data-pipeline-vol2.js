@@ -3,7 +3,7 @@
 'use strict';
 const L = {
   title: 'How do batches overlap without violating dependencies?',
-  intro: 'Pipelined loading overlaps storage reads, CPU preparation, and GPU training across successive batches. The shaded column shows three batches in flight.',
+  intro: 'Compare sequential and pipelined data loading to see how overlapping storage reads, CPU preparation, and GPU training keeps three batches in flight without idle stalls.',
   scope: 'Two shared-axis timelines from the chapter diagram: (a) sequential loading completing 2 batches with repeated GPU idle stalls, and (b) pipelined loading with prefetch completing 4 batches (B1–B4) in roughly the same wall-clock span. Every batch obeys the strict Read → Prep → Train dependency order across the 3 hardware lanes (Storage, CPU, GPU).',
   lanes: ['Storage reads', 'CPU preparation', 'GPU training', 'Completed batches'],
   steps: [
@@ -59,7 +59,7 @@ window.MLSysFigureLessons['original-v2-data-pipeline-vol2'] = async (root, conte
   source.append(art);
   const overlay = document.createElementNS(NS, 'g');
   const focusGuard = document.createElementNS(NS, 'rect');
-  Object.entries({ x: 24, y: 24, width: 632, height: 424, fill: 'none', stroke: 'none', 'data-mlsys-focus': '' }).forEach(([k, v]) => focusGuard.setAttribute(k, v));
+  Object.entries({ x: 36, y: 36, width: 608, height: 380, fill: 'none', stroke: 'none', 'data-mlsys-focus': '' }).forEach(([k, v]) => focusGuard.setAttribute(k, v));
   art.append(overlay, focusGuard);
   let mounted = false;
 

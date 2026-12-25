@@ -4,31 +4,36 @@ name: '💬 SocratiQ · 🚀 Publish (Live)'
 # SocratiQ — Production Release
 # =============================================================================
 #
-# Publishes the reader to every live volume, or restores an earlier version.
+# Publishes the SocratiQ reader component to all four live volumes on gh-pages
+# (plus archived release versions), or rolls back to an earlier archived
+# version. Requires the book to be published first
+# (socratiq/README.md#9-releasing-and-rolling-back).
 #
 # Flow:
-#   1. CONFIRM  — main branch and typed confirmation
-#   2. GUARD    — infra-publish-guard.yml: latest socratiq-validate-dev run on
-#                 dev must be green
-#   3. BUILD    — socratiq-build-component.yml validates and packages main
-#   4. DEPLOY   — require the same files on the dev preview, update gh-pages and
-#                 archive the version, then check the published files
-#   A rollback skips 2 and 3 and restores an archived version.
-#
-# Order matters: publish the book before SocratiQ (socratiq/README.md#9-releasing-and-rolling-back).
+#   1. CONFIRM — Require main branch and PUBLISH (or ROLLBACK + version)
+#   2. GUARD   — infra-publish-guard.yml: latest socratiq-validate-dev on dev green
+#   3. BUILD   — socratiq-build-component.yml validates and packages main
+#   4. DEPLOY  — Verify dev preview matches, stage into gh-pages, push, verify
+#                (rollback skips stages 2 and 3 and restores archived bundles)
 #
 # Triggers:
-#   - workflow_dispatch: manual, type PUBLISH to confirm, or started by
-#     publish-all-live.yml as its last step
+#   - workflow_dispatch: manual on main (confirm=PUBLISH or ROLLBACK, optional
+#     rollback version and request ID when triggered by publish-all-live.yml)
 #
-# Deploys to: mlsysbook.ai/vol1/ to vol4/ (reader files) and /socratiq/releases/
-# Secrets:    GITHUB_TOKEN
+# Writes to:
+#   - gh-pages branch: vol1..vol4 reader files and /socratiq/releases/
+#
+# Requires:
+#   - Secrets: GITHUB_TOKEN only
+#   - Vars: none
+#   - Container: ubuntu-24.04
 #
 # Related:
-#   - socratiq-preview-dev.yml          — dev preview, required first
-#   - socratiq-gateway-publish-live.yml — the AI gateway the reader calls
-#   - infra-cloudflare-purge.yml        — cache purge and final URL check
-#
+#   - socratiq-preview-dev.yml          — Dev preview, required before live
+#   - socratiq-build-component.yml      — Reusable validation and packager
+#   - socratiq-gateway-publish-live.yml — AI gateway Worker called by the reader
+#   - infra-cloudflare-purge.yml        — Cache purge and final URL check
+#   - publish-all-live.yml              — Dispatches this workflow as final step
 # =============================================================================
 
 # publish-all-live.yml finds the run it started by this title.
@@ -57,6 +62,9 @@ permissions:
   actions: read
 
 jobs:
+  # ===========================================================================
+  # Stage 1: CONFIRM — Require main branch and PUBLISH or ROLLBACK input
+  # ===========================================================================
   confirm:
     name: '🔒 Confirm Release'
     runs-on: ubuntu-24.04
@@ -74,6 +82,9 @@ jobs:
             [[ "$CONFIRM" == PUBLISH ]]
           fi
 
+  # ===========================================================================
+  # Stage 2: GUARD — Verify latest dev validation is green (skipped on rollback)
+  # ===========================================================================
   guard:
     name: '🛡️ Validate-Dev Green Gate'
     needs: confirm
@@ -82,12 +93,18 @@ jobs:
     with:
       validate_workflow: socratiq-validate-dev.yml
 
+  # ===========================================================================
+  # Stage 3: BUILD — Validate and package browser component (skipped on rollback)
+  # ===========================================================================
   build:
     name: '🔨 Validate & Package'
     needs: guard
     if: needs.guard.outputs.gate_status == 'ok' && inputs.rollback == ''
     uses: ./.github/workflows/socratiq-build-component.yml
 
+  # ===========================================================================
+  # Stage 4: DEPLOY — Verify preview parity, stage gh-pages, push, and verify
+  # ===========================================================================
   deploy:
     name: '🚀 Deploy Reader (Live)'
     # An archived rollback has no dependency on the current JavaScript build.

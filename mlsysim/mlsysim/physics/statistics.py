@@ -508,11 +508,9 @@ def calc_conjunctive_confidence(premise_confidences):
 
     References
     ----------
-    Derivation: repeated multiplication of independent-event intersection probabilities.
-
-    The rule is stated in Wikipedia, "Independence (probability theory)," definition of
-    mutual independence, Eq. (3),
-    https://en.wikipedia.org/wiki/Independence_(probability_theory).
+    Pishro-Nik, Introduction to Probability. Section 1.4.1, Independence, n-event product.
+    Multiplying all premise probabilities requires mutual independence.
+    https://www.probabilitycourse.com/chapter1/1_4_1_independence.php
 
     Examples
     --------
@@ -554,7 +552,12 @@ def calc_multilegged_confidence(leg_confidences):
 
     References
     ----------
-    Derivation: all legs fail with the product of their failure probabilities; take its complement.
+    Littlewood, B. and Bloomfield, R. (2004). On the use of diverse arguments to increase
+    confidence in dependability claims. Int. Conf. on Control and Instrumentation in Nuclear
+    Installations, Liverpool.. Section 3, PDF p. 4. Two independent arguments at 90% each give 99%
+    confidence by the complement product. Independence is a strong assumption when arguments share
+    evidence. Bloomfield and Littlewood (2003) not opened.
+    https://openaccess.city.ac.uk/id/eprint/1601/1/INUCE_multi-leg_v15.2.pdf
 
     Examples
     --------
@@ -1358,10 +1361,9 @@ def calc_ks_coefficient(significance):
 
     References
     ----------
-    Derivation: Invert the leading tail approximation ``alpha = 2*exp(-2*c**2)``.
-
-    The closed form is stated in Wikipedia, "Kolmogorov-Smirnov test," section "Two-sample
-    Kolmogorov-Smirnov test," https://en.wikipedia.org/wiki/Kolmogorov-Smirnov_test.
+    Luiz and de Lima (2021), Revista Brasileira de Biometria 39. Page 63, Eqs. (4) and (5). The
+    two-sample coefficient follows by inverting the leading asymptotic tail approximation.
+    https://www.alice.cnptia.embrapa.br/alice/bitstream/doc/1131064/1/Luiz-Application-Kolmogorov-Smirnov-2021.pdf#page=4
 
     Examples
     --------
@@ -2824,7 +2826,12 @@ def calc_paired_difference_variance(discordant_fraction, difference):
 
     References
     ----------
-    Derivation: For signed discordance X, E[X^2] is the discordant fraction.
+    Newcombe, R. G. (1998). Improved confidence intervals for the difference between binomial
+    proportions based on paired data. Statistics in Medicine 17(22):2635-2650 (method 1).. Section
+    5, method 1, p. 2638. Square the standard error and multiply by the sample count to get the
+    per-pair variance. Newcombe cites Fleiss (1981), 2nd ed., p. 117. Fleiss, Levin and Paik
+    (2003), p. 378 not opened.
+    https://www.site.uottawa.ca/~nat/Courses/csi5388/Newcombe.1998.pdf
 
     Examples
     --------

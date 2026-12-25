@@ -4,28 +4,30 @@ name: '📊 Slides · 👁️ Preview (Dev)'
 # Lecture Slides — Dev Preview Deploy
 # =============================================================================
 #
-# Builds the Quarto slides portal (HTML index) and deploys to the dev preview
-# site via SSH. PDF compilation is NOT done here -- PDFs are built via
-# slides-build-pdfs.yml and referenced from the portal via GitHub Releases.
+# Gates on slides-validate-dev.yml, builds the Quarto slides portal (HTML
+# index), rewrites URLs for the dev subpath, and deploys to the dev preview
+# site via SSH. Slide PDFs are built separately by slides-build-pdfs.yml.
 #
 # Flow:
-#   1. BUILD_PORTAL — Quarto render of slides portal
-#   2. REWRITE_URLS — Adjust links for dev site base path
-#   3. DEPLOY       — Push to dev preview repo via SSH
+#   1. VALIDATE         — Run slides-validate-dev.yml on this commit
+#   2. BUILD_AND_DEPLOY — Quarto render, rewrite dev URLs, SSH push to dev repo
 #
 # Triggers:
-#   - push: dev branch, slides/** paths
+#   - push: dev branch, slides/**, shared/{styles,config,release}/**, or config
 #   - workflow_dispatch: manual
 #
-# Deploys to: harvard-edge.github.io/{DEV_REPO}/{DEV_SLIDES_PATH}/
-# Secrets:    SSH_DEPLOY_KEY
-# Vars:       SLIDES_ROOT, BOOK_TOOLS, DEV_REPO, DEV_REPO_URL, DEV_SLIDES_PATH
+# Writes to:
+#   - Dev preview repository via SSH under DEV_SLIDES_PATH
+#
+# Requires:
+#   - Secrets: SSH_DEPLOY_KEY
+#   - Vars: DEV_REPO, DEV_REPO_URL, DEV_SLIDES_PATH, PYTHON_VERSION
+#   - Container: ubuntu-latest
 #
 # Related:
-#   - slides-validate-dev.yml — Content & build validation
+#   - slides-validate-dev.yml — Content & build validation gate
 #   - slides-publish-live.yml — Production deploy with PDF release
 #   - slides-build-pdfs.yml   — Build all slide deck PDFs
-#
 # =============================================================================
 
 on:
@@ -34,6 +36,10 @@ on:
     branches: [dev]
     paths:
       - 'slides/**'
+      - 'books/config/_quarto-pdf-vol*.yml'
+      - 'books/config/_quarto-html-vol*.yml'
+      - 'studysheets/build.py'
+      - 'studysheets/vol*/**/*_studysheet.tex'
       - 'shared/styles/**'
       - 'shared/config/**'
       - 'shared/release/**'
@@ -49,6 +55,9 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # ===========================================================================
+  # Stage 1: VALIDATE — Gate preview deployment on green slides validation
+  # ===========================================================================
   # Run the full validate-dev workflow inline. Deploy depends on it so
   # Preview can never deploy on a SHA where validate failed (the bug
   # this gating closes is the screenshot pattern of "Preview ✅ but
@@ -57,6 +66,9 @@ jobs:
     name: '✅ Validate (Dev)'
     uses: ./.github/workflows/slides-validate-dev.yml
 
+  # ===========================================================================
+  # Stage 2: BUILD_AND_DEPLOY — Render slides portal and push to dev mirror
+  # ===========================================================================
   build-and-deploy:
     name: '📊 Build & Deploy Slides (Dev)'
     runs-on: ubuntu-latest

@@ -1,82 +1,52 @@
 name: '🔧 Infra · 🧹 Purge Cloudflare Cache'
 
 # =============================================================================
-# 🧹 Purge Cloudflare Cache — Bust the mlsysbook.ai edge cache after deploys
+# Infra — Bust the mlsysbook.ai Cloudflare edge cache after live deploys
 # =============================================================================
 #
-# mlsysbook.ai sits behind Cloudflare, in front of GitHub Pages. After a
-# *-publish-live.yml workflow ships new content to the `gh-pages` branch,
-# Cloudflare's edge can keep serving stale HTML (and stale 404s for newly
-# added assets) until its TTL rolls over — typically minutes to hours,
-# depending on the path. This workflow purges the edge cache as soon as
-# any production deploy completes, so changes are visible immediately.
-#
-# Why chained off `workflow_run`, not `push: gh-pages`?
-#   GitHub Actions deliberately suppresses workflow triggers from commits
-#   pushed using the default GITHUB_TOKEN, to prevent recursion. All 9
-#   *-publish-live.yml workflows push to gh-pages with GITHUB_TOKEN, so
-#   `on: push: branches: [gh-pages]` would never fire from them. The
-#   `workflow_run` trigger sidesteps that restriction by chaining off
-#   the upstream workflow's completion event instead. We also listen for
-#   GitHub's generated `pages-build-deployment` run so the edge cache is
-#   purged after Pages has finished publishing the new artifact, not only
-#   after the workflow has pushed to `gh-pages`.
-#
-# Why purge the whole zone, not specific paths?
-#   Cloudflare's "purge by hostname" mode is Enterprise-only. The Pro/Free
-#   tiers support "purge everything" (zone-wide) or "purge by URL list"
-#   (up to 30 URLs per request). Maintaining a hand-curated URL list per
-#   product (9 of them) is more error-prone than the cost of re-warming
-#   the zone — most mlsysbook.ai content is static and re-caches on the
-#   next request. "Purge everything" is the simpler, more robust default.
+# Purges Cloudflare's edge cache in front of GitHub Pages immediately after any
+# live `*-publish-live.yml` or `pages-build-deployment` run succeeds so new HTML
+# and assets are visible without waiting for TTL expiry. Stats-only refreshes
+# purge only `stats.json` and `adopters.json`; other deploys purge the zone.
 #
 # Flow:
-#   1. GATE       — Skip unless the upstream deploy ran on `main` (live)
-#                   and concluded successfully.
-#   2. RESOLVE    — Read the Cloudflare zone id from a repo variable
-#                   (vars.CLOUDFLARE_ZONE_ID, not a secret — zone ids
-#                   aren't sensitive). If the variable is absent, resolve
-#                   the zone id from Cloudflare by hostname.
-#   3. PURGE      — POST to Cloudflare's purge_cache API with
-#                   {"purge_everything": true}.
-#   4. REPORT     — Print the API response so failures show in the run log.
+#   1. PURGE          — Validate token/zone ID (or resolve zone via API) and
+#                       POST to Cloudflare `purge_cache` (full zone or stats files)
+#   2. VERIFY_SOCRATIQ — After SocratiQ live publishes on `main`, check active
+#                       SocratiQ URLs on `gh-pages` via `deploy_component.py`
 #
 # Triggers:
-#   - workflow_run: completion of any *-publish-live.yml workflow or Pages
-#     deployment
-#   - workflow_dispatch: manual purge (e.g., after a hand-fix to gh-pages)
+#   - workflow_run (completed): any `*-publish-live.yml` workflow or
+#     `pages-build-deployment` (gated on `conclusion == 'success'`)
+#   - workflow_dispatch: manual cache flush with optional `reason` input
 #
-# Configuration:
-#   - secrets.CLOUDFLARE_CACHE_PURGE_TOKEN
-#                                   — Dedicated token scoped to Zone.Cache
-#                                     Purge on the mlsysbook.ai zone.
-#                                     Keep separate from deploy tokens used
-#                                     for D1/Worker shipments.
-#   - vars.CLOUDFLARE_ZONE_ID       — Optional zone id for mlsysbook.ai.
-#   - secrets.CLOUDFLARE_ZONE_ID    — Optional fallback if the zone id is
-#                                     stored as a repository secret instead
-#                                     of a repository variable.
-#                                     If absent, the workflow resolves it
-#                                     through Cloudflare's zone lookup API.
-#   Automatic workflow_run triggers warn and skip when configuration is
-#   incomplete; manual workflow_dispatch purges still fail fast.
+# Writes to:
+#   - Cloudflare zone cache for `mlsysbook.ai` (purged via Cloudflare REST API)
+#
+# Requires:
+#   - Secrets: GITHUB_TOKEN, CLOUDFLARE_CACHE_PURGE_TOKEN,
+#     CLOUDFLARE_ZONE_ID (optional fallback if var is unset)
+#   - Vars: CLOUDFLARE_ZONE_ID (optional; resolves zone via API if omitted)
+#   - Container: ubuntu-latest (`purge`), ubuntu-24.04 (`verify-socratiq`)
 #
 # Related:
-#   - book-publish-live.yml         — Upstream deploy (book content)
-#   - kits-publish-live.yml         — Upstream deploy (hardware kits)
-#   - tinytorch-publish-live.yml    — Upstream deploy (TinyTorch site)
-#   - mlsysim-publish-live.yml      — Upstream deploy (MLSysIM docs)
-#   - labs-publish-live.yml         — Upstream deploy (Marimo labs; retired 2026-11-24)
-#   - staffml-publish-live.yml      — Upstream deploy (StaffML interview app)
-#   - slides-publish-live.yml       — Upstream deploy (slide decks)
-#   - site-publish-live.yml         — Upstream deploy (landing site)
-#   - instructors-publish-live.yml  — Upstream deploy (instructor materials)
-#   - taxonomy-publish-live.yml     — Upstream deploy (ML Systems Taxonomy)
-#   - studysheets-publish-live.yml  — Upstream deploy (chapter study sheets)
-#   - socratiq-publish-live.yml     — Upstream deploy (SocratiQ reader)
-#   - socratiq-gateway-publish-live.yml — Upstream deploy (SocratiQ AI gateway)
-#
+#   - book-publish-live.yml, site-publish-live.yml, socratiq-publish-live.yml —
+#     Upstream live deploys that chain into this purge
+#   - infra-cloudflare-redirects.yml — Sibling Cloudflare Rulesets config sync
+#   - socratiq/scripts/deploy_component.py — Post-purge SocratiQ verifier
 # =============================================================================
+
+# Why chained off `workflow_run`, not `push: gh-pages`?
+#   GitHub Actions suppresses workflow triggers from commits pushed using
+#   GITHUB_TOKEN, so `on: push: branches: [gh-pages]` never fires. Chaining off
+#   `workflow_run` (including `pages-build-deployment`) purges right after Pages
+#   finishes publishing. Automatic `workflow_run` triggers warn and skip when
+#   Cloudflare config is incomplete; manual `workflow_dispatch` fails fast.
+#
+# Why purge the whole zone, not specific paths?
+#   Purge-by-hostname is Enterprise-only and URL lists cap at 30 URLs, so
+#   zone-wide purge is simpler and more reliable (except `site-refresh-stats`,
+#   which purges only `stats.json` and `adopters.json`).
 
 permissions:
   contents: read
@@ -115,6 +85,9 @@ on:
         default: 'Manual cache flush'
 
 jobs:
+  # ===========================================================================
+  # Stage 1: PURGE — Resolve Cloudflare zone and purge edge cache
+  # ===========================================================================
   purge:
     name: '🧹 Purge mlsysbook.ai edge cache'
     runs-on: ubuntu-latest
@@ -206,6 +179,9 @@ jobs:
           # (rare but documented).
           echo "$response" | python3 -c "import sys, json; data = json.load(sys.stdin); sys.exit(0 if data.get('success') else 1)"
 
+  # ===========================================================================
+  # Stage 2: VERIFY_SOCRATIQ — Verify active SocratiQ URLs after cache purge
+  # ===========================================================================
   verify-socratiq:
     name: Verify active SocratiQ URLs after cache purge
     needs: purge

@@ -24,7 +24,7 @@ from ...core.units import USD as _USD, ureg as _ureg
 from ...physics.agents import calc_cost_per_accepted
 from ...physics.tool_calls import (
     calc_blind_retry_duplicate_probability,
-    calc_pending_polls,
+    calc_polling_calls,
     calc_selection_break_even,
     calc_timeout_probability,
 )
@@ -245,21 +245,24 @@ class ModelPollingModel(ForwardModel):
 
         Notes
         -----
-        Equation: Pending polls equal ceil(job_duration/poll_interval)-1.
+        Equation: Incremental status-query polls equal ceil(job_duration/poll_interval)
+        (``ceil(T/dt) - 1`` pending "still running" calls plus 1 final completion-fetching
+        status call avoided by event-driven runtime detection).
         Input price is ``input_price*((1-cache_hit)+cache_hit*cached_fraction)``;
         total cost sums poll input and output charges.
 
-        Assumptions: Polling begins one interval after dispatch and counts only
-        checks before completion. Context size, output size, and prices stay fixed.
+        Assumptions: Polling begins one interval after dispatch and counts all
+        model-directed status-query calls through the call that observes completion.
+        Context size, output size, and prices stay fixed.
 
-        Excludes: The completion-handling call, useful calls common to alternatives,
+        Excludes: The shared dispatch call, the shared post-completion decision call,
         poll execution duration, variable job completion, and queueing.
 
         References
         ----------
-        Derivation: Count positive interval multiples below completion,
-        then multiply by the token counts and weighted token prices.
-        physics.tool_calls.calc_pending_polls implements the endpoint convention.
+        Derivation: Count all model-directed status queries up to and including the first
+        query at or after completion, then multiply by the token counts and weighted token prices.
+        physics.tool_calls.calc_polling_calls implements the endpoint convention.
 
         Examples
         --------
@@ -270,7 +273,7 @@ class ModelPollingModel(ForwardModel):
         >>> result.cost == result.input_cost + result.output_cost
         True
         """
-        polls = calc_pending_polls(job_duration, poll_interval)
+        polls = calc_polling_calls(job_duration, poll_interval)
         tin, tout = polls * context_tokens, polls * output_tokens
         cached_price = input_price * cached_fraction
         blended = (1 - cache_hit) * input_price + cache_hit * cached_price

@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from binder.cli.core.explore_figures import figure_svg_paths
 from binder.topics.check import Page
 from binder.topics.figures import explore_bindings
 from binder.topics.figures.explore_bindings import CHECK, FOLDER, REGISTRY, REVIEWED_ART
@@ -19,9 +20,18 @@ def books(tmp_path: Path, monkeypatch) -> Path:
     copy = tmp_path.resolve() / "books"
     shutil.copytree(REAL_BOOKS / FOLDER, copy / FOLDER)
     for entry in json.loads((copy / REGISTRY).read_text()).values():
+        real_chapter = REAL_BOOKS.parent / entry["source"]
         chapter = copy.parent / entry["source"]
         chapter.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy(REAL_BOOKS.parent / entry["source"], chapter)
+        if not chapter.exists():
+            shutil.copy(real_chapter, chapter)
+        if entry.get("art_kind") == "svg":
+            for rel in figure_svg_paths(chapter.read_text(), entry["figure_id"]):
+                real_svg = real_chapter.parent / rel
+                if real_svg.is_file():
+                    dst_svg = chapter.parent / rel
+                    dst_svg.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy(real_svg, dst_svg)
     monkeypatch.setattr(explore_bindings, "BOOKS", copy)
     return copy
 
@@ -98,3 +108,24 @@ def test_a_player_needs_the_plot_it_was_reviewed_with(books):
     assert f"{key} has a stored plot" in " ".join(message for _, message in check(books, name))
     plot.unlink()
     assert f"{key} has no stored plot" in " ".join(message for _, message in check(books, name))
+
+
+def test_a_player_needs_the_svg_it_was_reviewed_with(books):
+    registry = json.loads((books / REGISTRY).read_text())
+    key, entry, rel = next(
+        (k, e, paths[0])
+        for k, e in registry.items()
+        if e.get("art_kind") == "svg"
+        for paths in [figure_svg_paths((books.parent / e["source"]).read_text(), e["figure_id"])]
+        if paths
+    )
+    name = str(Path(entry["source"]).relative_to("books"))
+    svg = (books.parent / entry["source"]).parent / rel
+    svg.write_text(svg.read_text().replace("</svg>", '<g data-drift="1"/></svg>'))
+    assert f"{key} has a chapter SVG ({rel})" in " ".join(
+        message for _, message in check(books, name)
+    )
+    svg.unlink()
+    assert f"{key} has no chapter SVG at {rel}" in " ".join(
+        message for _, message in check(books, name)
+    )
