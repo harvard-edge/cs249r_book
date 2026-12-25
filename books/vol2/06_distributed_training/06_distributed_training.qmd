@@ -2,7 +2,7 @@
 number-offset: [5]
 concepts: distributed_training_concepts.yml
 engine: jupyter
-notation-local: [\ActivationPayloadSize, \BatchScalingFactor, \BspLearningRate, \ColumnParallelWeightMatrix, \CombinedBatch, \ContextChunkTokenCount, \ContextParallelDegree, \ContextParallelRankIndex, \CriticModel, \CriticalBatchSize, \EmbeddingShardCount, \EntityEmbedding, \ExposedCommunicationTime, \GlobalBatchGradient, \GradientCovarianceMatrix, \GradientPayload, \InterNodeContextParallelDegree, \IntraNodeContextParallelDegree, \KlPenaltyCoefficient, \LarsGlobalLearningRate, \LayerParameterPayload, \LayerWeights, \LocalBatchSize, \LocalUpdateCount, \LossLowerBound, \MiniBatchSet, \MinibatchGradient, \OptimizerUpdateCount, \ParameterPayload, \PerDeviceComputeTime, \PipelineTimeSlot, \RankContribution, \ResponseReward, \RowParallelOutputMatrix, \RowParallelWeightMatrix, \SampleGradientStandardDeviation, \ShardIndex, \SingleDeviceContextLength, \SmoothnessConstant, \StalenessAdjustedLearningRate, \StalenessBound, \TotalOptimizerStateBytes, \TrainingDataset, \TrainingStepOperations, \WarmupStepCount, \WorkerIndex, \ZeroFullShardStateBytes]
+notation-local: [\AccumulationStepCount, \ActivationPayloadSize, \AttentionValuesMatrix, \BaseBatchSize, \BaseLearningRate, \BatchScalingFactor, \BspLearningRate, \ColumnParallelWeightMatrix, \CombinedBatch, \ContextChunkTokenCount, \ContextParallelDegree, \ContextParallelRankIndex, \CriticModel, \CriticalBatchSize, \EmbeddingShardCount, \EntityEmbedding, \ExposedCommunicationTime, \GlobalBatchGradient, \GradientCovarianceMatrix, \GradientPayload, \InterNodeContextParallelDegree, \IntraNodeContextParallelDegree, \KlPenaltyCoefficient, \KvTileIndex, \LarsGlobalLearningRate, \LayerOutputMatrix, \LayerParameterPayload, \LayerWeights, \LocalBatchSize, \LocalUpdateCount, \LossLowerBound, \MicrobatchSize, \MiniBatchSet, \MinibatchGradient, \OptimizerStepIndex, \OptimizerUpdateCount, \ParameterPayload, \PerDeviceComputeTime, \PipelineTimeSlot, \RankContribution, \ResponseReward, \RowParallelOutputMatrix, \RowParallelWeightMatrix, \SampleGradientStandardDeviation, \ScaledBatchSize, \ScaledLearningRate, \ShardIndex, \SingleDeviceContextLength, \SmoothnessConstant, \StalenessAdjustedLearningRate, \StalenessBound, \TotalOptimizerStateBytes, \TrainingDataset, \TrainingStepOperations, \WarmupStepCount, \WorkerIndex, \ZeroFullShardStateBytes]
 ---
 
 # Distributed Training {#sec-distributed-training-systems}
@@ -1907,8 +1907,8 @@ class Scaling8GPU:
     node_size_word_str = fmt_word(gpus_per_node)
     total_8gpu_ms_str = fmt_time(total_8gpu_ms_val, 'millisecond', precision=1, commas=False)
     single_gpu_step_s_str = fmt_time(single_gpu_step_s, 'second', precision=1, commas=False)
-    speedup_8gpu_mult_str = fmt_multiple(round(speedup_8gpu_val), commas=False, precision=0)
-    speedup_8gpu_divisor_str = fmt_ratio(round(speedup_8gpu_val), precision=0, commas=False)
+    speedup_8gpu_mult_str = fmt_multiple(speedup_8gpu_val, commas=False, precision=2)
+    speedup_8gpu_divisor_str = fmt_ratio(speedup_8gpu_val, precision=2, commas=False)
     efficiency_8gpu_pct_str = fmt_percent(efficiency_8gpu_val / 100, precision=1, commas=False, style='prose')
     training_8gpu_hours_str = fmt_time(training_hours_8gpu_val, 'hour', precision=1, commas=False, style='word')
     gpt2_params_b_str = fmt_params(scenario.workload.parameters, scale='B', precision=1, commas=False)
@@ -1936,8 +1936,8 @@ class Scaling8GPU:
 
 - Ring AllReduce traffic ($2(\DeviceCount-1)/\DeviceCount =$ `{python} Scaling8GPU.ring_factor_8_str` for `{python} Scaling8GPU.gpus_str`): `{python} Scaling8GPU.ring_factor_8_str` $\times$ `{python} Scaling8GPU.gpt2_grad_size_gb_str` = `{python} Scaling8GPU.gpt2_sync_size_gb_str`, and `{python} Scaling8GPU.gpt2_sync_size_gb_str` $\div$ `{python} Scaling8GPU.nvlink_h100_gb_per_s_str` (NVLink, per direction) $\approx$ `{python} Scaling8GPU.comm_8gpu_ms_str`
 - Step time: `{python} Scaling8GPU.compute_8gpu_ms_str` compute + `{python} Scaling8GPU.comm_8gpu_ms_str` exposed communication = `{python} Scaling8GPU.total_8gpu_ms_str` per step
-- Throughput speedup and parallel efficiency (@sec-distributed-training-scaling-math): `{python} Scaling8GPU.speedup_8gpu_mult_str` (`{python} Scaling8GPU.efficiency_8gpu_pct_str` efficiency)
-- Training time: `{python} Scaling8GPU.training_hours_1gpu_str` $\div$ `{python} Scaling8GPU.speedup_8gpu_divisor_str` = `{python} Scaling8GPU.training_8gpu_hours_str`
+- Throughput speedup and scaling efficiency (@sec-distributed-training-scaling-math): `{python} Scaling8GPU.speedup_8gpu_mult_str` (`{python} Scaling8GPU.efficiency_8gpu_pct_str` efficiency)
+- Training time: `{python} Scaling8GPU.training_hours_1gpu_str` $\div$ `{python} Scaling8GPU.speedup_8gpu_divisor_str` $\approx$ `{python} Scaling8GPU.training_8gpu_hours_str`
 
 **Systems insight**: High per-direction NVLink bandwidth (`{python} Scaling8GPU.nvlink_h100_gb_per_s_str`) keeps the ring reduction under a tenth of local step compute, so single-node data parallelism sustains `{python} Scaling8GPU.efficiency_8gpu_pct_str` parallel efficiency even without communication overlap.
 
@@ -2495,6 +2495,9 @@ class Zero3GatherCost:
     # Each of two parameter gathers and one gradient ReduceScatter moves only the nonlocal fraction.
     traffic = scenario.result.gather_traffic
     transfer_time = scenario.result.gather_time
+    seq_per_gpu_ref = _step.global_batch_sequences / _fleet.total_accelerators
+    t_compute_single_seq = t_compute / seq_per_gpu_ref  # single-sequence FP16 compute at the same 45% H100 efficiency
+    single_seq_ratio = (transfer_time / t_compute_single_seq).to_base_units().magnitude
     ratio = (transfer_time / t_compute).to_base_units().magnitude
     # Hierarchical collective on the 128 x 8 DGX H100 fleet (matching Configuration A's DDP model).
     t_ddp_hier = calc_hierarchical_allreduce_time(
@@ -2512,6 +2515,8 @@ class Zero3GatherCost:
     check(scenario.n_devices == 64, "Prose: ZeRO group size")
     nonlocal_bytes = _weights * (scenario.n_devices - 1) / scenario.n_devices
     check(abs((traffic - 3 * nonlocal_bytes).to("byte").magnitude) < 1, "Two gathers and one ReduceScatter each transfer the nonlocal shard bytes")
+    check(4.8 * second < t_compute_single_seq < 4.9 * second, f"Single-sequence FP16 compute should be ~4.83 s, got {t_compute_single_seq}")
+    check(4.2 < single_seq_ratio < 4.4, f"Flat single-port regather should be ~4.3x single-sequence compute, got {single_seq_ratio:.2f}")
     check(2.5 < ratio < 3.5, f"Prose says the flat single-port regather takes about 3x the step's computation, got {ratio:.2f}")
     check(4.5 * second < hier_time < 4.8 * second, f"Hierarchical ZeRO-3 pass should be about 4.6 s, got {hier_time.to(second)}")
     check(0.60 < hier_share < 0.70, f"Hierarchical ZeRO-3 pass should be about 64% of compute, got {hier_share:.2f}")
@@ -2522,6 +2527,11 @@ class Zero3GatherCost:
     group_size_str = fmt_int(scenario.n_devices)
     traffic_tb_str = fmt_memory(traffic, unit=TB, precision=2, commas=False)
     transfer_time_s_str = fmt_time(transfer_time, 'second', precision=1, commas=False, style='word')
+    t_single_seq_s_str = fmt_time(t_compute_single_seq, 'second', precision=2, commas=False, style='word')
+    single_seq_ratio_mult_str = fmt_multiple(single_seq_ratio, precision=1, commas=False)
+    t_compute_s_str = fmt_time(t_compute, 'second', precision=2, commas=False, style='word')
+    ref_global_batch_str = fmt(_step.global_batch_sequences, precision=0, commas=True)
+    local_eff_pct_str = fmt_percent(_step.local_efficiency, precision=0, commas=False, style='prose')
     ratio_mult_str = fmt_multiple(round(ratio), precision=0, commas=False)
     hier_time_s_str = fmt_time(hier_time, 'second', precision=1, commas=False, style='word')
     hier_share_pct_str = fmt_percent(round(hier_share * 100) / 100, precision=0, commas=False, style='prose')
@@ -4180,7 +4190,7 @@ class MemoryWallAnalysis:
 
 :::
 
-In this example, sharding and checkpointing make the modeled state fit, leaving two distinct reasons to partition the model itself. One is regather traffic. Within the `{python} ModelParallelMemoryFacts.n_gpus_str`-GPU sharding group, each worker keeps its local slice. Two parameter gathers and one gradient ReduceScatter move a total of `{python} Zero3GatherCost.traffic_tb_str` per worker per step. Priced as a flat, non-hierarchical transfer over one NDR InfiniBand port, that volume takes `{python} Zero3GatherCost.transfer_time_s_str`, about `{python} Zero3GatherCost.ratio_mult_str` as long as one GPU computes in a step of the reference job, which @sec-distributed-training-systems-systems-hybrid-parallelism-12a0 defines. On the full `{python} DenseLLMReferenceFacts.cluster_gpus_str`-GPU reference fleet, the hierarchical estimate uses intra-node NVLink before crossing InfiniBand and takes about `{python} Zero3GatherCost.hier_time_s_str` per pass (roughly `{python} Zero3GatherCost.hier_share_pct_str` of the compute window, or `{python} Zero3GatherCost.hier_ddp_mult_str` the hierarchical DDP exchange priced in @sec-distributed-training-systems-systems-hybrid-parallelism-12a0). Communication per update takes longer still when memory limits force workers to regather parameters for every microbatch during gradient accumulation. The other reason to partition the model is layer execution, since full sharding gathers parameters on demand without ever splitting a single layer's computation or activations across devices.
+In this example, sharding and checkpointing make the modeled state fit, leaving two distinct reasons to partition the model itself. One is regather traffic. Within the `{python} ModelParallelMemoryFacts.n_gpus_str`-GPU sharding group, each worker keeps its local slice. Two parameter gathers and one gradient ReduceScatter move a total of `{python} Zero3GatherCost.traffic_tb_str` per worker per step. Priced as a flat, non-hierarchical transfer over one NDR InfiniBand port, that volume takes `{python} Zero3GatherCost.transfer_time_s_str`, about `{python} Zero3GatherCost.single_seq_ratio_mult_str` the `{python} Zero3GatherCost.t_single_seq_s_str` that one H100 computes on this single-sequence microbatch at `{python} Zero3GatherCost.local_eff_pct_str` FP16 efficiency (and still about `{python} Zero3GatherCost.ratio_mult_str` the `{python} Zero3GatherCost.t_compute_s_str` per-GPU compute window of the `{python} DenseLLMReferenceFacts.cluster_gpus_str`-GPU reference job, which processes `{python} Zero3GatherCost.ref_global_batch_str` sequences per step in @sec-distributed-training-systems-systems-hybrid-parallelism-12a0). On that full `{python} DenseLLMReferenceFacts.cluster_gpus_str`-GPU reference fleet, a hierarchical schedule (where the gradient ReduceScatter reduces inside each node over NVLink before crossing InfiniBand, while the two parameter AllGathers cross InfiniBand first and gather within the node second) takes about `{python} Zero3GatherCost.hier_time_s_str` per pass, roughly `{python} Zero3GatherCost.hier_share_pct_str` of the `{python} Zero3GatherCost.t_compute_s_str` compute window, or `{python} Zero3GatherCost.hier_ddp_mult_str` the hierarchical DDP exchange priced in @sec-distributed-training-systems-systems-hybrid-parallelism-12a0. Communication per update takes longer still when memory limits force workers to regather parameters for every microbatch during gradient accumulation. The other reason to partition the model is layer execution, since full sharding gathers parameters on demand without ever splitting a single layer's computation or activations across devices.
 
 Model parallelism instead cuts the computation graph directly, either between sequential layer groups (such as layers 1--4 and layers 5--8) or inside a layer across channels and attention heads. Layer cuts introduce pipeline dependencies that leave downstream devices idle while an upstream stage computes, creating the pipeline bubble that governs utilization for this partition (@sec-distributed-training-systems-systems-pipeline-parallelism-8748). Channel and head cuts, the tensor parallelism of @sec-distributed-training-systems-systems-tensor-parallelism-d76e, address both regather traffic and layer execution by partitioning individual weight matrices across devices. They expose concurrent work within a layer at the price of intra-layer exchanges, which the paired matrix splits developed in that section confine to block boundaries.
 
@@ -5757,10 +5767,12 @@ The balanced assignment in the routing diagram is only one possible outcome, bec
 # │ MOE ALL-TO-ALL TRAFFIC
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: expert-parallelism AllToAll paragraph.
-# │ Goal: Size the dispatch and combine payload of one MoE layer (2026-09-29:
-# │       replaces the hand-typed 67 MB and 134 MB).
-# │ Show: B=4, S=2048, d_model=4096, FP16: ~67 MB each way, ~134 MB per block.
-# │ How: tokens x d_model x bytes; combine mirrors dispatch.
+# │ Goal: Size the per-GPU and 64-GPU aggregate dispatch and combine payload
+# │       of one MoE layer.
+# │ Show: B_local=4 sequences/GPU, S=2048, d_model=4096, FP16: ~67 MB/GPU
+# │       logical dispatch (~66 MB remote), ~134 MB/GPU per block, ~8.6 GB
+# │       aggregate across 64 GPUs; uniform load 8,192 tokens/expert.
+# │ How: per-GPU tokens = B_local x S; remote = (E-1)/E; aggregate = E x per-GPU.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import check, fmt, fmt_memory, fmt_int
 
@@ -5768,37 +5780,49 @@ class MoEAllToAllTraffic:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     active_experts = Models.Language.Mixtral_8x7B.active_experts_per_token
     experts = 64  # scenario assumption: one expert per GPU on 64 GPUs
-    batch = 4  # scenario assumption: sequences per routing group
+    local_batch = 4  # scenario assumption: sequences per GPU (local microbatch)
     seq_len = 2048  # scenario assumption
     hidden_dim = 4096  # scenario assumption: a mid-size MoE hidden width
     switch_max_experts = 2048  # Fedus et al. (2022): largest Switch Transformer expert count
     dtype_bytes = BYTES_FP16
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    dispatch = batch * seq_len * hidden_dim * dtype_bytes
-    per_block = 2 * dispatch  # dispatch plus combine
+    tokens_per_gpu = local_batch * seq_len
+    group_batch = experts * local_batch
+    group_tokens = experts * tokens_per_gpu
+    dispatch = tokens_per_gpu * hidden_dim * dtype_bytes  # per-GPU logical dispatch
+    dispatch_remote = dispatch * (experts - 1) / experts  # uniform-routing remote share per GPU
+    per_block = 2 * dispatch  # per-GPU dispatch plus combine
+    group_per_block = experts * per_block  # aggregate across the 64-GPU routing group
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(active_experts == 2, "Prose: Mixtral selects two experts per token")
-    check(60 * MB < dispatch < 70 * MB, "Dispatch payload should be about 67 MB")
+    check(60 * MB < dispatch < 70 * MB, "Per-GPU dispatch payload should be about 67 MB")
+    check(65 * MB < dispatch_remote < 67 * MB, "Uniform remote dispatch per GPU should be about 66 MB")
+    check(8 * GB < group_per_block < 9 * GB, "Aggregate 64-GPU forward block payload should be about 8.6 GB")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    payload_math = fmt_math(rf"\BatchSize\cdot \SequenceLength\cdot \HiddenDimension\cdot {DenseLLMReferenceFacts.fp16_bytes_str}")
+    payload_math = fmt_math(rf"\LocalBatchSize\cdot \SequenceLength\cdot \HiddenDimension\cdot {DenseLLMReferenceFacts.fp16_bytes_str}")
     active_experts_str = fmt_int(active_experts)
     experts_str = fmt(experts, precision=0, commas=False)
-    batch_str = fmt(batch, precision=0, commas=False)
+    local_batch_str = fmt(local_batch, precision=0, commas=False)
+    group_batch_str = fmt(group_batch, precision=0, commas=False)
+    tokens_per_gpu_str = fmt(tokens_per_gpu, precision=0, commas=True)
+    group_tokens_str = fmt(group_tokens, precision=0, commas=True)
     seq_len_str = fmt(seq_len, precision=0, commas=False)
     hidden_dim_str = fmt(hidden_dim, precision=0, commas=False)
     dispatch_mb_str = fmt_memory(round(dispatch.to(MB).magnitude) * MB, unit=MB, precision=0, commas=False)
+    dispatch_remote_mb_str = fmt_memory(round(dispatch_remote.to(MB).magnitude) * MB, unit=MB, precision=0, commas=False)
     per_block_mb_str = fmt_memory(round(per_block.to(MB).magnitude) * MB, unit=MB, precision=0, commas=False)
+    group_per_block_gb_str = fmt_memory(group_per_block, unit=GB, precision=1, commas=False)
     switch_max_experts_str = fmt(switch_max_experts, precision=0, commas=True)
 ```
 
-AllToAll dispatch routes token activations to their assigned experts. Consider $\ExpertCount=$ `{python} MoEAllToAllTraffic.experts_str` experts across `{python} MoEAllToAllTraffic.experts_str` GPUs, processing a routing-group batch of $\BatchSize=$ `{python} MoEAllToAllTraffic.batch_str` sequences of length $\SequenceLength=$ `{python} MoEAllToAllTraffic.seq_len_str` and hidden dimension $\HiddenDimension=$ `{python} MoEAllToAllTraffic.hidden_dim_str`. Under top-1 routing, $\BatchSize\times \SequenceLength$ tokens each contribute one activation vector. At FP16, the logical dispatch payload is `{python} MoEAllToAllTraffic.payload_math` bytes, approximately `{python} MoEAllToAllTraffic.dispatch_mb_str`; returning expert outputs doubles the forward payload to about `{python} MoEAllToAllTraffic.per_block_mb_str` per block. Local destinations reduce bytes crossing the network, multiple selected experts increase routes, and backward adds gradient transfers. The resulting service time depends on placement and load balance, including in Switch Transformer\index{Switch Transformer!expert scale} [@fedus2022switch] (up to `{python} MoEAllToAllTraffic.switch_max_experts_str` experts) and GShard\index{GShard!expert parallelism} [@lepikhin2021gshard].
+AllToAll dispatch routes token activations to their assigned experts. Consider $\ExpertCount=$ `{python} MoEAllToAllTraffic.experts_str` experts across `{python} MoEAllToAllTraffic.experts_str` GPUs (one expert per GPU), where each GPU holds a local microbatch of $\LocalBatchSize=$ `{python} MoEAllToAllTraffic.local_batch_str` sequences of length $\SequenceLength=$ `{python} MoEAllToAllTraffic.seq_len_str` and hidden dimension $\HiddenDimension=$ `{python} MoEAllToAllTraffic.hidden_dim_str` (`{python} MoEAllToAllTraffic.tokens_per_gpu_str` tokens per GPU, or `{python} MoEAllToAllTraffic.group_batch_str` sequences and `{python} MoEAllToAllTraffic.group_tokens_str` tokens across the `{python} MoEAllToAllTraffic.experts_str`-GPU routing group). Under top-1 routing, each GPU's $\LocalBatchSize\times \SequenceLength$ tokens contribute one activation vector. At FP16, the per-GPU logical dispatch payload is `{python} MoEAllToAllTraffic.payload_math` bytes, approximately `{python} MoEAllToAllTraffic.dispatch_mb_str` per GPU (of which about `{python} MoEAllToAllTraffic.dispatch_remote_mb_str` crosses the network to remote experts under uniform routing). Returning expert outputs doubles the per-GPU forward payload to about `{python} MoEAllToAllTraffic.per_block_mb_str` per block, or roughly `{python} MoEAllToAllTraffic.group_per_block_gb_str` in aggregate across all `{python} MoEAllToAllTraffic.experts_str` GPUs. Multiple selected experts increase routes proportionally, and the backward pass adds gradient transfers. The resulting service time depends on placement and load balance, including in Switch Transformer\index{Switch Transformer!expert scale} [@fedus2022switch] (up to `{python} MoEAllToAllTraffic.switch_max_experts_str` experts) and GShard\index{GShard!expert parallelism} [@lepikhin2021gshard].
 
 That load balance rarely stays uniform across experts, so uniform routing is a useful capacity baseline rather than a guarantee. An expert receiving several times its uniform share, the hot expert of the expert-parallelism definition, needs correspondingly more token processing and activation storage. The actual skew depends on the learned router and batch. A hot expert can exhaust its buffer or delay the step while other experts remain underused, coupling memory feasibility to load balance.
 
-One response bounds expert workload with a capacity factor\index{Capacity factor!mixture of experts} $\ExpertCapacityFactor$. For top-1 routing, a capacity of roughly $\ExpertCapacityFactor\cdot (\BatchSize\times \SequenceLength)/\ExpertCount$ token assignments per expert provides headroom above uniform load. A dropping implementation sends excess tokens past that expert through the residual connection; implementations that retain every assignment instead need memory and scheduling to accommodate the imbalance. An auxiliary load balancing loss\index{Auxiliary load balancing loss!router skew} can encourage less concentrated routing. The loss adds a penalty that grows as token assignments concentrate on a few experts, and its weight is a trade-off, because too small a weight leaves hot experts in place while too large a weight sends tokens to experts that serve them less well. Models using more than one expert per token, such as Mixtral 8x7B with top-`{python} MoEAllToAllTraffic.active_experts_str` routing\index{Mixtral 8x7B!top-2 routing} [@jiang2024mixtral], require a capacity budget that counts all selected assignments rather than reusing the top-1 denominator unchanged.
+One response bounds expert workload with a capacity factor\index{Capacity factor!mixture of experts} $\ExpertCapacityFactor$. Across a routing group carrying $\GlobalBatchSize$ total sequences ($\DeviceCount \cdot \LocalBatchSize$ here), top-1 routing sets a per-expert capacity of roughly $\ExpertCapacityFactor\cdot (\GlobalBatchSize\times \SequenceLength)/\ExpertCount$ token assignments above uniform load (which simplifies to $\ExpertCapacityFactor\cdot \LocalBatchSize\times \SequenceLength$, or `{python} MoEAllToAllTraffic.tokens_per_gpu_str` $\times \ExpertCapacityFactor$ tokens per expert, when one expert sits on each GPU). A dropping implementation sends excess tokens past that expert through the residual connection; implementations that retain every assignment instead need memory and scheduling to accommodate the imbalance. An auxiliary load balancing loss\index{Auxiliary load balancing loss!router skew} can encourage less concentrated routing. The loss adds a penalty that grows as token assignments concentrate on a few experts, and its weight is a trade-off, because too small a weight leaves hot experts in place while too large a weight sends tokens to experts that serve them less well. Models using more than one expert per token, such as Mixtral 8x7B with top-`{python} MoEAllToAllTraffic.active_experts_str` routing\index{Mixtral 8x7B!top-2 routing} [@jiang2024mixtral], require a capacity budget that counts all selected assignments rather than reusing the top-1 denominator unchanged.
 
 Sparse routing gives MoE layers the same coordination problem that the embedding tables of Archetype B (DLRM at Scale)\index{Archetype B!DLRM scaling} pose. In both, which device a token's data must reach depends on the data itself, so load balance cannot be fixed in advance. MoE language models nonetheless remain Archetype A (GPT-4/Llama-3) workloads, because their dense layers still carry the tensor, pipeline, and data-parallel traffic developed earlier in this chapter.
 
@@ -5820,17 +5844,17 @@ $$\EntityEmbedding = [\EntityEmbedding^{(0)}, \EntityEmbedding^{(1)}, \ldots, \E
 
 Each device stores a slice of every embedding. Hybrid sharding\index{Embedding sharding!hybrid} combines both approaches, and the choice among the three depends on lookup patterns and communication overhead (@tbl-embedding-sharding).
 
-| **Sharding strategy** |    **Lookup pattern**    | **Communication** |       **Best for**      |
-|:----------------------|:------------------------:|:-----------------:|:-----------------------:|
-| **Row-wise**          | Single device per lookup |      AllToAll     | Uniform access patterns |
-| **Column-wise**       |  All devices per lookup  |     AllGather     |      Hot embeddings     |
-| **Hybrid**            |   Varies by embedding    |       Mixed       |    Production RecSys    |
+| **Sharding strategy** |    **Lookup pattern**    |              **Communication**              |       **Best for**      |
+|:----------------------|:------------------------:|:-------------------------------------------:|:-----------------------:|
+| **Row-wise**          | Single device per lookup |           AllToAll (whole vectors)          | Uniform access patterns |
+| **Column-wise**       |  All devices per lookup  | AllToAll (DP); AllGather (replicated batch) |      Hot embeddings     |
+| **Hybrid**            |   Varies by embedding    |                    Mixed                    |    Production RecSys    |
 
-: **Embedding Sharding Strategies**: Comparison of row-wise, column-wise, and hybrid embedding placement strategies, balancing lookup locality against network communication collectives and memory load balancing. {#tbl-embedding-sharding}
+: **Embedding Sharding Strategies**: Comparison of row-wise, column-wise, and hybrid embedding placement strategies, balancing lookup locality against network communication collectives and memory load balancing. Under data-parallel (DP) training where each rank processes a distinct local minibatch, both row-wise and column-wise layouts route personalized outputs via AllToAll; AllGather applies only when every rank consumes the same replicated batch. {#tbl-embedding-sharding}
 
-The trade-off is locality against load balance. Row-wise sharding keeps each embedding vector whole on one device, while column-wise sharding spreads its dimensions across devices. Both require returning the pieces each consuming computation needs, but placement alone does not prescribe a collective; the runtime can use remote procedure calls to the shards or collectives according to where inputs and outputs reside. A row-wise layout commonly realizes its lookups as an AllToAll of whole vectors, and a column-wise layout as an AllGather of slices of each vector (@fig-embedding-sharding). Hybrid placement can replicate or column-partition hot embeddings while row-sharding the cold tail, trading additional storage and communication against concentrated lookup load.
+The trade-off is lookup fan-out against hot-row load balance. Row-wise sharding keeps each embedding vector whole on one device, minimizing per-lookup fan-out but concentrating traffic on whichever shard owns popular rows. Column-wise sharding splits every vector's dimensions across all devices so every shard absorbs an equal slice of hot-row lookups, at the cost of higher fan-out because every lookup touches all shards. Which collective delivers those results depends on batch ownership, not placement alone. In data-parallel DLRM training (where each worker processes a distinct local minibatch, as in TorchRec), each shard looks up its entries for every worker's minibatch and must return each worker's data only to that worker: a row-wise layout realizes this as an AllToAll of whole vectors, and a column-wise layout likewise uses an AllToAll of dimension slices, with each rank concatenating its received slices along the embedding dimension (@fig-embedding-sharding). An AllGather (whose contract in @sec-collective-communication-six-core-primitives-8a66 delivers the identical concatenated tensor to every rank) applies to column-wise sharding only when every rank consumes the same replicated batch (as in tensor-parallel execution), because running AllGather over distinct data-parallel minibatches would redundantly broadcast every worker's embeddings to all $\DeviceCount$ ranks. Hybrid placement replicates or column-partitions hot embeddings while row-sharding the cold tail, trading additional storage and communication against concentrated lookup load.
 
-::: {#fig-embedding-sharding fig-env="figure" fig-pos="H" fig-cap="**Embedding Sharding Strategies**: Row-wise sharding places complete embedding vectors on specific servers based on entity ID, so lookups return whole vectors through an AllToAll exchange. Column-wise sharding splits each vector across all servers, allowing parallel local lookups followed by an AllGather, which is efficient for popular \"hot\" embeddings. Hybrid sharding combines these approaches, using replication or column sharding for hot items and row sharding for the \"cold\" long tail to balance load and memory." fig-alt="Three panels, each drawing an embedding table as a grid of rows (one row per ID, numbered 0 to 7 at the left) and columns (dimensions). Panel a, row-wise: server 1 holds whole rows 0 to 3 and server 2 holds whole rows 4 to 7, labeled IDs split, AllToAll, whole vectors. Panel b, column-wise: server 1 and server 2 each hold a tall block of columns spanning all rows 0 to 7, labeled dimensions split, AllGather, slices of each vector. Panel c, hybrid: both servers hold the same shaded hot rows 0 and 1, while server 1 holds cold rows 2 to 4 and server 2 holds cold rows 5 to 7, labeled hot rows replicated, AllToAll, cold tail only."}
+::: {#fig-embedding-sharding fig-env="figure" fig-pos="H" fig-cap="**Embedding Sharding Strategies**: Row-wise sharding places complete embedding vectors on specific servers based on entity ID, so data-parallel lookups return whole vectors through an AllToAll exchange. Column-wise sharding splits each vector across all servers, allowing parallel local lookups across all shards; under data-parallel training with distinct per-rank minibatches, an AllToAll delivers each rank's column slices for concatenation along the embedding dimension (whereas AllGather applies only when every rank consumes a replicated batch, as in tensor parallelism). Hybrid sharding combines these approaches, using replication or column sharding for hot items and row sharding for the \"cold\" long tail to balance load and memory." fig-alt="Three panels, each drawing an embedding table as a grid of rows (one row per ID, numbered 0 to 7 at the left) and columns (dimensions). Panel a, row-wise: server 1 holds whole rows 0 to 3 and server 2 holds whole rows 4 to 7, labeled IDs split, AllToAll, whole vectors. Panel b, column-wise: server 1 and server 2 each hold a tall block of columns spanning all rows 0 to 7, labeled dimensions split, AllToAll (DP), concatenated slices (AllGather if batch replicated). Panel c, hybrid: both servers hold the same shaded hot rows 0 and 1, while server 1 holds cold rows 2 to 4 and server 2 holds cold rows 5 to 7, labeled hot rows replicated, AllToAll, cold tail only."}
 
 ![](images/svg/embedding-sharding.svg){width="100%"}
 
@@ -6248,6 +6272,7 @@ class TensorParallel3DTraffic:
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     tp_str = fmt_count(tp, commas=False, label="GPU")
+    tp_value_str = fmt(tp, precision=0, commas=False)
     pp_value_str = fmt(pp, precision=0, commas=False)
     dp_value_str = fmt(dp, precision=0, commas=False)
     microbatch_str = fmt_int(microbatch)
@@ -6293,7 +6318,7 @@ class DistTrainNvlinkHybridRecap:
     hbm_h100_gb_str = fmt_memory_capacity(Hardware.Cloud.H100.memory.capacity, unit=GiB, precision=0, commas=False)
 ```
 
-To trace how those three communication groups interact inside a single iteration, a `{python} FrontierTrainingContext.frontier_params_b_str`-parameter model trained with 3D parallelism\index{3D parallelism!training loop} (@fig-3d-parallelism-cube) can be followed on a fleet configured with TP of `{python} TensorParallel3DTraffic.tp_str`, PP of `{python} TensorParallel3DTraffic.pp_value_str`, and DP of `{python} TensorParallel3DTraffic.dp_value_str`. This configuration uses `{python} TensorParallel3DTraffic.total_gpus_str` (`{python} TensorParallel3DTraffic.tp_str` $\times$ `{python} TensorParallel3DTraffic.pp_value_str` $\times$ `{python} TensorParallel3DTraffic.dp_value_str`) organized into a hierarchy of bandwidth domains. That allocation is `{python} TensorParallel3DTraffic.fleet_ratio_mult_str` the `{python} DenseLLMReferenceFacts.cluster_gpus_str`-GPU reference cluster, so every level of the hierarchy is exercised even though parameter count alone would not require all three dimensions. @Sec-distributed-training-systems-systems-hybrid-parallelism-configuration-design justifies its pipeline depth.
+To trace how those three communication groups interact inside a single iteration, a `{python} FrontierTrainingContext.frontier_params_b_str`-parameter model trained with 3D parallelism\index{3D parallelism!training loop} (@fig-3d-parallelism-cube) can be followed on a fleet configured with TP of `{python} TensorParallel3DTraffic.tp_value_str`, PP of `{python} TensorParallel3DTraffic.pp_value_str`, and DP of `{python} TensorParallel3DTraffic.dp_value_str`. This configuration uses `{python} TensorParallel3DTraffic.total_gpus_str` (`{python} TensorParallel3DTraffic.tp_value_str` $\times$ `{python} TensorParallel3DTraffic.pp_value_str` $\times$ `{python} TensorParallel3DTraffic.dp_value_str`) organized into a hierarchy of bandwidth domains. That allocation is `{python} TensorParallel3DTraffic.fleet_ratio_mult_str` the `{python} DenseLLMReferenceFacts.cluster_gpus_str`-GPU reference cluster, so every level of the hierarchy is exercised even though parameter count alone would not require all three dimensions. @Sec-distributed-training-systems-systems-hybrid-parallelism-configuration-design justifies its pipeline depth.
 
 The training step begins at the data-parallel level. Each of the `{python} TensorParallel3DTraffic.dp_value_str` model replicas receives a distinct slice of the global batch. Within each replica, the model is split across `{python} TensorParallel3DTraffic.pp_value_str` pipeline stages (nodes), with microbatches flowing sequentially from the embedding layer on Node 0 to the loss calculation on Node 15. At the finest granularity, within each node, the `{python} TensorParallel3DTraffic.tp_str` fuse into a single "super-accelerator" via TP. The transformer matrix multiplications are split across these devices; column- and row-parallel pairs retain local intermediate shards and exchange partial results at the reduction points already derived. Each microbatch in this layout contains `{python} TensorParallel3DTraffic.microbatch_str` sequences of `{python} TensorParallel3DTraffic.seq_len_str` tokens. At a hidden dimension of `{python} TensorParallelLayerTraffic.hidden_dim_str` and `{python} TensorParallel3DTraffic.dtype_bytes_str` bytes per element, the activation payload is roughly `{python} TensorParallel3DTraffic.activation_payload_mb_str`. Each tensor-parallel rank sends about `{python} TensorParallel3DTraffic.per_stage_forward_gb_str` per pipeline stage per microbatch in the forward pass, or `{python} TensorParallel3DTraffic.per_stage_forward_backward_gb_str` including the backward pass. Summing one such sender per stage over the `{python} TensorParallel3DTraffic.layers_str` layers gives about `{python} TensorParallel3DTraffic.full_forward_gb_str` per microbatch in the forward pass. These exchanges have the highest communication intensity in the system, but their exposed latency can remain small relative to compute because the chips communicate over `{python} DistTrainNvlinkIntro.nvlink_a100_gb_per_s_str`--`{python} DistTrainNvlinkIntro.nvlink_h100_gb_per_s_str` of local bandwidth per direction.
 
@@ -6506,7 +6531,7 @@ class AutoParallelism:
     check(res.top_candidates[1]['mfu'] > max((c['mfu'] for c in res.top_candidates[2:]), default=-1), "Prose: unique runner-up")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    opt_tp_str = fmt_count(best_tp, commas=False, label="GPU")
+    opt_tp_value_str = fmt(best_tp, precision=0, commas=False)
     opt_pp_value_str = fmt(best_pp, precision=0, commas=False)
     opt_dp_value_str = fmt(best_dp, precision=0, commas=False)
     batch_str = fmt_count(global_batch, label='sequence', commas=True)
@@ -6525,9 +6550,9 @@ class AutoParallelism:
 
 **Scenario**: An engineering team schedules a `{python} AutoParallelism.params_b_str`-parameter model across `{python} AutoParallelism.gpu_count_str` H100 GPUs (`{python} AutoParallelism.hbm_gb_str` HBM each), `{python} AutoParallelism.scale_ratio_mult_str` the `{python} DistTrainReliabilityFacts.reliability_gpu_count_str`-GPU reference cluster so that the pipeline and data-parallel degrees both have room to vary. For a global batch of `{python} AutoParallelism.batch_str`, the team considers pipelines of up to `{python} AutoParallelism.pp_limit_str` stages.
 
-**Diagnosis**: The search screens persistent training state against its memory budget, then checks total modeled memory against each GPU’s physical HBM capacity, about `{python} AutoParallelism.physical_hbm_str` in decimal units. Communication and pipeline idle time enter the predicted step duration. The search evaluates TP $\times$ PP $\times$ DP factorizations and selects TP=`{python} AutoParallelism.opt_tp_str`, PP=`{python} AutoParallelism.opt_pp_value_str`, and DP=`{python} AutoParallelism.opt_dp_value_str` as the best predicted MFU among configurations feasible under its assumptions. That result is a candidate for measurement, not proof of the best attainable runtime.
+**Diagnosis**: The search screens persistent training state against its memory budget, then checks total modeled memory against each GPU’s physical HBM capacity, about `{python} AutoParallelism.physical_hbm_str` in decimal units. Communication and pipeline idle time enter the predicted step duration. The search evaluates TP $\times$ PP $\times$ DP factorizations and selects TP=`{python} AutoParallelism.opt_tp_value_str`, PP=`{python} AutoParallelism.opt_pp_value_str`, and DP=`{python} AutoParallelism.opt_dp_value_str` as the best predicted MFU among configurations feasible under its assumptions. That result is a candidate for measurement, not proof of the best attainable runtime.
 
-**Systems lesson**: This search favors TP=`{python} AutoParallelism.opt_tp_str` within the reference topology's fast domain and PP=`{python} AutoParallelism.opt_pp_value_str`, with `{python} AutoParallelism.opt_mfu_pct_str` projected MFU. The next best feasible layout uses `{python} AutoParallelism.next_pp_str` pipeline stages and reaches a projected `{python} AutoParallelism.next_mfu_pct_str` MFU. Both layouts fit in memory, so the choice depends on the predicted step time. A different topology, microbatch schedule, or kernel efficiency can change the preferred factorization.
+**Systems lesson**: This search favors TP=`{python} AutoParallelism.opt_tp_value_str` within the reference topology's fast domain and PP=`{python} AutoParallelism.opt_pp_value_str`, with `{python} AutoParallelism.opt_mfu_pct_str` projected MFU. The next best feasible layout uses `{python} AutoParallelism.next_pp_str` pipeline stages and reaches a projected `{python} AutoParallelism.next_mfu_pct_str` MFU. Both layouts fit in memory, so the choice depends on the predicted step time. A different topology, microbatch schedule, or kernel efficiency can change the preferred factorization.
 
 :::
 
@@ -6910,7 +6935,7 @@ class RLHFBudget:
     kv_total_gb_str = fmt_memory(kv_total, unit=GB, precision=1, commas=False)
     kv_per_gpu_gb_str = fmt_memory(kv_per_gpu, unit=GB, precision=1, commas=False)
     remaining_kv_gb_str = fmt_memory(remaining_after_kv, unit=GB, precision=1, commas=False)
-    tp_str = fmt_count(tp, commas=False, label="GPU")
+    tp_value_str = fmt(tp, precision=0, commas=False)
     pp_value_str = fmt(pp, precision=0, commas=False)
     policy_b_str = fmt_params(policy_params, scale="B", precision=0, commas=False)
     reward_b_str = fmt_params(reward_b * Bparam, scale="B", precision=0, commas=False)
@@ -6929,11 +6954,11 @@ To make the PPO-versus-DPO trade-off concrete before returning to GRPO in @sec-d
 
 ::: {#nbk-distributed-training-rlhf-infrastructure-budget-ppo-vs-dpo .callout-notebook title="RLHF infrastructure budget: PPO vs. DPO"}
 
-**Problem**: This alignment setup co-locates a `{python} RLHFBudget.policy_b_str` policy model with a `{python} RLHFBudget.policy_b_str` reference model and, for PPO, uses pools outside the `{python} RLHFBudget.policy_pool_gpus_str`-GPU policy/reference allocation for a `{python} RLHFBudget.reward_b_str` reward model and a `{python} RLHFBudget.value_b_str` value model. Under 3D parallelism (TP=`{python} RLHFBudget.tp_str`, PP=`{python} RLHFBudget.pp_value_str`, DP=`{python} RLHFBudget.dp_value_str`), how much memory resides on each policy GPU, and which separate model pools and generation-phase memory requirements does DPO remove?
+**Problem**: This alignment setup co-locates a `{python} RLHFBudget.policy_b_str` policy model with a `{python} RLHFBudget.policy_b_str` reference model and, for PPO, uses pools outside the `{python} RLHFBudget.policy_pool_gpus_str`-GPU policy/reference allocation for a `{python} RLHFBudget.reward_b_str` reward model and a `{python} RLHFBudget.value_b_str` value model. Under 3D parallelism (TP=`{python} RLHFBudget.tp_value_str`, PP=`{python} RLHFBudget.pp_value_str`, DP=`{python} RLHFBudget.dp_value_str`), how much memory resides on each policy GPU, and which separate model pools and generation-phase memory requirements does DPO remove?
 
-**PPO memory budget** (per-GPU, with TP=`{python} RLHFBudget.tp_str`, PP=`{python} RLHFBudget.pp_value_str`, DP=`{python} RLHFBudget.dp_value_str` for policy)
+**PPO memory budget** (per-GPU, with TP=`{python} RLHFBudget.tp_value_str`, PP=`{python} RLHFBudget.pp_value_str`, DP=`{python} RLHFBudget.dp_value_str` for policy)
 
-The policy model under 3D parallelism with TP=`{python} RLHFBudget.tp_str` and PP=`{python} RLHFBudget.pp_value_str` distributes one replica's `{python} RLHFBudget.policy_mem_gb_str` training state across `{python} RLHFBudget.n_gpus_str`, yielding `{python} RLHFBudget.policy_per_gpu_gb_str` per GPU. The reference model, requiring only `{python} RLHFBudget.ref_mem_gb_str` for inference, is co-located with the policy GPUs at an additional `{python} RLHFBudget.ref_per_gpu_gb_str` per GPU (`{python} RLHFBudget.ref_mem_gb_str` / `{python} RLHFBudget.n_gpus_str`). It could instead be sharded across an additional `{python} RLHFBudget.ref_pool_gpus_num_str`-GPU pool outside the policy allocation at `{python} RLHFBudget.ref_per_gpu_sep_gb_str` each. The `{python} RLHFBudget.reward_b_str` reward model adds `{python} RLHFBudget.reward_mem_gb_str` shared across its pool. The `{python} RLHFBudget.value_b_str` value model in training mode adds approximately `{python} RLHFBudget.value_mem_gb_str` (`{python} RLHFBudget.value_b_str` $\times$ `{python} RLHFBudget.bytes_train_value_str` bytes/param) across its pool.
+The policy model under 3D parallelism with TP=`{python} RLHFBudget.tp_value_str` and PP=`{python} RLHFBudget.pp_value_str` distributes one replica's `{python} RLHFBudget.policy_mem_gb_str` training state across `{python} RLHFBudget.n_gpus_str`, yielding `{python} RLHFBudget.policy_per_gpu_gb_str` per GPU. The reference model, requiring only `{python} RLHFBudget.ref_mem_gb_str` for inference, is co-located with the policy GPUs at an additional `{python} RLHFBudget.ref_per_gpu_gb_str` per GPU (`{python} RLHFBudget.ref_mem_gb_str` / `{python} RLHFBudget.n_gpus_str`). It could instead be sharded across an additional `{python} RLHFBudget.ref_pool_gpus_num_str`-GPU pool outside the policy allocation at `{python} RLHFBudget.ref_per_gpu_sep_gb_str` each. The `{python} RLHFBudget.reward_b_str` reward model adds `{python} RLHFBudget.reward_mem_gb_str` shared across its pool. The `{python} RLHFBudget.value_b_str` value model in training mode adds approximately `{python} RLHFBudget.value_mem_gb_str` (`{python} RLHFBudget.value_b_str` $\times$ `{python} RLHFBudget.bytes_train_value_str` bytes/param) across its pool.
 
 Total static memory (one co-located policy + reference replica on `{python} RLHFBudget.n_gpus_str`): `{python} RLHFBudget.policy_per_gpu_gb_str` + `{python} RLHFBudget.ref_per_gpu_gb_str` $\approx$ `{python} RLHFBudget.static_per_gpu_gb_str` per GPU, leaving $\sim$ `{python} RLHFBudget.remaining_gb_str` for activations and KV cache. With generation-phase KV caches for a rollout batch containing `{python} RLHFBudget.rollout_seq_str` and `{python} RLHFBudget.rollout_tokens_str` inside one $\TensorParallelDegree \times \PipelineParallelDegree$ policy replica, each policy GPU must reserve an additional `{python} RLHFBudget.kv_total_gb_str`/`{python} RLHFBudget.n_gpus_str` $\approx$ `{python} RLHFBudget.kv_per_gpu_gb_str` for its KV cache shard. The remaining $\sim$ `{python} RLHFBudget.remaining_kv_gb_str` is generation-phase headroom. Once rollout KV state is released, the update phase recovers the `{python} RLHFBudget.remaining_gb_str` headroom before allocating training activations and other runtime buffers. The phase peaks must be evaluated separately.
 

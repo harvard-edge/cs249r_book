@@ -1,32 +1,34 @@
 name: '🧮 MLSYSIM · 🔨 Build PDFs'
 
 # =============================================================================
-# MLSYSIM — Build Research Paper + Tutorial Slide PDFs
+# MLSYSIM — Build Paper & Tutorial Slide PDFs
 # =============================================================================
 #
-# Builds two artifacts that get injected into the docs site at deploy time:
-#   - MLSYSIM-Paper  : the research paper PDF (mlsysim/paper/paper.pdf)
-#   - MLSYSIM-Slides : ISCA tutorial slide PDFs (tutorial_module1.pdf - _module4.pdf)
-#
-# Neither PDF is committed to the repo; both are downloaded from artifacts
-# and copied into the Quarto site root during the publish/preview workflows.
+# Compiles the MLSYSIM research paper PDF (mlsysim/paper/paper.pdf) and ISCA
+# tutorial slide decks (tutorial_module1-4.pdf) and uploads them as workflow
+# artifacts. Neither PDF is committed to Git; deploy workflows inject them.
 #
 # Flow:
-#   1. BUILD_PAPER   — Install LaTeX deps + build paper PDF, upload artifact
-#   2. BUILD_SLIDES  — Install xelatex + fonts, build tutorial decks, upload
-#   3. SUMMARY       — Build status report
+#   1. BUILD_PAPER  — Install TeX Live + build paper.pdf, upload MLSYSIM-Paper artifact
+#   2. BUILD_SLIDES — Install pdflatex/Inkscape/Poppler + build tutorial decks, upload MLSYSIM-Slides (parallel)
+#   3. SUMMARY      — Report both PDF artifact build statuses
 #
 # Triggers:
-#   - workflow_dispatch: manual
-#   - workflow_call: called by preview and publish workflows
+#   - workflow_call: called by preview, publish, and update-pdfs workflows (input: ref; outputs: pdf_built, slides_built)
+#   - workflow_dispatch: manual trigger
 #
-# Deploys to: N/A (artifacts only)
+# Writes to:
+#   - Artifacts: MLSYSIM-Paper and MLSYSIM-Slides (90-day retention)
+#
+# Requires:
+#   - Secrets: GITHUB_TOKEN only (fork-PR safe)
+#   - Vars: none
+#   - Container: ubuntu-latest (with TeX Live, Inkscape, and Poppler)
 #
 # Related:
 #   - mlsysim-preview-dev.yml  — Downloads artifacts for dev deploy
 #   - mlsysim-publish-live.yml — Downloads artifacts for live deploy
-#   - mlsysim-update-pdfs.yml  — Rebuilds + deploys PDFs without site
-#
+#   - mlsysim-update-pdfs.yml  — Rebuilds and deploys PDFs without full site rebuild
 # =============================================================================
 
 concurrency:
@@ -54,13 +56,16 @@ permissions:
   contents: read
 
 jobs:
+  # ===========================================================================
+  # Stage 1: BUILD_PAPER — Compile research paper PDF and upload MLSYSIM-Paper
+  # ===========================================================================
   build-paper:
     name: '📄 Build Research Paper PDF'
     runs-on: ubuntu-latest
     # 10 min was too tight: apt-install of texlive-latex-extra +
     # texlive-science + friends regularly takes 9–10 min on ubuntu-latest,
     # leaving the actual `make` step no headroom. 2026-05-13 mlsysim-publish
-    # run 25815971246 cancelled here exactly at the 10-min boundary while
+    # run 25815971246 canceled here exactly at the 10-min boundary while
     # apt was still installing. 30 min mirrors the headroom logic used on
     # build-slides below (40 min for the larger texlive-fonts-extra stack).
     timeout-minutes: 40  # longest successful run 19.8 min over 61 runs (measured 2026-12-05)
@@ -102,8 +107,11 @@ jobs:
         with:
           name: MLSYSIM-Paper
           path: mlsysim/paper/paper.pdf
-          retention-days: 90
+          retention-days: 30
 
+  # ===========================================================================
+  # Stage 2: BUILD_SLIDES — Compile tutorial slide PDFs and upload MLSYSIM-Slides
+  # ===========================================================================
   build-slides:
     name: '📊 Build Tutorial Slide PDFs'
     runs-on: ubuntu-latest
@@ -175,8 +183,11 @@ jobs:
             mlsysim/tutorial/_build/tutorial_module2.pdf
             mlsysim/tutorial/_build/tutorial_module3.pdf
             mlsysim/tutorial/_build/tutorial_module4.pdf
-          retention-days: 90
+          retention-days: 30
 
+  # ===========================================================================
+  # Stage 3: SUMMARY — Report paper and slide PDF build statuses
+  # ===========================================================================
   summary:
     name: '📊 Build Summary'
     runs-on: ubuntu-latest

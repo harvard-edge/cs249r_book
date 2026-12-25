@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {createStudyTools} from '../src_reader/study.js';
-import {version} from '../src_reader/version.js';
+import {createStudyTools} from '../src/reader/study.js';
+import {version} from '../src/reader/version.js';
 
 const production = 'https://mlsysbook.ai/vol2/shared/assets/scripts/socratiq/';
 const archive = 'https://mlsysbook.ai/socratiq/releases/' + version + '/study.js';

@@ -1,26 +1,33 @@
 name: '🌐 Landing Site · 🔢 Refresh Stats'
 
 # =============================================================================
-# Refresh the published stats without rebuilding the site
+# Landing Site — Daily Published Stats & Adopters Refresh
 # =============================================================================
 #
-# The landing page prints its figures at build time, so without this they only
-# move when somebody deploys. The page also fetches /stats.json on load and
-# replaces those figures, which means refreshing this one file is enough to put
-# current numbers in front of every visitor.
+# Refreshes gh-pages/stats.json and gh-pages/adopters.json daily without a
+# full Quarto site rebuild or Cloudflare purge. Deliberately avoids committing
+# back to dev so local checkouts do not fall behind automated bot commits.
 #
-# Rebuilding the whole site on a schedule would achieve the same thing at far
-# greater cost: a full Quarto render, a gh-pages replacement, and a zone-wide
-# Cloudflare purge, several times a day, to change six numbers.
+# Flow:
+#   1. REFRESH — Fetch GA4 readership (required), Buttondown, and GitHub stats
+#   2. PUBLISH — Push updated stats.json and adopters.json to gh-pages
 #
-# Writes ONLY gh-pages/stats.json and gh-pages/adopters.json. It deliberately does not commit to dev:
-# a scheduled bot commit on the working branch would leave every local
-# checkout behind on each run. The cache committed in dev stays the
-# build-time fallback and is refreshed whenever a human deploys.
+# Triggers:
+#   - schedule: daily at 05:17 UTC (cron '17 5 * * *')
+#   - workflow_dispatch: manual
 #
-# Secrets: GA4_SERVICE_ACCOUNT_JSON (readership), BUTTONDOWN_API_KEY
-#          (subscribers), GITHUB_TOKEN (stars and merged PRs, and the push).
-# GA4 is required for a live refresh. Other unavailable sources retain cache.
+# Writes to:
+#   - Artifact: site-shared-data (stats.json, adopters.json)
+#   - gh-pages branch: stats.json and adopters.json only
+#
+# Requires:
+#   - Secrets: BUTTONDOWN_API_KEY, GA4_SERVICE_ACCOUNT_JSON, GITHUB_TOKEN
+#   - Vars: PRODUCTION_DOMAIN, PYTHON_VERSION
+#   - Container: ubuntu-latest
+#
+# Related:
+#   - site/scripts/refresh_site_data.py — Gathers metrics and exports JSONs
+#   - site-publish-live.yml             — Full site rebuild and live deploy
 # =============================================================================
 
 on:
@@ -34,12 +41,15 @@ permissions:
 # Only one refresh at a time. The shared gh-pages-deploy lock is taken by the
 # publish job alone: gathering the numbers takes up to 18 minutes and needs no
 # lock, and GitHub keeps a single pending job per concurrency group, so holding
-# the lock that long risked cancelling a publish that was waiting for it.
+# the lock that long risked canceling a publish that was waiting for it.
 concurrency:
   group: site-refresh-stats
   cancel-in-progress: false
 
 jobs:
+  # ===========================================================================
+  # Stage 1: REFRESH — Compute fresh stats.json and adopters.json payloads
+  # ===========================================================================
   refresh:
     name: '🔢 Refresh stats.json'
     runs-on: ubuntu-latest
@@ -65,7 +75,7 @@ jobs:
           BUTTONDOWN_API_KEY: ${{ secrets.BUTTONDOWN_API_KEY }}
           GA4_SERVICE_ACCOUNT_JSON: ${{ secrets.GA4_SERVICE_ACCOUNT_JSON }}
           REQUIRE_GA4: '1'
-          PUBLISHED_STATS_URL: https://mlsysbook.ai/stats.json
+          PUBLISHED_STATS_URL: ${{ vars.PRODUCTION_DOMAIN || 'https://mlsysbook.ai' }}/stats.json
         run: python3 site/scripts/refresh_site_data.py
 
       - name: 📤 Hand the payloads to the publish job
@@ -78,6 +88,9 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
+  # ===========================================================================
+  # Stage 2: PUBLISH — Commit changed JSON payloads to gh-pages and verify age
+  # ===========================================================================
   publish:
     name: '🚀 Publish stats.json to gh-pages'
     needs: refresh

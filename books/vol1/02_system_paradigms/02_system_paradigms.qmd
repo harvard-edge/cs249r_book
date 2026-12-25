@@ -698,7 +698,7 @@ The light barrier, the power wall, and the memory wall together shape the range 
 ```
 :::
 
-While @fig-cloud-edge-TinyML-comparison traces the continuous progression from embedded sensors to data centers, @tbl-deployment-paradigms-overview quantifies conceptual operating envelopes across processing location, typical end-to-end response latency, power draw, and memory capacity. The cloud row describes facility power; the other rows describe local systems or devices. These envelopes compare deployment scales, and their latency and power columns reflect the light barrier and the power wall, while the memory column lists the capacity available at each tier.
+While @fig-cloud-edge-TinyML-comparison traces the continuous progression from embedded sensors to data centers, @tbl-deployment-paradigms-overview quantifies conceptual operating envelopes across processing location, typical end-to-end response latency, power draw, and memory capacity. The cloud row describes facility power; the other rows describe local systems or devices. These envelopes compare deployment scales, and their latency and power columns reflect the light barrier and the power wall, while the memory column lists the capacity available at each tier. Each tier's latency range reflects models sized for that tier rather than a fixed model running faster on weaker local silicon: eliminating network round trips removes transit delay, yet slower local processors can still require tens to hundreds of milliseconds on workloads matched to their memory envelope.
 
 ```{python}
 #| echo: false
@@ -727,8 +727,8 @@ class DeploymentOverviewTable:
     # No derived values: the outputs format registry ranges directly.
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    # No invariant to guard: the table displays registry ranges without arithmetic.
     check(mobile_tdp_max_w == 5, "system_paradigms_deployment_span.svg draws Mobile 5 W")
+    check(Platforms.Tiny.latency_range_ms == "10-200", "TinyML latency range must reflect microcontroller vision and audio workloads.")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     edge_typical_w_str = fmt_power(edge_typical_w * watt, unit=watt, precision=0)
@@ -1004,8 +1004,8 @@ Stepping down once more to microcontrollers puts power and kilobyte memory first
 # │
 # └─────────────────────────────────────────────────────────────────────────────
 import mlsysim
-from mlsysim.fmt import check, fmt_flops, fmt_flop_rate, fmt_memory, fmt_memory_capacity, fmt_percent, fmt_time
-from mlsysim.core.units import MB, MFLOPs, GFLOPs, millisecond, second
+from mlsysim.fmt import check, fmt, fmt_flops, fmt_flop_rate, fmt_memory, fmt_memory_capacity, fmt_percent, fmt_time
+from mlsysim.core.units import MB, MiB, MFLOPs, GFLOPs, byte, millisecond, second
 
 class DoorbellScorecard:
     """Flash and latency values behind the smart doorbell scorecard."""
@@ -1021,6 +1021,7 @@ class DoorbellScorecard:
     perf = mlsysim.Scenarios.SmartDoorbellFrame.result
     weight_bytes = strict_eval.feasibility.metrics["weight_size"]
     flash_capacity = strict_eval.feasibility.metrics["capacity"]
+    flash_decimal_m = flash_capacity.to(byte).magnitude / 1e6
     flash_util = (weight_bytes / flash_capacity).to("").magnitude
     latency = strict_eval.performance.metrics["latency"]
     latency_util = (latency / strict_sla).to("").magnitude
@@ -1033,6 +1034,8 @@ class DoorbellScorecard:
     check(1.8 <= latency_util <= 2.2, "Prose: about twice saturation")
     check(strict_scenario.workload == scenario.workload, "Prose: same doorbell model")
     check(weight_bytes == scenario.workload.size_in_bytes("fp16"), "Prose: two bytes per doorbell weight")
+    check(flash_capacity == 4 * MiB, "Prose: ESP32-S3 ships with 4 MB (4 MiB) flash.")
+    check(abs(flash_decimal_m - 4.194304) < 0.001, "Prose: 4 MiB equals 4.19 million bytes.")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     flash_rounded_str = fmt_percent(round(flash_util, 2), precision=0, style="prose")
@@ -1042,14 +1045,15 @@ class DoorbellScorecard:
     overhead_ms_str = fmt_time(round(perf.latency_overhead.to(millisecond).magnitude) * millisecond, millisecond, precision=0, commas=False)
     latency_ms_str = fmt_time(round(latency.to(millisecond).magnitude) * millisecond, millisecond, precision=0, commas=False)
     weight_mb_str = fmt_memory(weight_bytes, unit=MB, precision=1, commas=False)
-    flash_mb_str = fmt_memory_capacity(flash_capacity.to(MB), unit=MB, precision=1, commas=False)
+    flash_mb_str = fmt_memory_capacity(flash_capacity, unit=MiB, precision=0, commas=False)
+    flash_decimal_m_str = fmt(flash_decimal_m, precision=2, commas=False)
     flash_util_pct_str = fmt_percent(flash_util, precision=1, commas=False, style="prose")
     latency_util_pct_str = fmt_percent(round(latency_util, 2), precision=0, commas=False, style="prose", max_ratio=3)
     canonical_sla_ms_str = fmt_time(scenario.sla_latency, millisecond, precision=0, commas=False)
     strict_sla_ms_str = fmt_time(strict_sla, millisecond, precision=0, commas=False)
 ```
 
-Checking whether such a constrained workload can run at all requires testing the capacity precondition before evaluating the iron law's time terms. A smart doorbell, a TinyML scenario that recurs through later chapters alongside the five lighthouses, applies the always-on pattern to vision and illustrates this two-level screen, checking storage first and latency second. A visual wake-word model [@chowdhery2019vww], a small classifier that answers only whether a person is in view, runs on an ESP32-S3, an inexpensive microcontroller with megabytes of flash for weights and a few hundred kilobytes of on-chip SRAM for working data; @tbl-representative-systems later uses the same chip as its TinyML platform. At level 1, the `{python} DoorbellScorecard.weight_mb_str` of 16-bit weights occupy `{python} DoorbellScorecard.flash_util_pct_str` of the `{python} DoorbellScorecard.flash_mb_str` flash. Passing this storage check does not establish complete memory fit, because intermediate results and runtime state must also fit in SRAM, the two-tier split that @sec-ml-systems-tinyml-advantages-operational-tradeoffs-2d40 develops.
+Checking whether such a constrained workload can run at all requires testing the capacity precondition before evaluating the iron law's time terms. A smart doorbell, a TinyML scenario that recurs through later chapters alongside the five lighthouses, applies the always-on pattern to vision and illustrates this two-level screen, checking storage first and latency second. A visual wake-word model [@chowdhery2019vww], a small classifier that answers only whether a person is in view, runs on an ESP32-S3, an inexpensive microcontroller with megabytes of flash for weights and a few hundred kilobytes of on-chip SRAM for working data; @tbl-representative-systems later uses the same chip as its TinyML platform. At level 1, the `{python} DoorbellScorecard.weight_mb_str` of 16-bit weights occupy `{python} DoorbellScorecard.flash_util_pct_str` of the `{python} DoorbellScorecard.flash_mb_str` (`{python} DoorbellScorecard.flash_decimal_m_str` million bytes) flash. Passing this storage check does not establish complete memory fit, because intermediate results and runtime state must also fit in SRAM, the two-tier split that @sec-ml-systems-tinyml-advantages-operational-tradeoffs-2d40 develops.
 
 Level 2 of the doorbell screen applies the iron law. The model needs `{python} DoorbellScorecard.flops_str` per frame, and the modeled microcontroller sustains about `{python} DoorbellScorecard.rate_str` in FP32, so compute takes `{python} DoorbellScorecard.compute_ms_str`; about `{python} DoorbellScorecard.overhead_ms_str` of fixed overhead brings the total to `{python} DoorbellScorecard.latency_ms_str`. That estimate clears the scenario's canonical `{python} DoorbellScorecard.canonical_sla_ms_str` latency budget; sensor acquisition and any data movement omitted by the estimate must still be checked. A more responsive chime with a `{python} DoorbellScorecard.strict_sla_ms_str` budget changes the verdict without changing the model, and @fig-doorbell-scorecard plots that tightened case. In the plot, flash stays far below the saturation line while latency reaches `{python} DoorbellScorecard.latency_util_pct_str` of its budget. Flash storage was not the limiting constraint; latency is, and on-chip SRAM still has to be checked separately.
 
@@ -1509,6 +1513,7 @@ class HardwareSpectrumSetup:
     check(round(cloud_peak_flops.to(EFLOP / second).magnitude, 1) == 1.1, f"TPU v4 pod peak FLOP/s mismatch: {cloud_peak_flops}")
     check(round(ReferenceStats.EdgeDeviceSpectrum.MicrocontrollerBoardCost.to(USD).magnitude) == 10, "Prose: 10 dollar board")
     check(Hardware.Tiny.ESP32_S3.memory.sram_capacity == 512 * KiB, "Prose: ESP32-S3 SRAM 512 KB")
+    check(Hardware.Tiny.ESP32_S3.memory.flash_capacity == 4 * MiB, "Table: ESP32-S3 flash 4 MB (4 MiB)")
     check(Hardware.Tiny.ESP32_S3.compute.clock_rate.to("MHz").magnitude == 240, "Prose: 240 MHz chip")
     check(
         Systems.Pods.TPUv4_4096.chips * Hardware.Cloud.TPUv4.compute.peak_flops == cloud_peak_flops, "Prose: chip count times rate equals pod total"
@@ -1536,7 +1541,7 @@ class HardwareSpectrumSetup:
     edge_price_max_usd_str = fmt_usd(Hardware.Workstation.DGX_Spark.unit_cost_max.to(USD).magnitude, precision=0)
     tiny_ram_kb_str = fmt_memory_capacity(Platforms.Tiny.ram, unit=KiB, precision=0, commas=False)
     mem_span_millions_str = fmt_int(mem_span / 1e6)
-    tiny_flash_mb_str = fmt_memory_capacity(Hardware.Tiny.ESP32_S3.memory.flash_capacity.to(MB), unit=MB, precision=1, commas=False)
+    tiny_flash_mb_str = fmt_memory_capacity(Hardware.Tiny.ESP32_S3.memory.flash_capacity, unit=MiB, precision=0, commas=False)
     tiny_pwr_min_w_str = fmt_power(Hardware.Tiny.ESP32_S3.tdp_min, unit=watt, precision=2, commas=False)
     tiny_pwr_max_w_str = fmt_power(Hardware.Tiny.ESP32_S3.tdp_max, unit=watt, precision=1, commas=False)
     tiny_price_usd_str = fmt_usd(
@@ -1742,7 +1747,7 @@ That split between throughput-optimized clusters and latency-optimized local dev
 
 The tier compute and tier memory bandwidth columns describe a single device instead. Each of their cells gives a tier threshold, the peak rate that characterizes one device of that tier, and each compute threshold is quoted at the numerical precision that tier's chips target. Because those precisions differ, the compute column does not rank the tiers. The cloud entry counts 16-bit operations on one data-center accelerator, whereas the edge entry spans embedded modules rated at 8-bit integer or 16-bit precision up to a 4-bit workstation chip, whose lower-precision sparse operations execute much faster. Compared on dense 16-bit operations, one TPU v4 chip delivers `{python} DeploymentThresholdsTable.cloud_edge_flops_mult_str` the dense 16-bit throughput and `{python} DeploymentThresholdsTable.cloud_edge_bw_mult_str` the memory bandwidth of the DGX Spark. The marking on each cell says which kind of threshold it is: a floor (>), a ceiling (<), an approximate value (~), or a range across representative devices.
 
-Compared as complete systems rather than as equivalent individual chips, the four platforms span enormous ranges. Memory drops from `{python} HardwareSpectrumSetup.cloud_mem_tb_str` (cloud) to `{python} HardwareSpectrumSetup.tiny_ram_kb_str` (TinyML), a `{python} HardwareSpectrumSetup.mem_span_millions_str` million-fold reduction. Power runs from about `{python} DeploymentPower.cloud_pwr_mw_str` for the cloud pod to the TinyML tier's average-power target of `{python} DeploymentThresholdsTable.tiny_thresh_mw_str`. Hardware cost spans six orders of magnitude, from multimillion-dollar clusters to `{python} HardwareSpectrumSetup.tiny_price_usd_str` microcontrollers.[^fn-cost-spectrum-ml] Together with facility overheads such as power usage effectiveness (PUE),[^fn-pue-facility-efficiency] these spreads decide which paradigm can serve a workload economically, and they explain why model compression becomes essential as the budget tightens.
+Compared as complete systems rather than as equivalent individual chips, the four platforms span enormous ranges. Memory drops from `{python} HardwareSpectrumSetup.cloud_mem_tb_str` (cloud) to `{python} HardwareSpectrumSetup.tiny_ram_kb_str` (TinyML), a `{python} HardwareSpectrumSetup.mem_span_millions_str` million-fold reduction on the binary (base-1,024) memory scale. Power runs from about `{python} DeploymentPower.cloud_pwr_mw_str` for the cloud pod to the TinyML tier's average-power target of `{python} DeploymentThresholdsTable.tiny_thresh_mw_str`. Hardware cost spans six orders of magnitude, from multimillion-dollar clusters to `{python} HardwareSpectrumSetup.tiny_price_usd_str` microcontrollers.[^fn-cost-spectrum-ml] Together with facility overheads such as power usage effectiveness (PUE),[^fn-pue-facility-efficiency] these spreads decide which paradigm can serve a workload economically, and they explain why model compression becomes essential as the budget tightens.
 
 [^fn-cost-spectrum-ml]: [offset=45mm] **ML hardware cost spectrum**\index{Hardware cost!deployment spectrum}: The million-fold cost range makes deployment paradigm selection an economics decision as well as a physics decision. The same accuracy target may be achievable on a low-cost microcontroller only after substantial model reduction, or on an expensive data-center accelerator with a much larger resource budget, and the two designs carry different latency, power, and operational cost profiles.
 

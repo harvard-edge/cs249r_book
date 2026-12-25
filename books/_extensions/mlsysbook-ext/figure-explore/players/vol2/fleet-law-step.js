@@ -14,6 +14,9 @@
     if (!W || !H) throw new Error('Original Fleet Law SVG viewBox required');
 
     root.classList.add('mlsys-original-v2-fleet-law-step');
+    if (!svg.getAttribute('font-family')) {
+      svg.setAttribute('font-family', 'Helvetica Neue, Helvetica, Arial, sans-serif');
+    }
     svg.setAttribute('role', 'img');
     svg.setAttribute(
       'aria-label',
@@ -46,80 +49,86 @@
     const badgeLayer = mk('g', { class: 'v2-fl-badges' });
     overlay.append(focusGuard, highlightLayer, cursorLayer, badgeLayer);
 
-    // Exact fleet-law-step.svg coordinates (inside translate(0,8)):
-    // Row A (N devices): Compute (150,40,330,24), Overlap (410,32,70,72), Comm (410,72,160,24), Sync (570,72,80,24), Step 150..650 (500 units).
-    // Row B (2N devices): Compute (150,195,165,24), Overlap (270,187,45,72), Comm (270,227,200,24), Sync (470,227,90,24), Ideal x=400 (250), Beyond ideal (400,187,160,72), Step 150..560 (410 units).
+    // Declared Vol II C³ architecture palette (volumes/vol2/palette.md):
+    // C1 compute: #1F407A / #EAF1F8 / #14294E; C2 comm: #D97706 / #FEF3C7 / #B45309;
+    // C3 sync: #7C3AED / #F3E8FF / #6D28D9; fault/excess: #DC2626 / #FEE2E2 / #B91C1C.
     const STATES = [
       {
         cursorX: 480,
         row: 'A',
-        boxes: [{ x: 150, y: 40, w: 330, h: 24, stroke: '#1d4ed8', fill: 'rgba(37, 99, 235, 0.14)' }],
-        badge: { x: 315, y: 18, text: 'N devices · Compute = 330 units', stroke: '#1d4ed8', bg: '#eff6ff', fg: '#1e3a8a' },
+        boxes: [{ x: 150, y: 40, w: 330, h: 24, rx: 2, stroke: '#1F407A', fill: 'rgba(31, 64, 122, 0.14)' }],
+        badge: { x: 315, y: 18, text: 'N devices · Compute = 330 units', stroke: '#1F407A', bg: '#EAF1F8', fg: '#14294E' },
         focus: 'M42,16h596v130h-596z',
         etaN: '66.0%',
         eta2N: '—',
+        stripStep: 'T_compute(N) = 330',
         eq: 'T_compute / N = 330 units (upper lane)'
       },
       {
         cursorX: 570,
         row: 'A',
         boxes: [
-          { x: 410, y: 32, w: 70, h: 72, stroke: '#475569', fill: 'rgba(100, 116, 139, 0.16)' },
-          { x: 410, y: 72, w: 160, h: 24, stroke: '#b45309', fill: 'rgba(217, 119, 6, 0.14)' }
+          { x: 410, y: 32, w: 70, h: 72, rx: 4, stroke: '#475569', fill: 'rgba(100, 116, 139, 0.16)' },
+          { x: 410, y: 72, w: 160, h: 24, rx: 2, stroke: '#D97706', fill: 'rgba(217, 119, 6, 0.14)' }
         ],
-        badge: { x: 480, y: 18, text: 'Overlap hides 70 of 160 comm units (90 exposed)', stroke: '#b45309', bg: '#fffbeb', fg: '#78350f' },
+        badge: { x: 480, y: 18, text: 'Overlap hides 70 of 160 comm units (90 exposed)', stroke: '#D97706', bg: '#FEF3C7', fg: '#B45309' },
         focus: 'M135,16h510v130h-510z',
         etaN: '66.0%',
         eta2N: '—',
+        stripStep: 'Exposed comm = 90',
         eq: 'T_comm(N) − T_overlap(N) = 160 − 70 = 90 exposed transfer units'
       },
       {
         cursorX: 650,
         row: 'A',
         boxes: [
-          { x: 150, y: 32, w: 500, h: 72, stroke: '#007A87', fill: 'rgba(0, 122, 135, 0.08)' },
-          { x: 570, y: 72, w: 80, h: 24, stroke: '#6d28d9', fill: 'rgba(109, 40, 217, 0.15)' }
+          { x: 150, y: 32, w: 500, h: 72, rx: 4, stroke: '#1F407A', fill: 'rgba(31, 64, 122, 0.08)' },
+          { x: 570, y: 72, w: 80, h: 24, rx: 2, stroke: '#7C3AED', fill: 'rgba(124, 58, 237, 0.15)' }
         ],
-        badge: { x: 455, y: 18, text: 'T_step(N) = 500 units · η_fleet = 330 / 500 = 66.0%', stroke: '#007A87', bg: '#e6f6f8', fg: '#005b66' },
+        badge: { x: 455, y: 18, text: 'T_step(N) = 500 units · η_fleet = 330 / 500 = 66.0%', stroke: '#7C3AED', bg: '#F3E8FF', fg: '#6D28D9' },
         focus: 'M42,16h616v136h-616z',
         etaN: '66.0%',
         eta2N: '—',
+        stripStep: 'T_step(N) = 500',
         eq: 'T_step(N) = 330 + 160 + 80 − 70 = 500 units · η_fleet(N) = 66.0%'
       },
       {
         cursorX: 315,
         row: 'B',
-        boxes: [{ x: 150, y: 195, w: 165, h: 24, stroke: '#1d4ed8', fill: 'rgba(37, 99, 235, 0.16)' }],
-        badge: { x: 355, y: 334, text: '2N devices · Compute halves to 165 · ideal step = 250', stroke: '#1d4ed8', bg: '#eff6ff', fg: '#1e3a8a' },
+        boxes: [{ x: 150, y: 195, w: 165, h: 24, rx: 2, stroke: '#1F407A', fill: 'rgba(31, 64, 122, 0.16)' }],
+        badge: { x: 355, y: 334, text: '2N devices · Compute halves to 165 · ideal step = 250', stroke: '#1F407A', bg: '#EAF1F8', fg: '#14294E' },
         focus: 'M42,158h530v184h-530z',
         etaN: '66.0%',
         eta2N: '40.2% (pending comm/sync)',
+        stripStep: 'T_compute(2N) = 165',
         eq: 'T_compute / (2N) = 165 units · Ideal half-step reference = 250 units'
       },
       {
         cursorX: 470,
         row: 'B',
         boxes: [
-          { x: 270, y: 187, w: 45, h: 72, stroke: '#475569', fill: 'rgba(100, 116, 139, 0.18)' },
-          { x: 270, y: 227, w: 200, h: 24, stroke: '#b45309', fill: 'rgba(217, 119, 6, 0.16)' }
+          { x: 270, y: 187, w: 45, h: 72, rx: 4, stroke: '#475569', fill: 'rgba(100, 116, 139, 0.18)' },
+          { x: 270, y: 227, w: 200, h: 24, rx: 2, stroke: '#D97706', fill: 'rgba(217, 119, 6, 0.16)' }
         ],
-        badge: { x: 375, y: 334, text: 'Shorter compute hides only 45 of 200 comm units (155 exposed)', stroke: '#b45309', bg: '#fffbeb', fg: '#78350f' },
+        badge: { x: 375, y: 334, text: 'Shorter compute hides only 45 of 200 comm units (155 exposed)', stroke: '#D97706', bg: '#FEF3C7', fg: '#B45309' },
         focus: 'M135,158h450v184h-450z',
         etaN: '66.0%',
         eta2N: '40.2%',
+        stripStep: 'Exposed comm = 155',
         eq: 'Overlap shrinks 70 → 45 units; exposed comm grows 90 → 155 units'
       },
       {
         cursorX: 560,
         row: 'B',
         boxes: [
-          { x: 400, y: 187, w: 160, h: 72, stroke: '#A51C30', fill: 'rgba(165, 28, 48, 0.13)' },
-          { x: 470, y: 227, w: 90, h: 24, stroke: '#6d28d9', fill: 'rgba(109, 40, 217, 0.16)' }
+          { x: 400, y: 187, w: 160, h: 72, rx: 4, stroke: '#DC2626', fill: 'rgba(220, 38, 38, 0.13)' },
+          { x: 470, y: 227, w: 90, h: 24, rx: 2, stroke: '#7C3AED', fill: 'rgba(124, 58, 237, 0.16)' }
         ],
-        badge: { x: 390, y: 334, text: 'T_step(2N) = 410 (160 beyond ideal) · η = 40.2% · 1.22× speedup', stroke: '#A51C30', bg: '#fdf0f2', fg: '#8e1628' },
+        badge: { x: 390, y: 334, text: 'T_step(2N) = 410 (160 beyond ideal) · η = 40.2% · 1.22× speedup', stroke: '#DC2626', bg: '#FEE2E2', fg: '#B91C1C' },
         focus: 'M42,20h616v322h-616z',
         etaN: '66.0%',
         eta2N: '40.2% (< 50% C³ bound)',
+        stripStep: 'T_step(2N) = 410 (+160)',
         eq: 'T_step(2N) = 165 + 200 + 90 − 45 = 410 units (250 ideal + 160 excess) · speedup 500/410 = 1.22×'
       }
     ];
@@ -162,7 +171,7 @@
       y1: 28,
       x2: 480,
       y2: 112,
-      stroke: '#007A87',
+      stroke: '#1F407A',
       'stroke-width': 2.6,
       'data-motion-object': 'true'
     });
@@ -170,7 +179,7 @@
       cx: 480,
       cy: 28,
       r: 4.8,
-      fill: '#007A87',
+      fill: '#1F407A',
       stroke: '#ffffff',
       'stroke-width': 1.8,
       'data-motion-object': 'true'
@@ -183,6 +192,8 @@
     canvas.setAttribute('aria-label', 'Fleet Law timeline comparing N devices and 2N devices.');
     canvas.append(svg);
 
+    const liveStrip = document.createElement('div');
+    liveStrip.className = 'v2-fl-strip';
     const summary = document.createElement('div');
     summary.className = 'v2-fl-summary';
     const equation = document.createElement('p');
@@ -213,7 +224,7 @@
             y: b.y,
             width: b.w,
             height: b.h,
-            rx: 4,
+            rx: b.rx,
             fill: b.fill,
             stroke: b.stroke,
             'stroke-width': 2.3
@@ -230,7 +241,7 @@
           y: by.toFixed(1),
           width: bw.toFixed(1),
           height: 21,
-          rx: 5,
+          rx: 3,
           fill: s.badge.bg,
           stroke: s.badge.stroke,
           'stroke-width': 1.6
@@ -241,7 +252,6 @@
             x: (bx + bw / 2).toFixed(1),
             y: (by + 14.3).toFixed(1),
             'text-anchor': 'middle',
-            'font-family': 'system-ui, -apple-system, sans-serif',
             'font-size': 10.6,
             'font-weight': 700,
             fill: s.badge.fg
@@ -252,6 +262,12 @@
 
       setCursor(s.cursorX, s.row, s.badge.stroke);
       focusGuard.setAttribute('d', s.focus);
+
+      liveStrip.innerHTML = `
+        <span>Row <strong>${s.row === 'A' ? 'N devices' : '2N devices'}</strong> (${s.stripStep})</span>
+        <span>η(N) <strong>${s.etaN}</strong> (330 / 500)</span>
+        <span class="${index === 5 ? 'is-warn' : ''}">η(2N) <strong>${index >= 3 ? '40.2% (165 / 410)' : '—'}</strong></span>
+      `;
 
       summary.innerHTML = `
         <div class="v2-fl-chip"><span>N-Device Compute Share η(N)</span><strong>${s.etaN} (330 / 500)</strong></div>
@@ -273,7 +289,7 @@
         'Illustrative strong-scaling Fleet Law decomposition T_step(N) = T_compute/N + T_comm(N) + T_sync(N) − T_overlap(N) matching the bar lengths in fleet-law-step.svg (N: 330 + 160 + 80 − 70 = 500 units, η = 66.0%; 2N: 165 + 200 + 90 − 45 = 410 units vs. 250 ideal, η = 40.2%, 1.22× speedup). Bar lengths are schematic, not measured hardware traces.',
       steps,
       render(i, { stage, details }) {
-        if (!canvas.isConnected) stage.append(canvas);
+        if (!canvas.isConnected) stage.append(canvas, liveStrip);
         if (details && !summary.isConnected) details.append(summary, equation);
         paint(i);
       },

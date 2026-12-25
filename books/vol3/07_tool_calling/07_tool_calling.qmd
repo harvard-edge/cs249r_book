@@ -1,7 +1,7 @@
 ---
 number-offset: [6]
 concepts: tool_calling_concepts.yml
-notation-local: [\BlendedInputTokenPrice, \HeadByteAllocation, \HostRuntimeCount, \IdempotentAlgebraElement, \JobDuration, \MutatingToolAction, \NoticeByteAllocation, \ObservationByteBudget, \PeerToolCallIndex, \PositiveIntegerExponent, \ReconcilableToolInterface, \RegisteredDescriptorCount, \RetainingCallCount, \SelectionOverheadSize, \ShapedObservationSize, \StatelessCursorPayload, \StatusPollCount, \TailByteAllocation, \ToolCallIndex, \ToolCallReadSet, \ToolCallWriteSet, \ToolServiceCount]
+notation-local: [\BlendedInputTokenPrice, \HeadByteAllocation, \HostRuntimeCount, \IdempotentAlgebraElement, \JobDuration, \MutatingToolAction, \NoticeByteAllocation, \ObservationByteBudget, \PeerToolCallIndex, \PositiveIntegerExponent, \ReconcilableToolInterface, \RegisteredDescriptorCount, \RetainingCallCount, \SelectionOverheadSize, \ShapedObservationSize, \StatelessCursorPayload, \StatusPollCount, \TailByteAllocation, \TimeInstant, \ToolCallIndex, \ToolCallReadSet, \ToolCallWriteSet, \ToolServiceCount, \ToolTargetState]
 ---
 
 # Tool Calling {#sec-vol3-tool-calling}
@@ -1039,8 +1039,8 @@ When the result becomes available, the runtime delivers the bounded observation 
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: @nbk-07-token-cost-and-inference-overhead.
 # │ Goal: Isolate model-driven status overhead under equal useful work.
-# │ Show: Pending call count, input/output tokens, and incremental token cost.
-# │ How: Count scheduled checks strictly before completion; apply hypothetical
+# │ Show: Status-query call count, input/output tokens, and incremental token cost.
+# │ How: Count all scheduled status queries through completion; apply hypothetical
 # │      cached/uncached input and output prices. Exclude common useful calls.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
@@ -1356,16 +1356,21 @@ Tool implementations should also adopt defensive defaults that fail visibly\inde
 #| echo: false
 #| label: calc-vol3-tool-calling-toolkit-givens
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ TOOLKIT COMPARISON GIVENS
+# │ TOOLKIT GRANULARITY COST COMPARISON
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: The comparison of a structured catalog with a single shell tool.
-# │ Goal:    Read the tool count from the scenario the slides also solve.
-# │ Show:    The number of tools in the structured catalog.
-# │ How:     Scenarios.ShellAgainstTwelveStructuredTools.
+# │ Context: @sec-vol3-tool-calling-catalog-evaluation and
+# │          nbk-07-toolkit-granularity-cost.
+# │ Goal:    Compare a structured catalog against a single shell runner by
+# │          descriptor token cost and cost per accepted task under
+# │          unconfined-change risk.
+# │ Show:    Catalog sizes, token savings, raw and risk-adjusted C_eff for
+# │          each toolkit, their ratio, and the break-even change probability.
+# │ How:     Scenarios.ShellAgainstTwelveStructuredTools
+# │          (ToolkitGranularityModel).
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios
 from mlsysim.core.units import Mtoken, USD
-from mlsysim.fmt import check, fmt_int
+from mlsysim.fmt import check, fmt, fmt_int, fmt_multiple, fmt_percent, fmt_tokens, fmt_usd
 
 class ToolkitComparisonGivens:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -1373,31 +1378,99 @@ class ToolkitComparisonGivens:
     scenario = Scenarios.ShellAgainstTwelveStructuredTools
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    # No derived values beyond the price per million tokens.
+    # Descriptor token savings and cost per accepted task before and after
+    # pricing unconfined-change remediation.
     input_price = (scenario.input_price * Mtoken).to(USD)
+    r = scenario.result
+    structured_descriptor_tokens = r.structured_descriptor_tokens
+    saved_tokens_per_call = structured_descriptor_tokens - scenario.shell_tokens
+    saved_tokens = r.saved_tokens
+    saved_cost = r.saved_cost.to(USD)
+    shell_attempt_cost = r.shell_attempt_cost.to(USD)
+    structured_cpa_raw = r.structured_cost_per_accepted.to(USD)
+    shell_cpa_raw = r.shell_cost_per_accepted.to(USD)
+    structured_remediation = (scenario.structured_change * scenario.change_cost).to(USD)
+    shell_remediation = (scenario.shell_change * scenario.change_cost).to(USD)
+    structured_total_attempt = (scenario.structured_attempt + structured_remediation).to(USD)
+    shell_total_attempt = (shell_attempt_cost + shell_remediation).to(USD)
+    structured_cpa_full = r.structured_cost_per_accepted_with_loss.to(USD)
+    shell_cpa_full = r.shell_cost_per_accepted_with_loss.to(USD)
+    full_cost_ratio = (shell_cpa_full / structured_cpa_full).to("").magnitude
+    break_even_change_prob = r.break_even_change_probability
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # The shell trades a smaller catalog for lower acceptance and more change risk.
-    check(scenario.shell_tokens < scenario.tools * scenario.tool_tokens, "Shell descriptor is the smaller catalog")
+    check(scenario.shell_tokens < structured_descriptor_tokens, "Shell descriptor is the smaller catalog")
     check(scenario.shell_acceptance < scenario.structured_acceptance, "Shell is accepted less often")
     check(scenario.shell_change > scenario.structured_change, "Shell risks more unconfined changes")
     check(scenario.tools == 12, "Prose: the structured alternative has twelve tools")
-    # Each printed given, checked against the scenario before formatting.
     check((scenario.shell_tokens, scenario.tool_tokens, scenario.calls) == (500, 350, 30), "Given: 500- and 350-token descriptors, 30 calls")
     check(abs(input_price.to(USD).magnitude - 3.0) < 1e-12, "Given: $3 per million input tokens")
     check(abs(scenario.structured_attempt.to(USD).magnitude - 1.20) < 1e-12, "Given: $1.20 per structured attempt")
     check(abs(scenario.change_cost.to(USD).magnitude - 2_000) < 1e-9, "Given: $2,000 per unconfined change")
     check(abs(scenario.structured_acceptance - 0.80) < 1e-12 and abs(scenario.shell_acceptance - 0.78) < 1e-12, "Given: acceptance 0.80 and 0.78")
     check(abs(scenario.structured_change - 0.001) < 1e-12 and abs(scenario.shell_change - 0.004) < 1e-12, "Given: change risk 0.001 and 0.004")
+    # Derived prose claims in nbk-07-toolkit-granularity-cost.
+    check(structured_descriptor_tokens == 4_200 and saved_tokens_per_call == 3_700, "Descriptor token gap per call")
+    check(saved_tokens == 111_000, "Saved descriptor tokens over 30 calls")
+    check(abs(saved_cost.magnitude - 0.333) < 1e-9, "Saved uncached input dollars per attempt")
+    check(abs(shell_attempt_cost.magnitude - 0.867) < 1e-9, "Shell attempt cost before remediation")
+    check(abs(structured_cpa_raw.magnitude - 1.50) < 1e-9, "Structured token-only C_eff")
+    check(abs(shell_cpa_raw.magnitude - 1.1115384615) < 1e-6, "Shell token-only C_eff")
+    check(abs(structured_remediation.magnitude - 2.0) < 1e-9 and abs(shell_remediation.magnitude - 8.0) < 1e-9, "Expected remediation per attempt")
+    check(abs(structured_cpa_full.magnitude - 4.0) < 1e-9, "Structured full C_eff")
+    check(abs(shell_cpa_full.magnitude - 11.3679487179) < 1e-6, "Shell full C_eff")
+    check(2.8 < full_cost_ratio < 2.9, "Shell full C_eff is ~2.8x the structured catalog")
+    check(abs(break_even_change_prob - 0.0011265) < 1e-9, "Break-even shell change rate")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    # Only the tool count is printed.
     tools_str = fmt_int(scenario.tools)
+    tool_tokens_str = fmt_tokens(scenario.tool_tokens)
+    structured_descriptor_tokens_str = fmt_tokens(structured_descriptor_tokens)
+    shell_tokens_str = fmt_tokens(scenario.shell_tokens)
+    saved_per_call_str = fmt_tokens(saved_tokens_per_call)
+    calls_str = fmt_int(scenario.calls)
+    saved_tokens_str = fmt_tokens(saved_tokens)
+    input_price_usd_str = fmt_usd(input_price, precision=0)
+    saved_cost_usd_str = fmt_usd(saved_cost, precision=3)
+    structured_attempt_usd_str = fmt_usd(scenario.structured_attempt, precision=2)
+    shell_attempt_usd_str = fmt_usd(shell_attempt_cost, precision=3)
+    structured_acc_pct_str = fmt_percent(scenario.structured_acceptance, precision=0, style="prose")
+    shell_acc_pct_str = fmt_percent(scenario.shell_acceptance, precision=0, style="prose")
+    structured_acc_dec_str = fmt(scenario.structured_acceptance, precision=2)
+    shell_acc_dec_str = fmt(scenario.shell_acceptance, precision=2)
+    structured_cpa_raw_usd_str = fmt_usd(structured_cpa_raw, precision=2)
+    shell_cpa_raw_usd_str = fmt_usd(shell_cpa_raw, precision=2)
+    structured_change_pct_str = fmt_percent(scenario.structured_change, precision=1, style="prose")
+    shell_change_pct_str = fmt_percent(scenario.shell_change, precision=1, style="prose")
+    structured_change_dec_str = fmt(scenario.structured_change, precision=3)
+    shell_change_dec_str = fmt(scenario.shell_change, precision=3)
+    change_cost_usd_str = fmt_usd(scenario.change_cost, precision=0)
+    structured_remed_usd_str = fmt_usd(structured_remediation, precision=0)
+    shell_remed_usd_str = fmt_usd(shell_remediation, precision=0)
+    structured_total_attempt_usd_str = fmt_usd(structured_total_attempt, precision=2)
+    shell_total_attempt_usd_str = fmt_usd(shell_total_attempt, precision=3)
+    structured_cpa_full_usd_str = fmt_usd(structured_cpa_full, precision=0)
+    shell_cpa_full_usd_str = fmt_usd(shell_cpa_full, precision=2)
+    full_cost_ratio_mult_str = fmt_multiple(full_cost_ratio, precision=1)
+    break_even_change_pct_str = fmt_percent(break_even_change_prob, precision=3, style="prose")
 ```
 
 Choosing between those granularity and staging options requires measuring end-to-end trajectories rather than single-step accuracy\index{Active toolkit!trajectory-level evaluation}. Comparing a `{python} ToolkitComparisonGivens.tools_str`-tool structured catalog against a single `run_shell` tool by tool-selection accuracy alone makes the shell runner look superior, because the model cannot pick the wrong tool name out of a catalog of one. That comparison hides the unconfined mutations and recovery turns the shell introduces. Evaluating toolkit designs therefore requires holding all other experimental factors constant\index{Evaluation trial!controlled toolkit comparison} (the benchmark task distribution, initial workspace snapshots, model checkpoints, generation parameters, token budgets, and verification suites). The trials must also exercise realistic failure modes across the connection-pool repair workload. These include locating relevant source files across deep directory hierarchies, applying patches against concurrently modified buffers, interpreting noisy test failure logs, and recovering when a needed descriptor is omitted from the initial active toolkit. Those trials separate catalog coverage gaps from model selection errors\index{Tool selection!coverage and execution errors}, and separate selection accuracy from execution-time runtime failures.
 
-Because a recovered selection error costs extra inference turns and latency whereas an unrecovered error aborts the task, evaluation logs must record selection errors, malformed arguments, rejected preconditions, extra discovery calls, recovery turns, and uncontained side effects alongside binary task completion. Cost accounting prices serialized descriptor tokens, retrieval work, sandbox compute time, observation overhead, and tokens spent on failed attempts at their respective rates before summing them, and it reports latency separately. Toolkits can then be ranked by total cost per accepted task\index{Cost per accepted task!toolkit comparison} ($\CostPerAcceptedTask$) rather than by the probability of avoiding a single selection error. Any comparison between designs with different security postures, such as an unconstrained command runner vs. a scoped AST manipulation tool, must report those privilege differences explicitly\index{Active toolkit!privilege differences} rather than attributing the gap to catalog size alone.
+Because a recovered selection error costs extra inference turns and latency whereas an unrecovered error aborts the task, evaluation logs must record selection errors, malformed arguments, rejected preconditions, extra discovery calls, recovery turns, and uncontained side effects alongside binary task completion. Cost accounting prices serialized descriptor tokens, retrieval work, sandbox compute time, observation overhead, and tokens spent on failed attempts at their respective rates before summing them, and it reports latency separately. Toolkits can then be ranked by total cost per accepted task\index{Cost per accepted task!toolkit comparison} ($\CostPerAcceptedTask$) rather than by the probability of avoiding a single selection error (napkin math \ref{nbk-07-toolkit-granularity-cost}). Any comparison between designs with different security postures, such as an unconstrained command runner vs. a scoped AST manipulation tool, must report those privilege differences explicitly\index{Active toolkit!privilege differences} rather than attributing the gap to catalog size alone.
+
+::: {#nbk-07-toolkit-granularity-cost .callout-notebook title="Pricing toolkit granularity under unconfined-change risk"}
+
+**Problem**: Compare a `{python} ToolkitComparisonGivens.tools_str`-tool structured catalog (`{python} ToolkitComparisonGivens.tool_tokens_str` tokens per descriptor) against a single `{python} ToolkitComparisonGivens.shell_tokens_str`-token `run_shell` tool across a `{python} ToolkitComparisonGivens.calls_str`-call trajectory billed at `{python} ToolkitComparisonGivens.input_price_usd_str` per million uncached input tokens. Suppose the structured catalog costs `{python} ToolkitComparisonGivens.structured_attempt_usd_str` per attempt, achieves `{python} ToolkitComparisonGivens.structured_acc_pct_str` acceptance, and triggers an unconfined change with `{python} ToolkitComparisonGivens.structured_change_pct_str` probability per attempt. Suppose the shell runner saves the descriptor-token charge, achieves `{python} ToolkitComparisonGivens.shell_acc_pct_str` acceptance, and triggers an unconfined change with `{python} ToolkitComparisonGivens.shell_change_pct_str` probability per attempt, where detecting and repairing one unconfined change costs `{python} ToolkitComparisonGivens.change_cost_usd_str`. Which toolkit achieves the lower cost per accepted task ($\CostPerAcceptedTask$) before and after pricing unconfined-change remediation?
+
+**Math**: The structured catalog serializes `{python} ToolkitComparisonGivens.tools_str` $\times$ `{python} ToolkitComparisonGivens.tool_tokens_str` = `{python} ToolkitComparisonGivens.structured_descriptor_tokens_str` descriptor tokens per call, so replacing it with the `{python} ToolkitComparisonGivens.shell_tokens_str`-token shell saves `{python} ToolkitComparisonGivens.saved_per_call_str` tokens per call, or `{python} ToolkitComparisonGivens.saved_tokens_str` tokens across `{python} ToolkitComparisonGivens.calls_str` calls. At `{python} ToolkitComparisonGivens.input_price_usd_str` per million uncached tokens, that saving trims `{python} ToolkitComparisonGivens.saved_cost_usd_str` per attempt, reducing the shell's direct attempt cost from `{python} ToolkitComparisonGivens.structured_attempt_usd_str` to `{python} ToolkitComparisonGivens.shell_attempt_usd_str`. Counting direct token bills alone under $\CostPerAcceptedTask = \mathbb{E}[\AttemptCost]/\AcceptanceProbability$, dividing `{python} ToolkitComparisonGivens.structured_attempt_usd_str` by `{python} ToolkitComparisonGivens.structured_acc_dec_str` gives `{python} ToolkitComparisonGivens.structured_cpa_raw_usd_str` per accepted task for the structured catalog, while dividing `{python} ToolkitComparisonGivens.shell_attempt_usd_str` by `{python} ToolkitComparisonGivens.shell_acc_dec_str` gives `{python} ToolkitComparisonGivens.shell_cpa_raw_usd_str` for the shell, making the smaller shell descriptor appear cheaper.
+
+Pricing unconfined-change remediation reverses the ranking. Expected remediation adds `{python} ToolkitComparisonGivens.structured_remed_usd_str` per structured attempt (`{python} ToolkitComparisonGivens.structured_change_dec_str` $\times$ `{python} ToolkitComparisonGivens.change_cost_usd_str`) and `{python} ToolkitComparisonGivens.shell_remed_usd_str` per shell attempt (`{python} ToolkitComparisonGivens.shell_change_dec_str` $\times$ `{python} ToolkitComparisonGivens.change_cost_usd_str`), raising expected attempt costs to `{python} ToolkitComparisonGivens.structured_total_attempt_usd_str` and `{python} ToolkitComparisonGivens.shell_total_attempt_usd_str`, respectively. Dividing by each toolkit's acceptance probability yields a full $\CostPerAcceptedTask$ of `{python} ToolkitComparisonGivens.structured_cpa_full_usd_str` for the structured catalog vs. `{python} ToolkitComparisonGivens.shell_cpa_full_usd_str` for the shell, `{python} ToolkitComparisonGivens.full_cost_ratio_mult_str` higher.
+
+**Systems insight**: Setting the shell's risk-adjusted $\CostPerAcceptedTask$ equal to the structured catalog's `{python} ToolkitComparisonGivens.structured_cpa_full_usd_str` baseline places break-even at an unconfined-change probability of `{python} ToolkitComparisonGivens.break_even_change_pct_str`, barely above the structured catalog's `{python} ToolkitComparisonGivens.structured_change_pct_str` rate. Under prefix caching, the `{python} ToolkitComparisonGivens.saved_cost_usd_str` descriptor-token saving shrinks further, leaving acceptance reliability and enforced reach as the dominant terms in $\CostPerAcceptedTask$. The calculation also holds remediation cost fixed at `{python} ToolkitComparisonGivens.change_cost_usd_str` for both toolkits; when an expressive shell reaches beyond the boundary a structured tool enforces, the gap widens further.
+
+:::
 
 ::: {.column-margin .margin-pointer}
 ↪ Serialized catalog-token formulas and a structured worksheet for comparing narrow versus general tool catalogs are collected for reference in @sec-vol3-app-b-deep-vs-shallow.

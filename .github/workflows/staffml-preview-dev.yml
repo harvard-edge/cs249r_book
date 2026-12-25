@@ -11,23 +11,26 @@ name: '🎯 StaffML · 👁️ Preview (Dev)'
 # both passing. This closes the race window where Preview could deploy
 # on a SHA the parallel Validate workflows had already failed on.
 #
-# Job graph (parallel where possible):
-#   ┌── validate-dev    (uses: staffml-validate-dev.yml)
-#   ├── validate-vault  (uses: staffml-validate-vault.yml)
-#   ├── build           (Preview-specific Next.js static export)
-#   └── deploy          (needs: validate-dev + validate-vault + build)
-#
-# The validate jobs and build run in parallel — wall-clock for the typical
-# push is max(validate, build) + ~1 min for SSH deploy, basically
-# unchanged from the previous single-job design.
+# Flow:
+#   1. VALIDATE_DEV   — Reusable site check (parallel with 2 & 3)
+#   2. VALIDATE_VAULT — Reusable vault check (parallel with 1 & 3)
+#   3. BUILD          — Preview-specific Next.js static export (parallel with 1 & 2)
+#   4. DEPLOY         — Deploy built artifact to dev preview repo (needs 1, 2, 3)
 #
 # Triggers:
-#   - push: dev branch, staffml/app/** + vault questions/chains/schema
+#   - push: dev branch, staffml/app/**, vault questions/chains/schema,
+#     vault-cli, vault-types, taxonomy, mlsysim, and workflow files
 #   - workflow_dispatch: manual
 #
-# Deploys to: harvard-edge.github.io/{DEV_REPO}/staffml/
-# Secrets:    SSH_DEPLOY_KEY (deploy job only)
-# Vars:       DEV_REPO_URL
+# Writes to:
+#   - Dev preview repo via SSH (staffml/ path)
+#   - Artifact: staffml-dev-build (1-day retention)
+#
+# Requires:
+#   - Secrets: SSH_DEPLOY_KEY (deploy job only)
+#   - Vars: DEV_REPO_URL, DEV_STAFFML_PATH, NODE_VERSION, PRODUCTION_DOMAIN,
+#     PYTHON_VERSION, STAFFML_VAULT_WORKER_URL
+#   - Container: ubuntu-latest (delegates validation to called workflows)
 #
 # Related:
 #   - staffml-validate-dev.yml   — Reusable site validate (called above)
@@ -35,7 +38,6 @@ name: '🎯 StaffML · 👁️ Preview (Dev)'
 #   - staffml-publish-live.yml   — Production deploy to mlsysbook.ai/staffml/
 #   - staffml-auto-pr.yml        — Auto-PR from community question issues
 #   - staffml-welcome.yml        — Welcome comment on contributor PRs
-#
 # =============================================================================
 
 on:
@@ -99,18 +101,21 @@ env:
   DEV_STAFFML_PATH: ${{ vars.DEV_STAFFML_PATH || 'staffml' }}
   # Node 22 to match staffml-publish-live, which builds the production app on
   # 22 (wrangler requires it); validating on 20 tested a different toolchain.
-  NODE_VERSION:    '22'
+  NODE_VERSION:    ${{ vars.NODE_VERSION || '22' }}
   PYTHON_VERSION:  ${{ vars.PYTHON_VERSION  || '3.12' }}
 
 jobs:
   # ===========================================================================
-  # Validate — reusable workflows, run in parallel with build.
+  # Stage 1: VALIDATE_DEV — Reusable site validation (runs in parallel)
   # ===========================================================================
   # Site validate: tsc + tests + build + Playwright E2E + vault smoke + links.
   validate-dev:
     name: '✅ Validate (Dev)'
     uses: ./.github/workflows/staffml-validate-dev.yml
 
+  # ===========================================================================
+  # Stage 2: VALIDATE_VAULT — Reusable vault validation (runs in parallel)
+  # ===========================================================================
   # Vault validate: vault-cli ruff/mypy/pytest + vault check --strict +
   # codegen drift + registry append-only + exemplar coverage + worker vitest.
   validate-vault:
@@ -118,7 +123,7 @@ jobs:
     uses: ./.github/workflows/staffml-validate-vault.yml
 
   # ===========================================================================
-  # Build — Preview-specific Next.js static export, runs in parallel.
+  # Stage 3: BUILD — Preview-specific Next.js static export (runs in parallel)
   # ===========================================================================
   # Uses Preview-specific env (BASE_PATH for the dev subdirectory, hosted
   # interviewer endpoint, hosted vault API) so the artifact is exactly
@@ -253,7 +258,7 @@ jobs:
           if-no-files-found: error
 
   # ===========================================================================
-  # Deploy — gated on validates + build all succeeding.
+  # Stage 4: DEPLOY — Deploy built artifact (gated on validates + build)
   # ===========================================================================
   # The job graph means this never starts unless every validate workflow
   # and the Preview-specific build all reached `success`. The screenshot
@@ -287,7 +292,7 @@ jobs:
           git config --global user.name "GitHub Actions"
 
           echo "🔄 Cloning dev preview repository..."
-          git clone --depth=1 ${{ vars.DEV_REPO_URL }} target-repo
+          git clone --depth=1 ${{ vars.DEV_REPO_URL || 'git@github.com:harvard-edge/cs249r_book_dev.git' }} target-repo
           cd target-repo
 
           echo "🧹 Cleaning staffml directory..."

@@ -19,7 +19,7 @@ equalizes TPR (the threshold-adjustment paragraph after the figure), and checks
 that the constant embedded in the browser module matches.
 
 Run from the repository root:
-  python3 books/_extensions/mlsysbook-ext/figure-explore/fairness-threshold.calc.py
+  python3 books/_extensions/mlsysbook-ext/figure-explore/players/vol1/fairness-threshold.calc.py
 """
 import argparse
 import json
@@ -243,13 +243,13 @@ D = {
     'tx': tx, 'k': k, 'u0': u0, 'u1': u1, 'rowY': row_y, 'lineY': dash_y, 'splitY': split_y,
     'markers': [{key: m[key] for key in ['g', 'y', 'pos', 'x', 'cy']} for m in markers],
 }
-module = HERE / f'{NAME}.js'
-if module.exists():
-    found = re.search(r'const D=(\{.*?\});\n', module.read_text())
-    actual = json.loads(found.group(1)) if found else None
-    if actual != D:
-        print(json.dumps(D, separators=(',', ':')))
-        raise SystemExit('module constant D is stale; paste the "D" printed above')
+module = HERE / 'fairness-threshold.js'
+assert module.is_file(), f'missing browser module: {module}'
+found = re.search(r'const D=(\{.*?\});\n', module.read_text())
+actual = json.loads(found.group(1)) if found else None
+if actual != D:
+    print(json.dumps(D, separators=(',', ':')))
+    raise SystemExit('module constant D is stale; paste the "D" printed above')
 print(json.dumps({'units': 'counts of drawn toy markers; positions are fractions of the drawn score axis, not scores',
                   'D': D, 'ledgers': ledgers, 'expected_final': final,
                   'sweep': [{'cut': round(c, 4), 'errors': L['errors'], 'accuracyPct': L['accuracyPct']} for c, L in zip(cuts, sweep)]},

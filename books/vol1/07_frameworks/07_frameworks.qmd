@@ -2,7 +2,7 @@
 number-offset: [6]
 concepts: frameworks_concepts.yml
 engine: jupyter
-notation-local: [\CompilationBreakevenCount, \CompilationTime, \CompiledExecutionTime, \CompilerBackendCount, \CompilerFrontendCount, \DevelopmentIterationCount, \DeviceHardwareTime, \DispatchedOperationCount, \DropoutProbability, \DualNumberInfinitesimal, \EagerExecutionTime, \ElementaryOperationCount, \FunctionInputAdjoint, \FunctionInputTangent, \FunctionInputVariable, \FunctionJacobian, \FunctionOutputDimension, \FunctionOutputElement, \FunctionOutputVariable, \FunctionOutputVector, \FunctionSecondInputVariable, \GraphNodeIndex, \HiddenActivationMatrix, \HostSoftwareTime, \IllustrativeFunction, \IndicatorFunction, \LossAdjointSeed, \OperationDispatchOverhead, \OutputAdjointVector, \ParentNodeIndex, \ProductionExecutionCount, \TangentSeedVector, \TensorAxisCount, \TraceIntermediateTangent, \UpstreamGradientElement, \WorkedTraceProduct, \WorkedTraceProductAdjoint, \WorkedTraceSine, \WorkedTraceSineAdjoint, \WorkedTraceSquare, \WorkedTraceSquareAdjoint]
+notation-local: [\CompilationBreakevenCount, \CompilationTime, \CompiledExecutionTime, \CompilerBackendCount, \CompilerFrontendCount, \DevelopmentIterationCount, \DeviceHardwareTime, \DispatchedOperationCount, \DropoutProbability, \DualNumberInfinitesimal, \EagerExecutionTime, \ElementaryOperationCount, \FunctionInputAdjoint, \FunctionInputDimension, \FunctionInputTangent, \FunctionInputVariable, \FunctionInputVector, \FunctionJacobian, \FunctionOutputDimension, \FunctionOutputElement, \FunctionOutputVariable, \FunctionOutputVector, \FunctionSecondInputVariable, \GraphNodeIndex, \HiddenActivationMatrix, \HostSoftwareTime, \IllustrativeFunction, \IndicatorFunction, \LossAdjointSeed, \MicroUnitPrefix, \OperationDispatchOverhead, \OutputAdjointVector, \ParentNodeIndex, \ProductionExecutionCount, \TangentSeedVector, \TensorAxisCount, \TensorElementCount, \TraceIntermediateTangent, \UpstreamGradientElement, \WorkedTraceProduct, \WorkedTraceProductAdjoint, \WorkedTraceSine, \WorkedTraceSineAdjoint, \WorkedTraceSquare, \WorkedTraceSquareAdjoint]
 ---
 
 # ML Frameworks {#sec-ml-frameworks}
@@ -1483,13 +1483,16 @@ Fusion saves on both terms at once: half the launches and, by the fused-chain tr
 # │ Context: @fig-python-tax and its lead-in paragraph
 # │
 # │ Goal: Keep the eager vs. compiled timeline numbers in one place.
-# │ Show: Five 1 us kernels idle the device over 90 percent of the eager sequence;
-# │       both timelines pay the full host cost of every kernel they issue.
-# │ How: Host costs from Scenarios.ElementwiseFiveOpFusion with scenario kernel times.
+# │ Show: Five 1 us memory-bound kernels idle the device over 90 percent of the
+# │       eager sequence; fusion cuts global memory traffic by 5x (saving 80
+# │       percent of kernel time, 5 us -> 1 us) while compilation pays host
+# │       overhead once (75 us -> 15 us), yielding a 5.0x speedup (80 us -> 16 us).
+# │ How: Host costs and 5x traffic ratio from Scenarios.ElementwiseFiveOpFusion
+# │      with a 1 us per-kernel scenario duration.
 # │
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios, microsecond
-from mlsysim.fmt import check, fmt_count, fmt_multiple, fmt_percent, fmt_time
+from mlsysim.fmt import check, fmt_count, fmt_math, fmt_multiple, fmt_percent, fmt_time
 
 class PythonTaxTimeline:
     """Five-op eager vs. compiled timeline for @fig-python-tax and its lead-in paragraph."""
@@ -1499,35 +1502,41 @@ class PythonTaxTimeline:
     python_dispatch = chain.dispatch
     kernel_launch = chain.launch
     n_ops = chain.chain_length
-    kernel_time = 1 * microsecond  # scenario assumption: one small kernel
-    fused_efficiency = 0.8  # scenario assumption: fused kernel avoids 20 percent of memory time
+    traffic_ratio = chain.traffic_ratio
+    kernel_time = 1 * microsecond  # scenario assumption: one small memory-bound kernel
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     eager_compute = n_ops * kernel_time
-    fused_compute = eager_compute * fused_efficiency
+    fused_compute = eager_compute / traffic_ratio
+    kernel_saving_share = 1 - (fused_compute / eager_compute).to("").magnitude
     eager_total = chain.unfused_overhead + eager_compute
     compiled_total = chain.fused_overhead + fused_compute
     eager_idle_share = (chain.unfused_overhead / eager_total).to("").magnitude
     speedup = (eager_total / compiled_total).to("").magnitude
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(eager_idle_share > 0.90, f"Prose says idle over 90 percent, got {eager_idle_share:.3f}.")
-    check(abs(fused_compute.to(microsecond).magnitude - 4) < 1e-9, "Prose says 4 us fused vs 5 us unfused, one-fifth less.")
+    check(abs(traffic_ratio - 5.0) < 1e-9, f"Expected 5x traffic reduction for 5-op chain, got {traffic_ratio}.")
+    check(abs(fused_compute.to(microsecond).magnitude - 1.0) < 1e-9, "Prose says 1 us fused vs 5 us unfused (5x traffic cut, saving 80 percent).")
+    check(abs(kernel_saving_share - 0.80) < 1e-9, f"Expected 80 percent kernel-time reduction, got {kernel_saving_share:.3f}.")
     check(chain.unfused_overhead == n_ops * (python_dispatch + kernel_launch), "Figure: every eager kernel pays dispatch and launch")
     check(chain.fused_overhead == python_dispatch + kernel_launch, "Figure: the compiled region pays dispatch and launch once")
-    check(speedup > 4, "Prose: the compiled sequence finishes over four times sooner")
+    check(abs(speedup - 5.0) < 1e-9, f"Expected 5.0x overall speedup (80 us -> 16 us), got {speedup:.2f}.")
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     n_ops_str = fmt_count(n_ops, precision=0, commas=False)  # 5
+    n_ops_math = fmt_math(rf"\ChainedOperationCount = {n_ops_str}")  # k = 5
     kernel_us_str = fmt_time(kernel_time, microsecond, precision=0, commas=False)  # 1 μs
     eager_compute_us_str = fmt_time(eager_compute, microsecond, precision=0, commas=False)  # 5 μs
-    fused_compute_us_str = fmt_time(fused_compute, microsecond, precision=0, commas=False)  # 4 μs
+    fused_compute_us_str = fmt_time(fused_compute, microsecond, precision=0, commas=False)  # 1 μs
+    traffic_ratio_mult_str = fmt_multiple(traffic_ratio, precision=0, commas=False)  # 5×
+    kernel_saving_pct_str = fmt_percent(kernel_saving_share, precision=0, commas=False, style="prose")  # 80 percent
     eager_idle_pct_str = fmt_percent(round(eager_idle_share * 100) / 100, precision=0, commas=False, style="prose")  # 94 percent
     eager_overhead_us_str = fmt_time(chain.unfused_overhead, microsecond, precision=0, commas=False)  # 75 μs
     compiled_overhead_us_str = fmt_time(chain.fused_overhead, microsecond, precision=0, commas=False)  # 15 μs
     eager_total_us_str = fmt_time(eager_total, microsecond, precision=0, commas=False)  # 80 μs
-    compiled_total_us_str = fmt_time(compiled_total, microsecond, precision=0, commas=False)  # 19 μs
-    speedup_mult_str = fmt_multiple(speedup, precision=1, commas=False)  # 4.2x
+    compiled_total_us_str = fmt_time(compiled_total, microsecond, precision=0, commas=False)  # 16 μs
+    speedup_mult_str = fmt_multiple(speedup, precision=0, commas=False)  # 5×
 ```
 
-Scaling this arithmetic to a sequence of `{python} PythonTaxTimeline.n_ops_str` small operations exposes the idle gaps on the accelerator timeline (@fig-python-tax). In eager execution, each `{python} PythonTaxTimeline.kernel_us_str` kernel waits on `{python} FusionSpeedup.python_dispatch_us_str` of Python dispatch and `{python} FusionSpeedup.kernel_launch_only_us_str` of kernel launch, leaving the accelerator idle for about `{python} PythonTaxTimeline.eager_idle_pct_str` of the sequence. Compiling the sequence removes both costs that eager execution pays per operation, the host gaps and the intermediate memory traffic. The compiled region, as in napkin math \ref{nbk-frameworks-physics-software-overhead}, pays one Python dispatch and one launch for the whole sequence, so the host overhead falls from `{python} PythonTaxTimeline.eager_overhead_us_str` to `{python} PythonTaxTimeline.compiled_overhead_us_str`. Operator fusion keeps intermediate activations in registers or cache, which the example assumes saves one-fifth of the kernel time. The blue bars show the resulting drop in total GPU kernel time from `{python} PythonTaxTimeline.eager_compute_us_str` to `{python} PythonTaxTimeline.fused_compute_us_str`. Together the two savings finish the sequence in `{python} PythonTaxTimeline.compiled_total_us_str` instead of `{python} PythonTaxTimeline.eager_total_us_str`, a speedup of about `{python} PythonTaxTimeline.speedup_mult_str`.
+Scaling this arithmetic to a sequence of `{python} PythonTaxTimeline.n_ops_str` small memory-bound elementwise operations exposes the idle gaps on the accelerator timeline (@fig-python-tax). In eager execution, each `{python} PythonTaxTimeline.kernel_us_str` kernel waits on `{python} FusionSpeedup.python_dispatch_us_str` of Python dispatch and `{python} FusionSpeedup.kernel_launch_only_us_str` of kernel launch, leaving the accelerator idle for about `{python} PythonTaxTimeline.eager_idle_pct_str` of the sequence. Compiling the sequence removes both costs that eager execution pays per operation, the host gaps and the intermediate memory traffic. The compiled region, as in napkin math \ref{nbk-frameworks-physics-software-overhead}, pays one Python dispatch and one launch for the whole sequence, so the host overhead falls from `{python} PythonTaxTimeline.eager_overhead_us_str` to `{python} PythonTaxTimeline.compiled_overhead_us_str`. By the fused-chain traffic rule of @sec-ml-frameworks-execution-strategy-matters-memory-wall-1ce8 (`{python} PythonTaxTimeline.n_ops_math`), operator fusion cuts global memory traffic by `{python} PythonTaxTimeline.traffic_ratio_mult_str`, eliminating `{python} PythonTaxTimeline.kernel_saving_pct_str` of memory-bound kernel time. Operator fusion keeps intermediate activations in registers or cache instead of writing them back to global memory between steps. The blue bars show the resulting drop in total GPU kernel time from `{python} PythonTaxTimeline.eager_compute_us_str` to `{python} PythonTaxTimeline.fused_compute_us_str`, the duration of a single global-memory pass. Together the two savings finish the sequence in `{python} PythonTaxTimeline.compiled_total_us_str` instead of `{python} PythonTaxTimeline.eager_total_us_str`, a speedup of `{python} PythonTaxTimeline.speedup_mult_str`.
 
 ::: {#fig-python-tax data-explore="original-v1-python-tax" data-explore-key="vol1:fig-python-tax" fig-env="figure" fig-pos="htb" fig-cap="**Python Dispatch Overhead**: Execution timelines illustrate how host dispatch latency ($\Latency$) starves the accelerator during fine-grained operations. Eager execution pays Python dispatch (red) and a kernel launch (orange) before every kernel (blue), whereas compilation and fusion pay each host cost once before a single fused compute block, eliminating intermediate host gaps and intermediate global memory round-trips." fig-alt="Gantt chart of execution timeline. Eager mode repeats a red Python dispatch block, an orange kernel-launch block, and a thin blue GPU kernel block five times, ending at `{python} PythonTaxTimeline.eager_total_us_str`. A bracket under the second red and orange blocks labels the gap as dispatch plus launch. Compiled mode shows one red block, one orange block, and one fused blue compute block, ending at `{python} PythonTaxTimeline.compiled_total_us_str`."}
 
@@ -1631,38 +1640,20 @@ The resulting workflow is a systems decision. Rapid prototyping favors eager exe
 ↩ The cost that slow experiment cycles impose on how many candidate models a team can test is established in @sec-ml-workflow-quantifying-ml-lifecycle-bd69.
 :::
 
-Set side by side across six dimensions (@tbl-framework-execution-models), the three execution models differ most in when the graph is built and how much of it a compiler can see. Every row traces back to one choice made at graph construction time, which then propagates into control flow, debugging, and runtime throughput.
+Set side by side across eight dimensions (@tbl-framework-execution-models), the three execution models differ most in when the graph is built and how much of it a compiler can see. Every row traces back to one choice made at graph construction time, which then propagates into control flow, memory planning, host integration, debugging, and runtime throughput.
 
-| **Aspect**               | **Eager + Autograd Tape** **(PyTorch default)** | **Static graph**\index{Static graph!execution model comparison} **(TensorFlow&nbsp;1.x)** | **JIT Compilation** **(torch.compile)** |
-|:-------------------------|:------------------------------------------------|:------------------------------------------------------------------------------------------|:----------------------------------------|
-| **Execution Model**      | Immediate                                       | Deferred                                                                                  | Hybrid                                  |
-| **Graph Construction**   | During forward pass                             | Before execution                                                                          | First execution (cached)                |
-| **Optimization**         | Per-operation kernels                           | Ahead-of-time                                                                             | JIT compilation                         |
-| **Dynamic Control Flow** | Python control flow                             | Graph control flow                                                                        | Captured regions or breaks              |
-| **Debugging**            | Easy (standard Python)                          | Difficult (symbolic)                                                                      | Moderate (mixed)                        |
-| **Performance**          | Baseline                                        | High (optimized)                                                                          | High (compiled regions)                 |
+| **Aspect**                       | **Eager + Autograd Tape** **(PyTorch default)** | **Static graph**\index{Static graph!execution model comparison} **(TensorFlow&nbsp;1.x)** | **JIT Compilation** **(torch.compile)**         |
+|:---------------------------------|:------------------------------------------------|:------------------------------------------------------------------------------------------|:------------------------------------------------|
+| **Execution Model**              | Immediate                                       | Deferred                                                                                  | Hybrid                                          |
+| **Graph Construction**           | During forward pass                             | Before execution                                                                          | First execution (cached)                        |
+| **Optimization**                 | Per-operation kernels                           | Ahead-of-time                                                                             | JIT compilation                                 |
+| **Dynamic Control Flow**         | Python control flow                             | Graph control flow                                                                        | Captured regions or breaks                      |
+| **Memory Management**            | Dynamic allocation (flexible, less planned)     | Planned buffer lifetimes (compact reuse)                                                  | Planned in compiled regions; dynamic at breaks  |
+| **Integration with Legacy Code** | Natural with imperative host code               | Separate definition and execution                                                         | Natural outside regions; breaks on opaque calls |
+| **Debugging**                    | Easy (standard Python)                          | Difficult (symbolic)                                                                      | Moderate (mixed)                                |
+| **Performance**                  | Baseline                                        | High (optimized)                                                                          | High (compiled regions)                         |
 
-: **Execution Model Trade-Offs**: Each execution model occupies a distinct position in the flexibility-optimization trade-off space. Eager execution maximizes debugging flexibility but limits cross-operation optimization; static graphs maximize optimization but require control flow to be represented in the graph; hybrid JIT compilation compiles captured regions while falling back to eager execution for unsupported patterns. {#tbl-framework-execution-models tbl-colwidths="[25,25,25,25]"}
-
-The same divide extends to memory planning, hardware specialization, research velocity, and integration with existing code (@tbl-mlfm-graphs). Where static capture invests upfront in planned buffer lifetimes and target-specific code generation, dynamic execution prioritizes rapid iteration and seamless composition with ordinary host code.
-
-```{=latex}
-\begingroup
-\renewcommand{\arraystretch}{1.25}
-```
-
-| **Aspect**                       | **Static Graphs**                                    | **Dynamic Graphs**                            |
-|:---------------------------------|:-----------------------------------------------------|:----------------------------------------------|
-| **Memory Management**            | Precise allocation planning, optimized memory usage  | Flexible but potentially less efficient       |
-| **Hardware Utilization**         | Can generate highly optimized hardware-specific code | May sacrifice hardware-specific optimizations |
-| **Research Velocity**            | Slower iteration due to define-then-run requirement  | Faster prototyping and model experimentation  |
-| **Integration with Legacy Code** | More separation between definition and execution     | Natural integration with imperative code      |
-
-: **Additional Graph Trade-Offs**: Static graphs buy planned memory and hardware-specific code at the price of a define-then-run loop, while dynamic graphs buy iteration speed and natural integration with imperative code, complementing @tbl-framework-execution-models. These trade-offs reappear when selecting frameworks in @sec-ml-frameworks-selecting-framework-2949. {#tbl-mlfm-graphs tbl-colwidths="[20,41,39]"}
-
-```{=latex}
-\endgroup
-```
+: **Execution Model Trade-Offs**: Each execution model occupies a distinct position in the flexibility-optimization trade-off space. Eager execution maximizes debugging flexibility and host-code integration but limits cross-operation optimization and lifetime planning; static graphs maximize optimization and memory planning at the price of a define-then-run loop; hybrid JIT compilation compiles and plans captured regions while falling back to eager execution across graph breaks. These trade-offs reappear when selecting frameworks in @sec-ml-frameworks-selecting-framework-2949. {#tbl-framework-execution-models tbl-colwidths="[25,25,25,25]"}
 
 These trade-offs are not binary choices. Modern frameworks offer a spectrum of execution options, which raises the quantitative question of where on this spectrum a given project should operate.
 

@@ -1,0 +1,71 @@
+name: '🔧 Infra · 🧩 Generated Files In Step'
+
+# =============================================================================
+# Infra — Generated and mirrored files match their sources
+# =============================================================================
+#
+# The one-line context bar under every site's navbar and the chapter companions
+# list are written by shared/scripts/build_context_bar.py from
+# shared/config/context-bar.yml, and a few shared files are copied into
+# individual sites by shared/scripts/sync-mirrors.sh. Pre-commit runs both
+# checks locally. This runs them on every pull request and push, with no path
+# filter, so a hand edit to a generated file, or a new bar written by hand in
+# any site, cannot land when the local hooks were skipped.
+#
+# Flow:
+#   1. CHECK — Run the generator in --check mode, then the mirror check
+#
+# Triggers:
+#   - pull_request (main, dev): every PR against `main` or `dev`
+#   - push (main, dev): every push to `main` or `dev`
+#
+# Writes to:
+#   - None (read-only check)
+#
+# Requires:
+#   - Secrets: GITHUB_TOKEN only (fork-PR safe)
+#   - Vars: PYTHON_VERSION
+#   - Container: ubuntu-latest
+#
+# Related:
+#   - shared/scripts/build_context_bar.py — the generator and its --check
+#   - shared/scripts/sync-mirrors.sh — the mirror list and its --check
+#   - .pre-commit-config.yaml — the same two checks, run locally
+# =============================================================================
+
+on:
+  push:
+    branches: [main, dev]
+  pull_request:
+    branches: [main, dev]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  generated-files:
+    name: '🧩 Generated files in step'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10  # new job: one pip install and two checks that take seconds
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Setup Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: ${{ vars.PYTHON_VERSION || '3.12' }}
+
+      - name: Install PyYAML
+        run: pip install pyyaml
+
+      - name: Context bar and companions match shared/config/context-bar.yml
+        run: python3 shared/scripts/build_context_bar.py --check
+
+      - name: Shared mirrors match their sources
+        run: bash shared/scripts/sync-mirrors.sh --check

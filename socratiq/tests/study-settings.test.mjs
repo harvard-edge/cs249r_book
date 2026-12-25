@@ -79,7 +79,7 @@ test('constructed legacy settings and import corruption preserve stored data', {
         'open-router': ['google/gemini-3.5-flash-lite', 'https://openrouter.ai/api/v1/chat/completions'],
         openai: ['gpt-6-luna', 'https://api.openai.com/v1/chat/completions'],
         groq: ['openai/gpt-oss-120b', 'https://api.groq.com/openai/v1/chat/completions'],
-        ollama: ['gemma3:270m', 'http://localhost:11434/api/generate'],
+        ollama: ['gemma3:4b', 'http://localhost:11434/api/generate'],
       },
     });
     // The reader hears that a key is gone only if it is.
@@ -238,7 +238,7 @@ test('constructed legacy settings and import corruption preserve stored data', {
       await check('a replacement key is remembered only on request', [['#ai-provider', 'openai'], ['#api-key', 'new'], ['#save-locally']],
         [unfinished('openai'), switched, { ...switched, form: 'openai new true', stored: 'new,none,new' }]);
       await check('a local service needs no key', [['#ai-provider', 'ollama']],
-        [{ study: 'localhost:11434 none', reader: 'ollama none', form: 'ollama none false', stored: 'none,none,none', status: 'Connected: Ollama (gemma3:270m)', waiting: false }]);
+        [{ study: 'localhost:11434 none', reader: 'ollama none', form: 'ollama none false', stored: 'none,none,none', status: 'Connected: Ollama (gemma3:4b)', waiting: false }]);
 
       const off = { study: 'mlsysbook.ai none', reader: 'shared', stored: 'none,none,none', status: 'Free shared model' };
       await check('turning personal AI off removes every copy of the key', [['#custom-api-toggle'], ['#custom-api-toggle'], ['close']],

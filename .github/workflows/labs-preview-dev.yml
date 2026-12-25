@@ -1,30 +1,35 @@
 name: '🔮 Labs · 👁️ Preview (Dev)'
 
 # =============================================================================
-# Labs — Dev Preview Deploy
+# Labs — Dev Preview Deploy (Manual / Retired)
 # =============================================================================
 #
-# Exports all Marimo notebooks to WASM HTML, builds the Quarto portal site,
-# and deploys to the dev preview site via SSH. Gated on Validate (Dev) passing.
+# Builds the Labs Quarto portal and WASM Marimo notebooks via
+# labs/tools/build_site.sh, rewrites URLs and announcement banner for dev
+# preview, and pushes to the dev preview repo via SSH. Labs was retired
+# 2026-11-24 (replaced by study sheets); automatic triggers were removed,
+# leaving manual dispatch for the remaining Vol IV studio labs.
 #
 # Flow:
-#   1. BUILD_WHEEL  — Build mlsysim Python wheel for WASM
-#   2. EXPORT_WASM  — Export all lab notebooks as WASM HTML
-#   3. BUILD_SITE   — Quarto render + merge WASM exports into build
-#   4. DEPLOY       — Push to dev preview repo via SSH
+#   1. BUILD_AND_DEPLOY — Install Marimo/mlsysim/Quarto, run labs/tools/build_site.sh,
+#                         rewrite dev URLs/banner, and push via SSH
 #
 # Triggers:
-#   - workflow_dispatch: manual only (Labs retired 2026-11-24; the automatic
-#     workflow_run trigger was removed)
+#   - workflow_dispatch: manual only (automatic workflow_run trigger removed after
+#                        2026-11-24 retirement)
 #
-# Deploys to: harvard-edge.github.io/{DEV_REPO}/{DEV_LABS_PATH}/
-# Secrets:    SSH_DEPLOY_KEY
-# Vars:       LABS_ROOT, BOOK_TOOLS, DEV_REPO, DEV_REPO_URL, DEV_LABS_PATH
+# Writes to:
+#   - Dev preview repo via SSH (DEV_LABS_PATH on main branch)
+#
+# Requires:
+#   - Secrets: SSH_DEPLOY_KEY
+#   - Vars: DEV_LABS_PATH, DEV_REPO, DEV_REPO_URL, PYTHON_VERSION
+#   - Container: ubuntu-latest
 #
 # Related:
-#   - labs-validate-dev.yml — Gates this workflow (must pass first)
-#   - labs-publish-live.yml — Production deploy to mlsysbook.ai/labs/
-#
+#   - labs-validate-dev.yml — Manual notebook & WASM validation workflow
+#   - labs-publish-live.yml — Production deploy (requires override_retirement=true)
+#   - labs/tools/build_site.sh — Builds mlsysim wheel, WASM exports, and Quarto site
 # =============================================================================
 
 on:
@@ -50,6 +55,7 @@ jobs:
     timeout-minutes: 20  # longest successful run 3.9 min over 23 runs (measured 2026-12-05)
 
     steps:
+    # --- Phase: Setup environment and build Labs site ---
       - name: 📥 Checkout
         uses: actions/checkout@v6
 
@@ -75,6 +81,7 @@ jobs:
           LABS_ROOT: labs
         run: bash labs/tools/build_site.sh
 
+    # --- Phase: Rewrite URLs and deploy to dev preview ---
       - name: 🔗 Rewrite URLs for dev site
         run: bash .github/scripts/rewrite-dev-urls.sh labs labs/_build
 
@@ -106,30 +113,30 @@ jobs:
           git config --global user.email "actions@github.com"
           git config --global user.name "GitHub Actions"
 
-          echo "🔄 Cloning dev preview repository (${{ vars.DEV_REPO }})..."
-          git clone --depth=1 ${{ vars.DEV_REPO_URL }} target-repo
+          echo "🔄 Cloning dev preview repository (${{ vars.DEV_REPO || 'harvard-edge/cs249r_book_dev' }})..."
+          git clone --depth=1 ${{ vars.DEV_REPO_URL || 'git@github.com:harvard-edge/cs249r_book_dev.git' }} target-repo
 
           cd target-repo
 
-          echo "🧹 Cleaning ${{ vars.DEV_LABS_PATH }} directory..."
-          rm -rf ${{ vars.DEV_LABS_PATH }}
-          mkdir -p ${{ vars.DEV_LABS_PATH }}
+          echo "🧹 Cleaning ${{ vars.DEV_LABS_PATH || 'labs' }} directory..."
+          rm -rf ${{ vars.DEV_LABS_PATH || 'labs' }}
+          mkdir -p ${{ vars.DEV_LABS_PATH || 'labs' }}
 
           echo "🚚 Copying Labs site content..."
-          cp -r "${{ github.workspace }}/labs/_build/." ${{ vars.DEV_LABS_PATH }}/
+          cp -r "${{ github.workspace }}/labs/_build/." ${{ vars.DEV_LABS_PATH || 'labs' }}/
 
           echo "🔍 Validating deployment content..."
-          if [ ! -f "${{ vars.DEV_LABS_PATH }}/index.html" ]; then
-            echo "❌ CRITICAL: ${{ vars.DEV_LABS_PATH }}/index.html is missing. Aborting deployment."
+          if [ ! -f "${{ vars.DEV_LABS_PATH || 'labs' }}/index.html" ]; then
+            echo "❌ CRITICAL: ${{ vars.DEV_LABS_PATH || 'labs' }}/index.html is missing. Aborting deployment."
             exit 1
           fi
 
-          echo "🔮 Contents of ${{ vars.DEV_LABS_PATH }}/:"
-          ls -la ${{ vars.DEV_LABS_PATH }}/ | head -10
+          echo "🔮 Contents of ${{ vars.DEV_LABS_PATH || 'labs' }}/:"
+          ls -la ${{ vars.DEV_LABS_PATH || 'labs' }}/ | head -10
 
           echo "🔮 Committing and pushing changes..."
           git add .
-          git commit -m "🔮 Deploy Labs dev to /${{ vars.DEV_LABS_PATH }}/ from ${{ github.sha }}" --allow-empty || echo "🟡 Nothing to commit"
+          git commit -m "🔮 Deploy Labs dev to /${{ vars.DEV_LABS_PATH || 'labs' }}/ from ${{ github.sha }}" --allow-empty || echo "🟡 Nothing to commit"
 
           # Retry push with rebase to handle concurrent deploys
           for i in 1 2 3; do
@@ -141,4 +148,5 @@ jobs:
             git pull --rebase origin main || true
           done
 
-          echo "✅ Labs deployed to: https://harvard-edge.github.io/${{ vars.DEV_REPO }}/${{ vars.DEV_LABS_PATH }}/"
+          DEV_REPO_SLUG="${{ vars.DEV_REPO || 'harvard-edge/cs249r_book_dev' }}"
+          echo "✅ Labs deployed to: https://harvard-edge.github.io/${DEV_REPO_SLUG##*/}/${{ vars.DEV_LABS_PATH || 'labs' }}/"

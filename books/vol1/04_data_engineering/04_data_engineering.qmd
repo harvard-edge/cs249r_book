@@ -2,7 +2,7 @@
 number-offset: [3]
 concepts: data_engineering_concepts.yml
 engine: jupyter
-notation-local: [\BoxMaximumHorizontalCoordinate, \BoxMaximumVerticalCoordinate, \BoxMinimumHorizontalCoordinate, \BoxMinimumVerticalCoordinate, \ChanceAnnotatorAgreement, \ComputeLimitedSampleRate, \DataDebtGrowthRate, \DataSupplyRate, \ElapsedPlanningPeriods, \FeatureUpdateTimestamp, \FormatEfficiency, \LabelCategoryIndex, \LaggedModelInput, \ObservedAnnotatorAgreement, \ObservedSignificanceLevel, \PredictiveEntropy, \ReferenceBinIndex, \StateOperation, \StepIoTime, \StoredSystemState, \TrainingFeatureMean, \TrainingFeatureStandardDeviation, \TrainingSampleThroughput]
+notation-local: [\BoxMaximumHorizontalCoordinate, \BoxMaximumVerticalCoordinate, \BoxMinimumHorizontalCoordinate, \BoxMinimumVerticalCoordinate, \ChanceAnnotatorAgreement, \ComputeLimitedSampleRate, \DataDebtGrowthRate, \DataSupplyRate, \DriftTestSampleSize, \ElapsedPlanningPeriods, \FeatureUpdateTimestamp, \FormatEfficiency, \LabelCategoryIndex, \LaggedModelInput, \ObservedAnnotatorAgreement, \ObservedSignificanceLevel, \PredictedOutputComponent, \PredictiveEntropy, \ReferenceBinIndex, \SignificanceLevel, \StateOperation, \StepIoTime, \StoredSystemState, \TrainingFeatureMean, \TrainingFeatureStandardDeviation, \TrainingSampleThroughput]
 ---
 
 # Data Engineering {#sec-data-engineering}
@@ -2851,11 +2851,13 @@ In machine learning systems, the ELT pattern\index{ELT!load first} separates ing
 # │ Context: Callout "The Cost of Transformation Placement"
 # │
 # │ Goal: Contrast the monthly costs of ETL and ELT architectures.
-# │ Show: The storage premium of raw ELT vs. the compute costs of transformed ETL.
-# │ How: Model storage and Spark compute costs for a 10 TB/day data warehouse.
+# │ Show: The storage premium of raw ELT vs. the compute costs of transformed ETL
+# │       under explicit columnar-projection scan volumes across three windows.
+# │ How: Model storage, incremental Spark ETL compute, and columnar ELT query
+# │      scans for a 10 TB/day clickstream warehouse.
 # │
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import fmt, fmt_usd, check, fmt_memory
+from mlsysim.fmt import check, fmt, fmt_memory, fmt_percent, fmt_time, fmt_usd
 from mlsysim.core.units import month
 
 class EtlEltCost:
@@ -2865,11 +2867,17 @@ class EtlEltCost:
     daily_raw_tb = 10
     s3_per_tb_mo = Infrastructure.Pricing.Storage.S3StandardPerTbMonth.rate.to(USD / (TB * month)).magnitude
     spark_per_tb = 5
+    query_per_tb = 5
+    columnar_projection = 0.10  # scenario assumption: queries read 10% of raw columns
     n_models = 3
     retention_days = 30
-    query_cost_per = 5
     etl_datasets = 3
     etl_tb_each = 2
+    # Aggregation windows (days) and daily refresh cadence for the three models:
+    # 1-hour window refreshed hourly (24/day), 24-hour daily (1/day), 7-day daily (1/day).
+    win_1h_days, refreshes_1h_per_day = 1 / 24, 24
+    win_24h_days, refreshes_24h_per_day = 1, 1
+    win_7d_days, refreshes_7d_per_day = 7, 1
     schema_change_etl_hours = 4
     schema_change_elt_minutes = 30
 
@@ -2884,7 +2892,13 @@ class EtlEltCost:
     elt_storage_tb = daily_raw_tb * retention_days
     elt_storage = elt_storage_tb * TB
     elt_storage_mo = elt_storage_tb * s3_per_tb_mo
-    elt_query_mo = n_models * query_cost_per * retention_days
+
+    elt_scan_1h_tb_day = daily_raw_tb * win_1h_days * columnar_projection * refreshes_1h_per_day
+    elt_scan_24h_tb_day = daily_raw_tb * win_24h_days * columnar_projection * refreshes_24h_per_day
+    elt_scan_7d_tb_day = daily_raw_tb * win_7d_days * columnar_projection * refreshes_7d_per_day
+    elt_scan_daily_tb = elt_scan_1h_tb_day + elt_scan_24h_tb_day + elt_scan_7d_tb_day
+    elt_query_daily = elt_scan_daily_tb * query_per_tb
+    elt_query_mo = elt_query_daily * retention_days
 
     storage_savings_mo = elt_storage_mo - etl_storage_mo
     etl_spark_monthly = etl_spark_daily * retention_days
@@ -2893,15 +2907,27 @@ class EtlEltCost:
     total_savings_mo = elt_total_mo - etl_total_mo
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(abs(elt_scan_1h_tb_day - 1) < 1e-9, "Hourly 1-hour window at 10% projection scans 1 TB/day.")
+    check(abs(elt_scan_24h_tb_day - 1) < 1e-9, "Daily 24-hour window at 10% projection scans 1 TB/day.")
+    check(abs(elt_scan_7d_tb_day - 7) < 1e-9, "Daily 7-day window at 10% projection scans 7 TB/day.")
+    check(abs(elt_scan_daily_tb - 9) < 1e-9, "Total ELT scan volume should be 9 TB/day.")
+    check(abs(elt_query_mo - 1_350) < 1, "ELT query compute should total $1,350/month.")
     check(abs(storage_savings_mo - 6_762) < 1, "ETL should save $6,762/month in storage in this reference scenario.")
-    check(abs(total_savings_mo - 5_712) < 1, "ETL should save $5,712/month in total cloud cost in this reference scenario.")
+    check(abs(total_savings_mo - 6_612) < 1, "ETL should save $6,612/month in total cloud cost in this reference scenario.")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     etl_spark_usd_str = fmt_usd(etl_spark_daily, precision=0, commas=False, per="day")
     etl_storage_usd_str = fmt_usd(etl_storage_mo, precision=0, commas=False, per="month")
     elt_storage_tb_str = fmt_memory(elt_storage, unit=TB, precision=0, commas=False)
     elt_storage_usd_str = fmt_usd(elt_storage_mo, precision=0, per="month")
-    elt_query_usd_str = fmt_usd(elt_query_mo, precision=0, commas=False, per="month")
+    columnar_proj_pct_str = fmt_percent(columnar_projection, precision=0, commas=False, style="prose")
+    elt_scan_1h_tb_str = fmt_memory(elt_scan_1h_tb_day * TB, unit=TB, precision=0, commas=False)
+    elt_scan_24h_tb_str = fmt_memory(elt_scan_24h_tb_day * TB, unit=TB, precision=0, commas=False)
+    elt_scan_7d_tb_str = fmt_memory(elt_scan_7d_tb_day * TB, unit=TB, precision=0, commas=False)
+    elt_scan_daily_tb_str = fmt_memory(elt_scan_daily_tb * TB, unit=TB, precision=0, commas=False)
+    elt_query_per_tb_usd_str = fmt_usd(query_per_tb, precision=0, commas=False, per="TB")
+    elt_query_daily_usd_str = fmt_usd(elt_query_daily, precision=0, commas=False, per="day")
+    elt_query_usd_str = fmt_usd(elt_query_mo, precision=0, per="month")
     savings_usd_per_month_str = fmt_usd(storage_savings_mo, precision=0, per="month")
     etl_spark_monthly_usd_str = fmt_usd(etl_spark_monthly, precision=0, per="month")
     etl_total_usd_str = fmt_usd(etl_total_mo, precision=0, per="month")
@@ -2914,7 +2940,6 @@ class EtlEltCost:
     etl_total_storage_tb_str = fmt_memory(etl_storage, unit=TB, precision=0, commas=False)
     s3_per_tb_mo_usd_str = fmt_usd(s3_per_tb_mo, precision=0, commas=False, per="TB/month")
     retention_days_str = fmt_time(retention_days, "day", precision=0, commas=False, style="word")
-    query_cost_per_usd_str = fmt_usd(query_cost_per, precision=0, commas=False, per="query")
     n_models_str = fmt(n_models, precision=0, commas=False)
     schema_change_etl_hours_str = fmt_time(schema_change_etl_hours, "hour", precision=0, commas=False, style="word")
     schema_change_elt_minutes_str = fmt_time(schema_change_elt_minutes, "minute", precision=0, commas=False, style="word")
@@ -2922,25 +2947,25 @@ class EtlEltCost:
 
 ::: {#nbk-data-engineering-cost-transformation-placement .callout-notebook title="The cost of transformation placement"}
 
-**Problem**: A team processes `{python} EtlEltCost.daily_raw_tb_str` of raw clickstream data daily and must compute user session features for `{python} EtlEltCost.n_models_str` ML models, each requiring different aggregation windows (1-hour, 24-hour, 7-day). Which is cheaper, ETL or ELT?
+**Problem**: A team processes `{python} EtlEltCost.daily_raw_tb_str` of raw clickstream data daily and must compute user session features for `{python} EtlEltCost.n_models_str` ML models, each requiring different aggregation windows (1-hour refreshed hourly, 24-hour refreshed daily, and 7-day refreshed daily). Which is cheaper, ETL or ELT?
 
-**Accounting boundary**: Both designs serve the same aggregation windows and keep the same replayable upstream raw logs for `{python} EtlEltCost.retention_days_str`, so that shared retention and its ingestion costs drop out of the comparison. ETL stores only the derived features in the warehouse, about `{python} EtlEltCost.etl_tb_each_str` per model; ELT also keeps its own raw copy there, as when the warehouse cannot query the upstream log store in place, and computes features on demand.
+**Accounting boundary**: Both designs serve the same aggregation windows and keep the same replayable upstream raw logs for `{python} EtlEltCost.retention_days_str`, so that shared retention and its ingestion costs drop out of the comparison. ETL computes incremental rollups in one daily Spark pass over incoming data and stores only the derived features in the warehouse, about `{python} EtlEltCost.etl_tb_each_str` per model; ELT also keeps its own columnar raw copy there, as when the warehouse cannot query the upstream log store in place, and scans the required `{python} EtlEltCost.columnar_proj_pct_str` columnar projection on demand.
 
 **Math**:
 
-1.  **ETL approach**: Transform before loading. Compute all three aggregation windows in a Spark cluster (a group of machines running a distributed data-processing engine) before loading into the warehouse.
+1.  **ETL approach**: Transform before loading. Compute all three aggregation windows incrementally in a Spark cluster (a group of machines running a distributed data-processing engine) before loading into the warehouse.
     *   Spark compute: `{python} EtlEltCost.daily_raw_tb_str` at `{python} EtlEltCost.spark_per_tb_usd_str` = `{python} EtlEltCost.etl_spark_usd_str`
     *   Storage: `{python} EtlEltCost.etl_datasets_str` transformed datasets, ~`{python} EtlEltCost.etl_tb_each_str` each = `{python} EtlEltCost.etl_total_storage_tb_str` at `{python} EtlEltCost.s3_per_tb_mo_usd_str` = `{python} EtlEltCost.etl_storage_usd_str`
     *   Feature-definition change: Replay the retained source logs and rerun the pipeline, an assumed ~`{python} EtlEltCost.schema_change_etl_hours_str` of machine time after the edit. The two designs state this change cost in different units (machine hours here, editing minutes below), so the comparison leaves it unquantified
 2.  **ELT approach**: Load raw data first, transform in warehouse.
     *   Storage: `{python} EtlEltCost.daily_raw_tb_str` raw/day, `{python} EtlEltCost.retention_days_str` retention = `{python} EtlEltCost.elt_storage_tb_str` at `{python} EtlEltCost.s3_per_tb_mo_usd_str` = `{python} EtlEltCost.elt_storage_usd_str`
-    *   Query compute: `{python} EtlEltCost.n_models_str` models, each with `{python} EtlEltCost.query_cost_per_usd_str` of daily query cost over `{python} EtlEltCost.retention_days_str`, totals `{python} EtlEltCost.elt_query_usd_str`. At the same price per terabyte as the Spark job, the assumed price of one query corresponds to scanning about one terabyte.
+    *   Query compute: Under a `{python} EtlEltCost.columnar_proj_pct_str` columnar projection, the hourly 1-hour model scans `{python} EtlEltCost.elt_scan_1h_tb_str`/day across twenty-four hourly refreshes, the daily 24-hour model scans `{python} EtlEltCost.elt_scan_24h_tb_str`/day, and the daily 7-day rolling model rescans `{python} EtlEltCost.elt_scan_7d_tb_str`/day, totaling `{python} EtlEltCost.elt_scan_daily_tb_str`/day. At `{python} EtlEltCost.elt_query_per_tb_usd_str` scanned, query compute costs `{python} EtlEltCost.elt_query_daily_usd_str`, or `{python} EtlEltCost.elt_query_usd_str` over `{python} EtlEltCost.retention_days_str`.
     *   Feature-definition change: Rewrite the SQL query (~`{python} EtlEltCost.schema_change_elt_minutes_str` of editing time), then execute and validate it against the retained raw copy; execution time is not supplied
 
 ```{=latex}
 \vspace*{-0.75ex}
 ```
-**Systems insight**: ETL saves `{python} EtlEltCost.savings_usd_per_month_str` in storage. After normalizing Spark compute to a monthly cost, ETL totals `{python} EtlEltCost.etl_total_usd_str` (`{python} EtlEltCost.etl_spark_monthly_usd_str` compute + `{python} EtlEltCost.etl_storage_usd_str` storage), while ELT totals `{python} EtlEltCost.elt_total_usd_str` (`{python} EtlEltCost.elt_storage_usd_str` storage + `{python} EtlEltCost.elt_query_usd_str` query compute), for a cloud-cost advantage of `{python} EtlEltCost.total_savings_usd_per_month_str` before engineering labor. The other cost is feature-definition change, which a fair comparison measures as elapsed time from the start of an edit to validated, feature-ready output in each design, with engineer time for editing, supervising, and validating counted separately. Stable definitions favor this scenario's lower ETL cloud bill; frequent changes favor ELT only if measured labor and reprocessing savings repay its additional raw copy.
+**Systems insight**: ETL saves `{python} EtlEltCost.savings_usd_per_month_str` in storage. After normalizing Spark compute to a monthly cost, ETL totals `{python} EtlEltCost.etl_total_usd_str` (`{python} EtlEltCost.etl_spark_monthly_usd_str` compute + `{python} EtlEltCost.etl_storage_usd_str` storage), while ELT totals `{python} EtlEltCost.elt_total_usd_str` (`{python} EtlEltCost.elt_storage_usd_str` storage + `{python} EtlEltCost.elt_query_usd_str` query compute), for a cloud-cost advantage of `{python} EtlEltCost.total_savings_usd_per_month_str` before engineering labor. Notice how unmaterialized rolling windows drive ELT compute: even with `{python} EtlEltCost.columnar_proj_pct_str` columnar projection, rescanning the 7-day window accounts for most of ELT's daily scan volume. The other cost is feature-definition change, which a fair comparison measures as elapsed time from the start of an edit to validated, feature-ready output in each design, with engineer time for editing, supervising, and validating counted separately. Stable definitions favor this scenario's lower ETL cloud bill; frequent changes favor ELT only if measured labor and reprocessing savings repay its additional raw copy.
 
 :::
 
@@ -4450,13 +4475,13 @@ class KWSQualityThresholds:
 
 That boundary between batch training and live streaming also governs KWS audio quality screens. Unlike gain normalization, which alters the signal and must match what the device runs, admission checks on background noise (signal-to-noise ratio above `{python} KWSQualityThresholds.snr_threshold_db_str`), audio clarity (frequency spectrum analysis), and speaking rate (wake-word duration within `{python} KWSQualityThresholds.sample_duration_ms_low_str` to `{python} KWSQualityThresholds.sample_duration_ms_high_str`) filter which recordings enter each training slice without changing the serving path. The pipeline flags recordings whose noise, duration, clipping, or distortion falls outside the scenario's acceptance rules for review. These thresholds screen the clean baseline slice, while valid noisy or unusually timed speech remains in a separately labeled robustness slice consistent with the noisy data budgeted in the KWS design. Review distinguishes these coverage examples from corrupted recordings before rejecting a sample, stopping defects from spreading along the arcs traced in @fig-cascades.
 
-For every recording that passes those screens, feature extraction must convert raw waveforms into model-ready inputs while maintaining training-serving consistency. Raw audio waveforms (sequences of amplitude values sampled thousands of times per second) are high-dimensional, so KWS pipelines transform them into compact representations that emphasize the frequencies and temporal patterns most relevant to speech. @Fig-spectrogram-example aligns three views of an illustrative steady 500 Hz test tone in background noise across a two-second window: the raw amplitude waveform, the corresponding time-frequency spectrogram isolating the steady 500 Hz ridge, and a compact `{python} KWSDesignSpaceTradeoffs.baseline_mfcc_str`-coefficient MFCC approximation. The MFCC bands remain horizontal because the tone is stationary, whereas spoken wake words shift energy across frequencies and coefficients from frame to frame. These standardized feature representations, typically MFCCs or spectrograms,\index{Spectrogram!audio features}[^fn-spectrogram-audio-representation] emphasize speech-relevant characteristics while reducing noise and variability across different recording conditions.
+For every recording that passes those screens, feature extraction must convert raw waveforms into model-ready inputs while maintaining training-serving consistency. Raw audio waveforms (sequences of amplitude values sampled thousands of times per second) are high-dimensional, so KWS pipelines transform them into compact representations that emphasize the frequencies and temporal patterns most relevant to speech. @Fig-spectrogram-example aligns three views of an illustrative 16 kHz synthetic two-syllable speech-like utterance in ambient noise across a two-second window: the raw amplitude waveform, the corresponding time-frequency STFT spectrogram resolving sweeping harmonic formants and a brief high-frequency consonant burst, and the `{python} KWSDesignSpaceTradeoffs.baseline_mfcc_str` Type-II discrete cosine transform (DCT) MFCCs computed from a 40-band Mel filterbank. Because speech shifts energy across frequencies and time, both the spectrogram ridges and the signed MFCC values change from frame to frame across silence, voiced vowels, and the consonant burst. These standardized feature representations, typically MFCCs or spectrograms,\index{Spectrogram!audio features}[^fn-spectrogram-audio-representation] emphasize speech-relevant characteristics while reducing noise and variability across different recording conditions.
 
 MFCCs reach that compactness in two steps, after a short-time Fourier transform (STFT) measures how much energy each short window of audio carries at each frequency. Mel-frequency analysis pools those measurements into a few dozen bands spaced the way human hearing resolves pitch, and a final step takes the logarithm of each band energy and applies a discrete cosine transform, keeping `{python} KWSDesignSpaceTradeoffs.baseline_mfcc_str` to `{python} KWSDesignSpaceTradeoffs.alternative_mfcc_str` coefficients. Each step has parameters, such as the window length, the number of bands, and the number of coefficients, that the device must reproduce exactly. For edge devices, this pipeline replaces each window's `{python} MfccFrameSamples.samples_per_frame_str` with 13 to 40 coefficients, so audio feature frames fit inside the small preprocessing-state budget that an always-on coprocessor sets aside beside its model.
 
 [^fn-spectrogram-audio-representation]: **Spectrogram**\index{Spectrogram!audio representation}: Taking the squared magnitude of the short-time Fourier transform (STFT) converts the one-dimensional waveform into this 2D representation, a time-frequency image of signal power. This representation lets image-style ML models process audio, but it also creates a rigid dependency: a mismatch in STFT parameters (for example, a 25 ms vs. 30 ms window) changes the feature representation between training and serving and can degrade performance.
 
-::: {#fig-spectrogram-example fig-env="figure" fig-pos="t!" fig-cap="**Audio Feature Representations**: Three illustrative views show a steady 500 Hz test tone in background noise as an audio waveform, a time-frequency spectrogram, and a compact MFCC approximation. The spectrogram encodes time, frequency, and signal power; the bottom panel arranges a smaller set of coefficients over time." fig-alt="Three stacked plots share a time axis from 0 to 2 seconds. They show a raw audio waveform (amplitude vs. time) at top, its spectrogram (frequency vs. time with power in dB as color) in the middle, and an MFCC approximation at bottom."}
+::: {#fig-spectrogram-example fig-env="figure" fig-pos="t!" fig-cap="**Audio Feature Representations**: Three aligned views of a 16 kHz synthetic two-syllable speech-like utterance in ambient noise show the raw audio waveform, its STFT spectrogram (25 ms window, 10 ms hop), and 13 Type-II DCT MFCCs computed from 40 Mel bands. The spectrogram resolves sweeping harmonic formants and an intervening high-frequency consonant burst, while the MFCC panel compresses each frame into 13 signed coefficients tracking frame energy (coefficient 0) and spectral shape (coefficients 1 through 12)." fig-alt="Three vertically stacked plots sharing a time axis from 0 to 2 seconds. Top: raw audio waveform showing quiet ambient noise bracketing two voiced syllable envelopes separated by a small consonant burst. Middle: STFT spectrogram from 0 to 8 kHz in dB showing bright sweeping harmonic formant bands during both syllables and a high-frequency burst near 0.85 seconds. Bottom: heatmap of 13 signed Type-II DCT MFCC coefficients from c0 to c12 varying over time in red and blue across silence, syllables, and the consonant burst."}
 
 ![](images/png/kws_spectrogram.png){width=92%}
 
@@ -5278,7 +5303,7 @@ class KWSStorageEconomics:
     nvme_over_sata_mult_str = fmt_multiple(round(nvme_over_sata), precision=0, commas=False)
 ```
 
-ML systems use tiered storage because no single tier is both cheap and fast (@tbl-storage-performance). Under these 2024 assumptions, storing the KWS reference corpus as uncompressed 16-bit audio at `{python} ListeningHours.recording_rate_khz_str` (`{python} KWSStorageEconomics.dataset_size_gb_str`) in object storage costs `{python} KWSStorageEconomics.storage_s3_cost_usd_per_month_str`, enabling affordable raw-audio retention, while working datasets on NVMe cost `{python} KWSStorageEconomics.storage_nvme_low_cost_usd_per_month_str`–`{python} KWSStorageEconomics.storage_nvme_high_cost_usd_per_month_str` for active training but load `{python} KWSStorageEconomics.load_speedup_mult_str` faster.
+ML systems use tiered storage because no single tier is both cheap and fast (@tbl-storage-performance). Under these 2024 assumptions, storing the KWS reference corpus as uncompressed 16-bit audio at `{python} ListeningHours.recording_rate_khz_str` (`{python} KWSStorageEconomics.dataset_size_gb_str`) in object storage costs `{python} KWSStorageEconomics.storage_s3_cost_usd_per_month_str`, enabling affordable raw-audio retention, while working datasets on NVMe cost `{python} KWSStorageEconomics.storage_nvme_low_cost_usd_per_month_str`–`{python} KWSStorageEconomics.storage_nvme_high_cost_usd_per_month_str` for active training but load `{python} KWSStorageEconomics.load_speedup_mult_str` faster than a single object-storage stream.
 
 ::: {.column-margin .margin-pointer}
 ↪ Why no single medium offers both large capacity and low access latency, the reason storage is built in tiers, is collected for reference in @sec-appdx-machine-foundations-memory-hierarchy-2278.
@@ -5599,7 +5624,7 @@ In computer vision, JPEG decode and augmentation on host CPUs are typically the 
 
 To isolate CPU worker scaling, assume the SATA solid-state drive supplies JPEGs at `{python} FeedingProblem.compressed_bw_mb_per_s_str` (@sec-data-engineering-storage-bandwidth-budget-5d2a) and the host-to-accelerator link carries decoded FP32 tensors at `{python} FeedingProblem.req_bw_gb_per_s_str`. With both links provisioned for the workload, the training rate depends on whether CPU workers can match the accelerator's sustained rate of `{python} DataloaderStats.gpu_limit_img_per_s_str`. If each worker process transforms `{python} DataloaderStats.worker_img_per_s_str`, `{python} DataloaderStats.resnet_worker_count_str` workers are required to reach the capacity crossing. Below this threshold the CPU input pipeline sets the rate, and adding accelerators yields no speedup, which surprises teams that expect compute investments to scale linearly. Above the crossing, launching additional workers produces no gain because the accelerator sets the rate. The worker count represents a capacity match rather than a hardware constant: actual ResNet-50\index{ResNet-50!data-loading requirements} requirements on a given accelerator shift with image transformations, host processor architecture, batch size, and runtime configuration. @Fig-dataloader-choke-point plots this capacity crossing, where the starved regime gives way to a compute-saturated plateau.
 
-::: {#fig-dataloader-choke-point fig-env="figure" fig-pos="htb" fig-cap="**The Dataloader Choke Point**: The chart compares the rates at which CPU workers can prepare images and the accelerator can consume them when storage keeps pace with JPEG reads and the device link keeps pace with decoded tensor transfers. The blue CPU-supply curve rises with worker count until it reaches the illustrative input-pipeline cap; the red dashed line marks accelerator consumption capacity. The top of the shaded area gives the training rate. It follows CPU supply up to the crossing, then stays at accelerator capacity as more workers join." fig-alt="Line chart of throughput vs. DataLoader workers. A blue CPU line with markers rises linearly, crosses a flat red dashed GPU-capacity line, then plateaus at the input-pipeline cap. The shaded area reaches the lower of the two rates. Its rising edge shows CPU-limited training and its flat edge shows accelerator-limited training."}
+::: {#fig-dataloader-choke-point data-explore="original-v1-dataloader-choke-point" data-explore-key="vol1:fig-dataloader-choke-point" fig-env="figure" fig-pos="htb" fig-cap="**The Dataloader Choke Point**: The chart compares the rates at which CPU workers can prepare images and the accelerator can consume them when storage keeps pace with JPEG reads and the device link keeps pace with decoded tensor transfers. The blue CPU-supply curve rises with worker count until it reaches the illustrative input-pipeline cap; the red dashed line marks accelerator consumption capacity. The top of the shaded area gives the training rate. It follows CPU supply up to the crossing, then stays at accelerator capacity as more workers join." fig-alt="Line chart of throughput vs. DataLoader workers. A blue CPU line with markers rises linearly, crosses a flat red dashed GPU-capacity line, then plateaus at the input-pipeline cap. The shaded area reaches the lower of the two rates. Its rising edge shows CPU-limited training and its flat edge shows accelerator-limited training."}
 
 ```{python}
 #| echo: false
@@ -5963,9 +5988,9 @@ Like technical debt in traditional software engineering, data debt\index{Data de
 
 ### Debugging data pipelines {#sec-data-engineering-debugging-data-pipelines-2f26}
 
-When data debt comes due, it surfaces as an unexplained accuracy drop, an ingestion crash, or a performance gap on a specific user slice. Debugging\index{Debugging!data pipelines}\index{Pipeline!failure diagnosis} draws on three earlier results: data cascades (@sec-data-engineering-data-cascades-systematic-foundations-matter-2efe) show that upstream ingestion flaws cause downstream model anomalies, training-serving skew (@sec-data-engineering-ensuring-trainingserving-consistency-c683) exposes mismatches between offline feature generation and online serving, and drift detection (@sec-data-engineering-detecting-responding-data-drift-509a) catches statistical shifts over time. @Fig-debug-flowchart arranges four symptom checks across temporal degradation, train-validation gaps, serving skew, and subgroup disparities. A "yes" at any branch points to a candidate cause, not the end of the investigation. Engineers should run through all four checks because multiple faults often occur together, then confirm each cause by comparing fixed artifacts before choosing a fix.
+When data debt comes due, it surfaces as an unexplained accuracy drop, an ingestion crash, or a performance gap on a specific user slice. Debugging\index{Debugging!data pipelines}\index{Pipeline!failure diagnosis} draws on three earlier results: data cascades (@sec-data-engineering-data-cascades-systematic-foundations-matter-2efe) show that upstream ingestion flaws cause downstream model anomalies, training-serving skew (@sec-data-engineering-ensuring-trainingserving-consistency-c683) exposes mismatches between offline feature generation and online serving, and drift detection (@sec-data-engineering-detecting-responding-data-drift-509a) catches statistical shifts over time. @Fig-debug-flowchart arranges four symptom checks across temporal degradation, train-validation gaps, validation-production gaps (covering both training-serving skew and cross-split leakage), and subgroup disparities. A "yes" at any branch points to a candidate cause, not the end of the investigation. Engineers should run through all four checks because multiple faults often occur together, then confirm each cause by comparing fixed artifacts before choosing a fix.
 
-::: {#fig-debug-flowchart fig-env="figure" fig-pos="htb" fig-cap="**Data Pipeline Debugging Flowchart**: Four sequential checks prioritize hypotheses involving drift, train-validation gaps and data artifacts, training-serving skew, and subgroup coverage. Each side branch suggests a candidate cause to confirm before applying the indicated repair. Other hypotheses include model, code, and hardware faults." fig-alt="Vertical flowchart with four blue rectangular decision boxes and result boxes suggesting hypotheses involving data drift, train-validation gaps and data artifacts, training-serving skew, and subgroup coverage. Downward arrows labeled continue lead through every check; a gray box at the bottom names model, code, and hardware as other hypotheses."}
+::: {#fig-debug-flowchart fig-env="figure" fig-pos="htb" fig-cap="**Data Pipeline Debugging Flowchart**: Four sequential checks prioritize hypotheses involving drift, train-validation gaps (label noise, overfitting, or split mismatch), validation-production gaps (training-serving skew or cross-split duplicate leakage), and subgroup coverage. Each side branch suggests a candidate cause to confirm before applying the indicated repair. Other hypotheses include model, code, and hardware faults." fig-alt="Vertical flowchart with four blue rectangular decision boxes and result boxes suggesting hypotheses involving data drift, train-validation gaps (label noise and overfitting), validation-production gaps (training-serving skew and split leakage), and subgroup coverage. Downward arrows labeled continue lead through every check; a gray box at the bottom names model, code, and hardware as other hypotheses."}
 
 ```{.tikz}
 \scalebox{0.87}{%
@@ -6000,7 +6025,7 @@ When data debt comes due, it surfaces as an unexplained accuracy drop, an ingest
     line width=0.65pt,
     fill=RedL!20,
     align=flush center,
-    minimum width=55mm,
+    minimum width=62mm,
     minimum height=15mm
   },
   Line/.style={
@@ -6033,7 +6058,7 @@ secondaryColor=mygreen,
 tertiaryColor=myorange,
 Linewidth=1.0pt}};
 
-\node[Result,draw=none,anchor=south east,minimum width=42mm, fill=none](R1T)
+\node[Result,draw=none,anchor=south east,minimum width=48mm, fill=none](R1T)
 at (R1.south east){\textbf{Candidate Drift}\\[-2pt]\footnotesize (Freshness Debt)\\[-2pt] \footnotesize Check PSI, Distributions};
 \draw[Line] (D1.east) -- node[Text,above=1pt]{Yes} (R1.west);
 
@@ -6043,10 +6068,10 @@ at (R1.south east){\textbf{Candidate Drift}\\[-2pt]\footnotesize (Freshness Debt
 \node[Diamond, below=1.25 of D1](D2){Training Acc $\gg$ Validation Acc?};
 \draw[Line] (D1.south) -- node[Text,right=1pt]{Continue} (D2.north);
 
-% Candidate artifacts: label quality and duplicate checks
+% Candidate artifacts: label quality and overfitting checks
 \node[Result, right=1.5 of D2](R2){};
 
-\pic[shift={(-2.2,-0.31)},rotate=0,transform shape] at  (R2) {
+\pic[shift={(0.65,-0.31)},rotate=0,transform shape] at  (R2.west) {
   puzzle={
     scalefac=0.6,
     picname=PU1,
@@ -6059,10 +6084,8 @@ at (R1.south east){\textbf{Candidate Drift}\\[-2pt]\footnotesize (Freshness Debt
   }
 };
 
-\node[Result,draw=none,anchor=south east,minimum width=42mm, fill=none](R2T)
-at (R2.south east){\textbf{Candidate Artifacts}\\[-1pt] \footnotesize Check Label Noise,
-\\[-1pt]
-Duplicates};
+\node[Result,draw=none,anchor=south east,minimum width=48mm, fill=none](R2T)
+at (R2.south east){\textbf{Candidate Artifacts}\\[-2pt] \footnotesize Check Label Noise,\\[-2pt] \footnotesize Overfitting};
 \draw[Line] (D2.east) -- node[Text,above=1pt]{Yes} (R2.west);
 
 % ------------------------------------------------------------
@@ -6071,7 +6094,7 @@ Duplicates};
 \node[Diamond, below=1.25 of D2](D3){Validation Acc $\gg$ Production Acc?};
 \draw[Line] (D2.south) -- node[Text,right=1pt]{Continue} (D3.north);
 
-% Candidate skew: transformations and schema checks
+% Candidate skew or leakage: transformations, schema, and split leakage checks
 \node[Result, right=1.5 of D3](R3){};
 \draw[Line] (D3.east) -- node[Text,above=1pt]{Yes} (R3.west);
 
@@ -6092,8 +6115,8 @@ Duplicates};
   }
 };
 
-\node[Result,draw=none,anchor=south east,minimum width=45mm, fill=none](R3T)
-at (R3.south east){\textbf{Candidate Skew}\\[-1pt] \footnotesize Check Transformations,\\[-1pt] Schema};
+\node[Result,draw=none,anchor=south east,minimum width=48mm, fill=none](R3T)
+at (R3.south east){\textbf{Candidate Skew or Leakage}\\[-2pt] \footnotesize Check Transformations,\\[-2pt] \footnotesize Schema, Split Leakage};
 
 % ------------------------------------------------------------
 % Decision 4: subgroup performance consistency
@@ -6114,7 +6137,7 @@ Linewidth=0.7pt,
 quaternaryColor=black,
 accentColor=cyan!20}};
 
-\node[Result,draw=none,anchor=south east,minimum width=45mm, fill=none](R4T)
+\node[Result,draw=none,anchor=south east,minimum width=48mm, fill=none](R4T)
 at (R4.south east){\textbf{Candidate Coverage Gap}\\ \footnotesize Check Slice Metrics};
 \draw[Line] (D4.east) -- node[Text,above=1pt]{Yes} (R4.west);
 
@@ -6136,10 +6159,10 @@ at (R5.south east){\textbf{Other Hypotheses}\\\footnotesize Model, Code, Hardwar
 % ------------------------------------------------------------
 % Recommended follow-up actions
 % ------------------------------------------------------------
-\node[text width=45mm, align=center, font=\footnotesize\sffamily, anchor=north] at (R1.south) {If confirmed: Validate Retraining};
-\node[text width=45mm, align=center, font=\footnotesize\sffamily, anchor=north] at (R2.south) {If confirmed: Deduplicate, Audit};
-\node[text width=45mm, align=center, font=\footnotesize\sffamily, anchor=north] at (R3.south) {If confirmed: Repair Feature Path};
-\node[text width=45mm, align=center, font=\footnotesize\sffamily, anchor=north] at (R4.south) {If confirmed: Targeted Collection};
+\node[text width=54mm, align=center, font=\footnotesize\sffamily, anchor=north] at (R1.south) {If confirmed: Validate Retraining};
+\node[text width=54mm, align=center, font=\footnotesize\sffamily, anchor=north] at (R2.south) {If confirmed: Audit Labels, Regularize};
+\node[text width=54mm, align=center, font=\footnotesize\sffamily, anchor=north] at (R3.south) {If confirmed: Repair Path or Resplit};
+\node[text width=54mm, align=center, font=\footnotesize\sffamily, anchor=north] at (R4.south) {If confirmed: Targeted Collection};
 \end{tikzpicture}}
 ```
 
@@ -6217,7 +6240,7 @@ Profiling often focuses exclusively on accelerator execution while data loaders 
 
 **Fallacy**: *High training accuracy indicates production readiness.*
 
-Training accuracy and held-out validation accuracy both describe the historical distribution the data was drawn from. Production adds edge cases, sensor noise, and live drift, and a model with high validation accuracy still fails if upstream feature pipelines change or inference timeouts trigger fallback defaults. Diagnosing post-deployment regressions requires the symptom checks across temporal drift, label artifacts, and training-serving skew ordered in @fig-debug-flowchart, rather than reliance on a single offline score.
+Training accuracy and held-out validation accuracy both describe the historical distribution the data was drawn from. Production adds edge cases, sensor noise, and live drift, and a model with high validation accuracy still fails if upstream feature pipelines change or inference timeouts trigger fallback defaults. Diagnosing post-deployment regressions requires the symptom checks across temporal drift, train-validation artifacts, validation-production skew or leakage, and subgroup gaps ordered in @fig-debug-flowchart, rather than reliance on a single offline score.
 
 :::
 

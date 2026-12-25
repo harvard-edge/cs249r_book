@@ -2,7 +2,7 @@
 number-offset: [11]
 concepts: benchmarking_concepts.yml
 engine: jupyter
-notation-local: [\AchievedKernelBandwidth, \ActiveInferencePower, \BaselineOnlyCorrectCount, \CalibrationBinCount, \CalibrationBinIndex, \CalibrationTemperature, \CompressedOnlyCorrectCount, \EstimatedAccuracy, \EvaluationSampleCount, \InferenceDutyCycle, \InferenceEnergy, \KernelExecutionTime, \McnemarTestStatistic, \MeasurementWindowEnd, \MeasurementWindowStart, \ProcessedSampleCount, \RepeatedRunCount, \RepeatedRunMean, \RepeatedRunStandardDeviation, \StandbyPower]
+notation-local: [\AchievedKernelBandwidth, \ActiveInferencePower, \BaselineOnlyCorrectCount, \CalibrationBinCount, \CalibrationBinIndex, \CalibrationTemperature, \CompressedOnlyCorrectCount, \EstimatedAccuracy, \EvaluationSampleCount, \InferenceDutyCycle, \InferenceEnergy, \KernelExecutionTime, \McnemarTestStatistic, \MeasurementWindowEnd, \MeasurementWindowStart, \OutputLogit, \ProcessedSampleCount, \RepeatedRunCount, \RepeatedRunMean, \RepeatedRunStandardDeviation, \StandbyPower, \TimeInstant, \TopClassCount]
 ---
 
 # Benchmarking {#sec-benchmarking}
@@ -225,6 +225,8 @@ The iron law predicts how long a workload should take from the data it moves, th
 ↩ The iron law, whose utilization term $\EfficiencyHw$ benchmarks measure against peak, is established in @sec-introduction-iron-law-ml-systems-c32a.
 :::
 
+### Guiding principles of benchmark evidence {#sec-benchmarking-guiding-principles}
+
 Each stage of a deployment pipeline arrives with a favorable number from its own chapter, such as a smaller quantized model file or a faster accelerator kernel. The benchmarking question is which of those local numbers still hold once the stages run together on the target device, and three principles guide how the chapter answers it.
 
 First, *benchmarks are proxies, not truth.*\index{Benchmarking!benchmarks as proxies} In traditional computing benchmarks such as SPEC CPU, correctness is a rigid functional specification (a sorting routine either sorts the list or fails), whereas an ML benchmark is a soft empirical proxy defined over a finite dataset such as ImageNet while the deployed world keeps shifting. Every benchmark also fixes operating conditions that may not match deployment: a system can achieve high sample throughput when every input is available at once and far fewer queries per second (QPS) when requests arrive over time under a latency bound, the two regimes MLPerf calls Offline and Server (@sec-benchmarking-mlperf-execution-scenarios-89f0). Designing solely for the benchmark is therefore a form of overfitting, and the critical question is always what the benchmark does not measure.
@@ -234,6 +236,201 @@ Second, Goodhart's law governs benchmark rankings.[^fn-goodharts-law-metric]\ind
 [^fn-goodharts-law-metric]: **Goodhart's law**\index{Goodhart's law!etymology}: @goodhart1984 recounts an observation about monetary policy made at a Reserve Bank of Australia conference in 1975; @strathern1997improving generalized it into the form quoted above. The original context was macroeconomics. Once a monetary aggregate became an official policy target, its previously stable statistical relationships tended to break down. In ML, the same failure mode recurs structurally: BLEU rewards n-gram overlap [@papineni2001], ImageNet rewards performance on a fixed visual distribution [@deng2009; @recht2019imagenet], and benchmark leaderboards can incentivize test-set-specific tuning.
 
 Third, end-to-end beats component metrics\index{Benchmarking!end-to-end vs. component metrics}. A component speedup is diluted by every stage of the request it does not touch, and the dilution follows Amdahl's law; @sec-benchmarking-benchmarking-granularity-3855 quantifies it on a vision pipeline. These principles reappear throughout the methodology and return as misconceptions in @sec-benchmarking-fallacies-pitfalls-9781.
+
+### System benchmarks {#sec-benchmarking-system-benchmarks-393c}
+
+Isolating what the hardware and its software contribute starts from those peak-versus-sustained gaps across diverse accelerators. The underlying hardware, whether CPUs, GPUs, Tensor Processing Units (TPUs),[^fn-tpu-benchmark-evaluation] or application-specific integrated circuits (ASICs),[^fn-asic-hardware-benchmark] determines ML-system speed, efficiency, and scale. System benchmarks compare hardware and software stacks across AI workloads using measures such as time to target quality, throughput, and latency [@reddi2020; @mattson2020mlperf], serving practitioners who must select hardware and manufacturers who must quantify generational progress. Both functions require separating what the hardware contributed from what the model and data contributed (definition \ref{dfn-benchmarking-machine-learning-system-benchmarks}).
+
+```{python}
+#| echo: false
+#| label: tpu-pod
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ TPU V4 POD
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: TPU footnote in @sec-benchmarking-system-benchmarks-393c.
+# │ Goal:    Relate pod size to peak BF16 throughput.
+# │ Show:    Chip count and peak exaFLOP/s.
+# │ How:     Read the pod and its scenario peak.
+# └─────────────────────────────────────────────────────────────────────────────
+import math
+from mlsysim import Scenarios, Systems
+from mlsysim.fmt import check, fmt, fmt_int
+
+class TpuPod:
+    """Relate pod size to peak BF16 throughput."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    chips = Systems.Pods.TPUv4_4096.chips
+    pod = Scenarios.TPUv4Pod4096
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    peak = pod.peak_flops.to("TFLOPs/s").magnitude / 1e6
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(chips == pod.pod.chips == 4096, "Prose: the TPU v4 pod contains 4,096 chips")
+    check(pod.accelerator.compute.peak_precision == "bf16", "Prose: the TPU v4 peak uses BF16")
+    check(math.isclose(peak, 1.1264, rel_tol=1e-9), "Prose: TPU v4 peak is about 1.1 exaFLOP/s")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    chips_str = fmt_int(chips)
+    peak_str = fmt(peak, precision=1, commas=False)
+```
+
+[^fn-tpu-benchmark-evaluation]: **TPU (tensor processing unit)**\index{TPU!benchmarking considerations}: Google's custom ASIC for neural network workloads. A TPU v4 pod (`{python} TpuPod.chips_str` chips) delivers about `{python} TpuPod.peak_str` exaFLOP/s peak BF16 [@jouppi2023], but benchmarking TPUs requires caution: their systolic-array architecture favors regular tensor operations, so peak FLOP/s overstate performance on irregular workloads like sparse attention or dynamic control flow.
+
+[^fn-asic-hardware-benchmark]: **ASIC (application-specific integrated circuit)**\index{ASIC!benchmarking trade-off}: An ASIC's peak TOPS number applies only to the specific operators it was designed for. An unsupported layer may require a host fallback or a different implementation, adding transfer and coordination costs. This makes operator coverage an early question in any ASIC benchmark: workload compatibility can explain part of the gap between peak and achieved throughput.
+
+::: {#dfn-benchmarking-machine-learning-system-benchmarks .callout-definition title="Machine learning system benchmarks"}
+
+***Machine learning system benchmarks***\index{ML system benchmark!definition} are standardized evaluation protocols that hold the workload and quality target constant while varying the hardware-software stack, measuring $\EfficiencyHw = \SustainedComputeRate/ \PeakRate$ (the measured sustained rate $\SustainedComputeRate$ over the peak rate) and $\Latency$ to isolate infrastructure efficiency from algorithmic improvements.
+
+1.  **Significance**: The same ResNet-50 model can report the same ImageNet top-1 accuracy while delivering very different throughput across hardware stacks, precision formats, batch sizes, and compiler configurations. Only a system benchmark exposes that gap.
+2.  **Distinction**: Unlike algorithmic benchmarks (which vary the Data and Algorithm factors, $\text{Samples/Task}$ and $\text{FLOPs/Sample}$, whose product is the operation count, to improve convergence or accuracy), system benchmarks hold the algorithm and quality target fixed and vary the implementation (kernel libraries, quantization formats, batch sizes, and hardware generations). They measure how efficiently the hardware-software stack executes the workload. In iron-law terms, an optimization lowers the realized Machine factor ($\text{Seconds/FLOP}$, the time each operation costs) across compute ($\Operations/(\PeakRate \cdot \EfficiencyHw)$), data movement ($\DataVolume/\Bandwidth$), and fixed latency ($\Latency$).
+3.  **Common pitfall**: A frequent misconception is that a system benchmark result generalizes across workloads. An accelerator that achieves high utilization on ResNet-50 (a compute-friendly vision workload) may achieve much lower utilization on a recommendation system, whose embedding lookups are bound by memory capacity and bandwidth rather than arithmetic. System benchmarks are workload-specific; no single metric characterizes a hardware platform.
+
+:::
+
+```{python}
+#| echo: false
+#| label: imagenet-gpu-trend-calc
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ IMAGENET TOP-5 ERROR AND GPU ENTRY PROGRESSION
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @fig-imagenet-gpus lead-in paragraph immediately below.
+# │
+# │ Goal:    Verify and format ILSVRC 2010-2014 winning top-5 classification
+# │          error rates and GPU-accelerated entry counts from the chapter CSV.
+# │ Show:    Winning error rates alongside GPU adoption over time.
+# │ How:     Load vol1/12_benchmarking/data/ilsvrc_error_and_gpu_entries.csv.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import viz
+from mlsysim.fmt import check, fmt_percent
+
+class ImagenetGpuTrend:
+    """ILSVRC 2010-2014 winning top-5 classification error and GPU adoption."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    _rows = viz.load_series("vol1/12_benchmarking/data/ilsvrc_error_and_gpu_entries.csv").entries
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    _by_year = {int(r["year"]): r for r in _rows}
+    err_2010 = float(_by_year[2010]["winning_top5_error_pct"])
+    err_2014 = float(_by_year[2014]["winning_top5_error_pct"])
+    gpu_2010 = int(_by_year[2010]["gpu_entries"])
+    gpu_2014 = int(_by_year[2014]["gpu_entries"])
+    _errors = {int(r["year"]): float(r["winning_top5_error_pct"]) for r in _rows}
+    _drops = {}
+    for _y in sorted(_errors)[1:]:
+        _drops[_y] = _errors[_y - 1] - _errors[_y]
+    _gpu = [int(r["gpu_entries"]) for r in sorted(_rows, key=lambda r: r["year"])]
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(abs(err_2010 - 28.2) < 1e-9, f"Expected 2010 ILSVRC error 28.2, got {err_2010}")
+    check(abs(err_2014 - 6.7) < 1e-9, f"Expected 2014 GoogLeNet error 6.7, got {err_2014}")
+    check(gpu_2010 == 0 and gpu_2014 == 110, f"Expected GPU entries 0 -> 110, got {gpu_2010} -> {gpu_2014}")
+    check(_drops[2012] > max(d for y, d in _drops.items() if y != 2012), "Prose: the steepest single drop at AlexNet's arrival in 2012")
+    check("AlexNet" in _by_year[2012]["winning_entry"], "Prose: AlexNet's arrival in 2012")
+    check(sorted(int(r["year"]) for r in _rows) == list(range(2010, 2015)), "Prose: from 2010 to 2014")
+    check(min(_drops.values()) > 0, "Prose: error declining")
+    check(_gpu == sorted(_gpu), "Prose: entries using GPUs rising")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    err_2010_pct_str = fmt_percent(err_2010 / 100, precision=1, commas=False, style="prose")
+    err_2014_pct_str = fmt_percent(err_2014 / 100, precision=1, commas=False, style="prose")
+```
+
+The ImageNet challenge shows why separating the hardware's contribution from the model's is hard to do after the fact. Between 2010 and 2014, winning top-5 classification error (the blue line in @fig-imagenet-gpus) fell from `{python} ImagenetGpuTrend.err_2010_pct_str` to `{python} ImagenetGpuTrend.err_2014_pct_str`, with the steepest single drop at AlexNet's arrival in 2012. Over the same years, GPU-accelerated entries (the green bars) rose from zero to over 100 [@krizhevsky2012imagenet; @russakovsky2015; @gray2015ilsvrcgpu]. These paired series plot contemporaneous empirical trends, not a causal attribution of how much accuracy gain stemmed from hardware throughput versus algorithmic design, training schedules, or dataset expansion. A system benchmark avoids that ambiguity by construction. It fixes the model and quality target so that any change in the result belongs to the hardware-software stack.
+
+::: {#fig-imagenet-gpus fig-env="figure" fig-pos="htb" fig-cap="**ImageNet Error and GPU Adoption**: Winning ILSVRC top-5 classification error rates among entries using only the supplied training data are shown beside GPU-backed entry counts from 2010 to 2014. The temporal association does not isolate hardware's causal contribution. Error-rate sources: [@russakovsky2015; @krizhevsky2012imagenet]; per-year GPU entry counts: [@gray2015ilsvrcgpu]." fig-alt="Dual-axis chart from 2010 to 2014 with a blue line showing winning ImageNet top-5 classification error declining from `{python} ImagenetGpuTrend.err_2010_pct_str` to 6.7 percent and green bars showing challenge entries using GPUs rising from 0 to 110."}
+
+```{.tikz}
+\begin{tikzpicture}[font=\small\sffamily]
+% Source: books/vol1/12_benchmarking/data/ilsvrc_error_and_gpu_entries.csv
+
+\pgfplotsset{myaxis/.style={
+  axis line style={draw=none},
+  /pgf/number format/.cd,
+  1000 sep={},
+   width=105mm,
+   height=60mm,
+   axis lines=left,
+   axis line style={thick,-latex},
+    tick label style={/pgf/number format/assume math mode=true},
+    yticklabel style={font=\fontsize{7pt}{7}\selectfont\sffamily,
+    /pgf/number format/.cd, fixed, fixed zerofill, precision=1},
+    xticklabel style={font=\fontsize{7pt}{7}\selectfont\sffamily},
+    ylabel style={font=\footnotesize\sffamily},
+    xlabel style={font=\footnotesize\sffamily},
+    y tick style={draw=none},
+    x tick style={draw=none,thin},
+    tick align=outside,
+    major tick length=1mm,
+    title style={yshift=-4pt,font=\footnotesize\sffamily},
+    xmin=2009.5,xmax=2014.5,
+    xtick={2010,2011,2012,2013,2014},
+    }}
+  %grid
+\begin{axis}[myaxis,
+    grid=both,
+    major grid style={thin,GrayLine!60},
+    minor tick num=1,
+    ymin=0,    ymax=33,
+    ytick={0,10,...,30},
+    xticklabels={,,,,},
+]
+\end{axis}
+%bar
+\begin{axis}[myaxis,
+    axis y line*=right,
+    axis x line=none,
+    yticklabels={0,25,50,75,100,125},
+    ylabel={\color{GreenLine}\# of Entries Using GPUs},
+    xlabel={Year},
+    ymin=0,    ymax=133,
+    ytick={0,25,...,125},
+    every axis plot/.append style={
+          ybar,
+          bar width=0.55,
+          bar shift=0pt,
+          fill
+        }]
+      \addplot[draw=none]coordinates {(2010,0)};
+      \addplot[draw=none]coordinates {(2011,0)};
+      \addplot[GreenLine]coordinates {(2012,4)};
+      \addplot[GreenLine]coordinates{(2013,60)};
+      \addplot[GreenLine]coordinates{(2014,110)};
+      %
+\end{axis}
+  %line
+\begin{axis}[myaxis,
+    ylabel={\color{BlueLine}Top-5 Error Rate (\%)},
+    xlabel={Year},
+    ymin=0,    ymax=33,
+    ytick={0,10,...,30},
+    xticklabels={2010,2011,2012,2013,2014},
+]
+\addplot[
+  mark=*,
+  mark size=2pt,
+  line width=1.5pt,
+  draw=BlueLine,
+  mark options={fill=RedLine, draw=RedLine}
+]
+table[x=Year,y=Y, col sep=comma] {
+Year,Y
+  2010,28.2
+  2011,25.8
+  2012,16.4
+  2013,11.7
+  2014,6.7
+};
+\end{axis}
+\end{tikzpicture}
+```
+
+:::
+
+While @sec-benchmarking-model-benchmarking-4847 evaluates model compression against task accuracy baselines, system benchmarking isolates the execution efficiency of the hardware-software stack under a fixed model and compares sustained performance against the hardware roofline. The compute roof sets the ceiling for ResNet-50's convolutions, yet the published training run sustains about `{python} ResNet50H100Sustained.mfu_pct_str` of peak per H100 (napkin math \ref{nbk-benchmarking-resnet50-roofline-vs-measured} in @sec-benchmarking-benchmarking-granularity-3855 compares that roofline ceiling directly against MLPerf's measured rate). Parameter-heavy transformer decodes and activation-heavy convolutional passes stress different levels of the memory hierarchy, so one accelerator sustains very different fractions of peak across workloads. Measuring sustained utilization also shapes energy accounting (underutilized silicon still draws static power) and intra-node multi-accelerator scope (where NVLink or PCIe bandwidth bounds gradient synchronization).
 
 Knowing *what* to measure is only half of the problem. Measuring incorrectly, with the wrong workload, a biased baseline, or an uncontrolled variable, produces numbers that look precise and mislead the decision they inform. The history of computing benchmarks[^fn-benchmark-etymology-surveying] is full of technically sound metrics applied with flawed methodology, from compiler-gamed Whetstone scores to throughput claims that predict nothing about sustained workloads (@sec-benchmarking-historical-context-7350). The defense is construction. A benchmark must be built so that it measures what its claim says, and the next section begins that construction.
 
@@ -547,9 +744,7 @@ A baseline specification, however, cannot stop at the mathematical graph. Two im
 
 [^fn-bert-benchmark-evaluation]: **BERT (bidirectional encoder representations from transformers)**\index{BERT!benchmarking baseline}: BERT-Large (`{python} BertModelSpecs.bert_large_params_m_str` parameters) is a language-processing workload in MLPerf Inference. The benchmark fixes the task, data, quality target, and applicable execution scenarios so systems can be compared on the same workload. BERT latency still depends on sequence length, batching, and implementation.
 
-Even with the model graph and runtime fixed, a benchmark must select the operational regime relevant to its engineering question. In training, memory capacity and interconnect bandwidth can be limiting constraints, because storing forward activations, backward gradients, and optimizer states across multiple accelerators limits batch size and demands high-bandwidth collective communication. Training benchmarks therefore measure time-to-accuracy under fixed convergence criteria rather than raw iteration speed alone. In inference, backward passes and optimizer states disappear. Evaluation instead emphasizes the serving objective, such as a tail-latency SLO.
-
-Transitioning a model to production frequently requires precision reduction, quantizing FP32 or BF16 weights and activations to INT8 or FP8. Moving eligible tensors from a 16-bit to an 8-bit format halves their raw storage and can reduce traffic or raise supported arithmetic throughput. Whole-model gains depend on the execution path, and validation must establish whether numerical error stays within the quality target. Because efficient training does not establish serving feasibility, a claim that spans development and deployment needs training and inference measured separately. A deployment decision for a fixed pretrained model can measure inference alone.
+Even with the model graph and runtime fixed, a benchmark must declare both the operational regime (training or inference) and the numerical precision (such as FP32, BF16, FP8, or INT8). Training and serving stress different limits, so efficient training does not establish serving feasibility, and moving to lower precision speeds execution only when the runtime path supports it and numerical error remains within the quality target. A claim spanning development and deployment must therefore measure training and inference separately (@sec-benchmarking-training-benchmarks-96da and @sec-benchmarking-inference-benchmarks-2c1f), whereas a deployment decision for a fixed pretrained model can evaluate inference alone.
 
 Fixing the model and its regime settles what runs; the remaining choice is which numbers the run reports. Evaluation metrics[^fn-metric-etymology-measurement] translate raw model behavior into numbers that can be compared, ranked, and used to make engineering decisions. The difficulty lies in choosing the right numbers. A metric that captures accuracy but ignores latency may declare the winner to be a model too slow for production; one that rewards throughput but ignores energy may optimize for a deployment budget that does not exist. @Tbl-metric-taxonomy groups common evaluation measures by measurement dimension, unit, and primary deployment use case. <!-- {#sec-benchmarking-metric-taxonomy-d4cd} -->
 
@@ -582,11 +777,7 @@ Fixing the model and its regime settles what runs; the remaining choice is which
 \endgroup
 ```
 
-The metrics in @tbl-metric-taxonomy expose physical trade-offs governed by the accelerator architecture. Throughput\index{Throughput!vs. latency trade-off} measures aggregate processing capacity, whereas latency\index{Latency!percentile, p50 p95 p99 reporting} measures individual request completion time. These two objectives conflict directly at the hardware boundary. Maximizing throughput requires grouping requests into larger batches, and each request then waits while its batch forms and while the larger operation runs.
-
-Even at a fixed batch size, the arithmetic mean of latency masks tail behavior. Queuing jitter, memory allocation stalls, and accelerator thermal throttling cause execution times to diverge; a system with a 10 ms mean latency can still suffer a 500 ms p99 latency that violates its latency SLO. Benchmarks must therefore report distribution percentiles (p50, p95, p99) rather than averages.
-
-Compound metrics such as samples/second/watt compress multiple dimensions into a single scalar, simplifying high-level comparisons but obscuring where bottlenecks reside. Reporting atomic metrics (latency distributions, throughput, and power draw) alongside compound figures isolates which physical constraint limits the system.
+The dimensions in @tbl-metric-taxonomy trade off directly at the hardware boundary. Throughput\index{Throughput!vs. latency trade-off} and per-request latency\index{Latency!percentile, p50 p95 p99 reporting} conflict whenever batching is used, so serving benchmarks must pair throughput with latency distribution percentiles (p50, p95, p99) rather than quoting averages alone. @Sec-benchmarking-training-benchmarks-96da develops convergence and scaling metrics for training, while @sec-benchmarking-inference-benchmarks-2c1f develops tail-latency percentiles, SLOs, and batch-throughput measurement for inference. Likewise, compound ratios such as samples/second/watt compress multiple dimensions into one scalar, so benchmark reports pair them with atomic latency, throughput, and power measurements (@sec-benchmarking-power-measurement-techniques-bcc2) to isolate which physical constraint limits the system.
 
 ::: {.column-margin .margin-pointer}
 ↪ The batch size at which waiting for a batch to form pushes latency past its budget is measured with a batch-size sweep in @sec-model-serving-batching-tax.
@@ -687,13 +878,19 @@ A third arrival policy, offline batch processing, eliminates arrival scheduling 
 
 [^fn-poisson-arrival-benchmark]: **Poisson distribution**\index{Poisson distribution!traffic modeling}: Siméon Denis Poisson derived the distribution in 1837 by considering many independent trials in which the event of interest has a small probability. In a homogeneous Poisson process with arrival rate $\ArrivalRate$, the number of arrivals in a fixed interval follows a Poisson distribution. The waiting time between successive arrivals follows an exponential distribution. Real ML serving traffic often violates its assumptions through burstiness, correlation, and time-varying rates. A Poisson harness can therefore misestimate tail latency unless traces or stress cases cover those production patterns.
 
+Synthetic workloads carry a parallel limitation even when an open-loop harness generates arrivals. Synthetic micro-benchmarks\index{Synthetic Microbenchmark!limitations} stage uniform, statically sized tensors directly in accelerator HBM to measure sustained arithmetic rate, bypassing host-to-device PCIe transfers, input decoding, allocator churn, and cache evictions. When production bursts, correlated arrivals, or variable sequence lengths govern serving latency, **trace-based benchmarking**\index{Trace-based benchmarking!production replay} replays timestamped request logs captured from live clusters. Replaying production traces forces the serving runtime to handle dynamic batching (grouping requests that arrive within a short window into one batch), key-value (KV) cache allocation under memory pressure, and queueing delays that synthetic steady-state loops obscure.
+
+::: {.column-margin .margin-pointer}
+↩ The key-value (KV) cache, the per-request attention state that grows with every generated token, is established in @sec-network-architectures-system-implications-77ac.
+:::
+
 In sensor-driven embedded and edge deployments, workloads are neither stochastic network streams nor unconstrained batch queues. Instead, inputs arrive sequentially from physical sensors (such as an audio analog-to-digital converter or an image sensor) governed by fixed hardware sampling clocks. The harness must feed these sensor streams into limited on-chip SRAM buffers at their sampling rate and verify that each inference completes before the next input window or frame is due, because inference that falls steadily behind the sensor overflows the buffer. Edge harnesses must also measure voltage and current directly across active execution cycles and low-power sleep states to capture the true energy consumed per inference.
 
 Across all of these arrival regimes, reproducibility requires specifying which runtime and environmental conditions are controlled and which are part of the workload. Warm-up matters at every scale, from a single kernel to a whole run, because modern accelerators and runtime frameworks have substantial cold-start transients. Initial inference passes trigger on-demand memory allocations, dynamic just-in-time (JIT) compilation, driver initialization, and weight transfers from secondary storage into accelerator memory. For steady-state measurements, the harness executes unmeasured warm-up iterations until caches populate, memory allocators stabilize, and the intended thermal operating state is reached. Controlled experiments may fix clocks and remove competing processes; deployment tests retain and report the relevant DVFS policy and contention. Cold-start measurements time initialization separately instead of discarding it. Finally, telemetry logging must minimize the probe effect by recording execution timestamps and performance counters into non-blocking, pre-allocated memory buffers. The remaining instrumentation overhead should be checked against a minimally instrumented run.
 
 ### Specifications and run rules {#sec-benchmarking-run-rules-c33f}
 
-Even a well-instrumented harness produces an uninterpretable number if the report omits the machine and the rules under which the harness ran. A throughput figure reported without accelerator model, memory bandwidth, or operating clocks conceals whether an observed speedup stems from algorithmic efficiency or upgraded silicon, and a result reported without its seed policy conceals whether it is reproducible at all, because the stochastic processes examined in @sec-benchmarking-ml-measurement-challenges-60ea mean that two runs on identical hardware can produce different numbers.
+Even a well-instrumented harness produces an uninterpretable number if the report omits the machine and the rules under which the harness ran. A throughput figure reported without accelerator model, memory bandwidth, or operating clocks conceals whether an observed speedup stems from algorithmic efficiency or upgraded silicon, and a result reported without its seed policy conceals whether it is reproducible at all, because the stochastic processes examined in @sec-benchmarking-statistical-methodological-issues-7aa5 mean that two runs on identical hardware can produce different numbers.
 
 System specifications record the computational environment, the physical hardware and software stack that establishes the Machine ($\text{M}$) boundaries of the system, while run rules govern how the benchmark executes on it. The hardware must be recorded because every execution metric reflects the interaction between an algorithm's arithmetic intensity and a machine's peak arithmetic throughput, memory bandwidth, and interconnect latency. The run rules must address randomness because training is stochastic, so a protocol either fixes seeds and data order when isolating system effects or requires repeated runs and quality thresholds when stochastic variation is part of the workload. @Tbl-benchmarking-spec-run-rules lists what a reproducible report records.
 
@@ -1886,7 +2083,7 @@ Because ML workloads couple tensor execution units, memory bandwidth, and commun
 \endgroup
 ```
 
-@Tbl-benchmark-evolution summarizes the progression from early synthetic loops to multi-dimensional ML systems evaluation, with each benchmark's native metric, such as Whetstone's millions of Whetstone instructions per second (MWIPS) and SPEC Power's server-side Java operations per watt (ssj_ops/W); each row's lesson survives as a rule that modern suites enforce. Those rules become even more demanding in machine learning, where training and inference add variability that deterministic software benchmarks never faced.
+@Tbl-benchmark-evolution summarizes the progression from early synthetic loops to multi-dimensional ML systems evaluation, with each benchmark's native metric, such as Whetstone's millions of Whetstone instructions per second (MWIPS) and SPEC Power's server-side Java operations per watt (ssj_ops/W); each row's lesson survives as a rule that modern suites enforce. Those rules become even more demanding in machine learning because optimizations such as quantization, pruning, or reduced-precision accumulation alter numerical outputs, so a suite must couple speed with a required quality target and standardize measurement boundaries across organizations.
 
 | **Benchmark**  | **Year** | **Primary Focus**                   | **Key Metric(s)**                       | **Lesson for ML Benchmarking**                                               |
 |:---------------|:--------:|:------------------------------------|:----------------------------------------|:-----------------------------------------------------------------------------|
@@ -1899,301 +2096,21 @@ Because ML workloads couple tensor execution units, memory bandwidth, and commun
 
 : **Benchmark Evolution**: Evolution of computing benchmarks from synthetic operations to ML-specific evaluation. Years mark the first release of each benchmark, and some listed metrics come from later editions. Each generation addressed limitations of its predecessors, culminating in MLPerf's synthesis of representative workloads, multi-objective metrics, and integrated system measurement. {#tbl-benchmark-evolution tbl-colwidths="[12,9,23,20,36]"}
 
-### ML measurement challenges {#sec-benchmarking-ml-measurement-challenges-60ea}
-
-Three lessons from benchmark history (representative workloads, multi-objective evaluation, and integrated system measurement) converge on a requirement unique to machine learning: managing statistical approximation. Traditional computing benchmarks specify correctness checks, which may require exact outputs or permit stated numerical tolerances. In ML systems, low-level engineering choices routinely alter numerical output: aggressive weight quantization, kernel pruning, or reduced-precision accumulators trade accuracy for execution speed and lower memory bandwidth pressure. Consequently, an ML benchmark cannot evaluate execution time in isolation; a configuration passes only if it meets the required accuracy threshold.
-
-Evaluating an ML system therefore means testing the coupled Data, Algorithm, and Machine (D·A·M) choices together rather than measuring raw compute throughput. A suite earns trust by solving three problems. It must produce valid measurements despite run-to-run noise, finite test sets, unrepresentative workloads, and misaligned metrics. It must then isolate what the hardware-software stack contributes, which is the job of a system benchmark and its roofline diagnostic. Finally, it must make results comparable across organizations, which is the job of community standardization.
-
-ML systems combine several sources of measurement variability\index{Measurement variability!sources in ML systems}\index{Benchmarking!probabilistic variability} that classical software benchmarks were not designed to evaluate together. These fluctuations originate at both the machine and algorithmic layers. On the machine side, sustained execution pushes accelerators against thermal and power envelopes, triggering DVFS, which throttles processor clocks mid-run. Host operating-system activity (thread scheduling jitter, memory paging, and PCIe bus contention during batch staging) further introduces latency variance across runs. On the algorithmic side, parallel execution threads can change the order of floating-point reductions, which shifts results slightly. Mini-batch shuffling, pseudo-random augmentations, stochastic dropout masks, and weight initialization also perturb the trajectory that stochastic gradient descent takes across a non-convex loss surface.
-
-Distinguishing a genuine systems optimization from background measurement noise requires isolating these overlapping sources of variance with repeated runs, paired comparisons, and confidence intervals. Those statistical controls apply to every benchmark in the chapter, so @sec-benchmarking-statistical-methodological-issues-7aa5 collects them in one place, including why the two overall accuracy scores on a thousand-image test set cannot by themselves resolve a one-point accuracy difference.
-
-Beyond run-to-run variance, benchmark validity depends on workload representativeness. Synthetic micro-benchmarks\index{Synthetic Microbenchmark!limitations} generate uniform, statically sized tensors directly in accelerator HBM. By executing continuous, compute-bound GEMM operations in an isolated loop, micro-benchmarks measure the arithmetic throughput the hardware can sustain. However, they conceal the memory hierarchies and scheduling bottlenecks that dominate production deployments. Synthetic workloads bypass host-to-device PCIe data transfers, input decoding pipelines, dynamic memory allocation churn, and GPU cache evictions. In contrast, **trace-based benchmarking**\index{Trace-based benchmarking!production replay} replays timestamped request logs recorded from live serving clusters. Production traces capture Poisson and bursty request arrival distributions, variable sequence lengths, and concurrent query streams. Replaying live traces forces the serving infrastructure to manage dynamic batching (grouping requests that arrive within a short time window into one batch), key-value (KV) cache allocation under memory pressure, and queuing delays, stress-testing the system under operational conditions that synthetic steady-state loops obscure.
-
-::: {.column-margin .margin-pointer}
-↩ The key-value (KV) cache, the per-request attention state that grows with every generated token, is established in @sec-network-architectures-system-implications-77ac.
-:::
-
-A representative workload can still mislead if the evaluation metric fails to reflect deployment constraints. When an engineering team optimizes a single algorithmic figure of merit (such as an offline BLEU score, top-1 classification accuracy, or token perplexity) in isolation from system SLOs, the metric ceases to measure genuine operational fitness. This divergence is the chapter's second principle, Goodhart's law, operating inside a single team's choice of metric, and once the proxy becomes the sole optimization target it stops reporting overall system health. In neural machine translation, an offline accuracy optimization can break the serving deadline outright (example \ref{exmp-benchmarking-goodharts-law-action}).
-
-```{python}
-#| echo: false
-#| label: goodhart-bleu-calc
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ GOODHART'S LAW BLEU-VS-LATENCY CALCULATION
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: "Goodhart's Law in action" callout-notebook immediately below.
-# │
-# │ Goal:    Quantify how a beam-search-driven BLEU gain trades against the
-# │          inference latency budget.
-# │ Show:    Original vs. optimized BLEU, beam size, latency, and the resulting
-# │          slowdown and candidate-ratio multipliers.
-# │ How:     Direct ratios on the team's reported numbers, with invariants that
-# │          fix the 4x slowdown and 10x beam expansion.
-# │
-# └─────────────────────────────────────────────────────────────────────────────
-from mlsysim import Scenarios
-from mlsysim.fmt import fmt, check, fmt_multiple
-
-class GoodhartBLEUCalc:
-    """BLEU leaderboard gain that violates the serving latency budget."""
-
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    _beam = Scenarios.WiderBeamSearchTranslation
-    original_bleu = _beam.original_metric
-    optimized_bleu = _beam.optimized_metric
-    original_latency_ms = _beam.original_latency.to("ms").magnitude
-    optimized_latency_ms = _beam.optimized_latency.to("ms").magnitude
-    original_beam_size = _beam.original_width
-    optimized_beam_size = _beam.optimized_width
-    latency_budget_ms = _beam.latency_budget.to("ms").magnitude
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    bleu_gain = _beam.metric_gain
-    candidate_ratio = _beam.width_ratio
-    latency_slowdown = _beam.slowdown
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(latency_slowdown == 4.0, f"Expected 4x latency slowdown, got {latency_slowdown:.1f}x")
-    check(candidate_ratio == 10.0, f"Expected 10x candidate expansion, got {candidate_ratio:.1f}x")
-    check(optimized_latency_ms > latency_budget_ms, "Optimized model should violate the latency budget.")
-    check(0 < bleu_gain < 1, "Prose: marginal BLEU gain")
-    check(original_latency_ms < latency_budget_ms, "Prose: breaking the hardware latency deadline")
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    bleu_gain_str = fmt(bleu_gain, precision=1, commas=False)
-    original_latency_ms_str = fmt_time(original_latency_ms, 'millisecond', precision=0, commas=False)
-    optimized_latency_ms_str = fmt_time(optimized_latency_ms, 'millisecond', precision=0, commas=False)
-    latency_slowdown_mult_str = fmt_multiple(round(latency_slowdown), precision=0, commas=False)
-    original_beam_size_str = fmt(original_beam_size, precision=0, commas=False)
-    optimized_beam_size_str = fmt(optimized_beam_size, precision=0, commas=False)
-    candidate_ratio_mult_str = fmt_multiple(round(candidate_ratio), precision=0, commas=False)
-    latency_budget_ms_str = fmt_time(latency_budget_ms, 'millisecond', precision=0, commas=False)
-```
-
-::: {#exmp-benchmarking-goodharts-law-action .callout-example title="Goodhart's law in action"}
-
-**Scenario**: An engineering team optimizes a neural machine translation model for offline BLEU score, increasing the beam search size (the number of candidate partial translations kept at each decoding step) from `{python} GoodhartBLEUCalc.original_beam_size_str` to `{python} GoodhartBLEUCalc.optimized_beam_size_str`.
-
-**Diagnosis**: The larger beam search achieves a `{python} GoodhartBLEUCalc.bleu_gain_str`-point BLEU gain on paper but increases candidate evaluations by `{python} GoodhartBLEUCalc.candidate_ratio_mult_str`, increasing inference latency from `{python} GoodhartBLEUCalc.original_latency_ms_str` to `{python} GoodhartBLEUCalc.optimized_latency_ms_str` (`{python} GoodhartBLEUCalc.latency_slowdown_mult_str` slowdown), exceeding the serving deadline.
-
-**Systems lesson**: Optimizing offline accuracy without latency constraints invites Goodhart's law failures. Production benchmarks must enforce strict SLOs for serving latency (e.g., latency < `{python} GoodhartBLEUCalc.latency_budget_ms_str`).
-
-:::
-
-A benchmark that scored only BLEU would rank the wider beam first, because the `{python} GoodhartBLEUCalc.candidate_ratio_mult_str` increase in candidate evaluations never enters its score. Writing the latency limit into the benchmark specification makes such a configuration fail the test before it reaches deployment. Even when those latency bounds are enforced, a fixed benchmark still evaluates execution under an unvarying input distribution, concealing how performance degrades under production distribution shifts that model and data evaluation must test separately.
-
-### System benchmarks {#sec-benchmarking-system-benchmarks-393c}
-
-Isolating what the hardware and its software contribute starts from the peak rates that specifications advertise, which application workloads do not sustain. ResNet-50 training, for example, achieves far less model arithmetic than an H100's dense FP16 peak (@sec-benchmarking-what-measurement-establishes). System benchmarks expose that gap by running standardized ML workloads across hardware architectures, memory systems, and interconnects rather than relying on spec-sheet peaks alone.
-
-```{python}
-#| echo: false
-#| label: tpu-pod
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ TPU V4 POD
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: TPU footnote in @sec-benchmarking-system-benchmarks-393c.
-# │ Goal:    Relate pod size to peak BF16 throughput.
-# │ Show:    Chip count and peak exaFLOP/s.
-# │ How:     Read the pod and its scenario peak.
-# └─────────────────────────────────────────────────────────────────────────────
-import math
-from mlsysim import Scenarios, Systems
-from mlsysim.fmt import check, fmt, fmt_int
-
-class TpuPod:
-    """Relate pod size to peak BF16 throughput."""
-
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    chips = Systems.Pods.TPUv4_4096.chips
-    pod = Scenarios.TPUv4Pod4096
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    peak = pod.peak_flops.to("TFLOPs/s").magnitude / 1e6
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(chips == pod.pod.chips == 4096, "Prose: the TPU v4 pod contains 4,096 chips")
-    check(pod.accelerator.compute.peak_precision == "bf16", "Prose: the TPU v4 peak uses BF16")
-    check(math.isclose(peak, 1.1264, rel_tol=1e-9), "Prose: TPU v4 peak is about 1.1 exaFLOP/s")
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    chips_str = fmt_int(chips)
-    peak_str = fmt(peak, precision=1, commas=False)
-```
-
-The underlying hardware, whether CPUs, GPUs, Tensor Processing Units (TPUs),[^fn-tpu-benchmark-evaluation] or application-specific integrated circuits (ASICs),[^fn-asic-hardware-benchmark] determines ML-system speed, efficiency, and scale. System benchmarks compare hardware and software stacks across AI workloads using measures such as time to target quality, throughput, and latency [@reddi2020; @mattson2020mlperf].
-
-[^fn-tpu-benchmark-evaluation]: **TPU (tensor processing unit)**\index{TPU!benchmarking considerations}: Google's custom ASIC for neural network workloads. A TPU v4 pod (`{python} TpuPod.chips_str` chips) delivers about `{python} TpuPod.peak_str` exaFLOP/s peak BF16 [@jouppi2023], but benchmarking TPUs requires caution: their systolic-array architecture favors regular tensor operations, so peak FLOP/s overstate performance on irregular workloads like sparse attention or dynamic control flow.
-
-[^fn-asic-hardware-benchmark]: **ASIC (application-specific integrated circuit)**\index{ASIC!benchmarking trade-off}: An ASIC's peak TOPS number applies only to the specific operators it was designed for. An unsupported layer may require a host fallback or a different implementation, adding transfer and coordination costs. This makes operator coverage an early question in any ASIC benchmark: workload compatibility can explain part of the gap between peak and achieved throughput.
-
-System benchmarks serve two functions. For practitioners, they enable informed hardware selection by providing comparative data across configurations. For manufacturers, they quantify generational improvements and guide accelerator development. Both functions require separating what the hardware contributed from what the model and data contributed.
-
-::: {#dfn-benchmarking-machine-learning-system-benchmarks .callout-definition title="Machine learning system benchmarks"}
-
-***Machine learning system benchmarks***\index{ML system benchmark!definition} are standardized evaluation protocols that hold the workload and quality target constant while varying the hardware-software stack, measuring $\EfficiencyHw = \SustainedComputeRate/ \PeakRate$ (the measured sustained rate $\SustainedComputeRate$ over the peak rate) and $\Latency$ to isolate infrastructure efficiency from algorithmic improvements.
-
-1.  **Significance**: The same ResNet-50 model can report the same ImageNet top-1 accuracy while delivering very different throughput across hardware stacks, precision formats, batch sizes, and compiler configurations. Only a system benchmark exposes that gap.
-2.  **Distinction**: Unlike algorithmic benchmarks (which vary the Data and Algorithm factors, $\text{Samples/Task}$ and $\text{FLOPs/Sample}$, whose product is the operation count, to improve convergence or accuracy), system benchmarks hold the algorithm and quality target fixed and vary the implementation (kernel libraries, quantization formats, batch sizes, and hardware generations). They measure how efficiently the hardware-software stack executes the workload. In iron-law terms, an optimization lowers the realized Machine factor ($\text{Seconds/FLOP}$, the time each operation costs) across compute ($\Operations/(\PeakRate \cdot \EfficiencyHw)$), data movement ($\DataVolume/\Bandwidth$), and fixed latency ($\Latency$).
-3.  **Common pitfall**: A frequent misconception is that a system benchmark result generalizes across workloads. An accelerator that achieves high utilization on ResNet-50 (a compute-friendly vision workload) may achieve much lower utilization on a recommendation system, whose embedding lookups are bound by memory capacity and bandwidth rather than arithmetic. System benchmarks are workload-specific; no single metric characterizes a hardware platform.
-
-:::
-
-```{python}
-#| echo: false
-#| label: imagenet-gpu-trend-calc
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ IMAGENET TOP-5 ERROR AND GPU ENTRY PROGRESSION
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: @fig-imagenet-gpus lead-in paragraph immediately below.
-# │
-# │ Goal:    Verify and format ILSVRC 2010-2014 winning top-5 classification
-# │          error rates and GPU-accelerated entry counts from the chapter CSV.
-# │ Show:    Winning error rates alongside GPU adoption over time.
-# │ How:     Load vol1/12_benchmarking/data/ilsvrc_error_and_gpu_entries.csv.
-# └─────────────────────────────────────────────────────────────────────────────
-from mlsysim import viz
-from mlsysim.fmt import check, fmt_percent
-
-class ImagenetGpuTrend:
-    """ILSVRC 2010-2014 winning top-5 classification error and GPU adoption."""
-
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    _rows = viz.load_series("vol1/12_benchmarking/data/ilsvrc_error_and_gpu_entries.csv").entries
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    _by_year = {int(r["year"]): r for r in _rows}
-    err_2010 = float(_by_year[2010]["winning_top5_error_pct"])
-    err_2014 = float(_by_year[2014]["winning_top5_error_pct"])
-    gpu_2010 = int(_by_year[2010]["gpu_entries"])
-    gpu_2014 = int(_by_year[2014]["gpu_entries"])
-    _errors = {int(r["year"]): float(r["winning_top5_error_pct"]) for r in _rows}
-    _drops = {}
-    for _y in sorted(_errors)[1:]:
-        _drops[_y] = _errors[_y - 1] - _errors[_y]
-    _gpu = [int(r["gpu_entries"]) for r in sorted(_rows, key=lambda r: r["year"])]
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(abs(err_2010 - 28.2) < 1e-9, f"Expected 2010 ILSVRC error 28.2, got {err_2010}")
-    check(abs(err_2014 - 6.7) < 1e-9, f"Expected 2014 GoogLeNet error 6.7, got {err_2014}")
-    check(gpu_2010 == 0 and gpu_2014 == 110, f"Expected GPU entries 0 -> 110, got {gpu_2010} -> {gpu_2014}")
-    check(_drops[2012] > max(d for y, d in _drops.items() if y != 2012), "Prose: the steepest single drop at AlexNet's arrival in 2012")
-    check("AlexNet" in _by_year[2012]["winning_entry"], "Prose: AlexNet's arrival in 2012")
-    check(sorted(int(r["year"]) for r in _rows) == list(range(2010, 2015)), "Prose: from 2010 to 2014")
-    check(min(_drops.values()) > 0, "Prose: error declining")
-    check(_gpu == sorted(_gpu), "Prose: entries using GPUs rising")
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    err_2010_pct_str = fmt_percent(err_2010 / 100, precision=1, commas=False, style="prose")
-    err_2014_pct_str = fmt_percent(err_2014 / 100, precision=1, commas=False, style="prose")
-```
-
-The ImageNet challenge shows why separating the hardware's contribution from the model's is hard to do after the fact. Between 2010 and 2014, winning top-5 classification error (the blue line in @fig-imagenet-gpus) fell from `{python} ImagenetGpuTrend.err_2010_pct_str` to `{python} ImagenetGpuTrend.err_2014_pct_str`, with the steepest single drop at AlexNet's arrival in 2012. Over the same years, GPU-accelerated entries (the green bars) rose from zero to over 100 [@krizhevsky2012imagenet; @russakovsky2015; @gray2015ilsvrcgpu]. These paired series plot contemporaneous empirical trends, not a causal attribution of how much accuracy gain stemmed from hardware throughput versus algorithmic design, training schedules, or dataset expansion. A system benchmark avoids that ambiguity by construction. It fixes the model and quality target so that any change in the result belongs to the hardware-software stack.
-
-::: {#fig-imagenet-gpus fig-env="figure" fig-pos="htb" fig-cap="**ImageNet Error and GPU Adoption**: Winning ILSVRC top-5 classification error rates among entries using only the supplied training data are shown beside GPU-backed entry counts from 2010 to 2014. The temporal association does not isolate hardware's causal contribution. Error-rate sources: [@russakovsky2015; @krizhevsky2012imagenet]; per-year GPU entry counts: [@gray2015ilsvrcgpu]." fig-alt="Dual-axis chart from 2010 to 2014 with a blue line showing winning ImageNet top-5 classification error declining from `{python} ImagenetGpuTrend.err_2010_pct_str` to 6.7 percent and green bars showing challenge entries using GPUs rising from 0 to 110."}
-
-```{.tikz}
-\begin{tikzpicture}[font=\small\sffamily]
-% Source: books/vol1/12_benchmarking/data/ilsvrc_error_and_gpu_entries.csv
-
-\pgfplotsset{myaxis/.style={
-  axis line style={draw=none},
-  /pgf/number format/.cd,
-  1000 sep={},
-   width=105mm,
-   height=60mm,
-   axis lines=left,
-   axis line style={thick,-latex},
-    tick label style={/pgf/number format/assume math mode=true},
-    yticklabel style={font=\fontsize{7pt}{7}\selectfont\sffamily,
-    /pgf/number format/.cd, fixed, fixed zerofill, precision=1},
-    xticklabel style={font=\fontsize{7pt}{7}\selectfont\sffamily},
-    ylabel style={font=\footnotesize\sffamily},
-    xlabel style={font=\footnotesize\sffamily},
-    y tick style={draw=none},
-    x tick style={draw=none,thin},
-    tick align=outside,
-    major tick length=1mm,
-    title style={yshift=-4pt,font=\footnotesize\sffamily},
-    xmin=2009.5,xmax=2014.5,
-    xtick={2010,2011,2012,2013,2014},
-    }}
-  %grid
-\begin{axis}[myaxis,
-    grid=both,
-    major grid style={thin,GrayLine!60},
-    minor tick num=1,
-    ymin=0,    ymax=33,
-    ytick={0,10,...,30},
-    xticklabels={,,,,},
-]
-\end{axis}
-%bar
-\begin{axis}[myaxis,
-    axis y line*=right,
-    axis x line=none,
-    yticklabels={0,25,50,75,100,125},
-    ylabel={\color{GreenLine}\# of Entries Using GPUs},
-    xlabel={Year},
-    ymin=0,    ymax=133,
-    ytick={0,25,...,125},
-    every axis plot/.append style={
-          ybar,
-          bar width=0.55,
-          bar shift=0pt,
-          fill
-        }]
-      \addplot[draw=none]coordinates {(2010,0)};
-      \addplot[draw=none]coordinates {(2011,0)};
-      \addplot[GreenLine]coordinates {(2012,4)};
-      \addplot[GreenLine]coordinates{(2013,60)};
-      \addplot[GreenLine]coordinates{(2014,110)};
-      %
-\end{axis}
-  %line
-\begin{axis}[myaxis,
-    ylabel={\color{BlueLine}Top-5 Error Rate (\%)},
-    xlabel={Year},
-    ymin=0,    ymax=33,
-    ytick={0,10,...,30},
-    xticklabels={2010,2011,2012,2013,2014},
-]
-\addplot[
-  mark=*,
-  mark size=2pt,
-  line width=1.5pt,
-  draw=BlueLine,
-  mark options={fill=RedLine, draw=RedLine}
-]
-table[x=Year,y=Y, col sep=comma] {
-Year,Y
-  2010,28.2
-  2011,25.8
-  2012,16.4
-  2013,11.7
-  2014,6.7
-};
-\end{axis}
-\end{tikzpicture}
-```
-
-:::
-
-While @sec-benchmarking-model-benchmarking-4847 evaluates model compression against task accuracy baselines, system benchmarking isolates the execution efficiency of the hardware-software stack under a fixed model. Modern accelerators rarely sustain theoretical peak throughput because physical execution depends on the coupling between tensor shapes and memory hierarchies. The compute roof sets the ceiling for ResNet-50's compute-intensive convolutions, yet the published training run sustains about `{python} ResNet50H100Sustained.mfu_pct_str` of peak per H100 (napkin math \ref{nbk-benchmarking-resnet50-roofline-vs-measured}). Parameter-heavy transformer decodes and activation-heavy convolutional passes stress entirely different levels of the memory subsystem, so the same accelerator sustains very different fractions of its peak on the two workloads.
-
-Measuring sustained utilization rather than peak capability changes two further parts of a system benchmark, its energy accounting and its multi-accelerator scope. First, energy per unit of work depends on utilization, because an underutilized accelerator still draws substantial static power while producing little computation, and performance per watt varies widely across hardware platforms. Second, multi-accelerator execution introduces communication boundaries. While multi-node cluster scaling involves network-topology effects beyond this book's single-node scope, intra-node benchmarking must account for interconnect bandwidth, memory sharing across accelerators, and gradient synchronization over NVLink or PCIe.
-
 ### Community-driven standardization {#sec-benchmarking-communitydriven-standardization-5c56}
 
-Without shared measurement boundaries, utilization numbers cannot be compared. If one benchmark includes host-side preprocessing and PCIe transfers while another measures only device kernel execution, or if one power meter reads only the accelerator voltage rail while another includes host processors and chassis fans, the resulting figures reflect incompatible boundaries rather than architectural efficiency. No single vendor can resolve this discrepancy, because each has a commercial incentive to draw the boundary around its own hardware strengths. Formal standards bodies move too slowly for hardware and model structures that change every year, so consortia such as MLCommons maintain living benchmark suites. These pair open-source reference implementations with compliance rules so that numbers from different laboratories describe comparable workloads under the same version, division, quality target, and scenario.
+Without shared measurement boundaries, utilization numbers cannot be compared. If one benchmark includes host-side preprocessing and PCIe transfers while another measures only device kernel execution, or if one power meter reads only the accelerator voltage rail while another includes host processors and chassis fans, the resulting figures reflect incompatible boundaries rather than architectural efficiency. No single vendor can resolve this discrepancy, because each has a commercial incentive to draw the boundary around its own hardware strengths. Formal standards bodies move too slowly for hardware and model structures that change every year, so consortia such as MLCommons\index{MLCommons!nonprofit benchmark consortium}[^fn-mlcommons-benchmark-suite] maintain living benchmark suites. These pair open-source reference implementations with compliance rules so that numbers from different laboratories describe comparable workloads under the same version, division, quality target, and scenario.
+
+[^fn-mlcommons-benchmark-suite]: **MLCommons**\index{MLCommons!open submission}: Launched in 2020 as a nonprofit consortium evolving from the 2018 MLPerf effort, MLCommons includes members across industry and academia [@mlcommons2026about]. Requiring published system specifications improves result comparability, but it does not prevent submitters from selecting which systems or workloads to enter. Published results reveal large performance differences between vendors on identical workloads, making MLCommons the closest the field has to SPEC-style like-for-like hardware comparison.
 
 Standardizing system benchmarks requires formalizing the D·A·M taxonomy so that evaluations isolate the Machine without confounding changes to the Algorithm or Data. The MLPerf Training benchmark enforces this separation by measuring time-to-train to a specified quality target rather than raw floating-point throughput or epoch duration [@mattson2020mlperf]. High TFLOP/s from aggressive low-precision scaling helps only if faster steps outweigh any extra work needed to reach the target, and a run that misses the target is invalid.
 
-MLPerf splits submissions into two divisions. In the closed division\index{Closed division!MLPerf training}, every submitter must run the reference model and reach the same quality target, so differences in time-to-train belong to the system. The open division permits model and algorithm changes, so its results compare whole solutions rather than machines. Within the closed division, the rules constrain the workload while permitting specified tunable hyperparameters and approved numerical formats. Quality and compliance checks establish which hardware, compiler, and training-configuration improvements constitute valid submissions.
+MLPerf splits submissions into two divisions. In the closed division\index{Closed division!MLPerf training}\index{Closed division!MLPerf submission}, every submitter must run the reference model and reach the same quality target, so differences in time-to-train belong to the system. The open division\index{Open division!MLPerf submission} permits model and algorithm changes, so its results compare whole solutions rather than machines. Within the closed division, the rules constrain the workload while permitting specified tunable hyperparameters and approved numerical formats. Quality and compliance checks establish which hardware, compiler, and training-configuration improvements constitute valid submissions.
 
 The MLPerf Inference benchmark applies this discipline to production deployment constraints [@reddi2020]. An accelerator cannot simply report peak throughput under infinite batching if interactive serving requires guaranteed responsiveness. The benchmark therefore fixes how queries arrive, through execution scenarios matched to physical operating regimes: one query at a time for a single interactive user, randomly arriving queries under a tail-latency bound for a shared service, and all inputs supplied upfront for bulk throughput. By standardizing these execution boundaries, community benchmarks account for queueing delays and host-to-device PCIe transfers, making the tested load and timing boundary explicit when interpreting a throughput claim.
+
+Across that inference family\index{MLPerf Inference!benchmark family evolution}, workload breadth and deployment tiers expose limits that a single model or target hides. Within the data-center and edge-appliance suite, scores on DLRM\index{DLRM!recommendation model benchmark}[^fn-dlrm-benchmark-recommendation] can separate accelerator generations on memory capacity and bandwidth where compute-bound vision models cannot, though the size of the gain still depends on the software stack and system configuration. As power and memory budgets tighten, companion suites narrow the target envelope: MLPerf Mobile\index{MLPerf Mobile!on-device inference} [@mlperf_mobile_website; @janapa2022mlperf] evaluates responsiveness within smartphone power and memory limits, MLPerf Client\index{MLPerf client!local generative AI workloads} [@mlperf_client_website] evaluates local generative-AI workloads across consumer CPUs, GPUs, and NPUs, and MLPerf Tiny\index{MLPerf Tiny!embedded AI benchmark} [@banbury2021mlperftiny] targets embedded IoT\index{IoT!power-constrained environments} devices and microcontrollers. Even with open rules, comprehensive benchmarking carries real engineering cost: official submissions require dedicated staff, hardware access, tuning, validation, and documentation, so large technology companies and hardware vendors dominate published tables and select which systems to enter, whereas smaller teams rely on published baselines and lighter internal benchmarks.
+
+[^fn-dlrm-benchmark-recommendation]: **DLRM (deep learning recommendation model)**\index{DLRM!capacity-bound benchmark}: Facebook's 2019 recommendation architecture combines embedding tables for categorical features with multilayer perceptrons for continuous features [@naumov2019deep]. DLRM stresses benchmarks differently than vision or language models: its embedding tables can be large enough that memory capacity and bandwidth dominate compute throughput. That makes DLRM the book's capacity-bound workload in MLPerf-style inference evaluation. It joined the suite in the second round [@mlcommons2020inference] and reveals hardware limitations invisible to compute-bound benchmarks.
 
 #### MLPerf execution scenarios {#sec-benchmarking-mlperf-execution-scenarios-89f0}
 
@@ -2909,7 +2826,7 @@ A run takes `{python} SelfCheckTrainingBenchmarks.base_hours_value_str` hours on
 
 ## Inference Benchmarks {#sec-benchmarking-inference-benchmarks-2c1f}
 
-Whereas training benchmarks tolerate variable iteration times as long as gradient descent reaches its target quality, inference benchmarks test whether the trained model can serve individual requests within strict deployment deadlines. A camera trap running MobileNetV2 on an edge board must classify each frame within a `{python} MobileNetLighthouseSetup.frame_budget_ms_value_str`-millisecond budget to keep up with a `{python} MobileNetLighthouseSetup.frame_rate_value_str`-frame-per-second video stream. The design aims to finish every frame before the next arrives, and the service objective states the misses it can tolerate, requiring at least 99 percent of frames to meet the budget (a p99 target). If an unbenchmarked garbage collection pause or kernel launch hiccup stretches the p99 latency past that deadline, frames are dropped and an animal crossing the field of view in under a second goes unrecorded regardless of the board's average throughput. An autonomous vehicle's perception loop runs against the same deadline arithmetic with far higher stakes, because in serving workloads every delayed prediction directly compromises the application.
+Whereas training benchmarks tolerate variable iteration times while spending discrete capital runs on dedicated data-center clusters to reach target quality, inference benchmarks test whether a trained model serves individual requests across diverse cloud and edge hardware under strict deadlines, elastic traffic, and continuous operating cost. A camera trap running MobileNetV2 on an edge board must classify each frame within a `{python} MobileNetLighthouseSetup.frame_budget_ms_value_str`-millisecond budget to keep up with a `{python} MobileNetLighthouseSetup.frame_rate_value_str`-frame-per-second video stream. The design aims to finish every frame before the next arrives, and the service objective states the misses it can tolerate, requiring at least 99 percent of frames to meet the budget (a p99 target). If an unbenchmarked garbage collection pause or kernel launch hiccup stretches the p99 latency past that deadline, frames are dropped and an animal crossing the field of view in under a second goes unrecorded regardless of the board's average throughput. An autonomous vehicle's perception loop runs against the same deadline arithmetic with far higher stakes, because in serving workloads every delayed prediction directly compromises the application.
 
 Inference is also where the optimization chapters converge, because the accelerated hardware runs the compressed models to deliver real-time predictions. Inference benchmarks reveal whether the speedups those chapters predicted become actual latency reductions under realistic deployment conditions. Their central quantity is end-to-end request latency $\EndToEndRequestLatency$, the full time from a request's arrival to its response, including queueing, preprocessing, model execution, and postprocessing. It is distinct from the iron law's latency term $\Latency$, which counts only the fixed overhead of one execution. Queueing delay, which grows with load, belongs to $\EndToEndRequestLatency$ but not to $\Latency$.
 
@@ -2925,21 +2842,17 @@ Inference is also where the optimization chapters converge, because the accelera
 
 ### Inference benchmark motivation {#sec-benchmarking-inference-benchmark-motivation-eee1}
 
-Large-scale benchmark training commonly runs on dedicated data center hardware, whereas inference spans a wide range of deployment scenarios, from real-time applications like autonomous driving and conversational AI to mobile devices, IoT systems, and embedded processors. This diversity extends to hardware: while GPUs and TPUs dominate large-scale training, inference workloads often use specialized accelerators like NPUs\index{NPU!inference benchmarking considerations}, field-programmable gate arrays, and dedicated inference chips such as Google's Edge TPU.[^fn-edge-tpu-benchmark] Inference benchmarks evaluate how well hardware selection, model optimization, and data pipeline design work together across these deployment environments.
+Serving deployments span a wide range of targets, from real-time autonomous driving and conversational AI in cloud clusters to mobile devices, IoT sensors, and embedded processors backed by specialized silicon such as NPUs\index{NPU!inference benchmarking considerations}, field-programmable gate arrays, and dedicated inference chips like Google's Edge TPU.[^fn-edge-tpu-benchmark] Inference benchmarks evaluate how hardware selection, model optimization, and data pipeline design interact across those environments.
 
 [^fn-edge-tpu-benchmark]: **Edge TPU (tensor processing unit)**\index{Edge TPU!operator coverage}: Google's fixed-function edge AI accelerator. Its headline throughput carries the operator-coverage caveat of any ASIC, so it applies only to quantized models whose operators the chip supports.
 
-When models transition from development to these serving targets, the motivating factors parallel those for training (hardware optimization, scalability, cost, fair comparison) but differ in specifics. Software optimization frameworks\index{Inference!compiler, graph optimization framework} apply inference-specific techniques such as kernel fusion, precision calibration, and kernel tuning, whose impact on latency, throughput, and power efficiency must be measured under realistic conditions to confirm they deliver real improvements without degrading accuracy. Auto-tuning compilers\index{Inference!compiler auto-tuning} add a hidden variable. The compiler itself can require hours of optimization per model-hardware pair, so benchmark results reflect the tuning budget as much as the hardware capability. A comparison across submissions should therefore state the tuning budget behind each result.
+Across these targets, software optimization frameworks\index{Inference!compiler, graph optimization framework} apply inference-specific techniques such as kernel fusion, precision calibration, and kernel tuning, whose impact on latency, throughput, and power efficiency must be measured under realistic conditions to confirm they deliver real gains without degrading accuracy. Auto-tuning compilers\index{Inference!compiler auto-tuning} add a hidden variable: the compiler itself can require hours of tuning per model-hardware pair, so benchmark results reflect the tuning budget alongside the hardware capability, and every comparison should disclose that budget.
 
-Scalability concerns also shift character. Training scales by adding GPUs to reduce time-to-accuracy on a fixed workload, whereas inference must scale dynamically in response to fluctuating user demand, handling traffic spikes without violating latency guarantees. Applications that load models on demand, such as serverless deployments, also expose the model's loading time, its cold start, directly to users.
-
-The cost and energy profile of inference differs sharply from training. Training concentrates cost in discrete runs that may recur as data, objectives, or models change; inference cost accumulates continuously with production traffic. Running an inefficient model at scale can multiply cloud compute expenses, and on battery-powered devices, excessive computation directly affects usability. Benchmarks that measure cost per inference request and efficiency per watt help organizations optimize for both performance and sustainability across deployment platforms.
-
-Reproducible inference comparisons measure tail latency and throughput under load alongside model quality [@reddi2020]. Depending on the deployment, they also measure streaming token delivery, initialization delay, and energy.
+Operational demand and lifecycle cost make these measurements decisive. Serving clusters must absorb fluctuating user traffic and sudden spikes without violating latency guarantees, and serverless or on-demand deployments expose model loading time (cold start) directly on the request path. Meanwhile, inference energy and compute costs accumulate continuously with request volume, multiplying cloud bills at scale and bounding battery lifetime on untethered devices, so serving benchmarks measure cost per request and efficiency per watt alongside tail latency, throughput under load, streaming token delivery, initialization delay, and model quality [@reddi2020].
 
 ### Inference metrics {#sec-benchmarking-inference-metrics-78d4}
 
-A camera trap must classify each frame before the next one arrives, a voice assistant must respond quickly enough that users do not perceive lag, and a recommendation engine must score enough candidates to keep pace with user scrolling. These constraints (latency and throughput) define the performance envelope within which all serving optimizations must operate. Inference metrics formalize these real-world demands into measurable quantities, and they differ from training metrics in kind rather than degree, because training measures progress toward a quality target, while serving measures whether the system delivers predictable latency and throughput within its resource limits. Those limits vary from cloud data centers handling millions of requests to edge devices operating under strict power constraints.
+A camera trap must classify each frame before the next one arrives, a voice assistant must respond quickly enough that users do not perceive lag, and a recommendation engine must score enough candidates to keep pace with user scrolling. Inference metrics translate these operational deadlines into measurable latency, token-delivery, throughput, and resource quantities across targets ranging from cloud data centers handling millions of requests to power-constrained edge devices.
 
 #### Latency and tail latency {#sec-benchmarking-latency-tail-latency-5cde}
 
@@ -3089,7 +3002,7 @@ Token throughput\index{Token throughput!generation rate} translates these genera
 
 #### Throughput and resource metrics {#sec-benchmarking-throughput-resource-metrics-7c2b}
 
-Latency is only half of the serving envelope. Throughput counts how many inference requests a system completes per second, typically expressed as queries per second\index{Queries per second!inference throughput metric} (QPS) or frames per second (FPS), and it is meaningful only together with the latency at which it was measured. Batching raises throughput by processing several inputs at once while adding wait time to each, so a throughput figure reported without its latency percentile and offered load says nothing about whether a serving deadline is met. A benchmark therefore reports **batch throughput**\index{Batch throughput!definition}, the requests completed per second at a stated batch size, and per-request latency as a pair at the same offered load. Choosing the batch size that balances them is a serving policy (@sec-model-serving-batching-tax); the benchmark's job is to measure both sides of that trade.
+Latency is only half of the serving envelope. Throughput counts how many inference requests a system completes per second, typically expressed as queries per second\index{Queries per second!inference throughput metric} (QPS) or frames per second (FPS), and it is meaningful only together with the latency at which it was measured. Because larger batches trade per-request wait time for aggregate completion rate, a throughput figure reported without its latency percentile and offered load says nothing about whether a serving deadline is met. A benchmark therefore reports **batch throughput**\index{Batch throughput!definition}, the requests completed per second at a stated batch size, and per-request latency as a pair at the same offered load. Choosing the batch size that balances them is a serving policy (@sec-model-serving-batching-tax); the benchmark's job is to measure both sides of that trade.
 
 Speed alone is insufficient because inference optimizations can change model behavior. Reducing numerical precision can accelerate computation while cutting memory and energy (@sec-model-compression-precision-energy-cc8e), but lower-precision calculations can introduce accuracy degradation. Inference benchmarks therefore evaluate how well models perform under different numerical settings, such as FP32, FP16, and INT8.[^fn-int8-quantized-benchmark] Model compression techniques[^fn-model-compression-benchmarking] further improve efficiency, but their impact on model accuracy varies depending on the task and dataset. Benchmarks help determine whether these optimizations are viable for deployment, ensuring that improvements in efficiency do not come at the cost of unacceptable accuracy loss.
 
@@ -3110,20 +3023,6 @@ Apply three rules before finalizing metric selection:
 [^fn-int8-quantized-benchmark]: **INT8 (8-bit integer)**\index{INT8!calibration dependency}: INT8 is one step in a precision hierarchy (FP32 baseline, FP16 halves raw weight storage, INT8 quarters it, and INT4 halves it again), and each step down demands increasing care to preserve accuracy. Post-training INT8 quantization normally fits its value ranges on a representative calibration dataset (quantization-range calibration, distinct from the confidence calibration of @sec-benchmarking-calibration-confidence-scores-matter-3669); accuracy depends on the model, operator coverage, quantization method, and how well the calibration data represent deployment inputs. INT8 benchmarks must specify whether they use post-training quantization or quantization-aware training and document any range-calibration procedure.
 
 [^fn-model-compression-benchmarking]: **Model compression benchmarking**\index{Model compression!multi-dimensional benchmarking}: Compression impact must be measured across four dimensions simultaneously: accuracy degradation, inference speedup, memory reduction, and energy savings. A technique achieving 10$\times$ size reduction with 1 percent accuracy loss may still be unsuitable if latency misses the deployment target; unstructured pruning, for example, leaves dense execution unchanged unless a compatible sparse representation and kernel exploit the zeros.
-
-### MLPerf inference benchmarks {#sec-benchmarking-mlperf-inference-benchmarks-e878}
-
-A serving score is meaningful only against the constraints of its target environment because a data-center rack, a client laptop, a smartphone, and a microcontroller cannot be judged by one test. Developed by MLCommons\index{MLCommons!nonprofit benchmark consortium},[^fn-mlcommons-benchmark-suite] the MLPerf inference family\index{MLPerf Inference!benchmark family evolution} turns the balance among latency, throughput, memory, energy, and accuracy into scored scenarios matched to each deployment tier, so a result can be interpreted against the resource limits the deployed system will face.
-
-[^fn-mlcommons-benchmark-suite]: **MLCommons**\index{MLCommons!open submission}: Launched in 2020 as a nonprofit consortium evolving from the 2018 MLPerf effort, MLCommons includes members across industry and academia [@mlcommons2026about]. Requiring published system specifications improves result comparability, but it does not prevent submitters from selecting which systems or workloads to enter. Published results reveal large performance differences between vendors on identical workloads, making MLCommons the closest the field has to SPEC-style like-for-like hardware comparison.
-
-#### MLPerf Inference {#sec-benchmarking-mlperf-inference-4b4a}
-
-At the data-center and edge appliance tier, the baseline MLPerf Inference suite [@reddi2020] scores submissions under the closed and open divisions defined in @sec-benchmarking-communitydriven-standardization-5c56\index{Closed division!MLPerf submission}\index{Open division!MLPerf submission}. Its workloads span image classification, object detection, natural language processing, and recommendation, providing a common reference point for comparing accelerators and CPUs when the submission rules and scenario match the intended deployment. Because different workloads stress different hardware subsystems, scores on DLRM\index{DLRM!recommendation model benchmark}[^fn-dlrm-benchmark-recommendation] can separate accelerator generations on memory capacity and bandwidth where compute-bound vision models cannot, although the size of the gain depends on workload, software stack, and system configuration. At the same time, comprehensive benchmarking is costly. A submission can require dedicated engineering effort, hardware access, tuning, validation, and documentation, so large technology companies and hardware vendors dominate the results, while smaller organizations rely on published scores and lighter internal benchmarks.
-
-[^fn-dlrm-benchmark-recommendation]: **DLRM (deep learning recommendation model)**\index{DLRM!capacity-bound benchmark}: Facebook's 2019 recommendation architecture combines embedding tables for categorical features with multilayer perceptrons for continuous features [@naumov2019deep]. DLRM stresses benchmarks differently than vision or language models: its embedding tables can be large enough that memory capacity and bandwidth dominate compute throughput. That makes DLRM the book's capacity-bound workload in MLPerf-style inference evaluation. It joined the suite in the second round [@mlcommons2020inference] and reveals hardware limitations invisible to compute-bound benchmarks.
-
-The rest of the MLPerf inference family narrows that baseline as power and memory budgets tighten. MLPerf Mobile\index{MLPerf Mobile!on-device inference} [@mlperf_mobile_website] evaluates whether a model stays responsive within smartphone power and memory limits [@janapa2022mlperf]. MLPerf Client\index{MLPerf client!local generative AI workloads} [@mlperf_client_website] asks whether consumer devices can run local generative-AI workloads across CPUs, discrete GPUs, and integrated NPUs. MLPerf Tiny\index{MLPerf Tiny!embedded AI benchmark} [@banbury2021mlperftiny] covers embedded and ultra-low-power systems, such as IoT\index{IoT!power-constrained environments} devices, wearables, and microcontrollers.
 
 ### Mobile and edge benchmarks {#sec-benchmarking-mobile-edge-benchmarks-fd4f}
 
@@ -3851,8 +3750,7 @@ Because measured power spans from milliwatts to hundreds of kilowatts, no single
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ INFERENCE ENERGY CALCULATION (ENERGY = POWER × TIME)
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: Training vs. Inference energy comparison paragraph immediately
-# │          below this cell.
+# │ Context: Per-query energy paragraph immediately below this cell.
 # │
 # │ Goal: Compute per-query energy for two inference latency scenarios.
 # │ Show: Power draw, latency, joule cost, and watt-hour cost per query.
@@ -3860,7 +3758,7 @@ Because measured power spans from milliwatts to hundreds of kilowatts, no single
 # │
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import fmt_math, check, fmt_energy, fmt_power, fmt_time
-from mlsysim.core.units import MWh, watt
+from mlsysim.core.units import watt
 
 class InferenceEnergy:
     """Per-query energy calculation for two inference latency scenarios."""
@@ -3892,9 +3790,7 @@ class InferenceEnergy:
     energy_fast_calc_math = fmt_math(rf"\text{{{accel_power_w_str}}} \times \text{{{_latency_fast_s_str}}} = \text{{{energy_fast_j_str}}}")
 ```
 
-Whatever the boundary, energy accounting follows contrasting regimes across training and inference. Training energy is a capital investment amortized across the operational lifetime of the model; a large training run can consume on the order of a thousand megawatt-hours (@sec-benchmarking-energy-efficiency-cost-15ca) [@patterson2021carbon]. Inference energy accumulates continuously with request volume, dominating total lifecycle cost as query counts scale into millions.
-
-For an isolated inference window containing one completed request, energy obeys the identity $\InferenceEnergy= \ActiveInferencePower\times \InferenceLatency$, with $\ActiveInferencePower$ the average accelerator power during that window and $\InferenceLatency$ its duration. That average must be measured at runtime, because an accelerator's TDP rating is a cooling ceiling rather than the power it actually draws. The duty-cycle form used for battery accounting appears in @sec-benchmarking-battery-thermal-benchmarking-79dd. With batching or concurrent requests, the benchmark integrates energy over a common measurement window and divides by completed requests; multiplying total device power by each request's overlapping serving latency would double-count energy. For example, if measured average accelerator power during the inference window is `{python} InferenceEnergy.accel_power_w_str`, a `{python} InferenceEnergy.latency_fast_ms_str` inference uses `{python} InferenceEnergy.energy_fast_calc_math`, or about `{python} InferenceEnergy.energy_fast_wh_str`; at `{python} InferenceEnergy.latency_slow_ms_str`, that becomes about `{python} InferenceEnergy.energy_slow_wh_str`.
+Inside any declared measurement boundary, energy is integrated power over the workload's execution window. For an isolated inference window containing one completed request, energy obeys the identity $\InferenceEnergy= \ActiveInferencePower\times \InferenceLatency$, with $\ActiveInferencePower$ the average accelerator power during that window and $\InferenceLatency$ its duration. That average must be measured at runtime, because an accelerator's TDP rating is a cooling ceiling rather than the power it actually draws. The duty-cycle form used for battery accounting appears in @sec-benchmarking-battery-thermal-benchmarking-79dd. With batching or concurrent requests, the benchmark integrates energy over a common measurement window and divides by completed requests; multiplying total device power by each request's overlapping serving latency would double-count energy. For example, if measured average accelerator power during the inference window is `{python} InferenceEnergy.accel_power_w_str`, a `{python} InferenceEnergy.latency_fast_ms_str` inference uses `{python} InferenceEnergy.energy_fast_calc_math`, or about `{python} InferenceEnergy.energy_fast_wh_str`; at `{python} InferenceEnergy.latency_slow_ms_str`, that becomes about `{python} InferenceEnergy.energy_slow_wh_str`.
 
 ### Power measurement boundaries {#sec-benchmarking-power-measurement-boundaries-982c}
 
@@ -4401,7 +4297,7 @@ Training suites freeze datasets and specify randomness even though production da
 
 ### Statistical and methodological issues {#sec-benchmarking-statistical-methodological-issues-7aa5}
 
-A one-point accuracy drop on 1,000 test images or a 2 percent latency improvement between single benchmark runs can sit entirely inside sampling and system noise. Telling a genuine change from a fluke requires the same statistical apparatus for every benchmark in the chapter, from a kernel timing to an accuracy comparison.
+A one-point accuracy drop on 1,000 test images or a 2 percent latency improvement between single benchmark runs can sit entirely inside sampling and system noise. ML workloads combine overlapping sources of measurement variability\index{Measurement variability!sources in ML systems}\index{Benchmarking!probabilistic variability} across hardware and algorithms: sustained execution triggers DVFS clock shifts, host operating systems inject thread-scheduling jitter, paging, and PCIe contention, while parallel floating-point reductions, mini-batch shuffling, augmentations, dropout masks, and weight initialization perturb every training trajectory. Telling a genuine change from a fluke therefore requires the same statistical apparatus for every benchmark in the chapter, from a kernel timing to an accuracy comparison.
 
 To isolate run-to-run variability, benchmark protocols require repeated experimental trials across controlled pseudo-random seeds\index{Random seed!benchmark protocol requirement}. The number of runs must be set by an explicit statistical-power target, the probability of detecting a stated real effect, rather than by how many runs happen to be convenient. Reporting must extend beyond single best-of-$\RepeatedRunCount$ scores or isolated arithmetic means. Reporting sample variance, standard deviations, or confidence intervals\index{Confidence interval!benchmark reporting} quantifies stability and establishes whether an observed speedup exceeds background system jitter. A confidence interval is a range computed from the repeated runs by a method that captures the true value in a stated share of repetitions, commonly 95 percent. A speedup ratio indicates a gain when its entire confidence interval lies above one. For a reduction in latency, the corresponding threshold is zero. Without these controls, benchmarking yields misleading conclusions. Reported advantages of new methods for learning from trial and error have evaporated into the noise of random weight initializations and environment dynamics [@henderson2018], and apparent differences among image generators have narrowed with sufficient hyperparameter tuning and random restarts [@lucic2018gans].
 
@@ -4599,15 +4495,9 @@ The evaluation medium can also add variance of its own, which raises the number 
 
 ### Reproducibility {#sec-benchmarking-reproducibility-standardization-7ecf}
 
-In deep reinforcement learning, apparent performance gains can depend on random seeds, hyperparameters, and implementation details [@henderson2018]. The stochastic processes that @sec-benchmarking-ml-measurement-challenges-60ea identified as measurement noise interact, over a long training run, with hardware-specific behaviors (floating-point rounding, memory layout, compiler optimizations) to produce results that can vary meaningfully across environments.
+Reproducing a benchmark requires preserving the complete hardware, software, data, and randomness envelope of @tbl-benchmarking-spec-run-rules rather than a random seed alone, alongside the distribution of repeated accepted runs rather than a single fastest trial (as MLPerf Training enforces through standardized preprocessing, target-quality rules, and multiple accepted runs [@mattson2020mlperf]). Even when that entire run envelope is held fixed, a deeper layer of nondeterminism arises inside parallel hardware itself. Operations such as parallel atomic additions, used during gradient accumulation for the sparse embedding tables of recommendation models such as DLRM, execute in nondeterministic order across threads when concurrent updates target the same memory location. Because floating-point addition is not associative (@sec-ml-operations-principle-1-reproducibility-d408), changing the summation order produces bit-for-bit different gradients even with identical inputs and seeds. Enforcing bit-exact reproducibility requires deterministic reduction paths that can lower training throughput, creating a direct trade-off between reproducibility and performance that benchmark protocols must address explicitly.
 
-A deeper layer of non-determinism comes from the parallel hardware itself. Operations such as parallel atomic additions, used during gradient accumulation for the sparse embedding tables of recommendation models such as DLRM, execute in non-deterministic order across threads when concurrent updates target the same memory location. The resulting floating-point summation order changes across runs, and because floating-point addition is not associative (@sec-ml-operations-principle-1-reproducibility-d408), a different order can produce bit-for-bit different gradients even with identical inputs and seeds. Enforcing bit-exact reproducibility in these cases requires a deterministic reduction path, which can reduce training throughput, a direct trade-off between reproducibility and performance that benchmark protocols must explicitly address. Without explicit controls for all these sources of variability, benchmark numbers reflect a specific confluence of conditions rather than a system's genuine capability.
-
-MLPerf Training addresses this through standardized data preprocessing, target-quality rules, and repeated accepted runs that characterize stochastic variation [@mattson2020mlperf]. The aim is to show that the reported performance reflects system capability rather than a favorable combination of stochastic factors, which a single fast run cannot show.
-
-For a training benchmark, reproducibility is therefore the full run envelope, not the random seed alone. A credible report must preserve the model commit, dataset checksum, preprocessing pipeline, seed plan, framework and compiler versions, precision policy, batch schedule, hardware topology, thermal and power limits, and checkpoint behavior. It must also report the distribution of accepted runs rather than a single best run. Only then can the benchmark separate a real system improvement from a favorable interaction among software version, hardware state, and stochastic training path.
-
-Reproducibility\index{Reproducibility!cross-platform challenge} also limits comparisons across software environments. A compiler or library revision can change kernel tiling, memory access, and reduction order, so an unexplained version change is a second intervention in the experiment. The run envelope above must accompany the result; matching a model name and seed alone does not make two stacks equivalent.
+Reproducibility\index{Reproducibility!cross-platform challenge} also limits comparisons across software environments. A compiler, driver, or math-library revision can change kernel tiling, memory access patterns, and reduction order, turning an undocumented software upgrade into a second intervention in the experiment. Matching a model name and seed alone never makes two stacks equivalent; the versioned run envelope of @tbl-benchmarking-spec-run-rules must accompany every reported result so another team can separate a genuine system gain from cross-stack drift.
 
 ### System design challenges {#sec-benchmarking-system-design-challenges-9ed2}
 
@@ -4877,7 +4767,74 @@ While the hardware lottery is an unintended consequence of hardware specializati
 
 Benchmark engineering occurs when developers tune hyperparameters, preprocessing pipelines, or execution paths specifically to maximize benchmark scores rather than generalizable performance. Legitimate optimization respects the run rules and declared workload; misleading benchmark engineering exploits restricted test conditions while making broader claims that the evidence cannot support. For example, an inference pipeline might hardcode input tensor dimensions and pad batches specifically to match the memory stride of an accelerator's GEMM tile configuration. Such a pipeline achieves peak throughput on fixed benchmark shapes while triggering costly kernel fallbacks and memory reallocations on arbitrary production inputs. Similarly, fine-tuning an evaluation pipeline to match the formatting biases of an automated evaluation model produces high leaderboard rankings that fail when interacting with unstructured human dialogue.
 
-Procurement contracts and marketing claims reward exactly this tuning. It is Goodhart's law (@sec-benchmarking-what-measurement-establishes) acting on an organization rather than on a single team's choice of metric.
+Even without deliberate harness gaming, optimizing a single algorithmic figure of merit (such as offline BLEU score, top-1 accuracy, or token perplexity) in isolation from serving SLOs invites Goodhart's law (@sec-benchmarking-what-measurement-establishes) inside a single team's metric choice. In neural machine translation, an offline accuracy gain can break the serving deadline outright (example \ref{exmp-benchmarking-goodharts-law-action}).
+
+```{python}
+#| echo: false
+#| label: goodhart-bleu-calc
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ GOODHART'S LAW BLEU-VS-LATENCY CALCULATION
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: "Goodhart's Law in action" callout-example immediately below.
+# │
+# │ Goal:    Quantify how a beam-search-driven BLEU gain trades against the
+# │          inference latency budget.
+# │ Show:    Original vs. optimized BLEU, beam size, latency, and the resulting
+# │          slowdown and candidate-ratio multipliers.
+# │ How:     Direct ratios on the team's reported numbers, with invariants that
+# │          fix the 4x slowdown and 10x beam expansion.
+# │
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import Scenarios
+from mlsysim.fmt import fmt, check, fmt_multiple
+
+class GoodhartBLEUCalc:
+    """BLEU leaderboard gain that violates the serving latency budget."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    _beam = Scenarios.WiderBeamSearchTranslation
+    original_bleu = _beam.original_metric
+    optimized_bleu = _beam.optimized_metric
+    original_latency_ms = _beam.original_latency.to("ms").magnitude
+    optimized_latency_ms = _beam.optimized_latency.to("ms").magnitude
+    original_beam_size = _beam.original_width
+    optimized_beam_size = _beam.optimized_width
+    latency_budget_ms = _beam.latency_budget.to("ms").magnitude
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    bleu_gain = _beam.metric_gain
+    candidate_ratio = _beam.width_ratio
+    latency_slowdown = _beam.slowdown
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(latency_slowdown == 4.0, f"Expected 4x latency slowdown, got {latency_slowdown:.1f}x")
+    check(candidate_ratio == 10.0, f"Expected 10x candidate expansion, got {candidate_ratio:.1f}x")
+    check(optimized_latency_ms > latency_budget_ms, "Optimized model should violate the latency budget.")
+    check(0 < bleu_gain < 1, "Prose: marginal BLEU gain")
+    check(original_latency_ms < latency_budget_ms, "Prose: breaking the hardware latency deadline")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    bleu_gain_str = fmt(bleu_gain, precision=1, commas=False)
+    original_latency_ms_str = fmt_time(original_latency_ms, 'millisecond', precision=0, commas=False)
+    optimized_latency_ms_str = fmt_time(optimized_latency_ms, 'millisecond', precision=0, commas=False)
+    latency_slowdown_mult_str = fmt_multiple(round(latency_slowdown), precision=0, commas=False)
+    original_beam_size_str = fmt(original_beam_size, precision=0, commas=False)
+    optimized_beam_size_str = fmt(optimized_beam_size, precision=0, commas=False)
+    candidate_ratio_mult_str = fmt_multiple(round(candidate_ratio), precision=0, commas=False)
+    latency_budget_ms_str = fmt_time(latency_budget_ms, 'millisecond', precision=0, commas=False)
+```
+
+::: {#exmp-benchmarking-goodharts-law-action .callout-example title="Goodhart's law in action"}
+
+**Scenario**: An engineering team optimizes a neural machine translation model for offline BLEU score, increasing the beam search size (the number of candidate partial translations kept at each decoding step) from `{python} GoodhartBLEUCalc.original_beam_size_str` to `{python} GoodhartBLEUCalc.optimized_beam_size_str`.
+
+**Diagnosis**: The larger beam search achieves a `{python} GoodhartBLEUCalc.bleu_gain_str`-point BLEU gain on paper but increases candidate evaluations by `{python} GoodhartBLEUCalc.candidate_ratio_mult_str`, increasing inference latency from `{python} GoodhartBLEUCalc.original_latency_ms_str` to `{python} GoodhartBLEUCalc.optimized_latency_ms_str` (`{python} GoodhartBLEUCalc.latency_slowdown_mult_str` slowdown), exceeding the serving deadline.
+
+**Systems lesson**: Optimizing offline accuracy without latency constraints invites Goodhart's law failures. Production benchmarks must enforce strict SLOs for serving latency (e.g., latency < `{python} GoodhartBLEUCalc.latency_budget_ms_str`).
+
+:::
+
+A benchmark that scored only BLEU would rank the wider beam first, because the `{python} GoodhartBLEUCalc.candidate_ratio_mult_str` increase in candidate evaluations never enters its score. Writing the latency limit into the benchmark specification makes such a configuration fail the test before it reaches deployment. Procurement contracts and marketing claims scale that same Goodhart's law pressure from a single team's metric choice to an entire organization.
 
 To keep this benchmark gaming\index{Benchmark gaming!distorting performance metrics} from corrupting procurement and engineering evaluations, standardized suites enforce strict run rules backed by reference implementations, submission audits, and division boundaries. Their rules forbid three classes of non-generalizable shortcuts:
 
@@ -5594,7 +5551,7 @@ Dynamic benchmarking frameworks such as Dynabench[^fn-dynabench-dynamic-benchmar
 
 ### The verification gap {#sec-benchmarking-verification-gap}
 
-Even with a clean, representative dataset and a disciplined statistical protocol, a finite benchmark cannot prove that a model will behave correctly on every input it encounters after release. That structural limit is formalized at the opening of Part IV as principle \ref{pri-verification-gap} and summarized in definition \ref{dfn-benchmarking-verification-gap}.
+Even with a clean, representative dataset and a disciplined statistical protocol, a finite benchmark cannot prove that a model will behave correctly on every input it encounters after release. Definition \ref{dfn-benchmarking-verification-gap} formalizes this structural limit, which Part IV carries into deployment as principle \ref{pri-verification-gap}.
 
 ::: {#dfn-benchmarking-verification-gap .callout-definition title="Verification gap"}
 

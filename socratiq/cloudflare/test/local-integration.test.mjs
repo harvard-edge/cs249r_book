@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { createExplanationRequest } from '../../src_reader/transport.mjs';
+import { createExplanationRequest } from '../../src/reader/transport.mjs';
 import { SCOPE_POLICY } from '../worker.mjs';
 
 const origin = 'https://book.example';

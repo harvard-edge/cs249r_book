@@ -1,8 +1,40 @@
 name: '🧭 Taxonomy · 🚀 Publish (Live)'
 
-# Keep the recent dev validation gate and validate the selected commit too.
-# The write job receives only the current run's checked artifacts. It shares
-# the Pages lock with other publishers and only replaces taxonomy/.
+# =============================================================================
+# Taxonomy — Production Deploy
+# =============================================================================
+#
+# Gates on the latest dev validation run, re-validates the exact release
+# commit with public passage links, and deploys both the book-integrated
+# Taxonomy Explorer and standalone archive to GitHub Pages. Holds the shared
+# gh-pages-deploy lock and replaces only taxonomy/.
+#
+# Flow:
+#   1. CONFIRM  — Require manual workflow_dispatch from main/dev with confirm='PUBLISH'
+#   2. GUARD    — infra-publish-guard.yml: latest taxonomy-validate-dev on dev green
+#   3. VALIDATE — Run taxonomy-validate-dev.yml on this commit (public_passages=true)
+#   4. DEPLOY   — Download verified artifacts, update gh-pages/taxonomy/, verify Pages
+#
+# Triggers:
+#   - workflow_dispatch: manual with confirm='PUBLISH' and description
+#   - workflow_call: called by publish-all-live.yml (same inputs)
+#
+# Writes to:
+#   - gh-pages branch (taxonomy/ subtree) and GitHub Pages deployment
+#
+# Requires:
+#   - Secrets: GITHUB_TOKEN only
+#   - Vars: PRODUCTION_DOMAIN
+#   - Container: ubuntu-24.04
+#
+# Related:
+#   - taxonomy-validate-dev.yml            — Validation & artifact producer
+#   - taxonomy-preview-dev.yml             — Dev preview deploy
+#   - infra-publish-guard.yml              — Green-dev gate
+#   - .github/scripts/deploy-taxonomy.sh   — Shared subtree deploy helper
+#   - .github/scripts/taxonomy_pages.py    — Pages build & published file check
+# =============================================================================
+
 on:
   workflow_dispatch:
     inputs:
@@ -29,6 +61,9 @@ permissions:
   actions: read
 
 jobs:
+  # ===========================================================================
+  # Stage 1: CONFIRM — Enforce manual dispatch from main/dev with PUBLISH
+  # ===========================================================================
   confirm:
     name: Check release request
     runs-on: ubuntu-24.04
@@ -44,6 +79,9 @@ jobs:
             exit 1
           fi
 
+  # ===========================================================================
+  # Stage 2: GUARD — Require latest taxonomy-validate-dev run on dev green
+  # ===========================================================================
   guard:
     name: '🛡️ Validate-Dev Green Gate'
     needs: confirm
@@ -51,6 +89,9 @@ jobs:
     with:
       validate_workflow: taxonomy-validate-dev.yml
 
+  # ===========================================================================
+  # Stage 3: VALIDATE — Re-validate exact commit with public_passages=true
+  # ===========================================================================
   validate:
     name: Validate release commit
     needs: guard
@@ -58,6 +99,9 @@ jobs:
     with:
       public_passages: true
 
+  # ===========================================================================
+  # Stage 4: DEPLOY — Publish verified taxonomy/ artifacts to gh-pages
+  # ===========================================================================
   deploy:
     name: '🧭 Deploy Taxonomy'
     needs: [guard, validate]
@@ -68,6 +112,9 @@ jobs:
       actions: read
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    environment:
+      name: production
+      url: ${{ vars.PRODUCTION_DOMAIN || 'https://mlsysbook.ai' }}/taxonomy/
     concurrency:
       group: gh-pages-deploy
       cancel-in-progress: false

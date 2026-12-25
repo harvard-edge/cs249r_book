@@ -1,35 +1,53 @@
 #!/usr/bin/env bash
-# flatten-vol-urls.sh — Publish a volume at clean chapter URLs.
+# =============================================================================
+# flatten-vol-urls.sh — Publish a book volume at clean chapter URLs
+# =============================================================================
 #
-# Quarto renders a volume's pages under the volume's own source folder:
-#   html-vol{N}/vol{N}/{chapter}/{chapter}.html
-# which would deploy as:
-#   mlsysbook.ai/vol{N}/vol{N}/{chapter}/{chapter}.html
+# Called by:
+#   - .github/workflows/book-preview-dev.yml
+#   - .github/workflows/book-publish-live.yml
 #
-# This script moves everything under vol{N}/ up to the site root, so pages
-# deploy at:
-#   mlsysbook.ai/vol{N}/{chapter}/{chapter}.html
+# Args / Env:
+#   - $1 (<site-dir>): built volume site directory (e.g. ./vol1-site)
+#   - $2 (<vol>): volume folder name (e.g. vol1)
+#   - Usage: flatten-vol-urls.sh <site-dir> <vol>
 #
-# Every relative href/src and inline CSS url() is resolved against the page's
-# original location and re-expressed from its new location, so pages at any
-# depth stay correct.
-# Links to vol{N}/index.qmd (Quarto's sidebar "Homepage") point at the site
-# root. search.json and sitemap.xml are rewritten to the clean paths.
+# Writes / Exit:
+#   - Rewrites relative links, CSS url()s, quarto:offset, search.json, and
+#     sitemap.xml; moves <vol>/* to <site-dir>/; writes static redirect stubs
+#     for legacy /vol{N}/vol{N}/, /vol{N}/contents/vol{N}/, and unprefixed
+#     chapter URLs
+#   - Exit 0 on success (or if already flattened); exit 1 if <vol>/ is missing
+#     or any non-stub page still links into a redirect tree
 #
-# Both legacy URL trees keep working as static redirects to the clean pages:
-#   /vol{N}/contents/vol{N}/...  the published form before URLs were flattened
-#   /vol{N}/vol{N}/...           the unflattened render layout
-# Chapter folders carry a two-digit order prefix (08_training). The unprefixed
-# chapter URL (/vol{N}/training/training.html, in all three trees) redirects to
-# the numbered page, so links published before that rename keep working.
+# Details:
+#   Quarto renders a volume's pages under the volume's own source folder:
+#     html-vol{N}/vol{N}/{chapter}/{chapter}.html
+#   which would deploy as:
+#     mlsysbook.ai/vol{N}/vol{N}/{chapter}/{chapter}.html
 #
-# The script fails if the site has no vol{N}/ tree to flatten, and it fails
-# before deployment if any generated link still targets a redirect tree.
-# Re-running it on an already flattened site does nothing.
+#   This script moves everything under vol{N}/ up to the site root, so pages
+#   deploy at:
+#     mlsysbook.ai/vol{N}/{chapter}/{chapter}.html
 #
-# Usage:
-#   flatten-vol-urls.sh <site-dir> <vol>
-#   flatten-vol-urls.sh ./vol1-site vol1
+#   Every relative href/src and inline CSS url() is resolved against the page's
+#   original location and re-expressed from its new location, so pages at any
+#   depth stay correct. Links to vol{N}/index.qmd (Quarto's sidebar "Homepage")
+#   point at the site root. search.json and sitemap.xml are rewritten to the
+#   clean paths.
+#
+#   Both legacy URL trees keep working as static redirects to the clean pages:
+#     /vol{N}/contents/vol{N}/...  the published form before URLs were flattened
+#     /vol{N}/vol{N}/...           the unflattened render layout
+#   Chapter folders carry a two-digit order prefix (08_training). The
+#   unprefixed chapter URL (/vol{N}/training/training.html, in all three trees)
+#   redirects to the numbered page, so links published before that rename keep
+#   working.
+#
+#   The script fails if the site has no vol{N}/ tree to flatten, and it fails
+#   before deployment if any generated link still targets a redirect tree.
+#   Re-running it on an already flattened site does nothing.
+# =============================================================================
 
 set -euo pipefail
 
@@ -58,6 +76,8 @@ STUB_ROOTS = (f"{vol}/", f"contents/{vol}/")
 ATTR = re.compile(r"""(\s(?:href|src|action|poster)=)(["'])(.*?)\2""", re.S)
 CSS_URL = re.compile(r"""url\((["']?)([^"')\s]+)\1\)""")
 NOT_RELATIVE = re.compile(r"^(?:[A-Za-z][A-Za-z0-9+.-]*:|//|/|#)")
+# Quarto reads this meta tag to find the site root, and with it search.json.
+OFFSET = re.compile(r'(<meta\s+name="quarto:offset"\s+content=")[^"]*(")')
 
 if not nested.is_dir():
     sys.exit(f"error: {nested} does not exist; the render layout has changed, "
@@ -138,6 +158,13 @@ def rewrite(text: str, old_rel: str) -> str:
 
     text = ATTR.sub(fix, text)
     text = CSS_URL.sub(fix_css, text)
+    # 2026-12-25: a moved page sits one level closer to the root, so its
+    # quarto:offset must shrink with it. Left as rendered, a chapter page
+    # resolved the offset to mlsysbook.ai/ and searched the landing site.
+    if moved:
+        root = posixpath.relpath(".", new_dir or ".")
+        offset = "./" if root == "." else root + "/"
+        text = OFFSET.sub(lambda m: m.group(1) + offset + m.group(2), text)
     for legacy in (f"{BASE}/{vol}/contents/{vol}/", f"{BASE}/{vol}/{vol}/"):
         text = text.replace(legacy, f"{BASE}/{vol}/")
     return text

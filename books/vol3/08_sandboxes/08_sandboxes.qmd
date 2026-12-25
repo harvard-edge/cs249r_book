@@ -1,7 +1,7 @@
 ---
 number-offset: [7]
 concepts: sandboxes_concepts.yml
-notation-local: [\BurstArrivalCount, \CallUsefulWorkTime, \EditGrantRights, \EditPhaseCapabilityGrant, \EnvelopeCallCount, \EnvelopeSetupTime, \ExecutionSwitchTime, \GrantIssueTime, \GuestKernelBootTime, \InstanceReplenishTime, \LeaseDirtyMemory, \MonitorStartupTime, \PoolResidentMemory, \PrivilegeTrapTime, \RestoreWorkerCount, \SandboxColdBootTime, \ScanCapabilityGrant, \SetupShareCap, \StandbyInstanceMemory, \StandbyReserveCount, \StockoutNormalQuantile, \StockoutProbabilityTarget, \SystemCallFilterTime, \SystemCallOverheadTime, \TemplateSharedMemory, \TestPhaseCapabilityGrant, \TokenAuthenticationCode, \TokenCaveat, \UserSpaceSetupTime]
+notation-local: [\AccessAttemptTime, \BurstArrivalCount, \CallUsefulWorkTime, \EditGrantRights, \EditPhaseCapabilityGrant, \EnvelopeCallCount, \EnvelopeSetupTime, \ExecutionSwitchTime, \GrantIssueTime, \GuestKernelBootTime, \InstanceReplenishTime, \LeaseDirtyMemory, \MonitorStartupTime, \PoolResidentMemory, \PrivilegeTrapTime, \ProposedAccess, \RestoreWorkerCount, \SandboxColdBootTime, \ScanCapabilityGrant, \SetupShareCap, \StandbyInstanceMemory, \StandbyReserveCount, \StockoutNormalQuantile, \StockoutProbabilityTarget, \SystemCallFilterTime, \SystemCallOverheadTime, \TemplateSharedMemory, \TestPhaseCapabilityGrant, \TokenAuthenticationCode, \TokenCaveat, \UserSpaceSetupTime]
 ---
 
 # Agent Sandboxes {#sec-vol3-sandboxes}
@@ -499,7 +499,7 @@ The goal both models serve is **least privilege**\index{Least privilege!definiti
 
 ### Scoped grants {#sec-vol3-sandboxes-scoped-grants}
 
-Turning capability-based authority into an enforceable runtime check requires an unforgeable representation. If a runtime represents a task grant as a plain file path or an unsigned string that the worker process can inspect and edit, the worker can substitute `~/.aws/credentials` or rewrite `"read"` to `"write"` to widen its own reach. A capability must instead be a protected handle checked by a runtime or kernel\index{Capability!unforgeable representation}, or a cryptographic token verified by a service; it need not be a string visible to the model at all. Either representation prevents the holder from fabricating broader rights. A valid bearer token obtained from another task remains usable unless the verifier also checks a binding to the intended task or recipient.
+Turning capability-based authority into an enforceable runtime check requires an unforgeable representation. If a runtime represents a task grant as a plain file path or an unsigned string that the worker process can inspect and edit, the worker can substitute `~/.aws/credentials` or rewrite `"read"` to `"write"` to widen its own reach. A capability must instead be a protected handle checked by a runtime or kernel\index{Capability!unforgeable representation}, or a cryptographic token verified by a service; it need not be a string visible to the model at all. Either representation prevents the holder from fabricating broader rights. A valid bearer token obtained from another task remains usable unless the verifier also checks that the reference is bound to the intended holder and has not been revoked.
 
 Use $\CapabilityGrant = (\GrantRights, \CapabilityObjectScope, \GrantCondition, \GrantExpiryTime)$ as an abstract description of a grant\index{Grant!rights, objects, conditions, and expiry}: rights $\GrantRights$, objects $\CapabilityObjectScope$, condition predicate $\GrantCondition$, and expiry time $\GrantExpiryTime$. The tuple describes authority independent of any token encoding. Its conditions can pair different operations with different objects and bind use to a task or recipient, so read and write listed among the rights need not both apply to every listed object.
 
@@ -509,7 +509,7 @@ $$
 \text{admit}(\ProposedAccess, \CapabilityGrant, \AccessAttemptTime) \iff \text{authentic}(\CapabilityGrant) \land \ProposedAccess.\text{op} \in \GrantRights \land \ProposedAccess.\text{target} \sqsubseteq \CapabilityObjectScope \land \GrantCondition(\ProposedAccess) \land \AccessAttemptTime < \GrantExpiryTime
 $$ {#eq-vol3-capability-verdict}
 
-Here $\text{authentic}(\CapabilityGrant)$ means the reference is protected against forgery and alteration\index{Grant!authenticity checks}, whether by a kernel handle table or by a message authentication code the issuer can verify. Any binding to a particular task or recipient is part of the condition $\GrantCondition$. The relation $\ProposedAccess.\text{target} \sqsubseteq \CapabilityObjectScope$ means the resolved target lies within the designated objects for that operation. A rejected access changes nothing and returns a structured observation the model can act on. The check is also cheap relative to what it guards. Verifying a handle or a message authentication code is a local computation, orders of magnitude shorter than the model call that produced the proposal, although the cumulative cost grows with how often the workload crosses the enforcement boundary (@sec-vol3-sandboxes-syscall-tax). The expensive part of capability enforcement is making sure no path bypasses the check.
+Here $\text{authentic}(\CapabilityGrant)$ checks that the capability reference (a kernel handle or cryptographic capability token, not a model text token) is unforgeable, unrevoked, and holder-bound\index{Grant!authenticity checks}, whether enforced through a kernel handle table or through a message authentication code paired with live revocation and holder verification. Because revocation sits inside $\text{authentic}(\CapabilityGrant)$, revoking a cryptographic token before $\GrantExpiryTime$ causes @eq-vol3-capability-verdict to reject new accesses immediately rather than waiting for expiry. The condition predicate $\GrantCondition(\ProposedAccess)$ separately constrains per-access properties such as operation-object pairings, task scope, or resource budgets, while $\ProposedAccess.\text{target} \sqsubseteq \CapabilityObjectScope$ tests that the enforcement boundary's resolved target lies within the grant's object scope $\CapabilityObjectScope$ for that operation. A rejected access changes nothing and returns a structured observation the model can act on. The check is also cheap relative to what it guards. Verifying a handle or a message authentication code is a local computation, orders of magnitude shorter than the model call that produced the proposal, although the cumulative cost grows with how often the workload crosses the enforcement boundary (@sec-vol3-sandboxes-syscall-tax). The expensive part of capability enforcement is making sure no path bypasses the check.
 
 For the repair, @tbl-vol3-scoped-repair-grant separates the resources an execution grant could cover. Paths are names relative to the task's designated workspace, not arbitrary host paths.
 
@@ -1265,15 +1265,21 @@ The standby reserve covers the short timescale: the replenishment window\index{S
 
 Translating that replenishment window into a reserve target uses an idealized replenishment policy in which offered requests arrive as a stationary Poisson stream\index{Standby reserve!constant-lead-time replenishment model} and every arrival, including one that must wait, immediately orders one clean replacement that becomes ready after a fixed $\InstanceReplenishTime$. The model assumes unlimited restore concurrency and no admission cap on active leases or memory. Because no request is lost and completed replacements serve waiting requests in arrival order before rebuilding standby, admitted throughput equals offered throughput and the same $\ArrivalRate$ serves the active-lease estimate. Ended leases supply no ready instances until their reset completes and are not counted again as replenishment.
 
-Under this policy, every arrival reduces net ready inventory (ready standby instances minus waiting requests) by one and starts one replacement that finishes after $\InstanceReplenishTime$. The sum of net ready inventory and in-flight replacements therefore stays fixed at $\StandbyReserveCount$. Just before a new request arrives, the replacements still in flight are the orders placed by earlier arrivals during the preceding $\InstanceReplenishTime$ window. When that in-flight count is at least $\StandbyReserveCount$, no ready instance remains in standby and the arriving request must wait; with one standby instance, for example, a second request that arrives before the first replacement finishes already waits. Under a Poisson stream at rate $\ArrivalRate$, the number of arrivals during any window of duration $\InstanceReplenishTime$ follows a Poisson distribution with mean $\ArrivalRate \InstanceReplenishTime$ and variance $\ArrivalRate \InstanceReplenishTime$. A request arriving in a Poisson stream finds the pool, statistically, in the same state that an observer at a random instant would find, a result known as Poisson arrivals see time averages [@wolff1982poisson]. The request-level miss probability is therefore the probability that this count is at least $\StandbyReserveCount$, the Poisson tail at or above $\StandbyReserveCount$. Lost requests, replenishment only for admitted requests, finite restore workers, variable lead times, and resource admission limits each require a different calculation.
+Under this policy, every arrival reduces net ready inventory (ready standby instances minus waiting requests) by one and starts one replacement that finishes after $\InstanceReplenishTime$. The sum of net ready inventory and in-flight replacements therefore stays fixed at $\StandbyReserveCount$. Just before a new request arrives, the replacements still in flight are the orders placed by earlier arrivals during the preceding $\InstanceReplenishTime$ window. When that in-flight count is at least $\StandbyReserveCount$, no ready instance remains in standby and the arriving request must wait; with one standby instance, for example, a second request that arrives before the first replacement finishes already waits. Under a Poisson stream at rate $\ArrivalRate$, the number of arrivals during any window of duration $\InstanceReplenishTime$ follows a Poisson distribution with mean $\ArrivalRate \InstanceReplenishTime$ and variance $\ArrivalRate \InstanceReplenishTime$. A request arriving in a Poisson stream finds the pool, statistically, in the same state that an observer at a random instant would find, a result known as Poisson arrivals see time averages [@wolff1982poisson]. The request-level miss probability is therefore the probability that this count is at least $\StandbyReserveCount$, the Poisson tail at or above $\StandbyReserveCount$. To size a reserve against an operator-chosen miss target $\StockoutProbabilityTarget$ (unrelated to the per-turn error rate of horizon compounding), the smallest valid reserve satisfies the exact Poisson tail criterion\index{Standby reserve!exact Poisson tail}:
 
-To screen a reserve against a miss target $\StockoutProbabilityTarget$ (chosen by the operator, unrelated to the per-turn error rate of horizon compounding), approximating that Poisson count by a normal distribution\index{Standby reserve!normal approximation} with mean $\ArrivalRate \InstanceReplenishTime$ and standard deviation $\sqrt{\ArrivalRate \InstanceReplenishTime}$ yields
+$$
+\Pr\!\left(\text{Pois}(\ArrivalRate \InstanceReplenishTime) \ge \StandbyReserveCount\right) = 1 - \sum_{\ell=0}^{\StandbyReserveCount - 1} e^{-\ArrivalRate \InstanceReplenishTime}\,\frac{(\ArrivalRate \InstanceReplenishTime)^{\ell}}{\ell!} \le \StockoutProbabilityTarget
+$$ {#eq-vol3-pool-reserve-poisson}
+
+Lost requests, replenishment only for admitted requests, finite restore workers, variable lead times, and resource admission limits each require a different calculation.
+
+When the mean replenishment load $\ArrivalRate \InstanceReplenishTime$ is large, approximating that Poisson count by a normal distribution\index{Standby reserve!normal approximation} with mean $\ArrivalRate \InstanceReplenishTime$ and standard deviation $\sqrt{\ArrivalRate \InstanceReplenishTime}$ gives a quick scaling screen:
 
 $$
 \StandbyReserveCount \ge \ArrivalRate \InstanceReplenishTime + \StockoutNormalQuantile\sqrt{\ArrivalRate \InstanceReplenishTime}
 $$ {#eq-vol3-pool-reserve}
 
-where $\StockoutNormalQuantile$ denotes the standard normal quantile at probability $1 - \StockoutProbabilityTarget$, so a stricter miss target raises the reserve.[^fn-square-root-staffing] Screening estimates are rounded upward and checked against the discrete Poisson tail at or above the chosen reserve, since the quantile expression is not an exact guarantee and is unsuitable at small means.
+where $\StockoutNormalQuantile$ denotes the standard normal quantile at probability $1 - \StockoutProbabilityTarget$, so a stricter miss target raises the reserve.[^fn-square-root-staffing] Because the discrete Poisson distribution is right-skewed relative to a symmetric normal curve, @eq-vol3-pool-reserve systematically under-provisions in the small-mean regime typical of fast snapshot restore ($\ArrivalRate \InstanceReplenishTime \ll 1$) and can still fall one or two instances short at large means. Engineers should therefore use @eq-vol3-pool-reserve only as a rough scaling screen and verify every candidate reserve against the exact Poisson tail in @eq-vol3-pool-reserve-poisson.
 
 Once the active lease count and standby reserve are set, a guest-page memory budget follows from copy-on-write page sharing across one golden template ($\TemplateSharedMemory$), the private pages each active lease writes ($\LeaseDirtyMemory$), and the private memory each standby instance holds ($\StandbyInstanceMemory$):
 
@@ -1306,6 +1312,7 @@ The equation combines mean active guest pages with the configured standby allowa
 # │       (Scenarios.CodingSandboxPoolTwoPerSecond, SandboxPoolReserveModel).
 # └─────────────────────────────────────────────────────────────────────────────
 import math
+import statistics
 from mlsysim import *
 from mlsysim.fmt import check, fmt, fmt_math, fmt_word, fmt_time, fmt_memory, fmt_int, fmt_percent, fmt_multiple
 
@@ -1339,6 +1346,10 @@ class SandboxPoolReserve:
     restore_budget = Q_(math.floor(t_init_max.to("ms").magnitude), "ms")
     mu_slow = r.slow_arrivals
     reserve_slow = r.slow_reserve
+    z_target = statistics.NormalDist().inv_cdf(1 - target_miss)
+    reserve_normal_base = math.ceil(mu_init + z_target * math.sqrt(mu_init))
+    reserve_normal_slow = math.ceil(mu_slow + z_target * math.sqrt(mu_slow))
+    p_normal_slow = 1 - math.exp(-mu_slow) * (1 + mu_slow)
     guest_exp = math.log2(m_guest.to(byte).magnitude)
     miss_exp = math.log10(target_miss)
 
@@ -1356,9 +1367,11 @@ class SandboxPoolReserve:
     check(t_init < t_init_max < 2 * t_init, "Selected reserve has less than 2x restore margin")
     check(restore_budget <= t_init_max < restore_budget + Q_(1, "ms"), "Largest whole-millisecond restore budget")
     check(reserve_slow == 4, "Tenfold slower restore needs a reserve of four")
+    check(reserve_normal_base == 1 and reserve_normal_slow == 2, "Normal screen under-provisions at both small means")
+    check(abs(p_normal_slow - 0.0369363131) < 1e-6, "Normal screen miss probability at tenfold slower restore")
     check(m_guest.to(byte).magnitude == 2**29, "Prose: Guest image size is 2^29 bytes")
     check(target_miss == 0.001, "Prose: The stockout target is one in a thousand")
-    check(slow_factor == 10, "Prose: Checkpoint compares a tenfold restore slowdown")
+    check(slow_factor == 10, "Prose: Notebook and pitfall compare a tenfold restore slowdown")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     # Formatted displays.
@@ -1385,15 +1398,18 @@ class SandboxPoolReserve:
     slow_factor_mult_str = fmt_multiple(slow_factor, precision=0)
     mu_slow_str = fmt(mu_slow, precision=1)
     reserve_slow_str = fmt_int(reserve_slow)
+    reserve_normal_base_str = fmt_int(reserve_normal_base)
+    reserve_normal_slow_str = fmt_int(reserve_normal_slow)
+    p_normal_slow_pct_str = fmt_percent(p_normal_slow, precision=2, style="prose")
 ```
 
 ::: {#nbk-08-reserve-from-arrival-rate .callout-notebook title="Sizing a pool from its arrival rate"}
 
 **Problem**: A platform receives `{python} SandboxPoolReserve.arrival_rate_str` offered coding trajectories per second under the no-loss, constant-lead-time policy, and each holds its lease for `{python} SandboxPoolReserve.t_hold_str`. In the chapter's illustrative sandbox profile, restoring one clean instance from its snapshot takes `{python} SandboxPoolReserve.t_init_str` and a full guest image is `{python} SandboxPoolReserve.m_guest_str` (`{python} SandboxPoolReserve.guest_bytes_math` bytes). Each active lease writes about `{python} SandboxPoolReserve.m_dirty_str` of private pages, and each standby keeps `{python} SandboxPoolReserve.m_standby_str`. Does one standby meet the request-level miss target of `{python} SandboxPoolReserve.target_miss_pct_str`, what is the smallest supported reserve, and what guest-page allowance covers mean active leases and that reserve?
 
-**Math**: By @eq-vol3-pool-active, active leases average $\ArrivalRate \LeaseHoldTime$ = `{python} SandboxPoolReserve.arrival_rate_str` per second × `{python} SandboxPoolReserve.t_hold_str` = `{python} SandboxPoolReserve.n_active_str`. Arrivals during one restore average $\ArrivalRate \InstanceReplenishTime$ = `{python} SandboxPoolReserve.mu_init_str`, far too small a mean for the normal approximation in @eq-vol3-pool-reserve, so the Poisson tail is read directly. One standby misses when at least one prior replacement remains outstanding, with probability $1 - e^{-\ArrivalRate \InstanceReplenishTime} \approx$ `{python} SandboxPoolReserve.p_one_pct_str`, above the target. The smallest supported reserve is `{python} SandboxPoolReserve.reserve_str`; its miss event requires at least `{python} SandboxPoolReserve.reserve_word_str` prior outstanding replacements, with probability $1 - e^{-\ArrivalRate \InstanceReplenishTime}(1 + \ArrivalRate \InstanceReplenishTime) \approx$ `{python} SandboxPoolReserve.p_dry_pct_str`, below the target. Private guest images for every active lease would occupy about `{python} SandboxPoolReserve.m_private_str`. With copy-on-write, counting the `{python} SandboxPoolReserve.m_guest_str` image once as the shared template, @eq-vol3-pool-memory gives about `{python} SandboxPoolReserve.m_pool_str`, `{python} SandboxPoolReserve.cow_ratio_mult_str` less.
+**Math**: By @eq-vol3-pool-active, active leases average $\ArrivalRate \LeaseHoldTime$ = `{python} SandboxPoolReserve.arrival_rate_str` per second × `{python} SandboxPoolReserve.t_hold_str` = `{python} SandboxPoolReserve.n_active_str`. Arrivals during one restore average $\ArrivalRate \InstanceReplenishTime$ = `{python} SandboxPoolReserve.mu_init_str`, far too small a mean for the normal screen in @eq-vol3-pool-reserve (which rounds up to `{python} SandboxPoolReserve.reserve_normal_base_str`), so @eq-vol3-pool-reserve-poisson is evaluated directly. One standby misses when at least one prior replacement remains outstanding, with probability $1 - e^{-\ArrivalRate \InstanceReplenishTime} \approx$ `{python} SandboxPoolReserve.p_one_pct_str`, above the target. The smallest supported reserve is `{python} SandboxPoolReserve.reserve_str`; its miss event requires at least `{python} SandboxPoolReserve.reserve_word_str` prior outstanding replacements, with probability $1 - e^{-\ArrivalRate \InstanceReplenishTime}(1 + \ArrivalRate \InstanceReplenishTime) \approx$ `{python} SandboxPoolReserve.p_dry_pct_str`, below the target. Private guest images for every active lease would occupy about `{python} SandboxPoolReserve.m_private_str`. With copy-on-write, counting the `{python} SandboxPoolReserve.m_guest_str` image once as the shared template, @eq-vol3-pool-memory gives about `{python} SandboxPoolReserve.m_pool_str`, `{python} SandboxPoolReserve.cow_ratio_mult_str` less.
 
-**Systems insight**: Each lease spans the entire trajectory, including the intervals between tool calls. At a fixed admission rate, doubling $\LeaseHoldTime$ doubles the mean number of active leases and, for fixed private memory per lease, their total private memory. Copy-on-write lets the microVMs share the guest template. The reserve is governed instead by $\ArrivalRate \InstanceReplenishTime$ and is sharply sensitive to it. For a reserve of `{python} SandboxPoolReserve.reserve_str`, rounding the maximum restore time down to whole milliseconds gives a budget of `{python} SandboxPoolReserve.t_init_max_str`. A `{python} SandboxPoolReserve.slow_factor_mult_str` slower restore ($\ArrivalRate \InstanceReplenishTime$ = `{python} SandboxPoolReserve.mu_slow_str`) needs a reserve of `{python} SandboxPoolReserve.reserve_slow_str`. A cold boot that includes the seconds of user-space setup raises $\ArrivalRate \InstanceReplenishTime$ by roughly another order of magnitude and the reserve further still. Because every attempt holds its sandbox for $\LeaseHoldTime$, sandbox residency is part of $\mathbb{E}[\AttemptCost]$ in the cost per accepted task $\CostPerAcceptedTask$ (@eq-vol3-cost-per-accepted-task), and a rejected attempt pays it again. The estimate assumes the declared no-loss replenishment policy with constant lead time and unlimited restore concurrency; napkin math \ref{nbk-08-sizing-a-pre-warmed-microvm-pool} treats a finite-worker burst.
+**Systems insight**: Each lease spans the entire trajectory, including the intervals between tool calls. At a fixed admission rate, doubling $\LeaseHoldTime$ doubles the mean number of active leases and, for fixed private memory per lease, their total private memory. Copy-on-write lets the microVMs share the guest template. The reserve is governed instead by $\ArrivalRate \InstanceReplenishTime$ and is sharply sensitive to it. For a reserve of `{python} SandboxPoolReserve.reserve_str`, rounding the maximum restore time down to whole milliseconds gives a budget of `{python} SandboxPoolReserve.t_init_max_str`. A `{python} SandboxPoolReserve.slow_factor_mult_str` slower restore ($\ArrivalRate \InstanceReplenishTime$ = `{python} SandboxPoolReserve.mu_slow_str`) needs a reserve of `{python} SandboxPoolReserve.reserve_slow_str` under @eq-vol3-pool-reserve-poisson, whereas the normal screen in @eq-vol3-pool-reserve would again under-provision at `{python} SandboxPoolReserve.reserve_normal_slow_str` (`{python} SandboxPoolReserve.p_normal_slow_pct_str` miss rate). A cold boot that includes the seconds of user-space setup raises $\ArrivalRate \InstanceReplenishTime$ by roughly another order of magnitude and the reserve further still. Because every attempt holds its sandbox for $\LeaseHoldTime$, sandbox residency is part of $\mathbb{E}[\AttemptCost]$ in the cost per accepted task $\CostPerAcceptedTask$ (@eq-vol3-cost-per-accepted-task), and a rejected attempt pays it again. The estimate assumes the declared no-loss replenishment policy with constant lead time and unlimited restore concurrency; napkin math \ref{nbk-08-sizing-a-pre-warmed-microvm-pool} treats a finite-worker burst.
 
 :::
 
@@ -1504,12 +1520,89 @@ The private-state terms include resident writable workspace pages, so the worksp
 
 An exhausted reserve must trigger explicit queueing, deferral, or rejection signals\index{Admission limit!standby exhaustion}; it must never license the supervisor to lease an unreset or unverified sandbox to bypass admission bottlenecks. Admission control must also track physical resource headroom across active execution and background restoration. Instances awaiting teardown or memory scrubbing continue to occupy host memory and hypervisor tracking tables without providing usable standby capacity. Instances awaiting reset therefore consume capacity that the standby count does not show. Operators must measure reset delays alongside restore latency and trajectory duration.
 
+```{python}
+#| echo: false
+#| label: calc-vol3-sandbox-pool-limits
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ MEMORY-RESIDENCY VS. RESTORE-LATENCY CAPACITY LIMITS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Provisioning-path limit comparison in
+# │          @sec-vol3-sandboxes-pooling-queueing.
+# │ Goal:    Compare the arrival rate allowed by guest-page memory residency
+# │          against the replacement rate of finite restore workers under
+# │          snapshot restore and cold boot.
+# │ Show:    Memory ceiling, snapshot restore ceiling and headroom ratio,
+# │          crossover restore time, cold-boot restore ceiling, and cold-boot
+# │          standby reserve.
+# │ How:     Combine @eq-vol3-pool-active and @eq-vol3-pool-memory with
+# │          W / T_init using Scenarios.CodingSandboxPoolTwoPerSecond and
+# │          W = 2 restore workers from SandboxPoolSizing.
+# └─────────────────────────────────────────────────────────────────────────────
+import math
+from mlsysim import Scenarios
+from mlsysim.core.units import count, second
+from mlsysim.fmt import check, fmt, fmt_count, fmt_int, fmt_multiple, fmt_time
+
+def _min_poisson_reserve(mean: float, target: float) -> int:
+    reserve = 1
+    while 1.0 - sum(math.exp(-mean) * (mean**k) / math.factorial(k) for k in range(reserve)) > target:
+        reserve += 1
+    return reserve
+
+class PoolCapacityLimits:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    scenario = Scenarios.CodingSandboxPoolTwoPerSecond
+    r = scenario.result
+    restore_workers = 2  # matches SandboxPoolSizing
+    cold_boot_time = 3 * second  # illustrative multi-second cold boot
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    lam_memory = ((r.pool_memory - scenario.guest_memory - r.reserve * scenario.standby) / (scenario.hold * scenario.dirty)).to("1/s")
+    lam_restore_snapshot = (restore_workers / scenario.restore).to("1/s")
+    snapshot_headroom = (lam_restore_snapshot / lam_memory).to("").magnitude
+    crossover_restore = (restore_workers / lam_memory).to(second)
+    lam_restore_cold = (restore_workers / cold_boot_time).to("1/s")
+    cold_arrivals = (scenario.arrival_rate * cold_boot_time).to("").magnitude
+    cold_reserve = _min_poisson_reserve(cold_arrivals, scenario.target_miss)
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(restore_workers == SandboxPoolSizing.restore_workers, "Matches finite-worker burst scenario")
+    check(abs(lam_memory.magnitude - 2.0) < 1e-9, "Memory ceiling matches the 2/s pool budget")
+    check(abs(lam_restore_snapshot.magnitude - 400 / 3) < 1e-9, "Two 15 ms workers supply 133.3/s")
+    check(abs(snapshot_headroom - 200 / 3) < 1e-9, "Snapshot restore headroom is 66.7x memory ceiling")
+    check(abs(crossover_restore.to(second).magnitude - 1.0) < 1e-9, "Crossover restore time is 1 s")
+    check(abs(lam_restore_cold.magnitude - 2 / 3) < 1e-9, "Two 3 s cold-boot workers supply 0.67/s")
+    check(lam_restore_cold < lam_memory < lam_restore_snapshot, "Cold boot flips the limiting resource")
+    check(cold_reserve == 16, "Cold boot at 2/s (mean 6) requires 16 standby instances at 0.1% miss")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    workers_str = fmt_count(restore_workers * count)
+    lam_memory_str = fmt_int(round(lam_memory.magnitude))
+    lam_restore_snapshot_str = fmt(lam_restore_snapshot.magnitude, precision=1)
+    snapshot_headroom_mult_str = fmt_multiple(snapshot_headroom, precision=1)
+    crossover_restore_str = fmt_time(crossover_restore, unit="s", precision=0)
+    cold_boot_str = fmt_time(cold_boot_time, unit="s", precision=0)
+    lam_restore_cold_str = fmt(lam_restore_cold.magnitude, precision=2)
+    cold_reserve_str = fmt_int(cold_reserve)
+```
+
+Selecting a provisioning path and standby reserve then reduces to checking whether guest-page memory residency or restore throughput sets the limit on sustainable arrivals\index{Sandbox pool!memory residency versus restore limit}. Combining Little's law (@eq-vol3-pool-active) with the guest-page budget (@eq-vol3-pool-memory) shows that a pool capped at $\PoolResidentMemory$ guest bytes sustains an arrival rate of at most $(\PoolResidentMemory - \TemplateSharedMemory - \StandbyReserveCount\,\StandbyInstanceMemory) / (\LeaseHoldTime\,\LeaseDirtyMemory)$. Meanwhile, $\RestoreWorkerCount$ concurrent restore workers each taking $\InstanceReplenishTime$ replenish clean instances at a maximum rate of $\RestoreWorkerCount / \InstanceReplenishTime$. Sustainable throughput is therefore bounded by the smaller of the two ceilings:
+
+$$
+\ArrivalRate \le \min\!\left(\frac{\PoolResidentMemory - \TemplateSharedMemory - \StandbyReserveCount\,\StandbyInstanceMemory}{\LeaseHoldTime\,\LeaseDirtyMemory},\ \frac{\RestoreWorkerCount}{\InstanceReplenishTime}\right)
+$$ {#eq-vol3-pool-capacity-limit}
+
+In the `{python} SandboxPoolReserve.m_pool_str` copy-on-write pool of napkin math \ref{nbk-08-reserve-from-arrival-rate} with `{python} PoolCapacityLimits.workers_str` restore workers (matching napkin math \ref{nbk-08-sizing-a-pre-warmed-microvm-pool}), the memory ceiling caps steady admissions at `{python} PoolCapacityLimits.lam_memory_str` trajectories per second, whereas `{python} SandboxPoolReserve.t_init_str` snapshot restore supplies `{python} PoolCapacityLimits.lam_restore_snapshot_str` replacements per second, `{python} PoolCapacityLimits.snapshot_headroom_mult_str` above the memory limit. Memory residency therefore sets the limit across the entire snapshot-restore regime, all the way up to the crossover restore time of `{python} PoolCapacityLimits.crossover_restore_str` where the two ceilings meet. Under a `{python} PoolCapacityLimits.cold_boot_str` cold boot, by contrast, the same `{python} PoolCapacityLimits.workers_str` workers supply only `{python} PoolCapacityLimits.lam_restore_cold_str` replacements per second, below the `{python} PoolCapacityLimits.lam_memory_str`-per-second demand, and keeping the `{python} SandboxPoolReserve.target_miss_pct_str` miss target at that demand would also require a standby reserve of `{python} PoolCapacityLimits.cold_reserve_str` instances from @eq-vol3-pool-reserve-poisson.
+
+Comparing the two terms of @eq-vol3-pool-capacity-limit directly guides the provisioning path. Whenever restore throughput already sits comfortably above the memory ceiling, memory residency is the limiting constraint. Copy-on-write sharing, lower dirty-page budgets $\LeaseDirtyMemory$, or shorter leases then expand capacity, whereas switching from eager snapshot restore to lazy paging buys almost no steady-state concurrency while shifting page-fault latency into the first tool call. Whenever restore throughput sits below the memory ceiling, restore latency is the limiting constraint, so moving from cold boot to snapshot restore or adding restore concurrency must come before adding memory, paired with sizing $\StandbyReserveCount$ from @eq-vol3-pool-reserve-poisson.
+
 ::: {#chk-08-pool-sizing .callout-checkpoint title="Sizing and reclaiming a pool"}
 
 The pool equations and the reset contract answer each of these.
 
 - [ ] **Active-lease estimate**: Arrivals double while trajectories become half as long. Estimate the change in mean active leases, and name which term of @eq-vol3-pool-memory moves when the reserve is resized for the same miss target.
-- [ ] **Reserve sensitivity**: Snapshot restore takes an order of magnitude longer. Estimate $\ArrivalRate \InstanceReplenishTime$ from the inputs of napkin math \ref{nbk-08-reserve-from-arrival-rate} and compare the minimum reserves that meet the request-level miss target at the baseline and tenfold lead times.
+- [ ] **Reserve sensitivity**: Suppose snapshot restore takes five times longer than the baseline in napkin math \ref{nbk-08-reserve-from-arrival-rate}. Compute $\ArrivalRate \InstanceReplenishTime$, find the minimum standby reserve from the exact Poisson tail in @eq-vol3-pool-reserve-poisson, and check whether the normal screen in @eq-vol3-pool-reserve gives the same count.
+- [ ] **Limiting resource**: For a given guest-page budget $\PoolResidentMemory$, hold time $\LeaseHoldTime$, dirty-page footprint $\LeaseDirtyMemory$, restore worker count $\RestoreWorkerCount$, and restore time $\InstanceReplenishTime$, apply @eq-vol3-pool-capacity-limit to decide whether memory residency or restore latency sets the limit and which provisioning change expands capacity.
 - [ ] **Reset coverage**: A reclaimed instance passed a scan for leftover files, but a daemon from the previous lease still holds a socket. Which state domain of @tbl-vol3-reset-architectures failed, and may the instance return to standby?
 
 :::
@@ -1640,11 +1733,13 @@ Lifetime sets both the usefulness and the price of confinement. The repair agent
 | $\SystemCallOverheadTime = \PrivilegeTrapTime + \SystemCallFilterTime + \ExecutionSwitchTime$                                                                                                                                                                                                                            | Which envelope a system-call-heavy workload can afford                                                   | @eq-vol3-syscall-tax                 |
 | $\CallUsefulWorkTime \ge \EnvelopeSetupTime(1-\SetupShareCap)/\SetupShareCap$                                                                                                                                                                                                                                            | Useful work per call at which a fresh envelope per call keeps setup at or below the cap $\SetupShareCap$ | @sec-vol3-sandboxes-envelope-choice  |
 | $\ActiveLeaseCount = \ArrivalRate \, \LeaseHoldTime$                                                                                                                                                                                                                                                                     | Mean leases held, set by horizon rather than tool latency                                                | @eq-vol3-pool-active                 |
-| $\StandbyReserveCount \ge \ArrivalRate \InstanceReplenishTime + \StockoutNormalQuantile\sqrt{\ArrivalRate \InstanceReplenishTime}$                                                                                                                                                                                       | Normal sizing screen under the ideal replenishment policy; check the exact tail at or above the reserve  | @eq-vol3-pool-reserve                |
+| $\Pr(\text{Pois}(\ArrivalRate \InstanceReplenishTime) \ge \StandbyReserveCount) = 1 - \sum_{\ell=0}^{\StandbyReserveCount - 1} e^{-\ArrivalRate \InstanceReplenishTime}\,(\ArrivalRate \InstanceReplenishTime)^{\ell}/\ell! \le \StockoutProbabilityTarget$                                                              | Exact Poisson tail criterion for the standby reserve under the ideal replenishment policy                | @eq-vol3-pool-reserve-poisson        |
+| $\StandbyReserveCount \ge \ArrivalRate \InstanceReplenishTime + \StockoutNormalQuantile\sqrt{\ArrivalRate \InstanceReplenishTime}$                                                                                                                                                                                       | Large-mean normal scaling screen; under-provisions at small means, so verify with the exact tail         | @eq-vol3-pool-reserve                |
 | $\PoolResidentMemory = \TemplateSharedMemory + \ActiveLeaseCount \LeaseDirtyMemory + \StandbyReserveCount \StandbyInstanceMemory$                                                                                                                                                                                        | Guest pages for mean active leases and configured standby                                                | @eq-vol3-pool-memory                 |
 | $\lceil \max(0, \BurstArrivalCount - \StandbyReserveCount)/\RestoreWorkerCount \rceil \, \InstanceReplenishTime$                                                                                                                                                                                                         | Wait of the last admission in a burst drained by $\RestoreWorkerCount$ restore workers                   | @sec-vol3-sandboxes-pooling-queueing |
+| $\ArrivalRate \le \min\!\big((\PoolResidentMemory - \TemplateSharedMemory - \StandbyReserveCount \StandbyInstanceMemory)/(\LeaseHoldTime \LeaseDirtyMemory),\ \RestoreWorkerCount / \InstanceReplenishTime\big)$                                                                                                         | Whether guest-page memory residency or restore throughput sets the limit on sustainable arrival rate     | @eq-vol3-pool-capacity-limit         |
 
-: **Key Equations of Agent Sandboxing**: The first three relations govern access and delegation, and the next two price an execution envelope. The final four give a warm pool's mean active leases, standby reserve, guest-page memory, and burst wait. {#tbl-vol3-sandboxes-key-equations tbl-colwidths="[46,38,16]"}
+: **Key Equations of Agent Sandboxing**: The first three relations govern access and delegation, and the next two price an execution envelope. The final six give a warm pool's mean active leases, exact and approximate standby reserve, guest-page memory, burst wait, and limiting capacity ceiling. {#tbl-vol3-sandboxes-key-equations tbl-colwidths="[46,38,16]"}
 
 ::: {.callout-takeaways title="Containment includes reach and lifetime"}
 

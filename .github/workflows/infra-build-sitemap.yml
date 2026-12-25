@@ -1,20 +1,39 @@
 name: '🔧 Infra · 🗺️ Build Sitemap'
 
-# Reusable workflow: aggregate every discovered <subsite>/sitemap.xml under
-# the gh-pages branch into a single root-level sitemap-index, then push.
+# =============================================================================
+# Infra — Aggregate subsite sitemaps on gh-pages into root sitemap-index
+# =============================================================================
 #
-# Use as the FINAL step in any *-publish-live workflow (or run on a schedule
-# / manually) so the canonical https://mlsysbook.ai/sitemap.xml stays in
-# sync with whatever subsites are currently deployed.
+# Discovers `<subsite>/sitemap.xml` across deployed subsites on `gh-pages` and
+# generates root `sitemap.xml` and `robots.txt` via
+# `shared/scripts/build-sitemap.py`. Centralizing this avoids duplicating sed
+# and git plumbing across every `*-publish-live.yml` workflow.
 #
-# Why a separate workflow rather than inlining into book-publish-live:
-#   - Every subsite publish (vol1, vol2, tinytorch, labs, kits, slides,
-#     mlsysim, instructors, staffml, site-landing) needs to refresh the
-#     index. Centralizing here keeps that one job in one place.
-#   - The index is cheap to rebuild (no rendering); making it its own
-#     workflow lets any publish trigger it via `workflow_call` without
-#     duplicating sed/git plumbing.
+# Flow:
+#   1. CHECKOUT — Sparse-checkout `build-sitemap.py` from `dev` and full `gh-pages`
+#   2. DISCOVER — Run `build-sitemap.py --check` over discovered subsites
+#   3. BUILD    — Regenerate root `sitemap.xml` and `robots.txt` (unless `dry_run`)
+#   4. PUSH     — Commit and push to `gh-pages` if changed, then summarize
 #
+# Triggers:
+#   - workflow_call: invoked at the end of `*-publish-live.yml` workflows
+#     (`base_url`, `include_subsites`, `dry_run`)
+#   - workflow_dispatch: manual refresh or dry-run check with same inputs
+#
+# Writes to:
+#   - `sitemap.xml` and `robots.txt` on the `gh-pages` branch
+#
+# Requires:
+#   - Secrets: GITHUB_TOKEN only (`contents: write` on `gh-pages`)
+#   - Vars: PYTHON_VERSION
+#   - Container: ubuntu-latest
+#
+# Related:
+#   - shared/scripts/build-sitemap.py — Sitemap index discovery and generator
+#   - book-publish-live.yml — Downstream caller deploying book subsites
+#   - infra-cloudflare-purge.yml — Purges edge cache after gh-pages updates
+# =============================================================================
+
 # Inputs:
 #   base_url           Public site URL (default: https://mlsysbook.ai)
 #   include_subsites   Optional comma-separated allowlist (top-level dirs).
@@ -73,6 +92,7 @@ jobs:
     timeout-minutes: 5
 
     steps:
+      # --- Phase: Checkout & Setup ---
       - name: 📥 Checkout dev (for the build script)
         uses: actions/checkout@v6
         with:
@@ -92,8 +112,9 @@ jobs:
       - name: 🐍 Set up Python
         uses: actions/setup-python@v6
         with:
-          python-version: '3.11'
+          python-version: ${{ vars.PYTHON_VERSION || '3.12' }}
 
+      # --- Phase: Discover & Build Sitemap ---
       - name: 🔍 Discover subsite sitemaps
         run: |
           INCLUDE='${{ inputs.include_subsites }}'
@@ -121,6 +142,7 @@ jobs:
             --base-url '${{ inputs.base_url }}' \
             $INCLUDE_FLAGS
 
+      # --- Phase: Commit & Summary ---
       - name: 💾 Commit and push (if changed)
         if: inputs.dry_run != true
         working-directory: gh-pages

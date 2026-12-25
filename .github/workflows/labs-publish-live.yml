@@ -1,32 +1,38 @@
 name: '🔮 Labs · 🚀 Publish (Live)'
 
 # =============================================================================
-# Labs — Production Deploy
+# Labs — Production Live Deploy (Retired)
 # =============================================================================
 #
-# Exports all Marimo notebooks to WASM HTML, builds the Quarto portal site,
-# and deploys to the live production site on GitHub Pages.
+# Publishes the Labs site (Volumes I-II; Volumes III-IV are stripped) to
+# gh-pages after retirement-override and validate-dev checks. Labs was retired
+# on 2026-11-24 in favor of chapter study sheets (/labs/ redirects there), so
+# this workflow refuses to run unless override_retirement=true is explicitly set.
 #
 # Flow:
-#   1. BUILD_WHEEL  — Build mlsysim Python wheel for WASM
-#   2. EXPORT_WASM  — Export all lab notebooks as WASM HTML
-#   3. BUILD_SITE   — Quarto render + merge WASM exports into build
-#   4. DEPLOY       — Push to gh-pages branch
+#   1. RETIRED          — Fail fast unless override_retirement=true
+#   2. GUARD            — Check labs-validate-dev.yml is green via infra-publish-guard.yml
+#   3. PREPARE          — Compute Tier B release version and tag via _release-prepare.yml
+#   4. BUILD_AND_DEPLOY — Strip Vol III-IV, run build_site.sh, emit manifest, deploy gh-pages
+#   5. CREATE_TAG       — Push labs-v* Git tag and draft GitHub Release (unless site_only=true)
 #
 # Triggers:
-#   - workflow_dispatch: manual only
+#   - workflow_dispatch: manual trigger (inputs: description, site_only, release_type,
+#                        explicit_version, confirm=='PUBLISH', override_retirement)
+#   - workflow_call: reusable caller (same inputs)
 #
-# Deploys to: mlsysbook.ai/labs/
+# Writes to:
+#   - gh-pages branch (DEV_LABS_PATH subtree), Git tag (labs-v*), and draft GitHub Release
 #
-# RETIRED 2026-11-24: Labs left the live site and the chapter study sheets took
-# its place; /labs/ redirects to them. Running this publish brings /labs/ back.
-# Secrets:    GITHUB_TOKEN
-# Vars:       LABS_ROOT, DEV_LABS_PATH
+# Requires:
+#   - Secrets: GITHUB_TOKEN only
+#   - Vars: DEV_LABS_PATH, PRODUCTION_DOMAIN, PYTHON_VERSION
+#   - Container: ubuntu-latest
 #
 # Related:
-#   - labs-preview-dev.yml  — Dev preview deploy
-#   - labs-validate-dev.yml — Content & build validation
-#
+#   - labs-validate-dev.yml — Gates publish via infra-publish-guard.yml
+#   - labs-preview-dev.yml  — Dev preview deploy (manual only)
+#   - _release-prepare.yml  — Shared release version calculation
 # =============================================================================
 
 on:
@@ -97,6 +103,9 @@ permissions:
 # only. The guard runs without holding the lock.
 
 jobs:
+  # ===========================================================================
+  # Stage 1: RETIRED — Block deploy unless override_retirement=true is set
+  # ===========================================================================
   # Labs was retired on 2026-11-24 and /labs/ now redirects to the study
   # sheets. Refuse to deploy unless the caller sets override_retirement, so a
   # stray dispatch or a Publish All run cannot bring the retired site back.
@@ -116,6 +125,9 @@ jobs:
           fi
           echo "override_retirement=true: continuing with a deliberate Labs publish."
 
+  # ===========================================================================
+  # Stage 2: GUARD — Verify latest labs-validate-dev run on dev is green
+  # ===========================================================================
   # Block publish unless the latest dev validate run for this site is green.
   # See .github/workflows/infra-publish-guard.yml for guard semantics.
   guard:
@@ -125,6 +137,9 @@ jobs:
     with:
       validate_workflow: labs-validate-dev.yml
 
+  # ===========================================================================
+  # Stage 3: PREPARE — Compute Tier B release version and tag
+  # ===========================================================================
   prepare:
     name: '🏷️ Prepare release'
     uses: ./.github/workflows/_release-prepare.yml
@@ -138,12 +153,18 @@ jobs:
       confirm: ${{ inputs.confirm }}
       site_only: ${{ inputs.site_only }}
 
+  # ===========================================================================
+  # Stage 4: BUILD_AND_DEPLOY — Strip Vol III-IV, build WASM/site, deploy gh-pages
+  # ===========================================================================
   build-and-deploy:
     name: '🔮 Build & Deploy Labs'
     needs: [retired, guard, prepare]
     if: inputs.confirm == 'PUBLISH'
     runs-on: ubuntu-latest
     timeout-minutes: 25  # longest successful run 8.1 min over 16 runs (measured 2026-12-05)
+    environment:
+      name: production
+      url: ${{ vars.PRODUCTION_DOMAIN || 'https://mlsysbook.ai' }}/${{ vars.DEV_LABS_PATH || 'labs' }}/
     concurrency:
       group: gh-pages-deploy
       cancel-in-progress: false
@@ -209,9 +230,12 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          bash .github/scripts/deploy-pages-subtree.sh "${{ vars.DEV_LABS_PATH }}" labs/_build \
+          bash .github/scripts/deploy-pages-subtree.sh "${{ vars.DEV_LABS_PATH || 'labs' }}" labs/_build \
             '🔮 Deploy Labs ${{ needs.prepare.outputs.new_tag }} - ${{ github.sha }}'
 
+  # ===========================================================================
+  # Stage 5: CREATE_TAG — Push release tag and create draft GitHub Release
+  # ===========================================================================
   create-tag:
     name: '🏷️ Create Tag & Release'
     needs: [build-and-deploy, prepare]

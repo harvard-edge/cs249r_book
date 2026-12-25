@@ -1,12 +1,25 @@
 #!/usr/bin/env python3
-"""
-Generate All Contributors tables for README files.
+"""Generate All Contributors tables for per-project README files.
 
-This script reads .all-contributorsrc files and generates the HTML tables
-that go in the README.md files.
+Purpose:
+    Read each project's ``.all-contributorsrc`` (mapped via ``projects.json``)
+    and format the HTML contributor table inserted between
+    ``ALL-CONTRIBUTORS-LIST:START`` and ``ALL-CONTRIBUTORS-LIST:END`` markers.
 
-Usage:
-    python generate_readme_tables.py [--project PROJECT] [--update]
+Called by:
+    - .github/workflows/update-contributors.yml
+    - .github/scripts/contributors/add_contributor.py
+    - Manual run: ``python generate_readme_tables.py [--project PROJECT] [--update]``
+
+Inputs / Env:
+    - ``--project PROJECT`` (optional): process a single project key
+    - ``--update`` (optional): write tables into ``<project_dir>/README.md``
+      (prints HTML to stdout when omitted)
+
+Outputs / Exit codes:
+    - Updates per-project ``README.md`` files when ``--update`` is passed
+    - 0: Completed cleanly
+    - Non-zero: Invalid CLI arguments
 """
 
 import argparse

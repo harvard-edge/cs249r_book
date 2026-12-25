@@ -1,27 +1,35 @@
 name: '🔧 Infra · 🌙 Link Rot (Nightly)'
 
 # =============================================================================
-# 🌙 Link Rot — Nightly Lychee sweep with sticky-issue reporter (Tier 3)
+# Infra — Nightly Link-Rot Sweep & Sticky Issue Tracker (Tier 3)
 # =============================================================================
 #
-# Tier 1 (pre-commit) catches new internal-link breakage before it lands.
-# Tier 2 (per-site validate-dev) catches external breakage at PR/push time.
-# Tier 3 (this workflow) is the long-tail: nightly cron sweep across every
-# subsite, with results aggregated into a single sticky GitHub issue so the
-# team has one durable list of broken URLs to triage.
+# Runs a nightly external link sweep across every subsite via the reusable
+# link-check workflow and aggregates findings into a single sticky GitHub issue
+# (`link-rot` label, "🔗 Link Rot Tracker (auto-updated nightly)"). Stays
+# silent when clean and auto-closes the tracker once all broken URLs resolve.
 #
-# Why a sticky issue:
-#   - One source of truth instead of 100 closed-then-reopened issues.
-#   - Body is rewritten each run with the current broken-link inventory.
-#   - Comments preserve trend (week-over-week count delta).
+# Flow:
+#   1. SWEEP_* — Run infra-link-check.yml in parallel across 9 subsites
+#                (book, kits, labs, mlsysim, slides, instructors, tinytorch,
+#                site, staffml)
+#   2. REPORT  — Aggregate broken counts/samples and create, update, or close
+#                the sticky tracker issue (gated by dry_run != true)
 #
-# Trigger:
-#   - schedule: 04:30 UTC daily (low-traffic window, after EU bedtime).
-#   - workflow_dispatch: manual one-off.
+# Triggers:
+#   - schedule: daily at 04:30 UTC
+#   - workflow_dispatch: manual trigger (input: dry_run boolean)
 #
-# Issue label:  link-rot
-# Issue title:  🔗 Link Rot Tracker (auto-updated nightly)
+# Writes to:
+#   - Sticky GitHub Issue (label: link-rot) and repository labels
 #
+# Requires:
+#   - Secrets: GITHUB_TOKEN only
+#   - Vars: none
+#   - Container: ubuntu-latest (plus reusable infra-link-check.yml jobs)
+#
+# Related:
+#   - infra-link-check.yml — Reusable Lychee link checker called by each sweep
 # =============================================================================
 
 on:
@@ -44,11 +52,12 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # =============================================================================
+  # ===========================================================================
+  # Stage 1a: SWEEP_BOOK — Nightly external link sweep for Book
+  # ===========================================================================
   # Sweep each site in parallel via the reusable Lychee workflow.
   # We deliberately reuse infra-link-check.yml so any tweak to Lychee args /
   # ignore-file handling stays in one place.
-  # =============================================================================
   sweep-book:
     name: '📚 Sweep · Book'
     uses: ./.github/workflows/infra-link-check.yml
@@ -60,6 +69,9 @@ jobs:
       accept_status: '200,403,429'
       schemes: 'https,http'
 
+  # ===========================================================================
+  # Stage 1b: SWEEP_KITS — Nightly external link sweep for Kits
+  # ===========================================================================
   sweep-kits:
     name: '📦 Sweep · Kits'
     uses: ./.github/workflows/infra-link-check.yml
@@ -71,6 +83,9 @@ jobs:
       accept_status: '200,403,429'
       schemes: 'https,http'
 
+  # ===========================================================================
+  # Stage 1c: SWEEP_LABS — Nightly external link sweep for Labs
+  # ===========================================================================
   sweep-labs:
     name: '🔮 Sweep · Labs'
     uses: ./.github/workflows/infra-link-check.yml
@@ -82,6 +97,9 @@ jobs:
       accept_status: '200,403,429'
       schemes: 'https,http'
 
+  # ===========================================================================
+  # Stage 1d: SWEEP_MLSYSIM — Nightly external link sweep for MLSys·im
+  # ===========================================================================
   sweep-mlsysim:
     name: '🧮 Sweep · MLSys·im'
     uses: ./.github/workflows/infra-link-check.yml
@@ -94,6 +112,9 @@ jobs:
       accept_status: '200,403,429'
       schemes: 'https,http'
 
+  # ===========================================================================
+  # Stage 1e: SWEEP_SLIDES — Nightly external link sweep for Slides
+  # ===========================================================================
   sweep-slides:
     name: '📊 Sweep · Slides'
     uses: ./.github/workflows/infra-link-check.yml
@@ -105,6 +126,9 @@ jobs:
       accept_status: '200,403,429'
       schemes: 'https,http'
 
+  # ===========================================================================
+  # Stage 1f: SWEEP_INSTRUCTORS — Nightly external link sweep for Instructors
+  # ===========================================================================
   sweep-instructors:
     name: '🎓 Sweep · Instructors'
     uses: ./.github/workflows/infra-link-check.yml
@@ -116,6 +140,9 @@ jobs:
       accept_status: '200,403,429'
       schemes: 'https,http'
 
+  # ===========================================================================
+  # Stage 1g: SWEEP_TINYTORCH — Nightly external link sweep for TinyTorch
+  # ===========================================================================
   sweep-tinytorch:
     name: '🔥 Sweep · TinyTorch'
     uses: ./.github/workflows/infra-link-check.yml
@@ -127,6 +154,9 @@ jobs:
       accept_status: '200,403,429'
       schemes: 'https,http'
 
+  # ===========================================================================
+  # Stage 1h: SWEEP_SITE — Nightly external link sweep for Unified Site
+  # ===========================================================================
   sweep-site:
     name: '🌐 Sweep · Unified Site'
     uses: ./.github/workflows/infra-link-check.yml
@@ -138,6 +168,9 @@ jobs:
       accept_status: '200,403,429'
       schemes: 'https,http'
 
+  # ===========================================================================
+  # Stage 1i: SWEEP_STAFFML — Nightly external link sweep for StaffML
+  # ===========================================================================
   sweep-staffml:
     name: '🎯 Sweep · StaffML'
     uses: ./.github/workflows/infra-link-check.yml
@@ -149,7 +182,9 @@ jobs:
       accept_status: '200,403,429'
       schemes: 'https,http'
 
-  # =============================================================================
+  # ===========================================================================
+  # Stage 2: REPORT — Aggregate sweep counts and triage sticky issue
+  # ===========================================================================
   # Aggregate sweep results and act on the tracker issue ONLY when there's
   # something to act on. Quiet success is the goal.
   #
@@ -164,7 +199,6 @@ jobs:
   #
   # State change = different broken-site set OR different total-count, so
   # routine "still broken, no news" runs don't spam comments.
-  # =============================================================================
   report:
     name: '📝 Triage link-rot tracker issue'
     runs-on: ubuntu-latest

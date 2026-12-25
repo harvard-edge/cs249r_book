@@ -1,29 +1,34 @@
 name: '🎓 Instructors · 👁️ Preview (Dev)'
 
 # =============================================================================
-# Instructor Hub — Dev Preview Deploy
+# Instructors — Dev Preview Deploy
 # =============================================================================
 #
-# Builds the instructor-facing Quarto site (the Instructor Hub) and deploys
-# to the dev preview site via SSH.
+# Validates the Instructor Hub via instructors-validate-dev.yml, renders the
+# Quarto HTML site, rewrites URLs and announcement banner for dev preview,
+# and pushes the built site to the dev preview repository over SSH.
 #
 # Flow:
-#   1. BUILD_SITE   — Quarto render + rewrite URLs for dev base path
-#   2. VALIDATE     — Check index.html exists
-#   3. DEPLOY       — Push to dev preview repo via SSH
+#   1. VALIDATE         — Run instructors-validate-dev.yml inline to gate deploy
+#   2. BUILD_AND_DEPLOY — Render Quarto site, rewrite dev URLs/banner, validate
+#                         index.html, and push to dev preview repo via SSH
 #
 # Triggers:
-#   - push: dev branch, instructors/** paths
-#   - workflow_dispatch: manual
+#   - push (dev): changes under instructors/**, shared/{scripts/resolve-draft-links.py,styles,config,release}/**, or workflow files
+#   - workflow_dispatch: manual trigger
 #
-# Deploys to: harvard-edge.github.io/{DEV_REPO}/{DEV_INSTRUCTORS_PATH}/
-# Secrets:    SSH_DEPLOY_KEY
-# Vars:       INSTRUCTORS_ROOT, BOOK_TOOLS, DEV_REPO, DEV_REPO_URL, DEV_INSTRUCTORS_PATH
+# Writes to:
+#   - Dev preview repo via SSH (DEV_INSTRUCTORS_PATH on main branch)
+#
+# Requires:
+#   - Secrets: SSH_DEPLOY_KEY
+#   - Vars: DEV_INSTRUCTORS_PATH, DEV_REPO, DEV_REPO_URL
+#   - Container: ubuntu-latest
 #
 # Related:
-#   - instructors-validate-dev.yml — Content & build validation
+#   - instructors-validate-dev.yml — Gates this workflow before deploy
 #   - instructors-publish-live.yml — Production deploy to mlsysbook.ai/instructors/
-#
+#   - .github/scripts/rewrite-dev-urls.sh — Rewrites links for dev preview base path
 # =============================================================================
 
 on:
@@ -48,6 +53,9 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # ===========================================================================
+  # Stage 1: VALIDATE — Gate deploy on instructors-validate-dev.yml passing
+  # ===========================================================================
   # Run the full validate-dev workflow inline. Deploy depends on it so
   # Preview can never deploy on a SHA where validate failed (the bug
   # this gating closes is the screenshot pattern of "Preview ✅ but
@@ -56,6 +64,9 @@ jobs:
     name: '✅ Validate (Dev)'
     uses: ./.github/workflows/instructors-validate-dev.yml
 
+  # ===========================================================================
+  # Stage 2: BUILD_AND_DEPLOY — Render Quarto site and push to dev preview repo
+  # ===========================================================================
   build-and-deploy:
     name: '🎓 Build & Deploy Instructors (Dev)'
     runs-on: ubuntu-latest
@@ -113,28 +124,28 @@ jobs:
           git config --global user.email "actions@github.com"
           git config --global user.name "GitHub Actions"
 
-          echo "🔄 Cloning dev preview repository (${{ vars.DEV_REPO }})..."
-          git clone --depth=1 ${{ vars.DEV_REPO_URL }} target-repo
+          echo "🔄 Cloning dev preview repository (${{ vars.DEV_REPO || 'harvard-edge/cs249r_book_dev' }})..."
+          git clone --depth=1 ${{ vars.DEV_REPO_URL || 'git@github.com:harvard-edge/cs249r_book_dev.git' }} target-repo
 
           cd target-repo
 
-          echo "🧹 Cleaning ${{ vars.DEV_INSTRUCTORS_PATH }} directory..."
-          rm -rf ${{ vars.DEV_INSTRUCTORS_PATH }}
-          mkdir -p ${{ vars.DEV_INSTRUCTORS_PATH }}
+          echo "🧹 Cleaning ${{ vars.DEV_INSTRUCTORS_PATH || 'instructors' }} directory..."
+          rm -rf ${{ vars.DEV_INSTRUCTORS_PATH || 'instructors' }}
+          mkdir -p ${{ vars.DEV_INSTRUCTORS_PATH || 'instructors' }}
 
           echo "🚚 Copying instructor site content..."
-          cp -r "${{ github.workspace }}/instructors/_build/." ${{ vars.DEV_INSTRUCTORS_PATH }}/
+          cp -r "${{ github.workspace }}/instructors/_build/." ${{ vars.DEV_INSTRUCTORS_PATH || 'instructors' }}/
 
-          if [ ! -f "${{ vars.DEV_INSTRUCTORS_PATH }}/index.html" ]; then
-            echo "❌ CRITICAL: ${{ vars.DEV_INSTRUCTORS_PATH }}/index.html missing. Aborting."
+          if [ ! -f "${{ vars.DEV_INSTRUCTORS_PATH || 'instructors' }}/index.html" ]; then
+            echo "❌ CRITICAL: ${{ vars.DEV_INSTRUCTORS_PATH || 'instructors' }}/index.html missing. Aborting."
             exit 1
           fi
 
-          echo "📦 Contents of ${{ vars.DEV_INSTRUCTORS_PATH }}/:"
-          ls -la ${{ vars.DEV_INSTRUCTORS_PATH }}/ | head -10
+          echo "📦 Contents of ${{ vars.DEV_INSTRUCTORS_PATH || 'instructors' }}/:"
+          ls -la ${{ vars.DEV_INSTRUCTORS_PATH || 'instructors' }}/ | head -10
 
           git add .
-          git commit -m "🎓 Deploy Instructors dev to /${{ vars.DEV_INSTRUCTORS_PATH }}/ from ${{ github.sha }}" --allow-empty || echo "🟡 Nothing to commit"
+          git commit -m "🎓 Deploy Instructors dev to /${{ vars.DEV_INSTRUCTORS_PATH || 'instructors' }}/ from ${{ github.sha }}" --allow-empty || echo "🟡 Nothing to commit"
 
           for i in 1 2 3; do
             if git push origin main 2>/dev/null; then
@@ -145,4 +156,5 @@ jobs:
             git pull --rebase origin main || true
           done
 
-          echo "✅ Instructors deployed to: https://harvard-edge.github.io/${{ vars.DEV_REPO }}/${{ vars.DEV_INSTRUCTORS_PATH }}/"
+          DEV_REPO_SLUG="${{ vars.DEV_REPO || 'harvard-edge/cs249r_book_dev' }}"
+          echo "✅ Instructors deployed to: https://harvard-edge.github.io/${DEV_REPO_SLUG##*/}/${{ vars.DEV_INSTRUCTORS_PATH || 'instructors' }}/"

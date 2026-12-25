@@ -5,41 +5,39 @@ name: '📝 Study Sheets · 🚀 Publish (Live)'
 # =============================================================================
 #
 # Builds the study sheets of the live volumes and publishes them to the
-# `studysheets-latest` release, which the live book (the line under each
-# chapter title) and the slides site (each chapter row) link to.
+# `studysheets-latest` release, which the live book and slides site link to.
+# Live volumes come from studysheets/build.py (LIVE_VOLUMES), so links and
+# files cannot disagree; Volumes III and IV remain staging-only (2026-10-23).
+# Order matters on a first release: publish before the book so links resolve.
 #
 # Flow:
-#   1. GUARD   — infra-publish-guard.yml: latest studysheets-validate-dev run on
-#                dev must be green
-#   2. PREPARE — compute the version from the last studysheets-v* tag
-#   3. BUILD   — build.py for each live volume with the version printed on every
-#                page, tests, stage release files
-#   4. RELEASE — create or update studysheets-latest; drop stale files; verify
-#   5. VERSION — put the version beside the Study Sheets page on the site
-#   6. TAG     — tag studysheets-vX.Y.Z, and draft a release that keeps its files
-#
-# The site links the files in studysheets-latest, which every publish replaces.
-# The studysheets-vX.Y.Z releases keep each version's files for good.
-#
-# Live volumes come from studysheets/build.py (LIVE_VOLUMES), the
-# same list that points the book's links at this release, so the links and
-# the files cannot disagree. Volumes III and IV are staging-only (2026-10-23).
-#
-# Order matters on a first release: publish this before the book, so the
-# book's new "Study sheet (PDF)" links never point at a missing file.
+#   1. GUARD        — Require latest studysheets-validate-dev run on dev green
+#   2. PREPARE      — Compute version from latest studysheets-v* tag
+#   3. BUILD        — Build live volumes in quarto-linux, run pytest, stage PDFs
+#   4. RELEASE      — Update studysheets-latest release and verify asset parity
+#   5. SHOW_VERSION — Emit release-manifest.json to gh-pages/studysheets/ (after 4)
+#   6. CREATE_TAG   — Push studysheets-vX.Y.Z tag + draft release (parallel with 5)
 #
 # Triggers:
-#   - workflow_dispatch: manual, type PUBLISH to confirm
-#   - workflow_call: publish-all-live.yml
+#   - workflow_dispatch: manual with confirm='PUBLISH', description,
+#     release_type (patch/minor/major), explicit_version
+#   - workflow_call: publish-all-live.yml (same inputs)
 #
-# Deploys to: GitHub Releases `studysheets-latest` and `studysheets-vX.Y.Z`,
-#             and mlsysbook.ai/studysheets/release-manifest.json
-# Secrets:    GITHUB_TOKEN
+# Writes to:
+#   - GitHub Releases: `studysheets-latest` and draft `studysheets-vX.Y.Z`
+#   - gh-pages branch (studysheets/release-manifest.json) + git tag
+#   - Artifact: studysheets-live
+#
+# Requires:
+#   - Secrets: GITHUB_TOKEN only
+#   - Vars: DEV_STUDYSHEETS_PATH, PRODUCTION_DOMAIN
+#   - Container: ubuntu-latest and ghcr.io/${{ github.repository }}/quarto-linux:latest
 #
 # Related:
-#   - studysheets-validate-dev.yml — build and checks
-#   - studysheets-preview-dev.yml  — all volumes to studysheets-dev
-#
+#   - studysheets-validate-dev.yml — Build and checks
+#   - studysheets-preview-dev.yml  — All four volumes to studysheets-dev
+#   - _release-prepare.yml         — Shared version-bump calculation
+#   - infra-publish-guard.yml      — Green-dev gate
 # =============================================================================
 
 on:
@@ -90,6 +88,9 @@ permissions:
   actions: read
 
 jobs:
+  # ===========================================================================
+  # Stage 1: GUARD — Require latest studysheets-validate-dev run on dev green
+  # ===========================================================================
   guard:
     name: '🛡️ Validate-Dev Green Gate'
     if: inputs.confirm == 'PUBLISH'
@@ -97,6 +98,9 @@ jobs:
     with:
       validate_workflow: studysheets-validate-dev.yml
 
+  # ===========================================================================
+  # Stage 2: PREPARE — Compute next release version from studysheets-v* tags
+  # ===========================================================================
   prepare:
     name: '🏷️ Prepare release'
     uses: ./.github/workflows/_release-prepare.yml
@@ -109,6 +113,9 @@ jobs:
       description: ${{ inputs.description }}
       confirm: ${{ inputs.confirm }}
 
+  # ===========================================================================
+  # Stage 3: BUILD — Render live volume sheets, test, and stage release PDFs
+  # ===========================================================================
   build:
     name: '📝 Build Live Volumes'
     needs: [guard, prepare]
@@ -150,6 +157,9 @@ jobs:
           name: studysheets-live
           path: studysheets/_build/release/
 
+  # ===========================================================================
+  # Stage 4: RELEASE — Update studysheets-latest and verify uploaded assets
+  # ===========================================================================
   release:
     name: '🏷️ Publish studysheets-latest'
     needs: [prepare, build]
@@ -218,6 +228,9 @@ jobs:
             echo "Version ${{ needs.prepare.outputs.new_release_id }}: $(wc -l < built.txt) files on [studysheets-latest](${{ github.server_url }}/${{ github.repository }}/releases/tag/studysheets-latest)"
           } >> "$GITHUB_STEP_SUMMARY"
 
+  # ===========================================================================
+  # Stage 5: SHOW_VERSION — Emit release-manifest.json to gh-pages/studysheets/
+  # ===========================================================================
   # The Study Sheets page is part of the main site (site-publish-live.yml), which
   # keeps this file when it deploys. The page reads it to show the version.
   show-version:
@@ -226,6 +239,9 @@ jobs:
     if: inputs.confirm == 'PUBLISH'
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    environment:
+      name: production
+      url: ${{ vars.PRODUCTION_DOMAIN || 'https://mlsysbook.ai' }}/${{ vars.DEV_STUDYSHEETS_PATH || 'studysheets' }}/
     concurrency:
       group: gh-pages-deploy
       cancel-in-progress: false
@@ -258,11 +274,14 @@ jobs:
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
           publish_dir: ./version
-          destination_dir: studysheets
+          destination_dir: ${{ vars.DEV_STUDYSHEETS_PATH || 'studysheets' }}
           publish_branch: gh-pages
           keep_files: true
           commit_message: '📝 Study Sheets version - ${{ github.sha }}'
 
+  # ===========================================================================
+  # Stage 6: CREATE_TAG — Tag studysheets-vX.Y.Z and draft archival release
+  # ===========================================================================
   # Tag the versioned release (unified versioning convention, docs/VERSIONING.md)
   create-tag:
     name: '🏷️ Create Tag & Release'
