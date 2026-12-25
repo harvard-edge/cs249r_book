@@ -172,16 +172,19 @@ def test_rules_and_binder_yaml_escalate_affected_corpus_scopes(tmp_path: Path, c
     abbr = rules_dir / "abbreviations.yaml"
     concept = rules_dir / "concept_terms.yaml"
     heading = rules_dir / "heading_rules.yaml"
-    fn_caps = rules_dir / "footnote_caps_allowlist.txt"
-    unit_tok = rules_dir / "unit_token_allowlist.txt"
+    terms = rules_dir / "terms.yaml"
+    fn_caps = rules_dir / "footnote_allowlist.yaml"
+    unit_tok = rules_dir / "unit_allowlist.yaml"
     binder_yaml = books / "config" / "binder" / "binder.yaml"
-    for f in (abbr, concept, heading, fn_caps, unit_tok, binder_yaml):
+    for f in (abbr, concept, heading, terms, fn_caps, unit_tok, binder_yaml):
         f.write_text("# rule\n", encoding="utf-8")
 
     for file, scope in (
         (abbr, ("prose", "abbreviation-first-use")),
         (concept, ("prose", "concept-caps")),
         (heading, ("headers", "case")),
+        (terms, ("headers", "case")),
+        (terms, ("prose", "spelling-dict")),
         (fn_caps, ("footnotes", "capitalization")),
         (unit_tok, ("numbers", "unit-spacing")),
     ):

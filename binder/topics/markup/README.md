@@ -25,4 +25,5 @@ Loading the weights takes `{python} load_time` seconds.
 
 `callouts` reads the allowed types from
 `books/config/shared/base/custom-numbered-blocks.yml`, and `callout-title-case`
-reads names and acronyms from `books/config/binder/rules/heading_rules.yaml`.
+reads names and acronyms from `books/config/binder/rules/terms.yaml` and
+structural rules from `books/config/binder/rules/heading_rules.yaml`.

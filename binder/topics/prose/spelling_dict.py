@@ -1,11 +1,12 @@
-"""Words that have two spellings use the book's choice.
+"""Words that have two spellings or a canonical technical capitalization use the book's choice.
 
 Bad: ``a tradeoff on a data set in pytorch``
 
 Good: ``a trade-off on a dataset in PyTorch``
 
-``rules/mitpress_terms.yaml`` lists the spellings. ``binder format mitpress-terms``
-makes the same changes that this check reports.
+``rules/mitpress_terms.yaml`` lists spelling compounds and ``rules/terms.yaml``
+lists canonical proper-noun capitalizations. ``binder format mitpress-terms``
+auto-fixes unambiguous prose spellings.
 """
 
 from __future__ import annotations
@@ -13,12 +14,14 @@ from __future__ import annotations
 from typing import Iterator
 
 from binder.topics.check import Check, Finding, Page
-from binder.topics.prose.format import TERMS_FILE, misspelled_terms
+from binder.topics.prose.format import TECH_TERMS_FILE, TERMS_FILE, misspelled_terms
 
 
 def find(page: Page) -> Iterator[Finding]:
-    """Report each word that does not use the book's spelling."""
-    for index, line, edits in misspelled_terms(page.lines):
+    """Report each word that does not use the book's spelling or canonical casing."""
+    for index, line, edits in misspelled_terms(
+        page.lines, include_variants=True, include_attributes=True
+    ):
         for start, end, right in edits:
             wrong = line[start:end]
             yield Finding(
@@ -35,9 +38,9 @@ CHECK = Check(
     group="prose",
     name="spelling-dict",
     report_name="spelling-dict",
-    description="MIT Press canonical spellings §10.7 (trade-off, dataset, Wi-Fi, …)",
+    description="MIT Press canonical spellings & technical term casing (§10.7)",
     find=find,
-    note="canonical spellings (§10.7): trade-off, dataset, data center, Wi-Fi, …",
+    note="canonical spellings & technical terms (§10.7): trade-off, dataset, PyTorch, GELU, …",
     skip=("/glossary/",),  # glossary entries are lowercase by convention
-    rule_file=TERMS_FILE,
+    rule_file=(TERMS_FILE, TECH_TERMS_FILE),
 )

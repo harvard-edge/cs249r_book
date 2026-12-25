@@ -26,12 +26,12 @@ from pathlib import Path
 from typing import Any, Iterable, Mapping, Optional, Sequence
 
 from binder.cli.commands._validation_targets import is_chapter_qmd, staged_deletions
-from binder.cli.core.project_config import DEFAULT_RULE_FILES
+from binder.cli.core.project_config import DEFAULT_RULE_FILES, resolve_volume_names
 from binder.cli.core.qmd import GENERATED_DIRS, iter_qmd_files
 from binder.topics.check import Check as TopicCheck
 from binder.topics.registry import CHECKS as TOPIC_CHECKS
 
-VOLUME_NAMES: tuple[str, ...] = ("vol1", "vol2", "vol3", "vol4")
+VOLUME_NAMES: tuple[str, ...] = tuple(resolve_volume_names())
 _VOLUME_SET = frozenset(VOLUME_NAMES)
 _RASTER_EXTS = frozenset({".png", ".jpg", ".jpeg", ".gif", ".webp"})
 _DATASET_EXTS = frozenset({".csv", ".tsv", ".parquet", ".feather", ".npy", ".npz", ".pkl", ".xlsx"})
@@ -388,8 +388,10 @@ def _topic_escalation(check: TopicCheck) -> tuple[str, ...]:
     triggers = []
     if check.baseline:
         triggers.append(_BASELINES + "captions_baseline.json")
-    if check.rule_file:
-        triggers.append(check.rule_file if "/" in check.rule_file else _RULES + check.rule_file)
+    rule_files = (check.rule_file,) if isinstance(check.rule_file, str) else check.rule_file
+    for rf in rule_files:
+        if rf:
+            triggers.append(rf if "/" in rf else _RULES + rf)
     return tuple(triggers)
 
 

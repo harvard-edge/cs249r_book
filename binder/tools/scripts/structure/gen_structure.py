@@ -15,16 +15,15 @@ import sys
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[4]
+if str(REPO) not in sys.path:
+    sys.path.insert(0, str(REPO))
+from binder.cli.core.project_config import resolve_volume_names, resolve_volume_title
+
 QUARTO = REPO / "books"
 CONTENTS = QUARTO
 OUT = CONTENTS / "shared" / "STRUCTURE.md"
 
-VOLUMES = {
-    "vol1": "Volume I: Introduction to Machine Learning Systems",
-    "vol2": "Volume II: Scaling Machine Learning Systems",
-    "vol3": "Volume III: Agentic Machine Learning Systems",
-    "vol4": "Volume IV: Physical AI Systems",
-}
+VOLUMES = {vol: resolve_volume_title(vol, REPO) for vol in resolve_volume_names(REPO)}
 
 QMD_RE = re.compile(r"(?<![\w/.-])(vol[0-9])/([A-Za-z0-9_./-]+\.qmd)")
 

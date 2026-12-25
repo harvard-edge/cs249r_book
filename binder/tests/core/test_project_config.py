@@ -39,13 +39,14 @@ EXPECTED_RULE_FILES = (
     "abbreviations.yaml",
     "bib_terms.yaml",
     "concept_terms.yaml",
-    "footnote_caps_allowlist.txt",
+    "footnote_allowlist.yaml",
     "heading_rules.yaml",
     "index_allowlist.yaml",
     "mitpress_terms.yaml",
-    "spelling_prose_allowlist.txt",
-    "spelling_tikz_allowlist.txt",
-    "unit_token_allowlist.txt",
+    "prose_rules.yaml",
+    "spelling_allowlist.yaml",
+    "terms.yaml",
+    "unit_allowlist.yaml",
 )
 
 EXPECTED_BASELINE_FILES = (

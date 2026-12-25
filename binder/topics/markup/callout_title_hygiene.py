@@ -11,6 +11,7 @@ from __future__ import annotations
 import re
 from typing import Iterator, Optional, Sequence
 
+from binder.cli.core.callout_blocks import BLOCKS_FILE
 from binder.topics.check import Check, Finding, Page
 from binder.topics.markup.markdown import TITLE
 
@@ -19,7 +20,7 @@ _CLASS = re.compile(r"\.([a-zA-Z0-9_-]+)")
 _SHORT_TYPES = frozenset(
     "dfn exmp nbk pri thm lem cor prop rem case lighthouse takeaway".split()
 )
-_UNTITLED_TYPES = ("callout-learning-objectives", "callout-chapter-takeaways")
+_UNTITLED_TYPES = ("callout-learning-objectives", "callout-takeaways")
 _GENERIC = frozenset(
     "note tip important warning caution callout untitled title example definition".split()
 )
@@ -93,4 +94,5 @@ CHECK = Check(
     description="Flag callout blocks with generic, missing, or improperly formatted titles",
     find=find,
     note="callout title presence, generic titles, trailing periods, and @-ref leaks",
+    rule_file=BLOCKS_FILE,
 )

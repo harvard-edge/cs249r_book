@@ -3,7 +3,7 @@ r"""Words in TikZ diagrams are spelled correctly.
 Bad: ``\node {Gatewey};``. Good: ``\node {Gateway};``.
 
 Labels, legends, comments, and the names of macros and pictures are checked.
-Terms that aspell does not know go in ``rules/spelling_tikz_allowlist.txt``.
+Terms that aspell does not know go in ``rules/spelling_allowlist.yaml`` (``tikz``).
 """
 
 from __future__ import annotations
@@ -15,7 +15,7 @@ from binder.cli.core.rule_files import rule_terms
 from binder.topics.check import Check, Finding, Page
 from binder.topics.prose.aspell import misspelled
 
-ALLOWLIST_FILE = "spelling_tikz_allowlist.txt"
+ALLOWLIST_FILE = "spelling_allowlist.yaml"
 
 _DIAGRAM = re.compile(r"\\begin\{tikzpicture\}.*?\\end\{tikzpicture\}[^\n]*", re.DOTALL)
 
@@ -61,7 +61,7 @@ def find(page: Page) -> Iterator[Finding]:
         for diagram in _DIAGRAM.finditer(page.text)
         for text, place in _texts(diagram[0])
     ]
-    results = misspelled([text for _, text, _ in texts], rule_terms(ALLOWLIST_FILE))
+    results = misspelled([text for _, text, _ in texts], rule_terms(ALLOWLIST_FILE, "tikz"))
     for (number, _, place), words in zip(texts, results):
         if words:
             yield Finding(

@@ -3,7 +3,7 @@ r"""Math uses the book's form for subscripts, probability, order, and transposes
 Bad: ``x_{\mathrm{max}}``, ``P(A)``, ``O(n)``, ``4,096``.
 Good: ``x_{\text{max}}``, ``\Pr(A)``, ``\mathcal{O}(n)``, ``4{,}096``.
 
-Volume IV writes a transpose ``^\top``; the other volumes write ``^T``.
+Each volume's transpose convention (``^T`` vs ``^\top``) comes from ``binder.yaml``.
 """
 
 from __future__ import annotations
@@ -11,6 +11,7 @@ from __future__ import annotations
 import re
 from typing import Iterator
 
+from binder.cli.core.project_config import resolve_volume_names, resolve_volume_transpose
 from binder.topics.check import Check, Finding, Page
 
 _MATH = re.compile(r"\$\$(.+?)\$\$|\$([^$\n]+?)\$", re.DOTALL)
@@ -32,13 +33,13 @@ _EVERYWHERE = {
         "raw comma inside math renders as '4, 096'; write 4{,}096",
     ),
 }
-_VOLUME_4 = {
+_NEEDS_TOP = {
     "transpose-T": (
         re.compile(r"(?:\\(?:mathbf|boldsymbol)\{[^{}]*\}|[\])])\^\{?T\}?(?![A-Za-z{])"),
-        "Volume IV writes a transpose ^\\top; convert ^T",
+        "this volume writes a transpose ^\\top; convert ^T",
     ),
 }
-_OTHER_VOLUMES = {
+_NEEDS_T = {
     "transpose-top": (
         re.compile(r"\^\{?\s*\\(?:top|mathsf\{T\})"),
         "transpose written ^\\top or ^{\\mathsf T}; use ^T",
@@ -48,7 +49,10 @@ _OTHER_VOLUMES = {
 
 def find(page: Page) -> Iterator[Finding]:
     """Report each form at most once in each piece of math."""
-    rules = _EVERYWHERE | (_VOLUME_4 if "vol4" in page.path.split("/") else _OTHER_VOLUMES)
+    parts = set(page.path.split("/"))
+    vol = next((v for v in resolve_volume_names() if v in parts), None)
+    transpose_style = resolve_volume_transpose(vol)
+    rules = _EVERYWHERE | (_NEEDS_TOP if "\\top" in transpose_style else _NEEDS_T)
     for line, math in _spans(page.text):
         for name, (pattern, message) in rules.items():
             if pattern.search(math):
@@ -75,4 +79,5 @@ CHECK = Check(
     description="Math uses the book's forms (see the Notation page)",
     find=find,
     note="\\text subscripts, \\Pr, \\mathcal{O}, one transpose per volume, and {,} in numbers",
+    rule_file="books/config/binder/binder.yaml",
 )

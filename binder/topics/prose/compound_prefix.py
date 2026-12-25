@@ -1,11 +1,10 @@
-"""Six words with "pre-" or "non-" are written without the hyphen.
+"""Words in ``rules/prose_rules.yaml`` (`compound_prefix_closeup`) close up without a hyphen.
 
 Bad: ``pre-training on non-zero weights``
-
 Good: ``pretraining on nonzero weights``
 
-The list is complete on purpose. Other compounds, such as multi-layer, keep
-their hyphens. So do names, such as Generative Pre-trained Transformer.
+Other compounds, such as multi-layer, keep their hyphens. So do proper names,
+such as Generative Pre-trained Transformer.
 """
 
 from __future__ import annotations
@@ -20,23 +19,37 @@ from binder.cli.core.protected_contexts import (
     is_table_row,
     position_in_spans,
 )
+from binder.cli.core.rule_files import rule_data
 from binder.topics.check import Check, Finding, Page
 from binder.topics.prose.markdown import replace_spans
 
-_HYPHENATED = re.compile(
-    r"\b(?:pre-(?:training|trained|deployment|learning|processing)|non-zero)\b", re.IGNORECASE
+RULES_FILE = "prose_rules.yaml"
+_DEFAULT_CLOSEUP = (
+    "pre-training",
+    "pre-trained",
+    "pre-deployment",
+    "pre-learning",
+    "pre-processing",
+    "non-zero",
 )
-_BOLD = re.compile(r"\*\*[^*\n]+?\*\*")  # a definition, which may spell out a name
+_BOLD = re.compile(r"\*\*[^*\n]+?\*\*")
+
+
+def _hyphenated_pattern() -> re.Pattern[str]:
+    raw = rule_data(RULES_FILE).get("compound_prefix_closeup")
+    words = [str(x) for x in raw if str(x)] if isinstance(raw, list) and raw else list(_DEFAULT_CLOSEUP)
+    return re.compile(r"\b(?:" + "|".join(re.escape(w) for w in words) + r")\b", re.IGNORECASE)
 
 
 def find(page: Page) -> Iterator[Finding]:
-    """Report each of the six words that has a hyphen, outside names and tables."""
+    """Report each configured prefix word that has a hyphen, outside names and tables."""
+    pattern = _hyphenated_pattern()
     for line, state, number in LineWalker(page.text):
         if default_line_skip(line, state) or is_table_row(line):
             continue
         edits = [
             (*match.span(), _close_up(match[0]))
-            for match in _HYPHENATED.finditer(line)
+            for match in pattern.finditer(line)
             if not _is_in_a_name(line, match)
         ]
         for start, end, closed in edits:
@@ -71,4 +84,5 @@ CHECK = Check(
     description="pre-/non- close-up (§10.8)",
     find=find,
     note="pre-/non- close-up (§10.8)",
+    rule_file=RULES_FILE,
 )
