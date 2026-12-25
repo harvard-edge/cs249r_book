@@ -2,7 +2,7 @@
 number-offset: [9]
 concepts: inference_concepts.yml
 engine: jupyter
-notation-local: [\ActiveParameterCount, \ActivePrefillRequestSet, \AdapterIndex, \AdapterScalingFactor, \AutoscalingDecisionTime, \AutoscalingDetectionTime, \AutoscalingResponseTime, \BatchMaxOutputLength, \BatchMaximumDeviationMultiple, \BatchMeanOutputLength, \BlockRangeMaximum, \BlockRangeMinimum, \CoordinationLatency, \DecodeBatchSize, \DecodeRequestSet, \DeploymentDuration, \DraftModelDistribution, \DraftedToken, \EffectiveWasteFraction, \HashRingServer, \HashRingServerCount, \HashRingServerSet, \HighOccupancyBinCount, \HybridIterationTime, \InputCaptureTime, \IterationTokenBudget, \KvCacheHandoffTime, \MaxBatchingWindow, \ModelLifetimeCost, \OccupancyThreshold, \OutputLengthStandardDeviation, \PaddingWasteFraction, \PerDeviceWeightReadTime, \PrefillAllocatedTokenCount, \PrefillArithmeticIntensity, \PrefillChunkSize, \PrefillRequestIndex, \PromptLength, \ReplicaColdStartTime, \ReplicaModelLoadTime, \ReplicaProvisioningTime, \ReplicaWarmupTime, \RequestOutputLength, \ResampledReplacementToken, \ResultActionTime, \RoundEmittedTokenCount, \SequenceIterationOperations, \SerializationLatency, \ServerIndex, \ServerRoutingWeight, \ServingCostPerQuery, \StaticBatchingOperations, \StreamingEndToEndLatency, \TargetBatchSize, \TargetModelDistribution, \TbtLatencySlo, \TensorParallelLayerTime, \WorkloadMeanOutputLength]
+notation-local: [\ActiveParameterCount, \ActivePrefillRequestSet, \AdapterDownProjectionMatrix, \AdapterIndex, \AdapterRank, \AdapterScalingFactor, \AdapterUpProjectionMatrix, \AutoscalingDecisionTime, \AutoscalingDetectionTime, \AutoscalingResponseTime, \BatchMaxOutputLength, \BatchMaximumDeviationMultiple, \BatchMeanOutputLength, \BlockRangeMaximum, \BlockRangeMinimum, \CoordinationLatency, \DecodeArithmeticIntensity, \DecodeBatchSize, \DecodeRequestSet, \DeploymentDuration, \DraftModelDistribution, \DraftTokenAcceptanceProbability, \DraftedToken, \EffectiveWasteFraction, \GemmRowDimension, \HashRingServer, \HashRingServerCount, \HashRingServerSet, \HighOccupancyBinCount, \HybridIterationTime, \IndependentEventProbability, \InferenceLatency, \InputCaptureTime, \IterationTokenBudget, \KvCacheHandoffTime, \MaxBatchingWindow, \ModelLifetimeCost, \NetworkLatency, \NumericBitWidth, \OccupancyThreshold, \OutputLengthStandardDeviation, \PaddingWasteFraction, \PerDeviceWeightReadTime, \PrefillAllocatedTokenCount, \PrefillArithmeticIntensity, \PrefillChunkSize, \PrefillRequestIndex, \PromptLength, \QueueingLatency, \ReplicaColdStartTime, \ReplicaModelLoadTime, \ReplicaProvisioningTime, \ReplicaWarmupTime, \RequestOutputLength, \ResampledReplacementToken, \ResultActionTime, \RoundEmittedTokenCount, \SequenceIterationOperations, \SerializationLatency, \SeriesComponentCount, \ServerIndex, \ServerRoutingWeight, \ServingCostPerQuery, \SpeculativeDraftLength, \StaticBatchingOperations, \StreamingEndToEndLatency, \TargetBatchSize, \TargetModelDistribution, \TbtLatencySlo, \TensorParallelLayerTime, \WorkloadMeanOutputLength]
 ---
 
 # Serving at Scale {#sec-inference-scale}
@@ -529,7 +529,7 @@ A training iteration that takes 2 seconds instead of the usual 1 second slows a 
 
 Failure handling follows those different contracts. Training restores a checkpoint and repeats lost work, charging recovery time to the run. Interactive serving has far less time per request, so redirecting work needs spare capacity and recoverable request state, and substituting a smaller model needs an acceptable quality fallback. SLOs\index{SLO!inference latency bounds} define which failures and delays the service may tolerate, and a recovery mechanism helps only when its added work fits within that contract.
 
-The same targets also define the serving system's capacity metric. **SLO goodput**\index{Goodput!SLO-constrained} is the number of completed requests per second whose responses meet the endpoint's acceptance and latency requirements for a fixed request mix. A ranking service may require a ranked list of acceptable quality by a full-response deadline. A streaming generator may set targets for both TTFT and TPOT. SLO goodput is the serving counterpart of the useful-progress goodput that coordination protects in training (@sec-vol2-introduction-dim-coord). ML goodput measures the fraction of fleet capacity that becomes useful work at the ideal rate. A late or unacceptable response consumes some of that capacity without contributing to SLO goodput.
+The same targets also define the serving system's capacity metric. **SLO goodput**\index{Goodput!SLO-constrained} is the number of completed requests per second whose responses meet the endpoint's acceptance and latency requirements for a fixed request mix. A ranking service may require a ranked list of acceptable quality by a full-response deadline. A streaming generator may set targets for both TTFT and TPOT. SLO goodput is the serving counterpart of the useful-progress goodput that coordination protects in training (@sec-vol2-introduction-c-cube). ML goodput measures the fraction of fleet capacity that becomes useful work at the ideal rate. A late or unacceptable response consumes some of that capacity without contributing to SLO goodput.
 
 ::: {.column-margin .margin-pointer}
 ↩ ML goodput, the fraction of fleet capacity that becomes useful work at the ideal rate, and its three factors are established in @sec-performance-engineering-measurement-scale.
@@ -1722,16 +1722,25 @@ The knee occurs where the variable compute cost $(\BatchSize\times \MarginalRequ
 # │          @fig-throughput-interactivity.
 # │
 # │ Goal: Show the batching trade-off as measured on production serving stacks.
-# │ Show: B200 frontier spans ~30× from peak throughput to 100 tok/s/user;
-# │       with a 50 tok/s/user minimum GB200 NVL72 delivers ~44× an H100, against
-# │       a ~2.5× gap in peak dense FP8 rate.
-# │ How: Frontier and best rate at a target over
-# │      data/inferencex_dsr1_fp8_1k1k.csv; peak rates from
-# │      Hardware.Cloud.
+# │ Show: B200 frontier spans ~15× from peak per-fleet-GPU throughput to
+# │       100 tok/s/user; with a 50 tok/s/user minimum GB200 NVL72 delivers
+# │       ~40× an H100 on a matched per-total-GPU basis, against a ~2.5× gap
+# │       in peak dense FP8 rate.
+# │ How: Normalize disaggregated runs (disagg == 1) from per-decode-GPU to
+# │      per-total-fleet-GPU output via output_tok_s_gpu * num_decode_gpu /
+# │      (num_prefill_gpu + num_decode_gpu) over
+# │      data/inferencex_dsr1_fp8_1k1k.csv; peak rates from Hardware.Cloud.
 # │
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Hardware, load_series
 from mlsysim.fmt import check, fmt, fmt_int, fmt_multiple
+
+def _output_tok_s_per_total_gpu(row):
+    """Normalize disaggregated rows from per-decode-GPU to per-total-fleet-GPU output."""
+    y = row["output_tok_s_gpu"]
+    if row["disagg"] == 1:
+        return y * row["num_decode_gpu"] / (row["num_prefill_gpu"] + row["num_decode_gpu"])
+    return y
 
 def _best_observed_point(points, minimum_user_rate):
     """Select the highest GPU throughput meeting the target, breaking ties by user rate."""
@@ -1766,7 +1775,7 @@ class ServingFrontier:
     frontiers = {}
     best_at_target = {}
     for _hw, _ in hardware:
-        _points = [(r["interactivity_tok_s_user"], r["output_tok_s_gpu"]) for r in series.where(hardware=_hw)]
+        _points = [(r["interactivity_tok_s_user"], _output_tok_s_per_total_gpu(r)) for r in series.where(hardware=_hw)]
         observed[_hw] = _points
         # Descending order visits the highest throughput first when user rates tie.
         _frontier = []
@@ -1777,6 +1786,7 @@ class ServingFrontier:
         best_at_target[_hw] = _best_observed_point(_points, target_tps_user)
         check(best_at_target[_hw] in frontiers[_hw], f"{_hw}: best eligible observation must lie on its frontier.")
     h100_user_rate, h100_at_target = best_at_target["h100"]
+    h100_max_user_rate = max(x for x, _ in observed["h100"])
     gb200_user_rate, gb200_at_target = best_at_target["gb200"]
     gen_ratio = gb200_at_target / h100_at_target
     gb200_fp8_per_gpu = gb200_rack.compute.precision_flops["fp8"] / gb200_rack.accelerator_count
@@ -1789,13 +1799,13 @@ class ServingFrontier:
     sequence_lengths = set(series.column("isl")) | set(series.column("osl"))
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(20 <= gen_ratio <= 80, f"Prose says GB200 is roughly 44x an H100 with a 50 tok/s/user minimum, got {gen_ratio:.1f}.")
+    check(30 <= gen_ratio <= 50, f"Prose says GB200 is roughly 40x an H100 with a 50 tok/s/user minimum, got {gen_ratio:.1f}.")
     check(gen_ratio > 5 * peak_ratio, "Prose says the measured gap far exceeds the peak-rate gap.")
-    check(10 <= b200_span <= 60, f"Prose says the B200 frontier spans roughly 30x, got {b200_span:.1f}.")
+    check(10 <= b200_span <= 25, f"Prose says the B200 frontier spans roughly 15x, got {b200_span:.1f}.")
     check(set(series.column("precision")) == {"fp8"}, "Prose: FP8 configurations only")
     check(len(sequence_lengths) == 1, "Prompt and response lengths share one label")
     check(
-        all(0 <= x <= 280 and 1 <= y <= 1.5e4 for points in observed.values() for x, y in points),
+        all(0 <= x <= 280 and 1 <= y <= 1e4 for points in observed.values() for x, y in points),
         "Prose: each counted configuration inside the plotted axes",
     )
     check([y for _, y in observed["b200"]].count(b200_peak) == 1, "Prose: unique B200 peak")
@@ -1841,13 +1851,13 @@ class ServingFrontier:
     domain_str = fmt_int(gb200_rack.accelerator_count)
 ```
 
-While the analytical batching model locates the knee from each model class's ratio of fixed to per-request cost (napkin math \ref{nbk-inference-batching-efficiency-curve}), production serving stacks measure the resulting throughput-latency frontier directly. The open InferenceX benchmark serves DeepSeek-R1, a mixture-of-experts reasoning model, with `{python} ServingFrontier.sequence_length_str`-token prompts and `{python} ServingFrontier.sequence_length_str`-token responses on each accelerator across many combinations of serving framework, parallelism, and concurrency [@semianalysis2026inferencex]. For every configuration it records the median output rate per user, called interactivity (the reciprocal of TPOT), and the output tokens per second each GPU delivers across all users. @Fig-throughput-interactivity plots `{python} ServingFrontier.config_count_str` such configurations at FP8 precision and traces the frontier for each accelerator. Improving either rate beyond a frontier point requires giving up some of the other rate among the observed configurations.
+While the analytical batching model locates the knee from each model class's ratio of fixed to per-request cost (napkin math \ref{nbk-inference-batching-efficiency-curve}), production serving stacks measure the resulting throughput-latency frontier directly. The open InferenceX benchmark serves DeepSeek-R1, a mixture-of-experts reasoning model, with `{python} ServingFrontier.sequence_length_str`-token prompts and `{python} ServingFrontier.sequence_length_str`-token responses on each accelerator across many combinations of serving framework, parallelism, and concurrency [@semianalysis2026inferencex]. For every configuration it records the median output rate per user, called interactivity (the reciprocal of TPOT), and cluster output throughput. Because InferenceX reports output tokens per second per decode GPU for disaggregated deployments that split prefill and decode onto separate pools, comparing colocated and disaggregated configurations on one matched accounting boundary requires multiplying each disaggregated point by its decode share of total GPUs, charging both the prefill and decode pools. @Fig-throughput-interactivity plots `{python} ServingFrontier.config_count_str` configurations at FP8 precision on that matched per-total-fleet-GPU basis and traces the frontier for each accelerator. Improving either rate beyond a frontier point requires giving up some of the other rate among the observed configurations.
 
-Every frontier in the plot falls as interactivity rises. Batching helps explain the slope. Sharing a decode step among more sequences can raise aggregate output while lengthening the step that each stream waits for. The best B200 configuration delivers about `{python} ServingFrontier.b200_peak_str` output tokens per second per GPU at a median user rate of about `{python} ServingFrontier.b200_peak_tps_user_str` tokens per second. The highest observed per-GPU output falls to about `{python} ServingFrontier.b200_at_high_str` when the minimum median user rate rises to `{python} ServingFrontier.high_tps_user_str`, a `{python} ServingFrontier.b200_span_mult_str` difference in per-GPU output paid for faster streams. Comparing per-GPU output across systems therefore requires a common minimum user rate.
+Every frontier in the plot falls as interactivity rises. Batching helps explain the slope. Sharing a decode step among more sequences can raise aggregate output while lengthening the step that each stream waits for. The best B200 configuration delivers about `{python} ServingFrontier.b200_peak_str` output tokens per second per fleet GPU at a median user rate of about `{python} ServingFrontier.b200_peak_tps_user_str` tokens per second. The highest observed per-GPU output falls to about `{python} ServingFrontier.b200_at_high_str` when the minimum median user rate rises to `{python} ServingFrontier.high_tps_user_str`, a `{python} ServingFrontier.b200_span_mult_str` difference in per-GPU output paid for faster streams. Comparing per-GPU output across systems therefore requires both a common minimum user rate and a matched fleet-GPU denominator.
 
-To size for a median of at least `{python} ServingFrontier.target_tps_user_str` tokens per second per user, select the highest observed per-GPU output among configurations on or to the right of the target line for each accelerator. The selected H100 configuration delivers about `{python} ServingFrontier.h100_at_target_str` output tokens per second per GPU at a median user rate of `{python} ServingFrontier.h100_user_rate_str`. The selected GB200 NVL72 configuration delivers about `{python} ServingFrontier.gb200_at_target_str` tokens per second per GPU at `{python} ServingFrontier.gb200_user_rate_str` per user, a `{python} ServingFrontier.gen_mult_str` difference in per-GPU output. Yet the peak dense FP8 rate of a GB200 GPU is only about `{python} ServingFrontier.peak_mult_str` that of an H100. The benchmark does not apportion the gap, but the candidate explanations lie mostly outside peak arithmetic, in memory bandwidth and capacity per GPU, a `{python} ServingFrontier.domain_str`-GPU NVLink domain that keeps experts and KV state off slower networks, and platform-tuned serving software. These selections meet the benchmark's median streaming-rate target. Establishing request-level SLO goodput also requires the endpoint's acceptance and timing measurements.
+To size for a median of at least `{python} ServingFrontier.target_tps_user_str` tokens per second per user, select the highest observed per-fleet-GPU output among configurations on or to the right of the target line for each accelerator. Disaggregated fleet sizing must charge both prefill and decode GPUs; dividing only by the decode pool omits the prefill GPUs and underprovisions the cluster. On that matched fleet basis, the selected H100 configuration delivers about `{python} ServingFrontier.h100_at_target_str` output tokens per second per GPU at a median user rate of `{python} ServingFrontier.h100_user_rate_str`. The selected GB200 NVL72 configuration delivers about `{python} ServingFrontier.gb200_at_target_str` tokens per second per GPU at `{python} ServingFrontier.gb200_user_rate_str` per user, a `{python} ServingFrontier.gen_mult_str` difference in per-GPU output. The peak dense FP8 rate of a GB200 GPU, by contrast, is only about `{python} ServingFrontier.peak_mult_str` that of an H100. The benchmark does not apportion the gap, but the candidate explanations lie mostly outside peak arithmetic, in memory bandwidth and capacity per GPU, a `{python} ServingFrontier.domain_str`-GPU NVLink domain that keeps experts and KV state off slower networks, and platform-tuned serving software. These selections meet the benchmark's median streaming-rate target. Establishing request-level SLO goodput also requires the endpoint's acceptance and timing measurements.
 
-::: {#fig-throughput-interactivity fig-env="figure" fig-pos="htb" fig-cap="**Throughput versus Interactivity in Measured LLM Serving**: Each point represents one DeepSeek-R1 FP8 configuration with `{python} ServingFrontier.sequence_length_str`-token prompts and responses. Solid markers show the observed frontier points for each accelerator, faint dots show the remaining configurations, and lines interpolate between the frontier points. A ring marks the highest observed per-GPU output at or above the dashed minimum median user rate. Only measured points provide candidates for sizing. Data from @semianalysis2026inferencex, latest published result per configuration as of October 2026." fig-alt="Scatter plot of median output tokens per second per user against output tokens per second per GPU on a logarithmic vertical axis. Lines connect measured frontier points. Five rings lie just to the right of the dashed vertical target at 50 tokens per second per user. From highest to lowest per-GPU output, the rings mark GB200 NVL72, B200, MI355X, H200, and H100."}
+::: {#fig-throughput-interactivity fig-env="figure" fig-pos="htb" fig-cap="**Throughput versus Interactivity in Measured LLM Serving**: Each point represents one DeepSeek-R1 FP8 configuration with `{python} ServingFrontier.sequence_length_str`-token prompts and responses, normalized to output tokens per second per total fleet GPU (charging both prefill and decode pools on disaggregated runs). Solid markers show the observed frontier points for each accelerator, faint dots show the remaining configurations, and lines interpolate between the frontier points. A ring marks the highest observed per-fleet-GPU output at or above the dashed minimum median user rate. Only measured points provide candidates for sizing. Data from @semianalysis2026inferencex, latest published result per configuration as of October 2026." fig-alt="Scatter plot of median output tokens per second per user against output tokens per second per total fleet GPU on a logarithmic vertical axis. Lines connect measured frontier points. Five rings lie just to the right of the dashed vertical target at 50 tokens per second per user. From highest to lowest per-fleet-GPU output, the rings mark GB200 NVL72, B200, MI355X, H200, and H100."}
 
 ```{python}
 #| echo: false
@@ -1856,15 +1866,16 @@ To size for a median of at least `{python} ServingFrontier.target_tps_user_str` 
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: @fig-throughput-interactivity.
 # │
-# │ Goal: Plot per-GPU throughput against per-user interactivity by accelerator.
+# │ Goal: Plot per-total-fleet-GPU throughput against per-user interactivity by
+# │       accelerator.
 # │ Show: Measured configurations and frontier points, one ring per accelerator
 # │       at the best observed point meeting the median user-rate target.
 # │ How: ServingFrontier (above); book_style.setup_plot().
 # │ Provenance: vol2/10_inference/data/inferencex_dsr1_fp8_1k1k.csv
-# │             (@semianalysis2026inferencex) via ServingFrontier; per-GPU
-# │             Pareto frontier over (interactivity_tok_s_user, output_tok_s_gpu)
-# │             across 255 configurations on five accelerators; measured
-# │             open-source serving benchmark observations.
+# │             (@semianalysis2026inferencex) via ServingFrontier; per-total-GPU
+# │             Pareto frontier over (interactivity_tok_s_user,
+# │             output_tok_s_per_total_gpu) across 255 configurations on five
+# │             accelerators; measured open-source serving benchmark observations.
 # │
 # └─────────────────────────────────────────────────────────────────────────────
 from binder.tools.figures import style as book_style
@@ -1889,9 +1900,9 @@ _x, _y = zip(*_C.best_at_target.values())
 ax.scatter(_x, _y, s=95, facecolors="none", edgecolors=COLORS["primary"], linewidths=1.3, label="Best meeting minimum", zorder=4)
 ax.set_yscale("log")
 ax.set_xlim(0, 280)
-ax.set_ylim(1, 1.5e4)
+ax.set_ylim(1, 1e4)
 ax.set_xlabel("Median output tokens/s per user (1 / TPOT)")
-ax.set_ylabel("Output tokens/s per GPU (log scale)")
+ax.set_ylabel("Output tokens/s per total fleet GPU (log scale)")
 ax.legend(loc="upper right", fontsize=9, frameon=True, framealpha=0.95)
 plt.show()
 plt.close()
@@ -3342,91 +3353,6 @@ Request-aware batching\index{Adaptive batching!request-aware grouping} adds anot
 
 Production runtimes expose these controls directly. NVIDIA Triton Inference Server\index{Triton Inference Server!adaptive batching}, for example, caps batches with `max_batch_size`\index{Batching!max batch size}, bounds formation waiting with `max_queue_delay_microseconds`\index{Batching!timeout parameter}, and accepts `preferred_batch_size`\index{Batching!preferred batch size} values for particularly efficient execution profiles; priority queues and overload policy remain separate controls. Under a load test, larger batches absorb rising traffic until offered load approaches execution capacity, after which completions fall below arrivals and the growing queue needs an admission or scaling response rather than a larger batch.
 
-The batching strategies to this point take each request's work as given, apart from a cap on generation length. Reasoning-heavy inference makes that budget an explicit quality-cost decision. The service may allocate additional tokens or candidate evaluations when the expected benefit justifies their latency and capacity costs.
-
-### Test-time compute and the per-request budget {#sec-inference-logic-wall}
-
-```{python}
-#| echo: false
-#| label: logic-scaling-calc
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ LOGIC SCALING
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: Notebook nbk-inference-napkin-math-scaling-reasoning-depth in
-# │          @sec-inference-logic-wall.
-# │ Goal:    The latency cost of test-time reasoning.
-# │ Show:    The reasoning-token count, the per-token decode time, and the total
-# │          reasoning latency.
-# │ How:     Read the ReasoningTokenLatency scenario: reasoning time = tokens x
-# │          per-token time; the plot() helper draws the comparison bars.
-# └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import check, fmt, fmt_int, fmt_time
-
-class LogicScaling:
-    """The latency cost of test-time reasoning."""
-
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    scenario = Scenarios.ReasoningTokenLatency
-    t_std = scenario.per_token_time  # pedagogical standard 1-token decode
-    reasoning_steps = scenario.reasoning_tokens  # tokens of 'thought' before the answer
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    t_reasoning = scenario.reasoning_time
-    latency_expansion = scenario.expansion
-    t_total = t_reasoning + t_std
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(latency_expansion == 128, "inference_logic_wall_ladder.svg draws a 128-fold latency increase")
-    check(t_reasoning == reasoning_steps * t_std, "Reasoning time must exclude the answer token.")
-    check(round(t_std.to("ms").magnitude) == 100, "inference_logic_wall_ladder.svg draws 100 ms direct answer")
-    check(round(t_reasoning.to("s").magnitude, 1) == 12.8, "inference_logic_wall_ladder.svg draws 12.8 seconds reasoning")
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    direct_word_str = fmt_time(t_std, ms, precision=0, style="word")
-    expansion_str = fmt_int(latency_expansion)
-    steps_str = fmt_int(reasoning_steps, commas=False)
-    t_std_ms_str = fmt_time(t_std, ms, precision=0, commas=False)
-    time_s_str = fmt_time(t_reasoning, second, precision=1, commas=False, style='word')
-    total_s_str = fmt_time(t_total, second, precision=1, commas=False, style='word')
-
-    @classmethod
-    def plot(cls):
-        """Visualizes the latency expansion from a per-request reasoning budget."""
-        from binder.tools.figures import style as book_style
-
-        return book_style.bar_compare(
-            labels=["Fast (Pattern)", "Slow (Reasoning)"],
-            values=[cls.t_std.to(second).magnitude, cls.t_reasoning.to(second).magnitude],
-            title="Inference Scaling: Reasoning Depth",
-            ylabel="Latency (Seconds)",
-        )
-```
-
-::: {.column-margin}
-![](images/svg/inference_logic_wall_ladder.svg){width="100%" fig-alt="A two-rung latency ladder on a log scale in slate gray. The reasoning phase alone takes `{python} LogicScaling.time_s_str`. A direct one-token answer takes `{python} LogicScaling.direct_word_str`. A bracket labels the ratio between the two durations as `{python} LogicScaling.expansion_str` times."}
-
-*Serial reasoning adds its full decode time before the first answer token.*
-:::
-
-Letting a model emit hundreds of serial chain-of-thought (CoT) tokens or sample dozens of candidate solutions per query can turn a 100 ms interactive reply into a multi-second job that pins KV-cache memory and drains replica capacity. Test-time scaling buys answer quality by spending more compute on each query at inference time, which moves the scaling curve out of the training cluster and into the request path. Every increment of quality bought this way is paid on every request for the lifetime of the deployment, the recurring cost that serving cost dominance (principle \ref{pri-serving-cost-dominance}) already prices. Whether extra generated tokens, internal CoT steps, or search branches actually improve quality on a given task is an empirical question.  A serving budget should therefore rest on measured quality gains for the workload.
-
-From a serving-systems perspective, the relevant shift is the work issued per request. Additional reasoning consumes accelerator time and can extend both latency and KV-cache residency. Increasing test-time work\index{Test-time compute} does not necessarily change the bottleneck of each decode step. It instead requires a **per-request compute budget**\index{Per-request compute budget!definition}, a limit on the generated tokens, candidate solutions, or search steps a request may consume, stated in both latency and capacity. The budget binds when serial reasoning tokens exhaust a request's latency target, or its share of fleet capacity, before additional reasoning stops improving the answer. A harder task may justify more work, but additional work does not guarantee a correct answer, and the most effective way to spend test-time compute depends on the difficulty of the prompt [@snell2024scaling]. Adaptive batching decides when requests run together; test-time compute allocation decides how much work each request is allowed to issue.
-
-::: {.column-margin .margin-pointer}
-↩ Test-time scaling, the lifecycle regime that spends compute per request rather than per training run, is established alongside the empirical scaling laws in @sec-vol2-intro-resourceconstrained-scaling-regimes-062d.
-:::
-
-::: {#nbk-inference-napkin-math-scaling-reasoning-depth .callout-notebook title="Scaling reasoning depth"}
-
-**Problem**: How much decode time does a model add when it generates `{python} LogicScaling.steps_str` internal reasoning tokens before a one-token answer?
-
-1. **Direct answer**: One token takes `{python} LogicScaling.t_std_ms_str`.
-2. **Added reasoning time**: `{python} LogicScaling.steps_str` $\times$ `{python} LogicScaling.t_std_ms_str` = `{python} LogicScaling.time_s_str`.
-3. **Total decode time**: Including the answer token brings the total to `{python} LogicScaling.total_s_str`.
-
-**Systems insight**: The per-token time is a round figure chosen for easy arithmetic, more than ten times the bandwidth floor for a batch-one decode step of the reference 70B replica in @sec-performance-engineering-roofline. At a constant time per token, reasoning alone takes `{python} LogicScaling.steps_str` times as long as the one-token answer. A faster replica shortens both times in proportion. For a longer answer, the same reasoning budget adds a smaller fraction of the direct decode time. A search step that evaluates several candidates in parallel adds compute and KV residency without adding the same serial latency, which is why reasoning budgets must be stated in both time and capacity. At fleet scale, compute allocation weighs the measured quality gain against both the request deadline and the capacity the additional work consumes.
-
-:::
-
-Variable work per request closes the batching story: continuous and adaptive batching handle variation the system observes, while test-time compute is variation the system chooses. A serving policy therefore sets each request's budget from task difficulty, latency tolerance, and fleet load rather than applying a fixed decode budget to every prompt.
-
 ### Selecting a batching strategy {#sec-inference-scale-quantitative-summary-batching-strategy-selection-d5af}
 
 Each batching mechanism trades scheduler overhead against slot utilization, so a fixed-shape vision classifier needs a different policy than an autoregressive chat endpoint or a sparse recommendation ranker. Selecting a batching strategy starts by matching the mechanism to the model's work shape, traffic variance, and where the request path spends its latency budget.
@@ -3465,7 +3391,6 @@ Verify your understanding of different batching mechanics:
 - [ ] **Waste ratio**: explain when refilling completed slots can eliminate the static-batch padding waste ($1 - \BatchMeanOutputLength/\BatchMaxOutputLength$), and why low arrivals or KV-cache pressure prevent perfect slot reuse.
 - [ ] **Adaptive batching**: explain when shrinking the formation window reduces waiting without sacrificing throughput, and why it cannot resolve overload when arrivals exceed service capacity.
 - [ ] **RecSys bottleneck**: in feature-parallel batching for RecSys, identify whether the primary fleet-stack bottleneck is the GPU's Tensor Cores or the distributed embedding store's memory bandwidth.
-- [ ] **Test-time compute**: explain how parallel candidate search during test-time reasoning increases a replica's concurrent slot demand even when arrival rate stays fixed.
 
 :::
 
@@ -3595,7 +3520,7 @@ As a full-attention LLM generates a 2,000-word essay, each new token attends to 
 
 :::
 
-Two classes of techniques meet at this boundary. KV-state capacity techniques, such as PagedAttention\index{PagedAttention!virtual memory mapping} and prefix caching, decide where attention state lives and how much fragmentation the memory manager tolerates. Decode-time latency techniques, such as speculative decoding, change how much target-model work is needed per emitted token. Speculative decoding is not KV-cache compression; it trades extra draft-model state, target-model verification, and scheduler complexity for lower TPOT under the same memory budget. Capacity accounting and adapter locality then determine how retained KV state and task-specific weights share the remaining memory budget.
+Managing this memory budget spans three complementary levers: eliminating allocation waste through PagedAttention\index{PagedAttention!virtual memory mapping} and prefix sharing, shrinking per-token state through KV-cache quantization and grouped-query attention, and governing admission, preemption, and multi-tenant adapter residency when requests compete for the same pool. Once memory determines how many sequences can reside on a replica, the prefill-decode execution schedule and decode-time acceleration techniques in @sec-inference-scale-prefill-decode determine how fast those sequences stream tokens.
 
 ```{python}
 #| echo: false
@@ -3679,7 +3604,7 @@ class KVCacheCalc:
     parameters_b_str = fmt_params(_model.parameters, scale="B", precision=0)
 ```
 
-To compare those memory and latency techniques on a common baseline, most of the calculations that follow share one reference replica, the 70B model on one `{python} InferenceSetup.node_word_str`-GPU H100 node that fleet efficiency measured as its serving replica, with FP16 weights split eight ways; the few that leave it say so. The attention layout matters even more, because it sets the bytes cached per token. Grouped-query attention (GQA) with `{python} KVCacheCalc.gqa_heads_word_str` KV heads, the layout of the Llama-family `{python} KVCacheCalc.parameters_b_str` models, caches one `{python} KVCacheCalc.head_fraction_word_str` the state of a `{python} KVCacheCalc.heads_str`-head multi-head attention baseline, because groups of query heads share each cached key and value head (@sec-inference-scale-gqa). Each calculation therefore names its hardware and attention layout, and numbers from different calculations compare only after conversion to the same configuration.
+To compare those memory techniques on a common baseline, the worked calculations that follow share one reference replica, the 70B model on one `{python} InferenceSetup.node_word_str`-GPU H100 node that fleet efficiency measured as its serving replica, with FP16 weights split eight ways; the few that leave it say so. Following @sec-appdx-fleet-unit-conventions, every memory budget in this chapter evaluates each `{python} InferenceSetup.h100_mem_gb_str` H100 or A100 against its decimal nameplate (`{python} InferenceSetup.h100_mem_gb_str` per GPU, 640 GB per eight-GPU node), keeping every displayed subtraction on one decimal scale and leaving the physical binary headroom outside the budget alongside runtime reservations. The attention layout matters even more, because it sets the bytes cached per token. Grouped-query attention (GQA) with `{python} KVCacheCalc.gqa_heads_word_str` KV heads, the layout of the Llama-family `{python} KVCacheCalc.parameters_b_str` models, is the default baseline for all capacity examples below; the `{python} KVCacheCalc.heads_str`-head multi-head attention (MHA) layout appears only in the dedicated MHA-versus-GQA contrast in @sec-inference-scale-kv-cache-compression-943a, where GQA cuts cached state to one `{python} KVCacheCalc.head_fraction_word_str` of MHA.
 
 ::: {.column-margin .margin-pointer}
 ↩ The reference serving replica, a 70B model on one `{python} InferenceSetup.node_word_str`-GPU H100 node, is established in @sec-performance-engineering-fleet-capacity.
@@ -3748,7 +3673,7 @@ class KVCacheWallInputs:
     batch_largest_wall_k_str = fmt_int(round(batch_largest_wall_k), commas=False)
 ```
 
-Even when a 4-bit quantized 70B model occupies only `{python} KVCacheWallInputs.weights_gb_str` of an `{python} KVCacheWallInputs.hbm_gb_str` H100, two requests of `{python} KVCacheWallInputs.long_context_tokens_str` tokens each push the combined weight and KV-cache footprint past `{python} KVCacheWallInputs.hbm_gb_str`. The KV cache wall\index{KV cache!capacity wall} can therefore limit batch size even when compute capacity remains available. @Fig-kv-cache-wall leaves the reference replica to show the wall on a single H100. It combines an idealized `{python} KVCacheWallInputs.weights_gb_str` weight payload for a quantized 70B model with its full-attention, `{python} KVCacheCalc.gqa_heads_word_str`-KV-head GQA state. The budget reads the nameplate label in decimal gigabytes, slightly less than the physical binary byte capacity, which keeps the plotted wall conservative; the node estimator below uses that binary capacity. A batch of `{python} KVCacheWallInputs.batch_largest_str` reaches the memory boundary at roughly `{python} KVCacheWallInputs.batch_largest_wall_k_str`K tokens per sequence; quantization metadata, runtime buffers, and other allocations make the plotted boundary an optimistic sizing limit.
+Even when a 4-bit quantized 70B model occupies only `{python} KVCacheWallInputs.weights_gb_str` of an `{python} KVCacheWallInputs.hbm_gb_str` H100, two requests of `{python} KVCacheWallInputs.long_context_tokens_str` tokens each push the combined weight and KV-cache footprint past `{python} KVCacheWallInputs.hbm_gb_str`. The KV cache wall\index{KV cache!capacity wall} can therefore limit batch size even when compute capacity remains available. @Fig-kv-cache-wall leaves the reference replica to show the wall on a single H100. It combines an idealized `{python} KVCacheWallInputs.weights_gb_str` weight payload for a quantized 70B model with its full-attention, `{python} KVCacheCalc.gqa_heads_word_str`-KV-head GQA state across sequence lengths up to `{python} KVCacheWallInputs.long_context_tokens_str` tokens. A batch of `{python} KVCacheWallInputs.batch_largest_str` reaches the memory boundary at roughly `{python} KVCacheWallInputs.batch_largest_wall_k_str`K tokens per sequence; quantization metadata, runtime buffers, and other allocations make the plotted boundary an optimistic sizing limit.
 
 ::: {#fig-kv-cache-wall fig-env="figure" fig-pos="H" fig-cap="**The KV Cache Wall**: Total GPU memory usage for a 4-bit quantized 70B model (`{python} KVCacheWallInputs.weights_gb_str` weights) on an `{python} KVCacheWallInputs.hbm_gb_str` H100. Each sloped line shows total memory for one batch size, and its height above the weight band is the KV-cache footprint. Open circles mark where batches of two, four, and eight exhaust HBM; a batch of one stays just below capacity across the plotted range. At `{python} KVCacheWallInputs.long_context_tokens_str` tokens per request, a batch of two cannot fit on this GPU (`{python} KVCacheWallInputs.weights_gb_str` + `{python} KVCacheWallInputs.batch_example_kv_gb_str` exceeds `{python} KVCacheWallInputs.hbm_gb_str`), forcing the system to either reduce batch size, change the state representation, or distribute the state across devices." fig-alt="Memory usage plot against sequence length. A red dashed line at `{python} InferenceSetup.h100_mem_gb_str` marks HBM capacity, with the region above it shaded red. A light blue band at the bottom is the `{python} KVCacheWallInputs.weights_gb_str` of model weights. Sloped lines for batch 1, 2, 4, and 8 rise from the weights line; batches 8, 4, and 2 stop at open circles where they meet the capacity line, batch 8 earliest at about `{python} KVCacheWallInputs.batch_largest_wall_k_str`K tokens, while batch 1 stays below the line out to 128K tokens."}
 
@@ -3874,20 +3799,19 @@ A replica's KV footprint is that cost multiplied by every token it holds, $\KvCa
 # │ Context: "KV-cache capacity estimator" callout in §KV cache fundamentals.
 # │
 # │ Goal: Compute per-token KV bytes, per-request KV GB, and max batch size for
-# │       a Llama-3-70B-style GQA model at 128K context on an 8xH100 node.
-# │ Show: 327,680 bytes/token, ~43 GB/request, max batch 12.
+# │       Llama-3.1-70B (70.6B GQA) at 128K (131,072) context on an 8xH100 node
+# │       under the chapter's decimal 80 GB/GPU nameplate convention.
+# │ Show: 327,680 bytes/token, ~42.9 GB/request, 478.8 GB KV budget, max batch 11.
 # │ How: 2 * layers * KV_heads * head_dim * bytes_per_elem * context_tokens.
 # │
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import MarkdownStr, check, fmt_count, fmt_int, fmt_memory, fmt_memory_capacity, fmt_qty_int, fmt_display_math, fmt_math
-
-import math
+from mlsysim.fmt import check, fmt_int, fmt_memory, fmt_memory_capacity, fmt_display_math, fmt_math, fmt_params
 
 class KVCacheCapacityEstimator:
     """KV-cache capacity estimator for a long-context 70B GQA deployment."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    scenario = Scenarios.Llama3_70BLongContextAdmissionDgxH100
+    scenario = Scenarios.Llama3_70BLongContextAdmissionDgxH100.variant(hbm_per_accelerator=80 * GB)
     _model = scenario.workload
     n_layers = _model.layers
     n_kv_heads = _model.kv_heads or _model.heads
@@ -3911,26 +3835,21 @@ class KVCacheCapacityEstimator:
     kv_mb_per_token_display = kv_cache_one_token.to(MB).magnitude
     kv_gb_per_request_display = kv_cache_full.to(GB).magnitude
     available_kv_display = available_kv.to(GB).magnitude
-    block_exponent = math.log2((1 * GiB).to(byte).magnitude)
-    hbm_blocks = total_hbm.to(byte).magnitude / 2**block_exponent
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(context_tokens == 131_072, "The node estimator uses the full 128K context in the parameter list.")
-    # 12 (not 11) since HBM capacity is now read in binary GiB: an 80 GiB H100
-    # is 85.9 GB of true bytes, a 7.4% larger KV pool than the old decimal read.
+    check(context_tokens == 131_072, "The node estimator uses the 128K (131,072-token) Llama-3.1 context.")
     check(round(kv_gb_per_request_display, 1) == 42.9, "inference_kv_cache_ladder.svg draws 42.9 GB per request")
-    check(max_batch == 12, "inference_kv_cache_ladder.svg draws a dozen requests")
+    check(max_batch == 11, "inference_kv_cache_ladder.svg draws 11 requests under the decimal 640 GB nameplate budget")
     check(
         max_batch * kv_cache_full <= available_kv < (max_batch + 1) * kv_cache_full,
         "The KV budget must fit the reported batch but no additional request.",
     )
-    check(round(available_kv_display) == 526, "inference_kv_cache_ladder.svg draws a 526 GB KV budget")
-    check(total_hbm.to("GiB").magnitude == 640, "Prose: 640 GiB physical node capacity")
+    check(round(available_kv_display) == 479, "inference_kv_cache_ladder.svg draws a 479 GB KV budget")
+    check(total_hbm.to("GB").magnitude == 640, "Prose: 640 GB decimal node nameplate capacity")
     check(n_layers == 80, "Prose: 80 layers")
     check(n_kv_heads == 8, "Prose: eight KV heads")
     check(d_head == 128, "Prose: 128-wide heads")
     check(scenario.kv_bytes_per_elem.to(byte).magnitude == 2, "Prose: two bytes per element")
-    check(block_exponent == 30 and hbm_blocks == 640, "Prose: physical node capacity in binary blocks")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     max_batch_str = fmt_int(max_batch)
@@ -3938,10 +3857,8 @@ class KVCacheCapacityEstimator:
     budget_gb_str = fmt_memory(round(available_kv_display) * GB, unit=GB, precision=0)
     available_kv_gb_str = fmt_memory(available_kv, unit=GB, precision=1, commas=False)
     weight_gb_str = fmt_memory(weight, unit=GB, precision=1, commas=False)
-    total_hbm_gb_str = fmt_memory_capacity(total_hbm, unit=GiB, precision=0, commas=False)
-    # The same nameplate in honest decimal, for the displayed subtraction whose
-    # other operands are decimal. Mixing the two printed 640 - 141.2 - 20 = 526.0.
-    total_hbm_decimal_gb_str = fmt_memory(total_hbm, unit=GB, precision=1, commas=False)
+    model_params_b_str = fmt_params(_model.parameters, scale="B", precision=1, commas=False)
+    total_hbm_gb_str = fmt_memory_capacity(total_hbm, unit=GB, precision=0, commas=False)
     system_gb_str = fmt_memory(system_reserved, unit=GB, precision=0, commas=False)
     node_gpus_str = fmt_int(node_gpus, commas=False)
     context_tokens_str = fmt_int(context_tokens, commas=True)
@@ -3961,7 +3878,6 @@ class KVCacheCapacityEstimator:
         f" \\text{{Max Batch}} = \\left\\lfloor \\frac{{{available_kv_display:.1f}}}{{{kv_gb_per_request_display:.1f}}} \\right\\rfloor "
         f"= {max_batch} "
     )
-    hbm_bytes_math = fmt_math(rf"{fmt_int(hbm_blocks)} \times 2^{{{fmt_int(block_exponent)}}}")
     layers_math = fmt_math(rf"\LayerCount = {fmt_int(n_layers)}")
     heads_math = fmt_math(rf"\KvHeadCount = {fmt_int(n_kv_heads)}")
     dimension_math = fmt_math(rf"\AttentionHeadDimension = {fmt_int(d_head)}")
@@ -3971,16 +3887,14 @@ class KVCacheCapacityEstimator:
 ```
 
 ::: {.column-margin}
-![](images/svg/inference_kv_cache_ladder.svg){width="100%" fig-alt="A column of `{python} KVCacheCapacityEstimator.max_batch_str` equal blue blocks, each one 128K-token request of `{python} KVCacheCapacityEstimator.request_gb_str`, stacked on a linear scale inside a `{python} KVCacheCapacityEstimator.budget_gb_str` KV budget whose top is a red ceiling line. A thin gap below the ceiling is too small for a thirteenth request."}
+![](images/svg/inference_kv_cache_ladder.svg){width="100%" fig-alt="A column of `{python} KVCacheCapacityEstimator.max_batch_str` equal blue blocks, each one 128K-token request of `{python} KVCacheCapacityEstimator.request_gb_str`, stacked on a linear scale inside a `{python} KVCacheCapacityEstimator.budget_gb_str` KV budget whose top is a red ceiling line. A thin gap below the ceiling is too small for a twelfth request."}
 
-*The KV budget fits a dozen full 128K-token requests. The remaining space cannot hold another.*
+*The KV budget fits eleven full 128K-token requests. The remaining space cannot hold another.*
 :::
 
 ::: {#nbk-inference-kv-cache-capacity-estimator .callout-notebook title="KV-cache capacity estimator"}
 
-Unlike the conservative decimal nameplate budgets used in the illustrative comparisons (@sec-appdx-fleet-unit-conventions), this estimator retains the physical binary byte capacity (`{python} KVCacheCapacityEstimator.hbm_bytes_math` bytes, or `{python} KVCacheCapacityEstimator.total_hbm_decimal_gb_str` in decimal units) when summing the node's HBM. Converting its display units does not change that byte count.
-
-**Problem**: A deployment serves an illustrative 70B-class GQA model with 128K context support (FP16 weights $\approx$ `{python} KVCacheCapacityEstimator.weight_gb_str`) on an `{python} KVCacheCapacityEstimator.node_gpus_str`$\times$ H100 node (vendor-labeled `{python} KVCacheCapacityEstimator.total_hbm_gb_str`, or `{python} KVCacheCapacityEstimator.total_hbm_decimal_gb_str` in decimal units). Here 128K means `{python} KVCacheCapacityEstimator.context_tokens_str` tokens per request. How many such requests can the node hold at once?
+**Problem**: A deployment serves Llama-3.1-70B (`{python} KVCacheCapacityEstimator.model_params_b_str` parameters, FP16 weights $\approx$ `{python} KVCacheCapacityEstimator.weight_gb_str`, slightly above the `{python} InferenceSetup.llama70b_fp16_gb_str` footprint of the rounded Llama-2-70B baseline) with a 128K context window (`{python} KVCacheCapacityEstimator.context_tokens_str` tokens, i.e., $128 \times 1{,}024$) on an `{python} KVCacheCapacityEstimator.node_gpus_str`$\times$ H100 node (`{python} KVCacheCapacityEstimator.total_hbm_gb_str` decimal nameplate HBM across the node). How many such requests can the node hold at once?
 
 **Formula**: Use @eq-kv-bytes-per-token for the cache cost per token. After setting aside the system reserve, the weights and cache must fit in the remaining memory.
 $$ \TotalMemoryFootprint = \WeightMemory + \KvCacheMemory, \qquad \KvCacheMemory = \BatchSize\times \SequenceLength\times \KvCacheBytesPerToken $$
@@ -3998,7 +3912,7 @@ $$ \TotalMemoryFootprint = \WeightMemory + \KvCacheMemory, \qquad \KvCacheMemory
 `{python} KVCacheCapacityEstimator.step2_cache_per_request_math`
 
 **Step 3**: Determine max batch size.
-Available Memory for KV = `{python} KVCacheCapacityEstimator.total_hbm_decimal_gb_str` (Total) - `{python} KVCacheCapacityEstimator.weight_gb_str` (Weights) - `{python} KVCacheCapacityEstimator.system_gb_str` (System) = `{python} KVCacheCapacityEstimator.available_kv_gb_str`.
+Available Memory for KV = `{python} KVCacheCapacityEstimator.total_hbm_gb_str` (Total) $-$ `{python} KVCacheCapacityEstimator.weight_gb_str` (Weights) $-$ `{python} KVCacheCapacityEstimator.system_gb_str` (System) = `{python} KVCacheCapacityEstimator.available_kv_gb_str`.
 `{python} KVCacheCapacityEstimator.step3_max_batch_math`
 
 **Systems insight**: Even with GQA, whose shared key-value heads the `{python} KVCacheCapacityEstimator.heads_str`-head count in this calculation already reflects, each 128K-context request consumes tens of gigabytes of KV state. This configuration therefore admits only a limited number of concurrent long-context requests. PagedAttention can recover allocation waste, but cannot shrink the attention tensors counted here. Increasing concurrency beyond that limit requires changing the memory budget, cache representation, or placement of state.
@@ -4367,30 +4281,32 @@ Request C page table: [0, 1, 2, 3, 4, 5, 15]  <- shares prefix blocks
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: "Prefix Caching at Scale" callout in §Prefix Caching.
 # │
-# │ Goal: Quantify KV cache memory savings from prefix caching for a 70B-class
-# │   LLM chatbot with 2000-token system prompt and 1000 concurrent users,
-# │   motivating why prefix caching enables order-of-magnitude concurrency gains.
-# │ Show: kv_tb_no_cache_str="~6.6" TB (without), kv_tb_cached_str="~1.3" TB
-# │   (with), memory_reduction_pct_str="80"%, concurrent_mult_str="5"—
+# │ Goal: Quantify KV cache memory savings from prefix caching for the reference
+# │   70B GQA chatbot with a 2,000-token system prompt and 1,000 concurrent users,
+# │   motivating why prefix caching enables large concurrency gains.
+# │ Show: kv_gb_no_cache_str="819.2 GB" (without), kv_gb_cached_str="164.5 GB"
+# │   (with), memory_reduction_pct_str="79.9 percent", concurrent_mult_str="5×"—
 # │   inline in the "Prefix Caching at Scale" callout.
-# │ How: Use full-width MHA with Llama-70B layer/hidden dimensions (not its GQA);
-# │   divide by 1e12 for TB; compare shared-prefix vs per-user-token totals.
+# │ How: Use the reference 8-KV-head GQA layout (kv_width = 8 * 128 = 1,024);
+# │   compare shared-prefix vs per-user-token totals.
 # │
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import check, fmt_count, fmt_int, fmt_math, fmt_memory, fmt_percent, fmt_multiple, fmt_word
 
 class PrefixCachingAnalysis:
-    """Quantify KV cache memory savings from prefix caching for a 70B-class LLM chatbot."""
+    """Quantify KV cache memory savings from prefix caching for a 70B GQA chatbot."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    scenario = Scenarios.ChatbotSharedSystemPrompt
+    _base = Scenarios.ChatbotSharedSystemPrompt
+    _model = _base.workload
+    _gqa_kv_width = _model.kv_heads * (_model.hidden_dim // _model.heads)
+    scenario = _base.variant(kv_width=_gqa_kv_width)
     system_prompt_tokens = scenario.prefix_tokens
     concurrent_users = scenario.users
     avg_response_tokens = scenario.unique_tokens_per_user
-    _model = scenario.workload
     n_kv_pairs = 2  # key + value
     n_layers = _model.layers
-    hidden_dim = scenario.kv_width
+    kv_width = scenario.kv_width
     bytes_per_element = int(scenario.bytes_per_elem.to(byte).magnitude)  # FP16
     fifths = 5  # scenario assumption: express the saving in fifths
 
@@ -4412,16 +4328,17 @@ class PrefixCachingAnalysis:
     check(abs(saved_fraction - (1 - (kv_cached / kv_no_cache).to("").magnitude)) < 1e-12, "Prefix saving must match shared and unshared bytes")
     check(fifths == 5, "Saving expressed in fifths")
     check(n_layers == 80, "Prose: 80 layers")
-    check(hidden_dim == 64 * 128, "Prose: 64 heads of width 128 in the KV payload")
+    check(kv_width == 8 * 128, "Prose: 8 GQA KV heads of width 128 in the KV payload")
     check(bytes_per_element == 2, "Prose: FP16 state width")
-    check(_model.heads == 64, "Prose: 64 full attention heads")
+    check(_model.kv_heads == 8, "Prose: 8 GQA KV heads")
     check(abs(saved_fraction - 0.7992) < 1e-12, "Prose: roughly four fifths of KV storage saved")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     tokens_per_user_str = fmt_count(tokens_per_user, label="token")
-    kv_tb_no_cache_str = fmt_memory(kv_no_cache, unit=TB, precision=1, commas=False)
+    kv_gb_no_cache_str = fmt_memory(kv_no_cache, unit=GB, precision=1, commas=False)
     total_tokens_cached_str = fmt_int(total_tokens_cached)
-    kv_tb_cached_str = fmt_memory(kv_cached, unit=TB, precision=1, commas=False)
+    kv_gb_cached_str = fmt_memory(kv_cached, unit=GB, precision=1, commas=False)
+    kv_width_str = fmt_int(kv_width)
     memory_reduction_pct_str = fmt_percent(saved_fraction, precision=1, commas=False, style='prose')
     concurrent_mult_str = fmt_multiple(round(concurrent_multiplier_val), commas=False, precision=0)
     system_prompt_tokens_str = fmt_int(system_prompt_tokens)
@@ -4429,10 +4346,10 @@ class PrefixCachingAnalysis:
     avg_response_tokens_str = fmt_int(avg_response_tokens)
     tokens_per_user_eq_math = fmt_math(rf"{system_prompt_tokens} + {avg_response_tokens}\text{{ (avg response)}} =")
     kv_no_cache_factors_math = fmt_math(
-        rf"\times {concurrent_users} \times {n_kv_pairs} \times {n_layers} " rf"\times {hidden_dim} \times {bytes_per_element} ="
+        rf"\times {concurrent_users} \times {n_kv_pairs} \times {n_layers} " rf"\times {kv_width} \times {bytes_per_element} ="
     )
     total_tokens_cached_eq_math = fmt_math(rf"({system_prompt_tokens} \times 1) + ({avg_response_tokens} \times {concurrent_users}) =")
-    kv_cached_factors_math = fmt_math(rf"\times {n_kv_pairs} \times {n_layers} \times {hidden_dim} \times {bytes_per_element} =")
+    kv_cached_factors_math = fmt_math(rf"\times {n_kv_pairs} \times {n_layers} \times {kv_width} \times {bytes_per_element} =")
     saved_fifths_word_str = fmt_word(round(saved_fraction * fifths))
 ```
 
@@ -4440,19 +4357,19 @@ All three requests reference the same physical blocks for the system prompt, and
 
 ::: {#nbk-inference-prefix-caching-at-scale .callout-notebook title="Prefix caching at scale"}
 
-**Scenario**: A chatbot service uses a `{python} PrefixCachingAnalysis.system_prompt_tokens_str`-token system prompt and serves `{python} PrefixCachingAnalysis.concurrent_users_str` concurrent users. The illustrative model uses multi-head attention with `{python} KVCacheCalc.layers_str` layers, `{python} KVCacheCalc.heads_str` KV heads of dimension `{python} KVCacheCalc.dimension_str`, and FP16 state. These full-width KV assumptions differ from the grouped-query attention of Llama-70B.
+**Scenario**: A chatbot service uses a `{python} PrefixCachingAnalysis.system_prompt_tokens_str`-token system prompt and serves `{python} PrefixCachingAnalysis.concurrent_users_str` concurrent users on the reference 70B GQA replica (`{python} KVCacheCalc.layers_str` layers, `{python} KVCacheCalc.gqa_heads_str` KV heads of dimension `{python} KVCacheCalc.dimension_str`, and FP16 state).
 
 **Without prefix caching**:
 
 - KV cache per user: `{python} PrefixCachingAnalysis.tokens_per_user_eq_math` `{python} PrefixCachingAnalysis.tokens_per_user_str`
-- Total KV cache: `{python} PrefixCachingAnalysis.tokens_per_user_str` `{python} PrefixCachingAnalysis.kv_no_cache_factors_math` `{python} PrefixCachingAnalysis.kv_tb_no_cache_str`, where 8192 is `{python} KVCacheCalc.heads_str` KV heads times head dimension `{python} KVCacheCalc.dimension_str`
+- Total KV cache: `{python} PrefixCachingAnalysis.tokens_per_user_str` `{python} PrefixCachingAnalysis.kv_no_cache_factors_math` `{python} PrefixCachingAnalysis.kv_gb_no_cache_str`, where `{python} PrefixCachingAnalysis.kv_width_str` is `{python} KVCacheCalc.gqa_heads_str` KV heads times head dimension `{python} KVCacheCalc.dimension_str`
 
 **With prefix caching**:
 
 - Shared prefix: `{python} PrefixCachingAnalysis.system_prompt_tokens_str` tokens (once)
 - Unique per user: `{python} PrefixCachingAnalysis.avg_response_tokens_str` tokens
 - Total: `{python} PrefixCachingAnalysis.total_tokens_cached_eq_math` `{python} PrefixCachingAnalysis.total_tokens_cached_str` tokens
-- Memory: `{python} PrefixCachingAnalysis.total_tokens_cached_str` `{python} PrefixCachingAnalysis.kv_cached_factors_math` `{python} PrefixCachingAnalysis.kv_tb_cached_str`
+- Memory: `{python} PrefixCachingAnalysis.total_tokens_cached_str` `{python} PrefixCachingAnalysis.kv_cached_factors_math` `{python} PrefixCachingAnalysis.kv_gb_cached_str`
 
 **Result**: Prefix caching yields a `{python} PrefixCachingAnalysis.memory_reduction_pct_str` memory reduction in KV cache, a roughly `{python} PrefixCachingAnalysis.concurrent_mult_str` capacity ratio for this fixed request population. Actual admitted concurrency also depends on other memory use, generation lengths, and latency limits.
 
@@ -4488,165 +4405,221 @@ Grouped-query attention\index{Grouped-query attention!KV cache reduction} [@ains
 
 `{python} KVCacheCalc.gqa_kv_fp16_display_math`
 
-At `{python} KVCacheCalc.gqa_kv_fp16_gb_str`, the GQA cache occupies less memory than the `{python} KVCacheCalc.kv_fp16_gb_str` required by MHA in this comparison. Combining GQA with INT8 KV cache quantization reduces the payload further, but per-request size still grows with context length. The architectural and numerical changes each require quality evaluation; recovered capacity permits additional sequences only while their execution remains within the service budget.
-```{python}
-#| echo: false
-#| label: precision-dividend
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ PRECISION DIVIDEND
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: Notebook nbk-inference-precision-dividend in
-# │          @sec-inference-scale-gqa.
-# │ Goal:    Show how lower-precision weights and KV cache multiply the batch
-# │          one tensor-parallel replica can hold, for MHA and GQA layouts.
-# │ Show:    HBM budget, FP16 and INT4 weights per GPU, the KV budget left at
-# │          each precision, per-request KV sizes, maximum batches for both
-# │          layouts, and the dividend multiple.
-# │ How:     Read the Llama2_70BPrecisionDividendMhaTp8 and
-# │          Llama2_70BPrecisionDividendGqaTp8 scenarios and their results.
-# │ Note:    Checks kv_fp16 against KVCacheCalc.kv_fp16 from an earlier cell.
-# └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import check, fmt_int, fmt_memory, fmt_count, fmt_memory_capacity, fmt_multiple, fmt_word
+At `{python} KVCacheCalc.gqa_kv_fp16_gb_str`, the GQA cache occupies less memory than the `{python} KVCacheCalc.kv_fp16_gb_str` required by MHA in this comparison. Combining GQA with INT8 KV cache quantization reduces the payload further, and @sec-inference-scale-weight-quantization-serving-097b quantifies how pairing INT8 KV caches with 4-bit weights multiplies admitted batch capacity across the eight-GPU reference replica. The architectural and numerical changes each require quality evaluation; recovered capacity permits additional sequences only while their execution remains within the service budget.
 
-class PrecisionDividend:
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    # The reference replica: registry serving profile (eight-way tensor
-    # parallelism). The MHA row isolates precision; the GQA row (absorbed
-    # from the former performance-engineering dividend) is the replica's own
-    # eight-KV-head layout.
-    # MHA row: Scenarios.Llama2_70BPrecisionDividendMhaTp8; GQA row:
-    # Scenarios.Llama2_70BPrecisionDividendGqaTp8 (both on a decimal 80 GB
-    # nameplate budget, so the printed budget arithmetic shares one unit space).
-    mha = Scenarios.Llama2_70BPrecisionDividendMhaTp8
-    gqa = Scenarios.Llama2_70BPrecisionDividendGqaTp8
-    tensor_parallel_degree = gqa.tp_size
-    h100_mem = gqa.hbm_per_accelerator
-    _model = gqa.workload
-    fp16_weight_total = _model.size_in_bytes(gqa.weight_bytes)
-    kv_seq_len = gqa.context_tokens
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    mha_result = mha.result
-    gqa_result = gqa.result
-    fp16_weight_per_gpu = gqa_result.weights_per_device
-    avail_kv_fp16 = gqa_result.kv_budget_per_device
-    int4_weight_per_gpu = gqa_result.weights_per_device_low
-    avail_kv_int4 = gqa_result.kv_budget_per_device_low
-    # MHA baseline shape, matching KVCacheCalc.kv_fp16 quoted in the problem statement.
-    kv_fp16 = mha_result.kv_per_request
-    kv_fp16_per_gpu = mha_result.kv_per_request_per_device
-    kv_int8_total = mha_result.kv_per_request_low
-    kv_int8_per_gpu = mha_result.kv_per_request_per_device_low
-    max_batch_fp16 = mha_result.max_batch
-    max_batch_int8 = mha_result.max_batch_low
-    # GQA row: the same budget with the replica's eight KV heads.
-    gqa_kv_heads = gqa.kv_heads
-    gqa_kv_fp16 = gqa_result.kv_per_request
-    gqa_kv_fp16_per_gpu = gqa_result.kv_per_request_per_device
-    gqa_kv_int8_per_gpu = gqa_result.kv_per_request_per_device_low
-    gqa_max_batch_fp16 = gqa_result.max_batch
-    gqa_max_batch_int8 = gqa_result.max_batch_low
-    mha_dividend = mha_result.dividend
-    gqa_dividend = gqa_result.dividend
-    batch_ratio = gqa_max_batch_fp16 / max_batch_fp16
-    # Before flooring, equal budgets make the batch ratio the inverse cache ratio.
-    unfloored_batch_ratio = (kv_fp16 / gqa_kv_fp16).to("").magnitude
-    per_device = KVCacheCalc.gqa_kv_heads / tensor_parallel_degree
+### Preemption and the victim policy {#sec-inference-scale-vllm-architecture-9b84}
 
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(abs(unfloored_batch_ratio - KVCacheCalc.head_ratio) < 1e-9, "The batch gain equals the KV-head reduction before flooring")
-    check(abs((avail_kv_fp16 - 62.5 * GB).to(GB).magnitude) < 1e-9, f"Expected 62.5 GB, got {avail_kv_fp16.to(GB).magnitude:.1f} GB")
-    check(abs((int4_weight_per_gpu - 4.375 * GB).to(GB).magnitude) < 0.01, f"Expected 4.375 GB, got {int4_weight_per_gpu.to(GB).magnitude:.3f} GB")
-    check(kv_fp16 == KVCacheCalc.kv_fp16, "Per-request FP16 KV must match the KVCacheCalc figure quoted in the problem")
-    check(max_batch_int8 > max_batch_fp16, "INT4 weights plus INT8 KV should increase max batch")
-    check(
-        gqa_kv_heads == 8 and abs(gqa_kv_fp16.to(GB).magnitude - 1.34) < 0.05,
-        "Reference replica caches ~1.34 GB per 4K-token request with eight KV heads",
-    )
-    check(
-        gqa_max_batch_fp16 * gqa_kv_fp16_per_gpu <= avail_kv_fp16 < (gqa_max_batch_fp16 + 1) * gqa_kv_fp16_per_gpu,
-        "The FP16 budget must fit the reported GQA batch but no additional request.",
-    )
-    check(
-        gqa_max_batch_int8 * gqa_kv_int8_per_gpu <= avail_kv_int4 < (gqa_max_batch_int8 + 1) * gqa_kv_int8_per_gpu,
-        "The INT4 weight budget must leave room for exactly the reported INT8 GQA batch.",
-    )
-    check(abs(gqa_dividend / mha_dividend - 1) < 0.02, "Whole-request rounding should keep the dividends within two percent of each other")
-    check(7 < gqa_max_batch_fp16 / max_batch_fp16 < 9, "Prose says the MHA replica admits roughly an eighth as many requests")
-    check(kv_int8_per_gpu * 2 == kv_fp16_per_gpu, "Prose: MHA cache halves")
-    check(gqa_kv_int8_per_gpu * 2 == gqa_kv_fp16_per_gpu, "Prose: GQA cache halves")
-    check(
-        abs(
-            (
-                (avail_kv_int4 / kv_int8_per_gpu) / (avail_kv_fp16 / kv_fp16_per_gpu)
-                - (avail_kv_int4 / gqa_kv_int8_per_gpu) / (avail_kv_fp16 / gqa_kv_fp16_per_gpu)
-            )
-            .to("")
-            .magnitude
-        )
-        < 1e-9,
-        "Prose: equal dividends before flooring",
-    )
-    check(7.5 < batch_ratio < 8.5 and 7.5 < gqa_max_batch_int8 / max_batch_int8 < 8.5, "Prose: roughly an eighth at either precision")
-    check(per_device == 1 and tensor_parallel_degree == 8, "Prose: one KV head on each of eight devices")
+When active sequences grow their contexts until every free KV-cache page is claimed, a sequence that needs another page cannot advance, and a higher-priority arrival that needs one cannot be admitted, without evicting a sequence that is already running. Iteration-level admission removes the batch-barrier form of head-of-line blocking\index{Head-of-line blocking!FCFS scheduling}, because finished sequences leave and waiting ones join at every iteration boundary. Memory pressure can still produce head-of-line blocking under strict first-come, first-served (FCFS) order\index{First-come-first-served scheduling}, because a waiting request too large for the free KV pages holds back smaller requests that would fit. Once the KV pool fills, admitting a waiting request or giving an active one another page means taking capacity from a running sequence.
 
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    h100_mem_gb_str = fmt_memory_capacity(h100_mem, unit=GB, precision=0, commas=False)
-    fp16_weight_per_gpu_gb_str = fmt_memory(fp16_weight_per_gpu, unit=GB, precision=1, commas=False)
-    avail_kv_fp16_gb_str = fmt_memory(avail_kv_fp16, unit=GB, precision=1, commas=False)
-    int4_weight_per_gpu_gb_str = fmt_memory(int4_weight_per_gpu, unit=GB, precision=3, commas=False)
-    avail_kv_int4_gb_str = fmt_memory(avail_kv_int4, unit=GB, precision=3, commas=False)
-    kv_fp16_per_gpu_gb_str = fmt_memory(kv_fp16_per_gpu, unit=GB, precision=2, commas=False)
-    kv_int8_total_gb_str = fmt_memory(kv_int8_total, unit=GB, precision=1, commas=False)
-    kv_int8_per_gpu_gb_str = fmt_memory(kv_int8_per_gpu, unit=GB, precision=2, commas=False)
-    max_batch_fp16_str = fmt_int(max_batch_fp16, commas=False)
-    max_batch_int8_str = fmt_int(max_batch_int8, commas=False)
-    fp16_weight_total_gb_str = fmt_memory(fp16_weight_total, unit=GB, precision=0, commas=False)
-    tensor_parallel_degree_str = fmt_count(tensor_parallel_degree, precision=0, commas=False)
-    gqa_kv_fp16_gb_str = fmt_memory(gqa_kv_fp16, unit=GB, precision=2, commas=False)
-    gqa_kv_fp16_per_gpu_mb_str = fmt_memory(gqa_kv_fp16_per_gpu, unit=MB, precision=2, commas=False)
-    gqa_kv_int8_per_gpu_mb_str = fmt_memory(gqa_kv_int8_per_gpu, unit=MB, precision=2, commas=False)
-    gqa_max_batch_fp16_str = fmt_int(gqa_max_batch_fp16, commas=False)
-    gqa_max_batch_int8_str = fmt_int(gqa_max_batch_int8, commas=False)
-    dividend_mult_str = fmt_multiple(gqa_dividend, precision=1, commas=False)
-    batch_fraction_word_str = fmt_word(unfloored_batch_ratio, ordinal=True)
-    per_device_word_str = fmt_word(per_device)
-    degree_word_str = fmt_word(tensor_parallel_degree)
+Preemptive scheduling\index{Preemptive scheduling} allows the system to stop allocating decode iterations to one request so that another can run. Preemption is practical at token boundaries, but it is not free. The scheduler must retain the request's KV pages in HBM, swap them to host memory, or discard them and repeat prefill when the request resumes. A useful victim policy\index{Preemption!victim policy} compares those three costs with the waiting request's remaining deadline rather than preempting at a fixed generation length. Retaining state frees a decode slot but releases no KV pages. When the waiting request needs HBM, the scheduler must reclaim pages by swapping state to host memory or discarding it for later recomputation. Swapping consumes interconnect bandwidth, and recomputation consumes prefill compute. Under heavy load, rejecting low-priority work can cost less than repeatedly moving or rebuilding its state.
+
+### KV-cache budgeting and eviction {#sec-inference-scale-memory-management-best-practices-67e2}
+
+Admitting sequences up to a naive average-length estimate without reserving headroom for context growth forces the replica into constant mid-generation preemptions or out-of-memory crashes. Effective KV-cache management therefore begins with capacity accounting rather than an eviction policy. The serving process first reserves memory for weights, activations, runtime overhead, and safety headroom, then treats the remaining HBM as a managed pool for active sequences:
+
+```
+Available GPU memory = Total - Weights - Activations - Overhead
+KV pool size = 0.9 * Available  # Leave 10% headroom
+
+Max concurrent sequences = KV pool size / (avg_seq_length * KV bytes per token)
 ```
 
-::: {#nbk-inference-precision-dividend .callout-notebook title="The precision dividend"}
+That budget estimates how many sequences can coexist, but an average length does not reserve space for future growth. Admission must account for the admitted requests' remaining budgets. A least recently used eviction\index{Cache eviction!least recently used (LRU)} policy can reclaim retained prefix blocks that no active request references. Reclaiming an active sequence's state instead requires a preemption decision, made with the victim policy of @sec-inference-scale-vllm-architecture-9b84. Freeing the most bytes is not necessarily the cheapest recovery, because the largest sequence is also the most expensive to swap or rebuild.
 
-The precision dividend is the gain in maximum batch when lower precision frees memory for KV cache. Computing it first with the `{python} KVCacheCalc.heads_str`-head MHA baseline, whose requests carry `{python} KVCacheCalc.head_ratio_word_str` times more KV state than the reference replica's `{python} KVCacheCalc.gqa_heads_word_str`-head GQA cache, and then with the replica's own GQA cache separates what the attention layout changes from what precision changes.
+::: {#exmp-inference-kv-cache-memory-hierarchy .callout-example title="KV cache memory hierarchy"}
 
-This comparison uses a conservative decimal HBM budget of `{python} PrecisionDividend.h100_mem_gb_str` per GPU, matching the nameplate label rather than the physical binary byte capacity used by the node estimator.
+**Scenario**: A multi-tenant LLM serving system experiences KV-cache HBM exhaustion (`{python} InferenceSetup.h100_mem_gb_str` limit) during peak concurrency.
 
-**Problem**: A team serves a 70B model on `{python} PrecisionDividend.tensor_parallel_degree_str`$\times$ H100 GPUs. Weights in FP16 consume `{python} PrecisionDividend.fp16_weight_total_gb_str` (`{python} PrecisionDividend.fp16_weight_per_gpu_gb_str`/GPU). KV cache at FP16 consumes `{python} KVCacheCalc.kv_fp16_gb_str` per request. How does quantizing weights to INT4 and KV cache to INT8 change the maximum batch size?
+**Diagnosis**: Pure HBM allocation limits node concurrency to 50 active sequences in this scenario. Implementing a 3-tier memory hierarchy\index{KV cache!hierarchical tiering} (HBM $\to$ CPU DRAM $\to$ Non-Volatile Memory Express (NVMe) SSD) allows swapping inactive sequence pages to CPU DRAM or NVMe. The illustrative swap budgets of 1–5 ms and 10–50 ms, respectively, require validation for the bytes transferred, effective bandwidth, and contention; they are not fixed properties of the storage tiers.
 
-**Before optimization** (all FP16):
-
-- Weights: `{python} PrecisionDividend.fp16_weight_per_gpu_gb_str`/GPU
-- Available for KV cache: `{python} PrecisionDividend.h100_mem_gb_str` $-$ `{python} PrecisionDividend.fp16_weight_per_gpu_gb_str` = `{python} PrecisionDividend.avail_kv_fp16_gb_str`/GPU
-- KV cache per request: `{python} KVCacheCalc.kv_fp16_gb_str` $\div$ `{python} PrecisionDividend.tensor_parallel_degree_str` $\approx$ `{python} PrecisionDividend.kv_fp16_per_gpu_gb_str`/GPU
-- Maximum batch size: $\lfloor$ `{python} PrecisionDividend.avail_kv_fp16_gb_str` divided by `{python} PrecisionDividend.kv_fp16_per_gpu_gb_str` $\rfloor$ $\approx$ `{python} PrecisionDividend.max_batch_fp16_str` requests
-
-**After optimization** (INT4 weights, INT8 KV cache):
-
-- Weights: `{python} PrecisionDividend.fp16_weight_per_gpu_gb_str` $\times (4/16) =$ `{python} PrecisionDividend.int4_weight_per_gpu_gb_str`/GPU (INT4)
-- Available for KV cache: `{python} PrecisionDividend.h100_mem_gb_str` $-$ `{python} PrecisionDividend.int4_weight_per_gpu_gb_str` = `{python} PrecisionDividend.avail_kv_int4_gb_str`/GPU
-- KV cache per request (INT8): `{python} PrecisionDividend.kv_int8_total_gb_str` $\div$ `{python} PrecisionDividend.tensor_parallel_degree_str` $\approx$ `{python} PrecisionDividend.kv_int8_per_gpu_gb_str`/GPU
-- Maximum batch size: $\lfloor$ `{python} PrecisionDividend.avail_kv_int4_gb_str` divided by `{python} PrecisionDividend.kv_int8_per_gpu_gb_str` $\rfloor$ $\approx$ `{python} PrecisionDividend.max_batch_int8_str` requests
-
-**The reference replica's GQA cache** (same budgets, `{python} KVCacheCalc.gqa_heads_word_str` KV heads):
-
-- KV cache per request at FP16: `{python} PrecisionDividend.gqa_kv_fp16_gb_str`, or `{python} PrecisionDividend.gqa_kv_fp16_per_gpu_mb_str`/GPU, giving a maximum batch of about `{python} PrecisionDividend.gqa_max_batch_fp16_str` requests with FP16 weights
-- KV cache per request at INT8: `{python} PrecisionDividend.gqa_kv_int8_per_gpu_mb_str`/GPU, giving about `{python} PrecisionDividend.gqa_max_batch_int8_str` requests with INT4 weights, a dividend of `{python} PrecisionDividend.dividend_mult_str`
-
-**Systems insight**: Before rounding down to whole requests, the two layouts yield the same multiplicative dividend. Each maximum batch is free memory divided by per-request cache, and precision changes both quantities by the same factors whatever the head count. The layout sets the absolute count, and at either precision the MHA replica admits roughly an `{python} PrecisionDividend.batch_fraction_word_str` as many requests. In both layouts, compressing the cache does more for admission than compressing the weights, since halving per-request state doubles the count while INT4 weights free only the weight share of each GPU. At serving scale the recovered headroom is an admission budget, not yet throughput. The scheduler converts it into completed requests only while the larger batch still meets TPOT, and the counts here omit runtime allocations and headroom, so they are optimistic upper bounds on what admission control should allow.
+**Systems lesson**: In this scenario, multi-tier paging raises retained sequence capacity from 50 to 500, while the active HBM-resident set remains limited to 50. Suspended sequences must be restored before execution resumes under this policy. The extra retention does not establish a throughput gain; restoration costs must fit the affected requests' deadlines. Streaming active state from another tier would be a different execution policy with transfer costs on the decode path.
 
 :::
 
+### Adapter state and locality {#sec-inference-scale-lora-multi-tenancy}
+
+Deploying a separate copy of a `{python} InferenceSetup.llama70b_fp16_gb_str` base model for each of 10,000 fine-tuned tenants is prohibitive in HBM, yet fetching a tenant's weight delta from host memory on the critical path stalls decoding until the transfer completes. Alongside the KV-cache attention state of concurrent sequences, adapter serving therefore adds a second claim on the replica's memory and bandwidth budget. A low-rank adaptation (LoRA) adapter is a user- or task-specific weight delta that must be available when its request executes. It stores that delta as the product of two thin matrices, so it holds far fewer values than the weight matrix it modifies. LoRA\index{LoRA!multi-tenant serving} modifies a shared base model without copying all of its weights: the serving process keeps the `{python} InferenceSetup.llama70b_fp16_gb_str` base resident once while loading the adapters needed by active requests. Whether adapter storage or transfer becomes limiting depends on the active adapter mix, ranks, and reuse.
+
+::: {#psp-inference-context-switch-machine-learning .callout-perspective title="The context switch of machine learning"}
+
+Adapter locality\index{LoRA!adapter locality} becomes a performance constraint when a scheduled request needs weights that are not resident. Loading those weights from host memory resembles part of an operating-system context switch, because execution must wait for the required state unless transfer overlaps other useful work. An adapter already in HBM need not be transferred from the host on every generation step. Coordinating admission with adapter placement can reduce these stalls, while grouping requests by adapter can improve reuse at the cost of waiting for compatible work. The policy must balance locality against the latency and fairness of less frequent adapters.
+
+:::
+
+#### Multi-LoRA serving and batched adapter execution {#sec-inference-multi-lora-serving}
+
+In multi-tenant environments, thousands of fine-tuned adapters share a single base foundation model. For a linear projection layer with base weights $\WeightMatrix_0 \in \mathbb{R}^{\LayerOutputWidth \times \LayerInputWidth}$, an adapter $\AdapterIndex$ parameterizes the forward transformation using low-rank decomposition matrices $\AdapterDownProjectionMatrix_k \in \mathbb{R}^{\AdapterRank_k \times \LayerInputWidth}$ and $\AdapterUpProjectionMatrix_k \in \mathbb{R}^{\LayerOutputWidth \times \AdapterRank_k}$ with rank $\AdapterRank_k \ll \min(\LayerInputWidth, \LayerOutputWidth)$ (typically $\AdapterRank\in \{8, 16, 64\}$), as formulated in @eq-lora-forward:
+
+$$\LayerOutputVector= \LayerInputVector\WeightMatrix_0^T + \frac{\AdapterScalingFactor_k}{\AdapterRank_k} \LayerInputVector\AdapterDownProjectionMatrix_k^T \AdapterUpProjectionMatrix_k^T$$ {#eq-lora-forward}
+
+where $\LayerInputVector\in \mathbb{R}^{1 \times \LayerInputWidth}$ is a row vector, $\LayerOutputVector\in \mathbb{R}^{1 \times \LayerOutputWidth}$, and $\AdapterScalingFactor_k$ is a fixed scaling factor, the hyperparameter usually written $\Glyph{\alpha}$ in LoRA papers. Here $\Glyph{\alpha}$ denotes startup latency, and $\DraftTokenAcceptanceProbability$ denotes draft acceptance probability. Each adapted projection adds $\AdapterRank_k(\LayerInputWidth + \LayerOutputWidth)$ parameters instead of a full $\LayerInputWidth\LayerOutputWidth$ weight matrix. The resident adapter budget therefore depends on which layers are adapted, their dimensions and ranks, precision, and the number of simultaneously loaded tenants.
+
+::: {.column-margin .margin-pointer}
+↪ How low-rank adapters are trained, and how their rank is chosen under a device's memory and energy budget, is developed in @sec-edge-intelligence-lowrank-techniques-4570.
+:::
+
+Packing requests with different adapters into one batch lets the base projection $\LayerInputMatrix\WeightMatrix_0^T$ execute as one shared dense general matrix multiply (GEMM), but a naive implementation then launches a separate small kernel for each request's adapter $(\AdapterDownProjectionMatrix, \AdapterUpProjectionMatrix)$. Hundreds of such launches per layer make host dispatch and launch latency significant even when each adapter performs little arithmetic, and the small kernels leave GPU streaming multiprocessors (SMs) underused. Sharing a launch across requests requires a way to select a different adapter matrix for each input row.
+
+::: {#dfn-inference-multi-lora-bgmv .callout-definition title="Batched gather-matrix-vector multiplication (BGMV)"}
+
+***Batched gather-matrix-vector multiplication (BGMV)***\index{Batched gather-matrix-vector multiplication!definition}\index{BGMV!definition} is a GPU kernel operation that batches matrix-vector products across distinct adapters, dynamically gathering adapter weights from a memory pool according to a per-token adapter index vector.
+
+1.  **Significance**: It reduces per-request kernel launch overhead in multi-adapter serving, allowing different adapters to share kernel launches. The remaining overhead depends on adapter ranks, batch composition, and memory locality.
+2.  **Distinction**: A single dense GEMM applies one weight matrix across its input rows. BGMV gathers the adapter-specific weight slice for each element, combining distinct matrix-vector products in one kernel operation.
+3.  **Common pitfall**: Batched execution does not itself solve allocation waste. Loading and unloading differently sized adapters can fragment a contiguous allocator. Paged adapter storage addresses that separate problem, provided the execution kernels support its layout.
+
+:::
+
+Punica\index{Punica!multi-tenant LoRA} [@chen2023punica] addresses\index{S-LoRA!multi-tenant LoRA} launch overhead with batched kernels (definition \ref{dfn-inference-multi-lora-bgmv}), and S-LoRA [@lin2023slora] combines such kernels with paged storage for adapter weights.
+
+##### Batched gather-matrix-vector (BGMV) kernels {#sec-inference-bgmv-kernel}
+
+Instead of launching separate kernels for every request, batched or segmented gather-matrix-vector operations\index{BGMV!kernel launch} group different adapters within each projection. Down-projection and up-projection can use separate kernels; Punica distinguishes shrink and expand operators [@chen2023punica]. The scheduler builds a per-request adapter index, and each kernel uses it to gather a request's activation row and its adapter's matrices, apply the rank-$\AdapterRank$ down- and up-projections of @eq-lora-forward, and add the resulting delta to the shared base projection's output. The gain must be measured against the actual adapter mix; irregular access and small ranks can still limit achieved bandwidth.
+
+##### Unified paged adapter memory management {#sec-inference-paged-adapter-memory}
+
+S-LoRA [@lin2023slora] jointly manages adapter weights and KV state in a unified GPU memory pool. Its page holds a vector along the shared hidden dimension, rather than a fixed operating-system-sized byte allocation. Adapter matrices $\AdapterDownProjectionMatrix_k$ and $\AdapterUpProjectionMatrix_k$ occupy noncontiguous pages, allowing adapters of varying ranks ($\AdapterRank\in \{8, 16, 32, 64\}$) to share capacity with growing KV caches. Paging reduces fragmentation; both kinds of state still consume the same finite pool.
+
+The published design keeps adapters in host memory and uses the waiting queue to predict which weights the next batch will need. Prefetching overlaps adapter transfers with current execution when sufficient time and free GPU memory are available. A cache miss whose transfer cannot be hidden still delays the affected request.
+
+Across a tensor-parallel group, S-LoRA aligns each adapter with the base layer's column- or row-parallel split (@sec-distributed-training-systems-systems-tensor-parallelism-d76e) and communicates only the $\AdapterRank_k$-dimensional intermediates rather than full $\LayerOutputWidth$-dimensional activations. The layout avoids replicating adapter weights across GPUs at the price of one extra collective per adapted projection on the small rank-$\AdapterRank_k$ intermediate [@lin2023slora].
+
+KV pages and adapter deltas share HBM with the base weights, so every byte freed in one allocation can admit work in another. When a request claims that memory, and how fast it then uses it, depends on the phase it is in: prefill builds a request's cache in one pass, while decode extends it one token at a time.
+
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: MEMORY AND DECODE-TIME MANAGEMENT
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "KV Cache Management".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import MarkdownStr, check, fmt, fmt_int, fmt_math
+
+class SelfCheckKvCacheManagement:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    kv = KVCacheCapacityEstimator
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    single_mb = kv.kv_mb_per_token_display / 2
+    one_layer_mb = kv.kv_mb_per_token_display / kv.n_layers
+    key_elements_as_mb = single_mb / kv.bytes_per_elem
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(kv.bytes_per_elem == BYTES_FP16.to("byte").magnitude, "The cache uses FP16")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    layers_str = fmt_int(kv.n_layers)
+    dimension_str = fmt_int(kv.d_head)
+    element_str = fmt_int(kv.bytes_per_elem)
+    token_bytes_str = MarkdownStr(fmt_int(kv.kv_bytes_per_token).replace(",", "{,}"))
+    token_mb_str = fmt(kv.kv_mb_per_token_display, precision=2)
+    single_mb_str = fmt(single_mb, precision=2)
+    one_layer_mb_value_str = fmt(one_layer_mb, precision=3)
+    key_elements_as_mb_value_str = fmt(key_elements_as_mb, precision=2)
+    kv_bytes_per_token_math = fmt_math(
+        rf"2 \times {layers_str} \times {KVCacheCapacityEstimator.heads_str} \times {dimension_str} \times {element_str} = {token_bytes_str}"
+    )
+```
+
+::: {.quiz type="mcq" answer="A"}
+A server reserves contiguous KV memory for each request's maximum output length. What does switching to PagedAttention change?
+
+a. Waste shrinks to each sequence's partial last block
+b. Each cached token stores fewer bytes per layer
+c. Each decode step streams the model weights fewer times
+d. Attention arithmetic for each new token runs faster
+
+::: {.answer}
+Paging allocates fixed-size blocks on demand through a block table, so reserved but unused space falls to the final partial block. Fewer bytes per token comes from KV quantization or GQA; paging leaves per-token cost unchanged.
+
+*Learning Objective*: Explain what paged KV allocation recovers.
+:::
+:::
+
+::: {.quiz type="mcq" answer="D"}
+A GQA model has `{python} SelfCheckKvCacheManagement.layers_str` layers, `{python} KVCacheCapacityEstimator.heads_str` KV heads of dimension `{python} SelfCheckKvCacheManagement.dimension_str`, and an FP16 cache. About how much memory does each cached token occupy?
+
+a. About `{python} SelfCheckKvCacheManagement.one_layer_mb_value_str` MB
+b. About `{python} SelfCheckKvCacheManagement.key_elements_as_mb_value_str` MB
+c. About `{python} SelfCheckKvCacheManagement.single_mb_str` MB
+d. About `{python} SelfCheckKvCacheManagement.token_mb_str` MB
+
+::: {.answer}
+Every layer stores a key vector and a value vector per KV head at `{python} SelfCheckKvCacheManagement.element_str` bytes per element: `{python} SelfCheckKvCacheManagement.kv_bytes_per_token_math` bytes, about `{python} SelfCheckKvCacheManagement.token_mb_str` MB. Omitting the key-value factor halves this to `{python} SelfCheckKvCacheManagement.single_mb_str` MB.
+
+*Learning Objective*: Calculate per-token KV-cache bytes from attention dimensions.
+:::
+:::
+
+## Prefill and Decode {#sec-inference-scale-prefill-decode}
+
+Admitting a 4,096-token prompt onto a worker that is already streaming replies to thirty users saturates the GPU's Tensor Cores for hundreds of milliseconds and freezes every active token stream until the prompt finishes. A language-model request is two workloads in sequence. Prefill reads the whole prompt in one forward pass and writes its keys and values into the cache sized in @sec-inference-scale-kv-cache-wall, while decode extends that cache one token per step until the response ends. When long-prompt prefill and small-batch decode run the same weights on opposite sides of the roofline ridge, their asymmetry determines which optimization helps which phase, how a replica schedules them when they share a worker, and whether they should share one at all.
+
+### The phase asymmetry {#sec-inference-scale-phase-asymmetry}
+
+```{python}
+#| echo: false
+#| label: inference-prefill-intensity
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ ESTIMATE FP16 PROJECTION INTENSITY
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Prefill phase asymmetry
+# │ Goal: Estimate FP16 projection intensity.
+# │ Show: prompt, intensity.
+# │ How: Count two operations per weight and prompt token.
+# └─────────────────────────────────────────────────────────────────────────────
+
+from mlsysim import BYTES_FP16, Hardware
+from mlsysim.core.units import byte, flop
+from mlsysim.fmt import check, fmt_int
+
+class PrefillIntensity:
+    """Estimate FP16 projection intensity."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    prompt = 1_024  # scenario assumption
+    h100 = Hardware.Cloud.H100
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    intensity = 2 * prompt / BYTES_FP16.to("byte").magnitude
+    ridge = (h100.compute.peak_flops / h100.memory.bandwidth).to(flop / byte).magnitude
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(prompt == 1024 and intensity == 1024, "Prose: 1,024 FLOPs per byte for a 1,024-token prompt")
+    check(80 < ridge < intensity / 3, "Prose: long prefill is well past the ridge and batched decode stays below it")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    prompt_str = fmt_int(prompt)
+    intensity_str = fmt_int(intensity)
+    ridge_str = fmt_int(round(ridge))
+```
+
+That roofline split comes directly from how many tokens each phase feeds through a linear projection at once. During the prefill phase\index{Prefill phase!compute intensity}, the engine computes key-value representations across all prompt tokens ($\PromptLength$) concurrently. Because all prompt tokens are processed in parallel, the linear projection GEMM operations operate on large sequence dimensions ($\GemmRowDimension= \PromptLength$). For a projection layer with hidden dimension $\HiddenDimension$, arithmetic intensity scales with prompt length:
+$$\PrefillArithmeticIntensity\approx \frac{2 \cdot \PromptLength\cdot \HiddenDimension^2}{2 \cdot \HiddenDimension^2} = \PromptLength\quad \left[\frac{\text{FLOPs}}{\text{byte of weights loaded}}\right]$$
+A `{python} PrefillIntensity.prompt_str`-token prompt therefore performs about `{python} PrefillIntensity.intensity_str` FLOPs per byte of FP16 weights, well past an H100's FP16 ridge of about `{python} PrefillIntensity.ridge_str` FLOPs per byte. Under this weight-traffic-only approximation, increasing $\PromptLength$ beyond the accelerator's ridge point moves the projection's roofline ceiling to the compute limit. With a cached prefix, only the uncached suffix contributes rows to a fresh projection. When few rows share the weight read, memory bandwidth can set the floor even for a request with a long total context. Attention, kernel efficiency, and communication also affect observed prefill time.
+
+::: {.column-margin .margin-pointer}
+↩ The ridge point that separates compute-bound from bandwidth-bound execution is established in @sec-compute-roofline.
+:::
+
+The decode phase, in contrast, \index{Decode phase!memory bandwidth bottleneck}generates one token per sequence at each step, so the GEMM's row dimension is the number of sequences decoding together, not the prompt length. At batch one the intensity is about 1 FLOP per byte of FP16 weights. At the decode batch sizes this chapter considers, from tens of sequences up to the knee near `{python} BatchingEfficiency.bec_llm_knee_str` in napkin math \ref{nbk-inference-batching-efficiency-curve}, the arithmetic intensity $\DecodeArithmeticIntensity\approx \DecodeBatchSize$ stays below the ridge point. This places the weight projections in a memory-bandwidth-bound regime under this approximation. Each decode iteration streams the active weights from HBM and reuses them across the batch, so the cost of each generated token falls as the batch grows until KV-cache capacity stops further admission, which is why batch size is the decode phase's control knob. The approximation omits KV-cache reads, which grow with every sequence's context, so larger batches and longer contexts add bytes to every step and hold decode on the bandwidth slope short of the ridge.
+
+::: {.column-margin}
+![](images/svg/inference_decode_roofline.svg){width="100%" fig-alt="A roofline silhouette: a blue memory-bandwidth-bound slope rising to a dashed ridge, then an orange compute-bound ceiling. A blue dot labeled decode sits low on the slope, well left of the ridge; an orange dot labeled prefill sits on the compute ceiling past the ridge."}
+
+*Long-prompt prefill reaches the compute ceiling; decode stays on the bandwidth slope.*
+:::
+
+The asymmetry also sorts the optimizations by phase. Tiled, IO-aware attention reduces attention's memory traffic mainly during prefill, because only prefill forms the full prompt-by-prompt score matrix that a tiled kernel avoids writing to HBM (@sec-appdx-dam-taxonomy-kernel-levers-tiling). A decode step has a single query row and no quadratic intermediate; it benefits instead from a fused kernel that reads each cached key and value once and computes scores, softmax, and the weighted sum in one pass. KV-cache quantization reduces decode's storage and read traffic while its encoding cost begins when prefill writes the cache. Precision helps both phases through different mechanisms: a weight-activation format raises the compute ceiling that long-prompt prefill reaches, while low-bit weights shrink the bytes that weight-dominated decode streams (@sec-inference-scale-weight-quantization-serving-097b). Each gain depends on format and kernel support, conversion overhead, and the costs the change leaves untouched, and each must preserve output quality.
+
+Because small-batch decode sits well left of the roofline ridge, its Tensor Cores remain largely idle while HBM streams weights on every step. Two serving mechanisms exploit that idle compute headroom directly: speculative decoding spends it within a single request by verifying multiple candidate tokens in one target pass, and chunked prefill spends it across requests by piggybacking prompt chunks onto active decode steps.
+
 ### Speculative decoding {#sec-inference-scale-speculative-decoding-c438}
 
-When a lightly loaded replica serves one or a few interactive streams, batching has no other requests to share each weight read with, so every generated token pays the full latency of streaming the target model's weights from HBM. While KV compression and GQA shrink the state each decode step reads, speculative decoding raises the useful work each step performs within a single request. A small draft model\index{Speculative decoding!draft model} proposes $\SpeculativeDraftLength$ tokens, and the target model verifies\index{Speculative decoding!verification step} all of them in one parallel forward pass [@leviathan2023speculative; @chen2023accelerating]. That pass streams the target's weights once, as a single decode step does, so it processes $\SpeculativeDraftLength$ candidate positions for roughly the weight traffic of one token. This is the reuse that batching buys, drawn from one request's future tokens instead of from other requests, and it moves the decode operating point up the bandwidth slope toward the ridge\index{Speculative decoding!bandwidth optimization}.
+When a lightly loaded replica serves one or a few interactive streams, decode's low arithmetic intensity leaves Tensor Cores idle while every generated token pays the full latency of streaming the target model's weights from HBM. Speculative decoding spends that idle compute headroom within a single request. A small draft model\index{Speculative decoding!draft model} proposes $\SpeculativeDraftLength$ tokens, and the target model verifies\index{Speculative decoding!verification step} all of them in one parallel forward pass [@leviathan2023speculative; @chen2023accelerating]. That pass streams the target's weights once, as a single decode step does, so it processes $\SpeculativeDraftLength$ candidate positions for roughly the weight traffic of one token. This is the reuse that batching buys, drawn from one request's future tokens instead of from other requests, and it moves the decode operating point up the bandwidth slope toward the ridge\index{Speculative decoding!bandwidth optimization}.
 
 On a shared time axis (@fig-speculative-decoding), standard decoding uses four target passes to emit four tokens. In the speculative round, the draft model proposes $\DraftedToken_1$ through $\DraftedToken_4$ sequentially and the target evaluates those positions in one pass; three drafts are accepted, and the first rejected token, $\DraftedToken_4$, is replaced by a corrected sample $\ResampledReplacementToken$. The shorter timeline holds only when drafting, verification, and correction together cost less than the target passes they replace. If too many drafts are rejected, the target streams its weights and keeps little of the work; if the draft model is too expensive, its own sequential passes consume the time that one-pass verification saved.
 
@@ -4809,227 +4782,9 @@ The first concern is memory, because the draft model is not free state; it requi
 
 The second concern is which service-level objective the endpoint must meet. At sufficient acceptance, speculation can reduce TPOT, while draft execution and cache residency reduce admission capacity, so the scheduler should compare SLO-compliant goodput with and without speculation under the intended load\index{Speculative decoding!SLO trade-offs}. TTFT needs separate measurement because draft setup and prefill can add work before the first response token.
 
-The third concern is that both acceptance and load change over time. Batch size shifts the payoff just as acceptance does, because verification is cheap only while decode leaves compute idle, and a larger batch consumes that headroom, causing the same draft configuration to cross from a gain to a loss as concurrency rises. That crossover batch must be measured for each draft-target pair and machine rather than inferred from a batch-one result, accounting for the extra scheduler work of variable accepted lengths. A production scheduler can enable speculation when measured TPOT or goodput improves and disable it when verification cost outweighs accepted progress. Disabling draft execution, however, frees neither the resident draft weights nor the draft KV pages; recovering that capacity requires unloading the weights and ending or migrating the speculative state. Alternatives such as self-speculative decoding\index{Self-speculative decoding}, Medusa\index{Medusa} prediction heads [@cai2024medusa], and lookahead decoding\index{Lookahead decoding} alter this memory and compute budget, and each needs its own quality, acceptance, and resource evaluation.
+The third concern is that both acceptance and load change over time. Batch size shifts the payoff just as acceptance does, because verification is cheap only while decode's arithmetic intensity $\DecodeArithmeticIntensity \approx \DecodeBatchSize$ stays well left of the ridge and leaves compute idle. A larger batch consumes that headroom, causing the same draft configuration to cross from a gain to a loss as concurrency rises. That crossover batch must be measured for each draft-target pair and machine rather than inferred from a batch-one result, accounting for the extra scheduler work of variable accepted lengths. A production scheduler can enable speculation when measured TPOT or goodput improves and disable it when verification cost outweighs accepted progress. Disabling draft execution, however, frees neither the resident draft weights nor the draft KV pages; recovering that capacity requires unloading the weights and ending or migrating the speculative state. Alternatives such as self-speculative decoding\index{Self-speculative decoding}, Medusa\index{Medusa} prediction heads [@cai2024medusa], and lookahead decoding\index{Lookahead decoding} alter this memory and compute budget, and each needs its own quality, acceptance, and resource evaluation.
 
-### Preemption and the victim policy {#sec-inference-scale-vllm-architecture-9b84}
-
-When active sequences grow their contexts until every free KV-cache page is claimed, a sequence that needs another page cannot advance, and a higher-priority arrival that needs one cannot be admitted, without evicting a sequence that is already running. Iteration-level admission removes the batch-barrier form of head-of-line blocking\index{Head-of-line blocking!FCFS scheduling}, because finished sequences leave and waiting ones join at every iteration boundary. Memory pressure can still produce head-of-line blocking under strict first-come, first-served (FCFS) order\index{First-come-first-served scheduling}, because a waiting request too large for the free KV pages holds back smaller requests that would fit. Once the KV pool fills, admitting a waiting request or giving an active one another page means taking capacity from a running sequence.
-
-Preemptive scheduling\index{Preemptive scheduling} allows the system to stop allocating decode iterations to one request so that another can run. Preemption is practical at token boundaries, but it is not free. The scheduler must retain the request's KV pages in HBM, swap them to host memory, or discard them and repeat prefill when the request resumes. A useful victim policy\index{Preemption!victim policy} compares those three costs with the waiting request's remaining deadline rather than preempting at a fixed generation length. Retaining state frees a decode slot but releases no KV pages. When the waiting request needs HBM, the scheduler must reclaim pages by swapping state to host memory or discarding it for later recomputation. Swapping consumes interconnect bandwidth, and recomputation consumes prefill compute. Under heavy load, rejecting low-priority work can cost less than repeatedly moving or rebuilding its state.
-
-### KV-cache budgeting and eviction {#sec-inference-scale-memory-management-best-practices-67e2}
-
-Admitting sequences up to a naive average-length estimate without reserving headroom for context growth forces the replica into constant mid-generation preemptions or out-of-memory crashes. Effective KV-cache management therefore begins with capacity accounting rather than an eviction policy. The serving process first reserves memory for weights, activations, runtime overhead, and safety headroom, then treats the remaining HBM as a managed pool for active sequences:
-
-```
-Available GPU memory = Total - Weights - Activations - Overhead
-KV pool size = 0.9 * Available  # Leave 10% headroom
-
-Max concurrent sequences = KV pool size / (avg_seq_length * KV bytes per token)
-```
-
-That budget estimates how many sequences can coexist, but an average length does not reserve space for future growth. Admission must account for the admitted requests' remaining budgets. A least recently used eviction\index{Cache eviction!least recently used (LRU)} policy can reclaim retained prefix blocks that no active request references. Reclaiming an active sequence's state instead requires a preemption decision, made with the victim policy of @sec-inference-scale-vllm-architecture-9b84. Freeing the most bytes is not necessarily the cheapest recovery, because the largest sequence is also the most expensive to swap or rebuild.
-
-::: {#exmp-inference-kv-cache-memory-hierarchy .callout-example title="KV cache memory hierarchy"}
-
-**Scenario**: A multi-tenant LLM serving system experiences KV-cache HBM exhaustion (`{python} InferenceSetup.h100_mem_gb_str` limit) during peak concurrency.
-
-**Diagnosis**: Pure HBM allocation limits node concurrency to 50 active sequences in this scenario. Implementing a 3-tier memory hierarchy\index{KV cache!hierarchical tiering} (HBM $\to$ CPU DRAM $\to$ Non-Volatile Memory Express (NVMe) SSD) allows swapping inactive sequence pages to CPU DRAM or NVMe. The illustrative swap budgets of 1–5 ms and 10–50 ms, respectively, require validation for the bytes transferred, effective bandwidth, and contention; they are not fixed properties of the storage tiers.
-
-**Systems lesson**: In this scenario, multi-tier paging raises retained sequence capacity from 50 to 500, while the active HBM-resident set remains limited to 50. Suspended sequences must be restored before execution resumes under this policy. The extra retention does not establish a throughput gain; restoration costs must fit the affected requests' deadlines. Streaming active state from another tier would be a different execution policy with transfer costs on the decode path.
-
-:::
-
-### Adapter state and locality {#sec-inference-scale-lora-multi-tenancy}
-
-Deploying a separate copy of a `{python} InferenceSetup.llama70b_fp16_gb_str` base model for each of 10,000 fine-tuned tenants is prohibitive in HBM, yet fetching a tenant's weight delta from host memory on the critical path stalls decoding until the transfer completes. Alongside the KV-cache attention state of concurrent sequences, adapter serving therefore adds a second claim on the replica's memory and bandwidth budget. A low-rank adaptation (LoRA) adapter is a user- or task-specific weight delta that must be available when its request executes. It stores that delta as the product of two thin matrices, so it holds far fewer values than the weight matrix it modifies. LoRA\index{LoRA!multi-tenant serving} modifies a shared base model without copying all of its weights: the serving process keeps the `{python} InferenceSetup.llama70b_fp16_gb_str` base resident once while loading the adapters needed by active requests. Whether adapter storage or transfer becomes limiting depends on the active adapter mix, ranks, and reuse.
-
-::: {#psp-inference-context-switch-machine-learning .callout-perspective title="The context switch of machine learning"}
-
-Adapter locality\index{LoRA!adapter locality} becomes a performance constraint when a scheduled request needs weights that are not resident. Loading those weights from host memory resembles part of an operating-system context switch, because execution must wait for the required state unless transfer overlaps other useful work. An adapter already in HBM need not be transferred from the host on every generation step. Coordinating admission with adapter placement can reduce these stalls, while grouping requests by adapter can improve reuse at the cost of waiting for compatible work. The policy must balance locality against the latency and fairness of less frequent adapters.
-
-:::
-
-#### Multi-LoRA serving and batched adapter execution {#sec-inference-multi-lora-serving}
-
-In multi-tenant environments, thousands of fine-tuned adapters share a single base foundation model. For a linear projection layer with base weights $\WeightMatrix_0 \in \mathbb{R}^{\LayerOutputWidth \times \LayerInputWidth}$, an adapter $\AdapterIndex$ parameterizes the forward transformation using low-rank decomposition matrices $\AdapterDownProjectionMatrix_k \in \mathbb{R}^{\AdapterRank_k \times \LayerInputWidth}$ and $\AdapterUpProjectionMatrix_k \in \mathbb{R}^{\LayerOutputWidth \times \AdapterRank_k}$ with rank $\AdapterRank_k \ll \min(\LayerInputWidth, \LayerOutputWidth)$ (typically $\AdapterRank\in \{8, 16, 64\}$), as formulated in @eq-lora-forward:
-
-$$\LayerOutputVector= \LayerInputVector\WeightMatrix_0^T + \frac{\AdapterScalingFactor_k}{\AdapterRank_k} \LayerInputVector\AdapterDownProjectionMatrix_k^T \AdapterUpProjectionMatrix_k^T$$ {#eq-lora-forward}
-
-where $\LayerInputVector\in \mathbb{R}^{1 \times \LayerInputWidth}$ is a row vector, $\LayerOutputVector\in \mathbb{R}^{1 \times \LayerOutputWidth}$, and $\AdapterScalingFactor_k$ is a fixed scaling factor, the hyperparameter usually written $\Glyph{\alpha}$ in LoRA papers. Here $\Glyph{\alpha}$ denotes startup latency, and $\DraftTokenAcceptanceProbability$ denotes draft acceptance probability. Each adapted projection adds $\AdapterRank_k(\LayerInputWidth + \LayerOutputWidth)$ parameters instead of a full $\LayerInputWidth\LayerOutputWidth$ weight matrix. The resident adapter budget therefore depends on which layers are adapted, their dimensions and ranks, precision, and the number of simultaneously loaded tenants.
-
-::: {.column-margin .margin-pointer}
-↪ How low-rank adapters are trained, and how their rank is chosen under a device's memory and energy budget, is developed in @sec-edge-intelligence-lowrank-techniques-4570.
-:::
-
-Packing requests with different adapters into one batch lets the base projection $\LayerInputMatrix\WeightMatrix_0^T$ execute as one shared dense general matrix multiply (GEMM), but a naive implementation then launches a separate small kernel for each request's adapter $(\AdapterDownProjectionMatrix, \AdapterUpProjectionMatrix)$. Hundreds of such launches per layer make host dispatch and launch latency significant even when each adapter performs little arithmetic, and the small kernels leave GPU streaming multiprocessors (SMs) underused. Sharing a launch across requests requires a way to select a different adapter matrix for each input row.
-
-::: {#dfn-inference-multi-lora-bgmv .callout-definition title="Batched gather-matrix-vector multiplication (BGMV)"}
-
-***Batched gather-matrix-vector multiplication (BGMV)***\index{Batched gather-matrix-vector multiplication!definition}\index{BGMV!definition} is a GPU kernel operation that batches matrix-vector products across distinct adapters, dynamically gathering adapter weights from a memory pool according to a per-token adapter index vector.
-
-1.  **Significance**: It reduces per-request kernel launch overhead in multi-adapter serving, allowing different adapters to share kernel launches. The remaining overhead depends on adapter ranks, batch composition, and memory locality.
-2.  **Distinction**: A single dense GEMM applies one weight matrix across its input rows. BGMV gathers the adapter-specific weight slice for each element, combining distinct matrix-vector products in one kernel operation.
-3.  **Common pitfall**: Batched execution does not itself solve allocation waste. Loading and unloading differently sized adapters can fragment a contiguous allocator. Paged adapter storage addresses that separate problem, provided the execution kernels support its layout.
-
-:::
-
-Punica\index{Punica!multi-tenant LoRA} [@chen2023punica] addresses\index{S-LoRA!multi-tenant LoRA} launch overhead with batched kernels (definition \ref{dfn-inference-multi-lora-bgmv}), and S-LoRA [@lin2023slora] combines such kernels with paged storage for adapter weights.
-
-##### Batched gather-matrix-vector (BGMV) kernels {#sec-inference-bgmv-kernel}
-
-Instead of launching separate kernels for every request, batched or segmented gather-matrix-vector operations\index{BGMV!kernel launch} group different adapters within each projection. Down-projection and up-projection can use separate kernels; Punica distinguishes shrink and expand operators [@chen2023punica]. The scheduler builds a per-request adapter index, and each kernel uses it to gather a request's activation row and its adapter's matrices, apply the rank-$\AdapterRank$ down- and up-projections of @eq-lora-forward, and add the resulting delta to the shared base projection's output. The gain must be measured against the actual adapter mix; irregular access and small ranks can still limit achieved bandwidth.
-
-##### Unified paged adapter memory management {#sec-inference-paged-adapter-memory}
-
-S-LoRA [@lin2023slora] jointly manages adapter weights and KV state in a unified GPU memory pool. Its page holds a vector along the shared hidden dimension, rather than a fixed operating-system-sized byte allocation. Adapter matrices $\AdapterDownProjectionMatrix_k$ and $\AdapterUpProjectionMatrix_k$ occupy noncontiguous pages, allowing adapters of varying ranks ($\AdapterRank\in \{8, 16, 32, 64\}$) to share capacity with growing KV caches. Paging reduces fragmentation; both kinds of state still consume the same finite pool.
-
-The published design keeps adapters in host memory and uses the waiting queue to predict which weights the next batch will need. Prefetching overlaps adapter transfers with current execution when sufficient time and free GPU memory are available. A cache miss whose transfer cannot be hidden still delays the affected request.
-
-Across a tensor-parallel group, S-LoRA aligns each adapter with the base layer's column- or row-parallel split (@sec-distributed-training-systems-systems-tensor-parallelism-d76e) and communicates only the $\AdapterRank_k$-dimensional intermediates rather than full $\LayerOutputWidth$-dimensional activations. The layout avoids replicating adapter weights across GPUs at the price of one extra collective per adapted projection on the small rank-$\AdapterRank_k$ intermediate [@lin2023slora].
-
-KV pages and adapter deltas share HBM with the base weights, so every byte freed in one allocation can admit work in another. When a request claims that memory, and how fast it then uses it, depends on the phase it is in: prefill builds a request's cache in one pass, while decode extends it one token at a time.
-
-```{python}
-#| echo: false
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ SELF-CHECK NUMBERS: MEMORY AND DECODE-TIME MANAGEMENT
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: Self-check questions that close "KV Cache Management".
-# │ Goal: Keep the questions and answers consistent with the chapter.
-# │ Show: The values the questions below print.
-# │ How: Apply each question's premises to the chapter's scenarios.
-# └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import MarkdownStr, check, fmt, fmt_int, fmt_math
-
-class SelfCheckKvCacheManagement:
-    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
-    kv = KVCacheCapacityEstimator
-
-    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
-    single_mb = kv.kv_mb_per_token_display / 2
-    one_layer_mb = kv.kv_mb_per_token_display / kv.n_layers
-    key_elements_as_mb = single_mb / kv.bytes_per_elem
-
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
-    check(kv.bytes_per_elem == BYTES_FP16.to("byte").magnitude, "The cache uses FP16")
-
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
-    layers_str = fmt_int(kv.n_layers)
-    dimension_str = fmt_int(kv.d_head)
-    element_str = fmt_int(kv.bytes_per_elem)
-    token_bytes_str = MarkdownStr(fmt_int(kv.kv_bytes_per_token).replace(",", "{,}"))
-    token_mb_str = fmt(kv.kv_mb_per_token_display, precision=2)
-    single_mb_str = fmt(single_mb, precision=2)
-    one_layer_mb_value_str = fmt(one_layer_mb, precision=3)
-    key_elements_as_mb_value_str = fmt(key_elements_as_mb, precision=2)
-    kv_bytes_per_token_math = fmt_math(
-        rf"2 \times {layers_str} \times {KVCacheCapacityEstimator.heads_str} \times {dimension_str} \times {element_str} = {token_bytes_str}"
-    )
-```
-
-::: {.quiz type="mcq" answer="A"}
-A server reserves contiguous KV memory for each request's maximum output length. What does switching to PagedAttention change?
-
-a. Waste shrinks to each sequence's partial last block
-b. Each cached token stores fewer bytes per layer
-c. Each decode step streams the model weights fewer times
-d. Attention arithmetic for each new token runs faster
-
-::: {.answer}
-Paging allocates fixed-size blocks on demand through a block table, so reserved but unused space falls to the final partial block. Fewer bytes per token comes from KV quantization or GQA; paging leaves per-token cost unchanged.
-
-*Learning Objective*: Explain what paged KV allocation recovers.
-:::
-:::
-
-::: {.quiz type="mcq" answer="D"}
-A GQA model has `{python} SelfCheckKvCacheManagement.layers_str` layers, `{python} KVCacheCapacityEstimator.heads_str` KV heads of dimension `{python} SelfCheckKvCacheManagement.dimension_str`, and an FP16 cache. About how much memory does each cached token occupy?
-
-a. About `{python} SelfCheckKvCacheManagement.one_layer_mb_value_str` MB
-b. About `{python} SelfCheckKvCacheManagement.key_elements_as_mb_value_str` MB
-c. About `{python} SelfCheckKvCacheManagement.single_mb_str` MB
-d. About `{python} SelfCheckKvCacheManagement.token_mb_str` MB
-
-::: {.answer}
-Every layer stores a key vector and a value vector per KV head at `{python} SelfCheckKvCacheManagement.element_str` bytes per element: `{python} SelfCheckKvCacheManagement.kv_bytes_per_token_math` bytes, about `{python} SelfCheckKvCacheManagement.token_mb_str` MB. Omitting the key-value factor halves this to `{python} SelfCheckKvCacheManagement.single_mb_str` MB.
-
-*Learning Objective*: Calculate per-token KV-cache bytes from attention dimensions.
-:::
-:::
-
-::: {.quiz type="short"}
-Speculative decoding cut TPOT on a lightly loaded replica. At high concurrency, the same draft configuration slows decoding. Explain why.
-
-::: {.answer}
-Verification is cheap only while decode leaves compute idle. A large batch already uses that headroom, so verifying drafts costs real time, and draft state shrinks KV admission. Check that you tied the gain to spare compute.
-
-*Learning Objective*: Explain why speculative decoding loses value at large batch.
-:::
-:::
-
-## Prefill and Decode {#sec-inference-scale-prefill-decode}
-
-Admitting a 4,096-token prompt onto a worker that is already streaming replies to thirty users saturates the GPU's Tensor Cores for hundreds of milliseconds and freezes every active token stream until the prompt finishes. A language-model request is two workloads in sequence. Prefill reads the whole prompt in one forward pass and writes its keys and values into the cache sized in @sec-inference-scale-kv-cache-wall, while decode extends that cache one token per step until the response ends. When long-prompt prefill and small-batch decode run the same weights on opposite sides of the roofline ridge, their asymmetry determines which optimization helps which phase, how a replica schedules them when they share a worker, and whether they should share one at all.
-
-### The phase asymmetry {#sec-inference-scale-phase-asymmetry}
-
-```{python}
-#| echo: false
-#| label: inference-prefill-intensity
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ ESTIMATE FP16 PROJECTION INTENSITY
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: Prefill phase asymmetry
-# │ Goal: Estimate FP16 projection intensity.
-# │ Show: prompt, intensity.
-# │ How: Count two operations per weight and prompt token.
-# └─────────────────────────────────────────────────────────────────────────────
-
-from mlsysim import BYTES_FP16, Hardware
-from mlsysim.core.units import byte, flop
-from mlsysim.fmt import check, fmt_int
-
-class PrefillIntensity:
-    """Estimate FP16 projection intensity."""
-
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    prompt = 1_024  # scenario assumption
-    h100 = Hardware.Cloud.H100
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    intensity = 2 * prompt / BYTES_FP16.to("byte").magnitude
-    ridge = (h100.compute.peak_flops / h100.memory.bandwidth).to(flop / byte).magnitude
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(prompt == 1024 and intensity == 1024, "Prose: 1,024 FLOPs per byte for a 1,024-token prompt")
-    check(80 < ridge < intensity / 3, "Prose: long prefill is well past the ridge and batched decode stays below it")
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    prompt_str = fmt_int(prompt)
-    intensity_str = fmt_int(intensity)
-    ridge_str = fmt_int(round(ridge))
-```
-
-That roofline split comes directly from how many tokens each phase feeds through a linear projection at once. During the prefill phase\index{Prefill phase!compute intensity}, the engine computes key-value representations across all prompt tokens ($\PromptLength$) concurrently. Because all prompt tokens are processed in parallel, the linear projection GEMM operations operate on large sequence dimensions ($\GemmRowDimension= \PromptLength$). For a projection layer with hidden dimension $\HiddenDimension$, arithmetic intensity scales with prompt length:
-$$\PrefillArithmeticIntensity\approx \frac{2 \cdot \PromptLength\cdot \HiddenDimension^2}{2 \cdot \HiddenDimension^2} = \PromptLength\quad \left[\frac{\text{FLOPs}}{\text{byte of weights loaded}}\right]$$
-A `{python} PrefillIntensity.prompt_str`-token prompt therefore performs about `{python} PrefillIntensity.intensity_str` FLOPs per byte of FP16 weights, well past an H100's FP16 ridge of about `{python} PrefillIntensity.ridge_str` FLOPs per byte. Under this weight-traffic-only approximation, increasing $\PromptLength$ beyond the accelerator's ridge point moves the projection's roofline ceiling to the compute limit. With a cached prefix, only the uncached suffix contributes rows to a fresh projection. When few rows share the weight read, memory bandwidth can set the floor even for a request with a long total context. Attention, kernel efficiency, and communication also affect observed prefill time.
-
-::: {.column-margin .margin-pointer}
-↩ The ridge point that separates compute-bound from bandwidth-bound execution is established in @sec-compute-roofline.
-:::
-
-The decode phase, in contrast, \index{Decode phase!memory bandwidth bottleneck}generates one token per sequence at each step, so the GEMM's row dimension is the number of sequences decoding together, not the prompt length. At batch one the intensity is about 1 FLOP per byte of FP16 weights. At the decode batch sizes this chapter considers, from tens of sequences up to the knee near `{python} BatchingEfficiency.bec_llm_knee_str` in napkin math \ref{nbk-inference-batching-efficiency-curve}, the arithmetic intensity $\DecodeArithmeticIntensity\approx \DecodeBatchSize$ stays below the ridge point. This places the weight projections in a memory-bandwidth-bound regime under this approximation. Each decode iteration streams the active weights from HBM and reuses them across the batch, so the cost of each generated token falls as the batch grows until KV-cache capacity stops further admission, which is why batch size is the decode phase's control knob. The approximation omits KV-cache reads, which grow with every sequence's context, so larger batches and longer contexts add bytes to every step and hold decode on the bandwidth slope short of the ridge.
-
-::: {.column-margin}
-![](images/svg/inference_decode_roofline.svg){width="100%" fig-alt="A roofline silhouette: a blue memory-bandwidth-bound slope rising to a dashed ridge, then an orange compute-bound ceiling. A blue dot labeled decode sits low on the slope, well left of the ridge; an orange dot labeled prefill sits on the compute ceiling past the ridge."}
-
-*Long-prompt prefill reaches the compute ceiling; decode stays on the bandwidth slope.*
-:::
-
-The asymmetry also sorts the optimizations by phase. Tiled, IO-aware attention reduces attention's memory traffic mainly during prefill, because only prefill forms the full prompt-by-prompt score matrix that a tiled kernel avoids writing to HBM (@sec-appdx-dam-taxonomy-kernel-levers-tiling). A decode step has a single query row and no quadratic intermediate; it benefits instead from a fused kernel that reads each cached key and value once and computes scores, softmax, and the weighted sum in one pass. Speculative decoding (@sec-inference-scale-speculative-decoding-c438) targets decode alone, and KV-cache quantization reduces decode's storage and read traffic while its encoding cost begins when prefill writes the cache. Precision helps both phases through different mechanisms. A weight-activation format raises the compute ceiling that long-prompt prefill reaches, while low-bit weights shrink the bytes that weight-dominated decode streams (@sec-inference-scale-weight-quantization-serving-097b). Each gain depends on format and kernel support, conversion overhead, and the costs the change leaves untouched, and each must preserve output quality.
-
-These are properties of each phase in isolation. Once continuous batching admits new prompts onto a worker that is decoding other streams, the asymmetry becomes a scheduling conflict between them, and a replica has two ways to resolve it: interleave the phases on one worker, or give each phase its own pool.
+Speculative decoding accelerates decode in isolation while compute stays idle. Once continuous batching admits new prompts onto a worker that is decoding other streams, the phase asymmetry becomes a scheduling conflict between them, and a replica has two ways to resolve it: interleave the phases on one worker, or give each phase its own pool.
 
 ### Chunked prefill and prompt-decode interleaving {#sec-inference-chunked-prefill}
 
@@ -5461,7 +5216,90 @@ where $\MessageStartupLatency$ includes transfer setup and queueing for the oper
 
 @Eq-prefill-decode-handoff therefore makes placement part of the service contract. The prefill pool must sustain the admitted prompt-token rate, the decode pool must sustain the admitted output-token rate, and both pools need headroom for the request-length distribution. Disaggregation justifies its KV-cache transfer cost only when eliminating phase interference and balancing the two pools raises SLO goodput. Otherwise, colocated chunked prefill avoids the additional handoff and pool coordination.
 
-Whether the phases share a worker or split into pools, the base weights remain the largest fixed claim on each device's memory and, for decode while KV-cache reads stay smaller than weight reads, the largest share of the bytes streamed per step. Weight quantization addresses that part of the budget, with numerical quality and execution cost determining how much of the storage saving becomes useful serving capacity.
+Both chunked prefill and disaggregation take each request's decode length as an external workload property. Reasoning-heavy inference instead makes that decode work an explicit quality-cost decision, spending extra generated tokens or parallel candidate branches when the expected quality gain justifies their latency and KV-residency costs.
+
+### Test-time compute and the per-request budget {#sec-inference-logic-wall}
+
+```{python}
+#| echo: false
+#| label: logic-scaling-calc
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ LOGIC SCALING
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Notebook nbk-inference-napkin-math-scaling-reasoning-depth in
+# │          @sec-inference-logic-wall.
+# │ Goal:    The latency cost of test-time reasoning.
+# │ Show:    The reasoning-token count, the per-token decode time, and the total
+# │          reasoning latency.
+# │ How:     Read the ReasoningTokenLatency scenario: reasoning time = tokens x
+# │          per-token time; the plot() helper draws the comparison bars.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt, fmt_int, fmt_time
+
+class LogicScaling:
+    """The latency cost of test-time reasoning."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    scenario = Scenarios.ReasoningTokenLatency
+    t_std = scenario.per_token_time  # pedagogical standard 1-token decode
+    reasoning_steps = scenario.reasoning_tokens  # tokens of 'thought' before the answer
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    t_reasoning = scenario.reasoning_time
+    latency_expansion = scenario.expansion
+    t_total = t_reasoning + t_std
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(latency_expansion == 128, "inference_logic_wall_ladder.svg draws a 128-fold latency increase")
+    check(t_reasoning == reasoning_steps * t_std, "Reasoning time must exclude the answer token.")
+    check(round(t_std.to("ms").magnitude) == 100, "inference_logic_wall_ladder.svg draws 100 ms direct answer")
+    check(round(t_reasoning.to("s").magnitude, 1) == 12.8, "inference_logic_wall_ladder.svg draws 12.8 seconds reasoning")
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    direct_word_str = fmt_time(t_std, ms, precision=0, style="word")
+    expansion_str = fmt_int(latency_expansion)
+    steps_str = fmt_int(reasoning_steps, commas=False)
+    t_std_ms_str = fmt_time(t_std, ms, precision=0, commas=False)
+    time_s_str = fmt_time(t_reasoning, second, precision=1, commas=False, style='word')
+    total_s_str = fmt_time(t_total, second, precision=1, commas=False, style='word')
+
+    @classmethod
+    def plot(cls):
+        """Visualizes the latency expansion from a per-request reasoning budget."""
+        from binder.tools.figures import style as book_style
+
+        return book_style.bar_compare(
+            labels=["Fast (Pattern)", "Slow (Reasoning)"],
+            values=[cls.t_std.to(second).magnitude, cls.t_reasoning.to(second).magnitude],
+            title="Inference Scaling: Reasoning Depth",
+            ylabel="Latency (Seconds)",
+        )
+```
+
+::: {.column-margin}
+![](images/svg/inference_logic_wall_ladder.svg){width="100%" fig-alt="A two-rung latency ladder on a log scale in slate gray. The reasoning phase alone takes `{python} LogicScaling.time_s_str`. A direct one-token answer takes `{python} LogicScaling.direct_word_str`. A bracket labels the ratio between the two durations as `{python} LogicScaling.expansion_str` times."}
+
+*Serial reasoning adds its full decode time before the first answer token.*
+:::
+
+Letting a model emit hundreds of serial chain-of-thought (CoT) tokens or sample dozens of candidate solutions per query can turn a 100 ms interactive reply into a multi-second job that pins KV-cache memory and drains replica capacity. Test-time scaling buys answer quality by spending more compute on each query at inference time, which moves the scaling curve out of the training cluster and into the request path. Every increment of quality bought this way is paid on every request for the lifetime of the deployment, the recurring cost that serving cost dominance (principle \ref{pri-serving-cost-dominance}) already prices. Whether extra generated tokens, internal CoT steps, or search branches actually improve quality on a given task is an empirical question. A serving budget should therefore rest on measured quality gains for the workload.
+
+From a serving-systems perspective, the relevant shift is the work issued per request. Additional reasoning consumes accelerator time and extends both decode latency and KV-cache residency across the prefill-decode pipeline. Increasing test-time work\index{Test-time compute} does not necessarily change the bottleneck of each decode step. It instead requires a **per-request compute budget**\index{Per-request compute budget!definition}, a limit on the generated tokens, candidate solutions, or search steps a request may consume, stated in both latency and capacity. The budget binds when serial reasoning tokens exhaust a request's latency target, or its share of fleet capacity, before additional reasoning stops improving the answer. A harder task may justify more work, but additional work does not guarantee a correct answer, and the most effective way to spend test-time compute depends on the difficulty of the prompt [@snell2024scaling]. Continuous batching and phase scheduling handle request variation the system observes; test-time compute allocation decides how much decode work each request is allowed to issue.
+
+::: {.column-margin .margin-pointer}
+↩ Test-time scaling, the lifecycle regime that spends compute per request rather than per training run, is established alongside the empirical scaling laws in @sec-vol2-intro-resourceconstrained-scaling-regimes-062d.
+:::
+
+::: {#nbk-inference-napkin-math-scaling-reasoning-depth .callout-notebook title="Scaling reasoning depth"}
+
+**Problem**: How much decode time does a model add when it generates `{python} LogicScaling.steps_str` internal reasoning tokens before a one-token answer?
+
+1. **Direct answer**: One token takes `{python} LogicScaling.t_std_ms_str`.
+2. **Added reasoning time**: `{python} LogicScaling.steps_str` $\times$ `{python} LogicScaling.t_std_ms_str` = `{python} LogicScaling.time_s_str`.
+3. **Total decode time**: Including the answer token brings the total to `{python} LogicScaling.total_s_str`.
+
+**Systems insight**: The per-token time is a round figure chosen for easy arithmetic, more than ten times the bandwidth floor for a batch-one decode step of the reference 70B replica in @sec-performance-engineering-roofline. At a constant time per token, reasoning alone takes `{python} LogicScaling.steps_str` times as long as the one-token answer. A faster replica shortens both times in proportion. For a longer answer, the same reasoning budget adds a smaller fraction of the direct decode time. A search step that evaluates several candidates in parallel adds compute and KV residency without adding the same serial latency, which is why reasoning budgets must be stated in both time and capacity. At fleet scale, compute allocation weighs the measured quality gain against both the request deadline and the capacity the additional work consumes.
+
+:::
+
+Whether a request runs a short reply or a long reasoning trace across shared or disaggregated pools, the base weights remain the largest fixed claim on each device's memory and, for decode while KV-cache reads stay smaller than weight reads, the largest share of the bytes streamed per step. Weight quantization addresses that part of the budget, with numerical quality and execution cost determining how much of the storage saving becomes useful serving capacity.
 
 ```{python}
 #| echo: false
@@ -5526,6 +5364,16 @@ A team splits prefill and decode into separate pools. Each `{python} SelfCheckPr
 A KV handoff: startup latency plus `{python} SelfCheckPrefillDecode.handoff_transfer_time_math` s, about `{python} SelfCheckPrefillDecode.transfer_str` ms of transfer, charged to TTFT when the first token waits for it. The split pays only if removing interference raises SLO goodput. Check that you priced moving the KV state, not only the extra pool.
 
 *Learning Objective*: Estimate the KV handoff cost that disaggregation must repay.
+:::
+:::
+
+::: {.quiz type="short"}
+Speculative decoding cut TPOT on a lightly loaded replica. At high concurrency, the same draft configuration slows decoding. Explain why.
+
+::: {.answer}
+Verification is cheap only while decode leaves compute idle. A large batch already uses that headroom, so verifying drafts costs real time, and draft state shrinks KV admission. Check that you tied the gain to spare compute.
+
+*Learning Objective*: Explain why speculative decoding loses value at large batch.
 :::
 :::
 
@@ -5804,21 +5652,20 @@ Weight quantization reduces the weight allocation, while PagedAttention reduces 
 # │ Context: "Quantization + PagedAttention" prose in §Framework integration.
 # │
 # │ Goal: Compute A100 KV headroom after 4-bit weight quantization and estimate
-# │       the number of 1K-token MHA-baseline sequences it can hold.
-# │ Show: 80 GB A100, 35 GB weights, 45 GB KV headroom, ~2.6 GB per 1K sequence.
-# │ How: 70B * 0.5 bytes for INT4 weights; KV from KVCacheCalc normalized to 1K.
+# │       the number of 1K-token reference GQA sequences it can hold.
+# │ Show: 80 GB A100, 35 GB weights, 45 GB KV headroom, ~0.33 GB per 1K GQA
+# │       sequence, ~137 concurrent 1K-token sequences.
+# │ How: 70B * 0.5 bytes for INT4 weights; KV from Llama2_70B GQA (8 KV heads).
 # │
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import check, fmt, fmt_int, fmt_memory, fmt_memory_capacity, fmt_qty_int
+from mlsysim.fmt import check, fmt_int, fmt_memory, fmt_memory_capacity
 
 class QuantizedServingCapacity:
     """Estimate single-A100 batch capacity after 4-bit weight quantization."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    # nameplate magnitude in decimal GB: the prose subtracts a decimal
-    # 35 GB weight from this budget, so both must share a unit space
     a100_mem = Hardware.Cloud.A100.memory.capacity.to(GiB).magnitude * GB
-    a100_kv_budget = a100_mem  # scenario capacity budget
+    a100_kv_budget = a100_mem  # decimal nameplate capacity budget
     llama70b = Models.Language.Llama2_70B
     gpt3 = Models.Language.GPT3  # 175B dense reference model
     h100_mem = Hardware.Cloud.H100.memory.capacity
@@ -5827,18 +5674,13 @@ class QuantizedServingCapacity:
     weight_int4 = llama70b.size_in_bytes(BYTES_INT4)
     gpt3_int4 = gpt3.size_in_bytes(BYTES_INT4)
     kv_headroom = a100_kv_budget - weight_int4
-    kv_layers = llama70b.layers
-    kv_heads = llama70b.heads  # MHA baseline, as in KVCacheCalc
-    kv_head_dim = llama70b.hidden_dim // llama70b.heads
-    kv_seq_len = int(ReferenceStats.ServingProfiles.PrecisionDividendContextLengthTokens)
-    kv_fp16 = calc_kv_cache_size(kv_layers, kv_heads, kv_head_dim, kv_seq_len, 1, BYTES_FP16)
-    kv_per_1k_sequence = kv_fp16 / (kv_seq_len / THOUSAND)
+    kv_per_1k_sequence = llama70b.get_kv_cache_size(THOUSAND, 1)
     max_1k_sequences = int((kv_headroom / kv_per_1k_sequence).to("").magnitude)
     gpt3_billions = gpt3.parameters.to("param").magnitude / 1e9
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs((weight_int4 - 35 * GB).to(GB).magnitude) < 1e-9, "70B INT4 weights should be 35 GB")
-    check(max_1k_sequences > 10, "Quantized model should leave room for multiple 1K sequences")
+    check(max_1k_sequences == 137, f"Expected 137 GQA 1K-token sequences, got {max_1k_sequences}")
     check(gpt3_int4 > h100_mem, "175B INT4 weights must exceed one H100 before KV cache")
     check(gpt3_billions == 175, "Prose: 175 billion parameters")
 
@@ -5846,13 +5688,137 @@ class QuantizedServingCapacity:
     a100_mem_gb_str = fmt_memory_capacity(a100_mem, unit=GB, precision=0, commas=False)
     weight_int4_gb_str = fmt_memory(weight_int4, unit=GB, precision=0, commas=False)
     kv_headroom_gb_str = fmt_memory(kv_headroom, unit=GB, precision=0, commas=False)
-    kv_per_1k_sequence_gb_str = fmt_memory(kv_per_1k_sequence, unit=GB, precision=1, commas=False)
+    kv_per_1k_sequence_gb_str = fmt_memory(kv_per_1k_sequence, unit=GB, precision=2, commas=False)
     max_1k_sequences_str = fmt_int(max_1k_sequences, commas=False)
     gpt3_int4_gb_str = fmt_memory(gpt3_int4, unit=GB, precision=1, commas=False)
     gpt3_billions_str = fmt_int(gpt3_billions)
 ```
 
-This comparison uses a conservative decimal HBM budget matching the A100 nameplate label, rather than the physical binary byte capacity used by the node estimator. A 70B model with 4-bit weights requires approximately `{python} QuantizedServingCapacity.weight_int4_gb_str`, leaving `{python} QuantizedServingCapacity.kv_headroom_gb_str` on an `{python} QuantizedServingCapacity.a100_mem_gb_str` A100 for KV cache. With FP16 KV cache at about `{python} QuantizedServingCapacity.kv_per_1k_sequence_gb_str` per 1K-token sequence for the MHA baseline, this supports about `{python} QuantizedServingCapacity.max_1k_sequences_str` concurrent 1K-token sequences before other runtime overheads. With FP16 weights, the same 70B model would not fit on one A100 at all, so weight-only quantization changes both feasibility and batch capacity.
+A 70B model with 4-bit weights requires approximately `{python} QuantizedServingCapacity.weight_int4_gb_str`, leaving `{python} QuantizedServingCapacity.kv_headroom_gb_str` on an `{python} QuantizedServingCapacity.a100_mem_gb_str` A100 for KV cache. Under the reference eight-KV-head GQA layout, FP16 KV state occupies about `{python} QuantizedServingCapacity.kv_per_1k_sequence_gb_str` per 1K-token sequence, supporting up to `{python} QuantizedServingCapacity.max_1k_sequences_str` concurrent 1K-token sequences before other runtime overheads. With FP16 weights, the same 70B model would not fit on one A100 at all, so weight-only quantization changes both feasibility and batch capacity.
+
+Pairing 4-bit weights with an 8-bit KV cache compounds that admission headroom across a multi-GPU replica (napkin math \ref{nbk-inference-precision-dividend}).
+
+```{python}
+#| echo: false
+#| label: precision-dividend
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ PRECISION DIVIDEND
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Notebook nbk-inference-precision-dividend in
+# │          @sec-inference-scale-framework-integration-945c.
+# │ Goal:    Show how lower-precision weights and KV cache multiply the batch
+# │          one eight-GPU reference replica can hold, leading with GQA and
+# │          contrasting with the 64-head MHA layout from @sec-inference-scale-gqa.
+# │ Show:    HBM budget, FP16 and INT4 weights per GPU, the KV budget left at
+# │          each precision, per-request KV sizes, maximum batches for GQA and
+# │          MHA, and the 2.4x dividend multiple.
+# │ How:     Read Scenarios.Llama2_70BPrecisionDividendGqaTp8 and
+# │          Scenarios.Llama2_70BPrecisionDividendMhaTp8.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt_int, fmt_memory, fmt_count, fmt_memory_capacity, fmt_multiple, fmt_word
+
+class PrecisionDividend:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    gqa = Scenarios.Llama2_70BPrecisionDividendGqaTp8
+    mha = Scenarios.Llama2_70BPrecisionDividendMhaTp8
+    tensor_parallel_degree = gqa.tp_size
+    h100_mem = gqa.hbm_per_accelerator
+    _model = gqa.workload
+    fp16_weight_total = _model.size_in_bytes(gqa.weight_bytes)
+    kv_seq_len = gqa.context_tokens
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    gqa_result = gqa.result
+    mha_result = mha.result
+    fp16_weight_per_gpu = gqa_result.weights_per_device
+    avail_kv_fp16 = gqa_result.kv_budget_per_device
+    int4_weight_per_gpu = gqa_result.weights_per_device_low
+    avail_kv_int4 = gqa_result.kv_budget_per_device_low
+    gqa_kv_heads = gqa.kv_heads
+    gqa_kv_fp16 = gqa_result.kv_per_request
+    gqa_kv_fp16_per_gpu = gqa_result.kv_per_request_per_device
+    gqa_kv_int8_total = gqa_result.kv_per_request_low
+    gqa_kv_int8_per_gpu = gqa_result.kv_per_request_per_device_low
+    gqa_max_batch_fp16 = gqa_result.max_batch
+    gqa_max_batch_int8 = gqa_result.max_batch_low
+    kv_fp16 = mha_result.kv_per_request
+    max_batch_fp16 = mha_result.max_batch
+    max_batch_int8 = mha_result.max_batch_low
+    mha_dividend = mha_result.dividend
+    gqa_dividend = gqa_result.dividend
+    batch_ratio = gqa_max_batch_fp16 / max_batch_fp16
+    unfloored_batch_ratio = (kv_fp16 / gqa_kv_fp16).to("").magnitude
+    per_device = KVCacheCalc.gqa_kv_heads / tensor_parallel_degree
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(abs(unfloored_batch_ratio - KVCacheCalc.head_ratio) < 1e-9, "The batch gain equals the KV-head reduction before flooring")
+    check(abs((avail_kv_fp16 - 62.5 * GB).to(GB).magnitude) < 1e-9, f"Expected 62.5 GB, got {avail_kv_fp16.to(GB).magnitude:.1f} GB")
+    check(abs((int4_weight_per_gpu - 4.375 * GB).to(GB).magnitude) < 0.01, f"Expected 4.375 GB, got {int4_weight_per_gpu.to(GB).magnitude:.3f} GB")
+    check(kv_fp16 == KVCacheCalc.kv_fp16, "Per-request FP16 MHA KV must match KVCacheCalc")
+    check(gqa_max_batch_int8 > gqa_max_batch_fp16, "INT4 weights plus INT8 KV should increase max batch")
+    check(
+        gqa_kv_heads == 8 and abs(gqa_kv_fp16.to(GB).magnitude - 1.34) < 0.05,
+        "Reference replica caches ~1.34 GB per 4K-token request with eight KV heads",
+    )
+    check(
+        gqa_max_batch_fp16 * gqa_kv_fp16_per_gpu <= avail_kv_fp16 < (gqa_max_batch_fp16 + 1) * gqa_kv_fp16_per_gpu,
+        "The FP16 budget must fit the reported GQA batch but no additional request.",
+    )
+    check(
+        gqa_max_batch_int8 * gqa_kv_int8_per_gpu <= avail_kv_int4 < (gqa_max_batch_int8 + 1) * gqa_kv_int8_per_gpu,
+        "The INT4 weight budget must leave room for exactly the reported INT8 GQA batch.",
+    )
+    check(abs(gqa_dividend / mha_dividend - 1) < 0.02, "Whole-request rounding should keep the dividends within two percent of each other")
+    check(7.5 < batch_ratio < 8.5 and 7.5 < gqa_max_batch_int8 / max_batch_int8 < 8.5, "Prose: roughly an eighth at either precision")
+    check(per_device == 1 and tensor_parallel_degree == 8, "Prose: one KV head on each of eight devices")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    h100_mem_gb_str = fmt_memory_capacity(h100_mem, unit=GB, precision=0, commas=False)
+    fp16_weight_per_gpu_gb_str = fmt_memory(fp16_weight_per_gpu, unit=GB, precision=1, commas=False)
+    avail_kv_fp16_gb_str = fmt_memory(avail_kv_fp16, unit=GB, precision=1, commas=False)
+    int4_weight_per_gpu_gb_str = fmt_memory(int4_weight_per_gpu, unit=GB, precision=3, commas=False)
+    avail_kv_int4_gb_str = fmt_memory(avail_kv_int4, unit=GB, precision=3, commas=False)
+    fp16_weight_total_gb_str = fmt_memory(fp16_weight_total, unit=GB, precision=0, commas=False)
+    tensor_parallel_degree_str = fmt_count(tensor_parallel_degree, precision=0, commas=False)
+    gqa_kv_fp16_gb_str = fmt_memory(gqa_kv_fp16, unit=GB, precision=2, commas=False)
+    gqa_kv_fp16_per_gpu_mb_str = fmt_memory(gqa_kv_fp16_per_gpu, unit=MB, precision=2, commas=False)
+    gqa_kv_int8_total_mb_str = fmt_memory(gqa_kv_int8_total, unit=MB, precision=1, commas=False)
+    gqa_kv_int8_per_gpu_mb_str = fmt_memory(gqa_kv_int8_per_gpu, unit=MB, precision=2, commas=False)
+    gqa_max_batch_fp16_str = fmt_int(gqa_max_batch_fp16, commas=False)
+    gqa_max_batch_int8_str = fmt_int(gqa_max_batch_int8, commas=False)
+    max_batch_fp16_str = fmt_int(max_batch_fp16, commas=False)
+    max_batch_int8_str = fmt_int(max_batch_int8, commas=False)
+    dividend_mult_str = fmt_multiple(gqa_dividend, precision=1, commas=False)
+    batch_fraction_word_str = fmt_word(unfloored_batch_ratio, ordinal=True)
+    per_device_word_str = fmt_word(per_device)
+    degree_word_str = fmt_word(tensor_parallel_degree)
+```
+
+::: {#nbk-inference-precision-dividend .callout-notebook title="The precision dividend"}
+
+The precision dividend is the gain in maximum admitted batch when lower precision frees memory for KV cache. In an `{python} PrecisionDividend.degree_word_str`-way tensor-parallel group, each GPU stores one `{python} PrecisionDividend.batch_fraction_word_str` of the model weights and owns its assigned subset of attention heads—leaving `{python} PrecisionDividend.per_device_word_str` KV head per GPU for the reference `{python} KVCacheCalc.gqa_heads_word_str`-head GQA layout (@sec-inference-scale-tensor-parallelism-b29f).
+
+**Problem**: A team serves the reference 70B GQA model (`{python} KVCacheCalc.gqa_heads_word_str` KV heads, `{python} KVCacheCalc.context_str`-token context) on `{python} PrecisionDividend.tensor_parallel_degree_str`$\times$ H100 GPUs (`{python} PrecisionDividend.h100_mem_gb_str` each). Weights in FP16 consume `{python} PrecisionDividend.fp16_weight_total_gb_str` (`{python} PrecisionDividend.fp16_weight_per_gpu_gb_str`/GPU), and FP16 KV cache consumes `{python} PrecisionDividend.gqa_kv_fp16_gb_str` per request. How does quantizing weights to INT4 and KV cache to INT8 change the maximum batch size?
+
+**Before optimization** (all FP16):
+
+- Weights: `{python} PrecisionDividend.fp16_weight_per_gpu_gb_str`/GPU
+- Available for KV cache: `{python} PrecisionDividend.h100_mem_gb_str` $-$ `{python} PrecisionDividend.fp16_weight_per_gpu_gb_str` = `{python} PrecisionDividend.avail_kv_fp16_gb_str`/GPU
+- KV cache per request: `{python} PrecisionDividend.gqa_kv_fp16_gb_str` $\div$ `{python} PrecisionDividend.tensor_parallel_degree_str` $\approx$ `{python} PrecisionDividend.gqa_kv_fp16_per_gpu_mb_str`/GPU
+- Maximum batch size: $\lfloor$ `{python} PrecisionDividend.avail_kv_fp16_gb_str` divided by `{python} PrecisionDividend.gqa_kv_fp16_per_gpu_mb_str` $\rfloor$ = `{python} PrecisionDividend.gqa_max_batch_fp16_str` requests
+
+**After optimization** (INT4 weights, INT8 KV cache):
+
+- Weights: `{python} PrecisionDividend.fp16_weight_per_gpu_gb_str` $\times (4/16) =$ `{python} PrecisionDividend.int4_weight_per_gpu_gb_str`/GPU (INT4)
+- Available for KV cache: `{python} PrecisionDividend.h100_mem_gb_str` $-$ `{python} PrecisionDividend.int4_weight_per_gpu_gb_str` = `{python} PrecisionDividend.avail_kv_int4_gb_str`/GPU
+- KV cache per request (INT8): `{python} PrecisionDividend.gqa_kv_int8_total_mb_str` $\div$ `{python} PrecisionDividend.tensor_parallel_degree_str` $\approx$ `{python} PrecisionDividend.gqa_kv_int8_per_gpu_mb_str`/GPU
+- Maximum batch size: $\lfloor$ `{python} PrecisionDividend.avail_kv_int4_gb_str` divided by `{python} PrecisionDividend.gqa_kv_int8_per_gpu_mb_str` $\rfloor$ = `{python} PrecisionDividend.gqa_max_batch_int8_str` requests, a dividend of `{python} PrecisionDividend.dividend_mult_str`
+
+**Contrast with 64-head MHA** (the @sec-inference-scale-gqa baseline, `{python} KVCacheCalc.head_ratio_word_str` times larger KV state): under the same per-GPU budgets, the maximum batch rises from `{python} PrecisionDividend.max_batch_fp16_str` to `{python} PrecisionDividend.max_batch_int8_str` requests, roughly an `{python} PrecisionDividend.batch_fraction_word_str` as many requests at either precision with the same `{python} PrecisionDividend.dividend_mult_str` multiplicative dividend.
+
+**Systems insight**: Before rounding down to whole requests, both attention layouts yield the same multiplicative dividend, because precision changes free memory and per-request cache by the same factors whatever the head count. In both layouts, compressing the KV cache does more for admission than compressing the weights, since halving per-request state doubles the count while INT4 weights free only the weight share of each GPU. At serving scale the recovered headroom is an admission budget, not yet throughput. The scheduler converts it into completed requests only while the larger batch still meets TPOT, and the counts here omit runtime allocations and headroom, so they are optimistic upper bounds on what admission control should allow.
+
+:::
 
 ### Selecting a quantization format {#sec-inference-scale-quantization-selection-guidelines-24fb}
 
@@ -5869,13 +5835,16 @@ These precision choices affect cost per million useful tokens. The A100 residenc
 # │ Context: @tbl-quantization-serving-cost cost-per-1M-tokens table below.
 # │
 # │ Goal:    Show that 4-bit quantization cuts serving cost in proportion to the
-# │          GPU count it removes, not from per-GPU throughput gains.
+# │          GPU count it removes, and expose the 4x loss in FP16 prefill
+# │          compute and KV-cache headroom when dropping from 8x to 2x A100.
 # │ Show:    Cost per 1M tokens for FP16 (8 GPUs), AWQ 4-bit (4 GPUs), AWQ 4-bit
-# │          (2 GPUs), scaled linearly from the FP16 baseline.
-# │ How:     cost = baseline_cost × (gpu_count / baseline_gpus).
+# │          (2 GPUs), plus matched weight-streaming floor (8.6 ms) vs 4x drop
+# │          in KV-cache headroom (500 GB -> 125 GB) and FP16 prefill compute.
+# │ How:     cost = baseline_cost × (gpu_count / baseline_gpus); resource
+# │          bounds from Models.Language.Llama2_70B and Hardware.Cloud.A100.
 # │
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import check, fmt_usd, fmt_multiple_range
+from mlsysim.fmt import check, fmt_bandwidth, fmt_memory, fmt_multiple, fmt_multiple_range, fmt_time, fmt_usd
 
 class QuantizationServingCost:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -5883,23 +5852,44 @@ class QuantizationServingCost:
     baseline_gpus = 8  # FP16 on 8x A100
     gpus_awq_4 = 4  # AWQ 4-bit on 4x A100
     gpus_awq_2 = 2  # AWQ 4-bit on 2x A100
+    _model = Models.Language.Llama2_70B
+    _a100_bw = Hardware.Cloud.A100.memory.bandwidth
+    _a100_mem = Hardware.Cloud.A100.memory.capacity.to(GiB).magnitude * GB  # decimal nameplate
+
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     cost_fp16_8 = baseline_cost
     cost_awq_4 = baseline_cost * gpus_awq_4 / baseline_gpus
     cost_awq_2 = baseline_cost * gpus_awq_2 / baseline_gpus
     low_ratio = baseline_gpus / gpus_awq_4
     high_ratio = baseline_gpus / gpus_awq_2
+    w_fp16 = _model.size_in_bytes(BYTES_FP16)
+    w_int4 = _model.size_in_bytes(BYTES_INT4)
+    bw_8 = baseline_gpus * _a100_bw
+    bw_2 = gpus_awq_2 * _a100_bw
+    floor_8 = (w_fp16 / bw_8).to(millisecond)
+    floor_2 = (w_int4 / bw_2).to(millisecond)
+    kv_headroom_8 = baseline_gpus * _a100_mem - w_fp16
+    kv_headroom_2 = gpus_awq_2 * _a100_mem - w_int4
+    resource_cut = (kv_headroom_8 / kv_headroom_2).to("").magnitude
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(cost_awq_4 - 1.20) < 1e-9, "AWQ 4-bit (4 GPU) cost should be \\$1.20")
     check(abs(cost_awq_2 - 0.60) < 1e-9, "AWQ 4-bit (2 GPU) cost should be \\$0.60")
     check(low_ratio == 2 and high_ratio == 4, "Prose: twofold to fourfold cost reduction")
+    check(abs((floor_8 - floor_2).to(millisecond).magnitude) < 1e-9, "8x FP16 and 2x W4A16 share the exact same weight-streaming floor")
+    check(abs(resource_cut - 4.0) < 1e-9, "Dropping from 8x FP16 to 2x W4A16 cuts KV headroom and FP16 prefill compute 4x")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     cost_fp16_8_usd_str = fmt_usd(cost_fp16_8, precision=2, commas=False)
     cost_awq_4_usd_str = fmt_usd(cost_awq_4, precision=2, commas=False)
     cost_awq_2_usd_str = fmt_usd(cost_awq_2, precision=2, commas=False)
     cost_mult_str = fmt_multiple_range(low_ratio, high_ratio, precision=0)
+    bw_8_tb_per_s_str = fmt_bandwidth(bw_8, unit=TB / second, precision=1, commas=False)
+    bw_2_tb_per_s_str = fmt_bandwidth(bw_2, unit=TB / second, precision=2, commas=False)
+    weight_floor_ms_str = fmt_time(floor_8, millisecond, precision=1, commas=False)
+    kv_headroom_8_gb_str = fmt_memory(kv_headroom_8, unit=GB, precision=0, commas=False)
+    kv_headroom_2_gb_str = fmt_memory(kv_headroom_2, unit=GB, precision=0, commas=False)
+    resource_cut_mult_str = fmt_multiple(resource_cut, precision=0, commas=False)
 ```
 
 | **Configuration**               |           **Cost per 1M tokens (estimated)**           |
@@ -5910,7 +5900,7 @@ class QuantizationServingCost:
 
 : **Quantization Impact on Serving Cost**: Estimated cost per million tokens at three configurations, where the FP16 figure is an assumed baseline and the other two scale from it with GPU count. At equal unit prices and unchanged useful token throughput, halving the GPU count halves the cost; halving it again brings the per-million-token cost to one quarter of the FP16 baseline. The savings follow from the assumption that each smaller replica sustains the same total token rate, so each remaining GPU must deliver proportionally more tokens per second. {#tbl-quantization-serving-cost tbl-colwidths="[58,42]"}
 
-The illustrated `{python} QuantizationServingCost.cost_mult_str` cost reduction follows from the assumed device-count reduction at unchanged useful throughput. If the smaller replica completes fewer qualifying tokens per second, cost per token falls by less and can increase. A deployment comparison must therefore combine billed replica cost with measured SLO-compliant output under the same quality contract.
+The illustrated `{python} QuantizationServingCost.cost_mult_str` cost reduction follows from the assumed device-count reduction at unchanged useful throughput, which holds only within a narrow operating regime. Dropping from 8$\times$ A100 FP16 to 2$\times$ A100 AWQ 4-bit (W4A16) shrinks weights fourfold on four times fewer GPUs, preserving the weight-streaming floor (`{python} InferenceSetup.llama70b_fp16_gb_str` / `{python} QuantizationServingCost.bw_8_tb_per_s_str` = `{python} InferenceSetup.llama70b_int4_gb_str` / `{python} QuantizationServingCost.bw_2_tb_per_s_str` = `{python} QuantizationServingCost.weight_floor_ms_str`), so equal throughput is plausible only in low-batch, weight-bandwidth-bound decode. Because W4A16 still executes arithmetic on FP16 Tensor Cores and leaves FP16 KV state untouched, moving to 2$\times$ A100 simultaneously cuts both FP16 prefill compute and KV-cache memory headroom by `{python} QuantizationServingCost.resource_cut_mult_str` (from `{python} QuantizationServingCost.kv_headroom_8_gb_str` down to `{python} QuantizationServingCost.kv_headroom_2_gb_str`), preventing the smaller replica from matching the eight-GPU token rate on compute-bound prefill or KV-capacity-bound batches. If the smaller replica completes fewer qualifying tokens per second, cost per token falls by less and can increase. A deployment comparison must therefore combine billed replica cost with measured SLO-compliant output under the same quality contract.
 
 Precision moves the capacity wall without removing it. A `{python} QuantizedServingCapacity.gpt3_billions_str`-billion-parameter model still needs about `{python} QuantizedServingCapacity.gpt3_int4_gb_str` for its 4-bit weight payload alone, more than one `{python} InferenceSetup.h100_mem_gb_str` H100 holds before KV state and runtime allocations. Offloading weights to host memory is one alternative, yet its host-to-device transfers must fit the latency budget. Keeping the representation accelerator-resident instead requires distributing it across devices.
 
@@ -6490,17 +6480,20 @@ The trade-off is resident capacity: keeping all experts on accelerators avoids f
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: Notebook nbk-inference-moe-capacity-planning in
 # │          @sec-inference-scale-moe-economics.
-# │ Goal:    Size the nodes a DeepSeek-V3 MoE needs in FP8 and estimate its
-# │          decode rate.
-# │ Show:    Total and active parameters, FP8 weight size, node capacity and
-# │          nodes needed, active-weight read per GPU, read and all-to-all
-# │          times, decode latency, and tokens per second.
-# │ How:     Read Models.Language.DeepSeek_V3 and H100 bandwidth; nodes =
-# │          ceil(weights / node HBM); decode time = active bytes per GPU / HBM
-# │          bandwidth + scenario all-to-all overhead.
+# │ Goal:    Size the nodes a DeepSeek-V3 MoE needs in FP8 and build a
+# │          physically coherent 2-node batch-1 decode latency accounting
+# │          reconciled against @tbl-inference-interconnect-specs and
+# │          @fig-throughput-interactivity.
+# │ Show:    Total and active parameters, split into shared/attention vs 8
+# │          active routed experts; >=50% routed-expert GPU idle under 16-way EP;
+# │          116 inter-node AllToAll wire latency floor (>=0.58 ms at 5 us NDR);
+# │          component subtotal (~2.0 ms) vs measured H100 floor (>=7.8 ms,
+# │          <=128.6 tokens/s per user).
+# │ How:     Models.Language.DeepSeek_V3, Hardware.Cloud.H100,
+# │          Systems.Fabrics.InfiniBand_NDR, and ServingFrontier.h100_max_user_rate.
 # └─────────────────────────────────────────────────────────────────────────────
 from math import ceil
-from mlsysim.fmt import check, fmt_bandwidth, fmt_count, fmt_int, fmt_memory, fmt_params, fmt_rate, fmt_time, fmt_memory_capacity
+from mlsysim.fmt import check, fmt, fmt_bandwidth, fmt_count, fmt_int, fmt_memory, fmt_memory_capacity, fmt_params, fmt_percent, fmt_rate, fmt_time
 from mlsysim.physics import memory_from_params
 
 class MoECapacityPlan:
@@ -6508,65 +6501,109 @@ class MoECapacityPlan:
     _moe = Models.Language.DeepSeek_V3
     moe_total_params = _moe.parameters
     moe_active_params = _moe.active_parameters
+    total_layers = _moe.layers
+    dense_layers = 3  # DeepSeek-V3 architectural spec: first 3 layers are dense
+    total_experts = _moe.experts
+    active_experts = _moe.active_experts_per_token
     bytes_fp8 = BYTES_INT8  # FP8 = 1 byte
     node_gpus = Systems.Nodes.DGX_H100.accelerators_per_node
-    # vendor nameplate magnitude kept in decimal GB: every other number in
-    # this example (weights, KV cache) is decimal, so the printed budget
-    # arithmetic only holds if the budget shares their unit space
     h100_mem = ReferenceStats.ServingProfiles.H100VendorMemoryBudget.to(GiB).magnitude * GB
     n_gpus = 16
-    alltoall_overhead = 0.3 * millisecond  # scenario routing overhead
     h100_bw = Hardware.Cloud.H100.memory.bandwidth
+    ib_ndr_latency = Systems.Fabrics.InfiniBand_NDR.latency
+    measured_h100_max_user_rate = ServingFrontier.h100_max_user_rate
+
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     total_weight = _moe.size_in_bytes(bytes_fp8)
     node_capacity = node_gpus * h100_mem
     nodes_needed = ceil((total_weight / node_capacity).to("").magnitude)
     cluster_capacity = nodes_needed * node_capacity
     active_mem = memory_from_params(moe_active_params, bytes_fp8)
-    read_per_gpu = active_mem / n_gpus
-    t_read = (read_per_gpu / h100_bw).to(millisecond)
-    total_decode = t_read + alltoall_overhead
-    decode_rate = token_throughput(1 * count, total_decode)
-    tokens_per_sec = round(decode_rate.magnitude, -2)
+
+    # Separate routed-expert weights from shared/dense/attention weights (same
+    # registry decomposition used for Mixtral-8x7B below).
+    per_expert_params = (moe_total_params - moe_active_params) / (total_experts - active_experts)
+    routed_active_params = active_experts * per_expert_params
+    shared_active_params = moe_active_params - routed_active_params
+    routed_active_mem = memory_from_params(routed_active_params, bytes_fp8)
+    shared_active_mem = memory_from_params(shared_active_params, bytes_fp8)
+
+    # Batch-1 routed-expert read under 16-way EP: at most 8 GPUs hold active
+    # routed experts per layer, leaving >=50% idle. Best-case distinct-GPU spread:
+    routed_idle_fraction = 1 - active_experts / n_gpus
+    routed_read_per_active_gpu = routed_active_mem / active_experts
+    t_routed_read = (routed_read_per_active_gpu / h100_bw).to(millisecond)
+
+    # Shared/dense/attention weights: 8-way intra-node TP vs per-GPU replication
+    shared_read_tp8 = shared_active_mem / node_gpus
+    t_shared_tp8 = (shared_read_tp8 / h100_bw).to(millisecond)
+    t_shared_replicated = (shared_active_mem / h100_bw).to(millisecond)
+    t_weight_min = t_routed_read + t_shared_tp8
+
+    # Inter-node AllToAll wire latency floor: 58 MoE layers x 2 (dispatch + combine)
+    moe_layers = total_layers - dense_layers
+    alltoall_collectives = 2 * moe_layers
+    cross_node_prob = 1 - 0.5**active_experts
+    t_wire_floor = (alltoall_collectives * ib_ndr_latency).to(millisecond)
+    t_component_subtotal = t_weight_min + t_wire_floor
+    measured_h100_min_latency = (1000.0 / measured_h100_max_user_rate) * millisecond
+
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(nodes_needed == 2, f"Expected two nodes, got {nodes_needed}")
-    check(0.5 * millisecond < total_decode < 2.0 * millisecond, f"Expected ~1ms, got {total_decode.to(millisecond).magnitude:.2f} ms")
-    check(n_gpus == nodes_needed * node_gpus, "Prose: read split uses the provisioned cluster")
+    check(n_gpus == nodes_needed * node_gpus, "Prose: 16 GPUs across 2 nodes")
+    check(total_layers == 61 and moe_layers == 58 and alltoall_collectives == 116, "Prose: 61 layers, 58 MoE layers, 116 AllToAlls")
+    check(active_experts == 8 and routed_idle_fraction == 0.5, "Prose: top-8 routing leaves >=50% of 16 GPUs idle per MoE layer")
+    check(abs(t_wire_floor.magnitude - 0.58) < 1e-6, f"Expected 0.58 ms bare wire floor, got {t_wire_floor}")
+    check(1.8 * millisecond < t_component_subtotal < 2.2 * millisecond, f"Expected ~2.0 ms component subtotal, got {t_component_subtotal}")
+    check(t_component_subtotal * 3 < measured_h100_min_latency, "Measured H100 latency far exceeds bare hardware subtotal")
     check(bytes_fp8.to("byte").magnitude == 1 and moe_total_params.to("param").magnitude == 671e9, "Prose: one byte per parameter for 671B weights")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    read_per_gpu_gb_str = fmt_memory(read_per_gpu, unit=GB, precision=1, commas=False)
-    t_read_ms_str = fmt_time(t_read, millisecond, precision=2, commas=False)
-    total_decode_ms_str = fmt_time(total_decode, millisecond, precision=1, commas=False)
-    tokens_per_s_str = fmt_rate(tokens_per_sec, "tokens/s", precision=0, commas=True)
     total_weight_gb_str = fmt_memory(total_weight, unit=GB, precision=0, commas=False)
     node_capacity_gb_str = fmt_memory_capacity(node_capacity, unit=GB, precision=0, commas=False)
     nodes_needed_str = fmt_int(nodes_needed, commas=False)
     cluster_capacity_gb_str = fmt_memory_capacity(cluster_capacity, unit=GB, precision=0, commas=True)
     active_mem_gb_str = fmt_memory(active_mem, unit=GB, precision=0, commas=False)
     moe_active_params_b_str = fmt_params(moe_active_params, scale="B", precision=0, commas=False)
-    n_gpus_str = fmt_count(n_gpus, commas=False, label="GPU")
-    alltoall_overhead_ms_str = fmt_time(alltoall_overhead, millisecond, precision=1, commas=False)
-    h100_bw_tb_per_s_str = fmt_bandwidth(h100_bw, unit=TB / second, precision=2, commas=False)
-    h100_mem_gb_str = fmt_memory_capacity(h100_mem, unit=GB, precision=0, commas=False)
     moe_total_params_b_str = fmt_params(moe_total_params, scale="B", precision=0, commas=False)
+    n_gpus_str = fmt_count(n_gpus, commas=False, label="GPU")
     node_gpus_str = fmt_int(node_gpus, commas=False)
     fp8_bytes_str = fmt_int(bytes_fp8.to("byte").magnitude)
+    h100_mem_gb_str = fmt_memory_capacity(h100_mem, unit=GB, precision=0, commas=False)
+    h100_bw_tb_per_s_str = fmt_bandwidth(h100_bw, unit=TB / second, precision=2, commas=False)
+    routed_active_gb_str = fmt_memory(routed_active_mem, unit=GB, precision=1, commas=False)
+    shared_active_gb_str = fmt_memory(shared_active_mem, unit=GB, precision=1, commas=False)
+    active_experts_str = fmt_int(active_experts, commas=False)
+    routed_idle_pct_str = fmt_percent(routed_idle_fraction, precision=0, style="prose")
+    routed_read_gb_str = fmt_memory(routed_read_per_active_gpu, unit=GB, precision=2, commas=False)
+    t_routed_ms_str = fmt_time(t_routed_read, millisecond, precision=2, commas=False)
+    shared_read_tp8_gb_str = fmt_memory(shared_read_tp8, unit=GB, precision=2, commas=False)
+    t_shared_tp8_ms_str = fmt_time(t_shared_tp8, millisecond, precision=2, commas=False)
+    t_shared_rep_ms_str = fmt_time(t_shared_replicated, millisecond, precision=2, commas=False)
+    t_weight_min_ms_str = fmt_time(t_weight_min, millisecond, precision=2, commas=False)
+    total_layers_str = fmt_int(total_layers, commas=False)
+    moe_layers_str = fmt_int(moe_layers, commas=False)
+    alltoall_collectives_str = fmt_int(alltoall_collectives, commas=False)
+    cross_node_pct_str = fmt_percent(cross_node_prob, precision=1, style="prose")
+    ib_ndr_latency_us_str = fmt_time(ib_ndr_latency, microsecond, precision=0, commas=False)
+    t_wire_floor_ms_str = fmt_time(t_wire_floor, millisecond, precision=2, commas=False)
+    t_component_subtotal_ms_str = fmt_time(t_component_subtotal, millisecond, precision=2, commas=False)
+    measured_h100_rate_str = fmt_rate(measured_h100_max_user_rate, "tokens/s", precision=1, commas=False)
+    measured_h100_min_ms_str = fmt_time(measured_h100_min_latency, millisecond, precision=1, commas=False)
 ```
 
 ::: {#nbk-inference-moe-capacity-planning .callout-notebook title="MoE capacity planning"}
 
-This comparison uses a conservative decimal budget of `{python} MoECapacityPlan.h100_mem_gb_str` per GPU, matching the H100 nameplate label rather than the physical binary byte capacity used by the node estimator.
-
-**Problem**: A team deploys DeepSeek-V3 (`{python} MoECapacityPlan.moe_total_params_b_str` total parameters, `{python} MoECapacityPlan.moe_active_params_b_str` active per token) for a chatbot application. The model uses FP8 weights (`{python} MoECapacityPlan.fp8_bytes_str` byte per parameter). The cluster has `{python} MoECapacityPlan.node_gpus_str`-GPU nodes, each with `{python} MoECapacityPlan.node_gpus_str`$\times$ H100 GPUs (`{python} MoECapacityPlan.h100_mem_gb_str` HBM per GPU, `{python} MoECapacityPlan.node_capacity_gb_str` per node). How many nodes are needed, and what is the per-token decode latency?
+**Problem**: A team deploys DeepSeek-V3 (`{python} MoECapacityPlan.moe_total_params_b_str` total parameters, `{python} MoECapacityPlan.moe_active_params_b_str` active per token across `{python} MoECapacityPlan.total_layers_str` layers, of which `{python} MoECapacityPlan.moe_layers_str` are MoE layers with top-`{python} MoECapacityPlan.active_experts_str` routing) in FP8 (`{python} MoECapacityPlan.fp8_bytes_str` byte per parameter) on `{python} MoECapacityPlan.node_gpus_str`-GPU H100 nodes (`{python} MoECapacityPlan.h100_mem_gb_str` HBM and `{python} MoECapacityPlan.h100_bw_tb_per_s_str` bandwidth per GPU, `{python} MoECapacityPlan.node_capacity_gb_str` per node). How many nodes are needed, and what sets batch-1 decode latency across two nodes?
 
 **Math**:
 
-1.  **Memory**: Total weight memory = `{python} MoECapacityPlan.total_weight_gb_str`. A single node (`{python} MoECapacityPlan.node_capacity_gb_str`) is insufficient. `{python} MoECapacityPlan.nodes_needed_str` nodes provide `{python} MoECapacityPlan.cluster_capacity_gb_str` in aggregate. The remaining capacity must still accommodate KV state, metadata, buffers, and any replicated weights on each device.
-2.  **Latency**: Count `{python} MoECapacityPlan.moe_active_params_b_str` active parameters (`{python} MoECapacityPlan.active_mem_gb_str`) per decode step. If their reads were evenly distributed across `{python} MoECapacityPlan.n_gpus_str`, each would read about `{python} MoECapacityPlan.read_per_gpu_gb_str`. At the stated `{python} MoECapacityPlan.h100_bw_tb_per_s_str` HBM bandwidth, $\PerDeviceWeightReadTime\approx$ `{python} MoECapacityPlan.t_read_ms_str`. The scenario adds `{python} MoECapacityPlan.alltoall_overhead_ms_str` for routing. Expert placement and token routing do not guarantee this balance, especially at batch size 1.
-3.  **Floor**: The simplified sum is $\approx$ `{python} MoECapacityPlan.total_decode_ms_str`/token, corresponding to `{python} MoECapacityPlan.tokens_per_s_str` at batch size 1 under these assumptions. It is an optimistic estimate, not a measured rate or a rigorous latency bound; compute, KV traffic, synchronization, and imbalance remain unmodeled.
+1.  **Memory**: Total FP8 weights require `{python} MoECapacityPlan.total_weight_gb_str`, exceeding a single node (`{python} MoECapacityPlan.node_capacity_gb_str`). Provisioning `{python} MoECapacityPlan.nodes_needed_str` nodes (`{python} MoECapacityPlan.n_gpus_str`) supplies `{python} MoECapacityPlan.cluster_capacity_gb_str` in aggregate, leaving capacity for replicated shared/attention weights, KV state, metadata, and runtime buffers on every device.
+2.  **Active-weight reads under 16-way EP**: The `{python} MoECapacityPlan.active_mem_gb_str` of active FP8 weights split into roughly `{python} MoECapacityPlan.routed_active_gb_str` in the `{python} MoECapacityPlan.active_experts_str` active routed experts and `{python} MoECapacityPlan.shared_active_gb_str` in shared, dense, attention, and embedding layers. Dividing `{python} MoECapacityPlan.active_mem_gb_str` evenly across all `{python} MoECapacityPlan.n_gpus_str` is physically impossible at batch size 1: with only `{python} MoECapacityPlan.active_experts_str` active routed experts per MoE layer across `{python} MoECapacityPlan.n_gpus_str`, at least `{python} MoECapacityPlan.routed_idle_pct_str` of the GPUs hold zero active routed experts in every layer. Even in the collision-free best case where all `{python} MoECapacityPlan.active_experts_str` routed experts land on distinct GPUs, each active GPU reads `{python} MoECapacityPlan.routed_read_gb_str` (`{python} MoECapacityPlan.t_routed_ms_str` at `{python} MoECapacityPlan.h100_bw_tb_per_s_str`), and any layer with two active experts on one GPU multiplies the slowest GPU's read. Sharding the `{python} MoECapacityPlan.shared_active_gb_str` of shared and attention weights eight ways inside each node adds `{python} MoECapacityPlan.shared_read_tp8_gb_str`/GPU (`{python} MoECapacityPlan.t_shared_tp8_ms_str`, plus intra-node AllReduces), whereas replicating those shared weights on every GPU costs `{python} MoECapacityPlan.t_shared_rep_ms_str` in HBM reads alone. Under intra-node TP and zero routed-expert collisions, weight reads alone require at least $\PerDeviceWeightReadTime \ge$ `{python} MoECapacityPlan.t_weight_min_ms_str`.
+3.  **Inter-node AllToAll wire latency**: Each of the `{python} MoECapacityPlan.moe_layers_str` MoE layers runs two AllToAll collectives (dispatch and combine), totaling `{python} MoECapacityPlan.alltoall_collectives_str` collectives per token. Under top-`{python} MoECapacityPlan.active_experts_str` routing across two nodes, `{python} MoECapacityPlan.cross_node_pct_str` of MoE layers cross the inter-node fabric. Priced at the `{python} MoECapacityPlan.ib_ndr_latency_us_str` InfiniBand NDR latency in @tbl-inference-interconnect-specs, single-hop bare wire latency alone adds at least `{python} MoECapacityPlan.t_wire_floor_ms_str`, before counting multi-step collective protocols, GPU-NIC launch and synchronization overheads, payload transfers, or intra-node attention collectives across all `{python} MoECapacityPlan.total_layers_str` layers.
+4.  **Idealized component sum vs. measured decode latency**: Summing only collision-free weight reads (`{python} MoECapacityPlan.t_weight_min_ms_str`) and bare wire latency (`{python} MoECapacityPlan.t_wire_floor_ms_str`) reaches `{python} MoECapacityPlan.t_component_subtotal_ms_str`/token. Once routed-expert collisions, multi-step AllToAll protocol and kernel-launch overheads, attention synchronization, KV-cache reads, and arithmetic are included, real decode takes several milliseconds per token. This reconciles directly with the measured H100 DeepSeek-R1 FP8 data in @fig-throughput-interactivity (the identical `{python} MoECapacityPlan.moe_total_params_b_str`/`{python} MoECapacityPlan.moe_active_params_b_str` architecture), where the fastest observed H100 stream reaches `{python} MoECapacityPlan.measured_h100_rate_str` per user—at least `{python} MoECapacityPlan.measured_h100_min_ms_str`/token.
 
-**Systems insight**: Sparse activation separates resident parameter capacity from the work selected for one token. Planning an accelerator-resident `{python} MoECapacityPlan.moe_total_params_b_str` model therefore requires both a per-device memory budget and a timing model for the actual expert placement. Dividing total active bytes by device count does not establish that every device can contribute bandwidth equally.
+**Systems insight**: Sparse activation separates resident parameter capacity from per-token work, but distributing experts across more GPUs than a single token activates cannot accelerate batch-1 routed-expert reads beyond the active-expert count and adds over a hundred cross-node collectives per token. Capacity planning for an accelerator-resident `{python} MoECapacityPlan.moe_total_params_b_str` MoE therefore requires pricing active-expert parallelism limits and cross-node collective latency alongside aggregate HBM capacity.
 
 :::
 
@@ -9501,13 +9538,60 @@ User request → Feature collection → Embedding lookup → Model inference →
 
 The hybrid sharding strategy\index{Embedding table!hybrid sharding} in lighthouse \ref{lhs-inference-embedding-sharding-at-meta} supplies the sparse path: replication protects hot entries, column sharding spreads warm-entry access, and row sharding places the cold tail. Feature-level batching then combines lookups across requests. The remaining design decision is where each stage runs. In the GPU-CPU hybrid architecture\index{Hardware specialization!GPU-CPU hybrid}, memory-rich CPU servers serve sparse embeddings while GPUs execute dense ranking. @Tbl-meta-dlrm-hybrid-hardware connects that placement to the end-to-end latency budget.
 
-| **Component**          | **Hardware** |                    **Latency**                     |                            **Throughput**                            |
-|:-----------------------|:------------:|:--------------------------------------------------:|:--------------------------------------------------------------------:|
-| **Embedding lookup**   |  CPU + SSD   | `{python} RecsysLatencyBreakdown.embedding_ms_str` | `{python} RecsysLatencyBreakdown.shard_rate_str` lookups/s per shard |
-| **Feature processing** |     CPU      |  `{python} RecsysLatencyBreakdown.feature_ms_str`  |                              10M ops/s                               |
-| **Dense ranking**      |     GPU      |  `{python} RecsysLatencyBreakdown.ranking_ms_str`  |                             100K infs/s                              |
+```{python}
+#| echo: false
+#| label: meta-dlrm-hybrid-balance
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ META DLRM HYBRID STAGE BALANCE
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @tbl-meta-dlrm-hybrid-hardware in Case Study 2.
+# │ Goal:    Verify stage throughput scopes compose to the 10M QPS platform load
+# │          established in @exmp-inference-recsys-batching-at-meta-scale.
+# │ Show:    1,000 embedding shards x 50M lookups/s = 50B lookups/s; 100 CPU
+# │          servers x 10M candidate ops/s = 1B candidate ops/s; 100 ranking
+# │          GPUs x 100K infs/s = 10M QPS.
+# │ How:     Compose RecsysLatencyBreakdown rates with per-server and per-GPU
+# │          stage capacities.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt_count, fmt_int
 
-: **Illustrative Hybrid CPU/GPU Architecture**: Illustrative hardware-workload mapping for the recommendation scenario. CPU servers handle the bandwidth-bound sparse path, where so high a per-shard rate requires most lookups to be answered from DRAM, with SSD holding rarely accessed entries; CPU handles low-arithmetic-intensity feature processing; GPU handles the compute-dense ranking forward pass. The component budgets exclude queueing and response delivery; their sum alone does not establish the p99 target. {#tbl-meta-dlrm-hybrid-hardware tbl-colwidths="[32,22,16,30]"}
+class MetaHybridStageBalance:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    qps = RecsysLatencyBreakdown.platform_qps
+    candidates = RecsysLatencyBreakdown.candidate_items
+    shards = RecsysLatencyBreakdown.embedding_shards
+    lookups_per_shard = RecsysLatencyBreakdown.lookups_per_shard_per_second
+    feature_ops_per_server = 10_000_000  # scenario assumption: candidate ops/s per CPU server
+    ranking_infs_per_gpu = 100_000  # scenario assumption: ranking inferences/s per GPU
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    total_lookups_per_s = shards * lookups_per_shard
+    total_candidate_ops_per_s = qps * candidates
+    cpu_servers_min = int(total_candidate_ops_per_s // feature_ops_per_server)
+    ranking_gpus_min = int(qps // ranking_infs_per_gpu)
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(total_lookups_per_s == qps * RecsysLatencyBreakdown.lookups_per_request, "Embedding shards must sustain full lookup load")
+    check(cpu_servers_min * feature_ops_per_server == total_candidate_ops_per_s, "Feature servers must sustain 10M QPS x 100 candidates/req")
+    check(ranking_gpus_min * ranking_infs_per_gpu == qps, "Ranking GPUs must sustain 10M QPS")
+    check(cpu_servers_min == 100 and ranking_gpus_min == 100, "Prose: 100 active servers and 100 active GPUs before headroom")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    feature_rate_str = fmt_count(feature_ops_per_server, scale="M", precision=0)
+    ranking_rate_str = fmt_count(ranking_infs_per_gpu, scale="K", precision=0)
+    total_lookups_b_str = fmt_count(total_lookups_per_s, scale="B", precision=0)
+    total_candidate_ops_b_str = fmt_count(total_candidate_ops_per_s, scale="B", precision=0)
+    cpu_servers_min_str = fmt_int(cpu_servers_min, commas=False)
+    ranking_gpus_min_str = fmt_int(ranking_gpus_min, commas=False)
+```
+
+| **Component**          | **Hardware** |                    **Latency**                     |                              **Throughput (scoped)**                              |
+|:-----------------------|:------------:|:--------------------------------------------------:|:---------------------------------------------------------------------------------:|
+| **Embedding lookup**   |  CPU + SSD   | `{python} RecsysLatencyBreakdown.embedding_ms_str` |        `{python} RecsysLatencyBreakdown.shard_rate_str` lookups/s per shard       |
+| **Feature processing** |     CPU      |  `{python} RecsysLatencyBreakdown.feature_ms_str`  | `{python} MetaHybridStageBalance.feature_rate_str` candidate ops/s per CPU server |
+| **Dense ranking**      |     GPU      |  `{python} RecsysLatencyBreakdown.ranking_ms_str`  |         `{python} MetaHybridStageBalance.ranking_rate_str` infs/s per GPU         |
+
+: **Illustrative Hybrid CPU/GPU Architecture**: Illustrative hardware-workload mapping for the `{python} RecsysLatencyBreakdown.platform_qps_str` recommendation scenario of example \ref{exmp-inference-recsys-batching-at-meta-scale}. Each row carries an explicit per-unit accounting scope so pipeline balance checks out across tiers: `{python} RecsysLatencyBreakdown.embedding_shards_str` at `{python} RecsysLatencyBreakdown.shard_rate_str` lookups/s per shard deliver `{python} MetaHybridStageBalance.total_lookups_b_str` lookups/s (matching 5,000 lookups per request), `{python} MetaHybridStageBalance.cpu_servers_min_str` active CPU servers at `{python} MetaHybridStageBalance.feature_rate_str` candidate ops/s each deliver `{python} MetaHybridStageBalance.total_candidate_ops_b_str` candidate ops/s (matching 100 candidates per request), and `{python} MetaHybridStageBalance.ranking_gpus_min_str` active ranking GPUs at `{python} MetaHybridStageBalance.ranking_rate_str` infs/s each sustain the `{python} RecsysLatencyBreakdown.platform_qps_str` load (with provisioning in the hundreds of GPUs once failover and burst headroom are added). CPU servers handle the bandwidth-bound sparse path, where so high a per-shard rate requires most lookups to be answered from DRAM, with SSD holding rarely accessed entries; CPU handles low-arithmetic-intensity feature processing; GPU handles the compute-dense ranking forward pass. The component budgets exclude queueing and response delivery; their sum alone does not establish the p99 target. {#tbl-meta-dlrm-hybrid-hardware tbl-colwidths="[26,18,16,40]"}
 
 The serving lesson is that embedding lookup, rather than dense model inference, is often the largest single component of recommendation latency. Feature-parallel batching and a hybrid CPU-GPU architecture match the hardware to the sparse and dense halves of the workload, which sets up a contrast with GPT-style API serving where request variance and autoregressive state dominate.
 
