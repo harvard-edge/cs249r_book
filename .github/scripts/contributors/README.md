@@ -232,20 +232,24 @@ Common types: `bug`, `code`, `doc`, `design`, `ideas`, `review`, `test`, `tool`,
 ## File Structure
 
 ```
-.github/workflows/
-├── all-contributors-add.yml     # Comment-triggered workflow (main)
-├── all-contributors-auto-credit.yml # Merge-triggered workflow
-├── update-contributors.yml      # Push-triggered workflow
-└── contributors/
-    ├── README.md                 # This file
-    ├── projects.json             # ⭐ Single source of truth
-    ├── projects.py               # Loader + CLI for projects.json
-    ├── add_contributor.py         # Shared contributor update helper
-    ├── requirements.txt          # Python dependencies
-    ├── update_contributors.py    # GitHub API updater
-    ├── generate_main_readme.py   # Main README generator (reads projects.json)
-    ├── generate_readme_tables.py # Per-project README generator (reads projects.json)
-    └── scan_contributors.py      # Git history scanner
+.github/
+├── workflows/
+│   ├── all-contributors-add.yml         # Comment-triggered workflow (main)
+│   ├── all-contributors-auto-credit.yml # Merge-triggered workflow
+│   └── update-contributors.yml          # Push-triggered workflow
+└── scripts/
+    └── contributors/
+        ├── README.md                    # This file
+        ├── projects.json                # ⭐ Single source of truth
+        ├── projects.py                  # Loader + CLI for projects.json
+        ├── add_contributor.py           # Shared contributor update helper
+        ├── auto_credit.py               # PR file-path → project detector
+        ├── merge_contributors.py        # About-page contributors.json builder
+        ├── requirements.txt             # Python dependencies
+        ├── update_contributors.py       # GitHub API updater
+        ├── generate_main_readme.py      # Main README generator (reads projects.json)
+        ├── generate_readme_tables.py    # Per-project README generator (reads projects.json)
+        └── scan_contributors.py         # Git history scanner
 
 Project configs (path = on-disk directory, project key in parens):
 ├── .all-contributorsrc              # Root config (legacy / aggregate)

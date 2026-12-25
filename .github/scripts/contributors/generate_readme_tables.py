@@ -23,7 +23,7 @@ MAINTAINER_LOGIN = "profvjreddi"
 # commit messages and bot replies; directory is where the .all-contributorsrc
 # file lives. Loaded from projects.json (the single source of truth — edit
 # that file, not this dict, to add or rename a project).
-sys.path.insert(0, str(Path(__file__).parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from projects import dirs as _project_dirs  # noqa: E402
 
 PROJECTS = {key: f"{d}/" for key, d in _project_dirs().items()}
@@ -159,8 +159,8 @@ def main():
     parser.add_argument("--update", action="store_true", help="Update README files")
     args = parser.parse_args()
 
-    # Find repo root (this script is in .github/workflows/contributors/)
-    script_dir = Path(__file__).parent
+    # Find repo root (this script is in .github/scripts/contributors/)
+    script_dir = Path(__file__).resolve().parent
     repo_root = script_dir.parent.parent.parent
 
     if args.project:

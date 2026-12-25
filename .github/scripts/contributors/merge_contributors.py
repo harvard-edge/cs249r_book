@@ -5,7 +5,7 @@ Merge contributor data from GitHub API with .all-contributorsrc names.
 Produces a contributors.json file that the About page consumes.
 
 Usage:
-  python3 .github/workflows/contributors/merge_contributors.py
+  python3 .github/scripts/contributors/merge_contributors.py
 
 Typically run by GitHub Actions (weekly cron) or manually.
 Requires: gh CLI authenticated, or GITHUB_TOKEN env var.

@@ -1,4 +1,3 @@
-import time
 #!/usr/bin/env python3
 """
 Update contributors from GitHub API.
@@ -14,7 +13,7 @@ Features:
 - Merges new contributors with existing ones
 
 Usage:
-    python update_contributors.py
+    python3 update_contributors.py
 
 Environment variables:
     GITHUB_TOKEN: Required. GitHub personal access token for API access.
@@ -27,6 +26,7 @@ import os
 import json
 import random
 import hashlib
+import time
 from pathlib import Path
 
 import requests

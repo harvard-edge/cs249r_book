@@ -16,7 +16,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from projects import dirs as project_dirs  # noqa: E402
 from projects import keys as project_keys  # noqa: E402
 

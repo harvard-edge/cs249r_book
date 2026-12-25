@@ -1,6 +1,6 @@
 """Single source of truth helpers for contribution projects.
 
-Loads ``.github/workflows/contributors/projects.json`` and exposes both a
+Loads ``.github/scripts/contributors/projects.json`` and exposes both a
 small Python API and a CLI used by the GitHub Actions workflows.
 
 Edit ``projects.json`` (and only ``projects.json``) to add, rename, or
@@ -27,7 +27,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-CONFIG_PATH = Path(__file__).parent / "projects.json"
+CONFIG_PATH = Path(__file__).resolve().parent / "projects.json"
 REPO_ROOT = CONFIG_PATH.parents[3]
 
 

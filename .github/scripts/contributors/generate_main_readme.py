@@ -23,7 +23,7 @@ from pathlib import Path
 MAINTAINER_LOGIN = "profvjreddi"
 
 # Local import: projects.py sits next to this file.
-sys.path.insert(0, str(Path(__file__).parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from projects import projects as get_projects  # noqa: E402
 
 # Emoji mapping for contribution types (only types actually in use)
@@ -206,8 +206,8 @@ def update_readme(repo_root: Path, dry_run: bool = False) -> bool:
 def main():
     dry_run = "--dry-run" in sys.argv
 
-    # Find repo root (this script is in .github/workflows/contributors/)
-    script_dir = Path(__file__).parent
+    # Find repo root (this script is in .github/scripts/contributors/)
+    script_dir = Path(__file__).resolve().parent
     repo_root = script_dir.parent.parent.parent
 
     # Verify we're in the right place

@@ -31,6 +31,8 @@ WORKFLOW = Path(__file__).resolve().parents[2] / ".github/workflows/book-validat
     (".github/workflows/book-registry-pins.yml", False),
     ("docs/WORKFLOWS.md", False),
     (".github/scripts/flatten-vol-urls.sh", True),
+    (".github/scripts/contributors/projects.json", False),
+    (".github/scripts/contributors/update_contributors.py", False),
     (".pre-commit-config.yaml", True),
     ("tinytorch/requirements.txt", True),
     ("site/scripts/book_scope.py", True),

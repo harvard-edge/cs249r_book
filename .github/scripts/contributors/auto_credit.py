@@ -24,7 +24,7 @@ import sys
 from pathlib import Path
 
 # Reuse the single source of truth for projects
-sys.path.insert(0, str(Path(__file__).parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from projects import projects as _projects_list  # noqa: E402
 
 
