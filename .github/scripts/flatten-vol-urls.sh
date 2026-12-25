@@ -58,6 +58,8 @@ STUB_ROOTS = (f"{vol}/", f"contents/{vol}/")
 ATTR = re.compile(r"""(\s(?:href|src|action|poster)=)(["'])(.*?)\2""", re.S)
 CSS_URL = re.compile(r"""url\((["']?)([^"')\s]+)\1\)""")
 NOT_RELATIVE = re.compile(r"^(?:[A-Za-z][A-Za-z0-9+.-]*:|//|/|#)")
+# Quarto reads this meta tag to find the site root, and with it search.json.
+OFFSET = re.compile(r'(<meta\s+name="quarto:offset"\s+content=")[^"]*(")')
 
 if not nested.is_dir():
     sys.exit(f"error: {nested} does not exist; the render layout has changed, "
@@ -138,6 +140,13 @@ def rewrite(text: str, old_rel: str) -> str:
 
     text = ATTR.sub(fix, text)
     text = CSS_URL.sub(fix_css, text)
+    # 2026-12-25: a moved page sits one level closer to the root, so its
+    # quarto:offset must shrink with it. Left as rendered, a chapter page
+    # resolved the offset to mlsysbook.ai/ and searched the landing site.
+    if moved:
+        root = posixpath.relpath(".", new_dir or ".")
+        offset = "./" if root == "." else root + "/"
+        text = OFFSET.sub(lambda m: m.group(1) + offset + m.group(2), text)
     for legacy in (f"{BASE}/{vol}/contents/{vol}/", f"{BASE}/{vol}/{vol}/"):
         text = text.replace(legacy, f"{BASE}/{vol}/")
     return text
