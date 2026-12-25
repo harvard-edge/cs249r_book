@@ -26,7 +26,7 @@ _NOT_PROSE = (
     re.compile(r"\]\([^)]*\)"),  # link and image targets
     re.compile(r"<[A-Za-z][A-Za-z0-9+.-]*://[^>]+>|\b[A-Za-z][A-Za-z0-9+.-]*://\S+"),
     re.compile(r"(?<![\w:])/(?:[\w.-]+/)+[\w.-]*"),  # absolute filesystem paths (/usr/local/cuda/bin)
-    re.compile(r"\{[^}]*\}"),
+    re.compile(r"\{[^}]*\}|\{(?:\s*(?:[#.]|[A-Za-z_][\w-]*=))[^}]*$"),
     re.compile(r"@[\w:.\-/]+"),
     re.compile(r"\[\^[^\]]*\]"),
     re.compile(r"\bfn-[\w-]+"),
@@ -34,8 +34,10 @@ _NOT_PROSE = (
 
 _ATTR_TEXT = re.compile(r'\b(fig-cap|tbl-cap|lst-cap|fig-alt|title)="([^"]+)"')
 _CHUNK_CAPTION_RE = re.compile(r"^(\s*#\|\s*(?:fig-cap|tbl-cap|lst-cap|fig-alt)\s*:\s*)(.+?)\s*$")
-_HTML_OPEN_RE = re.compile(r"<(style|script)\b", re.IGNORECASE)
-_HTML_CLOSE_RE = re.compile(r"</(style|script)>", re.IGNORECASE)
+_DIV_ATTR_OPEN_RE = re.compile(r"^\s*:::+\s*\{")
+_INLINE_ATTR_UNCLOSED_RE = re.compile(r"\{(?:\s*(?:[#.]|[A-Za-z_][\w-]*=))[^}]*$")
+_HTML_OPEN_RE = re.compile(r"^\s*<(style|script)\b", re.IGNORECASE)
+_HTML_CLOSE_RE = re.compile(r"</(style|script)\s*>", re.IGNORECASE)
 _ATTR_MASK = (
     re.compile(r"`[^`]*`"),
     re.compile(r"\$\$?[^$]*\$\$?"),
@@ -98,10 +100,45 @@ def fix_terms(text: str) -> str:
     return "".join(lines)
 
 
+def _div_attr_state(lines: Sequence[tuple[int, str]]) -> tuple[bool, bool]:
+    """Return ``(is_closed, in_quote)`` across accumulated ``::: { ...`` lines."""
+    started = False
+    depth = 0
+    quote: str | None = None
+    escaped = False
+    for _, text in lines:
+        for ch in text:
+            if quote is not None:
+                if escaped:
+                    escaped = False
+                elif ch == "\\":
+                    escaped = True
+                elif ch == quote:
+                    quote = None
+                continue
+            if not started:
+                if ch == "{":
+                    started = True
+                    depth = 1
+                continue
+            if ch in {'"', "'"}:
+                quote = ch
+            elif ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth <= 0:
+                    return True, False
+    return False, quote is not None
+
+
 def _body_without_code_or_tikz(
     lines: Sequence[str], *, yield_chunk_captions: bool = False
-) -> Iterator[tuple[int, str, bool]]:
-    """Yield 1-based ``(number, line, is_chunk_caption)`` outside YAML, code, and TikZ."""
+) -> Iterator[tuple[int, str, str, tuple[tuple[int, str], ...]]]:
+    """Yield ``(number, line, kind, span_lines)`` outside YAML, code, HTML scripts, and TikZ.
+
+    ``kind`` is ``"prose"``, ``"chunk_cap"``, or ``"div_attr"``.
+    """
     if not lines:
         return
     _, body_start = extract_frontmatter("\n".join(lines))
@@ -111,29 +148,59 @@ def _body_without_code_or_tikz(
     in_indented_code = False
     prev_blank = True
     in_list = False
+    div_buf: list[tuple[int, str]] = []
 
     for idx in range(body_start - 1, len(lines)):
         line = lines[idx]
         if fence_mask[idx]:
+            div_buf.clear()
             in_indented_code = False
             prev_blank = False
             in_list = False
             if yield_chunk_captions and _CHUNK_CAPTION_RE.match(line):
-                yield idx + 1, line, True
+                yield idx + 1, line, "chunk_cap", ()
             continue
         if "\\begin{tikzpicture}" in line:
+            div_buf.clear()
             in_tikz = True
             continue
         if in_tikz:
             if "\\end{tikzpicture}" in line:
                 in_tikz = False
             continue
-        if _HTML_OPEN_RE.search(line):
+        if _HTML_OPEN_RE.match(line):
+            div_buf.clear()
             in_html_block = not bool(_HTML_CLOSE_RE.search(line))
             continue
         if in_html_block:
             if _HTML_CLOSE_RE.search(line):
                 in_html_block = False
+            continue
+        if div_buf:
+            if not line.strip():
+                _, in_q = _div_attr_state(div_buf)
+                if not in_q:
+                    div_buf.clear()
+                    prev_blank = True
+                    continue
+            div_buf.append((idx + 1, line))
+            closed, _ = _div_attr_state(div_buf)
+            if closed:
+                if yield_chunk_captions:
+                    yield div_buf[0][0], "", "div_attr", tuple(div_buf)
+                div_buf.clear()
+            continue
+        if _DIV_ATTR_OPEN_RE.match(line):
+            in_indented_code = False
+            prev_blank = False
+            in_list = False
+            candidate = [(idx + 1, line)]
+            closed, _ = _div_attr_state(candidate)
+            if closed:
+                if yield_chunk_captions:
+                    yield idx + 1, line, "div_attr", tuple(candidate)
+            else:
+                div_buf = candidate
             continue
         if not line.strip():
             prev_blank = True
@@ -147,7 +214,45 @@ def _body_without_code_or_tikz(
             in_indented_code = False
             in_list = bool(_LIST_ITEM_RE.match(line))
         prev_blank = False
-        yield idx + 1, line, False
+        yield idx + 1, line, "prose", ()
+        unclosed_m = _INLINE_ATTR_UNCLOSED_RE.search(
+            blank(line, re.compile(r"`[^`]*`"), re.compile(r"\$\$?[^$]*\$\$?"))
+        )
+        if unclosed_m is not None:
+            tail = " " * unclosed_m.start() + line[unclosed_m.start() :]
+            closed, _ = _div_attr_state([(idx + 1, tail)])
+            if not closed:
+                div_buf = [(idx + 1, tail)]
+
+
+def _iter_div_attr_issues(
+    span_lines: tuple[tuple[int, str], ...],
+    rules: _Rules,
+    exempt: tuple[re.Pattern[str], ...],
+    *,
+    include_variants: bool,
+) -> Iterator[tuple[int, str, int, int, str, bool]]:
+    joined = "\n".join(text for _, text in span_lines)
+    offsets: list[tuple[int, int, int, str]] = []
+    pos = 0
+    for number, text in span_lines:
+        offsets.append((pos, pos + len(text), number - 1, text))
+        pos += len(text) + 1
+    for attr_m in _ATTR_TEXT.finditer(joined):
+        val_start = attr_m.start(2)
+        attr_prose = blank(attr_m.group(2), *exempt, *_ATTR_MASK)
+        for s, e, right in _edits(
+            attr_prose,
+            rules,
+            include_variants=include_variants,
+            include_spellings=False,
+        ):
+            abs_s = val_start + s
+            abs_e = val_start + e
+            for lo, hi, line_idx, raw_line in offsets:
+                if lo <= abs_s and abs_e <= hi:
+                    yield line_idx, raw_line, abs_s - lo, abs_e - lo, right, False
+                    break
 
 
 def iter_term_issues(
@@ -159,10 +264,10 @@ def iter_term_issues(
     """Yield ``(index, line, start, end, right, auto_fixable)`` for each term mismatch."""
     rules = _rules()
     exempt = rules.exempt
-    for number, line, is_chunk_cap in _body_without_code_or_tikz(
+    for number, line, kind, span_lines in _body_without_code_or_tikz(
         lines, yield_chunk_captions=include_attributes
     ):
-        if is_chunk_cap:
+        if kind == "chunk_cap":
             cm = _CHUNK_CAPTION_RE.match(line)
             if cm:
                 val_start = cm.start(2)
@@ -174,6 +279,14 @@ def iter_term_issues(
                     include_spellings=False,
                 ):
                     yield number - 1, line, val_start + s, val_start + e, right, False
+            continue
+        if kind == "div_attr":
+            yield from _iter_div_attr_issues(
+                span_lines,
+                rules,
+                exempt,
+                include_variants=include_variants,
+            )
             continue
         if line.lstrip().startswith("#|"):
             continue
@@ -253,8 +366,6 @@ def _record_term_mismatch(
     if word in allowed:
         return
     if allow_initial_cap and _allows_initial_cap(word, allowed, prose, s):
-        return
-    if s > 0 and prose[s - 1] in {'"', "“", "'"}:
         return
     if len(allowed) > 1:
         if include_variants:

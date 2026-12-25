@@ -401,6 +401,8 @@ def test_custom_numbered_blocks_escalates_callout_scopes_end_to_end(
     assert SCOPE_SPECS[("refs", "callout-ref-form")].escalate_on == (blocks,)
     assert SCOPE_SPECS[("refs", "callout-ref-case")].escalate_on == (blocks,)
     assert SCOPE_SPECS[("refs", "callout-ref-noun")].escalate_on == (blocks,)
+    assert blocks in SCOPE_SPECS[("figures", "data-provenance")].escalate_on
+    assert blocks in SCOPE_SPECS[("sources", "case-studies")].escalate_on
 
     ch = books / "vol1" / "01_intro" / "01_intro.qmd"
     ch.parent.mkdir(parents=True)
@@ -462,9 +464,34 @@ def test_round2_review_regressions_scripts_headline_numbers_prefixes_and_schema(
     assert "s3://data/csv/train" in fixed
     assert "JSON/Protobuf" in fixed
 
-    # 2. Standalone numbers in H1/H2 headlines count as clause boundaries
+    # 2. Standalone numbers in H1/H2 headlines count as clause boundaries, and trailing LaTeX commands stay intact
     assert heading_case.transform_headline_case("Scaling from 1 to 8") == "Scaling from 1 to 8"
     assert heading_case.transform_headline_case("Where We Go to") == "Where We Go To"
+    assert heading_case.heading_changes("## GPU Training \\index{GPU}") == []
+    assert heading_case.heading_changes("## GPU Training \\ref{sec-gpu}") == []
+    assert heading_case.heading_changes("### Section title \\index{GPU}") == []
+
+    # 2b. Inline `<script>` prose mention does not silence remainder of file; multiline fig-cap is not prose-fixed; quoted technical terms are fixed
+    inline_script_doc = (
+        "---\ntitle: Demo\n---\n\n"
+        "The `<script>` tag loads code.\n\n"
+        '::: {#fig-multi\n  fig-cap="A\n  gpu plot"}\nBody.\n:::\n\n'
+        '![A pytorch diagram](img.svg){fig-cap="A\n  gpu caption"}\n\n'
+        'The "pytorch" and “pytorch” baselines have non-zero weights.\n'
+    )
+    fixed_multi = prose_format.fix_terms(inline_script_doc)
+    assert "  gpu plot\"}" in fixed_multi
+    assert '![A PyTorch diagram](img.svg){fig-cap="A\n  gpu caption"}' in fixed_multi
+    assert 'The "PyTorch" and “PyTorch” baselines have nonzero weights.' in fixed_multi
+
+    # 2c. Table rows and lowercase bold compounds are caught by compound_prefix and spelling_dict
+    tbl_page = Page(
+        "books/vol1/01_intro/01_intro.qmd",
+        "| Col |\n|---|\n| non-zero weights |\n\nUse **non-zero** weights with **Open Pre-trained Transformer**.\n",
+    )
+    tbl_cp = [f.message for f in compound_prefix.find(tbl_page)]
+    assert tbl_cp.count("non-zero -> nonzero") == 2
+    assert not any("Pre-trained" in m for m in tbl_cp)
 
     # 3. Auto-fix guidance distinguishes single-form prose from variants and attributes
     page = Page(
@@ -539,3 +566,11 @@ def test_round2_review_regressions_scripts_headline_numbers_prefixes_and_schema(
     assert any("Duplicate case-insensitive 'strict_case'" in m for m in faults_schema)
     assert any("absent from 'strict_case'" in m for m in faults_schema)
     assert any("distinct case variants of the same token" in m for m in faults_schema)
+
+    # Unhashable YAML key ([a, b]) produces BINDER-BOUND-007 instead of uncaught TypeError
+    (rules_dir / "spelling_allowlist.yaml").write_text(
+        "schema_version: 1\n? [a, b]\n: bad\nprose: []\ntikz: []\n",
+        encoding="utf-8",
+    )
+    faults_unhashable = [f.message for _, f in project_file.faults(tmp_path.resolve())]
+    assert any("unhashable YAML key" in m for m in faults_unhashable)

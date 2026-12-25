@@ -182,7 +182,6 @@ def clear_rule_caches() -> None:
         ("binder.topics.prose.abbreviation_first_use", ("_abbreviations", "_any_abbreviation")),
         ("binder.topics.refs.callout_ref_case", ("_compiled",)),
         ("binder.topics.refs.callout_ref_noun", ("_compiled",)),
-        ("binder.topics.refs.callout_ref_form", ("_compiled",)),
     ):
         mod = sys.modules.get(mod_name)
         if mod is not None:

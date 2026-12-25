@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Any, Iterable, Mapping, Optional, Sequence
 
 from binder.cli.commands._validation_targets import is_chapter_qmd, staged_deletions
+from binder.cli.core.callout_blocks import BLOCKS_FILE
 from binder.cli.core.project_config import DEFAULT_RULE_FILES, resolve_volume_names
 from binder.cli.core.qmd import GENERATED_DIRS, iter_qmd_files
 from binder.topics.check import Check as TopicCheck
@@ -448,6 +449,7 @@ SCOPE_SPECS: dict[tuple[str, str], ScopeSpec] = dict(
                 "books/vol2/15_sustainable_ai/data/epoch_sustainability_manifest.json",
                 "binder/topics/datasets/",
                 _RULES + "prose_rules.yaml",
+                BLOCKS_FILE,
                 DELETED_FILE,
             ),
         ),
@@ -497,7 +499,10 @@ SCOPE_SPECS: dict[tuple[str, str], ScopeSpec] = dict(
             "case-studies",
             Locality.FILE_LOCAL,
             "chapter_qmds",
-            escalate_on=(_RULES + "prose_rules.yaml",),
+            escalate_on=(
+                _RULES + "prose_rules.yaml",
+                BLOCKS_FILE,
+            ),
         ),
         _spec(
             "structure",

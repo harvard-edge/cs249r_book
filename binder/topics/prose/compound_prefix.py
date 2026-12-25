@@ -50,7 +50,7 @@ def find(page: Page) -> Iterator[Finding]:
     """Report each configured prefix word that has a hyphen, outside names and tables."""
     pattern = _hyphenated_pattern()
     for line, state, number in LineWalker(page.text):
-        if default_line_skip(line, state) or is_table_row(line):
+        if default_line_skip(line, state):
             continue
         edits = [
             (*match.span(), _close_up(match[0]))
@@ -68,8 +68,10 @@ def find(page: Page) -> Iterator[Finding]:
 
 
 def _is_in_a_name(line: str, match: re.Match[str]) -> bool:
-    """Return True in bold text or markup, or before a capitalized word."""
-    protected = inline_protected_spans(line) + [bold.span() for bold in _BOLD.finditer(line)]
+    """Return True in markup, in capitalized bold proper names, or before a capitalized word."""
+    protected = list(inline_protected_spans(line))
+    if match[0][:1].isupper():
+        protected.extend(bold.span() for bold in _BOLD.finditer(line))
     following = line[match.end() :].lstrip(" \t)")
     return position_in_spans(match.start(), protected) or following[:1].isupper()
 

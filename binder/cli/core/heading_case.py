@@ -159,9 +159,11 @@ def _load_rules(
 
 # ─── Regexes (total tokenizer: never drops any character) ────────────────────
 
-HEADING_RE = re.compile(r"^(#{1,6})\s+(.*?)(\s*\{[^}]*\})?\s*$")
+HEADING_RE = re.compile(
+    r"^(#{1,6})\s+(.*?)(\s+\{\s*(?:[#.]|[A-Za-z_][\w-]*=)[^}]*\})?\s*$"
+)
 _PROTECTED_HEADING_SPAN_RE = re.compile(
-    r"`[^`]*`|\$[^$]+\$|\]\([^)]*\)|<https?://[^>]+>|https?://\S+|@[\w:.\-/]+|\[\^[^\]]*\]|\\(?:ref|index)\{[^}]*\}"
+    r"`[^`]*`|\$[^$]+\$|\]\([^)]*\)|<https?://[^>]+>|https?://\S+|@[\w:.\-/]+|\[\^[^\]]*\]|\\[A-Za-z]+\{[^}]*\}"
 )
 TOKEN_RE = re.compile(
     r"""
