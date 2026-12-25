@@ -4,7 +4,7 @@ concepts: responsibility_concepts.yml
 format:
   html:
     title: "Responsible Physical AI"
-notation-local: [\ArrivalRate, \DetectionRangeShortfall, \IntervalMean, \PerFrameDetectionProbability, \QueueWaitTime, \ReliableDetectionFrameCount, \ServingUtilization]
+notation-local: [\ArrivalRate, \DetectionRangeShortfall, \FiniteChange, \IntervalMean, \PerFrameDetectionProbability, \QueueWaitTime, \ReliableDetectionFrameCount, \ServingUtilization]
 ---
 
 # Responsible Physical AI {#sec-responsibility}
@@ -365,6 +365,16 @@ from mlsysim import *
 from mlsysim.core.units import second, minute, hour
 from mlsysim.fmt import fmt, fmt_int, fmt_latency, fmt_percent, fmt_word, check
 
+def _mm1n_closed(n_machines, load_per_machine, service_time):
+    """Exact finite-population M/M/1//N utilization and mean queueing wait."""
+    unnorm = [math.factorial(n_machines) / math.factorial(n_machines - k) * (load_per_machine**k) for k in range(n_machines + 1)]
+    norm_sum = sum(unnorm)
+    pi = [u / norm_sum for u in unnorm]
+    rho_closed = 1.0 - pi[0]
+    mean_queue = sum(max(0, k - 1) * pi[k] for k in range(n_machines + 1))
+    mean_wait = (mean_queue / rho_closed) * service_time
+    return rho_closed, mean_wait
+
 class SupervisorLoad:
     """Utilization and waiting time for one remote assistant."""
 
@@ -383,6 +393,10 @@ class SupervisorLoad:
     rho_large, wq_large = QUEUE_LARGE.result.utilization, QUEUE_LARGE.result.mean_wait
     n_max = QUEUE.max_machines
     assist_min_per_hour_mid = QUEUE.result.busy_per_hour
+    per_machine_load = (assist_rate * t_service).to("").magnitude
+    n_sat = int(round(1.0 / per_machine_load))
+    rho_large_closed, wq_large_closed = _mm1n_closed(n_large, per_machine_load, t_service)
+    rho_sat_closed, wq_sat_closed = _mm1n_closed(n_sat, per_machine_load, t_service)
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(rho_small - 0.25) < 1e-9 and abs(rho_mid - 0.50) < 1e-9 and abs(rho_large - 0.80) < 1e-9, "utilization 0.25, 0.50, 0.80")
@@ -397,41 +411,53 @@ class SupervisorLoad:
     check(n_max == 20, "a one-half ceiling admits 20 machines")
     check(abs(assist_min_per_hour_mid.magnitude - 30.0) < 1e-9, "20 machines need 30 assist-minutes per operating hour")
     check(n_mid == 20, "Title types this number.")
+    check(n_sat == 40, "open M/M/1 saturates at 40 machines")
+    check(abs(wq_large_closed.to(minute).magnitude - 6.43) < 0.05, "closed M/M/1//32 mean wait is about 6.4 min")
+    check(
+        abs(rho_sat_closed - 0.884) < 0.005 and abs(wq_sat_closed.to(minute).magnitude - 12.77) < 0.05,
+        "closed M/M/1//40 stays finite at rho 0.88 and 12.8 min mean wait",
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     assist_rate_str = fmt(assist_rate.to(1 / hour).magnitude, precision=1)
     t_service_str = fmt_latency(t_service, unit=minute, precision=0)
     t_service_s_str = fmt_latency(t_service, unit=second, precision=0)
     n_small_str, n_mid_str, n_large_str = fmt_int(n_small), fmt_int(n_mid), fmt_int(n_large)
+    n_sat_str = fmt_int(n_sat)
     rho_small_str = fmt(rho_small, precision=2)
     rho_mid_str = fmt(rho_mid, precision=2)
     rho_large_str = fmt(rho_large, precision=2)
+    rho_sat_closed_str = fmt(rho_sat_closed, precision=2)
     rho_mid_pct_str = fmt_percent(rho_mid, precision=0, style="prose")
     rho_target_str = fmt(rho_target, precision=1)
     wq_small_str = fmt_latency(wq_small, unit=second, precision=0)
     wq_mid_str = fmt_latency(wq_mid, unit=second, precision=0)
     wq_large_str = fmt_latency(wq_large, unit=second, precision=0)
     wq_large_min_str = fmt_latency(wq_large, unit=minute, precision=0)
+    wq_large_closed_min_str = fmt_latency(wq_large_closed, unit=minute, precision=1)
+    wq_sat_closed_min_str = fmt_latency(wq_sat_closed, unit=minute, precision=1)
     p99_mid_min_str = fmt_latency(round(p99_mid.to(minute).magnitude) * minute, unit=minute, precision=0)  # whole minutes on purpose
     n_max_str = fmt_int(n_max)
 ```
 
-Even when the machine waits at standstill for that remote assistant, an assistant who serves many machines is a server in a queue, and queueing theory says how busy that person is. If help requests arrive from the whole fleet at rate $\ArrivalRate$ and each holds the assistant for a mean time $\IntervalMean$, the share of time the assistant is busy, the utilization, is
+Even when the machine waits at standstill for that remote assistant, an assistant who serves many machines is a server in a queue, and queueing theory says how busy that person is. As a tractable upper-bound approximation for independent requests, treat arrivals from the whole fleet as an infinite-population (open-queue) stream at rate $\ArrivalRate$, where each request holds the assistant for a mean time $\IntervalMean$. In that open model, the share of time the assistant is busy, the utilization, is
 $$\ServingUtilization = \ArrivalRate\,\IntervalMean.$$ {#eq-responsibility-supervisor-load}
 A request that arrives while the assistant is busy waits. For a stable single-server queue with Poisson arrivals\index{Poisson process!fleet help requests}, independent exponential service times, and requests served in order of arrival (the M/M/1 model)\index{M/M/1 queue!service assumptions}, the mean wait before service begins is
 $$\QueueWaitTime = \frac{\ServingUtilization\,\IntervalMean}{1-\ServingUtilization}.$$ {#eq-responsibility-supervisor-wait}
-The mean grows without bound as $\ServingUtilization$ approaches one. In this model a fraction $1-\ServingUtilization$ of requests find the assistant idle and start service immediately. Among the requests that wait, the wait time is exponential\index{M/M/1 queue!conditional waiting time} with mean $\IntervalMean/(1-\ServingUtilization)$. Heavy-tailed service times would require a different model.
+In this open approximation the mean grows without bound as $\ServingUtilization$ approaches one, a fraction $1-\ServingUtilization$ of requests find the assistant idle and start service immediately, and among the requests that wait, the wait time is exponential\index{M/M/1 queue!conditional waiting time} with mean $\IntervalMean/(1-\ServingUtilization)$.
+
+Two real-world effects pull a physical fleet queue in opposite directions from this open approximation. First, because a stranded machine waiting at standstill cannot submit another request until it is rescued, a finite fleet follows a closed machine-repairman queue\index{Machine-repairman queue!finite fleet approximation} (M/M/1//$\FleetRobotCount$). Under independent requests, waits in that closed queue stay finite even where the open model saturates (`{python} SupervisorLoad.n_sat_str` machines give utilization `{python} SupervisorLoad.rho_sat_closed_str` and a finite mean wait of `{python} SupervisorLoad.wq_sat_closed_min_str`, rather than unbounded blowup), and at high load they are markedly shorter than M/M/1 predicts (about `{python} SupervisorLoad.wq_large_closed_min_str` rather than `{python} SupervisorLoad.wq_large_min_str` at `{python} SupervisorLoad.n_large_str` machines). Second, correlated floor disruptions (such as a blocked aisle, a Wi-Fi outage, or a shared perception fault stranding several machines together) violate independent Poisson arrivals and produce simultaneous burst waits far longer than M/M/1 predicts, as do heavy-tailed service times.
 
 ::: {#nbk-responsibility-supervisor-load .callout-notebook title="One assistant, twenty machines"}
 
-**Problem**: A site plans to run `{python} SupervisorLoad.n_mid_str` mobile manipulators with one remote assistant. Each machine asks for help `{python} SupervisorLoad.assist_rate_str` times per operating hour, and each request holds the assistant for `{python} SupervisorLoad.t_service_str` on average. How busy is the assistant, and how long does a request wait?
+**Problem**: A site plans to run `{python} SupervisorLoad.n_mid_str` mobile manipulators with one remote assistant. Each machine asks for help `{python} SupervisorLoad.assist_rate_str` times per operating hour, and each request holds the assistant for `{python} SupervisorLoad.t_service_str` on average. Under the open M/M/1 approximation, how busy is the assistant, and how long does a request wait?
 
 **Variables**:
 
 * Requests per machine: `{python} SupervisorLoad.assist_rate_str` per operating hour (Illustrative); mean service time $\IntervalMean =$ `{python} SupervisorLoad.t_service_s_str` (Illustrative).
 * Machines served: `{python} SupervisorLoad.n_small_str`, `{python} SupervisorLoad.n_mid_str`, or `{python} SupervisorLoad.n_large_str` (Illustrative).
 
-**Math**: By @eq-responsibility-supervisor-load, `{python} SupervisorLoad.n_mid_str` machines give $\ServingUtilization =$ `{python} SupervisorLoad.rho_mid_str`, and @eq-responsibility-supervisor-wait gives a mean wait $\QueueWaitTime =$ `{python} SupervisorLoad.wq_mid_str`. If at most 1 percent of requests had to wait, the 99th percentile would be zero. Here the fraction that waits is larger, so the slowest 1 percent of all requests make up a fraction $0.01/\ServingUtilization$ of those that wait. Inverting the exponential tail\index{Tail latency!remote-assistance wait} gives a 99th percentile of $[\IntervalMean/(1-\ServingUtilization)]\ln(\ServingUtilization/0.01)$, about `{python} SupervisorLoad.p99_mid_min_str`. With `{python} SupervisorLoad.n_small_str` machines, utilization and mean wait fall to `{python} SupervisorLoad.rho_small_str` and `{python} SupervisorLoad.wq_small_str`. With `{python} SupervisorLoad.n_large_str` machines, they climb to `{python} SupervisorLoad.rho_large_str` and `{python} SupervisorLoad.wq_large_str`, about `{python} SupervisorLoad.wq_large_min_str`.
+**Math**: By @eq-responsibility-supervisor-load, `{python} SupervisorLoad.n_mid_str` machines give $\ServingUtilization =$ `{python} SupervisorLoad.rho_mid_str`, and @eq-responsibility-supervisor-wait gives a mean wait $\QueueWaitTime =$ `{python} SupervisorLoad.wq_mid_str`. If at most 1 percent of requests had to wait, the 99th percentile would be zero. Here the fraction that waits is larger, so the slowest 1 percent of all requests make up a fraction $0.01/\ServingUtilization$ of those that wait. Inverting the exponential tail\index{Tail latency!remote-assistance wait} gives a 99th percentile of $[\IntervalMean/(1-\ServingUtilization)]\ln(\ServingUtilization/0.01)$, about `{python} SupervisorLoad.p99_mid_min_str`. With `{python} SupervisorLoad.n_small_str` machines, utilization and mean wait fall to `{python} SupervisorLoad.rho_small_str` and `{python} SupervisorLoad.wq_small_str`. With `{python} SupervisorLoad.n_large_str` machines, they climb to `{python} SupervisorLoad.rho_large_str` and `{python} SupervisorLoad.wq_large_str`, about `{python} SupervisorLoad.wq_large_min_str` (or about `{python} SupervisorLoad.wq_large_closed_min_str` in the finite-population closed queue under independent requests).
 
 **Result**: The assistant is busy `{python} SupervisorLoad.rho_mid_pct_str` of the time, so that share of requests must wait, and the mean wait across all requests is `{python} SupervisorLoad.wq_mid_str`. Adding machines past that point makes the wait grow much faster than the fleet\index{Supervisor utilization!fleet size and waiting time}.
 
@@ -460,7 +486,7 @@ For each human role, the approval record therefore holds three fields beside the
 A design names three people in its safety argument: the remote assistant; during commissioning, an operator holding a teach pendant, a handheld control whose stop button feeds the permission path; and a floor supervisor who watches a fleet dashboard that displays machine status and sends no commands.
 
 - [ ] **Time**: Can you state, for each role, the time the role requires and the time the relevant hazard leaves, and mark the role `FEASIBLE`, `INFEASIBLE`, or `UNKNOWN`?
-- [ ] **Load**: A site runs 24 machines with one assistant; requests arrive at 0.8 per machine-hour and take 75 s. Can you compute the assistant's utilization and mean wait, and say whether the assistant may be listed as a countermeasure for any hazard faster than a minute?
+- [ ] **Load**: A site runs 24 machines with one assistant; requests arrive at 0.8 per machine-hour and take 75 s. Can you compute the assistant's utilization and mean wait under the open M/M/1 approximation, and explain why the assistant still may not be listed as a safety countermeasure even for a hazard slower than that mean wait?
 - [ ] **Authority**: Can you say which of the three roles can stop the machine through a channel the permission path honors, and which can only report?
 
 :::
@@ -687,12 +713,14 @@ class DetectionShortfall:
     f_frame = SHORTFALL.site.machine.nav_camera.frame_rate  # category: datasheet
     t_frame = SHORTFALL.frame_period  # category: derived (reciprocal of the frame rate)
     tau_delay = AISLE.tau_delay  # category: derived (the machine's pre-brake delay)
+    t_age = AISLE.perception_age  # category: derived (capture-to-dispatch perception age)
     p_miss = SHORTFALL.all_miss_probability  # category: chosen (allowed probability of missing a person in every frame)
     p_ref = SHORTFALL.reference  # category: illustrative (per-frame detection, best-detected group)
     p_lows = SHORTFALL.groups  # category: illustrative (per-frame detection, three lower-detection groups)
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     result = SHORTFALL.result
+    t_post_dispatch = (tau_delay - t_age).to(millisecond)
     n_ref = result.reference_frames
     d_brake = result.braking_travel
     x_brake_ref = result.reference_brake_onset
@@ -709,6 +737,8 @@ class DetectionShortfall:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(t_frame.magnitude - 16.667) < 1e-3, "60 Hz navigation camera, 16.7 ms frames")
+    check(abs(t_age.to(millisecond).magnitude - 51.6) < 0.05, "capture-to-dispatch perception age is 51.6 ms")
+    check(abs(t_post_dispatch.magnitude - 82.0) < 0.05, "lease, tick, bus, and brake onset sum to 82 ms")
     check(n_ref == 3, "the best-detected group needs 3 frames")
     check([r[1] for r in rows] == [4, 5, 8], "lower groups need 4, 5, and 8 frames")
     check(abs(dr.magnitude - 0.04333) < 1e-4, "two extra frames at 1.3 m/s cost 43 mm")
@@ -726,6 +756,8 @@ class DetectionShortfall:
     f_frame_str = fmt_frequency(f_frame, unit=hertz, precision=0)
     t_frame_str = fmt_latency(t_frame, unit=millisecond, precision=1)
     tau_delay_str = fmt_latency(tau_delay, unit=millisecond, precision=1)
+    t_age_str = fmt_latency(t_age, unit=millisecond, precision=1)
+    t_post_dispatch_str = fmt_latency(t_post_dispatch, unit=millisecond, precision=0)
     p_miss_math = fmt_math(f"10^{{{round(math.log10(p_miss))}}}")
     p_ref_str = fmt(p_ref, precision=2)
     p_low_str = fmt(p_low, precision=2)
@@ -794,7 +826,7 @@ The shortfall grows steeply at the low end of the three lower per-frame detectio
 
 The stopping trajectories in @fig-17-detection-shortfall show why a small range loss can leave the machine moving at contact. Once braking begins, both profiles follow the same speed–distance curve under constant deceleration\index{Braking distance!speed profile near standstill}. Speed drops most steeply in the final centimeters before standstill. Delaying brake onset for the lowest-detection group shifts that curve forward along the aisle, cutting off its steepest final drop so the machine crosses the person's position before shedding that speed.
 
-::: {#fig-17-detection-shortfall fig-env="figure" fig-pos="htb" fig-cap="**One Stop, Two Groups of People**: Speed of the running machine against distance traveled from the moment a person enters the detector's view, for two detection windows. In the reference group the machine reaches zero speed exactly at the person's position. Under the independent-frame model and stated all-frames miss-probability threshold, the reference group requires a `{python} DetectionShortfall.n_ref_str`-frame detection window; a group seen in `{python} DetectionShortfall.worst_p_pct_str` of frames requires `{python} DetectionShortfall.worst_n_str` frames. After detection, both profiles allow the same `{python} DetectionShortfall.tau_delay_str` before braking. For this comparison, that allowance uses the elementary stopping budget's subtotal, which excludes the time from dispatch to admission. The machine with the longer detection window is still moving when it reaches the person. The impact speed and energy follow from the distance lost, not from the recall gap alone." fig-alt="Line plot of speed in meters per second against distance in meters. Both curves start at `{python} DetectionShortfall.start_mps_str` meters per second. The reference curve stays flat through the detection and reaction distance, then curves down to zero exactly at a vertical dashed line marking the person. The second curve stays flat about `{python} DetectionShortfall.worst_distance_m_str` meters longer before braking, then follows the same braking curve and crosses the person line at about `{python} DetectionShortfall.worst_speed_mps_str` meters per second, marked with a red point labeled impact, `{python} DetectionShortfall.worst_speed_mps_str` meters per second, `{python} DetectionShortfall.worst_energy_j_str` joules."}
+::: {#fig-17-detection-shortfall fig-env="figure" fig-pos="htb" fig-cap="**One Stop, Two Groups of People**: Speed of the running machine against distance traveled from the moment a person enters the detector's view, for two detection windows. In the reference group the machine reaches zero speed exactly at the person's position. Under the independent-frame model and stated all-frames miss-probability threshold, the reference group requires a `{python} DetectionShortfall.n_ref_str`-frame detection window; a group seen in `{python} DetectionShortfall.worst_p_pct_str` of frames requires `{python} DetectionShortfall.worst_n_str` frames. From the capture of the detecting frame, both profiles allow the same `{python} DetectionShortfall.tau_delay_str` before braking (the `{python} DetectionShortfall.t_age_str` capture-to-dispatch perception age plus `{python} DetectionShortfall.t_post_dispatch_str` of lease, tick, bus, and brake onset). For this comparison, that allowance uses the elementary stopping budget's subtotal, which excludes the time from dispatch to admission. The machine with the longer detection window is still moving when it reaches the person. The impact speed and energy follow from the distance lost, not from the recall gap alone." fig-alt="Line plot of speed in meters per second against distance in meters. Both curves start at `{python} DetectionShortfall.start_mps_str` meters per second. The reference curve stays flat through the detection and reaction distance, then curves down to zero exactly at a vertical dashed line marking the person. The second curve stays flat about `{python} DetectionShortfall.worst_distance_m_str` meters longer before braking, then follows the same braking curve and crosses the person line at about `{python} DetectionShortfall.worst_speed_mps_str` meters per second, marked with a red point labeled impact, `{python} DetectionShortfall.worst_speed_mps_str` meters per second, `{python} DetectionShortfall.worst_energy_j_str` joules."}
 
 ```{python}
 #| echo: false
@@ -877,9 +909,18 @@ plt.close()
 # │ How:     Clopper-Pearson intervals from beta quantiles (scipy.stats); the
 # │          normal-approximation two-proportion sample size, two-sided 0.05.
 # └─────────────────────────────────────────────────────────────────────────────
+import math
+from scipy.stats import norm
 from mlsysim import *
 from mlsysim.physics.statistics import calc_arcsine_two_arm_sample_size, calc_cohens_h
-from mlsysim.fmt import MarkdownStr, fmt, fmt_int, fmt_percent, fmt_multiple, check
+from mlsysim.fmt import MarkdownStr, fmt, fmt_int, fmt_percent, fmt_multiple, fmt_word, check
+
+def _two_prop_sample_size(p_a, p_b, alpha, power):
+    """Normal-approximation per-group sample size for two-sided two-proportion comparison."""
+    p_bar = 0.5 * (p_a + p_b)
+    z_a = norm.isf(alpha / 2.0)
+    z_b = norm.isf(1.0 - power)
+    return math.ceil(((z_a * math.sqrt(2.0 * p_bar * (1.0 - p_bar)) + z_b * math.sqrt(p_a * (1.0 - p_a) + p_b * (1.0 - p_b))) / (p_a - p_b)) ** 2)
 
 class SubgroupIntervals:
     """Interval width for a small group and the sample that resolves a gap."""
@@ -891,6 +932,8 @@ class SubgroupIntervals:
     recall = SAMPLE.recall  # category: illustrative (observed detection rate in both groups)
     p_a, p_b = SAMPLE.rate_a, SAMPLE.rate_b  # category: chosen (the gap the evaluation must resolve)
     alpha, power = SAMPLE.significance, SAMPLE.power  # category: chosen (two-sided test level and power)
+    m_groups = 5  # category: illustrative (distinct warehouse groups qualified simultaneously)
+    p_cliff = 0.90  # category: derived (recall threshold below which 3 frames jump to 4 at p_miss = 1e-3)
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     n_small = SAMPLE.small
@@ -903,6 +946,13 @@ class SubgroupIntervals:
     n_arcsine = calc_arcsine_two_arm_sample_size(calc_cohens_h(p_a, p_b), alpha, power)
     relative_gap = abs(n_needed - n_arcsine) / n_needed
     gap_points = (p_a - p_b) * 100
+    alpha_bonf = alpha / m_groups
+    n_unadj_check = _two_prop_sample_size(p_a, p_b, alpha, power)
+    n_bonf = _two_prop_sample_size(p_a, p_b, alpha_bonf, power)
+    bonf_increase = (n_bonf - n_needed) / n_needed
+    share_bonf = n_bonf / n_total
+    frames_at_cliff = math.ceil(math.log(DetectionShortfall.p_miss) / math.log(1.0 - p_cliff))
+    frames_below_cliff = math.ceil(math.log(DetectionShortfall.p_miss) / math.log(1.0 - (p_cliff - 0.01)))
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(n_small == 200 and n_large == 9_800, "a 2 percent group of 10,000 is 200 people")
@@ -914,6 +964,10 @@ class SubgroupIntervals:
     check(SAMPLE.confidence == 0.95, "Prose: exact group intervals use 95% coverage")
     check(round(recall * n_small) * n_large == round(recall * n_large) * n_small, "Prose: both observed proportions agree before pooling")
     check(alpha == 0.05, "Prose: the difference interval uses a two-sided 5% test")
+    check(n_unadj_check == n_needed, "local two-proportion formula matches PedestrianGroupEvaluationSample")
+    check(n_bonf == 1_576, "Bonferroni m=5 (alpha=0.01) requires 1,576 people per group")
+    check(abs(bonf_increase - 0.4882) < 5e-3, "Bonferroni m=5 raises per-group sample by about 49 percent")
+    check(frames_at_cliff == 3 and frames_below_cliff == 4, "3-frame window holds down to 0.90 and jumps to 4 frames below it")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     n_total_str = fmt_int(n_total)
@@ -926,12 +980,19 @@ class SubgroupIntervals:
     lo_l_str, hi_l_str = fmt(lo_l, precision=3), fmt(hi_l, precision=3)
     width_ratio_mult_str = fmt_multiple(round(width_ratio), precision=0)  # "about N times"
     p_a_str, p_b_str = fmt(p_a, precision=2), fmt(p_b, precision=2)
+    p_cliff_str = fmt(p_cliff, precision=2)
     alpha_str = fmt(alpha, precision=2)
+    alpha_bonf_str = fmt(alpha_bonf, precision=2)
+    m_groups_str = fmt_word(m_groups)
     power_pct_str = fmt_percent(power, precision=0, style="prose")
     n_needed_str = fmt_int(n_needed)
+    n_bonf_str = fmt_int(n_bonf)
+    bonf_increase_pct_str = fmt_percent(round(bonf_increase, 2), precision=0, style="prose")
     relative_gap_pct_str = fmt_percent(round(relative_gap, 2), precision=0, style="prose")
     gap_points_str = MarkdownStr(("zero", "one", "two", "three")[round(gap_points)])
     share_needed_pct_str = fmt_percent(round(share_needed, 2), precision=0, style="prose")  # whole percent
+    share_bonf_pct_str = fmt_percent(share_bonf, precision=1, style="prose")
+    frames_below_cliff_str = fmt_word(frames_below_cliff)
 ```
 
 A detection gap can be managed only if it can be measured, and measuring it per group takes more data than measuring it overall. Suppose an evaluation set holds one independently sampled frame of each of `{python} SubgroupIntervals.n_total_str` people, of whom `{python} SubgroupIntervals.share_small_pct_str` belong to a smaller group, `{python} SubgroupIntervals.n_small_str` people, and the detector finds `{python} SubgroupIntervals.recall_str` of both groups. The exact `{python} SubgroupIntervals.coverage_pct_str` interval for the larger group runs from `{python} SubgroupIntervals.lo_l_str` to `{python} SubgroupIntervals.hi_l_str`. For the smaller group it runs from `{python} SubgroupIntervals.lo_s_str` to `{python} SubgroupIntervals.hi_s_str`, about `{python} SubgroupIntervals.width_ratio_mult_str` wider, too wide to tell a detection rate of `{python} SubgroupIntervals.p_a_str` from one of `{python} SubgroupIntervals.p_b_str`. Pooling the two groups\index{Evaluation!pooling subgroup detection rates} leaves the observed detection rate unchanged but hides the greater uncertainty in the smaller group's estimate\index{Uncertainty!subgroup detection estimates}.
@@ -940,7 +1001,7 @@ A detection gap can be managed only if it can be measured, and measuring it per 
 ↩ The exact binomial bound, and why a few observed failures drop it sharply, are established in @sec-evaluation-bounds-with-failures.
 :::
 
-Suppose the evaluation must tell a detection rate of `{python} SubgroupIntervals.p_a_str` from one of `{python} SubgroupIntervals.p_b_str` at a two-sided significance level\index{Statistical power!two-sided detection comparison} $\HypothesisTestSignificanceLevel =$ `{python} SubgroupIntervals.alpha_str` with `{python} SubgroupIntervals.power_pct_str` statistical power. That power is an `{python} SubgroupIntervals.power_pct_str` probability, when a gap of that size is real, that a two-sided `{python} SubgroupIntervals.difference_confidence_pct_str` confidence interval for the difference excludes zero. The comparison takes about `{python} SubgroupIntervals.n_needed_str` people in each group, about `{python} SubgroupIntervals.share_needed_pct_str` of the whole evaluation set for every group the evaluation must resolve. A group that makes up a few percent of the people a site employs will not reach that count by chance; the evaluation has to recruit it deliberately\index{Evaluation!deliberate subgroup recruitment}. The same arithmetic sets the sample size per group needed to detect that gap in the field and helps determine how long monitoring must run, and it is why the sample size for each group\index{Statistical power!subgroup sample planning} belongs in the plan before data collection begins, not in the report after it.
+Suppose the evaluation must tell a detection rate of `{python} SubgroupIntervals.p_a_str` from one of `{python} SubgroupIntervals.p_b_str` at a two-sided significance level\index{Statistical power!two-sided detection comparison} $\HypothesisTestSignificanceLevel =$ `{python} SubgroupIntervals.alpha_str` with `{python} SubgroupIntervals.power_pct_str` statistical power, resolving a small recall drift just above the `{python} SubgroupIntervals.p_cliff_str` threshold where the `{python} DetectionShortfall.n_ref_str`-frame window of @eq-responsibility-detection-frames jumps to `{python} SubgroupIntervals.frames_below_cliff_str` frames. That power is an `{python} SubgroupIntervals.power_pct_str` probability, when a gap of that size is real, that a two-sided `{python} SubgroupIntervals.difference_confidence_pct_str` confidence interval for the difference excludes zero. A single pairwise comparison takes about `{python} SubgroupIntervals.n_needed_str` people in each group, about `{python} SubgroupIntervals.share_needed_pct_str` of the whole evaluation set. Qualifying `{python} SubgroupIntervals.m_groups_str` distinct warehouse groups simultaneously (such as kneeling, carrying a carton, wheelchair-using, unvested, and seated workers) requires splitting the error budget across comparisons as in @sec-evaluation-recovery-update. Under a Bonferroni allocation ($\HypothesisTestSignificanceLevel / 5 =$ `{python} SubgroupIntervals.alpha_bonf_str` across `{python} SubgroupIntervals.m_groups_str` groups), the required sample climbs by `{python} SubgroupIntervals.bonf_increase_pct_str`, from `{python} SubgroupIntervals.n_needed_str` to `{python} SubgroupIntervals.n_bonf_str` people per group (about `{python} SubgroupIntervals.share_bonf_pct_str` of the evaluation set each), and evaluating critical intersections such as posture under low lighting multiplies the strata further. A group that makes up a few percent of the people a site employs will not reach that count by chance; the evaluation has to recruit it deliberately\index{Evaluation!deliberate subgroup recruitment}. The same arithmetic sets the sample size per group needed to detect that gap in the field and helps determine how long monitoring must run, and it is why the sample size for each group\index{Statistical power!subgroup sample planning} belongs in the plan before data collection begins, not in the report after it.
 
 ::: {.column-margin .margin-pointer}
 ↩ Sizing a two-proportion comparison by statistical power (whose arcsine formula agrees with the pooled normal approximation used here to within about `{python} SubgroupIntervals.relative_gap_pct_str` on this gap) is established in @sec-evaluation-policy-comparison.
@@ -1498,13 +1559,13 @@ The same discipline applies to the people around the machine, and it turns the p
 
 Other effects reach people who never chose the machine, such as the coworkers at its busiest crossings, the people its records capture, and the workers whose labor it moves. No aggregate figure shows what any one group carries. The approval record names the owners of these decisions, and the release gate refuses operation if the permission stage is invalid, if a decision has no owner, if a required human role is infeasible or unverified, if required reporting duties or per-group exposure entries are missing, or if the evidence for a group the design relies on detecting fails to establish detection within the stopping budget. Not every later lapse stops the machine. A lapsed declaration about recorded people suspends the record use it covers, and recorded labor hours inform governance review without blocking motion. Five quantitative relationships turn those human and per-group premises into checkable bounds (@tbl-17-key-equations), linking fleet size to remote-assistant wait time and extra detection frames to lost clearance and contact energy.
 
-| Equation                                                                                                                                                           | What it bounds or decides                                                                                                                                                                              | Derived in                          |
-|:-------------------------------------------------------------------------------------------------------------------------------------------------------------------|:-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|:------------------------------------|
-| $\ServingUtilization = \ArrivalRate\,\IntervalMean$                                                                                                                | The share of time one remote assistant is busy, which caps how many machines that person can serve                                                                                                     | @eq-responsibility-supervisor-load  |
-| $\QueueWaitTime = \ServingUtilization\,\IntervalMean/(1-\ServingUtilization)$                                                                                      | The mean M/M/1 wait, finite only when $\ServingUtilization < 1$, before a help request receives a person's attention; no safety argument can rely on it for a hazard that develops faster than minutes | @eq-responsibility-supervisor-wait  |
-| $\ReliableDetectionFrameCount = \left\lceil \ln \DetectorMissProbability / \ln(1-\PerFrameDetectionProbability) \right\rceil$                                      | The frames a person must stay in view before the design may count on detecting them, for one group, if misses are independent from frame to frame                                                      | @eq-responsibility-detection-frames |
-| $\DetectionRangeShortfall = \SpeedAtDetection\,\CameraFramePeriod\,\FiniteChange\ReliableDetectionFrameCount$                                                      | The clearance a less-detected group loses before braking begins                                                                                                                                        | @eq-responsibility-range-shortfall  |
-| $\ImpactSpeed = \sqrt{2\,\CredibleBrakingDeceleration\,\DetectionRangeShortfall},\ \KineticEnergy = \Mass\,\CredibleBrakingDeceleration\,\DetectionRangeShortfall$ | Speed and kinetic energy at contact when the reference stop leaves zero clearance and the shortfall does not exceed the braking distance                                                               | @eq-responsibility-impact           |
+| Equation                                                                                                                                                           | What it bounds or decides                                                                                                                                                                                                                                                                                                                                                                | Derived in                          |
+|:-------------------------------------------------------------------------------------------------------------------------------------------------------------------|:-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|:------------------------------------|
+| $\ServingUtilization = \ArrivalRate\,\IntervalMean$                                                                                                                | The share of time one remote assistant is busy, which caps how many machines that person can serve                                                                                                                                                                                                                                                                                       | @eq-responsibility-supervisor-load  |
+| $\QueueWaitTime = \ServingUtilization\,\IntervalMean/(1-\ServingUtilization)$                                                                                      | The mean wait in the infinite-source M/M/1 approximation, finite only when $\ServingUtilization < 1$, before a help request receives attention; because a mean is not a worst-case bound and the M/M/1 tail is unbounded, no safety argument can rely on a shared human queue at any hazard timescale, so it sizes staffing capacity only for machines already held safely at standstill | @eq-responsibility-supervisor-wait  |
+| $\ReliableDetectionFrameCount = \left\lceil \ln \DetectorMissProbability / \ln(1-\PerFrameDetectionProbability) \right\rceil$                                      | The frames a person must stay in view before the design may count on detecting them, for one group, if misses are independent from frame to frame                                                                                                                                                                                                                                        | @eq-responsibility-detection-frames |
+| $\DetectionRangeShortfall = \SpeedAtDetection\,\CameraFramePeriod\,\FiniteChange\ReliableDetectionFrameCount$                                                      | The clearance a less-detected group loses before braking begins                                                                                                                                                                                                                                                                                                                          | @eq-responsibility-range-shortfall  |
+| $\ImpactSpeed = \sqrt{2\,\CredibleBrakingDeceleration\,\DetectionRangeShortfall},\ \KineticEnergy = \Mass\,\CredibleBrakingDeceleration\,\DetectionRangeShortfall$ | Speed and kinetic energy at contact when the reference stop leaves zero clearance and the shortfall does not exceed the braking distance                                                                                                                                                                                                                                                 | @eq-responsibility-impact           |
 
 : **Key equations of responsibility for physical AI**: Each equation, what it bounds or decides about a person's role or a group's exposure, and where it is derived. {#tbl-17-key-equations tbl-colwidths="[44,38,18]"}
 
