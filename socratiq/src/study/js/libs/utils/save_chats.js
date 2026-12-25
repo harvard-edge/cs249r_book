@@ -177,18 +177,29 @@ async function saveBeforeLeaving(shadowEle, choice, work = () => true) {
   return null;
 }
 
-// CSS that would load a file from another site. url(#name) points into the chat itself.
-const REMOTE_CSS = /(?:url|src|image|image-set|cross-fade)\(\s*(?!["']?#)|\\/i;
+// CSS that would load a file from another site, import external stylesheets, or use CSS escape sequences.
+// url(#name) points into an SVG marker/gradient within the chat itself and is preserved.
+const REMOTE_CSS = /(?:url|src|image|image-set|cross-fade)\(\s*(?!["']?#)|@import|\\/i;
 const CSS_ATTRIBUTES = ['style', 'fill', 'stroke', 'filter', 'mask', 'clip-path', 'cursor', 'marker-start', 'marker-mid', 'marker-end'];
 
-// Returns the stored messages as a fragment. They keep their quiz forms, but nothing
-// that loads remote resources or submits anywhere (a saved beacon or phishing form).
+// Returns the stored messages as a fragment. Preserves scoped .streamdown-wrapper
+// and Mermaid <svg><style> blocks (so restored diagrams keep their node fills and
+// edge strokes instead of turning solid black), while scrubbing any <style> or
+// presentation attribute that attempts remote loading or sits outside those roots.
 function safeMessages(html) {
   const messages = DOMPurify.sanitize(html, {
     RETURN_DOM_FRAGMENT: true,
-    FORBID_TAGS: ['script', 'iframe', 'object', 'embed', 'style', 'img', 'image', 'feimage', 'link', 'meta', 'base', 'video', 'audio', 'source'],
+    ADD_TAGS: ['style'],
+    FORBID_TAGS: ['script', 'iframe', 'object', 'embed', 'img', 'image', 'feimage', 'link', 'meta', 'base', 'video', 'audio', 'source'],
     FORBID_ATTR: ['action', 'formaction', 'src', 'srcset', 'poster', 'background'],
   });
+  for (const styleEl of messages.querySelectorAll('style')) {
+    const parent = styleEl.parentElement;
+    const allowedParent = parent?.classList?.contains('streamdown-wrapper') || Boolean(styleEl.closest('svg'));
+    if (!allowedParent || REMOTE_CSS.test(styleEl.textContent ?? '')) {
+      styleEl.remove();
+    }
+  }
   for (const element of messages.querySelectorAll('*')) {
     for (const name of CSS_ATTRIBUTES) {
       if (REMOTE_CSS.test(element.getAttribute(name) ?? '')) element.removeAttribute(name);

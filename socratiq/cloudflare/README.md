@@ -136,7 +136,7 @@ quota.
 
 The publish workflow refuses unknown settings and wrong values. For the namespaces
 it checks that they are two different numbers without leading zeros, and not `1001`
-or `1002`. It cannot see what else the account uses, so check that yourself.
+or `1002` (reserved by StaffML, a sibling Cloudflare Worker in the parent repository). It cannot see what else the account uses, so check that yourself.
 
 The provider key is a Cloudflare secret. Never put it in this repository, in
 GitHub, in a book page or in a command argument. To set it, run this and paste the
@@ -161,7 +161,7 @@ SocratiQ · ✅ Validate (Dev)** run on `dev` passed no more than about 24
 hours ago (pull requests and forks do not count), deploys the selected commit and
 checks the health
 route. It uses the repository secrets `CLOUDFLARE_API_TOKEN` and
-`CLOUDFLARE_ACCOUNT_ID`, shared with StaffML. The token needs permission to edit
+`CLOUDFLARE_ACCOUNT_ID`, shared with the repository's sibling StaffML Worker. The token needs permission to edit
 Workers scripts on the account and Workers routes on this zone.
 
 ## Verify

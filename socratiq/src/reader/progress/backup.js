@@ -1,3 +1,5 @@
+// Portable JSON progress backup, selective volume restore, and optional Chromium
+// private-folder automatic backup for per-volume reading and self-check ledgers.
 import {DAY_MS} from '../../shared/calendar.mjs';
 import {ledgerKey, resumeKey, awardsKey, completionsKey, backupVolume} from './storage-keys.mjs';
 import {automaticBackup} from './auto-backup.js';

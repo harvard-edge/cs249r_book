@@ -2,6 +2,7 @@
 const PREFERENCES_KEY = 'socratiq_learner_preferences_v1';
 const SELECTION_CLIP_KEY = 'socratiq_selection_clip_v1';
 const PREFERENCE_LIMITS = Object.freeze({background: 1200, instructions: 800});
+/**Selectable action chips shown in the floating selection bar when a reader highlights text.*/
 export const SELECTION_CLIP_OPTIONS = Object.freeze([
   {id: 'explain', label: 'Explain this', shortLabel: 'Explain this', default: true},
   {id: 'ask', label: 'Ask…', shortLabel: 'Ask…', default: true},
@@ -11,6 +12,7 @@ export const SELECTION_CLIP_OPTIONS = Object.freeze([
   {id: 'example', label: 'Show an example', shortLabel: 'Example', default: false},
   {id: 'study', label: 'Open Study tools', shortLabel: 'Study tools', default: false},
 ]);
+/** Default selection-bar action IDs shown before a reader customizes them. */
 export const DEFAULT_CLIP_ACTIONS = Object.freeze(
   SELECTION_CLIP_OPTIONS.filter(option => option.default).map(option => option.id),
 );
@@ -30,6 +32,7 @@ function normalizeClipActions(input) {
   return valid.length ? valid : ['explain'];
 }
 
+/** Read the reader's enabled floating selection-bar action IDs, falling back to `DEFAULT_CLIP_ACTIONS`. */
 export function readClipActions(storage = browserStorage()) {
   if (temporaryClipActions) return [...temporaryClipActions];
   try {
@@ -44,6 +47,7 @@ export function readClipActions(storage = browserStorage()) {
   return [...DEFAULT_CLIP_ACTIONS];
 }
 
+/** Persist floating selection-bar action IDs (keeping an in-memory copy if storage is blocked). */
 export function saveClipActions(actions, storage = browserStorage()) {
   const normalized = normalizeClipActions(actions);
   let persisted = false;
@@ -56,6 +60,7 @@ export function saveClipActions(actions, storage = browserStorage()) {
   return {actions: normalized, persisted};
 }
 
+/** Sanitize and bound `{ level, background, instructions }` learner preference fields. */
 export function normalizeLearnerPreferences(input = {}) {
   const value = input && typeof input === 'object' && !Array.isArray(input) ? input : {};
   return {level: LEVELS.includes(value.level) ? value.level : 'intermediate',
@@ -63,6 +68,7 @@ export function normalizeLearnerPreferences(input = {}) {
     instructions: clean(value.instructions, PREFERENCE_LIMITS.instructions)};
 }
 
+/** True when a v1 `socratiq_learner_preferences_v1` record exists in browser storage. */
 export function hasSavedLearnerPreferences(storage = browserStorage()) {
   try {
     const raw = storage?.getItem(PREFERENCES_KEY);
@@ -72,6 +78,7 @@ export function hasSavedLearnerPreferences(storage = browserStorage()) {
   } catch {return false;}
 }
 
+/** Read learner preferences, importing legacy Study `userSettings.sliderValue` when no v1 record exists yet. */
 export function readLearnerPreferences(storage = browserStorage()) {
   if (temporary) return {...temporary};
   try {
@@ -92,6 +99,7 @@ export function readLearnerPreferences(storage = browserStorage()) {
   return normalizeLearnerPreferences({level});
 }
 
+/** Save learner preferences, syncing `userSettings.sliderValue` and scrubbing any unopted legacy API key. */
 export function saveLearnerPreferences(value, storage = browserStorage()) {
   const preferences = normalizeLearnerPreferences(value);
   let persisted = false;
@@ -118,6 +126,7 @@ export function saveLearnerPreferences(value, storage = browserStorage()) {
   return {preferences, persisted};
 }
 
+/** Reset learner preferences to `intermediate` with empty background and instructions. */
 export function clearLearnerPreferences(storage = browserStorage()) {
   return saveLearnerPreferences({level: 'intermediate'}, storage);
 }

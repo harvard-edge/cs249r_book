@@ -1,3 +1,5 @@
+// "My progress" dialog: renders XP, daily streaks, chapter checklists, earned
+// badges, reading plans, reading reports, backups, and the optional weekly leaderboard.
 import {chapterAt} from './collection.mjs';
 import {mountReports} from './reports/dialog.js';
 import {withProgressLock} from './ledger.mjs';

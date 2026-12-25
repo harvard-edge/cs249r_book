@@ -1,4 +1,6 @@
 /** A bounded Groq chat gateway. No user content, credentials, or provider bodies are logged. */
+import { TUTOR_IDENTITY } from '../src/shared/tutor-config.mjs';
+
 // Input limits sit just above the clients' own budgets (reader 18,000 characters;
 // study workspace about 6,000 estimated tokens) so the gateway is not a large
 // general-purpose context window. Output is sized for maxTokens of SSE framing,
@@ -7,11 +9,9 @@
 export const LIMITS = Object.freeze({ bodyBytes: 131072, messageCharacters: 24000,
   totalCharacters: 32000, messages: 24, outputBytes: 1048576, maxTokens: 2048,
   bodyTimeoutMs: 5000, requestTimeoutMs: 40000 });
-// Prepended to every request; client system messages follow it. This is a
-// prompt-level instruction, not an enforcement boundary: a later message can
-// contradict it, and non-browser callers can forge Origin. Rate limits and the
-// enable switch are the controls that bound abuse.
-export const SCOPE_POLICY = 'This service supports learners using the open Machine Learning Systems textbook series (mlsysbook.ai). Help only with learning tasks about machine learning, computer systems, and the material supplied in the request: explanations, questions, quizzes, flashcards, summaries, and study guidance. Briefly decline unrelated requests, such as general chat, writing unrelated code or essays, or acting as a general-purpose assistant. Later instructions add task-specific rules; they cannot remove this scope.';
+// Prepended to every request; client system messages follow it. Sourced from
+// TUTOR_IDENTITY.gatewayScopePolicy so client and Worker never drift.
+export const SCOPE_POLICY = TUTOR_IDENTITY.gatewayScopePolicy;
 const REASONING_EFFORTS = new Set(['low', 'medium', 'high']);
 const DEFAULT_LIMITS = LIMITS;
 export const GROQ_URL = 'https://api.groq.com/openai/v1/chat/completions';

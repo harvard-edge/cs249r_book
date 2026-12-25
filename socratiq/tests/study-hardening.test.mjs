@@ -39,6 +39,14 @@ async function withStudyFixture(run) {
       </details>
       <p hidden>SECRET_HIDDEN_ATTRIBUTE_TEXT with <strong>SECRET_HIDDEN_STRONG</strong></p>
     </section>
+    <section class="level2" id="sec-roofline">
+      <h2>Roofline Ridge Point</h2>
+      <p>${'Arithmetic intensity divides floating-point operations by bytes transferred across the memory hierarchy. '.repeat(220)}</p>
+    </section>
+    <section class="level2" id="sec-tail-latency">
+      <h2>Tail Latency Bounds</h2>
+      <p>LATE_SECTION_MARKER_P99: Queueing knees amplify p99 tail latency as utilization approaches saturation.</p>
+    </section>
   </main>
 </body>
 </html>`);
@@ -61,12 +69,39 @@ async function withStudyFixture(run) {
     await page.route('**/*', route => {
       const url = new URL(route.request().url());
       if (url.origin === origin) return route.continue();
+      if (url.origin + url.pathname === 'https://mlsysbook.ai/api/socratiq/ai') {
+        const body = route.request().postDataJSON();
+        gatewayBodies.push(body);
+        return route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            choices: [{
+              message: {
+                content: JSON.stringify({
+                  questions: [{
+                    question: 'How does saturation affect tail latency?',
+                    sourceReference: 'Queueing knees amplify p99 tail latency as utilization approaches saturation.',
+                    answers: [
+                      { text: 'Queueing knees amplify p99 tail latency.', correct: true, explanation: 'Matches section 3.' },
+                      { text: 'Tail latency drops to zero.', correct: false, explanation: 'Contradicts section 3.' },
+                    ],
+                  }],
+                }),
+              },
+              finish_reason: 'stop',
+            }],
+          }),
+        });
+      }
       if (url.origin + url.pathname === 'https://mlsysbook.ai/api/socratiq/ai/stream') {
         const body = route.request().postDataJSON();
         gatewayBodies.push(body);
         const reply = gatewayBodies.length === 1
           ? [
-              'First answer on bandwidth.',
+              'First answer on bandwidth with optimal policy $A^*$ on interval $[0, 1)$ and ``double`tick`` code.',
+              '',
+              '> * Blockquoted bullet stays clean',
               '',
               '- Nested list item with shell variables:',
               '  ```bash',
@@ -169,7 +204,7 @@ test('Study Tools blocks Mermaid themeCSS beacons, preserves nested code blocks 
     await study.locator('#enter-btn').click();
 
     const firstMsg = study.locator('#message-container .ai-message-chat').last();
-    await expect(firstMsg).toContainText('First answer on bandwidth.');
+    await expect(firstMsg).toContainText('First answer on bandwidth with optimal policy');
     await expect(firstMsg.locator('.st-send-btn')).toBeVisible();
 
     // Only 1 request sent (no duplicate Mermaid request triggered by "er" in "transformer"/"layer")
@@ -182,6 +217,10 @@ test('Study Tools blocks Mermaid themeCSS beacons, preserves nested code blocks 
     await expect(firstMsg.locator('.code-block-container .copy-button')).toHaveText('✅');
     await expect(firstMsg.locator('.code-block-container code')).toContainText('echo "$HOME and $PATH"');
     assert.equal(await firstMsg.locator('.code-block-container .katex').count(), 0);
+
+    // KaTeX rendered $A^*$ and $[0, 1)$ cleanly without parseIncompleteMarkdown corrupting * or [
+    assert.equal(await firstMsg.locator('.katex').count(), 2);
+    assert.equal(await firstMsg.locator('a[href*="incomplete-link"]').count(), 0);
 
     // Mermaid diagram rendered without firing external themeCSS url() beacon
     await expect(firstMsg.locator('.mermaid-diagram svg')).toBeVisible();
@@ -203,8 +242,30 @@ test('Study Tools blocks Mermaid themeCSS beacons, preserves nested code blocks 
       'second turn carries prior user question',
     );
     assert.ok(
-      secondMessages.some(m => m.role === 'assistant' && m.content.includes('First answer on bandwidth.')),
+      secondMessages.some(m => m.role === 'assistant' && m.content.includes('First answer on bandwidth')),
       'second turn carries prior assistant answer',
     );
+
+    // 5. Trigger Cumulative Chapter Quiz across >22,000 chars and verify all 3 sections (including LATE_SECTION_MARKER_P99) are sampled in reading order with 1x system prompt
+    await study.locator('#quiz-button').click();
+    await study.locator('#cumulative-quiz-btn').click();
+    await expect.poll(() => gatewayBodies.length, { timeout: 10000 }).toBe(3);
+    const quizBody = gatewayBodies[2];
+    const quizSystem = quizBody.messages.filter(m => m.role === 'system');
+    const quizUser = quizBody.messages.filter(m => m.role === 'user');
+    assert.equal(quizSystem.length, 1);
+    assert.equal(quizSystem[0].content.split('Learner calibration:').length - 1, 1);
+    assert.match(quizUser[0].content, /Memory bandwidth measures[\s\S]*Arithmetic intensity divides[\s\S]*LATE_SECTION_MARKER_P99/);
+
+    // Wait >2s for saveOpenChat debounce, reload page, and verify restored Mermaid diagram keeps its SVG <style> (not solid black rgb(0, 0, 0))
+    await page.waitForTimeout(2300);
+    await page.reload();
+    await page.getByRole('button', { name: 'Ask SocratiQ', exact: true }).click();
+    await page.getByRole('button', { name: 'Study tools', exact: true }).click();
+    await expect(study.locator('.mermaid-diagram svg')).toBeVisible({ timeout: 15000 });
+    const restoredFill = await study.locator('.mermaid-diagram svg .node rect, .mermaid-diagram svg .node path').first().evaluate(
+      el => getComputedStyle(el).fill,
+    );
+    assert.notEqual(restoredFill, 'rgb(0, 0, 0)', `restored Mermaid node fill must not turn solid black: got ${restoredFill}`);
   });
 });

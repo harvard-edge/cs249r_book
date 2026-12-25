@@ -21,6 +21,7 @@ opening Study tools.
 | `open()` | Starts Study tools the first time, then shows them |
 | `close()` | Hides them and returns to the reader |
 | `reportPDF()` | Makes a reading report without starting the chat or its database |
+| `ready` | Promise getter that initializes Study tools hidden (used for `?scroll-to=` deep links) |
 | `version` | Must equal the reader's version |
 
 The interface lives in a shadow root, so book styles do not affect it. The parts
@@ -29,13 +30,15 @@ talk through window events. The main one is `aiActionCompleted`, which asks
 
 | File in `src/study/js/` | Role |
 | --- | --- |
-| `index.js` | Startup and the four members above |
-| `session.js` | What the parts share: the shadow root, the model, the system prompt |
+| `index.js` | Startup and the five `window.SocratiqStudy` members above |
+| `session.js` | Shared runtime state: the shadow root, learner `level`, `blooms`, and `model` |
 | `actions.js` | Receives `aiActionCompleted` and calls the right file in `answers/` |
 | `answers/` | Questions, quizzes, diagrams, progress reports, shared messages |
 | `toolbar.js`, `escape-key.js` | The quiz picker and menu, and what Escape closes |
-| `components/` | The other parts of the interface |
-| `libs/` | Model requests, storage and utilities |
+| `components/` | Chat Markdown, quizzes, flashcards, saved chats, graph, and settings (`quizBtns/` indexes `@` mentions and `+ Context`) |
+| `utils/` | Host-book DOM text extraction, viewport capture, stable `p-...` paragraph IDs, and HTML escaping |
+| `libs/` | Study workspace internals: AI gateway & BYOK transport, IndexedDB (`indexDb.js`), saved chats (`save_chats.js`), TOC cache, and UI helpers |
+| `reports/` | Downloadable reading-report PDF generator (`reading-pdf.js`), loaded on demand by the reader |
 
 `npm run dev` opens Study tools on a small sample page, without the reader.
 

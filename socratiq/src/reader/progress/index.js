@@ -1,3 +1,6 @@
+// In-page reading progress controller: discovers anchored chapter sections and
+// inline self-checks, mounts the top progress bar and section "Mark as read"
+// controls, and synchronizes updates across open tabs.
 import {resumeKey, isResumeKey, activityChanged, otherActivityChanged} from './storage-keys.mjs';
 import {createLedger, needsReview, withProgressLock} from './ledger.mjs';
 import {progressChanged} from './backup.js';

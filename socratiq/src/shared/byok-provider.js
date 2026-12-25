@@ -110,6 +110,7 @@ const LEAST_EFFORT = new Map([
   ['openrouter/openai/gpt-6-luna', 'none'],
 ]);
 
+/** True when `endpoint` targets the provider's official built-in HTTPS host. */
 export function isOfficialHost({ provider, endpoint }) {
   try {
     const official = BYOK_PROVIDERS[normalizeProviderId(provider)].endpoint;
@@ -170,11 +171,13 @@ export function normalizeFinishReason(reason) {
   return reason || null;
 }
 
+/** True when `hostname` is local loopback (`localhost`, `127.0.0.1`, or `[::1]`). */
 export function isLoopbackHost(hostname) {
   const clean = String(hostname || '').trim().toLowerCase().replace(/\.$/, '');
   return clean === 'localhost' || clean === '127.0.0.1' || clean === '[::1]' || clean === '::1';
 }
 
+/** True when `hostname` is the textbook's shared gateway or a shared GitHub Pages host where personal keys must never go. */
 export function isForbiddenGatewayHost(hostname) {
   const clean = String(hostname || '').trim().toLowerCase().replace(/\.$/, '');
   if (!clean) return false;
@@ -245,6 +248,7 @@ function getLocalStorage() {
   try { return globalThis.localStorage || null; } catch { return null; }
 }
 
+/** True on multi-tenant preview hosts (e.g. `*.github.io`, `*.pages.dev`) where persistent `localStorage` key storage is disabled. */
 export function isSharedPublicOrigin(win = globalThis.window) {
   try {
     const hostname = String(win?.location?.hostname || '').toLowerCase().replace(/\.$/, '');
@@ -254,6 +258,7 @@ export function isSharedPublicOrigin(win = globalThis.window) {
   }
 }
 
+/** Normalize legacy/alias provider IDs (`open-router`, `gemini`, `claude`) to canonical `BYOK_PROVIDERS` keys. */
 export function normalizeProviderId(provider) {
   const raw = String(provider || '').trim().toLowerCase();
   if (raw === 'open-router') return 'openrouter';
@@ -262,6 +267,7 @@ export function normalizeProviderId(provider) {
   return BYOK_PROVIDERS[raw] ? raw : '';
 }
 
+/** Check whether an entered API key matches the expected prefix/length for a named cloud provider. */
 export function validateByokKeyFormat(provider, apiKey) {
   const rawProvider = String(provider || '').trim().toLowerCase();
   const normalized = normalizeProviderId(rawProvider) || rawProvider;
@@ -299,6 +305,7 @@ export function validateByokKeyFormat(provider, apiKey) {
   return { valid: true, reason: '' };
 }
 
+/** Scrub recognizable API keys, `Bearer` tokens, and `?key=` query parameters from error text. */
 export function redactSecrets(input) {
   if (typeof input !== 'string' || !input) return '';
   return input
@@ -385,6 +392,11 @@ function normalizeByokConfig(raw = {}) {
   return { enabled, provider, model, endpoint, apiKey, saveLocally, authMethod };
 }
 
+/**
+ * Read the active BYOK configuration across tab `sessionStorage`, opted-in `localStorage`
+ * (suppressed on shared multi-tenant origins), legacy Study `userSettings`, and in-memory fallback.
+ * Accepts either a `Window`-like object or `{ win, sessionStore, localStore }`.
+ */
 export function readActiveByokConfig(options = {}) {
   const isWinArg = options && typeof options === 'object' && 'location' in options && !('sessionStore' in options) && !('localStore' in options);
   const win = isWinArg ? options : (options?.win || globalThis.window);
@@ -467,6 +479,11 @@ export function readActiveByokConfig(options = {}) {
   return withoutKey || normalizeByokConfig({});
 }
 
+/**
+ * Save a BYOK configuration to tab `sessionStorage` (and to `localStorage` only when
+ * `saveLocally` is true on a non-shared origin), synchronizing Study Tools without
+ * leaking session-only keys into persistent storage.
+ */
 export function saveByokConfig(input, {
   sessionStore = getSessionStorage(),
   localStore = getLocalStorage(),
@@ -605,6 +622,7 @@ function base64UrlEncode(bytes) {
   return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
+/** Generate an RFC 7636 S256 PKCE `{ verifier, challenge, method }` pair using Web Crypto. */
 export async function createPkcePair(cryptoImpl = globalThis.crypto) {
   if (!cryptoImpl?.getRandomValues || !cryptoImpl?.subtle?.digest) {
     throw new Error('Web Crypto API is required for OAuth PKCE.');
@@ -617,6 +635,7 @@ export async function createPkcePair(cryptoImpl = globalThis.crypto) {
   return { verifier, challenge, method: 'S256' };
 }
 
+/** Start 1-click OpenRouter OAuth PKCE sign-in, recording the verifier and chosen model in `sessionStorage`. */
 export async function startOpenRouterPKCE({
   model = BYOK_PROVIDERS.openrouter.defaultModel,
   locationObj = globalThis.location,
@@ -655,6 +674,7 @@ export async function startOpenRouterPKCE({
   return { authUrl: target, challenge, method };
 }
 
+/** Exchange an OpenRouter OAuth `?code=` callback for a session-only API key and scrub `code`/`state` from the URL. */
 export async function completeOpenRouterPKCE({
   fetchImpl = globalThis.fetch,
   locationObj = globalThis.location,
@@ -761,7 +781,10 @@ export function buildByokRequest({ config, messages, maxTokens = 2048, stream = 
   if (byokNeedsKey(normalized)) {
     throw new Error('Your personal AI model needs its API key. Enter it in model settings, or switch back to the free shared model.');
   }
-  const check = validateByokEndpoint(normalized.endpoint, normalized.provider);
+  const hasExplicitEndpoint = typeof config?.endpoint === 'string' && config.endpoint.trim().length > 0;
+  const check = validateByokEndpoint(normalized.endpoint, normalized.provider, {
+    allowCustomHttps: hasExplicitEndpoint,
+  });
   let url = check.url;
   if (normalized.provider === 'ollama' && check.isLocal) {
     const parsed = new URL(url);
@@ -848,6 +871,7 @@ export function buildByokRequest({ config, messages, maxTokens = 2048, stream = 
   };
 }
 
+/** Parse one SSE `data:` payload from an OpenAI-compatible, Anthropic, or native Gemini BYOK stream. */
 export function parseByokEvent(rawData, format = 'openai') {
   if (rawData === '[DONE]') return { done: true };
   let payload;

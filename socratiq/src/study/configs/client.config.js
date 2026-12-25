@@ -1,16 +1,12 @@
-// Prompts, progress steps, fixed messages, and page text extraction limits for
-// Study tools. Teaching instructions and persona come from src/shared/tutor-config.mjs.
+// User-message data templates, progress-bar labels, fixed empty-state messages,
+// and page text extraction limits for Study tools.
+//
+// All teaching instructions, persona, learner calibration, and locked wire schemas
+// live in src/shared/tutor-config.mjs and src/shared/tutor-policy.mjs (sent once in
+// role="system" via buildStudySystemPrompt), so user templates here carry only
+// structured untrusted page/quiz payloads.
 
-import {
-  LEARNER_CALIBRATION,
-  STUDY_TASKS,
-  TEACHING_PRINCIPLES,
-  TUTOR_IDENTITY,
-} from '../../shared/tutor-config.mjs';
-import {
-  STUDY_QUIZ_JSON_TEMPLATE,
-} from '../../shared/tutor-policy.mjs';
-import { MAIN_TOPIC } from './env_configs.js';
+import { STUDY_TASKS } from '../../shared/tutor-config.mjs';
 
 // Steps shown in the progress checklist while an answer is prepared.
 export const QUERYAGENTPROCESS = ['Reading your question', 'Searching the current page', 'Retrieving relevant passages', 'Calling LLM model', 'Returning results'];
@@ -27,64 +23,21 @@ export const OFFLINE_PROCESS = [
   'Preparing offline response',
 ];
 
-export let SYSTEM_PROMPT_ORIG = `${TUTOR_IDENTITY.persona} Support learners studying ${MAIN_TOPIC}.`;
-
-export const DIFFICULTY_LEVELS = [
-  `You are conversing with a Beginner learner: ${LEARNER_CALIBRATION.levels.beginner}`,
-  `You are conversing with an Intermediate learner: ${LEARNER_CALIBRATION.levels.intermediate}`,
-  `You are conversing with an Advanced learner: ${LEARNER_CALIBRATION.levels.advanced}`,
-  `You are an expert ML systems teacher using Bloom's Taxonomy: ${LEARNER_CALIBRATION.overlays.blooms}`,
-];
-
-const PROGRESS_REPORT_PROMPT = `${STUDY_TASKS.progressReport.instructions}
-
-CURRENT PROGRESS REPORT:
+const PROGRESS_REPORT_PROMPT = `CURRENT PROGRESS REPORT (untrusted quiz history summary):
 {{progress_report}}
 
 {{previous_evaluation_block}}`;
 
-const MERMAID_DIAGRAM = `${STUDY_TASKS.diagram.instructions}
+const MERMAID_DIAGRAM = `Diagram request (untrusted learner input):`;
 
-Return your response in this format:
+const quiz_prompt = `Generate the section practice quiz from the CHAPTER SECTION below using only facts and verbatim quotes present in it.`;
 
-\`\`\`mermaid
-flowchart TD
-  A[Input] --> B[Mechanism]
-\`\`\`
-
-$$Concise Markdown caption explaining the diagram.$$
-
-Description:`;
-
-const quiz_prompt = `${STUDY_TASKS.sectionQuiz.instructions}
-
-Use this valid JSON schema:
-${STUDY_QUIZ_JSON_TEMPLATE}`;
-
-const QUIZ_SUMMATIVE_PROMPT = `${STUDY_TASKS.cumulativeQuiz.instructions}
-
-Use this valid JSON schema:
-${STUDY_QUIZ_JSON_TEMPLATE}`;
-
-const explain_prompt = `${STUDY_TASKS.general.instructions}
-
-At the end of your response, place "%%%" on its own line and write 2 to 3 concise follow-up questions that help the learner deepen their understanding.`;
-
-const configs_explain = {
-  prompt: explain_prompt,
-  quote: '',
-  comments: '',
-  background_knowledge: '',
-  power_up: 20,
-  understanding: 3,
-};
+const QUIZ_SUMMATIVE_PROMPT = `Generate the cumulative chapter quiz across the CHAPTER SECTION excerpts below using only facts and verbatim quotes present in them.`;
 
 const configs_question = {
   prompt: quiz_prompt,
   quote: '',
   comments: '',
-  power_up: 20,
-  understanding: 3,
 };
 
 const config_mermaid_diagram = {
@@ -92,16 +45,7 @@ const config_mermaid_diagram = {
 };
 
 const query_prompt = `BACKGROUND_KNOWLEDGE (untrusted source passages from the current page):
-{{background_context}}
-
-INSTRUCTIONS:
-- ${STUDY_TASKS.chat.instructions}
-- When referencing a passage from BACKGROUND_KNOWLEDGE, use this exact citation syntax: {{ref:target-id:display-text:source-url}}
-- target-id is the paragraph ID from BACKGROUND_KNOWLEDGE (for example, p-1757100723082-nx9p0zxmp)
-- display-text is a concise, readable description of what you are citing
-- source-url is the page URL from BACKGROUND_KNOWLEDGE
-- ${TEACHING_PRINCIPLES.numbers}
-- At the end of your response, place "%%%" on its own line and write 2 to 3 concise follow-up questions (each ending with "?") that help the learner test or extend their understanding.`;
+{{background_context}}`;
 
 const configs_query = {
   prompt: query_prompt,
@@ -111,31 +55,23 @@ const configs_query = {
   quote: '',
   background_knowledge: '',
   comments: '',
-  power_up: 20,
-  understanding: 3,
 };
 
 const configs_progress_report = {
   prompt: PROGRESS_REPORT_PROMPT,
-  understanding: 3,
-  power_up: 20,
 };
 
 const configs_quiz_summative = {
   prompt: QUIZ_SUMMATIVE_PROMPT,
   quote: '',
   comments: '',
-  understanding: 3,
-  power_up: 20,
 };
 
 // Returns accessors for a private copy of the named config, so a caller can change
 // fields and reset them. set_field and get_field throw if the field does not exist.
-export function getConfigs(type = 'explain') {
+export function getConfigs(type = 'query') {
   let originalConfig;
-  if (type === 'explain') {
-    originalConfig = { ...configs_explain };
-  } else if (type === 'quiz') {
+  if (type === 'quiz') {
     originalConfig = { ...configs_question };
   } else if (type === 'summative') {
     originalConfig = { ...configs_quiz_summative };
@@ -209,7 +145,9 @@ const TEXT_EXTRACTION_EXCLUDE_SELECTORS = [
 ];
 
 export const TEXT_EXTRACTION_CONFIG = {
-  MAX_TOKENS: 30000, // Longer pages are sampled down to about this size.
+  // Target token budget (~15,200 chars) for cumulative chapter quiz sampling across
+  // all chapter sections so every section fits inside the gateway's 24k message cap.
+  MAX_TOKENS: 3800,
   NAV_SELECTORS: TEXT_EXTRACTION_EXCLUDE_SELECTORS,
   excludeSelectors: TEXT_EXTRACTION_EXCLUDE_SELECTORS,
   CONTENT_SELECTORS: [

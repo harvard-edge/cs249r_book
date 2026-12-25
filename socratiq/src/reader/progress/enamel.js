@@ -1,3 +1,5 @@
+// Enamel-pin SVG badge and milestone shield renderer for chapter awards, collection
+// milestones, habit badges, and downloadable social-share PNG cards.
 import {parts, volumes} from './catalog.mjs';
 import {motifs1} from './motifs1.js';
 import {motifs2} from './motifs2.js';

@@ -87,7 +87,7 @@ async function requestSectionQuiz() {
     const summary = ViewportContextCapture.createContextSummary(context);
     requestAction({
       type: "quiz",
-      text: `Generate a section quiz based on the current page content. Here's the context:\n\n${summary}`,
+      text: summary,
       title: "Section Quiz",
       context,
     });

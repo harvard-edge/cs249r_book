@@ -179,18 +179,12 @@ export async function ini_quiz(shadowRoot, quizData, title, {sources: contentWit
         submitButton.setAttribute('data-quiz-results', summarizeQuizAttempt(quizForm));
         
         submitButton.textContent = "Explain in more detail";
-        submitButton.addEventListener('click', handleExplanationRequest, { once: true });
+        bindExplainClick(submitButton, () => submitButton.dataset.quizResults);
 
         const buttonGroup = createButtonGroup(shadowRoot);
         quizForm.appendChild(buttonGroup);
 
         window.dispatchEvent(new CustomEvent('quizSubmitted', {detail: {form: quizForm}}));
-    }
-
-    function handleExplanationRequest() {
-        window.dispatchEvent(new CustomEvent('aiActionCompleted', {
-            detail: {text: submitButton.dataset.quizResults, type: 'quiz_explain'}
-        }));
     }
 
     attachQuizSubmitListener(submitButton, enhanceQuizSubmit(handleQuizSubmit, quizForm, title));
@@ -218,6 +212,17 @@ function renderResult(form, {answers, score}) {
     return `You got ${score.correct} out of ${score.total} questions correct.`;
 }
 
+function bindExplainClick(button, getResults) {
+    button.addEventListener('click', () => {
+        if (button.disabled) return;
+        button.disabled = true;
+        setTimeout(() => { button.disabled = false; }, 1500);
+        window.dispatchEvent(new CustomEvent('aiActionCompleted', {
+            detail: { text: getResults(), type: 'quiz_explain' },
+        }));
+    });
+}
+
 function summarizeQuizAttempt(form) {
     try {
         const rawQuiz = JSON.parse(form.getAttribute('data-quiz') || '[]');
@@ -232,9 +237,12 @@ function summarizeQuizAttempt(form) {
                     number: qIndex + 1,
                     question: item.question,
                     learnerSelected: selectedChoice?.text || '(no option selected)',
+                    selectedRationale: selectedChoice?.explanation || '',
                     wasCorrect: Boolean(selectedChoice?.correct),
                     correctAnswer: correctChoice?.text || '',
                     explanation: correctChoice?.explanation || '',
+                    ...(item.sourceLabel ? { section: item.sourceLabel } : {}),
+                    ...(item.sourceReference ? { sourceQuote: item.sourceReference } : {}),
                 };
             });
             return `Quiz review request (untrusted quiz attempt data):\n${JSON.stringify(items, null, 2)}`;
@@ -280,9 +288,7 @@ async function handleReinitializedQuizSubmit(event, form, quizTitle) {
 
                 const newButton = submitButton.cloneNode(true);
                 submitButton.parentNode.replaceChild(newButton, submitButton);
-                newButton.addEventListener('click', () => {
-                    handleReinitializedExplanation(form);
-                }, { once: true });
+                bindExplainClick(newButton, () => summarizeQuizAttempt(form));
 
                 window.dispatchEvent(new CustomEvent('quizSubmitted', {detail: {form}}));
                 
@@ -336,16 +342,7 @@ export function reinitializeQuizButtons(shadowRoot) {
             
             if (hasSubmitted) {
                 oldButton.textContent = "Explain in more detail";
-                const explanationHandler = () => {
-                    const event = new CustomEvent("aiActionCompleted", {
-                        detail: {
-                            text: oldButton.getAttribute('data-quiz-results'),
-                            type: "quiz_explain",
-                        },
-                    });
-                    window.dispatchEvent(event);
-                };
-                oldButton.addEventListener('click', explanationHandler, { once: true });
+                bindExplainClick(oldButton, () => oldButton.getAttribute('data-quiz-results'));
             } else {
                 const submitHandler = (e) => {
                     try {

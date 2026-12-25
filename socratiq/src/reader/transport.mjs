@@ -1,3 +1,7 @@
+// Focused Reader AI transport layer: builds calibrated prompts, enforces the
+// 18,000-character input budget, and streams SSE replies from either the learner's
+// direct BYOK provider or the shared Cloudflare Worker gateway (with one automatic
+// fallback to the smaller shared model on provider rate limits).
 import { SOCRATIQ_API_BASE, SHARED_PROVIDER, MAX_OUTPUT_TOKENS } from '../shared/provider-config.js';
 import { ATTEMPT_VERDICTS, buildTutorSystemPrompt, normalizeCheckKey, normalizeConfidence, normalizeMode, TUTOR_MODES } from '../shared/tutor-policy.mjs';
 import { DECLINED_MESSAGE, readActiveByokConfig, buildByokRequest, parseByokEvent, redactSecrets } from '../shared/byok-provider.js';

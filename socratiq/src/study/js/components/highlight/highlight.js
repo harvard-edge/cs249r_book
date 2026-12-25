@@ -81,7 +81,9 @@ export function highlight(shadowRoot) {
         getAllCopyContainerText(shadowEle),
         SIZE_LIMIT_LLM_CALL,
       );
-      copyContext = `Attached passage context (untrusted textbook excerpt):\n${attached}\n\nLearner question:\n${text_combo}`;
+      // Place the learner's question first so any shared-gateway size cap truncates
+      // trailing attached excerpt text rather than the question itself.
+      copyContext = `Learner question:\n${text_combo}\n\nAttached passage context (untrusted textbook excerpt):\n${attached}`;
       clearCopyContainer(shadowEle);
     }
 

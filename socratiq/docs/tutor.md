@@ -144,16 +144,51 @@ acceptable because the practice is not graded.
 - Book macros such as `\CheckpointWriteTime` are expanded before a passage is
   sent, and the answer renderer accepts them too.
 
-## Change the tutor
+## Customize the tutor (worked example)
 
-Edit `src/shared/tutor-config.mjs` (for teaching instructions, persona, or word limits) or `src/shared/tutor-policy.mjs` (for verification rules and wire protocols), and add a case to `tests/tutor-config.test.mjs` or `tests/tutor-policy.test.mjs`. Then run:
+Administrators and instructors customize teaching behavior in `src/shared/tutor-config.mjs` (while parser/verification contracts stay locked in `src/shared/tutor-policy.mjs`).
+
+For example, to adapt SocratiQ for a graduate distributed-systems seminar with tighter 90-word first explanations, 5-question section quizzes, and a seminar-specific persona:
+
+```js
+// src/shared/tutor-config.mjs
+export const TUTOR_IDENTITY = Object.freeze({
+  ...
+  persona:
+    'You are SocratiQ, a graduate seminar TA for CS 249r. Emphasize tail-latency bounds and hardware bottleneck math. Use American English.',
+  // Imported directly by cloudflare/worker.mjs as SCOPE_POLICY; redeploy the Worker if changed.
+});
+
+export const READER_MODES = Object.freeze({
+  ...
+  wordLimits: Object.freeze({
+    explain: 90, // default: 120
+    ...
+  }),
+});
+
+export const STUDY_TASKS = Object.freeze({
+  ...
+  sectionQuiz: Object.freeze({
+    questionCount: 5, // default: 3 — instructions(count) updates the prompt automatically
+    instructions: count =>
+      `Task: section practice quiz. Write ${count} multiple-choice questions grounded solely in the supplied CHAPTER SECTION...`,
+  }),
+});
+```
+
+Inspect the compiled Reader and Study system prompts directly from Node without opening a browser, then rebuild and run the contract tests:
 
 ```bash
-node --test tests/tutor-config.test.mjs tests/tutor-policy.test.mjs
+cd socratiq
+node -e "import('./src/shared/tutor-policy.mjs').then(m => {
+  console.log('=== READER ===\n' + m.buildTutorSystemPrompt({ mode: 'explain', level: 'advanced', volume: 'vol2' }));
+  console.log('\n=== STUDY ===\n' + m.buildStudySystemPrompt({ task: 'sectionQuiz', level: 'advanced', volume: 'vol2' }));
+})"
 npm run build:component
+npm run verify:component
+node --test tests/tutor-config.test.mjs tests/tutor-policy.test.mjs tests/doc-contracts.test.mjs
 npm run test:reader:browser -- reader-modes reader-learning reader-sessions
 ```
 
-These tests use made-up replies. To see how a real model behaves, run
-`tests/reader-mode-eval.mjs` as described in the
-[README](../README.md#build-and-test).
+These tests use constructed replies. To inspect how the live shared model responds, run `tests/reader-mode-eval.mjs` as described in [Testing](testing.md#manual-live-service-probes-not-run-in-ci).

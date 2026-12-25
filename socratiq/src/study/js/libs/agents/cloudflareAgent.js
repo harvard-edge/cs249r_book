@@ -171,12 +171,6 @@ function getTargetUrl(provider) {
   const urls = {
     GROQ: SHARED_PROVIDER.target,
     GEMINI: "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",
-    CEREBRAS: "https://api.cerebras.ai/v1/chat/completions",
-    SAMBANOVA: "https://api.sambanova.ai/v1/chat/completions",
-    MISTRAL: "https://api.mistral.ai/v1/chat/completions",
-    OPENAI: "https://openrouter.ai/api/v1/chat/completions",
-    HUGGINGFACE: "https://router.huggingface.co/v1/chat/completions",
-    AWAN: "https://api.awanllm.com/v1/chat/completions",
   };
   
   if (!urls[provider]) throw new Error(`Unknown provider: ${provider}`);
@@ -339,10 +333,10 @@ function translateLegacyQuizFormat(legacyParams) {
   // Preserve decimals, formulas and URLs verbatim. Prefer a whitespace
   // boundary near the cap when the final token would otherwise be split.
   let optimizedQuote = legacyParams.quote;
-  if (optimizedQuote?.length > 10000) {
-    const prefix = optimizedQuote.slice(0, 10000);
+  if (optimizedQuote?.length > 16000) {
+    const prefix = optimizedQuote.slice(0, 16000);
     const boundary = Math.max(prefix.lastIndexOf(' '), prefix.lastIndexOf('\n'));
-    optimizedQuote = (boundary > 9000 ? prefix.slice(0, boundary) : prefix)
+    optimizedQuote = (boundary > 14500 ? prefix.slice(0, boundary) : prefix)
       + '\n\n[Chapter section truncated due to size limits]';
   }
 
@@ -350,8 +344,6 @@ function translateLegacyQuizFormat(legacyParams) {
   
   return {
     messages: requestMessages({ ...legacyParams, prompt: fullPrompt }),
-    model: 'openai/gpt-oss-120b',
-    temperature: 0.7,
     metadata: {
       context: legacyParams.context
     }
@@ -414,8 +406,9 @@ async function callCloudflareWithLegacyFormat(legacyParams, provider = DEFAULT_P
   }
   
   // Every learner-facing quiz respects the selected custom service just as chat
-  // does. Keep explicit low-level provider calls separate for transport tests.
-  const params = {...legacyParams, provider, messages:openaiFormat.messages};
+  // does. Clear systemPrompt here because translateLegacyQuizFormat already
+  // prepended it into openaiFormat.messages.
+  const params = {...legacyParams, systemPrompt: undefined, provider, messages:openaiFormat.messages};
   if (isStreaming) return tryMultipleProvidersStream(params);
   const content = await tryMultipleProvidersSingle(params);
   return parseQuizResponse({choices:[{message:{content}}]}, openaiFormat.metadata?.context);

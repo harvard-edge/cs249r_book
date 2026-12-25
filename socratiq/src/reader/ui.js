@@ -1,3 +1,6 @@
+// Focused Reader Shadow DOM panel controller: manages passage selection actions,
+// multi-turn passage sessions, the 2-rung Socratic check state machine, keyboard
+// focus restoration, and hand-off to Study tools.
 import { isComposing } from '../shared/composing.js';
 import { completeReaderStyles } from './styles.js';
 import { renderSafeMarkdown } from './render.js';

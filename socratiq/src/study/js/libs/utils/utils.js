@@ -198,24 +198,33 @@ function generateHighPrecisionUniqueId() {
 }
 
 export function assignUniqueIdsToElementAndChildren(element) {
+  if (!element || element.closest?.('svg')) return;
   element.id = generateHighPrecisionUniqueId();
 
-  element.querySelectorAll("*").forEach(assignUniqueIdsToElementAndChildren);
+  for (const child of element.querySelectorAll("*")) {
+    if (child.closest?.('svg')) continue;
+    child.id = generateHighPrecisionUniqueId();
+  }
 }
 
-// Gives the element and all its children new ids. Returns the new ids of the
-// elements listed in idsToTrack, in that order, with null for any not found.
+// Gives the element and all its children (outside <svg>, whose internal <style>
+// rules and <marker> url(#...) references depend on Mermaid's unique IDs) new ids.
+// Returns the new ids of the elements listed in idsToTrack, in that order.
 export function assignAndTrackUniqueIds(element, idsToTrack = []) {
   const trackedNewIds = new Array(idsToTrack.length).fill(null);
-  
-  const rootIndex = idsToTrack.indexOf(element.id);
-  const rootId = generateHighPrecisionUniqueId();
-  element.id = rootId;
-  if (rootIndex !== -1) {
-    trackedNewIds[rootIndex] = rootId;
+  if (!element) return trackedNewIds;
+
+  if (!element.closest?.('svg')) {
+    const rootIndex = idsToTrack.indexOf(element.id);
+    const rootId = generateHighPrecisionUniqueId();
+    element.id = rootId;
+    if (rootIndex !== -1) {
+      trackedNewIds[rootIndex] = rootId;
+    }
   }
 
   element.querySelectorAll("*").forEach(child => {
+    if (child.closest?.('svg')) return;
     const originalId = child.id;
     const newId = generateHighPrecisionUniqueId();
     child.id = newId;

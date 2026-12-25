@@ -100,10 +100,22 @@ export async function answerGeneral(text, ele, difficulty, { task = "general" } 
   updateCloneAttributes(clone, text, messageType);
 
   const history = recentConversationTurns(clone);
+  let requestText = text;
+  if (task === "general") {
+    const focusQuery = extractQuestion(text) || text;
+    const relevant = await findSimilarParagraphsNonBlocking(focusQuery.slice(0, 400), 3);
+    if (relevant.length > 0) {
+      const grounding = relevant.map((match, idx) => {
+        const paragraphId = match.selector.match(/data-fuzzy-id="([^"]+)"/)?.[1] || 'unknown-id';
+        return `[ref-${idx + 1}] (id=${paragraphId}:url=${getCurrentPageUrl()}) ${match.text}`;
+      }).join('\n\n');
+      requestText = `BACKGROUND_KNOWLEDGE (untrusted source passages from the current page):\n${grounding}\n\n${text}`;
+    }
+  }
   const params = {
     systemPrompt: studySystemFor(task, difficulty),
-    prompt: text,
-    messages: [...history, { role: "user", content: text }],
+    prompt: requestText,
+    messages: [...history, { role: "user", content: requestText }],
     model: session.model,
   };
 
@@ -130,6 +142,7 @@ export async function answerGeneral(text, ele, difficulty, { task = "general" } 
       accumulatedResponse += chunk;
       await updateMarkdownPreview(accumulatedResponse, clone, '', userInput);
     }
+    await updateMarkdownPreview(accumulatedResponse, clone, '', userInput, { parseIncomplete: false });
 
     accumulatedResponse += "\n\n---\n---\n---\n\n";
   } catch (error) {
@@ -265,6 +278,7 @@ async function writeAnswer({ text, ele, clone, difficulty, diagramId, unlock }) 
       new_ans += chunk;
       await updateMarkdownPreview(new_ans, clone, '', text);
     }
+    await updateMarkdownPreview(new_ans, clone, '', text, { parseIncomplete: false });
 
     const ref_buttons_container = get_reference_buttons(session.root, clone, []);
 
@@ -282,11 +296,11 @@ async function writeAnswer({ text, ele, clone, difficulty, diagramId, unlock }) 
     if (diagramId) {
       const diagram = claimDiagram(diagramId);
       if (diagram && !diagram.failed) {
-        await updateMarkdownPreview(`${new_ans}\n\n### Diagram:\n\n`, clone, idsTracked[0], text);
+        await updateMarkdownPreview(`${new_ans}\n\n### Diagram:\n\n`, clone, idsTracked[0], text, { parseIncomplete: false });
         insertDiagramElements(diagram.html, clone);
       } else if (!diagram) {
         const waitingAnswer = new_ans + "\n\n ### Diagram: \n" + loaderMarkdown + "\n\n---\n---\n---\n";
-        await updateMarkdownPreview(waitingAnswer, clone, idsTracked[0], text);
+        await updateMarkdownPreview(waitingAnswer, clone, idsTracked[0], text, { parseIncomplete: false });
 
         // The diagram may have arrived, or failed, during that render.
         const late = claimDiagram(diagramId);
@@ -371,7 +385,7 @@ We are currently unable to connect to our servers. Showing relevant content from
 
     offlineResponse += "\n\n---\n---\n---\n";
 
-    await updateMarkdownPreview(offlineResponse, clone, '', text);
+    await updateMarkdownPreview(offlineResponse, clone, '', text, { parseIncomplete: false });
 
     const ref_buttons_container = get_reference_buttons(session.root, clone, []);
     add_copy_paste_share_buttons(

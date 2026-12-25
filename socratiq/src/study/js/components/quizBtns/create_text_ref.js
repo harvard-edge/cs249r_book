@@ -1,3 +1,14 @@
+// Host-page subsection, callout, and bold-keyword indexer for Study tools'
+// "@"-mention autocomplete (smartInput.js) and "+ Context" menu
+// (highlight_menu/context-button.js).
+//
+// Legacy directory note: "quizBtns/" originally held section-picker buttons for
+// early quiz prompts; it now houses page-context indexing and @-mention UI
+// (quiz action buttons live in components/quiz/create_quiz_button_grp.js and toolbar.js).
+//
+// Side effects: populates window.subsections and window.keywords and tags matched
+// host-page headings/paragraphs/keywords outside IGNORED_CONTEXT_SELECTOR with
+// stable paragraph IDs so cited passages can be scrolled into view.
 import {generateStableId} from '../../utils/paragraph-id.mjs';
 import { extractReadableBookText, readableParagraphText } from '../../utils/textExtractor.js';
 
@@ -36,7 +47,10 @@ const IGNORED_CONTEXT_SELECTOR = [
  */
 export function get_text_ref() {
     const extractSubsections = () => {
-      const sectionElements = Array.from(document.querySelectorAll("section"));
+      window.subsections = {};
+      const sectionElements = Array.from(document.querySelectorAll("section")).filter(
+        sec => !sec.parentElement?.closest("section"),
+      );
       sectionElements.forEach((section, sectionIndex) => {
         if (section.closest?.(IGNORED_CONTEXT_SELECTOR)) return;
 
@@ -122,13 +136,22 @@ export function get_text_ref() {
             return;
           }
           const titleNode = callout.querySelector('summary, .callout-title-container, .callout-header');
-          const calloutKey = (titleNode ? extractReadableBookText(titleNode) : '').trim();
+          const rawKey = (titleNode ? extractReadableBookText(titleNode) : '').trim();
           const calloutText = (
             extractReadableBookText(callout, { includeClosedDetails: true }) ||
             extractReadableBookText(callout) ||
             ''
           ).trim();
-          if (calloutKey && calloutText) {
+          if (rawKey && calloutText) {
+            let calloutKey = rawKey;
+            if (subsectionElements.has(calloutKey) || window.subsections?.[calloutKey]) {
+              calloutKey = `${rawKey} (Section ${sectionIndex + 1})`;
+              let suffix = 2;
+              while (subsectionElements.has(calloutKey) || window.subsections?.[calloutKey]) {
+                calloutKey = `${rawKey} (Section ${sectionIndex + 1} #${suffix})`;
+                suffix += 1;
+              }
+            }
             subsectionElements.set(calloutKey, {
               text: calloutText,
               element: callout,
@@ -171,8 +194,9 @@ export function get_text_ref() {
           element.setAttribute("data-identifier", identifier);
         }
 
-        const summaryElement = element.closest?.('summary');
-        const detailsElement = summaryElement ? summaryElement.closest?.('details') : null;
+        const calloutDetails = element.closest?.('details[class*="callout-"]:not(.callout-quiz-answer):not(.callout-quiz-question)');
+        const summaryDetails = element.closest?.('summary')?.closest?.('details');
+        const detailsElement = calloutDetails || summaryDetails || null;
         let textContent = "";
         if (detailsElement && !detailsElement.matches('.quiz-reveal, .callout-quiz-answer, .callout-quiz-question')) {
           textContent =

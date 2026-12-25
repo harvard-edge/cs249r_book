@@ -1,15 +1,17 @@
 import { FlashCard } from "./spaced-repetition.js";
 import { resolveChapterTaxonomy, TAXONOMY_SUBJECTS } from "../../../../shared/taxonomy-map.js";
+import { extractReadableBookText } from "../../utils/textExtractor.js";
 
-// Returns the first sentence of the text that follows a heading.
+// Returns the first sentence of the text that follows a heading without
+// duplicating MathJax assistive MML or splitting on decimals / abbreviations.
 function firstSentenceAfter(el) {
   let node = el ? el.nextElementSibling : null;
   while (node && !/^H[1-3]$/.test(node.tagName)) {
     const p = node.tagName === "P" ? node : node.querySelector?.("p");
-    const text = (p?.textContent || "").replace(/\s+/g, " ").trim();
+    const text = (p ? extractReadableBookText(p) : "").replace(/\s+/g, " ").trim();
     if (text.length >= 24) {
-      const match = text.match(/^[^.!?]+[.!?]/);
-      return match ? match[0].trim() : text.slice(0, 220);
+      const [first] = text.split(/(?<=[.!?])\s+(?=[A-Z0-9"$])/);
+      return (first || text).trim().slice(0, 240);
     }
     node = node.nextElementSibling;
   }
@@ -53,12 +55,14 @@ export function buildStarterDeck(url = window.location.href) {
   } else {
     const h2Nodes = Array.from(document.querySelectorAll("main h2, article h2"));
     const calloutDef = document.querySelector("main .callout-definition, article .callout-definition");
-    const calloutTitle = (calloutDef?.querySelector(".callout-title-container, .callout-header, strong")?.textContent || "").replace(/\s+/g, " ").trim();
-    const calloutBody = (calloutDef?.querySelector(".callout-body-container p, p")?.textContent || "").replace(/\s+/g, " ").trim();
+    const titleEl = calloutDef?.querySelector("summary, .callout-title-container, .callout-header, strong");
+    const bodyEl = calloutDef?.querySelector(".callout-body-container p, p");
+    const calloutTitle = (titleEl ? extractReadableBookText(titleEl, { includeClosedDetails: true }) : "").replace(/\s+/g, " ").trim();
+    const calloutBody = (bodyEl ? extractReadableBookText(bodyEl, { includeClosedDetails: true }) : "").replace(/\s+/g, " ").trim();
     const sec1Node = h2Nodes[0] || null;
     const sec2Node = h2Nodes[1] || h2Nodes[0] || null;
-    const sec1Title = (sec1Node?.textContent || "").replace(/\s+/g, " ").trim() || chapterTitle;
-    const sec2Title = (sec2Node?.textContent || "").replace(/\s+/g, " ").trim() || chapterTitle;
+    const sec1Title = (sec1Node ? extractReadableBookText(sec1Node) : "").replace(/\s+/g, " ").trim() || chapterTitle;
+    const sec2Title = (sec2Node ? extractReadableBookText(sec2Node) : "").replace(/\s+/g, " ").trim() || chapterTitle;
     const sec1Summary = (calloutTitle && calloutBody)
       ? `${calloutTitle}: ${calloutBody}`
       : (firstSentenceAfter(sec1Node) || `${sec1Title} establishes the core concepts for ${chapterTitle} (${tax.primaryGroup} · ${tax.groupTitle}).`);

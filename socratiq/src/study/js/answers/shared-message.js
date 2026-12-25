@@ -48,10 +48,12 @@ export async function showSharedMessage() {
 
 async function appendNewMessage(text) {
   const clone = get_message_element(session.root, "ai");
+  clone.setAttribute("data-type", "shared");
+  clone.querySelector(".difficulty-dropdown")?.remove();
 
   const formattedContent = formatSharedContent(text);
 
-  await updateMarkdownPreview(formattedContent, clone);
+  await updateMarkdownPreview(formattedContent, clone, '', '', { parseIncomplete: false });
 
   const ref_buttons_container = get_reference_buttons(session.root, clone, []);
   add_copy_paste_share_buttons(

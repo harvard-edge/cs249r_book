@@ -1,3 +1,7 @@
+// Browser entry point for reader.js (loaded as a deferred classic script on every
+// book page so document.currentScript resolves configuration attributes). Mounts
+// local reading progress, the Focused Reader Shadow DOM panel, and the lazy
+// version-matched Study tools loader.
 import {normalizeVolume} from '../shared/volume.mjs';
 import {version} from './version.js';
 export {version};

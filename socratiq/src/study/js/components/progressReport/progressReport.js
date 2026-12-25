@@ -53,7 +53,7 @@ async function getNewQuizAttempts(lastReportDate) {
     }
 }
 
-async function saveReportHistory(report) {
+export async function recordEvaluatedReportHistory(report) {
     try {
         const dbManager = await initDB();
         await dbManager.add('reportHistory', {
@@ -187,18 +187,19 @@ async function processQuizDataForCharts(allQuizHistory) {
     mermaidQuadrantChart += '    title Learning Competency Matrix\n';
     mermaidQuadrantChart += '    x-axis Theory --> Practice\n';
     mermaidQuadrantChart += '    y-axis Basic --> Advanced\n';
-    // Mermaid quadrantChart places quadrant-1 at top-right, quadrant-2 at top-left,
-    // quadrant-3 at bottom-left, and quadrant-4 at bottom-right.
+    // Mermaid quadrantChart places quadrant-1 at top-right (Practice + Advanced),
+    // quadrant-2 at top-left (Theory + Advanced), quadrant-3 at bottom-left
+    // (Theory + Basic), and quadrant-4 at bottom-right (Practice + Basic).
     mermaidQuadrantChart += '    quadrant-1 "Practical"\n';
-    mermaidQuadrantChart += '    quadrant-2 "Theoretical"\n';
-    mermaidQuadrantChart += '    quadrant-3 "Conceptual"\n';
+    mermaidQuadrantChart += '    quadrant-2 "Conceptual"\n';
+    mermaidQuadrantChart += '    quadrant-3 "Foundational"\n';
     mermaidQuadrantChart += '    quadrant-4 "Implementation"\n';
 
     const quadrantPositions = {
-        theoretical: { x: 0.25, y: 0.75 },     // Top-left (quadrant-2)
-        practical: { x: 0.75, y: 0.75 },       // Top-right (quadrant-1)
-        conceptual: { x: 0.25, y: 0.25 },      // Bottom-left (quadrant-3)
-        implementation: { x: 0.75, y: 0.25 }   // Bottom-right (quadrant-4)
+        conceptual: { x: 0.25, y: 0.75 },       // Top-left (quadrant-2: Analyze/Evaluate)
+        practical: { x: 0.75, y: 0.75 },        // Top-right (quadrant-1: Apply/Synthesize)
+        theoretical: { x: 0.25, y: 0.25 },      // Bottom-left (quadrant-3: Remember/Understand)
+        implementation: { x: 0.75, y: 0.25 }   // Bottom-right (quadrant-4: Operational mechanics)
     };
 
     let dotIndex = 0;
@@ -288,7 +289,6 @@ export async function generateProgressReport() {
         if (Object.keys(newAttempts).length > 0) {
             report += '\n## Recent Quiz Results\n';
             report += formatQuizResults(newAttempts);
-            await saveReportHistory(report);
         } else {
             report += '\nNo new quiz attempts since last report.\n';
         }

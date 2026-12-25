@@ -1,3 +1,5 @@
+// Safe Markdown and KaTeX renderer for Focused Reader replies: disables raw HTML
+// in untrusted model output, expands book TeX macros, and sanitizes output via DOMPurify.
 import markdownit from 'markdown-it';
 import DOMPurify from 'dompurify';
 import katex from 'katex';

@@ -334,9 +334,16 @@ export function setupModal_loadchats(shadowEle) {
             "mostRecentID",
             "knowledgeGraphSelectedNodes",
             "socratiq_starter_cards_seeded_v1",
+            "socratiq_local_flashcard_decks",
           ]) {
             try { localStorage.removeItem(studyKey); } catch { /* Ignore blocked storage */ }
           }
+          try {
+            for (let i = localStorage.length - 1; i >= 0; i -= 1) {
+              const k = localStorage.key(i);
+              if (k && k.startsWith("visit_")) localStorage.removeItem(k);
+            }
+          } catch { /* Ignore blocked storage */ }
           alert(shadowEle, "SocratiQ has been reset. Refreshing...", "success");
           setTimeout(() => {
             window.location.reload();

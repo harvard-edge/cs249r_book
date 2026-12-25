@@ -5,7 +5,6 @@
 // quizType (quizzes), context or contentWithSources (the passages of a quiz),
 // tempDifficultyLevel (a prompt for this answer only), diagramId (joins an answer and
 // its diagram), xyChart and quadrantChart (reports), and settings.
-import { SYSTEM_PROMPT_ORIG } from "../configs/client.config.js";
 import { drawDiagram } from "./answers/diagram.js";
 import { reportProgress } from "./answers/progress-report.js";
 import { answerGeneral, answerQuestion } from "./answers/question.js";
@@ -51,7 +50,6 @@ async function handleAction({ detail }) {
     case "system_prompt":
       if (detail.level) session.level = detail.level;
       if (typeof detail.blooms === "boolean") session.blooms = detail.blooms;
-      session.systemPrompt = [SYSTEM_PROMPT_ORIG, text].filter(Boolean).join(" ");
       break;
     case "settings":
       toggleProgress(detail.settings.show_progress);

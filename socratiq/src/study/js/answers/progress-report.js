@@ -5,6 +5,7 @@ import {
   getConfigs, NO_NEW_QUIZZES_MESSAGE, NO_QUIZZES_MESSAGE, PROGRESSREPORTAGENTPROCESS,
 } from "../../configs/client.config.js";
 import { updateMarkdownPreview } from "../components/markdown/streamdown_markdown.js";
+import { recordEvaluatedReportHistory } from "../components/progressReport/progressReport.js";
 import { addProgress, injectProgress, removeElementById, showProgressItem } from "../components/progress/progress.js";
 import { serviceName, tryMultipleProvidersStream } from "../libs/agents/cloudflareAgent.js";
 import { renderMermaidDiagram } from "../libs/diagram/mermaid.js";
@@ -37,7 +38,8 @@ export async function reportProgress(text, xyChart, quadrantChart) {
 
     const clone = get_message_element(session.root, "ai");
 
-    updateCloneAttributes(clone, text, "query");
+    updateCloneAttributes(clone, text, "progress_report");
+    clone.querySelector(".difficulty-dropdown")?.remove();
     prepared = markPreparing(clone);
 
     let lastReport;
@@ -64,13 +66,13 @@ export async function reportProgress(text, xyChart, quadrantChart) {
     let interruption = "";
 
     if (text.includes("No new quiz attempts since last report")) {
-      await updateMarkdownPreview(NO_NEW_QUIZZES_MESSAGE, clone);
+      await updateMarkdownPreview(NO_NEW_QUIZZES_MESSAGE, clone, '', '', { parseIncomplete: false });
       new_ans = NO_NEW_QUIZZES_MESSAGE;
     } else if (
       text.includes("No Study quiz attempts saved yet") ||
       text.includes("It looks like you haven't taken any quizzes yet!")
     ) {
-      await updateMarkdownPreview(NO_QUIZZES_MESSAGE, clone);
+      await updateMarkdownPreview(NO_QUIZZES_MESSAGE, clone, '', '', { parseIncomplete: false });
       new_ans = NO_QUIZZES_MESSAGE;
     } else {
       // An evaluation that one AI service wrote is not sent to another.
@@ -119,6 +121,7 @@ export async function reportProgress(text, xyChart, quadrantChart) {
 
           await updateMarkdownPreview(new_ans, clone);
         }
+        await updateMarkdownPreview(new_ans, clone, '', '', { parseIncomplete: false });
 
         const reportData = {
           id: Date.now(),
@@ -133,6 +136,7 @@ export async function reportProgress(text, xyChart, quadrantChart) {
         };
 
         await dbManager.add("progressReports", reportData);
+        await recordEvaluatedReportHistory(text);
       } catch (error) {
         console.error("Error processing streamed response:", error);
         if (error.incomplete && new_ans) {
@@ -140,7 +144,7 @@ export async function reportProgress(text, xyChart, quadrantChart) {
           await showIncompleteAnswer(new_ans, interruption, clone);
           alert(session.root, interruption, "error");
         } else {
-          await updateMarkdownPreview(new_ans || "The progress report could not be generated. Please try again.", clone);
+          await updateMarkdownPreview(new_ans || "The progress report could not be generated. Please try again.", clone, '', '', { parseIncomplete: false });
           alert(session.root, error + ". Please try again.", "error");
         }
       }

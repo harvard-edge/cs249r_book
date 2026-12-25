@@ -16,6 +16,7 @@ SocratiQ is the book's in-page tutor and study workspace. It has two parts:
 | [Study tools](docs/study-tools.md) | Startup, saved chats, quizzes and flashcards |
 | [Learning design](docs/learning-design.md) | The research behind the design and a proposed pilot |
 | [Maintenance](docs/maintaining.md) | Directory map, data rules and how to add a feature |
+| [Testing](docs/testing.md) | Test suites, build prerequisites and browser environment variables |
 | [Embedding](docs/embedding.md) | Use SocratiQ in another static book |
 | [Releases](docs/releases.md) | Preview, publish and roll back |
 | [AI gateway](cloudflare/README.md) | The shared model service |
@@ -50,11 +51,11 @@ Administrators and instructors have **one transparent file** to inspect or custo
 
 | Section in `src/shared/tutor-config.mjs` | What it controls |
 | --- | --- |
-| `TUTOR_IDENTITY` | Tutor persona, language (`American English`), book/course title, active volume lenses (`vol1`–`vol4`), and the gateway scope policy |
+| `TUTOR_IDENTITY` | Tutor persona, language (`American English`), book/course title, active volume lenses (`vol1`–`vol4`), and the gateway scope policy (imported directly by `cloudflare/worker.mjs`) |
 | `TEACHING_PRINCIPLES` | Source grounding, active-learning Socratic guidance, no-invented-numbers rule, causal conditions, TeX notation, formatting, and untrusted-input safety |
 | `LEARNER_CALIBRATION` | `beginner`, `intermediate`, and `advanced` level guidance plus the optional `blooms` progression overlay |
-| `READER_MODES` | Hint-ladder length (`2` hints before reveal), per-mode word limits, button labels, and instructions for all 11 Focused Reader modes |
-| `STUDY_TASKS` | Instructions and empty-state guidance for Study tools chat, follow-ups, section/cumulative quizzes, post-quiz explanations, flashcards, diagrams, and progress reports |
+| `READER_MODES` | Hint-ladder rungs (`check.hintRungs`, default `2` hints before reveal), per-mode word limits, conversation action utterances (`questions`), and instructions for all 11 Focused Reader modes |
+| `STUDY_TASKS` | Instructions, parameterized question/card counts, and empty-state guidance for Study tools chat, follow-ups, section/cumulative quizzes, post-quiz explanations, flashcards, diagrams, and progress reports |
 
 Wire protocols that parsers depend on (`%%socratiq-notes%%` JSON schemas, `%%%` follow-up separators, `{{ref:id:text:url}}` source links, quiz/flashcard JSON schemas, and ```` ```mermaid ```` fences) are attached automatically in [`src/shared/tutor-policy.mjs`](src/shared/tutor-policy.mjs), so editing teaching prose in `tutor-config.mjs` cannot accidentally break the interface. After editing `tutor-config.mjs`, run `npm run build:component` and `npm run test:local`.
 
@@ -235,12 +236,16 @@ learning.
 | `src/reader/study.js` | Loads Study tools on demand |
 | `src/reader/progress/` | Reading marks, practice, badges, backups and reports |
 | `src/shared/tutor-config.mjs` | Administrator teaching configuration: persona, principles, levels, Reader modes and Study tasks |
-| `src/shared/` | Code both parts use: tutor policy, models and keys, preferences, calendar, volume, taxonomy |
+| `src/shared/tutor-policy.mjs`, `calibration.mjs` | Locked wire protocols, key-leak scrubbing, quote-verified check grading and learner calibration |
+| `src/shared/provider-config.js`, `byok-provider.js` | Shared gateway address/models, BYOK provider allowlist, OpenRouter PKCE and secret redaction |
+| `src/shared/preferences.js`, `volume.mjs`, `calendar.mjs`, `composing.js`, `figure-parameters.mjs` | Learner preferences, book/theme volume identity, local calendar math, IME Enter guard and interactive figure readouts |
+| `src/shared/taxonomy-map.js` | Generated ML Systems Taxonomy (F/S/P/Q/T) chapter index and `@`-mention search |
 | `src/study/js/index.js`, `session.js` | Study tools startup and what its parts share |
 | `src/study/js/actions.js`, `answers/` | Questions, quizzes, diagrams and progress reports |
 | `src/study/js/components/` | Quizzes, flashcards, saved chats, graph and settings |
-| `src/study/js/libs/` | Model requests, storage and utilities |
-| `src/study/configs/` | Database layout, provider settings and prompts |
+| `src/study/js/utils/`, `libs/` | Host-book DOM text extraction (`utils/`) and Study workspace storage, transport and helpers (`libs/`) |
+| `src/study/js/reports/` | On-demand reading-report PDF generator (`reading-pdf.js`) |
+| `src/study/configs/` | Database layout, provider settings and user-payload templates |
 | `cloudflare/` | AI gateway and its tests |
 | `scripts/` | Packaging, deployment checks and taxonomy sync |
 | `tests/` | `reader-*` for the reader, `study-*` for Study tools, `gateway-*` for the AI gateway, `test_deploy*.py` for releases |

@@ -2,10 +2,7 @@
 // and the learner's own AI service. Settings are stored in localStorage under
 // userSettings. API keys go through src/shared/byok-provider.js.
 
-import {bookVolume} from '../../../../shared/volume.mjs';
 import {readLearnerPreferences, saveLearnerPreferences, clearLearnerPreferences, hasSavedLearnerPreferences} from '../../../../shared/preferences.js';
-import { formatChapterTaxonomyPrompt } from '../../../../shared/taxonomy-map.js';
-import { LEARNER_CALIBRATION, TUTOR_IDENTITY } from '../../../../shared/tutor-config.mjs';
 import { resolveStudyDifficulty } from '../../../../shared/tutor-policy.mjs';
 import { BYOK_PERSISTED_KEY, BYOK_PROVIDERS, byokNeedsKey, isSharedPublicOrigin, keepsStoredKey, readActiveByokConfig, saveByokConfig, clearByokConfig, isByokCleared, KEY_NOT_CLEARED, startOpenRouterPKCE, migrateSavedModel, normalizeProviderId, validateByokKeyFormat } from '../../../../shared/byok-provider.js';
 import { CustomAPIAdapter } from '../../libs/agents/custom-api-adapter.js';
@@ -132,13 +129,13 @@ export class SettingsManager {
     });
   }
 
-  // Sends the system prompt to actions.js.
+  // Sends the active learner calibration level to actions.js.
   sendSystemPrompt() {
     const resolved = resolveStudyDifficulty(this.settings.sliderValue, 'intermediate', Boolean(this.settings.checkboxes["Apply-blooms-taxonomy"]));
+    this.highlightDifficulty();
     const event = new CustomEvent("aiActionCompleted", {
       detail: {
         type: "system_prompt",
-        text: this.generateSystemPrompt(),
         level: resolved.level,
         blooms: resolved.blooms,
       },
@@ -187,9 +184,10 @@ export class SettingsManager {
       this.sendSystemPrompt();
     }
 
-    const currentLevelElements = this.allShadow.querySelectorAll('.current-difficulty-level');
-    currentLevelElements.forEach(element => {
-      element.textContent = difficultyLevels[value];
+    // Update only the uncloned message template, never historical messages already in #message-container.
+    const templateLevels = this.allShadow.querySelectorAll('#bag-of-stuff .current-difficulty-level');
+    templateLevels.forEach(element => {
+      element.textContent = difficultyLevels[value].slice(2).trim();
     });
 
     this.highlightDifficulty();
@@ -210,30 +208,11 @@ export class SettingsManager {
     this.settings.checkboxes[id] = isChecked;
     this.saveSettings();
 
-    if (id === "show-answers") {
+    if (id === "show-answers" || id === "Apply-blooms-taxonomy") {
       this.sendSystemPrompt();
     } else {
       this.dispatchAndUpdate_settings(id, isChecked);
     }
-  }
-
-  generateSystemPrompt() {
-    const resolved = resolveStudyDifficulty(
-      this.settings.sliderValue,
-      'intermediate',
-      Boolean(this.settings.checkboxes["Apply-blooms-taxonomy"]),
-    );
-    const understanding = LEARNER_CALIBRATION.levels[resolved.level] || LEARNER_CALIBRATION.levels.intermediate;
-    const bloomsNote = resolved.blooms ? LEARNER_CALIBRATION.overlays.blooms : '';
-
-    this.highlightDifficulty();
-
-    // This also runs during startup and sync, so it must not show messages.
-    const volumeMatch = bookVolume();
-    const volumeScope = TUTOR_IDENTITY.volumes.byId[volumeMatch] || TUTOR_IDENTITY.volumes.summary;
-    const taxonomyGrounding = formatChapterTaxonomyPrompt(typeof window !== 'undefined' ? (window.location?.href || '') : '');
-
-    return [understanding, bloomsNote, volumeScope, taxonomyGrounding].filter(Boolean).join(' ').replace(/\s+/g, ' ').trim();
   }
 
   generateSettings() {

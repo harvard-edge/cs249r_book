@@ -65,7 +65,21 @@ async function initializeStreamdown() {
 }
 
 // Adds closing markers so that a partial answer renders cleanly while it streams,
-// without appending stray fences or emphasis markers to complete Markdown.
+// without corrupting inline math ($A^*$, $[0, 1)$), multi-backtick code spans,
+// blockquoted bullets, or closed fenced blocks.
+function stripCodeAndMathSpans(input) {
+  return String(input ?? '')
+    .replace(/(`+)[^`]*?\1/g, '')
+    .replace(/\$\$[\s\S]*?\$\$/g, '')
+    .replace(/\$[^$\n]+\$/g, '');
+}
+
+function hasUnclosedInlineCode(line) {
+  const withoutClosed = String(line ?? '').replace(/(`+)[^`]*?\1/g, '');
+  const openMatch = withoutClosed.match(/`+/);
+  return openMatch ? openMatch[0] : '';
+}
+
 function parseIncompleteMarkdown(text) {
   if (!text || typeof text !== 'string') return text;
 
@@ -91,30 +105,32 @@ function parseIncompleteMarkdown(text) {
   if (!tail) return text;
 
   const lastLine = trailingOutsideFence[trailingOutsideFence.length - 1] || '';
-  if ((lastLine.match(/`/g) || []).length % 2 === 1) {
-    return `${text}\``;
+  const openTicks = hasUnclosedInlineCode(lastLine);
+  if (openTicks) {
+    return `${text}${openTicks}`;
   }
 
-  const tailNoCode = tail.replace(/`[^`]*`/g, '');
+  const tailNoCode = tail.replace(/(`+)[^`]*?\1/g, '');
   if ((tailNoCode.match(/\$\$/g) || []).length % 2 === 1) {
     return `${text}$$`;
   }
 
-  const lastParaNoCode = (tailNoCode.split(/\n\s*\n/).pop() || '');
-  if ((lastParaNoCode.match(/\*\*/g) || []).length % 2 === 1) {
+  const tailClean = stripCodeAndMathSpans(tail);
+  const lastParaClean = tailClean.split(/\n\s*\n/).pop() || '';
+  const lastLineClean = stripCodeAndMathSpans(lastLine);
+
+  if ((lastParaClean.match(/\*\*/g) || []).length % 2 === 1) {
     text += '**';
   } else {
-    const lastLineForItalic = lastLine
-      .replace(/`[^`]*`/g, '')
-      .replace(/^\s*\*\s+/, '')
+    const lastLineForItalic = lastLineClean
+      .replace(/^(?:\s*>\s*)*(?:[*+-]|\d+\.)\s+/, '')
       .replace(/\*\*/g, '');
     if ((lastLineForItalic.match(/\*/g) || []).length % 2 === 1) {
       text += '*';
     }
   }
 
-  const lastLineNoCode = lastLine.replace(/`[^`]*`/g, '');
-  const linkMatches = lastLineNoCode.match(/(!?\[)([^\]]*?)$/);
+  const linkMatches = lastLineClean.match(/(!?\[)([^\]]*?)$/);
   if (linkMatches) {
     if (linkMatches[1].startsWith('!')) {
       const lastIndex = text.lastIndexOf(linkMatches[1]);
@@ -964,8 +980,8 @@ function createUserInputBox(question) {
 }
 
 // Renders text into the chat message. userInput is the question to show above the
-// answer.
-export async function updateMarkdownPreview(text, clone, markdownPreviewId = '', userInput = '') {
+// answer. Pass { parseIncomplete: false } once streaming is finished.
+export async function updateMarkdownPreview(text, clone, markdownPreviewId = '', userInput = '', { parseIncomplete = true } = {}) {
   initializeCustomReferenceInteractions(clone.getRootNode());
   let preview;
   if (markdownPreviewId) {
@@ -987,7 +1003,7 @@ export async function updateMarkdownPreview(text, clone, markdownPreviewId = '',
     contentToRender = text.substring(0, percentIndex);
   }
 
-  const htmlContent = await processMarkdownWithStreamdown(contentToRender, true);
+  const htmlContent = await processMarkdownWithStreamdown(contentToRender, parseIncomplete);
   
   const finalHtml = `
     <div class="streamdown-wrapper">
@@ -1280,6 +1296,19 @@ function submitEditedText(text, e) {
   
   if (!aiMessageElement) {
     console.warn('Could not find parent AI message element');
+    return;
+  }
+
+  if (aiMessageElement.getAttribute('data-type') === 'quiz_explain') {
+    const baseQuizSummary = aiMessageElement.getAttribute('data-prompt') || '';
+    const combined = `${baseQuizSummary}\n\nAdditional learner focus:\n${text.trim()}`;
+    window.dispatchEvent(new CustomEvent('aiActionCompleted', {
+      detail: {
+        text: combined,
+        type: 'quiz_explain',
+        ele: aiMessageElement,
+      },
+    }));
     return;
   }
 

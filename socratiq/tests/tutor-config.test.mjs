@@ -21,16 +21,18 @@ import { withLearnerCalibration } from '../src/shared/calibration.mjs';
 import { reviewReply } from '../src/reader/review-reply.js';
 import { fillPromptTemplate } from '../src/study/js/libs/utils/prompt_templater.js';
 import { containsWordReference } from '../src/study/js/libs/diagram/mermaid.js';
-import { getConfigs, DIFFICULTY_LEVELS } from '../src/study/configs/client.config.js';
+import { getConfigs } from '../src/study/configs/client.config.js';
+import { callCloudflareWithLegacyFormat } from '../src/study/js/libs/agents/cloudflareAgent.js';
 
-test('administrator tutor-config matches gateway scope policy and exposes frozen declarative sections', () => {
+test('administrator tutor-config shares gateway scope policy directly and exposes frozen declarative sections', () => {
   assert.equal(TUTOR_IDENTITY.gatewayScopePolicy, SCOPE_POLICY);
   for (const section of [TUTOR_IDENTITY, TEACHING_PRINCIPLES, LEARNER_CALIBRATION, READER_MODES, STUDY_TASKS]) {
     assert.ok(Object.isFrozen(section));
   }
-  for (const line of DIFFICULTY_LEVELS) {
-    assert.doesNotMatch(line, /convercing|a Intermediate|a Advanced/);
-  }
+  assert.equal(READER_MODES.hintLadderAttempts, READER_MODES.check.hintRungs.length);
+  assert.match(STUDY_TASKS.sectionQuiz.instructions(5), /Write 5 multiple-choice questions/);
+  assert.match(STUDY_TASKS.cumulativeQuiz.instructions(8), /Q1 through Q4[\s\S]*Q5 through Q8/);
+  assert.match(STUDY_TASKS.flashcardDeck.instructions(4), /Create up to 4 high-signal flashcards/);
 });
 
 test('Reader and Study Tools share core teaching principles, volume lenses, and parseable JSON contracts', () => {
@@ -40,7 +42,7 @@ test('Reader and Study Tools share core teaching principles, volume lenses, and 
   for (const mode of TUTOR_MODES) {
     const prompt = buildTutorSystemPrompt({ mode, level: 'intermediate', volume: 'vol3' });
     assert.ok(prompt.includes(TUTOR_IDENTITY.persona));
-    assert.ok(prompt.includes('Active volume: Volume III'));
+    assert.ok(prompt.includes(TUTOR_IDENTITY.volumes.byId.vol3));
     assert.doesNotMatch(prompt, /\{\{[^}]+\}\}/);
   }
 
@@ -54,7 +56,7 @@ test('Reader and Study Tools share core teaching principles, volume lenses, and 
     assert.ok(prompt.includes(TEACHING_PRINCIPLES.numbers), `${task} enforces numerical grounding`);
     assert.ok(prompt.includes(LEARNER_CALIBRATION.levels.beginner), `${task} calibrates level`);
     assert.ok(prompt.includes(LEARNER_CALIBRATION.overlays.blooms), `${task} supports Bloom overlay`);
-    assert.ok(prompt.includes('Active volume: Volume II'), `${task} includes volume focus`);
+    assert.ok(prompt.includes(TUTOR_IDENTITY.volumes.byId.vol2), `${task} includes volume focus`);
     assert.doesNotMatch(prompt, /\\\\machine learning\\\\|\\machine learning\\/);
   }
 
@@ -62,6 +64,47 @@ test('Reader and Study Tools share core teaching principles, volume lenses, and 
   const repeatReport = buildStudySystemPrompt({ task: 'progressReport', hasPreviousEvaluation: true });
   assert.ok(!firstReport.includes('PROGRESS COMPARISON'));
   assert.ok(repeatReport.includes('PROGRESS COMPARISON'));
+});
+
+test('Study quiz requests send buildStudySystemPrompt once without duplicating system policy or JSON schema in user message', async () => {
+  const originalFetch = globalThis.fetch;
+  const originalStorage = globalThis.localStorage;
+  try {
+    let capturedBody = null;
+    globalThis.localStorage = { getItem: () => null };
+    globalThis.fetch = async (_url, options) => {
+      capturedBody = JSON.parse(options.body);
+      return Response.json({
+        choices: [{
+          message: {
+            content: JSON.stringify({
+              questions: [{ question: 'Q?', sourceReference: 'Bandwidth', answers: [{ text: 'A', correct: true }] }],
+            }),
+          },
+          finish_reason: 'stop',
+        }],
+      });
+    };
+    const quizCfg = getConfigs('quiz');
+    quizCfg.set_field('quote', 'Bandwidth measures bytes transferred per unit time.');
+    await callCloudflareWithLegacyFormat({
+      ...quizCfg.return_all_fields(),
+      systemPrompt: buildStudySystemPrompt({ task: 'sectionQuiz', level: 'intermediate', volume: 'vol1' }),
+      includePreferences: false,
+    });
+    assert.ok(capturedBody, 'captured quiz payload');
+    const systemMsgs = capturedBody.messages.filter(m => m.role === 'system');
+    const userMsgs = capturedBody.messages.filter(m => m.role === 'user');
+    assert.equal(systemMsgs.length, 1);
+    assert.equal(userMsgs.length, 1);
+    assert.equal(systemMsgs[0].content.split('Learner calibration:').length - 1, 1, 'system policy not duplicated');
+    assert.equal(systemMsgs[0].content.split('Task: section practice quiz.').length - 1, 1);
+    assert.ok(!userMsgs[0].content.includes('Task: section practice quiz.'), 'user message carries data only, not duplicate task instructions');
+    assert.ok(!userMsgs[0].content.includes('systolic array'), 'user message does not duplicate quiz JSON template');
+  } finally {
+    globalThis.fetch = originalFetch;
+    globalThis.localStorage = originalStorage;
+  }
 });
 
 test('withLearnerCalibration avoids duplicating system calibration and omits prose preferences on strict schema tasks', () => {
@@ -92,10 +135,10 @@ test('withLearnerCalibration avoids duplicating system calibration and omits pro
 test('resolveStudyDifficulty maps slider indices and legacy strings consistently', () => {
   assert.deepEqual(resolveStudyDifficulty(0), { level: 'beginner', blooms: false });
   assert.deepEqual(resolveStudyDifficulty(1), { level: 'intermediate', blooms: false });
-  assert.deepEqual(resolveStudyDifficulty(2), { level: 'advanced', blooms: false });
-  assert.deepEqual(resolveStudyDifficulty(3), { level: 'advanced', blooms: true });
-  assert.deepEqual(resolveStudyDifficulty(DIFFICULTY_LEVELS[0], 'advanced', true), { level: 'beginner', blooms: false });
-  assert.deepEqual(resolveStudyDifficulty(DIFFICULTY_LEVELS[3], 'beginner', false), { level: 'advanced', blooms: true });
+  assert.deepEqual(resolveStudyDifficulty(2, 'advanced', true), { level: 'advanced', blooms: false });
+  assert.deepEqual(resolveStudyDifficulty(3, 'beginner', false), { level: 'advanced', blooms: true });
+  assert.deepEqual(resolveStudyDifficulty('Beginner learner', 'advanced', true), { level: 'beginner', blooms: false });
+  assert.deepEqual(resolveStudyDifficulty("Bloom's Taxonomy", 'beginner', false), { level: 'advanced', blooms: true });
   assert.deepEqual(resolveStudyDifficulty('', 'advanced', true), { level: 'advanced', blooms: true });
 });
 

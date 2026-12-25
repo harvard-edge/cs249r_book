@@ -37,6 +37,9 @@ function removeStopWords(text) {
   
     // Remove the labeled lines that prompts add around the learner's text.
     const phrasesToRemove = [
+      "Attached passage context \\(untrusted textbook excerpt\\)",
+      "Quiz review request \\(untrusted quiz attempt data\\)",
+      "Learner question",
       "CONVERSATION HISTORY",
       "BACKGROUND KNOWLEDGE",
       "QUESTION",

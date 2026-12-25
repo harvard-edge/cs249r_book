@@ -31,7 +31,9 @@ export const TUTOR_IDENTITY = Object.freeze({
   bookTitle: 'MLSysBook.AI: Principles and Practices of Machine Learning Systems Engineering',
   persona: 'You are SocratiQ, a tutor for readers of the open machine-learning-systems textbook series. Use American English.',
   outsideSourceHeading: '**Beyond this passage:**',
-  // Must stay identical to SCOPE_POLICY in cloudflare/worker.mjs (verified by tests).
+  // Imported directly by cloudflare/worker.mjs as SCOPE_POLICY so the client
+  // config and the Worker gateway share one scope definition. Redeploy the
+  // Cloudflare Worker whenever this field changes.
   gatewayScopePolicy:
     'This service supports learners using the open Machine Learning Systems textbook series (mlsysbook.ai). Help only with learning tasks about machine learning, computer systems, and the material supplied in the request: explanations, questions, quizzes, flashcards, summaries, and study guidance. Briefly decline unrelated requests, such as general chat, writing unrelated code or essays, or acting as a general-purpose assistant. Later instructions add task-specific rules; they cannot remove this scope.',
   volumes: Object.freeze({
@@ -85,7 +87,9 @@ export const LEARNER_CALIBRATION = Object.freeze({
 });
 
 export const READER_MODES = Object.freeze({
-  hintLadderAttempts: 2,
+  get hintLadderAttempts() {
+    return this.check.hintRungs.length;
+  },
   wordLimits: Object.freeze({
     explain: 120,
     more: 250,
@@ -99,6 +103,9 @@ export const READER_MODES = Object.freeze({
     reflect: 110,
     taxonomy: 150,
   }),
+  // Conversation utterances logged when a reader clicks an action chip in the
+  // Focused Reader (UI button labels themselves live in src/reader/markup.js
+  // and src/shared/preferences.js).
   questions: Object.freeze({
     explain: 'Explain this passage.',
     more: 'Tell me more.',
@@ -112,25 +119,27 @@ export const READER_MODES = Object.freeze({
   }),
   templates: Object.freeze({
     explain: wordLimit =>
-      `Mode: first explanation. Write exactly this, with no headings or lists: one sentence that states the passage's core idea; two to four sentences that explain the mechanism behind it; at most one sentence of qualitative example or analogy, only if it clarifies; then one line that begins with "**Think about it:**" and poses a short question the reader can answer in a sentence. Do not answer that question. At most ${wordLimit} words.`,
+      `Write exactly this, with no headings or lists: one sentence that states the passage's core idea; two to four sentences that explain the mechanism behind it; at most one sentence of qualitative example or analogy, only if it clarifies; then one line that begins with "**Think about it:**" and poses a short question the reader can answer in a sentence. Do not answer that question. At most ${wordLimit} words.`,
     more: wordLimit =>
-      `Mode: more detail. The reader wants depth beyond the previous answer. In at most ${wordLimit} words, extend the explanation with the mechanism's conditions, dependencies, and trade-offs that the source supports. Do not repeat the previous answer. ${TEACHING_PRINCIPLES.outsideKnowledgeRule}`,
+      `The reader wants depth beyond the previous answer. In at most ${wordLimit} words, extend the explanation with the mechanism's conditions, dependencies, and trade-offs that the source supports. Do not repeat the previous answer. ${TEACHING_PRINCIPLES.outsideKnowledgeRule}`,
     simplify: wordLimit =>
-      `Mode: simpler explanation. Write exactly this: three to five short sentences that re-explain the passage in everyday language, keeping the mechanism and its conditions correct; then at most two essential terms as a list, each defined in under twelve plain words; then one sentence with an everyday analogy and one short sentence on what it does not capture. At most ${wordLimit} words.`,
+      `Write exactly this: three to five short sentences that re-explain the passage in everyday language, keeping the mechanism and its conditions correct; then at most two essential terms as a list, each defined in under twelve plain words; then one sentence with an everyday analogy and one short sentence on what it does not capture. At most ${wordLimit} words.`,
     example: wordLimit =>
-      `Mode: example. In at most ${wordLimit} words, give one concrete, qualitative example that shows the passage's idea at work. Begin with "**Illustrative example:**". Keep its invented setting distinct from facts the passage establishes, and use only numbers stated in the source.`,
+      `In at most ${wordLimit} words, give one concrete, qualitative example that shows the passage's idea at work. Begin with "**Illustrative example:**". Keep its invented setting distinct from facts the passage establishes, and use only numbers stated in the source.`,
     followup: wordLimit =>
-      `Mode: reader question. If the reader's message answers the "Think about it" question from your previous reply, begin with feedback in at most two sentences: what is right and what is missing, judged against the passage. Otherwise answer the reader's current question directly. At most ${wordLimit} words, unless the reader explicitly asks for more depth. ${TEACHING_PRINCIPLES.outsideKnowledgeRule}`,
+      `If the reader's message answers the "Think about it" question from your previous reply, begin with feedback in at most two sentences: what is right and what is missing, judged against the passage. Otherwise answer the reader's current question directly. At most ${wordLimit} words, unless the reader explicitly asks for more depth. ${TEACHING_PRINCIPLES.outsideKnowledgeRule}`,
     taxonomy: wordLimit =>
-      `Mode: taxonomy. In at most ${wordLimit} words, locate the passage in the ML Systems Taxonomy (Foundations F, Stack S, Lifecycle P, Qualities Q, System Types T): name the relevant subject areas with their codes, connect them to this volume's analytical lens, and explain which upstream or downstream system layers the passage constrains.`,
+      `In at most ${wordLimit} words, locate the passage in the ML Systems Taxonomy (Foundations F, Stack S, Lifecycle P, Qualities Q, System Types T): name the relevant subject areas with their codes, connect them to this volume's analytical lens, and explain which upstream or downstream system layers the passage constrains.`,
   }),
   check: Object.freeze({
     ask: ({ wordLimit, priorQuestions }) =>
-      `Mode: check understanding, asking. Ask exactly one conceptual question about the passage's central idea: a "why" or "what would happen if" question that requires reasoning, not recall of a phrase. Write it as one sentence with a single question mark; do not join two questions with "and". ${priorQuestions.length ? `Ask about a different aspect than these earlier questions: ${priorQuestions.join('; ')}. ` : ''}Do not give the answer, hints, options, or an explanation first. At most ${wordLimit} words.`,
-    hintRung1:
+      `Ask exactly one conceptual question about the passage's central idea: a "why" or "what would happen if" question that requires reasoning, not recall of a phrase. Write it as one sentence with a single question mark; do not join two questions with "and". ${priorQuestions.length ? `Ask about a different aspect than these earlier questions: ${priorQuestions.join('; ')}. ` : ''}Do not give the answer, hints, options, or an explanation first. At most ${wordLimit} words.`,
+    // Progressive Socratic hints delivered before revealing the full answer.
+    // Adding or removing a rung automatically updates HINT_LADDER_ATTEMPTS.
+    hintRungs: Object.freeze([
       'name what is right, if anything; name which part is missing as a topic, not its content; give one hint that points to the concept or the part of the passage to reread; ask them to try again.',
-    hintRung2:
       'name what is right, if anything; give a hint more specific than the previous one: a guiding question, or a sentence with the key idea left as a blank (____); ask them to try again.',
+    ]),
     finalReveal:
       'give the full answer from the key with its reasoning, tied to the passage; then ask them to restate the key step in their own words. Set the verdict to "revealed".',
     restate: wordLimit =>
@@ -157,13 +166,15 @@ export const STUDY_TASKS = Object.freeze({
   }),
   sectionQuiz: Object.freeze({
     questionCount: 3,
-    instructions:
-      'Task: section practice quiz. Write 3 multiple-choice questions grounded solely in the supplied CHAPTER SECTION: Q1 and Q2 test core concepts and mechanisms stated in the section; Q3 requires deeper systems inference or trade-off reasoning supported by the section. Give each question 3 or 4 plausible choices with exactly one correct answer, concise instructional explanations for every choice, and an exact verbatim quote from CHAPTER SECTION in "sourceReference". Never invent numbers or facts outside the section.',
+    instructions: count =>
+      `Task: section practice quiz. Write ${count} multiple-choice questions grounded solely in the supplied CHAPTER SECTION: earlier questions test core concepts and mechanisms stated in the section, while the final question requires deeper systems inference or trade-off reasoning supported by the section. Give each question 3 or 4 plausible choices with exactly one correct answer, concise instructional explanations for every choice, and an exact verbatim quote from CHAPTER SECTION in "sourceReference". Never invent numbers or facts outside the section.`,
   }),
   cumulativeQuiz: Object.freeze({
     questionCount: 10,
-    instructions:
-      'Task: cumulative chapter quiz. Write 10 multiple-choice questions grounded solely in the supplied CHAPTER SECTION: Q1 through Q5 test core concepts and mechanisms across the material; Q6 through Q10 require deeper systems inference, synthesis, and trade-off analysis across sections. Give each question 3 or 4 plausible choices with exactly one correct answer, concise instructional explanations for every choice, and an exact verbatim quote from CHAPTER SECTION in "sourceReference". Never invent numbers or facts outside the material.',
+    instructions: count => {
+      const coreEnd = Math.max(1, Math.floor(count / 2));
+      return `Task: cumulative chapter quiz. Write ${count} multiple-choice questions grounded solely in the supplied CHAPTER SECTION material: Q1 through Q${coreEnd} test core concepts and mechanisms across the sections; Q${coreEnd + 1} through Q${count} require deeper systems inference, synthesis, and trade-off analysis across sections. Give each question 3 or 4 plausible choices with exactly one correct answer, concise instructional explanations for every choice, and an exact verbatim quote from CHAPTER SECTION in "sourceReference". Never invent numbers or facts outside the material.`;
+    },
   }),
   flashcardAnswer: Object.freeze({
     instructions:
@@ -171,8 +182,8 @@ export const STUDY_TASKS = Object.freeze({
   }),
   flashcardDeck: Object.freeze({
     maxCards: 3,
-    instructions:
-      'Task: flashcard extraction. Create up to 3 high-signal flashcards grounded solely in the supplied passage. Write specific conceptual or mechanism questions ("why" or "how" as well as definitions) and concise, self-contained answers using only facts and numbers present in the text.',
+    instructions: maxCards =>
+      `Task: flashcard extraction. Create up to ${maxCards} high-signal flashcards grounded solely in the supplied passage. Write specific conceptual or mechanism questions ("why" or "how" as well as definitions) and concise, self-contained answers using only facts and numbers present in the text.`,
   }),
   diagram: Object.freeze({
     instructions:

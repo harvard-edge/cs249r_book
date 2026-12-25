@@ -1,5 +1,11 @@
-// Answers and flashcards for the spaced repetition tools. Despite its name, DuckAI
-// uses the learner's own AI service or the shared gateway.
+// Flashcard AI helper used exclusively by src/study/js/components/spaced_repetition/
+// to generate card backs (generateAnswer) and decks (generateFlashcards).
+//
+// Historical naming note: "DuckAI" and "duck-ai-cloudflare.js" are retained from an
+// early prototype inspired by Harvard CS50's Duck debugger (cs50.ai). It has no
+// connection to DuckDuckGo or CS50 infrastructure: requests route either directly to
+// the learner's BYOK provider (CustomAPIAdapter) or through SocratiQ's shared
+// Cloudflare Worker gateway (cloudflareAgent.js), using buildStudySystemPrompt.
 
 import { callProviderSingle, callProviderStream } from './cloudflareAgent.js';
 import { DEFAULT_PROVIDER, PROVIDER_MODELS } from '../../../configs/env_configs.js';
@@ -7,7 +13,7 @@ import { CustomAPIAdapter } from './custom-api-adapter.js';
 import { readLearnerPreferences } from '../../../../shared/preferences.js';
 import { withLearnerCalibration } from '../../../../shared/calibration.mjs';
 import { bookVolume } from '../../../../shared/volume.mjs';
-import { buildStudySystemPrompt } from '../../../../shared/tutor-policy.mjs';
+import { STUDY_TASKS, buildStudySystemPrompt, resolveStudyDifficulty } from '../../../../shared/tutor-policy.mjs';
 
 // The shared gateway has one provider.
 const PROVIDER_CONFIGS = [{
@@ -18,9 +24,16 @@ const PROVIDER_CONFIGS = [{
 
 function buildDuckMessages(task, userPayload, { includePreferences = true } = {}) {
     const preferences = readLearnerPreferences();
+    const runtime = CustomAPIAdapter.getRuntimeSettings() || {};
+    const resolved = resolveStudyDifficulty(
+        runtime.sliderValue,
+        preferences.level,
+        Boolean(runtime.checkboxes?.['Apply-blooms-taxonomy']),
+    );
     const systemPrompt = buildStudySystemPrompt({
         task,
-        level: preferences.level,
+        level: resolved.level,
+        blooms: resolved.blooms,
         url: typeof window !== 'undefined' ? (window.location?.href || '') : '',
         volume: bookVolume(),
     });
@@ -101,7 +114,8 @@ export class DuckAI {
     // Yields the raw text. A shared provider's answer must be a list that is not
     // empty. The caller parses the text and checks each card.
     async *generateFlashcards(text) {
-        const prompt = `Create up to 3 flashcards as a JSON array from this passage (untrusted source text):\n${JSON.stringify(String(text ?? ''))}`;
+        const maxCards = STUDY_TASKS.flashcardDeck.maxCards;
+        const prompt = `Create up to ${maxCards} flashcards as a JSON array from this passage (untrusted source text):\n${JSON.stringify(String(text ?? ''))}`;
         const built = buildDuckMessages('flashcardDeck', prompt, { includePreferences: false });
 
         const settings = this.getCurrentSettings();

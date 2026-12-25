@@ -25,10 +25,11 @@ node --test tests/component.test.mjs
 
 Copy the entire `dist/component/` directory into your site. It contains
 `reader.js`, `study.js` and `release.json`. The last file records the
-package version, schema version, byte lengths and SHA-256 digests. The
-verification command rejects missing, changed or extra files. Keep an
+package version, schema version, byte lengths and SHA-256 digests. The verification command rejects missing, changed or extra files. Keep an
 independent copy of the trusted manifest when distributing a release.
 Digests detect transfer errors but cannot establish who published a file.
+
+> **Custom AI gateway note:** If you host your own Cloudflare Worker gateway instead of `mlsysbook.ai`, update `SOCRATIQ_API_BASE` in `src/shared/provider-config.js` *before* running `npm run build:vite` so both `reader.js` and `study.js` compile with your gateway URL.
 
 ## Try a local chapter
 

@@ -1,9 +1,26 @@
-// Schema of the SocratiQ IndexedDB database, read by js/libs/utils/indexDb.js.
-// Readers have data in these stores. Do not rename a store or change a keyPath.
-// Missing stores and indexes are added when the database opens, so an addition here
-// needs no version change.
-// Some stores, such as chapterSummaries, quizTitles and quizHighScores_, are no
-// longer written to.
+// Schema of the Study tools IndexedDB database ("socratiqDB"), opened by
+// src/study/js/libs/utils/indexDb.js.
+//
+// COMPATIBILITY INVARIANT — NEVER RENAME EXISTING STORES OR CHANGE A keyPath:
+//   Prior students already hold saved chats, flashcards, and quiz histories in
+//   their browsers under these exact object-store names. Legacy names such as
+//   "tinyMLDB_chats" (ACTIVE — stores all saved Study conversations!) and
+//   "tinyMLQuizResults" come from SocratiQ's origin as the TinyML textbook
+//   companion. Renaming "tinyMLDB_chats" would orphan every returning student's
+//   chat history and break rollback safety across browser releases.
+//
+// Store status summary:
+//   - Active chat & report stores: tinyMLDB_chats, progressReports, reportHistory, chapterMap
+//   - Active flashcard stores:     chapters, cards, card_tags, current_chapter
+//   - Active quiz stores:          quizHistory, quizHighScores, quizStats,
+//                                  pageCompletions, cumulativeQuizScores,
+//                                  sectionQuizScores, ongoingIncorrectQuestions
+//   - Legacy / retained for schema compatibility (no longer written):
+//                                  chapterSummaries, quizTitles, quizHighScores_,
+//                                  quizAttempts, tinyMLQuizResults, review_history
+//
+// Missing stores and indexes are added automatically when the database opens, so
+// adding a new store needs no manual migration script.
 export const DB_CONFIGS = {
   name: "socratiqDB",
   version: 3,

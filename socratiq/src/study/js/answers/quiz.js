@@ -65,9 +65,13 @@ export async function makeQuiz({text, title, ele, tempDifficultyLevel, type, qui
   quizType ??= oldForm ? quizTypeOf(oldForm, title) : 'section';
   const capture = quizCaptures.get(ele) ?? {context, sources: contentWithSources ?? context?.content?.sources};
   const passage = quizPassage(text, capture.sources);
+  const cleanedQuote = String(text ?? '')
+    .replace(/^[^\n]*Content: Please visit this section to generate content\.[^\n]*$/gm, '')
+    .trim();
+  const hasReadableMaterial = capture.sources ? Boolean(passage) : Boolean(cleanedQuote);
   const config = summative ? summativeConfig : quizConfig;
   config.reset_fields();
-  config.set_field('quote', text);
+  config.set_field('quote', cleanedQuote);
   const resolved = resolveStudyDifficulty(tempDifficultyLevel, session.level, session.blooms);
   const params = {
     ...config.return_all_fields(),
@@ -95,7 +99,9 @@ export async function makeQuiz({text, title, ele, tempDifficultyLevel, type, qui
     showProgressItem(progress, 1);
     showProgressItem(progress, 2);
 
-    const {questions, offline} = await generateQuiz(params, passage);
+    const {questions, offline} = hasReadableMaterial
+      ? await generateQuiz(params, passage)
+      : {questions: [], offline: true};
     showProgressItem(progress, 3);
     if (validQuiz(questions)) {
       showQuiz(clone);
@@ -104,7 +110,7 @@ export async function makeQuiz({text, title, ele, tempDifficultyLevel, type, qui
       if (offline) injectOfflineWarning(clone);
     } else {
       // Do not render a submit button or record an empty quiz as an attempt.
-      await updateMarkdownPreview('Could not build a quiz from this passage. Try a longer paragraph or reconnect and try again.', clone);
+      await updateMarkdownPreview('Could not build a quiz from this passage. Try a longer paragraph or reconnect and try again.', clone, '', '', { parseIncomplete: false });
     }
     await removeElementById(clone, 'progress');
   } finally {

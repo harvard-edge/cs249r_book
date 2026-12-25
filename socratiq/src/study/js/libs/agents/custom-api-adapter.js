@@ -1,5 +1,5 @@
 import { TokenCounter } from '../utils/tokenCounter.js';
-import { BYOK_PROVIDERS, byokNeedsKey, byokOutputFields, geminiText, geminiThinkingFields, isLoopbackHost, migrateSavedModel, normalizeFinishReason, normalizeProviderId, readActiveByokConfig, validateByokEndpoint } from '../../../../shared/byok-provider.js';
+import { BYOK_PROVIDERS, byokNeedsKey, byokOutputFields, geminiText, geminiThinkingFields, isLoopbackHost, migrateSavedModel, normalizeFinishReason, normalizeProviderId, readActiveByokConfig, redactSecrets, validateByokEndpoint } from '../../../../shared/byok-provider.js';
 
 /**
  * Calls the learner's own AI service (OpenAI, Anthropic, Gemini, Groq, OpenRouter,
@@ -88,14 +88,6 @@ export class CustomAPIAdapter {
     
     TokenCounter.logTokenUsage(messages, `Custom API ${config.provider} Streaming`);
     
-    if (TokenCounter.wouldExceedLimit(messages, TokenCounter.getSafeGroqLimit())) {
-      console.warn(`Request too large for ${config.provider}, attempting to optimize...`);
-      const lastUser = [...messages].reverse().find(msg => msg.role === 'user');
-      if (lastUser && typeof lastUser.content === 'string' && lastUser.content.length > 18000) {
-        lastUser.content = lastUser.content.substring(0, 18000) + "\n\n[Content truncated due to size limits]";
-      }
-    }
-    
     const response = await this._sendRequest(messages, config, true, signal);
     yield* this._parseStreamingResponse(response, config.provider);
   }
@@ -138,7 +130,7 @@ export class CustomAPIAdapter {
         console.error(`Rate limit exceeded for ${config.provider}`);
         throw new Error(`Rate limit exceeded for ${config.provider}. Please try again in a moment or reduce your request size.`);
       }
-      throw new Error(`Custom API error: ${response.status} ${response.statusText}`);
+      throw new Error(redactSecrets(`Custom API error: ${response.status} ${response.statusText}`));
     }
     return response;
   }
