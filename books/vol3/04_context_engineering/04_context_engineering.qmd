@@ -1,7 +1,7 @@
 ---
 number-offset: [3]
 concepts: context_engineering_concepts.yml
-notation-local: [\AcceptedTrialCount, \AmortizedTurnCost, \CompactionBoundaryCount, \CompactionBoundaryIndex, \CompactionCycleTurnCount, \CompactionCycleTurnIndex, \CompactionLossProbability, \CompactionPassCost, \CompactionTargetLength, \CompactionTriggerLength, \CompetingKeyCount, \CompetingKeyLogit, \ConstraintRetentionFraction, \CriticalConstraint, \CriticalConstraintSet, \ObservationBinding, \PolicyRequestLength, \ReferenceRequestLength, \RequestCompressionRatio, \TargetKeyAttentionWeight, \TargetKeyLogit, \TaskTurnCost]
+notation-local: [\AcceptedTrialCount, \AmortizedTurnCost, \CompactionBoundaryCount, \CompactionBoundaryIndex, \CompactionCycleTurnCount, \CompactionCycleTurnIndex, \CompactionLossProbability, \CompactionPassCost, \CompactionTargetLength, \CompactionTriggerLength, \CompetingKeyCount, \CompetingKeyLogit, \ConstraintRetentionFraction, \CriticalConstraint, \CriticalConstraintSet, \EvaluationTrialCount, \ObservationBinding, \PolicyRequestLength, \ReferenceRequestLength, \RequestCompressionRatio, \TargetKeyAttentionWeight, \TargetKeyLogit, \TaskTurnCost]
 ---
 
 # Context Engineering {#sec-vol3-context-engineering}
@@ -344,8 +344,9 @@ Length degrades comprehension even when every required fact remains in the input
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: @fig-vol3-context-length-comprehension and the paragraph after it.
 # │ Goal: Quantify how far comprehension falls as the same story lengthens.
-# │ Show: Median score at the shortest version, at 8K and 60K tokens; how
-# │       many models hold 90% at 60K.
+# │ Show: Median score on the matched 36-question buckets (400, 8K, 60K
+# │       tokens), bucket 0 separately (8 questions), and how many models
+# │       hold 90% at 60K.
 # │ How:  data/fiction_livebench_by_length.csv, models scored at every
 # │       length through 60K tokens.
 # └─────────────────────────────────────────────────────────────────────────────
@@ -383,7 +384,8 @@ class ContextLengthComprehension:
     q25 = (lambda arr=_arr, bl=band_lengths: {n: float(np.percentile(arr[:, i], 25)) for i, n in enumerate(bl)})()
     q75 = (lambda arr=_arr, bl=band_lengths: {n: float(np.percentile(arr[:, i], 75)) for i, n in enumerate(bl)})()
     median_short = median["0"]
-    median_8k = round(median["8k"], 2)  # whole percent: 36 questions per cell
+    median_400 = round(median["400"], 2)  # whole percent: 36 questions per cell
+    median_8k = round(median["8k"], 2)
     median_60k = round(median["60k"], 2)
     n_hold = (lambda scored=_scored, hb=hold_bar: sum(1 for r in scored if r["score_60k"] >= hb))()
     lo_60k = min(r["score_60k"] for r in _scored)
@@ -400,12 +402,12 @@ class ContextLengthComprehension:
     top_low = round(min(_top_scores), 1)
     top_high = max(_top_scores)
     orange_rounded = round(orange_end, 1)
-    median_loss = 1 - median["60k"] / median_short
+    median_loss_matched = 1 - median["60k"] / median["400"]
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(median_short > median_8k >= median_60k, "Prose says the median falls with length")
+    check(median_short > median_400 > median_8k > median_60k, "Prose says the median falls across bucket 0, 400, 8K, and 60K")
     check(n_hold < n_scored / 10, "Prose says only a few models hold 90% at 60K")
-    check(median_loss > 1 / 3, "Caption says the median model loses more than a third by 60K")
+    check(0.30 < median_loss_matched < 1 / 3, "Caption and prose say the matched 36-question median loses nearly a third from 400 to 60K")
     check(q25["0"] >= 0.85, "Even the lower quartile starts within 15 points of perfect")
     check(min(_top_scores) >= 0.75, "The top three traces stay near the top at every length")
     check(band_low < band_high, "The shaded band has distinct edges at 60K")
@@ -415,7 +417,6 @@ class ContextLengthComprehension:
         all(r["score_60k"] is not None and r["score_120k"] is None and r["score_192k"] is None for r in _trace_rows[4:]),
         "Both low traces end at 60K",
     )
-    check(median_8k > median_60k, "Displayed median drops again from 8K to 60K")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     band_low_str = fmt_percent(band_low, precision=0)
@@ -430,6 +431,7 @@ class ContextLengthComprehension:
     questions_0_str = fmt_int(questions_0)
     questions_long_str = fmt_int(questions_long)
     median_short_pct_str = fmt_percent(median_short, style="prose")
+    median_400_pct_str = fmt_percent(median_400, precision=0, style="prose")
     median_8k_pct_str = fmt_percent(median_8k, precision=0, style="prose")
     median_60k_pct_str = fmt_percent(median_60k, precision=0, style="prose")
     hold_bar_pct_str = fmt_percent(hold_bar, style="prose")
@@ -437,7 +439,7 @@ class ContextLengthComprehension:
     hi_60k_pct_str = fmt_percent(round(hi_60k, 2), precision=0, style="prose")
 ```
 
-::: {#fig-vol3-context-length-comprehension fig-env="figure" fig-pos="htb" fig-cap="**Comprehension Falls with Context Length**: Comprehension accuracy on versions of the same stories, ranging from the shortest rewrite to 192K tokens. The shaded band spans the middle half of the `{python} ContextLengthComprehension.n_scored_str` models scored at every length through 60K tokens; colored lines trace six individual models. A few models stay near the top at every length, while the median accuracy of the fully scored models (not plotted) falls by more than a third from the shortest version to 60K tokens. Each point from 400 to 60K tokens rests on at most `{python} ContextLengthComprehension.questions_str` questions (`{python} ContextLengthComprehension.questions_0_str` on the shortest rewrite, benchmark bucket 0, and `{python} ContextLengthComprehension.questions_long_str` at 120K and 192K), limiting the precision of comparisons at individual lengths. Data from @fictionlive2025bench via @epochai2026benchmarks." fig-alt="Line chart of comprehension accuracy from 0 to 100 percent against story length placed in context, with eleven categories from the shortest rewrite (benchmark bucket 0) to 192k tokens. A gray band falls from near 100 percent on the shortest rewrite to roughly between `{python} ContextLengthComprehension.band_low_str` and `{python} ContextLengthComprehension.band_high_pct_str` at 60k. Three colored lines stay between about `{python} ContextLengthComprehension.top_low_str` and `{python} ContextLengthComprehension.top_high_pct_str` across all lengths. One orange line falls to about `{python} ContextLengthComprehension.orange_end_pct_str`, and two lines fall below `{python} ContextLengthComprehension.low_bar_pct_str` by 8k tokens and stop at 60k. A legend below the chart names the band and six models."}
+::: {#fig-vol3-context-length-comprehension fig-env="figure" fig-pos="htb" fig-cap="**Comprehension Falls with Context Length**: Comprehension accuracy on versions of the same stories, ranging from the shortest rewrite to 192K tokens. The shaded band spans the middle half of the `{python} ContextLengthComprehension.n_scored_str` models scored at every length through 60K tokens; colored lines trace six individual models. A few models stay near the top at every length, while on the matched `{python} ContextLengthComprehension.questions_str`-question buckets from 400 to 60K tokens the median accuracy of the fully scored models (not plotted) falls by nearly a third (from `{python} ContextLengthComprehension.median_400_pct_str` to `{python} ContextLengthComprehension.median_60k_pct_str`). Each point from 400 to 60K tokens rests on at most `{python} ContextLengthComprehension.questions_str` questions, whereas the shortest rewrite (benchmark bucket 0) uses only `{python} ContextLengthComprehension.questions_0_str` questions (and 120K and 192K use `{python} ContextLengthComprehension.questions_long_str`), so comparing bucket 0 against 400 tokens confounds context length with the `{python} ContextLengthComprehension.questions_0_str`-to-`{python} ContextLengthComprehension.questions_str` question-set expansion. Data from @fictionlive2025bench via @epochai2026benchmarks." fig-alt="Line chart of comprehension accuracy from 0 to 100 percent against story length placed in context, with eleven categories from the shortest rewrite (benchmark bucket 0) to 192k tokens. A gray band falls from near 100 percent on the shortest rewrite to roughly between `{python} ContextLengthComprehension.band_low_str` and `{python} ContextLengthComprehension.band_high_pct_str` at 60k. Three colored lines stay between about `{python} ContextLengthComprehension.top_low_str` and `{python} ContextLengthComprehension.top_high_pct_str` across all lengths. One orange line falls to about `{python} ContextLengthComprehension.orange_end_pct_str`, and two lines fall below `{python} ContextLengthComprehension.low_bar_pct_str` by 8k tokens and stop at 60k. A legend below the chart names the band and six models."}
 
 ```{python}
 #| echo: false
@@ -508,7 +510,7 @@ plt.close()
 
 :::
 
-Two features of @fig-vol3-context-length-comprehension bear directly on the working budget: the decline starts early and runs deep, and models differ widely at any fixed length. Across the `{python} ContextLengthComprehension.n_scored_str` fully scored models, the median falls from `{python} ContextLengthComprehension.median_short_pct_str` on the shortest version to `{python} ContextLengthComprehension.median_8k_pct_str` at 8K tokens and `{python} ContextLengthComprehension.median_60k_pct_str` at 60K, with only `{python} ContextLengthComprehension.n_hold_str` models staying at or above `{python} ContextLengthComprehension.hold_bar_pct_str` at 60K. At 60K tokens, scores also span from `{python} ContextLengthComprehension.lo_60k_str` to `{python} ContextLengthComprehension.hi_60k_pct_str`. This spread shows why usable working context must be established for a specified model, configuration, and workload. The budget must be found by evaluation rather than read from the window.
+Two features of @fig-vol3-context-length-comprehension bear directly on the working budget: the decline starts early and runs deep, and models differ widely at any fixed length. Across the `{python} ContextLengthComprehension.n_scored_str` fully scored models, on the matched `{python} ContextLengthComprehension.questions_str`-question buckets the median falls from `{python} ContextLengthComprehension.median_400_pct_str` at 400 tokens to `{python} ContextLengthComprehension.median_8k_pct_str` at 8K tokens and `{python} ContextLengthComprehension.median_60k_pct_str` at 60K, a relative decline of nearly a third, with only `{python} ContextLengthComprehension.n_hold_str` models staying at or above `{python} ContextLengthComprehension.hold_bar_pct_str` at 60K. (The shortest rewrite, benchmark bucket 0, posts a `{python} ContextLengthComprehension.median_short_pct_str` median, but that point evaluates `{python} ContextLengthComprehension.questions_0_str` questions rather than `{python} ContextLengthComprehension.questions_str` and therefore confounds context length with the question-set change.) At 60K tokens, scores also span from `{python} ContextLengthComprehension.lo_60k_str` to `{python} ContextLengthComprehension.hi_60k_pct_str`. This spread shows why usable working context must be established for a specified model, configuration, and workload. The budget must be found by evaluation rather than read from the window.
 
 A first-order mechanism explains why appending distractor tokens cannot be treated as free. An attention head combines information from the token positions visible to it. At the position being processed, the head compares a query vector with a key vector at each visible position. A softmax converts the resulting scores into weights\index{Softmax!attention normalization} for a weighted sum of the corresponding value vectors [@vaswani2017]. Here the weights range over visible positions, whereas the softmax used to sample the next token ranges over the vocabulary. For a target key with scaled logit $\TargetKeyLogit$ alongside $\CompetingKeyCount$ other keys with logits $\CompetingKeyLogit_j = \QueryVector\cdot\KeyVector_j/\sqrt{\AttentionHeadDimension}$ for head dimension $\AttentionHeadDimension$, the target's weight is
 
@@ -903,11 +905,11 @@ Automated checks catch missing test names, altered literals, or results attached
 
 A runtime can shorten an incoming observation in the leaf without changing the trunk. A pass that folds accumulated observations into the trunk's progress record, however, rewrites the trunk, and folding in every small tool output would forfeit the trunk's prefix reuse on every turn. To avoid paying that trunk-rewrite cost on every step, runtimes separate the trigger threshold from the post-compaction target length. This two-threshold rule, **hysteresis**\index{Hysteresis!compaction watermarks},[^fn-watermark-page-reclaim] lets observations build up in the leaf over several turns before the runtime rewrites the trunk. A narrow gap between the two watermarks causes frequent, costly rewrites, whereas a wider gap lets the agent run longer between passes at the cost of deeper compression when a pass finally triggers. Sizing the gap balances token headroom against information loss: compressing too far risks stripping needed detail, while compressing too little causes thrashing.
 
-Let $\CompactionTriggerLength$ and $\CompactionTargetLength$ denote the upper trigger threshold and the post-compaction target\index{Watermark!output reserve bound}, measured in total serialized input tokens. Because the runtime must keep room for generation, these watermarks obey $\CompactionTargetLength < \CompactionTriggerLength \le \ContextWindow - \OutputLimit$, where $\ContextWindow$ is the context window limit and $\OutputLimit$ is the reserved output allowance. Both thresholds are runtime policy choices rather than physical model limits.
+Let $\CompactionTriggerLength$ and $\CompactionTargetLength$ denote the upper trigger threshold and the post-compaction target\index{Watermark!output reserve bound}, measured in total serialized input tokens, and let $\ContextWindow$ and $\OutputLimit$ denote the context window limit and reserved output allowance. Because discrete turn additions can cross $\CompactionTriggerLength$ by up to $\TurnAppendLength - 1$ tokens under constant per-turn additions $\TurnAppendLength > 0$, keeping the pre-compaction request within the admission ceiling requires $\CompactionTargetLength < \CompactionTriggerLength$ and $\CompactionTriggerLength + (\TurnAppendLength - 1) \le \ContextWindow - \OutputLimit$ (with variable additions, the same bound holds when $\TurnAppendLength$ is replaced by the largest unclipped turn addition). Both thresholds are runtime policy choices rather than physical model limits.
 
 [^fn-watermark-page-reclaim]: **Watermark Pairs**: Operating-system page reclaim uses the same two-threshold pattern. A reclaim thread wakes when free memory falls below a low watermark and stops only after restoring a higher one, allowing reclamation to run in batches rather than on every allocation. The gap balances batch size against invocation frequency, a trade-off that @eq-vol3-hysteretic-compaction-cadence quantifies for context compaction.\index{Watermark!page reclaim}
 
-In an idealized cycle where each compaction pass resets the request to $\CompactionTargetLength$ and each turn adds $\TurnAppendLength > 0$ net input tokens, the runtime checks the request length after each addition before calling the model. The integer number of turns between compaction passes is
+In an idealized steady-state cycle where each compaction pass resets the request to $\CompactionTargetLength$ and each turn adds $\TurnAppendLength > 0$ net input tokens, the runtime checks the request length after each turn's addition and triggers compaction once the length reaches or crosses $\CompactionTriggerLength$. The integer number of turns between compaction passes is
 
 $$
 \CompactionCycleTurnCount = \left\lceil \frac{\CompactionTriggerLength - \CompactionTargetLength}{\TurnAppendLength} \right\rceil.
@@ -958,7 +960,7 @@ class CompactionCadence:
         low == ContextLayoutPrice.root_tokens + ContextLayoutPrice.trunk_tokens + ContextLayoutPrice.leaf_tokens,
         "Prose: The three zones fill the compaction target",
     )
-    check(0 < low < narrow_low < high <= input_limit, "Ordered watermarks")
+    check(0 < low < narrow_low < high and high + (arrival - 1) <= input_limit, "Ordered watermarks with discrete overshoot headroom")
     check(input_limit == window - output_reserve, "Prose: the window minus the output reserve leaves the serialized-input limit")
     check(low + (cadence - 1) * arrival < high <= trigger_length, "First integer arrival that reaches the trigger")
     check(0 <= overshoot < arrival, "Overshoot is less than one arrival")
@@ -996,7 +998,7 @@ class CompactionCadence:
 *Hysteresis turns compaction into a sawtooth whose gap sets the cadence.*
 :::
 
-Because context length is checked at turn boundaries, the serialized length just before compaction is $\CompactionTargetLength + \CompactionCycleTurnCount\TurnAppendLength$, which can overshoot $\CompactionTriggerLength$ by up to $\TurnAppendLength - 1$ tokens. That possible overshoot makes $\CompactionTriggerLength$ a soft threshold. When tool outputs vary widely in size, the runtime must either trim oversized observations or stage them behind handles so a single large output cannot cross the hard ceiling $\ContextWindow - \OutputLimit$. If the runtime calls a model to write the summary, that compaction call also needs its own input and output budgets.
+Because context length is checked at turn boundaries, the serialized length just before compaction is $\CompactionTargetLength + \CompactionCycleTurnCount\TurnAppendLength$, which can overshoot $\CompactionTriggerLength$ by up to $\TurnAppendLength - 1$ tokens. That possible overshoot makes $\CompactionTriggerLength$ a soft threshold and explains why $\CompactionTriggerLength + (\TurnAppendLength - 1)$ must stay within $\ContextWindow - \OutputLimit$: whether compaction runs right after the trigger-crossing turn completes or invokes a model-based summarizer call before the next task turn, the pre-compaction buffer plus an output reserve must fit inside $\ContextWindow$. When tool outputs vary widely in size, the runtime must either trim oversized observations or stage them behind handles so a single large output cannot breach $\ContextWindow - \OutputLimit$.
 
 Compaction directly affects prompt-cache spend. A pass that rewrites the trunk invalidates cached KV blocks from the end of the root onward, incurring the trunk-prefill cost shown in Call $\Glyph{n+2}$ of @fig-vol3-context-zones. Over a cycle of $\CompactionCycleTurnCount$ task turns and one compaction pass, let ${\TaskTurnCost}_{\CompactionCycleTurnIndex}$ be the total cost of task turn $\CompactionCycleTurnIndex$ (cached and uncached input tokens plus generated output tokens). Let $\CompactionPassCost$ be the full cost of the compaction pass under the same billing rules. The amortized cost per task turn is
 
@@ -1008,11 +1010,11 @@ Any cache misses caused by rewriting the trunk already appear in the uncached to
 
 ::: {#nbk-04-compaction-cadence .callout-notebook title="Spacing compaction passes"}
 
-**Problem**: The repair agent from napkin math \ref{nbk-04-evidence-budget} appends each `{python} CompactionCadence.arrival_str`-token tool result and compacts instead of overflowing. Its `{python} CompactionCadence.window_str`-token context window, minus the `{python} CompactionCadence.reserve_str`-token output reserve, leaves `{python} CompactionCadence.limit_str` tokens for serialized input. Each compaction pass resets the prompt back to `{python} CompactionCadence.low_str` tokens (matching the baseline selecting policy's request size), and the next pass triggers at `{python} CompactionCadence.high_str` tokens. How often does compaction run, and how many passes does the agent execute across its `{python} CompactionCadence.horizon_str`-turn step budget?
+**Problem**: The repair agent from napkin math \ref{nbk-04-evidence-budget} begins its steady-state cycle at $\CompactionTargetLength =$ `{python} CompactionCadence.low_str` tokens (matching the baseline selecting policy's request size), appends each `{python} CompactionCadence.arrival_str`-token tool result, and compacts instead of overflowing. Its `{python} CompactionCadence.window_str`-token context window, minus the `{python} CompactionCadence.reserve_str`-token output reserve, leaves `{python} CompactionCadence.limit_str` tokens for serialized input. Each compaction pass resets the prompt back to `{python} CompactionCadence.low_str` tokens, and the next pass triggers at `{python} CompactionCadence.high_str` tokens. How often does compaction run, and how many passes does the agent execute across its `{python} CompactionCadence.horizon_str`-turn step budget?
 
-**Variables**: Every compaction pass resets the prompt to the target $\CompactionTargetLength$, and per-turn additions $\TurnAppendLength$ stay constant at `{python} CompactionCadence.arrival_str` tokens. The runtime checks request length after each tool addition before calling the model. The watermarks are runtime policy settings rather than hardware limits.
+**Variables**: The steady-state cycle starts from the post-compaction target $\CompactionTargetLength =$ `{python} CompactionCadence.low_str` tokens, every compaction pass resets the prompt to $\CompactionTargetLength$, and per-turn additions $\TurnAppendLength$ stay constant at `{python} CompactionCadence.arrival_str` tokens. The runtime checks the serialized length after each turn's tool addition and triggers compaction once it reaches or crosses $\CompactionTriggerLength$. The watermarks are runtime policy settings rather than hardware limits.
 
-**Math**: Applying @eq-vol3-hysteretic-compaction-cadence gives `{python} CompactionCadence.cadence_math` additions between compaction passes. The request reaches the trigger at `{python} CompactionCadence.trigger_str` input tokens, overshooting $\CompactionTriggerLength$ by `{python} CompactionCadence.overshoot_str` tokens, and adding the output reserve brings the total to `{python} CompactionCadence.combined_str` tokens, still inside the window before compaction runs. Across the `{python} CompactionCadence.horizon_str`-turn step budget, the runtime runs `{python} CompactionCadence.passes_str` compaction passes, each rewriting the trunk. Napkin math \ref{nbk-04-quantitative-impact-of-prefix-layout} priced the same count of trunk rewrites, although there the leaf was replaced on every call rather than growing between passes. Raising the post-compaction target to `{python} CompactionCadence.narrow_low_str` tokens under the same arrival rate shrinks the interval to `{python} CompactionCadence.narrow_cadence_str` additions.
+**Math**: Applying @eq-vol3-hysteretic-compaction-cadence gives `{python} CompactionCadence.cadence_math` additions between compaction passes. The request reaches the trigger at `{python} CompactionCadence.trigger_str` input tokens, overshooting $\CompactionTriggerLength$ by `{python} CompactionCadence.overshoot_str` tokens. Adding the `{python} CompactionCadence.reserve_str`-token output reserve brings the total to `{python} CompactionCadence.combined_str` tokens, still inside the `{python} CompactionCadence.window_str`-token window, which verifies that either a model-based compaction call (needing an output reserve on the pre-compaction buffer) or a trigger-crossing task turn followed by compaction fits without truncation. Across the `{python} CompactionCadence.horizon_str`-turn step budget starting from $\CompactionTargetLength$, the runtime runs `{python} CompactionCadence.passes_str` compaction passes, each rewriting the trunk. Napkin math \ref{nbk-04-quantitative-impact-of-prefix-layout} priced the same count of trunk rewrites, although there the leaf was replaced on every call rather than growing between passes. Raising the post-compaction target (and cycle starting length) to `{python} CompactionCadence.narrow_low_str` tokens under the same arrival rate shrinks the interval to `{python} CompactionCadence.narrow_cadence_str` additions.
 
 **Systems insight**: Over many cycles, narrowing the interval from `{python} CompactionCadence.cadence_str` arrivals to `{python} CompactionCadence.narrow_cadence_str` triggers compaction `{python} CompactionCadence.frequency_mult_str` as often. At a fixed cost per pass, the average per-turn overhead in @eq-vol3-hysteretic-compaction-cost rises by the same factor. A short run may end partway through a cycle, so its pass counts need not have this ratio. Setting a gap smaller than a single turn's arrival causes thrashing\index{Thrashing!compaction frequency} by compacting on every step. Designers should size the gap to span several arrivals and compress toward $\CompactionTargetLength$ only as far as protected-field rules allow, testing on real tasks where the line between needed context and removable detail lies.
 
@@ -1313,7 +1315,8 @@ Appending a notice at the end of the prompt preserves the KV-cache prefix across
 # │ Context: nbk-04-invalidation-tokens; fallacies.
 # │ Goal: Account for request residency and nonreused suffixes after invalidation.
 # │ Show: Resident tokens and tokens beyond the reusable prefix for removing,
-# │       replacing, or appending.
+# │       replacing, or appending, under both a frozen leaf and a live-turn
+# │       leaf update.
 # │ How: The selecting-policy request of calc-vol3-usable-context-budget; the
 # │      excerpt opens the trunk, so the reusable prefix is the root.
 # │ Note: Excerpt, marker, and notice sizes are hypothetical serialized counts.
@@ -1329,9 +1332,10 @@ class ContextInvalidationTokens:
     old_excerpt = scenario.superseded_tokens * count  # superseded r17 excerpt at the start of the trunk
     marker = scenario.marker_tokens * count
     notice = scenario.notice_tokens * count
+    leaf = ContextLayoutPrice.leaf_tokens * count  # volatile leaf replaced on a live turn
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    # Unchanged other content; no new read or output included.
+    # Isolated invalidation edit (leaf held fixed) and live-turn leaf update.
     r = scenario.result
     removed_total = r.removed_total * count
     removed_suffix = r.removed_suffix * count
@@ -1340,12 +1344,16 @@ class ContextInvalidationTokens:
     appended_total = r.appended_total * count
     appended_suffix = r.appended_suffix * count
     suffix_ratio = r.suffix_ratio
+    live_appended_suffix = leaf + notice
+    live_suffix_diff = replaced_suffix - live_appended_suffix
+    live_suffix_ratio = (replaced_suffix / live_appended_suffix).to("").magnitude
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(original == 47_000 * count, "Scenario starts with 47,000 tokens")
     check(prefix == 15_000 * count, "Scenario reuses a 15,000-token root")
     check(old_excerpt == 850 * count, "Scenario removes 850 tokens")
     check(marker == 24 * count, "Scenario inserts a 24-token marker")
+    check(leaf == 8_000 * count, "Live-turn leaf matches ContextLayoutPrice")
     check(prefix + old_excerpt < original, "Excerpt must precede a retained suffix")
     check(removed_total + old_excerpt == original, "Removal must subtract the excerpt")
     check(removed_suffix + prefix == removed_total, "Removed request must balance")
@@ -1355,6 +1363,9 @@ class ContextInvalidationTokens:
     check(replaced_suffix == 31_174 * count, "Replacement includes the 24-token marker")
     check(200 < suffix_ratio < 300, "Replacement reprocesses a few hundred times the notice")
     check(notice == 128 * count, "Scenario appends 128 framed tokens")
+    check(live_appended_suffix == 8_128 * count, "Live-turn append prefills fresh leaf plus notice")
+    check(live_suffix_diff == 23_046 * count, "Live-turn difference equals revised trunk minus notice")
+    check(abs(live_suffix_ratio - 3.835) < 0.01, "Live-turn replacement prefills about 3.8x as many tokens as appending")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     original_str = fmt_tokens(original)
@@ -1369,6 +1380,9 @@ class ContextInvalidationTokens:
     appended_total_str = fmt_tokens(appended_total)
     appended_suffix_str = fmt_tokens(appended_suffix)
     suffix_mult_str = fmt_multiple(round(suffix_ratio), precision=0)  # rounded for prose
+    live_appended_suffix_str = fmt_tokens(live_appended_suffix)
+    live_suffix_diff_str = fmt_tokens(live_suffix_diff)
+    live_suffix_mult_str = fmt_multiple(live_suffix_ratio, precision=1)
 ```
 
 ::: {#nbk-04-invalidation-tokens .callout-notebook title="Token accounting for invalidation"}
@@ -1381,7 +1395,7 @@ class ContextInvalidationTokens:
 
 Replacing the excerpt with a tombstone leaves `{python} ContextInvalidationTokens.removed_total_str` + `{python} ContextInvalidationTokens.marker_str` = `{python} ContextInvalidationTokens.replaced_total_str` resident tokens and an uncached suffix of `{python} ContextInvalidationTokens.replaced_total_str` − `{python} ContextInvalidationTokens.prefix_str` = `{python} ContextInvalidationTokens.replaced_suffix_str` tokens. Appending a notice leaves all earlier tokens untouched, giving `{python} ContextInvalidationTokens.original_str` + `{python} ContextInvalidationTokens.notice_str` = `{python} ContextInvalidationTokens.appended_total_str` resident tokens with only the new `{python} ContextInvalidationTokens.appended_suffix_str`-token tail beyond the cached prefix.
 
-**Systems insight**: For the invalidation edit alone, appending preserves the cached prefix and prefills only `{python} ContextInvalidationTokens.appended_suffix_str` tokens. In-place replacement prefills `{python} ContextInvalidationTokens.replaced_suffix_str` tokens, roughly `{python} ContextInvalidationTokens.suffix_mult_str` as many. If the `{python} ContextLayoutPrice.leaf_tokens_str`-token leaf instead changes from its first token on the same call as the invalidation, both choices prefill the new leaf. The difference narrows to the revised trunk length minus the notice length. While the prefix stays cached, carrying the superseded excerpt adds little to the bill, so the case against appending rests on decision quality. All `{python} ContextInvalidationTokens.old_excerpt_str` superseded tokens remain visible on every later call, diluting attention on current evidence (@eq-vol3-softmax-dilution) and inviting ghost-symptom chasing. Runtimes therefore use the dependency graph to match the policy to each entry's role. Historical observations that the agent cites only as background receive an appended notice. Code regions that upcoming edits target are instead replaced or tombstoned immediately, or batched into the next scheduled trunk rewrite when the trunk prefix will be recomputed anyway (napkin math \ref{nbk-04-quantitative-impact-of-prefix-layout}). Because none of the three options loads the new code, the read of `r18` and the output reserve must be budgeted separately.
+**Systems insight**: For the invalidation edit alone with the leaf held fixed, appending preserves the cached prefix and prefills only `{python} ContextInvalidationTokens.appended_suffix_str` tokens, whereas in-place replacement prefills `{python} ContextInvalidationTokens.replaced_suffix_str` tokens, roughly `{python} ContextInvalidationTokens.suffix_mult_str` as many. On a live turn where the `{python} ContextLayoutPrice.leaf_tokens_str`-token leaf also changes from its first token on the same call as the invalidation, however, both choices prefill the fresh leaf: appending prefills `{python} ContextInvalidationTokens.live_appended_suffix_str` tokens against `{python} ContextInvalidationTokens.replaced_suffix_str` for in-place replacement, narrowing the gap to `{python} ContextInvalidationTokens.live_suffix_diff_str` extra tokens (the revised trunk length minus the notice length), a `{python} ContextInvalidationTokens.live_suffix_mult_str` ratio rather than `{python} ContextInvalidationTokens.suffix_mult_str`. While the prefix stays cached, carrying the superseded excerpt adds little to the bill, so the case against appending rests on decision quality. All `{python} ContextInvalidationTokens.old_excerpt_str` superseded tokens remain visible on every later call, diluting attention on current evidence (@eq-vol3-softmax-dilution) and inviting ghost-symptom chasing. Runtimes therefore use the dependency graph to match the policy to each entry's role. Historical observations that the agent cites only as background receive an appended notice. Code regions that upcoming edits target are instead replaced or tombstoned immediately, or batched into the next scheduled trunk rewrite when the trunk prefix will be recomputed anyway (napkin math \ref{nbk-04-quantitative-impact-of-prefix-layout}). Because none of the three options loads the new code, the read of `r18` and the output reserve must be budgeted separately.
 
 :::
 
@@ -1619,7 +1633,7 @@ A structured schema verifies syntactic presence, but it cannot guarantee that ta
 ::: {.fallacy-pitfall}
 **Pitfall**: *Keeping obsolete support solely to preserve a prefix hit.*
 
-Appending corrections to the end of a transcript preserves prefix-cache hits for the next call. In napkin math \ref{nbk-04-invalidation-tokens}, the invalidation edit alone makes in-place replacement reprocess roughly `{python} ContextInvalidationTokens.suffix_mult_str` as many tokens beyond the prefix, a gap that narrows to the revised trunk length minus the notice length when the leaf changes from its first token on the same call as the invalidation. However, prioritizing short-term cache hits retains `{python} ContextInvalidationTokens.old_excerpt_str` superseded tokens across all subsequent requests, forcing the model to repeatedly reconcile stale text with appended errata. The dependency graph decides which rule applies. Evidence in any region that a later edit or current-state decision targets should be replaced, and appended notices reserved for inert history that the agent cites only as rationale (@sec-vol3-context-engineering-context-rot).
+Appending corrections to the end of a transcript preserves prefix-cache hits for the next call. In napkin math \ref{nbk-04-invalidation-tokens}, isolating the invalidation edit with a frozen leaf makes in-place replacement reprocess roughly `{python} ContextInvalidationTokens.suffix_mult_str` as many tokens beyond the prefix, whereas on a live turn whose `{python} ContextLayoutPrice.leaf_tokens_str`-token leaf also changes on that call, the penalty drops to `{python} ContextInvalidationTokens.live_suffix_mult_str` (`{python} ContextInvalidationTokens.replaced_suffix_str` against `{python} ContextInvalidationTokens.live_appended_suffix_str` tokens, or `{python} ContextInvalidationTokens.live_suffix_diff_str` extra tokens). However, prioritizing short-term cache hits retains `{python} ContextInvalidationTokens.old_excerpt_str` superseded tokens across all subsequent requests, forcing the model to repeatedly reconcile stale text with appended errata. The dependency graph decides which rule applies. Evidence in any region that a later edit or current-state decision targets should be replaced, and appended notices reserved for inert history that the agent cites only as rationale (@sec-vol3-context-engineering-context-rot).
 
 :::
 
