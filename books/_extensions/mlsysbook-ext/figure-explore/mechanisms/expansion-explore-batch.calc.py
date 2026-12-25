@@ -224,8 +224,10 @@ def main() -> None:
     assert data["vol1_dataloader"]["workers"][9]["cpu_supply"] == 3500.0
     assert data["vol1_credit_feedback"]["quarters"][6]["approved_only_pp"] == 5.31
     assert data["vol1_credit_feedback"]["quarters"][6]["marginal_sampled_pp"] == 1.59
-    assert data["vol2_congestion_cascade"]["fill_time_us"] == 2.51
-    assert data["vol2_congestion_cascade"]["pause_time_us"] == 1.51
+    assert data["vol2_congestion_cascade"]["senders"] == 63
+    assert data["vol2_congestion_cascade"]["buffer_mb"] == 4.0
+    assert data["vol2_congestion_cascade"]["fill_time_us"] == 1.29
+    assert data["vol2_congestion_cascade"]["pause_time_us"] == 0.77
     assert data["vol2_prefill_decode_energy"]["crossover_batch"] == 16
     assert data["vol2_prefill_decode_energy"]["batches"]["1"]["weight_share_pct"] == 94.1
     assert data["vol3_circuit_breakers"]["cooldowns_s"] == [5, 10, 20, 35, 35]

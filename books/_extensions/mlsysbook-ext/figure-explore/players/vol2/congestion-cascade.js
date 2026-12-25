@@ -17,7 +17,7 @@
     svg.setAttribute('role', 'img');
     svg.setAttribute(
       'aria-label',
-      'Many-to-one switch buffer fill diagram contrasting 256-sender RoCE incast against staged 8:1 tree and 1:1 ring collectives.'
+      'Radix-64 leaf switch buffer fill diagram contrasting 63-port RoCE incast against staged 8:1 tree and 1:1 ring collectives.'
     );
 
     const overlay = document.createElementNS(NS, 'g');
@@ -53,14 +53,22 @@
       );
     };
 
+    // Exact mlsysim Scenarios.IncastSuperPodUnit (radix-64 NDR leaf switch, 4 MB dynamic port buffer):
+    // 63 ingress ports (31 local + 32 spine uplinks) * 50 GB/s = 3.15 TB/s offered, 50 GB/s egress (63x oversubscribed).
+    // Net fill = 3.10 TB/s (3.10 MB/us). 4.0 MB buffer = 10 cells of 0.40 MB each (80 us full drain; 250 KB single-path BDP).
+    // PAUSE threshold at cell 6 (2.40 MB -> t = 0.7742 us). Full 4.00 MB at t = 1.2903 us (< 5.00 us RTT).
+    const BUF_MB = 4.0;
+    const CELL_MB = BUF_MB / 10;
+    const PAUSE_MB = 6 * CELL_MB;
+
     const PATTERNS = {
-      incast256: {
-        name: '256:1 Flat Incast',
-        senders: 256,
-        offeredGbs: 12800,
+      incast63: {
+        name: '63:1 Leaf Incast',
+        senders: 63,
+        offeredGbs: 3150,
         egressGbs: 50,
-        oversub: 256,
-        netMbPerUs: 12.75
+        oversub: 63,
+        netMbPerUs: 3.1
       },
       tree8: {
         name: '8:1 Staged Fan-In',
@@ -80,106 +88,105 @@
       }
     };
 
-    // Exact time instants: 3*3.2/12.75 = 0.7529 us; 6*3.2/12.75 = 1.5059 us; 8*3.2/12.75 = 2.0078 us; 10*3.2/12.75 = 2.5098 us.
     const STEP_SPEC = [
       { tUs: 0.0, focus: [8, 30, 646, 298], tok: [100, 98] },
-      { tUs: 3 * 3.2 / 12.75, focus: [12, 32, 642, 296], tok: [232, 135] },
-      { tUs: 6 * 3.2 / 12.75, focus: [-16, 4, 466, 212], tok: [356, 100] },
-      { tUs: 8 * 3.2 / 12.75, focus: [-16, 4, 466, 212], tok: [315, 26] },
-      { tUs: 10 * 3.2 / 12.75, focus: [-16, 4, 670, 218], tok: [-12, 90] },
+      { tUs: (3 * CELL_MB) / 3.1, focus: [12, 32, 642, 296], tok: [232, 135] },
+      { tUs: (6 * CELL_MB) / 3.1, focus: [-16, 4, 466, 212], tok: [356, 100] },
+      { tUs: (8 * CELL_MB) / 3.1, focus: [-16, 4, 466, 212], tok: [330, 26] },
+      { tUs: (10 * CELL_MB) / 3.1, focus: [-16, 4, 670, 218], tok: [-12, 90] },
       { tUs: 5.0, focus: [-16, 4, 670, 324], tok: [7, 139] }
     ];
 
     const STEPS_BY_PATTERN = {
-      incast256: [
+      incast63: [
         {
-          label: 'Align 256 senders onto one 50 GB/s port',
+          label: 'Converge 63 leaf ports onto 50 GB/s egress',
           description:
-            'At t = 0.00 μs, 256 scalable-unit GPUs align on a flat fan-in toward one Receiver; each injects 50 GB/s for 12.8 TB/s of offered traffic into one 400 Gb/s (50 GB/s) switch egress port (256× oversubscribed).'
+            'On a radix-64 NDR leaf switch, at most 63 ingress ports (31 local GPU links plus 32 spine uplinks; 193 further streams in a 256-GPU burst queue at spine switches first) inject 50 GB/s each for 3.15 TB/s into one 400 Gb/s (50 GB/s) egress port (63× oversubscribed).'
         },
         {
-          label: 'Fill 3 buffer cells (9.6 MB) by 0.75 μs',
+          label: 'Fill 3 buffer cells (1.20 MB) by 0.39 μs',
           description:
-            'Arrivals (12.8 TB/s) outrun service (0.05 TB/s) by 12.75 MB/μs, filling 3 of the 10 drawn 3.2 MB cells (9.6 MB, 192 μs of queued egress drain delay) at t = 0.75 μs.'
+            'Arrivals (3.15 TB/s) outrun service (0.05 TB/s) by 3.10 MB/μs, filling 3 of the 10 drawn 0.40 MB cells (1.20 MB of the 4 MB port buffer, 24 μs drain wait) by t = 0.39 μs.'
         },
         {
-          label: 'Trigger PFC PAUSE at 19.2 MB (1.51 μs)',
+          label: 'Trigger PFC PAUSE at 2.40 MB (0.77 μs)',
           description:
-            'At t = 1.51 μs, queue occupancy crosses the 6-cell PAUSE threshold (19.2 MB) and launches a link-level PFC PAUSE frame while the remaining 4 headroom cells (12.8 MB) buy only 1.00 μs of absorption.'
+            'At t = 0.77 μs, occupancy crosses the 6-cell PAUSE threshold (2.40 MB) and launches a link-level PFC PAUSE frame toward ingress ports while the remaining 4 headroom cells (1.60 MB) buy only 0.52 μs of absorption.'
         },
         {
-          label: 'Fill headroom to 25.6 MB at 2.01 μs',
+          label: 'Fill headroom to 3.20 MB at 1.03 μs',
           description:
-            'Because feedback takes a 5 μs round trip (250 KB single-link bandwidth-delay product), all 256 GPUs continue injecting unimpeded at t = 2.01 μs, filling 8 of 10 cells (25.6 MB) while PAUSE is still in flight.'
+            'Because congestion feedback takes a 5 μs round trip (250 KB single-path bandwidth-delay product), all 63 ingress ports keep transmitting unimpeded at t = 1.03 μs, filling 8 of 10 cells (3.20 MB) while PAUSE is in flight.'
         },
         {
-          label: 'Overflow 32 MB at 2.51 μs before feedback',
+          label: 'Overflow 4 MB at 1.29 μs before feedback',
           description:
-            'At t = 2.51 μs—halfway through a 5 μs first-byte ECN round trip—all 10 cells (32.0 MB, 640 μs of egress drain time) saturate and excess packets drop unless topology bounds the fan-in.'
+            'By t = 1.29 μs (about 1.3 μs, barely one-quarter of a 5 μs first-byte ECN round trip), all 10 cells (4.00 MB, 80 μs of egress drain time) saturate and excess packets drop unless larger headroom or staged reductions bound fan-in.'
         },
         {
           label: 'Pass 5.00 μs ECN RTT; risk PFC spreading',
           description:
-            'At t = 5.00 μs (one 5 μs round trip after the first queued byte, 63.75 MB net demand), even earliest-byte ECN arrives too late; a PFC PAUSE emitted at 1.51 μs lands at t = 6.51 μs (82.95 MB demand), and pausing upstream links during a 640 μs drain risks fabric-wide backpressure.'
+            'At t = 5.00 μs (one 5 μs round trip after the first queued byte, 15.50 MB net demand), earliest-byte ECN arrives far too late; PFC PAUSE emitted at 0.77 μs completes a 5 μs RTT at t = 5.77 μs (17.90 MB demand), and pausing spine uplinks during an 80 μs drain spreads backpressure.'
         }
       ],
       tree8: [
         {
-          label: 'Bound fan-in to 8:1 (400 GB/s offered)',
+          label: 'Bound fan-in to 8:1 (400 GB/s vs. 3.15 TB/s)',
           description:
-            'Replacing flat 256-sender fan-in (12.8 TB/s) with a staged 8:1 tree reduction limits concurrent senders at the 50 GB/s egress port to 8 × 50 GB/s = 400 GB/s (8× oversubscribed instead of 256×).'
+            'Replacing flat 63-port leaf fan-in (3.15 TB/s) with a staged 8:1 tree reduction caps concurrent senders at the 50 GB/s egress port to 8 × 50 GB/s = 400 GB/s (8× oversubscribed instead of 63×).'
         },
         {
-          label: 'Queue only 0.3 MB by 0.75 μs (0.35 MB/μs)',
+          label: 'Queue only 0.14 MB by 0.39 μs (0.35 MB/μs)',
           description:
-            'At 0.35 MB/μs net fill, queue occupancy reaches only 0.26 MB (8% of cell 1, 5 μs drain wait) by t = 0.75 μs instead of 9.6 MB under 256:1 incast.'
+            'At 0.35 MB/μs net fill, queue occupancy reaches only 0.14 MB (34% of cell 1, 3 μs drain wait) at t = 0.39 μs compared with 1.20 MB under 63:1 incast.'
         },
         {
-          label: 'Stay at 0.5 MB at 1.51 μs (no PAUSE)',
+          label: 'Stay at 0.27 MB at 0.77 μs (no PAUSE)',
           description:
-            'At t = 1.51 μs—when 256:1 incast already crossed 19.2 MB—the staged 8:1 burst has queued only 0.53 MB, keeping PFC PAUSE completely inactive.'
+            'At t = 0.77 μs—when 63:1 leaf incast already crossed the 2.40 MB PAUSE threshold—staged 8:1 fan-in has queued only 0.27 MB inside cell 1, keeping PFC PAUSE idle.'
         },
         {
-          label: 'Reach 0.7 MB at 2.01 μs inside cell 1',
+          label: 'Reach 0.36 MB at 1.03 μs inside cell 1',
           description:
-            'At t = 2.01 μs, buffered occupancy sits at 0.70 MB (22% of cell 1), leaving 97.8% of the 32 MB switch buffer open.'
+            'At t = 1.03 μs, buffered occupancy sits at 0.36 MB (90% of cell 1), leaving 91.0% of the 4 MB dynamic port buffer free.'
         },
         {
-          label: 'Hold 0.9 MB at 2.51 μs (vs. 256:1 overflow)',
+          label: 'Hold 0.45 MB at 1.29 μs (vs. 4 MB overflow)',
           description:
-            'At t = 2.51 μs—the exact instant 256:1 flat incast overflows all 32 MB—staged 8:1 fan-in queues just 0.88 MB (18 μs drain wait).'
+            'At t = 1.29 μs—the exact instant 63:1 flat incast overflows all 4.00 MB—staged 8:1 fan-in queues just 0.45 MB (9 μs drain wait).'
         },
         {
-          label: 'Queue 1.8 MB at 5.00 μs (91.43 μs to full)',
+          label: 'Queue 1.75 MB at 5.00 μs (11.43 μs to full)',
           description:
-            'When the 5 μs ECN feedback round trip completes at t = 5.00 μs, only 1.75 MB (54.7% of cell 1) is queued; sustained 8:1 arrivals would need 91.43 μs to fill 32 MB, giving end-to-end rate control ample time to react.'
+            'When the 5 μs ECN round trip completes at t = 5.00 μs, only 1.75 MB (below the 2.40 MB PAUSE threshold) is queued; sustained 8:1 arrivals would take 11.43 μs to fill 4 MB, giving end-to-end rate control over 2× the RTT to react.'
         }
       ],
       ring1: [
         {
           label: 'Match 1:1 ring ingress to 50 GB/s egress',
           description:
-            'A point-to-point ring collective replaces 256-sender 12.8 TB/s fan-in with 1 sender per hop at 50 GB/s, matching the 50 GB/s egress link rate (1× balanced, ρ = 1.0).'
+            'A point-to-point ring collective replaces 63-port 3.15 TB/s fan-in with 1 sender per hop at 50 GB/s, matching the 50 GB/s egress link rate (1× balanced, ρ = 1.0).'
         },
         {
-          label: 'Hold 0.0 MB queue at 0.75 μs (0 MB/μs net)',
+          label: 'Hold 0.00 MB queue at 0.39 μs (0 MB/μs net)',
           description:
-            'Because 50 GB/s ingress equals 50 GB/s egress service, net queue growth is 0.00 MB/μs at t = 0.75 μs and all 10 buffer cells remain empty.'
+            'Because 50 GB/s ingress equals 50 GB/s egress service, net queue growth is 0.00 MB/μs at t = 0.39 μs and all 10 cells of the 4 MB port buffer stay empty.'
         },
         {
-          label: 'Keep PFC PAUSE idle at 1.51 μs (0.0 MB)',
+          label: 'Keep PFC PAUSE idle at 0.77 μs (0.00 MB)',
           description:
-            'At t = 1.51 μs, occupancy stays at 0.0 MB far below the 19.2 MB PAUSE threshold, emitting zero link-level pause frames.'
+            'At t = 0.77 μs, occupancy stays at 0.00 MB well below the 2.40 MB PAUSE threshold, emitting zero link-level pause frames.'
         },
         {
-          label: 'Stream cut-through at 2.01 μs (250 KB BDP)',
+          label: 'Stream cut-through at 1.03 μs (250 KB BDP)',
           description:
-            'At t = 2.01 μs, bytes stream straight through to the Receiver with only the 250 KB single-path 5 μs bandwidth-delay product in flight on the wire.'
+            'At t = 1.03 μs, bytes stream straight through to the Receiver with only the 250 KB single-path 5 μs bandwidth-delay product in flight on the wire.'
         },
         {
-          label: 'Avoid 2.51 μs overflow across all 32 MB',
+          label: 'Avoid 1.29 μs overflow across all 4 MB',
           description:
-            'At t = 2.51 μs—where 256:1 flat incast overflows all 32 MB—the 1:1 ring keeps all 32.0 MB of switch buffer headroom untouched.'
+            'At t = 1.29 μs—where 63:1 flat incast overflows all 4 MB—the 1:1 ring leaves all 4.00 MB of dynamic port buffer headroom untouched.'
         },
         {
           label: 'Complete 5.00 μs RTT with zero queue delay',
@@ -189,8 +196,8 @@
       ]
     };
 
-    const steps = STEPS_BY_PATTERN.incast256.map((s) => ({ ...s }));
-    let patternKey = 'incast256';
+    const steps = STEPS_BY_PATTERN.incast63.map((s) => ({ ...s }));
+    let patternKey = 'incast63';
     let currentStep = 0;
     let player = null;
 
@@ -213,7 +220,7 @@
       const sel = document.createElement('select');
       sel.setAttribute('aria-label', 'Traffic pattern');
       sel.append(
-        new Option('256:1 Incast (12.8 TB/s, 256×)', 'incast256'),
+        new Option('63:1 Incast (3.15 TB/s, 63×)', 'incast63'),
         new Option('8:1 Staged (400 GB/s, 8×)', 'tree8'),
         new Option('1:1 Ring (50 GB/s, 1×)', 'ring1')
       );
@@ -250,7 +257,7 @@
     readout.className = 'v2-cc-readout';
 
     function tokenPosFor(index) {
-      if (patternKey === 'incast256') return STEP_SPEC[index].tok;
+      if (patternKey === 'incast63') return STEP_SPEC[index].tok;
       if (patternKey === 'tree8') return index === 0 ? [100, 98] : [232, 135];
       return index === 0 ? [100, 98] : [500, 123];
     }
@@ -262,13 +269,12 @@
       cellLayer.replaceChildren();
       flowLayer.replaceChildren();
 
-      const occMb = Math.min(32.0, spec.tUs * pat.netMbPerUs);
-      const fullCells = Math.min(10, Math.floor((occMb + 1e-6) / 3.2));
-      const frac = fullCells < 10 ? Math.max(0, Math.min(1, (occMb - fullCells * 3.2) / 3.2)) : 0;
-      const overflowed = occMb >= 31.99 && pat.netMbPerUs > 0;
-      const paused = occMb >= 19.2 - 1e-6;
+      const occMb = Math.min(BUF_MB, spec.tUs * pat.netMbPerUs);
+      const fullCells = Math.min(10, Math.floor((occMb + 1e-6) / CELL_MB));
+      const frac = fullCells < 10 ? Math.max(0, Math.min(1, (occMb - fullCells * CELL_MB) / CELL_MB)) : 0;
+      const overflowed = occMb >= BUF_MB - 0.005 && pat.netMbPerUs > 0;
+      const paused = occMb >= PAUSE_MB - 1e-6;
 
-      // Redraw all 10 buffer cell bases + exact continuous fractional fill
       for (let i = 0; i < 10; i += 1) {
         const xCell = 260 + 16 * i;
         const inHeadroom = i >= 6;
@@ -311,10 +317,10 @@
       const drainUs = occMb / 0.05;
       const statusTitle =
         pat.netMbPerUs === 0
-          ? '0.0 / 32.0 MB · 1:1 balanced'
+          ? '0.00 / 4.00 MB · 1:1 balanced'
           : overflowed
-            ? `32.0 / 32.0 MB · FULL (${(32.0 / pat.netMbPerUs).toFixed(2)} μs)`
-            : `${occMb.toFixed(2)} / 32.0 MB queued`;
+            ? `4.00 / 4.00 MB · FULL (${(BUF_MB / pat.netMbPerUs).toFixed(2)} μs)`
+            : `${occMb.toFixed(2)} / 4.00 MB queued`;
       const statusSub =
         pat.netMbPerUs === 0
           ? '50 GB/s in = 50 GB/s out (no queue)'
@@ -361,8 +367,7 @@
             'stroke-dasharray': '5 3'
           })
         );
-      } else if (patternKey !== 'incast256') {
-        // Visually mute inactive static PAUSE arrow and update sender group badge when 8:1 or 1:1 is active:
+      } else if (patternKey !== 'incast63') {
         flowLayer.append(
           mk('rect', { x: -15, y: 4, width: 452, height: 32, fill: '#ffffff', 'fill-opacity': '0.82' }),
           mk('rect', { x: -15, y: 36, width: 25, height: 112, fill: '#ffffff', 'fill-opacity': '0.82' }),
@@ -370,7 +375,7 @@
           mk(
             'text',
             { x: 70, y: 178, 'text-anchor': 'middle', 'font-size': '10.6', 'font-weight': '700', fill: '#334155' },
-            patternKey === 'tree8' ? '8 active senders' : '1 ring neighbor'
+            patternKey === 'tree8' ? '8 active ports' : '1 ring neighbor'
           ),
           mk(
             'text',
@@ -385,8 +390,8 @@
         );
       }
 
-      if (patternKey !== 'incast256') {
-        const barW = Math.max(2, (480 * pat.offeredGbs) / 12800);
+      if (patternKey !== 'incast63') {
+        const barW = Math.max(8, (480 * pat.offeredGbs) / 3150);
         flowLayer.append(
           mk('rect', { x: 158, y: 271, width: 490, height: 50, fill: '#ffffff' }),
           mk('rect', {
@@ -400,11 +405,11 @@
           }),
           mk(
             'text',
-            { x: Math.max(170, 168 + barW), y: 288, 'font-size': '12', 'font-weight': '700', fill: '#b45309' },
+            { x: Math.max(174, 168 + barW), y: 288, 'font-size': '12', 'font-weight': '700', fill: '#b45309' },
             `${pat.offeredGbs} GB/s (${pat.name})`
           ),
-          mk('rect', { x: 160, y: 300, width: 2, height: 20, fill: '#d97706' }),
-          mk('text', { x: 170, y: 314, 'font-size': '12', 'font-weight': '700', fill: '#b45309' }, '50 GB/s'),
+          mk('rect', { x: 160, y: 300, width: 8, height: 20, fill: '#d97706' }),
+          mk('text', { x: 174, y: 314, 'font-size': '12', 'font-weight': '700', fill: '#b45309' }, '50 GB/s'),
           mk(
             'text',
             {
@@ -427,13 +432,13 @@
       setFocus(...spec.focus);
 
       const overflowTimeText =
-        pat.netMbPerUs > 0 ? `${(32.0 / pat.netMbPerUs).toFixed(2)} μs` : 'Never (ρ = 1.0)';
-      const offeredLabel = pat.offeredGbs >= 1000 ? `${(pat.offeredGbs / 1000).toFixed(1)} TB/s` : `${pat.offeredGbs} GB/s`;
+        pat.netMbPerUs > 0 ? `${(BUF_MB / pat.netMbPerUs).toFixed(2)} μs` : 'Never (ρ = 1.0)';
+      const offeredLabel = pat.offeredGbs >= 1000 ? `${(pat.offeredGbs / 1000).toFixed(2)} TB/s` : `${pat.offeredGbs} GB/s`;
 
       liveStrip.innerHTML = `
         <span><strong>t = ${spec.tUs.toFixed(2)} μs</strong> (ECN RTT 5.00 μs)</span>
         <span>Offered <strong>${offeredLabel}</strong> / 50 GB/s (${pat.oversub}×)</span>
-        <span class="${overflowed ? 'is-alert' : 'is-ok'}">Queue <strong>${occMb.toFixed(2)} / 32.0 MB</strong> (full: ${overflowTimeText})</span>
+        <span class="${overflowed ? 'is-alert' : 'is-ok'}">Queue <strong>${occMb.toFixed(2)} / 4.00 MB</strong> (full: ${overflowTimeText})</span>
       `;
 
       cards.innerHTML = `
@@ -447,7 +452,7 @@
         </div>
         <div class="v2-cc-card ${overflowed ? 'is-alert' : ''}">
           <span>Buffer Occupancy & Fill Time</span>
-          <strong>${occMb.toFixed(2)} / 32.0 MB · Full in ${overflowTimeText}</strong>
+          <strong>${occMb.toFixed(2)} / 4.00 MB · Full in ${overflowTimeText}</strong>
         </div>
       `;
 
@@ -455,8 +460,8 @@
         pat.netMbPerUs === 0
           ? 'Point-to-point ring AllReduce matches 50 GB/s ingress to 50 GB/s egress (ρ = 1.0), eliminating many-to-one fan-in queueing.'
           : patternKey === 'tree8'
-            ? `Staged 8:1 reduction lowers net fill to 0.35 MB/μs, extending 32 MB fill time under sustained arrivals from 2.51 μs to 91.43 μs (well past the 5.00 μs ECN RTT).`
-            : `Queue Q(t) = min(32.0 MB, 12.75 MB/μs × ${spec.tUs.toFixed(2)} μs) = ${occMb.toFixed(2)} MB · Drain delay = ${drainUs.toFixed(0)} μs · PFC PAUSE RTT lands at 6.51 μs.`;
+            ? `Staged 8:1 reduction lowers net fill to 0.35 MB/μs, extending 4 MB fill time under sustained arrivals from 1.29 μs to 11.43 μs (> 2× the 5.00 μs ECN RTT).`
+            : `Queue Q(t) = min(4.00 MB, 3.10 MB/μs × ${spec.tUs.toFixed(2)} μs) = ${occMb.toFixed(2)} MB · Drain delay = ${drainUs.toFixed(0)} μs · PFC PAUSE RTT lands at 5.77 μs.`;
 
       root.dataset.step = String(index);
       root.dataset.pattern = patternKey;
@@ -467,11 +472,11 @@
       root,
       outer: context.outer,
       layout: 'compact',
-      title: 'Why does a 256-GPU incast burst overflow a 32 MB switch buffer before 5 μs feedback arrives?',
+      title: 'Why does a 63-port leaf incast burst overflow a 4 MB port buffer before 5 μs feedback arrives?',
       intro:
-        'Trace 256 senders injecting 12.8 TB/s into one 50 GB/s switch port until its 32 MB buffer overflows in 2.51 μs before 5 μs feedback arrives.',
+        'Trace 63 leaf ingress ports injecting 3.15 TB/s into one 50 GB/s egress port until its 4 MB buffer overflows in 1.29 μs before 5 μs feedback arrives.',
       scope:
-        'Modeled worst-case RoCE fan-in from mlsysim Scenarios.IncastSuperPodUnit (IncastBurst): 256 scalable-unit GPUs at 50 GB/s each (12.8 TB/s offered) targeting one 400 Gb/s (50 GB/s) egress port with a 32 MB buffer (10 cells × 3.2 MB, 640 μs full drain time) and a 5 μs feedback round trip (250 KB single-path BDP). Staged 8:1 and 1:1 ring modes illustrate spatial collective mitigation under identical link rates.',
+        'Modeled physically realizable single-switch RoCE fan-in from mlsysim Scenarios.IncastSuperPodUnit (IncastBurst): radix-64 NDR leaf switch with up to 63 ingress ports (31 local GPU links plus 32 spine uplinks; 193 further streams in a 256-GPU burst queue upstream at spine switches first) at 50 GB/s each (3.15 TB/s offered, 3.10 TB/s net fill) targeting one 400 Gb/s (50 GB/s) egress port with a 4 MB dynamic port buffer (10 cells × 0.40 MB, 80 μs full drain time) and a 5 μs feedback round trip (250 KB single-path BDP). Staged 8:1 and 1:1 ring modes illustrate spatial collective mitigation.',
       viewControls,
       steps,
       render(i, { stage, details }) {
