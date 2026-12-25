@@ -1,8 +1,31 @@
 #!/usr/bin/env python3
 """Apply an All Contributors credit to one or more project configs.
 
-Both contributor workflows use this helper so comment-triggered credits and
-merge-triggered credits update the same files in the same way.
+Purpose:
+    Add or merge contribution types for a GitHub user into each requested
+    project's ``.all-contributorsrc`` and regenerate contributor README tables,
+    so comment-triggered and merge-triggered workflows share one update path.
+
+Called by:
+    - .github/workflows/all-contributors-add.yml
+    - .github/workflows/all-contributors-auto-credit.yml
+
+Inputs / Env:
+    - ``--username`` (required): GitHub login
+    - ``--types`` (required): JSON list or comma-separated contribution types
+    - ``--projects`` (required): JSON list or comma-separated project keys
+    - ``--name``, ``--avatar-url``, ``--profile`` (optional overrides)
+    - ``--no-readme-update``: skip regenerating README tables
+    - ``GITHUB_TOKEN`` / ``GH_TOKEN`` (optional): GitHub API auth for profile fetch
+    - ``GITHUB_OUTPUT`` (optional): GitHub Actions output file
+
+Outputs / Exit codes:
+    - Updates ``<project_dir>/.all-contributorsrc`` and regenerates READMEs
+      via ``generate_readme_tables.py`` and ``generate_main_readme.py``
+    - Writes ``updated_projects``, ``updated_dirs``, ``updated_configs``,
+      ``changed_configs``, ``types``, and ``username`` to ``GITHUB_OUTPUT``
+    - 0: Completed cleanly
+    - 1 / non-zero: Missing project ``.all-contributorsrc`` or invalid inputs
 """
 
 from __future__ import annotations

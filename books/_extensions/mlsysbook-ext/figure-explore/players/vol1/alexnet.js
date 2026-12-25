@@ -203,7 +203,7 @@
       {
         label: 'Cross the PCIe barrier at Conv3',
         description:
-          'Conv3 (192 filters per GPU = 384 total at 13×13) sincronizes across the dashed stream diagonals so every filter reads all 256 channels from both GPUs, adding 299.0 MFLOPs (20.6% of compute) and 0.885M parameters.'
+          'Conv3 (192 filters per GPU = 384 total at 13×13) synchronizes across the dashed stream diagonals so every filter reads all 256 channels from both GPUs, adding 299.0 MFLOPs (20.6% of compute) and 0.885M parameters.'
       },
       {
         label: 'Keep Conv4 and Conv5 intra-GPU',
@@ -226,8 +226,6 @@
           'FC8 merges both streams into 1,000 class scores (4.10M parameters), so FC6–8 account for 96.2% of the 60.97M parameters in 8.1% of FLOPs—co-designing compute and memory across 2 GPUs to reach 15.3% top-5 test error.'
       }
     ];
-    // Fix typo check: replace 'sincronizes' -> 'synchronizes' cleanly right here
-    steps[2].description = steps[2].description.replace('sincronizes', 'synchronizes');
 
     const tokTop = mk('circle', {
       r: 7,

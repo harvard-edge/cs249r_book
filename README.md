@@ -220,7 +220,7 @@ I am writing Volumes III and IV because I plan to teach both subjects, and becau
 Around the textbook sit the companion tools that let students build, measure, and practice what they read. The pieces are designed to work together, but none of them requires the others.
 
 <p align="center">
-  <img src="README/curriculum-map.svg?v=6" alt="Curriculum map showing how the textbook, labs, TinyTorch, hardware kits, MLSys·im, and StaffML connect" width="760">
+  <img src="README/curriculum-map.svg?v=6" alt="Curriculum map showing how the textbook, TinyTorch, hardware kits, MLSys·im, and StaffML connect" width="760">
 </p>
 
 <table width="100%" style="width:100%">
@@ -328,7 +328,7 @@ Where to begin depends on what you want from the curriculum.
       <td align="center">🎓</td>
       <td><b>An instructor</b></td>
       <td>Open the <a href="https://mlsysbook.ai/instructors/">Instructor Hub</a></td>
-      <td>Pick a course and use its syllabus, <a href="https://mlsysbook.ai/slides/">slides</a>, kits, and labs</td>
+      <td>Pick a course and use its syllabus, <a href="https://mlsysbook.ai/slides/">slides</a>, study sheets, and kits</td>
     </tr>
     <tr>
       <td align="center">🤝</td>
@@ -406,7 +406,7 @@ Volume II does not assume that a reader has finished Volume I, so a reader with 
 </details>
 
 <details>
-<summary><b>Do I need TinyTorch, the labs, and the kits, or can I just read the book?</b></summary>
+<summary><b>Do I need TinyTorch and the kits, or can I just read the book?</b></summary>
 
 <br>
 
@@ -471,7 +471,7 @@ The two are not in opposition. The book provides the structure and the quantitat
 
 <br>
 
-Yes, and I would rather say so plainly than leave readers to guess. I use generative AI tools to write code and the checks that test it, to survey the literature before I read the papers myself, to draft passages that I then rewrite, to help produce figures that I once drew by hand, and to audit the books for consistency. I use them on the companions as well, from TinyTorch and the labs to the slides and the StaffML question bank. They are also how I learn a new area quickly.
+Yes, and I would rather say so plainly than leave readers to guess. I use generative AI tools to write code and the checks that test it, to survey the literature before I read the papers myself, to draft passages that I then rewrite, to help produce figures that I once drew by hand, and to audit the books for consistency. I use them on the companions as well, from TinyTorch to the slides and the StaffML question bank. They are also how I learn a new area quickly.
 
 The line I draw is between what a chapter teaches and how its sentences are worded. What a teacher needs to teach is a set of decisions: which ideas belong, the order in which a student should meet them, and the example that makes each one clear. The same intent can then be put into words in many ways. The tools help with that wording and with the mechanical work around it.
 
