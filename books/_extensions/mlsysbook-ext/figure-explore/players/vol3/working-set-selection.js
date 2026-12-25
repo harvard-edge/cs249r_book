@@ -14,6 +14,9 @@
     if (!W || !H) throw new Error('Original working-set SVG viewBox required');
 
     root.classList.add('mlsys-original-v3-working-set-selection');
+    if (!svg.getAttribute('font-family')) {
+      svg.setAttribute('font-family', 'Helvetica Neue, Helvetica, Arial, sans-serif');
+    }
     svg.setAttribute('role', 'img');
     svg.setAttribute(
       'aria-label',
@@ -49,8 +52,8 @@
       y: 120,
       width: 48,
       height: 16,
-      rx: 3,
-      fill: '#7c3aed',
+      rx: 2,
+      fill: '#7C3AED',
       'fill-opacity': '0.85',
       stroke: '#ffffff',
       'stroke-width': 1.5,
@@ -59,69 +62,74 @@
     });
     motionLayer.append(mover);
 
-    // Schematic segment shares in context_working_set_dynamics.svg (200 px usable input y=100..300; 30 px K_max y=70..100):
-    // S_system = 30 px (15%), S_tools = 30 px (15%). Each observation slice = 20 px (10%).
-    // Panel A: turn t -> S_state 90 px (45%), S_obs 40 px (2 slices, 20%); turn t+1 -> S_state 60 px (30%), S_obs 80 px (4 slices, 40%); turn t+2 -> S_state 20 px (10%), S_obs 120 px (6 slices, 60%).
-    // Panel B: turns t, t+1, t+2 all hold S_state 90 px (45%) + S_obs 40 px (2 slices, 20%), offloading 4 older slices to retained records (x=590..652).
+    // Declared Vol III agentic-stack palette (volumes/vol3/palette.md):
+    // compute #0284C7/#E0F2FE/#0369A1, memory/context #16A34A/#DCFCE7/#15803D,
+    // tools #D97706/#FEF3C7/#B45309, storage/retained #7C3AED/#F3E8FF/#6D28D9, fault #DC2626/#FEE2E2/#B91C1C.
     const STATES = [
       {
-        boxes: [{ x: 96, y: 70, w: 472, h: 30, s: '#475569', f: 'rgba(100, 116, 139, 0.14)' }],
-        badge: { x: 332, y: 54, text: 'Input ceiling S_max − K_max reserves K_max for output', s: '#475569', bg: '#f8fafc', fg: '#1e293b' },
+        boxes: [{ x: 96, y: 70, w: 472, h: 30, rx: 2, s: '#475569', f: 'rgba(100, 116, 139, 0.14)' }],
+        badge: { x: 332, y: 54, text: 'Input ceiling S_max − K_max reserves K_max for output', s: '#475569', bg: '#F8FAFC', fg: '#0F172A' },
         focus: 'M24,36h624v286h-624z',
         stateA: '45% (baseline)',
         stateB: '45% (baseline)',
+        stripObs: 'K_max reserved',
         note: 'Partition invariant: S_system + S_tools + S_state + S_obs ≤ S_max − K_max.'
       },
       {
         boxes: [
-          { x: 108, y: 108, w: 58, h: 194, s: '#007A87', f: 'rgba(0, 122, 135, 0.10)' },
-          { x: 368, y: 108, w: 58, h: 194, s: '#1A7F5A', f: 'rgba(26, 127, 90, 0.10)' }
+          { x: 108, y: 108, w: 58, h: 194, rx: 2, s: '#0284C7', f: 'rgba(2, 132, 199, 0.10)' },
+          { x: 368, y: 108, w: 58, h: 194, rx: 2, s: '#16A34A', f: 'rgba(22, 163, 74, 0.10)' }
         ],
-        badge: { x: 268, y: 54, text: 'Turn t: both policies hold 2 observation slices and 45% state', s: '#007A87', bg: '#e6f6f8', fg: '#005b66' },
+        badge: { x: 268, y: 54, text: 'Turn t: both policies hold 2 observation slices and 45% state', s: '#0284C7', bg: '#E0F2FE', fg: '#0369A1' },
         focus: 'M32,36h560v296h-560z',
         stateA: '45% (2 obs slices)',
         stateB: '45% (2 obs slices)',
+        stripObs: '2 slices (20%)',
         note: 'At turn t, 15% system + 15% tools + 45% state + 20% observations leaves 5% slack below S_max − K_max.'
       },
       {
-        boxes: [{ x: 180, y: 98, w: 58, h: 204, s: '#b45309', f: 'rgba(217, 119, 6, 0.12)' }],
-        badge: { x: 215, y: 54, text: 'Panel A · Turn t+1: 4 slices (40%) compress state to 30%', s: '#b45309', bg: '#fffbeb', fg: '#78350f' },
+        boxes: [{ x: 180, y: 98, w: 58, h: 204, rx: 2, s: '#D97706', f: 'rgba(217, 119, 6, 0.12)' }],
+        badge: { x: 215, y: 54, text: 'Panel A · Turn t+1: 4 slices (40%) compress state to 30%', s: '#D97706', bg: '#FEF3C7', fg: '#B45309' },
         focus: 'M36,36h308v298h-308z',
         stateA: '30% (4 obs slices)',
         stateB: '45% (2 inline + 2 offloaded)',
+        stripObs: '4 vs. 2 slices',
         note: 'Appending resends earlier raw tool logs on turn t+1, doubling S_obs and shrinking S_state.'
       },
       {
         boxes: [
-          { x: 252, y: 98, w: 58, h: 204, s: '#A51C30', f: 'rgba(165, 28, 48, 0.12)' },
-          { x: 252, y: 218, w: 58, h: 24, s: '#A51C30', f: 'rgba(165, 28, 48, 0.22)' }
+          { x: 252, y: 98, w: 58, h: 204, rx: 2, s: '#DC2626', f: 'rgba(220, 38, 38, 0.12)' },
+          { x: 252, y: 218, w: 58, h: 24, rx: 2, s: '#DC2626', f: 'rgba(220, 38, 38, 0.22)' }
         ],
-        badge: { x: 225, y: 54, text: 'Panel A · Turn t+2: 6 slices (60%) crush state to 10%', s: '#A51C30', bg: '#fdf0f2', fg: '#8e1628' },
+        badge: { x: 225, y: 54, text: 'Panel A · Turn t+2: 6 slices (60%) crush state to 10%', s: '#DC2626', bg: '#FEE2E2', fg: '#B91C1C' },
         focus: 'M36,36h314v302h-314z',
         stateA: '10% SQUEEZED (6 slices)',
         stateB: '45% protected',
+        stripObs: '6 vs. 2 slices',
         note: 'By turn t+2, appended observations consume 60% of the input budget and displace active constraints and code excerpts.'
       },
       {
         boxes: [
-          { x: 368, y: 108, w: 190, h: 194, s: '#1A7F5A', f: 'rgba(26, 127, 90, 0.09)' },
-          { x: 588, y: 102, w: 66, h: 96, s: '#6d28d9', f: 'rgba(109, 40, 217, 0.13)' }
+          { x: 368, y: 108, w: 190, h: 194, rx: 4, s: '#16A34A', f: 'rgba(22, 163, 74, 0.09)' },
+          { x: 588, y: 102, w: 66, h: 96, rx: 3, s: '#7C3AED', f: 'rgba(124, 58, 237, 0.13)' }
         ],
-        badge: { x: 495, y: 54, text: 'Panel B: cap at 2 inline slices · offload 4 older to retained records', s: '#1A7F5A', bg: '#eaf5f0', fg: '#164235' },
+        badge: { x: 495, y: 54, text: 'Panel B: cap at 2 inline slices · offload 4 older to retained records', s: '#16A34A', bg: '#DCFCE7', fg: '#15803D' },
         focus: 'M346,36h316v302h-316z',
         stateA: '10% squeezed',
         stateB: '45% steady (4 off-wire)',
+        stripObs: '4 offloaded',
         note: 'Selection bounds inline S_obs at 20% across every turn by moving 4 older results outside the serialized request.'
       },
       {
         boxes: [
-          { x: 500, y: 108, w: 58, h: 194, s: '#1A7F5A', f: 'rgba(26, 127, 90, 0.12)' },
-          { x: 588, y: 102, w: 66, h: 96, s: '#6d28d9', f: 'rgba(109, 40, 217, 0.16)' }
+          { x: 500, y: 108, w: 58, h: 194, rx: 2, s: '#16A34A', f: 'rgba(22, 163, 74, 0.12)' },
+          { x: 588, y: 102, w: 66, h: 96, rx: 3, s: '#7C3AED', f: 'rgba(124, 58, 237, 0.16)' }
         ],
-        badge: { x: 495, y: 54, text: 'Retrieve by handle on demand · 2.15× lower 30-turn token bill', s: '#6d28d9', bg: '#f5f3ff', fg: '#4c1d95' },
+        badge: { x: 495, y: 54, text: 'Retrieve by handle on demand · 2.15× lower 30-turn token bill', s: '#7C3AED', bg: '#F3E8FF', fg: '#6D28D9' },
         focus: 'M28,36h634v306h-634z',
         stateA: '3.03M 30-turn tokens (overflows)',
         stateB: '1.41M 30-turn tokens (2.15× lower)',
+        stripObs: '2.15× lower spend',
         note: 'Reference repair budget (Scenarios.RepairContextBudget): appending overflows after turn 20 (3.03M tokens vs. 1.41M selected).'
       }
     ];
@@ -165,6 +173,8 @@
     canvas.setAttribute('aria-label', 'Context budget comparison between naive appending and working-set selection.');
     canvas.append(svg);
 
+    const liveStrip = document.createElement('div');
+    liveStrip.className = 'v3-ws-strip';
     const cards = document.createElement('div');
     cards.className = 'v3-ws-cards';
     const readout = document.createElement('p');
@@ -183,7 +193,7 @@
             y: b.y,
             width: b.w,
             height: b.h,
-            rx: 5,
+            rx: b.rx,
             fill: b.f,
             stroke: b.s,
             'stroke-width': 2.3
@@ -200,7 +210,7 @@
           y: by.toFixed(1),
           width: bw.toFixed(1),
           height: 21,
-          rx: 5,
+          rx: 3,
           fill: s.badge.bg,
           stroke: s.badge.s,
           'stroke-width': 1.6
@@ -211,7 +221,6 @@
             x: (bx + bw / 2).toFixed(1),
             y: (by + 14.3).toFixed(1),
             'text-anchor': 'middle',
-            'font-family': 'system-ui, -apple-system, sans-serif',
             'font-size': 10.5,
             'font-weight': 700,
             fill: s.badge.fg
@@ -221,6 +230,12 @@
       );
 
       focusGuard.setAttribute('d', s.focus);
+
+      liveStrip.innerHTML = `
+        <span class="${index >= 3 ? 'is-squeezed' : ''}">Append <strong>${index === 5 ? '3.03M tok' : index >= 3 ? '10% state' : index === 2 ? '30% state' : '45% state'}</strong></span>
+        <span class="is-steady">Select <strong>${index === 5 ? '1.41M tok' : '45% state'}</strong></span>
+        <span>Inline S_obs <strong>${s.stripObs}</strong></span>
+      `;
 
       cards.innerHTML = `
         <div class="v3-ws-card ${index >= 3 ? 'is-squeezed' : ''}">
@@ -247,21 +262,21 @@
         'Schematic request-bar shares from context_working_set_dynamics.svg (15% system, 15% tools, 10% per observation slice beneath S_max − K_max, with K_max output reserve above), paired in Step 6 with mlsysim Scenarios.RepairContextBudget (128k window, 8k reserve, overflow after turn 20, 3.03M appended vs. 1.41M selected tokens over 30 turns).',
       steps,
       render(i, { stage, details }) {
-        if (!canvas.isConnected) stage.append(canvas);
+        if (!canvas.isConnected) stage.append(canvas, liveStrip);
         if (details && !cards.isConnected) details.append(cards, readout);
         paint(i);
       },
       transition({ from, to, onFrame }) {
         if (from === 3 && to === 4) {
           mover.setAttribute('visibility', 'visible');
-          mover.setAttribute('fill', '#d97706');
+          mover.setAttribute('fill', '#D97706');
           onFrame((p) => {
             mover.setAttribute('x', (440 + (596 - 440) * p).toFixed(1));
             mover.setAttribute('y', (118 + (142 - 118) * p).toFixed(1));
           });
         } else if (from === 4 && to === 5) {
           mover.setAttribute('visibility', 'visible');
-          mover.setAttribute('fill', '#7c3aed');
+          mover.setAttribute('fill', '#7C3AED');
           onFrame((p) => {
             mover.setAttribute('x', (596 + (505 - 596) * p).toFixed(1));
             mover.setAttribute('y', (180 + (135 - 180) * p).toFixed(1));

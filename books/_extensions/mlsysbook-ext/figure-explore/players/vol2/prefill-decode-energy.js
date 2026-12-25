@@ -14,6 +14,9 @@
     if (!W || !H) throw new Error('Prefill-decode energy SVG viewBox required');
 
     root.classList.add('mlsys-original-v2-prefill-decode-energy');
+    if (!svg.getAttribute('font-family')) {
+      svg.setAttribute('font-family', 'Helvetica Neue, Helvetica, Arial, sans-serif');
+    }
     svg.setAttribute('role', 'img');
     svg.setAttribute(
       'aria-label',
@@ -226,9 +229,10 @@
                 y: 204 + 16 * r,
                 width: 24,
                 height: 14,
-                fill: highlightKv ? '#7dd3fc' : '#D1E6F3',
-                stroke: highlightKv ? '#0369a1' : '#006395',
-                'stroke-width': highlightKv ? 1.5 : 0.8
+                fill: '#D1E6F3',
+                'fill-opacity': highlightKv ? '1' : '0.72',
+                stroke: '#006395',
+                'stroke-width': highlightKv ? 1.6 : 0.8
               })
             );
           }
@@ -256,16 +260,16 @@
       if (shown <= 4) {
         const labelX = 466 + 32 * shown + 6;
         laneLayer.append(
-          mk('text', { x: labelX + 6, y: 195, 'font-size': '12.2', fill: '#15803d' }, 'new token'),
-          mk('path', { d: `M${labelX},204 h6 v94 h-6`, fill: 'none', stroke: '#64748b', 'stroke-width': 1 }),
-          mk('text', { x: labelX + 12, y: 256, 'font-size': '12.2', fill: '#00507a' }, 'KV cache'),
-          mk('text', { x: labelX + 12, y: 272, 'font-size': '12.2', fill: '#00507a' }, 'read each step')
+          mk('text', { x: labelX + 6, y: 195, 'font-size': '12.2', fill: '#008F45' }, 'new token'),
+          mk('path', { d: `M${labelX},204 h6 v94 h-6`, fill: 'none', stroke: '#666666', 'stroke-width': 1 }),
+          mk('text', { x: labelX + 12, y: 256, 'font-size': '12.2', fill: '#006395' }, 'KV cache'),
+          mk('text', { x: labelX + 12, y: 272, 'font-size': '12.2', fill: '#006395' }, 'read each step')
         );
       } else {
         // Compact left-gutter labels when all 8 lanes are occupied (B = 8 or 16)
         laneLayer.append(
-          mk('text', { x: 458, y: 194, 'text-anchor': 'end', 'font-size': '10.8', 'font-weight': '600', fill: '#15803d' }, 'new tok'),
-          mk('text', { x: 458, y: 252, 'text-anchor': 'end', 'font-size': '10.8', 'font-weight': '600', fill: '#00507a' }, 'KV cache')
+          mk('text', { x: 458, y: 194, 'text-anchor': 'end', 'font-size': '10.8', 'font-weight': '600', fill: '#008F45' }, 'new tok'),
+          mk('text', { x: 458, y: 252, 'text-anchor': 'end', 'font-size': '10.8', 'font-weight': '600', fill: '#006395' }, 'KV cache')
         );
       }
     }
@@ -310,14 +314,14 @@
             y: 282,
             width: 244,
             height: 24,
-            rx: 5,
-            fill: '#eaf5f0',
+            rx: 3,
+            fill: '#D4EFDF',
             stroke: '#008F45',
             'stroke-width': 1.4
           }),
           mk(
             'text',
-            { x: 190, y: 298, 'text-anchor': 'middle', 'font-size': '11.2', 'font-weight': '700', fill: '#14532d' },
+            { x: 190, y: 298, 'text-anchor': 'middle', 'font-size': '11.2', 'font-weight': '700', fill: '#0B532B' },
             '8 tokens share 320 pJ → 40.0 pJ/param/tok'
           )
         );
@@ -342,9 +346,9 @@
             y: 57,
             width: 116,
             height: 38,
-            rx: 5,
-            fill: activeB === 1 ? '#fdf0f2' : '#e0f2fe',
-            stroke: activeB === 1 ? '#b91c1c' : '#006395',
+            rx: 3,
+            fill: activeB === 1 ? '#F5D2D5' : '#D1E6F3',
+            stroke: activeB === 1 ? '#CB202D' : '#006395',
             'stroke-width': 1.4
           }),
           mk(
@@ -355,7 +359,7 @@
               'text-anchor': 'middle',
               'font-size': '11.2',
               'font-weight': '700',
-              fill: activeB === 1 ? '#991b1b' : '#0c4a6e'
+              fill: activeB === 1 ? '#8B131D' : '#003F5F'
             },
             `${wMove.toFixed(1)} pJ move`
           ),
@@ -367,7 +371,7 @@
               'text-anchor': 'middle',
               'font-size': '10.4',
               'font-weight': '700',
-              fill: activeB === 1 ? '#991b1b' : '#0c4a6e'
+              fill: activeB === 1 ? '#8B131D' : '#003F5F'
             },
             `${share.toFixed(1)}% weight+ALU`
           )

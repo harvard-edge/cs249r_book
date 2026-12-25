@@ -14,6 +14,9 @@
     if (!W || !H) throw new Error('Model cascade flowchart SVG viewBox required');
 
     root.classList.add('mlsys-original-v3-model-cascade');
+    if (!svg.getAttribute('font-family')) {
+      svg.setAttribute('font-family', 'Helvetica Neue, Helvetica, Arial, sans-serif');
+    }
     svg.setAttribute('role', 'img');
     svg.setAttribute(
       'aria-label',
@@ -217,7 +220,7 @@
             y: 356,
             width: barW.toFixed(1),
             height: 26,
-            fill: '#bae6fd',
+            fill: '#e0f2fe',
             stroke: '#0284c7',
             'stroke-width': 1.5
           }),
@@ -231,14 +234,14 @@
             y: 312,
             width: 452,
             height: 19,
-            rx: 4,
-            fill: '#fffbeb',
+            rx: 3,
+            fill: '#fef3c7',
             stroke: '#d97706',
             'stroke-width': 1.1
           }),
           mk(
             'text',
-            { x: 424, y: 325, 'text-anchor': 'middle', 'font-size': '9.8', 'font-weight': '700', fill: '#92400e' },
+            { x: 424, y: 325, 'text-anchor': 'middle', 'font-size': '9.8', 'font-weight': '700', fill: '#b45309' },
             `Upper funnel shows canonical q₁ = 60% · Live bar & metrics at q₁ = ${Math.round(q1Val * 100)}% (q₂ = 70%, q₃ = 95% fixed)`
           )
         );
@@ -293,8 +296,8 @@
           y: '186',
           width: pw.toFixed(1),
           height: '24',
-          rx: '5',
-          fill: '#f0f9ff',
+          rx: '3',
+          fill: '#e0f2fe',
           stroke: sv.stroke,
           'stroke-width': '1.6'
         }),
@@ -306,7 +309,7 @@
             'text-anchor': 'middle',
             'font-size': '11',
             'font-weight': '700',
-            fill: '#0c4a6e'
+            fill: '#0369a1'
           },
           pillText
         )

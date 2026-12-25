@@ -14,6 +14,9 @@
     if (!W || !H) throw new Error('DataLoader choke-point viewBox required');
 
     root.classList.add('mlsys-original-v1-dataloader-choke');
+    if (!svg.getAttribute('font-family')) {
+      svg.setAttribute('font-family', 'Helvetica Neue, Helvetica, Arial, sans-serif');
+    }
     svg.setAttribute('role', 'img');
     svg.setAttribute(
       'aria-label',
@@ -208,8 +211,8 @@
             width: bw.toFixed(1),
             height: bh.toFixed(1),
             rx: (12 * uScale).toFixed(1),
-            fill: '#fffbeb',
-            stroke: '#d97706',
+            fill: '#FCE4CC',
+            stroke: '#E67817',
             'stroke-width': (4 * uScale).toFixed(1)
           }),
           mk(
@@ -218,10 +221,9 @@
               x: (bx + bw / 2).toFixed(1),
               y: (by + bh / 2 + bfs * 0.34).toFixed(1),
               'text-anchor': 'middle',
-              'font-family': 'system-ui, -apple-system, sans-serif',
               'font-size': bfs.toFixed(1),
               'font-weight': '700',
-              fill: '#92400e'
+              fill: '#7A3E08'
             },
             '2-GPU demand: 6,400 img/s (above y-axis; red line = 1-GPU 3,200 reference)'
           )
@@ -235,13 +237,13 @@
           y1: yTop.toFixed(1),
           x2: xCur.toFixed(1),
           y2: yBot.toFixed(1),
-          stroke: saturated ? '#15803d' : '#006395',
+          stroke: saturated ? '#008F45' : '#006395',
           'stroke-width': (6 * uScale).toFixed(1),
           'stroke-dasharray': `${18 * uScale} ${11 * uScale}`
         })
       );
 
-      // Amber unmet-demand shortfall bar when CPU < 1-GPU demand
+      // Orange unmet-demand shortfall bar when CPU < 1-GPU demand
       if (!saturated && accelCount === 1) {
         const yGpu = Y(GPU_SINGLE);
         dynLayer.append(
@@ -250,7 +252,7 @@
             y1: yGpu.toFixed(1),
             x2: xCur.toFixed(1),
             y2: yCpu.toFixed(1),
-            stroke: '#d97706',
+            stroke: '#E67817',
             'stroke-width': (10 * uScale).toFixed(1)
           })
         );
@@ -274,7 +276,7 @@
             cx: xCur.toFixed(1),
             cy: yAch.toFixed(1),
             r: (24 * uScale).toFixed(1),
-            fill: '#15803d',
+            fill: '#008F45',
             stroke: '#ffffff',
             'stroke-width': (6 * uScale).toFixed(1)
           })
@@ -290,9 +292,9 @@
       const ph = 90 * uScale;
       const px = wVal < 7.5 ? xRight - 76 * uScale - pw : xLeft + 70 * uScale;
       const py = wVal < 7.5 ? Y(2500) : Y(2960);
-      const stroke = saturated ? '#15803d' : '#006395';
-      const bg = saturated ? '#eaf5f0' : '#eef6fb';
-      const fg = saturated ? '#14532d' : '#0b3d5c';
+      const stroke = saturated ? '#008F45' : '#006395';
+      const bg = saturated ? '#D4EFDF' : '#D1E6F3';
+      const fg = saturated ? '#0B532B' : '#003F5F';
 
       dynLayer.append(
         mk('rect', {
@@ -300,7 +302,7 @@
           y: py.toFixed(1),
           width: pw.toFixed(1),
           height: ph.toFixed(1),
-          rx: (16 * uScale).toFixed(1),
+          rx: (12 * uScale).toFixed(1),
           fill: bg,
           stroke,
           'stroke-width': (5 * uScale).toFixed(1)
@@ -311,7 +313,6 @@
             x: (px + pw / 2).toFixed(1),
             y: (py + ph / 2 + fs * 0.34).toFixed(1),
             'text-anchor': 'middle',
-            'font-family': 'system-ui, -apple-system, sans-serif',
             'font-size': fs.toFixed(1),
             'font-weight': '700',
             fill: fg
