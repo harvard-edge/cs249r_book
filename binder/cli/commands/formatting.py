@@ -420,16 +420,24 @@ class FormatCommand:
            or a bold lead-in paragraph
         2. Remove blank lines between consecutive list items (tight lists)
 
-        Skips code blocks.
+        Skips code blocks and HTML comments, such as a chapter's contract blocks.
         """
         lines = content.split("\n")
         result: List[str] = []
         in_code = False
+        in_comment = False
         i = 0
 
         while i < len(lines):
             line = lines[i]
             stripped = line.strip()
+
+            # A comment is not prose: leave its lines as written.
+            if not in_code and (in_comment or "<!--" in line):
+                in_comment = "-->" not in line.split("<!--")[-1]
+                result.append(line)
+                i += 1
+                continue
 
             # Track code blocks
             if stripped.startswith("```"):

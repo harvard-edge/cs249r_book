@@ -13,6 +13,29 @@ notation-local: [\ActiveControlTorque, \ActuatorBiasEffort, \ActuatorEffort, \Ac
 What keeps a moving machine within safe limits?
 :::
 
+<!-- # CHAPTER CONTRACT
+Answer:
+  An admitted plan rests on predictions that go stale, so an independent controller must recheck
+  every command, correct what it can, and take over while the machine can still stop.
+Assumes:
+  The reader can assess a planned motion and its stopping maneuver against predicted clearance,
+  actuator limits, observation age, and command deadlines.
+Argument:
+  A plan can outlive its assumptions, so permission must depend on the state the machine
+  actually reaches. Tracking error comes first because every clearance must contain it, then the
+  room a stop needs, then the braking the actuators can deliver. That reserve becomes a limit on
+  the next command, but only a sound proposal whose intent survives earns the smallest
+  correction, and others are refused. A check on one command cannot show that a whole motion
+  leaves room to stop, so some checks need the plan and others must outlive a failed proposer.
+  When checks fail, the surviving hardware determines the response and the protection it can
+  guarantee. Tracing how those guarantees fail establishes what each decision must record.
+Leaves out:
+  - Designing a feedback controller that guarantees a tracking bound
+  - Computing the full set of recoverable states for nonlinear machines
+  - Testing processor and bus interference under load
+  - Certifying a complete machine for deployment
+-->
+
 ::: {layout-narrow}
 ::: {.column-margin}
 
@@ -66,6 +89,16 @@ A trajectory can be feasible when it arrives and become unsafe while the machine
 :::
 
 ## The Per-Tick Gatekeeper {#sec-enforcement-deterministic-gatekeeper}
+
+<!-- # SECTION CONTRACT
+Job:
+  Show why permission to start moving cannot settle who may command the machine as conditions
+  change.
+Teaches: none
+Reader can:
+  Separate the decisions a learned proposer may keep from those that must belong to a controller
+  able to act without it.
+-->
 
 Every physical AI system ends in the same act. A command leaves software, becomes current in a motor winding, and puts momentum into a world that does not roll back. Safety enforcement is the runtime mechanism that decides, one control tick at a time, whether the next command may cross that causal boundary. Checking a plan once before it runs does not settle the question, because admission judges the plan against the state the planner predicted, and the machine then executes it against the state it actually reaches. Between those two moments the body can lag its reference, an actuator can run short of torque, a person can step into the aisle, and the learned proposer can stall or emit a setpoint the plan never contained. Enforcement exists so that none of these events is discovered only after the energy has been delivered.
 
@@ -191,6 +224,17 @@ Admission judges the plan against a predicted state, but the body can lag, lose 
 :::
 
 ## Tracking Error Bounds {#sec-enforcement-handoff}
+
+<!-- # SECTION CONTRACT
+Job:
+  Establish how much clearance the controller can count on when the body may depart from its
+  reference.
+Teaches:
+  - Tracking bound
+Reader can:
+  Decide whether a reserved clearance still holds when the machine leaves the conditions its
+  tracking bound was qualified for.
+-->
 
 Even when communication latency is zero and the permission path admits every reference command without delay, physical robots follow reference trajectories imperfectly. Mechanical compliance, inertia, and non-ideal motor dynamics produce tracking discrepancies. The feedback tracker, the closed-loop controller that turns admitted references into actuator effort, must bound this deviation across the entire maneuver. The bound is a **worst-case tracking error tube**\index{Tracking error bound!definition} ($\TrackingErrorBound$), an upper bound on the spatial departure of the tracked position output from its nominal reference. For Cartesian point tracking, $\CartesianPosition(\TimeInstant)$ and $\ReferencePosition(\TimeInstant)$ denote the actual and reference positions evaluated in the same spatial frame. For whole-body systems such as mobile manipulators, the execution stack defines a declared output map or metric weighting that bounds the maximum physical swept-volume displacement in meters. The safety enforcer depends directly on this bound because any spatial clearance reserved around a planned reference path must contain the actual robot body.
 
@@ -343,6 +387,19 @@ Every reserved clearance was inset by that bound. Once the body strays farther, 
 :::
 
 ## Stopping Envelopes {#sec-enforcement-stopping-envelopes}
+
+<!-- # SECTION CONTRACT
+Job:
+  Derive the speed limit that leaves room to stop as clearance shrinks and hazards move, given
+  bounded braking and delay.
+Teaches:
+  - Stopping envelope
+  - Recoverable set
+  - Human separation distance
+Reader can:
+  Decide from the current clearance and speed whether to cap a proposed speed or start braking
+  now.
+-->
 
 ```{python}
 #| echo: false
@@ -1336,6 +1393,17 @@ The machine already carries too much speed, so no new setpoint restores the lost
 
 ## Actuator Saturation and Braking Authority {#sec-enforcement-exhausted-authority}
 
+<!-- # SECTION CONTRACT
+Job:
+  Show how loads and actuator saturation change the braking performance the controller can count
+  on.
+Teaches:
+  - Net braking authority
+Reader can:
+  Estimate the stopping travel a joint needs in a given direction after accounting for opposing
+  loads and delayed braking.
+-->
+
 A loaded arm descending toward the packing station must counter gravity before any torque remains to slow its motion. **Actuator saturation**\index{Actuator!saturation} occurs when requested effort reaches the electrical, mechanical, or thermal limits of the physical body, which can cause downstream integral controllers to accumulate windup\index{Controller!windup}. An actuator can fall short of the corrective control action $\CertifiedControlAction$ at its commanded magnitude when motor phase currents hit inverter current-chopping limits ($\InverterCurrentLimit$) or inductive switching transients sag the DC bus ($\PowerRailInductance\,d\ConductorCurrent/d\TimeInstant$). High rotor speeds can also collapse voltage headroom through back-EMF\index{Back-EMF!braking authority} ($\DcRailVoltage - \MotorBackEmfConstant \RotorAngularSpeed \to 0$), and hot windings trigger thermal derating thresholds ($\WindingTemperature \to \WindingTemperatureLimit$). No mathematical safety boundary can be defended with control effort the physical body cannot generate.
 
 ::: {.column-margin .margin-pointer}
@@ -1473,7 +1541,47 @@ Gravitational and dynamic biases are directionally asymmetric. When motion oppos
 
 :::
 
-The asymmetry is direction, not magnitude (@fig-12-arm-bias-braking). On the descent, gravity torque acts with the motion and leaves only `{python} EnforcementAuthorityLoss.net_torque_str` of the motor's peak for braking, while the same joint moving up recruits gravity and stops in less distance than the unbiased case. Whether the descending overrun\index{Stopping distance!gravity-loaded arm} reaches the workstation depends on the clearance left when braking begins, the margin the barrier certificate of @sec-enforcement-safe-sets-conditional-permission evaluates. The coworker's hand must never fall within the arm's biased stopping distance of `{python} EnforcementAuthorityLoss.d_eff_str` plus its blind travel during sensing and communication delay before the handover channel engages.
+The asymmetry is direction, not magnitude (@fig-12-arm-bias-braking). On the descent, gravity torque acts with the motion and leaves only `{python} EnforcementAuthorityLoss.net_torque_str` of the motor's peak for braking, while the same joint moving up recruits gravity and stops in less distance than the unbiased case. Whether the descending overrun\index{Stopping distance!gravity-loaded arm} reaches the workstation depends on the clearance left when braking begins, the margin the barrier certificate of @sec-enforcement-safe-sets-conditional-permission evaluates. The enforcer must also reserve the travel before braking begins.
+
+```{python}
+#| echo: false
+#| label: calc-enforcement-arm-delay-stop
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ TOOL TRAVEL BEFORE AND DURING BRAKING
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-enforcement-exhausted-authority, directional stop below.
+# │ Goal:    Include the delay in the joint's stopping travel.
+# │ Show:    Reaction travel and the total in each direction.
+# │ How:     Add the registered reaction travel to each braking arc.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import Scenarios
+from mlsysim.core.units import millimeter
+from mlsysim.fmt import check, fmt_length
+
+class ArmDelayedStop:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    joint = Scenarios.LoadedArmJointGravityStop
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    reaction = joint.separation_reaction
+    descent = reaction + joint.tool_stop_descending
+    ascent = reaction + joint.tool_stop_ascending
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(abs(reaction.to(millimeter).magnitude - 128.256) < 1e-6, "Tool reaction travel changed.")
+    check(abs(descent.to(millimeter).magnitude - 207.704276) < 1e-6, "Descending stop changed.")
+    check(abs(joint.tool_stop_ascending.to(millimeter).magnitude - 11.349754) < 1e-6, "Ascending arc changed.")
+    check(abs(ascent.to(millimeter).magnitude - 139.605754) < 1e-6, "Ascending stop changed.")
+    check(reaction > joint.tool_stop_descending > joint.tool_stop_ascending, "Delay must dominate both arcs.")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    reaction_mm_str = fmt_length(reaction, unit=millimeter, precision=2)
+    descent_mm_str = fmt_length(descent, unit=millimeter, precision=1)
+    arc_up_mm_str = fmt_length(joint.tool_stop_ascending, unit=millimeter, precision=2)
+    ascent_mm_str = fmt_length(ascent, unit=millimeter, precision=1)
+```
+
+Suppose the tool point maintains its `{python} EnforcementAuthorityLoss.tcp_speed_str` speed throughout the `{python} EnforcementStoppingBudget.tau_delay_str` pre-brake delay of @sec-enforcement-stopping-envelopes. Multiplying speed by delay gives `{python} ArmDelayedStop.reaction_mm_str` of travel before braking, more than either braking arc. On the descent, adding the `{python} EnforcementAuthorityLoss.d_eff_str` braking arc gives about `{python} ArmDelayedStop.descent_mm_str` of tool travel. At the same speed on the ascent, gravity shortens the braking arc to `{python} ArmDelayedStop.arc_up_mm_str` and the total falls to about `{python} ArmDelayedStop.ascent_mm_str`. The enforcer must reserve the descending travel before the tool reaches the coworker's hand and allow separately for any dispatch-to-admission delay and motion of the hand.
 
 ::: {#fig-12-arm-bias-braking fig-env="figure" fig-pos="t" fig-cap="**Gravity decides how much braking is left**: (a) On the way down, gravity on the arm and mug loads the joint with `{python} EnforcementAuthorityLoss.bias_str` in the direction of motion, against the motor's `{python} EnforcementAuthorityLoss.torque_limit_str` peak. (b) The same motor leaves `{python} EnforcementAuthorityLoss.net_torque_str` for braking on the descent, a quarter of the unbiased case, so the tool stops in `{python} EnforcementAuthorityLoss.d_eff_str` instead of `{python} EnforcementAuthorityLoss.d_nom_str`; moving up, gravity adds to the braking torque. The certificate must use the descending case." fig-alt="Two stacked panels. Top, (a): sketch of a loaded arm joint: a link runs down and to the right from a pivot to a payload with a gravity arrow m g. A red curved arrow labeled tau bias `{python} EnforcementAuthorityLoss.bias_nm_str` newton meters, gravity, turns clockwise with the descending motion; a green curved arrow labeled tau max `{python} EnforcementAuthorityLoss.peak_nm_str` newton meters, motor, braking, turns counterclockwise; a black arrow at the payload marks omega, descending. Bottom, (b): horizontal bars of torque left for braking: no bias `{python} EnforcementAuthorityLoss.peak_fixed_nm_str` newton meters, deceleration `{python} EnforcementAuthorityLoss.alpha_nom_fixed_str` radians per second squared, tool stops in `{python} EnforcementAuthorityLoss.d_nom_mm_str` millimeters; descending, with gravity, `{python} EnforcementAuthorityLoss.net_torque_nm_str` newton meters, `{python} EnforcementAuthorityLoss.alpha_eff_str`, stops in `{python} EnforcementAuthorityLoss.d_eff_mm_str` millimeters, in red; ascending, against gravity, `{python} EnforcementAuthorityLoss.ascending_nm_str` newton meters, `{python} EnforcementAuthorityLoss.alpha_ascending_str`, stops in `{python} EnforcementAuthorityLoss.d_ascending_mm_str` millimeters, in green."}
 
@@ -1611,6 +1719,17 @@ On the way down, the motor must first cancel gravity, and only the remaining tor
 :::
 
 ## Safe Sets as Conditional Permission {#sec-enforcement-safe-sets-conditional-permission}
+
+<!-- # SECTION CONTRACT
+Job:
+  Derive a limit on the next actuator command that keeps the machine within the states from
+  which it can recover.
+Teaches:
+  - Kinetic barrier
+Reader can:
+  Determine whether any available torque can preserve the stopping margin at a given clearance
+  and approach speed.
+-->
 
 Once gravitational bias torque is counted, the descending arm analyzed in @sec-enforcement-exhausted-authority requires `{python} EnforcementAuthorityLoss.d_eff_str` of tool travel to brake to a complete stop, and this stopping distance scales quadratically with approach speed. A clearance margin that guarantees safety at one velocity fails completely at a higher velocity. The runtime safety enforcer therefore requires a joint predicate over position and velocity that it can evaluate synchronously on every tick of the control clock.
 
@@ -1785,6 +1904,19 @@ The rate of change of distance contains speed but no torque. Including stopping 
 :::
 
 ## Minimal-Intervention Safety Filters {#sec-enforcement-minimal-intervention}
+
+<!-- # SECTION CONTRACT
+Job:
+  Derive the smallest permissible correction, show which proposals to refuse, and establish the
+  conditions and timing that preserve the margin.
+Teaches:
+  - Minimal-intervention filter
+  - Contact margins
+  - Invariance premises and timing
+Reader can:
+  Decide whether to refuse a failing proposal or correct it with the smallest command change
+  that satisfies barrier and actuator limits until the next check.
+-->
 
 When a learned trajectory proposes a torque that crosses the half-space of @eq-enforce-kinetic-torque while still pointing toward a useful task target, rejecting every such proposal outright would discard competent learned behavior, whereas accepting it unchecked would breach the stopping boundary. The **minimal intervention principle**\index{Minimal intervention} resolves this trade-off by passing an admissible proposal untouched and choosing the smallest feasible correction, one that satisfies physical constraints and finishes before the permission deadline, whenever a proposal crosses a boundary. The resulting **safety shield**\index{Safety shield}\index{Minimal-intervention QP projection (safety shield)}[^fn-shield-safe-rl] preserves useful task progress within the physical limits, removing only the constraint violation rather than replacing every near-boundary command with a stop.
 
@@ -2016,9 +2148,69 @@ For a nonzero constraint normal and inactive actuator bounds, the single barrier
 $$\CertifiedControlAction = \NominalControlCommand - \BarrierProjectionMultiplier^* \BarrierConstraintNormal, \qquad \BarrierProjectionMultiplier^* = \max\left(0, \frac{\BarrierConstraintNormal^\top \NominalControlCommand - \BarrierConstraintBound}{\|\BarrierConstraintNormal\|^2}\right)$$ {#eq-enforce-cbf-projection}
 where the optimal dual multiplier\index{Quadratic programming!closed-form half-space projection} $\BarrierProjectionMultiplier^* \ge 0$ is zero whenever the nominal proposal is safe ($\BarrierConstraintNormal^\top \NominalControlCommand \le \BarrierConstraintBound$), leaving $\CertifiedControlAction = \NominalControlCommand$. It is strictly positive when the proposal breaches the boundary ($\BarrierConstraintNormal^\top \NominalControlCommand > \BarrierConstraintBound$). In that case it scales the minimal intervention vector $\FiniteChange \ControlInput = -\BarrierProjectionMultiplier^* \BarrierConstraintNormal$, which projects $\NominalControlCommand$ orthogonally onto the safe half-space boundary $\BarrierConstraintNormal^\top \ControlInput = \BarrierConstraintBound$.
 
+Any correction that carries a violating proposal into the half-space first reaches the boundary, so stopping there gives the shortest change along that direction. The component of the correction parallel to the boundary contributes nothing to closing the breach and only increases the objective in @eq-enforce-cbf-qp. The smallest correction therefore points opposite the constraint normal. Substituting $\NominalControlCommand - \BarrierProjectionMultiplier^* \BarrierConstraintNormal$ into the boundary equality gives $\BarrierConstraintNormal^\top \NominalControlCommand - \BarrierProjectionMultiplier^* \|\BarrierConstraintNormal\|^2 = \BarrierConstraintBound$. Dividing the breach by the squared length of the normal gives the multiplier in @eq-enforce-cbf-projection.
+
 On a two-axis manipulator\index{CBF-QP safety filter!two-axis torque projection} with illustrative values, suppose the tracker following setpoints from an unconstrained neural policy computes nominal joint torques $\NominalControlCommand = [$ `{python} CBFQPProjection.u_nom_1_str`, `{python} CBFQPProjection.u_nom_2_str` $]^\top\text{ N}\cdot\text{m}$ against a validated safety half-space $\BarrierConstraintNormal^\top \ControlInput \le \BarrierConstraintBound$. With half-space parameters $\BarrierConstraintNormal = [$ `{python} CBFQPProjection.a_1_str`, `{python} CBFQPProjection.a_2_str` $]^\top$ and $\BarrierConstraintBound =$ `{python} CBFQPProjection.b_str` $\text{N}\cdot\text{m}$ and per-joint actuator limits of ±`{python} CBFQPProjection.u_lim_str` $\text{N}\cdot\text{m}$, the candidate gives $\BarrierConstraintNormal^\top \NominalControlCommand =$ `{python} CBFQPProjection.a_dot_u_nom_str` $\text{N}\cdot\text{m}$ and breaches the boundary by `{python} CBFQPProjection.breach_str` $\text{N}\cdot\text{m}$. Applying @eq-enforce-cbf-projection yields $\BarrierProjectionMultiplier^* =$ `{python} CBFQPProjection.lambda_star_str` $\text{N}\cdot\text{m}$ and projects the command to $\CertifiedControlAction = [$ `{python} CBFQPProjection.u_proj_1_str`, `{python} CBFQPProjection.u_proj_2_str` $]^\top\text{ N}\cdot\text{m}$, meeting the half-space with equality while keeping both joints within their limits at an intervention norm of `{python} CBFQPProjection.correction_norm_str` $\text{N}\cdot\text{m}$.
 
 By contrast, an independent per-axis clamp that ignores the coupling and cuts only the joint with the larger normal component might hold Joint 1 to a fixed limit of `{python} CBFQPProjection.u_clip_1_str` $\text{N}\cdot\text{m}$ while passing Joint 2 at `{python} CBFQPProjection.u_clip_2_str` $\text{N}\cdot\text{m}$. That clamp gives $\BarrierConstraintNormal^\top \ClampedControlCommand =$ `{python} CBFQPProjection.a_dot_u_clip_str` $\text{N}\cdot\text{m}$, still `{python} CBFQPProjection.clip_penetration_str` $\text{N}\cdot\text{m}$ outside the constraint, while skewing the torque vector from `{python} CBFQPProjection.theta_nom_deg_str`$^\circ$ to `{python} CBFQPProjection.theta_clip_deg_str`$^\circ$. The per-axis clamp both violates the coupled constraint and distorts the command. Orthogonal projection satisfies the constraint with the smallest possible torque change, though it too rotates the torque vector, so the resulting end-effector path still requires checking against the coupled plant model.
+
+```{python}
+#| echo: false
+#| label: calc-enforcement-active-torque-bound
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ TWO-JOINT PROJECTION WITH AN ACTIVE LOWER BOUND
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-enforcement-qp-projection, following the per-axis clamp.
+# │ Goal:    Find the least change when the barrier projection misses a limit.
+# │ Show:    The lower bound, the clipped sum, the corrected torque and both
+# │          shortfalls from the nominal torques.
+# │ How:     Use Scenarios.TwoJointTorqueProjection and solve the barrier
+# │          equality at the raised lower bound.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import Scenarios
+from mlsysim.core.units import meter, newton
+from mlsysim.fmt import check, fmt_torque
+
+class ActiveTorqueBound:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    pair = Scenarios.TwoJointTorqueProjection
+    a, b = pair.normal
+    threshold = pair.bound * (newton * meter)
+    limit = pair.actuator_limit * (newton * meter)
+    nominal_first = pair.proposal[0] * (newton * meter)
+    nominal_second = pair.proposal[1] * (newton * meter)
+    lower = 2.5 * (newton * meter)  # scenario assumption: raised lower bound on the second joint
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    projection = pair.projection["u_projected"]
+    projected_first = projection[0] * (newton * meter)
+    projected_second = projection[1] * (newton * meter)
+    clipped_value = a * projected_first + b * lower
+    remaining = threshold - b * lower
+    first = remaining / a
+    first_gap = nominal_first - first
+    second_gap = nominal_second - lower
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check((a, b) == (2, 1) and threshold == 5 * newton * meter, "The barrier must match the example.")
+    check(-limit <= first < projected_first < nominal_first <= limit, "The first torque must decrease within its limits.")
+    check(-limit <= projected_second < lower < nominal_second <= limit, "Only the second projected torque misses its bound.")
+    check(clipped_value == 5.5 * newton * meter and clipped_value > threshold, "Clipping must breach the barrier.")
+    check(remaining == 2.5 * newton * meter and first == 1.25 * newton * meter, "The intersection changed.")
+    check(a * first + b * lower == threshold, "The corrected command must meet the barrier with equality.")
+    check(first_gap == 2.25 * newton * meter and second_gap == 0.5 * newton * meter, "The torque shortfalls changed.")
+    check(b * first_gap > a * second_gap, "Raising the second torque must increase the squared change.")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    lower_nm_str = fmt_torque(lower, unit=newton * meter, precision=1)
+    clipped_value_nm_str = fmt_torque(clipped_value, unit=newton * meter, precision=1)
+    remaining_nm_str = fmt_torque(remaining, unit=newton * meter, precision=1)
+    first_nm_str = fmt_torque(first, unit=newton * meter, precision=2)
+    first_gap_nm_str = fmt_torque(first_gap, unit=newton * meter, precision=2)
+    second_gap_nm_str = fmt_torque(second_gap, unit=newton * meter, precision=1)
+```
+
+Suppose the same proposal and barrier apply, but the lower torque bound on the second joint rises to `{python} ActiveTorqueBound.lower_nm_str`. Raising only the second projected torque to that bound brings the weighted sum to `{python} ActiveTorqueBound.clipped_value_nm_str`, above the barrier threshold. Fixing the second torque at its bound leaves `{python} ActiveTorqueBound.remaining_nm_str` for twice the first torque, so the closest feasible first torque is `{python} ActiveTorqueBound.first_nm_str`, within its limits. At this intersection the first torque falls short of its nominal value by `{python} ActiveTorqueBound.first_gap_nm_str`, more than twice the second joint's shortfall of `{python} ActiveTorqueBound.second_gap_nm_str`. Any increase in the second torque requires at least half as large a decrease in the first, so the squared error on the first joint grows faster than the squared error on the second can fall. The enforcer therefore selects the intersection.
 
 Rotating the joint-torque vector exposes the distinction between **torque-space and task-space minimal intervention**\index{Minimal intervention!torque vs. task space}. An orthogonal projection $\CertifiedControlAction = \NominalControlCommand + \FiniteChange \ControlInput$ minimizes joint effort deviation $\|\ControlInput - \NominalControlCommand\|^2$, which redistributes multi-axis joint torques and rotates the net Cartesian wrench. While a feasible projection can preserve the safe set $\ForwardInvariantSafeSet$ under the stated model and timing assumptions, it deflects the end-effector trajectory and may arrest task progress. If the upstream neural policy continues emitting unprojected nominal setpoints without awareness of the intervention, the robot can chatter or stall at the boundary. The downstream enforcer must therefore stream the intervention vector\index{Intervention!planner feedback} $\FiniteChange \ControlInput$ back to the application processor as a telemetry signal, notifying the high-level planner to re-plan around the newly active physical constraint.
 
@@ -2434,6 +2626,85 @@ Each of the five conditions maps to a dedicated engineering budget: model fideli
 
 Discretization matters because the drive holds the last admitted command between samples (a zero-order hold[^fn-zoh-hold-drift]), so the plant drifts for one full period before the next check can act on it. The drift covers at most $\FiniteChange \ZohHoldTravel = \BodySpeed \PermissionLoopPeriod + \frac{1}{2} \ProfileAccelerationBound \PermissionLoopPeriod^2$ at speed $\BodySpeed$, where the worst case is the highest speed the base can reach rather than the ceiling $\SpeedBound$ that admission enforces. At the `{python} EnforcementZOHBuffer.v_str` drive limit, an independently stipulated `{python} EnforcementZOHBuffer.a_str` upper bound on approach acceleration, and $\PermissionLoopPeriod =$ `{python} EnforcementLeaseStop.tick_ms_str`, that drift is `{python} EnforcementZOHBuffer.dzoh_str`, a small fraction of $\ProtectiveClearanceMargin$. That approach-acceleration upper bound is a separate premise from the lower bound on available braking, and equality of their illustrative magnitudes does not identify their roles. Tightening a raw-clearance check by this displacement preserves geometric separation over the hold interval under the stated motion bounds, whereas a kinetic or energy barrier requires a bound on its own evolution throughout the interval.
 
+```{python}
+#| echo: false
+#| label: calc-enforcement-kinetic-hold-tightening
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ HELD TORQUE AND THE NEXT CHECK
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-enforcement-invariance-conditions, hold example below.
+# │ Goal:    Bound the loss of kinetic margin and test a coupled correction.
+# │ Show:    Arm torque reserve and the revised two-axis projection.
+# │ How:     Integrate the worst arm acceleration over a tick, then apply
+# │          separate drift and effort bounds to the abstract half-space.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import Embodied, Scenarios
+from mlsysim.core.units import meter, milliradian, newton, radian, second
+from mlsysim.fmt import check, fmt_angle, fmt_torque
+from mlsysim.physics.robotics import calc_cbf_qp_orthogonal_projection
+
+class HeldTorqueReserve:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    arm = Scenarios.LoadedArmJointGravityStop
+    period = Embodied.Scenario.WarehouseAisle.t_tick
+    pair = Scenarios.TwoJointTorqueProjection
+    arm_error = 2 * newton * meter  # scenario assumption: absolute delivery error
+    axis_error = 0.1 * newton * meter  # scenario assumption: error per axis
+    drift = 0.2 * newton * meter  # scenario assumption: maximum loss of slack
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    brake = arm.barrier_torque_demand(arm.barrier_clearances[0])
+    speed = arm.joint_speed
+    alpha = arm.alpha_descending
+    worst = ((arm.bias - brake + arm_error) / arm.inertia).to(1 / second**2)
+    travel = speed * period + worst * period**2 / 2
+    loss = ((1 + worst / alpha) * travel).to(radian)
+    reserve = (arm.inertia * alpha * arm.barrier_gain * loss / speed).to(newton * meter)
+    required = brake + arm_error + reserve
+    fastest = worst - (arm_error + reserve) / arm.inertia
+    slowest = fastest - 2 * arm_error / arm.inertia
+
+    normal = pair.normal
+    bound = pair.bound * newton * meter
+    limit = pair.actuator_limit * newton * meter
+    error = (abs(normal[0]) + abs(normal[1])) * axis_error
+    tightened = bound - drift - error
+    result = calc_cbf_qp_orthogonal_projection(pair.proposal, normal, tightened.to(newton * meter).magnitude)
+    first, second_axis = result["u_projected"]
+    torque_a = first * newton * meter
+    torque_b = second_axis * newton * meter
+    weighted = normal[0] * torque_a + normal[1] * torque_b
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(abs(loss.to(milliradian).magnitude - 0.491364) < 1e-6, "Arm margin loss changed.")
+    check(abs(reserve.magnitude - 0.08906) < 1e-6, "Hold reserve changed.")
+    check(abs(required.magnitude - 82.167185) < 1e-6, "Braking threshold changed.")
+    check(-alpha <= slowest <= fastest < worst < 0 / second**2, "All cases must decelerate within the bound.")
+    check(speed + slowest * period > 0 / second, "The joint must still approach at the next tick.")
+    check(arm.barrier_margin(arm.barrier_clearances[0]) * radian > loss, "The margin must survive the hold.")
+    check(required + arm_error < arm.torque_limit, "Even the largest delivered torque must fit.")
+    check(abs(tightened.magnitude - 4.5) < 1e-9, "Coupled threshold changed.")
+    check(abs(error.magnitude - 0.3) < 1e-9, "The normal weights both errors.")
+    check(pair.projected_value == pair.bound and bound > tightened, "The first projection must lack slack.")
+    check(abs(weighted - tightened) < 1e-9 * newton * meter, "The new projection must meet the boundary.")
+    check(max(abs(torque_a), abs(torque_b)) + axis_error < limit, "Both axes need delivery headroom.")
+    check(abs(first - 1.3) < 1e-9 and abs(second_axis - 1.9) < 1e-9, "The correction changed.")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    arm_error_nm_str = fmt_torque(arm_error, unit=newton * meter, precision=0)
+    loss_mrad_str = fmt_angle(loss, unit=milliradian, precision=4)
+    reserve_nm_str = fmt_torque(reserve, unit=newton * meter, precision=2)
+    required_nm_str = fmt_torque(required, unit=newton * meter, precision=1)
+    axis_error_nm_str = fmt_torque(axis_error, unit=newton * meter, precision=1)
+    drift_nm_str = fmt_torque(drift, unit=newton * meter, precision=1)
+    error_nm_str = fmt_torque(error, unit=newton * meter, precision=1)
+    tightened_nm_str = fmt_torque(tightened, unit=newton * meter, precision=1)
+    first_nm_str = fmt_torque(torque_a, unit=newton * meter, precision=1)
+    second_nm_str = fmt_torque(torque_b, unit=newton * meter, precision=1)
+```
+
+Suppose the descending arm at `{python} KineticBarrierArm.clear_far_str` clearance applies the boundary command of @eq-enforce-kinetic-torque immediately and holds it for `{python} EnforcementLeaseStop.tick_ms_str` with at most `{python} HeldTorqueReserve.arm_error_nm_str` of torque error. At the weakest braking the joint travels farthest and retains the most speed, so the kinetic margin falls by at most about `{python} HeldTorqueReserve.loss_mrad_str`. Using that reduced margin and the initial speed bounds the demand throughout the slowing motion, adding about `{python} HeldTorqueReserve.reserve_nm_str` for the hold. With the effort allowance the minimum command rises from `{python} KineticBarrierArm.brake_far_str` to about `{python} HeldTorqueReserve.required_nm_str`, within the `{python} EnforcementAuthorityLoss.torque_limit_str` peak even with the error. For the separate two-axis example of @sec-enforcement-qp-projection, suppose the normal stays fixed, the threshold can fall by `{python} HeldTorqueReserve.drift_nm_str` during the tick, and each axis can err by `{python} HeldTorqueReserve.axis_error_nm_str`. The original projection exceeds the `{python} HeldTorqueReserve.tightened_nm_str` limit left after subtracting the drift and the `{python} HeldTorqueReserve.error_nm_str` weighted error, so the filter projects the proposal again to `{python} HeldTorqueReserve.first_nm_str` and `{python} HeldTorqueReserve.second_nm_str` on the two axes, the smallest correction that keeps both the barrier and the actuator limits satisfied through the next check.
+
 [^fn-zoh-hold-drift]: **Zero-Order Hold**: The order counts the derivatives the hold carries forward. A zero-order hold keeps the command's value constant until the next sample, while a first-order hold would also extrapolate its slope. For one control tick the plant therefore integrates a torque the controller can no longer change, which is the source of the drift buffer $\BodySpeed \PermissionLoopPeriod + \frac{1}{2}\ProfileAccelerationBound \PermissionLoopPeriod^2$; @sec-appendix-control-zoh develops the hold's delay.\index{Zero-order hold!inter-sample drift}
 
 A condition that no detector watches is an assumption, so the permission path attaches a detector to each\index{Forward invariance!runtime premise monitoring}. A **disturbance observer**\index{Disturbance observer} compares predicted with measured acceleration on every cycle. Inverter status registers and current shunts report actuator saturation\index{Actuator saturation}. An MCU hardware self-watchdog\index{Hardware watchdog} and cycle counter time the solver against its deadline. Timestamp counters on the sensor bus catch jitter and missed samples. When a detector invalidates a premise, the enforcer cannot restore permission by substituting optimistic parameters. It selects a response whose sensing, effort, and clearance premises survive, as developed in @sec-enforcement-fallback-ladder. Both the free-space projection and contact decision must finish before the physical margin reserved for computation is spent.
@@ -2531,6 +2802,17 @@ The correct order is: (2) Latch the sensor readings, (4) Check the proposal and 
 
 ## Admission, Cyclic Checking, and Monitor Independence {#sec-enforcement-where-enforcer-sits}
 
+<!-- # SECTION CONTRACT
+Job:
+  Establish which checks require a plan and which must survive faults in the proposer during
+  motion.
+Teaches:
+  - Two-layer admission and direct-control limits
+Reader can:
+  Identify which safety claims a controller can retain when a policy supplies only the next
+  command.
+-->
+
 A planned waypoint can clear a warehouse rack upright in the planner's geometric check while the physical manipulator overshoots into the steel during execution, and an instantaneous motor torque well within electrical limits can accelerate the arm past the point where its remaining stopping reservation can arrest motion. Relying on trajectory admission alone misses in-flight tracking overshoot and saturation, whereas checking only single-step torque commands without a verified stopping continuation lets the arm enter an inevitable collision state before the local filter reacts. Robust safety enforcement therefore demands both layers (the per-tick cycle of @sec-enforcement-loop-budget on a dedicated MCU and full-plan admission before motion begins). That raises three structural questions: why neither layer can replace the other, where the cyclic checker sits relative to the command stream, and how independent of the proposer the MCU must actually be.
 
 Full-plan admission judges the candidate trajectory\index{Admission check!full-plan and cyclic validation}, its seams, its swept clearance, and its verified stopping continuation before the machine commits to motion. The expensive geometry behind that judgment (queries of global occupancy octrees, signed distance fields, or mesh collision models) cannot run inside a `{python} EnforcementLeaseStop.tick_ms_str` control interrupt merely because the MCU owns final actuation privilege. It therefore runs on the host as a separately scheduled, bounded job, and its result reaches the MCU as the trajectory record\index{Trajectory record!host and microcontroller responsibilities}. The MCU's own admission check then verifies that record against bounded, qualified local evidence (the resident stop suffix, its entry state, and the commitment deadline) without traversing the global map. The hard real-time cyclic path evaluates current joint state, remaining lease validity, and available actuator effort on every tick before selecting and dispatching the next physical command.
@@ -2608,6 +2890,21 @@ Each torque can be within limits while the motion uses up the distance needed to
 :::
 
 ## The Fallback Ladder {#sec-enforcement-fallback-ladder}
+
+<!-- # SECTION CONTRACT
+Job:
+  Match protective responses to the machine's state and surviving hardware, then establish which
+  functions can carry a certified claim.
+Teaches:
+  - State-matched fallback ladder
+  - Industrial stop categories and safe torque off
+  - Certified floor beneath an unrated layer
+  - Functional-safety integrity grading
+  - Speed and separation monitoring
+Reader can:
+  Choose the protective response for a fault from whether the machine is moving and which
+  hardware still works.
+-->
 
 Even when runtime projection settles normal ticks, a safety filter must select its fallback before the admissible control set becomes empty\index{Safety filter!loss of feasibility}. Once the chosen filter has an empty feasible intersection, it cannot maintain its modeled invariant; a qualified alternate response may mitigate damage or support its own narrower containment claim, yet selecting it afterward does not restore the lost guarantee. Physical systems also cannot rely on a single binary kill switch when runtime enforcement intervenes. Abruptly severing DC bus power whenever a control proposal approaches a barrier boundary induces uncontrolled deceleration, mechanical shock, and incessant false-positive mission aborts. Conversely, complex software optimization is futile during a hardware fault such as an inverter shoot-through\index{Inverter!hardware fault response}, because the fault can destroy the inverter's power field-effect transistors (FETs) within microseconds, before any software interrupt handler can respond.
 
@@ -2995,6 +3292,17 @@ These functions are designed and validated to a required performance level. The 
 
 ## Runtime Enforcement Failure Modes {#sec-enforcement-failure-modes}
 
+<!-- # SECTION CONTRACT
+Job:
+  Trace how faults in the machine or its computing infrastructure can defeat an otherwise
+  correct permission decision.
+Teaches:
+  - Runtime enforcement failure modes
+Reader can:
+  Diagnose which assumption failed when a command passed its checks but the machine exceeded its
+  reserved margin.
+-->
+
 Every guarantee in this chapter has rested on premises about the computer that runs the filter and the plant it models: a held-up logic rail, a bounded cycle, a credible deceleration, and a bus that delivers the admitted command on time. On the warehouse mobile manipulator each of those premises already carries a concrete spatial price. A missed tick costs `{python} EnforcementStoppingBudget.missed_tick_str` of travel at the aisle speed. A lease honored by the host instead of the MCU turns a `{python} EnforcementStoppingBudget.t_stall_str` planning stall into `{python} EnforcementStoppingBudget.stall_added_str` of additional unbraked travel beyond the lease and a `{python} EnforcementStoppingBudget.stall_breach_str` pre-dispatch overrun. An unprotected integrator spends `{python} EnforcementAuthorityLoss.windup_travel_str` against a `{python} EnforcementAuthorityLoss.spare_str` spare. Gravity on the arm and mug takes `{python} EnforcementAuthorityLoss.bias_pct_str` of the joint's peak torque and quadruples the descending stop. Runtime enforcement failures trace back to four classes, one for each premise:
 
 1. **Common-cause infrastructure failures**\index{Common-cause failure!shared power and clock paths}: When the learned policy and the safety filter share power rails, clock sources, reset lines, or thermal paths, one fault can disable both. A current surge during hard acceleration can sag a shared supply until it resets both the neural accelerator and the microcontroller that monitors it, and a shared reset or clock fault can silence the monitor at the instant the policy issues an errant command. The running machine therefore holds its permission logic on an isolated, held-up rail (@sec-enforcement-four-rungs).
@@ -3020,6 +3328,17 @@ The filter's model still assumes the old friction, so it admits a stop the tires
 :::
 
 ## The Enforcement Record {#sec-enforcement-telemetry}
+
+<!-- # SECTION CONTRACT
+Job:
+  Bind each permission decision to the evidence and operating limits that justified it so an
+  investigator can reconstruct the outcome.
+Teaches:
+  - Enforcement record
+Reader can:
+  Reconstruct why the controller admitted, corrected, or refused a command and which response
+  took control.
+-->
 
 When a warehouse mobile manipulator halts at a rack end because runtime safety logic rejected a motion proposal, forensic analysis requires unambiguous provenance: which threshold failed, which physical detector measured the violation, and which fallback rung took control of the actuators. The **enforcement record**\index{Enforcement record!definition} is the tenth record in the record chain, the point where offline characterization meets online execution. It formalizes runtime safety across three cooperating artifacts:
 

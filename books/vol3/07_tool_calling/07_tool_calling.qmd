@@ -10,6 +10,29 @@ notation-local: [\BlendedInputTokenPrice, \HeadByteAllocation, \HostRuntimeCount
 How does a proposed tool call become an action?
 :::
 
+<!-- # CHAPTER CONTRACT
+Answer:
+  The runtime checks the proposal against the tool's rules and the task's grants, dispatches it
+  for enforcement at the endpoint, and reports what the evidence supports.
+Assumes:
+  The reader can trace an agent turn, interpret a structured tool proposal, distinguish
+  side-effect classes, and identify the version of a resource that an earlier observation
+  describes.
+Argument:
+  A proposal, its effect, and the evidence about either can come apart, so first trace the
+  checks every call must pass. Specifying one tool then separates host checks from endpoint
+  checks, which must come before discovery because a listed tool brings an interface and no
+  authority. An authorized call can still lose its reply, so settle when repeating is safe
+  before shaping what returns. On the way back, bound the output, decide what the cleaned text
+  and exit status prove, then carry both to work that outlasts a turn. With one tool's duties
+  fixed, choose which tools to show and how much each does. Graphical interfaces come last
+  because they keep every duty and lose atomic enforcement.
+Leaves out:
+  - Containing faulty or untrusted tool implementations
+  - Recovering pending operations after a runtime crash
+  - Coordinating compensation across a sequence of actions
+-->
+
 ::: {layout-narrow}
 ::: {.column-margin}
 
@@ -68,6 +91,15 @@ A tool call is the first point at which a model's output can change something ou
 
 ## The Tool Boundary {#sec-vol3-tool-calling-boundary}
 
+<!-- # SECTION CONTRACT
+Job:
+  Show why a well-formed proposal leaves both permission to act and the outcome of an attempt
+  open.
+Teaches: none
+Reader can:
+  Identify which outcomes remain possible when an authorized call times out without a reply.
+-->
+
 An agent asked to restart a container on a staging server, the kind of infrastructure change the remediation agent (@sec-vol3-intro-lighthouses) makes, emits a short tool call. The host runtime checks the call against the tool's schema, confirms that this session may restart that container, and sends `POST /containers/srv-stage-04/restart`. Two seconds later the socket times out. The request may be lost, delayed, still executing, or completed without a delivered reply. A retry could restart healthy workers, and the first attempt can still take effect after the timeout.
 
 ::: {.column-margin}
@@ -87,6 +119,18 @@ The runtime's tool boundary is the path between a proposed call and the environm
 :::
 
 ## Tool Subsystem Architecture {#sec-vol3-tool-calling-unix-analogy}
+
+<!-- # SECTION CONTRACT
+Job:
+  Trace the checks that govern every route from a proposal to its result, including calls that
+  arrive together.
+Teaches:
+  - Complete mediation
+  - Batched call noninterference
+Reader can:
+  Find the route by which a call or its result could reach a resource without passing the
+  runtime's checks.
+-->
 
 When the socket times out on `restart_container`, a runtime that drops the failed call from history or reports it as a clean failure invites the next model turn to issue a duplicate restart. @Lst-vol3-tool-call-turn shows the staging restart as one turn of the loop, in a provider-neutral form. The runtime reports what it knows about this attempt, and the next model call receives that result together with the earlier request and proposal.
 
@@ -194,6 +238,17 @@ Protection requires every access to pass through the enforced checks. The shell 
 :::
 
 ## Tool Interface Schemas {#sec-vol3-tool-calling-schemas}
+
+<!-- # SECTION CONTRACT
+Job:
+  Separate what the host can check before dispatch from what the endpoint must verify as it
+  acts.
+Teaches:
+  - Action-time preconditions
+Reader can:
+  Find the gap between checking a target and changing it through which another writer could
+  invalidate the check.
+-->
 
 When the repair agent finishes inspecting revision `r17` of `src/pool.py` and proposes a patch to produce `r18`, the host runtime must resolve four questions before modifying the workspace: which tool operation the model selected, what its arguments mean, whether the current task has the authority to apply the change, and whether `src/pool.py` still matches the revision `r17` on which the model based its proposal. A well-formed JSON payload satisfies syntax, but syntax alone cannot answer these operational questions.
 
@@ -317,6 +372,18 @@ When the endpoint checks the version and writes atomically, no other writer can 
 
 ## Interoperable Tool Discovery {#sec-vol3-tool-calling-mcp}
 
+<!-- # SECTION CONTRACT
+Job:
+  Show how to admit tools from independent services without letting their descriptions or
+  credentials expand the task's authority.
+Teaches:
+  - Discovery is not authority
+  - Confused deputy
+Reader can:
+  Decide how to admit a listed tool so that a second server offering the same name cannot
+  receive its calls.
+-->
+
 A tool implementation such as `conditional_replace_file` can live in several environments: an in-process adapter compiled into the application, a standalone background daemon, or a remote microservice managed by another team. Before the model can propose a valid call, the host runtime must determine which operations that endpoint exposes and how to encode their arguments. Under the grant rule, however, learning that an operation exists during this discovery phase\index{Tool discovery!execution authority} confers no authority to execute it. Discovery defines interface syntax, whereas authorization governs execution rights.
 
 ### The Model Context Protocol {#sec-vol3-tool-calling-mcp-protocol}
@@ -438,6 +505,19 @@ The runtime becomes a confused deputy when it lends its broad authority to an at
 :::
 
 ## Retrying Uncertain Actions {#sec-vol3-tool-calling-idempotency}
+
+<!-- # SECTION CONTRACT
+Job:
+  Decide when the runtime may repeat an action whose effect remains uncertain.
+Teaches:
+  - Settlement before retry
+  - Operation identity
+  - Reconciliation probe
+  - Repeat-behavior classes
+Reader can:
+  Choose whether to retry, seek further evidence, or escalate an unanswered call given its
+  repeat behavior, endpoint guarantees, and side-effect class.
+-->
 
 When the staging restart `POST /containers/srv-stage-04/restart` times out after passing authorization, the client cannot tell whether the request was dropped in transit, delayed in a network queue, still running inside the daemon, halted after partially reconfiguring the service, or completed with only its acknowledgment lost. A client-side timeout[^fn-rpc-call-semantics] records only that the caller stopped waiting for a response\index{Timeout!remote execution uncertainty}; it does not establish whether the endpoint executed the operation [@birrell1984rpc]. Deciding what to do next requires two orthogonal pieces of knowledge, the operation's repeat behavior and evidence about the earlier attempt, and prompting the model to retry supplies neither. Settlement before retry (principle \ref{pri-vol3-exactly-once-settlement})\index{Principle!settlement before retry} permits repeating an uncertain mutation only after its repetition has been shown safe; otherwise the runtime records the mutation as unresolved.
 
@@ -700,6 +780,16 @@ The probe shows only the present state. The original request may still be delaye
 
 ## Tool Output Truncation {#sec-vol3-tool-calling-streaming}
 
+<!-- # SECTION CONTRACT
+Job:
+  Bound the resources spent collecting output and the space it occupies in context while keeping
+  omissions visible.
+Teaches:
+  - Bounded observation
+Reader can:
+  Judge whether a shortened result lets the model tell a missing error from no error.
+-->
+
 When the repair agent runs a test suite, the child process can exit with a definitive status code yet write a log far too large to fit within the next model request. Conversely, a remote network operation can time out with an uncertain execution state while its local connection layer still captures diagnostic output that explains the stall. The runtime must therefore keep two return-path decisions separate\index{Observation shaping!execution status and output selection}, recording what is known about the execution outcome and selecting which slice of output enters the prompt, rather than collapsing both into a single success or failure string.
 
 Tool execution telemetry encounters two distinct resource boundaries on its return path. **Capture**\index{Observation capture!definition} governs the physical resources (kernel memory, disk storage, CPU cycles, and wall-clock time) spent receiving output from an external process or service. Context staging governs the logical volume of tokens admitted into the model's prompt after filtering, normalization, and serialization. A brief shell command such as `grep -rn` or an unconstrained compiler build can emit hundreds of megabytes in seconds. Without rigorous capture limits, the runtime risks buffer overruns, pipe deadlocks, or host memory exhaustion long before prompt construction begins.
@@ -914,6 +1004,15 @@ Without the notice, the agent could mistake a missing error for no error. Knowin
 
 ## Terminal Output Normalization {#sec-vol3-tool-calling-observation-parsing}
 
+<!-- # SECTION CONTRACT
+Job:
+  Establish what cleaned terminal text and a process exit status can each prove.
+Teaches:
+  - Observation normalization and process status
+Reader can:
+  Diagnose how a run can exit cleanly while a required check never ran.
+-->
+
 When a command-line tool executes interactively, it redraws progress indicators with carriage returns and styles diagnostics with terminal escape sequences. Captured directly at the byte level, standard output does not represent the clean visual layout a human engineer sees on a terminal screen. Wherever possible, tool adapters should invoke command-line utilities in noninteractive or batch modes\index{Terminal output!noninteractive execution} (for example, `--batch` or `--no-color`), or ideally request structured machine-readable outputs such as JSON or JUnit XML. Structured reports provide discrete test identifiers, execution timings, and explicit assertions, eliminating the brittle heuristics required to parse colored progress logs. Even so, structured formatting is a transport convention; receiving a syntactically valid JSON payload does not guarantee that the tool performed all required checks or that its outputs can be trusted without schema validation and memory bounds.
 
 When terminal output is unavoidable, the adapter must enforce a declared normalization policy backed by a stateful virtual terminal emulator or bounded screen buffer\index{Terminal output!stateful emulation}. Removing ANSI color sequences (`\x1b[31m`) is straightforward, but naively stripping control bytes like carriage returns (`\r`) or cursor positioning sequences silently corrupts output semantics.[^fn-terminal-control-functions] Because a carriage return moves the cursor to the beginning of the line without advancing to the next, a terminal progress indicator updates by repeatedly overwriting existing text. Stripping `\r` without simulating terminal geometry causes overwritten states to concatenate. For the bytes `Running... \rFailed!`, the screen shows `Failed!` written over the start of the line (`Failed!...`), whereas naive stripping yields `Running... Failed!`, a line that never appeared. Over a long run the same error accumulates megabytes of repeated progress fragments. The adapter's parser must therefore maintain cursor coordinates across chunked streaming reads\index{Terminal output!streaming normalization} while bounding its internal buffer allocations. It must process the stream while draining it, before capture discards any bytes, because a cursor movement in the omitted middle can change how the retained tail displays. When an adapter supports only a subset of control sequences, it must explicitly mark unsupported or incomplete escape sequences rather than discarding them silently.
@@ -996,6 +1095,18 @@ False. A carriage return moves the cursor back so new text overwrites old text. 
 :::
 
 ## Asynchronous Tool Dispatch {#sec-vol3-tool-calling-async}
+
+<!-- # SECTION CONTRACT
+Job:
+  Show how the runtime stays responsible for work that continues while the model waits or moves
+  on.
+Teaches:
+  - Acknowledgment is not completion
+  - Job supervision and cancellation
+Reader can:
+  Choose the status to report for a background job when the last word from its executor does not
+  settle its current state.
+-->
 
 When an automated repair agent launches an extensive regression test suite, it rarely has any useful decision to make until the results arrive. An immediate reply from that tool invocation is only an acknowledgment of receipt; the job may still be waiting in the queue. During the intervening minutes or hours, the agent runtime must supervise background execution, enforce resource budgets, and maintain system safety without freezing its control plane or burning inference tokens on idle waiting.
 
@@ -1217,6 +1328,17 @@ The runtime should report its last evidence and admit that the present state is 
 :::
 
 ## Designing the Active Toolkit {#sec-vol3-tool-calling-toolkit-design}
+
+<!-- # SECTION CONTRACT
+Job:
+  Compare how the choice of visible tools and the work assigned to each affect the cost of
+  completing tasks.
+Teaches:
+  - Toolkit staging
+Reader can:
+  Choose between two toolkits for a workload by cost per accepted task, with each design's reach
+  stated.
+-->
 
 Across the `src/pool.py` repair, the agent has needed to inspect source files, apply candidate patches, run test suites, and read diagnostics, and how the runtime packages those capabilities into a toolkit can fail at either extreme. If each tool exposes too little functionality per invocation, the model must coordinate low-level state across dozens of turns. If the runtime instead exposes an unconstrained catalog, the context window fills with irrelevant tool schemas that consume input capacity and bloat prefill latency on every turn, and each extra descriptor is one more candidate the model must rule out. Whether those candidates lower selection accuracy for a given model and catalog is an empirical question that catalog evaluation (@sec-vol3-tool-calling-catalog-evaluation) measures rather than assumes. The goal of toolkit design is to expose operations so that the model can choose an appropriate next step without carrying unnecessary definitions or managing avoidable intermediate state.
 
@@ -1504,6 +1626,17 @@ Separate tools cost a model call each and make the model track the handle, curso
 :::
 
 ## Computer Use Through Graphical Interfaces {#sec-vol3-tool-calling-visual-actuation}
+
+<!-- # SECTION CONTRACT
+Job:
+  Show which duties of a structured call survive and which guarantee is lost when the runtime
+  acts through a display.
+Teaches:
+  - Computer-use tool calls
+Reader can:
+  Decide whether to dispatch a proposed screen action when the display may have changed since
+  the capture it was based on.
+-->
 
 Consider the staging-container restart scenario when an administrative web dashboard provides no programmatic API. A **computer-use tool**\index{Computer-use tool!definition} bridges this interface gap by rendering visual screenshots to the model and translating model-generated targets into synthetic mouse clicks, keystrokes, or scrolling gestures, the low-level input space pioneered in early web-agent research [@shi2017world]. Operating on raw pixels does not relax system invariants. While the model proposes an interaction based on an observed frame, the execution runtime retains responsibility for validating arguments, enforcing authorization, dispatching OS events, and interpreting observations. A coordinate within display boundaries merely confirms that an event can reach the window manager, offering no assurance about the state mutation that the event will trigger.
 

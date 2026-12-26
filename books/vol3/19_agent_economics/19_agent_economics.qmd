@@ -10,6 +10,30 @@ notation-local: [\AcceleratedEpisodeTime, \AcceleratorGain, \AcceptedOutcomePayo
 What does an accepted task cost?
 :::
 
+<!-- # CHAPTER CONTRACT
+Answer:
+  Each accepted task bears its share of everything spent on the tasks started under the same
+  acceptance rules, including work that failed or was canceled.
+Assumes:
+  The reader can divide expected attempt cost by acceptance probability, compare policies on
+  matched tasks, trace a critical path, and explain how the runtime reserves and settles a
+  charge.
+Argument:
+  A token discount can raise what accepted work costs, so the argument first fixes what counts
+  as accepted and whose bills count. That account prices two purchases a task makes, carrying
+  context and buying more attempts. Those purchases take time as well as money, so the next step
+  bounds what faster execution can save. With cost and time priced, we can choose which model
+  tries a task first. Those choices set the load shared services must carry, and a sized fleet
+  still needs limits on what each task spends. A limit says what a design may spend, not whether
+  it earns it, so whole designs are compared next, and the last step shows the deciding expense
+  differs by workload.
+Leaves out:
+  - How to train a model to route tasks
+  - How to implement speculative decoding
+  - How to derive waiting times for a shared worker pool
+  - How to set the price customers pay for an agent service
+-->
+
 ::: {layout-narrow}
 ::: {.column-margin}
 
@@ -67,6 +91,15 @@ A model whose tokens cost a tenth as much looks like a large saving on the provi
 :::
 
 ## The Bill Behind an Accepted Repair {#sec-vol3-agent-economics-overview}
+
+<!-- # SECTION CONTRACT
+Job:
+  Show why a lower token price can raise the cost of delivering accepted work.
+Teaches: none
+Reader can:
+  Predict how the share of an attempt's bill that a token discount cannot reach changes as token
+  prices keep falling.
+-->
 
 A team running the repair agent (@sec-vol3-intro-lighthouses) is offered a model whose input tokens cost a tenth as much. On the provider's invoice the switch looks like a large saving. In the team's own accounts it can raise the price of every repair that ships. The cheaper model may need more turns to reach a passing patch, and each turn holds a sandbox open and invokes tools. More tickets may fail assessment, and each failure still paid for its model calls, its environment, its checks, and the engineer who triages it. The token discount is real, but it applies to only part of the account.
 
@@ -257,6 +290,17 @@ What is missing is an account that joins spending to accepted outcomes. @Sec-vol
 Cohort accounting comes first (@sec-vol3-agent-economics-accounting), keeping failed, canceled, and still-pending work inside the bill. Context-reuse and retry pricing then measures what the runtime pays to carry context across calls and buy extra attempts (@sec-vol3-agent-economics-caching). Critical-path analysis locates where faster execution actually shortens a task (@sec-vol3-agent-economics-criticalpath), and model cascades and routing decide which tier should attempt the work at all (@sec-vol3-agent-economics-cascades). Fleet capacity planning sizes the services concurrent trajectories hold and wait on (@sec-vol3-agent-economics-capacity), while conserved budget accounts keep spending limits intact across delegated children and late bills (@sec-vol3-agent-economics-governance). Whole-architecture pricing then compares candidate designs under one contract (@sec-vol3-agent-economics-selection), and an archetype comparison across all four lighthouse workloads shows that each is limited by a different term of the same account (@sec-vol3-agent-economics-synthesis).
 
 ## Cost per Accepted Task {#sec-vol3-agent-economics-accounting}
+
+<!-- # SECTION CONTRACT
+Job:
+  Define one measure of cost that charges all started work to the distinct tasks that pass
+  assessment.
+Teaches:
+  - Cohort cost per accepted task
+Reader can:
+  Compute cost per accepted task for a cohort whose records include failed, canceled, retried,
+  and still pending tasks.
+-->
 
 Before the team can say which model repairs tickets more cheaply, it must fix what a repair is. A configuration scored against visible tests cannot be compared with one scored against a sealed suite, however carefully the invoices are tallied, because the two denominators count different things. Acceptance is defined only under an explicitly declared contract, checker, and execution environment. Isolating the effect of one policy choice (model selection, prompt construction, or tool scaffolding) therefore takes a matched comparison that holds the task contract, evaluation harness, and resource ceilings fixed while only the policy varies. The cost accounting also needs an explicit task cohort, the declared set of initiated tasks whose charges and outcomes it covers, and a cutoff timestamp. Together they decide which initiated tasks are under review, which outcomes count as accepted before the cutoff, and which operations, assessments, or invoices are still pending.
 
@@ -466,6 +510,70 @@ Now expand both accounting boundaries to include `{python} TokenPriceFallacy.c_h
 
 Adding engineer triage in napkin math \ref{nbk-18-the-token-price-fallacy-in-automated} changed both cohort ratios without changing either model or its accepted repairs. Because a single cost-per-accepted-task number can shift when the accounting boundary, cohort size, or cutoff state changes\index{Cost per accepted task!accounting boundary}, reading or comparing reported figures requires checking the scope and evidence behind the ratio.
 
+```{python}
+#| echo: false
+#| label: calc-vol3-agent-economics-cutoff-snapshot
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ PROVISIONAL COST PER ACCEPTED REPAIR
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-vol3-agent-economics-cohort-ratio, after the repair comparison.
+# │ Goal:    Price all settled work at an intermediate cutoff.
+# │ Show:    Attempt counts, settled charges, distinct accepts, and reserves.
+# │ How:     Apply the frontier rates from TokenPriceFallacy to a second run
+# │          that permits retries and includes partially completed attempts.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.core.units import USD
+from mlsysim.fmt import check, fmt_int, fmt_text, fmt_usd, fmt_word
+
+class CutoffCohortSnapshot:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    tickets = TokenPriceFallacy.tickets
+    frontier = TokenPriceFallacy.comparison.baseline
+    full_cost = TokenPriceFallacy.a_attempt * USD
+    model_cost = TokenPriceFallacy.a_model * USD
+    cutoff = "14:00 UTC"  # scenario assumption: cutoff timestamp
+    single = 56  # scenario assumption: tickets accepted on the first attempt
+    retried = 4  # scenario assumption: tickets accepted on retry
+    attempts = 2  # scenario assumption: full attempts per retried ticket
+    failed = 20  # scenario assumption: tickets rejected after one attempt
+    canceled = 8  # scenario assumption: tickets canceled before assessment
+    pending = 12  # scenario assumption: tickets awaiting completion
+    turns = 2  # scenario assumption: settled turns per canceled or pending ticket
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    full_attempts = single + attempts * retried + failed
+    partial_cost = turns * (model_cost / frontier.turns + frontier.environment_per_turn)
+    settled = full_attempts * full_cost + (canceled + pending) * partial_cost
+    reserve = pending * (full_cost - partial_cost)
+    accepted = single + retried
+    provisional = settled / accepted
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(accepted + failed + canceled + pending == tickets, "Every ticket has one status")
+    check(attempts == turns == 2 < frontier.turns and full_attempts == 84, "Two turns on partial attempts and 84 full attempts")
+    check(accepted == 60 and retried == 4, "Count each retried ticket once")
+    check(abs(partial_cost.to(USD).magnitude - 0.18) < 1e-12, "Partial charge per ticket")
+    check(abs(settled.to(USD).magnitude - 38.04) < 1e-12, "Settled cohort charges")
+    check(abs(reserve.to(USD).magnitude - 2.76) < 1e-12, "Outstanding reserve")
+    check(abs(provisional.to(USD).magnitude - 0.634) < 1e-12, "Provisional cost per accepted repair")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    cutoff_str = fmt_text(cutoff)
+    single_str = fmt_int(single)
+    retried_word_str = fmt_word(retried)
+    failed_word_str = fmt_word(failed)
+    canceled_word_str = fmt_word(canceled)
+    pending_word_str = fmt_word(pending)
+    full_attempts_str = fmt_int(full_attempts)
+    accepted_str = fmt_int(accepted)
+    partial_usd_str = fmt_usd(partial_cost, precision=3)
+    settled_usd_str = fmt_usd(settled, precision=2)
+    reserve_usd_str = fmt_usd(reserve, precision=2)
+    provisional_usd_str = fmt_usd(provisional, precision=3)
+```
+
+Suppose the frontier configuration runs the same `{python} TokenPriceFallacy.tickets_str` tickets again without engineer triage, this time allowing retries. By the cutoff at `{python} CutoffCohortSnapshot.cutoff_str`, the checker has accepted `{python} CutoffCohortSnapshot.single_str` tickets on the first attempt and `{python} CutoffCohortSnapshot.retried_word_str` on the second, while `{python} CutoffCohortSnapshot.failed_word_str` have failed after one attempt. The account charges both attempts on each retried ticket, bringing the count to `{python} CutoffCohortSnapshot.full_attempts_str` full attempts at `{python} TokenPriceFallacy.a_attempt_str` each. The harness canceled `{python} CutoffCohortSnapshot.canceled_word_str` tickets after two turns, and `{python} CutoffCohortSnapshot.pending_word_str` remain pending after two turns. Adding `{python} CutoffCohortSnapshot.partial_usd_str` for each of these partial attempts brings settled spending to `{python} CutoffCohortSnapshot.settled_usd_str`, which we divide by `{python} CutoffCohortSnapshot.accepted_str` distinct accepted tickets. At `{python} CutoffCohortSnapshot.cutoff_str`, the report records a provisional cost of `{python} CutoffCohortSnapshot.provisional_usd_str` per accepted repair and an outstanding liability of `{python} CutoffCohortSnapshot.reserve_usd_str` reserved to finish and assess the `{python} CutoffCohortSnapshot.pending_word_str` pending tickets.
+
 ::: {#psp-18-reading-cost-per-accepted .callout-perspective title="Reading a cost-per-accepted-task number"}
 
 The cost per accepted task is a cohort-level ratio of aggregate expenditures to accepted deliverables, evaluated at an explicit cutoff timestamp. Engineers must not confuse this ratio with the arithmetic mean of individual task expenses. In small cohorts, sample variability\index{Cost per accepted task!small-sample bias} also prevents the ratio from serving as an unbiased estimator of the theoretical planning ratio $\mathbb{E}[\AttemptCost]/\AcceptanceProbability$. To be actionable, any reported $\CostPerAcceptedTask$ figure must be accompanied by its full context: total cohort expenditure, accepted task count with statistical confidence bounds\index{Cost per accepted task!reporting requirements}, end-to-end latency distributions, pending execution statuses, and outstanding liabilities. Without that context, the number cannot support a valid comparison between competing policies.
@@ -508,6 +616,16 @@ Acceptance can fall by more than attempt cost does, so each accepted task carrie
 :::
 
 ## Context Reuse and Retry Budgets {#sec-vol3-agent-economics-caching}
+
+<!-- # SECTION CONTRACT
+Job:
+  Price what it costs to carry context from call to call and to buy extra attempts.
+Teaches:
+  - Prefix-cache pricing and compaction payback
+  - Retry-vs-upgrade pricing
+Reader can:
+  Decide whether compacting the context costs less than keeping it, given the calls that remain.
+-->
 
 Across the turns of a repair, the same prompt prefix recurs call after call. Context engineering arranges the request so that the stable part comes first\index{Context engineering!prefix stability}, and the serving system keeps the key-value (KV) attention state of that prefix so the next call need not recompute it. Reuse lowers cost, but it is not free, and it competes with two other purchases the runtime can make: compacting the context, which shortens the prompt but discards reusable state, and buying more attempts, which raises coverage but multiplies the bill. Each must be priced under the same acceptance contract before the runtime can tell which one lowers the cost per accepted task.
 
@@ -790,6 +908,17 @@ Divide each configuration's attempt cost by its acceptance probability and choos
 
 ## Critical-Path Latency {#sec-vol3-agent-economics-criticalpath}
 
+<!-- # SECTION CONTRACT
+Job:
+  Bound the time an acceleration can save before judging whether the saving justifies its price.
+Teaches:
+  - Critical-path acceleration ceiling
+  - Speculative decoding profitability
+Reader can:
+  Bound the whole-task speedup an acceleration can deliver from the share of the critical path
+  it shortens.
+-->
+
 Accelerating a model call rarely yields a proportional reduction in end-to-end task time. In realistic agent workflows, container provisioning, repository setup, test suite execution, tool I/O, and consensus validation often dominate total elapsed time. Evaluating an acceleration technique therefore requires an end-to-end view. It must measure how much wall-clock time the proposed change strips from the critical path to a declared endpoint, what compute and memory resources it consumes, and whether the accelerated execution preserves the required acceptance evidence. Tracing exposes where time actually goes, while economic accounting determines whether accelerating that specific span is worth the operational cost.
 
 ### Dependency graphs and elapsed time {#sec-vol3-agent-economics-dependency-graphs}
@@ -1056,6 +1185,17 @@ False. Drafting takes time too. If too few draft tokens are accepted to repay th
 :::
 
 ## Model Cascades and Routing {#sec-vol3-agent-economics-cascades}
+
+<!-- # SECTION CONTRACT
+Job:
+  Compare direct dispatch with escalation by pricing every attempt, every check, and every
+  mistaken acceptance.
+Teaches:
+  - Cascade and routing pricing
+Reader can:
+  Decide whether early exits repay the cost of escalation and mistaken acceptance, using each
+  tier's results on the tasks it receives.
+-->
 
 Critical-path analysis shows where faster execution shortens a task, while routing decides which model configuration should attempt the work in the first place. Sending every ticket to a frontier model overpays on routine code transformations that a small, specialized model can complete at negligible cost, whereas sending every ticket to the small model fails on complex, ambiguous system bugs and multiplies retry and triage costs. A **model cascade**\index{Model cascade!definition}[^fn-cascade-viola-jones] evaluates a task through a sequence of configurations, beginning with an inexpensive tier and escalating only when necessary; FrugalGPT formalized this architecture for language model APIs [@chen2023frugalgpt]. The economic value of a cascade depends directly on three operational quantities: the fraction of requests resolved by cheaper tiers, the overhead of their failed attempts, and the difficulty distribution of tasks that escalate.
 
@@ -1361,6 +1501,81 @@ $$
 
 The harm term complements the cost per accepted task rather than redefining it, with its probability evaluated over initiated tasks. If an engineering team measures a false-accept fraction solely among accepted results\index{False-accept share!conversion to task risk}, it must multiply that fraction by the overall acceptance probability to recover $\Pr(\FalseAcceptEvent)$. Similarly, the false acceptance rate of @sec-vol3-test-time-compute-check-precision, evaluated exclusively among invalid candidates\index{False acceptance rate!conditioning denominator}, relies on a different conditioning denominator. Catastrophic or irreparable consequences must remain constrained by strict operational authority and safety limits, regardless of their expected monetary value.
 
+```{python}
+#| echo: false
+#| label: calc-vol3-agent-economics-cascade-harm
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ EXPECTED REMEDIATION COST FOR A CASCADE AND DIRECT DISPATCH
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-vol3-agent-economics-gate-errors, after the harm equation.
+# │ Goal:    Test whether early exits still save money after remediation.
+# │ Show:    Exit shares, false-accept probabilities, and costs per initiated task.
+# │ How:     Weight assumed error fractions by the exit shares from CascadeCost.
+# │          Use the first-tier fraction and remediation price from its scenario.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.core.units import USD
+from mlsysim.fmt import check, fmt_percent, fmt_usd
+
+class CascadeHarmComparison:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    reaches = CascadeCost.reaches
+    conditional = CascadeCost.conditional
+    cascade_spend = CascadeCost.spend * USD
+    direct_spend = CascadeCost.direct_spend * USD
+    harm = CascadeCost.cascade.harm_per_false_accept
+    first = CascadeCost.cascade.false_accept_rate
+    second = 0.005  # scenario assumption: false fraction among second-tier accepts
+    third = 0.002  # scenario assumption: false fraction among third-tier accepts
+    direct = 0.001  # scenario assumption: false fraction among direct accepts
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    exits = tuple(r * q for r, q in zip(reaches, conditional))
+    cascade_acc = sum(exits)
+    direct_acc = CascadeCost.direct_accepted / CascadeCost.tasks
+    cascade_risk = exits[0] * first + exits[1] * second + exits[2] * third
+    direct_risk = direct_acc * direct
+    cascade_harm = cascade_risk * harm
+    direct_harm = direct_risk * harm
+    cascade_total = cascade_spend / CascadeCost.tasks + cascade_harm
+    direct_exec = direct_spend / CascadeCost.tasks
+    direct_total = direct_exec + direct_harm
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(abs(cascade_acc - CascadeCost.accepted / CascadeCost.tasks) < 1e-12, "All accepted exits counted")
+    check(abs(cascade_risk - 0.007028) < 1e-12 and abs(direct_risk - 0.00097) < 1e-12, "Risk per initiated task")
+    check(
+        abs(cascade_harm.to(USD).magnitude - 0.07028) < 1e-12 and abs(direct_harm.to(USD).magnitude - 0.00970) < 1e-12,
+        "Expected remediation per task",
+    )
+    check(
+        abs(cascade_total.to(USD).magnitude - 0.08020) < 1e-12 and abs(direct_total.to(USD).magnitude - 0.07070) < 1e-12,
+        "Total cost per initiated task",
+    )
+    check(cascade_spend < direct_spend and cascade_total > direct_total, "Remediation reverses the ranking")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    first_pct_str = fmt_percent(first, precision=1, style="prose")
+    second_pct_str = fmt_percent(second, precision=1, style="prose")
+    third_pct_str = fmt_percent(third, precision=1, style="prose")
+    direct_pct_str = fmt_percent(direct, precision=1, style="prose")
+    harm_usd_str = fmt_usd(harm, precision=0)
+    first_exit_pct_str = fmt_percent(exits[0], precision=0, style="prose")
+    second_exit_pct_str = fmt_percent(exits[1], precision=0, style="prose")
+    third_exit_pct_str = fmt_percent(exits[2], precision=1, style="prose")
+    direct_acc_pct_str = fmt_percent(direct_acc, precision=0, style="prose")
+    cascade_risk_pct_str = fmt_percent(cascade_risk, precision=4, style="prose")
+    direct_risk_pct_str = fmt_percent(direct_risk, precision=3, style="prose")
+    cascade_harm_usd_str = fmt_usd(cascade_harm, precision=5)
+    direct_harm_usd_str = fmt_usd(direct_harm, precision=5)
+    direct_exec_usd_str = fmt_usd(direct_exec, precision=5)
+    cascade_total_usd_str = fmt_usd(cascade_total, precision=5)
+    direct_total_usd_str = fmt_usd(direct_total, precision=5)
+```
+
+At each tier, multiply the probability of reaching it by its conditional acceptance probability and then by the fraction of its accepted results that are false accepts. Summing these products gives the probability of a false accept per initiated task. Suppose the code-editing cascade in napkin math \ref{nbk-18-cost-and-latency-trade-offs-in} has false-accept fractions of `{python} CascadeHarmComparison.first_pct_str`, `{python} CascadeHarmComparison.second_pct_str`, and `{python} CascadeHarmComparison.third_pct_str` among the accepted results at successive tiers. Weighting those fractions by the shares of all tasks that exit accepted at each tier (`{python} CascadeHarmComparison.first_exit_pct_str`, `{python} CascadeHarmComparison.second_exit_pct_str`, and `{python} CascadeHarmComparison.third_exit_pct_str`) gives a false-accept probability of `{python} CascadeHarmComparison.cascade_risk_pct_str`. Suppose direct frontier dispatch falsely accepts `{python} CascadeHarmComparison.direct_pct_str` of its accepted results, giving a probability of `{python} CascadeHarmComparison.direct_risk_pct_str` at its `{python} CascadeHarmComparison.direct_acc_pct_str` acceptance rate. If each false accept costs `{python} CascadeHarmComparison.harm_usd_str` to remedy, the cascade adds `{python} CascadeHarmComparison.cascade_harm_usd_str` to its execution cost of `{python} CascadeCost.per_initiated_usd_str` per initiated task, while direct dispatch adds `{python} CascadeHarmComparison.direct_harm_usd_str` to `{python} CascadeHarmComparison.direct_exec_usd_str`.
+
+The early exits repay the cost of escalation alone, but mistaken acceptance raises the cascade's expected cost to `{python} CascadeHarmComparison.cascade_total_usd_str` per initiated task, above the `{python} CascadeHarmComparison.direct_total_usd_str` for direct dispatch.
+
 When the gate instead rejects a candidate and escalates across tiers, the runtime should pass bounded diagnostic evidence and the identity of the failed candidate, treated as untrusted input, rather than forwarding the full conversational transcript. Forwarding full failure transcripts inflates prompt token spend at the expensive tier and risks biasing the stronger model to repeat earlier mistakes. The orchestration layer must also distinguish pending or unavailable assessments from definitive rejections, ensuring that transient infrastructure faults do not trigger unnecessary tier escalation.
 
 A learned router can estimate the acceptance probability and cost of each eligible remaining policy from offline evaluation data. In a narrower two-tier form, a router trained on preference comparisons predicts the probability that a stronger model will outperform a weaker model on a given query [@ong2024routellm]. However, training records reflect only the configurations that were actually executed; logs collected under a selective routing policy omit counterfactual outcomes for untried alternatives.[^fn-counterfactual-router-logs] To keep a later comparison possible, the router records for each task the context it saw, the route it chose, and the probability with which it chose that route, and it gives every eligible route some chance of selection. Weighting each logged outcome by the ratio of the candidate router's probability of that route to the logged probability estimates the candidate's acceptance rate and cost, but the estimate is noisy for rarely chosen routes and biased when the logged probabilities fail to account for a factor that influenced both route and outcome. Whatever the estimates come from, the router applies one decision rule\index{Direct router!expected value criterion}. For a simple monetary objective with acceptance probabilities $\BaselinePolicyAcceptanceProbability,\CandidatePolicyAcceptanceProbability$, expected additional costs $\BaselinePolicyCost,\CandidatePolicyCost$, and outcome value $\AcceptedOutcomePayoff$ (with rejected outcomes valued at zero), policy $\CandidateRoutingPolicy$ is economically preferable whenever
@@ -1401,6 +1616,19 @@ The final tier sees only tasks that earlier tiers failed, and these tend to be h
 :::
 
 ## Capacity Planning for Trajectories {#sec-vol3-agent-economics-capacity}
+
+<!-- # SECTION CONTRACT
+Job:
+  Size shared services for a target rate of accepted work and price waiting against idle
+  capacity.
+Teaches:
+  - Trajectory goodput
+  - Queueing cost of utilization
+  - Dedicated capacity break-even
+Reader can:
+  Predict how a drop in acceptance changes the load on shared resources when the target rate of
+  accepted work is fixed.
+-->
 
 ```{python}
 #| echo: false
@@ -1872,6 +2100,18 @@ It rises. Each token served on dedicated capacity now saves less, so more tokens
 
 ## Spending Governance {#sec-vol3-agent-economics-governance}
 
+<!-- # SECTION CONTRACT
+Job:
+  Show how to enforce limits on total spending and its pace across concurrent work and late
+  bills.
+Teaches:
+  - Budget conservation
+  - Windowed spending admission limit
+Reader can:
+  Decide whether a new operation may start, given the free balance, unsettled bills, and what
+  the spending window already holds.
+-->
+
 When a coordinator admits concurrent sub-agents or child tasks, simple balance checks collapse under race conditions\index{Budget reservation!concurrent admission races}. If two children inspect the remaining free balance simultaneously before either records a reservation, both admission checks succeed, yet their combined liability immediately breaches the authorized task budget. Task cancellation introduces a second concurrency bug: returning a stopped child's allocation to the free pool while its remote service call remains billable allows another worker to spend funds that are already committed to third-party infrastructure. The harness already solved this for one trajectory. Its bounded-liability admission reserves an operation's maximum charge before dispatch and releases it only at settlement (@sec-vol3-agent-harness-reservation-settlement). Trajectory-level encapsulation (principle \ref{pri-vol3-trajectory-encapsulation}) requires the same invariant to hold when the allowance is split across children, and to stay conserved across concurrent dispatch, node crashes, and late settlement.
 
 ### Budget conservation across descendants {#sec-vol3-agent-economics-budget-conservation}
@@ -2036,6 +2276,8 @@ $$\sum_{i:\,\TimeInstant-\SpendingWindowDuration<\TimeInstant_i\le \TimeInstant}
 
 where $\TimeInstant_i$ is the admission timestamp and $\OperationChargeBound_i$ is the bounded charge of each billable operation.[^fn-window-token-bucket] Every prospective admission atomically validates both this sliding-window limit and the cumulative budget balance\index{Admission limit!sliding-window enforcement}. This window constraint applies across all child tasks within the coordinator's scope, rather than granting a fresh window allowance to every newly spawned worker. Delegating an allocation down the agent tree is an internal balance partition, not a newly admitted billable dispatch. Retaining $\OperationChargeBound_i$ in the window calculation until its admission timestamp ages out\index{Admission limit!reservation expiry} prevents a rapid sequence of fast-completing calls from triggering an unbounded burst. This policy guarantees a strict upper bound on committed work over the interval, regardless of when external providers finish processing requests or transmit final invoices.
 
+At local stop in @tbl-vol3-late-bill-balances, suppose the root proposes an operation whose charge bound equals its free balance. The bound fits even with the entire fuzzing allocation still reserved. If the charge bounds already admitted in the trailing window sum to the window limit, the new operation would exceed that limit, so the root must withhold dispatch.
+
 [^fn-window-token-bucket]: **Trailing Window vs. Token Bucket**: Standard network and API rate limiters often employ token buckets, which permit an initial burst equal to the bucket capacity followed by a steady refill rate; over a short interval $\FiniteChange \TimeInstant$, maximum consumption can reach capacity plus rate times $\FiniteChange \TimeInstant$. In contrast, the trailing-window sum strictly caps committed liabilities across every continuous window of duration $\SpendingWindowDuration$ at $\WindowSpendingLimit$, irrespective of burst shape, at the modest implementation cost of retaining timestamped admission records until they age out of the window.
 
 Rate-limiting policies must also protect capacity and budget for mandatory finalization routines. If an aggressive rate limiter blocks all outgoing traffic during a spending spike, it can starve the very cancellation and status queries required to terminate running tasks and settle outstanding reservations. Setting aside execution capacity, together with an allowance for billable finalization calls\index{Finalization reserve!rate-limit protection} within both the cumulative budget and the spending window that ordinary work cannot draw on, prevents this deadlock\index{Deadlock!finalization starvation}. Completing a diagnostic probe or clearing an operational alarm must also never prematurely release funds held for unrelated active reservations.
@@ -2074,6 +2316,19 @@ Bills can arrive late, so expensive calls may already be running when the alarm 
 :::
 
 ## Cost Comparison of Agent Architectures {#sec-vol3-agent-economics-selection}
+
+<!-- # SECTION CONTRACT
+Job:
+  Compare candidate designs by what each costs per resolved task once people handle what
+  automation rejects.
+Teaches:
+  - Architecture pricing with human fallback
+  - Bounded-loop turn-cap pricing
+  - Adaptation payback
+Reader can:
+  Rank candidate designs by cost per resolved task after charging each for the human work its
+  rejected tasks cause.
+-->
 
 When choosing among deterministic code, a fixed model-assisted workflow, a bounded loop, and multi-agent delegation, teams often frame the choice as an ideological debate between programmatic control and model autonomy. Under a declared acceptance contract, it is instead an empirical pricing problem. The engineering objective comes first, because minimizing expected financial cost subject to a completion requirement\index{Agentic system!architecture selection objectives} selects a different architecture than minimizing tail latency or deadline misses under a spending ceiling.
 
@@ -2422,6 +2677,17 @@ False. That number depends only on the investment and the saving per task. Highe
 :::
 
 ## Cost per Accepted Task by Archetype {#sec-vol3-agent-economics-synthesis}
+
+<!-- # SECTION CONTRACT
+Job:
+  Show how each workload's mix of expenses decides whether a price cut or higher acceptance
+  saves more.
+Teaches:
+  - Cost sensitivity by workload archetype
+Reader can:
+  Decide whether a token price cut or an acceptance gain saves more per accepted task, given the
+  model's share of attempt cost.
+-->
 
 ```{python}
 #| echo: false

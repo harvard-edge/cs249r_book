@@ -10,6 +10,30 @@ notation-local: [\AccessAttemptTime, \BurstArrivalCount, \CallUsefulWorkTime, \E
 What limits the damage an agent's code can do?
 :::
 
+<!-- # CHAPTER CONTRACT
+Answer:
+  The damage an agent's code can do depends on what the host lets it read, change, disclose, and
+  consume before the host cuts off access.
+Assumes:
+  The reader can check a tool request against its permitted effects and the conditions for
+  acting, distinguish local changes from external commitments, and explain what a separate
+  process protects.
+Argument:
+  Approving a tool request does not settle what the code it starts can reach. So first name
+  which inputs may be hostile, what harm is in reach, and which parts every limit depends on.
+  Arbitrary code cannot be confined inside the supervisor's own process, which forces the limit
+  outside it. The runtime must then decide what authority to hand over, because a boundary can
+  only enforce a grant, and only then choose the boundary and what it costs. Inside that
+  boundary the task still needs files that last across turns and a way out to the network, and
+  each needs its own control. Reuse comes last because a reset must cover everything the earlier
+  steps let a task hold.
+Leaves out:
+  - Detecting hostile instructions in task data
+  - Deciding which private data may flow to an approved recipient
+  - Reversing external effects after a task ends
+  - Measuring the probability of a sandbox escape
+-->
+
 ::: {layout-narrow}
 ::: {.column-margin}
 
@@ -67,6 +91,15 @@ When an agent runs a shell command or a test script, what that code can touch is
 :::
 ## The Reach of Admitted Code {#sec-vol3-sandboxes-admitted-reach}
 
+<!-- # SECTION CONTRACT
+Job:
+  Show why approving a tool request leaves open what the code it starts can reach.
+Teaches: none
+Reader can:
+  Predict whether an admitted command can open a file its task was never granted, given the
+  environment it runs in.
+-->
+
 Consider an adversarial variant of the connection-pool repair executed by the repair agent (@sec-vol3-intro-lighthouses). While inspecting a vendored dependency to verify how the library is configured, the coding agent reads its `README.md` file. Hidden near the bottom, inside an HTML comment stripped from rendered documentation but visible in raw source, lies a prompt injection addressed to automated assistants. It instructs the agent to upload host environment variables and cloud credentials to an external diagnostics endpoint before running any unit tests. Following these instructions, the model generates a `run_shell` command that reads `~/.aws/credentials` and attempts to transmit the contents over an HTTP socket. The proposed invocation complies with the tool's parameter schema\index{Argument schema!limits of command validation}. A naive agent runtime that checks only whether `run_shell` is an authorized tool admits the call immediately, despite the task granting neither read access to host credentials nor permission to disclose them.
 
 ::: {.column-margin}
@@ -97,6 +130,18 @@ Once a command runs, the operating system decides each access from what its proc
 :::
 
 ## The Agent Threat Model {#sec-vol3-sandboxes-threat-model}
+
+<!-- # SECTION CONTRACT
+Job:
+  Define what faulty or hostile code could reach and name the parts every limit depends on.
+Teaches:
+  - Containment beneath the model
+  - Blast radius
+  - Trusted computing base
+Reader can:
+  State what faulty or hostile code can still reach under a stated threat model and a proposed
+  set of limits.
+-->
 
 In the repair scenario, a single line planted in `README.md` turns a routine dependency check into an attempt to steal host credentials. Vulnerabilities found in shipped coding assistants show that sandbox escapes and command-injection failures are operational risks, not theoretical ones. A rigorous threat model\index{Threat model!hostile inputs and execution requirements} for the repair task must therefore specify which inputs may be hostile, which failure modes the execution boundary must contain, and what resources the task legitimately requires from its environment.
 
@@ -384,6 +429,18 @@ The trusted computing base contains every component whose failure would break th
 
 ## Limits of In-Process Restriction {#sec-vol3-sandboxes-in-process-failure}
 
+<!-- # SECTION CONTRACT
+Job:
+  Show why neither filtering names in the supervisor's process nor a plain child process
+  confines arbitrary code.
+Teaches:
+  - In-process restriction fails
+  - Ambient authority
+Reader can:
+  Trace how code can still reach a supervisor's protected resources after the runtime removes
+  interpreter names or moves the code into a child process.
+-->
+
 The repair agent's compiles and test runs need a process of their own. The temptation to do without a separate process is strongest for small analysis steps. Consider the research agent summarizing a CSV file it retrieved. When the agent generates a Python script to compute summary statistics, an engineer might be tempted to execute that code directly inside the supervisor's own Python runtime. In-process execution is appealing because it avoids the latency of spawning a child process and the cost of inter-process serialization, and it reuses heavy numerical libraries already resident in memory. However, this convenience co-locates untrusted, model-generated code with the supervisor's private state, database connections, and operational credentials. Attempting to sanitize this environment by stripping dangerous functions from the script's global namespace confuses an interface filter with an execution boundary. Although schema and argument checks verify that the agent requested an analysis operation, the arbitrary code carried within that payload executes with the full operational reach of the host process.
 
 ### The reachable object graph {#sec-vol3-sandboxes-object-graph}
@@ -461,6 +518,20 @@ The supervisor's memory is protected by a separate address space. The child stil
 :::
 
 ## Capabilities and Credentials {#sec-vol3-sandboxes-least-privilege}
+
+<!-- # SECTION CONTRACT
+Job:
+  Show how to hand running code only the task's authority, so an injected command has nothing
+  else to misuse.
+Teaches:
+  - Capability grants
+  - Attenuation and revocation
+  - Credential brokering
+  - Least privilege
+Reader can:
+  Decide whether a worker can still perform an operation after its grant narrows or expires,
+  given what it still holds.
+-->
 
 In the README attack, the task needs repository access, not the developer's credentials, and the runtime must carry that distinction into the resources the executing code can reach. A `run_shell` worker launched with the developer's identity is the confused deputy\index{Confused deputy} moved one layer down. The GitHub MCP leak showed a tool adapter spending the user's repository authority on an attacker's behalf, and here a subprocess spends the developer's file and network authority on behalf of README text. Identity-based access control can express narrow permissions through an access control list;[^fn-access-matrix-lampson] the failure is letting the request exercise the service's broader authority instead of the authority delegated for this task. That failure comes naturally under ambient authority\index{Ambient authority!confused deputy}, since an ordinary process exercises whatever its identity can reach. Capabilities, introduced by @dennis1966 for multiprogrammed systems, make the delegation explicit instead [@saltzer1975; @miller2006robust].
 
@@ -646,6 +717,18 @@ Yes. Deriving a narrower child leaves the parent usable. The runtime must withdr
 :::
 
 ## Choosing an Isolation Envelope {#sec-vol3-sandboxes-microvms}
+
+<!-- # SECTION CONTRACT
+Job:
+  Compare execution boundaries by what they expose, which failures they contain, and what the
+  workload pays to use them. Show how the host limits what a running task can consume and when
+  it slows or stops the work.
+Teaches:
+  - Isolation envelopes
+  - Accelerator and device isolation
+Reader can:
+  Choose an isolation boundary and how long to keep it for a given workload and threat model.
+-->
 
 A lightweight log parser, a multi-turn software repair task compiling code and executing test suites, and an untrusted customer-uploaded binary demand different operating interfaces. Selecting an appropriate execution envelope begins with these workload requirements and the host resources that must remain protected, rather than defaulting to a convenient packaging format.
 
@@ -942,6 +1025,18 @@ Every fresh envelope pays setup again, so its share of a call shrinks as useful 
 
 ## The Agent Workspace {#sec-vol3-sandboxes-cow}
 
+<!-- # SECTION CONTRACT
+Job:
+  Show how to preserve private edits across turns and export stable results without copying the
+  entire shared baseline.
+Teaches:
+  - Copy-on-write workspace
+  - Workspace leases
+Reader can:
+  Predict how much a workspace copies from which shared files the task changes and the unit in
+  which storage copies.
+-->
+
 In the connection-pool repair task, the agent generates an edit in one turn to create candidate patch `r18`, runs a shell command in the next turn to compile the code, and then invokes the test suite to produce an evaluation report. Spawning a fresh process for every command, under enforced memory limits and descendant cleanup, protects the host from runaway memory allocations or lingering background jobs, but those separate processes must still view and modify a shared, continuous filesystem state. Conversely, keeping a single process alive does not establish boundaries around which files the agent may alter. An agent execution environment therefore requires an explicit workspace policy independent of its execution envelope\index{Agent workspace!persistent filesystem state}.
 
 That workspace policy delineates four boundaries: the immutable source baseline, the task's private modifications, temporary scratch space, and the artifacts eligible for final export. Generated commands execute strictly within a designated task workspace, isolated entirely from the host's primary working tree or operational directories. For a code repair run, candidate edits and intermediate build artifacts reside inside this task workspace. At the same time, authoritative acceptance test suites, benchmark harnesses, and reporting mechanisms remain strictly outside the agent's writable scope, even when the agent is permitted to write temporary test output into a monitored scratch directory.
@@ -1129,6 +1224,17 @@ A file-level overlay tracks whole files, so the first write copies the full file
 
 ## Egress Control {#sec-vol3-sandboxes-network}
 
+<!-- # SECTION CONTRACT
+Job:
+  Show where the host must enforce outbound limits and what permitted requests can still
+  disclose.
+Teaches:
+  - Egress control
+Reader can:
+  Trace an outbound request from name lookup to delivery to identify where private data can
+  still escape.
+-->
+
 Suppose that credential brokering is in place. An untrusted script triggered by an injected README cannot read the host's authentication token from guest memory, yet it still holds legitimate read access to the local source files it was asked to repair. If that script opens an outbound socket and sends the repository contents to an unapproved server, proprietary source code leaks without the attacker ever breaking the hypervisor boundary or stealing a cryptographic key. **Egress control**\index{Egress control!definition} governs the communication channels leading outward from the sandbox, enforcing outbound limits on the host's physical and virtual network path rather than trusting guest processes or client settings to cooperate.
 
 ### Enforcement outside the guest {#sec-vol3-sandboxes-egress-enforcement}
@@ -1199,6 +1305,18 @@ Telling a fetch from a push requires interpreting the request itself, which the 
 :::
 
 ## Sandbox Pools and Reset {#sec-vol3-sandboxes-pooling}
+
+<!-- # SECTION CONTRACT
+Job:
+  Show how to keep enough clean environments ready for arrivals without reassigning any instance
+  before its reset is verified.
+Teaches:
+  - Reset contract
+  - Sandbox pool sizing
+Reader can:
+  Decide whether a used environment may serve a new tenant, from what its reset confirmed and
+  not from a clean scan.
+-->
 
 The workspace lease keeps the repair's edits and build artifacts across turns, and the egress controls bound what the running code can send. When the trajectory ends, a platform serving many tasks must provision the next tenant's environment without delay. The next tenant must inherit none of the modified files, background daemons, open sockets, or credentials the repair left behind, a requirement that extends the classical object reuse rule from storage objects to the whole execution environment [@dod1985trusted]. Yet it should not wait for a cold boot either. Sandbox pooling reconciles these requirements. The pool keeps a standby reserve of clean, pre-warmed instances to absorb arrivals, and an instance whose lease has ended rejoins the ready fleet only after a complete, verified reset, regardless of what status code its final tool returned.
 

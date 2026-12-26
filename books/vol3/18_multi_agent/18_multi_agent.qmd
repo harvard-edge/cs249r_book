@@ -10,6 +10,30 @@ notation-local: [\AggregateSlotWork, \CreditWindowCapacity, \DagPath, \Delegatio
 When is a task worth splitting across agents?
 :::
 
+<!-- # CHAPTER CONTRACT
+Answer:
+  Split a task only when the split beats a capable single controller given the same resources,
+  on accepted work or on time, after every coordination cost is charged.
+Assumes:
+  The reader can run one agent under scoped permissions and spending limits, tell tool evidence
+  from model claims, and compare designs under matched budgets.
+Argument:
+  Even an improved policy still acts through one trajectory, and a wide task can outgrow that
+  trajectory's context or deadline. Splitting a task whose parts depend on each other shows what
+  separate workers must coordinate. An estimate of serial work and handoff cost comes next,
+  because a split that cannot pay needs no design. Then come which tasks may overlap and who
+  owns each worker, then what each handoff carries, because later checks need a record of what
+  each worker started from. Parallel results must be rechecked together against current shared
+  state, and results that fit can still share one mistake, so reviewer agreement is tested next.
+  Stopped work keeps running and spending, so work in flight is bounded next, then what
+  descendants may do and spend. Only then is a comparison with a single controller under equal
+  limits fair.
+Leaves out:
+  - Training agents to choose collaborators or divide work
+  - Implementing distributed agreement protocols
+  - Pricing human intervention across alternative system designs
+-->
+
 ::: {layout-narrow}
 ::: {.column-margin}
 
@@ -70,6 +94,15 @@ Splitting a task across several agents looks like the natural answer when the wo
 
 ## Splitting the Repair Agent's Work {#sec-vol3-multiagent-intro}
 
+<!-- # SECTION CONTRACT
+Job:
+  Show what the controls for one agent leave unmanaged between workers once a task is split.
+Teaches: none
+Reader can:
+  Tell whether a problem in a proposed split lies inside one worker, where existing controls
+  apply, or between workers, where none do.
+-->
+
 The repair agent (@sec-vol3-intro-lighthouses) has so far fixed a connection-pool race, a change confined to one module that a single controller holds comfortably in one context. Its next assignment is wider: migrate an authentication module across a repository, a change that reaches every caller of the module's interface and is exactly the kind of repair task that tempts a split. The task naturally splits into two coupled changes: revising an internal interface and updating its downstream callers. A single coordinator could retain the entire task, dispatching parallel searches and test runs to collect evidence before synthesizing a unified patch. Alternatively, it could partition the problem, assigning the interface update and caller modifications to separate workers. Each worker operates within a focused context window, editing candidate files and reacting to compiler diagnostics independently. This division introduces an immediate distributed consistency challenge: the caller modifications must remain compatible with the interface that ultimately lands, not merely the snapshot the caller worker read at dispatch.
 
 ::: {.column-margin}
@@ -85,6 +118,19 @@ Making delegation governable requires runtime controls, and deciding whether it 
 Following the authentication migration from the decision to split through final accounting shows how each control answers a hazard that the previous one exposes. A screen of serial work against coordination overhead first decides whether a partition can pay at all (@sec-vol3-multiagent-need). Dependency, communication, and supervision structures then fix what may run concurrently and who owns each child (@sec-vol3-multiagent-topologies), and typed envelopes and receipts fix what crosses each handoff (@sec-vol3-multiagent-contracts). Once workers run in parallel, guarded publication revalidates cross-module dependencies before any candidate patch merges (@sec-vol3-multiagent-concurrency), and a joint error model shows what agreement among reviewers can and cannot certify (@sec-vol3-multiagent-consensus). Cancellation and credit windows bound the work still in flight, including the duplicate attempts that hedging adds to shorten delays (@sec-vol3-multiagent-backpressure), and attenuated grants and atomic reservations narrow authority and partition spending at every hop (@sec-vol3-multiagent-authority). A matched comparison against the capable single controller then decides whether the whole design earns its tax (@sec-vol3-multiagent-evaluation).
 
 ## The Delegation Trade-Off {#sec-vol3-multiagent-need}
+
+<!-- # SECTION CONTRACT
+Job:
+  Show what delegation adds to a capable single controller and bound the coordination time a
+  split can afford.
+Teaches:
+  - Delegation adds boundaries
+  - Coordination overhead
+  - Amdahl's law
+Reader can:
+  Pick the worker count that finishes a fixed split soonest, given its serial share and the
+  delay each added worker brings.
+-->
 
 Handing the interface update and the caller update to dedicated workers differs from issuing concurrent model queries, and that difference defines the unit of delegation. A **delegated worker**\index{Delegated worker!definition} owns a bounded child trajectory with its own context window, model-and-tool loop, task contract, and independent lifecycle. Several candidate samples dispatched by one controller, such as the self-consistency votes\index{Self-consistency!sample voting} of test-time compute, are instead parallel calls inside one trajectory. They are an inexpensive ensemble, but their errors can correlate strongly because every sample shares the model, the prompt, and the input's difficulty, a dependence that @sec-vol3-multiagent-consensus quantifies. What distinguishes delegation is the explicit boundary between separately managed trajectories, whether the workers run on a single host or across a distributed cluster.
 
@@ -252,6 +298,20 @@ Each added worker saves less parallel time than the one before, but still adds c
 :::
 
 ## Coordination Topologies {#sec-vol3-multiagent-topologies}
+
+<!-- # SECTION CONTRACT
+Job:
+  Separate task dependencies, message routes, and supervision so the runtime can schedule work
+  and contain failures.
+Teaches:
+  - Three delegation structures
+  - Slot-pool critical-path bound
+  - Spawning as admission
+  - Supervision restart policies
+Reader can:
+  Tell whether a tie between two workers is about what must finish first, who talks to whom, or
+  who owns whom.
+-->
 
 In the authentication migration (`migration_task_01`), the interface worker and the caller worker can inspect the baseline snapshot (`repo_base_01`) in parallel, yet the caller's patch still depends on the interface definitions that its peer is actively modifying. Routing both workers through a single supervisor does not eliminate that underlying causal dependency. A runtime architecture that naively treats the supervisor's message-routing graph as the true dependency graph will prematurely accept and publish a caller patch built on stale interface assumptions.
 
@@ -543,6 +603,18 @@ Siblings started together can each fit the remaining budget yet jointly exceed i
 
 ## Typed Task Envelopes {#sec-vol3-multiagent-contracts}
 
+<!-- # SECTION CONTRACT
+Job:
+  Specify what a handoff fixes before work starts and what the runtime records after, so no
+  worker can widen either.
+Teaches:
+  - Typed envelopes and receipts
+  - Reference passing and selective reads
+Reader can:
+  Decide whether a task counts as complete when the worker claims success but the runtime's
+  evidence is missing.
+-->
+
 A message asking `worker_caller_01` to "update the callers" leaves key operational boundaries unspecified: the target interface version, the files permitted to change, the resource budget, and the acceptance criteria for completion. If the worker fills those gaps from its own interpretation of the prompt, that interpretation becomes the de facto contract. While a workflow dependency edge dictates when a child task may start, a typed action contract (principle \ref{pri-vol3-strict-action-abi}) must extend across the agent boundary to define what that child may read, modify, spend, and return, much as a typed remote procedure call\index{Remote procedure call!delegation contract} fixes argument types, return values, and failure semantics before execution begins [@birrell1984rpc].
 
 ::: {#dfn-typed-task-envelope .callout-definition title="Typed task envelope"}
@@ -735,6 +807,18 @@ Envelope fields point to authoritative records that the runtime resolves before 
 :::
 
 ## Optimistic Concurrency Control {#sec-vol3-multiagent-concurrency}
+
+<!-- # SECTION CONTRACT
+Job:
+  Show why changes that merge cleanly can still break each other and what must be rechecked
+  before publishing.
+Teaches:
+  - Clean merge is not a valid change
+  - Optimistic vs. leased concurrency
+Reader can:
+  Decide whether a finished change may still be published after another worker's change lands
+  first.
+-->
 
 In `migration_task_01`, both `worker_interface_01` and `worker_caller_01` branch from the same baseline commit, `repo_base_01`, to edit their respective files. When the interface worker finishes first, the integration service accepts its patch as `repo_head_02` on a private integration branch for the migration. Because the caller worker modifies a different file, a standard three-way textual merge succeeds cleanly\index{Git!semantic conflicts after textual merge} without merge conflicts. The caller's patch, however, still targets the obsolete interface. Modifying separate files prevented a textual collision, but it left the semantic dependency behind the caller's code unchecked. Horwitz, Prins, and Reps formalized this distinction between textual integration and preservation of program behavior [@horwitz1989integrating].
 
@@ -954,6 +1038,16 @@ The correct order is: (3) Revalidate dependencies against the current head, (4) 
 :::
 
 ## Correlated Ensemble Failures {#sec-vol3-multiagent-consensus}
+
+<!-- # SECTION CONTRACT
+Job:
+  Show why reviewers who find the same cases hard cannot vote away the mistakes they share.
+Teaches:
+  - Correlated reviewers
+Reader can:
+  Choose between adding more reviewers of the same kind and running a different check when their
+  errors go together.
+-->
 
 Adding a panel of five model reviewers to `migration_task_01` to check semantic correctness before publication exposes the same shared-assumption hazard. All five reviewers may endorse `worker_caller_01`'s patch because they share the mistaken assumption that the legacy interface remains available, accumulating approvals without ever verifying the underlying dependency. This is a **correlated failure**\index{Correlated failure!definition}, in which the reviewers fail on the same inputs. When agents share blind spots, how much their consensus reveals depends on their joint error distribution.
 
@@ -1219,6 +1313,19 @@ On those candidates, each reviewer is more likely to approve than reject, so a l
 :::
 
 ## Bounding In-Flight Work {#sec-vol3-multiagent-backpressure}
+
+<!-- # SECTION CONTRACT
+Job:
+  Bound the work still running after a stop or a slowdown and keep every started operation owned
+  until it settles.
+Teaches:
+  - Subtree cancellation
+  - Fan-out completion contracts
+  - Credit-window flow control
+Reader can:
+  Determine which operations still need an owner after a parent cancels its descendants while
+  requests and results are in transit.
+-->
 
 Suppose the supervisor cancels `migration_task_01` while `worker_interface_01` awaits an external test job and `worker_caller_01` finishes generating a candidate patch. Even if the caller's patch passes its local validation checks, the runtime must reject its publication once the cancellation has been committed where publication is admitted. Meanwhile, an external testing service may have already accepted the interface worker's test request, incurring resource and billing charges that remain unsettled long after the worker process halts. In single-agent execution, the harness can interrupt its local loop and request cancellation of an outstanding remote inference call. The provider must confirm whether generation has stopped. In a multi-agent system, that control boundary must span an entire hierarchy of distributed descendants.
 
@@ -1489,6 +1596,18 @@ The producer needs a credit to send a patch, and credits return only as patches 
 
 ## Capability Delegation {#sec-vol3-multiagent-authority}
 
+<!-- # SECTION CONTRACT
+Job:
+  Show how the runtime keeps permissions and spending within a parent's limits as descendants
+  act and grants change.
+Teaches:
+  - Attenuated delegation
+  - Lineage-bound revocation
+Reader can:
+  Decide what a child may do and spend when the worker that spawned it holds less authority than
+  the parent the request names.
+-->
+
 Suppose `worker_caller_01`, an agent authorized only to update selected caller functions, spawns a new child task to inspect upstream source code and designates the root orchestrator as that child's parent. If the runtime naively resolves authority from the client-supplied parent identifier\index{Confused deputy!forged delegation parent}, the inspection child inherits the root's global authority, including publication credentials intended exclusively for the release integration service. By resolving authority from a parent identifier the requester chose for itself, the delegation tree (the supervision tree's parent-child edges, along which grants now flow) manufactures a confused deputy (@sec-vol3-tool-calling-discovery-authority). Similarly, two sibling workers dispatched concurrently might both observe the parent's uncommitted budget before either issues an external call, overdrawing the task's shared financial or token allowance. Task cancellation exposes a matching temporal hazard: a descendant grant that was perfectly valid when minted must admit no further work once the runtime revokes an ancestor in its lineage.
 
 Scoped grants and credential brokering establish where authority resides within isolated execution environments. Multi-agent architectures extend this foundation through **attenuated delegation**\index{Attenuated delegation!definition}: every hop down the task hierarchy passes authority no broader than the delegator's existing authority. When each hop passes only the permissions its task requires, this model applies the principle of least privilege [@saltzer1975] with capabilities (@sec-vol3-sandboxes-least-privilege). The authority therefore travels in the reference a child holds rather than being looked up from the identity it claims, and confinement survives concurrent spending and ancestor state transitions. While a model may propose spawning a child task and suggest its scope, the runtime alone assigns the child's identity, issues its attenuated grant, commits its resource reservation, and binds its lifecycle.
@@ -1573,6 +1692,19 @@ Each grant records its ancestors' generations, so one advance makes every descen
 :::
 
 ## Benchmarking Against a Single Agent {#sec-vol3-multiagent-evaluation}
+
+<!-- # SECTION CONTRACT
+Job:
+  Compare a delegated design with a capable single controller under the same limits to decide
+  whether it earns its cost.
+Teaches:
+  - Matched single-controller baseline
+  - Delegation cost break-even
+  - Universal scalability law
+Reader can:
+  Decide from a matched trial whether delegation meets a stated objective, with every started
+  task and every charge counted.
+-->
 
 When benchmarking the authentication migration (`migration_task_01`), granting parallel tool execution to the multi-agent supervisor while artificially restricting the single controller to serial execution measures a baseline handicap rather than the true benefit of delegation. A rigorous evaluation compares the supervisor against a single controller that already dispatches parallel searches and tests, beginning with an objective declared in advance, such as minimizing cost per accepted task subject to a deadline, or maximizing completed tasks within a fixed operating budget. The coordination tax (principle \ref{pri-vol3-coordination-tax}) then appears in three measurements read together: accepted-task rate, elapsed wall-clock time, and cost per accepted task. While a Pareto improvement across all three dimensions is ideal, it is rarely achieved; delegating work across agents typically trades higher computational cost for lower latency. This trade-off is justified only when the engineering objective values latency reduction and the solution satisfies all quality and budget constraints.
 

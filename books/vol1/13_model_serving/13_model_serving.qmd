@@ -11,6 +11,28 @@ notation-local: [\BatchedRequestLatency, \BatchFormationDelay, \BatchingLatencyB
 How does a model answer requests on time?
 :::
 
+<!-- # CHAPTER CONTRACT
+Answer:
+  A model answers on time when the deadline is divided across the whole request path, batch
+  waits are capped, and spare capacity absorbs bursts.
+Assumes:
+  The reader can trace a forward pass, identify compute and memory bottlenecks, and use a
+  latency distribution to check whether a benchmark meets a service objective.
+Argument:
+  Start with the deadline to show why keeping the accelerator busy can make a service worse.
+  Decide when and where to compute predictions before tracing how a server turns arrivals into
+  work. Account for each delay along that path to determine how much waiting the service can
+  tolerate. Use that allowance to reserve spare capacity and decide how long to collect a batch.
+  Choose a runtime and precision for that workload, then trace stalls on a running node before
+  asking when new replicas become ready and how models share memory. Revisit scheduling and
+  memory for streamed replies so that capacity and cost estimates count only work the service
+  can finish on time.
+Leaves out:
+  - How to deploy a replacement model and roll it back
+  - How to detect changes in prediction quality after deployment
+  - How to coordinate inference across multiple machines
+-->
+
 ::: {layout-narrow}
 ::: {.column-margin}
 
@@ -101,6 +123,16 @@ Training and serving pursue opposing operating objectives. Training maximizes ag
 :::
 
 ## The Serving Inversion {#sec-model-serving-serving-paradigm-9634}
+
+<!-- # SECTION CONTRACT
+Job:
+  Show why unpredictable arrivals change what counts as efficient use of an accelerator.
+Teaches:
+  - Serving inverts training
+Reader can:
+  Explain why a service can complete more requests on time by leaving some accelerator capacity
+  idle.
+-->
 
 When a user uploads a photograph and waits for its label, or a chat interface sends a prompt and waits for the first word of the reply, the request arrives at a moment no scheduler chose and must return within a service-level objective (SLO) of tens to hundreds of milliseconds. **Online serving**\index{Serving!production deployment}\index{Model serving!paradigm shift} answers such live clients, whereas the benchmarks of @sec-benchmarking measured models under a load generator that decided when each request arrived. Where predictions can be computed in advance, no client waits, so the chapter first asks which work needs a live service at all.
 
@@ -207,6 +239,17 @@ At batch one, each input pays the full weight read and per-kernel launch overhea
 :::
 
 ## Serving Modes and Placement {#sec-model-serving-modes-placement-7c41}
+
+<!-- # SECTION CONTRACT
+Job:
+  Decide which work belongs on the request path and where it can run.
+Teaches:
+  - Static vs dynamic inference
+  - Serving architecture spectrum
+Reader can:
+  Choose when and where to compute a prediction given input availability, freshness
+  requirements, and device limits.
+-->
 
 Before a team designs an inference server or tunes a runtime, two placement decisions fix the operating regime: a temporal choice of whether predictions are computed ahead of time or on demand, and a spatial choice of where the model physically runs. Together they determine whether the model executes in large offline batches, behind a networked API under tail-latency SLOs, inside a mobile application process, or directly from microcontroller flash.
 
@@ -537,6 +580,17 @@ Static inference moves the model off the request path, so a query is a key-value
 :::
 
 ## Serving System Architecture {#sec-model-serving-serving-system-architecture-4879}
+
+<!-- # SECTION CONTRACT
+Job:
+  Show how a server absorbs irregular arrivals and decodes payloads without leaving the
+  accelerator waiting on clients.
+Teaches:
+  - Inference server architecture and serialization
+Reader can:
+  Decide whether a replica loses its time in connection handling or in payload decoding before
+  work reaches the accelerator.
+-->
 
 Inside each replica, user requests arrive in irregular bursts (milliseconds apart one moment and silent for seconds the next), whereas accelerator compute engines demand steady streams of uniform, dense batches to saturate memory bandwidth and arithmetic units. Reconciling these two incompatible rhythms at the system boundary requires a serving architecture that decouples network ingress from execution scheduling, absorbing arrival bursts and packing irregular inputs into dense batches without violating latency SLOs.
 
@@ -946,6 +1000,60 @@ Consider a request payload containing `{python} SerializationEfficiency.serial_f
 
 Which protocol to choose therefore depends on where the interface sits. REST over HTTP/1.1 remains practical for public-facing edge gateways where broad client compatibility and human-readable debugging take precedence over raw wire efficiency. Within cluster boundaries, gRPC over HTTP/2 with binary serialization can reduce overhead when high query volume or tensor serialization consumes a significant share of the host CPU budget; its streaming support also suits incremental token responses.
 
+```{python}
+#| echo: false
+#| label: connection-vs-decoding-calc
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ CONNECTION SETUP VERSUS PAYLOAD DECODING
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-model-serving-rest-vs-grpc-c7b7, connection setup and decoding.
+# │
+# │ Goal:    Compare setup and parsing costs on the host.
+# │ Show:    CPU time per request and per second with and without reuse.
+# │ How:     Divide TCP and TLS costs by requests per connection.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.core.units import microsecond, millisecond, second
+from mlsysim.fmt import check, fmt_count, fmt_time
+
+class ConnectionVsDecoding:
+    """Host CPU time for connection setup at the notebook's request rate."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    rate = SerializationEfficiency.requests_per_sec / second
+    json_parse = SerializationEfficiency.json_parse_us * microsecond
+    proto_parse = SerializationEfficiency.proto_parse_us * microsecond
+    tcp = 100 * microsecond  # scenario assumption: TCP setup per connection
+    tls = 400 * microsecond  # scenario assumption: TLS setup per connection
+    reuse = 1000  # scenario assumption: requests per persistent connection
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    setup = tcp + tls
+    tcp_shared = tcp / reuse
+    tls_shared = tls / reuse
+    shared = tcp_shared + tls_shared
+    requests = (rate * second).to("").magnitude
+    fresh_cpu = requests * setup
+    shared_cpu = requests * shared
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(setup == 500 * microsecond and shared == 0.5 * microsecond, "Expected 500 us per new connection and 0.5 us per reused request.")
+    check(setup > json_parse > proto_parse > shared, "Setup dominates both formats only without reuse.")
+    check(fresh_cpu == 5 * second and shared_cpu == 5 * millisecond, "Expected 5 s and 5 ms of setup per wall-clock second.")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    tcp_us_str = fmt_time(tcp, unit=microsecond, precision=0)
+    tls_us_str = fmt_time(tls, unit=microsecond, precision=0)
+    setup_us_str = fmt_time(setup, unit=microsecond, precision=0)
+    reuse_count_str = fmt_count(reuse, label="request")
+    tcp_shared_us_str = fmt_time(tcp_shared, unit=microsecond, precision=1)
+    tls_shared_us_str = fmt_time(tls_shared, unit=microsecond, precision=1)
+    shared_us_str = fmt_time(shared, unit=microsecond, precision=1)
+    fresh_cpu_s_str = fmt_time(fresh_cpu, unit=second, precision=0)
+    shared_cpu_ms_str = fmt_time(shared_cpu, unit=millisecond, precision=0)
+```
+
+Suppose the server spends `{python} ConnectionVsDecoding.tcp_us_str` of CPU time on the TCP handshake and `{python} ConnectionVsDecoding.tls_us_str` on TLS setup for each new HTTPS connection. With a new connection for every request, the `{python} ConnectionVsDecoding.setup_us_str` of setup per request exceeds the time to decode either JSON (`{python} SerializationEfficiency.json_parse_us_str`) or Protobuf (`{python} SerializationEfficiency.protobuf_parse_us_str`). With keep-alive, spreading setup over `{python} ConnectionVsDecoding.reuse_count_str` per connection reduces the TCP and TLS costs to `{python} ConnectionVsDecoding.tcp_shared_us_str` and `{python} ConnectionVsDecoding.tls_shared_us_str` per request, respectively. The total setup cost of `{python} ConnectionVsDecoding.shared_us_str` per request now falls below both decoding costs. At the notebook's `{python} SerializationEfficiency.requests_per_sec_str` requests per second, reuse cuts setup from `{python} ConnectionVsDecoding.fresh_cpu_s_str` to `{python} ConnectionVsDecoding.shared_cpu_ms_str` of CPU time per wall-clock second.
+
 ### The load balancer layer {#sec-model-serving-load-balancer-layer-9c4d}
 
 When traffic exceeds what a single machine can handle, adding model replicas does not prevent tail-latency spikes if requests still land on a replica that is mid-batch or still loading weights into GPU memory. Cloud and data center deployments therefore place a **load balancer**\index{Load balancer!serving infrastructure} between clients and model servers to route around busy or unready replicas. A serving load balancer protects the fleet by coupling request distribution with readiness checks and traffic shifting. It routes incoming requests across replicas using policies such as round-robin, which spreads requests evenly, or least-connections, which favors replicas with fewer active connections. It also backs that routing with health monitoring\index{Monitoring!health, replica readiness} that inspects both process liveness and model initialization state, confirming that weights are loaded and warmup passes are complete before a replica receives live queries. The same routing control also supports staged rollouts, shifting traffic gradually between model versions rather than cutting over abruptly.
@@ -994,6 +1102,17 @@ Switching from JSON (`{python} SelfCheckSerialization.json_us_value_str` μs par
 :::
 
 ## The Request Lifecycle {#sec-model-serving-request-lifecycle-d9c6}
+
+<!-- # SECTION CONTRACT
+Job:
+  Separate the time one request spends at each stage from the rate at which overlapping requests
+  can finish.
+Teaches:
+  - Latency budget
+  - Request pipelining and accelerator duty cycle
+Reader can:
+  Decide from stage timings whether a faster model would bring the request inside its deadline.
+-->
 
 ```{python}
 #| echo: false
@@ -2135,6 +2254,16 @@ In the `{python} LatencyBudgetCalc.total_latency_ms_str` reference ResNet-50 req
 
 ## Queuing Theory {#sec-model-serving-queuing-theory-tail-latency-29a6}
 
+<!-- # SECTION CONTRACT
+Job:
+  Derive how much spare capacity a worker needs to keep waiting within the time left for it.
+Teaches:
+  - Queueing sets headroom
+Reader can:
+  Estimate the highest utilization a worker can sustain under a percentile latency target given
+  a service rate and a queueing model.
+-->
+
 An inference service that responds in a few milliseconds at moderate load can suffer sudden, tenfold latency spikes when traffic climbs toward capacity, even though no hardware has failed and the model's execution time has not changed. Because requests arrive in irregular bursts and contend for shared accelerator queues, host-to-device PCIe links, and memory buses, queuing theory\index{Queuing theory!serving systems} explains how waiting times grow and why latency climbs nonlinearly as utilization approaches capacity.
 
 ### Little's law {#sec-model-serving-littles-law-9352}
@@ -2872,6 +3001,17 @@ Hedging helps only when spare capacity exists. Under overload, each duplicate ad
 :::
 
 ## Throughput Optimization {#sec-model-serving-throughput-optimization-18d1}
+
+<!-- # SECTION CONTRACT
+Job:
+  Show when sharing execution costs across requests earns back the time spent waiting for a
+  batch.
+Teaches:
+  - Batching trades latency for throughput
+Reader can:
+  Choose a batch size limit and timeout worth load testing, given the offered load and the time
+  the oldest request can wait.
+-->
 
 ```{python}
 #| echo: false
@@ -4103,6 +4243,17 @@ At batch one arrivals exceed the service rate, so the backlog grows without boun
 
 ## Inference Runtime Selection {#sec-model-serving-inference-runtime-selection-5eef}
 
+<!-- # SECTION CONTRACT
+Job:
+  Choose a runtime and precision from what the device supports and which cost dominates at the
+  working batch size.
+Teaches:
+  - Runtime and precision selection
+Reader can:
+  Select a compatible runtime and precision for a workload whose latency and accuracy targets
+  rule out some faster configurations.
+-->
+
 ```{python}
 #| echo: false
 #| label: runtime-selection-opener-calc
@@ -4512,6 +4663,56 @@ Quantizing every layer of a network to INT8 indiscriminately, or calibrating sca
 
 Production serving architectures can also turn precision\index{Precision!dynamic, adaptive quality} from a static compilation setting into a dynamic runtime policy. When request queues are shallow and the system operates with ample latency headroom against its SLO, the engine can dispatch requests at FP16 to maximize task accuracy. During traffic spikes that threaten queue saturation, a server that keeps an INT8 engine resident beside the FP16 engine can route requests to it to preserve latency bounds. Similarly, requests that yield low classification confidence under INT8 can be selectively re-evaluated at FP16, so the system pays the extra FP16 latency only on the uncertain requests. Either policy holds two engines in memory, and the INT8 engine must be calibrated and validated for accuracy before it takes live traffic.
 
+```{python}
+#| echo: false
+#| label: runtime-precision-filter-calc
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ RUNTIME AND PRECISION CONSTRAINT FILTER
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-model-serving-layer-sensitivity-6a31, runtime and precision selection.
+# │
+# │ Goal:    Select a batch-one engine under joint constraints.
+# │ Show:    The latency ceiling, accuracy floor, and surviving engine.
+# │ How:     Compare the runtime profile and precision assumptions with both limits.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.core.units import millisecond
+from mlsysim.fmt import check, fmt_percent, fmt_time
+
+class RuntimePrecisionFilter:
+    """ResNet-50 forward-pass constraints on the reference H100."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    latency_limit = 0.35 * millisecond  # scenario assumption: batch-one ceiling
+    accuracy_floor = 0.76  # scenario assumption: minimum top-1 accuracy
+    fp32 = PrecisionSelectionOpener.fp32_acc_pct_value / 100
+    fp16 = PrecisionSelectionOpener.fp16_acc_pct_value / 100
+    ptq = PrecisionSelectionOpener.int8_ptq_acc_pct_value / 100
+    qat = PrecisionSelectionOpener.int8_qat_acc_pct_value / 100
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    rejected = (
+        RuntimeComparisonCalc.rt_pytorch_ms_value,
+        RuntimeComparisonCalc.rt_torchscript_ms_value,
+        RuntimeComparisonCalc.rt_onnx_ms_value,
+        RuntimeComparisonCalc.rt_trt_fp32_ms_value,
+    )
+    half = RuntimeComparisonCalc.rt_trt_fp16_ms_value
+    quantized = RuntimeComparisonCalc.rt_trt_int8_ms_value
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(quantized < half <= latency_limit < min(rejected), "Only TensorRT INT8 and FP16 meet the latency ceiling.")
+    check(ptq < accuracy_floor <= qat < fp16 == fp32, "PTQ fails the accuracy floor while QAT, FP16, and FP32 pass.")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    limit_ms_str = fmt_time(latency_limit, unit=millisecond, precision=2)
+    floor_pct_str = fmt_percent(accuracy_floor, precision=0, style="prose")
+    fp16_pct_str = fmt_percent(fp16, precision=2, style="prose")
+    ptq_pct_str = fmt_percent(ptq, precision=1, style="prose")
+    qat_pct_str = fmt_percent(qat, precision=2, style="prose")
+```
+
+Suppose the ResNet-50 service on the reference H100 requires a batch-one forward pass within `{python} RuntimePrecisionFilter.limit_ms_str` and at least `{python} RuntimePrecisionFilter.floor_pct_str` top-1 accuracy on ImageNet, with no retraining. The latency ceiling excludes PyTorch eager, TorchScript, ONNX Runtime, and TensorRT FP32 in @tbl-model-serving-runtime-comparison. Of the remaining engines, TensorRT INT8 is faster (`{python} RuntimeComparisonCalc.rt_trt_int8_ms_str`), but post-training quantization yields only `{python} RuntimePrecisionFilter.ptq_pct_str` in this scenario. Quantization-aware training would raise accuracy to `{python} RuntimePrecisionFilter.qat_pct_str` but requires retraining. The service therefore selects TensorRT FP16, the remaining choice in @tbl-model-serving-precision-tradeoffs. It takes `{python} RuntimeComparisonCalc.rt_trt_fp16_ms_str` and retains the FP32 accuracy of `{python} RuntimePrecisionFilter.fp16_pct_str`.
+
 Precision selection carries direct infrastructure sizing consequences. Under the matched-utilization large-batch scaling of @tbl-model-serving-precision-tradeoffs, `{python} PrecisionTradeoffCalc.pt_gpus_int8_str` GPUs at INT8 offer the same aggregate saturated capacity as about `{python} PrecisionTradeoffCalc.pt_gpus_fp32_equiv_str` GPUs at FP32 (TF32 compute), or `{python} PrecisionTradeoffCalc.pt_gpus_fp16_equiv_str` GPUs at FP16, from precision alone. Pairing INT8 with a highly tuned offline engine that lifts sustained utilization from `{python} PrecisionTradeoffCalc.sustained_mfu_pct_str` to MLPerf Offline's `{python} PrecisionTradeoffCalc.int8_offline_mfu_pct_str` (`{python} PrecisionTradeoffCalc.pt_int8_offline_tput_str`) raises that combined equivalent capacity to about `{python} PrecisionTradeoffCalc.pt_gpus_fp32_offline_equiv_str` baseline FP32 GPUs, though the extra lift belongs to runtime utilization rather than bit width. Equal capacity does not establish equal queueing latency; service-time distributions, batching policy, and failure reserve must still satisfy the same SLO. Precision engineering is therefore an infrastructure sizing discipline, directly coupling numerical representation to cluster capital expense and energy consumption. Yet configuring the runtime and numerical bit width addresses only the model level; achieving low-latency serving in production requires optimizing the host-to-device boundaries within the physical server node itself.
 
 ```{python}
@@ -4553,6 +4754,16 @@ At batch one each kernel's fixed device floor dominates a single image, so faste
 :::
 
 ## Node-Level Optimization {#sec-model-serving-nodelevel-optimization-3d9d}
+
+<!-- # SECTION CONTRACT
+Job:
+  Locate the stalls that remain once the runtime is running and the model is ready.
+Teaches:
+  - Host-path optimization
+Reader can:
+  Choose a fix for an idle accelerator from a trace that distinguishes slow input preparation,
+  transfer stalls, and gaps between kernel launches.
+-->
 
 In the reference ResNet-50 service, the forward pass accounts for `{python} LatencyTableCalc.l_inf_ms_str` out of `{python} LatencyTableCalc.l_total_ms_str` end to end, and once a compiled engine shrinks that forward pass to `{python} LatencyBudgetCalc.tensorrt_inference_ms_str`, host preprocessing alone consumes `{python} LatencyBudgetCalc.tensorrt_preprocess_pct_str` of the remaining time. An isolated model benchmark hides those host-side costs: JPEG decoding on CPU cores, copies across the PCIe bus, and the driver work that launches each kernel.
 
@@ -4701,6 +4912,17 @@ Page-locked buffers and asynchronous copies on their own stream let bus transit 
 :::
 
 ## Model Lifecycle on a Serving Node {#sec-model-serving-model-lifecycle-management-ff2e}
+
+<!-- # SECTION CONTRACT
+Job:
+  Decide how to start replicas and share device memory across models without missing deadlines.
+Teaches:
+  - Cold start and model loading
+  - Multi-model residency and isolation
+Reader can:
+  Decide whether a model must stay resident to meet its deadline given loading time, available
+  memory, and competing work.
+-->
 
 Provisioning a new container or swapping an active model stalls traffic until weights and compiled engines are resident on the device, and any drift between training and serving preprocessing silently corrupts accuracy even when every latency target is met. Across a replica's lifecycle, serving infrastructure must bound cold-start initialization, stage checkpoints in local caches, share device memory safely across co-located models, and keep host transformations identical to training.
 
@@ -4967,7 +5189,7 @@ class ModelSwapCalc:
     swap_to_slo_floor_mult_str = fmt_multiple(swap_to_slo_floor, precision=0, commas=False)
 ```
 
-When the aggregate size of all models exceeds GPU memory capacity, the serving system must swap models between host dynamic random-access memory (DRAM) and device memory (VRAM)\index{VRAM!device memory} on demand. This introduces a new latency component determined by the PCIe bus bandwidth\index{Bandwidth!PCIe, model swapping}. For a `{python} ModelSwapCalc.model_size_gb_str` model on PCIe Gen4 x16 (`{python} ModelSwapCalc.pcie_bw_gb_per_s_str` theoretical bandwidth), loading takes at least `{python} ModelSwapCalc.model_swap_ms_str` before deserialization, graph setup, or warmup. This raw transfer latency dwarfs a tight service-level objective such as a `{python} ModelSwapCalc.slo_deadline_ms_str` deadline by more than `{python} ModelSwapCalc.swap_to_slo_floor_mult_str`, rendering on-demand model swapping unviable on the interactive request path.
+When the aggregate size of all models exceeds GPU memory capacity, the serving system must swap models between host dynamic random-access memory (DRAM) and device memory (VRAM)\index{VRAM!device memory} on demand. This introduces a new latency component determined by the PCIe bus bandwidth\index{Bandwidth!PCIe, model swapping}. For a `{python} ModelSwapCalc.model_size_gb_str` model on PCIe Gen4 x16 (`{python} ModelSwapCalc.pcie_bw_gb_per_s_str` theoretical bandwidth), loading takes at least `{python} ModelSwapCalc.model_swap_ms_str` before deserialization, graph setup, or warmup. This raw transfer latency dwarfs a tight service-level objective such as a `{python} ModelSwapCalc.slo_deadline_ms_str` deadline by more than `{python} ModelSwapCalc.swap_to_slo_floor_mult_str`, rendering on-demand model swapping unviable on the interactive request path. When competing models cannot all fit in VRAM, the server must keep this model resident to answer requests that can arrive without warning. It can swap in a competing model on demand only if that model fits in the remaining memory and its deadline allows time for loading, warmup, and inference.
 
 ::: {.column-margin}
 ![](images/svg/vol1_model_serving_margin_001.svg){width="100%" fig-alt="Horizontal millisecond scale with a dashed red 50 ms SLO marker far left of a red model-load dot labeled `{python} ModelSwapCalc.model_swap_ms_str`, with the region past the SLO shaded light red."}
@@ -5073,6 +5295,19 @@ Transfer time is bytes over bandwidth: `{python} SelfCheckModelLifecycleManageme
 :::
 
 ## LLM Serving {#sec-model-serving-llm-serving-b8bf}
+
+<!-- # SECTION CONTRACT
+Job:
+  Revise the scheduling and memory limits for requests that retain state and deliver answers in
+  stages.
+Teaches:
+  - LLM serving phases
+  - Speculative decoding
+  - KV cache budget bounds concurrency
+Reader can:
+  Determine whether the conversations that fit in memory can advance together fast enough to
+  meet the target interval between tokens.
+-->
 
 An image classifier returns a single class vector in a few milliseconds and immediately frees its activation buffers, whereas a conversational LLM streams hundreds of tokens over several seconds while holding a growing key-value cache in GPU memory. LLMs\index{LLM serving!token generation} make three properties far more prominent than in fixed-output serving. *Autoregressive generation*[^fn-autoregressive-decoding-serving] means that each token depends on all previous tokens, which makes output inherently sequential. *Variable-length output* means that response length is unknown at request time, which complicates fixed-batch assumptions. *Stateful memory* means that the key-value cache grows with each generated token, which creates dynamic memory pressure.
 
@@ -5590,6 +5825,55 @@ Once contexts grow, the cache rather than the weights sets how many conversation
 
 With `{python} KvBudget.weights8_gb_str` of FP16 weights resident on an H100 whose `{python} KvBudget.capacity_gib_str` binary datasheet capacity (`{python} KvBudget.capacity_math`) equals `{python} KvBudget.capacity_gb_str` in the decimal gigabytes ($10^9\text{ B}$) used for tensor footprints, about `{python} KvBudget.free8_gb_str` remains for caches before runtime workspace, room for about `{python} KvBudget.n_seq_str` such conversations at once. The weights are a fixed cost; every additional conversation, and every additional thousand tokens of context, draws on the same remainder.
 
+```{python}
+#| echo: false
+#| label: kv-batch-tpot-check-calc
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ RESIDENT KV BATCH VERSUS TPOT TARGET
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-model-serving-kv-budget-e81c, decode time at the KV budget.
+# │
+# │ Goal:    Test the full batch against the token interval.
+# │ Show:    Bytes read per step and the bandwidth floor on TPOT.
+# │ How:     Read the weights once and each conversation's cache once.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import Hardware, Scenarios
+from mlsysim.core.units import GB, TB, millisecond, second
+from mlsysim.fmt import check, fmt_bandwidth, fmt_memory, fmt_time
+
+class KvBatchTpotCheck:
+    """Bandwidth floor for a full batch of Llama 3 8B conversations."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    budget = Scenarios.Llama3_8BFp16ConversationsH100.result
+    bandwidth = Hardware.Cloud.H100.memory.bandwidth
+    target = LlmLatencyTargets.tpot_target
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    caches = budget.max_requests * budget.kv_per_request
+    traffic = budget.weights + caches
+    floor = (traffic / bandwidth).to(millisecond)
+    margin = target - floor
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(
+        budget.max_requests == 65 and traffic <= Hardware.Cloud.H100.memory.capacity < traffic + budget.kv_per_request,
+        "The batch fills the memory budget to within one conversation.",
+    )
+    check(25.55 * millisecond < floor < 25.65 * millisecond and floor < target, "The full batch has a 25.6 ms floor below the TPOT target.")
+    check(24.35 * millisecond < margin < 24.45 * millisecond, "Expected 24.4 ms of headroom at peak bandwidth.")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    per_conversation_gb_str = fmt_memory(budget.kv_per_request, unit=GB, precision=3)
+    cache_gb_str = fmt_memory(caches, unit=GB, precision=1)
+    traffic_gb_str = fmt_memory(traffic, unit=GB, precision=1)
+    bandwidth_tb_per_s_str = fmt_bandwidth(bandwidth, unit=TB / second, precision=2)
+    floor_ms_str = fmt_time(floor, unit=millisecond, precision=1)
+    margin_ms_str = fmt_time(margin, unit=millisecond, precision=1)
+```
+
+Suppose all `{python} KvBudget.n_seq_str` conversations decode together, each with a full `{python} KvBatchTpotCheck.per_conversation_gb_str` cache. Each step reads the `{python} KvBudget.weights8_gb_str` of weights once and `{python} KvBatchTpotCheck.cache_gb_str` of cache across the batch, for `{python} KvBatchTpotCheck.traffic_gb_str` in all. Dividing by the H100's peak HBM bandwidth of `{python} KvBatchTpotCheck.bandwidth_tb_per_s_str` gives a floor of `{python} KvBatchTpotCheck.floor_ms_str` per token. The full batch can meet the `{python} LlmLatencyTargets.tpot_target_ms_str` TPOT target only if the extra time for lower realized bandwidth and other work stays below about `{python} KvBatchTpotCheck.margin_ms_str`.
+
 Larger models make the cache the limiting constraint sooner. For a 70-billion-parameter-class model with grouped-query attention, 4-bit weights consume `{python} KvBudget.weights70_gb_str` of the same H100, leaving `{python} KvBudget.free70_gb_str` for FP16 cache before runtime workspace. With `{python} KvBudget.layers70_str` layers and the same key-value heads as the smaller model, each token costs about `{python} KvBudget.kv_per_token70_kb_str` of cache. A batch of `{python} KvBudget.batch_large_str` conversations exhausts that budget at roughly `{python} KvBudget.crossing70_str` tokens of context, so serving engines trade concurrent batch size against context length to avoid out-of-memory failures (@fig-kv-cache-growth).
 
 ::: {#fig-kv-cache-growth data-explore="original-v1-kv-cache-growth" data-explore-key="vol1:fig-kv-cache-growth" fig-env="figure" fig-pos="htb" fig-cap="**The KV-Cache Explosion**: FP16 KV-cache usage vs. context length for a 70-billion-parameter-class model with GQA. On the modeled H100's `{python} KvBudget.capacity_gib_str` binary datasheet HBM capacity (`{python} KvBudget.capacity_math`, or `{python} KvBudget.capacity_gb_str` decimal), `{python} KvBudget.weights70_gb_str` of INT4 weights leave `{python} KvBudget.free70_gb_str` for KV cache before runtime overhead. Batch size 32 reaches that cache budget at roughly `{python} KvBudget.crossing_thousands_str`k tokens, forcing a trade-off between batch size and context length." fig-alt="Line chart of FP16 KV-cache size against context length for batch sizes 1, 4, 16, and 32. All four lines rise linearly, with steeper slopes for larger batches. A red dashed horizontal line marks the cache budget remaining after the INT4 weights on the modeled H100; batch size 32 crosses it near `{python} KvBudget.crossing_thousands_str`k tokens. The region above the budget line is shaded red and labeled Out of Memory (OOM) Zone."}
@@ -6035,6 +6319,17 @@ Each conversation holds `{python} SelfCheckLlmServing.context_str` × `{python} 
 
 ## Serving Cost and Capacity Planning {#sec-model-serving-economics-capacity-planning-3e7e}
 
+<!-- # SECTION CONTRACT
+Job:
+  Turn the rate of timely completions into a fleet size and a cost per answer at the required
+  load.
+Teaches:
+  - Serving economics
+Reader can:
+  Choose the least costly fleet that can sustain peak demand using completion rates verified
+  against the latency targets.
+-->
+
 A team that has raised an H100's ResNet-50 throughput several-fold through batching still faces a fleet-level question, namely whether serving a `{python} CapacityPlanningCalc.cp_peak_qps_str` target within the same p99 latency SLO costs less on a few H100s or on several times as many lower-cost T4s. Serving infrastructure cost grows continuously with request volume [@zhang2019mark], while training cost follows a one-time dataset, model, and optimization budget. The bitter lesson sharpens this asymmetry. The methods that win are the ones that scale, so successive models grow larger, and while training pays for that scale once, serving pays for it on every request.
 
 ::: {.column-margin .margin-pointer}
@@ -6369,7 +6664,108 @@ class CapacityPlanningRecap:
 
 Napkin math \ref{nbk-model-serving-resnet-50-capacity-planning} in @sec-model-serving-tail-latency-5376 ran this workflow for batch-one service, deriving an M/M/1 utilization threshold of `{python} CapacityPlanningRecap.cp_rho_safe_pct_str` from @eq-p99-latency and arriving at `{python} CapacityPlanningRecap.cp_final_ceil_str` with headroom for a `{python} CapacityPlanningCalc.cp_peak_qps_str` target. The plan extends to batched service by the same arithmetic. Applying the same utilization factor to the saturated batched rate of `{python} CapacityPlanningRecap.cp_batched_rate_img_per_s_str` in @tbl-model-serving-resnet-cloud-cost gives `{python} CapacityPlanningRecap.cp_batched_gpus_ceil_str` H100s before headroom and `{python} CapacityPlanningRecap.cp_batched_final_ceil_str` after; the batch-1 plan needed `{python} CapacityPlanningRecap.cp_gpus_ceil_str` and `{python} CapacityPlanningRecap.cp_final_ceil_n_str`.
 
-This arithmetic compares assumed capacities under different service models; it does not establish equal p99 latency. Batching changes service times, realized batch sizes, and waiting distributions, so the factor derived for unbatched M/M/1 service cannot by itself certify the batched plan. The throughput opportunity is the batching gain of @sec-model-serving-throughput-optimization-18d1; its usable capacity requires a load test including formation delay and worker backlog. This scenario provisions peak load plus `{python} CapacityPlanningCalc.cp_headroom_pct_str` headroom; production margins depend on the workload and policy. Autoscaling can reduce costs during low-traffic periods while meeting latency objectives during peaks; @sec-ml-operations-infrastructure-management-bf8f develops the operational policy layer around these serving calculations. Capacity must be sized for requests that meet the SLO rather than for raw request volume, and that sizing becomes multi-dimensional when each request is an autoregressive token stream constrained by TTFT, TPOT, and KV-cache capacity at once.
+```{python}
+#| echo: false
+#| label: sized-h100-fleet-cost-calc
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SIZED H100 FLEET COST AT PEAK DEMAND
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-model-serving-capacity-planning-96a3, cost at peak demand.
+# │
+# │ Goal:    Price the sized H100 fleet at the required load.
+# │ Show:    Hourly cost and cost per million images.
+# │ How:     Divide one hour of rental by the millions of images served.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import Scenarios
+from mlsysim.core.units import MILLION, USD, count, hour
+from mlsysim.fmt import check, fmt_count, fmt_usd
+
+class SizedH100FleetCost:
+    """Cost of the batched ResNet-50 plan at peak demand."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    plan = Scenarios.ResNet50FleetPlanH100
+    prices = Scenarios.ResNet50CloudInstanceCost
+    hourly_rate = prices.prices["H100"]
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    hourly_bill = plan.batched_accelerators_planned * hourly_rate
+    images = (plan.peak_rate * hour).to(count)
+    millions = (images / (MILLION * count)).to("").magnitude
+    cost = hourly_bill * hour / millions
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(images == 18 * MILLION * count and hourly_bill == 12 * USD / hour, "Expected 18 million images and a 12-dollar hourly bill.")
+    check(
+        0.665 * USD < cost < 0.675 * USD and cost > prices.cost_per_million("H100"),
+        "The sized fleet costs 0.67 dollars per million, above saturation.",
+    )
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    images_million_str = fmt_count(images, scale="million", precision=0, label="image")
+    rate_usd_per_hr_str = fmt_usd(hourly_rate, precision=0, per="hour")
+    bill_usd_per_hr_str = fmt_usd(hourly_bill, precision=0, per="hour")
+    cost_usd_str = fmt_usd(cost, precision=2)
+```
+
+At `{python} CapacityPlanningCalc.cp_peak_qps_str`, the service processes `{python} SizedH100FleetCost.images_million_str` per hour. Renting `{python} CapacityPlanningRecap.cp_batched_final_ceil_str` H100s at `{python} SizedH100FleetCost.rate_usd_per_hr_str` each costs `{python} SizedH100FleetCost.bill_usd_per_hr_str`. Dividing the hourly bill by the number of millions of images served in that hour gives `{python} SizedH100FleetCost.cost_usd_str` per million images. The fleet costs more per image than the `{python} CostAnalysisCalc.ca_h100_cpm_usd_str` in @tbl-model-serving-resnet-cloud-cost because the service pays for the spare capacity as well.
+
+This arithmetic compares assumed capacities under different service models; it does not establish equal p99 latency. Batching changes service times, realized batch sizes, and waiting distributions, so the factor derived for unbatched M/M/1 service cannot by itself certify the batched plan. The throughput opportunity is the batching gain of @sec-model-serving-throughput-optimization-18d1; its usable capacity requires a load test including formation delay and worker backlog. This scenario provisions peak load plus `{python} CapacityPlanningCalc.cp_headroom_pct_str` headroom; production margins depend on the workload and policy.
+
+```{python}
+#| echo: false
+#| label: fleet-choice-comparison-calc
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ LEAST-COST FLEET SELECTION AT PEAK DEMAND
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-model-serving-capacity-planning-96a3, fleet selection at peak demand.
+# │
+# │ Goal:    Compare fleets at a common latency target.
+# │ Show:    Verified rates in the example, fleet sizes, and hourly bills.
+# │ How:     Round up before and after adding headroom, then price each fleet.
+# └─────────────────────────────────────────────────────────────────────────────
+import math
+from mlsysim import Scenarios
+from mlsysim.core.units import USD, count, hour, second
+from mlsysim.fmt import check, fmt_count, fmt_rate, fmt_usd
+
+class FleetChoiceComparison:
+    """Peak ResNet-50 demand on the batched H100 and T4 alternatives."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    plan = Scenarios.ResNet50FleetPlanH100
+    instances = Scenarios.ResNet50CloudInstanceCost
+    utilization = plan.max_utilization
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    h100_rate = instances.rates["H100"] * utilization
+    t4_rate = instances.rates["T4"] * utilization
+    h100_count = math.ceil((plan.peak_rate / h100_rate).to("").magnitude)
+    t4_count = math.ceil((plan.peak_rate / t4_rate).to("").magnitude)
+    h100_planned = math.ceil(h100_count * plan.headroom)
+    t4_planned = math.ceil(t4_count * plan.headroom)
+    h100_bill = h100_planned * instances.prices["H100"]
+    t4_bill = t4_planned * instances.prices["T4"]
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(
+        round(h100_rate, -1) == 4750 * count / second and round(t4_rate, -1) == 270 * count / second,
+        "The displayed rates must reproduce the fleet sizes.",
+    )
+    check((h100_count, h100_planned) == (2, 3) and (t4_count, t4_planned) == (19, 25), "Expected 2 then 3 H100s and 19 then 25 T4s.")
+    check(h100_planned == plan.batched_accelerators_planned and h100_bill < t4_bill, "The batched H100 plan costs less at peak demand.")
+    check(abs((t4_bill - h100_bill).to(USD / hour).magnitude - 1.25) < 1e-9, "Expected a 1.25-dollar hourly saving.")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    h100_images_per_s_str = fmt_rate(round(h100_rate.to(count / second), -1), "img/s", precision=0)
+    t4_images_per_s_str = fmt_rate(round(t4_rate.to(count / second), -1), "img/s", precision=0)
+    t4_count_str = fmt_count(t4_count)
+    t4_planned_count_str = fmt_count(t4_planned)
+    t4_bill_usd_per_hr_str = fmt_usd(t4_bill, precision=2, per="hour")
+    saving_usd_per_hr_str = fmt_usd(t4_bill - h100_bill, precision=2, per="hour")
+```
+
+Suppose load tests including batch formation and queueing confirm that both candidates meet the `{python} CapacityPlanningCalc.cp_p99_target_ms_str` p99 budget at the assumed `{python} CapacityPlanningRecap.cp_rho_safe_pct_str` utilization. The corresponding timely completion rates are about `{python} FleetChoiceComparison.h100_images_per_s_str` per batched H100 and `{python} FleetChoiceComparison.t4_images_per_s_str` per T4. Dividing the `{python} CapacityPlanningCalc.cp_peak_qps_str` peak by each rate and rounding up gives `{python} CapacityPlanningRecap.cp_batched_gpus_ceil_str` H100s or `{python} FleetChoiceComparison.t4_count_str` T4s. Adding `{python} CapacityPlanningCalc.cp_headroom_pct_str` headroom and rounding up again gives `{python} CapacityPlanningRecap.cp_batched_final_ceil_str` H100s or `{python} FleetChoiceComparison.t4_planned_count_str` T4s. At `{python} CostAnalysisCalc.ca_t4_cost_usd_str` per T4 per hour, the T4 fleet costs `{python} FleetChoiceComparison.t4_bill_usd_per_hr_str`. The batched H100 fleet costs `{python} SizedH100FleetCost.bill_usd_per_hr_str`, so it saves `{python} FleetChoiceComparison.saving_usd_per_hr_str` at peak demand. Autoscaling can reduce costs during low-traffic periods while meeting latency objectives during peaks; @sec-ml-operations-infrastructure-management-bf8f develops the operational policy layer around these serving calculations. Capacity must be sized for requests that meet the SLO rather than for raw request volume, and that sizing becomes multi-dimensional when each request is an autoregressive token stream constrained by TTFT, TPOT, and KV-cache capacity at once.
 
 ### Production case study: Serving 8-billion-parameter Llama 3 {#sec-model-serving-production-case-study-serving-llama38b-0499}
 

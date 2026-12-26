@@ -11,6 +11,30 @@ notation-local: [\BaseTrainingComputeCost, \ByzantineClientCount, \CheckpointExt
 How does useful work survive routine failure?
 :::
 
+<!-- # CHAPTER CONTRACT
+Answer:
+  Useful work survives when a system detects faults, checks which state it can still trust, and
+  resumes within stated limits on lost progress, delay, and quality.
+Assumes:
+  The reader can trace dependencies among training workers, explain how synchronization stalls a
+  group, say where training state is partitioned, and estimate the time to move that state
+  through storage.
+Argument:
+  A fault in one worker can stop a whole job, so the argument starts with how often that
+  happens. Frequency does not pick a response, so faults are sorted by kind, then traced through
+  hardware, silent corruption, and software defects. Pricing the losses then shows how much
+  protection is worth buying. Training comes next: save a state all workers can trust, restart
+  from it safely, or continue with fewer workers. Serving cannot wait for a restart, so it needs
+  spare replicas and a planned fallback when those fall short. Last come the means to check the
+  design: evidence that points to an action, tests under deliberate faults, and reports from
+  production.
+Leaves out:
+  - Allocating spare capacity among competing jobs
+  - Designing fleet-wide alerting across services and owners
+  - Defending training against a deliberately malicious worker
+  - Judging model robustness under shifted or adversarial inputs
+-->
+
 ::: {layout-narrow}
 ::: {.column-margin}
 
@@ -67,6 +91,15 @@ A single accelerator can run for years between hardware failures. A thousand acc
 :::
 
 ## Routine Failure at Fleet Scale {#sec-fault-tolerance-reliability-reliability-failure-analysis-scale-6b4b}
+
+<!-- # SECTION CONTRACT
+Job:
+  Show why one fault can stop a whole job and why a running job may still be losing useful work.
+Teaches: none
+Reader can:
+  Explain how a job can keep running after a fault and still not be making progress it can
+  trust.
+-->
 
 ```{python}
 #| echo: false
@@ -267,6 +300,17 @@ A synchronous collective cannot complete until every rank contributes, so one st
 :::
 
 ## The Mathematics of Inevitable Failure {#sec-fault-tolerance-reliability-reliability-mathematics-inevitable-failure-93ef}
+
+<!-- # SECTION CONTRACT
+Job:
+  Derive how a workload's dependencies turn component failure rates into an expected rate of
+  interruption.
+Teaches:
+  - Fleet failure rate
+Reader can:
+  Estimate how often a job is interrupted from component failure rates, counting each shared
+  dependency once.
+-->
 
 A single data-center GPU can run for years without a hardware fault, yet a synchronous job spanning ten thousand of those same GPUs is interrupted every few hours. System reliability engineering explains why the expected time to the first failure falls so quickly when thousands of components must stay healthy at the same time [@birolini2017]. Each component has a failure rate $\ComponentFailureRate$,[^fn-fits-failure-rate] measured in failures per unit time. When $\ComponentFailureRate$ is constant, the probability that a single component survives without failure until time $\TimeInstant$ decays exponentially,[^fn-poisson-failure-rate] as in @eq-single-component-reliability:
 
@@ -952,6 +996,17 @@ Only components whose single failure stops the node enter the series sum, and th
 
 ## Failure Taxonomy {#sec-fault-tolerance-reliability-reliability-failure-taxonomy-e78c}
 
+<!-- # SECTION CONTRACT
+Job:
+  Separate the three properties of a fault that decide how it is detected, repaired, and
+  contained.
+Teaches:
+  - Fault classification by persistence, manifestation, and scope
+Reader can:
+  Tell from how a fault shows itself and how far it reaches whether liveness checks will catch
+  it and whether redundant copies survive it.
+-->
+
 A network partition that clears in seconds and a permanent GPU failure both interrupt a training step, yet retrying the first succeeds while retrying the second wastes cluster time on dead silicon. Silent memory corruption that produces wrong gradients demands a different defense again from a node crash that stops responding altogether. Choosing the right recovery action therefore requires distinguishing *what kind* of failure has occurred. In standard reliability terms, a fault is the underlying defect or disturbance, an error is the corrupted internal state it produces, and a failure is the externally visible misbehavior that the training or serving system must handle [@avizienis2004basic].
 
 No single label captures all of these differences. This chapter classifies faults along three axes, which are persistence (transient, intermittent, or permanent) [@constantinescu2008], manifestation (fail-stop, degraded, or value-corrupting) [@lamport1982byzantine], and failure scope (one device, one node, a rack or power domain, or the whole job). Two manifestations need names because liveness checks cannot see them. A **gray failure**\index{Gray failure!definition} is a component that stays alive but runs slowly or erratically, so it keeps answering the liveness checks that would flag a crash while every peer that waits on it slows down [@huang2017gray]. **Silent data corruption (SDC)**\index{Silent data corruption!definition} goes further, producing wrong values without raising any error signal.
@@ -1306,6 +1361,16 @@ A top-of-rack switch isolates only its own rack, so the other two replicas keep 
 
 ## Hardware Faults at Fleet Scale {#sec-fault-tolerance-hardware-fault-taxonomy}
 
+<!-- # SECTION CONTRACT
+Job:
+  Show how the way hardware fails and ages decides which devices a fleet should trust with work.
+Teaches:
+  - Hardware lifecycle and hazard rate
+Reader can:
+  Decide whether to admit, quarantine, or replace a device given its service history and its
+  behavior under load.
+-->
+
 A cosmic ray that flips one bit in a GPU's high-bandwidth memory and a solder joint that cracks under thermal cycling are physical events, but the recovery system never observes them directly. It observes symptoms: a gradient spike with no process crash, a rank that disappears from the collective, or a node that fails only after it heats under sustained load. The failure taxonomy of @sec-fault-tolerance-reliability-reliability-failure-taxonomy-e78c already classifies such events by persistence, manifestation, and scope. For hardware, persistence carries most of the operational weight because it decides whether the fleet should retry, quarantine, or replace a component, while manifestation decides whether the fleet notices the fault at all.
 
 ML workloads raise the stakes of each fault. A training step performs trillions of arithmetic operations on state that persists into later steps, so a wrong value can survive beyond the computation that produced it. The damage depends on the affected value and its later use. Under the IEEE 754 format,[^fn-ieee754-fp-vulnerability] a sign-bit flip inverts a weight, while an exponent-bit flip can move a small gradient by many orders of magnitude. Fault-injection experiments show that network resilience varies substantially with the model, layer type, and network structure [@reagen2018]. A valid-looking corrupted value can enter learned state without triggering the process failure that would otherwise initiate recovery.
@@ -1483,6 +1548,17 @@ A fault that returns under a specific load is intermittent, so the node stays su
 :::
 
 ## Silent Data Corruption {#sec-ft-sdc-verification}
+
+<!-- # SECTION CONTRACT
+Job:
+  Show how to catch wrong arithmetic that produces plausible values and passes ordinary
+  integrity checks.
+Teaches:
+  - Silent data corruption verification
+Reader can:
+  Choose between checking selected results and repeating every computation, given what each can
+  catch, what it costs, and the harm of a missed error.
+-->
 
 Of the hardware faults just classified, the costliest are the ones whose manifestation is silent. A corrupted value that raises no error passes every liveness check the fleet runs, and training keeps building on it. Defending against silent data corruption therefore requires checks that establish a correct result, not merely a live process, and choosing those checks starts with where the corruption comes from and how it surfaces in training.
 
@@ -1674,6 +1750,16 @@ Dual modular redundancy runs every computation twice, adding 100 percent compute
 
 ## Software Faults {#sec-ft-software-faults}
 
+<!-- # SECTION CONTRACT
+Job:
+  Show how to catch software defects that pass every hardware check before they spoil a
+  computation or its recovery.
+Teaches:
+  - Software fault detection and prevention
+Reader can:
+  Select a test that exposes a wrong computation even when every interface accepts its inputs.
+-->
+
 A team spends three months testing a large language model (LLM) against complex prompt-level failure cases, only to realize that its preprocessing script kept only the last 512 tokens of each input, silently discarding the system prompt on long requests. The example exposes an ordinary source of ML failure that algorithmic testing can miss. A logic error in a data loader or prompt assembler can preserve valid tensor shapes while changing the computation's meaning, allowing the pipeline to continue without a crash.
 
 Software faults require a different recovery lens from hardware failures. Hardware faults enter from silicon, electrons, and physical wear; software faults enter through design choices, dependency versions, and pipeline glue. The fault-tolerance problem shifts from replacing a failed component to identifying which valid-looking transformation corrupted data, gradients, or predictions. Every boundary between framework, library, runtime, and distributed system is a place where such a transformation can hide.
@@ -1715,6 +1801,16 @@ Replaying the recorded batch on hardware known to be good shows whether the spik
 :::
 
 ## The Cost of Failure {#sec-fault-tolerance-reliability-reliability-economic-framework-fault-tolerance-investment-e032}
+
+<!-- # SECTION CONTRACT
+Job:
+  Price the losses a workload faces to decide when more protection earns its cost.
+Teaches:
+  - Fault-tolerance investment criterion
+Reader can:
+  Decide whether an added safeguard pays for itself given its standing cost, how often
+  interruptions occur, and how much loss it prevents each time.
+-->
 
 Losing an uncheckpointed day on a `{python} FaultToleranceIntroRecap.gpus_example_str`-GPU foundation-model run burns hundreds of thousands of dollars in accelerator time, whereas losing an hour on a small vision job costs a few hundred dollars, and a failed update in an online recommender costs live revenue rather than batch rework. Hardware, silent corruption, and software together set how often a fleet fails, but the work a failure destroys determines what each incident costs. A defense is worth buying only where it removes more of that expected loss than it adds in standing overhead.
 
@@ -1852,6 +1948,18 @@ At `{python} SelfCheckReliabilityEconomicFramework.failures_daily_str` failures 
 :::
 
 ## Checkpointing and Progress Preservation {#sec-fault-tolerance-reliability-reliability-checkpoint-restart-fundamentals-0ac2}
+
+<!-- # SECTION CONTRACT
+Job:
+  Derive how often to save training state and what makes a saved state safe for every worker to
+  restore.
+Teaches:
+  - Young-Daly checkpoint interval
+  - Consistent checkpoint cut
+Reader can:
+  Set a checkpoint policy that bounds lost work and restores only from a committed save whose
+  worker states could have existed together.
+-->
 
 When a top-of-rack switch dies two weeks into the training run of a `{python} FaultToleranceIntroRecap.gpt3_params_b_str`-billion-parameter model, the cluster loses 64 GPUs instantly. Because a large cluster experiences such interruptions routinely (@sec-fault-tolerance-reliability-reliability-failure-analysis-scale-6b4b), it cannot restart multi-week jobs from scratch; training fault tolerance must preserve state, detect and classify the failure, and resume or resize the worker group. Checkpointing supplies the first of those three obligations, and every detection, restart, and elastic-resizing path later in the chapter depends on the durable snapshot it produces. The first design question is what that snapshot must contain to make a restart valid.
 
@@ -2649,6 +2757,18 @@ The correct order is: 2, 3, 4, 1, 5. Writing and confirming shards is the prepar
 
 ## Failure Detection and Recovery {#sec-fault-tolerance-reliability-reliability-failure-detection-recovery-0f54}
 
+<!-- # SECTION CONTRACT
+Job:
+  Show when to interrupt training and how to bring back a trustworthy worker group within a time
+  limit.
+Teaches:
+  - Recovery-time budget and fencing
+  - Gray failure detection
+Reader can:
+  Choose between waiting on a slow worker and replacing it, counting the recovery and replay
+  time still ahead and keeping the old worker from writing.
+-->
+
 A GPU silently hangs, dropping its utilization to zero while its peers wait indefinitely for the AllReduce result they need to update the model. On the chapter's `{python} FaultToleranceIntroRecap.gpus_example_str`-GPU cluster, every minute the system takes to notice this hung rank and reboot the node costs about `{python} FaultToleranceIntroRecap.idle_cost_per_min_usd_str` in idle compute. Checkpoints preserve state, but the recovery process itself determines how much compute a failure wastes. In the accounting of the Fleet Law (@eq-fleet-law), that waiting belongs to the synchronization term $\SynchronizationTime(\DeviceCount)$. Every surviving rank idles at the barrier until the group is whole again, so detection, restart, and reload add directly to step time averaged over the run. The goodput accounting of @sec-performance-engineering-goodput-boundaries charges the same time to runtime goodput, the share of a job's held allocation spent on steps a checkpoint retains.
 
 @Eq-recovery-time decomposes recovery time into four primary components:
@@ -3272,6 +3392,17 @@ Failures arrive in proportion to GPU count, so fixed-cost recovery overhead grow
 
 ## Elastic Recovery {#sec-fault-tolerance-reliability-reliability-elastic-training-4f87}
 
+<!-- # SECTION CONTRACT
+Job:
+  Establish when training can continue with fewer workers and still be the computation that was
+  intended.
+Teaches:
+  - Elastic recovery invariants
+Reader can:
+  Determine whether a smaller worker group can recover missing state and continue the intended
+  training updates without skipping or duplicating data.
+-->
+
 ```{python}
 #| echo: false
 #| label: elastic-recovery-node-loss
@@ -3633,6 +3764,17 @@ The lost worker held the only live copy of its parameters and optimizer state, a
 
 ## Serving Fault Tolerance {#sec-fault-tolerance-reliability-reliability-serving-fault-tolerance-5375}
 
+<!-- # SECTION CONTRACT
+Job:
+  Size redundancy for live requests by the capacity and state that must survive a failure.
+Teaches:
+  - Serving replication sized to state
+Reader can:
+  Given the traffic load, each replica’s capacity, the request deadline, and the state the
+  request needs, decide whether the surviving replicas can serve the request on time after an
+  outage.
+-->
+
 When users ask a voice assistant to turn off the lights, they will not tolerate a five-minute pause while the inference server reloads from a checkpoint. Serving presents a different challenge, because users expect millisecond-level responsiveness even when backend GPUs crash. The C³ budget for fault tolerance shifts accordingly. Training pays for coordination in synchronization time so that a failure does not erase completed compute, while serving pays in standing redundant compute and in routing coordination so that a failure does not break a latency contract.
 
 A serving replica is a runnable copy of the model that can accept requests; the routing layer chooses a replica, and a readiness check determines whether that replica can serve successfully. Replicas may share external state stores or keep request state in accelerator memory, so replacing compute does not necessarily replace the state a request needs. Serving fault tolerance asks how those mechanisms behave when replicas, GPUs, or state stores fail under live latency budgets.
@@ -3886,6 +4028,71 @@ Recommendation serving protects freshness rather than conversational continuity.
 
 Vision serving is usually closer to the stateless end of the spectrum because each image or frame can be retried on another replica. That simplicity changes where the checks belong. Thermal throttling threatens latency, while uncorrected memory errors threaten numerical validity; health policy must distinguish those consequences. Preprocessing checks must also prevent invalid resize, crop, color conversion, or normalization from producing apparently valid predictions. When a preprocessing or accelerator-health check fails, the service fails closed, withholding the prediction rather than returning one it cannot trust. At the edge, disconnection can require a validated smaller local model, delayed nonurgent work, or abstention when the available computation cannot meet the prediction contract.
 
+```{python}
+#| echo: false
+#| label: serving-failover-budget
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SERVING FAILOVER BUDGET
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-fault-tolerance-reliability-reliability-serving-fault-tolerance-5375
+# │          worked comparison below.
+# │
+# │ Goal:    Test whether a retry can finish on time after a replica fails.
+# │ Show:    Spare capacity, demand with retries, and elapsed time with and
+# │          without rebuilding the KV cache.
+# │ How:     Split traffic evenly and add the MLSysIM estimate for rebuilding
+# │          a full context to the time for the failed attempt and retry.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import Scenarios
+from mlsysim.core.units import GB, ms, second
+from mlsysim.fmt import check, fmt_rate, fmt_time
+
+class ServingFailoverBudget:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    replicas = Scenarios.ServingReplicas99x3.replicas
+    prefix = Scenarios.InvariantPrefixRebuildDgxH100
+    traffic = 60 / second  # scenario assumption: incoming requests
+    retries = 6 / second  # scenario assumption: additional attempts during failover
+    capacity = 60 / second  # scenario assumption: per replica for the ordinary workload
+    deadline = 500 * ms  # scenario assumption: time from the original request
+    retry = 200 * ms  # scenario assumption: failed attempt and retry without reconstruction
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    normal = traffic / replicas
+    spare = capacity - normal
+    survivors = replicas - 1
+    demand = (traffic + retries) / survivors
+    required = demand - normal
+    full = prefix.variant(prefix_tokens=prefix.workload.context_length).result
+    rebuild = full.rebuild_time
+    total = retry + rebuild
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(replicas == 3 and survivors == 2, "The pool loses one of three replicas")
+    check(normal == 20 / second and spare == 40 / second, "Normal load and spare capacity")
+    check(demand == 33 / second and required == 13 / second, "Demand including retries")
+    check(required < spare and demand < capacity, "Survivors have room for retries")
+    check(round(full.state.to(GB).magnitude) == 43, "Full context matches the cache in the text")
+    check(retry < deadline < rebuild, "Only the retry without reconstruction fits")
+    check(round(rebuild.to(second).magnitude, 1) == 11.5, "Full-context reconstruction")
+    check(round(total.to(second).magnitude, 1) == 11.7, "Retry with reconstruction")
+
+    # ┌── 4. OUTPUT (Formatting) ────────────────────────────────────────────────
+    traffic_qps_str = fmt_rate(traffic, "QPS", precision=0)
+    retries_qps_str = fmt_rate(retries, "QPS", precision=0)
+    capacity_qps_str = fmt_rate(capacity, "QPS", precision=0)
+    normal_qps_str = fmt_rate(normal, "QPS", precision=0)
+    spare_qps_str = fmt_rate(spare, "QPS", precision=0)
+    demand_qps_str = fmt_rate(demand, "QPS", precision=0)
+    required_qps_str = fmt_rate(required, "QPS", precision=0)
+    deadline_ms_str = fmt_time(deadline, unit=ms, precision=0)
+    retry_ms_str = fmt_time(retry, unit=ms, precision=0)
+    rebuild_s_str = fmt_time(rebuild, unit=second, precision=1)
+    total_s_str = fmt_time(total, unit=second, precision=1)
+```
+
+Suppose that in each of two services the three active replicas in @fig-serving-redundancy split `{python} ServingFailoverBudget.traffic_qps_str` evenly and each can serve `{python} ServingFailoverBudget.capacity_qps_str` within a `{python} ServingFailoverBudget.deadline_ms_str` deadline. Each normally serves `{python} ServingFailoverBudget.normal_qps_str`, leaving `{python} ServingFailoverBudget.spare_qps_str` of spare capacity. If one replica fails, the two survivors divide the original traffic plus `{python} ServingFailoverBudget.retries_qps_str` of retries, raising demand to `{python} ServingFailoverBudget.demand_qps_str` apiece. The increase of `{python} ServingFailoverBudget.required_qps_str` per survivor fits within the spare capacity, so the remaining test is whether the retry and any state recovery fit within the deadline. Suppose the failed attempt and immediate retry on a ready replica take `{python} ServingFailoverBudget.retry_ms_str` when the required state is available. An image request meets the deadline, whereas a request that loses the `{python} KvCacheLiveState.kv_gqa_str` KV cache of a `{python} KvCacheLiveState.context_k_str`-token conversation misses it because reprocessing the retained history on a DGX H100 adds an estimated `{python} ServingFailoverBudget.rebuild_s_str` of computation, bringing the total to about `{python} ServingFailoverBudget.total_s_str`.
+
 When redundancy cannot preserve full service, the remaining choice depends on the application contract. A validated reduced-capability response can preserve useful availability; if no such response is acceptable, the system must reject or defer the work. Graceful degradation makes the permitted reduction explicit before failure occurs.
 
 ```{python}
@@ -3948,6 +4155,17 @@ The KV cache is derived state, so a replacement can recompute it from the token 
 :::
 
 ## Graceful Degradation {#sec-fault-tolerance-reliability-reliability-graceful-degradation-9122}
+
+<!-- # SECTION CONTRACT
+Job:
+  Define how a service gives up capability in planned steps when redundancy cannot hold full
+  service.
+Teaches:
+  - Graceful degradation ladder
+Reader can:
+  Choose the least harmful tested fallback that fits the remaining capacity and quality limits,
+  or reject the request.
+-->
 
 During a major regional network outage, an e-commerce site suddenly loses access to its heavy, GPU-accelerated recommendation cluster. Rather than showing users empty pages or crashing, the site instantly switches to serving precomputed, generic popular items. The serving fault tolerance mechanisms developed in @sec-fault-tolerance-reliability-reliability-serving-fault-tolerance-5375 aim to maintain full service, but graceful degradation dictates what happens when those defenses are overwhelmed.
 
@@ -4027,6 +4245,8 @@ class ModelFallbackCascade:
 
 In an image classification cascade, the primary path might run a ViT-Large model with `{python} ModelFallbackCascade.vit_params_str` million parameters and `{python} ModelFallbackCascade.vit_top1_pct_str` ImageNet top-1 accuracy. Under pressure, it might fall back to EfficientNet-B4 with `{python} ModelFallbackCascade.effnet_params_str` million parameters and `{python} ModelFallbackCascade.effnet_top1_pct_str` accuracy, then fall back again to MobileNet-V3-Large with `{python} ModelFallbackCascade.mobilenet_params_str` million parameters and `{python} ModelFallbackCascade.mobilenet_top1_pct_str` accuracy when only minimal classification remains affordable. If even that path cannot meet the SLO, the service can return cached labels, a coarse category, or "classification unavailable" rather than blocking the request indefinitely. For that ladder to be real rather than aspirational, the production system must keep multiple models deployed, route requests to the appropriate level, monitor fallback frequency, and measure the quality impact of each level.
 
+Suppose the service requires at least the ImageNet top-1 accuracy of EfficientNet-B4 and tests how many requests each model can serve within the latency limit on the surviving hardware. If demand exceeds the tested capacity of ViT-Large but fits within that of EfficientNet-B4, the service chooses EfficientNet-B4, the highest-accuracy model that can carry the load. Once demand exceeds its capacity, the service returns "classification unavailable" for excess requests because MobileNet-V3-Large falls below the accuracy floor and neither cached labels nor coarse categories satisfy the classification contract.
+
 Recommendation and ranking systems use the same pattern when a complex deep learning model falls back to a top-n popularity list, a linear ranker, or a cached response during primary serving failures. Complex models often seek small additional gains in accuracy while simple heuristics provide most of the utility, so the fallback path must be monitored as a first-class quality signal rather than treated as a silent failover. Otherwise the product appears healthy while quality is silently traded for availability.
 
 #### Feature fallback {#sec-fault-tolerance-reliability-reliability-feature-fallback-0730}
@@ -4100,6 +4320,16 @@ Add hysteresis: require sustained improvement before traffic returns to the prim
 :::
 
 ## Distributed Debugging and Observability {#sec-fault-tolerance-reliability-reliability-distributed-debugging-observability-1a7f}
+
+<!-- # SECTION CONTRACT
+Job:
+  Show how to join evidence across workers and services so an operator can act before the cause
+  is certain.
+Teaches:
+  - Observability for one distributed job
+Reader can:
+  Select the first recovery action that the combined evidence from one job or request justifies.
+-->
 
 At 2:00 AM, latency on the flagship generative API spikes from 200 ms to 5 seconds, but CPU, memory, and network metrics all look normal. The latency breach can justify immediate mitigation under a predefined policy; choosing a targeted repair requires locating the stalled work across hundreds of microservices, a task complicated by the interaction of distributed execution and learned model state.
 
@@ -4269,7 +4499,17 @@ Logs record events inside a service, here repeated timeouts to the user embeddin
 :::
 :::
 
-## Fault Injection Tools and Frameworks {#sec-ft-fault-injection-tools-frameworks}
+## Fault Injection and Recovery Testing {#sec-ft-fault-injection-tools-frameworks}
+
+<!-- # SECTION CONTRACT
+Job:
+  Show how to test whether a recovery decision holds under the fault it was built to handle.
+Teaches:
+  - Fault injection at the decision level
+Reader can:
+  Choose the level at which to inject a fault so the result supports a claim about one recovery
+  decision and no more.
+-->
 
 A multi-node training cluster that claims to tolerate network partitions should have that connection severed in a staging environment so engineers can observe what the orchestration layer actually does. Fault injection\index{Fault injection!testing discipline}\index{Fault injection!tools and frameworks} turns that test into an engineering discipline by deliberately perturbing a system to verify empirically that its robustness mechanisms hold under controlled conditions. Fault-injection tools for tensors and accelerators cover bit flips, corrupted tensor values, and accelerator-oriented failures [@chen2020tensorfi; @tsai2021; @grafe2023], while network partitions, latency injection, dependency termination, and API-response faults belong to chaos and distributed-systems testing practice [@basiri2016].
 
@@ -4304,6 +4544,16 @@ Partitioning a worker from rendezvous until the coordinator replaces it forces a
 :::
 
 ## Case Studies {#sec-fault-tolerance-reliability-reliability-case-studies-927f}
+
+<!-- # SECTION CONTRACT
+Job:
+  Compare production recovery decisions to show how the failed dependency and the available
+  evidence limit the response.
+Teaches: none
+Reader can:
+  Judge whether a recovery practice from an operational report transfers to a workload with
+  different dependencies and recovery limits.
+-->
 
 ```{python}
 #| echo: false
@@ -4371,6 +4621,8 @@ For ML serving, the same discipline applies to feature stores, model-serving dep
 The recovery procedure for these injected faults centers on fallback hierarchies. If the primary deep learning model fails or times out, the serving system can switch to a lighter model, cached response, or simple popularity-based default. The systems lesson is that resilience in ML serving is not a static property but a continuous practice of active verification. A fallback path that is never exercised is documentation, not fault tolerance.
 
 Across these production case studies, three architectural patterns recur. First, detection speed\index{Fault tolerance!detection speed} belongs in the recovery budget. Meta's log-freshness threshold and Google's health monitors determine when recovery can begin, while Netflix's chaos experiments test detection and fallback for selected dependency failures. Checkpoint age and replication lag separately govern recoverable state. Second, the atomic unit of failure\index{Failure domain!atomic unit of failure} shapes the architecture. Google combines cube replacement with fault-tolerant routing, the OPT run restarted from durable checkpoints and kept their history for numerical rollback, and Netflix validates service-dependency fallbacks. Third, fault tolerance is a spectrum\index{Fault tolerance!spectrum} rather than a switch. Exact state recovery trades normal-operation overhead against lost work and recovery time; graceful degradation additionally trades service capability against continued availability.
+
+Consider a recommendation request with a millisecond deadline whose feature lookup stalls while the model replica remains healthy. The OPT recovery procedure fails the detection-speed test because the request expires before the train log could count as stale. The failed dependency also sets the unit of recovery here, since restarting the model from a checkpoint leaves the feature store stalled.
 
 ## Fallacies and Pitfalls {#sec-fault-tolerance-reliability-reliability-fallacies-pitfalls-74b8}
 

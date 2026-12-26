@@ -13,6 +13,28 @@ notation-local: [\ActorAccelerationBound, \ActorBodyRadius, \AdmittedTargetPosit
 How does a request become a bounded physical goal?
 :::
 
+<!-- # CHAPTER CONTRACT
+Answer:
+  A request becomes a bounded physical goal when a separate controller checks it against
+  measurements and grants an expiring lease on where, how hard, and until when.
+Assumes:
+  The reader can trace a proposal to its sensor evidence, estimate how long a spatial belief
+  remains valid, and calculate the clearance a moving robot needs to stop.
+Argument:
+  A request names an outcome, so the opening separates authority over a goal from authority over
+  motion. A goal can be checked only once contact is stated as measurable quantities, so that
+  comes next. Symbolic plans and then learned models supply candidates, each tied to those
+  quantities before it can be judged. With a proposal in hand, an independent controller can say
+  what it must verify before granting it. Evidence ages, so the grant needs a deadline, which
+  decides whether the robot can arrive in time, while screening for people must also cover the
+  stop. Sorting errors by the check that catches them shows what remains uncaught, and the final
+  record binds the limits that survive.
+Leaves out:
+  - Training models to recognize objects or generate grasps
+  - Constructing and timing a collision-free trajectory
+  - Certifying protective separation distances during execution
+-->
+
 ::: {layout-narrow}
 ::: {.column-margin}
 
@@ -65,6 +87,14 @@ A spoken request names an outcome, not a motion. Between the word and the grasp 
 :::
 
 ## From Spoken Request to Bounded Goal {#sec-intent-spoken-request-bounded-goal}
+
+<!-- # SECTION CONTRACT
+Job:
+  Show why knowing where an object is leaves open what the robot may do with it.
+Teaches: none
+Reader can:
+  Distinguish what a goal authorizes from what the motion planner must still propose.
+-->
 
 ```{python}
 #| echo: false
@@ -420,6 +450,18 @@ Every chunk aims at the target from the last captured frame, so smooth motion le
 
 ## Grounded Affordances {#sec-intent-grounded-affordances}
 
+<!-- # SECTION CONTRACT
+Job:
+  Define what counts as a successful grasp for a particular gripper and contact site, including
+  what sets the permitted range of squeeze force and how to check the force at each finger.
+Teaches:
+  - Grounded affordance
+  - Force closure
+  - Goal set is a specification
+Reader can:
+  Decide what must change when a target estimate is too uncertain to fit the task tolerance.
+-->
+
 Grounding the mug grasp starts with naming which physical feature the gripper will touch, expressing that feature in the robot's base frame, and bounding the forces of contact. In ecological psychology, Gibson coined the term **affordance**\index{Affordances!grasp envelopes} for what an environment offers an agent capable of acting on it [@gibson1979ecological].[^fn-affordance-gibson-coinage] Robotics turns that qualitative idea into four measurable quantities for the mug handle. The first is a target grasp pose $\GraspPose = (\GraspOrientation, \GraspPosition) \in \SpecialEuclideanGroup$ in the robot base frame (where $\SpecialEuclideanGroup$ is the Special Euclidean group, the set of all rigid-body poses, each pairing a rotation from the rotation group $\SpecialOrthogonalGroup$ with a 3D position).[^fn-special-euclidean-group] The others are a unit approach vector $\ApproachDirection$, a jaw aperture $\JawAperture$ in meters, and an allowable contact wrench envelope $\ContactWrenchEnvelope$ bundling three-axis forces in newtons and three-axis torques in newton-meters. Because each usable site on an object imposes different geometry and force limits, each site defines its own **affordance frame**\index{Affordance frame!definition} $\AffordanceFrame$ attached to the object's body coordinates. A single mug offers several distinct affordance frames across its surface. Its thin rim tolerates little normal force, its cylindrical wall requires a wide jaw span, and its handle requires a full six-degree-of-freedom (6-DoF) alignment that threads the fingers through the loop without collision.
 
 [^fn-special-euclidean-group]: **Special Euclidean Group**\index{SE(3)!special Euclidean group}: "Euclidean" because its elements preserve distances, "special" because the rotation part has determinant $+1$, which excludes mirror reflections. An unconstrained learned regressor carries no such constraint. An unnormalized quaternion or a matrix with determinant $-1$ is a valid tensor but not a valid rotation, so admission rechecks quaternion normalization (@sec-intent-lease) instead of trusting the output head.
@@ -499,6 +541,17 @@ The tolerance states how much error the physical grasp can absorb, and a poor es
 
 ## Task Operators and Geometric Samplers {#sec-intent-task-motion}
 
+<!-- # SECTION CONTRACT
+Job:
+  Show how to test the physical assumptions a symbolic plan makes before relying on them.
+Teaches:
+  - Operators discharged by motion predicates
+  - Task and motion planning
+Reader can:
+  Identify the measurements needed before a later action can rely on an earlier action's
+  predicted effect.
+-->
+
 A symbolic task planner can emit the discrete action `Grasp(Mug, Handle)` and mark the mug as held in its internal state even when no collision-free inverse kinematics solution reaches the handle, a bin wall blocks the approach, or the mug has not been separated from adjacent items on the belt. The high-level action `Grasp(Mug, Handle)` inherits from classical planning traditions, where actions are formalized as **operators**\index{Task and motion planning!operator} defined by preconditions, an add list, and a delete list. The formalism traces back to the STRIPS[^fn-strips-shakey-origin] framework [@fikes1971strips] and was standardized by the Planning Domain Definition Language (PDDL)\index{PDDL} [@mcdermott1998pddl]. A discrete world state $\SymbolicPlanningState$ consists of a set of grounded predicates. An operator $\PlanningOperator$ is applicable in state $\SymbolicPlanningState$ if its preconditions hold, $\text{pre}(\PlanningOperator) \subseteq \SymbolicPlanningState$, producing the successor state
 $$\SuccessorPlanningState = \left(\SymbolicPlanningState \setminus \text{del}(\PlanningOperator)\right) \cup \text{add}(\PlanningOperator)$$ {#eq-intent-strips-successor}
 A symbolic planner searches sequences of operators, advancing states by the delete-then-add update of @eq-intent-strips-successor until reaching a state satisfying the target goal predicates. For the warehouse pick, an operator `pick(mug, handle, conveyor)` requires preconditions `Reachable(handle)`, `Clear(approach)`, `Singulated(window)`, `At(gripper, pregrasp)`, and `HandEmpty`, where a singulated window holds exactly one separated candidate object. Upon execution, it adds `Holding(mug)` and deletes `HandEmpty`.
@@ -555,6 +608,19 @@ An operator's effects are assumed, not observed, and jaws can close on air or sl
 :::
 
 ## Translating Requests into Geometric Proposals {#sec-intent-request-to-proposal}
+
+<!-- # SECTION CONTRACT
+Job:
+  Show how a request becomes a geometric proposal that keeps doubt about which object apart from
+  doubt about where.
+Teaches:
+  - Four-stage open-vocabulary grounding pipeline
+  - Calibrated referent refusal
+  - Admission checks physics not meaning
+Reader can:
+  Decide whether a calibrated set of candidate objects lets a request advance or requires
+  refusal.
+-->
 
 When an operator asks for the red mug and the vision backbone instead binds the word "mug" to an adjacent table fixture, the coordinate that crosses the proposal boundary arrives in the trajectory pipeline indistinguishable from a valid handle target. Low-level motor drives monitor encoder counts, winding temperatures, and phase currents, so they have no way to tell whether the setpoint they track belongs to a mug or a bolted bracket. Any unmodeled arm compliance or thermal expansion also adds metric bias that a high semantic confidence score never reveals. Before any motion planner accepts a target, the grounding pipeline must therefore turn the model's selection into a geometric proposal that carries bounded spatial uncertainty, dated selection evidence, and an explicit expiration time.
 
@@ -1083,6 +1149,16 @@ Admission checks position, reach, clearance, force limits, and freshness, all of
 
 ## The Intent Handoff and Bounded Authority {#sec-intent-handoff}
 
+<!-- # SECTION CONTRACT
+Job:
+  Specify what the independent controller must verify before allowing a planner to pursue a
+  proposed goal.
+Teaches:
+  - Four handoff invariants
+Reader can:
+  Identify which of the required guarantees a proposed goal handoff fails to provide.
+-->
+
 If a deliberative host could stream raw joint trajectories or actuator currents directly to the drives, a two-millimeter depth error into a rigid latch plate or a stalled inference thread mid-reach would drive motor currents to saturation before any host process could intervene. When the arm reaches for the red mug, the deliberative host instead submits a candidate intent specifying a bounded target region, explicit physical effort ceilings, and an expiration deadline computed from the parent belief record's evidence epoch. The permission path on the safety MCU intercepts this proposal, vetting each requested parameter against retained sensor evidence and configured plant dynamics. Granting a target lease merely authorizes downstream trajectory planning within certified safety bounds, keeping the deliberative model isolated from low-level actuator registers.
 
 This permission path validates every requested target constraint before any motion planner can generate trajectory setpoints. Rather than forcing memory-constrained microcontrollers to maintain full scene representations, host-side spatial engines export compact geometric evidence across a strictly typed interface. The permission path verifies four mandatory invariants\index{Admission check!intent handoff invariants} against this evidence:
@@ -1136,6 +1212,16 @@ The chunk lease authorizes motion and the intent lease authorizes the goal, and 
 :::
 
 ## Goal Expiry and Lease Renewal {#sec-intent-goals-expire}
+
+<!-- # SECTION CONTRACT
+Job:
+  Derive how long measurements support a moving target and when fresh observations can sustain
+  tracking.
+Teaches:
+  - Evidence-based lease renewal
+Reader can:
+  Decide whether a renewal source is fast enough to keep a drifting target within tolerance.
+-->
 
 Suppose the host application processor hangs while the robotic arm reaches for the red mug on the moving belt. The fault that makes canceling the reach necessary is the very fault that prevents a cancellation command from being sent. An explicit abort requires a working sender, scheduler, and network link, while the belt carries the mug beyond the grasp tolerance regardless of when the model last published a coordinate. An intent lease must therefore expire autonomously from the physics of environmental drift. Autonomous expiry applies the third law, proposal is not permission (principle \ref{pri-vol4-proposal-permission}), to physical goals, so that the permission side and not the proposer decides when authority ends.
 
@@ -1461,6 +1547,18 @@ The tracker cancels belt motion and supplies newer captures at a high rate, leav
 :::
 
 ## Admissible Goal Sets {#sec-intent-admissible-goal-sets}
+
+<!-- # SECTION CONTRACT
+Job:
+  Screen proposed moves for impossible arrival times and conflicts with people before spending
+  time on detailed planning.
+Teaches:
+  - Dynamic reachability
+  - Forward occupancy screening
+Reader can:
+  Decide whether a move to a target within reach is ruled out because even at its maximum speed
+  it cannot arrive before the evidence behind it expires.
+-->
 
 If the red mug rides past on the far side of the belt, beyond the arm's physical reach from where the base is parked, no sequence of joint torques can bring the gripper to its handle. In an embodied ML system, this physical impossibility must be intercepted at the proposal boundary\index{Proposal boundary!goal filtering}, before the target enters the trajectory optimization queue. When an upstream vision-language model\index{Vision-language model} or diffusion policy emits a candidate Cartesian coordinate, treating that output as an unverified proposal protects the real-time motion pipeline from executing physically impossible trajectories and from wasting compute cycles attempting to solve them.
 
@@ -1916,6 +2014,17 @@ The region the person could occupy grows with time, so a long horizon fills the 
 
 ## Intent Grounding Failure Modes and Their Checks {#sec-intent-failure-modes}
 
+<!-- # SECTION CONTRACT
+Job:
+  Match each grounding error to the evidence that can expose it and the response still available
+  at detection.
+Teaches:
+  - Grounding failure modes
+Reader can:
+  Choose a response to a suspected grounding error given what the sensors can establish and
+  whether motion has begun.
+-->
+
 Whether an error arises from physical drift or from task misunderstanding, a vision-language model\index{Vision-language model} or multimodal transformer emits the same $\SpecialEuclideanGroup$ target pose\index{SE(3) Kinematics} for a physical manipulator. A specular reflection in empty air, a stale coordinate from a moving belt, or a bolted fixture mistaken for a handle all arrive across the proposal boundary as the same clean seven-number pose:
 
 1. **Phantom target (hallucination):** Attention concentrates on a specular glare, a shadow, or a transparent surface, and the pipeline predicts an object where none exists. Missing or corrupted depth returns then place the target in empty space or inside a transparent barrier, and an admitted proposal sends the arm into air or into glass.
@@ -1948,7 +2057,7 @@ Depth-based counting has physical limits of its own, so it shares a failure mode
 
 : **Grounding failure modes and their evidence limits**: Each check addresses a different failure class. The table separates proposal rejection from a response to an already moving plant. {#tbl-10-grounding-failure-modes tbl-colwidths="[19,27,25,29]"}
 
-Every row of the table therefore requires the proposal to carry its spatial bounds, the provenance of its evidence, and its expiry in a form the permission path can check without the model. A rejected proposal returns a diagnostic reason to the learned layer without revoking an earlier active record\index{Admission check!preservation of existing authority}, which remains usable while its own state, evidence, lease, and fallback hold. An admitted proposal stays subject to independent permission checks as the plant moves, and the record the permission path grants from it is the intent lease.
+Every row of the table therefore requires the proposal to carry its spatial bounds, the provenance of its evidence, and its expiry in a form the permission path can check without the model. A rejected proposal returns a diagnostic reason to the learned layer without revoking an earlier active record\index{Admission check!preservation of existing authority}, which remains usable while its own state, evidence, lease, and fallback hold. An admitted proposal stays subject to independent permission checks as the plant moves, and the record the permission path grants from it is the intent lease. If the arm has already begun to reach for the mug when a fresh depth observation shows empty space at the target in clear view, the permission path revokes tracking toward that target and engages the validated fallback.
 
 ::: {.quiz type="mcq" answer="B"}
 Glare makes the model report a mug in empty space that the depth camera sees clearly. Which check can reject this target before motion?
@@ -1966,6 +2075,18 @@ The region is in clear view, so depth evidence of an object should be there, and
 :::
 
 ## The Intent Lease Contract {#sec-intent-lease}
+
+<!-- # SECTION CONTRACT
+Job:
+  Specify how the controller grants, monitors, and revokes a goal while preserving enough
+  clearance to stop. Show how it checks the requested contact force ceiling before granting the
+  goal and responds when measured force exceeds the admitted ceiling.
+Teaches:
+  - Expiring intent lease
+Reader can:
+  Determine whether aging evidence, a silent proposer, or the room left to stop ends a granted
+  goal first.
+-->
 
 Packaging an intent lease as a single atomic record prevents split-message race conditions on the safety bus. If a target region, an actuator effort ceiling, and an expiration deadline travel as separate messages across the board-level link, a dropped or delayed packet can leave the trajectory planner tracking a new pose under an old force limit or an expired evidence timestamp. For the red mug, the permission path sets those three quantities from the belief record, the proposal, the approved task profile, and its own clock: a target region bounded by empirical evidence, an effort ceiling on actuator output, and an explicit deadline after which tracking must cease. The intent lease binds them into a single, immutable record for downstream control. Its lineage anchors to the belief record through a SHA-256 digest, while its evidence timestamp maps that record's sensor transduction epoch directly into the safety MCU's monotonic clock domain. This admitted target establishes a verified envelope for downstream planning, leaving trajectory generation and execution permission to subsequent safety stages.
 

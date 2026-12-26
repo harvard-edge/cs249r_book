@@ -11,6 +11,28 @@ notation-local: [\AllReduceMinimumBandwidthTime, \AllToAllExchangeTime, \Backwar
 How do workers share results without losing what parallelism gained?
 :::
 
+<!-- # CHAPTER CONTRACT
+Answer:
+  Fix the result each computation needs, then choose the schedule that fits the message size and
+  the network, and shrink or hide what still waits.
+Assumes:
+  The reader can trace a training step, estimate transfer time from startup latency and
+  bandwidth, and identify links that competing flows share.
+Argument:
+  Start with why keeping workers in agreement limits scale as training spreads out. Bound what
+  one transfer costs in time and energy, then map each way of dividing the work to the traffic
+  it creates, since no schedule can be judged before its load is known. Fix what each worker
+  must hold afterward so any schedule can be priced by rounds and chunk size. Compare reduction
+  schedules on uniform links first, then on real network paths, then turn to exchanges that send
+  different data to each destination. When the best schedule still costs too much, weigh sending
+  fewer bytes against slower convergence, then hide what remains behind computation. Finish by
+  choosing a runtime and fitting the model to measurements.
+Leaves out:
+  - Choosing how to partition a model across workers
+  - Proving convergence guarantees for compressed optimization
+  - Diagnosing every source of delay in a training run
+-->
+
 ::: {layout-narrow}
 ::: {.column-margin}
 
@@ -67,7 +89,17 @@ Computation scales by adding processors; communication scales by moving data bet
 
 :::
 
-## From Parallelism to Communication Patterns {#sec-communication-collective-operations-collective-operations-communication-fundamentals-44eb}
+## Synchronization as a Scaling Limit {#sec-communication-collective-operations-collective-operations-communication-fundamentals-44eb}
+
+<!-- # SECTION CONTRACT
+Job:
+  Show why keeping workers in agreement becomes the limit as training spreads across more of
+  them.
+Teaches: none
+Reader can:
+  Explain why the exchange that keeps model copies in agreement grows harder as models and
+  worker groups grow together.
+-->
 
 When 10,000 GPUs cooperate on one training update, the splits created by data, tensor, pipeline, and expert parallelism determine which results must cross device boundaries. Workers execute collective operations within participating groups and point-to-point transfers between pipeline stages. In the multi-tier fleet stack of @fig-fleet-stack, these exchanges occupy the Distributed Execution row of the Distribution band, where logical parallelism becomes physical traffic. With compute nodes, network links, and storage in place, the next task is to price these exchanges, because the choice among splits in @sec-distributed-training-systems depends on the traffic each one creates.
 
@@ -254,7 +286,7 @@ At large scale (hundreds of billions of parameters across thousands of GPUs), gr
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ SELF-CHECK NUMBERS: FROM PARALLELISM TO COMMUNICATION PATTERNS
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: Self-check questions that close "From Parallelism to Communication Patterns".
+# │ Context: Self-check questions that close "Synchronization as a Scaling Limit".
 # │ Goal: Keep the questions and answers consistent with the chapter.
 # │ Show: The equations the answers below print.
 # │ How: Reuse the values this section already computed.
@@ -292,6 +324,16 @@ A `{python} GradSyncSignificance.llama_70b_param_str`-parameter model communicat
 :::
 
 ## The Physics of Data Movement {#sec-communication-collective-operations-physics-data-movement}
+
+<!-- # SECTION CONTRACT
+Job:
+  Bound what one transfer costs in time and energy before any schedule decides how often to pay
+  it.
+Teaches:
+  - Data-movement energy per boundary
+Reader can:
+  Estimate transfer energy across the full path without counting any component twice.
+-->
 
 ```{python}
 #| echo: false
@@ -724,6 +766,16 @@ Energy is bits moved times energy per bit: `{python} RingReductionEnergy.n_ranks
 
 ## Parallelism Strategies and Their Traffic {#sec-communication-parallelism-patterns}
 
+<!-- # SECTION CONTRACT
+Job:
+  Map each way of dividing a workload to the workers that must exchange data and the limit that
+  exchange meets.
+Teaches: none
+Reader can:
+  Predict the traffic pattern and its likely limit from how a workload divides its data and
+  parameters.
+-->
+
 Once a training job splits its batch, layers, or parameters across devices, no rank holds all the state needed to finish a step on its own. A synchronous data-parallel worker computes gradients from its local batch slice, but its optimizer cannot update the weights until every replica's gradients have been combined. Some of those reductions can start as backward layers finish, while earlier layers are still computing. Tensor ownership determines where each tensor must go, and gradient or activation readiness determines when each transfer can start.
 
 How the model is partitioned dictates which tensors cross device boundaries and which ranks must exchange them. For Archetype A (GPT-4/Llama-3), dense gradient contributions are combined within each data-parallel group; in a hybrid layout, that group contains the matching parameter shard from each replica. AllReduce serves the replicated-gradient baseline. For Archetype B (DLRM at Scale),[^fn-dlrm-embedding-alltoall] lookup requests travel to embedding-shard owners and the resulting vectors return to the workers that need them. Mixture-of-experts (MoE)\index{MoE!token routing} routing similarly sends activations to the ranks hosting selected experts and returns their outputs. These destination-specific exchanges motivate AllToAll.
@@ -775,6 +827,17 @@ The table separates traffic pattern from limiting resource. A dense reduction, a
 A traffic map names the pattern each parallelism strategy invokes. Pricing and scheduling that traffic require a precise contract for each collective primitive, a per-round cost model, and concrete execution schedules.
 
 ## Collective Operation Primitives {#sec-communication-collective-operations-collective-operations-collective-operation-vocabulary-fdc7}
+
+<!-- # SECTION CONTRACT
+Job:
+  Define what each worker must receive so that different schedules can be judged against the
+  same result.
+Teaches:
+  - Collective contracts
+Reader can:
+  Choose the collective that delivers exactly the data each worker needs for its next
+  computation.
+-->
 
 Sending a gradient tensor to a peer does not specify which workers must contribute or where the final result belongs. Collective operations supply that group-level contract, using a vocabulary standardized by MPI and inherited by modern ML communication libraries [@mpiforum2015mpi31].
 
@@ -1130,6 +1193,17 @@ No. Floating-point addition is not associative, so ring and tree sum the same co
 :::
 
 ## A Cost Model for Collectives {#sec-communication-collective-operations-collective-operations-network-performance-modeling-0d8e}
+
+<!-- # SECTION CONTRACT
+Job:
+  Derive the elapsed cost of a collective from its rounds and the chunks workers send
+  concurrently.
+Teaches:
+  - Collective cost by rounds and chunks
+Reader can:
+  Determine whether startup or byte transfer dominates a collective from the chunk size in each
+  round.
+-->
 
 A gradient bucket, the group of gradient tensors reduced in one call, can reach tens of megabytes, large enough to saturate a single network link. Yet when a thousand-GPU ring divides that bucket into a thousand shards, each hop moves only tens of kilobytes and can spend more time starting the transfer than sending its bytes. Pricing a collective therefore requires separating the fixed time to initiate each message from the rate at which bytes move once in transit.
 
@@ -1496,6 +1570,19 @@ With $\MessageStartupLatency$ = `{python} MessageFusion.startup_value_str` µs a
 :::
 
 ## AllReduce Algorithms and Topologies {#sec-communication-collective-operations-collective-operations-allreduce-algorithms-7545}
+
+<!-- # SECTION CONTRACT
+Job:
+  Compare reduction schedules against the minimum traffic required and the time their dependent
+  rounds add.
+Teaches:
+  - Ring AllReduce and the bandwidth bound
+  - Ring-tree crossover
+  - Double binary tree AllReduce
+Reader can:
+  Choose a reduction schedule for a given group and payload on uniform links by comparing
+  startup and transfer times.
+-->
 
 A correct AllReduce must give each of 1,000 GPUs the reduced sum of all 1,000 gradient contributions, subject to the floating-point reduction contract, and the algorithm that delivers it sets the cluster's scaling ceiling. The naive answer, in which every GPU sends to one central server whose single network link must carry every worker's gradient, fails first, which makes it the right place to start.
 
@@ -2616,6 +2703,18 @@ Halving-doubling needs a power-of-two group, and its XOR partners grow distant, 
 
 ## Hierarchical Communication {#sec-communication-collective-operations-collective-operations-mapping-collectives-topology-3214}
 
+<!-- # SECTION CONTRACT
+Job:
+  Show how physical paths and the location of arithmetic change the cost of a reduction.
+Teaches:
+  - Hierarchical collectives
+  - Dimension-ordered torus reduction
+  - In-network collective reduction
+Reader can:
+  Predict whether a proposed reduction schedule shortens completion time given the links its
+  transfers share and where contributions combine.
+-->
+
 The AllReduce cost models in @sec-communication-collective-operations-collective-operations-allreduce-algorithms-7545 assume a flat network with uniform endpoint bandwidth, whereas real clusters expose a tiered bandwidth hierarchy (@sec-compute-bandwidth-hierarchy). Because intra-node links are abundant and fast while inter-node links are scarce and expensive, hierarchical communication shrinks payloads locally before they cross the scarce tier, decomposing AllReduce into a local ReduceScatter, a cross-node reduction, and a local AllGather. It also aligns traffic with the physical fabric, whether switches aggregate packets in the network, rail-optimized trees separate GPU lanes, or direct-connect pods wire accelerators into multidimensional tori.
 
 ```{python}
@@ -3580,6 +3679,18 @@ Most of the gain disappears. The `{python} HierarchicalAllreduceCalc.shards_word
 
 ## AllToAll Exchanges at Scale {#sec-communication-alltoall}
 
+<!-- # SECTION CONTRACT
+Job:
+  Identify what limits an exchange when each worker sends different data to different
+  destinations.
+Teaches:
+  - AllToAll active bound
+  - AllToAll schedule selection
+Reader can:
+  Choose an exchange schedule by separating limits a schedule can lower, such as many small
+  messages or padding, from an overloaded receiver it cannot.
+-->
+
 ```{python}
 #| echo: false
 #| label: moe-alltoall-calc
@@ -3855,6 +3966,17 @@ Uniform routing sends each GPU `{python} MoeSkew.uniform_tokens_str` remote toke
 :::
 
 ## Gradient Compression Under Bandwidth Scarcity {#sec-communication-collective-operations-collective-operations-gradient-compression-7a5c}
+
+<!-- # SECTION CONTRACT
+Job:
+  Weigh the time saved by sending fewer gradient bytes against the extra steps needed to reach
+  the same quality.
+Teaches:
+  - Gradient compression with error feedback
+Reader can:
+  Decide whether compression shortens training to the same quality target after accounting for
+  encoding costs and extra steps.
+-->
 
 Training across data centers over wide-area links or on cloud instances with commodity Ethernet can leave each worker with 10--100$\times$ less network bandwidth than the reference InfiniBand fabric. Federated training on phone-class devices, the Archetype C (Federated MobileNet) regime, faces cellular or Wi-Fi uplinks that are both slower and intermittently available. Even after hierarchical routing and schedule tuning extract all usable capacity from such links, moving a full-precision gradient or a multi-step client update can still dominate step time. Gradient compression attacks the payload size directly by trading numerical representation fidelity for fewer transmitted bits, offering nominal value-payload reductions of 4--1000$\times$ before metadata and aggregation costs reduce the realized savings. Because noisy or biased updates can slow or stall optimization, the central engineering question is how much communication volume a compressor can remove while preserving progress toward the training quality target.
 
@@ -4399,6 +4521,17 @@ Judge compression by time to target: `{python} SelfCheckCommunicationCollectiveO
 
 ## Communication-Computation Overlap {#sec-communication-overlap}
 
+<!-- # SECTION CONTRACT
+Job:
+  Separate the transfer time independent computation can hide from the delay that still
+  lengthens a training step.
+Teaches:
+  - Exposed communication under overlap
+Reader can:
+  Calculate how much transfer time still delays a training step after independent computation
+  has hidden the rest.
+-->
+
 Waiting until the entire backward pass finishes before launching AllReduce leaves every GPU idle across the full transfer window before the optimizer can update the weights. **Communication-computation overlap**\index{Communication-computation overlap!definition} hides that stall by running transfers concurrently with independent backward-pass computation, attacking the communication time that algorithm selection and compression leave exposed. The time it hides is the overlap term $\OverlappedTime$ that the Fleet Law (@eq-fleet-law) subtracts from step time. How much of a transfer can be hidden depends on which parts of that transfer occupy the processor and which occupy only the network.
 
 ### The LogP model of what overlap can hide {#sec-communication-collective-operations-collective-operations-logp-model-e45d}
@@ -4896,6 +5029,17 @@ Each reduction overruns its `{python} OverlapBudgetCalc.backward_per_layer_ms_st
 :::
 
 ## Communication Libraries and Runtimes {#sec-communication-collective-operations-collective-operations-communication-libraries-nccl-5307}
+
+<!-- # SECTION CONTRACT
+Job:
+  Decide which runtime to trust by checking its data path and fitting the cost model to matched
+  measurements.
+Teaches:
+  - Collective calibration and backend selection
+Reader can:
+  Decide whether fitted cost numbers still apply after the operation, group, placement, or
+  runtime changes.
+-->
 
 Production libraries implement the ring, tree, and hierarchical schedules, so the engineering decision is which library preserves the chapter's cost, topology, and overlap assumptions on the target hardware.
 

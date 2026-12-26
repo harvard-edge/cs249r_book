@@ -11,6 +11,28 @@ notation-local: [\AttentionOutputMatrix, \GemmLeftOperandElement, \GemmOutputEle
 What makes hardware fast for machine learning?
 :::
 
+<!-- # CHAPTER CONTRACT
+Answer:
+  Hardware runs a model fast when its execution units match the work and can reuse operands
+  locally enough to keep busy.
+Assumes:
+  The reader can estimate a layer's arithmetic and storage needs, trace its execution through a
+  framework, and explain how quantization and pruning change the work and data a model requires.
+Argument:
+  Start with an accelerator's parts to see where operands can stall. Then show why regular
+  tensor work and costly data movement justify dedicated silicon. Sort a layer's operations by
+  kind before examining how units execute them and how memory supplies them. With both rates
+  known, bound kernel speed and overall speedup, then choose mappings that capture reuse within
+  local storage. Mapping choices are too many to tune by hand, so separate what a compiler
+  settles in advance from what a runtime decides. Then add the limits between chips and among
+  engines sharing memory and power on one chip, and use them all to choose hardware by cost per
+  completed request.
+Leaves out:
+  - Circuit design for arithmetic units and memory cells
+  - Benchmark protocols for comparing hardware under production loads
+  - Distributed execution across machines
+-->
+
 ::: {layout-narrow}
 ::: {.column-margin}
 
@@ -68,6 +90,16 @@ Arithmetic is inexpensive relative to data movement. In the time required to fet
 :::
 
 ## Anatomy of an Accelerator {#sec-hardware-acceleration-ai-hardware-acceleration-fundamentals-9b28}
+
+<!-- # SECTION CONTRACT
+Job:
+  Show how the parts of an accelerator work together to keep arithmetic units busy.
+Teaches:
+  - Accelerator anatomy
+Reader can:
+  Trace an operand from off-chip memory to the unit that consumes it and identify where the chip
+  can retain it for reuse.
+-->
 
 ```{python}
 #| echo: false
@@ -386,6 +418,17 @@ The arithmetic units are the easy part; the memory tiers stage operands near the
 :::
 
 ## Hardware Specialization {#sec-hardware-acceleration-evolution-hardware-specialization-fdb7}
+
+<!-- # SECTION CONTRACT
+Job:
+  Show why regular tensor work and costly data movement justify silicon built around arithmetic
+  and local storage.
+Teaches:
+  - Energy ladder
+Reader can:
+  Judge whether a workload justifies specialized silicon from its regularity and from how its
+  data movement energy compares with its arithmetic energy.
+-->
 
 When Google deployed its first Tensor Processing Unit (TPU), the TPU v1,[^fn-tpu-google-origin] into production data centers alongside contemporary CPUs and NVIDIA K80 GPUs, stripping away general-purpose control machinery in favor of a dedicated matrix array produced an immediate efficiency jump (example \ref{exmp-hw-acceleration-tpuv1-vs-k80-efficiency-shock}). Whenever an algorithmic pattern becomes sufficiently dominant and structured, specialized hardware\index{Hardware specialization!evolution} outperforms general-purpose platforms by replacing dynamic control logic with dense arithmetic arrays and software-managed data movement.
 
@@ -988,6 +1031,16 @@ At `{python} SelfCheckEvolutionHardwareSpecialization.node_nm_value_str` nm, eac
 
 ## Compute Primitives {#sec-hardware-acceleration-ai-compute-primitives-2c99}
 
+<!-- # SECTION CONTRACT
+Job:
+  Separate the operations within a layer by how they depend on and reuse their operands.
+Teaches:
+  - Matching primitives to execution units
+Reader can:
+  Assign each step of a layer to an execution unit by whether each output needs one input, all
+  inputs, or an approximated function.
+-->
+
 A single forward pass through a neural network layer can issue millions or billions of MAC operations\index{NN!dominant MAC pattern}, and executing them one scalar instruction at a time would swamp the processor in instruction-fetch and register-access overhead. Across fully connected, convolutional, and attention layers, learned linear transformations reduce to these repeated MACs, whose regular tensor structure exposes the parallel work and operand reuse that hardware specialization requires. MACs do not dominate every model or phase (normalization, routing, indexing, communication, and element-wise operations can become limiting), but much of a modern ML accelerator's peak arithmetic capacity is built to execute them. Whether they dominate elapsed time still depends on tensor shape, data movement, and the surrounding operators.
 
 The classes of operation that recur in these patterns are **AI compute primitives**\index{AI compute primitive!definition}, and accelerators execute each class on specialized functional blocks optimized for it. Three primitives are especially common in accelerators, each targeting a distinct pattern in neural networks: vector operations over elementwise data, matrix operations for dense products, and special functions such as exponentials and square roots. At the framework level, a single declarative statement encapsulates thousands of these operations (@lst-dense_layer_def).
@@ -1374,6 +1427,19 @@ ResNet-50 uses ReLU, a simple compare, and folds frozen BatchNorm into its convo
 :::
 
 ## Compute Units {#sec-hardware-acceleration-compute-units-execution-models-f406}
+
+<!-- # SECTION CONTRACT
+Job:
+  Show how execution units organize parallel work and which operand formats let them do more
+  work per cycle.
+Teaches:
+  - SIMD and SIMT execution
+  - Systolic arrays
+  - Reduced-precision and sparse datapaths
+Reader can:
+  Predict which features of an operation will leave lanes or array elements idle on its intended
+  execution unit.
+-->
 
 Applying ReLU to a 512-element vector shows why execution models matter. The operation is simple, but throughput depends on whether the hardware treats those 512 comparisons as scalar instructions, as lanes of a single instruction, multiple data (SIMD) unit, as GPU threads, or as elements of a tile that one tile-level program processes together. Modern AI processors package the three compute primitives into distinct execution units: vector units for vector work, matrix units such as Tensor Cores and systolic arrays for matrix work, and special function units for nonlinear functions. They then group those units into processing elements. That organization defines how computations are structured and exposed to programmers, and it explains why theoretical capability and delivered throughput diverge.
 
@@ -2510,6 +2576,18 @@ Narrow storage shrinks weight traffic, but faster arithmetic needs a kernel that
 
 ## Memory Systems {#sec-hardware-acceleration-ai-memory-systems-0057}
 
+<!-- # SECTION CONTRACT
+Job:
+  Trace operand supply across memory tiers to explain why arithmetic units can stall even when
+  the working set fits.
+Teaches:
+  - Operand-supply hierarchy
+  - Irregular memory access
+Reader can:
+  Diagnose whether a starved kernel is limited by the tier its operands cross or by the pattern
+  of its accesses.
+-->
+
 Part of that gap between a `{python} ResnetArithmeticFloor.floor_int8_us_str` arithmetic floor and real inference latency opens whenever the memory subsystem cannot deliver weights and activations fast enough to keep the compute units busy. Modern accelerators provide hundreds of teraflops (or even petaflops) on low-precision tensor datapaths [@NVIDIA2020; @choquette2023; @nvidia2024blackwell], yet their arithmetic pipelines idle as soon as memory traffic saturates the bus. This is the memory wall\index{AI memory systems!bandwidth bottleneck}, the growing divergence between arithmetic capability and memory bandwidth, seen from inside the accelerator.
 
 ::: {.column-margin .margin-pointer}
@@ -3401,6 +3479,17 @@ Each lookup fetches an index before it knows the payload address, so dependent r
 :::
 
 ## Performance Bounds {#sec-hardware-acceleration-roofline-model-42ff}
+
+<!-- # SECTION CONTRACT
+Job:
+  Bound the speed of a kernel and the gain the whole workload can realize from accelerating it.
+Teaches:
+  - Amdahl's law
+  - Roofline and ridge point
+Reader can:
+  Bound overall speedup using the kernel's baseline time share and the ratio of its throughput
+  ceilings before and after the upgrade.
+-->
 
 ::: {.column-margin}
 ![](images/svg/hw_acceleration_roofline_elbow.svg){width="100%" fig-alt="Roofline elbow with arithmetic intensity on the horizontal axis and throughput on the vertical axis. A blue memory-bound slope rises left to right to a short orange compute-bound ceiling, with a dashed vertical line labeled Ridge point at the bend and one workload dot sitting low on the blue slope, far below the ridge in the memory-bound region."}
@@ -5349,6 +5438,19 @@ INT8 doubles the arithmetic ceiling but not bandwidth, raising the ridge from `{
 
 ## Hardware Mapping {#sec-hardware-acceleration-hardware-mapping-fundamentals-neural-networks-f9a9}
 
+<!-- # SECTION CONTRACT
+Job:
+  Show how to capture reuse within local storage limits while keeping the available units busy.
+Teaches:
+  - Stationary dataflows
+  - Tiling
+  - Memory-aware tensor layouts and coalescing
+  - Fusion limits on accelerators
+Reader can:
+  Choose a mapping that reduces memory traffic after accounting for live buffers, partially
+  filled tiles, and the work each unit can run concurrently.
+-->
+
 Consider one of ResNet-50's `{python} Conv2dAnalysisCalc.kernel_math` convolutions running on an accelerator tile. The mathematical operation is fixed, but the execution plan is not. Compilers can search for an efficient execution plan because they describe what an operator computes separately from its schedule, the loop order, tile sizes, and parallel mapping that decide how it runs, so a valid change of schedule retargets the operator without changing its definition. Halide made this separation explicit for image processing pipelines [@ragankelley2012decoupling]. One schedule can keep a filter in local registers while many output pixels stream past it; another can advance pixel by pixel and reload the same filter values repeatedly from a slower memory tier. Both schedules compute the same tensor. Only one turns the reuse in the convolution into real bandwidth savings.
 
 ::: {#dfn-hw-acceleration-mapping-ai-acceleration .callout-definition title="Mapping in AI acceleration"}
@@ -5931,6 +6033,138 @@ Keeping the output dimensions fixed while doubling the reduction tile doubles bo
 
 Unlike that single-store inequality, actual storage tiers must be budgeted separately. A GPU kernel may stage operand tiles in shared memory while keeping output accumulators in thread registers; unused register capacity cannot make an oversized shared-memory allocation fit. Its shared-memory test counts the staged operand copies and any other shared state, while its register test counts accumulators, operand fragments, and temporary values across the participating threads. Passing both tests establishes capacity feasibility. It does not establish speed: alignment, bank conflicts (threads contending for the same bank of shared memory, which serializes their accesses), occupancy, synchronization, and measured traffic still determine whether the tile improves execution.
 
+```{python}
+#| echo: false
+#| label: tile-tradeoff-comparison-calc
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ TILE TRAFFIC AND WARP RESIDENCY
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-hardware-acceleration-tiling-challenges-tradeoffs-e9c9
+# │ Goal:    Choose the lower-traffic tile subject to a concurrency target.
+# │ Show:    Live storage, register use, resident blocks and warps, column
+# │          utilization, and modeled off-chip traffic for both candidates.
+# │ How:     Use the registry matrix dimensions and H100 limits, count whole
+# │          blocks per SM, and count operand reloads and output stores.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import Hardware, Scenarios
+from mlsysim.core.units import BYTES_FP16, BYTES_FP32, KiB, MB
+from mlsysim.engine.scenario_types import MatmulTileScenario
+from mlsysim.fmt import check, fmt_count, fmt_math, fmt_memory, fmt_percent, fmt_memory_capacity
+
+class TileTradeoffComparison:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    gpu = Hardware.Cloud.H100
+    shared = gpu.memory.shared_memory_per_sm
+    registers = gpu.memory.register_file_per_sm
+    threads = gpu.compute.warp_size
+    baseline = Scenarios.Matmul4096Fp16Tile128
+    columns = 2112  # scenario assumption: partial final column tile for the larger block
+    depth = 64  # scenario assumption: reduction depth for both candidates
+    extra = 32  # scenario assumption: fragment and temporary registers per thread
+    wide_warps = 8  # scenario assumption: warps per large block
+    narrow_warps = 4  # scenario assumption: warps per small block
+    minimum = 16  # scenario assumption: minimum resident warps per SM for the first wave
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    wide = MatmulTileScenario(
+        name="Large tile",
+        description="Double-buffered operands",
+        m=baseline.m,
+        n=columns,
+        k=baseline.k,
+        tile_m=baseline.tile_m,
+        tile_n=baseline.tile_n,
+        tile_k=depth,
+        operand_bytes=BYTES_FP16,
+        accumulator_bytes=BYTES_FP32,
+        double_buffered=True,
+    )
+    narrow = MatmulTileScenario(
+        name="Small tile",
+        description="Double-buffered operands",
+        m=baseline.m,
+        n=columns,
+        k=baseline.k,
+        tile_m=baseline.tile_m // 2,
+        tile_n=baseline.tile_n // 2,
+        tile_k=depth,
+        operand_bytes=BYTES_FP16,
+        accumulator_bytes=BYTES_FP32,
+        double_buffered=True,
+    )
+    wide_threads = wide_warps * threads
+    narrow_threads = narrow_warps * threads
+    wide_regs = wide.tile_m * wide.tile_n // wide_threads + extra
+    narrow_regs = narrow.tile_m * narrow.tile_n // narrow_threads + extra
+    wide_file = wide_threads * wide_regs * BYTES_FP32
+    narrow_file = narrow_threads * narrow_regs * BYTES_FP32
+    wide_blocks = min(
+        int((shared / wide.operand_tile_bytes).to("").magnitude),
+        int((registers / wide_file).to("").magnitude),
+        gpu.compute.max_threads_per_sm // wide_threads,
+    )
+    narrow_blocks = min(
+        int((shared / narrow.operand_tile_bytes).to("").magnitude),
+        int((registers / narrow_file).to("").magnitude),
+        gpu.compute.max_threads_per_sm // narrow_threads,
+    )
+    wide_resident = wide_blocks * wide_warps
+    narrow_resident = narrow_blocks * narrow_warps
+    wide_fill = columns / (wide.tiles_n * wide.tile_n)
+    narrow_fill = columns / (narrow.tiles_n * narrow.tile_n)
+    wide_traffic = wide.tiled_moves * BYTES_FP16
+    narrow_traffic = narrow.tiled_moves * BYTES_FP16
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(wide_regs <= gpu.compute.max_registers_per_thread and narrow_regs <= gpu.compute.max_registers_per_thread, "Per-thread register limit")
+    check(
+        wide_file == wide.accumulator_tile_bytes + wide_threads * extra * BYTES_FP32
+        and narrow_file == narrow.accumulator_tile_bytes + narrow_threads * extra * BYTES_FP32,
+        "Each accumulator must occupy one register",
+    )
+    check(
+        wide_blocks == int((registers / wide_file).to("").magnitude) == 2 < int((shared / wide.operand_tile_bytes).to("").magnitude)
+        and narrow_blocks == int((shared / narrow.operand_tile_bytes).to("").magnitude) == 7 < int((registers / narrow_file).to("").magnitude),
+        "Registers limit the large tile and shared memory limits the small one",
+    )
+    check(wide.output_tiles >= gpu.compute.sm_count * wide_blocks and narrow.output_tiles >= gpu.compute.sm_count * narrow_blocks, "Full first wave")
+    check(wide_resident == minimum == 16 and narrow_resident == 28, "Both meet the warp target")
+    check(abs(wide_fill - 0.9706) < 0.0001 and narrow_fill == 1, "Only the large tile has a fringe")
+    check(
+        wide_traffic < narrow_traffic and abs(wide_traffic.to(MB).magnitude - 1141.4) < 0.05 and abs(narrow_traffic.to(MB).magnitude - 2231.9) < 0.05,
+        "The large tile moves fewer bytes",
+    )
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    shape_math = fmt_math(rf"({wide.m}{{\times}}{wide.k}) \times ({wide.k}{{\times}}{columns})")
+    wide_math = fmt_math(rf"{wide.tile_m}{{\times}}{wide.tile_n}{{\times}}{depth}")
+    narrow_math = fmt_math(rf"{narrow.tile_m}{{\times}}{narrow.tile_n}{{\times}}{depth}")
+    minimum_warps_str = fmt_count(minimum, label="warp")
+    wide_warps_str = fmt_count(wide_warps, label="warp")
+    narrow_warps_str = fmt_count(narrow_warps, label="warp")
+    extra_count_str = fmt_count(extra, label="register")
+    shared_kib_str = fmt_memory_capacity(shared, unit=KiB, precision=0)
+    registers_kib_str = fmt_memory_capacity(registers, unit=KiB, precision=0)
+    wide_live_kib_str = fmt_memory_capacity(wide.live_bytes, unit=KiB, precision=0)
+    narrow_live_kib_str = fmt_memory_capacity(narrow.live_bytes, unit=KiB, precision=0)
+    wide_shared_kib_str = fmt_memory_capacity(wide.operand_tile_bytes, unit=KiB, precision=0)
+    narrow_shared_kib_str = fmt_memory_capacity(narrow.operand_tile_bytes, unit=KiB, precision=0)
+    wide_file_kib_str = fmt_memory_capacity(wide_file, unit=KiB, precision=0)
+    narrow_file_kib_str = fmt_memory_capacity(narrow_file, unit=KiB, precision=0)
+    wide_regs_count_str = fmt_count(wide_regs, label="register")
+    narrow_regs_count_str = fmt_count(narrow_regs, label="register")
+    wide_blocks_str = fmt_count(wide_blocks, label="block")
+    narrow_blocks_str = fmt_count(narrow_blocks, label="block")
+    wide_resident_warps_str = fmt_count(wide_resident, label="warp")
+    narrow_resident_warps_str = fmt_count(narrow_resident, label="warp")
+    wide_fill_pct_str = fmt_percent(wide_fill, precision=1, style="prose")
+    narrow_fill_pct_str = fmt_percent(narrow_fill, precision=0, style="prose")
+    wide_traffic_mb_str = fmt_memory(wide_traffic, unit=MB, precision=1)
+    narrow_traffic_mb_str = fmt_memory(narrow_traffic, unit=MB, precision=1)
+```
+
+Suppose a compiler must minimize off-chip traffic for an FP16 matrix product of shape `{python} TileTradeoffComparison.shape_math` while keeping at least `{python} TileTradeoffComparison.minimum_warps_str` resident per H100 SM in the first wave of blocks. Each block computes one output tile, divides its FP32 accumulators evenly among its threads, and reserves another `{python} TileTradeoffComparison.extra_count_str` per thread for fragments and temporaries. With double buffering, @eq-hw-tile-capacity gives `{python} TileTradeoffComparison.wide_live_kib_str` of live buffers for the `{python} TileTradeoffComparison.wide_math` tile and `{python} TileTradeoffComparison.narrow_live_kib_str` for the `{python} TileTradeoffComparison.narrow_math` tile, including `{python} TileTradeoffComparison.wide_shared_kib_str` and `{python} TileTradeoffComparison.narrow_shared_kib_str` of shared memory per block, respectively. The larger block uses `{python} TileTradeoffComparison.wide_warps_str` and `{python} TileTradeoffComparison.wide_regs_count_str` per thread, so its `{python} TileTradeoffComparison.wide_file_kib_str` register allocation limits the SM's `{python} TileTradeoffComparison.registers_kib_str` register file to `{python} TileTradeoffComparison.wide_blocks_str` or `{python} TileTradeoffComparison.wide_resident_warps_str`. The smaller block uses `{python} TileTradeoffComparison.narrow_warps_str` and `{python} TileTradeoffComparison.narrow_regs_count_str` per thread, so its `{python} TileTradeoffComparison.narrow_file_kib_str` register allocation leaves the SM's `{python} TileTradeoffComparison.shared_kib_str` of shared memory to set the limit at `{python} TileTradeoffComparison.narrow_blocks_str` or `{python} TileTradeoffComparison.narrow_resident_warps_str`. Both meet the target, so choose the larger tile despite its `{python} TileTradeoffComparison.wide_fill_pct_str` column utilization versus `{python} TileTradeoffComparison.narrow_fill_pct_str` for the smaller tile, because reloading each operand for every tile along the opposite output axis and writing each FP16 result once costs `{python} TileTradeoffComparison.wide_traffic_mb_str` versus `{python} TileTradeoffComparison.narrow_traffic_mb_str` if no cache serves those reloads.
+
 The tile choice also controls load balance. In architectures such as GPUs and TPUs, computations execute in parallel across thousands of processing units. If tiles are not evenly distributed, some units remain idle while others are overloaded.
 
 Hybrid tiling combines implicit blocking and explicit staging when neither alone captures the workload's reuse, for example relying on caches for an outer tier while staging convolution weights explicitly in a scratchpad. Register blocking, double buffering, and hierarchical tiling extend the same locality principle at smaller and larger memory tiers. AI compilers and runtime systems such as TensorFlow XLA, TVM, and MLIR automatically select these tiling strategies based on hardware constraints. @Tbl-tiling-strategies compares implicit, explicit, and hybrid tiling.
@@ -6159,6 +6393,17 @@ Every value a later operator still needs holds a register, so a large fused kern
 :::
 
 ## Compilers and Runtimes {#sec-hardware-acceleration-compiler-support-172e}
+
+<!-- # SECTION CONTRACT
+Job:
+  Separate the execution choices a compiler can settle in advance from those a runtime makes
+  when work arrives.
+Teaches:
+  - Compilers and runtimes
+Reader can:
+  Decide whether a problem with shape, memory, or latency needs a recompiled plan or a different
+  choice among kernels already compiled.
+-->
 
 The roofline gives each ResNet-50 layer a ceiling, and hardware mapping showed which schedules can approach it, but neither reaches the silicon by itself. Every layer needs a tiling, a stationary operand, a tensor layout, a precision for the activations it reads and writes, and a fusion boundary. The resulting plan must then run on a device whose input shapes, free memory, and clock rate change while it serves. Across a whole model these choices number in the thousands, which is why compilers and runtimes, not engineers, make them. Graph capture and dispatch overhead, which decide how a model reaches a compiler, belong to @sec-ml-frameworks, and the choice of a deployment runtime for a service belongs to @sec-model-serving-inference-runtime-selection-5eef. What remains here is lowering, the path from a captured graph to the accelerator's units, and the runtime that executes the result.
 
@@ -6456,6 +6701,17 @@ A's last use at operation 3 ends before C is produced at 4, so their liveness in
 
 ## Beyond One Accelerator {#sec-hardware-acceleration-multichip-scaling-c649}
 
+<!-- # SECTION CONTRACT
+Job:
+  Show when splitting work across accelerators within a machine saves time or makes a workload
+  fit.
+Teaches:
+  - Multi-chip scaling within a node
+Reader can:
+  Decide whether partitioning a layer shortens execution after accounting for communication that
+  cannot overlap computation.
+-->
+
 A single accelerator holds the chapter's ResNet-50 workload and GPT-2 XL decoding comfortably in on-package memory, but larger workloads outgrow one device either because their arithmetic would take too long on it or because their weights and runtime state do not fit in its HBM. Multi-chip scaling\index{Multi-chip scaling!beyond single accelerator} still depends on an efficient per-device dataflow, since each accelerator must feed its own execution units, but communication adds further boundaries to the memory hierarchy. Moving data through on-chip storage, HBM, an intra-node link, and a network fabric generally lowers bandwidth and raises latency and energy at each step, so scaling is not merely a question of adding chips.
 
 Each step outward moves the communication boundary and changes the dominant trade-off. Inside the package, chiplet-based architectures\index{Chiplet!modular die interconnect} partition a large design into smaller dies joined at relatively low latency, bypassing the manufacturing limits of a monolithic chip. Wafer-scale integration takes the opposite approach and keeps more computation on one device.
@@ -6506,6 +6762,17 @@ The layer gets about `{python} SelfCheckMultichipScaling.slowdown_ms_value_str` 
 :::
 
 ## Mobile and Embedded SoCs {#sec-hardware-acceleration-heterogeneous-soc-ai-acceleration-b1bb}
+
+<!-- # SECTION CONTRACT
+Job:
+  Show how shared memory and a common power budget constrain the assignment of work to different
+  engines.
+Teaches:
+  - Heterogeneous SoCs and CMOS power
+Reader can:
+  Judge whether an engine assignment can sustain the required rate once concurrent traffic and
+  thermal limits constrain the chip.
+-->
 
 Edge, mobile, and automotive deployments operate under strict physical constraints: sealed enclosures without active fans limit thermal dissipation to a few watts, while battery capacity caps total energy consumption. To deliver machine learning capabilities within these boundaries, heterogeneous system-on-chip (SoC)\index{System-on-chip!heterogeneous AI acceleration} architectures integrate general-purpose CPU cores, GPU shader arrays, digital signal processors (DSPs), and specialized neural processing units (NPUs) onto a single silicon die sharing a unified memory subsystem. The workload mapping problem introduced for discrete accelerators persists, but it expands to include hardware operator coverage, cross-engine transfer overheads, real-time deadlines, and dynamic thermal throttling.
 
@@ -6559,6 +6826,95 @@ On a heterogeneous SoC, CPU clusters, GPU shader cores, and NPU engines occupy s
 
 When sustained computation exceeds the chassis dissipation rate, the platform initiates thermal throttling\index{Thermal throttling!intelligent migration}. Because specialized NPUs achieve higher energy efficiency (TOPS/W) for tensor math than general-purpose cores, offloading matrix workloads to a CPU or GPU during a thermal event often increases total energy dissipation and heats the device further. Instead, runtimes manage thermal limits by capping clock frequencies, reducing inference duty cycles (such as throttling a perception model from 30 frames per second to 15 frames per second), or dynamically switching to a smaller, pruned model checkpoint. Task migration is applied selectively to move non-tensor preprocessing away from localized silicon hot spots on the die.
 
+```{python}
+#| echo: false
+#| label: soc-detection-rate-calc
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ DETECTION RATE UNDER MEMORY AND POWER LIMITS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-hardware-acceleration-power-thermal-management-6c00
+# │ Goal:    Test the detection pipeline at two NPU clock settings.
+# │ Show:    Residual bandwidth, transfer and frame times, deadlines, and
+# │          total power at each setting.
+# │ How:     Use the phone registry estimates and standard frame rate, add
+# │          serial stage times, and apply cubic scaling to NPU dynamic power.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import Hardware
+from mlsysim.core.units import GB, MB, VIDEO_FPS_STANDARD, millisecond, second, watt
+from mlsysim.fmt import check, fmt_bandwidth, fmt_fps, fmt_memory, fmt_power, fmt_time
+from mlsysim.physics import calc_dynamic_power_ratio
+
+class SocDetectionRateCalc:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    phone = Hardware.Mobile.iPhone15Pro
+    bandwidth = phone.memory.bandwidth
+    ceiling = phone.tdp
+    target = VIDEO_FPS_STANDARD
+    priority = 21.2 * (GB / second)  # scenario assumption: camera and display traffic
+    payload = 240 * MB  # scenario assumption: detection traffic per frame
+    compute = 20 * millisecond  # scenario assumption: full-clock NPU arithmetic per frame
+    other_time = 3 * millisecond  # scenario assumption: remaining serial work per frame
+    dynamic = 2.4 * watt  # scenario assumption: full-clock NPU dynamic power
+    other_power = 3.5 * watt  # scenario assumption: all remaining power including leakage
+    fraction = 0.5  # scenario assumption: only lower clock setting
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    available = bandwidth - priority
+    transfer = (payload / available).to(millisecond)
+    slower = target * fraction
+    deadline = (1 / target).to(millisecond)
+    relaxed = (1 / slower).to(millisecond)
+    full_time = transfer + compute + other_time
+    slow_time = transfer + compute / fraction + other_time
+    full_power = dynamic + other_power
+    reduced = dynamic * calc_dynamic_power_ratio(fraction)
+    slow_power = reduced + other_power
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(target == 30 / second and slower == 15 / second and fraction == 0.5, "Half rate")
+    check(
+        abs(available - 30 * (GB / second)) < 0.001 * (GB / second) and abs(transfer - 8 * millisecond) < 0.001 * millisecond,
+        "Contended transfer takes 8 ms",
+    )
+    check(
+        abs(full_time - 31 * millisecond) < 0.001 * millisecond
+        and full_time < deadline
+        and abs(slow_time - 51 * millisecond) < 0.001 * millisecond
+        and slow_time < relaxed,
+        "Both frame times fit their deadlines",
+    )
+    check(
+        ceiling == 5 * watt
+        and abs(full_power - 5.9 * watt) < 0.001 * watt
+        and abs(slow_power - 3.8 * watt) < 0.001 * watt
+        and slow_power <= ceiling < full_power,
+        "Only the lower clock fits the power budget",
+    )
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    bandwidth_gb_per_s_str = fmt_bandwidth(bandwidth, unit=GB / second, precision=1)
+    priority_gb_per_s_str = fmt_bandwidth(priority, unit=GB / second, precision=1)
+    available_gb_per_s_str = fmt_bandwidth(available, unit=GB / second, precision=0)
+    payload_mb_str = fmt_memory(payload, unit=MB, precision=0)
+    transfer_ms_str = fmt_time(transfer, "millisecond", precision=0)
+    compute_ms_str = fmt_time(compute, "millisecond", precision=0)
+    other_ms_str = fmt_time(other_time, "millisecond", precision=0)
+    full_ms_str = fmt_time(full_time, "millisecond", precision=0)
+    slow_ms_str = fmt_time(slow_time, "millisecond", precision=0)
+    deadline_ms_str = fmt_time(deadline, "millisecond", precision=1)
+    relaxed_ms_str = fmt_time(relaxed, "millisecond", precision=1)
+    target_fps_str = fmt_fps(target, precision=0)
+    slower_fps_str = fmt_fps(slower, precision=0)
+    dynamic_w_str = fmt_power(dynamic, unit=watt, precision=1)
+    other_w_str = fmt_power(other_power, unit=watt, precision=1)
+    full_w_str = fmt_power(full_power, unit=watt, precision=1)
+    ceiling_w_str = fmt_power(ceiling, unit=watt, precision=0)
+    reduced_w_str = fmt_power(reduced, unit=watt, precision=1)
+    slow_w_str = fmt_power(slow_power, unit=watt, precision=1)
+```
+
+Suppose the detection pipeline runs on a phone with the iPhone 15 Pro's estimated LPDDR bandwidth of `{python} SocDetectionRateCalc.bandwidth_gb_per_s_str` and a sustained chassis budget of `{python} SocDetectionRateCalc.ceiling_w_str` available to the SoC. If the camera and display claim `{python} SocDetectionRateCalc.priority_gb_per_s_str`, the remaining `{python} SocDetectionRateCalc.available_gb_per_s_str` carries the NPU's assumed `{python} SocDetectionRateCalc.payload_mb_str` per frame in `{python} SocDetectionRateCalc.transfer_ms_str`. Suppose transfers and computation run in sequence, with `{python} SocDetectionRateCalc.compute_ms_str` for NPU arithmetic at full clock and `{python} SocDetectionRateCalc.other_ms_str` for CPU suppression and GPU overlay. The resulting `{python} SocDetectionRateCalc.full_ms_str` fits the `{python} SocDetectionRateCalc.deadline_ms_str` deadline at `{python} SocDetectionRateCalc.target_fps_str`, but an assumed `{python} SocDetectionRateCalc.dynamic_w_str` of NPU dynamic power plus `{python} SocDetectionRateCalc.other_w_str` for the rest of the SoC, including leakage, brings the total to `{python} SocDetectionRateCalc.full_w_str`. Suppose the only lower setting halves the NPU clock and voltage while transfer time, other work, and remaining power stay fixed. Doubling the arithmetic time gives `{python} SocDetectionRateCalc.slow_ms_str` against a `{python} SocDetectionRateCalc.relaxed_ms_str` deadline, and cubic scaling cuts NPU dynamic power to `{python} SocDetectionRateCalc.reduced_w_str`, so only the throttled rate of `{python} SocDetectionRateCalc.slower_fps_str` meets both limits at `{python} SocDetectionRateCalc.slow_w_str`.
+
 Battery state further shapes runtime scheduling. When battery charge drops below critical thresholds or the device enters a low-power mode, the system scheduler may accept lower inference quality or longer response times to extend battery life. It does so by selecting prevalidated lower-precision or sparse model variants, or by batching asynchronous inference requests to maximize the time cores spend in deep low-power sleep states.
 
 ### Software stack challenges {#sec-hardware-acceleration-software-stack-challenges-255c}
@@ -6611,6 +6967,16 @@ Under the cubic approximation, halving an NPU's clock frequency cuts its dynamic
 :::
 
 ## Choosing an Accelerator {#sec-hardware-acceleration-choosing-accelerator-6b2d}
+
+<!-- # SECTION CONTRACT
+Job:
+  Turn the workload's limiting resource and sustained throughput into a hardware choice.
+Teaches:
+  - Choosing an accelerator
+Reader can:
+  Choose the platform with the lowest cost or energy per completed request among those meeting
+  the same accuracy and latency targets.
+-->
 
 Every section of this chapter ends in the same question asked at a different level: which machine should run a given workload. The question cannot be answered from a datasheet, because the limiting resource belongs to the workload on a particular machine rather than to the machine alone. The book's five lighthouses make the point on a single reference machine. Their bytes and operations differ by orders of magnitude, and the workloads differ in which H100 resource, if any, they exhaust first (@tbl-hw-acceleration-lighthouse-memory-compute).
 

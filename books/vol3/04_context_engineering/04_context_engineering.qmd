@@ -10,6 +10,28 @@ notation-local: [\AcceptedTrialCount, \AmortizedTurnCost, \CompactionBoundaryCou
 What should an agent carry from one turn to the next?
 :::
 
+<!-- # CHAPTER CONTRACT
+Answer:
+  Carry only the constraints, evidence, and open questions the next decision needs, each marked
+  with what it supports and what still needs checking.
+Assumes:
+  The reader can budget tokens for a model call, recognize when a task meets its acceptance
+  criteria, and trace how new observations change a candidate plan.
+Argument:
+  The model keeps nothing between calls, so the runtime must build every request. It first
+  chooses what the next decision needs and splits the input space, then tests how much of that
+  space the model can use, because fitting is not the same as being usable. With a working
+  budget set, it lays out the chosen material so sources stay distinct and the stable part is
+  reused. When history outgrows the budget, it shortens observations and then checks the record
+  that replaces them. Then a workspace change leaves some carried observations out of date, so
+  those must stop speaking for the present. Last, trials of the whole policy show whether these
+  choices lower the cost of accepted work.
+Leaves out:
+  - How serving engines store and evict cached attention state
+  - How to enforce permissions when a tool runs
+  - How to recover interrupted operations after a crash
+-->
+
 ::: {layout-narrow}
 ::: {.column-margin}
 
@@ -68,7 +90,17 @@ An agent's context window is a finite and expensive resource, not an unbounded r
 
 ## Carrying a Repair Across Turns {#sec-vol3-context-engineering-overview}
 
-The repair agent (@sec-vol3-intro-lighthouses) has spent several turns investigating a connection-pool defect. It has inspected the pool implementation, executed a reproduction test, and revised its initial diagnosis. Deliberation has left behind candidate versions, a refuted timeout hypothesis, test observations, and the dependency records that tie them together (@sec-vol3-test-time-compute-planning-revision). None of that progress lives inside the model. Because foundation models are stateless functions across turns\index{Foundation model!statelessness across turns}, every call begins and ends with the payload assembled by the host runtime. The agent can use the test trace, honor public API constraints, and avoid revisiting a rejected hypothesis only if the runtime includes them in the upcoming request. The runtime must also structure that request so that the status and role of each artifact remain unambiguous.
+<!-- # SECTION CONTRACT
+Job:
+  Show that the model keeps nothing between calls, so the runtime must choose what each request
+  carries.
+Teaches: none
+Reader can:
+  Diagnose why an agent revisits a rejected explanation when the runtime omits the evidence that
+  ruled it out.
+-->
+
+The repair agent (@sec-vol3-intro-lighthouses) has spent several turns investigating a connection-pool defect. It has inspected the pool implementation, executed a reproduction test, and revised its initial diagnosis. Deliberation has left behind candidate versions, a refuted timeout hypothesis, test observations, and the dependency records that tie them together (@sec-vol3-test-time-compute-planning-revision). None of that progress lives inside the model. Because foundation models are stateless functions across turns\index{Foundation model!statelessness across turns}, every call begins and ends with the payload assembled by the host runtime. The agent can use the test trace, honor public API constraints, and avoid revisiting a rejected hypothesis only if the runtime includes them in the upcoming request. Suppose the agent proposes the timeout explanation again. An engineer checks the request and finds the original symptoms but no record of the test that showed a client still waiting after a connection returned to the pool. Without that result, the model has no evidence that the client was still blocked before its timeout expired. The runtime must also structure that request so that the status and role of each artifact remain unambiguous.
 
 ::: {.column-margin}
 ![](images/svg/hsa_locator_s.svg){width="100%" fig-alt="H·S·A locator with only the State axis lit in purple."}
@@ -87,6 +119,17 @@ Rather than passing an expanding transcript, the host runtime constructs an acti
 The chapter follows the repair agent through its next decision, and each section answers the question the previous one leaves open. The runtime first decides which evidence the next step needs and how the input allowance divides among competing roles (@sec-vol3-context-engineering-decision). Admitting that evidence does not mean the model can use it, so @sec-vol3-context-engineering-physics separates the window an interface accepts from the context a model reliably acts on. The selected items then need a layout that keeps their sources distinct and their stable prefix reusable across turns (@sec-vol3-context-engineering-staging). When history outgrows the budget, compaction (@sec-vol3-context-engineering-compaction) and audited progress records (@sec-vol3-context-engineering-summarization) shorten it without erasing causal evidence or refuted hypotheses. When the agent's own edits change the workspace, invalidation (@sec-vol3-context-engineering-context-rot) withdraws the observations that no longer describe it. Evaluation (@sec-vol3-context-engineering-evaluation) then asks how to show that a complete policy lowers the cost per accepted task.
 
 ## The Working-Set Decision {#sec-vol3-context-engineering-decision}
+
+<!-- # SECTION CONTRACT
+Job:
+  Decide what the next step needs and how to split the input allowance before observations crowd
+  out task state.
+Teaches:
+  - Working-set partition
+Reader can:
+  Determine how much observation text can enter the next request while preserving required task
+  state and room for generation.
+-->
 
 As our connection-pool investigation unfolds, the runtime accumulates far more information than was present at initialization. A controlled test has shown that a connection returned to the pool while a waiting client remained blocked, although its timeout had not expired, so the initial timeout hypothesis has lost support and missed notification is now the leading candidate explanation. The next model call must build on these findings. If the runtime replays the entire conversational history without distinguishing raw observations from superseded hypotheses, it forces the model to weigh discounted failure modes alongside the evidence that disproved them.
 
@@ -300,6 +343,16 @@ All parts of the request share a fixed input limit. As observations grow each tu
 :::
 
 ## Usable Working Context {#sec-vol3-context-engineering-physics}
+
+<!-- # SECTION CONTRACT
+Job:
+  Show why a request that fits can still hold more than the model can use reliably.
+Teaches:
+  - Usable working context
+Reader can:
+  Choose a working budget from tests of actual decisions under the intended model configuration
+  and prompt layout.
+-->
 
 In napkin math \ref{nbk-04-evidence-budget}, the `{python} UsableContextBudget.window_str`-token window admits the investigation's full transcript for its first `{python} UsableContextBudget.turns_fit_str` turns. Even during those early turns, what helps the pending decision is the content of each item rather than how much history fits. An omitted synchronization contract can ruin a proposed repair, whereas ten pages of repeated timeout speculation only add noise. Raw request length cannot separate essential evidence from distraction.
 
@@ -586,7 +639,7 @@ To find that working point, engineers test complete context policies on represen
 
 These choices carry direct resource consequences under model-call cost accounting. Uncached tokens add prefill latency and compute charges, whereas aligned prefix caching spreads prompt costs across repeated turns. High cache hit rates or discounted per-token prices mean little if stale context hurts decisions, yet pruning context too sharply to save prefill cost can strip away required constraints. The engineering goal is to meet the task quality bar at the lowest effective cost per accepted task\index{Cost per accepted task!context pruning trade-off}, $\CostPerAcceptedTask$ (@eq-vol3-cost-per-accepted-task). Trimming unneeded tokens lowers the attempt cost in the numerator, whereas dropping a needed fact lowers the acceptance probability $\AcceptanceProbability$ in the denominator and drives up total spend across failed runs.
 
-In the connection-pool repair example, keeping the full transcript of early exploratory turns wastes space once distilled test observations, code snippets, interface invariants, and active hypotheses are ready to guide the next patch. Stripping away a required interface contract or error log merely to fit an arbitrary sub-budget, however, is just as harmful. When no candidate policy meets both the task criterion and the available budget, the runtime must fetch the missing information, narrow the scope of the next permitted action\index{Working-set decision!insufficient evidence fallback}, or report the limit. Passing a request-admission check never certifies that the staged context is adequate, and bounding a working set's token budget still leaves open how those selected items should be arranged in the serialized prompt.
+In the connection-pool repair example, keeping the full transcript of early exploratory turns wastes space once distilled test observations, code snippets, interface invariants, and active hypotheses are ready to guide the next patch. Stripping away a required interface contract or error log merely to fit an arbitrary sub-budget, however, is just as harmful. Suppose a team holds the model configuration and prompt layout fixed and tests repair decisions against the regression suite and edit-scope rules. The smallest budget omits an interface invariant and misses the quality target, while both the `{python} UsableContextBudget.obs_selected_str`-token observation budget and the full observation allowance meet it. If the smaller of those two budgets costs less per accepted repair, the team chooses it. When no candidate policy meets both the task criterion and the available budget, the runtime must fetch the missing information, narrow the scope of the next permitted action\index{Working-set decision!insufficient evidence fallback}, or report the limit. Passing a request-admission check never certifies that the staged context is adequate, and bounding a working set's token budget still leaves open how those selected items should be arranged in the serialized prompt.
 
 ::: {.quiz type="mcq" answer="D"}
 How can a team find how much context its repair agent can use reliably?
@@ -614,6 +667,18 @@ True. All weights share one normalizer, and every added key contributes a positi
 :::
 
 ## Staging the Next Invocation {#sec-vol3-context-engineering-staging}
+
+<!-- # SECTION CONTRACT
+Job:
+  Show how to arrange selected material for reuse while keeping each observation's source and
+  limits clear.
+Teaches:
+  - Change-rate ordering
+  - Scope rule
+Reader can:
+  Lay out a request that keeps the longest reusable prefix and keeps each observation tied to
+  the conditions it was gathered under.
+-->
 
 In our connection-pool repair task, the selected manifest holds several distinct kinds of material: public API constraints, source excerpts from `src/pool.py` at revision `r17`, test results from `test_waiter_notified_on_return`, and the missed-notification working hypothesis alongside an abandoned timeout explanation. Concatenating these items into a flat, unlabeled string would blur the distinctions that guide the model's next decision. Prompt staging turns those selected entries into a structured request payload. It records the source, authority, and revision of every item so the model can tell policy instructions apart from test observations and working hypotheses, while ordering the content to minimize token churn across consecutive calls.
 
@@ -826,6 +891,18 @@ Host code runs outside the model's reading of the prompt, so it can refuse the c
 :::
 
 ## Context Compaction {#sec-vol3-context-engineering-compaction}
+
+<!-- # SECTION CONTRACT
+Job:
+  Show how to make room for new observations without losing evidence later decisions need or
+  paying to compact every turn.
+Teaches:
+  - Context compaction
+  - Hysteretic compaction scheduling
+Reader can:
+  Identify which run conditions and links between events a shortened observation must keep for
+  later decisions to stay sound.
+-->
 
 As the connection-pool repair runs across turns, it accumulates repeated source listings, boilerplate test-setup output, and long execution traces. Keeping every line in every prompt uses space that later turns need for patch inspection and regression checks. Yet collapsing that trace into a bare note like "the test failed" drops the clues that matter: which revision failed, which thread schedule ran, and which assertion tripped. Compaction must shorten the working context without erasing the causal links future decisions rely on.
 
@@ -1064,6 +1141,16 @@ A wide gap lets observations build up in the leaf before the next costly rewrite
 
 ## Structured Progress Records {#sec-vol3-context-engineering-summarization}
 
+<!-- # SECTION CONTRACT
+Job:
+  Decide what the runtime must check before a model-written record replaces the task history.
+Teaches:
+  - Audited progress records
+Reader can:
+  Decide whether a proposed record can replace history by checking its claims and omissions
+  against what the runtime itself recorded.
+-->
+
 By the time the candidate patch is tested, the repair has moved through three linked events: at `r17`, the controlled test failed; the agent's patch then wrote `r18`; and the reproducer passed on `r18`. All three events must survive the next compaction with their relationships intact. A naive summary that says only "fixed the notification bug" drops the distinctions the agent needs to choose its next step. The `r17` test saw a returned connection leave a waiting thread blocked. The `r18` run showed only that the waiter wakes under that single test schedule, which proves nothing yet about the broader regression suite or public API compatibility. Once raw diagnostic turns are evicted from the window, the next call still needs to tell verified observations apart from working hypotheses and an incomplete repair.
 
 A **structured progress record**\index{Structured progress record!definition} carries this state across compactions in named fields, holding active task constraints, verified observations, working hypotheses, artifact versions, and open obligations instead of replaying raw dialogue. A fixed schema lets host code flag missing fields and internal contradictions automatically, though checking whether the recorded claims match what actually happened still requires an audit against host logs. This record is a continuation manifest for the next prompt rather than an execution checkpoint. Snapshotting processes, tracking dirty files on disk, and recovering in-flight tool calls belong to execution persistence.
@@ -1204,6 +1291,17 @@ The model could drop a rule from both its record and its checklist, and the two 
 :::
 
 ## Context Invalidation {#sec-vol3-context-engineering-context-rot}
+
+<!-- # SECTION CONTRACT
+Job:
+  Show how a change to the workspace withdraws what earlier observations can claim about the
+  present without erasing them.
+Teaches:
+  - Context invalidation
+Reader can:
+  Trace a change through recorded dependencies to identify which conclusions need fresh evidence
+  before the next decision.
+-->
 
 At the moment the repair agent's candidate patch writes `src/pool.py` from `r17` to `r18`, before the reproducer runs again, the working context still holds the `r17` source excerpt, the `r17` test failure, and the missed-notification hypothesis built on both. While that failure still describes how the unpatched code behaved under the earlier source, test harness, and schedule, it says nothing about whether the `r18` patch fixes the bug.
 
@@ -1427,6 +1525,16 @@ The correct order is: (3) Write the patched file, (4) Mark observations bound to
 :::
 
 ## Evaluating Context Policies {#sec-vol3-context-engineering-evaluation}
+
+<!-- # SECTION CONTRACT
+Job:
+  Show how to judge whether a complete policy lowers the cost of accepted work.
+Teaches:
+  - Context policy evaluation
+Reader can:
+  Compare two policies fairly by charging each for all the work it causes and counting every
+  assigned trial, including the failed ones.
+-->
 
 At the end of the repair's timeline, the reproducer has passed on `r18`, the history has been compacted, and the next request must carry the task constraints, the `r17` failure of `test_waiter_notified_on_return`, and the `r18` pass, each with its scope. At this point, the context policy succeeds only if the next prompt gives the model enough evidence to distinguish the active candidate patch from the earlier failure while showing which verification checks remain open. Token reduction alone is never evidence of success. When compaction erases version boundaries, an agent can mistake an obsolete diagnostic failure for current reality, or mistake a partial reproducer pass for complete task success (example \ref{exmp-04-context-evidence-probe}).
 

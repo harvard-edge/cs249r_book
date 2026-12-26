@@ -11,6 +11,33 @@ notation-local: [\ActivationMatrix, \AllOnesVector, \BatchLabelComponent, \Batch
 What does a neural network actually compute?
 :::
 
+<!-- # CHAPTER CONTRACT
+Answer:
+  A neural network computes predictions by alternating weighted sums with nonlinear
+  transformations and, during training, computes how each parameter affects the loss so it can
+  adjust the parameters. Those operations set what training must compute and retain, and what
+  inference can discard, while data movement, surrounding pipeline stages, and confidence
+  thresholds govern speed and decision cost as bottlenecks shift across data, algorithm, and
+  machine.
+Assumes:
+  The reader can follow basic programs, trace a labeled example through a data pipeline, and
+  distinguish the cost of performing arithmetic from the cost of moving data.
+Argument:
+  Replacing hand-written rules with learned weights raises the question of what work the machine
+  must do. To count that work, first derive a prediction from the connections between layers.
+  With the forward pass established, trace how the loss guides updates and which values training
+  must keep. That accounting reveals what inference can discard, what batching buys at the cost
+  of waiting, and when the stages around the network set the speed. A deployment then tests
+  whether the whole pipeline can meet its deadline while controlling errors and review demand.
+  Finally, use those constraints to decide what to measure when a change to the data, algorithm,
+  or machine shifts the bottleneck.
+Leaves out:
+  - Designing architectures for particular kinds of data
+  - Implementing automatic differentiation in a software framework
+  - Distributing training across devices
+  - Scheduling incoming requests to meet latency targets
+-->
+
 ::: {layout-narrow}
 ::: {.column-margin}
 
@@ -68,6 +95,16 @@ Neural network code can look deceptively simple because a few tensor operations 
 :::
 
 ## From Logic to Arithmetic {#sec-neural-computation-deep-learning-systems-engineering-foundation-597f}
+
+<!-- # SECTION CONTRACT
+Job:
+  Show how replacing hand-written rules with learned weights changes what the machine must
+  compute, move, and retain.
+Teaches: none
+Reader can:
+  Say which stages of a training step leave values behind and which of those values serving
+  never holds.
+-->
 
 ```{python}
 #| echo: false
@@ -262,6 +299,20 @@ The update touches every parameter's weight, gradient, and optimizer state while
 :::
 
 ## Neural Network Fundamentals {#sec-neural-computation-neural-network-fundamentals-07e4}
+
+<!-- # SECTION CONTRACT
+Job:
+  Derive the work and storage a network requires from how its layers combine inputs and reuse
+  features.
+Teaches:
+  - Network as linear maps and nonlinearities
+  - Activation functions
+  - Cost from layer shapes
+  - Depth and hierarchical feature reuse
+Reader can:
+  Predict how widening or deepening a dense network changes its parameter count, forward work,
+  and saved activations.
+-->
 
 Each of the `{python} MNISTInference.total_macs_str` that classify a single digit belongs to some neuron combining its inputs. Individually those operations are trivial. At network scale, a processor spends more time waiting for operands than computing whenever its memory system cannot supply them fast enough. An accelerator such as a graphics processing unit (GPU) outruns a CPU on suitable neural workloads because it devotes silicon to wide arithmetic arrays and high-bandwidth memory rather than to branch prediction. The structure of the network primitives determines how data flows through that hardware and how memory demands scale during training and inference.
 
@@ -2657,6 +2708,22 @@ In a deep network whose hidden layers share one width, doubling that width multi
 
 ## The Learning Process {#sec-neural-computation-learning-process-0b83}
 
+<!-- # SECTION CONTRACT
+Job:
+  Derive how prediction errors change the weights and what each training step costs in
+  arithmetic and memory.
+Teaches:
+  - Batching raises dense-layer intensity
+  - Loss and mini-batch descent
+  - Backprop over saved activations
+  - Numerical range
+  - Training holds four kinds of state
+  - Overfitting and regularization
+Reader can:
+  Estimate peak training memory for a given batch size by tracking when saved activations and
+  parameter gradients coexist.
+-->
+
 ```{python}
 #| echo: false
 # ┌─────────────────────────────────────────────────────────────────────────────
@@ -4783,6 +4850,17 @@ Saved activations scale with batch size, while weights, gradients, and Adam buff
 
 ## The Inference Pipeline {#sec-neural-computation-inference-pipeline-5372}
 
+<!-- # SECTION CONTRACT
+Job:
+  Show what inference can drop, what batching buys and costs, and when the stages around the
+  network set the speed.
+Teaches:
+  - End-to-end inference pipeline
+Reader can:
+  Determine which activation buffers must remain live during inference from the last use of each
+  layer’s output.
+-->
+
 Training transforms randomly initialized weights into parameters that encode useful patterns. During inference,\index{Inference!deployment phase}\index{Training vs. inference!resource differences}[^fn-inference-phase-shift] a deployed model uses those parameters to run the same forward computation under different resource constraints. Online latency deadlines or offline throughput targets replace the training objective, gradients and optimizer state disappear from memory, and target execution environments range from milliwatt edge processors to multi-accelerator cloud servers. This transition reshapes how memory bandwidth, compute capacity, and pipeline stages govern system performance. Because ordinary inference never updates the weights, a deployed model adapts to a changing world only through monitored data collection, validation, and retraining, a loop that @sec-ml-operations develops.
 
 [^fn-inference-phase-shift]: **Inference**\index{Inference!etymology}: From Latin *inferre* ("to bring in, to conclude"), borrowed from logic where it means deriving conclusions from premises. The ML usage marks a systems boundary: training executes forward and backward passes and maintains optimizer state, while ordinary inference executes the forward graph with frozen parameters. Removing gradients, optimizer state, and most saved activations can reduce memory and computation substantially, but the ratio depends on architecture, batch size, precision, runtime workspace, and serving strategy.
@@ -5242,6 +5320,17 @@ The new time is `{python} SelfCheckInferencePipeline.remaining_time_fraction_mat
 
 ## Digit Recognition in Production {#sec-neural-computation-case-study-usps-digit-recognition-97be}
 
+<!-- # SECTION CONTRACT
+Job:
+  Test whether a classifier can support timely decisions within the limits on errors and human
+  review.
+Teaches:
+  - Reject-option thresholds
+Reader can:
+  Choose the lowest-cost confidence threshold that meets the error, review capacity, throughput,
+  and latency limits.
+-->
+
 In the late 1980s, LeCun and colleagues demonstrated backpropagation-based recognition of handwritten ZIP-code digits from USPS-supplied images [@lecun1989]. Related convolutional document-recognition work later supported commercially deployed bank-check readers [@lecun1998]. These were distinct systems, but they exposed the same engineering pattern: preprocessing normalized variable handwriting, neural inference produced candidate digits, rejection thresholds sent uncertain predictions to human review, and downstream logic converted accepted predictions into operational decisions. That shared pipeline is the chapter's running digit task, deployed. It tests every cost estimate the chapter has built, because preprocessing, model structure, and rejection policy must interact under a physical throughput constraint. Its first obligation is to turn the network's scores into decisions.
 
 ### From scores to decisions {#sec-neural-computation-output-interpretation-decision-making-33be}
@@ -5257,6 +5346,90 @@ That fallback route is itself a design decision with a measurable trade. A confi
 Confidence thresholds\index{Confidence threshold!automation trade-off} determine the division of labor between automation and human review, and four quantities describe that division at a threshold $\ResponseThreshold$. The fraction of all arriving items sent to manual review is $\ManualReviewFraction(\ResponseThreshold)$, the fraction accepted with a wrong automated classification is $\MisclassifiedFraction(\ResponseThreshold)$, and $\ManualReviewCost$ and $\ErroneousPredictionCost$ are their per-item costs. An expected-cost rule [@chow1970optimum] chooses threshold $\ResponseThreshold$ to minimize $\ManualReviewFraction(\ResponseThreshold)\,\ManualReviewCost + \MisclassifiedFraction(\ResponseThreshold)\,\ErroneousPredictionCost$ subject to the error budget, the review capacity, and the throughput and latency constraints.
 
 Because both fractions count against every arriving item, an error rate reported only among accepted items must first be multiplied by the accepted fraction, one minus the review fraction, before it enters the rule. Applying the rule then means evaluating the expected cost at each candidate threshold on held-out data and keeping the cheapest threshold that also meets the error budget, review capacity, and the throughput and latency limits. The ratio of the two per-item costs decides how much extra review is worth accepting to prevent one automated mistake, and the measured error and review fractions decide where that threshold lands. When a wrong automated decision costs far more than a review, the rule accepts a heavy review workload to remove accepted mistakes; when reviews are the expensive side, it tolerates more mistakes to send fewer items to people. The 1989 ZIP-code system reported one measured point on this curve, examined in @sec-neural-computation-performance-outcomes-operational-impact-f3ab.
+
+```{python}
+#| echo: false
+#| label: digit-thresholds
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ DIGIT THRESHOLDS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-neural-computation-output-interpretation-decision-making-33be.
+# │ Goal:    Choose the cheapest feasible threshold for a serial recognizer.
+# │ Show:    Cost, review load, error, throughput, and decision latency.
+# │ How:     Weight costs and service times by their shares of arrivals.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.core.units import USD, count, ms, second
+from mlsysim.fmt import check, fmt, fmt_percent, fmt_rate, fmt_time, fmt_usd
+
+class DigitThresholds:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    review_cost = 0.50 * USD  # scenario assumption: cost per review
+    error_cost = 50 * USD  # scenario assumption: cost per wrong acceptance
+    fast = 15 * ms  # scenario assumption: time to accept
+    slow = 140 * ms  # scenario assumption: time to divert to review
+    error_limit = 0.01  # scenario assumption: accepted error ceiling
+    review_limit = 0.15  # scenario assumption: review capacity
+    rate_limit = 30 * (count / second)  # scenario assumption: minimum throughput
+    deadline = 50 * ms  # scenario assumption: decision deadline
+    target = 0.90  # scenario assumption: required share on time
+    low = (0.75, 0.04, 0.01)  # scenario assumption: threshold, review, accepted error
+    mid = (0.85, 0.08, 0.005)  # scenario assumption: same order
+    high = (0.95, 0.20, 0.002)  # scenario assumption: same order
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    costs, rates, on_time, feasible = [], [], [], []
+    for threshold, review, error in (low, mid, high):
+        accepted = 1 - review
+        cost = review * review_cost + accepted * error * error_cost
+        mean = accepted * fast + review * slow
+        rate = (1 * count / mean).to(count / second)
+        timely = accepted * (fast <= deadline) + review * (slow <= deadline)
+        costs.append(cost)
+        rates.append(rate)
+        on_time.append(timely)
+        feasible.append(error <= error_limit and review <= review_limit and rate >= rate_limit and timely >= target)
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(low[0] < mid[0] < high[0] and low[1] < mid[1] < high[1], "Order the candidates.")
+    check(fast == 15 * ms <= deadline == 50 * ms < slow == 140 * ms, "Only acceptances meet the deadline.")
+    check(on_time == [0.96, 0.92, 0.80], "Check the shares meeting the deadline.")
+    check(feasible == [True, True, False], "Only the first two qualify.")
+    check(high[2] <= error_limit and high[1] > review_limit and rates[2] < rate_limit and on_time[2] < target, "Three limits exclude the highest.")
+    check(costs[2] < costs[1] < costs[0], "The middle threshold wins among feasible choices.")
+    check(all(abs(c.to(USD).magnitude - v) < 1e-9 for c, v in zip(costs, (0.50, 0.27, 0.18))), "Check costs per arrival.")
+    check([r.to(count / second).magnitude for r in rates] == [50, 40, 25], "Check rates.")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    review_cost_usd_str = fmt_usd(review_cost, precision=2)
+    error_cost_usd_str = fmt_usd(error_cost, precision=0)
+    fast_ms_str = fmt_time(fast, unit=ms, precision=0)
+    slow_ms_str = fmt_time(slow, unit=ms, precision=0)
+    deadline_ms_str = fmt_time(deadline, unit=ms, precision=0)
+    target_pct_str = fmt_percent(target, style="prose", precision=0)
+    error_limit_pct_str = fmt_percent(error_limit, style="prose", precision=0)
+    review_limit_pct_str = fmt_percent(review_limit, style="prose", precision=0)
+    min_images_per_s_str = fmt_rate(rate_limit, "images/s", precision=0)
+    low_tau_str = fmt(low[0], precision=2)
+    low_review_pct_str = fmt_percent(low[1], style="prose", precision=0)
+    low_error_pct_str = fmt_percent(low[2], style="prose", precision=0)
+    low_cost_usd_str = fmt_usd(costs[0], precision=2)
+    low_images_per_s_str = fmt_rate(rates[0], "images/s", precision=0)
+    low_timely_pct_str = fmt_percent(on_time[0], style="prose", precision=0)
+    mid_tau_str = fmt(mid[0], precision=2)
+    mid_review_pct_str = fmt_percent(mid[1], style="prose", precision=0)
+    mid_error_pct_str = fmt_percent(mid[2], style="prose", precision=1)
+    mid_cost_usd_str = fmt_usd(costs[1], precision=2)
+    mid_images_per_s_str = fmt_rate(rates[1], "images/s", precision=0)
+    mid_timely_pct_str = fmt_percent(on_time[1], style="prose", precision=0)
+    high_tau_str = fmt(high[0], precision=2)
+    high_review_pct_str = fmt_percent(high[1], style="prose", precision=0)
+    high_error_pct_str = fmt_percent(high[2], style="prose", precision=1)
+    high_cost_usd_str = fmt_usd(costs[2], precision=2)
+    high_images_per_s_str = fmt_rate(rates[2], "images/s", precision=0)
+    high_timely_pct_str = fmt_percent(on_time[2], style="prose", precision=0)
+```
+
+Suppose a recognizer handles one image at a time without queuing, accepting it in `{python} DigitThresholds.fast_ms_str` or diverting it to review in `{python} DigitThresholds.slow_ms_str`, with each review costing `{python} DigitThresholds.review_cost_usd_str` and each wrong acceptance costing `{python} DigitThresholds.error_cost_usd_str`. It must keep accepted error at or below `{python} DigitThresholds.error_limit_pct_str` and review at or below `{python} DigitThresholds.review_limit_pct_str`, sustain `{python} DigitThresholds.min_images_per_s_str` or more, and decide within `{python} DigitThresholds.deadline_ms_str` for at least `{python} DigitThresholds.target_pct_str` of arrivals. Suppose that on held-out digits the `{python} DigitThresholds.low_tau_str` threshold sends `{python} DigitThresholds.low_review_pct_str` to review and errs on `{python} DigitThresholds.low_error_pct_str` of accepted digits, giving an expected cost of `{python} DigitThresholds.low_cost_usd_str` per arrival, a throughput of `{python} DigitThresholds.low_images_per_s_str`, and `{python} DigitThresholds.low_timely_pct_str` of decisions on time. At `{python} DigitThresholds.mid_tau_str`, review rises to `{python} DigitThresholds.mid_review_pct_str` and accepted error falls to `{python} DigitThresholds.mid_error_pct_str`, cutting the cost to `{python} DigitThresholds.mid_cost_usd_str` while the recognizer sustains `{python} DigitThresholds.mid_images_per_s_str` and meets the deadline for `{python} DigitThresholds.mid_timely_pct_str` of arrivals. At `{python} DigitThresholds.high_tau_str`, review reaches `{python} DigitThresholds.high_review_pct_str` and accepted error falls to `{python} DigitThresholds.high_error_pct_str`, but the lowest cost of `{python} DigitThresholds.high_cost_usd_str` comes with excess review, only `{python} DigitThresholds.high_images_per_s_str`, and just `{python} DigitThresholds.high_timely_pct_str` of decisions on time. Both lower thresholds meet all four limits, so the engineer chooses `{python} DigitThresholds.mid_tau_str` for its lower cost.
 
 ### The document-recognition challenge {#sec-neural-computation-mail-sorting-challenge-ef8c}
 
@@ -5582,6 +5755,54 @@ In @tbl-usps-numbers, the measured rate depended on the measurement boundary. Th
 
 Operational reliability across that pipeline depended just as strongly on an explicit rejection pathway. The researchers rejected a digit mainly when the gap between its two highest output activities was small. They chose these thresholds on the test set itself, rejecting `{python} UspsLenetSpecs.rejected_pct_str` of test digits to obtain `{python} UspsLenetSpecs.error_pct_str` error among the remaining digits [@lecun1989]. An independent estimate of performance at those thresholds would require fresh data. That is one point on the risk-coverage curve of @sec-neural-computation-output-interpretation-decision-making-33be, and the expected-cost rule there decides whether it is the right one. The `{python} UspsLenetSpecs.rejected_pct_str` becomes a review workload that the rule must account for.
 
+```{python}
+#| echo: false
+#| label: usps-sorting-clock
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ USPS SORTING CLOCK
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-neural-computation-performance-outcomes-operational-impact-f3ab.
+# │ Goal:    Test the reported digit results against hypothetical sorting limits.
+# │ Show:    Error, review load, and completion intervals for digits and codes.
+# │ How:     Invert the acquisition-inclusive rates and scale by digits per code.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.core.units import hertz, ms
+from mlsysim.fmt import check, fmt_percent, fmt_time, fmt_time_range, fmt_word
+
+class SortingClock:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    error = UspsLenetSpecs.usps_accepted_error
+    review = UspsLenetSpecs.usps_rejected
+    slow = UspsLenetSpecs.usps_acquisition_low_hz * hertz
+    fast = UspsLenetSpecs.usps_acquisition_high_hz * hertz
+    digits = 5  # scenario assumption: digits per code
+    budget = 50 * ms  # scenario assumption: time per envelope
+    error_limit = 0.01  # scenario assumption: error among accepted digits
+    review_limit = 0.15  # scenario assumption: share of digits sent to review
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    digit_min = (1 / fast).to(ms)
+    digit_max = (1 / slow).to(ms)
+    code_min = digits * digit_min
+    code_max = digits * digit_max
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(error == error_limit == 0.01, "Accepted error must equal the limit.")
+    check(review == 0.121 < review_limit == 0.15, "Digit review must fit.")
+    check(budget == 50 * ms < digit_min <= digit_max, "Even the fastest rate misses the clock.")
+    check(digits == 5 and code_min > budget, "A full code must miss the clock.")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    digits_word_str = fmt_word(digits)
+    budget_ms_str = fmt_time(budget, unit=ms, precision=0)
+    error_limit_pct_str = fmt_percent(error_limit, style="prose", precision=0)
+    review_limit_pct_str = fmt_percent(review_limit, style="prose", precision=0)
+    digit_ms_str = fmt_time_range(digit_min, digit_max, unit=ms, precision=(1, 0))
+    code_ms_str = fmt_time_range(code_min, code_max, unit=ms, precision=(1, 0))
+```
+
+Suppose a sorter allows `{python} SortingClock.budget_ms_str` per envelope, at most `{python} SortingClock.error_limit_pct_str` error among accepted digits, and review of at most `{python} SortingClock.review_limit_pct_str` of digits. The reported `{python} UspsLenetSpecs.error_pct_str` error meets the budget exactly, and the `{python} UspsLenetSpecs.rejected_pct_str` rejection rate fits the review capacity. At `{python} UspsLenetSpecs.acquisition_range_str` classifications per second including acquisition, the mean interval between completed digits is about `{python} SortingClock.digit_ms_str`. For a `{python} SortingClock.digits_word_str`-digit ZIP code, the sorter needs one classification per digit, so the interval between completed codes averages about `{python} SortingClock.code_ms_str` at sustained throughput. Even at the faster rate, the system cannot keep pace with the sorter.
+
 Before deployment, training-time cost constrained the exploration of model sizes. Training `{python} UspsLenetSpecs.lenet_1_params_count_str` parameters required 23 passes across roughly three days on a Sun-4/260 workstation. That measurement shows the cost of the reported configuration; it does not establish a universal maximum model size for the era. Larger candidates would require a new compute, memory, and training-time budget.
 
 ### Key engineering lessons and design principles {#sec-neural-computation-key-engineering-lessons-design-principles-f84e}
@@ -5689,6 +5910,16 @@ The correct order is: (2), (3), (4), (1), (5). The network expects isolated, siz
 
 ## D·A·M Reading of Neural Computation {#sec-neural-computation-deep-learning-ai-triad-09cb}
 
+<!-- # SECTION CONTRACT
+Job:
+  Show that relieving a limit on data, algorithm, or machine often moves it elsewhere, so
+  diagnosis must end in measurement.
+Teaches: none
+Reader can:
+  Name a data, an algorithm, and a machine explanation for one missed target and the measurement
+  that would confirm each.
+-->
+
 ```{python}
 #| echo: false
 #| label: dam-mnist-data-axis
@@ -5743,6 +5974,8 @@ The algorithm axis set how that matrix meets the machine. Batch size is an algor
 The machine axis decided whether learning survives at all. A gradient smaller than its format's smallest normal value, `{python} FloatFormatLimits.fp16_min_normal_math` in FP16 against `{python} FloatFormatLimits.fp32_min_normal_math` in FP32, can lose precision. If it flushes to zero, the update loses that gradient's contribution. At the opposite extreme, a large value can overflow to `Inf`. Narrower formats halve or quarter memory traffic and unlock faster matrix units, but only while gradients and activations still fit the format's range.
 
 No axis can be tuned alone. A larger input improves fidelity but grows the first weight matrix, a larger batch improves reuse but grows training memory, and a narrower format speeds the machine but endangers the gradients. Diagnosing an accuracy shortfall, a latency violation, or an out-of-memory fault therefore starts with a hypothesis on each axis and ends with a measurement of the quantity that sets the limit. An intervention on one axis routinely moves the limiting constraint to another.
+
+Suppose a digit classifier trained in FP16 falls short of its validation accuracy target. To test whether the training set lacked a handwriting style, compare the validation error by style before and after adding examples of that style to the training set. To test whether the learning rate was too large, track the loss on a fixed batch as the weights change and check whether reducing the learning rate turns repeated increases in loss into a steady decline. To test whether the machine flushed small gradients to zero, compare the same backward pass in FP32 and FP16 and count the gradients that fall in the FP16 subnormal range in the first pass and vanish in the second.
 
 ::: {.column-margin .margin-pointer}
 ↪ Screening heuristics that narrow these competing hypotheses, each confirmed against profiler traces and hardware counters, are collected for reference in @sec-appdx-dam-taxonomy-rules-thumb-f94f.

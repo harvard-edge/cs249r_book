@@ -156,7 +156,11 @@ LINES = {
     "punctuation:vs-period": (
         "mitpress_vs_period",
         ["Compare training vs inference."],
-        ["Compare training vs. inference.", "See @fig-a for training vs inference."],
+        [
+            "Compare training vs. inference.",
+            "See @fig-a for training vs inference.",
+            "<!-- # SECTION CONTRACT\nTeaches:\n  - Static vs dynamic inference\n-->",
+        ],
     ),
     "punctuation:eg-ie-comma": (
         "mitpress_eg_ie_comma",

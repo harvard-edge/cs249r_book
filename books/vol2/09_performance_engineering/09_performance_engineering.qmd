@@ -8,8 +8,32 @@ notation-local: [\DataStallFraction, \IdealAcceleratorTime, \JobStartupTime, \Pr
 # Fleet Efficiency {#sec-performance-engineering}
 
 ::: {.chapter-subtitle}
-Where does a fleet's capacity go?
+Where does a fleet's capacity go, and how is it won back?
 :::
+
+<!-- # CHAPTER CONTRACT
+Answer:
+  Capacity is lost before a job holds a complete allocation, while it holds one without keeping
+  progress, and inside kept steps that run below the hardware's limit. It is won back by
+  measuring all three and ranking fixes by the useful work each would recover.
+Assumes:
+  The reader can estimate sustained throughput, distinguish compute limits from bandwidth
+  limits, and explain how placement, collective communication, synchronization, and recovery
+  affect a distributed job.
+Argument:
+  A fleet can be fully allocated and still deliver little useful work, so start by showing what
+  allocation figures and separate subsystem metrics cannot explain. Define one measure that
+  charges each lost hour once, then settle what evidence makes a shortfall believable and how to
+  find it cheaply. Follow capacity in the order a job loses it: before a complete allocation,
+  while progress is not kept, and inside slow steps. Diagnose a slow step before choosing its
+  fix. With all three factors measured, combine them to price useful work and rank possible
+  gains. Last, judge changes that move losses from one factor to another.
+Leaves out:
+  - Designing scheduling policies for competing jobs
+  - Choosing checkpoint intervals and designing recovery protocols
+  - Writing and tuning individual accelerator kernels
+  - Managing request queues and admission to meet latency targets
+-->
 
 ::: {layout-narrow}
 ::: {.column-margin}
@@ -67,6 +91,16 @@ Expensive accelerators can spend much of a training step or a request waiting fo
 :::
 
 ## Where Fleet Capacity Goes {#sec-performance-engineering-fleet-capacity}
+
+<!-- # SECTION CONTRACT
+Job:
+  Show why allocation figures and separate subsystem metrics cannot say how much offered
+  capacity became useful work.
+Teaches: none
+Reader can:
+  Explain how separate subsystem reports can count the same lost hour twice or leave it out
+  altogether.
+-->
 
 ```{python}
 #| echo: false
@@ -268,6 +302,16 @@ A loss counts here if it would persist under a steady, uncontended stream of wor
 :::
 
 ## ML Goodput {#sec-performance-engineering-measurement-scale}
+
+<!-- # SECTION CONTRACT
+Job:
+  Derive a common measure of useful work that assigns each lost interval to a single stage.
+Teaches:
+  - ML goodput
+  - Program goodput
+Reader can:
+  Assign a lost accelerator-hour to the one factor that should be charged for it.
+-->
 
 Across a fleet, capacity disappears at three successive stages in the life of a job. First, a job must acquire a complete set of devices: an accelerator produces no progress while it sits unallocated, while cluster fragmentation strands it in a shape no queued gang can use, or while a partially allocated gang holds it idle waiting for the rest of its peers. Second, once a job holds a complete allocation, its execution must produce durable progress: initialization, input stalls, synchronous checkpoint pauses, failure recovery, and steps re-executed after a rollback all consume held device-hours without advancing the last saved checkpoint. Third, the steps that do survive in a checkpoint must execute near the rate the hardware can sustain. A step that exposes collective communication, waits on a straggling rank or a pipeline bubble, stalls on memory traffic, or dispatches long chains of tiny kernels occupies healthy accelerators while extracting only a fraction of their capability.
 
@@ -894,6 +938,18 @@ A run-averaged MFU already includes restart and synchronous checkpoint time, and
 
 ## Measuring Goodput {#sec-performance-engineering-measuring-goodput}
 
+<!-- # SECTION CONTRACT
+Job:
+  Establish what makes a measured change credible and how to locate its source without tracing
+  the entire fleet.
+Teaches:
+  - Reproducible measurement contract
+  - Fleet profiling by hierarchy and sampling
+Reader can:
+  Decide from scheduler records and the job timeline whether a shortfall justifies tracing a
+  step.
+-->
+
 Two measurements of the running Llama 2 70B job taken a week apart can report noticeably different program goodput because they traced different ranks, spanned a framework upgrade, started timing before compilation finished, or averaged across a failure recovery. The job's real efficiency on the cluster need not have changed at all. A goodput factor can guide engineering decisions only when repeated measurements are directly comparable and when a drop can be traced cleanly to the boundary that lost the capacity. Measuring goodput at fleet scale therefore requires three elements: a measurement contract that holds confounding variables fixed, a diagnostic hierarchy that identifies the losing factor before probing its internal mechanism, and a telemetry sampling strategy whose collection overhead the production fleet can afford.
 
 ### The measurement contract {#sec-performance-engineering-measurement-contract}
@@ -1299,6 +1355,17 @@ Scheduler records cannot see inside a held allocation, and the timeline settles 
 
 ## Scheduling Goodput {#sec-performance-engineering-scheduling-goodput}
 
+<!-- # SECTION CONTRACT
+Job:
+  Separate capacity lost before a complete allocation forms from delays that arise after the job
+  holds its resources.
+Teaches:
+  - Scheduling goodput
+Reader can:
+  Calculate a pool's scheduling goodput from scheduler records without crediting partly
+  assembled groups or charging losses inside complete allocations.
+-->
+
 Partially assembled gangs, scattered node fragments, and draining reservations waste accelerator-hours *before* any workload holds a complete allocation, whereas zombie jobs, input starvation, exposed collectives, and fragmented key-value caches waste capacity inside an allocation a job already holds. A cluster orchestrator's general health dashboards surface both classes of waste together, but scheduling goodput counts only the pre-allocation losses; fixing the post-allocation losses leaves scheduling goodput unchanged. Separating pre-allocation losses from post-allocation losses, and quantifying the pre-allocation share, is what scheduling goodput adds to the orchestrator's own view. The policy levers that recover those scheduling losses (atomic gang admission, backfill, bin packing, topology-aware placement, quota lending, and preemption policy) are developed in @sec-fleet-orchestration.
 
 ### Definition of scheduling goodput {#sec-performance-engineering-scheduling-goodput-counts}
@@ -1514,6 +1581,16 @@ In a pool snapshot, `{python} SchedulingGoodputSnapshot.allocated_pct_str` of in
 :::
 
 ## Runtime Goodput {#sec-performance-engineering-runtime-goodput}
+
+<!-- # SECTION CONTRACT
+Job:
+  Put every loss of held time on a common scale to identify which source costs the job most.
+Teaches:
+  - Runtime goodput
+Reader can:
+  Identify the largest source of lost progress in a job timeline without charging recovery or
+  repeated work twice.
+-->
 
 A training job that loses held time to input stalls, synchronous checkpoint pauses, hardware failures, and forced preemptions encounters each loss in a different unit. @Sec-data-storage expresses input stalls as a fraction of step time, @sec-fault-tolerance-reliability expresses checkpointing and recovery overhead against fault-free training time, and @sec-fleet-orchestration prices preemption in wasted minutes per eviction event. Runtime goodput, the fraction of a job's all-allocated held time that becomes retained progress, places all of those losses on a single common denominator. Expressed as shares of held time, every interruption can be compared directly so that engineers attack the largest loss measured on the job timeline rather than whichever subsystem they inspected most recently, while the mechanisms that shorten each loss remain with their owning chapters.
 
@@ -2080,6 +2157,15 @@ Input waits take about `{python} RuntimeGoodputComposition.input_wait_pct_str` o
 :::
 
 ## Program Goodput {#sec-performance-engineering-profiling}
+
+<!-- # SECTION CONTRACT
+Job:
+  Trace a slow kept step to the work or waiting that sets when it finishes.
+Teaches: none
+Reader can:
+  Tell from a step trace whether local work, communication, or waiting sets how long the step
+  takes.
+-->
 
 Even when a job holds a complete allocation and retains every step it executes, it can still waste most of its capacity if each retained step runs far below the speed its hardware allows. Within the held time of our Llama 2 70B training job, program goodput is the single largest source of loss, even though scheduling losses consume a larger share of the shared pool as a whole (@sec-performance-engineering-whole-fleet-decomposition). Because the job's retained steps run at a fleet MFU of `{python} FleetEfficiencyCalc.fleet_global_mfu_pct_str`, its program goodput is about `{python} FleetEfficiencyCalc.program_goodput_str`, meaning that `{python} FleetEfficiencyCalc.program_loss_pct_str` of the time spent inside retained steps produces no progress at the ideal rate.
 
@@ -2739,6 +2825,18 @@ Its intensity, `{python} SelfCheckProfiling.arithmetic_intensity_math` FLOP/byte
 
 ## Recovering Program Goodput {#sec-performance-engineering-program-goodput}
 
+<!-- # SECTION CONTRACT
+Job:
+  Match each fix to what limits the step, and measure again after every change.
+Teaches:
+  - Compiler-derived partitioning
+  - Tensor-parallel collectives under contention
+  - Composed re-profiled optimization
+Reader can:
+  Explain why a fix that shortens a step alone can gain less, or nothing, once another fix is
+  applied.
+-->
+
 Tuning a single-device kernel when a step is bound by cross-node gradient reductions, or overlapping collectives when the step is bound by host kernel launches, leaves the critical path untouched. Recovering program goodput requires changing how a retained step executes, and an optimization helps only to the extent that it shortens an exposed term of the step. Three families of levers target distinct Fleet Law terms:
 
 1. **Compiler-derived partitioning** determines which collectives a step executes and across which physical links they travel ($\CommunicationTime(\DeviceCount)$).
@@ -3117,6 +3215,17 @@ Collective libraries launch their own kernels, which compete with the matrix mul
 :::
 
 ## Combining the Three Goodput Factors {#sec-performance-engineering-whole-fleet}
+
+<!-- # SECTION CONTRACT
+Job:
+  Combine the factors to price useful work and compare how much capacity competing improvements
+  can recover.
+Teaches:
+  - Marginal value of goodput improvements
+  - Cost per useful unit
+Reader can:
+  Rank proposed improvements by how much each lowers the cost of a useful unit.
+-->
 
 The Llama 2 70B job keeps `{python} RuntimeGoodputComposition.runtime_goodput_str` of its held time as retained steps, runs those steps at `{python} FleetEfficiencyCalc.program_goodput_str` of the ideal rate, and draws its nodes from a pool that holds `{python} SchedulingGoodputSnapshot.scheduling_goodput_str` of its capacity in complete allocations. Each figure is accurate on its own boundary, yet none states alone how much of the fleet's capacity becomes training progress or which engineering lever yields the largest return. Those answers emerge only from the product of @eq-perf-ml-productivity-goodput, which also converts a fraction of fleet capacity into the unit cost of useful work.
 
@@ -3654,6 +3763,17 @@ A point of any factor is worth the product of the other `{python} SelfCheckWhole
 :::
 
 ## Trade-Offs Between Goodput Factors {#sec-performance-engineering-frontier-objective}
+
+<!-- # SECTION CONTRACT
+Job:
+  Judge changes that raise one factor and lower another by fleet output, cost, and time to
+  result.
+Teaches:
+  - Trading between goodput factors
+  - Graph compilation amortization
+Reader can:
+  Decide whether a change that helps one factor and hurts another is worth making.
+-->
 
 Waiting for a compact node placement, running a longer autotuning compilation before the first step, and enforcing a tighter preemption policy each raise one goodput factor by shifting loss to another boundary. Evaluating any cross-boundary change on the single factor it was built to improve ignores the capacity lost at the boundary that paid for it, so the change must be judged by the goodput product it leaves behind. This trade-off is the fleet-level manifestation of the displacement of overhead (principle \ref{pri-conservation-overhead}), in which an optimization relocates overhead among compute, communication, and coordination rather than eliminating it outright. Because every factor multiplies the same goodput product, and one point of any factor is worth the product of the other two (@sec-performance-engineering-whole-fleet-decomposition), a loss displaced to one boundary can be weighed in a common currency against the gain it purchases at another.
 

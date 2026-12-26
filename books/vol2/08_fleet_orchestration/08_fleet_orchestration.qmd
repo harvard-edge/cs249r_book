@@ -11,6 +11,31 @@ notation-local: [\AssignedJobGpu, \BilledAllocationTime, \ContendingApplicationC
 Who gets which machines, and when?
 :::
 
+<!-- # CHAPTER CONTRACT
+Answer:
+  Give each job a complete set of machines it can use, and choose who runs when by weighing
+  useful progress against delay, disruption, cost, and promises to other workloads.
+Assumes:
+  The reader can identify a distributed job's hardware and communication requirements, estimate
+  how failures interrupt it, account for the time needed to restore progress from a checkpoint,
+  and explain why live serving needs ready replicas to meet request deadlines.
+Argument:
+  Jobs wait beside idle machines, so counting devices is not enough. The scheduler must first
+  keep ownership safe across machines it cannot fully observe. Safe control then needs a goal,
+  so compare the outcomes policies favor, and rule out allocations that cannot run before
+  choosing among the rest. A platform must enforce those rules, so pick the one whose way of
+  starting and recovering work fits the workload, then judge each placement by its network
+  paths, resize pauses, and interruption costs, which show when a specialized policy pays.
+  Serving cannot wait as training can, so protect its required ready capacity before promising
+  teams shares they can reclaim. Finally, trace assigned capacity to useful work to test every
+  earlier choice.
+Leaves out:
+  - Designing collective communication algorithms
+  - Choosing checkpoint intervals for individual training runs
+  - Routing individual requests among serving replicas
+  - Planning hardware purchases over the fleet's lifetime
+-->
+
 ::: {layout-narrow}
 ::: {.column-margin}
 
@@ -68,6 +93,15 @@ A thousand idle accelerators still incur ownership or reservation costs while qu
 :::
 
 ## The Scheduling Problem {#sec-fleet-orchestration-introduction}
+
+<!-- # SECTION CONTRACT
+Job:
+  Show why jobs can wait beside idle machines even when each running job uses its allocation
+  efficiently.
+Teaches: none
+Reader can:
+  Identify which requirement prevents a waiting job from using the machines currently free.
+-->
 
 ```{python}
 #| echo: false
@@ -432,6 +466,18 @@ The gain is `{python} SelfCheckIntroduction.productive_capacity_gain_math` fully
 
 ## Cluster Scheduling as a Distributed System {#sec-fleet-orchestration-distributed-scheduling}
 
+<!-- # SECTION CONTRACT
+Job:
+  Show how the scheduler keeps allocations safe and plans for replacements when it cannot
+  observe every machine reliably.
+Teaches:
+  - Scheduler as allocation control plane
+  - Failure-aware scheduling and spare capacity
+Reader can:
+  Decide how long to wait on a silent machine before moving its job to spare capacity without
+  risking two owners.
+-->
+
 A single-machine scheduler works inside one operating-system boundary, where three properties hold closely enough to design around: it observes resource state directly and consistently, its allocation decisions take effect atomically, and failures are nearly binary (the machine is up or it is down). Device faults and delayed cleanup still occur, but they do not hide behind a network. A cluster scheduler surrenders all three properties. It coordinates independent nodes through delayed messages and uncertain observations, so an authoritative allocation decision does not establish that every node has received or completed it. Several distributed systems problems emerge from that gap.
 
 ```{python}
@@ -495,7 +541,7 @@ When an interruption occurs, the scheduler's response depends on the fault and t
 
 When a node heartbeat is missed, the scheduler faces three recovery policies with different delay and capacity costs. It can wait to see whether the heartbeat resumes, though this delays recovery if the machine has permanently crashed. It can instead begin recovery promptly on replacement resources, provided stale execution is fenced before conflicting work resumes. An intermediate approach marks the node as suspect and prepositions replacement capacity while checking its status; this reduces launch delay if replacement becomes necessary, but holds capacity that could otherwise serve pending work. Whichever policy it picks, reuse of the node's GPUs still waits on the fencing that network partitions require. Historical failure and recovery measurements set how long to wait and how much replacement capacity to hold.
 
-The recovery-time decomposition of fault tolerance (@eq-recovery-time) shows where scheduler policy intervenes most effectively. Of its detection, restart, load, and warmup terms, the scheduler owns most of $\JobRestartTime$, the time to allocate replacement resources and launch processes, and that is the term its spare-capacity policy shortens. Waiting longer on a missed heartbeat lengthens $\FailureDetectionTime$ in exchange for avoiding a needless restart, so the wait is worth extending only while the expected cost of a needless restart exceeds the cost of the added delay.
+The recovery-time decomposition of fault tolerance (@eq-recovery-time) shows where scheduler policy intervenes most effectively. Of its detection, restart, load, and warmup terms, the scheduler owns most of $\JobRestartTime$, the time to allocate replacement resources and launch processes, and that is the term its spare-capacity policy shortens. Waiting longer on a missed heartbeat lengthens $\FailureDetectionTime$ in exchange for avoiding a needless restart, so the wait is worth extending only while the expected cost of a needless restart exceeds the cost of the added delay. Suppose recovery records show that a silent worker often resumes with usable state by the next heartbeat check, but rarely recovers between that check and the following one. If the expected restart cost avoided exceeds the cost of keeping the gang idle until the next check, the scheduler waits until then. If the worker is still silent and the expected saving from another wait falls below its cost, the scheduler fences the old attempt and restarts the job on spare capacity.
 
 ::: {.column-margin .margin-pointer}
 ↪ The same decomposition in scheduler-facing phases (detect, reschedule, reload, and replay of work since the last checkpoint) is developed in @sec-appdx-reliability-foundations-recovery-anatomy.
@@ -605,6 +651,18 @@ A timeout does not prove the old work stopped; it may still run and write output
 :::
 
 ## Scheduling Objectives and Their Conflicts {#sec-fleet-orchestration-objectives}
+
+<!-- # SECTION CONTRACT
+Job:
+  Show why throughput, latency, fairness, and cost pull against each other and how to measure
+  what a policy gives up.
+Teaches:
+  - Scheduling objectives and matched signals
+  - Waiting time versus utilization
+Reader can:
+  Identify which jobs a policy delays most by comparing each wait with the time the job would
+  run alone, even when resource shares look equal.
+-->
 
 Giving a large training gang an unbroken allocation for weeks amortizes launch and data-movement overhead, but leaves short interactive debugging jobs waiting hours in the queue. Preempting the large gang so short jobs start immediately burns cluster capacity on checkpoint saves and restarts. Every scheduling policy trades four competing objectives against one another: throughput, fairness, latency, and cost efficiency. Throughput benefits from allocations that sustain useful work and amortize launch, interruption, and data-movement overhead, though a large allocation helps only while the job scales effectively. Fairness requires\index{Fairness!scheduling objective} dividing resources equitably among competing tenants so that no single project monopolizes the fleet. Dominant resource fairness\index{Dominant resource fairness!multi-resource allocation} [@ghodsi2011] formalizes this balance by equalizing each tenant's largest normalized share across GPUs, CPU, and memory. Reducing queue latency helps short, interactive jobs complete promptly, but aggressive preemption can repeatedly interrupt long-running training. Pursuing cost efficiency\index{Cost efficiency!scheduling objective} introduces different costs for different policies: spot capacity risks interruption, off-peak scheduling delays admission, and dense packing can increase interference.
 
@@ -852,6 +910,18 @@ The load factor `{python} SelfCheckObjectives.queue_load_factor_math` multiplies
 :::
 
 ## Core Allocation Constraints {#sec-fleet-orchestration-core-allocation}
+
+<!-- # SECTION CONTRACT
+Job:
+  Determine which allocations can make progress before judging how fairly they divide resources.
+Teaches:
+  - Feasibility before fairness
+  - Gang scheduling
+  - Priority inversion and deadlock detection
+Reader can:
+  Choose which tenant gets the next runnable allocation by comparing each tenant's largest share
+  of any fleet resource.
+-->
 
 Awarding the `{python} PreemptionTax.gpus_str`-GPU fine-tuning run its fair share of the cluster delivers zero progress if those GPUs sit on nodes with exhausted host memory, lack the interconnect its parallel layout requires, or arrive only 32 at a time. A scheduling objective can choose only among allocations that a job can actually run. A request must fit every dimension of the node that receives it, a rigid group must arrive whole, and the resources each job holds must not block one another. Each of these constraints narrows the feasible set, and only then does fairness, computed across every resource a tenant consumes, select within it.
 
@@ -1393,6 +1463,17 @@ Backfill may use reserved GPUs only if the job releases them, checkpoint and cle
 
 ## Orchestration Paradigms {#sec-fleet-orchestration-paradigms}
 
+<!-- # SECTION CONTRACT
+Job:
+  Compare how orchestration platforms assign responsibility for starting, maintaining, and
+  replacing a workload's execution group.
+Teaches:
+  - Batch versus declarative orchestration
+Reader can:
+  Choose which control plane should own placement given the workload's requirements for
+  coordinated starts and recovery.
+-->
+
 Granting `{python} ClusterEconomicsContext.gang_job_gpus_str` GPUs atomically to a multi-week pretraining run and keeping dozens of inference replicas healthy across rolling updates ask a cluster manager to govern two distinct execution patterns. Production ML fleets draw on two orchestration lineages built around those patterns: Slurm, shaped by HPC batch systems, and Kubernetes, shaped by cloud-native service management. Choosing between them means deciding which control model matches the workload mix, failure behavior, and operational culture of the fleet.
 
 The two platforms embody two control models (@fig-fleet-orchestration-slurm-vs-k8s). Slurm follows an imperative batch model, in which the user states the resources a job needs and the central slurmctld dispatches that allocation through per-node slurmd daemons. Kubernetes follows a declarative model, in which the user states what should be running and controllers reconcile observed state toward that declaration through the API server and node agents. Both platforms accept explicit resource requirements and track execution state, so the useful distinction is which lifecycle the platform manages directly: an allocated batch job or a collection of workloads maintained by controllers. That distinction shapes how ML workloads are admitted, monitored, and recovered from failure, and distributed training still needs framework-level coordination under either model.
@@ -1698,6 +1779,18 @@ The correct order is: (3), (1), (2), (4). Slurm signals, waits the grace period,
 :::
 
 ## Topology-Aware Scheduling {#sec-fleet-orchestration-topology-aware}
+
+<!-- # SECTION CONTRACT
+Job:
+  Show when faster communication justifies waiting for a better placement or moving a running
+  job.
+Teaches:
+  - Topology-aware placement
+  - Topology discovery and quarantine
+Reader can:
+  Decide whether a job should wait for a compact placement or start now on a scattered one,
+  given how much it communicates.
+-->
 
 A scattered allocation can place frequent collective traffic on shared cross-rack paths, exposing latency or bandwidth limits that a more compact allocation avoids. The penalty is set by how much of the job's traffic crosses those paths and how much capacity the fabric provisions there, not by the rack count itself. The earlier feasibility rules already required compatible topology; topology-aware scheduling makes that requirement explicit in the placement objective, accounting for communication paths as well as raw compute.
 
@@ -2130,7 +2223,7 @@ class MigrationPayback:
     resumed_str = fmt_time(resumed, minute, precision=0, commas=False, style="word")
 ```
 
-A checkpoint-and-restart migration spends time saving state, releasing the old allocation, obtaining a new one, and restoring execution. Its value depends on measured transition cost and remaining work. If migration takes `{python} MigrationPayback.cost_str` and removes a sustained `{python} MigrationPayback.loss_pct_str` throughput loss, the move breaks even `{python} MigrationPayback.payback_str` after the pause begins. In that interval, the degraded job would have completed the same work as `{python} MigrationPayback.resumed_str` of healthy training after the restart. That comparison assumes a healthy destination is available and the gain persists. A practical policy also accounts for queue delay and requires evidence that placement causes the slowdown, such as rising collective time on the affected path, before it moves the job. Moving one job does not protect the next, however, because degraded hardware still appears available to the scheduler until a health test removes it from the pool.
+A checkpoint-and-restart migration spends time saving state, releasing the old allocation, obtaining a new one, and restoring execution. Its value depends on measured transition cost and remaining work. If migration takes `{python} MigrationPayback.cost_str` and removes a sustained `{python} MigrationPayback.loss_pct_str` throughput loss, the move breaks even `{python} MigrationPayback.payback_str` after the pause begins. In that interval, the degraded job would have completed the same work as `{python} MigrationPayback.resumed_str` of healthy training after the restart. That comparison assumes a healthy destination is available and the gain persists. For a queued job, suppose the wait for a compact placement equals the migration pause and the extra collective time exposed on a scattered placement causes the same sustained throughput loss. A job requiring `{python} MigrationPayback.resumed_str` of compact training finishes at the same time on either placement. A shorter job finishes first if it starts scattered, while a longer job finishes first if it waits. A practical policy also accounts for queue delay and requires evidence that placement causes the slowdown, such as rising collective time on the affected path, before it moves the job. Moving one job does not protect the next, however, because degraded hardware still appears available to the scheduler until a health test removes it from the pool.
 
 ::: {#exmp-fleet-orchestration-health-checks .callout-example title="Performance-aware health checks (2021)"}
 
@@ -2206,6 +2299,17 @@ A checkpoint-and-restart migration pauses a job for `{python} SelfCheckTopologyA
 :::
 
 ## Elastic Scheduling {#sec-fleet-orchestration-elastic-training}
+
+<!-- # SECTION CONTRACT
+Job:
+  Determine when a permitted change in worker count earns back the time spent reorganizing the
+  job.
+Teaches:
+  - Elastic scheduling contract
+Reader can:
+  Choose whether to start small and resize or wait for a larger allocation to reach the target
+  quality sooner.
+-->
 
 When cluster demand fluctuates, rigid allocation creates two categories of waste. During off-peak hours, a job running on 256 GPUs cannot absorb idle resources to speed up training. During peak demand, the same job cannot release excess resources to accommodate higher-priority work without being fully preempted. The scheduler's only options are "let it keep all its resources" or "kill it entirely," with nothing in between.
 
@@ -2810,6 +2914,17 @@ Work during the wait is `{python} SelfCheckElasticTraining.work_during_wait_math
 
 ## Cost Optimization {#sec-fleet-orchestration-cost-optimization}
 
+<!-- # SECTION CONTRACT
+Job:
+  Price the work lost or delayed when the scheduler displaces jobs or buys interruptible
+  capacity.
+Teaches:
+  - Interruption economics
+Reader can:
+  Decide whether discounted capacity costs less per unit of retained progress after accounting
+  for checkpointing, restart, and replay.
+-->
+
 An accelerator in an enterprise fleet incurs operational costs every hour, whether it is computing or idle, so placement and preemption decisions are also direct financial trade-offs. The orchestrator translates this utilization-to-dollars relationship from @sec-fleet-orchestration-introduction into an online scheduling signal, balancing resource prices, reservation commitments, interruption risk, checkpoint cost, and job deadlines to decide whether to admit, delay, preempt, or resize work. Capital planning, portfolio return, cost attribution, and lifecycle total cost of ownership are larger, slower decisions developed in @sec-ops-scale-fleet-economics; the scheduler consumes their outcomes as prices and constraints.
 
 ```{python}
@@ -3291,6 +3406,16 @@ Effective cost scales the spot price by billed over retained time: `{python} Sel
 
 ## Custom ML Schedulers {#sec-fleet-orchestration-custom-schedulers}
 
+<!-- # SECTION CONTRACT
+Job:
+  Compare what specialized policies must observe and control to improve the outcome each
+  targets.
+Teaches: none
+Reader can:
+  Choose a specialized policy only when the platform can measure what it needs and it targets
+  the outcome that matters.
+-->
+
 A short experiment waiting behind a long training run can suffer even when every running job has an efficient placement. To handle such contention, custom ML schedulers use four signals: consumed service can prioritize jobs without runtime estimates, iteration boundaries can make preemption cheaper, normalized finish time can expose unfair delay, and measured goodput can guide joint resource and batch-size changes. The first two signals need no forecast of a job's remaining work. The third requires an estimate of when each application will finish, and the fourth requires a model of learning progress.
 
 ### Duration-agnostic scheduling (Tiresias) {#sec-fleet-orchestration-tiresias}
@@ -3408,6 +3533,17 @@ Tiresias ranks jobs by attained service, which accounting records supply, and un
 :::
 
 ## Serving Capacity in the Shared Fleet {#sec-fleet-orchestration-serving}
+
+<!-- # SECTION CONTRACT
+Job:
+  Protect the ready capacity serving requires before letting training borrow the rest.
+Teaches:
+  - Serving envelope and accelerator sharing
+Reader can:
+  Decide how much of a serving reservation training may borrow given the ready capacity required
+  for forecast demand and surges, the forecast lead time, and the time needed to take devices
+  back.
+-->
 
 When an e-commerce platform launches a major sale, requests can arrive faster than its serving replicas can process them. A training job may tolerate waiting in the admission queue; a serving request misses its deadline while additional capacity is still starting. To the fleet orchestrator, serving is therefore a claim on accelerators that must be honored quickly and that competes with training gangs for the same devices.
 
@@ -3955,6 +4091,17 @@ Ready surge headroom: loaded, warm serving replicas. Saving training state, rele
 
 ## Multi-Tenancy and Quotas {#sec-fleet-orchestration-multi-tenancy}
 
+<!-- # SECTION CONTRACT
+Job:
+  Bound what teams can borrow by what the fleet can return on time while protecting tenants from
+  interference.
+Teaches:
+  - Quota guarantees bounded by reclaim
+Reader can:
+  Determine whether the fleet can honor all teams' guarantees at once within the promised
+  reclaim time.
+-->
+
 When the computer vision team hoards 500 GPUs for a week while the natural language processing team sits blocked trying to push a critical bug fix to production, shared clusters devolve into a tragedy of the commons. Teams with the most aggressive job submission rates, the largest jobs, or the most persistent resubmission scripts consume disproportionate resources, while teams with more modest or intermittent needs find the cluster perpetually occupied. The result is organizational friction and underinvestment in slower-moving but potentially higher-value projects whose teams cannot compete for capacity on submission volume alone. A static serving reservation faces the same pressure from the other direction, since a training team that sees idle serving devices will want them.
 
 Multi-tenancy and quotas turn organizational priorities into rules for resource allocation, borrowing, and reclamation that the scheduler can enforce. A quota defines an entitlement or a limit. Whether that entitlement becomes prompt, productive access depends on borrowing that lends idle guarantees to other teams and on reclamation that returns them within a bounded time, both developed below. Accounting that separates the capacity a team holds from the capacity it uses well belongs with utilization debugging in @sec-fleet-orchestration-resource-accounting.
@@ -4017,6 +4164,62 @@ Reclamation couples quota policy to the checkpoint infrastructure. The admission
 One policy for quota borrowing uses four tiers. Production serving\index{Priority class!production serving} (Priority 0) holds capacity protected from routine preemption. Production training\index{Priority class!production training} (Priority 1) yields only under a defined serving-failover policy. Interactive and debug\index{Priority class!interactive and debug} sessions (Priority 2) receive short execution limits to preserve iteration speed without indefinite resource occupation. Batch and research\index{Priority class!batch and research} tasks (Priority 3) use surplus capacity and yield under their reclamation contract. These numbers label this example's tiers; they are not Kubernetes priority values, where larger integers indicate higher priority. The hierarchy establishes precedence, but deadline protection still requires feasible capacity and bounded reclamation time, while lower-priority work needs an explicit starvation policy.
 
 As the over-subscription discussion in @sec-fleet-orchestration-bin-packing showed, a partly idle device is still a whole allocated device, so the safe burst limit follows from reclaimability rather than average SM utilization. Fractional sharing is a separate mechanism that requires an explicit MIG, MPS, or time-slicing contract. The scheduler must measure how quickly borrowed jobs can checkpoint, shrink, or terminate, and it must reserve the I/O and network bandwidth required for that transition. Only then can it bound the amount of opportunistic capacity that is safe to lend while still honoring the guarantee's response-time objective. Until reclamation completes, a borrowed job that still runs beside the owner's returning work is a noisy neighbor on the shared network and storage paths (@sec-fleet-orchestration-resource-isolation). Isolation and the reclaim deadline must together bound how much the borrower can slow the owner.
+
+```{python}
+#| echo: false
+#| label: lego-quota-reclaim-budget
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ QUOTA RECLAIM BUDGET
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-fleet-orchestration-burst-capacity, worked case below.
+# │ Goal:    Test concurrent guarantees against capacity and the reclaim deadline.
+# │ Show:    Available GPUs, total guarantees, reclaim time, and lending limit.
+# │ How:     Reuse the serving reservation and team quotas, then compare the
+# │          loan with the number of GPUs borrowers can release by the deadline.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.core.units import count, minute
+from mlsysim.fmt import check, fmt_count, fmt_time
+
+class QuotaReclaimBudget:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    fleet = 1500 * count  # scenario assumption: fleet size
+    serving = DiurnalGpuShift.serving_peak * count
+    headroom = 100 * count  # scenario assumption: failure and maintenance reserve
+    team_a = QuotaLending.guarantee * count
+    team_b = QuotaLending.scenario.borrower_guarantee * count
+    team_c = 200 * count  # scenario assumption: Team C's guarantee
+    loan = QuotaLending.lendable * count
+    deadline = 5 * minute  # scenario assumption: promised reclaim time
+    rate = 25 * count / minute  # scenario assumption: sustained checkpoint and release
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    capacity = fleet - serving - headroom
+    guarantees = team_a + team_b + team_c
+    reclaim_time = (loan / rate).to(minute)
+    limit = (rate * deadline).to(count)
+    shortfall = loan - limit
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(capacity == guarantees == 1000 * count, "Guarantees exactly fill capacity")
+    check(loan == 200 * count and reclaim_time == 8 * minute, "Full loan takes eight minutes")
+    check(deadline == 5 * minute < reclaim_time, "Reclaim misses the deadline")
+    check(limit == 125 * count and shortfall == 75 * count, "Team A falls short by 75 GPUs")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    fleet_gpus_str = fmt_count(fleet, label="GPU")
+    headroom_gpus_str = fmt_count(headroom, label="GPU")
+    capacity_gpus_str = fmt_count(capacity, label="GPU")
+    team_b_gpus_str = fmt_count(team_b, label="GPU")
+    team_c_gpus_str = fmt_count(team_c, label="GPU")
+    guarantees_gpus_str = fmt_count(guarantees, label="GPU")
+    deadline_min_str = fmt_time(deadline, unit=minute, precision=0, style="word")
+    released_gpus_str = fmt_count(rate * minute, label="GPU")
+    reclaim_min_str = fmt_time(reclaim_time, unit=minute, precision=0, style="word")
+    limit_gpus_str = fmt_count(limit, label="GPU")
+    shortfall_gpus_str = fmt_count(shortfall, label="GPU")
+```
+
+Suppose a fleet of `{python} QuotaReclaimBudget.fleet_gpus_str` reserves `{python} DiurnalGpuShift.ds_serving_peak_str` for nonpreemptible serving and holds back `{python} QuotaReclaimBudget.headroom_gpus_str` for failures and maintenance. The remaining `{python} QuotaReclaimBudget.capacity_gpus_str` exactly cover the guarantees of `{python} QuotaLending.guarantee_str` GPUs for Team A, `{python} QuotaReclaimBudget.team_b_gpus_str` for Team B, and `{python} QuotaReclaimBudget.team_c_gpus_str` for Team C, totaling `{python} QuotaReclaimBudget.guarantees_gpus_str`. Suppose Teams B and C use their full shares and Team A lends its idle `{python} QuotaLending.lendable_str` GPUs. When Team A needs its full share, the scheduler promises to return the loan within `{python} QuotaReclaimBudget.deadline_min_str`. If borrowers can checkpoint and release `{python} QuotaReclaimBudget.released_gpus_str` each minute from the moment Team A requests them, returning the full loan takes `{python} QuotaReclaimBudget.reclaim_min_str`. Team A is still short by `{python} QuotaReclaimBudget.shortfall_gpus_str` at the deadline, so the scheduler must cap the loan at the `{python} QuotaReclaimBudget.limit_gpus_str` that borrowers can return on time.
 
 ### Security and namespace isolation {#sec-fleet-orchestration-security-isolation}
 
@@ -4151,6 +4354,17 @@ The ceiling is `{python} SelfCheckMultiTenancy.department_capacity_ceiling_math`
 :::
 
 ## Debugging Cluster Utilization {#sec-fleet-orchestration-debugging}
+
+<!-- # SECTION CONTRACT
+Job:
+  Trace where capacity stops contributing to useful work so operators can investigate the right
+  cause.
+Teaches:
+  - Utilization tiers
+Reader can:
+  Choose the next evidence to collect from the gap between complete allocations, hardware
+  activity, and useful progress.
+-->
 
 A cluster dashboard shows average GPU utilization stuck at 60 percent, yet developers complain about three-day queue times for small debugging jobs. Hundreds of GPUs sit idle, but no jobs are starting. Explaining the gap requires tracing the interactions among hardware topology, scheduler policies, and user behavior.
 

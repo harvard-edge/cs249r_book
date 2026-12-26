@@ -10,6 +10,28 @@ notation-local: [\BoltzmannConstant, \BoltzmannStateEnergy, \BoltzmannTemperatur
 What can a runtime rely on from one model call?
 :::
 
+<!-- # CHAPTER CONTRACT
+Answer:
+  The runtime can rely on a call's recorded status to tell whether a whole proposal arrived, but
+  permission, execution, and task success each need separate evidence.
+Assumes:
+  The reader can trace one agent turn, read a task's permitted actions and acceptance criteria,
+  and explain why well-formed output can still fail, and has prompted language models.
+Argument:
+  With no person reading the reply, the runtime must check in code what a person would judge by
+  eye. It first needs to know which decisions are its own, then whether the request fits with
+  room left for the reply. How the reply is generated comes next, because it explains why
+  repeats differ and why a reply can stop before it is whole. So on the way back the runtime
+  first confirms that a whole candidate arrived, then asks what each check on it proves, then
+  asks which errors can be blocked during generation. Cost comes before the comparison of output
+  formats, because that comparison needs both the price of a call and the test for acceptance.
+Leaves out:
+  - How to divide a task budget among competing candidates
+  - How to select and retain context across turns
+  - How to recover safely from uncertain external effects
+  - How to train a model to choose tools
+-->
+
 ::: {layout-narrow}
 ::: {.column-margin}
 
@@ -68,6 +90,15 @@ A model call can return a response that parses cleanly yet violates the tool sch
 
 ## One Turn of the Repair Loop {#sec-vol3-foundation-model-introduction}
 
+<!-- # SECTION CONTRACT
+Job:
+  Show why an autonomous runtime needs evidence beyond the reply text to decide how a turn
+  proceeds.
+Teaches: none
+Reader can:
+  Identify a decision about the next step that the reply text alone cannot settle.
+-->
+
 ::: {.column-margin}
 ![](images/svg/hsa_locator_origin.svg){width="100%" fig-alt="H·S·A locator with all three axes gray and only the origin dot highlighted in purple."}
 
@@ -83,6 +114,17 @@ Preventing those failures requires an explicit call contract between the agent r
 The chapter follows the repair agent's single inspection call from request to bill, adding one runtime obligation at each step. Before the call is sent, the runtime must know who owns which decision (@sec-vol3-foundation-model-role) and whether the serialized request fits with room left for an answer (@sec-vol3-foundation-model-tokenization). How the service then produces a candidate (@sec-vol3-foundation-model-autoregressive) explains why repeated calls differ and why generation can stop before the candidate is whole. That possibility fixes the order of the checks on the way back. The runtime first reads the call's normalized status to learn whether a complete candidate arrived at all (@sec-vol3-foundation-model-contract), then asks which property each check on a completed candidate actually establishes (@sec-vol3-foundation-model-continuations), and finally whether syntax errors can be prevented during generation instead of rejected after it (@sec-vol3-foundation-model-grammar-constrained). The last two sections price the call. Output length and re-sent history set its latency and work (@sec-vol3-foundation-model-cost), and those costs decide how competing output representations should be compared, on accepted repairs under a matched budget (@sec-vol3-foundation-model-interface-design).
 
 ## The Model Call Boundary {#sec-vol3-foundation-model-role}
+
+<!-- # SECTION CONTRACT
+Job:
+  Separate what the model proposes from what the service reports and what the runtime may
+  authorize.
+Teaches:
+  - Proposal boundary
+Reader can:
+  Distinguish a proposed action from the effect of executing it and the observation the runtime
+  records afterward.
+-->
 
 If a runtime treats a model's output string `read_file("src/pool.py")` as an already-authorized file read, a single hallucinated path can read outside the workspace before any check runs. Keeping a proposed action separate from an executed one requires splitting each call across three components: the foundation model, the inference service, and the agent runtime. The foundation model[^fn-vol3-foundation-homogenization] computes conditional probability distributions over token sequences given a prompt context. The **inference service**\index{Inference service!definition} hosts the model weights, runs forward passes on accelerators, applies sampling parameters, and packages the output tokens into a response record. The agent runtime drives the task\index{Runtime (agent)!model call responsibilities}: it builds the prompt, tracks budgets, checks candidate outputs, and decides whether an action is allowed to run in the host environment. Even when all three run in the same process on one machine, their interfaces keep generated text separate from the decision to act on it.
 
@@ -207,6 +249,17 @@ The correct order is: (5) Model requests a tool, (2) Check arguments against the
 :::
 
 ## Tokenizing the Request {#sec-vol3-foundation-model-tokenization}
+
+<!-- # SECTION CONTRACT
+Job:
+  Derive the test that admits a request only when its full token count leaves room for the
+  reply.
+Teaches:
+  - Token-measured admission
+Reader can:
+  Decide whether an assembled request fits the target model's window with the full reply
+  allowance still reserved.
+-->
 
 Once the repair agent appends the `src/pool.py` excerpt and the stack trace of a failing test to its message history, every piece of the request (role delimiters, tool schemas, system instructions, file paths, and source lines) serializes into a single sequence of discrete tokens before entering the model. Whether the next call fits the context window depends on the token count of that fully assembled sequence, plus the output room reserved for the reply, measured strictly against the target model's tokenizer and wire format\index{Token budget!serialized request accounting}.
 
@@ -373,6 +426,19 @@ output headroom. Without it, a prompt could fit the window yet leave a tool call
 :::
 
 ## Autoregressive Generation {#sec-vol3-foundation-model-autoregressive}
+
+<!-- # SECTION CONTRACT
+Job:
+  Show how successive token choices shape a proposal and why identical requests can yield
+  different replies.
+Teaches:
+  - Autoregressive factorization
+  - Sampling shapes candidates, not correctness
+  - Recorded calls replay, served calls do not
+Reader can:
+  Choose between replaying a recorded reply and resending the request when a past behavior must
+  be reproduced.
+-->
 
 Even when a request fixes the conversation history and the list of available tool schemas, the model's reply remains open-ended and stochastic. On the same repair prompt, one call might propose `read_file` on a configuration path, a second might inspect a different directory, and a third might return prose instead of a tool call. Because the serving engine draws one token at a time from a probability distribution, its decoding loop governs how token budgets and sampling parameters shape candidates, why repeating a live API call can produce a different trajectory, and why replaying a recorded response lets engineers test downstream logic without introducing fresh model variance.
 
@@ -600,6 +666,17 @@ A recorded response is fixed, so only the runtime's logic is being tested. Resen
 
 ## The Invocation Contract {#sec-vol3-foundation-model-contract}
 
+<!-- # SECTION CONTRACT
+Job:
+  Define the request and status records that decide whether a call's payload may go on to be
+  checked.
+Teaches:
+  - Invocation contract
+Reader can:
+  Decide whether a partial payload may be checked when a local deadline expires and the service
+  may still be generating.
+-->
+
 When a repair call hits its output token limit after emitting the shell command `cat src/pool` instead of `cat src/pool.py`, or when a local deadline expires while the remote server keeps decoding and billing tokens, raw reply text cannot tell the runtime what happened. Both strings parse as valid commands, and an empty socket says nothing about remote execution. The runtime therefore needs a record that connects the limits placed on each call to the way the call actually ended.
 
 ::: {#dfn-vol3-model-invocation-contract .callout-definition title="Model invocation contract"}
@@ -793,6 +870,16 @@ It knows that no completed reply arrived in time. It does not know whether the s
 
 ## Checking Candidate Outputs {#sec-vol3-foundation-model-continuations}
 
+<!-- # SECTION CONTRACT
+Job:
+  Bound what a passing verdict establishes about a completed proposal and what risk remains.
+Teaches:
+  - Checks certify named properties
+Reader can:
+  Estimate what share of candidates that pass a fallible check still fail the property it
+  tested, from the defect and acceptance rates.
+-->
+
 Once a completed proposal enters the candidate path, neither high token probability nor schema conformance shows that the runtime can safely act on it. A well-formed `read_file("src/pool.py")` request can still target a missing or unauthorized path (@sec-vol3-foundation-model-proposals-observations), and a connection-pool patch emitted on the next turn can parse cleanly, satisfy a static type checker, and pass a sequential unit test while leaving the underlying race condition untouched. Because each verification step answers a narrow question rather than certifying overall task satisfaction, the runtime must track what each check actually proves and what it leaves open.
 
 ### Limits of token likelihood as a check {#sec-vol3-foundation-model-likelihood-checked-properties}
@@ -928,6 +1015,17 @@ The review uses the same weights and incomplete context, so it is likely to repe
 
 ## Grammar-Constrained Decoding {#sec-vol3-foundation-model-grammar-constrained}
 
+<!-- # SECTION CONTRACT
+Job:
+  Show which errors can be blocked during generation by restricting token choices, and where
+  that guarantee ends.
+Teaches:
+  - Grammar-constrained decoding
+Reader can:
+  State what a reply generated under a grammar is and is not guaranteed to satisfy, given how
+  generation ended.
+-->
+
 If the repair agent's `read_file("src/pool.py")` call omits the closing quotation mark before emitting an end-of-turn token, the schema validator in @tbl-verification-layers catches the malformed JSON and blocks dispatch, but recovering still costs another full round of queueing, prompt processing (prefill), and decoding. Because the request already declares the tool schema ahead of time, the inference service does not need to wait for an illegal token to reach the parser. Instead, it can mask out every vocabulary token that would violate the required syntax at each decode step, preventing a syntax error from being sampled in the first place.
 
 ::: {#dfn-grammar-constrained-decoding .callout-definition title="Grammar-constrained decoding"}
@@ -1044,6 +1142,18 @@ The mask permits only outputs that contain a path, so the model must guess one. 
 :::
 
 ## The Cost of a Model Call {#sec-vol3-foundation-model-cost}
+
+<!-- # SECTION CONTRACT
+Job:
+  Separate the time a consumer waits from the work the service repeats and the tokens it bills.
+Teaches:
+  - First-token latency accounting
+  - Output-bound call latency
+  - Quadratic resend and prefix reuse
+Reader can:
+  Choose which phase of a slow call to shorten first, from its measured phase times and whether
+  the consumer reads the reply as it arrives.
+-->
 
 On the repair agent's first turn, reading a long prompt of repository context and tool schemas takes less accelerator time than generating a short reply, yet across a multi-turn repair loop, resending that growing prompt history adds up to hundreds of thousands of input tokens. Counting a call as a single black-box unit, or summing input and output tokens into one unweighted total, hides which phase actually drives latency and cluster work. An invocation contract therefore budgets prompt reading and output generation separately, pricing both a single call's latency and a multi-turn trajectory's cumulative input load.
 
@@ -1479,6 +1589,17 @@ False. The agent still submits the whole history. Reuse only spares the service 
 
 ## Comparing Output Interfaces {#sec-vol3-foundation-model-interface-design}
 
+<!-- # SECTION CONTRACT
+Job:
+  Compare output designs by how often they deliver accepted results within the same resource
+  limits.
+Teaches:
+  - Interface choice under matched budgets
+Reader can:
+  Choose between two output formats by the share of all started trials that end in an accepted
+  result under the same budget.
+-->
+
 When the repair agent proposes a fix to the connection-pool locking logic in `src/pool.py`, its output payload does not need to repeat the entire source file. The model could emit a fully rewritten file, or it could target a specific code block and emit only the replacement text. Emitting a localized edit consumes far fewer generation tokens because it omits unchanged code, but the runtime must then locate the exact place in the file where the edit belongs. The interface therefore determines both the computational cost of generating a candidate and the conditions that must hold before the runtime can apply it.
 
 High schema parse rates alone cannot validate an interface design. A whole-file replacement might parse into valid JSON yet arrive long after the service deadline because the model spent tens of seconds generating unchanged lines. Conversely, a compact diff might require about `{python} CallPrice.t_diff_str` of inference time yet fail to match its target anchors against current repository state. Neither outcome delivers an accepted repair. A rigorous empirical comparison must track the model call's completion status, account for all compute resources consumed across retries, and validate the resulting artifact against uniform acceptance criteria.
@@ -1540,7 +1661,7 @@ To evaluate downstream yield, consider a second hypothetical scenario where loca
 
 `{python} CallPrice.pass_diff_math`
 
-This `{python} CallPrice.pass_diff_pct_str` yield is the product of the applicability rate and the conditional test-pass rate\index{Localized edit!accepted repair yield}, requiring no independence assumption between stages. Invocations that miss deadlines or emit invalid syntax reduce this end-to-end yield even further.
+This `{python} CallPrice.pass_diff_pct_str` yield is the product of the applicability rate and the conditional test-pass rate\index{Localized edit!accepted repair yield}, requiring no independence assumption between stages. Invocations that miss deadlines or emit invalid syntax reduce this end-to-end yield even further. With the same token counts and deadline as before, the service-work model puts every whole-file replacement past the deadline. Each trial stays in the denominator, and none yields an accepted repair. The localized edit therefore wins on the share of initiated trials that yield an accepted repair.
 
 **Systems insight**: In this unbatched reference model, memory bandwidth limits decoding, as output-bound latency (principle \ref{pri-vol3-memory-bandwidth-decoding}) captures. Under @eq-vol3-fm-floor-ratio, each generated token therefore takes as long as prefilling roughly `{python} CallPrice.ratio_str` prompt tokens. Generating unchanged code accounts for much of the whole file's estimated `{python} CallPrice.t_full_str`. The deadline is `{python} CallPrice.deadline_margin_mult_str` the estimated service time for the localized edit. Queueing and network delays can consume the remaining time. Even when every localized edit arrives on time, only `{python} CallPrice.pass_diff_pct_str` of trials pass both anchor matching and testing in this scenario. That hypothetical yield forms the acceptance probability $\AcceptanceProbability$ that governs the amortized cost per accepted task (@eq-vol3-cost-per-accepted-task).
 

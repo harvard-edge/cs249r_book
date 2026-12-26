@@ -10,8 +10,32 @@ notation-local: [\ArcObstacleDistance, \BaseAbscissaVelocity, \BaseForwardSpeed,
 # Trajectory Planning {#sec-planning}
 
 ::: {.chapter-subtitle}
-What path and timing can a moving machine actually follow?
+How does a goal become motion that can still stop?
 :::
+
+<!-- # CHAPTER CONTRACT
+Answer:
+  A goal becomes motion that can still stop when its timing joins the current motion smoothly,
+  stays within drive limits throughout, and leaves room for a stop if no replacement arrives.
+Assumes:
+  The reader can budget stopping distance from response delay and braking, knows how gearing
+  multiplies rotor inertia, and has met the belief record, the intent lease, and the chunk
+  lease.
+Argument:
+  A goal says where to go, not what the machine does while the next plan is late. Planning first
+  turns the goal into joint motion with deadlines, because every later check needs both. Those
+  deadlines set when a replacement must arrive, and the motion already running sets the state it
+  must join. A replacement that arrives on time must still fit the drives across that join, and
+  the stop that runs when none arrives must fit the same limits and the room left. With those
+  requirements fixed, generators can be compared fairly and each failure given to the check that
+  catches it. The record comes last because it carries what those checks need once the planner
+  goes silent.
+Leaves out:
+  - Design of feedback controllers for trajectory tracking
+  - Proofs of stability for predictive controllers
+  - Hardware qualification of sensing and braking delays
+  - Runtime enforcement of tracking and contact limits
+-->
 
 ::: {layout-narrow}
 ::: {.column-margin}
@@ -66,6 +90,15 @@ A moving robot cannot pause its momentum while a learned policy computes the nex
 :::
 
 ## Continuous Trajectory Generation {#sec-planning-continuous-trajectories}
+
+<!-- # SECTION CONTRACT
+Job:
+  Show why a moving machine needs a plan for the interval when its next proposal may be late.
+Teaches: none
+Reader can:
+  Decide whether a machine with a valid goal and motion still queued may keep moving when the
+  next plan is late.
+-->
 
 ```{python}
 #| echo: false
@@ -144,6 +177,19 @@ Checking that bundle follows a strict order of dependencies. The handoff from pl
 [^fn-plan-c2-spline]: **$\DifferentiabilityClass^2$ continuity at the motor**\index{C2 continuity@$\DifferentiabilityClass^2$ continuity}\index{Drivetrain!jerk dynamics}: In permanent-magnet synchronous motors, electromagnetic torque couples directly to quadrature stator current\index{Motor!quadrature current and torque} ($\MotorTorque = \MotorTorqueConstant \TorqueProducingCurrent$). Under this model an acceleration step requires a finite step in torque and current, while a velocity step implies an ideal acceleration impulse, which no drive can supply.
 
 ## The Planning Handoff {#sec-planning-handoff}
+
+<!-- # SECTION CONTRACT
+Job:
+  Translate a goal into joint motion and fix the deadlines and stop that limit how long it may
+  be followed.
+Teaches:
+  - Configuration space
+  - Manipulator Jacobian
+  - Trajectory record
+Reader can:
+  Decide whether a tool speed within its limit still asks a joint to move faster than its drive
+  allows.
+-->
 
 If the planner hands over raw joint setpoints for the reach toward the mug without tying them to the obstacle geometry, the active intent lease, and a pre-checked stop, the arm can chase an expired target or coast past its clearance the moment the next inference cycle stalls. To prevent that failure, the planner draws obstacle geometry and clearance from the belief record\index{Belief record!trajectory planning inputs}, takes the grounded goal, task tolerances, effort ceilings, and lease expiry ($\IntentLeaseExpiry$) from the intent lease, and checks every motion against the actuator and transmission limits of the physical body. Connecting those inputs to the checks that permit execution requires fixing two pieces before any replacement timing can be budgeted. The first is the kinematic map between the tool coordinates in which clearance is measured and the joint coordinates whose limits the drives enforce. The second is the record that carries a candidate across the proposal boundary, together with the deadlines and stop that limit its authority.
 
@@ -600,6 +646,18 @@ It accepts some tool error, so the tool lags its target in the arm's weak direct
 :::
 
 ## Replacement Timing and the Planning Horizon {#sec-planning-goal-to-trajectory}
+
+<!-- # SECTION CONTRACT
+Job:
+  Determine when a replacement must arrive and which state of the running plan it must be
+  planned from.
+Teaches:
+  - Replacement latency and handoff tail
+  - Future-state conditioning
+Reader can:
+  Choose a request schedule that keeps replacements arriving on time when each one takes longer
+  to produce than the lease lasts.
+-->
 
 On the mug reach, the arm needs an admitted replacement every `{python} PlanningLeaseRule.t_renew_str` and loses tracking authority `{python} PlanningLeaseRule.t_lease_str` after the last one. Whether a replacement can arrive that often depends on how long it takes to produce one, and producing one is more than a single inference pass. The observation behind the candidate must be captured, the proposer must run, and the candidate must cross to the safety MCU and pass validation before it is admitted. Every generator, from numerical trajectory optimization to an autoregressive policy, pays for that pipeline. The timing questions therefore come before the choice of generator: how long a replacement takes, how deep into its latency tail the design must look, how much motion one record must cover, and from which state the next candidate must be planned.
 
@@ -1060,6 +1118,21 @@ Many handoffs give even a rare delay many chances to occur, so at least one late
 :::
 
 ## Kinodynamic Feasibility {#sec-planning-kinodynamic-feasibility}
+
+<!-- # SECTION CONTRACT
+Job:
+  Determine whether the drives can follow the proposed timing through the join and along the
+  entire path.
+Teaches:
+  - Kinodynamic feasibility
+  - Manipulator equation and inverse dynamics
+  - Contracted sampled limits
+  - C2 seam
+  - Quintic spline bridge
+  - Time parameterization
+Reader can:
+  Decide whether a join between two plans fits the drive limits even though its endpoints match.
+-->
 
 A candidate trajectory that clears every obstacle in workspace and arrives before its deadline will still fault on the hardware if it asks a joint for more speed, torque, or current slew than the drive can supply. What an embodied model generates is a geometric and timed proposal, not permission to move. While high-level motion planners and learned policies navigate free configuration space $\FreeConfigurationSpace$, physical actuators operate under fixed electromotive, thermal, and structural limits. Kinodynamic planning treats kinematic and dynamic constraints together [@canny1988complexity]. A reference trajectory is kinodynamically feasible only if it respects actuator torque limits, velocity limits, and transmission dynamics, and this must be checked before the low-level controller dispatches setpoints to motor drives.
 
@@ -1945,6 +2018,18 @@ Closing the same velocity gap in less time needs higher acceleration and much hi
 
 ## Safe Stopping After a Missed Replacement {#sec-planning-behavior-seam}
 
+<!-- # SECTION CONTRACT
+Job:
+  Size the stop a machine runs when no replacement arrives and fix the deadline by which it must
+  begin.
+Teaches:
+  - Jerk-limited stopping suffix
+  - Inevitable collision states
+Reader can:
+  Decide whether a machine can stop within its clearance, counting the travel before braking and
+  a stop whose deceleration builds gradually.
+-->
+
 When the replacement does not arrive, because inference stalls on scheduling interference, a bus fault, or an unhandled exception, the arm reaches the end of its authority with no successor in hand. The runtime must then bring it to rest without violating the kinodynamic limits just derived or exhausting its stopping clearance. Three things decide the outcome: which deadline has passed, which stop the MCU runs, and how much clearance that stop consumes.
 
 ### Replacement deadlines and commitment cutoffs {#sec-planning-two-tier-deadlines}
@@ -2631,6 +2716,19 @@ The correct order is: (4) The planner's preferred admission time passes, (2) Rep
 
 ## Choosing a Trajectory Generator {#sec-planning-paradigms}
 
+<!-- # SECTION CONTRACT
+Job:
+  Compare generators by the motion they can propose in time and the checks their proposals still
+  need.
+Teaches:
+  - Generators are proposers
+  - Model predictive control
+  - Nonholonomic base planning
+Reader can:
+  Name what a proposed motion still has to prove before it runs, given the kind of generator
+  that produced it.
+-->
+
 When a mobile manipulator reaches around a conveyor guard, a planner that searches configuration space can run out of time before finding a route. A local trajectory optimizer can get trapped in a non-convex pocket behind the guard. A learned action-chunk policy can propose a smooth reach that clips the guard or exceeds a joint's torque limit. The three algorithmic families that propose motion (geometric search, continuous optimization, and learned action chunking) each fail in a different way if treated as self-certifying. Geometric search leaves timing to a later step, whereas trajectory optimization and learned action chunking can propose path and timing together. Regardless of which family generates a proposal, the resulting trajectory remains an unverified candidate that requires exhaustive dynamic validation before the execution engine commits it to the hardware.
 
 The conveyor reach also fixes what each family can afford. A replacement must be admitted every `{python} PlanningLeaseRule.t_renew_str`, and `{python} PlanningReplacementBudget.t_validate_str` of every replacement's dispatch-to-admission allocation is already reserved for whole-plan validation, while a chunk policy spends another `{python} PlanningReplacementBudget.t_infer_str` of it on inference. To sustain the intended renewal cadence, the generation pipeline must provide both the allocated latency and the throughput that overlapping requests require. A solver without a bounded completion time needs a timeout that leaves the resident fallback executable; it can also run outside the renewal loop, planning the route around the guard and handing the loop a corridor to follow. That deadline, more than the quality of the motion, sorts the three generator families.
@@ -2947,6 +3045,17 @@ nonholonomic. Wheels that cannot slide sideways impose one, so the base turns, d
 
 ## Trajectory Planning Failure Modes and Infeasible Seams {#sec-planning-failure-modes}
 
+<!-- # SECTION CONTRACT
+Job:
+  Separate faults that invalidate a candidate from faults that arise when it joins the motion
+  already underway.
+Teaches:
+  - Pre-execution bound and boundary checks
+Reader can:
+  Assign a fault to the check that has the evidence to catch it: the candidate check, the join
+  check, or monitoring during motion.
+-->
+
 On the mug reach, a replacement trajectory can fail in three distinct regimes: within the candidate itself, along the boundary where it joins the executing motion, or during execution when the environment changes. The point where a failure first manifests dictates which subsystem has the sensory evidence to reject the trajectory, as well as how much time and clearance remain to bring the machine to a safe stop. Pre-execution candidate and boundary checks intercept the first two failure modes before setpoints can reach actuator registers, whereas runtime monitoring guards against the third.
 
 ### Checking limits and boundaries before execution {#sec-planning-pre-execution-checkers}
@@ -2977,6 +3086,16 @@ False. The arm keeps following the admitted trajectory while its lease, evidence
 :::
 
 ## The Trajectory Record {#sec-planning-trajectory-contract}
+
+<!-- # SECTION CONTRACT
+Job:
+  Bind the proposed motion to the assumptions and stop the controller needs to decide without
+  the planner.
+Teaches: none
+Reader can:
+  Judge whether a record gives the controller enough to refuse a motion whose goal or assumed
+  conditions no longer hold.
+-->
 
 Suppose the planner hands the low-level controller a bare array of `{python} PlanningArmTimeline.n_horizon_str` joint setpoints for the reach toward the mug, without the obstacle epoch, payload assumption, and pre-checked stopping suffix under which those setpoints were cleared. The MCU then has no way to tell whether the plan is still safe to run when the host stalls or the load changes. The trajectory record\index{Trajectory record!contract}\index{Cyber-physical contract!trajectory planning}, handed over immutably at every replanning cycle, lets the low-level permission path decide whether to admit those setpoints without consulting the high-level planner again. The record carries the header, four deadlines, and assumption sidecar defined with the planning handoff in @sec-planning-handoff-record. It works as a cyber-physical contract rather than a passive message format. Every field encodes a physical invariant that the downstream runtime can verify before a command crosses the causal boundary.
 
