@@ -70,7 +70,7 @@ def stacked(ax, y, parts, alpha=1.0, height=0.6):
             ax.text(left + v / 2, y, txt, ha='center', va='center', fontsize=11, fontweight='bold', color='white' if dark else C['text'], alpha=alpha)
         left += v
     return left
-_hook_rows = [('One car, whole lifetime', 57.15263862, 'neutral', '57 t'), ('Search, estimated in 2019', 284.0191304, 'compute', '284 t = 5 car lifetimes'), ('Same search, measured in 2021', 3.2, 'data', '3.2 t, 88× lower')]
+_hook_rows = [('One car, whole lifetime', 57.15263862, 'neutral', '57 t'), ('Search, estimated in 2019', 284.0191304, 'compute', '284 t = 5 car lifetimes'), ('Same search, from measured power', 3.2, 'data', '3.2 t, 88× lower')]
 bar_steps('hook_nas', [r + (3 if i == 2 else 1,) for i, r in enumerate(_hook_rows)], 3, (5.8, 2.0), 30000, 'Tonnes of CO₂e (log scale)', log=True, xmin=1)
 for k in (2,):
     fig, ax = plt.subplots(figsize=(5.8, 2.0))
