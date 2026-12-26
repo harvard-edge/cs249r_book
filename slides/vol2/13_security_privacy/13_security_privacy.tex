@@ -446,12 +446,12 @@
       {\footnotesize Breakdown point: the smallest share of bad inputs that ruins the result. One worker ruins a mean.\par}
     \end{column}
   \end{columns}
-  \mlsyscredit{Photo: Geekerwan, CC BY 3.0, Wikimedia Commons. \bookref{sec-security-privacy-fleet-trust-boundaries} and \booksec{sec-security-privacy-gradient-sync-integrity} (Blanchard et al. 2017; Yin et al. 2018). Plot illustrative: 63 values near 1.0 and one chosen value.}
+  \mlsyscredit{Photo: Geekerwan, CC BY 3.0, Wikimedia Commons. \bookref{sec-security-privacy-fleet-trust-boundaries} and \booksec{sec-security-privacy-gradient-sync-integrity} (Blanchard et al. 2017; Yin et al. 2018). Plot illustrative: 15 values near 1.0 and one chosen value.}
   \note{%
   \mlsysnotemeta{2 min}{Core}%
-  We start with the gradient ring. For this comparison, split the reference cluster into 64 copies of the model, each spread over 16 GPUs, and call each copy one worker. At every step the 64 gradients are averaged, and every copy applies the result. In this illustration, 63 workers honestly send values near 1, and one sends whatever it likes.
+  We start with the gradient ring. For this comparison, split the reference cluster into 16 copies of the model, each spread over 64 GPUs, and call each copy one worker. At every step the 16 gradients are averaged, and every copy applies the result. In this illustration, 15 workers honestly send values near 1, and one sends whatever it likes.
 
-  The red curve is the average. When the bad worker sends 10,000, the average rises to about 157, and a larger lie would move it further. Dividing by 64 does not protect us, because nothing limits the size of the value that was sent. The green line is the median, the middle value of the 64, and a single extreme value hardly moves it. Rules with this property are called robust aggregation (Blanchard et al. 2017; Yin et al. 2018).
+  The red curve is the average. When the bad worker sends 10,000, the average rises to about 626, and a larger lie would move it further. Dividing by 16 does not protect us, because nothing limits the size of the value that was sent. The green line is the median, the average of the two middle values among the 16 inputs. A single extreme value hardly moves it. Rules with this property are called robust aggregation (Blanchard et al. 2017; Yin et al. 2018).
 
   \notecue{Watch for}{Lecture 7 looked for errors that occur at random. An adversary is harder to catch. They can stay just below any limit we set and push a little at every step.}
 }
@@ -462,32 +462,32 @@
   \begin{columns}[c]
     \begin{column}{0.42\textwidth}
       \begin{mlsyscard}{mlsysaccent}
-        \footnotesize\textbf{Given:} $N_{\text{DP}} = 64$ replicas\\
+        \footnotesize\textbf{Given:} $N_{\text{DP}} = 16$ replicas\\
         Ring: $2(N_{\text{DP}}-1)/N_{\text{DP}} \times S$ per worker\\
         A median needs every gradient
       \end{mlsyscard}
     \end{column}
     \begin{column}{0.54\textwidth}\small
-      \uncover<2->{Ring: $2 \times 63/64 = 1.97\,S$\quad Gather: $63\,S$}\\[0.15cm]
-      \uncover<3->{$N_{\text{DP}}/2 = \mathbf{\textcolor{mlsysaccent}{32\times}}$ the bytes, on $\Tcomm$}
+      \uncover<2->{Ring: $2 \times 15/16 \approx 1.88\,S$\quad Gather: $15\,S$}\\[0.15cm]
+      \uncover<3->{$N_{\text{DP}}/2 = \mathbf{\textcolor{mlsysaccent}{8\times}}$ the bytes, on $\Tcomm$}
     \end{column}
   \end{columns}
   \vspace{0.1cm}
   \centering\uncover<3->{\safeimg[width=0.95\textwidth,height=2.8cm,keepaspectratio]{gather_traffic.pdf}}
-  \mlsyscredit{\bookref{sec-security-privacy-gradient-sync-integrity} (derived; 64 replicas of 16 GPUs each on the reference cluster). Ring AllReduce: Lecture 5.}
+  \mlsyscredit{\bookref{sec-security-privacy-gradient-sync-integrity} (derived; 16 replicas of 64 GPUs each on the reference cluster). Ring AllReduce: Lecture 5.}
   \note{%
   \mlsysnotemeta{3 min}{Core}%
-  The median looks like an easy repair, so we should see what it costs the network. Ring AllReduce, from Lecture 5, is cheap because it passes along a running sum, and no worker ever holds the others' gradients. A median cannot be computed from a running sum. It needs all 64 values side by side. Suppose each worker simply gathers every gradient. If $S$ is the size of one gradient, how many times more data does a worker receive than with the ring?
+  The median looks like an easy repair, so we should see what it costs the network. Ring AllReduce, from Lecture 5, is cheap because it passes along a running sum, and no worker ever holds the others' gradients. A median cannot be computed from a running sum. The direct way is to put all 16 values side by side, so suppose each worker simply gathers every gradient. If $S$ is the size of one gradient, how many times more data does a worker receive than with the ring?
 
-  \notecue{Check}{The ring moves just under $2S$ per worker. Gathering brings in the 63 other gradients, or $63S$, which is 32 times as much. An answer of 64 counts the gradients but forgets that the ring already moves almost two. The extra time falls on $T_{\text{comm}}$, and the step grows longer wherever that traffic cannot overlap with computation.}
+  \notecue{Check}{The ring moves just under $2S$ per worker. Gathering brings in the 15 other gradients, or $15S$, which is 8 times as much. An answer of 16 counts the gradients but forgets that the ring already moves almost two. The extra time falls on $T_{\text{comm}}$, and the step grows longer wherever that traffic cannot overlap with computation.}
 
-  \notecue{Watch for}{The factor of 32 is the price of gathering directly. It is not a lower bound for every robust method.}
+  \notecue{Watch for}{The factor of 8 is the price of gathering directly. It is not a lower bound for every robust method.}
 }
 \end{frame}
 
 \mlsysnote{%
   \mlsysnotemeta{3 min}{Core}%
-  The 32-fold gather is one case of a general pattern. A defense is extra work, and the Fleet Law shows which part of the training step has to carry it. Private training, which we come to later, limits each example's gradient and adds noise, so it lengthens computation. Robust gathering and encryption lengthen communication. If a cipher runs at half the speed of the link, the transfer takes about twice as long. If it keeps up with the link, the cost is small. Checking a node's software and releasing its keys add to coordination, and that cost returns at every restart.
+  The 8-fold gather is one case of a general pattern. A defense is extra work, and the Fleet Law shows which part of the training step has to carry it. Private training, which we come to later, limits each example's gradient and adds noise, so it lengthens computation. Robust gathering and encryption lengthen communication. If a cipher runs at half the speed of the link, the transfer takes about twice as long. If it keeps up with the link, the cost is small. Checking a node's software and releasing its keys add to coordination, and that cost returns at every restart.
 
   The last term, overlap, works in our favor. Communication that runs behind computation costs no extra time, so the step may not grow by the full cost of a defense. Once the overlap is used up, it does.
 
@@ -496,7 +496,7 @@
 \mlsysfocus{Every defense adds work to a Fleet Law term}{%
 \normalsize
 $\Tstep(N) = \underbrace{\dfrac{\Tcomp}{N}}_{\substack{\text{private-training clipping}\\ \text{redundant checks}\\ \text{memory scrubbing}}}
- + \underbrace{\Tcomm(N)}_{\substack{\text{robust gather } 32\times\\ \text{encrypted collectives}}}
+ + \underbrace{\Tcomm(N)}_{\substack{\text{robust gather } 8\times\\ \text{encrypted collectives}}}
  + \underbrace{\Tsync(N)}_{\substack{\text{attestation}\\ \text{key release}}} - \Tover$\\[0.5cm]
 {\small One control can add cost on several C$^3$ axes and in several terms.}}
 
@@ -794,8 +794,8 @@ eps = engine.get_epsilon(delta=1e-5)
       \foreach \x/\y in {1/2,3/1,1/0} \fill[RedLine] (0.03+\x*0.28,0.09+\y*0.29) rectangle ++(0.23,0.24);
       \draw[->,midgray,line width=1.3pt] (1.48,0.5) -- (1.82,0.5);
       \draw[BlueLine,fill=BlueL,line width=0.9pt,rounded corners=1.5pt] (1.88,0.24) rectangle (2.57,0.76);\node[font=\tiny\bfseries,text=BlueLine,inner sep=0pt] at (2.225,0.5) {model};}}
-    \take{Fleet}{One bad worker can corrupt an averaged gradient, and every defense adds work to the fleet.}{\takepic{\fill[BlueLine] (0.05,0.6) rectangle (0.127,0.9);\fill[RedLine] (0.05,0.1) rectangle (2.5,0.4);\draw[midgray,line width=0.8pt] (0.05,0) -- (0.05,1);
-      \node[font=\tiny\bfseries,text=BlueLine,inner sep=0pt,anchor=west] at (0.2,0.75) {average};\node[font=\tiny\bfseries,text=white,inner sep=0pt] at (1.27,0.25) {median: 32$\times$ the bytes};}}
+    \take{Fleet}{One bad worker can corrupt an averaged gradient, and every defense adds work to the fleet.}{\takepic{\fill[BlueLine] (0.05,0.6) rectangle (0.35625,0.9);\fill[RedLine] (0.05,0.1) rectangle (2.5,0.4);\draw[midgray,line width=0.8pt] (0.05,0) -- (0.05,1);
+      \node[font=\tiny\bfseries,text=BlueLine,inner sep=0pt,anchor=west] at (0.42925,0.75) {average};\node[font=\tiny\bfseries,text=white,inner sep=0pt] at (1.27,0.25) {median: 8$\times$ the bytes};}}
     \take{Privacy}{An audit shows the least that leaks, and differential privacy limits the most that can.}{\takepic{\fill[OrangeL] (0,0) -- (0.68,0.72) -- (2.5,0.98) .. controls (1.6,0.82) and (0.8,0.5) .. (0,0);
       \draw[midgray,line width=0.8pt] (0,1) -- (0,0) -- (2.55,0);
       \draw[mlsysaccent,line width=1.6pt] (0,0) -- (0.68,0.72) -- (2.5,0.98);\draw[BlueLine,line width=1.6pt] (0,0) .. controls (0.8,0.5) and (1.6,0.82) .. (2.5,0.98);
