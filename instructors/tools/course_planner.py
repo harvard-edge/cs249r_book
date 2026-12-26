@@ -11,9 +11,11 @@ typed by hand; each field is read from the place that already owns it:
   title, subtitle, question  the chapter file, through volume_maps.chapter_text
   lecture length and goals,  slides/volN/<deck>/lecture_map.yml
   after-class work, papers
-  recommended sections       the `read:` line of each segment in lecture_map.yml,
-                             reduced to section level (10.4.3 becomes 10.4) and
-                             checked against the chapter's numbered headings
+  recommended sections       the "Read:" line of each section slide in the deck's
+                             .tex file, reduced to section level (10.4.3 becomes
+                             10.4). The slides name sections by label, and the
+                             numbers come from the chapters, through
+                             slides/tools/booksections.py
   ideas and who leans on     books/volN/<chapter>/*_concepts.yml: an idea a
   them                       chapter owns (primary_concepts, secondary_concepts,
                              claims) and the later chapters whose `touches`
@@ -48,6 +50,9 @@ import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import volume_maps  # noqa: E402  (shares the chapter reader and the lecture registry)
+
+sys.path.insert(0, str(volume_maps.ROOT / "slides" / "tools"))
+import booksections  # noqa: E402  (section numbers by label)
 
 ROOT = volume_maps.ROOT
 HUB = volume_maps.HUB
@@ -85,80 +90,45 @@ def text(value) -> str:
 
 # ---- readings ---------------------------------------------------------------
 
-# A `read:` line names book sections and, beside them, numbered boxes, tables,
-# pages, and outside documents. A dotted number counts as a section of the book
-# when it is written like one:
-#   in the deck's own chapter   bare (10.4), or after §, Sec., or Section
-#   in another chapter          only after §, Sec., or Section
-# A number that follows any other word ("Napkin Math 10.1", "War Story 10.2",
-# "pp. 10.2") is not a section, and neither are the numbers listed after it.
-# The few words in PLAIN may come before a bare section number.
-# "the guide, sections 3.1 and 3.2" in lower case names an outside document.
-NUMBER = re.compile(r"(?<![\d.])(\d{1,2})\.(\d{1,2})(?:\.\d+)*(?!\d)")
-MARK = re.compile(r"(?:§|\bSec\.|\bSections?)\s*$")  # the text before a number ends with a section mark
-WORD = re.compile(r"([A-Za-z]+)\.?\s*§?\s*$")  # the word just before a number
-PLAIN = {"see", "read", "also", "and", "or", "to", "through"}
-# What stands between two items of one list or the two ends of a range: "10.1, 10.3 and 10.5", "10.4 to 10.6".
-SEPARATOR = re.compile(r"^\s*(?:,|;|and|or|to|through|–|-)*\s*(?:,\s*and)?\s*§?\s*$")
-RANGE = re.compile(r"^\s*(?:to|through|–|-)\s*§?\s*$")
-SHORT_END = re.compile(r"\s*(?:to|through|–|-)\s*(\d{1,2})(?!\d|\.\d)")  # the 6 of "10.4–6"
+# A deck opens each part with a section slide, \mlsysdivider{question}{reading}.
+# The reading names book sections by label: \bookref{label} or \booksec{label}.
+# Anything else in it (a box, an equation, a paper) is not a section.
+ARGUMENT = r"\{((?:[^{}]|\{[^{}]*\})*)\}"
+DIVIDER = re.compile(r"^[ \t]*\\mlsysdivider" + ARGUMENT + r"\s*" + ARGUMENT, re.M)
+RANGE = re.compile(r"^\s*(?:to|through|--?|–)\s*$")  # between the two ends of a range
 
 
-def sections(read: str, own: int, skipped: list = None) -> set:
-    """The (chapter, section) pairs a `read:` line names, at section level.
+def sections(reading: str, numbers: dict, where: str = "") -> set:
+    """The (chapter, section) pairs a reading names, at section level.
 
-    `own` is the deck's chapter. Numbers that were not taken as sections are
-    added to `skipped`, when given, for the report --explain prints.
+    `numbers` is what booksections.sections() gives: label -> (number, ...).
     """
-    found = set()
-    last_end, last, last_was_section = 0, None, False  # the previous number in the line
-    for match in NUMBER.finditer(read):
-        chapter, section = int(match[1]), int(match[2])
-        gap, before = read[last_end:match.start()], read[:match.start()]
-        if MARK.search(before):
-            is_section = True
-        elif last is not None and SEPARATOR.match(gap) and chapter == last[0]:
-            is_section = last_was_section  # the next item of a list is what the item before it was
-        else:
-            word = WORD.search(before)
-            is_section = chapter == own and (not word or word[1].lower() in PLAIN)
-        if is_section:
-            found.add((chapter, section))
-            if last_was_section and RANGE.match(gap) and last[0] == chapter and last[1] < section:
-                found.update((chapter, k) for k in range(last[1], section + 1))
-            short = SHORT_END.match(read, match.end())
-            if short and match[0].count(".") == 1 and section < int(short[1]):
-                found.update((chapter, k) for k in range(section, int(short[1]) + 1))
-        elif skipped is not None:
-            skipped.append(f"{match[0]} in `read: {read}`")
-        last_end, last, last_was_section = match.end(), (chapter, section), is_section
+    found, last, last_end = set(), None, 0
+    for match in booksections.USE.finditer(reading):
+        if match[1] not in numbers:
+            stop(f"{where}: a section slide names {match[1]}, and the book has no section with that label. "
+                 f"Use the label on the chapter's heading.")
+        chapter, *section = map(int, numbers[match[1]][0].split(".")[:2])
+        here = (chapter, section[0]) if section else None  # a chapter's own label names no section
+        if here:
+            found.add(here)
+            if last and last[0] == chapter and RANGE.match(reading[last_end:match.start()]):
+                found.update((chapter, k) for k in range(last[1], here[1]))
+        last, last_end = here, match.end()
     return found
 
 
 # The rule above, by example. These are checked on every run, so a change to the
-# rule that breaks one of them stops the tool. The deck's own chapter is 10.
+# rule that breaks one of them stops the tool.
+READ_NUMBERS = {"ch": ("10",), "a": ("10.1",), "b": ("10.4",), "b3": ("10.4.3",), "c": ("10.6.2",), "other": ("3.2",)}
 READ_EXAMPLES = {
-    "10.4.3, 10.5": {(10, 4), (10, 5)},
-    "Sec. 10.4-10.6": {(10, 4), (10, 5), (10, 6)},
-    "§10.4–6": {(10, 4), (10, 5), (10, 6)},
-    "§§10.1–10.2; see §10.4–6.": {(10, 1), (10, 2), (10, 4), (10, 5), (10, 6)},
-    "§10.1, review 10.4": {(10, 1)},
-    "§10.1; 3.4": {(10, 1)},
-    "System Paradigms, §2.1, 2.3": {(2, 1), (2, 3)},
-    "§10.4 to §10.6": {(10, 4), (10, 5), (10, 6)},
-    "Section 10.4": {(10, 4)},
-    "§10.4, §10.5, and §10.7": {(10, 4), (10, 5), (10, 7)},
-    "see 10.1, 10.3 and 10.5": {(10, 1), (10, 3), (10, 5)},
-    "§10.4.3 (uniform quantization), Napkin Math 10.1": {(10, 4)},
-    "§10.7.2 (Napkin Math 10.2, 10.3)": {(10, 7)},
-    "Callout 10.2": set(),
-    "Worked Example 10.3": set(),
-    "War Story 10.1": set(),
-    "pp. 10.2-10.4": set(),
-    "System Paradigms, §2.1; Model Serving, §13.6": {(2, 1), (13, 6)},
-    "§10.7.5 (equation 6); the vendor guide, sections 3.1 and 3.2": {(10, 7)},
-    "Appendix A.2": set(),
-    "outside source": set(),
+    r"\bookref{a}, \booksec{b3}": {(10, 1), (10, 4)},
+    r"\bookref{b} to \booksec{c}": {(10, 4), (10, 5), (10, 6)},
+    r"\bookref{a}, \booksec{b} to \booksec{c}": {(10, 1), (10, 4), (10, 5), (10, 6)},
+    r"\bookref{b} (Napkin Math 10.2) and \booksec{c}": {(10, 4), (10, 6)},
+    r"\bookref{other}; \bookref{b}": {(3, 2), (10, 4)},
+    r"\bookref{ch}": set(),
+    r"Kwon et al., SOSP 2023, \S4.3": set(),
 }
 
 
@@ -173,42 +143,16 @@ def section_list(chapter: int, numbers) -> str:
     return "§" + ", ".join(f"{chapter}.{a}" if a == b else f"{chapter}.{a}–{chapter}.{b}" for a, b in runs)
 
 
-def numbered_sections(vol: str, slug: str) -> int:
-    """How many numbered sections a chapter has: its `##` headings, without the unnumbered ones."""
-    count, fenced = 0, False
-    for line in (ROOT / "books" / vol / slug / f"{slug}.qmd").read_text(encoding="utf-8").splitlines():
-        if line.startswith("```"):
-            fenced = not fenced
-        elif not fenced and line.startswith("## ") and ".unnumbered" not in line:
-            count += 1
-    return count
-
-
-def lecture_record(vol: str, lecture: dict, num: int, section_count: dict, skipped: list) -> dict:
+def lecture_record(vol: str, lecture: dict, num: int, numbers: dict) -> dict:
     """One deck as the page needs it. `num` is its chapter, or 0 for the course overview."""
-    path = ROOT / "slides" / vol / lecture["deck"] / "lecture_map.yml"
-    where = path.relative_to(ROOT)
+    folder = ROOT / "slides" / vol / lecture["deck"]
+    path, deck = folder / "lecture_map.yml", folder / f"{lecture['deck']}.tex"
+    where = deck.relative_to(ROOT)
     data = lectures.read_yaml(path) if path.exists() else {}
-    lines = [str(segment.get("read") or "") for segment in data.get("segments") or []]
-    source = "segments"
-    if not any(lines):
-        # An outline whose segments name no reading still names one per question.
-        lines = [str(q.get("read") or "") for q in data.get("concept_questions") or []]
-        source = "questions" if any(lines) else "none"
-    named = set()
-    for line in lines:
-        not_sections = []
-        found = sections(line, num, not_sections)
-        skipped += [f"{where}: {item}" for item in not_sections]
-        for chapter, section in found:
-            if chapter not in section_count:
-                stop(f"{where}: the line `read: {line}` names §{chapter}.{section}, but the volume has no chapter {chapter}. "
-                     f"Correct the number. To point at another book, name it in words without a section number.")
-            if not 1 <= section <= section_count[chapter]:
-                stop(f"{where}: the line `read: {line}` names §{chapter}.{section}, but chapter {chapter} has "
-                     f"{section_count[chapter]} numbered sections. Correct the section number in that line. If the "
-                     f"number is a box, a table, or a page, write its kind before it, as in \"Napkin Math {chapter}.{section}\".")
-            named.add((chapter, section))
+    readings = [match[2] for match in DIVIDER.finditer(deck.read_text(encoding="utf-8"))]
+    if not readings:
+        stop(f"{where} has no \\mlsysdivider{{question}}{{reading}}, so the planner cannot tell what to read for it")
+    named = set().union(*(sections(reading, numbers, where) for reading in readings))
     own = [s for c, s in named if c == num]
     other = sorted({c for c, _ in named if c != num})
     return {
@@ -217,7 +161,6 @@ def lecture_record(vol: str, lecture: dict, num: int, section_count: dict, skipp
         "core_minutes": data.get("core_minutes"),
         "goals": [text(g) for g in data.get("goals") or []],
         "read": section_list(num, own) if own else "",
-        "read_from": source if own else "none",
         "background": [{"chapter": c, "sections": section_list(c, [s for cc, s in named if cc == c])} for c in other],
         # The deck's own closing slide, as plain text: what to read and practise
         # after class, and the papers it points to.
@@ -463,8 +406,8 @@ def deck_minutes(vol: str, decks: list) -> int:
     return lengths[0]
 
 
-def volume_data(vol: str, registry: list) -> tuple:
-    """The volume's data file, and the numbers in its `read:` lines that were not taken as sections."""
+def volume_data(vol: str, registry: list) -> dict:
+    """The volume's data file."""
     if vol not in SYLLABUS or not (HUB / SYLLABUS[vol]).exists():
         stop(f"{vol} is released (volume_maps.UNRELEASED no longer lists it) but SYLLABUS in this file names no "
              f"syllabus page that exists for it. Add or correct its line there.")
@@ -472,9 +415,9 @@ def volume_data(vol: str, registry: list) -> tuple:
     parts = lectures.book_parts(vol)
     canon = volume_maps.canonical_volume_chapters(vol, registry)
     order = [chapter["chapter"] for chapter in canon]
-    section_count = {chapter["num"]: numbered_sections(vol, chapter["chapter"]) for chapter in canon}
+    numbers = booksections.sections(vol)
     teaches, used = ideas(vol, order)
-    chapters, skipped = [], []
+    chapters = []
     for chapter in canon:
         slug, num = chapter["chapter"], chapter["num"]
         words = volume_maps.chapter_text(vol, slug)
@@ -487,10 +430,10 @@ def volume_data(vol: str, registry: list) -> tuple:
             "book_url": chapter["book_url"],
             "sheet_url": chapter.get("sheet_url", ""),
             "teaches": teaches.get(slug, []),
-            "lectures": [lecture_record(vol, lec, num, section_count, skipped) for lec in chapter.get("lectures") or []],
+            "lectures": [lecture_record(vol, lec, num, numbers) for lec in chapter.get("lectures") or []],
         })
     first = next((ch for ch in registry if ch["num"] == 0), None)  # the registry lists the overview deck as chapter 0
-    overview = lecture_record(vol, first["lectures"][0], 0, section_count, skipped) if first else None
+    overview = lecture_record(vol, first["lectures"][0], 0, numbers) if first else None
     decks = [lec for ch in chapters for lec in ch["lectures"]] + ([overview] if overview else [])
     stated = syllabus(vol, {ch["num"]: len(ch["lectures"]) for ch in chapters})
     # A saved plan records one choice per chapter, in order. This mark changes
@@ -506,10 +449,10 @@ def volume_data(vol: str, registry: list) -> tuple:
         "ideas": used,
         "plans": stated["plans"],
         "papers": stated["papers"],
-    }, skipped
+    }
 
 
-def explain(vol: str, data: dict, skipped: list):
+def explain(vol: str, data: dict):
     """What was read, in a form a person can check against the sources by eye."""
     v = data["volume"]
     print(f"\n{v['number']}: {v['course']}  ({SYLLABUS[vol]})")
@@ -521,17 +464,12 @@ def explain(vol: str, data: dict, skipped: list):
         if plan["set_to_reading"]:
             print(f"    a week links more chapters than it has classes, so these were set to reading: {', '.join(map(str, plan['set_to_reading']))}")
     print(f"  papers: {sum(len(p) for p in data['papers'].values())} for chapters {', '.join(data['papers']) or 'none'}")
-    print("  readings (lecture: sections read, and where the line came from):")
+    print("  readings (lecture: the sections its section slides name):")
     for chapter in data["chapters"]:
         for lec in chapter["lectures"]:
-            note = {"segments": "", "questions": "  [no segment has a read: line; taken from the questions]",
-                    "none": "  [no section named: the planner assigns the whole chapter]"}[lec["read_from"]]
             also = f"; background {', '.join(b['sections'] for b in lec['background'])}" if lec["background"] else ""
-            print(f"    {chapter['num']:>2}  {lec['title']}: {lec['read'] or 'whole chapter'}{also}{note}")
+            print(f"    {chapter['num']:>2}  {lec['title']}: {lec['read'] or 'no section named: the planner assigns the whole chapter'}{also}")
     print(f"  ideas a later chapter uses: {len(data['ideas'])}")
-    print(f"  numbers in read: lines that were not taken as sections ({len(skipped)}), to check that each is a box, a table, or an outside source:")
-    for line in skipped:
-        print(f"    {line}")
 
 
 # Tables the reader must take, and tables it must refuse, checked on every run.
@@ -562,9 +500,9 @@ def self_check():
             continue
         stop(f"table_rows() no longer refuses {what} (TABLES_REFUSED)")
     for line, expected in READ_EXAMPLES.items():
-        if sections(line, 10) != expected:
-            stop(f"the reading rule no longer gives the documented answer for `read: {line}`: "
-                 f"{sorted(sections(line, 10))} instead of {sorted(expected)}. Fix sections() or READ_EXAMPLES.")
+        if sections(line, READ_NUMBERS) != expected:
+            stop(f"the reading rule no longer gives the documented answer for \"{line}\": "
+                 f"{sorted(sections(line, READ_NUMBERS))} instead of {sorted(expected)}. Fix sections() or READ_EXAMPLES.")
     for (chapters, per_week), expected in WEEK_EXAMPLES.items():
         got = week_choices(list(chapters), {n: 2 for n in chapters}, per_week)
         if got != expected:
@@ -599,17 +537,17 @@ def main() -> int:
     registry = lectures.volumes()
     # Every volume is built before any file is written, so a source that does not fit stops the tool with the files untouched.
     built = {vol: volume_data(vol, registry[vol]) for vol in RELEASED}
-    files = {f"{vol}.json": data for vol, (data, _) in built.items()}
+    files = {f"{vol}.json": data for vol, data in built.items()}
     files["index.json"] = {"volumes": [{"id": vol, "label": f"{data['volume']['number']}: {data['volume']['title']}"}
-                                       for vol, (data, _) in built.items()],
+                                       for vol, data in built.items()],
                            "limits": LIMITS}
     extra = sorted(p.name for p in OUT.glob("*.json") if p.name not in files) if OUT.exists() else []
     if extra:
         stop(f"instructors/assets/planner holds {', '.join(extra)}, which no released volume owns. "
              f"Remove it with `git rm`, or release the volume in volume_maps.UNRELEASED.")
     if args.explain:
-        for vol, (data, skipped) in built.items():
-            explain(vol, data, skipped)
+        for vol, data in built.items():
+            explain(vol, data)
         return 0
     stale = {}  # file name -> its new text, for each file that is missing or differs
     for name, data in files.items():
