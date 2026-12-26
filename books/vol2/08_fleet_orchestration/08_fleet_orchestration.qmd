@@ -20,8 +20,8 @@ Answer:
   - A platform must start and recover each job as the workload requires while ensuring that each
     allocation has only one owner at a time, even when machines stop responding or fail.
   - The scheduler weighs useful progress against unequal delays, disruption, and cost to decide
-    which runnable job goes next, since neither assigning machines nor keeping them busy proves
-    that a job makes progress.
+    which runnable job goes next, since waits grow sharply as the fleet nears full load and busy
+    machines do not prove that jobs make progress.
   - Waiting for better machines, changing the worker count, or interrupting work pays only when
     the gain in time or money outweighs the losses across affected jobs.
   - The fleet can lend capacity promised to a service or a team only if it can return that
@@ -489,9 +489,9 @@ The gain is `{python} SelfCheckIntroduction.productive_capacity_gain_math` fully
 Question: >-
   After assigning a group of machines, how can the scheduler ensure each has only one owner?
 Answer: >-
-  Since silence and stale reports cannot establish ownership, the scheduler treats an assignment
-  as effective only after the machines confirm it and reuses a silent machine only after
-  stopping the old workers or preventing them from writing results.
+  Since silence and stale reports cannot establish ownership, the scheduler reuses a silent
+  machine only after confirming cleanup or enforcing revocation of the old allocation, and it
+  blocks the old workers from writing results before the job restarts elsewhere.
 Supplies: [2]
 Builds: >-
   The scheduler needs confirmation that machines honor its assignment. Keeping machines idle
@@ -683,9 +683,9 @@ A timeout does not prove the old work stopped; it may still run and write output
 Question: >-
   When more jobs want machines than the fleet has, what should the scheduler aim for?
 Answer: >-
-  Since uninterrupted runs, short waits, equal shares, and low cost can conflict, the scheduler
-  must judge a policy by both the useful work jobs complete and each job's wait relative to its
-  runtime.
+  Uninterrupted runs, short waits, equal shares, and low cost can conflict, and waits grow
+  sharply as the fleet nears full load, so the scheduler judges a policy by useful work
+  completed and each job's wait relative to its runtime.
 Supplies: [3]
 Builds: >-
   Machines held for recovery cannot serve queued jobs. Useful work, cost, and each job's wait
@@ -951,8 +951,8 @@ Question: >-
   Which allocations let jobs run, and who gets the next one?
 Answer: >-
   The scheduler considers only allocations that supply every required resource together on
-  suitable machines without letting jobs block one another, then gives the next allocation to
-  the team whose largest share of any resource is smallest.
+  suitable machines, and when the goal is a fair split, it next serves the team whose largest
+  share of any resource is smallest.
 Supplies: [1, 3]
 Builds: >-
   The scheduler can compare competing goals only among allocations that let jobs run. A fair
@@ -963,8 +963,8 @@ Teaches:
   - Gang scheduling
   - Priority inversion and deadlock detection
 Reader can: >-
-  Choose which tenant gets the next runnable allocation by comparing each tenant's largest share
-  of any fleet resource.
+  When the goal is a fair split, choose which team gets the next runnable allocation by
+  comparing each team's largest share of any fleet resource.
 -->
 
 Awarding the `{python} PreemptionTax.gpus_str`-GPU fine-tuning run its fair share of the cluster delivers zero progress if those GPUs sit on nodes with exhausted host memory, lack the interconnect its parallel layout requires, or arrive only 32 at a time. A scheduling objective can choose only among allocations that a job can actually run. A request must fit every dimension of the node that receives it, a rigid group must arrive whole, and the resources each job holds must not block one another. Each of these constraints narrows the feasible set, and only then does fairness, computed across every resource a tenant consumes, select within it.
@@ -2363,8 +2363,9 @@ A checkpoint-and-restart migration pauses a job for `{python} SelfCheckTopologyA
 Question: >-
   When does starting small and adding workers beat waiting for the full group?
 Answer: >-
-  A job that can add workers finishes sooner if the time it saves by starting early exceeds the
-  time spent resizing and doing any extra training needed to reach the same quality.
+  A job that can add workers finishes sooner by starting small if the work it completes during
+  the wait saves more time than it loses to resizing, slower execution afterward, and any extra
+  training to reach the same quality.
 Supplies: [4]
 Builds: >-
   A shortage of suitable machines can delay a full allocation. A smaller group can make progress
