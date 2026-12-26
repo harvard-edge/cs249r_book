@@ -15,16 +15,17 @@ How does a model answer requests on time?
 Question: >-
   How does a model answer requests on time?
 Answer:
-  - Every stage between a request's arrival and its reply spends the same deadline, so the
-    service keeps on that path only the work that must wait for the request.
-  - Because waits grow sharply as a worker nears full use, a service counts only replies that
-    finish on time and sizes and prices its capacity with a reserve for bursts.
+  - Every stage from a request's arrival to the reply takes time from the same budget, so the
+    service does all the work it can before the request arrives.
+  - Because waiting times rise sharply as a worker approaches full utilization, the service
+    counts only replies that finish on time and includes a reserve for bursts when it calculates
+    how much capacity it needs and what that capacity costs.
   - Batching raises a worker's capacity by sharing fixed execution costs across requests, and
-    the oldest request's deadline caps how long a batch may form.
-  - >-
-    The model's own share of the deadline is met by removing delay around the arithmetic: a
-    compatible engine and precision that keep accuracy, a host that keeps the accelerator
-    supplied, and models loaded before requests arrive.
+    the oldest request's deadline limits how long the worker can wait for more requests to join
+    the batch.
+  - To keep the model within its share of the time budget, the service reduces delays around the
+    arithmetic by choosing a compatible engine and precision that preserve accuracy, keeping the
+    accelerator supplied with work from the host, and loading models before requests arrive.
   - A streamed reply has one target for its first token and another for the pace of the rest,
     and the memory each conversation holds limits how many can share an accelerator.
 Assumes: >-
@@ -138,16 +139,17 @@ Training and serving pursue opposing operating objectives. Training maximizes ag
 
 <!-- # SECTION CONTRACT
 Question: >-
-  Why do the habits that make training efficient fail when requests arrive live?
+  Why do the methods that make training efficient fail when requests arrive at unpredictable
+  times?
 Answer: >-
-  A live request arrives unscheduled with its own deadline, so waiting to fill the accelerator
-  costs time the request does not have, and spare capacity serves more requests on time than
-  full use does.
+  Each live request arrives unscheduled with its own deadline, so waiting for a full batch takes
+  too long and the service answers more requests on time by leaving some accelerator capacity
+  idle than by using it all.
 Supplies: [1, 2]
 Builds: >-
-  The student arrives knowing that training rewards sustained throughput and large batches. A
-  deadline on every unscheduled request makes waiting the cost to control, which raises the
-  question of which work must wait for a request at all.
+  Training favors large batches and sustained throughput. Each unscheduled request has a
+  deadline, so the service must limit how long requests wait and decide which work can begin
+  only after a request arrives.
 Teaches:
   - Serving inverts training
 Reader can: >-
@@ -269,9 +271,9 @@ Answer: >-
   must run the rest where memory, power, and travel time permit a timely reply.
 Supplies: [1]
 Builds: >-
-  The deadline makes work done before a request valuable. Input availability determines what
-  remains for live execution, and placement determines whether that work must reach a server
-  over a network.
+  The deadline favors computing predictions in advance. The inputs the service knows ahead of
+  time determine what it must compute on demand, and where the model runs determines whether
+  those requests must travel over a network to a server.
 Teaches:
   - Static vs dynamic inference
   - Serving architecture spectrum
@@ -614,14 +616,14 @@ Static inference moves the model off the request path, so a query is a key-value
 Question: >-
   How does a server turn irregular arrivals into work the accelerator can run without delay?
 Answer: >-
-  The server handles connections and decodes payloads apart from execution, queues requests for
-  the accelerator, and uses compact encodings and reused connections so that receiving a request
-  costs little of its deadline.
+  The server handles connections and decodes incoming data separately from model execution,
+  queues requests for the accelerator, and limits the time it spends receiving each request by
+  using compact encodings and reusing connections.
 Supplies: [1]
 Builds: >-
-  Networked predictions arrive in bursts from clients of uneven speed. Separating receipt from
-  execution, and pricing connection setup against payload decoding, leaves the stages one
-  request still crosses inside the server.
+  Clients send requests over the network in bursts and at different speeds. Since the server
+  handles incoming data separately from model execution, an engineer can compare connection
+  setup time with decoding time before tracing the remaining stages of a request.
 Teaches:
   - Inference server architecture and serialization
 Reader can: >-
@@ -1144,14 +1146,14 @@ Switching from JSON (`{python} SelfCheckSerialization.json_us_value_str` μs par
 Question: >-
   Where does one request's time go, and would a faster model bring it inside the deadline?
 Answer: >-
-  Stages outside the model can take more of the deadline than the model does, so timing each
-  stage shows what a faster model can save, while overlapping requests raises the completion
-  rate without shortening any one request.
+  The stages outside the model can take longer than the model itself, so timing each stage shows
+  what a faster model can save, while overlapping requests raises the completion rate without
+  shortening any one request.
 Supplies: [1]
 Builds: >-
-  A request crosses receipt, preparation, transfer, execution, and reply inside one server.
-  Stage timings give the service time of a worker and how busy its accelerator stays, which
-  leaves waiting behind other requests as the remaining delay.
+  The server receives a request, prepares and transfers the input, runs the model, and sends the
+  reply. Timing these stages shows how long the worker takes to serve a request and how busy the
+  accelerator stays, leaving only the wait behind other requests.
 Teaches:
   - Latency budget
   - Request pipelining and accelerator duty cycle
@@ -3065,9 +3067,9 @@ Answer: >-
   how large a batch can grow.
 Supplies: [3]
 Builds: >-
-  A worker can relieve congestion by finishing several requests at once. Traffic and the waiting
-  allowance bound the batch and its formation time, leaving the speed at which a formed batch
-  executes as the next thing to improve.
+  A worker can relieve congestion by finishing several requests at once. Traffic and the time
+  requests can wait limit how large a batch can grow and how long it can take to form, so the
+  next question is how fast the worker can run it.
 Teaches:
   - Batching trades latency for throughput
 Reader can: >-
@@ -4995,14 +4997,14 @@ Page-locked buffers and asynchronous copies on their own stream let bus transit 
 Question: >-
   How soon can a new replica answer, and which models must already be loaded?
 Answer: >-
-  A new replica answers only after loading, compiling, and warming up, so models whose startup
-  would exhaust the time available must stay loaded, with enough memory and processing capacity
-  that co-located models do not delay one another.
+  A new replica must load, compile, and warm up its model before answering, so models whose
+  startup would use up the available time must stay loaded with enough memory and processing
+  capacity to avoid delaying one another.
 Supplies: [4]
 Builds: >-
-  The speed of a warmed worker says nothing about how soon a new one can answer. Startup time
-  and shared device memory decide what must stay loaded, which completes the account of a
-  service that returns one result per request.
+  The speed of a warmed worker says nothing about how soon a new one can answer. For a service
+  that returns one result per request, startup time and the memory that models share determine
+  which models must stay loaded.
 Teaches:
   - Cold start and model loading
   - Multi-model residency and isolation
@@ -5385,16 +5387,16 @@ Transfer time is bytes over bandwidth: `{python} SelfCheckModelLifecycleManageme
 
 <!-- # SECTION CONTRACT
 Question: >-
-  What changes when a reply streams out in pieces and holds memory while it does?
+  What changes when a model streams a reply while keeping the conversation in memory?
 Answer: >-
-  A streamed reply needs a prompt first token and a steady pace after it; sharing the
-  accelerator raises total output but slows each stream, and the memory each conversation holds
-  caps how many fit.
+  The first token must arrive quickly and the rest at a steady pace, yet sharing the accelerator
+  increases total throughput at the cost of slower streams, and the memory each conversation
+  uses limits how many can run together.
 Supplies: [5]
 Builds: >-
-  Deadlines, queues, and batches were worked out for requests that return a result and free
-  their memory. Streaming adds a separate timing target and retains state, so the count of
-  conversations that fit only bounds useful throughput.
+  Deadlines, queues, and batches govern requests that return a result and free their memory.
+  Streaming adds a separate timing target and keeps state in memory, so the number of
+  conversations that fit sets only an upper bound on useful throughput.
 Teaches:
   - LLM serving phases
   - Speculative decoding

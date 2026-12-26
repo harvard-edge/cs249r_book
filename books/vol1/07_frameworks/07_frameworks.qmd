@@ -15,19 +15,19 @@ What turns a model into work a machine can run?
 Question: >-
   What turns a model into work a machine can run?
 Answer:
-  - A framework turns model code into machine work by deciding when operations run and which
-    ones can share a kernel, trading launch overhead and memory traffic against direct
-    inspection and compile time.
+  - A framework turns model code into machine work by deciding when operations run and which can
+    share a kernel, weighing the savings from fewer launches and less memory traffic against
+    compile time and how easily programmers can inspect intermediate values.
   - For training, the framework builds the backward pass and decides which forward values to
     keep or recompute, trading memory for arithmetic.
-  - The framework places tensors on devices and selects kernels that can use their shapes, data
-    types, and layouts, so the same model can incur different copy costs and use the hardware
-    differently.
+  - The framework places tensors on devices and selects kernels that support their shapes, data
+    types, and layouts, so these choices can change both the cost of copying data and how the
+    same model uses the hardware.
   - The framework groups operations with their state so a program can manage the whole model and
     distinguish the parameters an optimizer receives from other stored values.
-  - Framework designs differ in what a compiler can see, what a team can inspect, and which
-    targets they can reach, so a team first rules out the designs its target cannot run and then
-    chooses by development and maintenance cost.
+  - Frameworks differ in what compilers can see, what engineers can inspect, and which targets
+    they support, so a team first rules out frameworks that offer no way to run the model on its
+    target and then chooses by development and maintenance cost.
 Assumes: >-
   The reader can trace a model's forward pass and backpropagation, identify the state training
   needs, and estimate execution time from arithmetic work, data movement, and fixed overhead.
@@ -106,16 +106,16 @@ Model equations do not execute themselves. A framework translates an architectur
 
 <!-- # SECTION CONTRACT
 Question: >-
-  What must a framework decide that the model’s architecture leaves open?
+  What must a framework decide that the model's architecture leaves open?
 Answer: >-
   The architecture specifies the forward computation, while the framework decides when
   operations run, what work and storage gradients require, and which kernels and devices can
   handle the data.
 Supplies: [1, 3]
 Builds: >-
-  The reader can already trace a model’s arithmetic and dependencies. The same computation can
-  leave an accelerator waiting for the host, so the costs of scheduling, differentiation, and
-  hardware choices need separate explanations.
+  The reader can already trace a model's arithmetic and dependencies. Even when the computation
+  stays the same, the accelerator can wait for the host, so we must distinguish how scheduling,
+  differentiation, and hardware choices affect the cost.
 Teaches:
   - Three framework problems
 Reader can: >-
@@ -246,16 +246,17 @@ Running operations one at a time or as a captured unit decides how many launches
 
 <!-- # SECTION CONTRACT
 Question: >-
-  Why does software now make these decisions for the programmer, and what does that hide?
+  Why does software now make these decisions for programmers, and what assumptions does it hide?
 Answer: >-
-  Software took over hardware tuning, array storage, gradient computation, and kernel
-  construction, leaving programmers responsible for checking assumptions about the data and its
-  meaning that the software can miss.
+  Software now tunes code for the hardware, manages array storage, computes gradients, and
+  builds kernels, but programmers must still check assumptions about the data and its meaning
+  because software can miss them.
 Supplies: [1, 2]
 Builds: >-
-  The decisions a framework makes were once the programmer's work. Each layer that took one over
-  hid assumptions about its inputs, and when they are checked separates inspecting single
-  operations from seeing the whole computation.
+  Programmers once made the decisions that frameworks now make. Each software layer hid
+  assumptions about its inputs. If the framework checks those assumptions as operations run,
+  programmers can inspect individual operations. If it checks them beforehand, it can examine
+  the whole computation.
 Teaches:
   - Framework abstraction ladder
 Reader can: >-
@@ -450,14 +451,14 @@ The correct order is: (4) Tuned BLAS linear-algebra kernels, (2) Array libraries
 Question: >-
   When is it worth delaying execution so a compiler can see operations together?
 Answer: >-
-  Compilation pays when savings from fewer launches and less memory traffic outweigh setup and
-  recompilation costs, while immediate execution makes intermediate values easier to inspect as
-  the program changes.
+  Compilation saves time when the gains from fewer launches and less memory traffic outweigh
+  setup and recompilation costs, while immediate execution makes intermediate values easier to
+  inspect as the program changes.
 Supplies: [1]
 Builds: >-
-  The timing of execution determines what programmers and compilers can inspect. A record of
-  dependencies can still guide gradient computation even when it arrives too late to combine
-  operations before launch.
+  The timing of execution determines what programmers and compilers can inspect. Even when the
+  compiler sees dependencies too late to combine operations before launch, the framework can use
+  the record to compute gradients.
 Teaches:
   - Eager, graph, and JIT execution
   - Dispatch overhead law
@@ -3280,10 +3281,10 @@ An allocation needs one contiguous block, and varying tensor lifetimes can split
 
 <!-- # SECTION CONTRACT
 Question: >-
-  Which kernels can use the tensors where they sit, and when must data move?
+  Which kernels can use the tensors where they sit, and how do batches reach the device?
 Answer: >-
-  A kernel must support the tensors’ shapes, data types, layouts, and devices, and a required
-  copy can delay execution unless independent work covers the transfer time.
+  A kernel must support the tensors' shapes, data types, layouts, and devices, and the loader
+  must stage each batch on the device early enough that copying overlaps with other work.
 Supplies: [3]
 Builds: >-
   The forward and backward passes specify which values each operation needs. Their
@@ -4436,16 +4437,16 @@ Full synchronization makes the host wait until all queued work finishes, so copy
 
 <!-- # SECTION CONTRACT
 Question: >-
-  How can a program manage a model’s operations and tensors as one object?
+  How can a program manage a model's operations and tensors as one object?
 Answer: >-
-  Nested modules group each layer’s operations with its registered state so the program can find
+  Nested modules group each layer's operations with its registered state so the program can find
   parameters for the optimizer, move and save persistent values, and switch the model between
   training and evaluation.
 Supplies: [4]
 Builds: >-
-  Individual tensors have distinct roles, locations, and lifetimes. Grouping them with the
-  operations that use them lets a program handle the model as a whole, and where that state is
-  kept becomes one way framework designs differ.
+  Individual tensors have distinct roles, locations, and lifetimes. A program can manage the
+  whole model by grouping tensors with the operations that use them. Frameworks differ in where
+  they keep that state.
 Teaches:
   - Module abstraction
 Reader can: >-
@@ -4713,16 +4714,16 @@ Registered buffers travel with module device moves and checkpoints but are exclu
 
 <!-- # SECTION CONTRACT
 Question: >-
-  With every decision in place, which cost limits a training step?
+  Once the framework has made these choices, which cost limits a training step's speed?
 Answer: >-
   The operations a training step triggers reveal whether host dispatch, memory traffic, or
   arithmetic is likely to limit speed, and measurements must confirm whether the device actually
   waits for the host.
 Supplies: [1, 3]
 Builds: >-
-  The model’s operations, gradient requirements, and tensor placement give the reader a basis
-  for estimating time. The estimate identifies a likely bottleneck whose visibility and remedies
-  depend on the framework.
+  We can estimate the step time from the model's operations, the gradients it needs, and where
+  the framework places its tensors. The estimate points to a likely bottleneck. The framework
+  determines what engineers can see and how they can relieve that bottleneck.
 Teaches:
   - Training-step cost accounting
 Reader can: >-
@@ -5137,16 +5138,16 @@ Unfused, the bias add and ReLU each read and write the `{python} SelfCheckPuttin
 
 <!-- # SECTION CONTRACT
 Question: >-
-  How do framework designs differ in which of these costs they expose and reduce?
+  Which costs does each framework make easier to see and reduce?
 Answer: >-
   Where a framework keeps state and what it exposes to the compiler determine whether engineers
   should first investigate repeated dispatch, gaps in graph capture, unsupported operations, or
   assumptions about inputs and side effects.
 Supplies: [5]
 Builds: >-
-  The work of a training step suggests where time may go. Differences in compiler visibility and
-  state management identify which constraints to test first and which deployment paths a team
-  can consider.
+  The operations in a training step suggest what may slow it down. What the compiler can see and
+  where the framework keeps state tell the team which constraints to test first and which
+  deployment paths to consider.
 Teaches:
   - Major frameworks compared
 Reader can: >-
@@ -5442,15 +5443,15 @@ PyTorch's risk after eager development is graph breaks that shorten compiled reg
 
 <!-- # SECTION CONTRACT
 Question: >-
-  Which framework should a team choose for a model bound for a particular device?
+  Which framework should a team use to develop a model for a particular device?
 Answer: >-
   A team should first rule out paths that cannot run every required operation correctly within
-  the target’s time and memory limits, then weigh development, maintenance, and migration costs
+  the target's time and memory limits, then weigh development, maintenance, and migration costs
   among the viable paths.
 Supplies: [5]
 Builds: >-
   Framework designs suggest different risks for the same workload. A supported deployment path
-  must meet the target’s requirements before faster execution or lower maintenance costs can
+  must meet the target's requirements before faster execution or lower maintenance costs can
   justify a choice.
 Teaches:
   - Choosing a framework

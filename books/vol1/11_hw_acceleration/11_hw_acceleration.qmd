@@ -19,13 +19,14 @@ Answer:
     let the execution units do useful work in parallel.
   - Reusing operands close to the arithmetic units saves time and energy because fetching them
     repeatedly from distant memory can cost more than the arithmetic itself.
-  - A kernel can run no faster than the slower of its arithmetic and the delivery of its
-    operands allows.
-  - The compiler and runtime determine how much speed the model realizes by balancing local
-    reuse against storage and parallelism and accounting for the cost of launching work.
-  - A faster kernel helps the whole workload only as far as untouched work, handoffs between
-    devices, and shared memory and power allow, so the machine to choose is the one that meets
-    the accuracy and latency targets at the lowest cost or energy per completed request.
+  - A kernel can run only as fast as its arithmetic units can compute or memory can supply their
+    operands, whichever is slower.
+  - The compiler and runtime determine how fast the model runs by balancing local reuse against
+    storage limits and the need for parallel work, while accounting for the cost of launching
+    kernels.
+  - Because unchanged work, handoffs between devices, and shared memory and power limit how much
+    a faster kernel can speed up the workload, choose the machine that meets the accuracy and
+    latency targets at the lowest cost or energy per completed request.
 Assumes: >-
   The reader can estimate a layer's arithmetic and storage needs, trace its execution through a
   framework, and explain how quantization and pruning change the work and data a model requires.
@@ -104,15 +105,15 @@ Arithmetic is inexpensive relative to data movement. In the time required to fet
 
 <!-- # SECTION CONTRACT
 Question: >-
-  Why can a processor with faster arithmetic still leave a model waiting?
+  Why can a processor with faster arithmetic still stall while running a model?
 Answer: >-
   Arithmetic units idle while operands travel from memory, so an accelerator needs both a fast
   supply path and nearby storage that lets each fetch serve repeated operations.
 Supplies: [2]
 Builds: >-
-  The reader knows that compression can reduce work and traffic without shortening a request.
-  The path from external memory to local buffers and registers shows where operands can stall
-  and where reuse can prevent another fetch.
+  Compression can reduce computation and memory traffic without reducing the time to complete a
+  request. The path from external memory to local buffers and registers shows where operands can
+  stall and where reuse can prevent another fetch.
 Teaches:
   - Accelerator anatomy
 Reader can: >-
@@ -442,13 +443,14 @@ The arithmetic units are the easy part; the memory tiers stage operands near the
 Question: >-
   When is it worth dedicating silicon to arithmetic and nearby storage?
 Answer: >-
-  Specialization pays when regular operations dominate the workload and predictable reuse saves
-  enough time and energy in control and data movement to justify giving up flexibility.
+  When regular operations dominate the workload, specialization is worthwhile if predictable
+  reuse saves enough time and energy on control and data movement to justify giving up
+  flexibility.
 Supplies: [1, 2]
 Builds: >-
-  The need to feed arithmetic units raises the cost of repeated fetches. The energy cost of
-  moving operands and the regularity of the work explain why some operations deserve dedicated
-  units.
+  Repeated fetches cost more when arithmetic units must wait for their operands. The energy cost
+  of moving operands and the regularity of the work explain why some operations deserve
+  dedicated units.
 Teaches:
   - Energy ladder
 Reader can: >-
@@ -1467,14 +1469,14 @@ ResNet-50 uses ReLU, a simple compare, and folds frozen BatchNorm into its convo
 Question: >-
   What determines how much parallel work the chosen units can finish per cycle?
 Answer: >-
-  A unit finishes more work per cycle when the work fills its lanes or array without divergent
-  branches, each fetched operand serves many operations inside it, and the kernel uses a narrow
-  or sparse format the hardware supports.
+  A unit does more work per cycle when its lanes or array elements stay busy without taking
+  different branches, the unit reuses each fetched operand many times, and the kernel uses a
+  narrow or sparse format the hardware supports.
 Supplies: [1, 2]
 Builds: >-
-  Operand dependencies identify the suitable unit. How work fills the unit, how often the unit
-  reuses each fetched operand, and which formats it supports determine the arithmetic capacity a
-  kernel can use when operands are ready.
+  How each output depends on its inputs guides the choice of unit. When operands are ready, the
+  kernel's maximum arithmetic rate depends on how fully it uses the unit, how often the unit
+  reuses each operand, and which formats the unit supports.
 Teaches:
   - SIMD and SIMT execution
   - Systolic arrays
@@ -2628,9 +2630,9 @@ Answer: >-
   available.
 Supplies: [2, 3]
 Builds: >-
-  Parallel arithmetic assumes ready operands. The storage tier and access pattern determine how
-  quickly useful data arrives and whether the delay comes from a full link or a wait for the
-  next address.
+  Parallel arithmetic requires operands to be ready. The storage tier and access pattern
+  determine how quickly useful data arrives and whether the kernel waits because the link is at
+  its bandwidth limit or because it needs the next address.
 Teaches:
   - Operand-supply hierarchy
   - Irregular memory access
@@ -3540,9 +3542,9 @@ Answer: >-
   speedup.
 Supplies: [3, 5]
 Builds: >-
-  Arithmetic capacity and operand delivery set competing limits. Comparing them with the
-  kernel's work per byte identifies which improvement could help, while the original timing
-  breakdown shows how much the model could gain.
+  The arithmetic units and memory set competing limits. The kernel's work per byte shows whether
+  faster arithmetic or more bandwidth could help, while the share of time the kernel originally
+  took shows how much the model could gain.
 Teaches:
   - Amdahl's law
   - Roofline and ridge point
@@ -5502,14 +5504,14 @@ INT8 doubles the arithmetic ceiling but not bandwidth, raising the ridge from `{
 Question: >-
   Which execution plan reduces memory traffic without leaving arithmetic units idle?
 Answer: >-
-  A good plan keeps the values with the most reuse for their size nearby, matches layout to
-  access patterns, and leaves enough space for active buffers and enough parallel work to keep
-  units busy.
+  A good plan keeps the values with the most reuse per byte close to the arithmetic units,
+  matches layout to access patterns, and leaves enough space for active buffers and enough
+  parallel work to keep units busy.
 Supplies: [2, 4]
 Builds: >-
-  The throughput ceiling shows why fewer transfers can help. The choice of resident operands,
-  block sizes, layouts, and operations to combine determines whether saved traffic outweighs
-  idle lanes, lost concurrency, and spills.
+  The throughput ceiling shows why fewer transfers can help. Whether those savings outweigh the
+  cost of idle lanes, reduced parallelism, and spills depends on which operands stay local, the
+  block sizes and layouts, and which operations the kernel combines.
 Teaches:
   - Stationary dataflows
   - Tiling
@@ -6465,16 +6467,16 @@ Every value a later operator still needs holds a register, so a large fused kern
 
 <!-- # SECTION CONTRACT
 Question: >-
-  Who makes these many coupled choices, and which must wait until work arrives?
+  Which choices can the compiler make, and which must the runtime make when work arrives?
 Answer: >-
-  The compiler fixes layouts, schedules, buffer plans, and available kernels, while the runtime
-  selects and launches compatible work within those choices as input shapes and free memory
-  change.
+  The compiler sets layouts, schedules, and buffer plans and determines which kernels are
+  available, while the runtime selects and launches compatible kernels as input shapes and free
+  memory change.
 Supplies: [4]
 Builds: >-
-  A useful plan must preserve reuse and parallelism across many coupled choices. Compilation can
-  remove repeated launches, but the runtime must work within the compiled plan and the capacity
-  of the device.
+  A useful plan must preserve reuse and parallelism even as each choice constrains the others.
+  The compiler can eliminate repeated launches, but the runtime must work within the compiled
+  plan and the device's capacity.
 Teaches:
   - Compilers and runtimes
 Reader can: >-
@@ -6850,8 +6852,9 @@ The layer gets about `{python} SelfCheckMultichipScaling.slowdown_ms_value_str` 
 Question: >-
   What limits the gain when different engines share a chip's memory and power?
 Answer: >-
-  Matching each stage to a suitable engine pays only if the savings exceed handoff costs and the
-  pipeline sustains its required rate despite competing memory traffic and thermal limits.
+  Matching each stage to a suitable engine helps only if the savings exceed the cost of passing
+  work between engines and the pipeline sustains its required rate despite competing memory
+  traffic and thermal limits.
 Supplies: [5]
 Builds: >-
   Dividing work among engines introduces handoffs. Shared memory and cooling add a further
@@ -7065,9 +7068,9 @@ Answer: >-
   cost or energy per completed request at the rate the workload can sustain.
 Supplies: [5]
 Builds: >-
-  The workload can exhaust different resources on different machines. Sustained throughput under
-  the intended load determines whether a faster or more power hungry machine costs less or uses
-  less energy per request.
+  The workload can exhaust different resources on different machines. The throughput each
+  machine sustains under the intended load determines whether a faster machine or one that draws
+  more power costs less or uses less energy per request.
 Teaches:
   - Choosing an accelerator
 Reader can: >-
