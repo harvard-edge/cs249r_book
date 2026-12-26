@@ -1708,6 +1708,127 @@ For claim C3, the packet stipulates a qualified corridor survey at or above `{py
 
 The task capability packet is similarly stipulated. Before evaluation begins, the facility operator defines binding acceptance criteria in the verification plan: a minimum mission completion rate\index{Closed-loop evaluation!restricted service acceptance criteria}, an upper bound on end-to-end cycle time, and a maximum allowable operator intervention rate, accompanied by sample-size requirements, confidence intervals, and statistical decision rules. A successful mission requires maintaining object identity and physical integrity from retrieval through coworker handover. Cycle time accounting includes transient safety stops, crossing delays, and autonomous replanning; human rescues and aborted deliveries are tracked as explicit mission failures\index{Intervention!mission failure accounting}. The safety case stipulates that closed-loop trials of this exact restricted configuration satisfy all three benchmarks. The qualification dossier separates raw neural policy autonomy, system-level task success, and safety interventions into independent metrics, the separation @sec-evaluation-what-measured drew between the policy's own completions and the completions that protection made possible. Minimal-intervention safety filtering may run during nominal task execution; its clamps are counted separately\index{Minimal intervention!separate clamp accounting}, so they neither mask the policy's shortcomings nor count as safety violations.
 
+```{python}
+#| echo: false
+#| label: calc-release-stipulated-service
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ STIPULATED RESTRICTED-SERVICE QUALIFICATION
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-release-stipulated-service (worked service-qualification
+# │          paragraph immediately following this cell).
+# │ Goal:    Verify whether stipulated closed-loop trial outcomes for the
+# │          restricted inspected-route mug-delivery configuration clear
+# │          predeclared statistical bounds alongside claims C1 through C6.
+# │ Show:    Predeclared one-sided 95 percent decision rules and computed bounds
+# │          for mission completion rate, mean end-to-end cycle time, and
+# │          operator intervention rate, plus a four-rescue counterfactual that
+# │          fails the intervention-rate rule despite a passing point estimate.
+# │ How:     Exact Clopper-Pearson lower bound (calc_clopper_pearson_lower_bound),
+# │          one-sided Student t upper bound (calc_mean_half_width), and exact
+# │          one-sided Poisson upper bound (calc_poisson_exact_interval) over
+# │          active exposure n_missions * mean_cycle; corridor transit checked
+# │          against Embodied.Scenario.WarehouseAisle and
+# │          ReleaseEnvelope.v_restricted.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import Embodied
+from mlsysim.core.units import second, hour
+from mlsysim.fmt import fmt, fmt_int, fmt_percent, fmt_time, fmt_word, check
+from mlsysim.physics.robotics.assurance import calc_clopper_pearson_lower_bound
+from mlsysim.physics.statistics import (
+    calc_mean_half_width,
+    calc_poisson_exact_interval,
+)
+
+class ReleaseStipulatedService:
+    """Worked service-qualification check for the stipulated restricted route."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    AISLE = Embodied.Scenario.WarehouseAisle  # registry site geometry
+    v_restricted = ReleaseEnvelope.v_restricted  # chosen; from calc-release-operating-envelope
+    n_missions = 200  # scenario assumption: predeclared closed-loop trial count
+    confidence = 0.95  # scenario assumption: one-sided confidence level per rule
+    completion_min = 0.90  # scenario assumption: predeclared completion lower bound
+    cycle_limit = 100 * second  # scenario assumption: predeclared mean cycle-time ceiling
+    intervention_rate_max = 1.5 / hour  # scenario assumption: predeclared operator intervention ceiling
+    n_rescues = 2  # scenario assumption: stipulated human rescues (also mission failures)
+    n_aborts = 6  # scenario assumption: stipulated aborted deliveries (mission failures)
+    n_clamps = 12  # scenario assumption: minimal-intervention safety clamps on completed runs
+    mean_cycle = 90 * second  # scenario assumption: stipulated mean cycle time across all trials
+    sd_cycle = 15 * second  # scenario assumption: stipulated sample SD of cycle time
+    n_rescues_fail = 4  # scenario assumption: counterfactual rescue count that breaches the rule
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    t_transit = (AISLE.aisle_length / v_restricted).to(second)
+    two_sided_t_conf = 2 * confidence - 1.0
+    two_sided_poisson_alpha = 2 * (1.0 - confidence)
+    n_completed = n_missions - n_rescues - n_aborts
+    completion_obs = n_completed / n_missions
+    completion_lower = calc_clopper_pearson_lower_bound(n_completed, n_missions, confidence=confidence)
+    cycle_margin = calc_mean_half_width(sd_cycle, n_missions, two_sided_t_conf).to(second)
+    cycle_upper = (mean_cycle + cycle_margin).to(second)
+    active_time = (n_missions * mean_cycle).to(hour)
+    intervention_rate_obs = (n_rescues / active_time).to(1 / hour)
+    rescue_count_upper = calc_poisson_exact_interval(n_rescues, alpha=two_sided_poisson_alpha)[1]
+    intervention_rate_upper = (rescue_count_upper / active_time).to(1 / hour)
+    n_completed_fail = n_missions - n_rescues_fail - n_aborts
+    completion_lower_fail = calc_clopper_pearson_lower_bound(n_completed_fail, n_missions, confidence=confidence)
+    intervention_rate_obs_fail = (n_rescues_fail / active_time).to(1 / hour)
+    rescue_count_upper_fail = calc_poisson_exact_interval(n_rescues_fail, alpha=two_sided_poisson_alpha)[1]
+    intervention_rate_upper_fail = (rescue_count_upper_fail / active_time).to(1 / hour)
+    intervention_rate_max_val = intervention_rate_max.to(1 / hour).magnitude
+    intervention_rate_obs_val = intervention_rate_obs.to(1 / hour).magnitude
+    intervention_rate_upper_val = intervention_rate_upper.to(1 / hour).magnitude
+    intervention_rate_obs_fail_val = intervention_rate_obs_fail.to(1 / hour).magnitude
+    intervention_rate_upper_fail_val = intervention_rate_upper_fail.to(1 / hour).magnitude
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(abs(t_transit.to(second).magnitude - 30.0) < 1e-9, "Corridor transit at 1 m/s is 30 s")
+    check(t_transit < mean_cycle < cycle_limit, "Mean cycle time exceeds transit and sits below ceiling")
+    check(n_completed == 192 and abs(completion_obs - 0.96) < 1e-12, "192 of 200 completed (96 percent)")
+    check(abs(completion_lower - 0.928986) < 5e-5, "Clopper-Pearson 95 percent lower bound is 92.9 percent")
+    check(completion_lower >= completion_min, "Stipulated campaign clears the completion floor")
+    check(abs(cycle_upper.to(second).magnitude - 91.753) < 5e-3, "Cycle-time 95 percent upper bound is 91.8 s")
+    check(cycle_upper <= cycle_limit, "Stipulated campaign clears the cycle-time ceiling")
+    check(abs(active_time.to(hour).magnitude - 5.0) < 1e-9, "200 missions at 90 s accumulate 5 h active time")
+    check(abs(intervention_rate_obs_val - 0.40) < 1e-9, "Two rescues over 5 h give 0.40 interventions/h")
+    check(abs(intervention_rate_upper_val - 1.259) < 5e-3, "Two-rescue 95 percent upper bound is 1.26/h")
+    check(intervention_rate_upper <= intervention_rate_max, "Stipulated campaign clears intervention ceiling")
+    check(n_completed_fail == 190 and abs(completion_lower_fail - 0.9167) < 5e-4, "Four-rescue completion bound is 91.7 percent")
+    check(completion_lower_fail >= completion_min, "Four-rescue counterfactual still clears completion floor")
+    check(abs(intervention_rate_obs_fail_val - 0.80) < 1e-9, "Four rescues over 5 h give 0.80 interventions/h")
+    check(abs(intervention_rate_upper_fail_val - 1.831) < 5e-3, "Four-rescue 95 percent upper bound is 1.83/h")
+    check(
+        intervention_rate_obs_fail < intervention_rate_max < intervention_rate_upper_fail,
+        "Counterfactual observed rate sits below ceiling while its upper bound breaches it",
+    )
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    n_missions_str = fmt_int(n_missions)
+    confidence_pct_str = fmt_percent(confidence, precision=0, style="prose")
+    completion_min_pct_str = fmt_percent(completion_min, precision=0, style="prose")
+    cycle_limit_s_str = fmt_time(cycle_limit, unit=second, precision=0)
+    intervention_rate_max_str = fmt(intervention_rate_max_val, precision=1)
+    n_completed_str = fmt_int(n_completed)
+    completion_obs_pct_str = fmt_percent(completion_obs, precision=0, style="prose")
+    n_rescues_word_str = fmt_word(n_rescues)
+    n_aborts_word_str = fmt_word(n_aborts)
+    n_clamps_word_str = fmt_word(n_clamps)
+    completion_lower_pct_str = fmt_percent(completion_lower, precision=1, style="prose")
+    cycle_mean_s_str = fmt_time(mean_cycle, unit=second, precision=0)
+    cycle_sd_s_str = fmt_time(sd_cycle, unit=second, precision=0)
+    active_time_hr_str = fmt_time(active_time, unit=hour, precision=0)
+    cycle_upper_s_str = fmt_time(cycle_upper, unit=second, precision=1)
+    intervention_rate_obs_str = fmt(intervention_rate_obs_val, precision=2)
+    intervention_rate_upper_str = fmt(intervention_rate_upper_val, precision=2)
+    n_rescues_fail_word_str = fmt_word(n_rescues_fail)
+    n_completed_fail_str = fmt_int(n_completed_fail)
+    completion_lower_fail_pct_str = fmt_percent(completion_lower_fail, precision=1, style="prose")
+    intervention_rate_obs_fail_str = fmt(intervention_rate_obs_fail_val, precision=2)
+    intervention_rate_upper_fail_str = fmt(intervention_rate_upper_fail_val, precision=2)
+```
+
+Suppose the predeclared verification plan for the restricted `{python} ReleaseWorkedVerdict.v_restricted_str` route fixes `{python} ReleaseStipulatedService.n_missions_str` closed-loop missions and requires, at one-sided `{python} ReleaseStipulatedService.confidence_pct_str` confidence, an exact Clopper-Pearson lower bound of at least `{python} ReleaseStipulatedService.completion_min_pct_str` on mission completion, a one-sided t-interval upper bound of at most `{python} ReleaseStipulatedService.cycle_limit_s_str` on mean end-to-end cycle time, and an exact Poisson upper bound of at most `{python} ReleaseStipulatedService.intervention_rate_max_str` operator interventions per active hour. In the stipulated campaign, `{python} ReleaseStipulatedService.n_completed_str` of `{python} ReleaseStipulatedService.n_missions_str` missions complete intact (`{python} ReleaseStipulatedService.completion_obs_pct_str`), with `{python} ReleaseStipulatedService.n_rescues_word_str` human rescues and `{python} ReleaseStipulatedService.n_aborts_word_str` aborted deliveries counted as mission failures, while `{python} ReleaseStipulatedService.n_clamps_word_str` minimal-intervention safety clamps on completed deliveries stay in their own channel rather than counting as failures or operator interventions. That record yields a `{python} ReleaseStipulatedService.completion_lower_pct_str` completion lower bound, clearing the `{python} ReleaseStipulatedService.completion_min_pct_str` floor. Across all `{python} ReleaseStipulatedService.n_missions_str` trials, a mean cycle time of `{python} ReleaseStipulatedService.cycle_mean_s_str` with a sample standard deviation of `{python} ReleaseStipulatedService.cycle_sd_s_str` accumulates `{python} ReleaseStipulatedService.active_time_hr_str` of active operation and produces a `{python} ReleaseStipulatedService.cycle_upper_s_str` upper bound, below the `{python} ReleaseStipulatedService.cycle_limit_s_str` ceiling. Over those `{python} ReleaseStipulatedService.active_time_hr_str`, the `{python} ReleaseStipulatedService.n_rescues_word_str` human rescues yield an observed rate of `{python} ReleaseStipulatedService.intervention_rate_obs_str` and an upper bound of `{python} ReleaseStipulatedService.intervention_rate_upper_str` operator interventions per active hour, clearing the `{python} ReleaseStipulatedService.intervention_rate_max_str` limit so all three service criteria pass. By contrast, if the same campaign required `{python} ReleaseStipulatedService.n_rescues_fail_word_str` human rescues alongside those `{python} ReleaseStipulatedService.n_aborts_word_str` aborts over the same `{python} ReleaseStipulatedService.active_time_hr_str` (leaving `{python} ReleaseStipulatedService.n_completed_fail_str` completed deliveries and a passing `{python} ReleaseStipulatedService.completion_lower_fail_pct_str` completion lower bound), the observed rate of `{python} ReleaseStipulatedService.intervention_rate_obs_fail_str` interventions per active hour would still sit below `{python} ReleaseStipulatedService.intervention_rate_max_str`, yet its `{python} ReleaseStipulatedService.confidence_pct_str` upper bound would reach `{python} ReleaseStipulatedService.intervention_rate_upper_fail_str` interventions per active hour and withhold `COND` even while claims C1 through C6 hold.
+
 The stipulated evidence supports a proposed verdict of `COND` for *restricted inspected-route mug delivery*. The physical records support claims C1 through C6 solely within the restricted operating envelope, while the task evaluation shows acceptable operational utility under identical constraints. If the warrants survive independent adversarial review, the adjudicator can sign the verdict and bind both sets of evidence to the release manifest. Full-speed autonomous transit and remote teleoperation remain unauthorized. The result is a conditional safety case, not a blanket deployment permit. Invalidating any underlying assumption or breaching a boundary condition immediately returns the verdict to `REFUSE`; conversely, gathering qualified operational telemetry and physical measurements over time can justify expanding the envelope toward full-scale release.
 
 ::: {#chk-release-refusal-and-path-to-cond .callout-checkpoint title="Refusal and the path to conditional release"}

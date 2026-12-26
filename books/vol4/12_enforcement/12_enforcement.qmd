@@ -1541,7 +1541,47 @@ Gravitational and dynamic biases are directionally asymmetric. When motion oppos
 
 :::
 
-The asymmetry is direction, not magnitude (@fig-12-arm-bias-braking). On the descent, gravity torque acts with the motion and leaves only `{python} EnforcementAuthorityLoss.net_torque_str` of the motor's peak for braking, while the same joint moving up recruits gravity and stops in less distance than the unbiased case. Whether the descending overrun\index{Stopping distance!gravity-loaded arm} reaches the workstation depends on the clearance left when braking begins, the margin the barrier certificate of @sec-enforcement-safe-sets-conditional-permission evaluates. The coworker's hand must never fall within the arm's biased stopping distance of `{python} EnforcementAuthorityLoss.d_eff_str` plus its blind travel during sensing and communication delay before the handover channel engages.
+The asymmetry is direction, not magnitude (@fig-12-arm-bias-braking). On the descent, gravity torque acts with the motion and leaves only `{python} EnforcementAuthorityLoss.net_torque_str` of the motor's peak for braking, while the same joint moving up recruits gravity and stops in less distance than the unbiased case. Whether the descending overrun\index{Stopping distance!gravity-loaded arm} reaches the workstation depends on the clearance left when braking begins, the margin the barrier certificate of @sec-enforcement-safe-sets-conditional-permission evaluates. The enforcer must also reserve the travel before braking begins.
+
+```{python}
+#| echo: false
+#| label: calc-enforcement-arm-delay-stop
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ TOOL TRAVEL BEFORE AND DURING BRAKING
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-enforcement-exhausted-authority, directional stop below.
+# │ Goal:    Include the delay in the joint's stopping travel.
+# │ Show:    Reaction travel and the total in each direction.
+# │ How:     Add the registered reaction travel to each braking arc.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import Scenarios
+from mlsysim.core.units import millimeter
+from mlsysim.fmt import check, fmt_length
+
+class ArmDelayedStop:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    joint = Scenarios.LoadedArmJointGravityStop
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    reaction = joint.separation_reaction
+    descent = reaction + joint.tool_stop_descending
+    ascent = reaction + joint.tool_stop_ascending
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(abs(reaction.to(millimeter).magnitude - 128.256) < 1e-6, "Tool reaction travel changed.")
+    check(abs(descent.to(millimeter).magnitude - 207.704276) < 1e-6, "Descending stop changed.")
+    check(abs(joint.tool_stop_ascending.to(millimeter).magnitude - 11.349754) < 1e-6, "Ascending arc changed.")
+    check(abs(ascent.to(millimeter).magnitude - 139.605754) < 1e-6, "Ascending stop changed.")
+    check(reaction > joint.tool_stop_descending > joint.tool_stop_ascending, "Delay must dominate both arcs.")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    reaction_mm_str = fmt_length(reaction, unit=millimeter, precision=2)
+    descent_mm_str = fmt_length(descent, unit=millimeter, precision=1)
+    arc_up_mm_str = fmt_length(joint.tool_stop_ascending, unit=millimeter, precision=2)
+    ascent_mm_str = fmt_length(ascent, unit=millimeter, precision=1)
+```
+
+Suppose the tool point maintains its `{python} EnforcementAuthorityLoss.tcp_speed_str` speed throughout the `{python} EnforcementStoppingBudget.tau_delay_str` pre-brake delay of @sec-enforcement-stopping-envelopes. Multiplying speed by delay gives `{python} ArmDelayedStop.reaction_mm_str` of travel before braking, more than either braking arc. On the descent, adding the `{python} EnforcementAuthorityLoss.d_eff_str` braking arc gives about `{python} ArmDelayedStop.descent_mm_str` of tool travel. At the same speed on the ascent, gravity shortens the braking arc to `{python} ArmDelayedStop.arc_up_mm_str` and the total falls to about `{python} ArmDelayedStop.ascent_mm_str`. The enforcer must reserve the descending travel before the tool reaches the coworker's hand and allow separately for any dispatch-to-admission delay and motion of the hand.
 
 ::: {#fig-12-arm-bias-braking fig-env="figure" fig-pos="t" fig-cap="**Gravity decides how much braking is left**: (a) On the way down, gravity on the arm and mug loads the joint with `{python} EnforcementAuthorityLoss.bias_str` in the direction of motion, against the motor's `{python} EnforcementAuthorityLoss.torque_limit_str` peak. (b) The same motor leaves `{python} EnforcementAuthorityLoss.net_torque_str` for braking on the descent, a quarter of the unbiased case, so the tool stops in `{python} EnforcementAuthorityLoss.d_eff_str` instead of `{python} EnforcementAuthorityLoss.d_nom_str`; moving up, gravity adds to the braking torque. The certificate must use the descending case." fig-alt="Two stacked panels. Top, (a): sketch of a loaded arm joint: a link runs down and to the right from a pivot to a payload with a gravity arrow m g. A red curved arrow labeled tau bias `{python} EnforcementAuthorityLoss.bias_nm_str` newton meters, gravity, turns clockwise with the descending motion; a green curved arrow labeled tau max `{python} EnforcementAuthorityLoss.peak_nm_str` newton meters, motor, braking, turns counterclockwise; a black arrow at the payload marks omega, descending. Bottom, (b): horizontal bars of torque left for braking: no bias `{python} EnforcementAuthorityLoss.peak_fixed_nm_str` newton meters, deceleration `{python} EnforcementAuthorityLoss.alpha_nom_fixed_str` radians per second squared, tool stops in `{python} EnforcementAuthorityLoss.d_nom_mm_str` millimeters; descending, with gravity, `{python} EnforcementAuthorityLoss.net_torque_nm_str` newton meters, `{python} EnforcementAuthorityLoss.alpha_eff_str`, stops in `{python} EnforcementAuthorityLoss.d_eff_mm_str` millimeters, in red; ascending, against gravity, `{python} EnforcementAuthorityLoss.ascending_nm_str` newton meters, `{python} EnforcementAuthorityLoss.alpha_ascending_str`, stops in `{python} EnforcementAuthorityLoss.d_ascending_mm_str` millimeters, in green."}
 
@@ -2525,6 +2565,85 @@ Unmodeled friction loss, actuator saturation, solver overruns, or inter-sample d
 Each of the five conditions maps to a dedicated engineering budget: model fidelity and disturbance bounds come from system identification and bench load testing, actuation authority from dynamometer curves and thermal limits, solver determinism from static worst-case execution-time analysis on the MCU, and discretization from the loop period itself. The filter must then satisfy the barrier inequality for the most adverse model errors and disturbances\index{Forward invariance!model and disturbance bounds} within those bounds, because a detector that trips only beyond a bound gives no protection against the variation allowed inside it.
 
 Discretization matters because the drive holds the last admitted command between samples (a zero-order hold[^fn-zoh-hold-drift]), so the plant drifts for one full period before the next check can act on it. The drift covers at most $\FiniteChange \ZohHoldTravel = \BodySpeed \PermissionLoopPeriod + \frac{1}{2} \ProfileAccelerationBound \PermissionLoopPeriod^2$ at speed $\BodySpeed$, where the worst case is the highest speed the base can reach rather than the ceiling $\SpeedBound$ that admission enforces. At the `{python} EnforcementZOHBuffer.v_str` drive limit, an independently stipulated `{python} EnforcementZOHBuffer.a_str` upper bound on approach acceleration, and $\PermissionLoopPeriod =$ `{python} EnforcementLeaseStop.tick_ms_str`, that drift is `{python} EnforcementZOHBuffer.dzoh_str`, a small fraction of $\ProtectiveClearanceMargin$. That approach-acceleration upper bound is a separate premise from the lower bound on available braking, and equality of their illustrative magnitudes does not identify their roles. Tightening a raw-clearance check by this displacement preserves geometric separation over the hold interval under the stated motion bounds, whereas a kinetic or energy barrier requires a bound on its own evolution throughout the interval.
+
+```{python}
+#| echo: false
+#| label: calc-enforcement-kinetic-hold-tightening
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ HELD TORQUE AND THE NEXT CHECK
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-enforcement-invariance-conditions, hold example below.
+# │ Goal:    Bound the loss of kinetic margin and test a coupled correction.
+# │ Show:    Arm torque reserve and the revised two-axis projection.
+# │ How:     Integrate the worst arm acceleration over a tick, then apply
+# │          separate drift and effort bounds to the abstract half-space.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import Embodied, Scenarios
+from mlsysim.core.units import meter, milliradian, newton, radian, second
+from mlsysim.fmt import check, fmt_angle, fmt_torque
+from mlsysim.physics.robotics import calc_cbf_qp_orthogonal_projection
+
+class HeldTorqueReserve:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    arm = Scenarios.LoadedArmJointGravityStop
+    period = Embodied.Scenario.WarehouseAisle.t_tick
+    pair = Scenarios.TwoJointTorqueProjection
+    arm_error = 2 * newton * meter  # scenario assumption: absolute delivery error
+    axis_error = 0.1 * newton * meter  # scenario assumption: error per axis
+    drift = 0.2 * newton * meter  # scenario assumption: maximum loss of slack
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    brake = arm.barrier_torque_demand(arm.barrier_clearances[0])
+    speed = arm.joint_speed
+    alpha = arm.alpha_descending
+    worst = ((arm.bias - brake + arm_error) / arm.inertia).to(1 / second**2)
+    travel = speed * period + worst * period**2 / 2
+    loss = ((1 + worst / alpha) * travel).to(radian)
+    reserve = (arm.inertia * alpha * arm.barrier_gain * loss / speed).to(newton * meter)
+    required = brake + arm_error + reserve
+    fastest = worst - (arm_error + reserve) / arm.inertia
+    slowest = fastest - 2 * arm_error / arm.inertia
+
+    normal = pair.normal
+    bound = pair.bound * newton * meter
+    limit = pair.actuator_limit * newton * meter
+    error = (abs(normal[0]) + abs(normal[1])) * axis_error
+    tightened = bound - drift - error
+    result = calc_cbf_qp_orthogonal_projection(pair.proposal, normal, tightened.to(newton * meter).magnitude)
+    first, second_axis = result["u_projected"]
+    torque_a = first * newton * meter
+    torque_b = second_axis * newton * meter
+    weighted = normal[0] * torque_a + normal[1] * torque_b
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(abs(loss.to(milliradian).magnitude - 0.491364) < 1e-6, "Arm margin loss changed.")
+    check(abs(reserve.magnitude - 0.08906) < 1e-6, "Hold reserve changed.")
+    check(abs(required.magnitude - 82.167185) < 1e-6, "Braking threshold changed.")
+    check(-alpha <= slowest <= fastest < worst < 0 / second**2, "All cases must decelerate within the bound.")
+    check(speed + slowest * period > 0 / second, "The joint must still approach at the next tick.")
+    check(arm.barrier_margin(arm.barrier_clearances[0]) * radian > loss, "The margin must survive the hold.")
+    check(required + arm_error < arm.torque_limit, "Even the largest delivered torque must fit.")
+    check(abs(tightened.magnitude - 4.5) < 1e-9, "Coupled threshold changed.")
+    check(abs(error.magnitude - 0.3) < 1e-9, "The normal weights both errors.")
+    check(pair.projected_value == pair.bound and bound > tightened, "The first projection must lack slack.")
+    check(abs(weighted - tightened) < 1e-9 * newton * meter, "The new projection must meet the boundary.")
+    check(max(abs(torque_a), abs(torque_b)) + axis_error < limit, "Both axes need delivery headroom.")
+    check(abs(first - 1.3) < 1e-9 and abs(second_axis - 1.9) < 1e-9, "The correction changed.")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    arm_error_nm_str = fmt_torque(arm_error, unit=newton * meter, precision=0)
+    loss_mrad_str = fmt_angle(loss, unit=milliradian, precision=4)
+    reserve_nm_str = fmt_torque(reserve, unit=newton * meter, precision=2)
+    required_nm_str = fmt_torque(required, unit=newton * meter, precision=1)
+    axis_error_nm_str = fmt_torque(axis_error, unit=newton * meter, precision=1)
+    drift_nm_str = fmt_torque(drift, unit=newton * meter, precision=1)
+    error_nm_str = fmt_torque(error, unit=newton * meter, precision=1)
+    tightened_nm_str = fmt_torque(tightened, unit=newton * meter, precision=1)
+    first_nm_str = fmt_torque(torque_a, unit=newton * meter, precision=1)
+    second_nm_str = fmt_torque(torque_b, unit=newton * meter, precision=1)
+```
+
+Suppose the descending arm at `{python} KineticBarrierArm.clear_far_str` clearance applies the boundary command of @eq-enforce-kinetic-torque immediately and holds it for `{python} EnforcementLeaseStop.tick_ms_str` with at most `{python} HeldTorqueReserve.arm_error_nm_str` of torque error. At the weakest braking the joint travels farthest and retains the most speed, so the kinetic margin falls by at most about `{python} HeldTorqueReserve.loss_mrad_str`. Using that reduced margin and the initial speed bounds the demand throughout the slowing motion, adding about `{python} HeldTorqueReserve.reserve_nm_str` for the hold. With the effort allowance the minimum command rises from `{python} KineticBarrierArm.brake_far_str` to about `{python} HeldTorqueReserve.required_nm_str`, within the `{python} EnforcementAuthorityLoss.torque_limit_str` peak even with the error. For the separate two-axis example of @sec-enforcement-qp-projection, suppose the normal stays fixed, the threshold can fall by `{python} HeldTorqueReserve.drift_nm_str` during the tick, and each axis can err by `{python} HeldTorqueReserve.axis_error_nm_str`. The original projection exceeds the `{python} HeldTorqueReserve.tightened_nm_str` limit left after subtracting the drift and the `{python} HeldTorqueReserve.error_nm_str` weighted error, so the filter projects the proposal again to `{python} HeldTorqueReserve.first_nm_str` and `{python} HeldTorqueReserve.second_nm_str` on the two axes, the smallest correction that keeps both the barrier and the actuator limits satisfied through the next check.
 
 [^fn-zoh-hold-drift]: **Zero-Order Hold**: The order counts the derivatives the hold carries forward. A zero-order hold keeps the command's value constant until the next sample, while a first-order hold would also extrapolate its slope. For one control tick the plant therefore integrates a torque the controller can no longer change, which is the source of the drift buffer $\BodySpeed \PermissionLoopPeriod + \frac{1}{2}\ProfileAccelerationBound \PermissionLoopPeriod^2$; @sec-appendix-control-zoh develops the hold's delay.\index{Zero-order hold!inter-sample drift}
 

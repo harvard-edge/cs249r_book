@@ -1614,6 +1614,72 @@ The two ends of the window are set by different arguments. The lower end of @eq-
 
 Setting a multi-tick timeout is an engineered fault-detection latency, not proof that missing several control cycles is harmless. If the microcontroller crashes or resets, it cannot run MCU-controlled powered deceleration. A drive-autonomous SS1 remains available\index{Safe stop 1!controller failure prerequisites} only if its independent trigger, drive controller, supply, and drive-energy and regenerative-sink paths survive the fault and are qualified for that response. Otherwise, the platform falls back to its separately qualified passive braking, friction deceleration, or hardwired mechanical interlocks. Total fault-handling latency\index{Stopping budget!watchdog and brake engagement} (watchdog trip delay, supervisory reset propagation, and brake engagement) must therefore fit inside the plant's certified safety-stop budget. Engineers cannot justify a slow watchdog timeout by citing powered braking distances when the fault being detected disables the processor that commands those brakes.
 
+```{python}
+#| echo: false
+#| label: calc-placement-watchdog-window
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ WATCHDOG WINDOW AND PASSIVE BRAKE ENGAGEMENT
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-placement-boundary-contract
+# │ Goal: Check both window edges and the time left before passive braking.
+# │ Show: Healthy feed bounds, timer extremes, and the pre-brake margin.
+# │ How: Use the aisle tick and response inputs and the illustrative spring
+# │      brake delay with assumed jitter, tolerance, reset, decay, and budget.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import Embodied
+from mlsysim.core.units import microsecond, millisecond
+from mlsysim.fmt import check, fmt_latency, fmt_percent
+
+class PlacementWatchdogWindow:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    aisle = Embodied.Scenario.WarehouseAisle
+    machine = Embodied.MobileManipulator.WarehouseMobileManipulator
+    jitter = 30 * microsecond  # scenario assumption: cycle-to-cycle release jitter bound
+    tolerance = 0.05  # scenario assumption: symmetric timing error at both thresholds
+    reset = 2 * millisecond  # scenario assumption: supervisory reset propagation to coil cutoff
+    decay = 10 * millisecond  # scenario assumption: cutoff to flux decay
+    budget = 100 * millisecond  # scenario assumption: last feed to brake engagement
+    engagement = machine.spring_brake_engage_max  # illustrative, after flux decay
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    offset = aisle.enforcer_wcet + aisle.enforcer_blocking + aisle.enforcer_interference
+    shortest = (aisle.t_tick - offset - jitter).to(microsecond)
+    longest = (aisle.t_tick + offset + jitter).to(millisecond)
+    lower = shortest / (1 + tolerance)
+    latest_open = lower * (1 + tolerance)
+    earliest_trip = (aisle.mcu_self_watchdog * (1 - tolerance)).to(millisecond)
+    latest_trip = (aisle.mcu_self_watchdog * (1 + tolerance)).to(millisecond)
+    delay = (latest_trip + reset + decay + engagement).to(millisecond)
+    margin = budget - delay
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(abs(shortest.to(microsecond).magnitude - 630) < 1e-9, "Shortest healthy interval is 630 µs.")
+    check(abs(longest.to(millisecond).magnitude - 1.37) < 1e-9, "Longest healthy interval is 1.37 ms.")
+    check(abs(lower.to(microsecond).magnitude - 600) < 1e-9, "Nominal opening is 600 µs.")
+    check(latest_open <= shortest and longest < earliest_trip, "Both extremes of healthy service fit.")
+    check(abs(earliest_trip.to(millisecond).magnitude - 4.75) < 1e-9, "Earliest timeout is 4.75 ms.")
+    check(abs(latest_trip.to(millisecond).magnitude - 5.25) < 1e-9, "Latest timeout is 5.25 ms.")
+    check(abs(delay.to(millisecond).magnitude - 97.25) < 1e-9, "Brakes engage by 97.25 ms.")
+    check(abs(margin.to(millisecond).magnitude - 2.75) < 1e-9, "The pre-brake margin is 2.75 ms.")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    jitter_us_str = fmt_latency(jitter, unit=microsecond, precision=0)
+    tolerance_pct_str = fmt_percent(tolerance, precision=0, style="prose")
+    shortest_us_str = fmt_latency(shortest, unit=microsecond, precision=0)
+    longest_ms_str = fmt_latency(longest, unit=millisecond, precision=2)
+    lower_us_str = fmt_latency(lower, unit=microsecond, precision=0)
+    earliest_trip_ms_str = fmt_latency(earliest_trip, unit=millisecond, precision=2)
+    latest_trip_ms_str = fmt_latency(latest_trip, unit=millisecond, precision=2)
+    reset_ms_str = fmt_latency(reset, unit=millisecond, precision=0)
+    decay_ms_str = fmt_latency(decay, unit=millisecond, precision=0)
+    engagement_ms_str = fmt_latency(engagement, unit=millisecond, precision=0)
+    budget_ms_str = fmt_latency(budget, unit=millisecond, precision=0)
+    delay_ms_str = fmt_latency(delay, unit=millisecond, precision=2)
+    margin_ms_str = fmt_latency(margin, unit=millisecond, precision=2)
+```
+
+Suppose the running machine's release intervals vary from the tick period by at most `{python} PlacementWatchdogWindow.jitter_us_str` and the independent timer can shorten or lengthen either threshold by up to `{python} PlacementWatchdogWindow.tolerance_pct_str`. Subtracting the jitter bound from `{python} PlacementMachine.earliest_feed_str` and adding it to `{python} PlacementMachine.latest_feed_str` gives a healthy range from `{python} PlacementWatchdogWindow.shortest_us_str` to `{python} PlacementWatchdogWindow.longest_ms_str`. With the lower threshold set to `{python} PlacementWatchdogWindow.lower_us_str`, the window opens no later than `{python} PlacementWatchdogWindow.shortest_us_str`, and the selected `{python} PlacementMachine.self_watchdog_str` timeout trips between `{python} PlacementWatchdogWindow.earliest_trip_ms_str` and `{python} PlacementWatchdogWindow.latest_trip_ms_str`, after the longest healthy interval. Suppose a separately qualified passive stop allows `{python} PlacementWatchdogWindow.budget_ms_str` from the last feed to brake engagement after reserving clearance for braking. Suppose the independent supervisor cuts coil current within `{python} PlacementWatchdogWindow.reset_ms_str` of the trip and the coil flux decays within another `{python} PlacementWatchdogWindow.decay_ms_str`. Adding these delays and the illustrative `{python} PlacementWatchdogWindow.engagement_ms_str` for spring-brake engagement to the latest trip gives `{python} PlacementWatchdogWindow.delay_ms_str`, leaving `{python} PlacementWatchdogWindow.margin_ms_str` of margin.
+
 To catch control-flow corruption where a broken loop still passes through the watchdog service call inside the valid time window, high-integrity designs add **challenge-response checkpointing**\index{Watchdog timer!challenge-response}. An external hardware supervisor or isolated safety coprocessor sends pseudo-random seeds to the enforcer at runtime. Instead of writing a fixed value to a register, the enforcer must return a signature computed from the seed and from a token contributed by each checkpoint it passes, such as sensor ingestion, constraint evaluation, and setpoint staging. The supervisor knows the correct signature for each seed, so a skipped checkpoint produces a wrong answer. Diagnostic coverage depends on whether a corrupted execution path can replay or compute a valid signature by chance. If the enforcer fails the challenge or misses the window, the external supervisor asserts a hardware torque-inhibit line (such as Safe Torque Off\index{Safe torque off!watchdog response} on an electric drive). Direct torque removal stops the drives from producing further torque, but it is not a controlled powered stop; the resulting passive coast-down or mechanical braking profile needs its own qualification and safety-case evidence.
 
 Both the boundary contract and its hardware supervision apply to every workload placement. Whether the learned policy and the real-time safety enforcer sit on separate boards, separate chiplets, or partitioned cores on one SoC, the design must pass records without blocking and verify liveness in hardware. What changes from one placement to another is how much cross-domain interference the tick must absorb, and every mechanism that bounds that interference carries its own price in silicon area, bus bandwidth, and board complexity.

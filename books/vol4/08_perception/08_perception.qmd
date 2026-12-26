@@ -2718,6 +2718,57 @@ For the navigation camera, the **dispatch-local** threshold\index{Freshness dead
 
 Admitting an observation into the permission path requires an empirically qualified current-age limit that accounts for the dispatch-to-admission bound $\DispatchAdmissionInterval$ while reserving sufficient execution time for the active chunk lease and physical braking response. Because this partial budget has not yet bounded $\DispatchAdmissionInterval$, the populated record in @tbl-08-observation-record-schema illustrates correct structural field construction rather than an admitted full-speed trajectory. Once engineers measure and bound $\DispatchAdmissionInterval$ across all inter-process channels, they can either close the stopping budget or reduce maximum vehicle velocity to restore safety margins. Whether an engineer anchors the timeline at physical capture or measures from admission by summing prior evidence age with the active lease, each elapsed interval appears exactly once in the stopping budget.
 
+```{python}
+#| echo: false
+#| label: calc-perception-admission-age-check
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ NAVIGATION-CAMERA AGE AT ADMISSION
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Worked example in @sec-perception-observation-contract.
+# │ Goal:    Decide whether the same record passes the age check at either arrival.
+# │ Show:    The transit allowance, illustrative limit, MCU times, and upper ages.
+# │ How:     Extend the record's dispatch threshold by the aisle allocation.
+# │          Subtract the converted capture time from each arrival time and
+# │          add the record's clock-conversion bound once.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.core.units import millisecond
+from mlsysim.fmt import fmt_latency, check
+
+class AdmissionAgeCheck:
+    """Compare two possible arrivals of the navigation-camera record."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    dispatch_limit = NavObservationRecord.refuse_threshold
+    sync_bound = NavObservationRecord.eps_sync.to(millisecond)
+    allowance = NavObservationRecord.AISLE.t_dispatch_to_admission.to(millisecond)
+    capture = 1000 * millisecond  # scenario assumption: converted capture time
+    early = 1108.5 * millisecond  # scenario assumption: first possible MCU arrival
+    late = 1122.4 * millisecond  # scenario assumption: delayed MCU arrival
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    limit = dispatch_limit + allowance
+    early_age = early - capture + sync_bound
+    late_age = late - capture + sync_bound
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(NavObservationRecord.upper_age == dispatch_limit, "The record passes at dispatch exactly at the threshold")
+    check(abs(limit - 115.1 * millisecond) < 0.05 * millisecond, f"Unexpected admission limit: {limit}")
+    check(dispatch_limit < early_age <= limit < late_age, "Only the earlier arrival passes the admission age check")
+    check(abs(early_age - 108.7 * millisecond) < 0.05 * millisecond, f"Unexpected early age: {early_age}")
+    check(abs(late_age - 122.6 * millisecond) < 0.05 * millisecond, f"Unexpected late age: {late_age}")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    allowance_ms_str = fmt_latency(allowance, unit=millisecond, precision=1)
+    limit_ms_str = fmt_latency(limit, unit=millisecond, precision=1)
+    capture_ms_str = fmt_latency(capture, unit=millisecond, precision=0, commas=True)
+    early_ms_str = fmt_latency(early, unit=millisecond, precision=1, commas=True)
+    late_ms_str = fmt_latency(late, unit=millisecond, precision=1, commas=True)
+    early_age_ms_str = fmt_latency(early_age, unit=millisecond, precision=1)
+    late_age_ms_str = fmt_latency(late_age, unit=millisecond, precision=1)
+```
+
+Suppose the permission path adds the `{python} AdmissionAgeCheck.allowance_ms_str` dispatch-to-admission allocation in @tbl-04-event-timing to the `{python} NavObservationRecord.refuse_threshold_str` dispatch-local threshold, giving an illustrative admission limit of `{python} AdmissionAgeCheck.limit_ms_str`. The navigation-camera record in @tbl-08-observation-record-schema passes the dispatch check exactly at the threshold. Suppose its top-row capture time converts to `{python} AdmissionAgeCheck.capture_ms_str` on the safety MCU's monotonic clock and the clock mapping is valid. At an arrival time of `{python} AdmissionAgeCheck.early_ms_str`, the MCU subtracts the capture time and adds the `{python} NavObservationRecord.eps_sync_str` clock-conversion bound, giving an upper age of `{python} AdmissionAgeCheck.early_age_ms_str`. This age falls within the limit, so the consumer admits the record if the other checks pass. If the same record arrives instead at `{python} AdmissionAgeCheck.late_ms_str`, the same subtraction and addition give `{python} AdmissionAgeCheck.late_age_ms_str`, above the limit, so the consumer refuses the record before reading the payload.
+
 Beyond those timing fields, the transform identifier `sensor_frame_id` and its calibration revision key the observation into the robot's kinematic transform tree. The provenance digest records the exact SHA-256 hash\index{Provenance!sensor firmware and model revisions} of the vision model weights and camera firmware, providing an auditable record of software configuration. Concurrently, `payload_crc32` guards against transmission glitches across shared-memory rings or serial buses. Data integrity is not semantic truth. Checksums and build digests detect accidental bit flips and firmware mismatches\index{Observation contract!integrity checks}, but they cannot verify whether an image is optically uncorrupted, nor do they prevent adversarial tampering without a keyed cryptographic signature.
 
 The `health_bitmask` structures failure reporting across three architectural layers. The lowest bits report hardware and timing faults, such as clock synchronization loss, DMA ring buffer overruns, physical link dropouts, or late dispatch. The intermediate bits signal environmental degradation, including sensor saturation from direct sunlight, optical blooming, and aerosol backscatter from dust or fog. The upper bits represent perceptual validity concerns, such as severe field-of-view occlusion or out-of-distribution (OOD) sensory inputs that fall outside the training support tested during system evaluation. When any safety-critical bit is set, downstream motion planners and trackers must immediately reject spatial claims derived from that frame.
