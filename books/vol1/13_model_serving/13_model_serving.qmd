@@ -291,7 +291,7 @@ A photo organizer can label the photographs in a library overnight and store the
 
 ***Model serving***\index{Model serving!definition} is the operational phase that provides model predictions to end users or downstream systems under latency, throughput, availability, and cost constraints.
 
-1.  **Significance**: Online serving turns training's priority on sustained hardware efficiency ($\EfficiencyHw$) into a request-latency constraint ($\EndToEndRequestLatency$), requiring a stack designed around the percentile named by its SLO.
+1.  **Significance**: Training seeks a high rate of useful model work over the whole run. Online serving must meet its target for end-to-end request latency ($\EndToEndRequestLatency$) at the percentile specified by the SLO.
 2.  **Distinction**: Unlike model training, which commonly processes scheduled batches, serving may handle stochastic online requests, synchronized streams, or offline batches.
 3.  **Common pitfall**: A frequent misconception is that serving is "just the forward pass." In reality, it is a systems problem, because model execution is only one component of a stack that may include request routing, load balancing, and data transformation.
 
@@ -2195,7 +2195,7 @@ Pipelining relies on non-blocking hardware queues and asynchronous execution str
 
 #### The systems metric: Hardware duty cycle {#sec-model-serving-systems-metric-hardware-duty-cycle-7530}
 
-System efficiency\index{System efficiency!hardware duty cycle} measures accelerator duty cycle, the fraction of time a device has at least one kernel running. The iron law's hardware efficiency $\EfficiencyHw$ measures how close the running kernels come to peak arithmetic throughput or bandwidth. A GPU can run kernels continuously and still perform little arithmetic if those kernels spend most of their time waiting for data. A resource is one device that executes kernels, so the ResNet-50 node counts its single GPU and the resource count is one. In @eq-system-efficiency, each device contributes its useful kernel-active time $\KernelActiveTime$ to the numerator. When two kernels overlap on one GPU, their shared interval counts only once.
+System efficiency\index{System efficiency!hardware duty cycle} measures accelerator duty cycle, the fraction of time a device has at least one kernel running. In the iron law, $\EfficiencyHw$ is the fraction of peak arithmetic throughput achieved while arithmetic runs. Bandwidth utilization compares the rate of data transfer with the limit of the memory path. A GPU can run kernels continuously and saturate that path while performing little arithmetic. A resource is one device that executes kernels, so the ResNet-50 node counts its single GPU and the resource count is one. In @eq-system-efficiency, each device contributes its useful kernel-active time $\KernelActiveTime$ to the numerator. When two kernels overlap on one GPU, their shared interval counts only once.
 $$\text{System Efficiency} = \frac{\sum \KernelActiveTime}{\text{Wall Clock Time} \times \text{Resource Count}}$$ {#eq-system-efficiency}
 
 ```{python}
@@ -5484,17 +5484,17 @@ For serving, pinning adds a capacity trade-off. Pinned memory cannot be paged ou
 ↩ Training-serving skew and the consistency imperative it violates are established in @sec-data-engineering-ensuring-trainingserving-consistency-c683.
 :::
 
-Loading the exact checkpoint that training produced still does not guarantee that the server computes the same function if the host pipeline transforms raw inputs differently before those weights ever run. A model that performed well during validation degrades silently in production whenever training-serving skew\index{Training-serving skew!silent accuracy degradation} causes the two paths to compute different features from the same raw input while every latency and error-rate dashboard stays green. The consistency requirement belongs to the data pipeline; serving is where a violation surfaces, and because the divergence is measurable on identical inputs without labels (principle \ref{pri-training-serving-skew}), it is also one of the most preventable failures. @Sec-ml-operations-trainingserving-skew-diagnosis-prevention-9dc1 catalogs the full set of skew categories and the method that detects each.
+Loading the exact checkpoint that training produced still does not guarantee that the server computes the same function if the host pipeline transforms raw inputs differently before those weights ever run. A model that performed well during validation can lose accuracy silently in production when training-serving skew\index{Training-serving skew!silent accuracy degradation} causes the two paths to compute different features from the same raw input. Latency and error rates can stay within their limits. The team can detect a feature mismatch on identical inputs without labels (principle \ref{pri-training-serving-skew}). Even a change in the model's scores can leave the predicted class unchanged. @Sec-ml-operations-trainingserving-skew-diagnosis-prevention-9dc1 catalogs the full set of skew categories and the method that detects each.
 
 The serving-specific manifestation of skew is **preprocessing divergence**\index{Preprocessing!divergence, training vs. serving}: the real-time inference pipeline processes raw data differently from the batch training pipeline, a common failure mode when training uses Python/pandas while serving uses C++/Java or optimized inference servers.
 
 ::: {#exmp-model-serving-resnet-50-image-preprocessing-skew .callout-example title="ResNet-50: Image preprocessing skew"}
 
-**Scenario**: ResNet-50 vision serving models experience silent prediction accuracy degradation between offline training and online serving pipelines.
+**Scenario**: Suppose a ResNet-50 classifier's accuracy falls between validation and production. The server reports no errors.
 
 **Diagnosis**: The serving pipeline implemented C++/OpenCV preprocessing (`cv2.INTER_LINEAR`, BGR order) while training used Python/PIL (`PIL.BILINEAR`, RGB order, different normalization constants).
 
-**Systems lesson**: Preprocessing divergence causes silent training-serving skew without raising runtime exceptions. Standardizing data transformation pipelines across training and serving environments prevents input distribution corruption.
+**Systems lesson**: Running the same photograph through both paths reveals whether the features agree. To determine whether the mismatch lowers accuracy, the team compares both paths' predictions with the correct labels for a representative set of photographs. Using the same preprocessing in training and serving prevents this mismatch.
 
 :::
 
