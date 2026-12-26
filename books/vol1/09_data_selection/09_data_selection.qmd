@@ -2721,7 +2721,79 @@ plt.close()
 
 :::
 
-At a fixed price per label, label count and labeling dollars are the same axis, so the figure and napkin math \ref{nbk-data-selection-active-learning-roi} differ in their label reduction factors. That napkin math plans on the smaller `{python} ActiveLearningRoi.speedup_mult_str`; the figure shows what a more favorable task would look like. Neither value is measured. The realized multiplier depends on the task, the model, and the query rule, and on some tasks active learning gains nothing over random sampling, so a team measures the multiplier on its own data before budgeting on it. Active learning also incurs scoring, acquisition, and repeated-retraining costs, so end-to-end savings can be smaller than the label-count gap; the break-even analysis of @sec-data-selection-breakeven-analysis-9a38 adds the scoring cost to the comparison. Beyond saving labeling cost, however, a suitable query rule concentrates review on uncertain, diverse, or failure-relevant examples that uniform sampling rarely surfaces.
+At a fixed price per label, label count and labeling dollars are the same axis, so the figure and napkin math \ref{nbk-data-selection-active-learning-roi} differ in their label reduction factors. That napkin math plans on the smaller `{python} ActiveLearningRoi.speedup_mult_str`; the figure shows what a more favorable task would look like. Neither value is measured. The realized multiplier depends on the task, the model, and the query rule, and on some tasks active learning gains nothing over random sampling, so a team measures the multiplier on its own data before budgeting on it. Active learning also incurs scoring, acquisition, and repeated-retraining costs, so end-to-end savings can be smaller than the label-count gap.
+
+```{python}
+#| echo: false
+#| label: active-learning-compute-calc
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ ACTIVE LEARNING COMPUTE AND LABELING COSTS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-data-selection-active-learning-humanintheloop-6932, prose
+# │          following @fig-active-learning-multiplier.
+# │ Goal:    Compare active and random sampling at assumed equal accuracy.
+# │ Show:    Pool scoring and training times and the net saving on labels and compute.
+# │ How:     Use the medical scan and ResNet-50 scenarios to sum forward passes
+# │          over the shrinking pool and training passes over the growing set.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import Infrastructure, Scenarios
+from mlsysim.core.units import count, minute, second, USD
+from mlsysim.fmt import check, fmt_count, fmt_time, fmt_usd, fmt_word
+
+class ActiveLearningComputeCost:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    scans = Scenarios.MedicalScanActiveLearning
+    run = Scenarios.ResNet50TenPercentCoresetH100
+    price = Infrastructure.Pricing.Cloud.GpuTrainingPerHour.rate
+    batch = 5_000 * count  # scenario assumption: seed size and labels per query round
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    runs = int((scans.active_labels / batch).to("").magnitude)
+    rounds = runs - 1
+    first_pool = scans.pool - batch
+    last_pool = scans.pool - scans.active_labels + batch
+    scored = rounds * (first_pool + last_pool) / 2
+    trained = runs * (batch + scans.active_labels) / 2
+    score_per_scan = run.workload.inference_flops / (run.sustained_rate * count)
+    train_per_scan = run.epochs * run.training_flops_per_sample / (run.sustained_rate * count)
+    first_score = (first_pool * score_per_scan).to(second)
+    last_score = (last_pool * score_per_scan).to(second)
+    scoring = (scored * score_per_scan).to(minute)
+    training = (trained * train_per_scan).to(minute)
+    active = scoring + training
+    random = (scans.random_labels * train_per_scan).to(minute)
+    extra = ((active - random) * price).to(USD)
+    net = scans.saving - extra
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(runs * batch == scans.active_labels and rounds == 9, "Expected nine rounds after the seed.")
+    check(first_score > last_score and last_pool >= batch, "Each round scores a smaller pool.")
+    check(round(first_score.magnitude, 1) == 32.7 and round(last_score.magnitude, 1) == 31.4, "Expected scoring passes from 32.7 to 31.4 seconds.")
+    check(round(scoring.magnitude, 1) == 4.8 and round(training.magnitude, 1) == 45.2, "Expected 4.8 minutes of scoring and 45.2 of training.")
+    check(
+        round(active.magnitude, 1) == 50 and round(random.magnitude, 1) == 16.4,
+        "Expected 50 minutes for active learning versus 16.4 for random sampling.",
+    )
+    check(round(extra.magnitude) == 2 and round(net.magnitude) == 249_998, "Expected about $2 extra compute and $249,998 net savings.")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    batch_count_str = fmt_count(batch, precision=0)
+    round_count_str = fmt_word(rounds)
+    run_count_str = fmt_word(runs)
+    first_score_s_str = fmt_time(first_score, unit=second, precision=1, style="word")
+    last_score_s_str = fmt_time(last_score, unit=second, precision=1, style="word")
+    scoring_min_str = fmt_time(scoring, unit=minute, precision=1, style="word")
+    training_min_str = fmt_time(training, unit=minute, precision=1, style="word")
+    active_min_str = fmt_time(active, unit=minute, precision=1, style="word")
+    random_min_str = fmt_time(random, unit=minute, precision=1, style="word")
+    price_usd_str = fmt_usd(price, per="hour")
+    extra_usd_str = fmt_usd(extra)
+    net_usd_str = fmt_usd(net)
+```
+
+Suppose the hospital team in napkin math \ref{nbk-data-selection-active-learning-roi} trains ResNet-50 from scratch on one H100 for `{python} SelectionInequalityCalc.n_epochs_str` epochs per run at the compute-bound rate of @sec-data-selection-selection-inequality-3b7e. It starts with `{python} ActiveLearningComputeCost.batch_count_str` labeled scans and adds that many in each of `{python} ActiveLearningComputeCost.round_count_str` rounds. Scoring the remaining pool with one forward pass per scan takes `{python} ActiveLearningComputeCost.first_score_s_str` in the first round and `{python} ActiveLearningComputeCost.last_score_s_str` in the last, so multiplying their mean by the number of rounds gives `{python} ActiveLearningComputeCost.scoring_min_str` of scoring. Over the `{python} ActiveLearningComputeCost.run_count_str` training runs, the average training set lies halfway between the seed and the final `{python} ActiveLearningRoi.n_active_str` scans, giving `{python} ActiveLearningComputeCost.training_min_str` of training. If both methods reach the same accuracy on an independent test set, active learning still takes `{python} ActiveLearningComputeCost.active_min_str` of accelerator time against `{python} ActiveLearningComputeCost.random_min_str` for one run on the `{python} ActiveLearningRoi.n_random_str` random scans. At `{python} ActiveLearningComputeCost.price_usd_str` for the accelerator, the extra compute costs about `{python} ActiveLearningComputeCost.extra_usd_str`, leaving about `{python} ActiveLearningComputeCost.net_usd_str` of the `{python} ActiveLearningRoi.cost_saving_usd_str` annotation saving.
+
+Beyond saving labeling cost, however, a suitable query rule concentrates review on uncertain, diverse, or failure-relevant examples that uniform sampling rarely surfaces.
 
 ::: {#exmp-data-selection-mining-hard-negatives .callout-example title="Hard negative mining in a smart doorbell"}
 

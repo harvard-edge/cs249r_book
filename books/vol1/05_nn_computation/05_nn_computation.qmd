@@ -5347,6 +5347,90 @@ Confidence thresholds\index{Confidence threshold!automation trade-off} determine
 
 Because both fractions count against every arriving item, an error rate reported only among accepted items must first be multiplied by the accepted fraction, one minus the review fraction, before it enters the rule. Applying the rule then means evaluating the expected cost at each candidate threshold on held-out data and keeping the cheapest threshold that also meets the error budget, review capacity, and the throughput and latency limits. The ratio of the two per-item costs decides how much extra review is worth accepting to prevent one automated mistake, and the measured error and review fractions decide where that threshold lands. When a wrong automated decision costs far more than a review, the rule accepts a heavy review workload to remove accepted mistakes; when reviews are the expensive side, it tolerates more mistakes to send fewer items to people. The 1989 ZIP-code system reported one measured point on this curve, examined in @sec-neural-computation-performance-outcomes-operational-impact-f3ab.
 
+```{python}
+#| echo: false
+#| label: digit-thresholds
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ DIGIT THRESHOLDS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-neural-computation-output-interpretation-decision-making-33be.
+# │ Goal:    Choose the cheapest feasible threshold for a serial recognizer.
+# │ Show:    Cost, review load, error, throughput, and decision latency.
+# │ How:     Weight costs and service times by their shares of arrivals.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.core.units import USD, count, ms, second
+from mlsysim.fmt import check, fmt, fmt_percent, fmt_rate, fmt_time, fmt_usd
+
+class DigitThresholds:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    review_cost = 0.50 * USD  # scenario assumption: cost per review
+    error_cost = 50 * USD  # scenario assumption: cost per wrong acceptance
+    fast = 15 * ms  # scenario assumption: time to accept
+    slow = 140 * ms  # scenario assumption: time to divert to review
+    error_limit = 0.01  # scenario assumption: accepted error ceiling
+    review_limit = 0.15  # scenario assumption: review capacity
+    rate_limit = 30 * (count / second)  # scenario assumption: minimum throughput
+    deadline = 50 * ms  # scenario assumption: decision deadline
+    target = 0.90  # scenario assumption: required share on time
+    low = (0.75, 0.04, 0.01)  # scenario assumption: threshold, review, accepted error
+    mid = (0.85, 0.08, 0.005)  # scenario assumption: same order
+    high = (0.95, 0.20, 0.002)  # scenario assumption: same order
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    costs, rates, on_time, feasible = [], [], [], []
+    for threshold, review, error in (low, mid, high):
+        accepted = 1 - review
+        cost = review * review_cost + accepted * error * error_cost
+        mean = accepted * fast + review * slow
+        rate = (1 * count / mean).to(count / second)
+        timely = accepted * (fast <= deadline) + review * (slow <= deadline)
+        costs.append(cost)
+        rates.append(rate)
+        on_time.append(timely)
+        feasible.append(error <= error_limit and review <= review_limit and rate >= rate_limit and timely >= target)
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(low[0] < mid[0] < high[0] and low[1] < mid[1] < high[1], "Order the candidates.")
+    check(fast == 15 * ms <= deadline == 50 * ms < slow == 140 * ms, "Only acceptances meet the deadline.")
+    check(on_time == [0.96, 0.92, 0.80], "Check the shares meeting the deadline.")
+    check(feasible == [True, True, False], "Only the first two qualify.")
+    check(high[2] <= error_limit and high[1] > review_limit and rates[2] < rate_limit and on_time[2] < target, "Three limits exclude the highest.")
+    check(costs[2] < costs[1] < costs[0], "The middle threshold wins among feasible choices.")
+    check(all(abs(c.to(USD).magnitude - v) < 1e-9 for c, v in zip(costs, (0.50, 0.27, 0.18))), "Check costs per arrival.")
+    check([r.to(count / second).magnitude for r in rates] == [50, 40, 25], "Check rates.")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    review_cost_usd_str = fmt_usd(review_cost, precision=2)
+    error_cost_usd_str = fmt_usd(error_cost, precision=0)
+    fast_ms_str = fmt_time(fast, unit=ms, precision=0)
+    slow_ms_str = fmt_time(slow, unit=ms, precision=0)
+    deadline_ms_str = fmt_time(deadline, unit=ms, precision=0)
+    target_pct_str = fmt_percent(target, style="prose", precision=0)
+    error_limit_pct_str = fmt_percent(error_limit, style="prose", precision=0)
+    review_limit_pct_str = fmt_percent(review_limit, style="prose", precision=0)
+    min_images_per_s_str = fmt_rate(rate_limit, "images/s", precision=0)
+    low_tau_str = fmt(low[0], precision=2)
+    low_review_pct_str = fmt_percent(low[1], style="prose", precision=0)
+    low_error_pct_str = fmt_percent(low[2], style="prose", precision=0)
+    low_cost_usd_str = fmt_usd(costs[0], precision=2)
+    low_images_per_s_str = fmt_rate(rates[0], "images/s", precision=0)
+    low_timely_pct_str = fmt_percent(on_time[0], style="prose", precision=0)
+    mid_tau_str = fmt(mid[0], precision=2)
+    mid_review_pct_str = fmt_percent(mid[1], style="prose", precision=0)
+    mid_error_pct_str = fmt_percent(mid[2], style="prose", precision=1)
+    mid_cost_usd_str = fmt_usd(costs[1], precision=2)
+    mid_images_per_s_str = fmt_rate(rates[1], "images/s", precision=0)
+    mid_timely_pct_str = fmt_percent(on_time[1], style="prose", precision=0)
+    high_tau_str = fmt(high[0], precision=2)
+    high_review_pct_str = fmt_percent(high[1], style="prose", precision=0)
+    high_error_pct_str = fmt_percent(high[2], style="prose", precision=1)
+    high_cost_usd_str = fmt_usd(costs[2], precision=2)
+    high_images_per_s_str = fmt_rate(rates[2], "images/s", precision=0)
+    high_timely_pct_str = fmt_percent(on_time[2], style="prose", precision=0)
+```
+
+Suppose a recognizer handles one image at a time without queuing, accepting it in `{python} DigitThresholds.fast_ms_str` or diverting it to review in `{python} DigitThresholds.slow_ms_str`, with each review costing `{python} DigitThresholds.review_cost_usd_str` and each wrong acceptance costing `{python} DigitThresholds.error_cost_usd_str`. It must keep accepted error at or below `{python} DigitThresholds.error_limit_pct_str` and review at or below `{python} DigitThresholds.review_limit_pct_str`, sustain `{python} DigitThresholds.min_images_per_s_str` or more, and decide within `{python} DigitThresholds.deadline_ms_str` for at least `{python} DigitThresholds.target_pct_str` of arrivals. Suppose that on held-out digits the `{python} DigitThresholds.low_tau_str` threshold sends `{python} DigitThresholds.low_review_pct_str` to review and errs on `{python} DigitThresholds.low_error_pct_str` of accepted digits, giving an expected cost of `{python} DigitThresholds.low_cost_usd_str` per arrival, a throughput of `{python} DigitThresholds.low_images_per_s_str`, and `{python} DigitThresholds.low_timely_pct_str` of decisions on time. At `{python} DigitThresholds.mid_tau_str`, review rises to `{python} DigitThresholds.mid_review_pct_str` and accepted error falls to `{python} DigitThresholds.mid_error_pct_str`, cutting the cost to `{python} DigitThresholds.mid_cost_usd_str` while the recognizer sustains `{python} DigitThresholds.mid_images_per_s_str` and meets the deadline for `{python} DigitThresholds.mid_timely_pct_str` of arrivals. At `{python} DigitThresholds.high_tau_str`, review reaches `{python} DigitThresholds.high_review_pct_str` and accepted error falls to `{python} DigitThresholds.high_error_pct_str`, but the lowest cost of `{python} DigitThresholds.high_cost_usd_str` comes with excess review, only `{python} DigitThresholds.high_images_per_s_str`, and just `{python} DigitThresholds.high_timely_pct_str` of decisions on time. Both lower thresholds meet all four limits, so the engineer chooses `{python} DigitThresholds.mid_tau_str` for its lower cost.
+
 ### The document-recognition challenge {#sec-neural-computation-mail-sorting-challenge-ef8c}
 
 In a physical postal sorter, that rejection rule operates against a hard mechanical clock. Envelopes move past optical scanners along belts at fixed speed, leaving only tens of milliseconds per item to capture the image, isolate the digits, evaluate the network, and either trip the physical diverter gates or divert the envelope to manual review. The uncontrolled handwriting arriving at the scanner is what makes it difficult to keep both the error fraction $\MisclassifiedFraction(\ResponseThreshold)$ and the review fraction $\ManualReviewFraction(\ResponseThreshold)$ small. In the real postal envelopes of @fig-usps-digit-examples, character segmentation and recognition must handle heavy cursive slant, uneven stroke widths, broken loops, and patterned envelope backgrounds across city names and five-digit ZIP codes.
@@ -5670,6 +5754,54 @@ On USPS-supplied digit images, the 1989 backpropagation system reached `{python}
 In @tbl-usps-numbers, the measured rate depended on the measurement boundary. The system exceeded `{python} UspsLenetSpecs.floor_hz_str` classifications per second after normalization but processed `{python} UspsLenetSpecs.low_hz_str` to `{python} UspsLenetSpecs.high_hz_str` per second including acquisition. When stages overlap, with one digit being scanned while an earlier one is classified, a rate counts how often a digit completes rather than how long any one digit takes, so the reciprocal of each rate is the interval between completions, not necessarily one digit's latency. The two rates alone cannot apportion the time among acquisition, segmentation, normalization, and classification. The researchers separately identified image normalization as the principal limit on throughput [@lecun1989]. Accelerating the classifier alone would have left that limit in place.
 
 Operational reliability across that pipeline depended just as strongly on an explicit rejection pathway. The researchers rejected a digit mainly when the gap between its two highest output activities was small. They chose these thresholds on the test set itself, rejecting `{python} UspsLenetSpecs.rejected_pct_str` of test digits to obtain `{python} UspsLenetSpecs.error_pct_str` error among the remaining digits [@lecun1989]. An independent estimate of performance at those thresholds would require fresh data. That is one point on the risk-coverage curve of @sec-neural-computation-output-interpretation-decision-making-33be, and the expected-cost rule there decides whether it is the right one. The `{python} UspsLenetSpecs.rejected_pct_str` becomes a review workload that the rule must account for.
+
+```{python}
+#| echo: false
+#| label: usps-sorting-clock
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ USPS SORTING CLOCK
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-neural-computation-performance-outcomes-operational-impact-f3ab.
+# │ Goal:    Test the reported digit results against hypothetical sorting limits.
+# │ Show:    Error, review load, and completion intervals for digits and codes.
+# │ How:     Invert the acquisition-inclusive rates and scale by digits per code.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.core.units import hertz, ms
+from mlsysim.fmt import check, fmt_percent, fmt_time, fmt_time_range, fmt_word
+
+class SortingClock:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    error = UspsLenetSpecs.usps_accepted_error
+    review = UspsLenetSpecs.usps_rejected
+    slow = UspsLenetSpecs.usps_acquisition_low_hz * hertz
+    fast = UspsLenetSpecs.usps_acquisition_high_hz * hertz
+    digits = 5  # scenario assumption: digits per code
+    budget = 50 * ms  # scenario assumption: time per envelope
+    error_limit = 0.01  # scenario assumption: error among accepted digits
+    review_limit = 0.15  # scenario assumption: share of digits sent to review
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    digit_min = (1 / fast).to(ms)
+    digit_max = (1 / slow).to(ms)
+    code_min = digits * digit_min
+    code_max = digits * digit_max
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(error == error_limit == 0.01, "Accepted error must equal the limit.")
+    check(review == 0.121 < review_limit == 0.15, "Digit review must fit.")
+    check(budget == 50 * ms < digit_min <= digit_max, "Even the fastest rate misses the clock.")
+    check(digits == 5 and code_min > budget, "A full code must miss the clock.")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    digits_word_str = fmt_word(digits)
+    budget_ms_str = fmt_time(budget, unit=ms, precision=0)
+    error_limit_pct_str = fmt_percent(error_limit, style="prose", precision=0)
+    review_limit_pct_str = fmt_percent(review_limit, style="prose", precision=0)
+    digit_ms_str = fmt_time_range(digit_min, digit_max, unit=ms, precision=(1, 0))
+    code_ms_str = fmt_time_range(code_min, code_max, unit=ms, precision=(1, 0))
+```
+
+Suppose a sorter allows `{python} SortingClock.budget_ms_str` per envelope, at most `{python} SortingClock.error_limit_pct_str` error among accepted digits, and review of at most `{python} SortingClock.review_limit_pct_str` of digits. The reported `{python} UspsLenetSpecs.error_pct_str` error meets the budget exactly, and the `{python} UspsLenetSpecs.rejected_pct_str` rejection rate fits the review capacity. At `{python} UspsLenetSpecs.acquisition_range_str` classifications per second including acquisition, the mean interval between completed digits is about `{python} SortingClock.digit_ms_str`. For a `{python} SortingClock.digits_word_str`-digit ZIP code, the sorter needs one classification per digit, so the interval between completed codes averages about `{python} SortingClock.code_ms_str` at sustained throughput. Even at the faster rate, the system cannot keep pace with the sorter.
 
 Before deployment, training-time cost constrained the exploration of model sizes. Training `{python} UspsLenetSpecs.lenet_1_params_count_str` parameters required 23 passes across roughly three days on a Sun-4/260 workstation. That measurement shows the cost of the reported configuration; it does not establish a universal maximum model size for the era. Larger candidates would require a new compute, memory, and training-time budget.
 

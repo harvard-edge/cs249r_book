@@ -3590,7 +3590,81 @@ Those quality and timing criteria also explain why a vendor's headline INT8 oper
 
 Once a candidate passes the quality and capacity checks, varying offered load tests how far its timing result transfers. A runtime can sustain a favorable latency with one request in flight yet miss the target when queues and shared memory fill. The relevant outcome is the supported load under the declared latency bound, measured with the same input mix and power policy, rather than an isolated peak throughput.
 
-The board comparison gives single-request latencies and a weight footprint. Sustained throughput and peak memory allocation remain unmeasured, and the energy comparison covers only active model execution on each component. Whether a battery-powered device lasts in the field depends on the energy it spends over its whole operating cycle, idle time included, and measuring that requires its own boundaries and windows.
+```{python}
+#| echo: false
+#| label: camera-trap-load-sweep-calc
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ CAMERA-TRAP SERVING REPORT
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-benchmarking-inference-performance-evaluation-6793.
+# │ Goal:    Find the highest tested load that meets the frame deadline.
+# │ Show:    Offered load, mean and p99 latency, and peak memory at each load.
+# │ How:     Time a repeating burst on the serial accelerator path and count
+# │          the most frame buffers in use at once.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.core.units import MB, ms, second
+from mlsysim.fmt import check, fmt_count, fmt_fps, fmt_memory, fmt_multiple, fmt_time
+
+class CameraTrapServingReport:
+    """Model a repeating burst of frames on the camera trap's accelerator path."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    service = EdgeAccelSpeedupCalc.accel_e2e
+    deadline = MobileNetLighthouseSetup.frame_budget
+    weights = MobileNetLighthouseSetup._mv2_int8_size
+    stream = MobileNetLighthouseSetup.frame_rate
+    middle = 40 / second  # scenario assumption: intermediate offered load
+    high = 60 / second  # scenario assumption: highest offered load
+    frames = 8  # scenario assumption: frames per burst
+    pace = 10  # scenario assumption: burst rate relative to offered load
+    workspace = 16 * MB  # scenario assumption: fixed runtime and activation storage
+    buffer = 4 * MB  # scenario assumption: storage per unfinished frame
+    limit = 64 * MB  # scenario assumption: process memory budget
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    report = []
+    for rate in (stream, middle, high):
+        gap = (1 / (pace * rate)).to(ms)
+        # The last frame is the slowest and accounts for more than one percent.
+        p99 = frames * service - (frames - 1) * gap
+        mean = (service + p99) / 2
+        completed = int(((frames - 1) * gap / service).to("").magnitude)
+        peak = weights + workspace + (frames - completed) * buffer
+        report.append((mean, p99, peak))
+    (mean_1, p99_1, peak_1), (mean_2, p99_2, peak_2), (mean_3, p99_3, peak_3) = report
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(1 / (pace * stream) < service < 1 / high, "Each burst must queue and drain before the next.")
+    check(stream < middle < high and frames == 8 and pace == 10, "Expected the stated burst and load order.")
+    check(service == 6 * ms and 33 * ms < deadline < 34 * ms, "Expected the camera trap timing assumptions.")
+    check(mean_1 < mean_2 < mean_3 < deadline, "All three means must meet the deadline.")
+    check(p99_1 < p99_2 < deadline < p99_3, "Only the first two loads must meet the p99 target.")
+    check(peak_1 < peak_2 < peak_3 < limit, "All peak allocations must fit.")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    frame_count_str = fmt_count(frames, label="frame")
+    pace_mult_str = fmt_multiple(pace, precision=0)
+    deadline_ms_str = fmt_time(deadline, unit=ms, precision=1)
+    limit_mb_str = fmt_memory(limit, unit=MB, precision=0)
+    workspace_mb_str = fmt_memory(workspace, unit=MB, precision=0)
+    buffer_mb_str = fmt_memory(buffer, unit=MB, precision=0)
+    stream_per_s_str = fmt_fps(stream)
+    middle_per_s_str = fmt_fps(middle)
+    high_per_s_str = fmt_fps(high)
+    mean_1_ms_str = fmt_time(mean_1, unit=ms, precision=1)
+    mean_2_ms_str = fmt_time(mean_2, unit=ms, precision=2)
+    mean_3_ms_str = fmt_time(mean_3, unit=ms, precision=1)
+    p99_1_ms_str = fmt_time(p99_1, unit=ms, precision=1)
+    p99_2_ms_str = fmt_time(p99_2, unit=ms, precision=1)
+    p99_3_ms_str = fmt_time(p99_3, unit=ms, precision=1)
+    peak_1_mb_str = fmt_memory(peak_1, unit=MB, precision=1)
+    peak_2_mb_str = fmt_memory(peak_2, unit=MB, precision=1)
+    peak_3_mb_str = fmt_memory(peak_3, unit=MB, precision=1)
+```
+
+Suppose an open-loop test of the camera trap's accelerator path sends bursts of `{python} CameraTrapServingReport.frame_count_str` at `{python} CameraTrapServingReport.pace_mult_str` the offered rate, then pauses to maintain that average. The board processes one frame at a time in `{python} EdgeAccelSpeedupCalc.accel_e2e_ms_str` and reserves `{python} CameraTrapServingReport.buffer_mb_str` per frame from arrival to completion, in addition to `{python} MobileNetLighthouseSetup.mobilenet_v2_int8_size_mb_str` of shared INT8 weights and `{python} CameraTrapServingReport.workspace_mb_str` of workspace. At the camera's `{python} CameraTrapServingReport.stream_per_s_str` rate, the model gives a mean latency of `{python} CameraTrapServingReport.mean_1_ms_str`, a p99 latency of `{python} CameraTrapServingReport.p99_1_ms_str`, and a peak allocation of `{python} CameraTrapServingReport.peak_1_mb_str`. At `{python} CameraTrapServingReport.middle_per_s_str`, these rise to `{python} CameraTrapServingReport.mean_2_ms_str`, `{python} CameraTrapServingReport.p99_2_ms_str`, and `{python} CameraTrapServingReport.peak_2_mb_str`, respectively. At `{python} CameraTrapServingReport.high_per_s_str`, the mean of `{python} CameraTrapServingReport.mean_3_ms_str` still clears the `{python} CameraTrapServingReport.deadline_ms_str` deadline and peak memory of `{python} CameraTrapServingReport.peak_3_mb_str` fits within `{python} CameraTrapServingReport.limit_mb_str`, but the last frame in each burst pushes p99 past the deadline to `{python} CameraTrapServingReport.p99_3_ms_str`. The highest tested load that meets both limits is `{python} CameraTrapServingReport.middle_per_s_str`.
+
+The board comparison and the load sweep both use modeled values. Sustained throughput and peak memory allocation on the physical board remain unmeasured, and the energy comparison covers only active model execution on each component. Whether a battery-powered device lasts in the field depends on the energy it spends over its whole operating cycle, idle time included, and measuring that requires its own boundaries and windows.
 
 ```{python}
 #| echo: false

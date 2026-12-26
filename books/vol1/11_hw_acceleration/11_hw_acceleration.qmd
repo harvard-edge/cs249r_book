@@ -6033,6 +6033,138 @@ Keeping the output dimensions fixed while doubling the reduction tile doubles bo
 
 Unlike that single-store inequality, actual storage tiers must be budgeted separately. A GPU kernel may stage operand tiles in shared memory while keeping output accumulators in thread registers; unused register capacity cannot make an oversized shared-memory allocation fit. Its shared-memory test counts the staged operand copies and any other shared state, while its register test counts accumulators, operand fragments, and temporary values across the participating threads. Passing both tests establishes capacity feasibility. It does not establish speed: alignment, bank conflicts (threads contending for the same bank of shared memory, which serializes their accesses), occupancy, synchronization, and measured traffic still determine whether the tile improves execution.
 
+```{python}
+#| echo: false
+#| label: tile-tradeoff-comparison-calc
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ TILE TRAFFIC AND WARP RESIDENCY
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-hardware-acceleration-tiling-challenges-tradeoffs-e9c9
+# │ Goal:    Choose the lower-traffic tile subject to a concurrency target.
+# │ Show:    Live storage, register use, resident blocks and warps, column
+# │          utilization, and modeled off-chip traffic for both candidates.
+# │ How:     Use the registry matrix dimensions and H100 limits, count whole
+# │          blocks per SM, and count operand reloads and output stores.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import Hardware, Scenarios
+from mlsysim.core.units import BYTES_FP16, BYTES_FP32, KiB, MB
+from mlsysim.engine.scenario_types import MatmulTileScenario
+from mlsysim.fmt import check, fmt_count, fmt_math, fmt_memory, fmt_percent, fmt_memory_capacity
+
+class TileTradeoffComparison:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    gpu = Hardware.Cloud.H100
+    shared = gpu.memory.shared_memory_per_sm
+    registers = gpu.memory.register_file_per_sm
+    threads = gpu.compute.warp_size
+    baseline = Scenarios.Matmul4096Fp16Tile128
+    columns = 2112  # scenario assumption: partial final column tile for the larger block
+    depth = 64  # scenario assumption: reduction depth for both candidates
+    extra = 32  # scenario assumption: fragment and temporary registers per thread
+    wide_warps = 8  # scenario assumption: warps per large block
+    narrow_warps = 4  # scenario assumption: warps per small block
+    minimum = 16  # scenario assumption: minimum resident warps per SM for the first wave
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    wide = MatmulTileScenario(
+        name="Large tile",
+        description="Double-buffered operands",
+        m=baseline.m,
+        n=columns,
+        k=baseline.k,
+        tile_m=baseline.tile_m,
+        tile_n=baseline.tile_n,
+        tile_k=depth,
+        operand_bytes=BYTES_FP16,
+        accumulator_bytes=BYTES_FP32,
+        double_buffered=True,
+    )
+    narrow = MatmulTileScenario(
+        name="Small tile",
+        description="Double-buffered operands",
+        m=baseline.m,
+        n=columns,
+        k=baseline.k,
+        tile_m=baseline.tile_m // 2,
+        tile_n=baseline.tile_n // 2,
+        tile_k=depth,
+        operand_bytes=BYTES_FP16,
+        accumulator_bytes=BYTES_FP32,
+        double_buffered=True,
+    )
+    wide_threads = wide_warps * threads
+    narrow_threads = narrow_warps * threads
+    wide_regs = wide.tile_m * wide.tile_n // wide_threads + extra
+    narrow_regs = narrow.tile_m * narrow.tile_n // narrow_threads + extra
+    wide_file = wide_threads * wide_regs * BYTES_FP32
+    narrow_file = narrow_threads * narrow_regs * BYTES_FP32
+    wide_blocks = min(
+        int((shared / wide.operand_tile_bytes).to("").magnitude),
+        int((registers / wide_file).to("").magnitude),
+        gpu.compute.max_threads_per_sm // wide_threads,
+    )
+    narrow_blocks = min(
+        int((shared / narrow.operand_tile_bytes).to("").magnitude),
+        int((registers / narrow_file).to("").magnitude),
+        gpu.compute.max_threads_per_sm // narrow_threads,
+    )
+    wide_resident = wide_blocks * wide_warps
+    narrow_resident = narrow_blocks * narrow_warps
+    wide_fill = columns / (wide.tiles_n * wide.tile_n)
+    narrow_fill = columns / (narrow.tiles_n * narrow.tile_n)
+    wide_traffic = wide.tiled_moves * BYTES_FP16
+    narrow_traffic = narrow.tiled_moves * BYTES_FP16
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(wide_regs <= gpu.compute.max_registers_per_thread and narrow_regs <= gpu.compute.max_registers_per_thread, "Per-thread register limit")
+    check(
+        wide_file == wide.accumulator_tile_bytes + wide_threads * extra * BYTES_FP32
+        and narrow_file == narrow.accumulator_tile_bytes + narrow_threads * extra * BYTES_FP32,
+        "Each accumulator must occupy one register",
+    )
+    check(
+        wide_blocks == int((registers / wide_file).to("").magnitude) == 2 < int((shared / wide.operand_tile_bytes).to("").magnitude)
+        and narrow_blocks == int((shared / narrow.operand_tile_bytes).to("").magnitude) == 7 < int((registers / narrow_file).to("").magnitude),
+        "Registers limit the large tile and shared memory limits the small one",
+    )
+    check(wide.output_tiles >= gpu.compute.sm_count * wide_blocks and narrow.output_tiles >= gpu.compute.sm_count * narrow_blocks, "Full first wave")
+    check(wide_resident == minimum == 16 and narrow_resident == 28, "Both meet the warp target")
+    check(abs(wide_fill - 0.9706) < 0.0001 and narrow_fill == 1, "Only the large tile has a fringe")
+    check(
+        wide_traffic < narrow_traffic and abs(wide_traffic.to(MB).magnitude - 1141.4) < 0.05 and abs(narrow_traffic.to(MB).magnitude - 2231.9) < 0.05,
+        "The large tile moves fewer bytes",
+    )
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    shape_math = fmt_math(rf"({wide.m}{{\times}}{wide.k}) \times ({wide.k}{{\times}}{columns})")
+    wide_math = fmt_math(rf"{wide.tile_m}{{\times}}{wide.tile_n}{{\times}}{depth}")
+    narrow_math = fmt_math(rf"{narrow.tile_m}{{\times}}{narrow.tile_n}{{\times}}{depth}")
+    minimum_warps_str = fmt_count(minimum, label="warp")
+    wide_warps_str = fmt_count(wide_warps, label="warp")
+    narrow_warps_str = fmt_count(narrow_warps, label="warp")
+    extra_count_str = fmt_count(extra, label="register")
+    shared_kib_str = fmt_memory_capacity(shared, unit=KiB, precision=0)
+    registers_kib_str = fmt_memory_capacity(registers, unit=KiB, precision=0)
+    wide_live_kib_str = fmt_memory_capacity(wide.live_bytes, unit=KiB, precision=0)
+    narrow_live_kib_str = fmt_memory_capacity(narrow.live_bytes, unit=KiB, precision=0)
+    wide_shared_kib_str = fmt_memory_capacity(wide.operand_tile_bytes, unit=KiB, precision=0)
+    narrow_shared_kib_str = fmt_memory_capacity(narrow.operand_tile_bytes, unit=KiB, precision=0)
+    wide_file_kib_str = fmt_memory_capacity(wide_file, unit=KiB, precision=0)
+    narrow_file_kib_str = fmt_memory_capacity(narrow_file, unit=KiB, precision=0)
+    wide_regs_count_str = fmt_count(wide_regs, label="register")
+    narrow_regs_count_str = fmt_count(narrow_regs, label="register")
+    wide_blocks_str = fmt_count(wide_blocks, label="block")
+    narrow_blocks_str = fmt_count(narrow_blocks, label="block")
+    wide_resident_warps_str = fmt_count(wide_resident, label="warp")
+    narrow_resident_warps_str = fmt_count(narrow_resident, label="warp")
+    wide_fill_pct_str = fmt_percent(wide_fill, precision=1, style="prose")
+    narrow_fill_pct_str = fmt_percent(narrow_fill, precision=0, style="prose")
+    wide_traffic_mb_str = fmt_memory(wide_traffic, unit=MB, precision=1)
+    narrow_traffic_mb_str = fmt_memory(narrow_traffic, unit=MB, precision=1)
+```
+
+Suppose a compiler must minimize off-chip traffic for an FP16 matrix product of shape `{python} TileTradeoffComparison.shape_math` while keeping at least `{python} TileTradeoffComparison.minimum_warps_str` resident per H100 SM in the first wave of blocks. Each block computes one output tile, divides its FP32 accumulators evenly among its threads, and reserves another `{python} TileTradeoffComparison.extra_count_str` per thread for fragments and temporaries. With double buffering, @eq-hw-tile-capacity gives `{python} TileTradeoffComparison.wide_live_kib_str` of live buffers for the `{python} TileTradeoffComparison.wide_math` tile and `{python} TileTradeoffComparison.narrow_live_kib_str` for the `{python} TileTradeoffComparison.narrow_math` tile, including `{python} TileTradeoffComparison.wide_shared_kib_str` and `{python} TileTradeoffComparison.narrow_shared_kib_str` of shared memory per block, respectively. The larger block uses `{python} TileTradeoffComparison.wide_warps_str` and `{python} TileTradeoffComparison.wide_regs_count_str` per thread, so its `{python} TileTradeoffComparison.wide_file_kib_str` register allocation limits the SM's `{python} TileTradeoffComparison.registers_kib_str` register file to `{python} TileTradeoffComparison.wide_blocks_str` or `{python} TileTradeoffComparison.wide_resident_warps_str`. The smaller block uses `{python} TileTradeoffComparison.narrow_warps_str` and `{python} TileTradeoffComparison.narrow_regs_count_str` per thread, so its `{python} TileTradeoffComparison.narrow_file_kib_str` register allocation leaves the SM's `{python} TileTradeoffComparison.shared_kib_str` of shared memory to set the limit at `{python} TileTradeoffComparison.narrow_blocks_str` or `{python} TileTradeoffComparison.narrow_resident_warps_str`. Both meet the target, so choose the larger tile despite its `{python} TileTradeoffComparison.wide_fill_pct_str` column utilization versus `{python} TileTradeoffComparison.narrow_fill_pct_str` for the smaller tile, because reloading each operand for every tile along the opposite output axis and writing each FP16 result once costs `{python} TileTradeoffComparison.wide_traffic_mb_str` versus `{python} TileTradeoffComparison.narrow_traffic_mb_str` if no cache serves those reloads.
+
 The tile choice also controls load balance. In architectures such as GPUs and TPUs, computations execute in parallel across thousands of processing units. If tiles are not evenly distributed, some units remain idle while others are overloaded.
 
 Hybrid tiling combines implicit blocking and explicit staging when neither alone captures the workload's reuse, for example relying on caches for an outer tier while staging convolution weights explicitly in a scratchpad. Register blocking, double buffering, and hierarchical tiling extend the same locality principle at smaller and larger memory tiers. AI compilers and runtime systems such as TensorFlow XLA, TVM, and MLIR automatically select these tiling strategies based on hardware constraints. @Tbl-tiling-strategies compares implicit, explicit, and hybrid tiling.
@@ -6693,6 +6825,95 @@ Under that approximation, doubling clock frequency can incur an eightfold penalt
 On a heterogeneous SoC, CPU clusters, GPU shader cores, and NPU engines occupy separate power and voltage domains. Increasing the voltage and frequency of the NPU to meet a tight latency deadline consumes electrical current and thermal headroom that would otherwise be available to the CPU or GPU. System power governors continuously adjust these operating points based on workload queues, temperature sensor readings, and frame deadline targets.
 
 When sustained computation exceeds the chassis dissipation rate, the platform initiates thermal throttling\index{Thermal throttling!intelligent migration}. Because specialized NPUs achieve higher energy efficiency (TOPS/W) for tensor math than general-purpose cores, offloading matrix workloads to a CPU or GPU during a thermal event often increases total energy dissipation and heats the device further. Instead, runtimes manage thermal limits by capping clock frequencies, reducing inference duty cycles (such as throttling a perception model from 30 frames per second to 15 frames per second), or dynamically switching to a smaller, pruned model checkpoint. Task migration is applied selectively to move non-tensor preprocessing away from localized silicon hot spots on the die.
+
+```{python}
+#| echo: false
+#| label: soc-detection-rate-calc
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ DETECTION RATE UNDER MEMORY AND POWER LIMITS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-hardware-acceleration-power-thermal-management-6c00
+# │ Goal:    Test the detection pipeline at two NPU clock settings.
+# │ Show:    Residual bandwidth, transfer and frame times, deadlines, and
+# │          total power at each setting.
+# │ How:     Use the phone registry estimates and standard frame rate, add
+# │          serial stage times, and apply cubic scaling to NPU dynamic power.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import Hardware
+from mlsysim.core.units import GB, MB, VIDEO_FPS_STANDARD, millisecond, second, watt
+from mlsysim.fmt import check, fmt_bandwidth, fmt_fps, fmt_memory, fmt_power, fmt_time
+from mlsysim.physics import calc_dynamic_power_ratio
+
+class SocDetectionRateCalc:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    phone = Hardware.Mobile.iPhone15Pro
+    bandwidth = phone.memory.bandwidth
+    ceiling = phone.tdp
+    target = VIDEO_FPS_STANDARD
+    priority = 21.2 * (GB / second)  # scenario assumption: camera and display traffic
+    payload = 240 * MB  # scenario assumption: detection traffic per frame
+    compute = 20 * millisecond  # scenario assumption: full-clock NPU arithmetic per frame
+    other_time = 3 * millisecond  # scenario assumption: remaining serial work per frame
+    dynamic = 2.4 * watt  # scenario assumption: full-clock NPU dynamic power
+    other_power = 3.5 * watt  # scenario assumption: all remaining power including leakage
+    fraction = 0.5  # scenario assumption: only lower clock setting
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    available = bandwidth - priority
+    transfer = (payload / available).to(millisecond)
+    slower = target * fraction
+    deadline = (1 / target).to(millisecond)
+    relaxed = (1 / slower).to(millisecond)
+    full_time = transfer + compute + other_time
+    slow_time = transfer + compute / fraction + other_time
+    full_power = dynamic + other_power
+    reduced = dynamic * calc_dynamic_power_ratio(fraction)
+    slow_power = reduced + other_power
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(target == 30 / second and slower == 15 / second and fraction == 0.5, "Half rate")
+    check(
+        abs(available - 30 * (GB / second)) < 0.001 * (GB / second) and abs(transfer - 8 * millisecond) < 0.001 * millisecond,
+        "Contended transfer takes 8 ms",
+    )
+    check(
+        abs(full_time - 31 * millisecond) < 0.001 * millisecond
+        and full_time < deadline
+        and abs(slow_time - 51 * millisecond) < 0.001 * millisecond
+        and slow_time < relaxed,
+        "Both frame times fit their deadlines",
+    )
+    check(
+        ceiling == 5 * watt
+        and abs(full_power - 5.9 * watt) < 0.001 * watt
+        and abs(slow_power - 3.8 * watt) < 0.001 * watt
+        and slow_power <= ceiling < full_power,
+        "Only the lower clock fits the power budget",
+    )
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    bandwidth_gb_per_s_str = fmt_bandwidth(bandwidth, unit=GB / second, precision=1)
+    priority_gb_per_s_str = fmt_bandwidth(priority, unit=GB / second, precision=1)
+    available_gb_per_s_str = fmt_bandwidth(available, unit=GB / second, precision=0)
+    payload_mb_str = fmt_memory(payload, unit=MB, precision=0)
+    transfer_ms_str = fmt_time(transfer, "millisecond", precision=0)
+    compute_ms_str = fmt_time(compute, "millisecond", precision=0)
+    other_ms_str = fmt_time(other_time, "millisecond", precision=0)
+    full_ms_str = fmt_time(full_time, "millisecond", precision=0)
+    slow_ms_str = fmt_time(slow_time, "millisecond", precision=0)
+    deadline_ms_str = fmt_time(deadline, "millisecond", precision=1)
+    relaxed_ms_str = fmt_time(relaxed, "millisecond", precision=1)
+    target_fps_str = fmt_fps(target, precision=0)
+    slower_fps_str = fmt_fps(slower, precision=0)
+    dynamic_w_str = fmt_power(dynamic, unit=watt, precision=1)
+    other_w_str = fmt_power(other_power, unit=watt, precision=1)
+    full_w_str = fmt_power(full_power, unit=watt, precision=1)
+    ceiling_w_str = fmt_power(ceiling, unit=watt, precision=0)
+    reduced_w_str = fmt_power(reduced, unit=watt, precision=1)
+    slow_w_str = fmt_power(slow_power, unit=watt, precision=1)
+```
+
+Suppose the detection pipeline runs on a phone with the iPhone 15 Pro's estimated LPDDR bandwidth of `{python} SocDetectionRateCalc.bandwidth_gb_per_s_str` and a sustained chassis budget of `{python} SocDetectionRateCalc.ceiling_w_str` available to the SoC. If the camera and display claim `{python} SocDetectionRateCalc.priority_gb_per_s_str`, the remaining `{python} SocDetectionRateCalc.available_gb_per_s_str` carries the NPU's assumed `{python} SocDetectionRateCalc.payload_mb_str` per frame in `{python} SocDetectionRateCalc.transfer_ms_str`. Suppose transfers and computation run in sequence, with `{python} SocDetectionRateCalc.compute_ms_str` for NPU arithmetic at full clock and `{python} SocDetectionRateCalc.other_ms_str` for CPU suppression and GPU overlay. The resulting `{python} SocDetectionRateCalc.full_ms_str` fits the `{python} SocDetectionRateCalc.deadline_ms_str` deadline at `{python} SocDetectionRateCalc.target_fps_str`, but an assumed `{python} SocDetectionRateCalc.dynamic_w_str` of NPU dynamic power plus `{python} SocDetectionRateCalc.other_w_str` for the rest of the SoC, including leakage, brings the total to `{python} SocDetectionRateCalc.full_w_str`. Suppose the only lower setting halves the NPU clock and voltage while transfer time, other work, and remaining power stay fixed. Doubling the arithmetic time gives `{python} SocDetectionRateCalc.slow_ms_str` against a `{python} SocDetectionRateCalc.relaxed_ms_str` deadline, and cubic scaling cuts NPU dynamic power to `{python} SocDetectionRateCalc.reduced_w_str`, so only the throttled rate of `{python} SocDetectionRateCalc.slower_fps_str` meets both limits at `{python} SocDetectionRateCalc.slow_w_str`.
 
 Battery state further shapes runtime scheduling. When battery charge drops below critical thresholds or the device enters a low-power mode, the system scheduler may accept lower inference quality or longer response times to extend battery life. It does so by selecting prevalidated lower-precision or sparse model variants, or by batching asynchronous inference requests to maximize the time cores spend in deep low-power sleep states.
 

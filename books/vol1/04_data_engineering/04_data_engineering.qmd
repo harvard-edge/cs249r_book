@@ -3815,6 +3815,51 @@ $$ {#eq-cohens-kappa}
 
 The numerator $\ObservedAnnotatorAgreement - \ChanceAnnotatorAgreement$ measures the agreement achieved beyond chance, and the denominator $1 - \ChanceAnnotatorAgreement$ normalizes by the maximum agreement possible beyond chance, so $\InterAnnotatorAgreement = 0$ indicates chance-level agreement and $\InterAnnotatorAgreement = 1$ indicates complete agreement. Fleiss' kappa\index{Fleiss' kappa!inter-annotator agreement} applies a similar chance correction to any number of annotators [@fleiss1971measuring]. Kappa summarizes agreement across a collection of rated examples rather than supplying a confidence score for an individual label, so routing items to expert review relies on per-example disagreement and failed gold-standard checks, in which an annotator misses examples whose correct label is already known. Agreement is also not correctness, because annotators can agree on the same systematic error. The Landis-Koch bands call kappa from 0.61 to 0.80 substantial agreement and from 0.81 to 1.00 almost perfect agreement [@landis1977measurement]. They describe aggregate agreement only, so independent gold-standard checks and expert audits assess correctness.
 
+```{python}
+#| echo: false
+#| label: label-batch-acceptance-calc
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ WAKE-WORD LABEL BATCH REVIEW
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-data-engineering-achieving-label-accuracy-consensus-7190
+# │ Goal:    Decide whether to hold a batch for review despite high agreement.
+# │ Show:    Agreement above chance, the maximum possible gain, and kappa.
+# │ How:     Compare the binary scenario's kappa with the team's minimum.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import Scenarios
+from mlsysim.fmt import check, fmt, fmt_percent, fmt_pp
+
+class LabelBatchAcceptance:
+    """Compare chance-corrected agreement with a team's review threshold."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    annotators = Scenarios.BinaryLabelChanceAgreement
+    minimum_kappa = 0.61  # scenario assumption: team requires substantial agreement
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    chance = annotators.chance_agreement
+    observed = annotators.observed_agreement
+    excess_pp = (observed - chance) * 100
+    possible_pp = (1 - chance) * 100
+    kappa = annotators.kappa
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(annotators.class_shares == [0.90, 0.10], "Both annotators use the same binary split.")
+    check(abs(chance - 0.82) < 1e-12 and observed == 0.85, "Pin chance and observed agreement.")
+    check(abs(excess_pp - 3) < 1e-9 and abs(possible_pp - 18) < 1e-9, "Pin both gaps above chance.")
+    check(round(kappa, 2) == 0.17 and minimum_kappa == 0.61, "Pin the score and the team's cutoff.")
+    check(0 < kappa < minimum_kappa, "Agreement exceeds chance but the batch requires review.")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    observed_pct_str = fmt_percent(observed, precision=0, style="prose")
+    excess_pp_str = fmt_pp(excess_pp, precision=0, style="prose")
+    possible_pp_str = fmt_pp(possible_pp, precision=0, style="prose")
+    kappa_str = fmt(kappa, precision=2)
+    minimum_kappa_str = fmt(minimum_kappa, precision=2)
+```
+
+Suppose a team requires substantial agreement before it accepts a batch of wake-word labels. Each of two annotators marks `{python} CohensKappaChance.majority_share_pct_str` of the clips as containing no wake word, so chance alone predicts `{python} CohensKappaChance.chance_agreement_pct_str` agreement. The annotators agree on `{python} LabelBatchAcceptance.observed_pct_str` of the clips, just `{python} LabelBatchAcceptance.excess_pp_str` above chance out of a possible `{python} LabelBatchAcceptance.possible_pp_str`. Dividing the observed gain by the maximum in @eq-cohens-kappa gives a kappa of about `{python} LabelBatchAcceptance.kappa_str`, below the team's minimum of `{python} LabelBatchAcceptance.minimum_kappa_str`. The team holds the batch for review and checks both annotators against gold-standard clips, including clips on which they agree.
+
 Consensus labeling trades cost against quality. Expert review costs more per example than crowdsourced labeling, but forcing agreement on ambiguous examples through majority voting of nonexperts can produce systematically biased labels. A tiered system uses disagreement over individual examples and failed gold-standard checks to identify cases for expert review. Reserving expert judgment for ambiguous cases keeps labeling economical across millions of examples while maintaining quality standards.
 
 Quality control also depends on human factors. Working effectively with annotators requires standardized annotation rubrics with canonical positive and negative examples, visual edge-case catalogs, automated feedback mechanisms benchmarking annotators against known gold-standard records, and calibration sessions where annotators resolve borderline cases. For complex or domain-specific tasks, the system can implement tiered access levels, routing challenging cases to annotators with demonstrated domain expertise. The labeling process itself produces signals worth monitoring: agreement rates, accuracy on gold-standard items, and time per annotation, where answers that come too fast suggest carelessness and answers that take too long suggest unclear guidelines. Tracked over time, the same signals reveal whether label quality is holding.
