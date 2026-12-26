@@ -11,10 +11,23 @@ How do records of past work become a better policy?
 :::
 
 <!-- # CHAPTER CONTRACT
+Question: >-
+  How do records of past work become a better policy?
 Answer:
-  Train the policy to repeat verified decisions under the conditions that justified them, then
-  test whether its own actions lead to better task outcomes within budget.
-Assumes:
+  - The policy can learn stable procedures in its weights, while the prompt supplies current
+    facts and rules and the runtime enforces them.
+  - Training teaches the intended decisions only when each example preserves the evidence that
+    justified them, keeps mistakes and observations out of imitation, and gives each target its
+    intended weight.
+  - A policy needs verified examples that cover the states its own actions can produce and the
+    changing tool interfaces it must follow.
+  - What an update teaches and what it costs depend on independent choices about whether to
+    imitate decisions or rank valid alternatives, whose behavior to imitate, and which weights
+    to train and store.
+  - Only trials in which the exact policy proposed for release acts on the results of its own
+    decisions can show whether it improves task outcomes within budget while retaining the
+    skills the deployment requires.
+Assumes: >-
   The reader can trace an agent's proposals and observations through a run, select responses for
   training, and compare agents against the same task acceptance criteria and budget.
 Argument: >-
@@ -92,12 +105,18 @@ While prompt engineering and runtime guardrails guide an off-the-shelf model, fi
 ## Recovery Records as Training Data {#sec-vol3-fine-tuning-introduction}
 
 <!-- # SECTION CONTRACT
-Job:
-  Explain how cross-entropy loss measures the policy’s predictions of selected tokens and how an
-  optimizer uses the loss gradients to update the weights. Show why a successful recovery can
-  teach the policy to repeat the mistake that made recovery necessary.
+Question: >-
+  How can training loss fall while the policy learns to repeat a mistake it corrected?
+Answer: >-
+  The optimizer lowers loss by making the selected responses more likely, so selecting both a
+  refused proposal and its correction teaches the policy to produce both.
+Supplies: [2]
+Builds: >-
+  Curation identifies which responses to imitate. The optimizer fits whatever targets and inputs
+  it receives, so engineers must decide what the weights should encode before they prepare the
+  examples.
 Teaches: none
-Reader can:
+Reader can: >-
   Explain how training loss can fall while the policy learns to reproduce a refused proposal.
 -->
 
@@ -118,12 +137,21 @@ A faithful loader still trains on recorded prefixes, and the deployed policy act
 ## Scope of Supervised Fine-Tuning {#sec-vol3-fine-tuning-scope}
 
 <!-- # SECTION CONTRACT
-Job:
-  Decide what belongs in the weights before choosing how to train and package an update.
+Question: >-
+  Which behavior should training move into the weights?
+Answer: >-
+  The weights can encode stable procedures while the prompt supplies current facts and rules and
+  the runtime enforces them, leaving engineers to choose the training objective, the source of
+  examples, and the weights to store independently.
+Supplies: [1, 4]
+Builds: >-
+  Loss cannot show what an update taught, so engineers must first specify what the weights
+  should encode. Since the prompt supplies current facts and rules, each decision the policy
+  learns depends on the input the model received.
 Teaches:
   - Three homes for behavior
   - Independent adaptation choices
-Reader can:
+Reader can: >-
   Decide whether a proposed change belongs in the weights, the current context, or the runtime.
 -->
 
@@ -197,12 +225,20 @@ Fine-tuning changes only the probabilities of what the policy proposes. A low pr
 ## Serializing Trajectories {#sec-vol3-fine-tuning-serialization}
 
 <!-- # SECTION CONTRACT
-Job:
-  Reconstruct the input that justified each selected response so training preserves the original
-  decision problem.
+Question: >-
+  What evidence should accompany each decision the policy is meant to learn?
+Answer: >-
+  Each decision needs the input the model actually received, apart from changes that reviewers
+  have checked, because restoring omitted history or adding later evidence changes the problem
+  the response answered.
+Supplies: [2]
+Builds: >-
+  Current facts and rules come from the prompt, which can change between calls. Recovering each
+  call’s input reveals which material the model could use and which responses the policy
+  produced.
 Teaches:
   - Delivered-prefix serialization
-Reader can:
+Reader can: >-
   Decide whether a single transcript preserves every selected response's input or each call
   needs its own example.
 -->
@@ -338,12 +374,20 @@ Turns before compaction share one append-only causal prefix, and turns after com
 ## Loss Masking {#sec-vol3-fine-tuning-loss-masking}
 
 <!-- # SECTION CONTRACT
-Job:
-  Separate the tokens the policy must predict from the evidence it needs to make those
-  predictions.
+Question: >-
+  Which tokens of the rebuilt example should count toward the training loss?
+Answer: >-
+  Only selected response tokens, including the original stop tokens for complete responses,
+  count directly toward the loss because refused proposals and tool results explain later
+  decisions without being behavior to imitate.
+Supplies: [2]
+Builds: >-
+  The reconstructed input preserves the evidence behind each response. The loss mask keeps that
+  evidence available and marks the tokens that count when examples of different lengths share a
+  batch.
 Teaches:
   - Loss masking
-Reader can:
+Reader can: >-
   Decide, for each part of a recorded run, whether it receives loss or stays as context only.
 -->
 
@@ -745,13 +789,21 @@ The tool result stays in the input, so later selected responses attend to it. Gr
 ## Batching Variable-Length Trajectories {#sec-vol3-fine-tuning-batching}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show how to share training buffers while preserving each example's context and intended weight
-  in the loss.
+Question: >-
+  What must stay fixed when examples of different lengths share a training buffer?
+Answer: >-
+  Each example must retain its own predictions and intended share of the loss, since shared
+  context can leak evidence and splitting a record can increase its weight when examples count
+  equally.
+Supplies: [2]
+Builds: >-
+  The selected tokens identify what each example teaches. Preserving their context and weight
+  keeps the demonstrated decision intact, leaving open whether the policy will encounter the
+  same situations when it acts.
 Teaches:
   - Loss normalization
   - Packed-example isolation
-Reader can:
+Reader can: >-
   Check that a batched example keeps its own predictions and the share of the loss the declared
   averaging rule gives it.
 -->
@@ -983,12 +1035,20 @@ Example. Each record gets equal weight, so more records mean more weight. Token 
 ## Exposure Bias {#sec-vol3-fine-tuning-exposure-bias}
 
 <!-- # SECTION CONTRACT
-Job:
-  Bound the cost of imitation errors to decide when collecting corrections on states the policy
-  reaches is worthwhile.
+Question: >-
+  Which states do even faithful examples miss when the policy acts on its own outputs?
+Answer: >-
+  Even faithful examples omit the states the policy reaches through its own mistakes, and since
+  a single mistake can spoil the remaining work, verified corrections in those states are most
+  valuable on long tasks where recovery is cheap.
+Supplies: [3]
+Builds: >-
+  Faithful examples still cover only recorded situations. The policy's actions can create
+  unfamiliar states, and changes to the tool rules it receives can also leave it facing an
+  unfamiliar decision.
 Teaches:
   - Exposure bias
-Reader can:
+Reader can: >-
   Choose the applicable bound on excess task cost from where disagreement was measured and how
   costly recovery can be.
 -->
@@ -1192,12 +1252,20 @@ The correct order is: (2) Run the current policy, (4) Propose corrective labels,
 ## Schema Robustness {#sec-vol3-fine-tuning-schemas}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show how to vary tool interfaces coherently so training rewards attention to the current
-  schema.
+Question: >-
+  What teaches the policy to follow the supplied tool rules instead of remembered ones?
+Answer: >-
+  Varying tool definitions, calls, and observations together teaches the policy to read the
+  supplied rules, and a fixed task with a changed interface shows whether it relies on
+  remembered names.
+Supplies: [3]
+Builds: >-
+  The policy needs examples of unfamiliar situations, including changes to the rules supplied in
+  context. Following those rules can still leave several successful actions open at different
+  costs or risks.
 Teaches:
   - Schema augmentation
-Reader can:
+Reader can: >-
   Design a test that distinguishes reliance on memorized argument names from use of the supplied
   schema.
 -->
@@ -1272,12 +1340,20 @@ Renaming changes the interface while the task stays fixed, so a policy relying o
 ## Trajectory Preference Optimization {#sec-vol3-fine-tuning-dpo}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show how to favor a less costly or risky continuation when several choices succeed from the
-  same starting context.
+Question: >-
+  How can training favor the cheaper or safer choice when several choices succeed?
+Answer: >-
+  When successful alternatives start from the same information, training on their comparison
+  shifts the odds toward the preferred alternative relative to the starting policy without
+  treating the other as a failure.
+Supplies: [4]
+Builds: >-
+  Valid calls can lead to equally acceptable outcomes at different costs. Ranking those paths
+  expresses a preference, but even the preferred path may depend on an expensive model or
+  lengthy instructions.
 Teaches:
   - Preference training
-Reader can:
+Reader can: >-
   Decide whether successful continuations from one context should be imitated or ranked against
   each other by cost or risk.
 -->
@@ -1465,13 +1541,21 @@ A comparison can favor the cheaper success without calling the other one a failu
 ## Policy Distillation {#sec-vol3-fine-tuning-distillation}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show how to transfer verified behavior from a costly configuration and judge whether the
-  savings justify training.
+Question: >-
+  When does training a cheaper configuration to imitate a costly one pay for itself?
+Answer: >-
+  Distillation pays for itself when the cheaper configuration preserves the evidence behind each
+  verified decision, still meets the acceptance criteria, and yields savings after prefix reuse
+  and extra recovery turns that exceed the cost of training and evaluation.
+Supplies: [4]
+Builds: >-
+  A preferred behavior may be expensive to produce repeatedly. A teacher can supply verified
+  decisions for a cheaper policy, leaving open which weights must change and what storing them
+  will cost.
 Teaches:
   - Context distillation
   - Trajectory distillation
-Reader can:
+Reader can: >-
   Estimate whether a shorter prompt will repay training costs after accounting for cached
   prefixes and extra recovery turns.
 -->
@@ -1681,13 +1765,20 @@ Soft-target matching trains on the teacher's probability for every possible toke
 ## Parameter-Efficient Fine-Tuning {#sec-vol3-fine-tuning-peft}
 
 <!-- # SECTION CONTRACT
-Job:
-  Account for the weights, gradients, and optimizer state each trainable parameter requires, and
-  compare the memory and deployment costs of updating all weights or attaching an adapter to a
-  frozen base.
+Question: >-
+  What does training a small adapter instead of updating every weight save?
+Answer: >-
+  An adapter eliminates the base model’s gradients and optimizer state and lets roles share its
+  weights, but those weights still occupy memory and each adapter depends on the exact base it
+  was trained against.
+Supplies: [4]
+Builds: >-
+  Engineers can choose which weights to train independently of where the demonstrations come
+  from. A shared base can reduce storage, but the resulting policy depends on the exact
+  combination of weights that will serve the task.
 Teaches:
   - Adapter state and modularity
-Reader can:
+Reader can: >-
   Calculate how much parameter memory an adapter saves once the frozen base and all trainable
   state are counted.
 -->
@@ -1904,12 +1995,20 @@ An adapter is only weights that shape what a role proposes, so it cannot grant o
 ## Evaluating a Fine-Tuned Agent {#sec-vol3-fine-tuning-benchmarking}
 
 <!-- # SECTION CONTRACT
-Job:
-  Establish what evidence warrants releasing a policy under the conditions in which it will
-  serve.
+Question: >-
+  What evidence justifies releasing the updated policy?
+Answer: >-
+  Release requires the exact candidate to meet declared requirements for acceptance, valid
+  calls, changed interfaces, cost, and retained skills in closed-loop trials against the
+  incumbent on the same held-out tasks under matched budgets and serving conditions.
+Supplies: [5]
+Builds: >-
+  The candidate’s weights and serving configuration identify what must be tested. Its own
+  actions determine the evidence it sees, so release depends on task outcomes tied to that
+  configuration and the behavior training was meant to improve.
 Teaches:
   - Closed-loop release criterion
-Reader can:
+Reader can: >-
   Decide whether the evidence for a candidate supports release or shows only that its loss is
   lower.
 -->
@@ -1992,11 +2091,19 @@ Held-out loss scores predictions on recorded prefixes. In deployment the policy 
 ## Case Study: Training the Repair Policy {#sec-vol3-fine-tuning-synthesis}
 
 <!-- # SECTION CONTRACT
-Job:
-  Tie the intended behavior to a reproducible training run and the evidence required to release
-  its policy.
+Question: >-
+  How can engineers trace a learned behavior to its training run and the evidence for release?
+Answer: >-
+  A training manifest links each selected decision and its evidence to a reproducible update and
+  to trials that must test the exact candidate on both the intended recovery and situations the
+  record omitted.
+Supplies: [2, 5]
+Builds: >-
+  Release evidence belongs to a specific candidate and a specific learning goal. Tracing the
+  record through training exposes which corrections have demonstrations and which still need
+  labels before the policy can learn from them.
 Teaches: none
-Reader can:
+Reader can: >-
   Audit a training manifest for gaps between the decisions selected for imitation and the
   behavior tested before release.
 -->

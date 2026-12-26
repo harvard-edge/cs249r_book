@@ -11,14 +11,29 @@ How does a server keep an agent's context in memory?
 :::
 
 <!-- # CHAPTER CONTRACT
+Question: >-
+  How does a server keep an agent's context in memory?
 Answer:
-  A server stores attention state in fixed blocks, shares identical prefixes, and gives up a
-  waiting agent's memory when the capacity gained is worth the delay on return.
-Assumes:
+  - The model's design and storage precision determine how much attention state each retained
+    token adds, so sequence length limits how many unshared sequences fit in the memory left
+    after the server loads the weights.
+  - The server wastes memory if it reserves space for the longest sequence or grows a contiguous
+    buffer, so it stores attention state in fixed blocks, allocates them only as a sequence
+    grows, and lets branches share each block until one writes to it.
+  - Across calls, the server reuses the longest prefix for which the inputs and settings match,
+    the blocks remain in memory, and the caller has permission to use them, then processes the
+    rest in chunks so other streams keep producing tokens.
+  - During a tool wait, the server keeps, moves, or drops a request's private state by weighing
+    the memory other requests could use against the delay of reloading or rebuilding that state
+    on return.
+  - The number of requests that fit in memory and the time each holds its space, including
+    waits, limit the turn rate, and the server has admitted too many requests if it repeatedly
+    evicts and restores blocks while completing less work.
+Assumes: >-
   The reader can trace an agent turn from prompt assembly through token generation and tool
   execution, distinguish prefill from decoding, and identify which prompt tokens change between
   calls.
-Argument:
+Argument: >-
   The context the harness selects for a call determines how much attention state the server must
   hold. That state can occupy memory even while the agent waits for a tool, so start with that
   cost and who controls it. Size the state each token adds, because the count that fits without
@@ -96,11 +111,17 @@ An agent spends much of its life waiting. While a test suite runs or a remote se
 ## Attention State as a Serving Resource {#sec-vol3-kvcache-introduction}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show why a waiting agent still costs memory and separate what the caller controls from what
-  the server controls.
+Question: >-
+  Why does an agent still occupy memory while a tool runs?
+Answer: >-
+  The caller chooses the context, but the server decides whether the attention state for that
+  context stays in memory during the wait and occupies space another request could use.
+Supplies: [4]
+Builds: >-
+  The caller already selects what each call carries. The server decides whether the attention
+  state computed from it stays in memory through a wait, so the size of that state matters next.
 Teaches: none
-Reader can:
+Reader can: >-
   Tell whether a given memory lever belongs to the agent's harness or to the serving engine.
 -->
 
@@ -247,11 +268,20 @@ The chapter follows the r18 request's attention state through its life in the se
 ## The Footprint of Retained Attention State {#sec-vol3-kvcache-geometry}
 
 <!-- # SECTION CONTRACT
-Job:
-  Derive the memory each retained token costs and the ceiling it sets on sequences held at once.
+Question: >-
+  How much memory does one agent's retained state take?
+Answer: >-
+  The model's attention design and storage precision determine how much memory each token needs,
+  so the longer the unshared sequences, the fewer fit in the space left after the weights and
+  runtime buffers.
+Supplies: [1]
+Builds: >-
+  State kept during a tool wait occupies space other requests could use. The memory each token
+  needs sets an upper limit on how many sequences fit, which the server can reach only if it can
+  allocate space without knowing their final lengths.
 Teaches:
   - KV footprint and resident fit
-Reader can:
+Reader can: >-
   Calculate how many unshared sequences of a given length fit in the memory left after the
   weights and the runtime reserve.
 -->
@@ -531,12 +561,19 @@ Payload depends on layers, KV heads, head dimension, and element size, not param
 ## Memory Fragmentation {#sec-vol3-kvcache-fragmentation}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show why simple allocation for sequences of unknown length strands memory that the sizing said
-  was available.
+Question: >-
+  Why do simple allocation schemes leave room for fewer sequences than the estimate predicts?
+Answer: >-
+  Reserving room for the longest possible sequence locks slots that stay empty, and growing one
+  unbroken buffer leaves free memory scattered in gaps too small for a request.
+Supplies: [2]
+Builds: >-
+  The ideal count assumes every byte holds stored state. Reserving ahead or requiring adjacent
+  space breaks that assumption when lengths are unknown, which calls for units of storage that
+  any sequence can use.
 Teaches:
   - Internal and external fragmentation
-Reader can:
+Reader can: >-
   Diagnose whether an allocation failure stems from unused space inside reservations, scattered
   free space, or an outright shortage.
 -->
@@ -647,13 +684,21 @@ Each request locks space for the longest possible sequence, and a short one neve
 ## Paged KV Allocation {#sec-vol3-kvcache-pagedattention}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show how block allocation lets sequences grow without relocation and lets branches share state
-  until their writes diverge.
+Question: >-
+  How can sequences grow without wasting reserved space or moving existing state?
+Answer: >-
+  Fixed blocks let sequences grow wherever space is free, confine unused slots to the final
+  block, and let branches share their prefix until a private write requires a separate copy of
+  the shared tail.
+Supplies: [2]
+Builds: >-
+  Reserved slots and scattered gaps strand memory when lengths are unknown. Blocks that many
+  sequences can reference can also outlive the request that filled them, which makes reuse
+  across calls possible.
 Teaches:
   - Paged KV allocation
   - Copy-on-write block sharing
-Reader can:
+Reader can: >-
   Count the physical blocks a set of forked branches occupies after each has written its own
   tokens.
 -->
@@ -947,13 +992,21 @@ B needs a private copy of the tail so its new token cannot collide with A's, whi
 ## Prefix Caching Across Turns {#sec-vol3-kvcache-radix-tree}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show what makes cached state reusable across calls and why a match says nothing about whether
-  its evidence is current.
+Question: >-
+  How much of a retained prefix can the server reuse on another call?
+Answer: >-
+  The server can reuse the longest prefix with matching inputs from the first token, matching
+  settings, and resident blocks the caller has permission to use, but a match does not show that
+  the content still applies.
+Supplies: [3]
+Builds: >-
+  Branches can share known common state, while independent calls need a match from the start of
+  the prompt. The caller still checks whether the evidence applies, and the server must process
+  whatever the match leaves uncovered.
 Teaches:
   - Radix prefix cache
   - Reusable is not applicable
-Reader can:
+Reader can: >-
   Calculate the share of prompt tokens served from cache after removing tokens that are evicted,
   not permitted, or lost to block rounding.
 -->
@@ -1215,12 +1268,19 @@ The average counts every request equally, but long misses bring far more tokens 
 ## Chunked Prefill Scheduling {#sec-vol3-kvcache-chunked-prefill}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show how to schedule uncached prompt work without making active streams wait for the entire
-  prompt.
+Question: >-
+  How does the server process the uncached prompt tokens without stalling ongoing generation?
+Answer: >-
+  Processing the uncached prompt in chunks alongside ongoing generation shortens the gaps
+  between output tokens at the cost of a later first token for the new request.
+Supplies: [3]
+Builds: >-
+  Even after a cache hit, the server must process new input while other streams generate tokens.
+  Each chunk adds to the request's attention state, which stays in memory when generation stops
+  and the tool starts.
 Teaches:
   - Chunked prefill
-Reader can:
+Reader can: >-
   Choose a per-iteration token budget that keeps the gap between output tokens within its
   target.
 -->
@@ -1376,14 +1436,22 @@ Each active decode takes one position, so less budget remains for the prefill ch
 ## Cache Policies During Tool Waits {#sec-vol3-kvcache-swapping}
 
 <!-- # SECTION CONTRACT
-Job:
-  Decide whether paused state stays, moves, or is rebuilt by pricing memory freed against delay
-  on return.
+Question: >-
+  When should the server keep, move, or rebuild attention state during a tool wait?
+Answer: >-
+  The server keeps the state when memory is spare or the wait is short, moves it when others
+  need the room and a reload meets the deadline, and drops it when return is unlikely or the
+  state cannot be moved.
+Supplies: [4]
+Builds: >-
+  The server can free only private blocks during a pause because other requests still use shared
+  blocks. How many requests fit in memory and how long each holds its blocks limit the turn
+  rate.
 Teaches:
   - Paused-state policy
   - Return-time uncertainty and transfer contention
   - Lossy KV approximation
-Reader can:
+Reader can: >-
   Choose whether to keep, move, or rebuild paused state for a given wait, memory demand, and
   resume deadline.
 -->
@@ -1654,14 +1722,22 @@ A constraint can stay dormant for many turns and then decide whether the final e
 ## Capacity Planning for Agent Workloads {#sec-vol3-kvcache-capacity-planning}
 
 <!-- # SECTION CONTRACT
-Job:
-  Turn memory fit and time held into a sustainable turn rate, then show how to spot an
-  overcommitted pool.
+Question: >-
+  How do memory use and waiting time limit the turn rate under load?
+Answer: >-
+  Memory caps the turn rate at the number of requests that fit with room for growth divided by
+  the average time each holds its slot, including waits, and repeated eviction and restoration
+  as completed work falls signal overcommitment.
+Supplies: [5]
+Builds: >-
+  Sharing changes how many blocks requests occupy, and releasing idle state changes how long
+  they hold them. The resulting rate is a ceiling, and clustered returns can exhaust memory even
+  when average demand fits.
 Teaches:
   - Little's law
   - Residency tax
   - KV pool accounting and cache churn
-Reader can:
+Reader can: >-
   Estimate the turn rate a pool of slots sustains when each slot stays held through a tool wait.
 -->
 

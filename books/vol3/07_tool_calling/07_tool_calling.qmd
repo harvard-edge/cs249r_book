@@ -11,14 +11,25 @@ How does a proposed tool call become an action?
 :::
 
 <!-- # CHAPTER CONTRACT
+Question: >-
+  How does a proposed tool call become an action?
 Answer:
-  The runtime checks the proposal against the tool's rules and the task's grants, dispatches it
-  for enforcement at the endpoint, and reports what the evidence supports.
-Assumes:
+  - The runtime checks every proposed call against the admitted tool's interface, the task's
+    current grants, and resource limits before dispatch.
+  - The endpoint enforces its own access rules and checks the target's current state in the same
+    step as the change.
+  - The runtime records the effect of an unanswered call as unknown and retries only when the
+    task permits a retry and the operation's behavior, the endpoint's guarantees, or the
+    evidence establishes that repeating the call is safe.
+  - The runtime supervises dispatched work until it ends and returns a bounded observation,
+    matched to its call, that separates confirmed results from what is unknown or omitted.
+  - The tools the model sees and the kind of interface each offers determine which limits the
+    system can enforce and what each accepted task costs.
+Assumes: >-
   The reader can trace an agent turn, interpret a structured tool proposal, distinguish
   side-effect classes, and identify the version of a resource that an earlier observation
   describes.
-Argument:
+Argument: >-
   A proposal, its effect, and the evidence about either can come apart, so first trace the
   checks every call must pass. Specifying one tool then separates host checks from endpoint
   checks, which must come before discovery because a listed tool brings an interface and no
@@ -92,11 +103,18 @@ A tool call is the first point at which a model's output can change something ou
 ## The Tool Boundary {#sec-vol3-tool-calling-boundary}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show why a well-formed proposal leaves both permission to act and the outcome of an attempt
-  open.
+Question: >-
+  What does a well-formed tool call leave unsettled?
+Answer: >-
+  The call names an operation and its arguments but leaves open whether the task permits the
+  operation and what effect an attempt had.
+Supplies: [1, 3]
+Builds: >-
+  A complete model reply proposes an action, and an earlier read identifies the version
+  observed. The runtime must judge separately whether the task permits the action and what
+  effect the evidence confirms.
 Teaches: none
-Reader can:
+Reader can: >-
   Identify which outcomes remain possible when an authorized call times out without a reply.
 -->
 
@@ -121,13 +139,19 @@ The runtime's tool boundary is the path between a proposed call and the environm
 ## Tool Subsystem Architecture {#sec-vol3-tool-calling-unix-analogy}
 
 <!-- # SECTION CONTRACT
-Job:
-  Trace the checks that govern every route from a proposal to its result, including calls that
-  arrive together.
+Question: >-
+  What must the runtime check on every route from proposal to result?
+Answer: >-
+  The runtime validates and authorizes each call, checks for interference before running calls
+  together, tracks each attempt, and returns a bounded observation matched to its call.
+Supplies: [1, 4]
+Builds: >-
+  A proposal leaves permission and outcome open. Every route to a resource or its results needs
+  enforceable checks, and some depend on state only the endpoint can see.
 Teaches:
   - Complete mediation
   - Batched call noninterference
-Reader can:
+Reader can: >-
   Find the route by which a call or its result could reach a resource without passing the
   runtime's checks.
 -->
@@ -240,12 +264,19 @@ Protection requires every access to pass through the enforced checks. The shell 
 ## Tool Interface Schemas {#sec-vol3-tool-calling-schemas}
 
 <!-- # SECTION CONTRACT
-Job:
-  Separate what the host can check before dispatch from what the endpoint must verify as it
-  acts.
+Question: >-
+  Which checks can the host make before dispatch, and which must accompany the action?
+Answer: >-
+  The host checks the arguments, task grants, and resource limits before dispatch, while the
+  endpoint enforces its own access rules and checks the target’s current state as it applies the
+  change.
+Supplies: [1, 2]
+Builds: >-
+  Every call needs checks that hold when the action takes effect. The host needs a precise
+  account of what the tool accepts, what the endpoint guarantees, and what each result means.
 Teaches:
   - Action-time preconditions
-Reader can:
+Reader can: >-
   Find the gap between checking a target and changing it through which another writer could
   invalidate the check.
 -->
@@ -373,13 +404,21 @@ When the endpoint checks the version and writes atomically, no other writer can 
 ## Interoperable Tool Discovery {#sec-vol3-tool-calling-mcp}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show how to admit tools from independent services without letting their descriptions or
-  credentials expand the task's authority.
+Question: >-
+  How can the host accept a tool from an outside service without widening the task's authority?
+Answer: >-
+  The host binds each admitted tool definition to its server and local policy, then checks each
+  proposed use against the task's current grants even when the host's credentials allow broader
+  access.
+Supplies: [1]
+Builds: >-
+  The host's checks assume that it holds the tool's specification and knows which endpoint
+  provides its guarantees. A server's listing describes an operation, while the task's grants
+  decide whether the host may attempt it.
 Teaches:
   - Discovery is not authority
   - Confused deputy
-Reader can:
+Reader can: >-
   Decide how to admit a listed tool so that a second server offering the same name cannot
   receive its calls.
 -->
@@ -507,14 +546,23 @@ The runtime becomes a confused deputy when it lends its broad authority to an at
 ## Retrying Uncertain Actions {#sec-vol3-tool-calling-idempotency}
 
 <!-- # SECTION CONTRACT
-Job:
-  Decide when the runtime may repeat an action whose effect remains uncertain.
+Question: >-
+  When may the runtime repeat an authorized action that received no reply?
+Answer: >-
+  The runtime may retry only if the task's policy permits a retry and the runtime can show that
+  repetition is harmless, that the endpoint suppresses duplicates, or that the earlier attempt
+  had no effect and can no longer take effect.
+Supplies: [3]
+Builds: >-
+  The task can permit an attempt whose effect remains unknown. The runtime must distinguish a
+  retry from a request for a new effect and report any unresolved outcome before the next
+  decision.
 Teaches:
   - Settlement before retry
   - Operation identity
   - Reconciliation probe
   - Repeat-behavior classes
-Reader can:
+Reader can: >-
   Choose whether to retry, seek further evidence, or escalate an unanswered call given its
   repeat behavior, endpoint guarantees, and side-effect class.
 -->
@@ -781,12 +829,20 @@ The probe shows only the present state. The original request may still be delaye
 ## Tool Output Truncation {#sec-vol3-tool-calling-streaming}
 
 <!-- # SECTION CONTRACT
-Job:
-  Bound the resources spent collecting output and the space it occupies in context while keeping
-  omissions visible.
+Question: >-
+  What must the runtime preserve when the full result exceeds its budgets?
+Answer: >-
+  The runtime sets separate limits on how much output it collects and how much it sends the
+  model, preserving the execution status and reporting what it omitted and whether that material
+  remains available.
+Supplies: [4]
+Builds: >-
+  The next decision depends on knowing what happened and what remains uncertain. A shortened
+  observation must show what is missing, and the text it retains must still reflect what the
+  tool displayed.
 Teaches:
   - Bounded observation
-Reader can:
+Reader can: >-
   Judge whether a shortened result lets the model tell a missing error from no error.
 -->
 
@@ -1005,11 +1061,20 @@ Without the notice, the agent could mistake a missing error for no error. Knowin
 ## Terminal Output Normalization {#sec-vol3-tool-calling-observation-parsing}
 
 <!-- # SECTION CONTRACT
-Job:
-  Establish what cleaned terminal text and a process exit status can each prove.
+Question: >-
+  What do the cleaned terminal output and the process exit status each establish?
+Answer: >-
+  Normalized text shows what the terminal displayed and the process status shows how the process
+  ended, but neither shows which checks ran on which version, so the result states that
+  separately.
+Supplies: [4]
+Builds: >-
+  An excerpt can omit evidence or misrepresent a display that changed while the tool ran. A
+  reliable observation distinguishes what the terminal displayed, whether the process ended, and
+  which checks ran on which version, even when the process is still running.
 Teaches:
   - Observation normalization and process status
-Reader can:
+Reader can: >-
   Diagnose how a run can exit cleanly while a required check never ran.
 -->
 
@@ -1097,13 +1162,21 @@ False. A carriage return moves the cursor back so new text overwrites old text. 
 ## Asynchronous Tool Dispatch {#sec-vol3-tool-calling-async}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show how the runtime stays responsible for work that continues while the model waits or moves
-  on.
+Question: >-
+  Who is responsible for a job that continues after the model's turn ends?
+Answer: >-
+  The runtime enforces limits and tracks the job while the model waits or moves on, reporting
+  the last confirmed state and any uncertainty about completion, cancellation, or lasting
+  effects.
+Supplies: [4]
+Builds: >-
+  Process status and evidence of completed work answer different questions. The runtime detects
+  changes in a job without calling the model, so it calls the model only when a result can
+  change the next decision.
 Teaches:
   - Acknowledgment is not completion
   - Job supervision and cancellation
-Reader can:
+Reader can: >-
   Choose the status to report for a background job when the last word from its executor does not
   settle its current state.
 -->
@@ -1330,12 +1403,20 @@ The runtime should report its last evidence and admit that the present state is 
 ## Designing the Active Toolkit {#sec-vol3-tool-calling-toolkit-design}
 
 <!-- # SECTION CONTRACT
-Job:
-  Compare how the choice of visible tools and the work assigned to each affect the cost of
-  completing tasks.
+Question: >-
+  Which tools should the model see, and how much work should each one do?
+Answer: >-
+  Fewer visible tools save input tokens and more work per call saves turns, but omitted tools,
+  rejected attempts, or changes beyond the task's bounds can cost more, so engineers compare
+  cost per accepted task and report each toolkit's reach.
+Supplies: [5]
+Builds: >-
+  Each tool's description and results take up input tokens, and coordinating its use takes model
+  calls. The tool's interface determines how much work the model must coordinate and which
+  limits the implementation can enforce.
 Teaches:
   - Toolkit staging
-Reader can:
+Reader can: >-
   Choose between two toolkits for a workload by cost per accepted task, with each design's reach
   stated.
 -->
@@ -1628,12 +1709,20 @@ Separate tools cost a model call each and make the model track the handle, curso
 ## Computer Use Through Graphical Interfaces {#sec-vol3-tool-calling-visual-actuation}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show which duties of a structured call survive and which guarantee is lost when the runtime
-  acts through a display.
+Question: >-
+  What can the runtime still enforce when a click replaces a structured call?
+Answer: >-
+  The runtime must recheck the target and permission before clicking and seek evidence
+  afterward, but it cannot guarantee that the target stays unchanged between the check and the
+  click.
+Supplies: [5]
+Builds: >-
+  The interface determines which limits the implementation can enforce. A changing display
+  leaves a gap between checking and acting, so the runtime must withhold unsafe clicks and treat
+  unconfirmed effects as unresolved.
 Teaches:
   - Computer-use tool calls
-Reader can:
+Reader can: >-
   Decide whether to dispatch a proposed screen action when the display may have changed since
   the capture it was based on.
 -->

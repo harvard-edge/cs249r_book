@@ -11,14 +11,27 @@ When is more thinking before an action worth its cost?
 :::
 
 <!-- # CHAPTER CONTRACT
+Question: >-
+  When is more thinking before an action worth its cost?
 Answer:
-  More thinking is worth its cost only when it raises acceptance enough to pay for itself within
-  the deadline. Otherwise the agent should stop at its hard limits, or abstain when nothing
-  passes.
-Assumes:
+  - Longer reasoning, more candidates, and executed checks yield different kinds of evidence at
+    different costs in time, memory, and money, but only an executed check adds a fact the model
+    did not have.
+  - A larger pool raises the acceptance rate only when it holds a valid candidate, the selector
+    returns that candidate, and passing the check provides strong evidence that the candidate
+    meets the task requirements.
+  - When a check refutes a premise, the runtime saves work by regenerating only what depended on
+    that premise and keeping what the evidence still supports.
+  - The runtime must charge all work, including discarded and pending work, against hard limits,
+    stop when a candidate is acceptable or the expected gain is too small, and abstain or
+    escalate when no candidate meets the acceptance criteria.
+  - Extra work is worth its cost when it lowers the full cost per independently accepted task or
+    when it lets the service reach the required acceptance rate within the deadline and the
+    error tolerance.
+Assumes: >-
   The reader can estimate the cost and latency of a model call, distinguish completion from
   correctness, judge what a check establishes, and calculate cost per accepted task.
-Argument:
+Argument: >-
   A finished response can still rest on an untested guess, so the runtime must first see what
   extra work could settle it. The ways to spend that work come next, because they cost different
   time, memory, and money, and only an executed check adds a new fact. Sampling produces a pool,
@@ -92,10 +105,19 @@ An agent that deliberates before acting pays latency and money for a better chan
 ## Limits of a Single Response {#sec-vol3-test-time-compute-insufficient-response}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show why a plausible response can leave the runtime without enough evidence to act.
+Question: >-
+  Why can a complete, plausible response still leave the runtime unable to act?
+Answer: >-
+  If a response rests on an untested guess, generating more tokens lets the model reconsider
+  only the evidence in the prompt, whereas running a test adds an observation that can rule out
+  the guess.
+Supplies: [1]
+Builds: >-
+  A completed call yields only a candidate, not evidence that the candidate is correct. The
+  runtime can ask the model to reconsider existing evidence or run a check to observe new
+  behavior.
 Teaches: none
-Reader can:
+Reader can: >-
   Tell when only running a test, not more model output, can decide between two explanations.
 -->
 
@@ -143,12 +165,21 @@ Running the test records what the threads really do, which is a new fact. A long
 ## Three Axes of Test-Time Compute {#sec-vol3-test-time-compute-computation-allocation}
 
 <!-- # SECTION CONTRACT
-Job:
-  Compare what the runtime can learn from each use of its budget and what each costs.
+Question: >-
+  What can the runtime learn from each kind of extra work, and what does each cost?
+Answer: >-
+  The model needs time to reason through the prompt in more detail, parallel sampling can save
+  time at the cost of more memory and repeated input charges, and revisions wait for checks that
+  supply new evidence.
+Supplies: [1]
+Builds: >-
+  Generating more tokens lets the model reconsider the evidence in the prompt, but only an
+  executed check adds a new fact. Sampling in parallel leaves a pool of candidates, and the
+  runtime must then choose among them.
 Teaches:
   - Allocation axes
   - Budgeted deliberation
-Reader can:
+Reader can: >-
   Predict how the same output allowance turns into different latency, memory, and bill when
   spent on reasoning, candidates, or checked revisions.
 -->
@@ -486,14 +517,21 @@ Extra deliberation brings out abilities a model already has, so it gains little 
 ## Selecting from a Candidate Pool {#sec-vol3-test-time-compute-candidate-diversity}
 
 <!-- # SECTION CONTRACT
-Job:
-  Separate the chance that a pool holds a passing candidate from the chance that the selector
-  returns it.
+Question: >-
+  Once sampling produces a pool, what decides whether the runtime returns a good candidate?
+Answer: >-
+  The pool must contain a passing candidate, and the selector must return that candidate, a
+  choice that neither voting nor ranking can guarantee and that only a check can justify.
+Supplies: [2]
+Builds: >-
+  Sampling offers alternatives at a cost. The chance that the pool contains a passing candidate
+  can exceed the chance that the selector returns one. Neither probability tells the runtime
+  what a pass proves.
 Teaches:
   - Candidate diversity and deduplication
   - Ranking is not acceptance
   - Coverage is not selection
-Reader can:
+Reader can: >-
   Diagnose whether a failure to return a passing candidate lies with the pool or with the
   selector.
 -->
@@ -925,14 +963,22 @@ Each patch must earn its own pass, so when none does, the runtime abstains. Lear
 ## Verifying Candidates {#sec-vol3-test-time-compute-verification}
 
 <!-- # SECTION CONTRACT
-Job:
-  Bound how far a pass can be trusted when valid candidates are rare and search exploits the
-  check.
+Question: >-
+  How much can the runtime trust a passing candidate?
+Answer: >-
+  A pass supports only the property checked, and its value as evidence of task success depends
+  on how common valid candidates are, how often the check errs, and whether the selector favors
+  candidates that exploit gaps in the check.
+Supplies: [2]
+Builds: >-
+  Finding a passing candidate leaves its validity uncertain. A check can also expose a faulty
+  premise before the candidate is complete, giving the runtime a reason to abandon or revise the
+  work that depends on it.
 Teaches:
   - Step-level evidence
   - Verifier precision
   - Selection pressure
-Reader can:
+Reader can: >-
   Judge how far to trust a pass given how rare valid candidates are, how often the check errs,
   and how the winner was picked.
 -->
@@ -1292,11 +1338,19 @@ Each score mixes true quality with random error. Taking the maximum favors candi
 ## Revising Candidate Plans {#sec-vol3-test-time-compute-planning-revision}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show how to tell which parts of a plan still stand after a check refutes a premise.
+Question: >-
+  When a check fails instead, how much of a candidate's plan must the runtime redo?
+Answer: >-
+  The runtime must revisit the premise and any work that loses its support, can retain work
+  whose evidence still applies, and should stop if the task itself depends on the refuted
+  premise.
+Supplies: [3]
+Builds: >-
+  A failed check can identify a mistaken assumption. Keeping supported work can save effort, but
+  each revision still competes with other candidate paths for the same budget.
 Teaches:
   - Revisable candidate plans
-Reader can:
+Reader can: >-
   Decide which parts of a plan to regenerate after an observation refutes one of its premises.
 -->
 
@@ -1452,15 +1506,23 @@ The pass is a true record about the exact patch that was tested. The edit create
 ## Bounded Search {#sec-vol3-test-time-compute-bounded-search}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show how a search picks branches to extend, tracks what it spends, and stops within hard
-  limits.
+Question: >-
+  How does a search across many candidates and revisions stay within its limits?
+Answer: >-
+  The runtime drops weak branches early, charges every admitted, pending, and discarded piece of
+  work against hard limits, and admits another round only when no candidate qualifies and the
+  expected gain warrants the cost.
+Supplies: [4]
+Builds: >-
+  Candidate paths and revisions compete for resources, and early checks can save work or discard
+  a promising path. Accounting for those costs and enforcing stopping rules makes competing
+  policies comparable under common limits.
 Teaches:
   - Search structures and branch selection
   - Search tree pruning
   - Search accounting
   - Stopping precedence
-Reader can:
+Reader can: >-
   Decide whether a search may admit one more round, checking hard limits first, then an
   acceptable candidate, then expected gain against cost.
 -->
@@ -1853,12 +1915,20 @@ The correct order is: (3) Check hard ceilings, (4) Check for an acceptable candi
 ## Evaluating Deliberation Policies {#sec-vol3-test-time-compute-strategy-design}
 
 <!-- # SECTION CONTRACT
-Job:
-  Decide which deliberation policy to run by weighing acceptance, cost, and deadline, with each
-  kind of failure counted separately.
+Question: >-
+  Among bounded policies, which one should a service run under one budget and deadline?
+Answer: >-
+  Among policies that meet the deadline, the budget, the acceptance target, and the error
+  tolerance, an engineer should choose the one with the lowest cost per independently accepted
+  task, including the cost of failures and abstentions.
+Supplies: [5]
+Builds: >-
+  A bounded search accounts for every attempt and distinguishes stopping from acceptance.
+  Independent grading under common limits reveals whether extra work lowers cost per accepted
+  task or makes the required level of service attainable.
 Teaches:
   - Deliberation operating point
-Reader can:
+Reader can: >-
   Choose a policy that meets the required acceptance rate, deadline, and error tolerance at the
   lowest cost per accepted task.
 -->

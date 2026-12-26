@@ -11,13 +11,27 @@ What should an agent carry from one turn to the next?
 :::
 
 <!-- # CHAPTER CONTRACT
+Question: >-
+  What should an agent carry from one turn to the next?
 Answer:
-  Carry only the constraints, evidence, and open questions the next decision needs, each marked
-  with what it supports and what still needs checking.
-Assumes:
+  - The runtime should carry only the constraints, evidence, and open questions the next
+    decision needs, and no more of them than tests show the model can use reliably.
+  - The runtime should arrange each request so that later calls reuse its unchanged material,
+    and whenever the runtime moves or shortens an observation, it should preserve the
+    observation's source, the conditions under which it was made, and the limits of what it
+    supports.
+  - The runtime should replace the history with a shorter account of progress only after
+    checking against its own records that the account keeps the links between events, separates
+    findings from hypotheses, and names the checks still open.
+  - When an input changes, observations that depended on it remain evidence about the past, and
+    conclusions that rely on them need fresh support before they can describe the present.
+  - Among policies that meet the required quality under the same limits, an engineer should
+    choose the one with the lowest cost per accepted task, counting all the work each policy
+    causes.
+Assumes: >-
   The reader can budget tokens for a model call, recognize when a task meets its acceptance
   criteria, and trace how new observations change a candidate plan.
-Argument:
+Argument: >-
   The model keeps nothing between calls, so the runtime must build every request. It first
   chooses what the next decision needs and splits the input space, then tests how much of that
   space the model can use, because fitting is not the same as being usable. With a working
@@ -91,11 +105,17 @@ An agent's context window is a finite and expensive resource, not an unbounded r
 ## Carrying a Repair Across Turns {#sec-vol3-context-engineering-overview}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show that the model keeps nothing between calls, so the runtime must choose what each request
-  carries.
+Question: >-
+  Why would an agent return to an explanation that a test has already ruled out?
+Answer: >-
+  The model retains nothing between calls, so when the runtime omits the test result from the
+  next request, the model lacks the evidence that ruled out the explanation.
+Supplies: [1]
+Builds: >-
+  A check can refute a premise of a plan. Because the model keeps nothing between calls, the
+  runtime must choose what each request carries, including that result.
 Teaches: none
-Reader can:
+Reader can: >-
   Diagnose why an agent revisits a rejected explanation when the runtime omits the evidence that
   ruled it out.
 -->
@@ -121,12 +141,20 @@ The chapter follows the repair agent through its next decision, and each section
 ## The Working-Set Decision {#sec-vol3-context-engineering-decision}
 
 <!-- # SECTION CONTRACT
-Job:
-  Decide what the next step needs and how to split the input allowance before observations crowd
-  out task state.
+Question: >-
+  What belongs in the next request, and how much room can each kind of material take?
+Answer: >-
+  The runtime selects what the next decision needs regardless of when each item was produced and
+  divides the space left after reserving room for the reply among instructions, tool
+  definitions, task state, and observations.
+Supplies: [1]
+Builds: >-
+  The runtime must choose what each request carries. The next decision determines which items
+  matter, and the input allowance limits how much the runtime can include. Whether the model can
+  use everything that fits remains open.
 Teaches:
   - Working-set partition
-Reader can:
+Reader can: >-
   Determine how much observation text can enter the next request while preserving required task
   state and room for generation.
 -->
@@ -345,11 +373,19 @@ All parts of the request share a fixed input limit. As observations grow each tu
 ## Usable Working Context {#sec-vol3-context-engineering-physics}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show why a request that fits can still hold more than the model can use reliably.
+Question: >-
+  How much of the context that fits can the model use reliably?
+Answer: >-
+  Only tests of actual decisions can establish which combinations of content, length, and
+  placement meet the quality target for the chosen model and workload, because even relevant
+  evidence can be hard to find or connect.
+Supplies: [1]
+Builds: >-
+  The input allowance sets a ceiling. Tests of decision quality establish a working budget and
+  show why the placement of evidence matters.
 Teaches:
   - Usable working context
-Reader can:
+Reader can: >-
   Choose a working budget from tests of actual decisions under the intended model configuration
   and prompt layout.
 -->
@@ -669,13 +705,21 @@ True. All weights share one normalizer, and every added key contributes a positi
 ## Staging the Next Invocation {#sec-vol3-context-engineering-staging}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show how to arrange selected material for reuse while keeping each observation's source and
-  limits clear.
+Question: >-
+  How should the runtime arrange the selected material within the request?
+Answer: >-
+  The runtime puts material that changes least often at the start of the request so later calls
+  can reuse it, and each observation's source, version, and conditions determine what it can
+  support regardless of its position.
+Supplies: [2]
+Builds: >-
+  The working budget limits how much the request holds, and placement affects which items the
+  model uses. Ordering items by how often they change saves repeated work. When the runtime
+  shortens an observation, its labels still show what it can support.
 Teaches:
   - Change-rate ordering
   - Scope rule
-Reader can:
+Reader can: >-
   Lay out a request that keeps the longest reusable prefix and keeps each observation tied to
   the conditions it was gathered under.
 -->
@@ -893,13 +937,21 @@ Host code runs outside the model's reading of the prompt, so it can refuse the c
 ## Context Compaction {#sec-vol3-context-engineering-compaction}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show how to make room for new observations without losing evidence later decisions need or
-  paying to compact every turn.
+Question: >-
+  How can the runtime make room for new evidence without losing what later decisions need?
+Answer: >-
+  When the runtime shortens observations, it must keep binding constraints, run conditions, and
+  the order of events behind each result, mark omissions or keep omitted material accessible,
+  and work in batches so stable material stays reusable between passes.
+Supplies: [2]
+Builds: >-
+  Each observation keeps its limits wherever it appears, and the runtime can reuse stable
+  material. Compaction preserves both, but a shortened observation covers only one result. The
+  runtime needs a separate account of the whole task.
 Teaches:
   - Context compaction
   - Hysteretic compaction scheduling
-Reader can:
+Reader can: >-
   Identify which run conditions and links between events a shortened observation must keep for
   later decisions to stay sound.
 -->
@@ -1142,11 +1194,20 @@ A wide gap lets observations build up in the leaf before the next costly rewrite
 ## Structured Progress Records {#sec-vol3-context-engineering-summarization}
 
 <!-- # SECTION CONTRACT
-Job:
-  Decide what the runtime must check before a model-written record replaces the task history.
+Question: >-
+  When can a record the model wrote replace the task history?
+Answer: >-
+  The runtime can accept the record only if its own task requirements and execution logs confirm
+  each claim for the versions it concerns and show that the record lists all remaining
+  obligations.
+Supplies: [3]
+Builds: >-
+  Shortened observations retain the evidence behind individual results. A checked account of
+  progress connects those results to the current candidate, separates findings from hypotheses,
+  and identifies what remains open.
 Teaches:
   - Audited progress records
-Reader can:
+Reader can: >-
   Decide whether a proposed record can replace history by checking its claims and omissions
   against what the runtime itself recorded.
 -->
@@ -1293,12 +1354,20 @@ The model could drop a rule from both its record and its checklist, and the two 
 ## Context Invalidation {#sec-vol3-context-engineering-context-rot}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show how a change to the workspace withdraws what earlier observations can claim about the
-  present without erasing them.
+Question: >-
+  After a workspace change, which conclusions in the checked record need fresh evidence?
+Answer: >-
+  Observations that depended on changed inputs now describe only the earlier state, so the
+  runtime must reassess conclusions that rely on them before those conclusions can support a
+  decision about the current workspace.
+Supplies: [4]
+Builds: >-
+  A checked record ties claims to the versions that supported them. A later change can withdraw
+  that support while leaving unrelated findings intact, raising the question of whether the
+  agent respects the distinction.
 Teaches:
   - Context invalidation
-Reader can:
+Reader can: >-
   Trace a change through recorded dependencies to identify which conclusions need fresh evidence
   before the next decision.
 -->
@@ -1527,11 +1596,20 @@ The correct order is: (3) Write the patched file, (4) Mark observations bound to
 ## Evaluating Context Policies {#sec-vol3-context-engineering-evaluation}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show how to judge whether a complete policy lowers the cost of accepted work.
+Question: >-
+  How can an engineer show that a complete context policy lowers the cost of accepted work?
+Answer: >-
+  Repeated trials under common limits show whether the agent uses retained evidence correctly
+  and whether the policy lowers cost per accepted task once every read, rewrite, retry, and
+  failed run counts.
+Supplies: [5]
+Builds: >-
+  A checked record can still mislead a model that relies on stale evidence. Comparing what the
+  record preserves, what the agent does, and what the whole run costs distinguishes useful
+  savings from costly omissions.
 Teaches:
   - Context policy evaluation
-Reader can:
+Reader can: >-
   Compare two policies fairly by charging each for all the work it causes and counting every
   assigned trial, including the failed ones.
 -->
