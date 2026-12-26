@@ -62,7 +62,7 @@
   \mlsysnotemeta{1 min}{Core}%
   Why should training a model cost so much more than running it? Lecture 7 closed with that question, after following one training step through the framework. A real training run repeats that step millions of times, so today we work out what the whole run costs.
 
-  Two costs will matter. The first is time, because a run does so much arithmetic that even a fast chip needs weeks. The second is memory, because a step that does not fit on the chip never runs at all. We will work out both for one model, GPT-2 XL, on one accelerator, the NVIDIA H100. Then we will ask where real runs lose time. Making an oversized step fit is the subject of Part 2, the next lecture.
+  Two costs will matter. The first is time, because a run does so much arithmetic that even a fast chip needs weeks. The second is memory, because a step that does not fit on the chip never runs at all. We will work out both for one language model, GPT-2 XL, on one accelerator, the NVIDIA H100. Then we will ask where real runs lose time. Making an oversized step fit is the subject of Part 2, the next lecture.
 }
 \mlsystitle{Model Training, Part~1}{Training costs orders of magnitude more than inference, and memory usually decides what fits before arithmetic does.}{cover_training_blueprint.png}
 
@@ -71,7 +71,7 @@
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  We begin with a run that went wrong. When training fails partway, every chip in the cluster has to repeat the lost work. A failure therefore shows what a run costs, and what has to be saved along the way.
+  We begin with a run that went wrong. When training fails partway, every chip working on the run has to repeat the lost work. A failure therefore shows what a run costs, and what has to be saved along the way.
 }
 \mlsysdivider{What does a training run cost?}{Model Training, \S8.1}
 \section{The Run}
@@ -89,9 +89,9 @@
   \mlsyscredit{Photo: Norman P. Jouppi et al. (CC BY 4.0), Wikimedia Commons. Story: Model Training, War Story 8.1 (Chowdhery et al. 2022). Curve illustrative.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    PaLM is the 540-billion-parameter language model that we met in Lecture 6b. Google trained it on 6,144 of the TPU v4 chips shown on the left. About 20 times during that run, the training loss suddenly jumped, as the red line in the sketch does. The team already used gradient clipping, which scales down any gradient that grows too large, but the jumps came anyway. Smaller models had never shown them.
+    PaLM is the 540-billion-parameter language model that we met in Lecture 6b. Google trained it on 6,144 TPU v4 chips, its own accelerators, shown on the left. About 20 times during that run, the training loss suddenly jumped, as the red line in the sketch does. The team already used gradient clipping, which scales down any gradient that grows too large, but the jumps came anyway. Smaller models had never shown them.
 
-    A jump like this can corrupt the weights, and any further training would build on the damage. The engineers therefore went back to a checkpoint, a saved copy of the run, from about 100 steps before the jump. They restarted there and skipped the 200 to 500 batches of data around the trouble spot (Chowdhery et al., 2022).
+    A jump like this can corrupt the weights, and any further training would build on the damage. The engineers therefore went back to a checkpoint, a saved copy of the run, from about 100 steps before the jump. They restarted there and skipped the 200 to 500 batches of data that the run had read just before and during the jump (Chowdhery et al., 2022).
 
     Two questions follow, and we will return to them at the end of the lecture. What did each of those rewinds cost? What did the checkpoint have to contain for the run to continue?
 
@@ -106,7 +106,7 @@
   \mlsyscredit{OPT-175B logbook, ``Training Perplexity of our 11.xx runs'' (Zhang et al., Meta AI, Nov.\ 2021), github.com/facebookresearch/metaseq, projects/OPT/chronicles; MIT. Cropped.}
   \note{%
     \mlsysnotemeta{1.5 min}{Optional}%
-    The PaLM team described its loss spikes only in words, so we turn to a run where we can see them. In late 2021 Meta trained OPT-175B, a language model with 175 billion parameters, on 992 A100 GPUs, and published the team's logbook (Zhang et al.). The chart plots perplexity, which is the exponential of the loss, so the two rise and fall together. Each color is one restart.
+    The PaLM team described its loss spikes only in words, so we turn to a run where we can see them. In late 2021 Meta trained OPT-175B, a language model with 175 billion parameters, on 992 A100 GPUs, the NVIDIA generation before the H100, and published the team's logbook (Zhang et al.). The chart plots perplexity, which is the exponential of the loss, so the two rise and fall together. Each color is one restart.
 
     Find the purple line just before step 4,000. It shoots straight up, and a green line continues from there after a restart. Now look for places where two colors cover the same steps, as several do near step 5,000. Those steps were computed more than once. The spike catches the eye, but the overlap is what the team paid for. Over two months it restarted the run by hand at least 35 times.
   }
@@ -121,11 +121,11 @@
   \mlsyscredit{Model Training, \S8.2 (GPT-2: Radford et al. 2019). The ratio is computed here.}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
-    Repeating a hundred steps matters only if training is expensive, so we need a sense of how expensive it is. A useful comparison is the work that the finished model does. GPT-2 XL spends about 3 billion FLOPs to generate one token, and its training run took about $1.5 \times 10^{21}$ FLOPs. Before reading on, estimate how many tokens the finished model would have to generate to match the arithmetic of its own training.
+    Repeating a hundred steps matters only if training is expensive, so we need a sense of how expensive it is. A useful comparison is the work that the finished model does. GPT-2 XL spends about 3 billion FLOPs, or floating-point operations, to generate one token, and its training run took about $1.5 \times 10^{21}$ FLOPs. We will derive both numbers shortly. Before reading on, estimate how many tokens the finished model would have to generate to match the arithmetic of its own training.
 
     \notecue{Check}{The answer is C, 500 billion tokens. Dividing $1.5 \times 10^{21}$ by $3 \times 10^{9}$ gives $5 \times 10^{11}$. Options A and B come from picturing training as a few passes over a modest amount of text. In fact the run works through an entire corpus, and every token needs a backward pass as well as a forward pass. Option D miscounts the powers of ten.}
 
-    \notecue{Watch for}{This compares a whole run with a single token. A popular model can generate more than 500 billion tokens over its lifetime, so serving can cost as much as training in the end (Lecture 13).}
+    \notecue{Watch for}{This compares a whole run with a single token. A popular model can generate more than 500 billion tokens over its lifetime, so serving, which is running the finished model for its users, can cost as much as training in the end (Lecture 13).}
   }
 \end{frame}
 
@@ -139,7 +139,7 @@
     \mlsysnotemeta{1 min}{Core}%
     Arithmetic is only half of what makes training expensive. The other half is memory, and we met its cause in Lecture 7. Without looking back, write one sentence that answers two questions. What does reverse-mode automatic differentiation keep from the forward pass, and why does it keep it?
 
-    \notecue{Check}{It keeps the tensors that the backward pass will need to read, such as the input to each layer. To find the gradient of a layer's weights, the backward rule multiplies the incoming error by the input that the layer saw on the way forward. If that input were discarded, it would have to be recomputed. An answer that names only the loss or the weights misses this.
+    \notecue{Check}{It keeps the tensors that the backward pass will need to read, such as the input to each layer. To find the gradient of a layer's weights, the backward rule multiplies the error passed back from the next layer by the input that the layer saw on the way forward. If that input were discarded, it would have to be recomputed. An answer that names only the loss or the weights misses this.
 
     Inference has no backward pass, so it can discard each layer's values once the next layer has used them. Training has to hold them until the backward pass comes back for them. We will soon count how much memory that takes.}
   }
@@ -168,9 +168,9 @@
     \mlsysnotemeta{1.5 min}{Core}%
     We can now state today's question. Why does training cost so much, and what decides whether a training step fits on the chip? The four goals follow the order of the lecture. We work out time and money first and memory second. Then we see what changes when we adjust a model that is already trained. Last, we find where a running job loses time.
 
-    One example carries us through. The model is GPT-2 XL, with 1.5 billion parameters in 48 layers, and each step trains on 32 sequences of 1,024 tokens. The chip is an H100, which has 80 GB of memory and a peak of 989 TFLOP/s in 16-bit arithmetic. Keep those last two numbers in mind, because we will measure almost every estimate against one of them.
+    One example carries us through. The model is GPT-2 XL, with 1.5 billion parameters in 48 layers, and each step trains on 32 sequences of 1,024 tokens. The chip is an H100, which has 80 GB of memory and a peak of 989 TFLOP/s, or 989 trillion FLOPs per second, when it computes with 16-bit numbers. We will measure almost every estimate against one of those two numbers. The photo shows the card version, and our numbers are for the server module.
 
-    The strip at the bottom is the iron law from Lecture 1. All its factors are lit because the time of a run depends on how much data we use, how much arithmetic each token needs, and how fast the chip works.
+    The strip at the bottom is the iron law from Lecture 1: samples per task, FLOPs per sample, and seconds per FLOP. All three are lit because the time of a run depends on how much data we use, how much arithmetic each token needs, and how fast the chip works.
   }
 \end{frame}
 
@@ -191,13 +191,13 @@
   \mlsyscredit{Model Training, Lighthouse 8.1.}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
-    We start with a single token in a dense transformer. In inference the token passes forward through the model, and each weight takes part in one multiplication and one addition. That is 2 FLOPs per weight, so a model with $P$ parameters spends $2P$ FLOPs on each token.
+    We start with a single token in a dense transformer, in which every weight is used for every token. In inference the token passes forward through the model, and each weight takes part in one multiplication and one addition. That is 2 FLOPs per weight, so a model with $P$ parameters spends $2P$ FLOPs on each token.
 
     Training does the same forward pass and then goes backward. As we saw in Lecture 5, the backward pass needs two matrix products where the forward pass needed one. The first carries the error back to the previous layer. The second works out how this layer's own weights should change. Each costs $2P$, so the backward pass costs $4P$ and the total is $6P$.
 
     A factor of three may seem small beside the gap we estimated earlier. Most of that gap comes from the number of tokens. A run over $D$ tokens does about $6PD$ FLOPs, and $D$ is enormous.
 
-    \notecue{Watch for}{The $6P$ rule omits attention score and weighted-sum products. A detailed GPT-2 XL count at 1,024 tokens is about 9 percent higher.}
+    \notecue{Watch for}{The $6P$ rule counts only products that involve a weight. Attention also multiplies activations by other activations, and the rule omits those. A detailed GPT-2 XL count at 1,024 tokens is about 9 percent higher.}
   }
 \end{frame}
 
@@ -241,11 +241,11 @@
   \mlsyscredit{Model Training, Lighthouse 8.1, Napkin Math 8.1, and \S8.6.6. Step count derived. Config: huggingface.co/openai-community/gpt2-xl, config.json (rev.\ 15ea56d).}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
-    Now we put GPT-2 XL into the law, one step at a time. A step processes 32 sequences of 1,024 tokens, or 32,768 tokens in all. At $6P$ FLOPs per token, that comes to 295 TFLOP. We assume that the H100 delivers half of its peak rate, so the step takes about 0.60 s. The line at the bottom comes from the model's published configuration file, which lists the layer count, the width, and the sequence length.
+    Now we put GPT-2 XL into the law, one step at a time. A step processes 32 sequences of 1,024 tokens, or 32,768 tokens in all. At $6P$ FLOPs per token, that comes to 295 TFLOP. We assume that the H100 delivers half of its peak rate, so the step takes about 0.60 s. The line at the bottom comes from the model's published configuration file. It confirms the 48 layers and the 1,024-token sequences, and it gives the width of 1,600 that we will need when we count memory.
 
     Notice where utilization sits in that calculation. It is in the denominator, so a chip that reached only 25 percent would take twice as long, about 1.2 s per step.
 
-    A step of 0.60 s sounds harmless. To see how many of them we need, divide the work of the whole run by the work of one step. The answer is about 5.1 million steps, and that is what makes the run long.
+    A step of 0.60 s sounds harmless. The whole run, however, reads about 170 billion tokens, and at $6P$ each that is the $1.5 \times 10^{21}$ FLOPs on the slide. Dividing by the work of one step gives about 5.1 million steps, and that is what makes the run long.
   }
 \end{frame}
 
@@ -266,9 +266,9 @@
   \mlsyscredit{Model Training, \S8.2 and Napkin Math 8.6 (50\% utilization assumed). Photo: Visitor7 (CC BY-SA 3.0), Wikimedia Commons.}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
-    At 0.60 s each, 5.1 million steps take about 35 days. The slide reaches the same answer directly, by dividing the work of the whole run by the delivered speed. One more multiplication turns the time into energy. The chip draws 700 W, so 35 days uses about 590 kWh, and that counts the chip alone. Another multiplication turns it into money. At \$4 per hour, the run costs about \$3,370.
+    At 0.60 s each, 5.1 million steps take about 35 days. The slide reaches the same answer directly, by dividing the work of the whole run by the delivered speed. One more multiplication turns the time into energy. At its rated maximum the chip draws 700 W, so 35 days uses about 590 kWh. That counts the chip alone, without the rest of the server or the cooling. Another multiplication turns the time into money. If we rent the H100 at \$4 per hour, the run costs about \$3,370.
 
-    All three results rest on the 50 percent utilization that we assumed. Suppose it rose by one point, from 50 to 51 percent. That is a relative gain of about 2 percent, so the run would finish about 16.5 hours sooner, and the energy and the bill would fall by the same 2 percent. This is why engineers work hard for what look like small gains in utilization.
+    All three results rest on the 50 percent utilization that we assumed. Suppose it rose by one point, from 50 to 51 percent. The run time would shrink by the factor 50/51, a gain of about 2 percent, so the run would finish about 16.5 hours sooner, and the energy and the bill would fall by the same 2 percent. This is why engineers work hard for what look like small gains in utilization.
   }
 \end{frame}
 
@@ -303,7 +303,7 @@
   \mlsyscredit{Llama 3.1 model card (commit 0e0b8c5); Dubey et al.\ 2024, \S1 and Table 4.}
   \note{%
     \mlsysnotemeta{2.5 min}{Optional}%
-    We assumed a utilization and computed a time. For a real run whose hours were published, we can turn the law around and compute the utilization. Meta's model card for Llama 3.1, the summary sheet released with the model, lists 30.84 million GPU-hours for the 405-billion-parameter version. The accompanying paper says that it trained on 15.6 trillion tokens (Dubey et al., 2024).
+    We assumed a utilization and computed a time. For a real run whose hours were published, we can turn the law around and compute the utilization. Meta's model card for Llama 3.1, the summary sheet released with the model, lists 30.84 million GPU-hours, meaning hours summed over every GPU, for the 405-billion-parameter version. The accompanying paper says that it trained on 15.6 trillion tokens (Dubey et al., 2024).
 
     The work is $6PD$. Dividing it by the total GPU-seconds gives 341 TFLOP/s for each GPU, or 34.5 percent of the H100's peak. The paper reports a higher figure, 38 to 43 percent, but that describes steps while they are running. The GPU-hours also cover the time lost to failures, and the team counted 466 interruptions in 54 days.
 
@@ -329,9 +329,9 @@
     \mlsysnotemeta{3 min}{Core}%
     The training-time law has two factors in its denominator, and engineers try to improve both. Suppose we could double either the peak rate or the utilization. Which change would cut the 35-day run in half? Choose an answer before reading on.
 
-    \notecue{Check}{The answer is C. The two factors are multiplied together, so doubling either one doubles the speed the chip delivers. Choosing only A or only B means treating one factor as more real than the other, which the law does not do. Option D remembers that memory matters, but memory decides whether a step runs, and it does not change the time of a step that already fits.
+    \notecue{Check}{The answer is C. The two factors are multiplied together, so doubling either one doubles the speed the chip delivers. Choosing only A assumes that only the speed of the hardware counts, and choosing only B assumes that only its use counts. The law treats the two alike. Option D remembers that memory matters, but memory decides whether a step runs, and it does not change the time of a step that already fits.
 
-    The two changes do differ in price. A higher peak rate means a newer chip, which often draws more power, or a lower precision. Higher utilization comes from the chip we already have, so at the same power it saves time, energy, and money together.}
+    The two changes do differ in price. A higher peak rate means a newer chip, which often draws more power, or numbers with fewer bits. Higher utilization comes from the chip we already have, so at the same power it saves time, energy, and money together.}
 
     \notecue{Watch for}{No real run could go from 50 to 100 percent. We will see later how high real runs reach.}
   }
@@ -373,9 +373,9 @@
   \mlsyscredit{Model Training, \S8.3.2 and table 3 (FP32 throughout).}
   \note{%
     \mlsysnotemeta{1.5 min}{Optional}%
-    The model fixes the size of the weights and gradients, but we choose the optimizer. This chart compares three of them, with every number stored in 32 bits, or 4 bytes. All three keep a weight and a gradient, which makes 8 bytes per parameter. Plain stochastic gradient descent (SGD) stops there, because it uses each gradient once and forgets it. Momentum also keeps a running average of past gradients, called the velocity, for another 4 bytes. Adam keeps a similar average and adds a second one, of the squared gradients, which lets it scale the step for each weight separately. Its total is 16 bytes, twice what plain SGD needs.
+    The model fixes the size of the weights and gradients, but we choose the optimizer. This chart compares three of them, with every number stored in 32 bits (FP32 on the slides), or 4 bytes. All three keep a weight and a gradient, which makes 8 bytes per parameter. Plain stochastic gradient descent (SGD) stops there, because it uses each gradient once and forgets it. Momentum also keeps a running average of past gradients, called the velocity, for another 4 bytes. Adam keeps a similar average and adds a second one, of the squared gradients, which lets it scale the step for each weight separately. Its total is 16 bytes, twice what plain SGD needs.
 
-    The extra memory often lets Adam reach the target loss in fewer steps. Fewer steps do not guarantee less time, because the same memory could have held a larger batch. A team has to measure both on its own model.
+    The extra memory often lets Adam reach the target loss in fewer steps. Fewer steps do not guarantee less time. The memory that Adam's averages occupy could instead have held a larger batch, which processes more examples in each step. A team has to measure both on its own model.
   }
 \end{frame}
 
@@ -387,11 +387,11 @@
   \mlsyscredit{Model Training, \S8.3.2, Napkin Math 8.2, and \S8.6.3. An H100's 80 GB is 80 GiB, or 85.9 GB in decimal units.}
   \note{%
     \mlsysnotemeta{3.5 min}{Core}%
-    Mixed precision does most of the arithmetic in 16-bit numbers, so we would expect it to shrink the memory that training holds. This chart shows that the static state stays the same. With Adam in 32 bits, the middle bar, each parameter costs 4 bytes for the weight, 4 for the gradient, and 8 for the two running averages, called moments. That makes 16 bytes.
+    Mixed precision does most of the arithmetic in 16-bit numbers, so we might expect training to hold less memory. This chart shows that the state whose size the model fixes, called static state, stays the same. The top bar is inference, which holds only a 2-byte weight per parameter. With Adam in 32 bits, the middle bar, each parameter costs 4 bytes for the weight, 4 for the gradient, and 8 for the two running averages, called moments.
 
-    In the bottom bar, the weight and the gradient do drop to 2 bytes each. The difficulty comes with the update, which is often tiny compared with the weight it changes. A 16-bit number has too few digits to record such a small change, so the update would round away. The optimizer therefore keeps a 32-bit master copy of every weight and applies its updates there. The master copy costs 4 bytes, exactly what we had saved, and the total is 16 bytes again.
+    In the bottom bar, the weight and the gradient do drop to 2 bytes each. An update, however, is often tiny compared with the weight it changes. A 16-bit number has too few digits to record it, so the update would round away. The optimizer therefore keeps a 32-bit master copy of every weight for its updates. The master copy costs 4 bytes, and the total is 16 bytes again.
 
-    For GPT-2 XL that is 24 GB, eight times the 3 GB needed to serve it. Mixed precision is still worthwhile, because it halves the activations and uses the chip's fastest arithmetic units.
+    For GPT-2 XL that is 24 GB, eight times the 3 GB needed to serve it. It is 28 percent of the H100's memory, which holds 85.9 GB in the decimal units that the next slide explains. Mixed precision is still worthwhile: it halves the activations and uses the chip's fastest arithmetic units.
   }
 \end{frame}
 
@@ -431,7 +431,7 @@
   \mlsyscredit{Model Training, \S8.3.2 (Adam footnote). The H100's 80 GB is 80 GiB, or 85.9 GB in the decimal units used for tensor sizes. Photo: FritzchensFritz (CC0), Wikimedia Commons.}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
-    Sixteen bytes per parameter is a rule we can apply to any model. Try it on one with 7 billion parameters, which needs only 14 GB when it serves predictions. The H100's 80 GB is counted in binary units, and it equals 85.9 GB in the decimal units we use for tensors. Before reading on, decide whether training with mixed-precision Adam fits, even before we store any activations.
+    Sixteen bytes per parameter is a rule we can apply to any model. Try it on one with 7 billion parameters, which needs only 14 GB of 16-bit (FP16) weights when it serves predictions. The H100's 80 GB is counted in binary units of $2^{30}$ bytes. In the decimal units we use for tensors, where 1 GB is $10^{9}$ bytes, it holds 85.9 GB. Before reading on, decide whether training with mixed-precision Adam fits, even before we store any activations.
 
     \notecue{Check}{It does not fit. Seven billion parameters at 16 bytes each need 112 GB. The weights take 14 GB and the gradients another 14 GB, which is where a quick estimate often stops. At 28 GB the model would seem to fit easily. The master copy then adds 28 GB and the two moments add 56 GB, so most of the total lies in the parts that are easy to forget. A smaller batch would not help, because none of this state depends on the batch.}
   }
@@ -463,9 +463,9 @@
   \mlsyscredit{Code: github.com/pytorch/pytorch, torch/optim/adam.py at v2.5.1 (elided). Bytes: Model Training, \S8.3.2. Time and share derived for GPT-2 XL on one H100.}
   \note{%
     \mlsysnotemeta{1.5 min}{Optional}%
-    Adam's state takes up a great deal of room. Every step also has to read and rewrite it, so we should check whether that takes a great deal of time. The code is the core of Adam in PyTorch. For each parameter it reads four 32-bit numbers, which are the gradient, the two moments, and the weight. It writes back the last three. That is the 28 bytes per parameter we counted in Lecture 7, for only about a dozen FLOPs.
+    Adam's state takes up a great deal of room. Every step also has to read and rewrite it, so we should check whether that takes a great deal of time. The code is the core of Adam in PyTorch. Its first two statements update the two moments, which the code names \texttt{exp\_avg} and \texttt{exp\_avg\_sq}, and its last statement updates the weight. For each parameter it reads four 32-bit numbers, which are the gradient, the two moments, and the weight. It writes back the last three. That is the 28 bytes per parameter we counted in Lecture 7, for only about a dozen FLOPs.
 
-    With so little arithmetic per byte, the speed of memory sets the pace. For GPT-2 XL the update moves 42 GB, and the H100's memory carries 3.35 TB/s, so the update takes about 12.5 ms. That is about 2 percent of a 0.60 s step. Adam's state is expensive to hold and cheap to update, so we can keep our attention on capacity.
+    With so little arithmetic per byte, the speed of memory sets the pace. For GPT-2 XL the update moves 42 GB, and the H100's memory can move 3.35 TB each second, its bandwidth, so the update takes about 12.5 ms. That is about 2 percent of a 0.60 s step. Adam's state is expensive to hold and cheap to update, so we can keep our attention on capacity.
   }
 \end{frame}
 
@@ -477,7 +477,7 @@
     \mlsysnotemeta{2 min}{Core}%
     So far we have counted only the state whose size is fixed by the model. For GPT-2 XL that is 24 GB, which leaves plenty of room on an H100, so the activations will decide whether the step fits. This chart shows how they grow as the sequences get longer, with the batch held at 32.
 
-    The green band is what each layer saves for each token. Twice as many tokens need twice as much, so the band rises in a straight line. The red band is the attention scores. Attention compares every token with every other token, so a sequence of length $S$ needs an $S \times S$ table in every head of every layer. Doubling the length makes that table four times as large.
+    The green band is what each layer saves for each token: 34 bytes for each of its 1,600 hidden values, or 54.4 kB. Twice as many tokens need twice as much, so the band rises in a straight line. The red band is the attention scores. Attention compares every token with every other token, so a sequence of length $S$ needs an $S \times S$ table in each of the 25 attention heads of every layer. Doubling the length makes that table four times as large.
 
     The dashed line is the whole memory of the H100. The activations cross it before the sequence reaches even 512 tokens, and we want 1,024.
 
@@ -492,11 +492,11 @@
   \mlsyscredit{Model Training, Napkin Math 8.3 and \S8.6.4 (mixed precision, 32 sequences of 1,024 tokens).}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
-    Now we can add up one full step. The fixed state, which the slide calls static, is 24 GB. The per-token activations add 86 GB, and the bar is already past the dashed line. The attention scores add another 201 GB. The total is 311 GB, or 3.6 times what one H100 can hold.
+    Now we can add up one full step. The fixed state, which the slide calls static, is 24 GB. The per-token activations add 86 GB, which is 32,768 tokens, times 48 layers, times 54.4 kB. The bar is already past the dashed line. The attention scores add another 201 GB. Each table has about a million entries, and there is one for each of 25 heads, 48 layers, and 32 sequences. The framework saves every entry three times for the backward pass: the score as a probability (2 bytes), a mark for the entries that dropout set to zero (1 byte), and the result (2 bytes). The total is 311 GB, or 3.6 times what one H100 can hold.
 
     This settles the second half of today's question for our example. By our time estimate the step should take 0.60 s, but it cannot run at all, because it does not fit in memory.
 
-    The bar also shows where to begin. Nearly two-thirds of it is attention scores, because the framework saves each score table in three forms for the backward pass. If we removed all the static state instead, the step would still be far too large. Part 2 takes up this problem and fits the step on one chip.
+    The bar also shows where to begin. Nearly two-thirds of it is attention scores. If we removed all the static state instead, the step would still be far too large. Part 2 takes up this problem and fits the step on one chip.
   }
 \end{frame}
 
@@ -509,13 +509,13 @@
   \mlsyscredit{Model Training, Napkin Math 8.4 (4 sequences of 2,048 tokens, attention scores not stored). LoRA: Hu et al.\ 2021.}
   \note{%
     \mlsysnotemeta{4.5 min}{Core}%
-    GPT-2 XL was our example of training from scratch. Many teams begin instead with a model that is already trained and continue training it on their own task, which is called fine-tuning. How much memory that takes depends on which parameters they train.
+    Many teams start from a trained model and continue training it on their own task, which is called fine-tuning. Its memory depends on which parameters they train.
 
-    Compare two choices for Llama 3 8B. Full fine-tuning updates all 8 billion parameters. Low-rank adaptation, or LoRA, freezes them and trains small matrices added beside them, 6.8 million parameters in all (Hu et al., 2021). In both cases the activations take 36.5 GB, assuming that attention scores are not stored. Add up the memory for each choice and compare it with 85.9 GB.
+    Compare two choices for Llama 3 8B. Full fine-tuning updates all 8 billion parameters. Low-rank adaptation, or LoRA, freezes all 8 billion and trains 6.8 million new parameters, held in small matrices placed beside the frozen ones (Hu et al., 2021). In both cases the activations take 36.5 GB, for 4 sequences of 2,048 tokens. This assumes attention that never stores its score tables (Part 2). Add up the memory for each choice and compare it with 85.9 GB.
 
-    \notecue{Check}{Full fine-tuning holds 16 GB of weights, 112 GB of gradients, master copies, and moments, and the activations. That is about 165 GB, which does not fit. LoRA still needs the 16 GB of weights. A frozen weight, however, has no gradient, no master copy, and no moments, so the 112 GB shrinks to 0.11 GB for the added matrices. The total is about 53 GB, which fits.}
+    \notecue{Check}{Full fine-tuning holds 16 GB of weights. Gradients, master copies, and moments add 14 bytes per parameter, or 112 GB. With the activations that is about 165 GB, which does not fit. LoRA still needs the 16 GB of weights. A frozen weight, however, has no gradient, no master copy, and no moments, so the 112 GB shrinks to 0.11 GB for the added matrices. The total is about 53 GB, which fits.}
 
-    \notecue{Watch for}{LoRA does not remove the activations, because the error must still travel back through the frozen layers.}
+    \notecue{Watch for}{LoRA does not remove the activations, because the backward pass must still carry the error through the frozen layers.}
   }
 \end{frame}
 
@@ -540,7 +540,7 @@
 
     The PaLM team computed MFU for four large models by one definition, so we can compare the orange bars fairly (Chowdhery et al., 2022). GPT-3 used about a fifth of its hardware's peak. PaLM did best, at a little under half. Even in large, carefully run projects, then, more than half of the peak does not become useful model arithmetic. The gray bar is the 50 percent that we assumed for GPT-2 XL. It is higher than all four, so our 35 days is an optimistic estimate.
 
-    \notecue{Watch for}{Some papers report hardware FLOPs utilization (HFU), which also counts activations that are computed a second time to save memory. PaLM's HFU was 57.8 percent, against an MFU of 46.2 percent. Check which one a paper means before comparing.}
+    \notecue{Watch for}{Some papers report hardware FLOPs utilization (HFU), which also counts the arithmetic spent recomputing activations that were discarded to save memory, a technique from Part 2. PaLM's HFU was 57.8 percent, against an MFU of 46.2 percent. Check which one a paper means before comparing.}
   }
 \end{frame}
 
@@ -551,11 +551,11 @@
   \mlsyscredit{Memory-stalled: illustrative, Model Training, \S8.5. ResNet-50 on an H100: \S8.4.2, MFU computed here. Definition: NVIDIA, nvidia-smi documentation, docs.nvidia.com/deploy/nvidia-smi.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    These figures may seem to contradict the monitoring tools, which often show a GPU that is almost fully busy. The sentence from NVIDIA's documentation explains why both can be right. The tool \texttt{nvidia-smi} reports the share of time in which at least one kernel was running. It does not ask how much work that kernel got done. In the same way, a checkout counter can be occupied all day while the cashier waits for price checks.
+    These figures may seem to contradict the monitoring tools, which often show a GPU that is almost fully busy. The sentence from NVIDIA's documentation explains why both can be right. The tool \texttt{nvidia-smi} reports the share of time in which at least one kernel, a routine that runs on the GPU, was running. It does not ask how much work that kernel got done. In the same way, a checkout counter can be occupied all day while the cashier waits for price checks.
 
-    The first job is like that counter. It is busy 95 percent of the time, but its kernels keep waiting for memory, and its MFU is only 20 percent. The second job, the image classifier ResNet-50, is short of data. Its host computer prepares images too slowly, so the GPU stands idle almost half the time.
+    The first job is like that counter. It is busy 95 percent of the time, but its kernels keep waiting for data to arrive from the chip's memory, and its MFU is only 20 percent. The second job, the image classifier ResNet-50, is short of data. Its host computer prepares images too slowly, so the GPU stands idle almost half the time.
 
-    Busy time therefore sets a ceiling on MFU, and MFU can sit far below it. A faster GPU would help neither job much. The first needs to move fewer bytes for each FLOP, and the second needs its images sooner.
+    Busy time therefore sets a ceiling on MFU, and MFU can sit far below it. A faster GPU would help neither job much. The first needs kernels that read and write less memory for the arithmetic they do, and the second needs its images sooner.
   }
 \end{frame}
 
@@ -572,7 +572,7 @@
   \mlsyscredit{Model Training, \S8.4.2 (ResNet-50, 24.6 GFLOP per training image; 375 images/s per host worker). Photo: Fukumoto (CC BY-SA 4.0), Wikimedia Commons.}
   \note{%
     \mlsysnotemeta{2 min}{Optional}%
-    The ResNet-50 job was not always short of data. The shortage began when its GPU was upgraded. In the chart, orange is the number of images per second that the GPU can train on, and green is the number that the host computer can prepare. With the older A100, the host prepares more than the GPU can use, and the GPU stays fully fed. The H100 can use about three times as many images, but the host is unchanged. It still supplies 5,250 images per second, so the GPU is busy only 52 percent of the time.
+    The ResNet-50 job was not always short of data. The shortage began when its GPU was upgraded. In the chart, orange is the number of images per second that the GPU can train on, and green is the number that the host computer can prepare. With the older A100, the host prepares more than the GPU can use, and the GPU stays fully fed. The H100 can use about three times as many images, 10,144 per second, but the host is unchanged. It still supplies 5,250 images per second, so the GPU is busy only 52 percent of the time.
 
     As we saw in Lecture 4b, the slowest stage sets the pace. The upgrade made the host the slowest stage, and an even faster GPU would only wait longer. The repair belongs on the host side. Each worker process prepares 375 images per second, so the H100 needs 28 workers where this host has 14. The team could also decode images on the GPU or store them already decoded.
   }
@@ -597,7 +597,7 @@
     \mlsysnotemeta{3 min}{Core}%
     A profiler records what each part of the machine is doing at every moment, so it can show lost time directly. This timeline covers two training steps, drawn to scale. The top row is the GPU. The bottom row is the Python code that prepares each batch on the host. Before reading on, decide which resource is holding the run back and what you would change.
 
-    \notecue{Check}{The data path is holding it back. The GPU works only in the two orange slivers, 12 ms out of every 262 ms, or 4.6 percent of the time. Each gap lines up with a batch being prepared on the host. The team had used several Python threads to speed up that work, but Python's global interpreter lock (GIL) lets only one thread run Python code at a time, so the threads took turns. Separate worker processes each have their own lock and can run together.
+    \notecue{Check}{The data path is holding it back. The GPU works only in the two orange slivers. A step is 250 ms of preparation and 12 ms of GPU work, so the GPU is busy 12 ms out of every 262 ms, or 4.6 percent of the time. Each gap lines up with a batch being prepared on the host. The team had used several Python threads to speed up that work, but Python's global interpreter lock (GIL) lets only one thread run Python code at a time, so the threads took turns. Separate worker processes each have their own lock and can run together.
 
     Work on the GPU code would not help. Even doubling the speed of the GPU would shorten the step only from 262 ms to 256 ms.}
   }
@@ -610,9 +610,9 @@
   \mlsyscredit{Model Training, \S8.6.2 (interactive Explore figure: Illustrative Overlapped Data Prefetching). Times are illustrative minutes.}
   \note{%
     \mlsysnotemeta{3 min}{Core}%
-    Worker processes make the host faster. The other half of the fix, prefetching, changes when the host does its work. Lecture 7 overlapped copies with computation, and here we do the same with reading files. The top schedule has no prefetching, and its times are illustrative. The host opens a file and reads two batches while the GPU waits. Then the GPU trains on them while the host waits. Taking turns in this way, they need 95 minutes for three batches.
+    Worker processes make the host faster. The other half of the fix, prefetching, changes when the host does its work. Lecture 7 overlapped copies with computation, and here we do the same with reading files. The top schedule has no prefetching, and its times are illustrative. The host opens a file and reads two batches while the GPU waits. Then the GPU trains on both, 15 minutes each, while the host waits. Only then does the host open the next file and read the third batch. Taking turns in this way, they need 95 minutes for three batches.
 
-    In the bottom schedule the host does not stop. As soon as the first batch is ready, the GPU starts training on it, and the host goes on to read the second. By the time the GPU finishes, the next batch is waiting. After the first 20 minutes the GPU is never idle, and the same work takes 65 minutes. No read and no training block became any shorter. They only overlap.
+    In the bottom schedule the host does not stop. As soon as the first batch is ready, the GPU starts training on it, and the host goes on to read the second. By the time the GPU finishes, the next batch is waiting. After the first 20 minutes the GPU is never idle, and the same work takes 65 minutes. No block became shorter. They only overlap.
 
     This works as long as the host can prepare a batch at least as fast as the GPU uses one. If the host is slower, the gaps shrink but do not disappear.
   }
@@ -681,7 +681,7 @@
     \mlsysnotemeta{2 min}{Core}%
     A run can lose time in several ways, and each has its own remedy. Fixing the wrong one gains nothing, so it helps to check them in a fixed order. The first check comes before the chart begins. A step that runs out of memory stops with an error and leaves no profile to read, so the step has to fit first.
 
-    Once it runs, we profile it and look for idle gaps. If the accelerator is idle for much of the step, we repair whatever keeps it waiting, such as the input pipeline or the synchronization between devices. If it is busy but its memory is nearly full, the lack of room may be keeping the batch small, and the techniques of Part 2 apply. If neither is true, the time is going into the kernels themselves, and only then is it worth tuning them.
+    Once it runs, we profile it and look for idle gaps. If the accelerator is idle for much of the step, we repair whatever keeps it waiting, such as the input pipeline or, when several devices share the work, the time they spend waiting for one another. If it is busy but its memory is nearly full, the lack of room may be keeping the batch small, and the techniques of Part 2 apply. If neither is true, the time is going into the kernels themselves, and only then is it worth tuning them.
 
     All three paths end at the same box. Removing one limit exposes the next, so we profile again after every change.
   }
@@ -738,7 +738,7 @@
 
     At 16 bytes for each of 540 billion parameters, the training state is 8.6 TB. That would fill the memory of about 100 H100s before a single activation is stored. A model this large has to be spread over many chips, no matter how long we are willing to wait. A checkpoint needs the weights and the optimizer state but not the gradients, so each one is about 7.6 TB.
 
-    Each rewind threw away about 100 steps on 6,144 chips, and those steps had to be paid for again. In the training-time law, this shows up as lower utilization. The chips were busy, but the run did not advance. PaLM still reported 46.2 percent MFU, the highest of the four published runs we compared.
+    Each rewind threw away about 100 steps on 6,144 chips, and those steps had to be paid for again. About 20 rewinds make roughly 2,000 steps that every chip computed twice. In the training-time law, this lowers utilization over the whole run, because a repeated step is arithmetic that moves the run no further. MFU is measured step by step, so PaLM's 46.2 percent, the highest of the four runs we compared, does not show this loss.
   }
 \end{frame}
 
@@ -762,7 +762,7 @@
   \end{takerows}
   \note{%
     \mlsysnotemeta{1 min}{Core}%
-    These four lines answer the question we began with. Training costs so much because each token in a dense transformer costs about six FLOPs per parameter and a run reads billions of tokens, and only part of the chip's peak rate goes into doing it. Memory decides what fits, because Adam's 16 bytes per parameter come first and the activations are added on top of them. When a run that fits is still slow, a profile shows where its time goes. Pick the one line that you would have missed before today, and explain it in a sentence of your own.
+    These four lines answer the question we began with. Training costs so much for three reasons. Each token in a dense transformer costs about six FLOPs per parameter. A run reads billions of tokens. Only part of the chip's peak rate goes into that work. Memory decides what fits, because Adam's 16 bytes per parameter come first and the activations are added on top of them. When a run that fits is still slow, a profile shows where its time goes. Pick the one line that you would have missed before today, and explain it in a sentence of your own.
   }
 \end{frame}
 
@@ -814,7 +814,7 @@
   {\normalsize\textcolor{midgray}{Today's 311 GB already uses 16-bit activations; in FP32 the same step needs 598 GB.}}
   \note{%
     \mlsysnotemeta{0.5 min}{Core}%
-    We end with a step that does not fit. The 311 GB that we counted already used 16-bit activations. With everything in 32 bits, the same step needs 598 GB, and Part 2 starts from there. It shrinks the memory one technique at a time, and it asks what each saving costs in return. By the end, the step fits on one H100.
+    We end with a step that does not fit. The 311 GB that we counted already used 16-bit activations. In 32 bits the activations double, from 287 GB to 574 GB, while the static state stays at 24 GB. The same step then needs 598 GB, and Part 2 starts from there. It shrinks the memory one technique at a time, and it asks what each saving costs in return. By the end, the step fits on one H100.
 
     \notecue{Next}{Of the four kinds of state that a training step holds, which would you shrink first, and what might you have to give up?}
   }
