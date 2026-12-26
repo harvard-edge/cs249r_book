@@ -4,7 +4,11 @@
 Each PDF page is rendered at 300 DPI via pdftoppm (poppler) and placed as a
 full-bleed image on a 16:9 PowerPoint slide. The result is visually identical
 to the PDF, for presenting in PowerPoint or Keynote with annotations and
-presenter view. Slides are images, not editable text.
+presenter view. Slides are images, not editable text, with one exception:
+the title slide's presenter line. Where a deck still shows the theme's
+placeholder ("Your Name · Your University"), that line is left out of the
+picture and placed as a text box in the same spot, so an instructor types
+their own name over it.
 
 Speaker notes: when <deck>-notes.pdf sits beside <deck>.pdf (built with
 `make notes V=<n> D=<deck>`) and has one page per slide, each page's note is
@@ -353,6 +357,88 @@ def read_descriptions(pdf_path: str) -> list[str]:
     return out
 
 
+# The theme's default presenter (beamerthememlsys.sty, \mlsyspresenter). A deck
+# rebuilt with a real name has no placeholder, and its title slide stays a picture.
+PRESENTER_PLACEHOLDER = "Your Name"
+
+
+def presenter_field(pdf_path: str):
+    """Find the placeholder presenter line on the title slide.
+
+    Returns its box in PDF points, the page size, and its runs of text as
+    (text, size in points, bold, RGB), or None when the deck names a presenter
+    or has no title slide."""
+    import pymupdf as fitz
+
+    with fitz.open(pdf_path) as doc:
+        page = doc[0]
+        for block in page.get_text("dict")["blocks"]:
+            for line in block.get("lines", []):
+                spans = [sp for sp in line["spans"] if sp["text"].strip()]
+                if not spans or not spans[0]["text"].strip().startswith(PRESENTER_PLACEHOLDER):
+                    continue
+                runs = []
+                for sp in line["spans"]:
+                    c = sp["color"]
+                    runs.append((sp["text"], sp["size"], bool(sp["flags"] & 16) or "Bold" in sp["font"],
+                                 ((c >> 16) & 255, (c >> 8) & 255, c & 255)))
+                x0 = min(sp["bbox"][0] for sp in spans); y0 = min(sp["bbox"][1] for sp in spans)
+                x1 = max(sp["bbox"][2] for sp in spans); y1 = max(sp["bbox"][3] for sp in spans)
+                return {"box": (x0, y0, x1, y1), "baseline": spans[0]["origin"][1],
+                        "page": (page.rect.width, page.rect.height), "runs": runs}
+    return None
+
+
+def blank_presenter_line(img_path: str, field: dict) -> None:
+    """Paint the presenter line out of the title slide's picture, in the
+    background color beside it, so the text box does not sit on a copy of itself."""
+    from PIL import Image, ImageDraw
+
+    img = Image.open(img_path).convert("RGB")
+    sx = img.width / field["page"][0]; sy = img.height / field["page"][1]
+    x0, y0, x1, y1 = field["box"]
+    pad = 0.12 * (y1 - y0)
+    box = (int((x0 - pad) * sx), int((y0 - pad) * sy), int((x1 + pad) * sx) + 1, int((y1 + pad) * sy) + 1)
+    background = img.getpixel((max(0, box[0] - 3), (box[1] + box[3]) // 2))
+    ImageDraw.Draw(img).rectangle(box, fill=background)
+    img.save(img_path)
+
+
+def add_presenter_box(slide, prs, field: dict) -> None:
+    """Place the presenter line as a text box where it was in the picture."""
+    from pptx.util import Emu, Pt
+    from pptx.dml.color import RGBColor
+    from pptx.enum.text import MSO_ANCHOR, MSO_AUTO_SIZE
+
+    scale = prs.slide_width / field["page"][0]      # EMU per PDF point
+    x0, y0, x1, y1 = field["box"]
+    # Wider than the placeholder, so a longer name and university fit on the line.
+    width = max(x1 - x0, 0.56 * field["page"][0] - x0)
+    # A text box sets its first line one ascent below its top edge, so put the
+    # top edge one ascent (Arial: 0.905 em) above the baseline the PDF used.
+    tallest = max(size for _, size, _, _ in field["runs"])
+    top = field["baseline"] - 0.905 * tallest
+    box = slide.shapes.add_textbox(Emu(int(x0 * scale)), Emu(int(top * scale)),
+                                   Emu(int(width * scale)), Emu(int(1.2 * tallest * scale)))
+    box.name = "Presenter"
+    frame = box.text_frame
+    frame.margin_left = frame.margin_right = frame.margin_top = frame.margin_bottom = 0
+    frame.word_wrap = False
+    frame.auto_size = MSO_AUTO_SIZE.NONE
+    frame.vertical_anchor = MSO_ANCHOR.TOP
+    para = frame.paragraphs[0]
+    points = scale / 12700                           # slide points per PDF point
+    for text, size, bold, rgb in field["runs"]:
+        run = para.add_run()
+        # The theme sets the separator off with en spaces, which the PDF stores
+        # as plain gaps.
+        run.text = "\u2002" if text.isspace() else text
+        run.font.name = "Arial"
+        run.font.size = Pt(round(size * points, 1))
+        run.font.bold = bold
+        run.font.color.rgb = RGBColor(*rgb)
+
+
 def convert_pdf_to_pptx(pdf_path: str, pptx_path: str, dpi: int = 300) -> dict:
     """Convert a single PDF to PPTX. Returns stats dict."""
     from pptx import Presentation
@@ -375,11 +461,16 @@ def convert_pdf_to_pptx(pdf_path: str, pptx_path: str, dpi: int = 300) -> dict:
 
         notes = read_notes(pdf_path, len(images))
         described = read_descriptions(pdf_path)
+        presenter = presenter_field(pdf_path)
+        if presenter:
+            blank_presenter_line(images[0], presenter)
         for k, img_path in enumerate(images):
             slide = prs.slides.add_slide(prs.slide_layouts[6])  # blank
             picture = slide.shapes.add_picture(
                 img_path, Emu(0), Emu(0), prs.slide_width, prs.slide_height
             )
+            if k == 0 and presenter:
+                add_presenter_box(slide, prs, presenter)
             if described and described[k]:
                 picture._element.nvPicPr.cNvPr.set("descr", described[k])
             if notes and notes[k]:
@@ -390,7 +481,7 @@ def convert_pdf_to_pptx(pdf_path: str, pptx_path: str, dpi: int = 300) -> dict:
 
         size_mb = os.path.getsize(pptx_path) / (1024 * 1024)
         return {"ok": True, "slides": len(images), "size_mb": size_mb,
-                "notes": sum(1 for n in notes if n)}
+                "notes": sum(1 for n in notes if n), "presenter": bool(presenter)}
 
 
 def main():
