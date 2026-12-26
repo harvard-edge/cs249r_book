@@ -135,6 +135,9 @@ from pathlib import Path
 
 import yaml
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import booksections  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[1]          # slides/
 GITHUB = ROOT.parents[1]                            # ~/GitHub
 
@@ -1560,12 +1563,11 @@ def rule_numbers(deck, vol, out):
 # ----------------------------------------------------------------------------
 # Added 2026-11-20 (Pass 0 slides audit): guard against stale calcs.py /
 # retired Literature.* credits, missing dividerstack opt-in, broken chapter
-# §X.Y(.Z) citations, and vanishing elements inside \mlsyssteps SVG builds.
+# section references, and vanishing elements inside \mlsyssteps SVG builds.
 # ----------------------------------------------------------------------------
 
 DEAD_REF_RE = re.compile(
     r"\b(?:images/)?(?:calcs|deckvals)\.py\b|numbers\.tex|\\val\{|\bLiterature\.[A-Z][A-Za-z0-9_]*")
-EXT_SEC_CONTEXT = ("NTSB", "HAR-19", "Goyal", "Dubey", "arXiv", "ISO", "IEC", "NIST")
 WAVE_STEP_ALLOW = {"wave4_step"}
 
 
@@ -1624,30 +1626,10 @@ def rule_roadmap(deck, vol, out):
                 f"roadmap item '{name}' does not match its divider ('{sname}': '{sq}')")
 
 
-def _book_chapter_sections(vol, vol_name, ch_num):
-    cache = getattr(vol, "_chapter_secs", None)
-    if cache is None:
-        cache = {}
-        cfg = ROOT.parent / "books" / "config" / f"_quarto-pdf-{vol_name}.yml"
-        if cfg.exists():
-            qmds = re.findall(r"(\d+_[^/\s'\"]+/[^\s'\"]+\.qmd)", cfg.read_text(encoding="utf-8", errors="ignore"))
-            for idx, rel in enumerate(qmds, 1):
-                p = ROOT.parent / "books" / vol_name / rel
-                if not p.exists():
-                    continue
-                h2 = h3 = 0
-                secs = set()
-                for line in p.read_text(encoding="utf-8", errors="ignore").splitlines():
-                    if line.startswith("## ") and "unnumbered" not in line:
-                        h2 += 1
-                        h3 = 0
-                        secs.add(f"{idx}.{h2}")
-                    elif line.startswith("### ") and "unnumbered" not in line:
-                        h3 += 1
-                        secs.add(f"{idx}.{h2}.{h3}")
-                cache[idx] = secs
-        vol._chapter_secs = cache
-    return cache.get(ch_num)
+def _book_sections(vol, vol_name):
+    if getattr(vol, "_book_secs", None) is None:
+        vol._book_secs = booksections.sections(vol_name)
+    return vol._book_secs
 
 
 def rule_presenter(deck, vol, out):
@@ -1672,23 +1654,19 @@ def rule_presenter(deck, vol, out):
 
 
 def rule_section_refs(deck, vol, out):
-    m = re.match(r"^(\d+)b?_", deck.path.name)
-    if not m or int(m.group(1)) == 0:
-        return
-    cn = int(m.group(1))
-    secs = _book_chapter_sections(vol, deck.volume, cn)
-    if not secs:
-        return
-    pat = re.compile(rf"(?:\\S|§)\s*({cn}\.\d+(?:\.\d+)?)")
+    """Slides name a book section by its label (2026-12-26): a typed number goes
+    stale without a sign when the chapter's sections move."""
+    known = _book_sections(vol, deck.volume)
+    titles = {chapter for _, chapter, _ in known.values()}
     for lno, line in enumerate(deck.src.splitlines(), 1):
-        for sm in pat.finditer(line):
-            before = line[max(0, sm.start() - 90):sm.start()]
-            if any(ext in before for ext in EXT_SEC_CONTEXT):
-                continue
-            ref = sm.group(1)
-            if ref not in secs:
+        for label in booksections.USE.findall(line):
+            if label not in known:
+                out("section-refs", "error", None, lno, f"the book has no section labeled '{label}'")
+        for sm in re.finditer(r"([^,;:.(){}]*),\s*(?:\\S|§)\s*(\d+(?:\.\d+)+)", line):
+            named = sm.group(1).replace("\\&", "&").strip()
+            if named in titles:
                 out("section-refs", "error", None, lno,
-                    f"book section §{ref} does not exist in current chapter {cn} .qmd")
+                    f"'{named}, §{sm.group(2)}' is typed; write \\bookref{{label}} (slides/tools/booksections.py)")
 
 
 def rule_step_continuity(deck, vol, out):
