@@ -39,6 +39,12 @@ def heading(title, tail="ab12"):
     return f"## {title} {{#sec-training-{tail}}}\n"
 
 
+@pytest.fixture(autouse=True)
+def _earlier_form(monkeypatch):
+    """Cases use the earlier block form unless a test says the volume is outlined."""
+    monkeypatch.setattr(contracts, "is_outlined", lambda path: False)
+
+
 def findings(tmp_path, text, first=("Iron law",), second=("Bubbles",), strict=False):
     folder = tmp_path / "vol1" / "08_training"
     folder.mkdir(parents=True, exist_ok=True)
@@ -263,7 +269,7 @@ TEMPLATE_CASES = {
             heading("The Law"),
             "<!-- # SECTION CONTRACT\nAnswer:\n  x.\nQuestion:\n  y?\nJob:\n  z\nTeaches:\n  - Iron law\nReader can:\n  w.\n-->",
         ),
-        ["fields must be Job, Teaches, Reader can, in that order (optional: Question, Answer)"],
+        ["fields must be Job, Teaches, Reader can, in that order (optional: Question, Answer, Supplies, Builds)"],
     ),
     "a subtitle that is not a question": (
         chapter(heading("The Law"), section("Iron law")).replace("How long?", "Training takes a while."),
@@ -285,9 +291,12 @@ def test_template_cases(tmp_path, name):
 def test_the_template_defines_the_blocks():
     from binder.cli.core import contract_blocks as blocks
 
-    assert blocks.FIELDS["CHAPTER"] == ("Answer", "Assumes", "Argument", "Leaves out")
-    assert blocks.FIELDS["SECTION"] == ("Question", "Answer", "Job", "Teaches", "Reader can")
-    assert set(blocks.LISTS) == {"Leaves out", "Teaches"}
+    assert blocks.expected_fields("CHAPTER", False) == ("Answer", "Assumes", "Argument", "Leaves out")
+    assert blocks.FIELDS["SECTION"] == ("Question", "Answer", "Supplies", "Builds", "Job", "Teaches", "Reader can")
+    assert blocks.LISTS["CHAPTER"] == {"Answer", "Leaves out"} and blocks.LISTS["SECTION"] == {"Supplies", "Teaches"}
+    assert blocks.FIELDS["CHAPTER"][0] == "Question"
+    assert blocks.expected_fields("SECTION", False) == ("Job", "Teaches", "Reader can")
+    assert blocks.expected_fields("SECTION", True) == ("Question", "Answer", "Supplies", "Builds", "Teaches", "Reader can")
     with pytest.raises(ValueError):
         blocks.read_template(
             {"chapter": {"fields": [{"name": "Answer", "form": "essay"}]}, "section": {"fields": []}}
@@ -297,8 +306,112 @@ def test_the_template_defines_the_blocks():
 def test_outline_shows_question_and_answer():
     text = chapter(heading("The Law"), asked("How long does a run take?", "Time is work over rate.", "Iron law"))
     page = render_outline("vol1/08_training/08_training.qmd", read_outline(text))
-    assert "   - Question: How long does a run take?" in page
+    assert "1. **The Law**: *How long does a run take?*" in page
     assert "   - Answer: Time is work over rate." in page
+
+
+# 2026-12-26: in an outlined volume the chapter's Answer is numbered parts, each section names
+# the parts it supplies, and the check tests that the two cover each other.
+PARTS = ["Time is the work of the run over the rate.", "A step must fit before it can run."]
+
+
+def outlined(*sections, parts=PARTS):
+    block = write_block(
+        "CHAPTER",
+        {
+            "Question": "How long?",
+            "Answer": list(parts),
+            "Assumes": "Tensors.",
+            "Argument": "Count, then fit.",
+            "Leaves out": ["Fleets"],
+        },
+    )
+    return "# Training {#sec-training}\n\n::: {.chapter-subtitle}\nHow long?\n:::\n\n" + block + "\n\n" + "\n\n".join(
+        heading(title, tag) + "\n\n" + body + "\n\nProse." for title, tag, body in sections
+    ) + "\n"
+
+
+def supplying(question, supplies, *teaches, job=None):
+    values = {
+        "Question": question,
+        "Answer": "Time is work over rate.",
+        "Supplies": supplies,
+        "Builds": "Takes the count of work. Hands on a pace to meet.",
+        "Teaches": list(teaches),
+        "Reader can": "Estimate run time.",
+    }
+    if job:
+        values["Job"] = job
+    return write_block("SECTION", values)
+
+
+GOOD_OUTLINE = outlined(
+    ("The Law", "ab12", supplying("How long does a run take?", [1], "Iron law")),
+    ("Memory", "cd34", supplying("Will a step fit?", [2])),
+)
+OUTLINE_CASES = {
+    "a complete outline": (GOOD_OUTLINE, []),
+    "a part no section supplies": (
+        GOOD_OUTLINE.replace("Supplies: [2]", "Supplies: [1]"),
+        ["part 2 of the Answer is supplied by no section"],
+    ),
+    "a section that supplies nothing": (
+        GOOD_OUTLINE.replace("Supplies: [2]", "Supplies: none"),
+        ["Supplies must list part numbers", "supplies no part of the chapter's Answer"],
+    ),
+    "a part that does not exist": (
+        GOOD_OUTLINE.replace("Supplies: [2]", "Supplies: [2, 3]"),
+        ["supplies part 3, but the chapter's Answer has 2 parts"],
+    ),
+    "an answer of one part": (
+        outlined(("The Law", "ab12", supplying("How long does a run take?", [1], "Iron law")), parts=PARTS[:1]),
+        ["Answer must have 2 to 5 numbered parts, not 1"],
+    ),
+    "a chapter question that differs from the subtitle": (
+        GOOD_OUTLINE.replace("Question: >-\n  How long?", "Question: >-\n  How long is it?"),
+        ["Question must repeat the subtitle word for word"],
+    ),
+    "a part of two sentences": (
+        GOOD_OUTLINE.replace("A step must fit before it can run.", "A step must fit. Then it runs."),
+        ["Answer part 2 must be one sentence, not 2"],
+    ),
+    "the retired field": (
+        outlined(
+            ("The Law", "ab12", supplying("How long does a run take?", [1], "Iron law", job="Price a run.")),
+            ("Memory", "cd34", supplying("Will a step fit?", [2])),
+        ),
+        ["fields must be Question, Answer, Supplies, Builds, Teaches, Reader can, in that order"],
+    ),
+    "a block still in the earlier form": (
+        outlined(("The Law", "ab12", section("Iron law")), ("Memory", "cd34", supplying("Will a step fit?", [1, 2]))),
+        ["fields must be Question, Answer, Supplies, Builds, Teaches, Reader can, in that order"],
+    ),
+}
+
+
+@pytest.mark.parametrize("name", OUTLINE_CASES)
+def test_outline_cases(tmp_path, monkeypatch, name):
+    monkeypatch.setattr(contracts, "is_outlined", lambda path: True)
+    text, expected = OUTLINE_CASES[name]
+    found = findings(tmp_path, text)
+    for part in expected:
+        assert any(part in message for message in found), (part, found)
+    if not expected:
+        assert not found, found
+
+
+def test_a_volume_not_yet_outlined_may_carry_the_outline_early(tmp_path, monkeypatch):
+    monkeypatch.setattr(contracts, "is_outlined", lambda path: False)
+    mixed = GOOD_OUTLINE.replace("Supplies: [2]", "Supplies: [1]")
+    assert not any("supplied by no section" in message for message in findings(tmp_path, mixed))
+
+
+def test_parts_and_supplies_read_back_and_print():
+    outline = read_outline(GOOD_OUTLINE)
+    assert outline.chapter.fields["Answer"] == PARTS
+    assert outline.sections[0].block.fields["Supplies"] == ["1"]
+    page = render_outline("vol1/08_training/08_training.qmd", outline)
+    assert "2. A step must fit before it can run." in page and "   - Supplies: part 1" in page
 
 
 # 2026-12-26: a block body is YAML, so any YAML reader gets what the check read.

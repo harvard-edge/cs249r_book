@@ -36,9 +36,10 @@ from binder.cli.core.concept_maps import read_concept_map
 from binder.cli.core.contract_blocks import (
     CHAPTER,
     FIELDS,
-    OPTIONAL,
     SPECS,
     TEMPLATE,
+    expected_fields,
+    is_outlined,
     SECTION,
     WIDTH,
     Block,
@@ -66,10 +67,12 @@ def find(page: Page, *, strict: bool = False) -> Iterator[Finding]:
         if strict:
             yield _finding(1, "the chapter has no contract blocks")
         return
+    outlined = is_outlined(page.path.replace("\\", "/"))
     problems = [
         *_placement(outline),
-        *_shape(outline, page.lines),
+        *_shape(outline, page.lines, outlined),
         *_questions(outline),
+        *(_adds_up(outline) if outlined else ()),
         *_concepts(outline, page),
     ]
     for line, message in sorted(problems):
@@ -104,24 +107,27 @@ def _placement(outline: Outline) -> _Problems:
             yield block.line, "a contract that follows neither the subtitle nor a ## heading"
 
 
-def _shape(outline: Outline, lines: list[str]) -> _Problems:
-    """Report blocks whose fields are missing, out of order, empty, or unreadable."""
+def _shape(outline: Outline, lines: list[str], outlined: bool = False) -> _Problems:
+    """Report blocks whose fields are missing, out of order, empty, or unreadable.
+
+    In a volume that carries the full outline, a block has exactly the outline's fields. In
+    the others it has the earlier fields and may already carry the outline's.
+    """
     for block in outline.blocks:
         yield from block.problems
-        expected = FIELDS[block.kind]
-        optional = OPTIONAL[block.kind]
-        present = tuple(name for name in expected if name in block.fields or name not in optional)
+        needed = expected_fields(block.kind, outlined)
+        allowed = needed if outlined else FIELDS[block.kind]
+        present = tuple(name for name in allowed if name in block.fields or name in needed)
         if tuple(block.fields) != present:
-            needed = ", ".join(name for name in expected if name not in optional)
-            extra = f" (optional: {', '.join(n for n in expected if n in optional)})" if optional else ""
-            yield block.line, f"fields must be {needed}, in that order{extra}"
-        for name in expected:
+            optional = [name for name in allowed if name not in needed]
+            extra = f" (optional: {', '.join(optional)})" if optional else ""
+            yield block.line, f"fields must be {', '.join(needed)}, in that order{extra}"
+        for name in FIELDS[block.kind]:
             if name in block.fields and not block.fields[name]:
                 yield block.line, f"{name} is empty"
             elif name in block.fields:
                 rules = SPECS[block.kind][name]
-                value = " ".join(block.fields[name])
-                for message in _form(name, value, rules):
+                for message in _form(name, block.fields[name], rules, outlined):
                     yield block.line, message
         for number in range(block.line, min(block.end - 1, len(lines))):
             line = lines[number]
@@ -135,10 +141,27 @@ def _shape(outline: Outline, lines: list[str]) -> _Problems:
 _END = re.compile(r"[.?!](?=\s|$)")
 
 
-def _form(name: str, value: str, rules: Mapping[str, Any]) -> Iterator[str]:
+def _form(name: str, entries: str | list[str], rules: Mapping[str, Any], outlined: bool = False) -> Iterator[str]:
     """Report a value that does not have the form the outline template gives its field."""
     form = rules.get("form")
     limit = rules.get("max_words")
+    if isinstance(entries, str):
+        entries = [entries]
+    if form == "refs":
+        if not all(entry.isdigit() and int(entry) > 0 for entry in entries):
+            yield f"{name} must list part numbers, as [1] or [1, 3]"
+        return
+    if form == "parts":
+        if not outlined and len(entries) == 1:
+            return  # a chapter Answer still written as prose, in a volume not yet outlined
+        low, high = rules.get("min_items", 1), rules.get("max_items", len(entries))
+        if not low <= len(entries) <= high:
+            yield f"{name} must have {low} to {high} numbered parts, not {len(entries)}"
+        for number, entry in enumerate(entries, 1):
+            for message in _form(f"{name} part {number}", entry, {"form": "sentence", "max_words": limit}):
+                yield message
+        return
+    value = " ".join(entries)
     if limit and form != "list" and len(value.split()) > limit:
         yield f"{name} is longer than {limit} words"
     if form in ("question", "sentence"):
@@ -157,6 +180,9 @@ def _questions(outline: Outline) -> _Problems:
     if outline.subtitle and rules:
         for message in _form("the subtitle", outline.subtitle, rules):
             yield outline.title_line or 1, message
+    if outline.chapter and "Question" in outline.chapter.fields:
+        if outline.chapter.text("Question").split() != outline.subtitle.split():
+            yield outline.chapter.line, "Question must repeat the subtitle word for word"
     asked: dict[str, str] = {}
     for section in outline.sections:
         block = section.block
@@ -168,6 +194,32 @@ def _questions(outline: Outline) -> _Problems:
         if key and key in asked:
             yield block.line, f"asks the same question as {asked[key]!r}"
         asked.setdefault(key, section.title)
+
+
+def _adds_up(outline: Outline) -> _Problems:
+    """Report a part of the chapter's Answer that no section supplies, and a section that supplies none.
+
+    2026-12-26: this is the mechanical half of "the sections add up to the chapter's
+    answer". Whether a section really establishes the part it names is an editor's call.
+    """
+    if outline.chapter is None:
+        return
+    parts = len(outline.chapter.fields.get("Answer", []))
+    supplied: set[int] = set()
+    for section in outline.sections:
+        block = section.block
+        if block is None or section.is_fixed:
+            continue
+        named = [int(entry) for entry in block.fields.get("Supplies", []) if entry.isdigit()]
+        if not named:
+            yield block.line, "supplies no part of the chapter's Answer"
+        for number in named:
+            if number > parts:
+                yield block.line, f"supplies part {number}, but the chapter's Answer has {parts} parts"
+        supplied.update(named)
+    for number in range(1, parts + 1):
+        if number not in supplied:
+            yield outline.chapter.line, f"part {number} of the Answer is supplied by no section"
 
 
 def _concepts(outline: Outline, page: Page) -> _Problems:

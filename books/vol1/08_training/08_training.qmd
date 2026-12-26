@@ -12,14 +12,24 @@ What does it take to train a model on one machine?
 :::
 
 <!-- # CHAPTER CONTRACT
+Question: >-
+  What does it take to train a model on one machine?
 Answer:
-  Fit each training step in memory, then remove the delays that keep the machine from reaching
-  the target quality on time and within budget.
-Assumes:
+  - A planned run lasts as long as its work divided by the rate the machine sustains, and at
+    constant power and price that time sets its energy and cost.
+  - A step can run only if the weights, gradients, optimizer state, saved activations, and
+    temporary buffers it needs at once fit in memory, so fitting comes before speed.
+  - Once the step runs, the slowest of its overlapping stages sets the pace, and a profile must
+    find it because a stalled device still looks busy.
+  - A change shortens the run only if it relieves that limit and the model still reaches the
+    target quality without extra updates that cancel the gain.
+  - Additional accelerators help only when the memory or time they provide justifies the cost of
+    coordinating them and the input pipeline can keep up.
+Assumes: >-
   The reader can trace a batch through a framework, explain how backpropagation uses saved
   activations, and relate the cost of an operation to arithmetic throughput and memory
   bandwidth.
-Argument:
+Argument: >-
   Each update depends on the one before, so step time adds up over a run while memory is reused.
   A run budget comes first and sets the pace required, then a step budget tests whether one
   update fits and what each operation costs. Laying those operations out with input delivery and
@@ -95,10 +105,17 @@ Inference computes a forward pass as data flows through the network and a predic
 ## From One Step to a Training Run {#sec-model-training-training-systems-fundamentals-05d2}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show why the time of one step adds up over a run while its memory is reused.
+Question: >-
+  What changes when one training step is repeated for an entire run?
+Answer: >-
+  Updates must happen in order, so step time adds up across the run, while successive steps
+  reuse the same storage, so one step decides whether the run fits.
+Supplies: [2]
+Builds: >-
+  The reader knows what a batch costs in arithmetic and stored values. Repeating the update
+  makes elapsed time cumulative and leaves peak memory dependent on what must coexist.
 Teaches: none
-Reader can:
+Reader can: >-
   Tell which costs of a step add up over the run and which memory is reused from step to step.
 -->
 
@@ -431,12 +448,18 @@ A training batch of long sequences reuses each loaded weight across thousands of
 ## The Training-Time Law {#sec-model-training-iron-law-training-performance-a53f}
 
 <!-- # SECTION CONTRACT
-Job:
-  Price a planned run in time, energy, and money from its total work and the machine's usable
-  rate.
+Question: >-
+  What determines the time, energy, and rental cost of a planned run?
+Answer: >-
+  The model and the amount of data processed set the work, the sustained rate of useful
+  arithmetic sets its duration, and power draw and rental rates determine what that time costs.
+Supplies: [1]
+Builds: >-
+  Ordered updates make the cost of repeated work matter. A run estimate establishes the pace the
+  machine must sustain and leaves open whether the work of each update fits.
 Teaches:
   - Training-time law
-Reader can:
+Reader can: >-
   Estimate a planned run's duration from model size, data volume, and the machine's usable rate,
   then price that time in energy and money.
 -->
@@ -797,16 +820,23 @@ PaLM's count excludes rematerialization, so a figure that credits recomputed wor
 ## Computation and Memory Costs of Training {#sec-model-training-mathematical-foundations-d894}
 
 <!-- # SECTION CONTRACT
-Job:
-  Count the arithmetic and memory one update needs, so the step can be checked against the
-  machine.
+Question: >-
+  What arithmetic and memory does one update need, and will it fit the machine?
+Answer: >-
+  The model and batch determine most arithmetic and saved activations, while the optimizer and
+  choice of trainable weights determine update costs and state that must fit alongside resident
+  weights and temporary buffers.
+Supplies: [2]
+Builds: >-
+  The run budget sets a required pace. The work and memory of an update reveal whether it fits
+  and which operations may wait for arithmetic or data, leaving batch delivery unaccounted for.
 Teaches:
   - Training memory at scale
   - Fine-tuning scope
   - Optimizer state and selection
   - Learning rate schedules
   - Batch size and convergence
-Reader can:
+Reader can: >-
   Decide whether a training step fits in accelerator memory by adding its fixed state and saved
   activations and leaving room for runtime overhead.
 -->
@@ -2238,13 +2268,19 @@ The frozen FP16 base weights (`{python} LlamaFinetuneMemory.weights_gb_str`) sta
 ## The Training Pipeline {#sec-model-training-pipeline-architecture-81c9}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show how the slowest of the overlapping stages sets the pace, and why updates and saves still
-  add delay.
+Question: >-
+  What sets the pace of a step when its batch must first be prepared and delivered?
+Answer: >-
+  The slowest overlapping stage sets the pace, while updates, evaluation, and saves add any
+  delay that other work cannot hide.
+Supplies: [3]
+Builds: >-
+  The cost of an update assumes its inputs are ready. Batch delivery can leave the accelerator
+  idle, and saving progress trades time spent writing against time lost after failure.
 Teaches:
   - Training input pipeline
   - Training checkpoints
-Reader can:
+Reader can: >-
   Predict which of preparing, transferring, or computing a batch sets the pace once the three
   overlap.
 -->
@@ -3683,12 +3719,20 @@ Each backward pass produces gradients afresh, and the FP16 working weights are a
 ## Identifying Bottlenecks {#sec-model-training-identifying-bottlenecks-f57f}
 
 <!-- # SECTION CONTRACT
-Job:
-  Separate useful arithmetic from a busy device, so a profile can point to the first change.
+Question: >-
+  How can an engineer tell which resource limits a running step?
+Answer: >-
+  A busy accelerator can spend time moving data or repeating work, so a profile must distinguish
+  input waits from limits on memory bandwidth or arithmetic throughput.
+Supplies: [3]
+Builds: >-
+  The slowest stage governs throughput, but activity alone cannot reveal useful progress. Idle
+  gaps and hardware counters identify which resource limits a running step and which delay a
+  change must address.
 Teaches:
   - Model FLOPs utilization
   - Profile to find the limiting term
-Reader can:
+Reader can: >-
   Name the resource that limits a step that fits, using a timeline of idle gaps and hardware
   counters.
 -->
@@ -3864,14 +3908,21 @@ Per-kernel memory throughput against peak bandwidth. Saturated HBM with idle ari
 ## Optimizing a Training Step {#sec-model-training-pipeline-optimizations-cd9d}
 
 <!-- # SECTION CONTRACT
-Job:
-  Make the step fit first, then match each remedy to the limit a profile finds and check its
-  effect on resources and convergence.
+Question: >-
+  Which changes make the step fit and shorten training to the target quality?
+Answer: >-
+  Memory remedies make an oversized step fit, often at a cost in time, and a speedup must
+  relieve the current limit and save more time per step than any extra updates cost.
+Supplies: [2, 4]
+Builds: >-
+  A step that exceeds capacity cannot produce a profile. Once it fits, each remedy can expose a
+  new limit, and the time to reach the same quality reveals whether the remaining shortfall
+  warrants more hardware.
 Teaches:
   - Mixed precision
   - IO-aware attention
   - Checkpointing and accumulation
-Reader can:
+Reader can: >-
   Choose the remedies that fit the intended batch in memory and remove the delay the profile
   shows, then verify convergence and compare candidates by time to the target quality.
 -->
@@ -6463,14 +6514,22 @@ It computes attention tile by tile in on-chip SRAM with running softmax statisti
 ## Scaling Training Systems {#sec-model-training-scaling-training-systems-adfd}
 
 <!-- # SECTION CONTRACT
-Job:
-  Weigh the memory and time that more accelerators buy against the delay of keeping them in
-  step.
+Question: >-
+  How many accelerators does the remaining memory or time shortfall justify?
+Answer: >-
+  Use the fewest accelerators that can hold the training state and meet the deadline after
+  accounting for input supply, synchronization, and any change in the work needed to reach the
+  target quality.
+Supplies: [5]
+Builds: >-
+  Local tuning establishes what a single accelerator can deliver. Sharing work can shorten a run
+  and sharing state can make it fit, but keeping devices in step adds delay that can cancel the
+  gain.
 Teaches:
   - Single-node data parallelism
   - Sharding within one node
   - Physical limits of one machine
-Reader can:
+Reader can: >-
   Choose the fewest accelerators that meet the memory limit and the deadline once input supply
   and synchronization are counted.
 -->

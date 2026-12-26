@@ -42,7 +42,8 @@ from binder.cli.core.project_config import default_repo_root, resolve_manifest_p
 
 CHAPTER, SECTION = "CHAPTER", "SECTION"
 TEMPLATE_FILE = "books/config/outline-template.yml"
-FORMS = ("question", "sentence", "prose", "list")
+FORMS = ("question", "sentence", "prose", "list", "parts", "refs")
+LISTED = ("list", "parts", "refs")  # forms whose value is a set of entries
 
 
 def read_template(data: Mapping[str, Any]) -> dict[str, Any]:
@@ -61,6 +62,7 @@ def read_template(data: Mapping[str, Any]) -> dict[str, Any]:
         "specs": specs,
         "question": dict(data["chapter"].get("question") or {}),
         "exempt": tuple(data["section"].get("exempt") or ()),
+        "outlined": tuple(data.get("outlined") or ()),
     }
 
 
@@ -73,11 +75,28 @@ def load_template() -> dict[str, Any]:
 TEMPLATE = load_template()
 SPECS: Mapping[str, Mapping[str, Mapping[str, Any]]] = TEMPLATE["specs"]
 FIELDS: Mapping[str, tuple[str, ...]] = {kind: tuple(spec) for kind, spec in SPECS.items()}
+OUTLINED: tuple[str, ...] = TEMPLATE["outlined"]
+
+
+def expected_fields(kind: str, outlined: bool) -> tuple[str, ...]:
+    """Return the fields a block of this kind must have, in order, in a volume of this state."""
+    skip = "legacy" if outlined else "outlined"
+    return tuple(name for name, rules in SPECS[kind].items() if rules.get("when") != skip)
+
+
+def is_outlined(path: str) -> bool:
+    """True if the chapter at this path is in a volume that carries the full outline."""
+    return any(part in OUTLINED for part in str(path).split("/"))
+
+
 OPTIONAL: Mapping[str, frozenset[str]] = {
-    kind: frozenset(name for name, rules in spec.items() if rules.get("required") is False)
+    kind: frozenset(name for name, rules in spec.items() if rules.get("when"))
     for kind, spec in SPECS.items()
 }
-LISTS = tuple(name for spec in SPECS.values() for name, rules in spec.items() if rules["form"] == "list")
+LISTS: Mapping[str, frozenset[str]] = {
+    kind: frozenset(name for name, rules in spec.items() if rules["form"] in LISTED)
+    for kind, spec in SPECS.items()
+}
 FIXED_SECTIONS: tuple[str, ...] = TEMPLATE["exempt"]
 WIDTH = 96
 
@@ -85,6 +104,8 @@ _OPEN = re.compile(r"^<!-- # (CHAPTER|SECTION) CONTRACT[ \t]*$")
 _FENCE = re.compile(r"^\s*(`{3,}|~{3,})")
 _FIELD = re.compile(r"^([A-Z][A-Za-z ]*):\s*(.*)$")
 FOLDED = ">-"  # YAML folded text with no final newline
+_FLOW = re.compile(r"^\[.*\]$")  # a YAML list written on one line, as Supplies is
+_UNSAFE = re.compile(r": | #|^[-?:,\[\]{}#&*!|>'\"%@`]")  # text YAML would not read as plain
 _SUBTITLE = re.compile(r"^:{3,}\s*\{\.chapter-subtitle\}")
 _DIV_CLOSE = re.compile(r"^:{3,}\s*$")
 _HEADING = re.compile(r"^(#{1,6})\s+(.+?)\s*(\{[^{}]*\})?\s*$")
@@ -177,15 +198,20 @@ def read_blocks(lines: Sequence[str]) -> Iterator[Block]:
                 name = named[1]
                 if name in fields:
                     problems.append((number, f"{name} appears twice"))
-                fields[name] = [named[2]] if named[2] and named[2] != FOLDED else []
+                rest = named[2]
+                if _FLOW.match(rest) and name in LISTS.get(opened[1], ()):
+                    fields[name] = [entry.strip() for entry in rest[1:-1].split(",") if entry.strip()]
+                else:
+                    fields[name] = [rest] if rest and rest != FOLDED else []
             elif not line.strip():
                 continue
             elif not name or not line.startswith("  "):
                 problems.append((number, f"not part of a field: {line.strip()[:40]!r}"))
-            elif name in LISTS and line.strip().startswith("- "):
-                fields[name].append(line.strip()[2:].strip())
+            elif name in LISTS.get(opened[1], ()) and line.strip().startswith("- "):
+                entry = line.strip()[2:].strip()
+                fields[name].append("" if entry == FOLDED else entry)
             elif fields[name]:
-                fields[name][-1] += " " + line.strip()
+                fields[name][-1] = (fields[name][-1] + " " + line.strip()).strip()
             else:
                 fields[name].append(line.strip())
         if number >= len(lines):
@@ -301,13 +327,17 @@ def write_block(kind: str, values: Mapping[str, str | Sequence[str]]) -> str:
         whole = {"break_long_words": False, "break_on_hyphens": False}  # a name stays in one piece
         if isinstance(value, str):
             out += textwrap.wrap(value, WIDTH, initial_indent="  ", subsequent_indent="  ", **whole)
+        elif SPECS[kind][name]["form"] == "refs":
+            out[-1] += " [" + ", ".join(str(item) for item in value) + "]"
         elif not value:
             out[-1] += " none"
         else:
             for item in value:
-                out += textwrap.wrap(
-                    item, WIDTH, initial_indent="  - ", subsequent_indent="    ", **whole
-                )
+                if _UNSAFE.search(item):  # the folded form keeps a colon or hash as text
+                    out.append(f"  - {FOLDED}")
+                    out += textwrap.wrap(item, WIDTH, initial_indent="    ", subsequent_indent="    ", **whole)
+                else:
+                    out += textwrap.wrap(item, WIDTH, initial_indent="  - ", subsequent_indent="    ", **whole)
     return "\n".join([*out, "-->"])
 
 
@@ -315,9 +345,14 @@ def render_outline(path: str, outline: Outline) -> str:
     """Return a chapter's contract as a Markdown page: the argument, then each section's job."""
     page = [f"## {outline.title}", "", f"`{path}`", ""]
     if outline.subtitle:
-        page += [f"**Question.** {outline.subtitle}", ""]
+        page += [f"**Question.** {outline.subtitle}", ""]  # the block's Question repeats it
     if outline.chapter:
-        for name in ("Answer", "Assumes", "Argument"):
+        parts = outline.chapter.fields.get("Answer", [])
+        if len(parts) > 1:
+            page += ["**Answer.**", "", *(f"{n}. {part}" for n, part in enumerate(parts, 1)), ""]
+        else:
+            page += [f"**Answer.** {outline.chapter.text('Answer')}", ""]
+        for name in ("Assumes", "Argument"):
             page += [f"**{name}.** {outline.chapter.text(name)}", ""]
         page += ["**Leaves out.** " + "; ".join(outline.chapter.items("Leaves out")), ""]
     number = 0
@@ -328,11 +363,13 @@ def render_outline(path: str, outline: Outline) -> str:
         page.append(f"{number}. **{section.title}**")
         if section.block:
             teaches = "; ".join(section.block.items("Teaches")) or "none"
-            for name in ("Question", "Answer"):
-                if section.block.text(name):
-                    page.append(f"   - {name}: {section.block.text(name)}")
+            if section.block.text("Question"):
+                page[-1] += f": *{section.block.text('Question')}*"
+            for name in ("Answer", "Supplies", "Builds", "Job"):
+                shown = ", ".join(section.block.fields.get(name, [])) if name == "Supplies" else section.block.text(name)
+                if shown:
+                    page.append(f"   - {name}: {('part ' if name == 'Supplies' else '') + shown}")
             page += [
-                f"   - Job: {section.block.text('Job')}",
                 f"   - Teaches: {teaches}",
                 f"   - Reader can: {section.block.text('Reader can')}",
             ]

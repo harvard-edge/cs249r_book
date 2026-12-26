@@ -12,17 +12,27 @@ What does a neural network actually compute?
 :::
 
 <!-- # CHAPTER CONTRACT
+Question: >-
+  What does a neural network actually compute?
 Answer:
-  A neural network computes predictions by alternating weighted sums with nonlinear
-  transformations and, during training, computes how each parameter affects the loss so it can
-  adjust the parameters. Those operations set what training must compute and retain, and what
-  inference can discard, while data movement, surrounding pipeline stages, and confidence
-  thresholds govern speed and decision cost as bottlenecks shift across data, algorithm, and
-  machine.
-Assumes:
+  - A neural network predicts by alternating weighted sums with nonlinear transformations, so
+    the widths of its layers and the connections between them fix the arithmetic and storage
+    each prediction requires.
+  - Training computes how a small change in each parameter would change the loss, so it must
+    hold gradients and the optimizer's running values alongside the weights and keep or
+    recompute the intermediate values those gradients depend on.
+  - Inference keeps the learned weights fixed and reuses storage after each intermediate value's
+    last use, so the time to a prediction is set by data movement, any wait to share weight
+    reads across requests, and the stages around the network.
+  - The confidence threshold determines which predictions the system accepts and which it sends
+    for review, so the cost of a decision depends on both review demand and the frequency of
+    wrong acceptances.
+  - A change to the data, algorithm, or machine can shift the bottleneck, so engineers must
+    measure which constraint now limits the system.
+Assumes: >-
   The reader can follow basic programs, trace a labeled example through a data pipeline, and
   distinguish the cost of performing arithmetic from the cost of moving data.
-Argument:
+Argument: >-
   Replacing hand-written rules with learned weights raises the question of what work the machine
   must do. To count that work, first derive a prediction from the connections between layers.
   With the forward pass established, trace how the loss guides updates and which values training
@@ -97,11 +107,18 @@ Neural network code can look deceptively simple because a few tensor operations 
 ## From Logic to Arithmetic {#sec-neural-computation-deep-learning-systems-engineering-foundation-597f}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show how replacing hand-written rules with learned weights changes what the machine must
-  compute, move, and retain.
+Question: >-
+  What work replaces handwritten rules when a classifier learns from labeled examples?
+Answer: >-
+  The machine reads learned weights and repeatedly multiplies and adds to make a prediction,
+  while training also saves intermediate results, computes gradients, and updates the weights.
+Supplies: [1, 2]
+Builds: >-
+  A labeled example supplies the correct answer, and the machine pays for arithmetic and data
+  movement. Learned weights turn prediction into repeated arithmetic and give training a reason
+  to keep intermediate results.
 Teaches: none
-Reader can:
+Reader can: >-
   Say which stages of a training step leave values behind and which of those values serving
   never holds.
 -->
@@ -301,15 +318,22 @@ The update touches every parameter's weight, gradient, and optimizer state while
 ## Neural Network Fundamentals {#sec-neural-computation-neural-network-fundamentals-07e4}
 
 <!-- # SECTION CONTRACT
-Job:
-  Derive the work and storage a network requires from how its layers combine inputs and reuse
-  features.
+Question: >-
+  What determines how much arithmetic and storage a prediction requires?
+Answer: >-
+  Layers transform weighted sums nonlinearly so later layers can reuse earlier features, and the
+  connections determine the weights and products each prediction requires while layer widths
+  determine the size of intermediate results.
+Supplies: [1]
+Builds: >-
+  Repeated multiplication and addition account for most prediction work. The connections reveal
+  which intermediate values each layer produces and which values training may need again.
 Teaches:
   - Network as linear maps and nonlinearities
   - Activation functions
   - Cost from layer shapes
   - Depth and hierarchical feature reuse
-Reader can:
+Reader can: >-
   Predict how widening or deepening a dense network changes its parameter count, forward work,
   and saved activations.
 -->
@@ -2709,9 +2733,17 @@ In a deep network whose hidden layers share one width, doubling that width multi
 ## The Learning Process {#sec-neural-computation-learning-process-0b83}
 
 <!-- # SECTION CONTRACT
-Job:
-  Derive how prediction errors change the weights and what each training step costs in
-  arithmetic and memory.
+Question: >-
+  How does training turn prediction errors into weight changes, and what must it hold meanwhile?
+Answer: >-
+  Training measures the error as a loss, works backward through saved layer outputs to find each
+  parameter's gradient, and steps each parameter against it, holding weights, gradients,
+  optimizer values, and saved outputs in memory.
+Supplies: [2]
+Builds: >-
+  Layer shapes fix each layer's outputs and the weight reads a batch can share. Training's need
+  for saved outputs, gradients, and optimizer values gives a full count of state against which
+  inference can be compared.
 Teaches:
   - Batching raises dense-layer intensity
   - Loss and mini-batch descent
@@ -2719,7 +2751,7 @@ Teaches:
   - Numerical range
   - Training holds four kinds of state
   - Overfitting and regularization
-Reader can:
+Reader can: >-
   Estimate peak training memory for a given batch size by tracking when saved activations and
   parameter gradients coexist.
 -->
@@ -4851,12 +4883,20 @@ Saved activations scale with batch size, while weights, gradients, and Adam buff
 ## The Inference Pipeline {#sec-neural-computation-inference-pipeline-5372}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show what inference can drop, what batching buys and costs, and when the stages around the
-  network set the speed.
+Question: >-
+  What can inference discard, and what still limits prediction speed?
+Answer: >-
+  With fixed weights, inference drops gradients and optimizer values and reuses storage after
+  each output's last use, while batching makes requests wait and the stages around the network
+  can dominate the time to a decision.
+Supplies: [3]
+Builds: >-
+  Training keeps intermediate values for gradient calculations and shares weight reads across a
+  batch. Without updates, the last use of each output determines storage needs, while the entire
+  pipeline determines whether a decision arrives on time.
 Teaches:
   - End-to-end inference pipeline
-Reader can:
+Reader can: >-
   Determine which activation buffers must remain live during inference from the last use of each
   layer’s output.
 -->
@@ -5321,12 +5361,20 @@ The new time is `{python} SelfCheckInferencePipeline.remaining_time_fraction_mat
 ## Digit Recognition in Production {#sec-neural-computation-case-study-usps-digit-recognition-97be}
 
 <!-- # SECTION CONTRACT
-Job:
-  Test whether a classifier can support timely decisions within the limits on errors and human
-  review.
+Question: >-
+  Can a classifier's scores support timely decisions within limits on errors and human review?
+Answer: >-
+  Only when the whole pipeline meets its deadline and a confidence threshold, chosen for the
+  lowest expected cost of reviews and wrong acceptances, keeps accepted errors and review demand
+  within their limits.
+Supplies: [3, 4]
+Builds: >-
+  The stages around the network can set the time to a decision. A deployment succeeds only when
+  its inputs, network, and machine all fit the same limits, so a miss can originate in any of
+  them.
 Teaches:
   - Reject-option thresholds
-Reader can:
+Reader can: >-
   Choose the lowest-cost confidence threshold that meets the error, review capacity, throughput,
   and latency limits.
 -->
@@ -5911,11 +5959,19 @@ The correct order is: (2), (3), (4), (1), (5). The network expects isolated, siz
 ## D·A·M Reading of Neural Computation {#sec-neural-computation-deep-learning-ai-triad-09cb}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show that relieving a limit on data, algorithm, or machine often moves it elsewhere, so
-  diagnosis must end in measurement.
+Question: >-
+  What evidence identifies the bottleneck when a change leaves the system short of its target?
+Answer: >-
+  The data, the algorithm, and the machine each offer an explanation for a miss, and because
+  easing one limit can move it to another, only measuring the limiting quantity settles which
+  explanation holds.
+Supplies: [5]
+Builds: >-
+  A missed target can reflect the inputs, the network's calculations, or the machine executing
+  them. Each explanation predicts a different change in error, loss, or gradients that engineers
+  can test.
 Teaches: none
-Reader can:
+Reader can: >-
   Name a data, an algorithm, and a machine explanation for one missed target and the measurement
   that would confirm each.
 -->

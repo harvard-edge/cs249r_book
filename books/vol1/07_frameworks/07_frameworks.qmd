@@ -12,13 +12,26 @@ What turns a model into work a machine can run?
 :::
 
 <!-- # CHAPTER CONTRACT
+Question: >-
+  What turns a model into work a machine can run?
 Answer:
-  A framework turns model code into machine work by deciding when operations run, building the
-  backward pass, and choosing a kernel and a place for every tensor.
-Assumes:
+  - A framework turns model code into machine work by deciding when operations run and which
+    ones can share a kernel, trading launch overhead and memory traffic against direct
+    inspection and compile time.
+  - For training, the framework builds the backward pass and decides which forward values to
+    keep or recompute, trading memory for arithmetic.
+  - The framework places tensors on devices and selects kernels that can use their shapes, data
+    types, and layouts, so the same model can incur different copy costs and use the hardware
+    differently.
+  - The framework groups operations with their state so a program can manage the whole model and
+    distinguish the parameters an optimizer receives from other stored values.
+  - Framework designs differ in what a compiler can see, what a team can inspect, and which
+    targets they can reach, so a team first rules out the designs its target cannot run and then
+    chooses by development and maintenance cost.
+Assumes: >-
   The reader can trace a model's forward pass and backpropagation, identify the state training
   needs, and estimate execution time from arithmetic work, data movement, and fixed overhead.
-Argument:
+Argument: >-
   Separate what the architecture fixes from what the framework decides, then show how those
   decisions came to be automated in layers, each hiding assumptions. Settle when operations run
   before differentiation, because that decides how the framework records the backward pass, and
@@ -92,11 +105,20 @@ Model equations do not execute themselves. A framework translates an architectur
 ## Three Framework Problems {#sec-ml-frameworks-three-problems-every-framework-must-solve-317d}
 
 <!-- # SECTION CONTRACT
-Job:
-  Separate the work a model specifies from the decisions a framework makes to run it.
+Question: >-
+  What must a framework decide that the model’s architecture leaves open?
+Answer: >-
+  The architecture specifies the forward computation, while the framework decides when
+  operations run, what work and storage gradients require, and which kernels and devices can
+  handle the data.
+Supplies: [1, 3]
+Builds: >-
+  The reader can already trace a model’s arithmetic and dependencies. The same computation can
+  leave an accelerator waiting for the host, so the costs of scheduling, differentiation, and
+  hardware choices need separate explanations.
 Teaches:
   - Three framework problems
-Reader can:
+Reader can: >-
   Match a given run-time cost to the framework problem that mainly controls it.
 -->
 
@@ -223,11 +245,20 @@ Running operations one at a time or as a captured unit decides how many launches
 ## The Evolution of Framework Abstractions {#sec-ml-frameworks-frameworks-evolved-ac68}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show how each software layer took over manual work and what assumptions it hid in doing so.
+Question: >-
+  Why does software now make these decisions for the programmer, and what does that hide?
+Answer: >-
+  Software took over hardware tuning, array storage, gradient computation, and kernel
+  construction, leaving programmers responsible for checking assumptions about the data and its
+  meaning that the software can miss.
+Supplies: [1, 2]
+Builds: >-
+  The decisions a framework makes were once the programmer's work. Each layer that took one over
+  hid assumptions about its inputs, and when they are checked separates inspecting single
+  operations from seeing the whole computation.
 Teaches:
   - Framework abstraction ladder
-Reader can:
+Reader can: >-
   State what work a programmer must take back by hand when a program drops one layer down the
   stack.
 -->
@@ -416,15 +447,24 @@ The correct order is: (4) Tuned BLAS linear-algebra kernels, (2) Array libraries
 ## Execution: From Graphs to Kernels {#sec-ml-frameworks-execution-problem-e1e1}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show how seeing operations one at a time or as a graph sets launch cost and what can be fused.
+Question: >-
+  When is it worth delaying execution so a compiler can see operations together?
+Answer: >-
+  Compilation pays when savings from fewer launches and less memory traffic outweigh setup and
+  recompilation costs, while immediate execution makes intermediate values easier to inspect as
+  the program changes.
+Supplies: [1]
+Builds: >-
+  The timing of execution determines what programmers and compilers can inspect. A record of
+  dependencies can still guide gradient computation even when it arrives too late to combine
+  operations before launch.
 Teaches:
   - Eager, graph, and JIT execution
   - Dispatch overhead law
   - Kernel fusion
   - Operator-surface decomposition
   - Compilation breakeven
-Reader can:
+Reader can: >-
   Decide whether compiling a workload will repay its compile time, given the time saved per run
   and how often the code reruns before it changes.
 -->
@@ -2366,15 +2406,24 @@ Breakeven is compile time over the per-image saving: `{python} SelfCheckExecutio
 ## Differentiation: Automatic Gradient Computation {#sec-ml-frameworks-differentiation-problem-8b8a}
 
 <!-- # SECTION CONTRACT
-Job:
-  Derive the work and storage that automatic gradient computation adds to the forward pass.
+Question: >-
+  What work and storage does the framework add to compute gradients automatically?
+Answer: >-
+  A scalar loss lets the framework compute every parameter gradient in a single backward pass,
+  but each derivative rule needs its forward values, so saving memory can require extra
+  computation.
+Supplies: [2]
+Builds: >-
+  The recorded dependencies identify the paths from the loss to the parameters. The derivative
+  rules determine which values must remain available and when their storage can be reused,
+  leaving their physical location and format open.
 Teaches:
   - Forward-mode autodiff
   - Reverse-mode autodiff
   - Saved forward state
   - Mixed precision and checkpointing mechanics
   - Caching allocator and fragmentation
-Reader can:
+Reader can: >-
   Predict which forward values must stay in memory, and until when, from the derivative rules of
   the operations.
 -->
@@ -3230,13 +3279,20 @@ An allocation needs one contiguous block, and varying tensor lifetimes can split
 ## Abstraction: Tensors, Devices, and Operations {#sec-ml-frameworks-abstraction-problem-37a5}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show how a tensor's description and location decide which kernel runs and whether it waits for
-  a copy.
+Question: >-
+  Which kernels can use the tensors where they sit, and when must data move?
+Answer: >-
+  A kernel must support the tensors’ shapes, data types, layouts, and devices, and a required
+  copy can delay execution unless independent work covers the transfer time.
+Supplies: [3]
+Builds: >-
+  The forward and backward passes specify which values each operation needs. Their
+  representation and location determine which kernels can run and what must move, leaving the
+  program to coordinate the state of many layers.
 Teaches:
   - Tensor metadata and placement
   - Data loading mechanics
-Reader can:
+Reader can: >-
   Tell whether a kernel can use a tensor where it sits or must first wait for a copy.
 -->
 
@@ -4379,12 +4435,20 @@ Full synchronization makes the host wait until all queued work finishes, so copy
 ## Modules: From Operations to Models {#sec-ml-frameworks-nnmodule-abstraction-2622}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show how a framework organizes operations and their state so a program can manage a whole
-  model at once.
+Question: >-
+  How can a program manage a model’s operations and tensors as one object?
+Answer: >-
+  Nested modules group each layer’s operations with its registered state so the program can find
+  parameters for the optimizer, move and save persistent values, and switch the model between
+  training and evaluation.
+Supplies: [4]
+Builds: >-
+  Individual tensors have distinct roles, locations, and lifetimes. Grouping them with the
+  operations that use them lets a program handle the model as a whole, and where that state is
+  kept becomes one way framework designs differ.
 Teaches:
   - Module abstraction
-Reader can:
+Reader can: >-
   Predict which tensors a nested model hands to an optimizer, given how each layer registered
   its state.
 -->
@@ -4648,12 +4712,20 @@ Registered buffers travel with module device moves and checkpoints but are exclu
 ## Anatomy of a Training Step {#sec-ml-frameworks-putting-together-anatomy-training-step-c7f1}
 
 <!-- # SECTION CONTRACT
-Job:
-  Trace one training step from program statements to device work to locate the likely limit on
-  speed.
+Question: >-
+  With every decision in place, which cost limits a training step?
+Answer: >-
+  The operations a training step triggers reveal whether host dispatch, memory traffic, or
+  arithmetic is likely to limit speed, and measurements must confirm whether the device actually
+  waits for the host.
+Supplies: [1, 3]
+Builds: >-
+  The model’s operations, gradient requirements, and tensor placement give the reader a basis
+  for estimating time. The estimate identifies a likely bottleneck whose visibility and remedies
+  depend on the framework.
 Teaches:
   - Training-step cost accounting
-Reader can:
+Reader can: >-
   Predict whether host dispatch, memory traffic, or arithmetic is most likely to limit a
   training step from its operation trace and hardware rates.
 -->
@@ -5064,11 +5136,20 @@ Unfused, the bias add and ReLU each read and write the `{python} SelfCheckPuttin
 ## Major Frameworks: TensorFlow, PyTorch, and JAX {#sec-ml-frameworks-major-framework-platform-analysis-fe96}
 
 <!-- # SECTION CONTRACT
-Job:
-  Compare framework designs by what each lets the compiler see and where each keeps model state.
+Question: >-
+  How do framework designs differ in which of these costs they expose and reduce?
+Answer: >-
+  Where a framework keeps state and what it exposes to the compiler determine whether engineers
+  should first investigate repeated dispatch, gaps in graph capture, unsupported operations, or
+  assumptions about inputs and side effects.
+Supplies: [5]
+Builds: >-
+  The work of a training step suggests where time may go. Differences in compiler visibility and
+  state management identify which constraints to test first and which deployment paths a team
+  can consider.
 Teaches:
   - Major frameworks compared
-Reader can:
+Reader can: >-
   Name the constraint to profile first for a workload under a given framework design.
 -->
 
@@ -5360,12 +5441,20 @@ PyTorch's risk after eager development is graph breaks that shorten compiled reg
 ## Choosing a Framework {#sec-ml-frameworks-selecting-framework-2949}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show why a team must establish that a model can run on its target before weighing development
-  costs.
+Question: >-
+  Which framework should a team choose for a model bound for a particular device?
+Answer: >-
+  A team should first rule out paths that cannot run every required operation correctly within
+  the target’s time and memory limits, then weigh development, maintenance, and migration costs
+  among the viable paths.
+Supplies: [5]
+Builds: >-
+  Framework designs suggest different risks for the same workload. A supported deployment path
+  must meet the target’s requirements before faster execution or lower maintenance costs can
+  justify a choice.
 Teaches:
   - Choosing a framework
-Reader can:
+Reader can: >-
   Choose a development framework for a fixed deployment target without ranking options the
   target rules out.
 -->
