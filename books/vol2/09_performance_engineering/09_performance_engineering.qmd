@@ -12,11 +12,23 @@ Where does a fleet's capacity go, and how is it won back?
 :::
 
 <!-- # CHAPTER CONTRACT
+Question: >-
+  Where does a fleet's capacity go, and how is it won back?
 Answer:
-  Capacity is lost before a job holds a complete allocation, while it holds one without keeping
-  progress, and inside kept steps that run below the hardware's limit. It is won back by
-  measuring all three and ranking fixes by the useful work each would recover.
-Assumes:
+  - A fleet loses capacity when devices sit outside complete allocations, when jobs hold devices
+    without making lasting progress or replicas hold them without being ready to serve requests,
+    and when retained steps or ready replicas run below the rate the hardware allows.
+  - Engineers can trust a reported loss and identify the stage where it occurred only if a
+    single measure counts each lost interval once and the measurements cover the same period
+    under the same conditions.
+  - A fix recovers capacity within a step only if it shortens the work or wait that determines
+    when the step finishes, and what limits the step can change after each fix.
+  - Engineers rank fixes by how much useful work each can realistically recover and thus how
+    much each lowers the cost of that work, because the size of the loss alone overlooks how
+    much recovered capacity the other stages can still consume.
+  - When a change shifts losses between stages or jobs, its value depends on the net gain in
+    useful work, the cost of that work, and the time to reach the required quality.
+Assumes: >-
   The reader can estimate sustained throughput, distinguish compute limits from bandwidth
   limits, and explain how placement, collective communication, synchronization, and recovery
   affect a distributed job.
@@ -93,11 +105,17 @@ Expensive accelerators can spend much of a training step or a request waiting fo
 ## Where Fleet Capacity Goes {#sec-performance-engineering-fleet-capacity}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show why allocation figures and separate subsystem metrics cannot say how much offered
-  capacity became useful work.
+Question: >-
+  Why can a fully allocated fleet still deliver so little useful work?
+Answer: >-
+  Assigned devices can sit idle, repeat lost work, or run slowly, and separate reports can miss
+  a loss or count it twice.
+Supplies: [1]
+Builds: >-
+  A job needs a complete allocation to run. Even a complete allocation can yield little
+  progress, so the fleet needs a common account of what happens to every device it offers.
 Teaches: none
-Reader can:
+Reader can: >-
   Explain how separate subsystem reports can count the same lost hour twice or leave it out
   altogether.
 -->
@@ -304,12 +322,20 @@ A loss counts here if it would persist under a steady, uncontended stream of wor
 ## ML Goodput {#sec-performance-engineering-measurement-scale}
 
 <!-- # SECTION CONTRACT
-Job:
-  Derive a common measure of useful work that assigns each lost interval to a single stage.
+Question: >-
+  What measure of useful work counts each loss only once?
+Answer: >-
+  Goodput measures the share of offered capacity that becomes useful work at the stated ideal
+  rate for the hardware, counting each loss at the first stage that fails to deliver a complete
+  allocation, lasting progress, or that rate.
+Supplies: [1, 2]
+Builds: >-
+  Separate reports can miss a loss or count it twice. Each stage counts only the capacity that
+  reached it, so the reliability of the resulting measure depends on what the records cover.
 Teaches:
   - ML goodput
   - Program goodput
-Reader can:
+Reader can: >-
   Assign a lost accelerator-hour to the one factor that should be charged for it.
 -->
 
@@ -939,13 +965,19 @@ A run-averaged MFU already includes restart and synchronous checkpoint time, and
 ## Measuring Goodput {#sec-performance-engineering-measuring-goodput}
 
 <!-- # SECTION CONTRACT
-Job:
-  Establish what makes a measured change credible and how to locate its source without tracing
-  the entire fleet.
+Question: >-
+  What evidence makes a drop in goodput credible and reveals where it occurred?
+Answer: >-
+  Comparable runs over matching windows establish whether goodput fell, while scheduler records
+  and job timelines reveal where capacity was lost and which slow steps warrant a closer look.
+Supplies: [2]
+Builds: >-
+  Goodput depends on which intervals count and on the stated ideal rate. Engineers trace losses
+  through the records for each stage, starting with the pool's record of complete allocations.
 Teaches:
   - Reproducible measurement contract
   - Fleet profiling by hierarchy and sampling
-Reader can:
+Reader can: >-
   Decide from scheduler records and the job timeline whether a shortfall justifies tracing a
   step.
 -->
@@ -1356,12 +1388,19 @@ Scheduler records cannot see inside a held allocation, and the timeline settles 
 ## Scheduling Goodput {#sec-performance-engineering-scheduling-goodput}
 
 <!-- # SECTION CONTRACT
-Job:
-  Separate capacity lost before a complete allocation forms from delays that arise after the job
-  holds its resources.
+Question: >-
+  How much capacity is lost before any job has everything it needs to run?
+Answer: >-
+  Scheduling goodput counts every interval an in-service device spends unassigned or in an
+  incomplete allocation as lost, while later stages account for losses within complete
+  allocations regardless of who fixes them.
+Supplies: [1]
+Builds: >-
+  Scheduler records show when a job has everything it needs to run. That moment separates
+  capacity stranded in the pool from time the job can still lose on the devices it holds.
 Teaches:
   - Scheduling goodput
-Reader can:
+Reader can: >-
   Calculate a pool's scheduling goodput from scheduler records without crediting partly
   assembled groups or charging losses inside complete allocations.
 -->
@@ -1583,11 +1622,18 @@ In a pool snapshot, `{python} SchedulingGoodputSnapshot.allocated_pct_str` of in
 ## Runtime Goodput {#sec-performance-engineering-runtime-goodput}
 
 <!-- # SECTION CONTRACT
-Job:
-  Put every loss of held time on a common scale to identify which source costs the job most.
+Question: >-
+  Once a job holds a complete allocation, what accounts for the most lost progress?
+Answer: >-
+  The largest loss depends on job size, duration, and interruptions, so each cause must be
+  judged by its share of held time, with recovery and discarded work counted only once.
+Supplies: [1]
+Builds: >-
+  A complete allocation marks the start of held time. The job timeline separates time lost
+  without lasting progress from time spent on retained steps, which may themselves run slowly.
 Teaches:
   - Runtime goodput
-Reader can:
+Reader can: >-
   Identify the largest source of lost progress in a job timeline without charging recovery or
   repeated work twice.
 -->
@@ -2159,10 +2205,17 @@ Input waits take about `{python} RuntimeGoodputComposition.input_wait_pct_str` o
 ## Program Goodput {#sec-performance-engineering-profiling}
 
 <!-- # SECTION CONTRACT
-Job:
-  Trace a slow kept step to the work or waiting that sets when it finishes.
+Question: >-
+  What determines how long a retained step takes?
+Answer: >-
+  A step trace reveals whether local execution, communication that outlasts independent
+  computation, or waiting for a peer or pipeline stage determines when the step finishes.
+Supplies: [1, 3]
+Builds: >-
+  The job timeline identifies slow retained steps but leaves their cause open. The dependencies
+  among workers reveal which delay a fix must shorten to finish the step sooner.
 Teaches: none
-Reader can:
+Reader can: >-
   Tell from a step trace whether local work, communication, or waiting sets how long the step
   takes.
 -->
@@ -2826,13 +2879,22 @@ Its intensity, `{python} SelfCheckProfiling.arithmetic_intensity_math` FLOP/byte
 ## Recovering Program Goodput {#sec-performance-engineering-program-goodput}
 
 <!-- # SECTION CONTRACT
-Job:
-  Match each fix to what limits the step, and measure again after every change.
+Question: >-
+  How should fixes be chosen and combined to shorten the step?
+Answer: >-
+  Changing the exchanges a step requires, overlapping them with other work, and speeding local
+  execution shorten different delays, so engineers remeasure the step after each change to check
+  whether it shortened the delay that sets the step time.
+Supplies: [3]
+Builds: >-
+  The trace identifies the delay that governs completion. A fresh measurement shows what the fix
+  actually saves and gives the reader a basis for comparing that gain with savings elsewhere in
+  the fleet.
 Teaches:
   - Compiler-derived partitioning
   - Tensor-parallel collectives under contention
   - Composed re-profiled optimization
-Reader can:
+Reader can: >-
   Explain why a fix that shortens a step alone can gain less, or nothing, once another fix is
   applied.
 -->
@@ -3217,13 +3279,19 @@ Collective libraries launch their own kernels, which compete with the matrix mul
 ## Combining the Three Goodput Factors {#sec-performance-engineering-whole-fleet}
 
 <!-- # SECTION CONTRACT
-Job:
-  Combine the factors to price useful work and compare how much capacity competing improvements
-  can recover.
+Question: >-
+  Which fix would recover the most useful work and lower its cost the most?
+Answer: >-
+  At a fixed capacity price, the fix that yields the largest attainable gain in overall goodput
+  cuts the cost of useful work most, even when it targets a smaller share of past losses.
+Supplies: [4]
+Builds: >-
+  Each proposed fix has a limit on what it can save. The value of that saving depends on how
+  much capacity survives the other stages, and the same fix can change losses at those stages.
 Teaches:
   - Marginal value of goodput improvements
   - Cost per useful unit
-Reader can:
+Reader can: >-
   Rank proposed improvements by how much each lowers the cost of a useful unit.
 -->
 
@@ -3765,13 +3833,21 @@ A point of any factor is worth the product of the other `{python} SelfCheckWhole
 ## Trade-Offs Between Goodput Factors {#sec-performance-engineering-frontier-objective}
 
 <!-- # SECTION CONTRACT
-Job:
-  Judge changes that raise one factor and lower another by fleet output, cost, and time to
-  result.
+Question: >-
+  When is a fix worth making if it shifts losses elsewhere?
+Answer: >-
+  A change improves efficiency only if useful output rises across all affected jobs over the
+  relevant period, while the choice among feasible options also depends on cost and time to
+  reach the required quality.
+Supplies: [5]
+Builds: >-
+  A ranking based on isolated gains assumes other losses stay fixed. Shared resources and
+  startup costs can change that ranking, and the most efficient fleet can still deliver an
+  individual result too late.
 Teaches:
   - Trading between goodput factors
   - Graph compilation amortization
-Reader can:
+Reader can: >-
   Decide whether a change that helps one factor and hurts another is worth making.
 -->
 

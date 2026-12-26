@@ -12,14 +12,26 @@ Who gets which machines, and when?
 :::
 
 <!-- # CHAPTER CONTRACT
+Question: >-
+  Who gets which machines, and when?
 Answer:
-  Give each job a complete set of machines it can use, and choose who runs when by weighing
-  useful progress against delay, disruption, cost, and promises to other workloads.
-Assumes:
+  - A job can run only when the machines, links, and other resources its workers need are
+    available together.
+  - A platform must start and recover each job as the workload requires while ensuring that each
+    allocation has only one owner at a time, even when machines stop responding or fail.
+  - The scheduler weighs useful progress against unequal delays, disruption, and cost to decide
+    which runnable job goes next, since neither assigning machines nor keeping them busy proves
+    that a job makes progress.
+  - Waiting for better machines, changing the worker count, or interrupting work pays only when
+    the gain in time or money outweighs the losses across affected jobs.
+  - The fleet can lend capacity promised to a service or a team only if it can return that
+    capacity ready for use without slowing the owner, so the service must keep enough replicas
+    ready to handle sudden demand until the borrowed capacity returns.
+Assumes: >-
   The reader can identify a distributed job's hardware and communication requirements, estimate
   how failures interrupt it, account for the time needed to restore progress from a checkpoint,
   and explain why live serving needs ready replicas to meet request deadlines.
-Argument:
+Argument: >-
   Jobs wait beside idle machines, so counting devices is not enough. The scheduler must first
   keep ownership safe across machines it cannot fully observe. Safe control then needs a goal,
   so compare the outcomes policies favor, and rule out allocations that cannot run before
@@ -95,11 +107,18 @@ A thousand idle accelerators still incur ownership or reservation costs while qu
 ## The Scheduling Problem {#sec-fleet-orchestration-introduction}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show why jobs can wait beside idle machines even when each running job uses its allocation
-  efficiently.
+Question: >-
+  Why can a job wait while enough accelerators sit idle?
+Answer: >-
+  The idle machines may lack the memory or connections the job needs, or smaller jobs may keep
+  taking machines as they become free before the full worker group can assemble.
+Supplies: [1]
+Builds: >-
+  A distributed job needs workers that can exchange results on time. On a shared fleet those
+  workers must be free together, so the scheduler needs a trustworthy record of which machines
+  are free and who holds them.
 Teaches: none
-Reader can:
+Reader can: >-
   Identify which requirement prevents a waiting job from using the machines currently free.
 -->
 
@@ -467,13 +486,21 @@ The gain is `{python} SelfCheckIntroduction.productive_capacity_gain_math` fully
 ## Cluster Scheduling as a Distributed System {#sec-fleet-orchestration-distributed-scheduling}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show how the scheduler keeps allocations safe and plans for replacements when it cannot
-  observe every machine reliably.
+Question: >-
+  After assigning a group of machines, how can the scheduler ensure each has only one owner?
+Answer: >-
+  Since silence and stale reports cannot establish ownership, the scheduler treats an assignment
+  as effective only after the machines confirm it and reuses a silent machine only after
+  stopping the old workers or preventing them from writing results.
+Supplies: [2]
+Builds: >-
+  The scheduler needs confirmation that machines honor its assignment. Keeping machines idle
+  until reuse is safe and reserving spares for failures can leave fewer machines for waiting
+  jobs, so the scheduler must choose which jobs run first.
 Teaches:
   - Scheduler as allocation control plane
   - Failure-aware scheduling and spare capacity
-Reader can:
+Reader can: >-
   Decide how long to wait on a silent machine before moving its job to spare capacity without
   risking two owners.
 -->
@@ -653,13 +680,21 @@ A timeout does not prove the old work stopped; it may still run and write output
 ## Scheduling Objectives and Their Conflicts {#sec-fleet-orchestration-objectives}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show why throughput, latency, fairness, and cost pull against each other and how to measure
-  what a policy gives up.
+Question: >-
+  When more jobs want machines than the fleet has, what should the scheduler aim for?
+Answer: >-
+  Since uninterrupted runs, short waits, equal shares, and low cost can conflict, the scheduler
+  must judge a policy by both the useful work jobs complete and each job's wait relative to its
+  runtime.
+Supplies: [3]
+Builds: >-
+  Machines held for recovery cannot serve queued jobs. Useful work, cost, and each job's wait
+  relative to its usual runtime show what a policy gives up, but the scheduler must first
+  identify assignments that let jobs run.
 Teaches:
   - Scheduling objectives and matched signals
   - Waiting time versus utilization
-Reader can:
+Reader can: >-
   Identify which jobs a policy delays most by comparing each wait with the time the job would
   run alone, even when resource shares look equal.
 -->
@@ -912,13 +947,22 @@ The load factor `{python} SelfCheckObjectives.queue_load_factor_math` multiplies
 ## Core Allocation Constraints {#sec-fleet-orchestration-core-allocation}
 
 <!-- # SECTION CONTRACT
-Job:
-  Determine which allocations can make progress before judging how fairly they divide resources.
+Question: >-
+  Which allocations let jobs run, and who gets the next one?
+Answer: >-
+  The scheduler considers only allocations that supply every required resource together on
+  suitable machines without letting jobs block one another, then gives the next allocation to
+  the team whose largest share of any resource is smallest.
+Supplies: [1, 3]
+Builds: >-
+  The scheduler can compare competing goals only among allocations that let jobs run. A fair
+  turn requires a complete worker group and a protected start time, and the platform must
+  enforce both when workers start or fail.
 Teaches:
   - Feasibility before fairness
   - Gang scheduling
   - Priority inversion and deadlock detection
-Reader can:
+Reader can: >-
   Choose which tenant gets the next runnable allocation by comparing each tenant's largest share
   of any fleet resource.
 -->
@@ -1464,12 +1508,20 @@ Backfill may use reserved GPUs only if the job releases them, checkpoint and cle
 ## Orchestration Paradigms {#sec-fleet-orchestration-paradigms}
 
 <!-- # SECTION CONTRACT
-Job:
-  Compare how orchestration platforms assign responsibility for starting, maintaining, and
-  replacing a workload's execution group.
+Question: >-
+  Which platform should start a job's worker group, keep it running, and replace failed workers?
+Answer: >-
+  A job's start and recovery needs determine who controls placement, since a batch scheduler
+  assigns machines together while a service controller keeps replicas available but must admit
+  the whole group at once for rigid jobs.
+Supplies: [2]
+Builds: >-
+  A job needs a complete assignment and a clear owner. The workload's start and recovery
+  requirements determine who controls placement, leaving a choice among machine groups that can
+  all run the job.
 Teaches:
   - Batch versus declarative orchestration
-Reader can:
+Reader can: >-
   Choose which control plane should own placement given the workload's requirements for
   coordinated starts and recovery.
 -->
@@ -1781,13 +1833,20 @@ The correct order is: (3), (1), (2), (4). Slurm signals, waits the grace period,
 ## Topology-Aware Scheduling {#sec-fleet-orchestration-topology-aware}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show when faster communication justifies waiting for a better placement or moving a running
-  job.
+Question: >-
+  When do faster links justify waiting for nearby machines or moving a running job?
+Answer: >-
+  Waiting or moving pays off when faster communication saves more time over the remaining work
+  than the delay costs, given the traffic and contention on the available paths.
+Supplies: [4]
+Builds: >-
+  Several machine groups can meet the same job’s requirements. Their communication costs can
+  change as links degrade or other jobs compete for bandwidth, leaving fewer suitable machines
+  available.
 Teaches:
   - Topology-aware placement
   - Topology discovery and quarantine
-Reader can:
+Reader can: >-
   Decide whether a job should wait for a compact placement or start now on a scattered one,
   given how much it communicates.
 -->
@@ -2301,12 +2360,19 @@ A checkpoint-and-restart migration pauses a job for `{python} SelfCheckTopologyA
 ## Elastic Scheduling {#sec-fleet-orchestration-elastic-training}
 
 <!-- # SECTION CONTRACT
-Job:
-  Determine when a permitted change in worker count earns back the time spent reorganizing the
-  job.
+Question: >-
+  When does starting small and adding workers beat waiting for the full group?
+Answer: >-
+  A job that can add workers finishes sooner if the time it saves by starting early exceeds the
+  time spent resizing and doing any extra training needed to reach the same quality.
+Supplies: [4]
+Builds: >-
+  A shortage of suitable machines can delay a full allocation. A smaller group can make progress
+  sooner and leave machines for other jobs, making the value of that spare capacity part of the
+  decision.
 Teaches:
   - Elastic scheduling contract
-Reader can:
+Reader can: >-
   Choose whether to start small and resize or wait for a larger allocation to reach the target
   quality sooner.
 -->
@@ -2915,12 +2981,18 @@ Work during the wait is `{python} SelfCheckElasticTraining.work_during_wait_math
 ## Cost Optimization {#sec-fleet-orchestration-cost-optimization}
 
 <!-- # SECTION CONTRACT
-Job:
-  Price the work lost or delayed when the scheduler displaces jobs or buys interruptible
-  capacity.
+Question: >-
+  What does it cost to free machines for urgent work or use cheaper ones?
+Answer: >-
+  An urgent job can displace a chain of other jobs, and discounted machines save money only if
+  the price per unit of retained progress stays lower after checkpointing, restart, and replay.
+Supplies: [4]
+Builds: >-
+  Giving machines to one job can delay or interrupt others. The cost of lost work and the risk
+  of missing deadlines narrow the choices, but prices alone cannot settle whose turn comes next.
 Teaches:
   - Interruption economics
-Reader can:
+Reader can: >-
   Decide whether discounted capacity costs less per unit of retained progress after accounting
   for checkpointing, restart, and replay.
 -->
@@ -3407,11 +3479,19 @@ Effective cost scales the spot price by billed over retained time: `{python} Sel
 ## Custom ML Schedulers {#sec-fleet-orchestration-custom-schedulers}
 
 <!-- # SECTION CONTRACT
-Job:
-  Compare what specialized policies must observe and control to improve the outcome each
-  targets.
+Question: >-
+  What must a scheduler know about competing jobs to improve their outcomes?
+Answer: >-
+  Past resource use can guide priority when runtimes are unknown, but fair completion times
+  require forecasts, and faster learning requires estimates of progress and control over the
+  training configuration.
+Supplies: [3]
+Builds: >-
+  Prices alone cannot settle whose turn comes next. A policy can target only outcomes the fleet
+  can assess and influence, and a training job may tolerate a wait longer than the time allowed
+  to serve a request.
 Teaches: none
-Reader can:
+Reader can: >-
   Choose a specialized policy only when the platform can measure what it needs and it targets
   the outcome that matters.
 -->
@@ -3535,11 +3615,19 @@ Tiresias ranks jobs by attained service, which accounting records supply, and un
 ## Serving Capacity in the Shared Fleet {#sec-fleet-orchestration-serving}
 
 <!-- # SECTION CONTRACT
-Job:
-  Protect the ready capacity serving requires before letting training borrow the rest.
+Question: >-
+  How much serving capacity can training borrow without making requests miss their deadlines?
+Answer: >-
+  Training can borrow only as much capacity as the fleet can restore to service before forecast
+  demand arrives, while ready replicas must handle sudden bursts and meet deadlines despite
+  interference from other workloads.
+Supplies: [5]
+Builds: >-
+  Serving requests have little time to wait. A safe loan depends on how soon capacity can become
+  ready again and how much interference the owner can tolerate while the borrower still runs.
 Teaches:
   - Serving envelope and accelerator sharing
-Reader can:
+Reader can: >-
   Decide how much of a serving reservation training may borrow given the ready capacity required
   for forecast demand and surges, the forecast lead time, and the time needed to take devices
   back.
@@ -4092,12 +4180,20 @@ Ready surge headroom: loaded, warm serving replicas. Saving training state, rele
 ## Multi-Tenancy and Quotas {#sec-fleet-orchestration-multi-tenancy}
 
 <!-- # SECTION CONTRACT
-Job:
-  Bound what teams can borrow by what the fleet can return on time while protecting tenants from
-  interference.
+Question: >-
+  How much can teams lend each other while honoring every guarantee on time?
+Answer: >-
+  The fleet must be able to honor all guarantees at once after setting aside protected serving
+  capacity and spares, and teams can lend only what borrowers can release by the deadline
+  without disrupting other teams.
+Supplies: [5]
+Builds: >-
+  Teams can lend unused capacity from their guaranteed shares if borrowers can return it on time
+  and the fleet limits interference. Jobs can still wait beside idle machines even when the
+  scheduler can enforce every guarantee.
 Teaches:
   - Quota guarantees bounded by reclaim
-Reader can:
+Reader can: >-
   Determine whether the fleet can honor all teams' guarantees at once within the promised
   reclaim time.
 -->
@@ -4356,12 +4452,20 @@ The ceiling is `{python} SelfCheckMultiTenancy.department_capacity_ceiling_math`
 ## Debugging Cluster Utilization {#sec-fleet-orchestration-debugging}
 
 <!-- # SECTION CONTRACT
-Job:
-  Trace where capacity stops contributing to useful work so operators can investigate the right
-  cause.
+Question: >-
+  Where does capacity go when jobs still wait and little useful work gets done?
+Answer: >-
+  The gap between available machines and complete assignments points to admission or placement,
+  idle assigned machines point to execution delays, and busy machines without lasting progress
+  or timely responses point to wasted work.
+Supplies: [3]
+Builds: >-
+  Queues can persist even when teams receive their promised shares. Distinguishing complete
+  assignments, device activity, and useful results reveals which scheduling or execution
+  decisions warrant investigation.
 Teaches:
   - Utilization tiers
-Reader can:
+Reader can: >-
   Choose the next evidence to collect from the gap between complete allocations, hardware
   activity, and useful progress.
 -->

@@ -12,14 +12,27 @@ How does storage feed a fleet and protect its progress?
 :::
 
 <!-- # CHAPTER CONTRACT
+Question: >-
+  How does storage feed a fleet and protect its progress?
 Answer:
-  Match each storage tier to the workload's demand, deliver inputs before computation needs
-  them, and keep the previous checkpoint until its successor is verified and published for
-  restore.
-Assumes:
+  - No single tier both preserves data and delivers it fast enough, so the fleet must choose the
+    least costly tier that meets each copy's delivery, recovery, and retention requirements,
+    using each worker's rate under contention and including transfer fees and the cost of idle
+    accelerators.
+  - To keep accelerators busy, every stage of the input pipeline must sustain the combined
+    demand of independent readers, and enough batches must be ready to cover temporary delays.
+  - Training can resume once workers have secured a stable snapshot, but the previous checkpoint
+    must remain available for restore until the fleet verifies and publishes a complete, durable
+    successor.
+  - To reproduce a result, the pipeline must record the inputs and transformations that produced
+    it, and to repeat interrupted work safely, it must know which outputs it committed and
+    ensure that repeated writes have the same effect as a single write.
+  - Serving replicas must load weights within the startup deadline, even when many load at once,
+    and any storage read a request waits on must fit within the request deadline.
+Assumes: >-
   The reader can trace a batch through an accelerator node, distinguish memory capacity from
   bandwidth, and explain how shared network links and synchronization affect fleet throughput.
-Argument:
+Argument: >-
   Start with the time available to feed each batch and the work a failure could erase. Workload
   access patterns then show why faster computation can outrun delivery and why one kind of
   storage cannot serve every phase. Compare the tiers next, because the input path cannot be
@@ -94,11 +107,18 @@ A training job can leave expensive accelerators idle even when its models fit in
 ## Storage as the Fleet's Fuel Line {#sec-storage-fuel-line}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show why a fleet's storage plan must account for both the next batch and the progress already
-  made.
+Question: >-
+  What must storage deliver during each training step and save over the run?
+Answer: >-
+  Storage must deliver each batch before the step that needs it and repeatedly save enough state
+  for training to resume after a failure, which can mean writing far more bytes than the fleet
+  reads over the run.
+Supplies: [2]
+Builds: >-
+  Workers advance through each training step together, and a failure can cost them progress.
+  Storage must meet a deadline for each batch and handle the total volume of repeated saves.
 Teaches: none
-Reader can:
+Reader can: >-
   Determine from corpus size, saved state, and save schedule whether input reads or checkpoint
   writes move more bytes over a run.
 -->
@@ -404,12 +424,21 @@ HBM bandwidth also serves weight, activation, and tensor traffic, so the feed ra
 ## Storage Demands of ML Workloads {#sec-storage-workload-inversion}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show why training and serving workloads break the assumptions of conventional storage and why
-  faster computation can outrun delivery.
+Question: >-
+  How do training and serving access data, and why does conventional storage struggle with these
+  patterns?
+Answer: >-
+  These workloads read large files in order with little reuse and write or load in synchronized
+  bursts, so faster computation can outrun a fixed input path and no single kind of storage
+  suits every phase.
+Supplies: [1, 2]
+Builds: >-
+  The fleet needs each batch on time and must save its progress repeatedly. Workers read large
+  files in order with little reuse and write or load data in synchronized bursts, so no single
+  kind of storage can serve every phase.
 Teaches:
   - I/O wall
-Reader can:
+Reader can: >-
   Predict when faster accelerators will stop increasing batch throughput on a fixed input path.
 -->
 
@@ -667,14 +696,21 @@ Overlapped batch time is the longer of compute and delivery: `{python} SelfCheck
 ## The ML Storage Hierarchy {#sec-storage-hierarchy}
 
 <!-- # SECTION CONTRACT
-Job:
-  Compare storage tiers by what each worker can obtain under contention and what each tier can
-  preserve.
+Question: >-
+  Which storage tiers can preserve the data and supply each worker on time under shared load?
+Answer: >-
+  A shared tier preserves the source data, but workers share its bandwidth and per-file lookups
+  or slow responses can further reduce each worker's rate, so the pipeline packs samples into
+  large files and stages copies near the accelerator.
+Supplies: [1, 2]
+Builds: >-
+  No single kind of storage serves every phase. Each worker's share of a tier's rate, the cost
+  of opening each file, and the longest waits bound what any placement can deliver.
 Teaches:
   - Scoped storage hierarchy
   - Metadata-bound shard packaging
   - Hedged reads against storage tail latency
-Reader can:
+Reader can: >-
   Diagnose whether a proposed storage layout can serve each worker's reads on time under shared
   load.
 -->
@@ -2885,13 +2921,21 @@ A median trigger duplicates about half of all requests, and that extra load can 
 ## The Data Pipeline Equation {#sec-storage-pipeline-equation}
 
 <!-- # SECTION CONTRACT
-Job:
-  Derive the delivery rate and reserve of ready batches needed to keep computation running.
+Question: >-
+  How fast must each stage deliver data, and how many batches must be ready in advance?
+Answer: >-
+  Every stage must sustain the combined demand of independent readers, and a reserve of ready
+  batches can cover temporary delays only while delivery keeps pace over time.
+Supplies: [2]
+Builds: >-
+  Delivery rates and delays depend on where the fleet keeps data, how it organizes files, and
+  how much contention workers face. The slowest stage limits throughput, and the number of ready
+  batches determines how long computation can continue during an interruption.
 Teaches:
   - Input delivery budget
   - Data stall ratio
   - Data locality and placement
-Reader can:
+Reader can: >-
   Decide from stage rates and queue waits whether deeper prefetching can eliminate an observed
   input stall.
 -->
@@ -4099,12 +4143,19 @@ In a distributed job the gap also holds exposed communication and synchronizatio
 ## Direct Storage-to-GPU Transfer {#sec-storage-gds}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show when bypassing host memory removes the limit on delivery and when another stage still
-  sets the pace.
+Question: >-
+  When does bypassing host memory speed up batch delivery?
+Answer: >-
+  Direct transfer raises throughput when host copies either limit delivery or leave too little
+  processor time to prepare inputs, provided the remaining stages can sustain a higher rate.
+Supplies: [2]
+Builds: >-
+  The slowest stage limits delivery, and host copies compete with input preparation for
+  processor time. The same test applies to checkpoint writes, where only work that must finish
+  before training resumes extends the pause.
 Teaches:
   - GPUDirect Storage
-Reader can:
+Reader can: >-
   Predict whether a direct transfer will increase batch throughput given the current copy costs
   and remaining work.
 -->
@@ -4599,13 +4650,21 @@ Freed load is `{python} SelfCheckStorageGds.images_str`/s × (`{python} SelfChec
 ## Checkpoint Storage {#sec-storage-checkpointing}
 
 <!-- # SECTION CONTRACT
-Job:
-  Separate the time training must pause from the time storage needs to make a checkpoint
-  recoverable.
+Question: >-
+  When can training resume, and when can the new checkpoint replace the old one?
+Answer: >-
+  Training can resume once every worker’s share of the snapshot is safe from further changes,
+  but the previous checkpoint remains the restore point until all required shares are durable,
+  verified, and published together.
+Supplies: [3]
+Builds: >-
+  The work that delays training can end before the storage system finishes protecting the
+  snapshot. Publication marks the point at which recovery can rely on a complete set of saved
+  state.
 Teaches:
   - Checkpoint write path
   - Checkpoint storm
-Reader can:
+Reader can: >-
   Choose where each checkpoint copy is written so training resumes quickly and a restorable copy
   always exists.
 -->
@@ -5129,11 +5188,21 @@ A node failure before its copy finishes can destroy a required shard, leaving th
 ## Versioned Data and Commit Boundaries {#sec-storage-data-versioning-orchestration}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show how to identify the data behind a result and make interrupted processing safe to repeat.
+Question: >-
+  What must the pipeline record to trace results to their data and safely repeat interrupted
+  work?
+Answer: >-
+  The pipeline must preserve the versions and processing history behind each result, link
+  committed outputs to input positions, and identify records consistently so retries neither
+  lose nor duplicate them.
+Supplies: [4]
+Builds: >-
+  A published checkpoint identifies the state from which training can resume. Reproducing the
+  inputs also requires their history, and safe replay depends on knowing which outputs the
+  pipeline committed.
 Teaches:
   - Versioned artifacts and commit boundaries
-Reader can:
+Reader can: >-
   Specify what a pipeline must record and commit so replay reproduces the intended output
   without losing or duplicating records.
 -->
@@ -5358,12 +5427,20 @@ Traffic is payload and metadata written once plus `{python} SelfCheckStorageData
 ## Storage Economics {#sec-storage-economics}
 
 <!-- # SECTION CONTRACT
-Job:
-  Price the work of delivering and retaining data so placement decisions reflect the full cost
-  of running the fleet.
+Question: >-
+  Where should the fleet keep each required copy at the lowest total cost?
+Answer: >-
+  The fleet chooses the least costly placement that meets delivery and recovery deadlines and
+  retains records long enough, counting the costs of capacity, transfers, requests, retrieval,
+  and time accelerators spend waiting.
+Supplies: [1]
+Builds: >-
+  The fleet knows which inputs, checkpoints, and records it must preserve and when it needs
+  them. Access frequency and the cost of waiting determine whether keeping a copy closer to
+  computation pays.
 Teaches:
   - Total cost of data delivery
-Reader can:
+Reader can: >-
   Choose the least costly placement that meets delivery deadlines and retention requirements for
   a given access pattern.
 -->
@@ -5932,11 +6009,20 @@ Local reads keep rare, correlated object-store latency tails out of every traini
 ## Storage for Serving {#sec-storage-inference}
 
 <!-- # SECTION CONTRACT
-Job:
-  Separate the storage demands of bringing replicas online from those of answering requests.
+Question: >-
+  Which deadlines determine where a serving fleet should keep its data?
+Answer: >-
+  Replicas must load weights by the startup deadline even when many load at once, and all
+  storage reads a request waits for must fit within the request deadline, especially when each
+  lookup depends on the previous one.
+Supplies: [5]
+Builds: >-
+  Placement depends on when each copy must be available. Concurrent weight loads compete for
+  shared bandwidth, while a request can wait for successive reads even when the storage system
+  has bandwidth to spare.
 Teaches:
   - Serving-time storage
-Reader can:
+Reader can: >-
   Diagnose whether a serving fleet will miss its target because of weight loading or because of
   index reads.
 -->
@@ -6207,11 +6293,19 @@ Each hop that misses DRAM costs a dependent SSD read of about `{python} SelfChec
 ## Emerging Storage Technologies {#sec-storage-emerging}
 
 <!-- # SECTION CONTRACT
-Job:
-  Test which storage decisions change when new hardware narrows the gaps between tiers and which
-  limits remain.
+Question: >-
+  When would new storage hardware change where the fleet keeps data or how long it waits?
+Answer: >-
+  A new device changes a storage decision only when the delay that limits the workload falls
+  within the gap the device narrows between tiers, and fast, costly storage still sits nearest
+  the accelerator.
+Supplies: [1]
+Builds: >-
+  Where the fleet keeps data depends on how the tiers differ and which delay limits the
+  workload. A device that narrows a gap between tiers matters only if that delay falls within
+  the gap.
 Teaches: none
-Reader can:
+Reader can: >-
   Decide whether a workload's limiting wait falls in the gap between tiers that a proposed
   device narrows.
 -->

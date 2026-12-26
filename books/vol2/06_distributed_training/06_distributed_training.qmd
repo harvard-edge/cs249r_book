@@ -12,13 +12,23 @@ How should training be divided across the fleet?
 :::
 
 <!-- # CHAPTER CONTRACT
+Question: >-
+  How should training be divided across the fleet?
 Answer:
-  Split the work so every share fits its device and every link can carry its traffic, then pick
-  the plan that reaches target quality soonest within budget.
-Assumes:
+  - Divide the work where the job runs out of memory or time, because each split shifts some of
+    the burden to communication and waiting.
+  - Replicas that share examples and storage preserve the intended update only if they agree on
+    the model state and the weight of each contribution and wait for every required gradient.
+  - Choose the model partitions, replica count, batch schedule, and worker placement together,
+    so each device can hold its peak load, each link can finish its transfers when the workers
+    need them, and the combined batch stays within the range where more examples still save
+    updates.
+  - Among feasible plans, choose the one that reaches target quality soonest within budget,
+    because faster steps can still cost more or require more updates.
+Assumes: >-
   The reader can size training memory and compute time for one accelerator, price a collective
   exchange on a given network, and tell which transfers can hide behind computation.
-Argument:
+Argument: >-
   A job leaves one accelerator for memory, time, or input, and every split pays in traffic and
   waiting, so those limits and costs come first. Next come the places the training loop can be
   cut and what each cut sends over the network. Replicas follow because they change the update
@@ -93,11 +103,18 @@ Splitting a training job across machines creates more compute capacity, but it a
 ## The Limits of Single-Accelerator Training {#sec-distributed-training-systems-systems-multimachine-scaling-fundamentals-ff96}
 
 <!-- # SECTION CONTRACT
-Job:
-  Separate the limits that push training off one accelerator from the costs that splitting it
-  adds.
+Question: >-
+  When does training outgrow an accelerator, and what does spreading the work cost?
+Answer: >-
+  Insufficient memory or time can force workers to split computation, but input demand alone
+  cannot, and every split adds transfers, waiting, and failure risks that matter more as devices
+  get faster or links slower.
+Supplies: [1]
+Builds: >-
+  The reader can estimate local memory, compute time, and network transfer costs. What workers
+  must exchange determines whether communication and waiting consume the time saved.
 Teaches: none
-Reader can:
+Reader can: >-
   Predict whether a fixed workload becomes more communication-bound when its accelerators get
   faster or its links get slower.
 -->
@@ -693,10 +710,18 @@ Capacity divided by state per parameter: `{python} SelfCheckSystemsMultimachineS
 ## The Parallelism Design Space {#sec-distributed-training-systems-systems-singlemachine-distributed-transition-1ee4}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show how the place where the training loop is cut decides what workers must exchange.
+Question: >-
+  What must workers exchange when we split the training loop at different points?
+Answer: >-
+  Workers need links that can carry gradients once per update when they divide examples,
+  activations and gradients between stages when they divide layers, or partial results many
+  times per pass when they split a layer.
+Supplies: [1, 3]
+Builds: >-
+  Every split adds traffic and waiting. What workers send and how often they send it determine
+  which links can carry the traffic, and dividing examples leaves each worker's model whole.
 Teaches: none
-Reader can:
+Reader can: >-
   Rule out a link for a proposed cut from what that cut sends between workers and how often.
 -->
 
@@ -1083,14 +1108,22 @@ Inside the NVLink domain. There the exchange is about a fifth of the layer's com
 ## Data Parallelism {#sec-distributed-training-systems-systems-data-parallelism-6132}
 
 <!-- # SECTION CONTRACT
-Job:
-  Establish which update replicas must reproduce and what they pay in traffic, waiting, and
-  memory to do it.
+Question: >-
+  What must replicas match to reproduce the intended update, and what does that cost?
+Answer: >-
+  To reproduce the update, replicas must match sampling, loss weights, parameter versions, and
+  optimizer state, exchange gradients, wait for the slowest worker's contribution, and
+  repeatedly transfer parameters when they share parameter storage.
+Supplies: [2]
+Builds: >-
+  Sharing examples creates a gradient exchange. Waiting for slow workers and gathering shared
+  parameters can delay updates, while larger batches or older gradients can change how many
+  updates training needs.
 Teaches:
   - Data-parallel update equivalence
   - Synchronization models and stragglers
   - Sharded data parallelism
-Reader can:
+Reader can: >-
   Choose the lightest sharding that fits peak memory without changing the update the replicas
   compute.
 -->
@@ -2923,15 +2956,23 @@ ZeRO-3 shards weights, gradients, and optimizer state: `{python} DistTrainA100Me
 ## Scaling Efficiency and Convergence {#sec-distributed-training-systems-systems-distributed-training-efficiency-metrics-9488}
 
 <!-- # SECTION CONTRACT
-Job:
-  Separate gains in step speed from changes in the number of updates needed to reach target
-  quality.
+Question: >-
+  When do more replicas get us to the same quality sooner?
+Answer: >-
+  Each added replica shortens time to the same quality only until communication that computation
+  cannot hide dominates the step or larger batches, stale gradients, or smaller messages require
+  extra updates.
+Supplies: [3, 4]
+Builds: >-
+  With replicas, we can distinguish how long workers wait from how much progress each update
+  makes. A useful batch size depends on the workload, and faster arithmetic or smaller messages
+  still leave each replica responsible for every layer.
 Teaches:
   - Scaling efficiency and the scaling wall
   - Synchronous SGD convergence rate
   - Critical batch size
   - FP8 training precision contract
-Reader can:
+Reader can: >-
   Decide whether adding workers still shortens time to target quality or only raises throughput.
 -->
 
@@ -4144,16 +4185,24 @@ Compute precision and wire precision are separate choices. FP8 shortens local co
 ## Model Parallelism {#sec-distributed-training-systems-systems-model-parallelism-7437}
 
 <!-- # SECTION CONTRACT
-Job:
-  Price each way of splitting the model itself when replicas with sharded state still overload a
-  device or link.
+Question: >-
+  What can we split when replicas still overload a device or a link?
+Answer: >-
+  Different splits let workers train deeper or wider models, handle longer contexts, or store
+  more sparse parameters, at the cost of idle stages, frequent exchanges on fast links, or
+  uneven workloads as workers route data.
+Supplies: [1]
+Builds: >-
+  Sharing storage leaves each worker responsible for every layer and can require repeated
+  parameter transfers. Each model split changes which workers exchange data, how often they
+  wait, and where memory peaks.
 Teaches:
   - Pipeline parallelism bubble
   - Tensor parallelism in the fast domain
   - Sequence and context parallelism
   - Expert parallelism
   - Sparse embedding sharding
-Reader can:
+Reader can: >-
   Choose a model split that fits the device without letting transfers or idle time dominate the
   step.
 -->
@@ -6108,12 +6157,20 @@ Each chunk holds `{python} SelfCheckSystemsModelParallelism.context_str` / `{pyt
 ## Hybrid Parallelism {#sec-distributed-training-systems-systems-hybrid-parallelism-12a0}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show how changing one split changes the memory, traffic, and batch size the others must live
-  with.
+Question: >-
+  How do we combine splits without exceeding memory, link capacity, or the batch limit?
+Answer: >-
+  Put the most frequent exchanges on the fastest links, divide the model until each device can
+  hold its peak load, and use the remaining devices for replicas up to the batch limit, since
+  each choice affects the others.
+Supplies: [3]
+Builds: >-
+  Each split has its own traffic and waiting costs, and batch growth has diminishing returns. A
+  feasible placement must meet all these limits together, including the memory peak of each
+  phase.
 Teaches:
   - Parallelism plan as joint placement
-Reader can:
+Reader can: >-
   Divide a fleet among replicas, stages, and layer shards so memory, link traffic, and global
   batch all stay within limits.
 -->
@@ -6934,15 +6991,23 @@ Exposed data-parallel transfer. Doubling pipeline depth halves each gradient sha
 ## Multi-Model Training for Alignment and RLHF {#sec-distributed-training-rlhf}
 
 <!-- # SECTION CONTRACT
-Job:
-  Extend placement to jobs where several models share the fleet and alternate between generating
-  responses and updating weights.
+Question: >-
+  How does placement change when several models share the fleet across different phases?
+Answer: >-
+  The training objective determines which models and phases the job needs, each phase must fit
+  all models and temporary state in memory at peak use, and dedicated generation workers must
+  save more time than refreshing their weights takes.
+Supplies: [3]
+Builds: >-
+  Joint placement must account for everything devices hold at once. The choice of training
+  objective changes which models and phases compete for resources, so the limiting constraint
+  can shift even when stored state shrinks.
 Teaches:
   - Alignment training co-location
   - PPO versus DPO resource cost
   - Variable-length alignment batching
   - Critic-free online RL
-Reader can:
+Reader can: >-
   Decide whether dedicated generation workers save time once weight refreshes and the longest
   responses are counted.
 -->
@@ -7579,11 +7644,19 @@ Generated-token KV for `{python} CriticFreeRLBudget.rollout_seqs_str` of `{pytho
 ## Parallelism Strategy Comparison {#sec-distributed-training-systems-systems-parallelism-strategy-comparison-d92a}
 
 <!-- # SECTION CONTRACT
-Job:
-  Match a workload's limiting constraint to the split that relieves it and name what would rule
-  it out.
+Question: >-
+  For a new workload, which split do we try first, and what would rule it out?
+Answer: >-
+  Choose a candidate split based on the limiting resource, then compare only plans that meet
+  memory, batch, bandwidth, and load balance requirements by measuring elapsed time and
+  accelerator use to reach the same quality.
+Supplies: [3, 4]
+Builds: >-
+  Different workloads and phases strain different resources. The resulting choice depends on
+  whether workers actually share the intended work and whether the transfers that delay
+  execution match the plan.
 Teaches: none
-Reader can:
+Reader can: >-
   Choose a strategy for a new workload and state the measurement that would prove it relieved
   the bottleneck.
 -->
@@ -7929,11 +8002,19 @@ The bubble grows with stage count: `{python} SelfCheckSystemsParallelismStrategy
 ## Frameworks and Runtime Contracts {#sec-distributed-training-systems-systems-framework-integration-cf71}
 
 <!-- # SECTION CONTRACT
-Job:
-  Separate what the framework and runtime decide from what the engineer must still make workers
-  agree on.
+Question: >-
+  What must the engineer verify when the framework and runtime execute the plan?
+Answer: >-
+  The framework defines groups and when gradients are ready, and the runtime selects exchange
+  algorithms, but the engineer must verify placement, agreement on group membership and exchange
+  order, and which transfers still delay updates.
+Supplies: [3]
+Builds: >-
+  A feasible plan assumes compatible worker assignments and enough independent computation to
+  hide transfers. Actual execution reveals whether workers agree and whether the expected time
+  savings survive.
 Teaches: none
-Reader can:
+Reader can: >-
   Decide which parts of a parallelism plan the framework and runtime settle and which the
   engineer must still choose and verify.
 -->
