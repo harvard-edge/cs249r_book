@@ -6639,6 +6639,84 @@ Suppose the team sets a ceiling of `{python} HybridBatchCeiling.ceiling_count_st
 
 ```{python}
 #| echo: false
+#| label: hybrid-placement-peak-and-link-windows
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ PEAK MEMORY AND LINK WINDOWS FOR THE DEEP PIPELINE
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-distributed-training-systems-systems-hybrid-parallelism-configuration-design
+# │ Goal:    Test the batch-feasible placement against HBM and link budgets.
+# │ Show:    Peak memory per GPU and service time against each transfer window.
+# │ How:     Bound saved inputs under 1F1B and include startup in the ring
+# │          AllReduce and point-to-point times at the registry link rates.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import Scenarios, Systems
+from mlsysim.core.units import BYTES_FP16, GB, MB, ms
+from mlsysim.fmt import check, fmt_count, fmt_memory, fmt_time
+from mlsysim.physics import calc_point_to_point_time, calc_ring_allreduce_time
+
+class HybridPlacementWindows:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    layout = Scenarios.Gpt3ThreeDParallel16K
+    batch = Scenarios.Gpt3ActivationsMicrobatch4
+    layer = Scenarios.Gpt3TensorParallelLayerTp8
+    nvlink = layout.accelerator.nvlink
+    ndr = Systems.Fabrics.InfiniBand_NDR
+    capacity = layout.accelerator.memory.capacity
+    scratch = 16 * GB  # scenario assumption: combined peak buffers and workspaces per GPU
+    tp_window = 2 * ms  # scenario assumption: per layer per pass, including replay
+    pp_window = 5 * ms  # scenario assumption: separate interval per boundary send
+    dp_window = 120 * ms  # scenario assumption: after backward, before update
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    result = layout.result  # Only the persistent state and gradient shard enter this budget
+    layers_per_stage = layout.workload.layers // layout.pp_size
+    live = min(layout.pp_size, layout.microbatches)
+    payload = batch.micro_batch * batch.sequence * layout.workload.hidden_dim * BYTES_FP16
+    saved = batch.activations("full")
+    activations = live * (saved / layout.pp_size)
+    peak = result.state_per_device + activations + scratch
+    tp_time = layer.collectives_per_layer * calc_ring_allreduce_time(payload, layout.tp_size, nvlink.bandwidth_per_direction, nvlink.latency)
+    pp_time = calc_point_to_point_time(payload, ndr.latency, ndr.bandwidth)
+    dp_time = calc_ring_allreduce_time(result.dp_shard, layout.dp_size, ndr.bandwidth, ndr.latency)
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check((layout.tp_size, layout.pp_size, layout.dp_size) == (8, 16, 128), "Match the deeper placement")
+    check(layout.workload == batch.workload == layer.workload, "Use one model throughout")
+    check((layout.microbatches, batch.micro_batch) == (32, 4), "Match the batch ceiling example")
+    check(batch.sequence == layout.workload.context_length, "Use the full context")
+    check(layout.gradient_precision == "fp16" and layer.tp_size == layout.tp_size, "Match the shard and TP group")
+    check(layers_per_stage * layout.pp_size == layout.workload.layers, "Divide the layers evenly")
+    check(live == 16 and layer.collectives_per_layer == 2, "Match peak residency and TP traffic")
+    check(saved == layout.workload.layers * payload, "Save one input per layer")
+    check(layers_per_stage == 6 and 201.25 * MB < payload < 201.35 * MB, "Match the layer count and payload")
+    check(19.25 * GB < activations < 19.35 * GB and scratch == 16 * GB, "Pin the peak allocations")
+    check(21.85 * GB < result.state_per_device < 21.95 * GB, "Match the persistent state per GPU")
+    check(57.15 * GB < peak < 57.25 * GB < capacity and 85.85 * GB < capacity < 85.95 * GB, "Fit physical HBM")
+    check(2.73435 * GB < result.dp_shard < 2.73445 * GB, "Pin the gradient shard per rank")
+    check(1.575 * ms < tp_time < 1.585 * ms < tp_window == 2 * ms, "Fit both TP reductions per pass")
+    check(4.025 * ms < pp_time < 4.035 * ms < pp_window == 5 * ms, "Fit each PP send")
+    check(109.785 * ms < dp_time < 109.795 * ms < dp_window == 120 * ms, "Finish DP before the update")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    live_count_str = fmt_count(live, label="microbatch")
+    layer_count_str = fmt_count(layers_per_stage, label="layer")
+    activation_gb_str = fmt_memory(activations, unit=GB, precision=1)
+    scratch_gb_str = fmt_memory(scratch, unit=GB, precision=0)
+    peak_gb_str = fmt_memory(peak, unit=GB, precision=1)
+    capacity_gb_str = fmt_memory(capacity, unit=GB, precision=1)
+    shard_gb_str = fmt_memory(result.dp_shard, unit=GB, precision=4)
+    tp_ms_str = fmt_time(tp_time, unit=ms, precision=2)
+    pp_ms_str = fmt_time(pp_time, unit=ms, precision=2)
+    dp_ms_str = fmt_time(dp_time, unit=ms, precision=2)
+    tp_window_ms_str = fmt_time(tp_window, unit=ms, precision=0)
+    pp_window_ms_str = fmt_time(pp_window, unit=ms, precision=0)
+    dp_window_ms_str = fmt_time(dp_window, unit=ms, precision=0)
+```
+
+Suppose the deeper pipeline divides layers and state evenly and uses full activation checkpointing with a noninterleaved one-forward-one-backward schedule. At peak, each TP rank on the first stage holds the inputs to `{python} HybridPlacementWindows.layer_count_str` for `{python} HybridPlacementWindows.live_count_str` at once, or about `{python} HybridPlacementWindows.activation_gb_str` at `{python} TensorParallel3DTraffic.activation_payload_mb_str` per input. With `{python} HybridPlacementWindows.scratch_gb_str` reserved per GPU for buffers and workspaces, these inputs and the `{python} HybridMemoryAccounting.full_adam_hybrid_static_gb_str` of persistent state bring peak use to about `{python} HybridPlacementWindows.peak_gb_str`, below the `{python} HybridPlacementWindows.capacity_gb_str` of physical HBM. Suppose the schedule reserves `{python} HybridPlacementWindows.tp_window_ms_str` on uncontended NVLink per layer for each forward, recomputation, and backward pass. With startup included, the two TP ring AllReduces fit in that window at `{python} HybridPlacementWindows.tp_ms_str` per pass, and each PP send of an activation or its gradient takes `{python} HybridPlacementWindows.pp_ms_str` of a separate `{python} HybridPlacementWindows.pp_window_ms_str` window on one uncontended NDR port per GPU. The DP ring then reduces each `{python} HybridPlacementWindows.shard_gb_str` gradient shard in `{python} HybridPlacementWindows.dp_ms_str` of the `{python} HybridPlacementWindows.dp_window_ms_str` allotted on that port between backpropagation and the update, so the deeper placement meets all three limits.
+
+```{python}
+#| echo: false
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ 3D PARALLELISM CONFIGURATION FOR GPT-175B
 # ├─────────────────────────────────────────────────────────────────────────────
