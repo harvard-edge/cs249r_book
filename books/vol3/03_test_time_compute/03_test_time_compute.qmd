@@ -2013,6 +2013,92 @@ The deadline decides which policy can run. When the service has room for only on
 
 No single policy in the three-way repair comparison wins on every axis: the single call is cheapest, parallel breadth finishes in one round at the highest pass rate, and `{python} StrategyComparison.rounds_word_str`-round feedback reaches an intermediate pass rate at a much lower token bill than breadth. Each of the three sits on the Pareto frontier of this comparison, but the comparison omits a plain retry. After a failed first attempt, an independent candidate from the original prompt passes with the same `{python} StrategyComparison.initial_pass_pct_str` probability as the first, above the revision's `{python} StrategyComparison.revision_pass_pct_str`. Two such rounds reach a `{python} StrategyComparison.retry_pass_pct_str` stage pass rate with the same expected rounds and test runs as feedback and fewer prompt tokens. Under these stipulated values the retry costs less and passes the development suite more often, and a failure trace earns its cost only when revising on it passes more often than drawing again. A policy is dominated only when another feasible policy matches or beats it on every metric (latency, token bill, checking load, pass rate, and share of returned candidates that are defective) and strictly beats it on at least one. Among non-dominated policies, the service's deadline, budget cap, and error tolerance pick the operating point.
 
+```{python}
+#| echo: false
+#| label: calc-vol3-operating-point-selection
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ COST PER INDEPENDENTLY ACCEPTED REPAIR
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-vol3-test-time-compute-operating-point
+# │ Goal:    Choose the least costly policy that meets all three limits.
+# │ Show:    Acceptance, defective returns, and cost per accepted repair.
+# │ How:     Use Scenarios.DeadlineBoundRepairPolicies for search costs and
+# │          stage passes. Charge each check and grade each submission once.
+# └─────────────────────────────────────────────────────────────────────────────
+import math
+from mlsysim import Scenarios
+from mlsysim.core.units import USD
+from mlsysim.fmt import check, fmt_percent, fmt_usd
+
+class OperatingPointSelection:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    scenario = Scenarios.DeadlineBoundRepairPolicies
+    target = 0.50  # scenario assumption: minimum acceptance per started task
+    tolerance = 0.12  # scenario assumption: maximum defective share of submissions
+    check_cost = 0.01 * USD  # scenario assumption: per development check
+    grade_cost = 0.02 * USD  # scenario assumption: per submission graded after search
+    defect = 0.10  # scenario assumption: defective share of original-prompt passes
+    revision_defect = 0.30  # scenario assumption: defective share of revision passes
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    result = scenario.result
+    retry_pass = 1 - (1 - result.a_pass) ** result.rounds
+    revision_pass = result.c_pass - result.a_pass
+    a_accept = result.a_pass * (1 - defect)
+    b_accept = result.b_pass * (1 - defect)
+    retry_accept = retry_pass * (1 - defect)
+    c_accept = a_accept + revision_pass * (1 - revision_defect)
+    c_defect = (result.a_pass * defect + revision_pass * revision_defect) / result.c_pass
+
+    a_spend = result.a_cost + check_cost + result.a_pass * grade_cost
+    b_spend = result.b_cost + scenario.breadth * check_cost + result.b_pass * grade_cost
+    c_spend = result.c_cost + result.c_rounds * check_cost + result.c_pass * grade_cost
+    retry_spend = result.c_rounds * (result.a_cost + check_cost) + retry_pass * grade_cost
+    a_unit = a_spend / a_accept
+    b_unit = b_spend / b_accept
+    c_unit = c_spend / c_accept
+    retry_unit = retry_spend / retry_accept
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(result.rounds == 2 and scenario.max_rounds == 3, "Two rounds admitted out of three")
+    check(result.round_time <= result.max_c_time <= scenario.deadline < result.requested_time, "One and two rounds fit, three exceed the deadline")
+    check(a_accept < target <= min(c_accept, retry_accept, b_accept), "Only A misses the target")
+    check(defect <= tolerance < c_defect, "Only C exceeds the defective-return limit")
+    check(math.isclose(c_accept + result.c_pass * c_defect, result.c_pass), "C partitions submissions")
+    check(
+        math.isclose(a_accept, 0.36) and math.isclose(retry_accept, 0.576) and math.isclose(c_accept, 0.507) and abs(b_accept - 0.8849) < 0.00005,
+        "Acceptance rates for A, retry, C, and B",
+    )
+    check(abs(c_defect - 0.169) < 0.0005, "C returns 16.9 percent defective patches")
+    check(math.isclose(retry_spend.to(USD).magnitude, 0.0626304), "Retry spend per start")
+    check(abs(a_unit - retry_unit) < 1e-12 * USD, "A and retry cost the same per acceptance")
+    check(abs(retry_unit - 0.1087 * USD) < 0.00005 * USD, "Retry costs $0.1087 per acceptance")
+    check(abs(c_unit - 0.1271 * USD) < 0.00005 * USD, "C costs $0.1271 per acceptance")
+    check(abs(b_unit - 0.3038 * USD) < 0.00005 * USD and retry_unit < b_unit, "B costs $0.3038 per acceptance, more than retry")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    target_pct_str = fmt_percent(target, precision=0, style="prose")
+    tolerance_pct_str = fmt_percent(tolerance, precision=0, style="prose")
+    check_cost_usd_str = fmt_usd(check_cost, precision=2)
+    grade_cost_usd_str = fmt_usd(grade_cost, precision=2)
+    defect_pct_str = fmt_percent(defect, precision=0, style="prose")
+    revision_defect_pct_str = fmt_percent(revision_defect, precision=0, style="prose")
+    a_accept_pct_str = fmt_percent(a_accept, precision=0, style="prose")
+    b_accept_pct_str = fmt_percent(b_accept, precision=2, style="prose")
+    c_accept_pct_str = fmt_percent(c_accept, precision=1, style="prose")
+    retry_accept_pct_str = fmt_percent(retry_accept, precision=1, style="prose")
+    c_defect_pct_str = fmt_percent(c_defect, precision=1, style="prose")
+    retry_spend_usd_str = fmt_usd(retry_spend, precision=7)
+    a_unit_usd_str = fmt_usd(a_unit, precision=4)
+    b_unit_usd_str = fmt_usd(b_unit, precision=4)
+    c_unit_usd_str = fmt_usd(c_unit, precision=4)
+    retry_unit_usd_str = fmt_usd(retry_unit, precision=4)
+```
+
+Suppose the service requires at least `{python} OperatingPointSelection.target_pct_str` of started tasks to yield a patch within `{python} StrategyComparison.deadline_str` that passes independent grading, and tolerates at most `{python} OperatingPointSelection.tolerance_pct_str` defective returns among submitted patches. Suppose the grader rejects `{python} OperatingPointSelection.defect_pct_str` of patches that pass the development suite on the original prompt and `{python} OperatingPointSelection.revision_defect_pct_str` of revisions that pass the suite. With two rounds inside the deadline and three taking `{python} StrategyComparison.requested_time_str`, plain retry reaches `{python} OperatingPointSelection.retry_accept_pct_str` acceptance and Option B reaches `{python} OperatingPointSelection.b_accept_pct_str`, while Option A falls short at `{python} OperatingPointSelection.a_accept_pct_str`. First-passing selection on independent draws preserves the `{python} OperatingPointSelection.defect_pct_str` defective share for all three (@sec-vol3-test-time-compute-check-precision), whereas Option C reaches `{python} OperatingPointSelection.c_accept_pct_str` acceptance with a defective share of `{python} OperatingPointSelection.c_defect_pct_str`, above tolerance.
+
+At `{python} OperatingPointSelection.check_cost_usd_str` per development check and `{python} OperatingPointSelection.grade_cost_usd_str` per submission graded after search, plain retry spends `{python} OperatingPointSelection.retry_spend_usd_str` per started task including the model bill. Dividing the expected spend per started task by the corresponding acceptance rate gives `{python} OperatingPointSelection.a_unit_usd_str` per accepted repair for Option A and `{python} OperatingPointSelection.c_unit_usd_str` for Option C, leaving plain retry at `{python} OperatingPointSelection.retry_unit_usd_str` as the cheaper of the two feasible policies, compared with Option B at `{python} OperatingPointSelection.b_unit_usd_str`.
+
 Picking that operating point requires testing under the same limits the service will enforce in production. Substituting a smaller, adjusted pool size into pass@$\CandidatePoolSize$ cannot stand in for such a test, because worker queues, prefix caching, and check runtimes reshape the actual cost and latency. Likewise, the gain from a feedback round depends on how informative the test failure trace actually is, and hard deadlines cut off multi-round searches before their planned final round. Benchmarks must therefore enforce the real worker timeouts, early-exit rules, and admission ceilings rather than extrapolating to a deadline-bound service from curves that allow searches to continue past the deadline.
 
 ::: {.quiz type="tf"}

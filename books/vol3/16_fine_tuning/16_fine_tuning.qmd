@@ -1552,6 +1552,89 @@ class ContextDistillationPayback:
 
 The distilled student is evaluated with the abbreviated production prompt it will actually receive at serving time, checking that task acceptance and tool-calling accuracy hold while prompt tokens fall. Because end-to-end latency and spend also depend on KV-cache prefix reuse, output length, tool execution time, and recovery turns, both must be checked quantitatively rather than inferred from prompt length alone. Suppose context distillation removes a `{python} ContextDistillationPayback.checklist_tokens_str`-token static debugging checklist from a `{python} ContextDistillationPayback.turns_str`-turn repair trajectory, saving `{python} ContextDistillationPayback.saved_tokens_str` input tokens per trajectory. At `{python} ContextDistillationPayback.uncached_rate_str` per million uncached input tokens, that removes `{python} ContextDistillationPayback.uncached_saving_str` per trajectory, requiring `{python} ContextDistillationPayback.uncached_payback_str` trajectories to repay a `{python} ContextDistillationPayback.cycle_cost_str` training and release-evaluation cycle; if KV-cache prefix reuse already bills that stable prefix\index{Payback horizon!context distillation with prefix caching} at one tenth of the uncached rate (`{python} ContextDistillationPayback.cached_saving_str` saved per trajectory), payback stretches to `{python} ContextDistillationPayback.cached_payback_str` trajectories. When no turn reuses a cached prefix, `{python} ContextDistillationPayback.saved_tokens_str` fewer prefill tokens at `{python} ContextDistillationPayback.prefill_us_str` µs per token save `{python} ContextDistillationPayback.prefill_saving_str` of prefill across the trajectory. If omitting the checklist triggers one extra `{python} ContextDistillationPayback.recovery_turn_str` tool-and-decode recovery turn on `{python} ContextDistillationPayback.recovery_prob_pct_str` of trajectories, the added recovery costs `{python} ContextDistillationPayback.gross_recovery_str` in expectation. That cost outweighs the `{python} ContextDistillationPayback.prefill_saving_str` prefill saving and leaves a net end-to-end latency increase of `{python} ContextDistillationPayback.net_latency_change_str`.
 
+```{python}
+#| echo: false
+#| label: lego-15-distillation-recovery-payback
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ CONTEXT DISTILLATION NET PAYBACK WITH RECOVERY TURNS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-vol3-fine-tuning-context-distillation.
+# │ Goal:    Price the extra recovery turn in dollars and recompute distillation
+# │          payback under both uncached and cached-prefix billing.
+# │ Show:    Recovery-turn token counts and output rate, per-turn and expected
+# │          recovery charges, net savings and payback volumes, the cached
+# │          break-even recovery rate, and the cache-miss net spend increase.
+# │ How:     Reuse ContextDistillationPayback rates, savings, cycle cost, and
+# │          recovery probability with scenario assumptions for recovery-turn
+# │          tokens and the output-token rate.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.core.units import Mtoken, USD, token
+from mlsysim.fmt import check, fmt_int, fmt_percent, fmt_tokens, fmt_usd
+
+class DistillationRecoveryPayback:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    uncached_input_rate = ContextDistillationPayback.uncached_usd_per_m * (USD / Mtoken)
+    cached_discount = ContextDistillationPayback.cached_discount
+    cycle_cost = ContextDistillationPayback.cycle_cost_usd * USD
+    uncached_saving = ContextDistillationPayback.uncached_saving_usd * USD
+    cached_saving = ContextDistillationPayback.cached_saving_usd * USD
+    recovery_prob = ContextDistillationPayback.recovery_prob
+    recovery_input_tokens = 10_000 * token  # scenario assumption: context resent on extra turn
+    recovery_output_tokens = 400 * token  # scenario assumption: diagnosis and corrective call
+    output_rate = 10.0 * (USD / Mtoken)  # scenario assumption: output-token rate
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    cached_input_rate = uncached_input_rate * cached_discount
+    cached_input_rate_per_m = (cached_input_rate * Mtoken).to(USD)
+    output_rate_per_m = (output_rate * Mtoken).to(USD)
+
+    uncached_recovery_cost = (recovery_input_tokens * uncached_input_rate + recovery_output_tokens * output_rate).to(USD)
+    expected_uncached_recovery_cost = (recovery_prob * uncached_recovery_cost).to(USD)
+    net_uncached_saving = (uncached_saving - expected_uncached_recovery_cost).to(USD)
+    net_uncached_payback = (cycle_cost / net_uncached_saving).to("").magnitude
+
+    cached_recovery_cost = (recovery_input_tokens * cached_input_rate + recovery_output_tokens * output_rate).to(USD)
+    expected_cached_recovery_cost = (recovery_prob * cached_recovery_cost).to(USD)
+    net_cached_saving = (cached_saving - expected_cached_recovery_cost).to(USD)
+    net_cached_payback = (cycle_cost / net_cached_saving).to("").magnitude
+
+    cached_breakeven_prob = (cached_saving / cached_recovery_cost).to("").magnitude
+    cache_miss_net_loss = (expected_uncached_recovery_cost - cached_saving).to(USD)
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(abs(cached_input_rate_per_m.to(USD).magnitude - 0.20) < 1e-12, "Cached input rate is $0.20 per million tokens")
+    check(abs(uncached_recovery_cost.to(USD).magnitude - 0.024) < 1e-12, "Uncached recovery turn costs $0.024")
+    check(abs(expected_uncached_recovery_cost.to(USD).magnitude - 0.0048) < 1e-12, "Expected uncached recovery cost is $0.0048")
+    check(abs(net_uncached_saving.to(USD).magnitude - 0.0192) < 1e-12, "Net uncached saving is $0.0192")
+    check(abs(net_uncached_payback - 625_000) < 1e-9, "Net uncached payback is 625,000 trajectories")
+    check(abs(cached_recovery_cost.to(USD).magnitude - 0.006) < 1e-12, "Cached-input recovery turn costs $0.006")
+    check(abs(expected_cached_recovery_cost.to(USD).magnitude - 0.0012) < 1e-12, "Expected cached-input recovery cost is $0.0012")
+    check(abs(net_cached_saving.to(USD).magnitude - 0.0012) < 1e-12, "Net cached saving is $0.0012")
+    check(abs(net_cached_saving.to(USD).magnitude * 2 - cached_saving.to(USD).magnitude) < 1e-12, "Prose: recovery charge halves cached saving")
+    check(abs(net_cached_payback - 10_000_000) < 1e-9, "Net cached payback is 10,000,000 trajectories")
+    check(abs(net_cached_payback - 2 * ContextDistillationPayback.cached_payback) < 1e-9, "Prose: recovery charge doubles cached payback")
+    check(abs(cached_breakeven_prob - 0.40) < 1e-12, "Cached saving vanishes at 40 percent recovery rate")
+    check(abs(cache_miss_net_loss.to(USD).magnitude - 0.0024) < 1e-12, "Cache-miss recovery adds $0.0024 net spend per trajectory")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    recovery_input_tokens_str = fmt_tokens(recovery_input_tokens)
+    recovery_output_tokens_str = fmt_tokens(recovery_output_tokens)
+    output_rate_usd_str = fmt_usd(output_rate_per_m, precision=0)
+    cached_input_rate_usd_str = fmt_usd(cached_input_rate_per_m, precision=2, commas=False)
+    uncached_recovery_cost_usd_str = fmt_usd(uncached_recovery_cost, precision=3, commas=False)
+    expected_uncached_recovery_usd_str = fmt_usd(expected_uncached_recovery_cost, precision=4, commas=False)
+    net_uncached_saving_usd_str = fmt_usd(net_uncached_saving, precision=4, commas=False)
+    net_uncached_payback_str = fmt_int(net_uncached_payback)
+    cached_recovery_cost_usd_str = fmt_usd(cached_recovery_cost, precision=3, commas=False)
+    expected_cached_recovery_usd_str = fmt_usd(expected_cached_recovery_cost, precision=4, commas=False)
+    net_cached_saving_usd_str = fmt_usd(net_cached_saving, precision=4, commas=False)
+    net_cached_payback_str = fmt_int(net_cached_payback)
+    cached_breakeven_prob_pct_str = fmt_percent(cached_breakeven_prob, precision=0, style="prose")
+    cache_miss_net_loss_usd_str = fmt_usd(cache_miss_net_loss, precision=4, commas=False)
+```
+
+The same extra recovery turn also enters the payback calculation because it adds both input and freshly decoded output charges. Suppose that turn sends `{python} DistillationRecoveryPayback.recovery_input_tokens_str` input tokens and generates `{python} DistillationRecoveryPayback.recovery_output_tokens_str` output tokens, with output billed at `{python} DistillationRecoveryPayback.output_rate_usd_str` per million tokens. Without prefix caching, one recovery turn costs `{python} DistillationRecoveryPayback.uncached_recovery_cost_usd_str`, or `{python} DistillationRecoveryPayback.expected_uncached_recovery_usd_str` per trajectory in expectation at the `{python} ContextDistillationPayback.recovery_prob_pct_str` recovery rate; that charge trims the uncached saving to `{python} DistillationRecoveryPayback.net_uncached_saving_usd_str` per trajectory and stretches payback from `{python} ContextDistillationPayback.uncached_payback_str` to `{python} DistillationRecoveryPayback.net_uncached_payback_str` trajectories. Under KV-cache prefix reuse, even if all `{python} DistillationRecoveryPayback.recovery_input_tokens_str` recovery input tokens are billed at the cached rate of `{python} DistillationRecoveryPayback.cached_input_rate_usd_str` per million tokens, the generated output tokens cannot be cached, so each recovery turn still costs `{python} DistillationRecoveryPayback.cached_recovery_cost_usd_str`, or `{python} DistillationRecoveryPayback.expected_cached_recovery_usd_str` per trajectory in expectation. Subtracting that charge halves the `{python} ContextDistillationPayback.cached_saving_str` cached input saving to `{python} DistillationRecoveryPayback.net_cached_saving_usd_str` per trajectory and doubles payback from `{python} ContextDistillationPayback.cached_payback_str` to `{python} DistillationRecoveryPayback.net_cached_payback_str` trajectories. Under prefix caching, if the extra recovery rate reaches `{python} DistillationRecoveryPayback.cached_breakeven_prob_pct_str` or more, or if the recovery turn misses the cache and adds `{python} DistillationRecoveryPayback.expected_uncached_recovery_usd_str` against the `{python} ContextDistillationPayback.cached_saving_str` cached saving for a net spend increase of `{python} DistillationRecoveryPayback.cache_miss_net_loss_usd_str` per trajectory, the expected recovery charge equals or exceeds the prompt saving and the distilled update never repays its training cycle at any volume.
+
 ### Teacher distillation {#sec-vol3-fine-tuning-teacher-distillation}
 
 When the teacher is a stronger model family or a multi-sample search harness rather than a longer prompt on the same model, **teacher distillation**\index{Teacher distillation!definition} transfers its verified trajectories into a smaller student. In classical knowledge distillation, a student trains on the teacher's full probability distribution over classes[^fn-soft-target-distillation] [@bucilua2006model; @hinton2015distilling]. Because trajectory collectors that call a frontier model or search harness over an API receive discrete sampled tool calls and messages rather than full-vocabulary logits, agent teacher distillation works by filtered imitation on verified trajectories\index{Teacher distillation!sampled action supervision} rather than soft-target matching. This approach builds on sequence-level knowledge distillation, in which a student learns by cross-entropy on sequences generated by a teacher [@kim2016sequence].
