@@ -165,7 +165,7 @@ def axes():
 def alloc():
     names = ['Depth', 'Breadth', 'Feedback']
     keys = ['depth', 'breadth', 'feedback']
-    data = {'time': [86.32167164, 21.58041791, 69.24125373], 'bill': [0.073728, 0.110592, 0.09522]}
+    data = {'time': [86.32167164, 21.58041791, 92.32167164], 'bill': [0.073728, 0.110592, 0.135144]}
     cols = [V3['think'][1], V3['think'][1], V3['tool'][1]]
     for k in (1, 2):
         fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(5.8, 1.8))
@@ -375,8 +375,8 @@ def plan():
         sp.save(fig, out / f'plan_step{k}.svg')
 
 def accounts():
-    fields = [('out', 'Output tokens', '{:,.0f}'), ('inp', 'Input tokens', '{:,.0f}'), ('time', 'Time (s)', '{:.1f}'), ('bill', 'Token bill ($)', '{:.3f}')]
-    data = {'out': [8192, 4608], 'inp': [65536, 156288], 'time': [22.58041791, 19.92286567], 'bill': [0.319488, 0.544704]}
+    fields = [('out', 'Output tokens', '{:,.0f}'), ('inp', 'Generator\ninput tokens', '{:,.0f}'), ('time', 'Time (s)', '{:.1f}'), ('bill', 'Token bill ($)', '{:.3f}')]
+    data = {'out': [8192, 4608], 'inp': [65536, 156288], 'time': [22.58041791, 19.92286567], 'bill': [0.319488, 0.618432]}
     fig, axs = plt.subplots(1, 4, figsize=(6.6, 1.75))
     for ax, (f, lab, fmt) in zip(axs, fields):
         vals = data[f]

@@ -18,7 +18,7 @@ schematic redraws of the chapter's figures (TC = Tool Calling chapter):
   headtail_step1-3  TC Sec. 7.6.1 figure 3 (head, notice, tail), redrawn
   obs_hist          measured: 18,076 observations of 500 real repair runs
   job_states        TC Sec. 7.8.2 (job handle states)
-  poll_plot         NM 7.3 (illustrative inputs; computed in calcs)
+  poll_plot         NM 7.3 (illustrative inputs; includes the final status query)
   catalog_step1-3   measured GitHub catalog vs NM 7.4 (calcs)
   deep_shallow      TC Sec. 7.9.2 figure 4, redrawn for a column
   click_step1-3     TC Sec. 7.10.1 (stale click target), schematic
@@ -399,18 +399,19 @@ def job_states():
 def poll_plot():
     fig, ax = plt.subplots(figsize=(3.9, 2.6))
     ivs = [5, 10, 20, 30, 60]
-    costs = [0.87639072, 0.43076832, 0.20795712, 0.13368672, 0.05941632]
+    costs = [0.8912448, 0.4456224, 0.2228112, 0.1485408, 0.0742704]
     ax.plot(ivs, costs, '-o', color=C['compute'], lw=2.5, ms=7, zorder=3)
-    offsets = [(1.4, 0.03), (1.4, 0.04), (1.6, 0.03), (1.2, 0.04), (-2.0, 0.06)]
+    offsets = [(1.4, 0.03), (1.4, 0.04), (1.6, 0.03), (1.2, 0.04), (0, 0.06)]
     for i, c_, (dx, dy) in zip(ivs, costs, offsets):
         ax.text(i + dx, c_ + dy, f'${c_:.2f}', ha='center' if dx == 0 else 'left', fontsize=10.5, color=C['compute'], fontweight='bold')
     runtime = 10
     ax.plot([runtime], [0.0], 's', color=C['data'], ms=9, clip_on=False, zorder=4)
-    ax.annotate(f'runtime polls every {runtime:.0f} s: $0', xy=(10.8, 0.025), xytext=(27, 0.46), fontsize=10.5, color=C['data'], fontweight='bold', arrowprops=dict(arrowstyle='->', color=C['data'], lw=1.6, connectionstyle='arc3,rad=0.30'))
-    ax.text(22, 0.80, 'model polls: halving the delay\ndoubles the cost', fontsize=10.5, color=C['compute'])
+    ax.annotate(f'runtime polls every {runtime:.0f} s: $0', xy=(10.8, 0.025), xytext=(26, 0.46), fontsize=10.5, color=C['data'], fontweight='bold', arrowprops=dict(arrowstyle='->', color=C['data'], lw=1.6, connectionstyle='angle3,angleA=180,angleB=90'))
+    ax.text(22, 0.80, 'model polls: halving the interval\nroughly doubles the cost', fontsize=10.5, color=C['compute'])
     ax.set_xlabel('Poll interval = worst detection delay (s)')
     ax.set_ylabel('Extra $ per 300 s job')
-    ax.set_xlim(0, 68)
+    ax.set_xticks([0, *ivs])
+    ax.set_xlim(0, 70)
     ax.set_ylim(-0.02, 1.02)
     sp.save(fig, OUT / 'poll_plot.svg')
 
