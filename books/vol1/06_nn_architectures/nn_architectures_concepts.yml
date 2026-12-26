@@ -18,41 +18,39 @@ concept_map:
     - Recurrent state and the serial chain
     - Query-key-value attention and content-based routing
   claims:
-    Inductive bias buys data and cost: 'A structural bias that matches the data can reduce sample requirements and parameters per feature
-      detector, while total parameters and operations depend on network dimensions and how often each
-      detector runs.'
-    Every family lowers onto GEMM: Convolution reaches matrix multiply through im2col or implicit GEMM, attention
-      and LSTM gates fuse their projections into wide GEMMs, and pointwise convolutions and recommender MLPs are
-      GEMMs, so GEMM dominates nearly every workload's operation count and the exceptions are the memory-bound remainder.
-    Architectures as cost signatures: 'Counting weights, multiply-accumulates, and resident bytes per building block
-      predicts which iron-law term dominates: dense layers stream each weight once per batch, convolutions reuse each
-      filter at every position, recurrence adds a serial floor, attention adds quadratic score work, and embedding
-      lookups are copies.'
-    Quadratic attention: Dense self-attention computes sequence-length-squared score interactions, so doubling context
-      quadruples that work, while materializing the score matrix is optional storage that tiled kernels remove,
-      and attention arithmetic dominates a block only past a context of about six times the hidden size.
-    Autoregressive decode and the KV cache: In dense transformers, prefill reuses weights across prompt tokens and is usually compute-bound,
-      and batch-one decode tends to be bandwidth-bound because each new token requires rereading the weights
-      and a KV cache that grows linearly with context.
+    Inductive bias buys data and cost: Restricting the space of functions a model can represent lets it
+      learn with less data and compute when the restrictions match
+      the task.
+    Every family lowers onto GEMM: General matrix multiplication is the one primitive every row of the
+      profile shares, from dense projections to convolutions expressed
+      as matrix products.
+    Architectures as cost signatures: The cost signature of each architecture identifies what the model
+      stores, which work can run in parallel, and which term is
+      likely to limit the workload.
+    Quadratic attention: Tiled attention computes all pairwise scores but can discard a block of scores as
+      soon as it has accounted for their contribution to the output.
+    Autoregressive decode and the KV cache: Prefill reuses weights across prompt positions, while at small
+      decode batches weights that exceed on-chip memory can
+      make the step bandwidth-bound as each request reads a KV
+      cache that grows with its history.
     Embedding capacity wall: 'Embedding lookups map high-cardinality IDs to learned rows read at data-dependent
       addresses, so a recommender is capacity-first: table size decides where tables live (shrink, move, or partition)
       and which bandwidth the data term pays before arithmetic matters.'
     Architecture selection by workload profile: Select an architecture by matching data symmetries to an operator family, screening candidates for
       memory, arithmetic intensity, latency, and power at the intended batch size and precision, then validating
       the implementation on the target device.
-    Skip connections and normalization: Residual connections keep gradients alive through deep stacks and normalization
-      steadies forward scale, but the skip input stays live through the branch, residual adds and normalization
-      are bandwidth-bound and want fusion, and BatchNorm adds batch dependence and training-serving skew.
+    Skip connections and normalization: The residual shortcut gives gradients a direct path, while
+      normalization controls activation scale and can introduce
+      skew when training and serving use different statistics.
     Efficient architecture families: Factoring a convolution into depthwise and pointwise stages cuts parameters
       and multiply-accumulates by about 8-9x for 3x3 filters, but the factored layers have low arithmetic intensity,
       so far fewer FLOPs need not mean proportionally faster execution.
-    Tokenization and vocabulary cost: A tokenizer such as byte-pair encoding fixes how many positions a text occupies,
-      and so its attention, KV-cache, and decode cost, while the vocabulary size sets the embedding and output matrix,
-      whose share of the weights grows as the model shrinks (about 5 percent of GPT-2 XL, 31 percent of GPT-2 Small).
-    Mixture of experts: An MoE transformer replaces each feed-forward network with several experts and a router that
-      sends each token to a few, so memory holds the total parameters while batch-one decode streams only the active
-      ones (Mixtral 8x7B, 93.4 GB resident against about 25.8 GB per token in BF16), and batching erodes the advantage
-      because a batch streams the union of the experts its tokens select.
+    Tokenization and vocabulary cost: Tokenization determines the number of positions that attention and
+      the KV cache must cover, and vocabulary size determines the
+      number of embedding rows.
+    Mixture of experts: A mixture of experts holds all expert weights in memory but reads only the experts
+      selected for the batch, so the savings in weight traffic can shrink as more
+      requests share a step.
     Recurrent state and the serial chain: 'Recurrence compresses history into fixed-size inference state at the cost of serial updates, while
       backpropagation through time retains intermediate states and LSTM gates improve gradient flow
       without removing the dependency chain.'
@@ -151,22 +149,37 @@ concept_map:
     - Layer normalization
     - RMSNorm
   formulas:
-    - 'Dense layer: $h^{(l)} = f(h^{(l-1)}W^{(l)} + b^{(l)})$'
-    - 'Convolution: $output[i,j,k] = \sum_c \sum_{di,dj} W[di,dj,c,k] X[i+di,j+dj,c]$'
-    - 'Translation equivariance and invariance: $f(T(x)) = T(f(x))$ vs. $f(T(x)) = f(x)$'
-    - 'RNN update: $h_t = f(W_{\text{hh}}h_{t-1} + W_{\text{hx}}x_t + b_h)$'
-    - 'Scaled attention: $Attention(Q,K,V) = softmax(QK^T / \sqrt{d_k})V$'
-    - 'Self-attention: $SelfAttention(X) = softmax(XW_Q(XW_K)^T / \sqrt{d_k})XW_V$'
-    - 'Residual block: $y = F(x) + x$'
-    - 'KV cache scaling: $O(batch \times layers \times 2 \times heads \times seq\_len \times head\_dim)$'
-    - 'Dense batch-1 intensity: $\text{Intensity} \approx \frac{2 \cdot M \cdot N \text{ (Ops)}}{4 \cdot M \cdot
-      N \text{ (Bytes)}} = 0.5 \text{ FLOPs/byte}$'
-    - 'Multi-head attention: $\text{MultiHead}(\mathbf{Q}, \mathbf{K}, \mathbf{V}) = \text{Concat}(\text{head}_1,
-      \ldots, \text{head}_h)\mathbf{W}^O$'
-    - 'Batch normalization: $\hat{x}_i = \frac{x_i - \mu_{\mathcal{B}}}{\sqrt{\sigma_{\mathcal{B}}^2 + \epsilon}},\
-      y_i = \gamma\hat{x}_i + \beta$'
-    - 'Layer normalization: $\text{LayerNorm}(\mathbf{x}) = \frac{\mathbf{x} - \mu_L}{\sqrt{\sigma_L^2 + \epsilon}}
-      \odot \boldsymbol{\gamma} + \boldsymbol{\beta}$'
+    - \HiddenActivation^{(\LayerIndex)} =
+      \ActivationFunction\big(\HiddenActivation^{(\LayerIndex-1)}\WeightMatrix^{(\LayerIndex)} +
+      \BiasVector^{(\LayerIndex)}\big)
+    - \ConvolutionActivation^{(\LayerIndex)}_{i,j,k} =
+      \LayerNonlinearity\left(\sum_{\KernelRowOffset}\sum_{\KernelColumnOffset}\sum_{\InputChannelIndex}
+      \KernelWeight^{(\LayerIndex)}_{\KernelRowOffset,\KernelColumnOffset,\InputChannelIndex,k}\ConvolutionActivation^{(\LayerIndex-1)}_{i+\KernelRowOffset,j+\KernelColumnOffset,\InputChannelIndex}
+      + \NeuronBias^{(\LayerIndex)}_k\right)
+    - \LayerFunction(\SpatialTransformation(\LayerInputVector)) =
+      \SpatialTransformation(\LayerFunction(\LayerInputVector))
+    - \LayerFunction(\SpatialTransformation(\LayerInputVector)) = \LayerFunction(\LayerInputVector)
+    - \RecurrentHiddenState_t = \LayerNonlinearity(\RecurrentStateWeights\RecurrentHiddenState_{t-1} +
+      \RecurrentInputWeights\LayerInputVector_t + \RecurrentHiddenBias)
+    - \ResidualBlockOutput= \ResidualFunction(\LayerInputVector) + \LayerInputVector
+    - \NormalizedActivation_i = \frac{\MiniBatchActivation_i -
+      \BatchNormMean}{\sqrt{\BatchNormStandardDeviation^2 + \NumericalStabilityConstant}}
+    - \BatchNormOutput_i = \NormalizationScale\NormalizedActivation_i + \NormalizationShift
+    - \text{LayerNorm}(\LayerInputVector) = \frac{\LayerInputVector-
+      \LayerNormMean}{\sqrt{\LayerNormStandardDeviation^2 + \NumericalStabilityConstant}} \odot
+      \NormalizationScaleVector+ \NormalizationShiftVector
+    - \text{Attention}(\AttentionQueryMatrix, \AttentionKeyMatrix, \AttentionValuesMatrix) =
+      \text{softmax}
+      \left(\frac{\AttentionQueryMatrix\AttentionKeyMatrix^T}{\sqrt{\AttentionHeadDimension}}\right)\AttentionValuesMatrix
+    - \text{SelfAttention}(\LayerInputMatrix) = \text{softmax}
+      \left(\frac{\LayerInputMatrix\QueryProjectionMatrix(\LayerInputMatrix\KeyProjectionMatrix)^T}{\sqrt{\AttentionHeadDimension}}\right)\LayerInputMatrix\AttentionValuesProjectionMatrix
+    - \text{MultiHead}(\QuerySourceMatrix, \KeySourceMatrix, \AttentionValuesSourceMatrix) =
+      \text{Concat}(\text{head}_1, \ldots,
+      \text{head}_{\AttentionHeadCount})\AttentionOutputProjectionMatrix
+    - \mathcal{O}(\LayerCount \times 2 \times \AttentionHeadCount \times \SequenceLength\times
+      \AttentionHeadDimension) per request for full multi-head attention.
+    - At batch one, counting only streamed FP32 weights, a dense layer performs two FLOPs per four bytes
+      read.
   methodologies:
     - Pattern needs -> algorithmic structure -> computational mapping -> system implications analysis
     - Data-to-architecture mapping
@@ -197,14 +210,11 @@ concept_map:
       evidence:
       - chapter: 06_nn_architectures
         concept: Inductive bias buys data and cost
-        quote: 'A structural bias that matches the data can reduce sample requirements and parameters per feature
-          detector, while total parameters and operations depend on network dimensions and how often each
-          detector runs.'
+        quote: Restricting the space of functions a model can represent lets it learn with less data and
+          compute when the restrictions match the task
       - chapter: 05_nn_computation
         concept: Cost from layer shapes
-        quote: Layer widths fix parameters, forward work (one multiply-accumulate, two FLOPs, per weight per
-          example), and retained activations before any code runs, so width costs quadratically, depth costs
-          linearly but adds sequential steps and saved activations.
+        quote: Doubling both widths of a single weight matrix quadruples its arithmetic
     - source: Every family lowers onto GEMM
       predicate: maps operations through
       target:
@@ -216,14 +226,10 @@ concept_map:
       evidence:
       - chapter: 06_nn_architectures
         concept: Every family lowers onto GEMM
-        quote: Convolution reaches matrix multiply through im2col or implicit GEMM, attention and LSTM gates
-          fuse their projections into wide GEMMs, and pointwise convolutions and recommender MLPs are GEMMs,
-          so GEMM dominates nearly every workload's operation count and the exceptions are the memory-bound remainder.
+        quote: General matrix multiplication is the one primitive every row of the profile shares
       - chapter: 11_hw_acceleration
         concept: Matching primitives to execution units
-        quote: Learned layers reduce to element-wise vector work, matrix multiply, and special functions, and
-          each maps to the unit whose reuse matches it, so routing a primitive to the wrong unit collapses throughput
-          to a fraction of peak.
+        quote: Matrix units exploit the operands shared across weighted sums
     - source: Architectures as cost signatures
       predicate: helps identify
       target:
@@ -235,16 +241,12 @@ concept_map:
       evidence:
       - chapter: 06_nn_architectures
         concept: Architectures as cost signatures
-        quote: 'Counting weights, multiply-accumulates, and resident bytes per building block predicts which
-          iron-law term dominates: dense layers stream each weight once per batch, convolutions reuse each filter
-          at every position, recurrence adds a serial floor, attention adds quadratic score work, and embedding
-          lookups are copies.'
+        quote: what the model stores, which work can run in parallel, and which term is likely to limit
+          the workload
       - chapter: 02_system_paradigms
         concept: Workload archetypes and lighthouses
-        quote: Classifying a workload by what limits it first gives four archetypes, compute-bound (ResNet-50
-          training), bandwidth-bound (batch-one LLM decode), capacity-bound (DLRM embeddings), and power-bound
-          (keyword spotting), and the class is a regime, not a model property, since batch, precision, or hardware
-          can move a model across it.
+        quote: ResNet-50 is compute-bound in batched training yet can be bandwidth-bound serving one image
+          at a time
     - source: Quadratic attention
       predicate: creates work and traffic for
       target:
@@ -256,14 +258,12 @@ concept_map:
       evidence:
       - chapter: 06_nn_architectures
         concept: Quadratic attention
-        quote: Dense self-attention computes sequence-length-squared score interactions, so doubling context
-          quadruples that work, while materializing the score matrix is optional storage that tiled kernels remove,
-          and attention arithmetic dominates a block only past a context of about six times the hidden size.
+        quote: can discard a block of scores as soon as it has accounted for their contribution to the
+          output
       - chapter: 11_hw_acceleration
         concept: Operand-supply hierarchy
-        quote: Delivered throughput is set by where operands live, with registers and SRAM supplying the array
-          at its rate while HBM, host memory over PCIe, and flash fall off a bandwidth taper, so the diagnostic
-          is traffic across each boundary, not capacity alone.
+        quote: Registers and SRAM supply operands at the rate the array needs while reusing values that
+          would otherwise cross HBM repeatedly.
 
   learner_graph:
     schema_version: 1
@@ -272,7 +272,10 @@ concept_map:
       links:
         - relationship: rel.tokenization.attention
           section: sec-network-architectures-algorithmic-structure-60ef
-          quote: 'the tokenizer fixes how many positions a given text occupies, and with them the attention work'
+          quote: Common words can become single tokens while rare words and unfamiliar scripts can split
+            into several pieces. In @fig-bpe-vocab-cost, the illustrative merges leave
+            *lowest* as *low* and *est*. The tokenizer fixes how many positions a given
+            text occupies, and with them the attention work and KV-cache entries.
           context: 'Splitting a rare word into more pieces gives self-attention more positions to compare with one another.'
     concepts:
     - id: vol1.architecture.bias

@@ -10,7 +10,7 @@
   const STEPS = [
     {
       label: 'Inspect the post-ReLU tail',
-      description: 'The digitized ResNet-50 layer1.0.conv2 histogram represents 32,904,484 post-ReLU activations. An estimated 99.9959% fall at or below 1.1221, with a sparse tail reaching 2.0922.'
+      description: 'The digitized ResNet-50 layer1.0.conv2 histogram represents 32,904,484 post-ReLU activations. The 99.99% threshold is 1.1221. The sparse tail reaches 2.0922.'
     },
     {
       label: 'Anchor UINT8 at the max (2.09)',
@@ -132,8 +132,8 @@
       label: 'Try a custom threshold',
       get description() {
         const result = evaluateBeta(customBeta);
-        const comparison = customBeta === defaultBeta ? ', the lowest of the thresholds shown' : '';
-        return `At β = ${result.beta.toFixed(4)}, the step width is ${result.scale.toFixed(6)}, an estimated ${result.clippedPct.toFixed(4)}% of activations saturate, and bin-center RMSE is ${result.rmseTotal.toFixed(6)}${comparison}. A higher threshold coarsens the grid, and a lower one increases clipping error. Check task accuracy on held-out examples that include rare inputs.`;
+        const comparison = result.rmseTotal < PROFILE.presets[1].rmse_total ? ', below the estimate at the KL-entropy threshold' : '';
+        return `At β = ${result.beta.toFixed(4)}, the step width is ${result.scale.toFixed(6)}, an estimated ${result.clippedPct.toFixed(4)}% of activations saturate, and bin-center RMSE is ${result.rmseTotal.toFixed(6)}${comparison}. A higher threshold coarsens the grid. A lower threshold increases clipping error. Check task accuracy on held-out examples that include rare inputs.`;
       }
     }];
     const betaAt = index => index === customIndex ? customBeta : STEP_BETAS[index];

@@ -83,12 +83,12 @@
         {
           label: 'Hit 3,500 img/s host cap at 10 workers',
           description:
-            'Because 3,500 ÷ 375 ≈ 9.33, the tenth worker hits the 3,500 img/s host input-pipeline cap (losing 250 img/s of raw 3,750 img/s capacity to serial decompression, shared memory, and lock overhead) while 1-GPU training stays at 3,200 img/s.'
+            'Because 3,500 ÷ 375 ≈ 9.33, the tenth worker hits the 3,500 img/s host input-pipeline cap (250 img/s below the sum of the workers’ individual rates) while 1-GPU training stays at 3,200 img/s.'
         },
         {
           label: 'Add zero gain at 16 workers; expose node limit',
           description:
-            'Scaling to 16 workers adds 0 img/s on 1 GPU (3,200 img/s), and on multi-GPU hosts the 3,500 img/s ceiling starves 2 GPUs (54.7% of 6,400 img/s) or an 8-GPU node (13.7% of 25,600 img/s) without extra host cores, dedicated decode offload, or bypassing JPEG decode.'
+            'Scaling to 16 workers adds 0 img/s on 1 GPU (3,200 img/s), and on multi-GPU hosts the 3,500 img/s ceiling starves 2 GPUs (54.7% of 6,400 img/s) or an 8-GPU node (13.7% of 25,600 img/s) at that host limit.'
         }
       ],
       2: [
@@ -115,12 +115,12 @@
         {
           label: 'Pin against 3,500 img/s host cap at 10 workers',
           description:
-            'A tenth worker adds only 125 img/s before pinning against the 3,500 img/s host decode ceiling (54.7% of 6,400 img/s met, leaving 2,900 img/s permanently starved on this host).'
+            'A tenth worker adds only 125 img/s before pinning against the 3,500 img/s host decode ceiling (54.7% of 6,400 img/s met, leaving 2,900 img/s of demand unmet).'
         },
         {
           label: 'Stay host-capped at 16 workers (54.7% ceiling)',
           description:
-            'Even at 16 workers, training remains pinned at min(3,500, 6,400) = 3,500 img/s (and would drop to 13.7% on an 8-GPU 25,600 img/s node); lifting the ceiling requires more host cores, dedicated or GPU decode offload, or bypassing JPEG decode.'
+            'Even at 16 workers, training remains pinned at min(3,500, 6,400) = 3,500 img/s (54.7% of demand). With eight GPUs the same 3,500 img/s would meet 13.7% of demand.'
         }
       ]
     };
@@ -346,7 +346,7 @@
       readout.textContent = satSnap
         ? `Accelerator-saturated regime: CPU supply (${cpuSnap.toLocaleString()} img/s) ≥ sustained demand (${gpuDemand.toLocaleString()} img/s); extra CPU workers add 0 img/s.`
         : accelCount > 1 && cpuSnap >= HOST_CAP
-          ? `Host choke point: CPU decode capped at 3,500 img/s leaves ${accelCount} accelerators short by ${shortfallSnap.toLocaleString()} img/s (remediate via extra host cores, dedicated or GPU decode offload, or bypassing JPEG decode).`
+          ? `Host choke point: CPU decode capped at 3,500 img/s leaves ${accelCount} accelerators short by ${shortfallSnap.toLocaleString()} img/s.`
           : `CPU-starved regime: host supply falls ${shortfallSnap.toLocaleString()} img/s short of sustained demand (${utilSnap.toFixed(1)}% met).`;
 
       root.dataset.step = String(currentStep);

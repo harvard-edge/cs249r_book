@@ -20,18 +20,17 @@ concept_map:
     - Large language model benchmarks
     - Holistic system-model-data evaluation
   claims:
-    Measurement validity: Every speed, size, or energy number holds only for the conditions the measurement fixed
-      (warm or cold, batch size, curated or deployed inputs, burst or sustained), so a benchmark is a proxy and
-      the first question is what it does not measure.
-    Benchmark specification: A reproducible benchmark fixes the workload boundary, quality floor, model, runtime, metrics, and
-      run rules and uses a timing harness that captures the intended work and matches the deployment's
-      arrival pattern.
-    Benchmark granularity: Micro-benchmarks isolate kernels, macro-benchmarks expose composition across a model,
-      and end-to-end benchmarks time the full request path, and a component speedup is diluted by every stage it
-      does not touch.
-    Latency distribution and the SLO: Mean latency hides the tail, so serving benchmarks report percentiles under
-      a stated offered load and judge them against an SLO (a target for a named indicator, distinct from a contractual
-      SLA), and generative workloads report time to first token and time per output token together.
+    Measurement validity: A benchmark is a test that measures performance under stated conditions, so its
+      value as a proxy depends on how closely those conditions match deployment.
+    Benchmark specification: An open-loop harness uses an independent arrival schedule regardless of
+      server responsiveness, so the team can test the service at a specified
+      offered load.
+    Benchmark granularity: Micro-benchmarks isolate operations such as matrix multiplication, model-level
+      benchmarks evaluate complete models, and end-to-end benchmarks include
+      the surrounding work.
+    Latency distribution and the SLO: A percentile computed from completed replies alone leaves out
+      rejected requests, so a deadline objective for all eligible
+      arrivals must count rejections as misses.
     Differences beyond noise: Run-to-run variance and finite test sets give every measurement an uncertainty, so
       a comparison needs repeated, order-randomized runs with a stated interval and a prespecified minimum effect,
       accuracy comparisons need paired tests, and nonsignificance never establishes equivalence.
@@ -43,18 +42,19 @@ concept_map:
       so evaluation is statistical evidence and never proof.
     Time to quality target: A training benchmark scores wall-clock time until validation quality first reaches a
       fixed target, and scaling efficiency across accelerators reveals a loss without attributing it.
-    Energy measurement boundary: Energy is integrated power over a matched window inside a stated boundary (chip,
-      node, or facility through PUE), so efficiency belongs to one operating point and a duty-cycled device's idle
-      floor can set battery life.
+    Energy measurement boundary: For an isolated inference, multiply average active power by elapsed time,
+      while for concurrent work divide the energy over a common window by
+      the number of requests completed in it.
     Standardized benchmark suites: Comparable evidence needs a shared reference workload, quality target, and run
       rules, as in MLPerf's closed and open divisions and its arrival scenarios, which is why one accelerator reports
       very different Offline and Server throughput.
     Data benchmarks: A data benchmark fixes a deployment slice, a leakage-resistant holdout, coverage minimums,
       label-quality audits, and drift thresholds before aggregate scores mean anything, and saturated static benchmarks
       stop discriminating.
-    Throughput-latency measurement: Throughput and latency are measured together because batching raises throughput
-      while adding latency, so a throughput number without its latency percentile and offered load says nothing
-      about a serving deadline.
+    Throughput-latency measurement: The supported load is the highest tested offered rate that meets the
+      deadline, quality, and memory requirements, counting rejected
+      eligible arrivals as misses when the objective covers all
+      eligible arrivals.
     Hardware lottery and benchmark gaming: Leaderboards favor models aligned with incumbent silicon and software
       stacks (the hardware lottery) while incentives push teams to optimize the metric rather than the task
       (Goodhart's Law), requiring diverse hardware evaluation and explicit anti-gaming run rules.
@@ -155,17 +155,28 @@ concept_map:
     - Benchmark gaming (Goodhart's Law)
     - MLPerf Training / Inference / Tiny / Power
   formulas:
-    - 'Hardware efficiency: eta_hw = R_sustained / R_peak'
-    - 'Time-to-accuracy: T_train = argmin_t {Accuracy(t) >= target accuracy}'
-    - 'Training throughput: Throughput = N_samples / T_train'
-    - 'Scaling efficiency: eta_scaling = T(1) / (N * T(N)) * 100%'
-    - 'Per-query energy: E_total = Power * T'
+    - '\TrainingTime= \inf \big\{\TimeInstant\geq 0 : \text{Accuracy}_{\text{val}}(\TimeInstant) \geq
+      \text{target accuracy} \big\}'
+    - \text{Throughput} = \frac{\ProcessedSampleCount}{\TrainingTime}
+    - \text{Eff}_{\text{scaling}}(\AcceleratorCount) = \frac{\Time(1)}{\AcceleratorCount \times
+      \Time(\AcceleratorCount)} \times 100\%
+    - \text{ECE} = \sum_{\CalibrationBinIndex=1}^{\CalibrationBinCount}
+      \frac{|\text{bin}_{\CalibrationBinIndex}|}{\EvaluationSampleCount} \left|
+      \text{acc}(\text{bin}_{\CalibrationBinIndex}) -
+      \text{conf}(\text{bin}_{\CalibrationBinIndex}) \right|
+    - \InferenceEnergy= \ActiveInferencePower\times \InferenceLatency for an isolated inference during
+      active execution.
+    - 'Energy per completed request under batching or concurrency: energy over the measurement window
+      divided by the number of requests completed in that window.'
+    - 'Supported load: highest tested offered rate meeting the service requirements, counting late and
+      rejected eligible arrivals as misses for an all-arrivals deadline.'
     - 'Duty-cycle average power: P_avg = d * P_active + (1 - d) * P_standby'
-    - 'Paired comparison: McNemar statistic (b - c)^2 / (b + c)'
-    - 'Coefficient of variation: CV = sigma / mu'
+    - 'Paired comparison: McNemar statistic (b - c)^2 / (b + c) without continuity correction.'
+    - \text{CV} = \RepeatedRunStandardDeviation/ \RepeatedRunMean
     - 'Effective bandwidth: bytes transferred / kernel duration'
-    - 'Binomial uncertainty: sigma = sqrt(N * p * (1 - p))'
-    - 'GPU utilization: achieved FLOPS / peak FLOPS'
+    - For independent trials, the standard deviation of the correct count is the square root of the trial
+      count times the success probability times the failure probability.
+    - 'Hardware efficiency: sustained FLOP/s divided by peak FLOP/s at the same precision.'
   methodologies:
     - 'Benchmark protocol design: task, dataset, model, metrics, harness, run rules'
     - Multi-run evaluation with random seeds, variance, and confidence intervals
@@ -205,14 +216,10 @@ concept_map:
       evidence:
       - chapter: 12_benchmarking
         concept: Measurement validity
-        quote: Every speed, size, or energy number holds only for the conditions the measurement fixed (warm
-          or cold, batch size, curated or deployed inputs, burst or sustained), so a benchmark is a proxy and
-          the first question is what it does not measure.
+        quote: A benchmark is a test that measures performance under stated conditions
       - chapter: 12_benchmarking
         concept: Benchmark specification
-        quote: A reproducible benchmark fixes the workload boundary, quality floor, model, runtime, metrics,
-          and run rules and uses a timing harness that captures the intended work and matches the deployment's
-          arrival pattern.
+        quote: an independent arrival schedule regardless of server responsiveness
     - source: Benchmark granularity
       predicate: requires measuring the full path in
       target:
@@ -224,14 +231,12 @@ concept_map:
       evidence:
       - chapter: 12_benchmarking
         concept: Benchmark granularity
-        quote: Micro-benchmarks isolate kernels, macro-benchmarks expose composition across a model, and end-to-end
-          benchmarks time the full request path, and a component speedup is diluted by every stage it does not
-          touch.
+        quote: Micro-benchmarks isolate operations such as matrix multiplication
       - chapter: 13_model_serving
         concept: Latency budget
-        quote: 'End-to-end latency is a zero-sum budget spent serially on ingress, deserialization,
-          preprocessing, queueing, transfer, inference, postprocessing, and egress, so faster inference
-          yields limited end-to-end gains when host stages dominate.'
+        quote: the full budget must cover network ingress and termination, payload deserialization,
+          preprocessing, queueing, transfer to the accelerator, inference, postprocessing,
+          and egress of the response back to the client
     - source: Latency distribution and the SLO
       predicate: tests headroom required by
       target:
@@ -243,14 +248,11 @@ concept_map:
       evidence:
       - chapter: 12_benchmarking
         concept: Latency distribution and the SLO
-        quote: Mean latency hides the tail, so serving benchmarks report percentiles under a stated offered load
-          and judge them against an SLO (a target for a named indicator, distinct from a contractual SLA), and
-          generative workloads report time to first token and time per output token together.
+        quote: A percentile computed from completed replies alone leaves out rejected requests
       - chapter: 13_model_serving
         concept: Queueing sets headroom
-        quote: Little's law gives mean concurrency in steady state, the M/M/1 model illustrates why tail latency
-          requires spare capacity, and admission control or graceful degradation can protect admitted requests
-          on an overloaded node.
+        quote: With irregular arrivals, waiting times grow nonlinearly as utilization approaches 100
+          percent
 
   learner_graph:
     schema_version: 1
@@ -319,6 +321,9 @@ concept_map:
       status: draft
       evidence:
         section: sec-benchmarking-machine-learning-benchmarking-framework-70b8
-        quote: A service-level objective (SLO)\index{SLO!first use} is the target a deployed service commits
-          to meet for a measured quantity, such as answering 99 percent of requests within a stated time
+        quote: The camera must classify at least 99 percent of frames by the deadline. This is a
+          service-level objective (SLO)\index{SLO!first use}, a target a service commits to
+          meet for a measured quantity. The 99th-percentile latency (p99)\index{P99!first
+          use} is the response time that 99 percent of requests meet or beat, so it marks
+          the threshold for the slowest 1 percent of requests.
     maps: []

@@ -64,10 +64,10 @@ def build():
   act=sum(v for i,v in enumerate(sizes) if s['acts']['slots'][i]); grad=sum(v for i,v in enumerate(params) if s['grads']['slots'][i]);return [metric('activations','Saved activations',act,'B'),metric('gradients','Gradient buffers',grad,'B'),metric('total','Live modeled memory',3*total+act+grad,'B')]
  ss.append(step('forward','Begin at forward completion','All four saved tensors are live. Weights and both Adam buffers remain resident throughout the step.',s,mm(),'Backward consumers have not completed.'))
  for l in reversed(range(len(params))):
-  s['grads']['slots'][l]=ps(['dW'+str(l)+': '+str(params[l])+' B'],'Training step')['slots'][0]; s['work']['values'][l]='done'
-  ss.append(step('backward'+str(l),'Finish backward layer '+str(l+1),'This layer computes its parameter gradients and propagates the activation gradient. Its saved tensors are still retained at this endpoint.',s,mm(),'The completed consumer permits a separate release.','execute',['grads','work']))
   s['acts']['slots'][l+1]=None
-  ss.append(step('release'+str(l),'Release saved output a'+str(l+1),'The layer output has no remaining backward consumer in this sequential network.',s,mm(),'The released activation storage is now free.','release',['acts']))
+  ss.append(step('release'+str(l),'Release saved output a'+str(l+1),'After the last use of this output, the accounting releases its buffer before counting the new gradients.',s,mm(),'The input to this layer remains live.','release',['acts']))
+  s['grads']['slots'][l]=ps(['g'+str(l+1)+': '+str(params[l])+' B'],'Training step')['slots'][0]; s['work']['values'][l]='done'
+  ss.append(step('backward'+str(l),'Count gradients at B'+str(l+1),'The layer adds the gradients for its weights and biases to the total.',s,mm(),'The total now matches the corresponding bar.','execute',['grads','work']))
  s['acts']['slots'][0]=None
  ss.append(step('release-input','Release the input batch','Backward layer 1 has finished its final read of the input batch.',s,mm(),'Only parameter state remains in this accounting.','release',['acts']))
  s['work']['values'][-1]='done';s['persistent']['slots'][0]['value']='W updated: '+str(total)+' B'
@@ -193,8 +193,8 @@ def build():
   ss.append(step('kernel'+str(i),'Complete eager operation '+str(i+1),'The device completes the submitted operation. A later dependent eager operation still requires its own host dispatch.',s,pm(),'The retained result is '+str(outputs[i])+'.','execute',['k'+str(i),'eout']))
  s['fused']['segments'][0]['state']='done';s['fused']['cursor']=dispatch
  ss.append(step('fused-dispatch','Complete the single fused submission','One compiled submission describes both arithmetic operations.',s,pm(),'The device has the full dependent operation chain.','execute',['fd']))
- s['fused']['segments'][1]['state']='done';s['fused']['cursor']=dispatch+nops*compute;s['fout']=state(outputs)
- ss.append(step('fused-kernel','Complete the fused kernel','The kernel performs both dependent operations without an intermediate host submission.',s,pm(),'Both cases retain the same final arithmetic result.','execute',['fk','fout']))
+ s['fused']['segments'][1]['state']='done';s['fused']['cursor']=dispatch+nops*compute;s['fout']=state([None,outputs[-1]])
+ ss.append(step('fused-kernel','Complete the fused kernel','The kernel performs both dependent operations without an intermediate host submission.',s,pm(),'Both cases produce the same final result. The fused kernel consumes the intermediate on chip.','execute',['fk','fout']))
  lessons.append(lesson('fig-python-tax','Expose host gaps between device operations','Which dependency disappears when operations share one submission?','Toy two-operation schedule: dispatch takes 2 abstract units; each arithmetic operation takes 1. Fusion is assumed legal and retains equal arithmetic cost. The source figure’s five-operation physical timing model is not reproduced here. Playback duration is unrelated to schedule units.','schedule',os,ss,['Fusing preserves arithmetic order and the final result.','Device work depends on its preceding submission.','The toy schedule is not a measured speedup or a universal performance model.']))
  # Logical coordinates versus two immutable physical orders.
  logical=[[1,2,3],[4,5,6]];R=len(logical);C=len(logical[0]);rowmajor=sum(logical,[]);columnmajor=[logical[r][c] for c in range(C) for r in range(R)];width_bytes=32//8

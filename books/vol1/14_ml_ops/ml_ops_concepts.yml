@@ -20,18 +20,17 @@ concept_map:
     - MLOps investment economics
     - Operations at the edge and in the clinic
   claims:
-    Operations loop: Every production model runs detect, diagnose, decide, release, and recover, each step a control
-      with a concrete machine cost, across three interfaces (data-model consistency, model-infrastructure parity,
-      production feedback) where debt accumulates when a boundary erodes.
-    Layered monitoring and detection delay: Silent failure is made visible only by layered monitoring (infrastructure
-      telemetry, input checks, label-free drift statistics, outcome metrics joined to matured labels), and confirmation
-      speed is bounded by labeled-outcome arrival, so drift signals must route to an owner with a deadline.
-    Safe release and tested rollback: 'A validated checkpoint is not yet a safe release: exposure is staged (shadow,
-      canary, blue-green), every node is verified to run the intended version, and rollback is tiered, tested, and
-      state-aware, because cached state survives a weights-only revert.'
-    Release safety costs resident memory: In the ranking service, each separately resident version needs full embedding tables regardless
-      of traffic share, so the team must schedule rollouts and retraining together to keep the rollback
-      copy in memory.
+    Operations loop: Detection, diagnosis, a decision, controlled release, and recovery form a cycle of
+      five steps that runs for as long as the model serves traffic.
+    Layered monitoring and detection delay: The inputs arrive first, so the team can look for data drift
+      before it knows whether accuracy has fallen, and
+      confirmation requires mature outcomes.
+    Safe release and tested rollback: A stateful rollback must restore the matching weights and feature
+      definitions and either invalidate cached state or switch to
+      the matching version.
+    Release safety costs resident memory: For the ranking service, the main cost of a staged release is
+      the memory for a second model, since each resident version
+      holds full embedding tables regardless of traffic share.
     Request-keyed parity testing: Training-serving skew is caught by replaying recorded inputs through the versioned
       training and serving transformations and comparing values per request ID, because marginal distribution screens
       can miss swapped values and flag real population shift.
@@ -48,9 +47,9 @@ concept_map:
     A/B release decisions: An A/B release decision needs a randomization unit, a power-derived sample size, guardrail
       metrics, and a preregistered horizon, and a non-significant result is inconclusive rather than a license to
       ship.
-    Incident response: An ML incident is a statistical signal without a stack trace, so response classifies severity
-      by impact, contains in parallel with diagnosis, debugs data-first, restores the whole contract rather than
-      just the weights, and turns each incident into a new check.
+    Incident response: Responders contain the impact while tracing the cause, replay identical features
+      through the tested and deployed systems to isolate runtime differences, and
+      restore compatible state before returning traffic.
     Cost of observability: Telemetry is an operating cost rate set by series, sample rate, ingest, and retention,
       so sampling, cardinality control, and tiered retention set the budget, and monitoring earns its keep only
       through harm it prevents.
@@ -61,9 +60,10 @@ concept_map:
       stakeholder reporting during drift or rollback events.
     MLOps investment economics: 'Operational investment should match model criticality and compare avoided incident losses and
       routine labor savings against annualized costs without double counting benefits.'
-    Operations at the edge and in the clinic: 'The five operational principles transfer across domains, with edge deployments constrained by
-      energy, storage, and limited labels and clinical deployments requiring traceable decisions,
-      validated limits, and human oversight.'
+    Operations at the edge and in the clinic: A remote device must budget for energy, storage, and the
+      time available to review recordings, while clinical
+      oversight requires a trace from each recommendation to
+      the decision and its outcome.
   previews:
     - concept: Federated learning
       owner: 15_responsible_engr
@@ -168,17 +168,44 @@ concept_map:
     - Circuit Breaker
     - SHAP Values
   formulas:
-    - 'Model output reproducibility: f(Code_v, Data_v, Config_v, Environment_v)'
-    - 'Skew cost: Base Error Rate * Query Volume * Error Impact'
-    - 'Retrain decision: Delta Accuracy * Value per Point > Training Cost + Deployment Risk'
-    - 'Accuracy decay: A(t) = A_0 * e^(-gamma t)'
-    - 'Staleness cost: integral of Q * V * (A_0 - A(t)) over retraining interval'
-    - 'Optimal retraining interval: T* ~= sqrt(2C / (Q * V * A_0 * gamma))'
-    - 'A/B sample size: 2(z_alpha/2 + z_beta)^2 sigma^2 / delta^2'
-    - 'Observability cost: Frequency * Metrics * (Ingest Cost + Storage Cost)'
-    - 'Monitoring cost: C_ingest + C_storage + C_compute + C_alert'
-    - 'Monitoring benefit-cost ratio: gross avoided incident cost / annual monitoring cost'
-    - 'Annual MLOps benefit-cost ratio: gross incident plus time savings / investment'
+    - \text{Skew Cost} = \text{Rate}_{\text{skew}} \times \DailyQueryVolume\times
+      \ErroneousPredictionCost
+    - \text{Model Output} = \TrainingPipelineFunction(\text{Code}_{\ArtifactVersion},
+      \text{Data}_{\ArtifactVersion}, \text{Config}_{\ArtifactVersion},
+      \text{Environment}_{\ArtifactVersion}; \ExecutionNondeterminism)
+    - \RequiredUsersPerVariant= \frac{2(\ConfidenceCriticalQuantile+ \PowerCriticalQuantile)^2
+      \OutcomeStandardDeviation^2}{\MinimumDetectableEffect^2}
+    - \text{Cost rate} \approx \TelemetrySeriesCount
+      \TelemetrySamplingFrequency\left(\IngestionPricePerSample+ \TelemetrySampleSize
+      \TelemetryRetentionDuration \StorageCapacityPrice\right)
+    - \text{Monitoring Cost} = \MonitoringIngestionCost+ \MonitoringStorageCost+ \MonitoringComputeCost+
+      \MonitoringAlertCost
+    - \text{Monitoring Benefit/Cost} = \frac{\text{Incidents Prevented} \times \text{Avg Incident
+      Cost}}{\text{Annual Monitoring Cost}}
+    - \AccuracyAfterDeployment(\DeploymentAge) \approx \InitialAccuracy - \FittedSensitivity \cdot
+      \StatisticalDivergence
+    - '\text{Retrain if: } \FiniteChange\text{Accuracy} \times \text{Value per Point} > \text{Training
+      Cost} + \text{Deployment Risk}'
+    - \AccuracyAfterDeployment(\DeploymentAge) = \InitialAccuracy \cdot e^{-\AccuracyDecayRate
+      \DeploymentAge}
+    - \begin{gathered} \text{Staleness Cost}(\RetrainingInterval) = \int_0^{\RetrainingInterval}
+      \DailyQueryVolume\cdot \AccuracyPayoffPerQuery\cdot (\InitialAccuracy -
+      \AccuracyAfterDeployment(\DeploymentAge)) \, d\DeploymentAge= \\ \DailyQueryVolume\cdot
+      \AccuracyPayoffPerQuery\cdot \InitialAccuracy \cdot \left(\RetrainingInterval-
+      \frac{1-e^{-\AccuracyDecayRate \RetrainingInterval}}{\AccuracyDecayRate}\right)
+      \end{gathered}
+    - \text{Retraining Cost} = \RetrainingComputeCost+ \RetrainingValidationCost+
+      \RetrainingDeploymentCost+ \RetrainingRiskCost
+    - \RetrainingInterval^* = \operatorname{arg\,min}_{\RetrainingInterval}\frac{\text{Staleness
+      Cost}(\RetrainingInterval) + \text{Retraining Cost}}{\RetrainingInterval}
+    - \RetrainingInterval^* \approx \sqrt{\frac{2 \cdot \RetrainingRunCost}{\DailyQueryVolume\cdot
+      \AccuracyPayoffPerQuery\cdot \InitialAccuracy \cdot \AccuracyDecayRate}}
+    - \text{ML Test Score} = \min(\text{Score}_{\text{data}}, \text{Score}_{\text{model}},
+      \text{Score}_{\text{infra}}, \text{Score}_{\text{mon}})
+    - \text{Annual Benefit/Cost} = \frac{\text{Incidents Avoided} \times \text{Avg Incident Cost} +
+      \text{Time Savings} \times \text{Hourly Cost}}{\text{Annual MLOps Investment}}
+    - The optimal interval approximation assumes locally exponential decay, constant traffic and value
+      per query, and a fixed retraining cost.
   methodologies:
     - Version all behavior-affecting artifacts
     - Centralize feature definitions with point-in-time correctness
@@ -217,14 +244,11 @@ concept_map:
       evidence:
       - chapter: 14_ml_ops
         concept: Operations loop
-        quote: Every production model runs detect, diagnose, decide, release, and recover, each step a control
-          with a concrete machine cost, across three interfaces (data-model consistency, model-infrastructure
-          parity, production feedback) where debt accumulates when a boundary erodes.
+        quote: a cycle of five steps that runs for as long as the model serves traffic
       - chapter: 14_ml_ops
         concept: Layered monitoring and detection delay
-        quote: Silent failure is made visible only by layered monitoring (infrastructure telemetry, input checks,
-          label-free drift statistics, outcome metrics joined to matured labels), and confirmation speed is bounded
-          by labeled-outcome arrival, so drift signals must route to an owner with a deadline.
+        quote: The inputs arrive first, so the team can look for data drift before it knows whether
+          accuracy has fallen
     - source: Safe release and tested rollback
       predicate: requires memory budgeted by
       target:
@@ -237,14 +261,10 @@ concept_map:
       evidence:
       - chapter: 14_ml_ops
         concept: Safe release and tested rollback
-        quote: 'A validated checkpoint is not yet a safe release: exposure is staged (shadow, canary, blue-green),
-          every node is verified to run the intended version, and rollback is tiered, tested, and state-aware,
-          because cached state survives a weights-only revert.'
+        quote: A stateful rollback must restore the matching weights and feature definitions
       - chapter: 14_ml_ops
         concept: Release safety costs resident memory
-        quote: In the ranking service, each separately resident version needs full embedding tables regardless
-          of traffic share, so the team must schedule rollouts and retraining together to keep the rollback
-          copy in memory.
+        quote: the main cost of a staged release is the memory for a second model
     - source: Layered monitoring and detection delay
       predicate: returns evidence to
       target:
@@ -256,15 +276,11 @@ concept_map:
       evidence:
       - chapter: 14_ml_ops
         concept: Layered monitoring and detection delay
-        quote: Silent failure is made visible only by layered monitoring (infrastructure telemetry, input checks,
-          label-free drift statistics, outcome metrics joined to matured labels), and confirmation speed is bounded
-          by labeled-outcome arrival, so drift signals must route to an owner with a deadline.
+        quote: The inputs arrive first, so the team can look for data drift before it knows whether
+          accuracy has fallen
       - chapter: 03_ml_lifecycle
         concept: The lifecycle is a loop
-        quote: An ML system moves through problem definition, data, training, evaluation, deployment, and monitoring,
-          each handing the next a concrete artifact, and because learned behavior changes when the world changes,
-          monitoring evidence must flow back to earlier stages, so deployment starts an operational phase rather
-          than ending the project.
+        quote: evidence from later stages can feed back to earlier stages
     - source: Operations loop
       predicate: includes staged release through
       target:
@@ -276,14 +292,10 @@ concept_map:
       evidence:
       - chapter: 14_ml_ops
         concept: Operations loop
-        quote: Every production model runs detect, diagnose, decide, release, and recover, each step a control
-          with a concrete machine cost, across three interfaces (data-model consistency, model-infrastructure
-          parity, production feedback) where debt accumulates when a boundary erodes.
+        quote: a cycle of five steps that runs for as long as the model serves traffic
       - chapter: 14_ml_ops
         concept: Safe release and tested rollback
-        quote: 'A validated checkpoint is not yet a safe release: exposure is staged (shadow, canary, blue-green),
-          every node is verified to run the intended version, and rollback is tiered, tested, and state-aware,
-          because cached state survives a weights-only revert.'
+        quote: A stateful rollback must restore the matching weights and feature definitions
 
   learner_graph:
     schema_version: 1
@@ -334,7 +346,10 @@ concept_map:
       status: draft
       evidence:
         section: sec-ml-operations-operations-loop
-        quote: divergence alone does not prove that accuracy will fall.
+        quote: The inputs arrive first, so the team can look for data drift before it knows whether
+          accuracy has fallen. The divergence between the serving and training
+          distributions measures how far the inputs have shifted. A change can prompt an
+          investigation, but divergence alone does not prove that accuracy will fall.
     - id: vol1.field.relation-38
       source: vol1.operations.monitor
       predicate: can trigger

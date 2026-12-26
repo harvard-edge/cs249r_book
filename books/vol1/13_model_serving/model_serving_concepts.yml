@@ -21,23 +21,25 @@ concept_map:
     - Inference server architecture and serialization
     - Request pipelining and accelerator duty cycle
   claims:
-    Serving inverts training: Once a model answers live requests the objective flips from long-run throughput to
-      per-request latency at an SLO percentile, batch-one execution exposes weight traffic and launch overhead,
-      and the machine target shifts from maximum utilization to headroom.
-    Latency budget: 'End-to-end latency is a zero-sum budget spent serially on ingress, deserialization, preprocessing,
-      queueing, transfer, inference, postprocessing, and egress, so faster inference yields limited
-      end-to-end gains when host stages dominate.'
-    Queueing sets headroom: Little's law gives mean concurrency in steady state, the M/M/1 model illustrates why tail latency
-      requires spare capacity, and admission control or graceful degradation can protect admitted requests
-      on an overloaded node.
-    Batching trades latency for throughput: Batching shares fixed costs to raise throughput, with a size or timeout trigger bounding formation
-      delay for early arrivals and latency, memory, or engine limits setting the largest useful batch.
+    Serving inverts training: In online serving, each request has its own deadline, so the team needs
+      enough spare capacity to meet the service objective during bursts.
+    Latency budget: When the stages run in sequence, the full budget must cover network ingress and
+      termination, payload deserialization, preprocessing, queueing, transfer to the
+      accelerator, inference, postprocessing, and egress of the response back to the
+      client.
+    Queueing sets headroom: With irregular arrivals, waiting times grow nonlinearly as utilization
+      approaches 100 percent, so leaving capacity free for bursts can help
+      more requests meet their deadlines.
+    Batching trades latency for throughput: Batching shares work across requests, but a timeout limits
+      only the wait for more arrivals, and a batch may still
+      wait for a worker.
     LLM serving phases: Time to first token includes queueing, prefill, and delivery, and time per output token reflects
       decode, where batching shares weight reads across requests, continuous batching reuses freed slots,
       and chunked prefill limits stalls.
-    KV cache budget bounds concurrency: After weights, remaining device memory divided by per-conversation cache
-      bytes sets how many conversations one accelerator holds, so context length and batch trade against each other,
-      and paged allocation, prefix caching, and offloading change that budget.
+    KV cache budget bounds concurrency: Subtract weights and other resident state, including workspace,
+      from device memory and divide the remaining budget by cache
+      bytes per conversation to bound concurrency for separate
+      histories.
     Static vs dynamic inference: Static (offline, batch) inference precomputes predictions into a store and runs
       throughput-first, while dynamic (online, real-time) inference evaluates inputs on demand inside the request
       path under the latency budget its SLO sets.
@@ -49,9 +51,8 @@ concept_map:
       large-batch throughput potential and requires scheme-specific preparation.'
     Host-path optimization: 'Timeline profiling locates stalls at the graph-to-kernel, host-to-accelerator, and CPU execution
       boundaries of a warmed node, while the storage boundary governs replica startup.'
-    Serving economics: Cost per inference is allocated hourly cost over completed inferences that meet the SLO,
-      so the cheapest hardware at saturation wins only above a breakeven sustained load and capacity is sized from
-      SLO-qualified throughput.
+    Serving economics: Cost per inference divides the allocated cost over a period by the replies that
+      meet both the deadline and the quality requirement during that period.
     Speculative decoding: A small draft model proposes several tokens that the target model verifies in one pass,
       yielding more than one token per target weight stream at batch one when the acceptance rate is high.
     Serving architecture spectrum: Serving placement spans networked microservices, application-embedded runtimes
@@ -147,20 +148,33 @@ concept_map:
     - Safetensors and mmap
     - JSON and Protobuf
   formulas:
-    - 'System efficiency: sum(T_active) / (wall clock time * resource count)'
-    - 'Little''s Law: N_req = lambda * T_lat'
-    - 'Count-triggered batch latency: W_total ~= (B - 1) / (2 * lambda) + T_inf(B)'
-    - 'M/M/1 time in system: W = 1 / (mu - lambda) = service time / (1 - rho)'
-    - 'p99 latency: W_p99 ~= 4.6 * service time / (1 - rho)'
-    - 'Poisson expected batch size: E[batch size] = lambda * T'
-    - 'Speculative decoding: E[tokens per target pass] = (1 - alpha^(k+1)) / (1 - alpha)'
-    - 'KV cache per token: 2 * layers * KV heads * head dim * bytes per element'
-    - 'Token generation time: T_token ~= model size bytes / memory bandwidth bytes per second'
-    - \text{System Efficiency} = \frac{\sum T_{\text{active}}}{\text{Wall Clock Time} \times \text{Resource Count}}
-    - N_{\text{req}} = \lambda \cdot T_{\text{lat}}
-    - W_{\text{total}} \approx \underbrace{ \frac{B-1}{2\lambda} }_{\text{Formation Delay}} + \underbrace{ T_{\text{inf}}(B)
-      }_{\text{Inference Time}}
-    - W = \frac{1}{\mu - \lambda} = \frac{\text{service time}}{1 - \rho}
+    - \text{System Efficiency} = \frac{\sum \KernelActiveTime}{\text{Wall Clock Time} \times
+      \text{Resource Count}}
+    - \RequestConcurrency = \ArrivalRate \cdot \RequestTimeInSystem
+    - \RequestTimeInSystem = \frac{1}{\ServiceRate- \ArrivalRate} = \frac{\text{service time}}{1 -
+      \ServingUtilization}
+    - For a stable M/M/1 queue, the p99 time in system is the mean time in system times the natural
+      logarithm of one hundred.
+    - \mathbb{E}[\text{batch size}] = \ArrivalRate \BatchingWindow for fixed calendar windows under
+      stationary Poisson arrivals.
+    - \BatchedRequestLatency\approx \underbrace{ \frac{\BatchSize-1}{2\ArrivalRate} }_{\text{Formation
+      delay}} + \underbrace{ \BatchServiceTime(\BatchSize) }_{\text{Inference time}} for
+      count-triggered batches under stationary Poisson arrivals without worker backlog.
+    - \mathbb{E}[\RequestSeenBatchSize] = 1 + \ArrivalRate \BatchingWindow for a request in such a
+      window.
+    - \BatchedRequestLatency= \BatchingQueueWait+ \BatchServiceTime(\BatchSize)
+    - \mathbb{E}[\BatchingQueueWait] = \frac{\BatchingWindow}{2}
+    - \DecodeTokenTimeFloor\approx \frac{\DataVolume}{\AcceleratorMemoryBandwidth} for a fresh read of
+      streamed weights at batch one, counting weight traffic alone.
+    - The weight-only decode floor assumes a fresh weight read at batch one, excluding KV traffic and
+      other costs.
+    - 'KV cache bytes per token per sequence: two vectors per layer per key-value head, each with the
+      head dimension times the bytes per element.'
+    - 'Cache-limited concurrency for equal, separate histories: round down the available cache budget
+      after workspace reservation divided by cache bytes per conversation.'
+    - \mathbb{E}[\text{tokens per target pass}] =
+      \frac{1-\DraftAcceptanceRate^{\DraftTokenCount+1}}{1-\DraftAcceptanceRate} for independent
+      acceptances at a constant rate below one.
   methodologies:
     - Latency budget decomposition
     - Percentile latency monitoring
@@ -340,7 +354,10 @@ concept_map:
       status: draft
       evidence:
         section: sec-model-serving-request-lifecycle-d9c6
-        quote: "the inference server measures its share of the end-to-end latency from the arrival of the first byte at its network stack to the departure of the classification payload."
+        quote: When the stages run in sequence, the full budget must cover network ingress and
+          termination, payload deserialization, preprocessing, queueing, transfer to the
+          accelerator, inference, postprocessing, and egress of the response back to the
+          client. \index{Amdahl's law!preprocessing bottleneck}
     - id: vol1.serving.relation-1
       source: vol1.serving.latency
       target: vol1.serving.formation
@@ -349,8 +366,11 @@ concept_map:
       conditions: Requests wait for a batch to form; synchronous arrivals may eliminate that wait.
       status: draft
       evidence:
-        section: sec-model-serving-request-lifecycle-d9c6
-        quote: "the inference server measures its share of the end-to-end latency from the arrival of the first byte at its network stack to the departure of the classification payload."
+        section: sec-model-serving-anatomy-inference-server-f12e
+        quote: The scheduler limits the wait for more requests with a **batching
+          window**\index{Batching!window, latency-throughput trade-off} (or timeout
+          threshold). Setting the batching window to zero removes deliberate batch
+          formation delay, but requests can still wait for an available worker.
     - id: vol1.serving.relation-2
       source: vol1.serving.latency
       target: vol1.serving.execution
@@ -360,7 +380,8 @@ concept_map:
       status: draft
       evidence:
         section: sec-model-serving-request-lifecycle-d9c6
-        quote: "the inference server measures its share of the end-to-end latency from the arrival of the first byte at its network stack to the departure of the classification payload."
+        quote: The forward pass takes less than half the time of this isolated request
+          (@fig-model-serving-request-timeline).
     - id: vol1.serving.relation-3
       source: vol1.serving.latency
       target: vol1.serving.host
@@ -370,7 +391,9 @@ concept_map:
       status: draft
       evidence:
         section: sec-model-serving-request-lifecycle-d9c6
-        quote: "the inference server measures its share of the end-to-end latency from the arrival of the first byte at its network stack to the departure of the classification payload."
+        quote: The forward pass takes less than half the time of this isolated request
+          (@fig-model-serving-request-timeline). Before it can begin, a host CPU core
+          decompresses the JPEG, resizes the image, and normalizes pixel values.
     - id: vol1.serving.relation-4
       source: vol1.serving.queue
       target: vol1.serving.utilization
@@ -381,7 +404,9 @@ concept_map:
       status: draft
       evidence:
         section: sec-model-serving-utilizationlatency-relationship-a2f0
-        quote: latency grows nonlinearly
+        quote: As that fraction shrinks, latency grows nonlinearly\index{Queuing theory!utilization
+          divergence} and even a small increase in traffic near saturation can sharply
+          increase the wait.
     - id: vol1.serving.relation-5
       source: vol1.serving.utilization
       target: vol1.serving.arrivals
@@ -391,8 +416,10 @@ concept_map:
       status: draft
       evidence:
         section: sec-model-serving-utilizationlatency-relationship-a2f0
-        quote: Little's law describes average system inventory under steady-state conditions, but it does
-          not reveal how latency behaves as traffic approaches system capacity.
+        quote: where $\ArrivalRate$ is the arrival rate, $\ServiceRate$ is the service rate (requests per
+          second the server can handle), and $\ServingUtilization =
+          \ArrivalRate/\ServiceRate$ is the utilization\index{Utilization!latency
+          relationship} (the fraction of time the server is busy).
     - id: vol1.serving.relation-6
       source: vol1.serving.utilization
       target: vol1.serving.capacity
@@ -402,8 +429,10 @@ concept_map:
       status: draft
       evidence:
         section: sec-model-serving-utilizationlatency-relationship-a2f0
-        quote: Little's law describes average system inventory under steady-state conditions, but it does
-          not reveal how latency behaves as traffic approaches system capacity.
+        quote: where $\ArrivalRate$ is the arrival rate, $\ServiceRate$ is the service rate (requests per
+          second the server can handle), and $\ServingUtilization =
+          \ArrivalRate/\ServiceRate$ is the utilization\index{Utilization!latency
+          relationship} (the fraction of time the server is busy).
     - id: vol1.serving.relation-7
       source: vol1.serving.batching
       target: vol1.serving.capacity
@@ -426,8 +455,9 @@ concept_map:
       conditions: Requests wait for a size or timeout trigger; synchronized inputs may arrive together.
       status: draft
       evidence:
-        section: sec-model-serving-throughput-maximization-strategy-27f5
-        quote: "The batching sweep (@tbl-model-serving-batching-throughput-tradeoff) uses their full precision."
+        section: sec-model-serving-batching-helps-f1dc
+        quote: An early arrival can spend nearly the full window waiting, so a percentile deadline
+          requires a separate calculation.
     - id: vol1.serving.relation-9
       source: vol1.serving.batching
       target: vol1.hardware.intensity
@@ -436,8 +466,11 @@ concept_map:
       conditions: Requests reuse a common weight stream; other operand traffic may remain per request.
       status: draft
       evidence:
-        section: sec-model-serving-throughput-maximization-strategy-27f5
-        quote: "The batching sweep (@tbl-model-serving-batching-throughput-tradeoff) uses their full precision."
+        section: sec-model-serving-batching-helps-f1dc
+        quote: For weight loading\index{Weight loading!memory efficiency}, streaming parameters from GPU
+          memory (VRAM) once for batch size 32 reuses those weights across thirty-two
+          images instead of one, raising weight-only arithmetic intensity by 32$\times$
+          (with activation traffic, caches, and workspace setting full executed intensity).
     - id: vol1.serving.relation-16
       source: vol1.serving.batching
       target: vol1.serving.bytes
@@ -448,8 +481,9 @@ concept_map:
         same way.
       status: draft
       evidence:
-        section: sec-model-serving-throughput-maximization-strategy-27f5
-        quote: "The batching sweep (@tbl-model-serving-batching-throughput-tradeoff) uses their full precision."
+        section: sec-model-serving-batching-helps-f1dc
+        quote: streaming parameters from GPU memory (VRAM) once for batch size 32 reuses those weights
+          across thirty-two images instead of one
     - id: vol1.serving.llm-relation-0
       source: vol1.serving.concurrency
       target: vol1.serving.kv
@@ -460,8 +494,8 @@ concept_map:
       status: draft
       evidence:
         section: sec-model-serving-kv-budget-e81c
-        quote: Once contexts grow, the cache rather than the weights sets how many conversations one accelerator
-          can hold, and Llama 3 8B makes the budget concrete.
+        quote: To find how many conversations fit, subtract the runtime's workspace reserve from the cache
+          budget, divide by the cache size per conversation, and round down again.
     - id: vol1.serving.llm-relation-1
       source: vol1.serving.concurrency
       target: vol1.serving.pool
@@ -472,8 +506,8 @@ concept_map:
       status: draft
       evidence:
         section: sec-model-serving-kv-budget-e81c
-        quote: Once contexts grow, the cache rather than the weights sets how many conversations one accelerator
-          can hold, and Llama 3 8B makes the budget concrete.
+        quote: To find how many conversations fit, subtract the runtime's workspace reserve from the cache
+          budget, divide by the cache size per conversation, and round down again.
     - id: vol1.serving.llm-relation-2
       source: vol1.serving.kv
       target: vol1.serving.context
@@ -485,9 +519,12 @@ concept_map:
       status: draft
       evidence:
         section: sec-model-serving-memory-kv-cache-d1ea
-        quote: Even after PagedAttention eliminates fragmentation waste, thirty-two long-context conversations
-          can exhaust an 80 GB GPU's memory when the quantized model weights themselves occupy less than
-          half the device.
+        quote: The KV cache\index{KV cache!LLM memory}\index{KV cache!sequence length scaling}, the
+          per-sequence store of attention keys and values defined in
+          @sec-network-architectures-inference-memory-bandwidth-wall-98d1, grows linearly
+          with sequence length. Prefill creates cache entries for every prompt token, and
+          each decoded token appends another entry, so a request's footprint is set by its
+          prompt length plus the tokens it has generated so far.
     - id: vol1.serving.llm-relation-3
       source: vol1.serving.weights
       target: vol1.serving.pool
@@ -498,8 +535,8 @@ concept_map:
       status: draft
       evidence:
         section: sec-model-serving-kv-budget-e81c
-        quote: Once contexts grow, the cache rather than the weights sets how many conversations one accelerator
-          can hold, and Llama 3 8B makes the budget concrete.
+        quote: The weights are a fixed cost; every additional conversation, and every additional thousand
+          tokens of context, draws on the same remainder.
     - id: vol1.serving.llm-relation-4
       source: vol1.compression.precision
       target: vol1.serving.weights
@@ -511,8 +548,8 @@ concept_map:
       status: draft
       evidence:
         section: sec-model-serving-kv-budget-e81c
-        quote: Once contexts grow, the cache rather than the weights sets how many conversations one accelerator
-          can hold, and Llama 3 8B makes the budget concrete.
+        quote: The 70-billion-parameter-class model fits one H100 only because its weights were cut below
+          16 bits
     - id: vol1.serving.llm-relation-5
       source: vol1.serving.prefill
       target: vol1.serving.kv
@@ -523,9 +560,9 @@ concept_map:
       status: draft
       evidence:
         section: sec-model-serving-memory-kv-cache-d1ea
-        quote: Even after PagedAttention eliminates fragmentation waste, thirty-two long-context conversations
-          can exhaust an 80 GB GPU's memory when the quantized model weights themselves occupy less than
-          half the device.
+        quote: Prefill creates cache entries for every prompt token, and each decoded token appends
+          another entry, so a request's footprint is set by its prompt length plus the
+          tokens it has generated so far.
     - id: vol1.serving.llm-relation-6
       source: vol1.serving.decode
       target: vol1.serving.kv
@@ -536,9 +573,9 @@ concept_map:
       status: draft
       evidence:
         section: sec-model-serving-memory-kv-cache-d1ea
-        quote: Even after PagedAttention eliminates fragmentation waste, thirty-two long-context conversations
-          can exhaust an 80 GB GPU's memory when the quantized model weights themselves occupy less than
-          half the device.
+        quote: Each conversation needs space for its own keys and values. Each token stores a key vector
+          and a value vector in every layer for every key-value head. A query head uses
+          those vectors to attend to earlier tokens.
     - id: vol1.serving.llm-relation-7
       source: vol1.serving.prefill
       target: vol1.serving.ttft
@@ -709,14 +746,12 @@ concept_map:
       evidence:
       - chapter: 13_model_serving
         concept: Serving inverts training
-        quote: Once a model answers live requests the objective flips from long-run throughput to per-request
-          latency at an SLO percentile, batch-one execution exposes weight traffic and launch overhead, and the
-          machine target shifts from maximum utilization to headroom.
+        quote: In online serving, each request has its own deadline
       - chapter: 13_model_serving
         concept: Latency budget
-        quote: 'End-to-end latency is a zero-sum budget spent serially on ingress, deserialization,
-          preprocessing, queueing, transfer, inference, postprocessing, and egress, so faster inference
-          yields limited end-to-end gains when host stages dominate.'
+        quote: the full budget must cover network ingress and termination, payload deserialization,
+          preprocessing, queueing, transfer to the accelerator, inference, postprocessing,
+          and egress of the response back to the client
     - source: Latency budget
       predicate: can include runtime cost from
       target:
@@ -728,14 +763,12 @@ concept_map:
       evidence:
       - chapter: 13_model_serving
         concept: Latency budget
-        quote: 'End-to-end latency is a zero-sum budget spent serially on ingress, deserialization,
-          preprocessing, queueing, transfer, inference, postprocessing, and egress, so faster inference
-          yields limited end-to-end gains when host stages dominate.'
+        quote: the full budget must cover network ingress and termination, payload deserialization,
+          preprocessing, queueing, transfer to the accelerator, inference, postprocessing,
+          and egress of the response back to the client
       - chapter: 07_frameworks
         concept: Dispatch overhead law
-        quote: Each eagerly dispatched operation pays a fixed host cost of microseconds, so a workload of many
-          small kernels is overhead-bound when total dispatch time exceeds device time, while large GEMM-dominated
-          layers are device-bound; compilation, fusion, larger batches, and graph replay are the levers.
+        quote: each separate Python call also incurs dispatch latency
 
     resources:
       KV cache budget bounds concurrency:

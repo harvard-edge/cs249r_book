@@ -26,17 +26,17 @@ concept_map:
     Irregular memory access: Irregular access degrades throughput through three distinct mechanisms, low useful
       bytes per transaction, dependent address chains that limit requests in flight, and load imbalance across
       units, each with a different remedy, so cache hit rate alone cannot diagnose it.
-    Accelerator anatomy: ML accelerators devote silicon to specialized arithmetic and local storage, so their advantage depends
-      on how well the workload matches the available units, supported precisions, memory paths, and parallelism.
-    Matching primitives to execution units: Learned layers reduce to element-wise vector work, matrix multiply,
-      and special functions, and each maps to the unit whose reuse matches it, so routing a primitive to the wrong
-      unit collapses throughput to a fraction of peak.
-    Operand-supply hierarchy: Delivered throughput is set by where operands live, with registers and SRAM supplying
-      the array at its rate while HBM, host memory over PCIe, and flash fall off a bandwidth taper, so the diagnostic
-      is traffic across each boundary, not capacity alone.
-    Energy ladder: A DRAM access costs on the order of a hundred times an arithmetic operation or an on-chip SRAM
-      read, so data movement, not arithmetic, is the primary energy target, and locality structures such as systolic
-      arrays earn their area by avoiding the costliest event on the ladder.
+    Accelerator anatomy: An accelerator devotes silicon to dense arithmetic arrays, dedicated register
+      files, and high-bandwidth memory paths that must match the workload's
+      operations and reuse.
+    Matching primitives to execution units: Matrix units exploit the operands shared across weighted sums,
+      vector units process independent elements and
+      reductions, and special function units approximate
+      functions such as exponentials.
+    Operand-supply hierarchy: Registers and SRAM supply operands at the rate the array needs while reusing
+      values that would otherwise cross HBM repeatedly.
+    Energy ladder: Each avoided off-chip read saves energy and can save time if the arithmetic unit would
+      otherwise have to wait, so the energy cost of a fetch favors local reuse.
     Amdahl's law: Acceleration speeds only the fraction p of baseline time on the accelerated path, so speedup is
       1/((1-p) + p/A) and never exceeds 1/(1-p), and the unaccelerated fraction is defined by the intervention (data
       loading, host overhead, unsupported operators, launches).
@@ -51,14 +51,17 @@ concept_map:
     Compilers and runtimes: ML compilers apply graph rewrites, kernel selection, memory planning by liveness, and
       scheduling over a mapping space too large for hand tuning, and runtimes dispatch precompiled tactics within
       declared shape ranges.
-    Heterogeneous SoCs and CMOS power: Phone and embedded chips put CPU, GPU, DSP, and NPU on one shared memory
-      system under a few-watt envelope managed by DVFS, where dynamic power scales roughly as frequency cubed, which
-      is why accelerators favor wide arrays at moderate clocks.
-    Choosing an accelerator: Divide average power and cost per unit time by completed requests per second over the same interval
-      to obtain joules and cost per request. The workload determines the limiting resource and the sustained
-      rate.
-    Multi-chip scaling within a node: Past one accelerator each added boundary lowers bandwidth and raises latency,
-      so partitioning pays only when saved compute exceeds exposed communication (awareness in Vol I).
+    Heterogeneous SoCs and CMOS power: A system on a chip shares a power budget across its engines, and
+      dynamic power grows roughly as the cube of clock frequency
+      only when voltage rises in proportion to frequency and
+      activity and capacitance stay fixed.
+    Choosing an accelerator: Among machines meeting every requirement, compare cost or energy per
+      completed request at the sustained rate, or per training run through
+      the evaluation that confirms the target quality.
+    Multi-chip scaling within a node: For a split layer, faster arithmetic or parallel weight reads must
+      save more time than the exposed communication and
+      synchronization costs, including the work to combine partial
+      results.
     Reduced-precision and sparse datapaths: Narrower operands reduce traffic and multiplier area, wider accumulators help preserve accuracy,
       and supported sparse matrix units use position metadata to skip products with pruned weights.
     Fusion limits on accelerators: Fusion on an accelerator is limited by register pressure, occupancy, and reductions,
@@ -154,23 +157,28 @@ concept_map:
     - Dynamic Voltage and Frequency Scaling (DVFS)
     - Hardware Abstraction Layer
   formulas:
-    - Amdahl's Law for acceleration
-    - Iron Law hardware execution terms
-    - Roofline Bound
-    - Arithmetic Intensity
-    - Ridge Point / Hardware Balance
-    - Batch-size arithmetic intensity
-    - Bandwidth-bound throughput
-    - Model memory requirement
-    - Token latency from model size and bandwidth
-    - Compute latency from ops, peak FLOPS, and utilization
-    - \text{Speedup} = \frac{1}{(1 - p) + \frac{p}{S}}
-    - B_{\text{hw}} = \frac{R_{\text{peak}}}{\text{BW}}
-    - T_{\text{mem}} = \frac{D_{\text{vol}}}{\text{BW}}
-    - T_{\text{compute}} = \frac{\text{FLOPs}}{R_{\text{peak}}}
-    - M_{\text{req}} = \text{Weights} + \text{KV Cache} + \text{Activation Buffer}
-    - T_{\text{token}} = \frac{\text{Model Size}}{\text{Memory Bandwidth}}
-    - T_{\text{process}} = \frac{\text{Ops}}{\text{Peak FLOPS} \times \text{Utilization}}
+    - \ArithmeticIntensity = \Operations/\DataVolume
+    - \AttainableComputeRate = \min(\PeakRate, \Bandwidth \times \ArithmeticIntensity)
+    - \ArithmeticIntensity =
+      \frac{2\BatchSize\LayerInputWidth\LayerOutputWidth}{2\BatchSize\LayerInputWidth +
+      2\LayerInputWidth\LayerOutputWidth + 2\BatchSize\LayerOutputWidth} \approx
+      \frac{2\BatchSize\LayerInputWidth\LayerOutputWidth}{2\LayerInputWidth\LayerOutputWidth} =
+      \BatchSize\quad (\text{when } 2\LayerInputWidth\LayerOutputWidth \gg
+      2\BatchSize(\LayerInputWidth+\LayerOutputWidth))
+    - \text{Speedup} = \frac{1}{(1 - \ParallelFraction) + \frac{\ParallelFraction}{\AcceleratorGain}}
+    - (2\text{ bytes})\GemmTileRowDimension \GemmTileInnerDimension+ (2\text{
+      bytes})\GemmTileInnerDimension \GemmTileColumnDimension+ (4\text{
+      bytes})\GemmTileRowDimension \GemmTileColumnDimension\le \text{available local bytes}.
+    - \RooflineRidgePoint = \frac{\PeakRate}{\Bandwidth}
+    - \DecodeTokenTimeFloor = \DataVolume/\Bandwidth when each token needs a fresh read of the streamed
+      weights, counting weight traffic alone.
+    - \Operations/(\PeakRate \cdot \EfficiencyHw) for the arithmetic term at the sustained rate.
+    - \TotalChipPower= \DynamicPower+ \LeakagePower= \SwitchingActivityFactor \SwitchedCapacitance
+      \SupplyVoltage^2 \ClockFrequency+ \LeakageCurrent \SupplyVoltage
+    - 'Cost and energy per completed request: divide cost per second and average wall power by the
+      completed request rate over the same interval.'
+    - 'Training cost and energy: multiply the hourly price and average wall power by the run duration in
+      hours and seconds respectively, including evaluation to confirm target quality.'
   methodologies:
     - Roofline analysis
     - Arithmetic intensity classification
@@ -206,7 +214,9 @@ concept_map:
       links:
         - relationship: rel.arithmetic-intensity.roofline
           section: sec-hardware-acceleration-calculating-memory-bandwidth-bounds-7fc0
-          quote: 'every generated token must stream the entire weight matrix from off-chip memory without batch reuse, setting a lower bound on the interval between tokens'
+          quote: In batch-1 autoregressive decoding, even matrix-vector products do little work per
+            weight. If each token requires a fresh read of the entire weight matrix, the
+            transfer time sets a lower bound on the interval between tokens.
           context: 'With little weight reuse, decoding falls below the ridge point and memory bandwidth limits how quickly the accelerator can generate tokens.'
     concepts:
     - id: vol1.hardware.transfer
@@ -262,9 +272,8 @@ concept_map:
       status: draft
       evidence:
         section: sec-hardware-acceleration-roofline-model-3e1a
-        quote: Quoting an accelerator's peak FLOP/s cannot explain why one kernel runs near the hardware
-          ceiling while another stalls below 1 percent of peak on the same chip, because peak compute measures
-          only what execution units can retire when operands are already in registers.
+        quote: Multiplying bytes per second by operations per byte gives operations per second. The lower
+          of this rate and the peak arithmetic rate is the modeled ceiling in @eq-roofline.
     - id: vol1.hardware.relation-11
       source: vol1.serving.execution
       target: vol1.hardware.compute
@@ -275,9 +284,8 @@ concept_map:
       status: draft
       evidence:
         section: sec-hardware-acceleration-roofline-model-3e1a
-        quote: Quoting an accelerator's peak FLOP/s cannot explain why one kernel runs near the hardware
-          ceiling while another stalls below 1 percent of peak on the same chip, because peak compute measures
-          only what execution units can retire when operands are already in registers.
+        quote: Multiplying bytes per second by operations per byte gives operations per second. The lower
+          of this rate and the peak arithmetic rate is the modeled ceiling in @eq-roofline.
     - id: vol1.hardware.relation-12
       source: vol1.hardware.transfer
       target: vol1.serving.bytes
@@ -288,10 +296,10 @@ concept_map:
         weight traffic.
       status: draft
       evidence:
-        section: sec-hardware-acceleration-roofline-model-3e1a
-        quote: Quoting an accelerator's peak FLOP/s cannot explain why one kernel runs near the hardware
-          ceiling while another stalls below 1 percent of peak on the same chip, because peak compute measures
-          only what execution units can retire when operands are already in registers.
+        section: sec-hardware-acceleration-memory-access-patterns-ml-workloads-a960
+        quote: To estimate the transfer time, the byte count and bandwidth must refer to that same link.
+          Consider a kernel that moves data volume $\DataVolume$ (bytes) across a link with
+          available bandwidth $\Bandwidth$ (bytes/s).
     - id: vol1.hardware.relation-13
       source: vol1.hardware.transfer
       target: vol1.hardware.bandwidth
@@ -300,10 +308,10 @@ concept_map:
       conditions: Fixed bytes moved and memory-hierarchy level.
       status: draft
       evidence:
-        section: sec-hardware-acceleration-roofline-model-3e1a
-        quote: Quoting an accelerator's peak FLOP/s cannot explain why one kernel runs near the hardware
-          ceiling while another stalls below 1 percent of peak on the same chip, because peak compute measures
-          only what execution units can retire when operands are already in registers.
+        section: sec-hardware-acceleration-memory-access-patterns-ml-workloads-a960
+        quote: To estimate the transfer time, the byte count and bandwidth must refer to that same link.
+          Consider a kernel that moves data volume $\DataVolume$ (bytes) across a link with
+          available bandwidth $\Bandwidth$ (bytes/s).
     - id: vol1.hardware.relation-15
       source: vol1.hardware.intensity
       target: vol1.hardware.transfer
@@ -314,9 +322,14 @@ concept_map:
       status: draft
       evidence:
         section: sec-hardware-acceleration-roofline-model-3e1a
-        quote: Quoting an accelerator's peak FLOP/s cannot explain why one kernel runs near the hardware
-          ceiling while another stalls below 1 percent of peak on the same chip, because peak compute measures
-          only what execution units can retire when operands are already in registers.
+        quote: Arithmetic intensity $\ArithmeticIntensity = \Operations/\DataVolume$ is the ratio of
+          operations to bytes moved across the memory interface being modeled (definition
+          \ref{dfn-nn-computation-arithmetic-intensity}), and it depends on the
+          implementation as well as the operation. A single-pass FP16 traffic model counts
+          2 bytes per value, with one read of each input and one write of the output. A
+          kernel can approach this traffic count if it keeps each input on chip until its
+          last use. If it reloads a tile from HBM, each extra read adds bytes and lowers
+          the intensity at that interface.
     - id: vol1.field.relation-30
       source: vol1.hardware.tiling
       predicate: increases local
@@ -370,14 +383,10 @@ concept_map:
       evidence:
       - chapter: 11_hw_acceleration
         concept: Accelerator anatomy
-        quote: ML accelerators devote silicon to specialized arithmetic and local storage, so their advantage
-          depends on how well the workload matches the available units, supported precisions, memory paths,
-          and parallelism.
+        quote: dense arithmetic arrays, dedicated register files, and high-bandwidth memory paths
       - chapter: 11_hw_acceleration
         concept: Matching primitives to execution units
-        quote: Learned layers reduce to element-wise vector work, matrix multiply, and special functions, and
-          each maps to the unit whose reuse matches it, so routing a primitive to the wrong unit collapses throughput
-          to a fraction of peak.
+        quote: Matrix units exploit the operands shared across weighted sums
     - source: Operand-supply hierarchy
       predicate: connects data movement to
       target:
@@ -389,14 +398,12 @@ concept_map:
       evidence:
       - chapter: 11_hw_acceleration
         concept: Operand-supply hierarchy
-        quote: Delivered throughput is set by where operands live, with registers and SRAM supplying the array
-          at its rate while HBM, host memory over PCIe, and flash fall off a bandwidth taper, so the diagnostic
-          is traffic across each boundary, not capacity alone.
+        quote: Registers and SRAM supply operands at the rate the array needs while reusing values that
+          would otherwise cross HBM repeatedly.
       - chapter: 11_hw_acceleration
         concept: Energy ladder
-        quote: A DRAM access costs on the order of a hundred times an arithmetic operation or an on-chip SRAM
-          read, so data movement, not arithmetic, is the primary energy target, and locality structures such
-          as systolic arrays earn their area by avoiding the costliest event on the ladder.
+        quote: Each avoided off-chip read saves energy and can save time if the arithmetic unit would
+          otherwise have to wait
     - source: Operand-supply hierarchy
       predicate: can limit achieved
       target:
@@ -408,14 +415,11 @@ concept_map:
       evidence:
       - chapter: 11_hw_acceleration
         concept: Operand-supply hierarchy
-        quote: Delivered throughput is set by where operands live, with registers and SRAM supplying the array
-          at its rate while HBM, host memory over PCIe, and flash fall off a bandwidth taper, so the diagnostic
-          is traffic across each boundary, not capacity alone.
+        quote: Registers and SRAM supply operands at the rate the array needs while reusing values that
+          would otherwise cross HBM repeatedly.
       - chapter: 08_training
         concept: Model FLOPs utilization
-        quote: MFU is useful model FLOPs per step over peak times measured step time and is the honest estimate
-          of utilization, whereas the busy time a device monitor reports is only an upper bound, high for a memory-stalled
-          job and low for a data-starved one.
+        quote: what fraction of peak hardware throughput is doing useful model computation
     - source: Energy ladder
       predicate: contributes to
       target:
@@ -427,14 +431,11 @@ concept_map:
       evidence:
       - chapter: 11_hw_acceleration
         concept: Energy ladder
-        quote: A DRAM access costs on the order of a hundred times an arithmetic operation or an on-chip SRAM
-          read, so data movement, not arithmetic, is the primary energy target, and locality structures such
-          as systolic arrays earn their area by avoiding the costliest event on the ladder.
+        quote: Each avoided off-chip read saves energy and can save time if the arithmetic unit would
+          otherwise have to wait
       - chapter: 02_system_paradigms
         concept: Device energy budgets
-        quote: On untethered devices energy per inference is first-order with two distinct limits, a battery
-          budget fixable by duty cycling or a lighter model and a thermal ceiling on sustained power that throttles
-          regardless of charge, and transmitting raw data can cost more energy than inferring locally.
+        quote: Energy per inference times the inference rate gives the model's average power
 
     resources:
       Roofline and ridge point:
