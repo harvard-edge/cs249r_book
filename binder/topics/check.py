@@ -93,7 +93,7 @@ class Check:
     guide: str = ""
     skip: tuple[str, ...] = ()
     baseline: str = ""
-    rule_file: str = ""
+    rule_file: str | tuple[str, ...] = ""
     suffix: str | tuple[str, ...] = ".qmd"
     binary: bool = False
     needs: str = ""

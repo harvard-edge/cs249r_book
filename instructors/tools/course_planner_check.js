@@ -184,6 +184,26 @@ function check() {
     [asideFields.map((f, i) => (i === 11 ? "2c9" : f)), asideFields.map((f, i) => (i === 11 ? "2c1.2c1" : f)), asideFields.map((f, i) => (i === 12 ? "7=exam" : f)), asideFields.map((f, i) => (i === 12 ? "2.1=a%ZZ" : f))]
       .forEach((bad) => expect(planner.start(d, { code: bad.join("_") }).notice, `a damaged saved plan was opened without a notice: ${bad.slice(11).join("_")}`));
 
+    // In a first week that starts midweek, "the first class" is the first one the week has.
+    const lateStart = planner.start(d, { preset: first, weeks: 30, days: [1, 3, 5], start: "2027-01-13", offClasses: [[1, 1]], offLabels: { "1.1": "exam" } });
+    expect(lateStart.schedule.weeks[0].noLecture.length === 1 && lateStart.schedule.weeks[0].noLecture[0].day === 3 && lateStart.schedule.lectures[0].day === 5, "the first class of a week that starts midweek cannot be set aside");
+    // A class number the week does not have is reported, not dropped in silence.
+    expect(planner.start(d, { preset: first, days: [1, 3], offClasses: [[2, 3]] }).budget.notes.some((note) => note.startsWith("2.3 was not set aside")), "a class the week does not have was dropped without a note");
+    // Weeks set aside past the end of the term are not counted in the term's sentence.
+    expect(/besides the 1 week you set aside/.test(planner.start(d, { preset: first, offWeeks: [2, 30], choice: { [withDeck[withDeck.length - 1].num]: "skip" } }).budget.rest) || planner.start(d, { preset: first, offWeeks: [2, 30], choice: { [withDeck[withDeck.length - 1].num]: "skip" } }).budget.over, "a week set aside past the term is counted in the term");
+    // An open class row names the weekday of its date.
+    const weekday = (iso) => ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][new Date(`${iso}T12:00:00`).getDay()];
+    expect(csvTable(datedPlan).filter((row) => row.date && row.day).every((row) => row.day === weekday(row.date)), "a row of schedule.csv names a weekday that is not its date's");
+    // Reading set before the first class waits for the first week that has one.
+    const noFirstWeek = planner.start(d, { preset: first, weeks: 30, days: [1, 3], offClasses: [[1, 1], [1, 2]], choice: { [d.chapters[0].num]: "read" } });
+    expect(!noFirstWeek.schedule.weeks[0].reading.length, "reading was placed in a week whose classes are all set aside");
+    // A label is saved as typed, whatever it holds, and a link with it reopens.
+    ["a".repeat(39) + " b", "a".repeat(39) + "\u{10400}", "L'été - révision"].forEach((label) => {
+      const labeled = planner.start(d, { preset: first, offWeeks: [3], offLabels: { 3: label.slice(0, 0) + Array.from(label).slice(0, 40).join("").trim() } });
+      expect(!planner.start(d, { code: labeled.code }).notice && planner.start(d, { code: labeled.code }).code === labeled.code, `a plan with the label "${label}" does not reopen`);
+    });
+    ["3=a~3=b", "3=a b", "3=%61"].forEach((labels) => expect(planner.start(d, { code: planner.start(d, { preset: first, offWeeks: [3] }).code.split("_").map((f, i) => (i === 12 ? labels : f)).join("_") }).notice, `a saved plan with labels written "${labels}" was opened without a notice`));
+
     // Each spreadsheet column holds what its heading says.
     const lectureRow = csvTable(base).find((row) => row.kind === "lecture");
     const taught = d.chapters.find((c) => c.lectures.some((lec) => lec.title === lectureRow.title));
@@ -226,7 +246,7 @@ function check() {
     }
 
     // Values the page would not accept are refused, not scheduled.
-    [{ weeks: 0 }, { minutes: 5 }, { days: [6] }, { days: [1, 1] }, { start: "soon" }, { offClasses: [[2, 9]] }, { offLabels: { 3: "exam" } }, { choice: { [withDeck[0].num]: "typo" } }, { choice: { 999: "all" } }, { preset: "no-such-plan" }]
+    [{ weeks: 0 }, { minutes: 5 }, { days: [6] }, { days: [1, 1] }, { start: "soon" }, { offClasses: [[2, 9]] }, { offClasses: [[2, 1], [2, 1]] }, { offWeeks: [9, 9] }, { offLabels: { 3: "exam" } }, { choice: { [withDeck[0].num]: "typo" } }, { choice: { 999: "all" } }, { preset: "no-such-plan" }]
       .forEach((how) => expect(refuses(d, how), `${JSON.stringify(how)} was accepted`));
   });
 

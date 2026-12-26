@@ -8,6 +8,8 @@ from dataclasses import dataclass
 from typing import Any, Iterator, Optional
 
 from binder.cli.core.bib_parser import parse_bib, verify_entry_against_manifest
+from binder.cli.core.callout_blocks import numbered_prefixes
+from binder.cli.core.citations import NON_CITATION_PREFIXES
 from binder.cli.core.project_config import resolve_bib_path
 from binder.topics.check import Finding, Page
 from binder.topics.datasets.columns import rows
@@ -17,7 +19,11 @@ CITING_FIELDS = ("Source", "Locator", "Computation", "Notes")
 CITING_COLUMNS = {"source_key", "bib_key", "bibkey", "citekey", "citation_key"}
 
 _CITATION = re.compile(r"(?<![A-Za-z0-9._+-])@([A-Za-z][A-Za-z0-9_:+.-]*[A-Za-z0-9])")
-_LABEL = re.compile(r"(?:fig|sec|tbl|eq|lst|thm|def|dfn|pri|nbk|exm|exmp|cs|ws|chk|psp|lhs)-", re.I)
+
+
+def _is_xref_label(key: str) -> bool:
+    prefixes = NON_CITATION_PREFIXES + tuple(f"{p}-" for p in numbered_prefixes())
+    return key.lower().startswith(prefixes)
 
 
 @dataclass(frozen=True)
@@ -70,7 +76,7 @@ def _cited_in_header(dataset: Dataset) -> Iterator[tuple[int, str]]:
     """Yield the line and key of each ``@key`` in the lines above the table."""
     for field in CITING_FIELDS:
         for key in _CITATION.findall(dataset.field(field)):
-            if not _LABEL.match(key):
+            if not _is_xref_label(key):
                 yield dataset.line_of(field), key
 
 

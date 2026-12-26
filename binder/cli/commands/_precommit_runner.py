@@ -26,12 +26,20 @@ from pathlib import Path
 from typing import Any, Iterable, Mapping, Optional, Sequence
 
 from binder.cli.commands._validation_targets import is_chapter_qmd, staged_deletions
-from binder.cli.core.project_config import DEFAULT_RULE_FILES
+from binder.cli.core.callout_blocks import BLOCKS_FILE
+from binder.cli.core.project_config import (
+    DEFAULT_RULE_FILES,
+    DEFAULT_VOLUME_NAMES,
+    resolve_volume_names,
+)
 from binder.cli.core.qmd import GENERATED_DIRS, iter_qmd_files
 from binder.topics.check import Check as TopicCheck
 from binder.topics.registry import CHECKS as TOPIC_CHECKS
 
-VOLUME_NAMES: tuple[str, ...] = ("vol1", "vol2", "vol3", "vol4")
+try:
+    VOLUME_NAMES: tuple[str, ...] = tuple(resolve_volume_names())
+except Exception:
+    VOLUME_NAMES = tuple(DEFAULT_VOLUME_NAMES)
 _VOLUME_SET = frozenset(VOLUME_NAMES)
 _RASTER_EXTS = frozenset({".png", ".jpg", ".jpeg", ".gif", ".webp"})
 _DATASET_EXTS = frozenset({".csv", ".tsv", ".parquet", ".feather", ".npy", ".npz", ".pkl", ".xlsx"})
@@ -388,8 +396,10 @@ def _topic_escalation(check: TopicCheck) -> tuple[str, ...]:
     triggers = []
     if check.baseline:
         triggers.append(_BASELINES + "captions_baseline.json")
-    if check.rule_file:
-        triggers.append(check.rule_file if "/" in check.rule_file else _RULES + check.rule_file)
+    rule_files = (check.rule_file,) if isinstance(check.rule_file, str) else check.rule_file
+    for rf in rule_files:
+        if rf:
+            triggers.append(rf if "/" in rf else _RULES + rf)
     return tuple(triggers)
 
 
@@ -407,6 +417,9 @@ SCOPE_SPECS: dict[tuple[str, str], ScopeSpec] = dict(
         _spec("pdf", "verify", Locality.SPECIALIZED_HOOK, "none"),
         _spec("pdf", "numbering", Locality.SPECIALIZED_HOOK, "none"),
         _spec("pdf", "table-spacing", Locality.SPECIALIZED_HOOK, "none"),
+        # Note: opt-in default=False audit checks (e.g. spelling:prose, spelling:tikz)
+        # are excluded from pre-commit; their rule YAML schemas are enforced at
+        # pre-commit by book-check-cli-contract (BINDER-BOUND-007).
 
         # ---- checks from binder/topics ----
         *(
@@ -445,6 +458,8 @@ SCOPE_SPECS: dict[tuple[str, str], ScopeSpec] = dict(
                 "books/datapackage.json",
                 "books/vol2/15_sustainable_ai/data/epoch_sustainability_manifest.json",
                 "binder/topics/datasets/",
+                _RULES + "prose_rules.yaml",
+                BLOCKS_FILE,
                 DELETED_FILE,
             ),
         ),
@@ -453,7 +468,10 @@ SCOPE_SPECS: dict[tuple[str, str], ScopeSpec] = dict(
             "cell-provenance",
             Locality.FILE_LOCAL,
             "raw_book_qmds",
-            escalate_on=("binder/topics/datasets/",),
+            escalate_on=(
+                "binder/topics/datasets/",
+                _RULES + "prose_rules.yaml",
+            ),
         ),
         _spec(
             "figures",
@@ -486,7 +504,16 @@ SCOPE_SPECS: dict[tuple[str, str], ScopeSpec] = dict(
             notes="Reads the changed pages and the bibliography",
         ),
         _spec("bib", "integrity", Locality.SPECIALIZED_HOOK, "none"),  # refs:citations covers edits
-        _spec("sources", "case-studies", Locality.FILE_LOCAL, "chapter_qmds"),
+        _spec(
+            "sources",
+            "case-studies",
+            Locality.FILE_LOCAL,
+            "chapter_qmds",
+            escalate_on=(
+                _RULES + "prose_rules.yaml",
+                BLOCKS_FILE,
+            ),
+        ),
         _spec(
             "structure",
             "pdf-entry-numbering",

@@ -5,8 +5,10 @@ from __future__ import annotations
 import re
 from typing import Iterator
 
+from binder.cli.core.project_config import resolve_volume_names
+
 BIBLIOGRAPHY = "references.bib"  # in books/, shared by all volumes
-BOOK_FOLDERS = {"vol1", "vol2", "vol3", "vol4", "frontmatter", "backmatter"}
+BOOK_FOLDERS = set(resolve_volume_names()) | {"frontmatter", "backmatter"}
 _ENTRY = re.compile(r"^@\w+\s*\{\s*([^,\s]+)\s*,", re.MULTILINE)
 
 # A bibliography citation begins at a token boundary. The negative lookbehind
@@ -51,7 +53,8 @@ def citations(text: str) -> Iterator[tuple[int, str]]:
 
 def in_the_book(path: str) -> bool:
     """Return True for a page of a volume, not one shared with the website."""
-    return bool(BOOK_FOLDERS & set(path.split("/")))
+    folders = set(resolve_volume_names()) | {"frontmatter", "backmatter"}
+    return bool(folders & set(path.split("/")))
 
 
 def bibliography_keys(text: str) -> set[str]:

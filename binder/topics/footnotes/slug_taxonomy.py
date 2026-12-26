@@ -1,7 +1,7 @@
 """A footnote ID is ``fn-`` and three words.
 
 Bad: ``fn-memory-wall``. Good: ``fn-memory-wall-origin``.
-Older IDs are listed in ``footnote_caps_allowlist.txt``.
+Older IDs are listed in ``footnote_allowlist.yaml`` (``legacy_slug_ok``).
 """
 
 from __future__ import annotations
@@ -10,7 +10,10 @@ import re
 from typing import Iterator
 
 from binder.topics.check import Check, Finding, Page
-from binder.topics.footnotes.markdown import ALLOWLIST_FILE, allowed_ids
+from binder.topics.footnotes.markdown import (
+    ALLOWLIST_FILE,
+    allowed_legacy_slug_ids as allowed_ids,
+)
 
 _MARKER = re.compile(r"\[\^(fn-[a-z0-9-]+)\]")
 

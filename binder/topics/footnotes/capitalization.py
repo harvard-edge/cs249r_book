@@ -3,8 +3,8 @@
 Bad: ``[^fn-a]: **memory wall**: ...``. Good: ``[^fn-a]: **Memory Wall**: ...``.
 
 Names that are lowercase on purpose, such as gRPC, go in
-``footnote_caps_allowlist.txt``. A definition that opens with math, code, or a
-digit is not checked.
+``footnote_allowlist.yaml`` (``lowercase_start_ok``). A definition that opens with
+math, code, or a digit is not checked.
 """
 
 from __future__ import annotations
@@ -13,7 +13,10 @@ import re
 from typing import Iterator
 
 from binder.topics.check import Check, Finding, Page
-from binder.topics.footnotes.markdown import ALLOWLIST_FILE, allowed_ids
+from binder.topics.footnotes.markdown import (
+    ALLOWLIST_FILE,
+    allowed_lowercase_start_ids as allowed_ids,
+)
 
 _DEFINITION = re.compile(r"^\[\^([A-Za-z0-9_:.\-]+)\]:\s+(?:\*\*\s*)?(\S)")
 
@@ -22,7 +25,12 @@ def find(page: Page) -> Iterator[Finding]:
     """Report each definition whose first character is a lowercase letter."""
     for number, line in enumerate(page.lines, 1):
         match = _DEFINITION.match(line)
-        if match and match[2].isalpha() and match[2].islower() and match[1] not in allowed_ids():
+        if (
+            match
+            and match[2].isalpha()
+            and match[2].islower()
+            and match[1] not in allowed_ids()
+        ):
             yield Finding(
                 line=number,
                 code="footnote_lowercase_first_letter",

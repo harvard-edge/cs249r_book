@@ -12,8 +12,9 @@ from argparse import Namespace
 from pathlib import Path
 
 from binder.cli.core.discovery import VOLUME_DIRS
+from binder.cli.core.project_config import resolve_volume_names
 
-VOLUME_FLAGS = ("vol1", "vol2", "vol3", "vol4")
+VOLUME_FLAGS = tuple(resolve_volume_names())
 DIRECT_SUFFIXES = {"code": ".qmd", "json": ".json"}
 BATCH_GROUPS = frozenset({"code"})
 

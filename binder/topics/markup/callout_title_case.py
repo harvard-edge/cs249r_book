@@ -43,5 +43,5 @@ CHECK = Check(
     description="Callout title attribute sentence-case compliance",
     find=find,
     note="callout title attribute sentence-case compliance",
-    rule_file="heading_rules.yaml",
+    rule_file=("heading_rules.yaml", "terms.yaml"),
 )

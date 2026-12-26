@@ -13,16 +13,28 @@ import re
 from typing import Iterator, Sequence
 
 from binder.cli.core.citations import BIBLIOGRAPHY, in_the_book
+from binder.cli.core.rule_files import rule_data
 from binder.topics.bib.entries import cited_keys
 from binder.topics.bib.markdown import Story, stories
 from binder.topics.check import Check, Finding, Page
 
-_UNNAMED_AUTHORITY = re.compile(
-    r"\b(?:investigation archives?|incident archive|statutory\s+\w+\s+archive|"
-    r"incident register|accident register|failure analysis report|internal incident log|"
-    r"proprietary incident)",
-    re.IGNORECASE,
+RULES_FILE = "prose_rules.yaml"
+_DEFAULT_UNNAMED = (
+    r"investigation archives?",
+    r"incident archive",
+    r"statutory\s+\w+\s+archive",
+    r"incident register",
+    r"accident register",
+    r"failure analysis report",
+    r"internal incident log",
+    r"proprietary incident",
 )
+
+
+def _unnamed_authority_pattern() -> re.Pattern[str]:
+    raw = rule_data(RULES_FILE).get("unnamed_case_study_authorities")
+    branches = [str(x) for x in raw if str(x)] if isinstance(raw, list) and raw else list(_DEFAULT_UNNAMED)
+    return re.compile(r"\b(?:" + "|".join(branches) + r")", re.IGNORECASE)
 
 
 def find_across(pages: Sequence[Page]) -> Iterator[tuple[Page, Finding]]:
@@ -55,7 +67,7 @@ def _problems(story: Story, known: set[str]) -> Iterator[tuple[str, str]]:
         f"war story {story.title!r} names no source. Cite an investigation report, a "
         "regulatory filing, a peer-reviewed paper, or the organization's own postmortem.",
     )
-    authority = _UNNAMED_AUTHORITY.search(story.body)
+    authority = _unnamed_authority_pattern().search(story.body)
     if authority:
         yield (
             "unverifiable-body",
@@ -71,4 +83,5 @@ CHECK = Check(
     description="Every war story cites a source in the bibliography",
     find_across=find_across,
     note="every war story cites a source in the bibliography",
+    rule_file=RULES_FILE,
 )

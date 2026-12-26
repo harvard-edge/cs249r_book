@@ -6,10 +6,9 @@ Material shared across all four volumes (`books/vol1/`–`books/vol4/`). Paths i
 
 | Path | Purpose |
 | --- | --- |
-| `_includes/` | Reusable Quarto markdown includes (`_ai_use_body.qmd`, `_living_textbook.qmd`, shared `tables/`) |
+| `_includes/` | Reusable Quarto markdown includes (`_ai_use_body.qmd`, `_living_textbook.qmd`) |
 | `assets/` | Shared CSL styles, images, scripts (including SocratiQ bundles), and CSS/SCSS stylesheets |
 | `backmatter/` | Shared backmatter templates (`glossary/`) |
-| `calc/` | Shared visualization helper (`viz.py`) used by chapter code |
 | `filters/` | Shared Quarto Lua filters (`dropcap.lua`, `sidenote.lua`, `inject_concept_maps.lua`, `inject_parts.lua`, `inject_quizzes.lua`, `inject_slides.lua`, `reviewed_figure_assets.lua`, etc.) |
 | `frontmatter/` | Shared frontmatter components (`socratiq/`) |
 | `media/` | Shared media metadata (`audio-overviews.json`) |

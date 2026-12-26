@@ -1,6 +1,8 @@
 """What a BibTeX entry must contain, and how each field is written.
 
 ``hygiene`` reports the errors here and ``style`` reports the warnings and notes.
+Publisher lists, journal expansions, preprints, and field schemas live in
+``books/config/binder/rules/bib_terms.yaml``.
 """
 
 from __future__ import annotations
@@ -10,134 +12,51 @@ import unicodedata
 from dataclasses import dataclass
 from typing import Iterator
 
-from binder.cli.core.bib_parser import FORBIDDEN_FIELDS, JOURNAL_ABBREV_PATTERNS, Entry
+from binder.cli.core.bib_parser import (
+    Entry,
+    forbidden_fields,
+    journal_abbrev_patterns,
+    required_bib_fields,
+)
+from binder.cli.core.rule_files import rule_data
 from binder.topics.bib.entries import field
 
-REQUIRED_FIELDS = {
-    "inproceedings": ("author", "title", "booktitle", "publisher", "year"),
-    "article": ("author", "title", "journal", "year"),
-    "book": ("title", "publisher", "year"),
-    "incollection": ("author", "title", "booktitle", "publisher", "year"),
-    "techreport": ("author", "title", "institution", "year"),
-    "phdthesis": ("author", "title", "school", "year"),
-    "mastersthesis": ("author", "title", "school", "year"),
-    "misc": ("title",),
-}
-
-# A publisher outside this list is a note: it may be right, but someone should look.
-CANONICAL_PUBLISHERS = {
-    "IEEE",
-    "ACM",
-    "ACM/IEEE",
-    "PMLR",
-    "OpenReview.net",
-    "Curran Associates Inc.",
-    "Curran Associates, Inc.",
-    "Curran Associates",
-    "Neural Information Processing Systems Foundation",
-    "Neural Information Processing Systems Foundation, Inc.",
-    "Neural Information Processing Systems Foundation, Inc. (NeurIPS)",
-    "Association for Computational Linguistics",
-    "USENIX Association",
-    "USENIX",
-    "Association for Computing Machinery",
-    "Association for Computing Machinery (ACM)",
-    "mlsys.org",
-    "CIDR",
-    "AAAI Press",
-    "Springer",
-    "Elsevier",
-    "Nature Publishing Group",
-    "AAAS",
-    "arXiv",
-    "Schloss Dagstuhl",
-    "American Association for the Advancement of Science (AAAS)",
-    "MIT Press",
-    "The MIT Press",
-    "Cambridge University Press",
-    "Oxford University Press",
-    "Harvard University Press",
-    "Princeton University Press",
-    "Morgan Kaufmann",
-    "Morgan Kaufmann Publishers",
-    "Morgan & Claypool",
-    "Morgan & Claypool Publishers",
-    "Wiley",
-    "John Wiley & Sons",
-    "Wiley-IEEE Press",
-    "Wiley-Interscience",
-    "O'Reilly Media",
-    "Addison-Wesley",
-    "Addison-Wesley Press",
-    "Manning",
-    "Manning Publications",
-    "Academic Press",
-    "Chapman & Hall",
-    "Chapman & Hall/CRC",
-    "Chapman and Hall/CRC",
-    "CRC Press",
-    "No Starch Press",
-    "Apress",
-    "Basic Books",
-    "Pragmatic Bookshelf",
-    "University of Chicago Press",
-    "Public Library of Science",
-    "PLOS",
-    "PLOS ONE",
-    "Robotics: Science and Systems Foundation",
-    "VLDB Endowment",
-    "SIAM",
-    "Society for Industrial and Applied Mathematics (SIAM)",
-    "Society for Industrial & Applied Mathematics (SIAM)",
-    "Viking Penguin",
-    "Science Research Council",
-    "Dartmouth College",
-    "Microsoft Research",
-    "Carnegie Mellon University",
-    "University of Toronto",
-    "Stanford University",
-    "Google Research",
-    "Uber Engineering Blog",
-    "VentureBeat",
-    "IEEE Computer Society",
-    "ISCA",
-    "Sage Publications",
-    "SAGE Publications",
-    "Routledge",
-    "Frontiers Media S.A.",
-    "American Statistical Association",
-    "Pearson",
-    "Prentice Hall",
-    "Internet Society",
-    "Farrar, Straus and Giroux",
-    "NATO Science Committee",
-    # 2026-10-13: Nissenbaum, Privacy in Context (DOI 10.1515/9780804772891),
-    # cited by Vol IV's responsibility chapter, is a Stanford University Press book.
-    "Stanford University Press",
-    # 2026-09-29: RSS proceedings (DOI prefix 10.15607) are published by the
-    # RSS Foundation per Crossref; Vol IV cites them heavily.
-    "Robotics: Science and Systems Foundation",
-    # 2026-12-24: publishers of record for works cited in the 2027 release.
-    "American Geophysical Union",
-    "BMVA Press",
-    "CSREA Press",
-    "IBM",
-    "Institute for Operations Research and the Management Sciences (INFORMS)",
-    "Institute of Mathematical Statistics",
-    "Mary Ann Liebert",
-    "Omnipress",
-    "Harvard Law School",
-    "Pew Research Center",
-    "Thinking Machines Lab",
-    "Vercel",
-}
-
-_PREPRINT = re.compile(r"arxiv|biorxiv|medrxiv|ssrn", re.IGNORECASE)
 _INITIALS = re.compile(r",\s+[A-Z]\.(?:\s+[A-Z]\.)*(?:\s+and\b|$|\s*,)")
-_CAPITAL_SMALL_WORD = re.compile(
-    r"(?<=[a-z0-9)\]'\"}])\s+(?:The|And|Or|For|Of|In|On|At|To|As|By|From|Into|Over|With|"
-    r"About|An|But|Nor|So|Yet|Vs\.?|Via)\b"
+_DEFAULT_SMALL_WORDS = (
+    "The", "And", "Or", "For", "Of", "In", "On", "At", "To", "As", "By", "From",
+    "Into", "Over", "With", "About", "An", "But", "Nor", "So", "Yet", "Vs", "Vs.", "Via",
 )
+
+
+def _canonical_publishers() -> frozenset[str]:
+    raw = rule_data("bib_terms.yaml").get("canonical_publishers")
+    return frozenset(str(x) for x in raw) if isinstance(raw, list) and raw else frozenset()
+
+
+def __getattr__(name: str):
+    if name == "REQUIRED_FIELDS":
+        return required_bib_fields()
+    if name == "CANONICAL_PUBLISHERS":
+        return set(_canonical_publishers())
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def _preprint_pattern() -> re.Pattern[str]:
+    raw = rule_data("bib_terms.yaml").get("preprint_servers")
+    servers = [re.escape(str(x)) for x in raw] if isinstance(raw, list) and raw else ["arxiv", "biorxiv", "medrxiv", "ssrn"]
+    return re.compile("|".join(servers), re.IGNORECASE)
+
+
+def _volumeless_journals() -> tuple[str, ...]:
+    raw = rule_data("bib_terms.yaml").get("volumeless_journals")
+    return tuple(str(x) for x in raw) if isinstance(raw, list) and raw else ("Transactions on Machine Learning Research",)
+
+
+def _capital_small_word_pattern() -> re.Pattern[str]:
+    raw = rule_data("bib_terms.yaml").get("title_small_words")
+    words = [re.escape(str(x)) for x in raw] if isinstance(raw, list) and raw else [re.escape(w) for w in _DEFAULT_SMALL_WORDS]
+    words_sorted = sorted(words, key=len, reverse=True)
+    return re.compile(r"(?<=[a-z0-9)\]'\"}])\s+(?:" + "|".join(words_sorted) + r")(?![A-Za-z])")
 
 
 @dataclass(frozen=True)
@@ -161,12 +80,11 @@ def validate_entry(entry: Entry) -> list[Violation]:
     ]
 
 
-_Found = Iterator[tuple[str, str, str]]  # severity, rule, message
+_Found = Iterator[tuple[str, str, str]]
 
 
 def _required(entry: Entry) -> _Found:
-    for name in REQUIRED_FIELDS.get(entry.entry_type, ()):
-        # BibLaTeX writes the year as a full ``date``.
+    for name in required_bib_fields().get(entry.entry_type, ()):
         if not entry.has(name) and not (name == "year" and entry.has("date")):
             yield (
                 "error",
@@ -176,8 +94,9 @@ def _required(entry: Entry) -> _Found:
 
 
 def _fields(entry: Entry) -> _Found:
+    bad_fields = forbidden_fields()
     for item in entry.fields:
-        if item.name.lower() in FORBIDDEN_FIELDS:
+        if item.name.lower() in bad_fields:
             yield (
                 "warning",
                 "forbidden-field",
@@ -204,7 +123,7 @@ def _is_fragile(char: str) -> bool:
 
 def _journal(entry: Entry) -> _Found:
     journal = field(entry, "journal")
-    for pattern, full_name in JOURNAL_ABBREV_PATTERNS:
+    for pattern, full_name in journal_abbrev_patterns():
         if re.search(pattern, journal):
             yield (
                 "warning",
@@ -215,8 +134,8 @@ def _journal(entry: Entry) -> _Found:
         entry.entry_type == "article"
         and journal
         and not entry.has("volume")
-        and not _PREPRINT.search(journal)
-        and "Transactions on Machine Learning Research" not in journal  # has no volumes
+        and not _preprint_pattern().search(journal)
+        and not any(vj in journal for vj in _volumeless_journals())
     ):
         yield (
             "warning",
@@ -227,7 +146,8 @@ def _journal(entry: Entry) -> _Found:
 
 def _publisher(entry: Entry) -> _Found:
     publisher = entry.get("publisher")
-    if publisher and publisher.value not in CANONICAL_PUBLISHERS:
+    known = _canonical_publishers()
+    if publisher and known and publisher.value not in known:
         yield (
             "info",
             "publisher-not-canonical",
@@ -299,7 +219,7 @@ def _title(entry: Entry) -> _Found:
             "title-appears-all-caps",
             "title is in capitals; use sentence case, with braces around acronyms",
         )
-    if _CAPITAL_SMALL_WORD.search(title):
+    if _capital_small_word_pattern().search(title):
         yield (
             "info",
             "title-suspect-titlecase-function",

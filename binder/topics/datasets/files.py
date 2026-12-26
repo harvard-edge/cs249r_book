@@ -10,19 +10,32 @@ from pathlib import Path
 from typing import Any, Iterator, Optional, Sequence
 
 from binder.cli.core.qmd import is_generated
+from binder.cli.core.rule_files import rule_data
 from binder.topics.check import Page
 
+RULES_FILE = "prose_rules.yaml"
 SUFFIXES = (".csv", ".tsv", ".parquet", ".feather", ".npy", ".npz", ".pkl", ".xlsx")
 
 _IN_A_VOLUME = re.compile(r"vol\d+/")
-_PLACEHOLDER = re.compile(r"\b(?:TODO|TBD|FIXME|XXX|PLACEHOLDER|LOREM\s+IPSUM)\b", re.IGNORECASE)
-_EMPTY_ANSWERS = {"n/a", "na", "none", "unknown", "null"}
-_REASSURANCE = re.compile(
-    r"\b(?:genuine|strictly|label-blind|zero\s+blending|clean-room)\b"
-    r"|100%"
-    r"|\breal(?!-(?:time|world|valued|life|estate|number))\b",
-    re.IGNORECASE,
-)
+_DEFAULT_PLACEHOLDERS = ("TODO", "TBD", "FIXME", "XXX", "PLACEHOLDER", r"LOREM\s+IPSUM")
+_DEFAULT_EMPTY = frozenset({"n/a", "na", "none", "unknown", "null"})
+_DEFAULT_REASSURANCE = ("genuine", "strictly", "label-blind", r"zero\s+blending", "clean-room")
+_DEFAULT_REAL_HYPHENS = ("time", "world", "valued", "life", "estate", "number")
+
+
+def _provenance_patterns() -> tuple[frozenset[str], re.Pattern[str], re.Pattern[str]]:
+    sec = rule_data(RULES_FILE).get("dataset_provenance")
+    sec = sec if isinstance(sec, dict) else {}
+    empty = frozenset(str(x).lower() for x in (sec.get("empty_answers") or _DEFAULT_EMPTY))
+    ph = [str(x) for x in (sec.get("placeholders") or _DEFAULT_PLACEHOLDERS)]
+    reassure = [str(x) for x in (sec.get("banned_reassurance_words") or _DEFAULT_REASSURANCE)]
+    real_exc = [str(x) for x in (sec.get("real_hyphen_exceptions") or _DEFAULT_REAL_HYPHENS)]
+    ph_re = re.compile(r"\b(?:" + "|".join(ph) + r")\b", re.IGNORECASE)
+    re_re = re.compile(
+        r"\b(?:" + "|".join(reassure) + r")\b|100%|\breal(?!-(?:" + "|".join(real_exc) + r"))\b",
+        re.IGNORECASE,
+    )
+    return empty, ph_re, re_re
 
 
 @dataclass(frozen=True)
@@ -104,15 +117,17 @@ def targets(dataset: Dataset) -> list[str]:
 
 def placeholder(text: str) -> Optional[str]:
     """Return the word that shows a value was never filled in, such as ``TODO``."""
-    if text.strip().lower() in _EMPTY_ANSWERS:
+    empty, ph_re, _ = _provenance_patterns()
+    if text.strip().lower() in empty:
         return text.strip()
-    found = _PLACEHOLDER.search(text)
+    found = ph_re.search(text)
     return found.group() if found else None
 
 
 def reassurance(text: str) -> Optional[str]:
     """Return a word that vouches for a number without saying how it was obtained."""
-    found = _REASSURANCE.search(text)
+    _, _, re_re = _provenance_patterns()
+    found = re_re.search(text)
     return found.group() if found else None
 
 

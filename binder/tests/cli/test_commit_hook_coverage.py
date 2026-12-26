@@ -51,8 +51,24 @@ def test_default_checks_outside_the_shared_hook_have_their_own():
 
 
 _TRIGGERS = sorted(
-    {path for spec in runner.SCOPE_SPECS.values() for path in spec.escalate_on if path[0] != "<"}
+    {
+        path
+        for spec in runner.SCOPE_SPECS.values()
+        if spec.locality is not runner.Locality.SPECIALIZED_HOOK
+        for path in spec.escalate_on
+        if path[0] != "<"
+    }
     | {"books/config/binder/binder.yaml"}
+)
+
+_SPECIALIZED_TRIGGERS = sorted(
+    {
+        (spec.group, spec.scope, path)
+        for spec in runner.SCOPE_SPECS.values()
+        if spec.locality is runner.Locality.SPECIALIZED_HOOK
+        for path in spec.escalate_on
+        if path[0] != "<"
+    }
 )
 
 
@@ -61,6 +77,25 @@ def test_shared_hook_starts_for_every_file_that_rechecks_the_book(path):
     assert (ROOT / path).exists(), f"{path} moved: update the check or _precommit_runner.py"
     changed = f"{path}example.py" if path.endswith("/") else path
     assert re.search(HOOKS["book-check-all"]["files"], changed)
+
+
+@pytest.mark.parametrize("group, scope, path", _SPECIALIZED_TRIGGERS)
+def test_specialized_hooks_start_for_their_own_escalation_files(group, scope, path):
+    assert (ROOT / path).exists(), f"{path} moved: update the check or _precommit_runner.py"
+    changed = f"{path}example.py" if path.endswith("/") else path
+    matching_hooks = [
+        hook
+        for hook in HOOKS.values()
+        if shlex.split(hook.get("entry", ""))[:3] == ["./binder/binder", "check", group]
+        and "manual" not in hook.get("stages", [])
+        and (
+            "--scope" not in shlex.split(hook.get("entry", ""))
+            or scope in shlex.split(hook.get("entry", ""))
+        )
+    ]
+    assert any(re.search(hook.get("files", ""), changed) for hook in matching_hooks), (
+        f"specialized hook(s) for {group}:{scope} do not trigger on {changed}"
+    )
 
 
 @pytest.mark.parametrize("name", ["books/vol1/images/a.svg", "books/vol4/01_a/images/svg/b.svg"])

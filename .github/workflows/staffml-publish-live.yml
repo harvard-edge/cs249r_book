@@ -28,8 +28,7 @@ name: '🎯 StaffML · 🚀 Publish (Live)'
 #
 # Requires:
 #   - Secrets: CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_API_TOKEN
-#   - Vars: DEV_STAFFML_PATH, NODE_VERSION, PRODUCTION_DOMAIN, PYTHON_VERSION,
-#     STAFFML_VAULT_WORKER_URL
+#   - Vars: DEV_STAFFML_PATH, PRODUCTION_DOMAIN, STAFFML_VAULT_WORKER_URL
 #   - Container: ubuntu-latest
 #
 # Related:
@@ -156,23 +155,39 @@ jobs:
     timeout-minutes: 35  # longest successful run 15.9 min over 26 runs (measured 2026-12-05)
     environment:
       name: production
-      url: ${{ vars.PRODUCTION_DOMAIN || 'https://mlsysbook.ai' }}/${{ vars.DEV_STAFFML_PATH || 'staffml' }}/
+      url: ${{ vars.PRODUCTION_DOMAIN }}/${{ vars.DEV_STAFFML_PATH }}/
     concurrency:
       group: gh-pages-deploy
       cancel-in-progress: false
     env:
-      # Single source for paths and versions. Set via repo Settings →
-      # Variables; the `|| 'fallback'` keeps the workflow runnable on
-      # forks or if a var isn't set. See docs/CI-VARIABLES.md.
+      # Single source for paths and versions. Deploy targets come from GitHub
+      # Variables and fail fast at job start if unset; see docs/CI-VARIABLES.md.
       STAFFML_ROOT:    staffml/app
       VAULT_DIR:       staffml/vault
       VAULT_CLI_DIR:   staffml/vault-cli
-      DEV_STAFFML_PATH: ${{ vars.DEV_STAFFML_PATH || 'staffml' }}
+      DEV_STAFFML_PATH: ${{ vars.DEV_STAFFML_PATH }}
       # wrangler@4.87 (used by the worker-deploy step) requires Node >=22.
-      NODE_VERSION:    ${{ vars.NODE_VERSION || '22' }}
-      PYTHON_VERSION:  ${{ vars.PYTHON_VERSION  || '3.12' }}
+      NODE_VERSION:    '22'
+      PYTHON_VERSION:  '3.12'
 
     steps:
+      - name: '🔒 Verify required GitHub variables'
+        env:
+          DEV_STAFFML_PATH: ${{ vars.DEV_STAFFML_PATH }}
+          PRODUCTION_DOMAIN: ${{ vars.PRODUCTION_DOMAIN }}
+          STAFFML_VAULT_WORKER_URL: ${{ vars.STAFFML_VAULT_WORKER_URL }}
+        run: |
+          : "${DEV_STAFFML_PATH:?Missing GitHub Actions variable: DEV_STAFFML_PATH}"
+          : "${PRODUCTION_DOMAIN:?Missing GitHub Actions variable: PRODUCTION_DOMAIN}"
+          : "${STAFFML_VAULT_WORKER_URL:?Missing GitHub Actions variable: STAFFML_VAULT_WORKER_URL}"
+          case "$DEV_STAFFML_PATH" in
+            *[!A-Za-z0-9_/-]*|.*|-*|/*|*/|*//*|*..*) echo "::error::Unsafe deploy subpath DEV_STAFFML_PATH='$DEV_STAFFML_PATH'"; exit 1 ;;
+          esac
+          case "$PRODUCTION_DOMAIN" in
+            https://*[!/]) ;;
+            *) echo "::error::PRODUCTION_DOMAIN must start with https:// and have no trailing slash (got '$PRODUCTION_DOMAIN')"; exit 1 ;;
+          esac
+
       # --- Phase: Setup & Vault Site Bundle ---
       - name: 📥 Checkout
         uses: actions/checkout@v6
@@ -226,16 +241,16 @@ jobs:
         working-directory: ${{ env.STAFFML_ROOT }}
         env:
           NEXT_PUBLIC_BASE_PATH: /${{ env.DEV_STAFFML_PATH }}
-          NEXT_PUBLIC_ANALYTICS_URL: ${{ vars.PRODUCTION_DOMAIN || 'https://mlsysbook.ai' }}/api/staffml-analytics
+          NEXT_PUBLIC_ANALYTICS_URL: ${{ vars.PRODUCTION_DOMAIN }}/api/staffml-analytics
           # Hosted Ask Interviewer endpoint. Custom route on the mlsysbook.ai
           # zone served by the staffml-interviewer Cloudflare Worker (see
           # $STAFFML_ROOT/worker/wrangler.toml). Same-origin with the live
           # site so no CORS preflight is required on /ask calls from the
           # AskInterviewer panel.
-          NEXT_PUBLIC_INTERVIEWER_ENDPOINT: ${{ vars.PRODUCTION_DOMAIN || 'https://mlsysbook.ai' }}/api/staffml-interviewer
+          NEXT_PUBLIC_INTERVIEWER_ENDPOINT: ${{ vars.PRODUCTION_DOMAIN }}/api/staffml-interviewer
           # Production reads full question detail from the Cloudflare Worker.
           # corpus.json is a local-dev fallback and is not emitted here.
-          NEXT_PUBLIC_VAULT_API: ${{ vars.STAFFML_VAULT_WORKER_URL || 'https://staffml-vault.mlsysbook-ai-account.workers.dev' }}
+          NEXT_PUBLIC_VAULT_API: ${{ vars.STAFFML_VAULT_WORKER_URL }}
           # NEXT_PUBLIC_VAULT_RELEASE is intentionally unset — the site reads
           # RELEASE_ID from src/lib/stats.ts (which derives from the manifest
           # emit_manifest() just wrote in the previous step). See vault-api.ts.
@@ -415,7 +430,7 @@ jobs:
       # --- Phase: GitHub Pages, Cloudflare D1 & Release Commit ---
       - name: 📁 Prepare redirect from /interviews/ → /${{ env.DEV_STAFFML_PATH }}/
         env:
-          DOMAIN: ${{ vars.PRODUCTION_DOMAIN || 'https://mlsysbook.ai' }}
+          DOMAIN: ${{ vars.PRODUCTION_DOMAIN }}
         run: |
           mkdir -p interviews-redirect
           cat > interviews-redirect/index.html <<REDIRECT_EOF
@@ -518,6 +533,21 @@ jobs:
     timeout-minutes: 5
 
     steps:
+      - name: '🔒 Verify required GitHub variables'
+        env:
+          DEV_STAFFML_PATH: ${{ vars.DEV_STAFFML_PATH }}
+          PRODUCTION_DOMAIN: ${{ vars.PRODUCTION_DOMAIN }}
+        run: |
+          : "${DEV_STAFFML_PATH:?Missing GitHub Actions variable: DEV_STAFFML_PATH}"
+          : "${PRODUCTION_DOMAIN:?Missing GitHub Actions variable: PRODUCTION_DOMAIN}"
+          case "$DEV_STAFFML_PATH" in
+            *[!A-Za-z0-9_/-]*|.*|-*|/*|*/|*//*|*..*) echo "::error::Unsafe deploy subpath DEV_STAFFML_PATH='$DEV_STAFFML_PATH'"; exit 1 ;;
+          esac
+          case "$PRODUCTION_DOMAIN" in
+            https://*[!/]) ;;
+            *) echo "::error::PRODUCTION_DOMAIN must start with https:// and have no trailing slash (got '$PRODUCTION_DOMAIN')"; exit 1 ;;
+          esac
+
       - name: 📥 Checkout
         uses: actions/checkout@v6
         with:
@@ -558,8 +588,8 @@ jobs:
             AUTO_NOTES=""
           fi
 
-          DOMAIN="${{ vars.PRODUCTION_DOMAIN || 'https://mlsysbook.ai' }}"
-          DEPLOY_PATH="${{ vars.DEV_STAFFML_PATH || 'staffml' }}"
+          DOMAIN="${{ vars.PRODUCTION_DOMAIN }}"
+          DEPLOY_PATH="${{ vars.DEV_STAFFML_PATH }}"
           cat > /tmp/release-notes.md <<NOTES_EOF
           ## StaffML v${NEW_RELEASE_ID}
 

@@ -18,9 +18,9 @@ Cross-site styles, configurations, release snippets, scripts, and images shared 
 | Path | Contents |
 |---|---|
 | [`styles/`](styles/README.md) | Brand tokens (`_brand.scss`), shared SCSS partials (`partials/`), and per-project accent themes (`themes/`); see [`styles/BRAND.md`](styles/BRAND.md) |
-| `config/` | Common navbar (`navbar-common.yml`), footers (`footer-common.yml`, `footer-site.yml`), `<head>` includes (`site-head.html`), ecosystem cards (`_ecosystem-cards.qmd`), canonical Vol I–IV palette registry (`config/volume-themes.yml`), redirect maps (`redirect-map.json`, `cloudflare-redirects.json`), and Lychee ignore lists (`.lycheeignore`, `.lycheeignore-nightly`) |
+| `config/` | Common navbar (`navbar-common.yml`), footers (`footer-common.yml`, `footer-site.yml`), `<head>` includes (`site-head.html`), ecosystem cards (`_ecosystem-cards.qmd`), canonical Vol I–IV palette registry (`config/volume-themes.yml`), redirect map (`cloudflare-redirects.json`), and Lychee ignore lists (`.lycheeignore`, `.lycheeignore-nightly`) |
 | [`release/`](release/README.md) | Shared release pill (`release-pill.html`) and release card (`release-card.html`) snippets |
-| `scripts/` | Cross-site build and QA helpers: `sync-mirrors.sh`, `check-internal-links.py`, `check-stray-files.py`, `build-redirects.py`, `build-sitemap.py`, `compress_pdf.py`, `inject_stats.py`, `inject-build-stamp.sh`, `modify_dev_announcement.py`, `resolve-draft-links.py`, `find-duplicates.py`, `site-audit.mjs`, `subscribe-modal.js`, and `theme-persist.js` |
+| `scripts/` | Cross-site build and QA helpers: `sync-mirrors.sh`, `check-internal-links.py`, `check-stray-files.py`, `build-sitemap.py`, `compress_pdf.py`, `inject_stats.py`, `inject-build-stamp.sh`, `modify_dev_announcement.py`, `resolve-draft-links.py`, `find-duplicates.py`, `site-audit.mjs`, `subscribe-modal.js`, and `theme-persist.js` |
 | `assets/` | Images shared across multiple sites (`img/logo-seas-shield.png`) |
 
 Some shared files are mirrored as real copies into individual projects because Quarto's resource-copy step preserves symlinks rather than dereferencing them. After editing any mirrored source, run `bash shared/scripts/sync-mirrors.sh` before committing.

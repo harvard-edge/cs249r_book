@@ -186,7 +186,7 @@ class HeadingsCommand:
 
     def _run_dry_run(self, files: List[str]) -> bool:
         """Print the heading changes ``apply`` would make, grouped by file; always returns True."""
-        violations = find_violations(files)
+        violations = find_violations(files, for_apply=True)
         if not violations:
             console.print("[green]✓ DRY RUN — no changes needed. 0 violations.[/green]")
             return True

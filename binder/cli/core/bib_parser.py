@@ -17,23 +17,25 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Optional, Sequence
 
-# Fields forbidden by §5 (MIT Press round 1 cleanup)
-FORBIDDEN_FIELDS: set[str] = {
-    "address",       # publisher locations removed in round 1
-    "organization",  # replaced with publisher per §5
-    "x-no-doi",      # removed with old audit-stamp workflow
+from binder.cli.core.rule_files import rule_data
+
+_DEFAULT_FORBIDDEN_FIELDS: set[str] = {
+    "address",
+    "organization",
+    "x-no-doi",
     "x-verified",
     "x-verified-by",
     "x-verified-source",
     "x-verified-status",
 }
 
-# Common abbreviated-journal patterns that must be spelled out (§5 table + extras)
-JOURNAL_ABBREV_PATTERNS: list[tuple[str, str]] = [
+_DEFAULT_JOURNAL_ABBREVS: list[tuple[str, str]] = [
     (r"\bJ\. Mach\. Learn\. Res\.", "Journal of Machine Learning Research"),
     (r"\bCommun\. ACM\b", "Communications of the ACM"),
-    (r"\bIEEE Trans\. Pattern Anal\. Mach\. Intell\.",
-     "IEEE Transactions on Pattern Analysis and Machine Intelligence"),
+    (
+        r"\bIEEE Trans\. Pattern Anal\. Mach\. Intell\.",
+        "IEEE Transactions on Pattern Analysis and Machine Intelligence",
+    ),
     (r"\bNat\. Mach\. Intell\.", "Nature Machine Intelligence"),
     (r"\bNeural Comput\.", "Neural Computation"),
     (r"\bProc\. IEEE\b", "Proceedings of the IEEE"),
@@ -48,6 +50,51 @@ JOURNAL_ABBREV_PATTERNS: list[tuple[str, str]] = [
     (r"\bPhys\. Rev\. Lett\.", "Physical Review Letters"),
     (r"\bPhys\. Rev\. [A-Z]\b", "Physical Review (series)"),
 ]
+
+
+def forbidden_fields() -> set[str]:
+    """Return forbidden BibTeX field names from ``bib_terms.yaml``."""
+    raw = rule_data("bib_terms.yaml").get("forbidden_fields")
+    if isinstance(raw, list) and raw:
+        return {str(x).lower() for x in raw}
+    return set(_DEFAULT_FORBIDDEN_FIELDS)
+
+
+def journal_abbrev_patterns() -> list[tuple[str, str]]:
+    """Return ``(regex_pattern, full_journal_name)`` pairs from ``bib_terms.yaml``."""
+    raw = rule_data("bib_terms.yaml").get("journal_abbrev_patterns")
+    if isinstance(raw, list) and raw:
+        return [
+            (str(item["pattern"]), str(item["replacement"]))
+            for item in raw
+            if isinstance(item, dict) and item.get("pattern") and item.get("replacement")
+        ]
+    return list(_DEFAULT_JOURNAL_ABBREVS)
+
+
+def required_bib_fields() -> dict[str, tuple[str, ...]]:
+    """Return required fields per BibTeX entry type from ``bib_terms.yaml``."""
+    raw = rule_data("bib_terms.yaml").get("required_fields")
+    if isinstance(raw, dict) and raw:
+        return {str(k): tuple(str(v) for v in vals) for k, vals in raw.items() if isinstance(vals, list)}
+    return {
+        "inproceedings": ("author", "title", "booktitle", "publisher", "year"),
+        "article": ("author", "title", "journal", "year"),
+        "book": ("title", "publisher", "year"),
+        "incollection": ("author", "title", "booktitle", "publisher", "year"),
+        "techreport": ("author", "title", "institution", "year"),
+        "phdthesis": ("author", "title", "school", "year"),
+        "mastersthesis": ("author", "title", "school", "year"),
+        "misc": ("title",),
+    }
+
+
+def __getattr__(name: str):
+    if name == "FORBIDDEN_FIELDS":
+        return forbidden_fields()
+    if name == "JOURNAL_ABBREV_PATTERNS":
+        return journal_abbrev_patterns()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 @dataclass
@@ -310,9 +357,10 @@ def format_entry(
     Drops fields listed in ``FORBIDDEN_FIELDS`` and emits two-space indented,
     brace-quoted fields with trailing commas.
     """
+    bad_fields = forbidden_fields()
     fields_out: list[Field] = []
     for f in entry.fields:
-        if f.name.lower() in FORBIDDEN_FIELDS:
+        if f.name.lower() in bad_fields:
             continue
         fields_out.append(f)
 

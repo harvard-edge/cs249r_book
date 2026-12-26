@@ -75,6 +75,10 @@ notes          (error)   Every frame has a note that opens with
                          frame uses it.
                (warning) Untagged title, divider, or closing notes
                          (takeaways, open questions, reading, next lecture).
+roadmap        (error)   \\mlsysroadmapitem lines that do not match the deck's
+                         section dividers, in number, name, or question.
+               (warning) A deck with no stack layer and no roadmap items: its
+                         dividers all show the same whole stack.
 activity       (error)   At least 3 \\mlsysactivity frames, and no stretch of
                          more than 16 minutes of note time without one (from
                          the start, between activities, or to the end).
@@ -113,6 +117,10 @@ alt-text       (error)   A picture the deck shows has no description for
                (warning) A description whose picture no longer exists.
 lecture-map    (error)   The goals and minutes in lecture_map.yml differ from
                          the slides (tools/mapsync.py fixes this).
+presenter      (error)   The deck sets presenter, affiliation, or instlogo. A
+                         released deck keeps the theme's placeholder and carries
+                         no institution logo; an instructor adds their own. Nor
+                         may it turn off the author's closing note.
 
 What it cannot see: anything on the rendered page (run fitcheck.py and look),
 whether a number is right, and whether a slide teaches its idea.
@@ -1581,6 +1589,41 @@ def rule_dividerstack(deck, vol, out):
             "\\mlsyssetup omits dividerstack (section dividers fall back to illegible thumbnail stack)")
 
 
+def rule_roadmap(deck, vol, out):
+    """Roadmap dividers (2026-12-25): a deck that names no stack layer lists its
+    segments on the dividers, and the list must be the deck's own sections."""
+    src = deck.src
+    items = []
+    for m in re.finditer(r"\\mlsysroadmapitem\b", src):
+        args, _ = brace_args(src, m.end(), 2)
+        items.append((args[0].strip(), args[1].strip(), src.count("\n", 0, m.start()) + 1))
+    start = src.find("\\mlsyssetup{")
+    setup = src[start:match_brace(src, start + len("\\mlsyssetup"))] if start != -1 else ""
+    has_layer = re.search(r"(^|[\s,{])layer\s*=", setup) is not None
+    secs = []
+    for m in re.finditer(r"\\mlsysdivider\b", src):
+        args, j = brace_args(src, m.end(), 2)
+        m2 = re.compile(r"\s*\\section\*?(\[[^\]]*\])?").match(src, j)
+        if not m2:
+            continue
+        name, _ = brace_args(src, m2.end(), 1)
+        secs.append((name[0].strip(), args[0].strip()))
+    if not items:
+        if not has_layer and secs:
+            out("roadmap", "warning", None, None,
+                "no layer is set, so every divider shows the same whole stack; "
+                "list the segments with \\mlsysroadmapitem{name}{question}")
+        return
+    if len(items) != len(secs):
+        out("roadmap", "error", None, items[0][2],
+            f"{len(items)} \\mlsysroadmapitem lines for {len(secs)} section dividers")
+        return
+    for (name, q, lno), (sname, sq) in zip(items, secs):
+        if name != sname or q != sq:
+            out("roadmap", "error", None, lno,
+                f"roadmap item '{name}' does not match its divider ('{sname}': '{sq}')")
+
+
 def _book_chapter_sections(vol, vol_name, ch_num):
     cache = getattr(vol, "_chapter_secs", None)
     if cache is None:
@@ -1605,6 +1648,27 @@ def _book_chapter_sections(vol, vol_name, ch_num):
                 cache[idx] = secs
         vol._chapter_secs = cache
     return cache.get(ch_num)
+
+
+def rule_presenter(deck, vol, out):
+    # 2026-12-25: the released decks are taught at many schools, so they show the
+    # theme's placeholder for the presenter and carry no institution logo; an
+    # instructor sets their own.
+    start = deck.src.find("\\mlsyssetup{")
+    if start == -1:
+        return
+    setup = deck.src[start:match_brace(deck.src, start + len("\\mlsyssetup"))]
+    for key in ("presenter", "affiliation", "instlogo"):
+        m = re.search(rf"(?<![A-Za-z]){key}\s*=", setup)
+        if m:
+            out("presenter", "error", None, deck.src.count("\n", 0, start + m.start()) + 1,
+                f"the deck sets {key}; a released deck keeps the placeholder and has no institution logo")
+    # 2026-12-25: every released deck closes with the author's note, which the
+    # theme adds; only an instructor's own rebuild turns it off.
+    m = re.search(r"(?<![A-Za-z])aboutslide\s*=\s*\{?\s*false", setup)
+    if m:
+        out("presenter", "error", None, deck.src.count("\n", 0, start + m.start()) + 1,
+            "the deck turns off the author's closing note; a released deck keeps it")
 
 
 def rule_section_refs(deck, vol, out):
@@ -1725,6 +1789,8 @@ RULES = {
     "activity": rule_activity, "title-vs-tag": rule_title_tag, "concepts": rule_concepts,
     "numbers-basis": rule_numbers,
     "dead-refs": rule_dead_refs, "dividerstack": rule_dividerstack,
+    "roadmap": rule_roadmap,
+    "presenter": rule_presenter,
     "section-refs": rule_section_refs, "step-continuity": rule_step_continuity,
     "activity-label": rule_activity_label, "alt-text": rule_alt_text,
     "lecture-map": rule_lecture_map,

@@ -23,7 +23,7 @@ name: '🎓 Instructors · 🚀 Publish (Live)'
 #
 # Requires:
 #   - Secrets: GITHUB_TOKEN only
-#   - Vars: DEV_INSTRUCTORS_PATH, PRODUCTION_DOMAIN, PYTHON_VERSION
+#   - Vars: DEV_INSTRUCTORS_PATH, PRODUCTION_DOMAIN
 #   - Container: ubuntu-latest
 #
 # Related:
@@ -130,12 +130,27 @@ jobs:
     timeout-minutes: 20  # longest successful run 2.1 min over 13 runs (measured 2026-12-05)
     environment:
       name: production
-      url: ${{ vars.PRODUCTION_DOMAIN || 'https://mlsysbook.ai' }}/${{ vars.DEV_INSTRUCTORS_PATH || 'instructors' }}/
+      url: ${{ vars.PRODUCTION_DOMAIN }}/${{ vars.DEV_INSTRUCTORS_PATH }}/
     concurrency:
       group: gh-pages-deploy
       cancel-in-progress: false
 
     steps:
+      - name: '🔒 Verify required GitHub variables'
+        env:
+          DEV_INSTRUCTORS_PATH: ${{ vars.DEV_INSTRUCTORS_PATH }}
+          PRODUCTION_DOMAIN: ${{ vars.PRODUCTION_DOMAIN }}
+        run: |
+          : "${DEV_INSTRUCTORS_PATH:?Missing GitHub Actions variable: DEV_INSTRUCTORS_PATH}"
+          : "${PRODUCTION_DOMAIN:?Missing GitHub Actions variable: PRODUCTION_DOMAIN}"
+          case "$DEV_INSTRUCTORS_PATH" in
+            *[!A-Za-z0-9_/-]*|.*|-*|/*|*/|*//*|*..*) echo "::error::Unsafe deploy subpath DEV_INSTRUCTORS_PATH='$DEV_INSTRUCTORS_PATH'"; exit 1 ;;
+          esac
+          case "$PRODUCTION_DOMAIN" in
+            https://*[!/]) ;;
+            *) echo "::error::PRODUCTION_DOMAIN must start with https:// and have no trailing slash (got '$PRODUCTION_DOMAIN')"; exit 1 ;;
+          esac
+
       - name: 📥 Checkout
         uses: actions/checkout@v6
 
@@ -175,7 +190,7 @@ jobs:
       - name: 🐍 Setup Python (for release manifest)
         uses: actions/setup-python@v6
         with:
-          python-version: ${{ vars.PYTHON_VERSION || '3.12' }}
+          python-version: '3.12'
 
       - name: 📦 Emit release manifest
         env:
@@ -200,7 +215,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          bash .github/scripts/deploy-pages-subtree.sh "${{ vars.DEV_INSTRUCTORS_PATH || 'instructors' }}" instructors/_build \
+          bash .github/scripts/deploy-pages-subtree.sh "${{ vars.DEV_INSTRUCTORS_PATH }}" instructors/_build \
             '🎓 Deploy Instructors ${{ needs.prepare.outputs.new_tag }} - ${{ github.sha }}'
 
   # ===========================================================================

@@ -24,7 +24,7 @@ name: '📦 Kits · 🚀 Publish (Live)'
 #
 # Requires:
 #   - Secrets: GITHUB_TOKEN only
-#   - Vars: DEV_KITS_PATH, PRODUCTION_DOMAIN, PYTHON_VERSION
+#   - Vars: DEV_KITS_PATH, PRODUCTION_DOMAIN
 #   - Container: ubuntu-latest (PDF job uses GHCR quarto-linux via kits-build-pdfs.yml)
 #
 # Related:
@@ -143,7 +143,7 @@ jobs:
     timeout-minutes: 20  # longest successful run 2.3 min over 7 runs (measured 2026-12-05)
     environment:
       name: production
-      url: ${{ vars.PRODUCTION_DOMAIN || 'https://mlsysbook.ai' }}/${{ vars.DEV_KITS_PATH || 'kits' }}/
+      url: ${{ vars.PRODUCTION_DOMAIN }}/${{ vars.DEV_KITS_PATH }}/
     concurrency:
       group: gh-pages-deploy
       cancel-in-progress: false
@@ -151,6 +151,21 @@ jobs:
     if: inputs.confirm == 'PUBLISH'
 
     steps:
+      - name: '🔒 Verify required GitHub variables'
+        env:
+          DEV_KITS_PATH: ${{ vars.DEV_KITS_PATH }}
+          PRODUCTION_DOMAIN: ${{ vars.PRODUCTION_DOMAIN }}
+        run: |
+          : "${DEV_KITS_PATH:?Missing GitHub Actions variable: DEV_KITS_PATH}"
+          : "${PRODUCTION_DOMAIN:?Missing GitHub Actions variable: PRODUCTION_DOMAIN}"
+          case "$DEV_KITS_PATH" in
+            *[!A-Za-z0-9_/-]*|.*|-*|/*|*/|*//*|*..*) echo "::error::Unsafe deploy subpath DEV_KITS_PATH='$DEV_KITS_PATH'"; exit 1 ;;
+          esac
+          case "$PRODUCTION_DOMAIN" in
+            https://*[!/]) ;;
+            *) echo "::error::PRODUCTION_DOMAIN must start with https:// and have no trailing slash (got '$PRODUCTION_DOMAIN')"; exit 1 ;;
+          esac
+
       - name: 📥 Checkout
         uses: actions/checkout@v6
 
@@ -185,7 +200,7 @@ jobs:
       - name: 🐍 Setup Python (for release manifest)
         uses: actions/setup-python@v6
         with:
-          python-version: ${{ vars.PYTHON_VERSION || '3.12' }}
+          python-version: '3.12'
 
       - name: 📦 Emit release manifest
         env:
@@ -211,7 +226,7 @@ jobs:
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
           publish_dir: ./kits/_build
-          destination_dir: ${{ vars.DEV_KITS_PATH || 'kits' }}
+          destination_dir: ${{ vars.DEV_KITS_PATH }}
           publish_branch: gh-pages
           keep_files: true
           exclude_assets: '.github,_build'
@@ -231,6 +246,15 @@ jobs:
     timeout-minutes: 5
 
     steps:
+      - name: '🔒 Verify required GitHub variables'
+        env:
+          DEV_KITS_PATH: ${{ vars.DEV_KITS_PATH }}
+        run: |
+          : "${DEV_KITS_PATH:?Missing GitHub Actions variable: DEV_KITS_PATH}"
+          case "$DEV_KITS_PATH" in
+            *[!A-Za-z0-9_/-]*|.*|-*|/*|*/|*//*|*..*) echo "::error::Unsafe deploy subpath DEV_KITS_PATH='$DEV_KITS_PATH'"; exit 1 ;;
+          esac
+
       - name: 📥 Checkout
         uses: actions/checkout@v6
         with:
@@ -259,7 +283,7 @@ jobs:
           set -euo pipefail
           gh release create "$NEW_TAG" \
             --title "Kits v${NEW_RELEASE_ID} — ${DESCRIPTION}" \
-            --notes "${DESCRIPTION}\n\n**Site**: https://mlsysbook.ai/${{ vars.DEV_KITS_PATH || 'kits' }}/" \
+            --notes "${DESCRIPTION}\n\n**Site**: https://mlsysbook.ai/${{ vars.DEV_KITS_PATH }}/" \
             --draft \
             ${PREV_TAG:+--generate-notes --notes-start-tag="$PREV_TAG"} || \
           gh release create "$NEW_TAG" \

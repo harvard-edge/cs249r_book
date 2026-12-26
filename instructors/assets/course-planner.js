@@ -37,6 +37,7 @@
   // offWeeks is a list of week numbers; offClasses a list of [week, class of that week], such as [5, 2];
   // offLabels names either kind, keyed "9" or "5.2", such as { "5.2": "midterm" }.
   let notice = ""; // why a saved plan could not be reopened as it was; shown until the next visit
+  let hubRelease = ""; // the Instructor Hub release the page was published as, such as "0.2.0"; empty on a preview
 
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s == null ? "" : s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -67,7 +68,8 @@
   // Entries are separated by commas: "9" is week 9, "5.2" is the second class of week 5,
   // and any words after the number are its label ("9 spring break, 5.2 midterm").
   // An entry that is neither is left out.
-  const cleanLabel = (text) => String(text).replace(/[^\p{L}\p{N} '-]/gu, "").trim().slice(0, 40);
+  // A label keeps letters, digits, spaces, hyphens, and apostrophes, and at most 40 characters.
+  const cleanLabel = (text) => Array.from(String(text).replace(/[^\p{L}\p{N} '-]/gu, "").trim()).slice(0, 40).join("").trim();
   function noLecturesFrom(text) {
     const weeks = new Set(), classes = new Map(), offLabels = {};
     String(text).split(/[,;\n]+/).forEach((entry) => {
@@ -114,7 +116,13 @@
     const offClasses = f[11] === "0" ? [] : f[11].split(".").map((entry) => entry.split("c").map(Number));
     const offLabels = {};
     try {
-      if (f[12] !== "0") f[12].split("~").forEach((entry) => { const at = entry.indexOf("="); offLabels[entry.slice(0, at)] = decodeURIComponent(entry.slice(at + 1)); });
+      if (f[12] !== "0") {
+        f[12].split("~").forEach((entry) => {
+          const at = entry.indexOf("="), key = entry.slice(0, at), label = decodeURIComponent(entry.slice(at + 1));
+          if (key in offLabels || encodeURIComponent(label) !== entry.slice(at + 1)) throw new Error("not as written");
+          offLabels[key] = label;
+        });
+      }
     } catch (e) { return null; }
     const known = new Set([...offWeeks.map(String), ...offClasses.map(([week, cls]) => `${week}.${cls}`)]);
     const inOrder = offClasses.every(([week, cls], i) => within(week, LIMITS.weeks) && (i === 0 || week > offClasses[i - 1][0] || (week === offClasses[i - 1][0] && cls > offClasses[i - 1][1])));
@@ -212,9 +220,10 @@
       while (weeks.length <= i) {
         const n = weeks.length, off = offWeeks.has(n + 1);
         const inTerm = off ? [] : plan.days.filter((day) => n > 0 || day >= earliestWeekday);
-        // A class listed as having no lecture: [5, 2] is the second meeting day of week 5.
-        const noLecture = plan.offClasses.filter(([week]) => week === n + 1).map(([, cls]) => ({ day: plan.days[cls - 1], label: plan.offLabels[`${n + 1}.${cls}`] || "" }))
-          .filter((skipped) => inTerm.includes(skipped.day));
+        // A class listed as having no lecture: [5, 2] is the second class week 5 has. In a first
+        // week that starts midweek, the first class is the first one on or after the first day.
+        const noLecture = plan.offClasses.filter(([week]) => week === n + 1).map(([, cls]) => ({ day: inTerm[cls - 1], label: plan.offLabels[`${n + 1}.${cls}`] || "" }))
+          .filter((skipped) => skipped.day !== undefined);
         weeks.push({ meetings: [], reading: [], off, noLecture, days: inTerm.filter((day) => !noLecture.some((skipped) => skipped.day === day)) });
       }
       return weeks[i];
@@ -253,7 +262,7 @@
     // Rule 5. Reading set before the first chapter is taught goes in the first week that has
     // classes, or in the overview lecture's week when the plan opens with one.
     let readingWeek = 0;
-    while (weekAt(readingWeek).off) readingWeek += 1;
+    while (!weekAt(readingWeek).days.length) readingWeek += 1;
     book.chapters.forEach((c) => {
       if (lastWeekOf[c.num] !== undefined) readingWeek = lastWeekOf[c.num];
       else if (plan.choice[c.num] === "read") weekAt(readingWeek).reading.push(c.num);
@@ -301,13 +310,17 @@
     if (book.chapters.some((c) => plan.choice[c.num] === "all" && c.lectures.length > 1)) advice.push("give one a single lecture");
     if (plan.newWeekPerChapter && plan.days.length * perClass > 1) advice.push("let two share a week");
     if (plan.newWeekPerChapter) advice.push("run lectures back to back");
+    // A class listed for a week that has fewer classes is set aside nowhere, so the page says so.
+    const unplaced = plan.offClasses.filter(([week, cls]) => !plan.offWeeks.includes(week) && week <= sched.weeks.length && cls > sched.weeks[week - 1].days.length + sched.weeks[week - 1].noLecture.length)
+      .map(([week, cls]) => `${week}.${cls}`);
+    if (unplaced.length) notes.push(`${unplaced.join(", ")} ${unplaced.length === 1 ? "was" : "were"} not set aside: ${unplaced.length === 1 ? "that week has" : "those weeks have"} fewer classes.`);
     const offInTerm = plan.offWeeks.filter((n) => n <= plan.weeks).length;
     const setAside = sched.weeks.slice(0, plan.weeks).reduce((n, week) => n + week.noLecture.length, 0);
     const besides = [offInTerm ? `${plural(offInTerm, "week")}` : "", setAside ? `${plural(setAside, "class")}` : ""].filter(Boolean).join(" and ");
     const oneOf = advice.length > 1 ? `${advice.slice(0, -1).join(", ")}, or ${advice[advice.length - 1]}` : advice[0];
     return { over, weeksUsed: sched.weeksUsed, openClasses: sched.openClasses, notes,
       head: over ? `The plan runs ${plural(sched.weeksUsed, "week")} and the term has ${plan.weeks}.` : `${sched.weeksUsed} of ${plural(plan.weeks, "week")} used, ${plural(sched.lectures.length, "lecture")} planned.`,
-      rest: over ? `${plan.newWeekPerChapter && sched.openClasses ? `Each chapter starts a new week, which leaves ${plural(sched.openClasses, "class")} of the term open. ` : ""}${oneOf}.` : `${plural(sched.openClasses, "class")} left open for labs, exams, review, or guests${besides ? `, besides the ${besides} you set aside` : ""}.` };
+      rest: over ? `${plan.newWeekPerChapter && sched.openClasses ? `Starting chapters in new weeks leaves ${plural(sched.openClasses, "class")} of the term open. ` : ""}${oneOf}.` : `${plural(sched.openClasses, "class")} left open for labs, exams, review, or guests${besides ? `, besides the ${besides} you set aside` : ""}.` };
   }
 
   // Ideas whose home chapter is skipped or left to reading, and the chapters that use them:
@@ -530,17 +543,18 @@
   }
 
   function readme() {
-    return [title(), "", `This folder was written by the MLSysBook course planner (${HOME}).`, "",
+    return [title(), "", `This folder was written by the MLSysBook course planner (${HOME})${hubRelease ? `, Instructor Hub release ${hubRelease}` : ""}.`, "",
       "syllabus.md       The plan week by week: classes, readings, goals, and the ideas the plan leaves out.",
       "schedule.csv      One row per lecture, per chapter assigned as reading, per open class, and per class or week without lectures, for a spreadsheet or a learning management system.",
       "                  A cell that holds several papers or files separates them with \" | \".",
       "reading-list.md   What students read each week, ready to post.",
-      plan.start ? "calendar.ics      The lectures as all-day calendar events." : "(no calendar.ics: set the first day of term in the planner to get one)",
+      plan.start ? "calendar.ics      The lectures, and the classes you set aside and named, as all-day calendar events." : "(no calendar.ics: set the first day of term in the planner to get one)",
       "materials.html    Links to every slide deck, lecture notes file, and study sheet the plan uses.",
       "                  The files ending in -student-notes.pdf are the lecture notes written for students.",
       "get-materials.sh  Fetches those files into one folder per week (macOS, Linux). `sh get-materials.sh 1 3` fetches weeks 1 to 3 only.",
       "get-materials.ps1 The same for Windows PowerShell. `.\\get-materials.ps1 -First 1 -Last 3` fetches weeks 1 to 3 only.",
       "                  If Windows refuses to run it, use: powershell -ExecutionPolicy Bypass -File .\\get-materials.ps1",
+      "                  If either script fails, the links in materials.html fetch the same files one at a time.",
       "assistant-brief.md  The plan written as a brief you can paste into an AI assistant.",
       "plan.txt          Open this address to return to the plan and change it. If the book's chapter list has changed since,",
       "                  the page keeps your term and asks you to choose the chapters again; syllabus.md is the record of what you chose.", "",
@@ -591,9 +605,11 @@
       if (!within(plan.minutes, LIMITS.minutes)) throw new Error(`minutes per class must be ${LIMITS.minutes.join(" to ")}`);
       if (!numbers(plan.days, [1, 5]) || !plan.days.length || plan.days.some((d, i) => i > 0 && d <= plan.days[i - 1])) throw new Error("days are 1 (Monday) to 5 (Friday), at least one, each once and in order");
       if (plan.start && !validDate(plan.start)) throw new Error(`"${plan.start}" is not a date written YYYY-MM-DD`);
-      if (!numbers(plan.offWeeks, LIMITS.weeks)) throw new Error(`weeks without lectures are numbered ${LIMITS.weeks.join(" to ")}`);
+      book.chapters.forEach((c) => { if (plan.choice[c.num] === "one" && c.lectures.length === 1) plan.choice[c.num] = "all"; }); // one deck is all of them
+      if (!numbers(plan.offWeeks, LIMITS.weeks) || plan.offWeeks.some((n, i) => i > 0 && n <= plan.offWeeks[i - 1])) throw new Error(`weeks without lectures are numbered ${LIMITS.weeks.join(" to ")}, each once and in order`);
       const keys = new Set([...plan.offWeeks.map(String), ...(Array.isArray(plan.offClasses) ? plan.offClasses.map((c) => `${c[0]}.${c[1]}`) : [])]);
-      if (!Array.isArray(plan.offClasses) || !plan.offClasses.every((c) => Array.isArray(c) && c.length === 2 && within(c[0], LIMITS.weeks) && within(c[1], [1, 5]))) throw new Error("a class without a lecture is given as [week, class of that week], such as [5, 2]");
+      if (!Array.isArray(plan.offClasses) || !plan.offClasses.every((c) => Array.isArray(c) && c.length === 2 && within(c[0], LIMITS.weeks) && within(c[1], [1, 5])) ||
+          plan.offClasses.some((c, i) => i > 0 && (c[0] < plan.offClasses[i - 1][0] || (c[0] === plan.offClasses[i - 1][0] && c[1] <= plan.offClasses[i - 1][1])))) throw new Error("a class without a lecture is given as [week, class of that week], such as [5, 2], each once and in order");
       if (Object.keys(plan.offLabels).some((key) => !keys.has(key) || plan.offLabels[key] !== cleanLabel(plan.offLabels[key]) || !plan.offLabels[key])) throw new Error('a label names a listed week ("9") or class ("5.2") and holds letters, digits, spaces, hyphens, and apostrophes');
       if (!numbers(plan.shareWeek, [1, 99])) throw new Error("chapters that share a week are given by chapter number");
       const sched = schedule();
@@ -653,7 +669,7 @@
       const chosen = plan.choice[c.num];
       const shareBox = canShare && isTaught(c.num) && firstTaught !== c.num
         ? `<label class="cp-join"><input type="checkbox" class="form-check-input" data-join="${c.num}"${plan.shareWeek.includes(c.num) ? " checked" : ""}> <span>Start in the same week as the chapter before it` +
-          `${sched.weekWasFull.has(c.num) ? ' <span class="cp-flag">that week is full, so this starts the next one</span>' : ""}</span></label>` : "";
+          `${sched.weekWasFull.has(c.num) ? ' <span class="cp-flag">that week is full, so this starts in a later one</span>' : ""}</span></label>` : "";
       html += `<div class="cp-ch${chosen === "skip" ? " cp-skip" : ""}">
         <div class="cp-num">${c.num}</div>
         <div>
@@ -909,6 +925,10 @@
   window.addEventListener("resize", keepBudgetBelowHeader);
   window.addEventListener("scroll", keepBudgetBelowHeader, { passive: true }); // the header slides away on the way down
   if (window.ResizeObserver && document.getElementById("quarto-header")) new ResizeObserver(keepBudgetBelowHeader).observe(document.getElementById("quarto-header"));
+
+  // The published site says which release it is; the folder's README records it.
+  const manifest = document.querySelector('meta[name="release-manifest"]');
+  if (manifest) fetch(manifest.content).then((r) => (r.ok ? r.json() : null)).then((m) => { if (m && /^[\w.-]{1,20}$/.test(m.releaseId || "")) hubRelease = m.releaseId; }).catch(() => {});
 
   const saved = savedPlan();
   fetch("assets/planner/index.json").then((r) => r.json()).then((index) => { volumes = index.volumes; }, () => { volumes = []; })

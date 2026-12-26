@@ -24,7 +24,7 @@ name: '🧮 MLSYSIM · 🚀 Publish (Live)'
 #
 # Requires:
 #   - Secrets: GITHUB_TOKEN only
-#   - Vars: DEV_MLSYSIM_PATH, PRODUCTION_DOMAIN, PYTHON_VERSION
+#   - Vars: DEV_MLSYSIM_PATH, PRODUCTION_DOMAIN
 #   - Container: ubuntu-latest
 #
 # Related:
@@ -149,7 +149,7 @@ jobs:
     timeout-minutes: 30  # longest successful run 14.6 min over 14 runs (measured 2026-12-05)
     environment:
       name: production
-      url: ${{ vars.PRODUCTION_DOMAIN || 'https://mlsysbook.ai' }}/${{ vars.DEV_MLSYSIM_PATH || 'mlsysim' }}/
+      url: ${{ vars.PRODUCTION_DOMAIN }}/${{ vars.DEV_MLSYSIM_PATH }}/
     needs: [guard, prepare, build-pdf]
     if: inputs.confirm == 'PUBLISH'
     concurrency:
@@ -157,6 +157,21 @@ jobs:
       cancel-in-progress: false
 
     steps:
+      - name: '🔒 Verify required GitHub variables'
+        env:
+          DEV_MLSYSIM_PATH: ${{ vars.DEV_MLSYSIM_PATH }}
+          PRODUCTION_DOMAIN: ${{ vars.PRODUCTION_DOMAIN }}
+        run: |
+          : "${DEV_MLSYSIM_PATH:?Missing GitHub Actions variable: DEV_MLSYSIM_PATH}"
+          : "${PRODUCTION_DOMAIN:?Missing GitHub Actions variable: PRODUCTION_DOMAIN}"
+          case "$DEV_MLSYSIM_PATH" in
+            *[!A-Za-z0-9_/-]*|.*|-*|/*|*/|*//*|*..*) echo "::error::Unsafe deploy subpath DEV_MLSYSIM_PATH='$DEV_MLSYSIM_PATH'"; exit 1 ;;
+          esac
+          case "$PRODUCTION_DOMAIN" in
+            https://*[!/]) ;;
+            *) echo "::error::PRODUCTION_DOMAIN must start with https:// and have no trailing slash (got '$PRODUCTION_DOMAIN')"; exit 1 ;;
+          esac
+
       - name: 📥 Checkout
         uses: actions/checkout@v6
 
@@ -164,7 +179,7 @@ jobs:
         uses: actions/setup-python@v6
         with:
           # Same interpreter as mlsysim-validate-dev, which builds this site on every push.
-          python-version: ${{ vars.PYTHON_VERSION || '3.12' }}
+          python-version: '3.12'
 
       - name: 🔧 Setup Quarto
         uses: quarto-dev/quarto-actions/setup@v2
@@ -243,7 +258,7 @@ jobs:
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
           publish_dir: ./mlsysim/docs/_build
-          destination_dir: ${{ vars.DEV_MLSYSIM_PATH || 'mlsysim' }}
+          destination_dir: ${{ vars.DEV_MLSYSIM_PATH }}
           publish_branch: gh-pages
           keep_files: true
           commit_message: '🧮 Deploy MLSYSIM ${{ needs.prepare.outputs.new_tag }} - ${{ github.sha }}'

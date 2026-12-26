@@ -12,7 +12,7 @@ from binder.cli.core.rule_files import rule_terms
 from binder.topics.check import Check, Finding, Page
 from binder.topics.math.markdown import excerpt, text_with_units
 
-ALLOWLIST = "unit_token_allowlist.txt"
+ALLOWLIST = "unit_allowlist.yaml"
 
 _GLUED = re.compile(r"\d+(?:\.\d+)?(?:ms|GB|TB|MB|KB|Gbps|Mbps|Tbps|TFLOPS|GFLOPS|W)\b")
 _TOKEN = re.compile(r"[^\W_-]*(?:-[^\W_-]*)*")
@@ -20,7 +20,7 @@ _TOKEN = re.compile(r"[^\W_-]*(?:-[^\W_-]*)*")
 
 def find(page: Page) -> Iterator[Finding]:
     """Report glued units, except in names such as ``A100-SXM4-80GB``."""
-    allowed = rule_terms(ALLOWLIST)
+    allowed = rule_terms(ALLOWLIST, "tokens")
     for number, prose, line in text_with_units(page):
         for match in _GLUED.finditer(prose):
             if match[0] not in allowed and _whole_token(line, match) not in allowed:

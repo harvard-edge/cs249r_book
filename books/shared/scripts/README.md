@@ -28,8 +28,6 @@ All paths in Quarto configs are relative to `books/` (for example `shared/script
 | `check_original_convolution.py` | Exercises the Volume I convolution figure checkpoint and scan walkthrough through shared player controls. |
 | `margin_figures/` | Volume IV margin-figure generator (`generate_margin_figures.py`), device renderers (`devices.py`), and reviewed-art digest ledger (`reviewed_art.json`). |
 | `images/build_locator_stack.py` | Generates Volume IV chapter locator stack SVGs (`fig_locator.svg`). |
-| `fix_times_math.py` | One-off helper for dimension-like `N×M` inline math normalization. |
-| `revert_times_multipliers.py` | Companion helper reverting multiplier/range `×` to `N$\times$` form. |
 
 ## How `resolve_cross_references.py` Works
 

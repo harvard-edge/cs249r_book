@@ -8,29 +8,38 @@ Good: ``in napkin math \ref{nbk-x}`` and, to open a sentence, ``Napkin math \ref
 
 from __future__ import annotations
 
+from functools import lru_cache
 import re
 from typing import Iterator, Optional
 
+from binder.cli.core.callout_blocks import BLOCKS_FILE, callout_nouns
 from binder.cli.core.qmd import lines_outside_code
 from binder.topics.check import Check, Finding, Page
-from binder.topics.refs.callouts import NOUNS
 from binder.topics.refs.markdown import Position, sentence_position
 
-_NOUN = "|".join(f"(?:{noun})" for noun in NOUNS.values())
-_REFERENCE = re.compile(
-    rf"(?<![\w-])({_NOUN})[\s~]*\\ref\{{({'|'.join(NOUNS)})-[^}}]+\}}", re.IGNORECASE
-)
 _FOOTNOTE_START = re.compile(r"^\s*\[\^fn-[^\]]+\]:\s*$")
+
+
+@lru_cache(maxsize=1)
+def _compiled() -> tuple[dict[str, str], re.Pattern[str]]:
+    nouns = callout_nouns()
+    noun_alt = "|".join(f"(?:{noun})" for noun in nouns.values())
+    ref_re = re.compile(
+        rf"(?<![\w-])({noun_alt})[\s~]*\\ref\{{({'|'.join(nouns)})-[^}}]+\}}",
+        re.IGNORECASE,
+    )
+    return nouns, ref_re
 
 
 def find(page: Page) -> Iterator[Finding]:
     """Report each noun that is retired or has the wrong capitals."""
+    nouns, reference_re = _compiled()
     for number, line in lines_outside_code(page.lines):
         text = line.strip()
         if text.startswith(("#", ":::", "<!--")):
             continue
-        for match in _REFERENCE.finditer(line):
-            if not re.fullmatch(NOUNS[match[2].lower()], match[1], re.IGNORECASE):
+        for match in reference_re.finditer(line):
+            if not re.fullmatch(nouns[match[2].lower()], match[1], re.IGNORECASE):
                 continue  # a noun for another type of callout
             if _FOOTNOTE_START.match(line[: match.start()]):
                 position = Position.START
@@ -72,4 +81,5 @@ CHECK = Check(
     description="Custom callout reference nouns follow sentence position",
     find=find,
     note='"napkin math \\ref{}" mid-sentence, "Napkin math \\ref{}" at a start; never Title Case',
+    rule_file=BLOCKS_FILE,
 )

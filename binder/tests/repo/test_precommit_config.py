@@ -50,8 +50,12 @@ def test_which_hooks_there_are_and_the_files_that_start_them() -> None:
         "books/config/binder/rules/abbreviations.yaml",
         "books/config/binder/rules/concept_terms.yaml",
         "books/config/binder/rules/heading_rules.yaml",
-        "books/config/binder/rules/footnote_caps_allowlist.txt",
-        "books/config/binder/rules/unit_token_allowlist.txt",
+        "books/config/binder/rules/footnote_allowlist.yaml",
+        "books/config/binder/rules/index_allowlist.yaml",
+        "books/config/binder/rules/mitpress_terms.yaml",
+        "books/config/binder/rules/prose_rules.yaml",
+        "books/config/binder/rules/terms.yaml",
+        "books/config/binder/rules/unit_allowlist.yaml",
         "books/config/binder/baselines/captions_baseline.json",
         "books/config/binder/baselines/accepted_fps.json",
         "books/vol2/15_sustainable_ai/data/epoch_sustainability_manifest.json",
@@ -61,6 +65,9 @@ def test_which_hooks_there_are_and_the_files_that_start_them() -> None:
         "binder/tools/scripts/compile_figure_explore.py",
     ):
         assert chk_re.search(sample), f"book-check-all files regex missed {sample}"
+    assert not chk_re.search("books/config/binder/rules/spelling_allowlist.yaml")
+    cli_re = re.compile(hooks_by_id["book-check-cli-contract"]["files"])
+    assert cli_re.search("books/config/binder/rules/spelling_allowlist.yaml")
     # Raster & SVG images stay out of book-check-all so --all-files stays in 1 xargs batch
     for img_sample in (
         "books/vol1/01_introduction/images/diagram.svg",

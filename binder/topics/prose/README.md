@@ -49,4 +49,6 @@ The word lists are in `books/config/binder/rules/`:
 | `concept_terms.yaml` | `concept-caps`, `alt-text-style` |
 | `index_allowlist.yaml` | `sentence-start` |
 | `mitpress_terms.yaml` | `spelling-dict` and `format mitpress-terms` |
-| `spelling_prose_allowlist.txt`, `spelling_tikz_allowlist.txt` | `spelling` |
+| `prose_rules.yaml` | `coined-nouns`, `compound-prefix`, `duplicate-words` |
+| `spelling_allowlist.yaml` | `spelling` |
+| `terms.yaml` | `spelling-dict`, `sentence-start`, `spelling` |

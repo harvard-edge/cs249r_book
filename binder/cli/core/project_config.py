@@ -29,13 +29,14 @@ DEFAULT_RULE_FILES: tuple[str, ...] = (
     "abbreviations.yaml",
     "bib_terms.yaml",
     "concept_terms.yaml",
-    "footnote_caps_allowlist.txt",
+    "footnote_allowlist.yaml",
     "heading_rules.yaml",
     "index_allowlist.yaml",
     "mitpress_terms.yaml",
-    "spelling_prose_allowlist.txt",
-    "spelling_tikz_allowlist.txt",
-    "unit_token_allowlist.txt",
+    "prose_rules.yaml",
+    "spelling_allowlist.yaml",
+    "terms.yaml",
+    "unit_allowlist.yaml",
 )
 DEFAULT_BASELINES_DIR = Path("books/config/binder/baselines")
 
@@ -65,9 +66,7 @@ _ROMAN_NUMERALS: dict[int, str] = {
 _LEGACY_RULE_PATHS: dict[str, Path] = {
     "abbreviations.yaml": Path("binder/cli/data/abbreviations.yaml"),
     "concept_terms.yaml": Path("binder/cli/data/concept_terms.yaml"),
-    "footnote_caps_allowlist.txt": Path("binder/cli/data/footnote_caps_allowlist.txt"),
     "heading_rules.yaml": Path("binder/cli/data/heading_rules.yaml"),
-    "unit_token_allowlist.txt": Path("binder/cli/data/unit_token_allowlist.txt"),
 }
 
 _LEGACY_BASELINE_PATHS: dict[str, Path] = {
@@ -75,12 +74,16 @@ _LEGACY_BASELINE_PATHS: dict[str, Path] = {
     "bib_lint_baseline.json": Path("binder/tools/bib_lint_baseline.json"),
     "bib_lint_style_baseline.json": Path("binder/tools/bib_lint_style_baseline.json"),
     "captions_baseline.json": Path("binder/tools/audit/baselines/captions_baseline.json"),
-    "registry_migration_manifest.json": Path("binder/tools/audit/artifacts/registry_migration_manifest.json"),
+    "registry_migration_manifest.json": Path(
+        "binder/tools/audit/artifacts/registry_migration_manifest.json"
+    ),
 }
 
 _LEGACY_MANIFEST_PATHS: dict[str, Path] = {
     "lycheeignore": Path("binder/config/linting/.lycheeignore"),
-    "epoch_sustainability_manifest": Path("binder/tools/audits/epoch_sustainability_manifest.json"),
+    "epoch_sustainability_manifest": Path(
+        "binder/tools/audits/epoch_sustainability_manifest.json"
+    ),
 }
 
 
@@ -94,6 +97,7 @@ class ProjectConfig:
     baselines_dir: Path = DEFAULT_BASELINES_DIR
     manifest_paths: Mapping[str, Path] = field(default_factory=lambda: dict(DEFAULT_MANIFEST_PATHS))
     volumes: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
+    overrides: Mapping[str, Any] = field(default_factory=dict)
     raw: Mapping[str, Any] = field(default_factory=dict)
     project_title: str = DEFAULT_PROJECT_TITLE
     books_dir: Path = DEFAULT_BOOKS_DIR
@@ -112,8 +116,6 @@ def _normalize_repo_root(repo_root: Path | str | None) -> Path:
     if repo_root is None:
         return default_repo_root()
     root = Path(repo_root).resolve()
-    # If a caller passes books/ directly, climb to repo root when books/config/binder
-    # exists or when books/config sits next to a sibling binder/ directory.
     if root.name == "books" and (
         (root / "config" / "binder").is_dir()
         or ((root / "config").is_dir() and (root.parent / "binder").is_dir())
@@ -133,9 +135,7 @@ def _load_cached(resolved_root: Path) -> ProjectConfig:
     if data is None:
         data = {}
     if not isinstance(data, dict):
-        raise ValueError(
-            f"{cfg_path} must be a YAML mapping (got {type(data).__name__})."
-        )
+        raise ValueError(f"{cfg_path} must be a YAML mapping (got {type(data).__name__}).")
 
     raw_version = data.get("schema_version")
     if raw_version is None:
@@ -189,6 +189,7 @@ def _load_cached(resolved_root: Path) -> ProjectConfig:
             manifest_paths[key] = Path(val.strip())
 
     volumes = data.get("volumes") if isinstance(data.get("volumes"), dict) else {}
+    overrides = data.get("overrides") if isinstance(data.get("overrides"), dict) else {}
     return ProjectConfig(
         repo_root=resolved_root,
         config_path=cfg_path,
@@ -196,6 +197,7 @@ def _load_cached(resolved_root: Path) -> ProjectConfig:
         baselines_dir=baselines_dir,
         manifest_paths=manifest_paths,
         volumes=volumes,
+        overrides=overrides,
         raw=data,
         project_title=project_title,
         books_dir=books_dir,
@@ -221,11 +223,7 @@ def resolve_books_dir(repo_root: Path | str | None = None) -> Path:
 
 
 def resolve_volume_names(repo_root: Path | str | None = None) -> list[str]:
-    """Return configured volume directory names from ``binder.yaml`` in declaration order.
-
-    Falls back to ``["vol1", "vol2", "vol3", "vol4"]`` when ``binder.yaml`` is
-    absent or declares no ``volumes`` entries.
-    """
+    """Return configured volume directory names from ``binder.yaml`` in declaration order."""
     cfg = load_project_config(repo_root)
     if cfg.volumes:
         return [str(vol) for vol in cfg.volumes.keys()]
@@ -259,6 +257,38 @@ def resolve_volume_title(vol: str, repo_root: Path | str | None = None) -> str:
     return vol.capitalize()
 
 
+def resolve_volume_transpose(vol: str | None, repo_root: Path | str | None = None) -> str:
+    """Return the configured transpose symbol (``^T`` or ``^\\top``) for *vol*."""
+    cfg = load_project_config(repo_root)
+    if vol and isinstance(cfg.volumes.get(vol), Mapping):
+        val = cfg.volumes[vol].get("transpose")
+        if isinstance(val, str) and val.strip():
+            return val.strip()
+    if not cfg.volumes and vol == "vol4":
+        return r"^\top"
+    return "^T"
+
+
+def resolve_approved_table_colwidths(
+    repo_root: Path | str | None = None,
+) -> frozenset[tuple[str, tuple[int, ...]]]:
+    """Return approved ``(book_rel_path, widths_tuple)`` exceptions from ``binder.yaml``.
+
+    Never falls back to the live checkout when an explicit *repo_root* is given.
+    """
+    cfg = load_project_config(repo_root)
+    raw_map = cfg.overrides.get("approved_table_colwidths")
+    if not isinstance(raw_map, Mapping):
+        return frozenset()
+    out: set[tuple[str, tuple[int, ...]]] = set()
+    for path_str, vecs in raw_map.items():
+        if isinstance(path_str, str) and isinstance(vecs, list):
+            for vec in vecs:
+                if isinstance(vec, list) and all(isinstance(x, int) for x in vec):
+                    out.add((path_str, tuple(vec)))
+    return frozenset(out)
+
+
 def resolve_bib_path(key: str, repo_root: Path | str | None = None) -> Path:
     """Resolve a configured bibliography path (``master``, ``manifest``, or ``inbox``)."""
     cfg = load_project_config(repo_root)
@@ -279,19 +309,7 @@ def resolve_rule_path(
     *,
     allow_repo_fallback: bool = True,
 ) -> Path:
-    """Resolve a book rule/allowlist file under ``books/config/binder/rules/``.
-
-    Resolution order:
-      1. ``<repo_root>/<cfg.rules_dir>/<filename>`` (canonical location).
-      2. ``<repo_root>/<legacy_path>`` if a test fixture placed a file at the
-         pre-migration path inside ``tmp_path``.
-      3. When ``allow_repo_fallback=True`` (default) and ``repo_root`` differs
-         from the checkout root, ``<checkout_root>/books/config/binder/rules/<filename>``
-         so isolated ``tmp_path`` unit tests still inherit book dictionaries
-         without copying ``books/config/binder/rules/`` into every fixture.
-      4. Canonical path ``<repo_root>/<cfg.rules_dir>/<filename>`` (non-existent)
-         so missing-file error messages name the canonical location.
-    """
+    """Resolve a book rule/allowlist file under ``books/config/binder/rules/``."""
     cfg = load_project_config(repo_root)
     primary = cfg.repo_root / cfg.rules_dir / filename
     if primary.is_file():
@@ -325,13 +343,6 @@ def resolve_baseline_path(
     an isolated ``tmp_path`` fixture to the checkout's live baselines. A unit
     test running against ``tmp_path`` starts with an empty baseline unless the
     test explicitly creates a baseline inside ``tmp_path``.
-
-    Resolution order:
-      1. If ``for_write=True``, always return ``<repo_root>/<cfg.baselines_dir>/<filename>``.
-      2. ``<repo_root>/<cfg.baselines_dir>/<filename>`` if it exists.
-      3. ``<repo_root>/<legacy_path>`` if an isolated test fixture placed a
-         baseline at the pre-migration relative path inside ``repo_root``.
-      4. Canonical path ``<repo_root>/<cfg.baselines_dir>/<filename>`` (non-existent).
     """
     cfg = load_project_config(repo_root)
     primary = cfg.repo_root / cfg.baselines_dir / filename

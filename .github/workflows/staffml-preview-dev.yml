@@ -28,8 +28,8 @@ name: '🎯 StaffML · 👁️ Preview (Dev)'
 #
 # Requires:
 #   - Secrets: SSH_DEPLOY_KEY (deploy job only)
-#   - Vars: DEV_REPO_URL, DEV_STAFFML_PATH, NODE_VERSION, PRODUCTION_DOMAIN,
-#     PYTHON_VERSION, STAFFML_VAULT_WORKER_URL
+#   - Vars: DEV_REPO_URL, DEV_STAFFML_PATH, PRODUCTION_DOMAIN,
+#     STAFFML_VAULT_WORKER_URL
 #   - Container: ubuntu-latest (delegates validation to called workflows)
 #
 # Related:
@@ -98,11 +98,10 @@ env:
   STAFFML_ROOT:    staffml/app
   VAULT_DIR:       staffml/vault
   VAULT_CLI_DIR:   staffml/vault-cli
-  DEV_STAFFML_PATH: ${{ vars.DEV_STAFFML_PATH || 'staffml' }}
   # Node 22 to match staffml-publish-live, which builds the production app on
   # 22 (wrangler requires it); validating on 20 tested a different toolchain.
-  NODE_VERSION:    ${{ vars.NODE_VERSION || '22' }}
-  PYTHON_VERSION:  ${{ vars.PYTHON_VERSION  || '3.12' }}
+  NODE_VERSION:    '22'
+  PYTHON_VERSION:  '3.12'
 
 jobs:
   # ===========================================================================
@@ -134,7 +133,26 @@ jobs:
     name: '🔨 Build StaffML'
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    env:
+      DEV_STAFFML_PATH: ${{ vars.DEV_STAFFML_PATH }}
     steps:
+      - name: '🔒 Verify required GitHub variables'
+        env:
+          DEV_STAFFML_PATH: ${{ vars.DEV_STAFFML_PATH }}
+          PRODUCTION_DOMAIN: ${{ vars.PRODUCTION_DOMAIN }}
+          STAFFML_VAULT_WORKER_URL: ${{ vars.STAFFML_VAULT_WORKER_URL }}
+        run: |
+          : "${DEV_STAFFML_PATH:?Missing GitHub Actions variable: DEV_STAFFML_PATH}"
+          : "${PRODUCTION_DOMAIN:?Missing GitHub Actions variable: PRODUCTION_DOMAIN}"
+          : "${STAFFML_VAULT_WORKER_URL:?Missing GitHub Actions variable: STAFFML_VAULT_WORKER_URL}"
+          case "$DEV_STAFFML_PATH" in
+            *[!A-Za-z0-9_/-]*|.*|-*|/*|*/|*//*|*..*) echo "::error::Unsafe deploy subpath DEV_STAFFML_PATH='$DEV_STAFFML_PATH'"; exit 1 ;;
+          esac
+          case "$PRODUCTION_DOMAIN" in
+            https://*[!/]) ;;
+            *) echo "::error::PRODUCTION_DOMAIN must start with https:// and have no trailing slash (got '$PRODUCTION_DOMAIN')"; exit 1 ;;
+          esac
+
       - name: 📥 Checkout
         uses: actions/checkout@v6
 
@@ -175,15 +193,15 @@ jobs:
         env:
           NEXT_PUBLIC_BASE_PATH: /cs249r_book_dev/${{ env.DEV_STAFFML_PATH }}
           NEXT_PUBLIC_ECOSYSTEM_BASE: https://harvard-edge.github.io/cs249r_book_dev
-          NEXT_PUBLIC_ANALYTICS_URL: ${{ vars.PRODUCTION_DOMAIN || 'https://mlsysbook.ai' }}/api/staffml-analytics
+          NEXT_PUBLIC_ANALYTICS_URL: ${{ vars.PRODUCTION_DOMAIN }}/api/staffml-analytics
           # Preview builds share the production interviewer worker. This
           # means preview PRs can exercise the real hosted AskInterviewer
           # panel, and any rate-limit hits on preview count against the
           # same global budget as production. The CORS allowlist on the
           # worker already includes localhost plus the production origins.
-          NEXT_PUBLIC_INTERVIEWER_ENDPOINT: ${{ vars.PRODUCTION_DOMAIN || 'https://mlsysbook.ai' }}/api/staffml-interviewer
+          NEXT_PUBLIC_INTERVIEWER_ENDPOINT: ${{ vars.PRODUCTION_DOMAIN }}/api/staffml-interviewer
           # Preview shares the production worker (same D1 data).
-          NEXT_PUBLIC_VAULT_API: ${{ vars.STAFFML_VAULT_WORKER_URL || 'https://staffml-vault.mlsysbook-ai-account.workers.dev' }}
+          NEXT_PUBLIC_VAULT_API: ${{ vars.STAFFML_VAULT_WORKER_URL }}
           NEXT_PUBLIC_VAULT_RELEASE: "1.0.2"
         run: npm run build
 
@@ -270,7 +288,20 @@ jobs:
     runs-on: ubuntu-latest
     needs: [validate-dev, validate-vault, build]
     timeout-minutes: 10
+    env:
+      DEV_STAFFML_PATH: ${{ vars.DEV_STAFFML_PATH }}
     steps:
+      - name: '🔒 Verify required GitHub variables'
+        env:
+          DEV_REPO_URL: ${{ vars.DEV_REPO_URL }}
+          DEV_STAFFML_PATH: ${{ vars.DEV_STAFFML_PATH }}
+        run: |
+          : "${DEV_REPO_URL:?Missing GitHub Actions variable: DEV_REPO_URL}"
+          : "${DEV_STAFFML_PATH:?Missing GitHub Actions variable: DEV_STAFFML_PATH}"
+          case "$DEV_STAFFML_PATH" in
+            *[!A-Za-z0-9_/-]*|.*|-*|/*|*/|*//*|*..*) echo "::error::Unsafe deploy subpath DEV_STAFFML_PATH='$DEV_STAFFML_PATH'"; exit 1 ;;
+          esac
+
       - name: 📥 Download build artifact
         uses: actions/download-artifact@v8
         with:
@@ -292,24 +323,24 @@ jobs:
           git config --global user.name "GitHub Actions"
 
           echo "🔄 Cloning dev preview repository..."
-          git clone --depth=1 ${{ vars.DEV_REPO_URL || 'git@github.com:harvard-edge/cs249r_book_dev.git' }} target-repo
+          git clone --depth=1 "${{ vars.DEV_REPO_URL }}" target-repo
           cd target-repo
 
-          echo "🧹 Cleaning staffml directory..."
-          rm -rf staffml
-          mkdir -p staffml
+          echo "🧹 Cleaning ${DEV_STAFFML_PATH} directory..."
+          rm -rf "${DEV_STAFFML_PATH}"
+          mkdir -p "${DEV_STAFFML_PATH}"
 
           echo "🚚 Copying StaffML build..."
-          cp -r "${{ github.workspace }}/staffml-out/." staffml/
+          cp -r "${{ github.workspace }}/staffml-out/." "${DEV_STAFFML_PATH}/"
 
-          if [ ! -f "staffml/index.html" ]; then
-            echo "❌ CRITICAL: staffml/index.html missing. Aborting."
+          if [ ! -f "${DEV_STAFFML_PATH}/index.html" ]; then
+            echo "❌ CRITICAL: ${DEV_STAFFML_PATH}/index.html missing. Aborting."
             exit 1
           fi
 
           echo "📦 Committing and pushing..."
           git add .
-          git commit -m "🎯 Deploy StaffML dev to /staffml/ from ${{ github.sha }}" --allow-empty || echo "🟡 Nothing to commit"
+          git commit -m "🎯 Deploy StaffML dev to /${DEV_STAFFML_PATH}/ from ${{ github.sha }}" --allow-empty || echo "🟡 Nothing to commit"
 
           # Retry push with reset + re-copy to handle concurrent deploys
           PUSHED=false
@@ -322,11 +353,11 @@ jobs:
             echo "⚠️ Push failed (attempt $i/3), resetting to latest origin/main and re-staging..."
             git fetch origin main
             git reset --hard origin/main
-            rm -rf staffml
-            mkdir -p staffml
-            cp -r "${{ github.workspace }}/staffml-out/." staffml/
+            rm -rf "${DEV_STAFFML_PATH}"
+            mkdir -p "${DEV_STAFFML_PATH}"
+            cp -r "${{ github.workspace }}/staffml-out/." "${DEV_STAFFML_PATH}/"
             git add .
-            git commit -m "🎯 Deploy StaffML dev to /staffml/ from ${{ github.sha }}" --allow-empty || true
+            git commit -m "🎯 Deploy StaffML dev to /${DEV_STAFFML_PATH}/ from ${{ github.sha }}" --allow-empty || true
           done
           if [ "$PUSHED" != "true" ]; then
             echo "❌ Push failed after 3 attempts."

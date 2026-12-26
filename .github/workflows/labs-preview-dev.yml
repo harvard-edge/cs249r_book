@@ -23,7 +23,7 @@ name: '🔮 Labs · 👁️ Preview (Dev)'
 #
 # Requires:
 #   - Secrets: SSH_DEPLOY_KEY
-#   - Vars: DEV_LABS_PATH, DEV_REPO, DEV_REPO_URL, PYTHON_VERSION
+#   - Vars: DEV_LABS_PATH, DEV_REPO, DEV_REPO_URL
 #   - Container: ubuntu-latest
 #
 # Related:
@@ -55,6 +55,19 @@ jobs:
     timeout-minutes: 20  # longest successful run 3.9 min over 23 runs (measured 2026-12-05)
 
     steps:
+      - name: '🔒 Verify required GitHub variables'
+        env:
+          DEV_LABS_PATH: ${{ vars.DEV_LABS_PATH }}
+          DEV_REPO: ${{ vars.DEV_REPO }}
+          DEV_REPO_URL: ${{ vars.DEV_REPO_URL }}
+        run: |
+          : "${DEV_LABS_PATH:?Missing GitHub Actions variable: DEV_LABS_PATH}"
+          : "${DEV_REPO:?Missing GitHub Actions variable: DEV_REPO}"
+          : "${DEV_REPO_URL:?Missing GitHub Actions variable: DEV_REPO_URL}"
+          case "$DEV_LABS_PATH" in
+            *[!A-Za-z0-9_/-]*|.*|-*|/*|*/|*//*|*..*) echo "::error::Unsafe deploy subpath DEV_LABS_PATH='$DEV_LABS_PATH'"; exit 1 ;;
+          esac
+
     # --- Phase: Setup environment and build Labs site ---
       - name: 📥 Checkout
         uses: actions/checkout@v6
@@ -62,7 +75,7 @@ jobs:
       - name: 🐍 Setup Python
         uses: actions/setup-python@v6
         with:
-          python-version: ${{ vars.PYTHON_VERSION || '3.12' }}
+          python-version: '3.12'
 
       - name: 📦 Install dependencies
         run: |
@@ -113,30 +126,27 @@ jobs:
           git config --global user.email "actions@github.com"
           git config --global user.name "GitHub Actions"
 
-          echo "🔄 Cloning dev preview repository (${{ vars.DEV_REPO || 'harvard-edge/cs249r_book_dev' }})..."
-          git clone --depth=1 ${{ vars.DEV_REPO_URL || 'git@github.com:harvard-edge/cs249r_book_dev.git' }} target-repo
+          echo "🔄 Cloning dev preview repository (${{ vars.DEV_REPO }})..."
+          git clone --depth=1 "${{ vars.DEV_REPO_URL }}" target-repo
 
           cd target-repo
 
-          echo "🧹 Cleaning ${{ vars.DEV_LABS_PATH || 'labs' }} directory..."
-          rm -rf ${{ vars.DEV_LABS_PATH || 'labs' }}
-          mkdir -p ${{ vars.DEV_LABS_PATH || 'labs' }}
-
+          echo "🧹 Cleaning ${{ vars.DEV_LABS_PATH }} directory..."
+          rm -rf "${{ vars.DEV_LABS_PATH }}"
+          mkdir -p "${{ vars.DEV_LABS_PATH }}"
           echo "🚚 Copying Labs site content..."
-          cp -r "${{ github.workspace }}/labs/_build/." ${{ vars.DEV_LABS_PATH || 'labs' }}/
-
+          cp -r "${{ github.workspace }}/labs/_build/." "${{ vars.DEV_LABS_PATH }}/"
           echo "🔍 Validating deployment content..."
-          if [ ! -f "${{ vars.DEV_LABS_PATH || 'labs' }}/index.html" ]; then
-            echo "❌ CRITICAL: ${{ vars.DEV_LABS_PATH || 'labs' }}/index.html is missing. Aborting deployment."
+          if [ ! -f "${{ vars.DEV_LABS_PATH }}/index.html" ]; then
+            echo "❌ CRITICAL: ${{ vars.DEV_LABS_PATH }}/index.html is missing. Aborting deployment."
             exit 1
           fi
 
-          echo "🔮 Contents of ${{ vars.DEV_LABS_PATH || 'labs' }}/:"
-          ls -la ${{ vars.DEV_LABS_PATH || 'labs' }}/ | head -10
-
+          echo "🔮 Contents of ${{ vars.DEV_LABS_PATH }}/:"
+          ls -la "${{ vars.DEV_LABS_PATH }}/" | head -10
           echo "🔮 Committing and pushing changes..."
           git add .
-          git commit -m "🔮 Deploy Labs dev to /${{ vars.DEV_LABS_PATH || 'labs' }}/ from ${{ github.sha }}" --allow-empty || echo "🟡 Nothing to commit"
+          git commit -m "🔮 Deploy Labs dev to /${{ vars.DEV_LABS_PATH }}/ from ${{ github.sha }}" --allow-empty || echo "🟡 Nothing to commit"
 
           # Retry push with rebase to handle concurrent deploys
           for i in 1 2 3; do
@@ -148,5 +158,5 @@ jobs:
             git pull --rebase origin main || true
           done
 
-          DEV_REPO_SLUG="${{ vars.DEV_REPO || 'harvard-edge/cs249r_book_dev' }}"
-          echo "✅ Labs deployed to: https://harvard-edge.github.io/${DEV_REPO_SLUG##*/}/${{ vars.DEV_LABS_PATH || 'labs' }}/"
+          DEV_REPO_SLUG="${{ vars.DEV_REPO }}"
+          echo "✅ Labs deployed to: https://harvard-edge.github.io/${DEV_REPO_SLUG##*/}/${{ vars.DEV_LABS_PATH }}/"
