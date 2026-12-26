@@ -102,7 +102,8 @@ chapter's answer that the section establishes. Three things then hold:
   shows that the chapter's answer is missing a claim.
 
 A volume reads the same way one level up: its chapter questions, in order, lead to what
-the volume promises.
+the volume promises. Each volume's question and answer are in
+`books/config/volume-questions.yml`.
 
 The outline is being written volume by volume. The template lists the volumes that carry
 it under `outlined`. In those, a section block has `Question`, `Answer`, `Supplies`,
