@@ -443,24 +443,39 @@ def pallet():
     svg('pallet', 570, 425, b)
 
 def flood():
+    # The permission loop runs every 1 ms. Charge its 0.25 ms to the
+    # whole queue, including the veto, until the response time stabilizes.
+    def response_ms(forged):
+        cpu = (forged + 1) * 1.8
+        elapsed = cpu
+        while True:
+            updated = cpu + np.ceil(elapsed / 1.0) * 0.25
+            if updated == elapsed:
+                return elapsed
+            elapsed = updated
+
     n = np.arange(0, 61)
-    fin = (n + 1) * 0.0018 * 1000.0
+    fin = np.array([response_ms(count) for count in n])
     fig, ax = plt.subplots(figsize=(5.4, 2.55))
     ax.plot(n, fin, color=SLATE, lw=2.6)
     specs = [
-        (0.100775 * 1000.0, 'deadline: 100.8 ms', RED, 55, (56.2, 95.0, 'left')),
-        ((0.100775 - 0.06331072) * 1000.0, 'after admission:\n37.5 ms', AMBER, 20, (21.8, 33.5, 'left')),
+        (100.775, 'deadline: 100.78 ms', RED),
+        (37.46428, 'after admission:\n37.5 ms', AMBER),
     ]
-    for budget, lab, col, nn, (tx, ty, ha) in specs:
+    for budget, lab, col in specs:
+        first = np.searchsorted(fin, budget, side='right')
         ax.axhline(budget, color=col, lw=2, ls='--')
-        ax.text(1.2, budget + 2.5, lab, color=col, fontsize=11.0, fontweight='bold', va='bottom', ha='left', linespacing=1.0)
-        ax.plot([nn], [(nn + 1) * 0.0018 * 1000.0], 'o', color=col, ms=8, zorder=5)
-        ax.text(tx, ty, f'{nn} forged', color=col, fontsize=11.5, fontweight='bold', va='top', ha=ha)
-    ax.set_xlim(0, 68)
-    ax.set_ylim(0, 118)
+        ax.text(2, budget + 4, lab, color=col, fontsize=11.0, fontweight='bold', va='bottom', ha='left', linespacing=1.0)
+        ax.plot(first, fin[first], 'o', color=col, ms=8, zorder=5)
+        ax.text(first + 2, budget - 4, f'{first} forged', color=col, fontsize=11.5, fontweight='bold', va='top', ha='left')
+    ax.set_xticks(np.arange(0, 61, 10))
+    ax.set_yticks(np.arange(0, 161, 40))
+    ax.set_xlim(0, 60)
+    ax.set_ylim(0, 160)
     ax.set_xlabel('Forged signed packets queued ahead of the veto', fontsize=12)
     ax.set_ylabel('Veto verified at (ms)', fontsize=12)
-    ax.text(66.5, 6, '1.8 ms per Ed25519 check\n(illustrative)', ha='right', fontsize=10.5, color=sp.C['neutral'])
+    ax.text(59, 10, '1.8 ms of CPU time per check\nPermission loop: 0.25 ms every 1 ms',
+            ha='right', fontsize=10.5, color=sp.C['neutral'])
     save(fig, 'flood')
 
 def channels():
