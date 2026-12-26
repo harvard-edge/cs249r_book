@@ -18,16 +18,18 @@ Answer:
   - Every stage from a request's arrival to the reply takes time from the same budget, so the
     service does all the work it can before the request arrives.
   - Because waiting times rise sharply as a worker approaches full utilization, the service
-    counts only replies that finish on time and includes a reserve for bursts when it calculates
-    how much capacity it needs and what that capacity costs.
+    keeps a reserve for bursts and counts only replies that meet both the deadline and the
+    quality requirement when it calculates how much capacity it needs and what that capacity
+    costs.
   - Batching raises a worker's capacity by sharing fixed execution costs across requests, and
-    the oldest request's deadline limits how long the worker can wait for more requests to join
-    the batch.
+    the request with the least time to spare limits how long the worker can wait for more
+    requests to join the batch.
   - To keep the model within its share of the time budget, the service reduces delays around the
     arithmetic by choosing a compatible engine and precision that preserve accuracy, keeping the
     accelerator supplied with work from the host, and loading models before requests arrive.
   - A streamed reply has one target for its first token and another for the pace of the rest,
-    and the memory each conversation holds limits how many can share an accelerator.
+    the service can add and remove conversations between tokens rather than wait for a whole
+    batch, and the memory each one holds limits how many can share an accelerator.
 Assumes: >-
   The reader can trace a forward pass, identify compute and memory bottlenecks, and use a
   latency distribution to check whether a benchmark meets a service objective.
@@ -139,12 +141,12 @@ Training and serving pursue opposing operating objectives. Training maximizes ag
 
 <!-- # SECTION CONTRACT
 Question: >-
-  Why do the methods that make training efficient fail when requests arrive at unpredictable
+  Why can the methods that make training efficient fail when requests arrive at unpredictable
   times?
 Answer: >-
-  Each live request arrives unscheduled with its own deadline, so waiting for a full batch takes
-  too long and the service answers more requests on time by leaving some accelerator capacity
-  idle than by using it all.
+  Each live request arrives unscheduled with its own deadline, so a service cannot always wait
+  for a full batch and answers more requests on time by keeping capacity free for bursts than by
+  using it all.
 Supplies: [1, 2]
 Builds: >-
   Training favors large batches and sustained throughput. Each unscheduled request has a
@@ -153,8 +155,8 @@ Builds: >-
 Teaches:
   - Serving inverts training
 Reader can: >-
-  Explain why a service can complete more requests on time by leaving some accelerator capacity
-  idle.
+  Explain why reserving capacity for bursts can increase the number of replies that arrive on
+  time.
 -->
 
 When a user uploads a photograph and waits for its label, or a chat interface sends a prompt and waits for the first word of the reply, the request arrives at a moment no scheduler chose and must return within a service-level objective (SLO) of tens to hundreds of milliseconds. **Online serving**\index{Serving!production deployment}\index{Model serving!paradigm shift} answers such live clients, whereas the benchmarks of @sec-benchmarking measured models under a load generator that decided when each request arrived. Where predictions can be computed in advance, no client waits, so the chapter first asks which work needs a live service at all.
@@ -2305,9 +2307,9 @@ In the `{python} LatencyBudgetCalc.total_latency_ms_str` reference ResNet-50 req
 Question: >-
   How much capacity must a worker leave free so that waiting fits in the deadline?
 Answer: >-
-  A worker must stay far enough below full use that the required share of requests finishes on
-  time, because waits grow sharply near saturation, and it must shed or simplify work when a
-  surge exceeds that reserve.
+  A worker must stay far enough below full use that the required share of all arriving requests
+  gets an adequate reply on time, because waits grow sharply near saturation and requests shed
+  in a surge count as misses.
 Supplies: [2]
 Builds: >-
   A worker's service time and the time allowed for waiting limit how busy it can be. When demand
@@ -3063,8 +3065,8 @@ Question: >-
   When does waiting for a batch save more time than it costs?
 Answer: >-
   Batching pays when sharing fixed execution costs raises a worker's capacity enough to outweigh
-  the wait to form the batch, and the oldest request's deadline, the traffic, and memory limit
-  how large a batch can grow.
+  the wait to form the batch, and traffic, memory, and the request with the least time to spare
+  limit how large a batch can grow.
 Supplies: [3]
 Builds: >-
   A worker can relieve congestion by finishing several requests at once. Traffic and the time
@@ -3073,8 +3075,8 @@ Builds: >-
 Teaches:
   - Batching trades latency for throughput
 Reader can: >-
-  Choose a batch size limit and timeout worth load testing, given the offered load and the time
-  the oldest request can wait.
+  Choose a batch size limit and timeout worth load testing, given the offered load and the least
+  time any request in the batch can still afford to wait.
 -->
 
 ```{python}
@@ -4997,7 +4999,7 @@ Page-locked buffers and asynchronous copies on their own stream let bus transit 
 Question: >-
   How soon can a new replica answer, and which models must already be loaded?
 Answer: >-
-  A new replica must load, compile, and warm up its model before answering, so models whose
+  A new replica must load its model and prepare its engine before it can answer, so models whose
   startup would use up the available time must stay loaded with enough memory and processing
   capacity to avoid delaying one another.
 Supplies: [4]
@@ -5389,9 +5391,9 @@ Transfer time is bytes over bandwidth: `{python} SelfCheckModelLifecycleManageme
 Question: >-
   What changes when a model streams a reply while keeping the conversation in memory?
 Answer: >-
-  The first token must arrive quickly and the rest at a steady pace, yet sharing the accelerator
-  increases total throughput at the cost of slower streams, and the memory each conversation
-  uses limits how many can run together.
+  The first token must arrive quickly and the rest at a steady pace, so the service adds
+  conversations between tokens as others finish, trading slower streams for higher throughput
+  until the memory for conversations runs out.
 Supplies: [5]
 Builds: >-
   Deadlines, queues, and batches govern requests that return a result and free their memory.
@@ -6418,21 +6420,21 @@ Each conversation holds `{python} SelfCheckLlmServing.context_str` × `{python} 
 
 <!-- # SECTION CONTRACT
 Question: >-
-  Which mix of servers meets peak demand at the lowest cost per timely answer?
+  Which mix of servers meets peak demand at the lowest cost per successful reply?
 Answer: >-
-  Count only replies that finish on time, size each candidate fleet for peak demand plus a
-  reserve, and choose the one with the lowest bill, since idle reserve is part of the price of
-  every answer.
+  Among fleets that meet the service target at peak load, choose the one with the lowest total
+  cost, including spare capacity, per reply that meets both the deadline and the quality
+  requirement.
 Supplies: [2]
 Builds: >-
   Single results and streamed replies impose different timing and memory limits on a worker. The
-  rate of timely completions under load turns those limits into a fleet size and a cost per
-  answer.
+  rate of successful replies under load turns those limits into a fleet size and a cost per
+  successful reply.
 Teaches:
   - Serving economics
 Reader can: >-
-  Choose the least costly fleet that can sustain peak demand using completion rates verified
-  against the latency targets.
+  Choose the fleet with the lowest cost per successful reply at peak demand using load tests
+  that count all eligible arrivals and check latency and quality.
 -->
 
 A team that has raised an H100's ResNet-50 throughput several-fold through batching still faces a fleet-level question, namely whether serving a `{python} CapacityPlanningCalc.cp_peak_qps_str` target within the same p99 latency SLO costs less on a few H100s or on several times as many lower-cost T4s. Serving infrastructure cost grows continuously with request volume [@zhang2019mark], while training cost follows a one-time dataset, model, and optimization budget. The bitter lesson sharpens this asymmetry. The methods that win are the ones that scale, so successive models grow larger, and while training pays for that scale once, serving pays for it on every request.
