@@ -11,6 +11,29 @@ notation-local: [\AccumulationStepCount, \ActivationPayloadSize, \AttentionValue
 How should training be divided across the fleet?
 :::
 
+<!-- # CHAPTER CONTRACT
+Answer:
+  Split the work so every share fits its device and every link can carry its traffic, then pick
+  the plan that reaches target quality soonest within budget.
+Assumes:
+  The reader can size training memory and compute time for one accelerator, price a collective
+  exchange on a given network, and tell which transfers can hide behind computation.
+Argument:
+  A job leaves one accelerator for memory, time, or input, and every split pays in traffic and
+  waiting, so those limits and costs come first. Next come the places the training loop can be
+  cut and what each cut sends over the network. Replicas follow because they change the update
+  least and show what workers wait for. That baseline shows when more replicas stop paying, and
+  what replicas cannot fit or carry motivates splitting the model. Once each split is priced
+  alone, they are combined under shared memory, bandwidth, and batch limits, and the same
+  reasoning extends to jobs that train several models. Last, strategies are matched to the
+  limiting constraint and checked against what the runtime enforces.
+Leaves out:
+  - Checkpoint recovery and replacement of failed workers
+  - Implementation of collective communication algorithms
+  - Design and validation of reward models
+  - Federated training across edge devices
+-->
+
 ::: {layout-narrow}
 ::: {.column-margin}
 
@@ -68,6 +91,16 @@ Splitting a training job across machines creates more compute capacity, but it a
 :::
 
 ## The Limits of Single-Accelerator Training {#sec-distributed-training-systems-systems-multimachine-scaling-fundamentals-ff96}
+
+<!-- # SECTION CONTRACT
+Job:
+  Separate the limits that push training off one accelerator from the costs that splitting it
+  adds.
+Teaches: none
+Reader can:
+  Predict whether a fixed workload becomes more communication-bound when its accelerators get
+  faster or its links get slower.
+-->
 
 ```{python}
 #| echo: false
@@ -659,6 +692,14 @@ Capacity divided by state per parameter: `{python} SelfCheckSystemsMultimachineS
 
 ## The Parallelism Design Space {#sec-distributed-training-systems-systems-singlemachine-distributed-transition-1ee4}
 
+<!-- # SECTION CONTRACT
+Job:
+  Show how the place where the training loop is cut decides what workers must exchange.
+Teaches: none
+Reader can:
+  Rule out a link for a proposed cut from what that cut sends between workers and how often.
+-->
+
 Once a model or its training time outgrows a single GPU, the training loop offers three nested axes to split across devices: the examples in a batch, the layers of the model, and the matrix operations inside each layer. Data parallelism assigns different examples to model replicas; pipeline parallelism assigns successive layer groups to different devices; tensor parallelism splits the operations inside a layer. Each split is a *loop transformation*, and profiling and design must account for the inter-device communication and synchronization overhead it adds on top of single-machine compute and memory limits (@sec-appdx-dam-taxonomy)\index{Arithmetic intensity!single-device vs fleet}.
 
 In compiler terms, data parallelism acts like a parallel for-loop\index{Data parallelism!batch loop transformation} that assigns different batch indices to devices running the same model. Tensor parallelism resembles vectorization, or single instruction, multiple data (SIMD)\index{Tensor parallelism!SIMD loop transformation}, by partitioning the work inside matrix operations. This SIMD comparison is an analogy for the work split rather than for a shared instruction stream or register file, since the devices still exchange tensor shards over an interconnect. Pipeline parallelism instead resembles instruction pipelining\index{Pipeline parallelism!pipelined loop transformation}, assigning successive layer groups to stages so that overlapping microbatches, the slices of a batch that flow through the stages one after another, keep those stages active, subject to dependency delays and load balance.
@@ -1040,6 +1081,19 @@ Inside the NVLink domain. There the exchange is about a fifth of the layer's com
 :::
 
 ## Data Parallelism {#sec-distributed-training-systems-systems-data-parallelism-6132}
+
+<!-- # SECTION CONTRACT
+Job:
+  Establish which update replicas must reproduce and what they pay in traffic, waiting, and
+  memory to do it.
+Teaches:
+  - Data-parallel update equivalence
+  - Synchronization models and stragglers
+  - Sharded data parallelism
+Reader can:
+  Choose the lightest sharding that fits peak memory without changing the update the replicas
+  compute.
+-->
 
 When a model fits on one accelerator but training takes weeks, replicating its computation lets several workers process examples concurrently. The initial data-parallel baseline gives each worker the same model state and a local portion of one global minibatch. Combining those local contributions before the optimizer update preserves the intended global-batch estimator; the sampling and weighting conditions below explain when that equivalence holds.
 
@@ -2723,6 +2777,74 @@ The allocation lifetimes in @fig-fsdp-parameter-lifetime separate persistent own
 
 A model fits only when all simultaneously live allocations fit. The persistent shards therefore establish a floor, while gathered units, saved activations, and prefetch determine how far the execution peak rises above it.
 
+```{python}
+#| echo: false
+#| label: zero-stage-peak-memory-selection
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ ZERO STAGE PEAK MEMORY SELECTION
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-distributed-training-systems-systems-memoryefficient-data-parallelism-zero-fsdp-0e69
+# │          (peak-memory stage selection after @fig-fsdp-parameter-lifetime).
+# │ Goal:    Compare simultaneous allocations with the space left by each stage.
+# │ Show:    Saved activations, layer buffers, and headroom per GPU.
+# │ How:     Use the ZeRO scenario and dense attention without checkpointing.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import Hardware, Scenarios
+from mlsysim.core.units import GB, BYTES_FP16
+from mlsysim.fmt import check, fmt_count, fmt_memory
+from mlsysim.physics import calc_activation_memory
+
+class ZeroStagePeakMemory:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    scenario = Scenarios.Llama2_7B_ZeroStages64
+    model = scenario.workload
+    state = scenario.result.stage_state
+    budget = Hardware.Cloud.A100.memory.labeled_capacity
+    local_batch = 2  # scenario assumption: sequences per GPU
+    seq_len = 2048  # scenario assumption: tokens per sequence
+    gathered_layers = 2  # scenario assumption: current layer and one prefetched layer
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    activations = calc_activation_memory(
+        model.layers,
+        seq_len,
+        local_batch,
+        model.hidden_dim,
+        n_heads=model.heads,
+        precision_bytes=BYTES_FP16,
+        strategy="none",
+        use_flash_attention=False,
+    ).to(GB)
+    layer = (scenario.result.weights / model.layers).to(GB)
+    gathered = gathered_layers * layer
+    headroom1 = budget - state["ZeRO-1"]
+    headroom2 = budget - state["ZeRO-2"]
+    headroom3 = budget - state["ZeRO-3"]
+    extra2 = activations + layer
+    extra3 = extra2 + gathered
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(gathered_layers == 2 and gathered == 0.875 * GB, "Current and prefetched layers")
+    check(61.2 * GB < activations < 61.21 * GB, "Dense attention activation budget")
+    check(50.68 * GB < headroom1 < 50.69 * GB < activations, "ZeRO-1 overflows")
+    check(61.64 * GB < extra2 < 61.65 * GB < headroom2 < 64.47 * GB, "ZeRO-2 fits")
+    check(62.51 * GB < extra3 < 62.52 * GB < headroom3 == 78.25 * GB, "ZeRO-3 fits")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    local_batch_str = fmt_count(local_batch, label="sequence")
+    seq_len_str = fmt_count(seq_len, label="token")
+    activations_gb_str = fmt_memory(activations, unit=GB, precision=2)
+    layer_gb_str = fmt_memory(layer, unit=GB, precision=2)
+    gathered_gb_str = fmt_memory(gathered, unit=GB, precision=2)
+    headroom1_gb_str = fmt_memory(headroom1, unit=GB, precision=2)
+    headroom2_gb_str = fmt_memory(headroom2, unit=GB, precision=2)
+    headroom3_gb_str = fmt_memory(headroom3, unit=GB, precision=2)
+    extra2_gb_str = fmt_memory(extra2, unit=GB, precision=2)
+    extra3_gb_str = fmt_memory(extra3, unit=GB, precision=2)
+```
+
+Suppose each of the `{python} DistTrainA100Memory.n_gpus_zero_str` processes `{python} ZeroStagePeakMemory.local_batch_str` of `{python} ZeroStagePeakMemory.seq_len_str` each with dense attention and no activation checkpointing. Saved activations alone occupy `{python} ZeroStagePeakMemory.activations_gb_str`, more than the `{python} ZeroStagePeakMemory.headroom1_gb_str` ZeRO-1 leaves. Assume equal layer sizes and a single FP16 gradient buffer for the current layer. With that buffer (`{python} ZeroStagePeakMemory.layer_gb_str`), ZeRO-2 needs `{python} ZeroStagePeakMemory.extra2_gb_str` of its `{python} ZeroStagePeakMemory.headroom2_gb_str` headroom. ZeRO-3 also fits, using `{python} ZeroStagePeakMemory.extra3_gb_str` of `{python} ZeroStagePeakMemory.headroom3_gb_str` when it holds the current layer and prefetches the next (`{python} ZeroStagePeakMemory.gathered_gb_str` together). Provided the remaining space covers workspaces, ZeRO-2 is the lightest stage that fits and preserves the synchronous update by reducing the same global gradient in shards and gathering the updated weights.
+
 The choice between FSDP and DDP\index{FSDP!trade-offs with DDP}\index{DDP!comparison with FSDP} begins with peak memory. If replicated state, activations, and working buffers fit, DDP avoids repeated parameter gathers. When optimizer and gradient storage are the obstacle, ZeRO-2 offers savings while leaving parameters replicated. If parameters themselves do not fit, ZeRO-3/FSDP, offload, or partitioned computation must address that remaining constraint. For a 70B+ model on `{python} DistTrainA100Memory.a100_mem_gb_str` devices, the need for tensor parallelism depends on the gathered layer size, activation budget, and throughput target; parameter count alone does not decide it.
 
 Memory-efficient data parallelism requires careful tuning of sharding strategy\index{Sharded data parallelism!sharding granularity} (by layer, by transformer block, or flat) and mixed precision settings. Finer sharding reduces per-GPU memory but increases communication frequency, because more AllGather and ReduceScatter operations must execute per training step. Replicated or sharded, a data-parallel design earns its added workers only when they turn into faster progress toward target quality, and scaling efficiency measures that conversion.
@@ -2799,6 +2921,19 @@ ZeRO-3 shards weights, gradients, and optimizer state: `{python} DistTrainA100Me
 :::
 
 ## Scaling Efficiency and Convergence {#sec-distributed-training-systems-systems-distributed-training-efficiency-metrics-9488}
+
+<!-- # SECTION CONTRACT
+Job:
+  Separate gains in step speed from changes in the number of updates needed to reach target
+  quality.
+Teaches:
+  - Scaling efficiency and the scaling wall
+  - Synchronous SGD convergence rate
+  - Critical batch size
+  - FP8 training precision contract
+Reader can:
+  Decide whether adding workers still shortens time to target quality or only raises throughput.
+-->
 
 Data parallelism and ZeRO sharding show how communication and synchronization enter every training step, yet raw step throughput alone cannot judge a distributed run. When doubling the number of GPUs yields only 1.5$\times$ speedup for the same work, scaling efficiency is 75 percent, and if the larger global batch also requires more optimizer updates to reach the same loss, wall-clock time to quality degrades further. Evaluating a distributed configuration therefore requires separating two questions: how efficiently added devices execute each step, and how batch growth or stale updates affect the number of steps to convergence. The hardware scaling metrics below apply to every parallelism strategy; the convergence analysis that follows concerns data-parallel batch growth and synchronization slack, establishing a batch-size constraint that tensor and pipeline configurations must also respect when combined with data parallelism.
 
@@ -4008,6 +4143,21 @@ Compute precision and wire precision are separate choices. FP8 shortens local co
 
 ## Model Parallelism {#sec-distributed-training-systems-systems-model-parallelism-7437}
 
+<!-- # SECTION CONTRACT
+Job:
+  Price each way of splitting the model itself when replicas with sharded state still overload a
+  device or link.
+Teaches:
+  - Pipeline parallelism bubble
+  - Tensor parallelism in the fast domain
+  - Sequence and context parallelism
+  - Expert parallelism
+  - Sparse embedding sharding
+Reader can:
+  Choose a model split that fits the device without letting transfers or idle time dominate the
+  step.
+-->
+
 Sharded data parallelism distributes stored state but still asks each worker to execute every layer on its local examples. If one layer's gathered parameters and working memory exceed device capacity, or its execution is too slow for the target schedule, splitting that computation becomes a candidate. Model parallelism addresses this form of the memory capacity gap (principle \ref{pri-memory-capacity-gap}) by assigning different computations to different devices. Its value must be compared with offload, recomputation, and smaller local batches under the same throughput and quality requirements.
 
 ::: {#dfn-distributed-training-model-parallelism .callout-definition title="Model parallelism"}
@@ -4249,7 +4399,7 @@ class FrontierModelParallelPipelineRecap:
     handoff_mb_str = fmt_memory(round(handoff.to(MB).magnitude) * MB, unit=MB, precision=0, commas=False)
 ```
 
-Where ZeRO-3 met the capacity limit by sharding storage while every worker still executed every layer, layer-wise model parallelism\index{Memory wall!model parallelism} gives each device a *unique* contiguous block of layers to compute. It is the least invasive model cut. With `{python} FrontierModelParallelPipelineRecap.model_parallel_ways_str`-way partitioning, the `{python} FrontierTrainingContext.frontier_params_b_str`-parameter model's `{python} FrontierModelParallelPipelineRecap.weights_gb_str` of FP16 weights fall to approximately `{python} FrontierModelParallelPipelineRecap.weights_per_gpu_gb_str` per GPU, though activations, gradients, and optimizer state still need sharding, offload, or pipeline scheduling (@sec-distributed-training-systems-systems-hybrid-parallelism-12a0).
+Where ZeRO-3 met the capacity limit by sharding storage while every worker still executed every layer, layer-wise model parallelism\index{Memory wall!model parallelism} gives each device a *unique* contiguous block of layers to compute. It is the least invasive model cut. With `{python} FrontierModelParallelPipelineRecap.model_parallel_ways_str`-way partitioning, the `{python} FrontierTrainingContext.frontier_params_b_str`-parameter model's `{python} FrontierModelParallelPipelineRecap.weights_gb_str` of FP16 weights fall to approximately `{python} FrontierModelParallelPipelineRecap.weights_per_gpu_gb_str` per GPU. Counting the full `{python} ModelParallelMemoryFacts.full_state_gb_str` of mixed-precision Adam training state instead of weights alone requires at least `{python} DenseLLMReferenceFacts.min_h100_state_str` at `{python} DenseLLMReferenceFacts.h100_mem_gb_str` of HBM per device before activations, so an `{python} FrontierModelParallelPipelineRecap.model_parallel_ways_str`-way layer split cannot fit without additional sharding or offload. Dividing that same `{python} ModelParallelMemoryFacts.full_state_gb_str` state evenly across a `{python} ModelParallelMemoryFacts.n_gpus_str`-GPU model-parallel partition lowers persistent state to `{python} ModelParallelMemoryFacts.full_state_per_gpu_gb_str` per GPU, leaving headroom inside `{python} DenseLLMReferenceFacts.h100_mem_gb_str` of HBM for activations and buffers while avoiding ZeRO-3's repeated parameter regathers.
 
 Because consecutive layer blocks remain sequentially dependent, however, a single batch passing through those stages in order leaves every other GPU waiting for its turn. In a 16-layer transformer placed four consecutive layers per GPU (@fig-dist-layers-blocks), panel (a) shows each device holding one-quarter of the weights and exchanging only boundary activations and gradients, while panel (b) reveals the utilization penalty: without microbatch pipelining, each GPU computes in only two of the eight schematic time slots and sits idle for the other six.
 
@@ -5957,6 +6107,17 @@ Each chunk holds `{python} SelfCheckSystemsModelParallelism.context_str` / `{pyt
 
 ## Hybrid Parallelism {#sec-distributed-training-systems-systems-hybrid-parallelism-12a0}
 
+<!-- # SECTION CONTRACT
+Job:
+  Show how changing one split changes the memory, traffic, and batch size the others must live
+  with.
+Teaches:
+  - Parallelism plan as joint placement
+Reader can:
+  Divide a fleet among replicas, stages, and layer shards so memory, link traffic, and global
+  batch all stay within limits.
+-->
+
 The `{python} FrontierTrainingContext.frontier_params_b_str`-parameter running example has now exhausted each parallelism family on its own. Data parallelism with ZeRO-3 makes the state fit, but the two parameter gathers and gradient ReduceScatter in @sec-distributed-training-systems-systems-model-parallelism-7437 take about `{python} Zero3GatherCost.ratio_mult_str` as long on a flat single-port ring as one GPU takes to compute a step on the reference fleet (`{python} Zero3GatherCost.hier_time_s_str` per hierarchical pass, plus any regathers between microbatches), while tensor parallelism confined to one `{python} DenseLLMReferenceFacts.node_size_str`-GPU node still leaves several hundred gigabytes of training state per device. Because replication and state sharding (@sec-distributed-training-systems-systems-data-parallelism-6132) distribute examples and storage whereas tensor and pipeline partitioning (@sec-distributed-training-systems-systems-model-parallelism-7437) distribute layer computation, **hybrid parallelism**\index{Hybrid parallelism!definition} composes both families orthogonally. Model parallelism splits the architecture so each replica fits available HBM and stays on fast links, while data parallelism scales throughput across multiple model replicas to process `{python} FrontierTrainingContext.training_tokens_str` tokens within calendar limits. This orthogonal composition defines Archetype A training at frontier scale.
 
 ::: {#lhs-distributed-training-archetype-gpt-4-llama-3-physics-3d-parallelism .callout-lighthouse title="Archetype A (GPT-4/Llama-3): Physics of 3D parallelism"}
@@ -6419,6 +6580,143 @@ The deeper pipeline is chosen at this scale for two reasons. Its `{python} Hybri
 
 ```{python}
 #| echo: false
+#| label: hybrid-batch-ceiling-calc
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ GLOBAL BATCH AT FIXED PIPELINE SCHEDULE
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-distributed-training-systems-systems-hybrid-parallelism-configuration-design.
+# │ Goal:    Test both pipeline depths against a workload-specific batch ceiling.
+# │ Show:    Replica counts and sequences per update for each depth.
+# │ How:     Divide the fleet by GPUs per replica and multiply by the sequences
+# │          each replica processes per update in the 3D training loop.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt_count
+
+class HybridBatchCeiling:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    fleet_gpus = TensorParallel3DTraffic.total_gpus
+    tp = HybridMemoryAccounting.tensor_parallel
+    deep_stages = HybridMemoryAccounting.pipeline_parallel
+    shallow_stages = HybridConfigFeasibility.pp_c
+    microbatches = HybridMemoryAccounting.microbatches
+    sequences_per_microbatch = TensorParallel3DTraffic.microbatch
+    ceiling = 20_000  # scenario assumption: critical batch in sequences for this training phase
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    deep_gpus = tp * deep_stages
+    shallow_gpus = HybridMemoryAccounting.replica_gpus_c
+    deep_replicas = fleet_gpus // deep_gpus
+    shallow_replicas = fleet_gpus // shallow_gpus
+    sequences_per_replica = microbatches * sequences_per_microbatch
+    deep_batch = deep_replicas * sequences_per_replica
+    shallow_batch = shallow_replicas * sequences_per_replica
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check((fleet_gpus, tp, deep_stages, shallow_stages) == (16_384, 8, 16, 4), "Expected the two worked placements")
+    check((microbatches, sequences_per_microbatch) == (32, 4), "Expected the 3D loop schedule")
+    check(sequences_per_replica == 128, "Expected 128 sequences per replica per update")
+    check(tp == HybridConfigFeasibility.tp_c == TensorParallel3DTraffic.tp, "Keep TP fixed")
+    check(shallow_gpus == tp * shallow_stages, "Use configuration C's replica size")
+    check(deep_stages == TensorParallel3DTraffic.pp, "Use the 3D loop depth")
+    check(deep_replicas == TensorParallel3DTraffic.dp == HybridMemoryAccounting.scenario.dp_size, "Match the 3D loop")
+    check(deep_replicas * deep_gpus == shallow_replicas * shallow_gpus == fleet_gpus, "Fill both layouts exactly")
+    check((deep_replicas, shallow_replicas) == (128, 512), "Expected the two replica counts")
+    check(ceiling == 20_000, "Expected the assumed ceiling in sequences")
+    check((deep_batch, shallow_batch) == (16_384, 65_536), "Expected the two global batches in sequences")
+    check(deep_batch <= ceiling < shallow_batch, "Only the deeper pipeline should meet the ceiling")
+
+    # ┌── 4. OUTPUT (Formatting) ────────────────────────────────────────────────
+    deep_gpus_str = fmt_count(deep_gpus, label="GPU")
+    ceiling_count_str = fmt_count(ceiling, label="sequence")
+    sequences_per_replica_count_str = fmt_count(sequences_per_replica, label="sequence")
+    deep_replicas_str = fmt_count(deep_replicas, label="replica")
+    shallow_replicas_str = fmt_count(shallow_replicas, label="replica")
+    deep_batch_count_str = fmt_count(deep_batch, label="sequence")
+    shallow_batch_count_str = fmt_count(shallow_batch, label="sequence")
+```
+
+Suppose the team sets a ceiling of `{python} HybridBatchCeiling.ceiling_count_str` per update at the estimated critical batch size for this phase of training. Each replica processes `{python} HybridBatchCeiling.sequences_per_replica_count_str` per update in `{python} HybridMemoryAccounting.microbatches_str` microbatches of `{python} TensorParallel3DTraffic.microbatch_str` sequences each. With TP-`{python} HybridMemoryAccounting.tensor_parallel_str` confined to one node, each PP-`{python} HybridMemoryAccounting.pipeline_parallel_str` replica occupies `{python} HybridBatchCeiling.deep_gpus_str`, so the `{python} TensorParallel3DTraffic.total_gpus_str` hold `{python} HybridBatchCeiling.deep_replicas_str`. At PP-`{python} HybridConfigFeasibility.pp_c_value_str`, each replica occupies `{python} HybridMemoryAccounting.replica_gpus_c_str` GPUs, leaving room for `{python} HybridBatchCeiling.shallow_replicas_str`. Multiplying each replica count by the sequences per replica gives `{python} HybridBatchCeiling.deep_batch_count_str` for the deeper pipeline and `{python} HybridBatchCeiling.shallow_batch_count_str` for the shallower one. Only the deeper pipeline stays within the ceiling at this schedule.
+
+```{python}
+#| echo: false
+#| label: hybrid-placement-peak-and-link-windows
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ PEAK MEMORY AND LINK WINDOWS FOR THE DEEP PIPELINE
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-distributed-training-systems-systems-hybrid-parallelism-configuration-design
+# │ Goal:    Test the batch-feasible placement against HBM and link budgets.
+# │ Show:    Peak memory per GPU and service time against each transfer window.
+# │ How:     Bound saved inputs under 1F1B and include startup in the ring
+# │          AllReduce and point-to-point times at the registry link rates.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import Scenarios, Systems
+from mlsysim.core.units import BYTES_FP16, GB, MB, ms
+from mlsysim.fmt import check, fmt_count, fmt_memory, fmt_time
+from mlsysim.physics import calc_point_to_point_time, calc_ring_allreduce_time
+
+class HybridPlacementWindows:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    layout = Scenarios.Gpt3ThreeDParallel16K
+    batch = Scenarios.Gpt3ActivationsMicrobatch4
+    layer = Scenarios.Gpt3TensorParallelLayerTp8
+    nvlink = layout.accelerator.nvlink
+    ndr = Systems.Fabrics.InfiniBand_NDR
+    capacity = layout.accelerator.memory.capacity
+    scratch = 16 * GB  # scenario assumption: combined peak buffers and workspaces per GPU
+    tp_window = 2 * ms  # scenario assumption: per layer per pass, including replay
+    pp_window = 5 * ms  # scenario assumption: separate interval per boundary send
+    dp_window = 120 * ms  # scenario assumption: after backward, before update
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    result = layout.result  # Only the persistent state and gradient shard enter this budget
+    layers_per_stage = layout.workload.layers // layout.pp_size
+    live = min(layout.pp_size, layout.microbatches)
+    payload = batch.micro_batch * batch.sequence * layout.workload.hidden_dim * BYTES_FP16
+    saved = batch.activations("full")
+    activations = live * (saved / layout.pp_size)
+    peak = result.state_per_device + activations + scratch
+    tp_time = layer.collectives_per_layer * calc_ring_allreduce_time(payload, layout.tp_size, nvlink.bandwidth_per_direction, nvlink.latency)
+    pp_time = calc_point_to_point_time(payload, ndr.latency, ndr.bandwidth)
+    dp_time = calc_ring_allreduce_time(result.dp_shard, layout.dp_size, ndr.bandwidth, ndr.latency)
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check((layout.tp_size, layout.pp_size, layout.dp_size) == (8, 16, 128), "Match the deeper placement")
+    check(layout.workload == batch.workload == layer.workload, "Use one model throughout")
+    check((layout.microbatches, batch.micro_batch) == (32, 4), "Match the batch ceiling example")
+    check(batch.sequence == layout.workload.context_length, "Use the full context")
+    check(layout.gradient_precision == "fp16" and layer.tp_size == layout.tp_size, "Match the shard and TP group")
+    check(layers_per_stage * layout.pp_size == layout.workload.layers, "Divide the layers evenly")
+    check(live == 16 and layer.collectives_per_layer == 2, "Match peak residency and TP traffic")
+    check(saved == layout.workload.layers * payload, "Save one input per layer")
+    check(layers_per_stage == 6 and 201.25 * MB < payload < 201.35 * MB, "Match the layer count and payload")
+    check(19.25 * GB < activations < 19.35 * GB and scratch == 16 * GB, "Pin the peak allocations")
+    check(21.85 * GB < result.state_per_device < 21.95 * GB, "Match the persistent state per GPU")
+    check(57.15 * GB < peak < 57.25 * GB < capacity and 85.85 * GB < capacity < 85.95 * GB, "Fit physical HBM")
+    check(2.73435 * GB < result.dp_shard < 2.73445 * GB, "Pin the gradient shard per rank")
+    check(1.575 * ms < tp_time < 1.585 * ms < tp_window == 2 * ms, "Fit both TP reductions per pass")
+    check(4.025 * ms < pp_time < 4.035 * ms < pp_window == 5 * ms, "Fit each PP send")
+    check(109.785 * ms < dp_time < 109.795 * ms < dp_window == 120 * ms, "Finish DP before the update")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    live_count_str = fmt_count(live, label="microbatch")
+    layer_count_str = fmt_count(layers_per_stage, label="layer")
+    activation_gb_str = fmt_memory(activations, unit=GB, precision=1)
+    scratch_gb_str = fmt_memory(scratch, unit=GB, precision=0)
+    peak_gb_str = fmt_memory(peak, unit=GB, precision=1)
+    capacity_gb_str = fmt_memory(capacity, unit=GB, precision=1)
+    shard_gb_str = fmt_memory(result.dp_shard, unit=GB, precision=4)
+    tp_ms_str = fmt_time(tp_time, unit=ms, precision=2)
+    pp_ms_str = fmt_time(pp_time, unit=ms, precision=2)
+    dp_ms_str = fmt_time(dp_time, unit=ms, precision=2)
+    tp_window_ms_str = fmt_time(tp_window, unit=ms, precision=0)
+    pp_window_ms_str = fmt_time(pp_window, unit=ms, precision=0)
+    dp_window_ms_str = fmt_time(dp_window, unit=ms, precision=0)
+```
+
+Suppose the deeper pipeline divides layers and state evenly and uses full activation checkpointing with a noninterleaved one-forward-one-backward schedule. At peak, each TP rank on the first stage holds the inputs to `{python} HybridPlacementWindows.layer_count_str` for `{python} HybridPlacementWindows.live_count_str` at once, or about `{python} HybridPlacementWindows.activation_gb_str` at `{python} TensorParallel3DTraffic.activation_payload_mb_str` per input. With `{python} HybridPlacementWindows.scratch_gb_str` reserved per GPU for buffers and workspaces, these inputs and the `{python} HybridMemoryAccounting.full_adam_hybrid_static_gb_str` of persistent state bring peak use to about `{python} HybridPlacementWindows.peak_gb_str`, below the `{python} HybridPlacementWindows.capacity_gb_str` of physical HBM. Suppose the schedule reserves `{python} HybridPlacementWindows.tp_window_ms_str` on uncontended NVLink per layer for each forward, recomputation, and backward pass. With startup included, the two TP ring AllReduces fit in that window at `{python} HybridPlacementWindows.tp_ms_str` per pass, and each PP send of an activation or its gradient takes `{python} HybridPlacementWindows.pp_ms_str` of a separate `{python} HybridPlacementWindows.pp_window_ms_str` window on one uncontended NDR port per GPU. The DP ring then reduces each `{python} HybridPlacementWindows.shard_gb_str` gradient shard in `{python} HybridPlacementWindows.dp_ms_str` of the `{python} HybridPlacementWindows.dp_window_ms_str` allotted on that port between backpropagation and the update, so the deeper placement meets all three limits.
+
+```{python}
+#| echo: false
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ 3D PARALLELISM CONFIGURATION FOR GPT-175B
 # ├─────────────────────────────────────────────────────────────────────────────
@@ -6634,6 +6932,20 @@ Exposed data-parallel transfer. Doubling pipeline depth halves each gradient sha
 :::
 
 ## Multi-Model Training for Alignment and RLHF {#sec-distributed-training-rlhf}
+
+<!-- # SECTION CONTRACT
+Job:
+  Extend placement to jobs where several models share the fleet and alternate between generating
+  responses and updating weights.
+Teaches:
+  - Alignment training co-location
+  - PPO versus DPO resource cost
+  - Variable-length alignment batching
+  - Critic-free online RL
+Reader can:
+  Decide whether dedicated generation workers save time once weight refreshes and the longest
+  responses are counted.
+-->
 
 Alignment training adjusts a pretrained language model so that its responses match human preferences. A cluster partitioned to train a single model may need a different placement for reinforcement learning from human feedback (RLHF)\index{Reinforcement learning from human feedback!multi-model coordination}\index{RLHF|see{Reinforcement learning from human feedback}}, because RLHF coordinates up to four distinct models inside a single training step. In proximal policy optimization (PPO), an active policy generates responses token by token, a preference-trained reward model scores them, a frozen reference copy constrains policy drift, and a learned value model estimates expected returns to guide the gradient update. Those roles carry sharply different memory footprints and alternate between memory-bandwidth-bound autoregressive generation and compute-bound backward passes. Direct preference optimization (DPO) sidesteps online generation and drops the separate reward and value models, trading live exploration for a simpler two-model loop. Designing an alignment cluster therefore starts by tallying which models, states, and execution phases must coexist on the fleet.
 
@@ -7139,6 +7451,57 @@ class CriticFreeRLBudget:
 
 :::
 
+```{python}
+#| echo: false
+#| label: colocated-vs-dedicated-rollout-budget
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ CO-LOCATED VERSUS DEDICATED ROLLOUT GENERATION
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-distributed-training-rlhf-critic-free (co-located versus
+# │          dedicated rollout comparison).
+# │ Goal:    Compare the cost of serial handoffs with one weight refresh.
+# │ Show:    Payload, transfer time per step, and generation time with a pipeline.
+# │ How:     Add the NDR handoffs to the weight-read time for the same batch.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import Systems
+from mlsysim.core.units import BYTES_FP16, MB, ms, second
+from mlsysim.fmt import check, fmt_memory, fmt_time
+
+class ColocatedVsDedicatedRollout:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    batch = CriticFreeRLBudget.rollout_seqs
+    width = CriticFreeRLBudget.scenario.policy.hidden_dim
+    stages = RLHFBudget.pp
+    fabric = Systems.Fabrics.InfiniBand_NDR
+    steps = CriticFreeRLBudget.max_tokens
+    dedicated = CriticFreeRLBudget.gen_phase
+    refresh = CriticFreeRLBudget.sync_time
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    payload = (batch * width * BYTES_FP16).to(MB)
+    handoffs = ((stages - 1) * (fabric.latency + payload / fabric.bandwidth)).to(ms)
+    saved = (steps * handoffs).to(second)
+    colocated = dedicated + saved
+    gain = saved - refresh
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(stages == 4 and RLHFBudget.tp == CriticFreeRLBudget.tp, "Same tensor degree across four stages")
+    check(4.19 * MB < payload < 4.20 * MB, "Full batch hidden state")
+    check(0.26665 * ms < handoffs < 0.26667 * ms, "Three serial handoffs")
+    check(44.95 * second < colocated < 45.05 * second, "Co-located generation")
+    check(2.175 * second < saved < 2.185 * second, "Time saved before refresh")
+    check(1.825 * second < gain < 1.835 * second, "Time saved after refresh")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    payload_mb_str = fmt_memory(payload, unit=MB, precision=1)
+    handoffs_ms_str = fmt_time(handoffs, unit=ms, precision=4)
+    colocated_s_str = fmt_time(colocated, unit=second, precision=1)
+    saved_s_str = fmt_time(saved, unit=second, precision=2)
+    gain_s_str = fmt_time(gain, unit=second, precision=2)
+```
+
+Suppose the trainer generates the same batch on its `{python} RLHFBudget.pp_value_str` pipeline stages at the same tensor degree, with all sequence slots advancing together. The stages read their weight shards in sequence, so at the same HBM bandwidth their read times sum to the dedicated replica's weight-read time. If each boundary carries the full `{python} ColocatedVsDedicatedRollout.payload_mb_str` hidden state over one NDR link without overlap, the three handoffs add `{python} ColocatedVsDedicatedRollout.handoffs_ms_str` per step. Over `{python} CriticFreeRLBudget.max_steps_str` steps, this model gives `{python} ColocatedVsDedicatedRollout.colocated_s_str` for co-located generation and `{python} CriticFreeRLBudget.gen_phase_s_str` for dedicated generation. The dedicated workers save `{python} ColocatedVsDedicatedRollout.saved_s_str` in handoffs, leaving a gain of `{python} ColocatedVsDedicatedRollout.gain_s_str` after the `{python} CriticFreeRLBudget.sync_time_s_str` weight refresh.
+
 RLHF shows why no single parallelism strategy is sufficient by itself. The policy model may need tensor and pipeline parallelism, the reference and reward models behave like inference services, the value model may require training state, critic-free methods trade that state for a longer rollout tail, and the rollout data pipeline changes shape from step to step. The procedure that handles this case is the general one, which identifies the limiting constraint first and then chooses the parallelism pattern that moves the least data while fitting the required state.
 
 ```{python}
@@ -7214,6 +7577,16 @@ Generated-token KV for `{python} CriticFreeRLBudget.rollout_seqs_str` of `{pytho
 :::
 
 ## Parallelism Strategy Comparison {#sec-distributed-training-systems-systems-parallelism-strategy-comparison-d92a}
+
+<!-- # SECTION CONTRACT
+Job:
+  Match a workload's limiting constraint to the split that relieves it and name what would rule
+  it out.
+Teaches: none
+Reader can:
+  Choose a strategy for a new workload and state the measurement that would prove it relieved
+  the bottleneck.
+-->
 
 A parallelism strategy is useful only if it moves the limiting constraint without creating a larger one. Assembling data, tensor, pipeline, and hybrid partitioning into a coherent decision procedure requires evaluating where each strategy relocates overhead across the cluster's memory and interconnect hierarchy. For a new model, the decisive questions are which memory state fits, how often communication occurs, where the pipeline bubble appears, and which abstraction cost the engineering team can tolerate. Sequence, context, and expert parallelism sit beside the 3D core in @tbl-parallelism-compare, and they remain subject to the same batch, memory, and topology constraints.
 
@@ -7555,9 +7928,19 @@ The bubble grows with stage count: `{python} SelfCheckSystemsParallelismStrategy
 
 ## Frameworks and Runtime Contracts {#sec-distributed-training-systems-systems-framework-integration-cf71}
 
+<!-- # SECTION CONTRACT
+Job:
+  Separate what the framework and runtime decide from what the engineer must still make workers
+  agree on.
+Teaches: none
+Reader can:
+  Decide which parts of a parallelism plan the framework and runtime settle and which the
+  engineer must still choose and verify.
+-->
+
 A TP-8, PP-16, DP-128 layout that passes every feasibility check on paper can still hang at its first collective if two ranks disagree on the membership of their communication group, or run slowly if gradient buckets become ready in an order the collective runtime cannot overlap. Choosing DDP, FSDP/ZeRO-style sharding, tensor parallelism, or pipeline parallelism is therefore also a decision about which constraints the runtime owns and which constraints the engineer must manage directly. Sparse workloads add another contract, the parameter-server push/pull interface\index{Parameter server!push-pull model} [@li2014] developed for Archetype B in @sec-distributed-training-systems-systems-parameter-servers-embedding-sharding-8821.
 
-The training framework defines process groups\index{Process group!PyTorch distributed} (its records of which ranks form each tensor-parallel, pipeline, or data-parallel group), gradient buckets\index{Gradient bucketing!communication overlap}, and the point in backpropagation when each reduction becomes ready; the collective runtime maps those reductions onto ring, tree, or hierarchical algorithms. The engineer must choose compatible group membership and bucket order and verify which communication remains exposed on the step's critical path.
+The training framework defines process groups\index{Process group!PyTorch distributed} (its records of which ranks form each tensor-parallel, pipeline, or data-parallel group), gradient buckets\index{Gradient bucketing!communication overlap}, and the point in backpropagation when each reduction becomes ready; the collective runtime maps those reductions onto ring, tree, or hierarchical algorithms. In the opening layout, the engineer must keep each tensor group within a node and assign ranks holding the same shard at the same pipeline stage across replicas to one data-parallel group. The engineer must also order the buckets so that reductions can overlap the remaining backward computation and check the step trace for transfers that still delay the update.
 
 Production frameworks expose these same strategies under different names, which makes a translation aid useful when reading their documentation or configuration files. Four widely used stacks name the chapter's strategies differently (@tbl-framework-strategy-map); the names change between releases, but the partition each one implements does not.
 

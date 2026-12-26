@@ -8,6 +8,7 @@ from __future__ import annotations
 import re
 from typing import Iterator
 
+from binder.cli.core.protected_contexts import LineWalker
 from binder.cli.core.qmd import lines_outside_code
 from binder.topics.check import Check, Finding, Page
 from binder.topics.prose.markdown import excerpt
@@ -21,8 +22,14 @@ _EXEMPT = (
 
 
 def find(page: Page) -> Iterator[Finding]:
-    """Report each "vs" with no period, on lines of plain prose."""
+    """Report each "vs" with no period, on lines of plain prose.
+
+    Comments are not prose. A contract block, for one, copies concept names as they are.
+    """
+    comments = {n for _, state, n in LineWalker(page.text) if state.in_html_comment}
     for number, line in lines_outside_code(page.lines):
+        if number in comments:
+            continue
         if line.lstrip().startswith("#") or any(text in line for text in _EXEMPT):
             continue
         for match in _NO_PERIOD.finditer(line):

@@ -122,3 +122,14 @@ def test_format_pre_commit_prints_escaped_stage_names(tmp_path: Path, monkeypatc
     assert fmt.run(["pre-commit", str(qmd), "--check"]) is False
     rendered = rec_console.export_text()
     assert "[blanks, lists]" in rendered
+
+
+def test_list_spacing_leaves_comments_as_written() -> None:
+    # 2026-12-25: the formatter put a blank line inside contract blocks, after "Teaches:".
+    block = "<!-- # SECTION CONTRACT\nTeaches:\n  - Iron law\n\n  - Roofline\n-->"
+    prose = "Three costs follow:\n- time\n\n- energy"
+    fixed = FormatCommand._fix_list_spacing(f"{block}\n\n{prose}\n")
+    assert fixed == f"{block}\n\nThree costs follow:\n\n- time\n- energy\n"
+    assert FormatCommand._fix_list_spacing("<!-- one line -->\nNote:\n- a\n") == (
+        "<!-- one line -->\nNote:\n\n- a\n"
+    )

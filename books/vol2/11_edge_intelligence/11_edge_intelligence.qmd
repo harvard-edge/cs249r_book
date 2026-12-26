@@ -11,6 +11,31 @@ notation-local: [\AdaptationEnergyAllowance, \AdaptationLatencyIncrease, \Adapta
 How can a fleet of devices learn from local data?
 :::
 
+<!-- # CHAPTER CONTRACT
+Answer:
+  Devices can learn locally when adaptation demonstrably improves outcomes within their budgets,
+  then pool compatible updates under privacy safeguards and verify gains across the intended
+  population.
+Assumes:
+  The reader can trace training and inference on an accelerator, distinguish memory capacity
+  from bandwidth, and account for communication and waiting in distributed training and serving.
+Argument:
+  Start with a federated round to show how local work determines who contributes, then ask
+  whether learning belongs on the device at all. If it does, establish what the device can spare
+  before choosing what to train and how to learn from scarce or unlabeled evidence without
+  letting repeated updates erase earlier gains. With feasible, stable local updates, derive how
+  to combine contributions, then test whether actual participation, communication, privacy
+  requirements, and version differences permit that combination. Because those choices share the
+  same device budget, assign each device class a joint policy for learning, retention, and
+  participation. Define how to validate and reverse that policy in production, then trace
+  failures that can escape routine checks.
+Leaves out:
+  - Proofs of convergence for federated optimizers
+  - Formal privacy accounting across repeated releases
+  - Cryptographic proofs of resistance to collusion
+  - Procedures for obtaining regulatory approval
+-->
+
 ::: {layout-narrow}
 ::: {.column-margin}
 
@@ -68,6 +93,16 @@ A model trained in a data center encounters new conditions when deployed to a us
 :::
 
 ## The Edge Learning Paradigm {#sec-edge-intelligence-distributed-learning-paradigm-shift-883d}
+
+<!-- # SECTION CONTRACT
+Job:
+  Show how training on independent devices changes what the fleet waits for and whose experience
+  it can use.
+Teaches: none
+Reader can:
+  Identify which device sets the compute time of a federated round when the coordinator can
+  finish without every selected device.
+-->
 
 ```{python}
 #| echo: false
@@ -277,6 +312,8 @@ Consider one federated round for the voice assistant. A coordinator selects elig
 
 This round has the shape of Archetype C (Federated MobileNet), with phone-class clients, private local data, and intermittent availability, and it exposes the C³ trade-off before any adaptation method is chosen. The Fleet Law (@eq-fleet-law) gives it a time budget, with one change of reading. In a data center the compute term divides one job's work across $\DeviceCount$ devices. Here every selected device trains its own copy on its own data, so the term is set by local training on the slowest device the round still waits for rather than divided by $\DeviceCount$. The communication term is the model download and the update upload over a wide-area link. The synchronization term is any further wait for enough participants to report, beyond the training and transfer already counted. The overlap term credits whatever downloading and training proceed concurrently. Client selection, aggregation, validation, and abandoned attempts add to the round's elapsed time as well.
 
+Suppose the coordinator closes the voice-assistant round when a mid-range phone reports the update that satisfies the participation requirement. The flagship phones have already finished training, and the older phones are still training. The mid-range phone sets the compute term because it took the longest to train among the phones the coordinator waited for.
+
 More local compute can reduce the frequency of communication, but devices then need longer uninterrupted training windows and their models can drift toward different local distributions. Short deadlines improve coordination speed while excluding slow participants. The fleet must therefore account for whose updates complete, rather than merely how many devices were selected. Device budgets, adaptation methods, and data reuse determine the work inside the round; aggregation and scheduling determine whether that work improves the shared model. A round of this kind, repeated across a population, is federated learning.
 
 ::: {.column-margin .margin-pointer}
@@ -321,6 +358,17 @@ A data center splits one job's work across devices, but each federated client ru
 :::
 
 ## The Case for On-Device Learning {#sec-edge-intelligence-motivations-benefits-37c3}
+
+<!-- # SECTION CONTRACT
+Job:
+  Decide where learning belongs by comparing the value of changing weights with the cost and
+  exposure of each alternative.
+Teaches:
+  - Local training must earn its place
+Reader can:
+  Decide whether a device should train at all by comparing the measured gain against
+  personalization that changes no weights.
+-->
 
 A distribution gap justifies spending device resources only when centralized retraining cannot close it in time or within policy. An unfamiliar accent can expose a gap in a speech model's training data. Closing such a gap centrally may take too long, require a connection that a remote device lacks, involve personal traces that cannot leave the device, or exceed the capacity of a service collecting observations from millions of devices. Those four pressures (personalization, latency and availability, privacy, and infrastructure efficiency) motivate shifting learning to the edge [@li2020].
 
@@ -387,6 +435,8 @@ class EdgeDeadlines:
 ```
 
 The decision to implement on-device learning should follow evidence that simpler alternatives cannot meet the deployment requirements, such as restrictions on transferring training data or unreliable connectivity when adaptation is needed. Latency is the requirement most often mistaken for such evidence. For applications whose foreground deadlines are shorter than the network round-trip time, cloud inference is architecturally infeasible. Camera processing under `{python} EdgeDeadlines.camera_str`, AR/VR motion-to-photon latency under `{python} EdgeDeadlines.motion_str`, and safety-critical control under `{python} EdgeDeadlines.control_str` all have deadlines shorter than typical network round-trip times of `{python} EdgeDeadlines.rtt_low_num_str`. Voice response under `{python} EdgeDeadlines.voice_str` can absorb such a round trip, although the trip consumes part of its budget. When the network cannot meet the foreground deadline, inference must remain local. A fixed model also executes offline, however, so the deadline settles where the model runs and leaves open where it learns. Local training earns its engineering investment only when a measured adaptation gain justifies its added resource and operational costs.
+
+Suppose the news app meets its ranking target with a fixed model that uses locally stored topic preferences and reading history. On the same held-out examples, local training yields no measurable gain in ranking quality. The team keeps the weights fixed and avoids the memory, battery, and rollback costs of training.
 
 ### Benefits of adaptation {#sec-edge-intelligence-realworld-application-domains-c4e4}
 
@@ -482,6 +532,19 @@ Feature-based personalization: keep topic preferences locally and feed them to a
 :::
 
 ## On-Device Training Constraints {#sec-edge-intelligence-design-constraints-c776}
+
+<!-- # SECTION CONTRACT
+Job:
+  Derive the conditions under which a device can run a training update without displacing
+  foreground work.
+Teaches:
+  - Update working set within the background allowance
+  - Traced update path and mobile memory traffic
+  - Background adaptation admission
+Reader can:
+  Decide whether to start or stop an update from its measured execution costs and the resources
+  currently available to background work.
+-->
 
 ```{python}
 #| echo: false
@@ -1645,6 +1708,17 @@ An inference reads `{python} EdgeTrainingMemoryStack.weights_mb_str` of weights,
 
 ## Model Adaptation {#sec-edge-intelligence-model-adaptation-6a82}
 
+<!-- # SECTION CONTRACT
+Job:
+  Compare ways to restrict what a model learns by the training costs each removes and the
+  changes it can express.
+Teaches:
+  - Adaptation method by budget term
+Reader can:
+  Choose a trainable subset that can capture the local change within the memory limit imposed by
+  its backward pass.
+-->
+
 The 10M-parameter model of @fig-training-memory-amplifier is an inference candidate for a smartwatch with `{python} EdgeAdaptationTierProfile.wearable_system_memory_mb_str` of total system memory, because its FP32 weights occupy `{python} EdgeTrainingMemoryStack.weights_mb_str`. Training every parameter would need the full `{python} EdgeTrainingMemoryStack.total_mb_str` stack, consuming most of the watch's memory before its operating system and foreground application take their share. The weight footprint alone does not establish even inference fit, because activation buffers, runtime workspace, and foreground reserve must also fit, and full-model training leaves much less room for that remaining state. The system therefore trains only a compact, strategically placed parameter set and, where it can, also shrinks the activations that the backward pass must keep. Resource-efficient model adaptation\index{On-device adaptation!parameter-efficient strategies} then determines both the local work a device can complete and the shared update format the fleet can aggregate.
 
 The engineering choice balances adaptation expressivity against resource consumption. Full fine-tuning exposes all parameters to learning and can fit sufficiently small models; retaining a fixed model can be adequate when local context already supplies the needed personalization. Between these choices, selective updates offer smaller training state. The device resource envelope determines which candidates fit: a wearable-class device with `{python} EdgeAdaptationTierProfile.tiny_wearable_ram_mb_str` RAM has a different budget from a smartphone with `{python} EdgeAdaptationTierProfile.smartphone_ram_gb_str`. The local variation then determines how much trainable capacity is useful. Bias updates may capture calibration changes, while shifts requiring new features need a richer update space. Runtime support, inference cost, shared-update compatibility, and rollback determine whether the candidate can enter the deployed system.
@@ -2168,6 +2242,18 @@ With no contexts to switch, folding the low-rank update into the base removes ad
 
 ## Data Efficiency {#sec-edge-intelligence-data-efficiency-c701}
 
+<!-- # SECTION CONTRACT
+Job:
+  Show how to learn from scarce or unlabeled data within device memory while bounding forgetting
+  and drift across repeated updates.
+Teaches:
+  - Scarce local evidence allocation
+  - On-device drift and forgetting
+Reader can:
+  Choose what evidence or stability state a device keeps under label, memory, and privacy limits
+  while testing retained capability across repeated updates.
+-->
+
 A user corrects smartphone keyboard autocorrect perhaps three times a day. At that rate, the system cannot wait for 10,000 labeled corrections before it adapts. Data efficiency at the edge means learning aggressively from a sparse, noisy, and uncurated trickle of implicit user feedback, maximizing the signal extracted from each interaction.
 
 The systems trade-off is data collection cost against adaptation quality. Every retained example costs user friction, energy, storage, and privacy exposure. A voice assistant adapting to speech samples weighs model improvement against battery drain and user comfort with always-on recording, and a keyboard chooses between logging shallow keystroke statistics and keeping full typing sessions. Unlike a central pipeline, the device cannot reach into a larger dataset when its own evidence runs short, and an application that needs a decision before enough evidence accumulates may be better served by a validated fixed model than by immediate learning. Whatever the device does learn must also stay compatible with the adaptation mechanism of @sec-edge-intelligence-model-adaptation-6a82 and with any federated protocol that later consumes it.
@@ -2444,6 +2530,8 @@ Whether EWC actually saves device memory over experience replay depends on how m
 
 Even bounded update spaces and regularization cannot guarantee a multi-month trajectory on their own. Restricting updates to bias terms, adapters, or heads (@sec-edge-intelligence-model-adaptation-6a82) keeps base parameters intact, and pretrained or meta-learned initializations (@sec-edge-intelligence-federated-personalization-3c73) reduce the number of updates required [@bommasani2021opportunities]. Still, even a single head or adapter update can shift predictions on earlier classes, and a year of individually small admitted windows (@eq-edge-background-admission) can compound into significant drift. Stability over months of deployment therefore requires testing each window's retained capability against a frozen reference baseline via shadow comparisons (@sec-edge-intelligence-validation-strategy-adaptation-ab3d), monitoring confidence calibration and drift [@gama2014], preserving a rapid rollback path, and governing stored buffers and logs under the local-state security and erasure controls of @sec-edge-intelligence-production-deployment-risk-assessment-db49.
 
+That retained-capability test governs whether the device accepts or rejects each admitted window. Suppose a sensor model's nightly adapter update improves accuracy on summer-lighting data and holds aggregate held-out accuracy steady, yet per-cohort accuracy on labeled evaluation examples falls outside a preset tolerance on the winter-weather cohort compared with the frozen reference baseline. The device then rejects the candidate and keeps the frozen reference baseline active, accepting an update only when the new-data metric improves while every monitored cohort stays within tolerance.
+
 ### Data efficiency strategy comparison {#sec-edge-intelligence-data-efficiency-strategy-comparison-4f92}
 
 Few-shot adaptation, replay, compression, self-supervised contrastive learning, and weight regularization each spend a different scarce resource and fail in a different way. Few-shot adaptation spends scarce labels on a small informative support set, and weak pretrained features can defeat it. Replay spends memory and compute to preserve prior behavior; raw observations can overflow device storage when memory is the bottleneck, and a buffer can omit rare cases. Compressed representations extend the history that fits on the device, but compression can discard task-relevant information, and fixed embeddings freeze the wrong representation when the feature extractor itself needs to adapt. Contrastive objectives exploit abundant unlabeled sensor streams at the cost of pair-selection validity and working memory, while EWC trades stored examples for parameter-sized curvature state whose footprint is small only when trainable parameters are restricted. Combining mechanisms does not escape these on-device learning trade-offs\index{On-device learning!trade-offs} (@tbl-ondevice-techniques), because every combination must fit the same memory, energy, and privacy budget.
@@ -2498,6 +2586,18 @@ Even one small head update can alter predictions on earlier tasks, and a year of
 :::
 
 ## Federated Learning Algorithms {#sec-edge-intelligence-federated-learning-6e7e}
+
+<!-- # SECTION CONTRACT
+Job:
+  Show how the participants and their weighting define the shared objective, and why extra local
+  work pulls devices apart.
+Teaches:
+  - Cross-device and cross-silo federation
+  - FedAvg under sampling and non-IID data
+Reader can:
+  Choose how much local work to assign by comparing elapsed time to the same quality target
+  under a common sampling policy.
+-->
 
 The voice assistant of the chapter's opening, now deployed to millions of homes whose intermittently available devices contribute updates when local conditions permit, shows what local adaptation alone cannot do. One household pronounces "data" as "DAY-tuh" and another as "DA-tuh"; a third, a technical household, says "machine learning" every day, while a fourth never has. Local adaptation can specialize each model to its own household, but nothing it learns travels. If the fourth household starts using the phrase, its model must learn it from scratch, even though millions of other devices already handle it. Federation offers that transfer when the observations support a common objective. The system must decide which changes improve shared representations and which should remain personal, then evaluate whether aggregation helps the intended users.
 
@@ -2878,6 +2978,21 @@ Each upload takes `{python} EdgeAdaptationTierProfile.federated_lora_update_mb_s
 :::
 
 ## Federated Learning Systems at Scale {#sec-edge-intelligence-federated-systems}
+
+<!-- # SECTION CONTRACT
+Job:
+  Show how uneven availability, tight uplinks, personal state, hidden updates, and stale
+  versions limit what a coordinator can combine.
+Teaches:
+  - Participation selection
+  - Federated uplink budget
+  - Personalization state boundary
+  - Secure aggregation
+  - Version-compatible aggregation
+Reader can:
+  Decide whether a round's surviving devices clear the participation floor and still represent
+  each cohort in proportion to its share of the fleet.
+-->
 
 A round selects a cohort from the deployment population, but some selected devices overheat, lose Wi-Fi, enter power-saving mode, or power off before returning an update. A fleet of millions of smartphones need not participate in one round for these failures to matter. Turning the FedAvg protocol into a production fleet system requires deciding which clients are eligible and how long to wait, compressing updates to fit constrained uplinks, separating personal state from shared weights, enforcing cryptographic and statistical privacy bounds, and reconciling asynchronous updates across heterogeneous hardware.
 
@@ -3456,6 +3571,17 @@ The slowest selected devices are disproportionately constrained cohorts that adm
 
 ## Integrating the Edge Intelligence Pillars {#sec-edge-intelligence-pillar-integration-7e21}
 
+<!-- # SECTION CONTRACT
+Job:
+  Combine local learning, retained history, and shared updates into a feasible policy for each
+  device class.
+Teaches:
+  - Tiered adaptation and compatible adapter aggregation
+Reader can:
+  Set one device class's adaptation, replay, and participation together so its updates can still
+  be averaged with the others.
+-->
+
 Consider the voice assistant from the opening of this chapter, now deployed across `{python} EdgeAdaptationTierProfile.fleet_devices_million_str` that range from flagship phones to budget handsets. The chapter built model adaptation, data efficiency, and federated coordination as separate pillars, and treated separately, each solves its own constraint while leaving the others free to misbehave. An adapter rank chosen without regard to replay memory can crowd out the buffer that protects earlier behavior, and an update format chosen without regard to aggregation can produce arrays no coordinator can combine. The integration that works makes one per-tier policy decide how much a device may adapt, how much it may remember, and how it may participate in the fleet, because all three draw on the same memory, energy, and connectivity budget.
 
 The model adaptation layer starts with candidate policies for the scenario's device tiers. Flagship phones (Tier 1) representing `{python} EdgeAdaptationTierProfile.flagship_share_pct_str` of the deployment receive LoRA adapters of rank `{python} EdgeAdaptationTierProfile.flagship_lora_rank_str`. Mid-tier devices (Tier 2), comprising `{python} EdgeAdaptationTierProfile.mid_tier_share_pct_str`, receive rank `{python} EdgeAdaptationTierProfile.mid_tier_lora_rank_str` adapters. Budget devices, the remaining `{python} EdgeAdaptationTierProfile.budget_share_pct_str`, use bias-only updates under a `{python} EdgeAdaptationTierProfile.budget_device_memory_limit_gb_str` memory limit. These assignments apply the device-tier framework of @sec-edge-intelligence-performance-vs-resource-tradeoffs-2be2. Budget phones receive the Tier 3 mechanism because the memory granted to background adaptation, not installed RAM, sets their tier. The voice assistant keeps one adaptation per user on a latency-sensitive speech path, so it uses mergeable LoRA on both capable tiers rather than the switchable residual adapters that suited the multi-context workload. These assignments specify an initial policy, not a demonstrated fit. Profiling must include the base model, activations, optimizer state, runtime, and foreground reserve, while local validation determines whether each update space captures useful voice variation.
@@ -3512,6 +3638,17 @@ Each client's update is its own product $\AdapterUpProjectionMatrix_{\ClientInde
 :::
 
 ## MLOps for Adaptive Edge Models {#sec-edge-intelligence-production-integration-beb5}
+
+<!-- # SECTION CONTRACT
+Job:
+  Define what the fleet releases and what evidence warrants promotion, suspension, or rollback
+  as devices keep learning.
+Teaches:
+  - Adaptive fleet release policy
+Reader can:
+  Decide whether to promote, hold, or roll back an adaptation policy given device tests,
+  reporting coverage, and validated outcomes.
+-->
 
 A prototype can fine-tune an adapter on one Raspberry Pi under controlled conditions, where the engineer controls the input stream, inspects every loss curve, and reflashes weights by hand if an update diverges. Deploying that same adaptation policy across `{python} EdgeAdaptationTierProfile.fleet_devices_million_str` turns local learning into a production operations problem across devices whose runtimes, resource budgets, and update histories differ. The release contract must therefore govern not just a static set of initial weights, but what each device may learn in the field, how the device decides whether to accept local updates when labels are unavailable, and how a trusted baseline is restored when adaptation fails.
 
@@ -3679,6 +3816,16 @@ Reporting requires passing admission and having connectivity, so the dashboard d
 :::
 
 ## Deployment Risks and Safeguards {#sec-edge-intelligence-systems-integration-production-deployment-c6bb}
+
+<!-- # SECTION CONTRACT
+Job:
+  Trace how failures can escape routine checks to locate safeguards that still work under
+  limited visibility.
+Teaches: none
+Reader can:
+  Identify where to intervene when harmful updates can pass local checks, remain hidden in an
+  aggregate, and recur after recovery.
+-->
 
 A billion-user predictive text model that learns from live keyboard inputs can be poisoned if a coordinated group of malicious users repeatedly types a specific slur and those local updates enter the global federated aggregate. The release gates and runtime monitors of @sec-edge-intelligence-production-integration-beb5 bound resource contention and flag gross regressions, and the tiered integration policy bounds where each pillar may act, yet neither erases the field conditions that let an adapting fleet degrade or conceal an attack. Those failure surfaces form a coupled chain across the deployment. Hardware and software fragmentation changes which devices can participate, skewed participation distorts the non-IID data distribution the fleet learns from, implicit feedback loops let local models drift silently between audits, and post-release weight changes strain regulatory traceability and safety fallbacks. Because each blind spot hides the next, engineering mitigations must progress from device and data heterogeneity through silent drift and compliance recovery to the combined control path that defends against coordinated poisoning (@sec-edge-intelligence-foundations-robust-ai-systems-3fde).
 

@@ -11,6 +11,28 @@ notation-local: [\AccuracyDecayRate, \AccuracyPayoffPerQuery, \ArtifactVersion, 
 How do we keep a model reliable in production?
 :::
 
+<!-- # CHAPTER CONTRACT
+Answer:
+  Keep a model reliable by checking predictions against outcomes, diagnosing losses before
+  choosing a remedy, and testing every change with a way to restore working behavior.
+Assumes:
+  The reader can trace data from training through serving, recognize distribution shift,
+  evaluate a model on held-out data, and estimate the memory and latency a serving workload
+  requires.
+Argument:
+  A service can answer on time while its predictions get worse, so the opening names that
+  failure and the loop that corrects it. Next come the system the loop acts on, the rules it
+  must keep, and the hidden dependencies that break them. A team must be able to rebuild,
+  release, and withdraw a model before an alarm is of any use, so building and releasing come
+  before monitoring. Monitoring then supplies the evidence for deciding whether to retrain.
+  Faults that surface need containment, diagnosis, and a settled owner. Last, the team picks the
+  next protection to fund, then carries the same rules to tight devices and clinical oversight.
+Leaves out:
+  - How to configure a particular orchestration platform
+  - How to design a shared platform for many models
+  - How to choose fairness criteria, privacy protections, or explanation methods
+-->
+
 ::: {layout-narrow}
 ::: {.column-margin}
 
@@ -68,6 +90,17 @@ Conventional monitoring often detects crashes, latency regressions, and availabi
 :::
 
 ## Silent Failure in Production {#sec-ml-operations-introduction-machine-learning-operations-04c6}
+
+<!-- # SECTION CONTRACT
+Job:
+  Show why a service can pass every health check while its predictions get worse, and name the
+  loop that responds.
+Teaches:
+  - Operations loop
+Reader can:
+  Name which step of the loop a team is missing when falling prediction quality goes unnoticed
+  or unanswered.
+-->
 
 A serving cluster can return HTTP 200 on every request, stay well inside its tail-latency budget, and pass every infrastructure health check while the recommendations it serves lose relevance week after week. A **silent failure**\index{Silent failure!definition} occurs when a production model keeps answering every request on time, raises no error, and passes every health check while its answers grow worse. Any deployed model is exposed to it, because a model is a fit to the data it trained on and the world it serves keeps moving after training ends. @Sec-model-serving built the request path that delivers those answers, a service that meets its latency budget, holds headroom for bursts, and turns throughput into cost per inference. A benchmark establishes performance at a point in time, and serving infrastructure verifies that the required fraction of requests finishes within the latency budget. Neither check asks whether the answers are still right. Operations is the stage of the lifecycle (@sec-ml-workflow) that has no finish line. It keeps a model correct for as long as anyone relies on its decisions.
 
@@ -306,6 +339,15 @@ The chapter builds the operations loop in the order a team needs it (@tbl-ml-ops
 
 ## The Operations Loop {#sec-ml-operations-operations-loop}
 
+<!-- # SECTION CONTRACT
+Job:
+  Show what the loop acts on and the three handoffs where its guarantees can break.
+Teaches: none
+Reader can:
+  Name which handoff failed when a production symptom traces to a mismatch between two parts of
+  the system.
+-->
+
 The operations loop is the innermost part of a longer cycle that carries a model from requirements to redesign, and MLOps is defined over the whole of it.
 
 ::: {#dfn-ml-ops-mlops .callout-definition title="MLOps"}
@@ -417,6 +459,16 @@ The data-model interface exists to keep training and serving computing features 
 
 ## Five Operational Principles {#sec-ml-operations-mlops-3ea3}
 
+<!-- # SECTION CONTRACT
+Job:
+  State the rules a team must keep to explain a drop in accuracy and respond to it.
+Teaches:
+  - Reproducibility and the model registry
+Reader can:
+  Name the operating rule a change breaks when it leaves the team unable to explain a drop in
+  accuracy.
+-->
+
 Without clear operating rules, a team cannot tell whether an accuracy drop came from an unrecorded data change, a mismatched serving feature, or an overdue retraining run. Five operational principles prevent these blind spots by anchoring each boundary of the ML node to a measurable quantity, from a complete artifact hash for reproducibility to net retraining value for automation (@tbl-mlops-principles-summary).
 
 ```{=latex}
@@ -443,6 +495,8 @@ Without clear operating rules, a team cannot tell whether an accuracy drop came 
 **Reproducibility**\index{Reproducibility!definition} requires every artifact\index{Artifact!versioning, reproducibility requirement}[^fn-artifact-reproducibility-hashing] that influences model behavior to be versioned and traceable. This principle extends beyond code repositories to encompass input datasets, feature schemas, hyperparameter configurations, and execution environments. @Eq-model-reproducibility expresses this dependency formally:
 $$\text{Model Output} = \TrainingPipelineFunction(\text{Code}_{\ArtifactVersion}, \text{Data}_{\ArtifactVersion}, \text{Config}_{\ArtifactVersion}, \text{Environment}_{\ArtifactVersion}; \ExecutionNondeterminism)$$ {#eq-model-reproducibility}
 where $\ArtifactVersion$ identifies an immutable version hash and $\ExecutionNondeterminism$ captures execution nondeterminism. Exact reproduction requires freezing all four versioned inputs alongside random seeds, dataloader sample ordering, deterministic GPU reduction kernels, and identical accelerator hardware architectures.
+
+A model registry keeps each trained model as an immutable version identified by a content hash. It links that version to the hashes of the training inputs and to the evaluation results, and records its current state, such as candidate, in production, or retired. Suppose the ranking service from the opening of this chapter logs the model hash with each prediction. Click-prediction accuracy fell from `{python} RankingDriftScenario.acc_initial_pct_str` at launch to `{python} RankingDriftScenario.acc_week4_pct_str` after `{python} RankingDriftScenario.elapsed_word_str` weeks, a drop of `{python} RankingDriftScenario.slide_points_str` percentage points. If both sets of predictions carry the launch version's hash, rolling back to that version would restore the model already in use. The team can instead follow the registry's link to the training data snapshot and compare it with the inputs that produced the later predictions.
 
 Fixing random seeds (such as `torch.manual_seed(42)`) still fails to guarantee bitwise reproducibility across training runs on accelerator hardware. The root cause is finite-precision arithmetic. In exact arithmetic, addition is associative, so $(\FirstFloatingPointAddend+ \SecondFloatingPointAddend) + \ThirdFloatingPointAddend= \FirstFloatingPointAddend+ (\SecondFloatingPointAddend+ \ThirdFloatingPointAddend)$. Floating-point addition breaks associativity because each intermediate sum is rounded to fit a finite number of bits. Because concurrent atomic updates on an accelerator reach memory in an order that varies from run to run, the rounded sums differ in their least significant bits, and these differences compound over thousands of optimization steps. Two runs with identical seeds and code can therefore diverge into measurably different weights unless deterministic reduction algorithms are enabled. These algorithms fix the summation tree at the cost of parallel throughput (the benchmarking analysis of @sec-benchmarking-reproducibility-standardization-7ecf established this trade-off between reproducibility and performance).
 
@@ -640,6 +694,17 @@ A service handles `{python} SelfCheckMlops.daily_queries_str` queries per day, a
 :::
 
 ## Technical Debt {#sec-ml-operations-technical-debt-system-complexity-2762}
+
+<!-- # SECTION CONTRACT
+Job:
+  Show how hidden dependencies let a local change harm predictions and make later repairs
+  harder.
+Teaches:
+  - Hidden technical debt
+Reader can:
+  Choose a safeguard that would expose a hidden dependency before a change harms a downstream
+  consumer.
+-->
 
 A team that ships a model by copying feature scripts, skipping schema checks, and wiring predictions directly into downstream services reaches production quickly, only to spend the following year debugging silent regressions as external distributions shift and stale parameters break downstream consumers. In traditional software systems, technical debt[^fn-tech-debt-ml] represents the future rework created when expedient shortcuts replace disciplined architecture [@cunningham1992wycash]. In machine learning systems, that debt compounds across the operations loop through statistical coupling and data dependencies that code review and unit tests may miss [@sculley2015hidden]\index{Technical debt!ML system complexity}, which the ML Test Score rubric [@breck2017] audits in @sec-ml-operations-assessing-technical-debt-ml-test-score-0099.
 
@@ -1035,6 +1100,17 @@ The model learned against the age feature's distribution, not just its type, so 
 :::
 
 ## Development Infrastructure {#sec-ml-operations-development-infrastructure-automation-de41}
+
+<!-- # SECTION CONTRACT
+Job:
+  Build the pipeline that proves training and serving compute the same features and keeps the
+  exact model that passed evaluation.
+Teaches:
+  - Request-keyed parity testing
+Reader can:
+  Choose the check that catches a feature mismatch between training and serving that
+  distribution screens would miss.
+-->
 
 When a production model fails an accuracy check, an engineer who cannot recover the exact training dataset, feature transformation code, and container image that produced it can only guess which input changed. Development infrastructure turns the debt patterns diagnosed in @sec-ml-operations-technical-debt-system-complexity-2762 into concrete enforcement points. A feature schema that drifts upstream cannot be repaired by a dashboard alone; it needs a shared contract, a versioned artifact, and a deployment path that rejects incompatible changes before they reach production. @Tbl-mlops-infrastructure-debt maps each component directly to a foundational principle (@sec-ml-operations-mlops-3ea3) and a specific failure mode. CI/CD pipelines also carry versioned artifacts, but the table assigns them cost-aware automation because the pipeline checks the retraining criteria of @eq-retrain-decision alongside promotion requirements, automating only the changes that meet them.
 
@@ -1558,6 +1634,19 @@ The registry holds immutable, hash-tagged versions with lifecycle states and lin
 
 ## Releasing Models {#sec-ml-operations-production-operations-b76d}
 
+<!-- # SECTION CONTRACT
+Job:
+  Show how to limit exposure to a candidate while gathering evidence for promotion and keeping a
+  way back.
+Teaches:
+  - Safe release and tested rollback
+  - Release safety costs resident memory
+  - A/B release decisions
+Reader can:
+  Decide whether to widen a rollout given the live evidence, the memory a second copy needs, and
+  a tested way back.
+-->
+
 A model that passes every offline check has still not made a single production decision. Between the validated checkpoint and the first user-facing prediction lie packaging, conversion to a serving runtime, staged exposure to live traffic, and a path back if the new version misbehaves. At each step, the artifact users see can drift from the artifact that was evaluated. Deployment transforms a static checkpoint into a versioned, reproducible execution artifact. Serving then allocates accelerator memory, stages input batches, and schedules compute kernels to satisfy a latency service-level objective (SLO) under dynamic request loads. The release and recover steps of the operations loop own the seams between the two: proving that what ships is what was validated, limiting how much traffic a bad version can reach, and keeping rollback fast enough to use. On the ranking service each of those seams also costs memory, because any control that keeps two versions alive must hold two copies of the embedding tables.
 
 ### Infrastructure as code {#sec-ml-operations-infrastructure-management-bf8f}
@@ -2021,6 +2110,18 @@ Any canary request can look up any row, so the candidate keeps its full tables r
 :::
 
 ## Production Monitoring {#sec-ml-operations-production-monitoring-5e1b}
+
+<!-- # SECTION CONTRACT
+Job:
+  Determine what production signals can show about falling quality, how soon they arrive, and
+  what they cost.
+Teaches:
+  - Layered monitoring and detection delay
+  - Cost of observability
+Reader can:
+  Choose an affordable monitoring policy that triggers investigation before enough labeled
+  outcomes arrive to confirm a decline.
+-->
 
 A newly promoted ranking model can pass its canary check on Monday, only to lose five points of accuracy by Thursday when an upstream catalog migration or a competitor's promotion alters live user traffic while every HTTP and GPU gauge stays green. A deployed model loses accuracy at a rate that must be measured rather than assumed. Every decision left in the operations loop (retrain, roll back, or wait) rests on evidence that only production monitoring can supply, including the decay rate that the retraining economics of @sec-ml-operations-retraining-decisions-7d3a must fit. As an ML service's live inputs diverge from its training data, predictive quality may decline (the silent degradation of @sec-introduction-ml-vs-traditional-software-e19a). Monitoring is the detect step of the operations loop and the production-monitoring interface at work, and it makes that risk observable. Paired with staged rollout, input and outcome monitoring lets teams investigate a failing version and limit its impact while the evidence accumulates.
 
@@ -2764,6 +2865,15 @@ A request with no purchase while its window is open is unknown, not negative, so
 
 ## Retraining Decisions {#sec-ml-operations-retraining-decisions-7d3a}
 
+<!-- # SECTION CONTRACT
+Job:
+  Decide when the value lost as a model ages justifies the cost and risk of replacing it.
+Teaches:
+  - Retraining economics
+Reader can:
+  Estimate how often to retrain from how fast the model loses value and what each run costs.
+-->
+
 A team that retrains the ranking model on every minor PSI spike spends accelerator time on runs it does not need and risks training on corrupted upstream logs, while a team that waits blindly for a quarterly calendar tick lets accuracy slide `{python} RankingDriftScenario.slide_points_str` points within `{python} RankingDriftScenario.elapsed_word_str` weeks, long before the next tick arrives. Retraining is the most expensive response the operations loop can choose, and the easiest to automate badly. Monitoring supplies two kinds of evidence, a divergence that a label-free monitor measures continuously and outcome metrics that arrive later, and the decide step of the operations loop turns them into one of three actions: retrain, roll back, or wait. The decision has three parts, taken in turn below: the candidate strategies and a test of whether a run is worth its cost now, a cadence that sets how often runs should happen, and a policy comparison between a fixed schedule and an evidence trigger. On the ranking service every run is also paid in accelerator-hours on hardware that serves live traffic.
 
 The degradation equation\index{Statistical drift risk!degradation equation} (@eq-degradation) turns divergence into a forecast of accuracy when outcome evidence supports one:
@@ -3342,6 +3452,17 @@ Estimated recovered value must exceed the full run cost (compute, validation, de
 
 ## Incident Response and Governance {#sec-ml-operations-incident-response-governance-2c9f}
 
+<!-- # SECTION CONTRACT
+Job:
+  Show how a team contains and diagnoses a fault, and settle beforehand who may release and who
+  must act.
+Teaches:
+  - Incident response
+  - Operational governance gates and role handoffs
+Reader can:
+  Order the checks that find which layer caused a drop in quality when no error points to it.
+-->
+
 The ranking service from the opening of this chapter drew attention only in week `{python} RankingDriftScenario.noticed_word_str`, and a product manager noticed before any system did. Accuracy tracked on matured click labels could have raised the alarm by week `{python} RankingDriftScenario.elapsed_word_str`, when it had already fallen to `{python} RankingDriftScenario.acc_week4_pct_str`, but an alert only relocates the problem. Someone must then decide quickly whether the signal is real, which system caused it, and whether to roll back, and the organization must already have decided which models were allowed to ship and who owns them. Incident response supplies the first set of decisions, and governance supplies the second. The ML Test Score, taken up with operational maturity (@sec-ml-operations-assessing-technical-debt-ml-test-score-0099), audits the monitoring, rollback, and release tests on which both rely.
 
 ### Incident response and operational practices {#sec-ml-operations-incident-response-operational-practices-6891}
@@ -3596,6 +3717,18 @@ The defect lives in the feature computation, so the prior transform and its comp
 :::
 
 ## Operational Maturity {#sec-ml-operations-system-design-maturity-framework-9901}
+
+<!-- # SECTION CONTRACT
+Job:
+  Find the weakest protection in a deployment and judge how much the model's importance
+  justifies spending on it.
+Teaches:
+  - Operational maturity
+  - MLOps investment economics
+Reader can:
+  Choose the next control to fund by finding the weakest group of checks and weighing its yearly
+  cost against the losses it prevents.
+-->
 
 An organization deploying its initial ML model might rely on a hand-run Jupyter notebook, a scheduled cron job, and minimal monitoring. A mature enterprise runs thousands of models through automated pipelines with drift detection, canary deployments, and continuous validation. Both are doing "MLOps," yet they differ greatly in reliability, cost efficiency, and deployment velocity. Because deployment challenges arise in data management, at pipeline boundaries, and in production monitoring as well as in model development [@paleyes2022], operational maturity provides the systems framework for evaluating how thoroughly a team has fortified those boundaries as it evolves from ad hoc experimentation toward automated operations. Locating a system on this continuum guides resource allocation better than adopting tooling indiscriminately. Placing a system on the continuum starts with an audit of its current practices and then raises three questions in turn: what architecture the next level requires, which organizational and failure-containment patterns keep that architecture working, and how much the move is worth.
 
@@ -3903,7 +4036,7 @@ $$
 
 The `{python} SingleModelROI.benefit_cost_ratio_mult_str` benefit-cost ratio holds because the savings from preventing incidents and shortening deployments outweigh the annual platform spend. The returns from single-model MLOps practices compound when teams add additional models. The transition from operating several independent ML nodes to building a centralized platform involves different economics entirely, including shared infrastructure amortization, platform team overhead, and cross-model coordination costs.
 
-For a single model, investment in MLOps should track the model's criticality. A model driving \$10M in annual revenue justifies more operational rigor than an internal analytics model. Monitoring, lineage, and repeatable deployment are often the first investments. A feature store earns its place when shared feature definitions and online-offline parity become material problems, and automated retraining is warranted only when evidence supports the trigger and the validation loop can contain a bad update.
+For a single model, investment in MLOps should track the model's criticality. A model driving \$10M in annual revenue justifies more operational rigor than an internal analytics model. Monitoring, lineage, and repeatable deployment are often the first investments. Suppose monitoring has the lowest suite score because a change to an upstream schema raises no alert. If an alert lets the team stop the release of a model with incompatible features and thereby avert a `{python} SingleModelROI.incident_cost_usd_str` incident each year, the avoided loss alone justifies funding monitoring and alerting at `{python} SingleModelROI.monitoring_annual_k_usd_per_yr_str` even if the team charges the full `{python} SingleModelROI.amortized_setup_k_usd_per_yr_str` in amortized setup to that control. A feature store earns its place when shared feature definitions and online-offline parity become material problems, and automated retraining is warranted only when evidence supports the trigger and the validation loop can contain a bad update.
 
 ::: {#chk-ml-ops-investment-boundary .callout-checkpoint title="Choosing the next investment"}
 
@@ -3984,6 +4117,17 @@ A breaker guards invariants whose violation means broken inputs or outputs, then
 :::
 
 ## Operations at the Edge and in the Clinic {#sec-ml-operations-case-studies-641d}
+
+<!-- # SECTION CONTRACT
+Job:
+  Show how the same operating rules change under tight device limits and under clinical
+  accountability.
+Teaches:
+  - Operations at the edge and in the clinic
+Reader can:
+  Separate the rule a safeguard serves from the tool that implements it before carrying it to a
+  different deployment.
+-->
 
 A cloud MLOps playbook fails immediately if applied unmodified to a battery-powered voice trigger that cannot stream audio off the device, or to a clinical decision-support loop where an unreviewed weight update can harm a patient. The chapter's keyword spotter operates under a milliwatt-scale power budget, kilobytes of on-device memory, and telemetry that must leave the device as aggregates rather than audio. In contrast, regulated AI-enabled medical devices require evidence and change controls appropriate to their intended use. FDA guidance for predetermined change control plans describes planned modifications, validation methods, and impact assessment [@fda2025pccp]. These contrasting environments dictate how engineering teams manage data pipelines, model artifacts, and hardware execution across the lifecycle. Edge architectures devote most engineering effort to bridging the hardware gap between high-throughput cloud training clusters and microcontrollers, whereas clinical systems devote it to provenance tracking, cohort monitoring, and human-in-the-loop validation reviews.
 

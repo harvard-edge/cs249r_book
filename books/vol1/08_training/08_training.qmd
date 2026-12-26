@@ -11,6 +11,29 @@ notation-local: [\AcceleratorConsumptionRate, \AccumulatedSyncTime, \Accumulated
 What does it take to train a model on one machine?
 :::
 
+<!-- # CHAPTER CONTRACT
+Answer:
+  Fit each training step in memory, then remove the delays that keep the machine from reaching
+  the target quality on time and within budget.
+Assumes:
+  The reader can trace a batch through a framework, explain how backpropagation uses saved
+  activations, and relate the cost of an operation to arithmetic throughput and memory
+  bandwidth.
+Argument:
+  Each update depends on the one before, so step time adds up over a run while memory is reused.
+  A run budget comes first and sets the pace required, then a step budget tests whether one
+  update fits and what each operation costs. Laying those operations out with input delivery and
+  saving shows where work can overlap. Overlap hides fast stages and a device stalled on memory
+  traffic still looks busy, so a profile must find the limiting resource once the step runs.
+  Remedies first make the step fit, then each is matched to that limit and checked for its
+  effect on memory, speed, and learning. Only the shortfall that remains justifies more
+  accelerators, which add coordination delay.
+Leaves out:
+  - Predicting how much training data will achieve a quality target
+  - Selecting training examples to reduce the work required
+  - Implementing distributed training and recovery across machines
+-->
+
 ::: {layout-narrow}
 ::: {.column-margin}
 
@@ -70,6 +93,14 @@ Inference computes a forward pass as data flows through the network and a predic
 :::
 
 ## From One Step to a Training Run {#sec-model-training-training-systems-fundamentals-05d2}
+
+<!-- # SECTION CONTRACT
+Job:
+  Show why the time of one step adds up over a run while its memory is reused.
+Teaches: none
+Reader can:
+  Tell which costs of a step add up over the run and which memory is reused from step to step.
+-->
 
 ```{python}
 #| echo: false
@@ -367,7 +398,7 @@ The chapter follows GPT-2 XL's run from estimate to execution (@tbl-training-cha
 | **Computation and Memory Costs of Training** (@sec-model-training-mathematical-foundations-d894) | What one step costs in FLOPs and in bytes                       | $\Operations$ per step; the memory constraint                                                                     | GPT-2 XL step; Llama 3 8B fine-tuning                              |
 | **The Training Pipeline** (@sec-model-training-pipeline-architecture-81c9)                       | How data, compute, updates, and saved state flow through a step | $\EfficiencyHw$ lost between stages                                                                               | ResNet-50 input feed; GPT-2 XL step                                |
 | **Identifying Bottlenecks** (@sec-model-training-identifying-bottlenecks-f57f)                   | Which stage limits a modeled step                               | $\EfficiencyHw$, diagnosed                                                                                        | GPT-2 XL profile                                                   |
-| **Pipeline Optimizations** (@sec-model-training-pipeline-optimizations-cd9d)                     | Which technique removes the limiting term                       | $\PeakRate$ (precision), $\EfficiencyHw$ (overlap, I/O), memory (gradient accumulation, activation checkpointing) | GPT-2 XL on one H100                                               |
+| **Optimizing a Training Step** (@sec-model-training-pipeline-optimizations-cd9d)                 | Which technique removes the limiting term                       | $\PeakRate$ (precision), $\EfficiencyHw$ (overlap, I/O), memory (gradient accumulation, activation checkpointing) | GPT-2 XL on one H100                                               |
 | **Scaling Training Systems** (@sec-model-training-scaling-training-systems-adfd)                 | When to add accelerators, and what synchronization costs        | $\PeakRate \times \EfficiencyHw$ across devices, with communication losses included in utilization.               | GPT-2 XL on an `{python} ReferenceMachine.node_word_str`-H100 node |
 
 : **Chapter Map**: Each section answers one question about the training run and names the term of the training-time law, or the memory constraint, that its techniques move. Memory does not appear in the law; it decides whether a configuration runs at all. {#tbl-training-chapter-spine tbl-colwidths="[24,28,30,18]"}
@@ -398,6 +429,17 @@ A training batch of long sequences reuses each loaded weight across thousands of
 :::
 
 ## The Training-Time Law {#sec-model-training-iron-law-training-performance-a53f}
+
+<!-- # SECTION CONTRACT
+Job:
+  Price a planned run in time, energy, and money from its total work and the machine's usable
+  rate.
+Teaches:
+  - Training-time law
+Reader can:
+  Estimate a planned run's duration from model size, data volume, and the machine's usable rate,
+  then price that time in energy and money.
+-->
 
 Every later estimate in the chapter starts from how long the run takes, and the training-time law fixes that first. GPT-2 XL's run needs about `{python} GPT2LighthouseSpecs.gpt2_total_flops_str`. Converting that operation count into days on an accelerator requires separating the factors that determine training time. Every second lost to delays lowers the utilization factor.
 
@@ -753,6 +795,21 @@ PaLM's count excludes rematerialization, so a figure that credits recomputed wor
 :::
 
 ## Computation and Memory Costs of Training {#sec-model-training-mathematical-foundations-d894}
+
+<!-- # SECTION CONTRACT
+Job:
+  Count the arithmetic and memory one update needs, so the step can be checked against the
+  machine.
+Teaches:
+  - Training memory at scale
+  - Fine-tuning scope
+  - Optimizer state and selection
+  - Learning rate schedules
+  - Batch size and convergence
+Reader can:
+  Decide whether a training step fits in accelerator memory by adding its fixed state and saved
+  activations and leaving room for runtime overhead.
+-->
 
 @Sec-neural-computation established *what* neural network operations compute and *why* they enable learning; what they cost\index{Training!mathematical foundations}\index{Training!computational cost} at scale depends on where their tensors live. In a model such as GPT-2, the tensors participating in a single training step far exceed the `{python} LlamaTraining.sram_low_mb_str` to `{python} LlamaTraining.sram_high_mb_str` MB of on-chip SRAM available on a modern accelerator. Executing a layer's matrix multiplication $\PreactivationMatrix= \ActivationMatrix\WeightMatrix$ therefore moves matrix tiles continuously between two tiers of memory. Off-chip global device memory (HBM or GDDR) holds the weights, optimizer states, and large activation tensors, offering `{python} ReferenceMachine.h100_mem_decimal_str` at `{python} ReferenceMachine.h100_bw_str` on the reference H100, whereas on-chip SRAM (registers and shared memory beside the arithmetic units) holds only those 30 to 50 MB but delivers roughly `{python} LlamaTraining.sram_bw_math`. Dense matrix multiplications perform enough arithmetic per fetched byte to amortize the HBM-to-SRAM transfers and keep specialized units such as Tensor Cores[^fn-tensor-core-training] saturated. The surrounding elementwise operations (activations, normalizations, and residual additions) do not, because their low arithmetic intensity leaves them bounded by memory bandwidth, so kernel fusion pays off by eliminating their redundant round-trips to HBM.
 
@@ -2179,6 +2236,18 @@ The frozen FP16 base weights (`{python} LlamaFinetuneMemory.weights_gb_str`) sta
 :::
 
 ## The Training Pipeline {#sec-model-training-pipeline-architecture-81c9}
+
+<!-- # SECTION CONTRACT
+Job:
+  Show how the slowest of the overlapping stages sets the pace, and why updates and saves still
+  add delay.
+Teaches:
+  - Training input pipeline
+  - Training checkpoints
+Reader can:
+  Predict which of preparing, transferring, or computing a batch sets the pace once the three
+  overlap.
+-->
 
 A training step is not a single operation but a sequence of dependent stages\index{Training pipeline!architecture}\index{Training pipeline!data flow}: data must be loaded before computation can begin, forward passes must complete before backward passes start, and gradients must be computed before parameters can update. When independent stages overlap across batches, the slowest stage sets steady-state throughput. Without pipelining, these stages serialize and their times add, idling the accelerator while the host prepares data or transfers batches across the bus.
 
@@ -3613,6 +3682,17 @@ Each backward pass produces gradients afresh, and the FP16 working weights are a
 
 ## Identifying Bottlenecks {#sec-model-training-identifying-bottlenecks-f57f}
 
+<!-- # SECTION CONTRACT
+Job:
+  Separate useful arithmetic from a busy device, so a profile can point to the first change.
+Teaches:
+  - Model FLOPs utilization
+  - Profile to find the limiting term
+Reader can:
+  Name the resource that limits a step that fits, using a timeline of idle gaps and hardware
+  counters.
+-->
+
 An accelerator can report near-100 percent activity in `nvidia-smi` while spending half its cycles stalled on memory traffic, padding, or recomputing discarded activations\index{Training bottleneck!profiling}. Knowing what each operation costs on paper does not show which resource actually saturates\index{Training bottleneck!compute-bound vs. memory-bound} during a run, and raw device busy-time percentages cannot separate useful training arithmetic from overhead. Model FLOPs utilization (MFU)\index{Model FLOPs utilization!origin}[^fn-mfu-hardware-utilization] quantifies useful work by measuring achieved model arithmetic against the hardware's peak rate.
 
 ```{python}
@@ -3781,7 +3861,20 @@ Per-kernel memory throughput against peak bandwidth. Saturated HBM with idle ari
 :::
 :::
 
-## Pipeline Optimizations {#sec-model-training-pipeline-optimizations-cd9d}
+## Optimizing a Training Step {#sec-model-training-pipeline-optimizations-cd9d}
+
+<!-- # SECTION CONTRACT
+Job:
+  Make the step fit first, then match each remedy to the limit a profile finds and check its
+  effect on resources and convergence.
+Teaches:
+  - Mixed precision
+  - IO-aware attention
+  - Checkpointing and accumulation
+Reader can:
+  Choose the remedies that fit the intended batch in memory and remove the delay the profile
+  shows, then verify convergence and compare candidates by time to the target quality.
+-->
 
 ```{python}
 #| echo: false
@@ -6179,6 +6272,85 @@ Eight worker processes, page-locked (pinned) host memory for asynchronous DMA tr
 
 Training optimization is therefore a sequential diagnostic discipline rather than an arbitrary collection of techniques. Each intervention addresses a constraint established by the memory calculation or the profile. In this example, the three memory interventions together give a `{python} GPT2WalkthroughCalc.memory_reduction_mult_str` modeled memory reduction, and only after the step fits can a profile expose the input waits that prefetching addresses. The result is a run of about `{python} GPT2WalkthroughCalc.run_days_str` on one accelerator.
 
+```{python}
+#| echo: false
+#| label: gpt2-time-to-quality-calc
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ TIME AND COST TO TARGET QUALITY ON ONE H100
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Worked time-to-quality comparison in
+# │          @sec-model-training-putting-together-gpt2-optimization-walkthrough-def7
+# │          (inside @sec-model-training-pipeline-optimizations-cd9d).
+# │
+# │ Goal:    Show that a faster-step recipe loses in wall-clock time and cost
+# │          when slower convergence demands disproportionately more steps.
+# │ Show:    Steps to target, step time, elapsed days, and rental cost for two
+# │          candidates reaching the same GPT-2 XL validation target, plus the
+# │          breakeven step-count overhead.
+# │ How:     Baseline step time, step count, and hourly price from
+# │          GPT2RunTimeEnergy and MixedPrecisionThroughputCost; faster-step
+# │          candidate applies stated scenario reductions and step overhead.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.core.units import USD, day, hour, millisecond
+from mlsysim.fmt import check, fmt_count, fmt_percent, fmt_time, fmt_usd
+
+class GPT2TimeToQuality:
+    """Two single-H100 GPT-2 XL candidates reaching the same validation target."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    step_time_a = GPT2RunTimeEnergy.step_time
+    steps_a = GPT2RunTimeEnergy.steps
+    hourly_price = MixedPrecisionThroughputCost.price
+    step_speedup_fraction = 0.20  # scenario assumption: alternative trims step time by 20 percent
+    extra_steps_fraction = 0.50  # scenario assumption: slower convergence adds 50 percent more steps
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    step_time_b = step_time_a * (1 - step_speedup_fraction)
+    steps_b = steps_a * (1 + extra_steps_fraction)
+    elapsed_a = (steps_a * step_time_a).to(day)
+    elapsed_b = (steps_b * step_time_b).to(day)
+    extra_time = elapsed_b - elapsed_a
+    time_penalty = (elapsed_b / elapsed_a - 1).to("").magnitude
+    breakeven_extra_steps = (step_time_a / step_time_b - 1).to("").magnitude
+    cost_a = (elapsed_a.to(hour) * hourly_price).to(USD)
+    cost_b = (elapsed_b.to(hour) * hourly_price).to(USD)
+    extra_cost = cost_b - cost_a
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(step_time_b < step_time_a, "Alternative candidate must have the shorter step.")
+    check(elapsed_b > elapsed_a and cost_b > cost_a, "Faster-step candidate must lose on both time and cost.")
+    check(
+        abs(elapsed_a.to(day).magnitude - 35.1) < 0.05 and abs(elapsed_b.to(day).magnitude - 42.1) < 0.05,
+        f"Prose says 35.1 days versus 42.1 days, got {elapsed_a:.2f} and {elapsed_b:.2f}.",
+    )
+    check(
+        abs(cost_a.to(USD).magnitude - 3370) < 1 and abs(cost_b.to(USD).magnitude - 4044) < 1,
+        f"Prose says $3,370 versus $4,044, got {cost_a:.0f} and {cost_b:.0f}.",
+    )
+    check(
+        abs(time_penalty - 0.20) < 1e-9 and abs(breakeven_extra_steps - 0.25) < 1e-9,
+        "Prose says 20 percent slower overall and 25 percent breakeven step overhead.",
+    )
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    steps_a_million_str = fmt_count(steps_a, scale="million", precision=2, commas=False)
+    steps_b_million_str = fmt_count(steps_b, scale="million", precision=2, commas=False)
+    step_time_a_ms_str = fmt_time(step_time_a, millisecond, precision=1, commas=False)
+    step_time_b_ms_str = fmt_time(step_time_b, millisecond, precision=1, commas=False)
+    step_speedup_pct_str = fmt_percent(step_speedup_fraction, precision=0, commas=False, style="prose")
+    extra_steps_pct_str = fmt_percent(extra_steps_fraction, precision=0, commas=False, style="prose")
+    elapsed_a_day_str = fmt_time(elapsed_a, "day", precision=1, commas=False, style="word")
+    elapsed_b_day_str = fmt_time(elapsed_b, "day", precision=1, commas=False, style="word")
+    extra_day_str = fmt_time(extra_time, "day", precision=1, commas=False, style="word")
+    time_penalty_pct_str = fmt_percent(time_penalty, precision=0, commas=False, style="prose")
+    breakeven_extra_steps_pct_str = fmt_percent(breakeven_extra_steps, precision=0, commas=False, style="prose")
+    cost_a_usd_str = fmt_usd(cost_a, precision=0, commas=True)
+    cost_b_usd_str = fmt_usd(cost_b, precision=0, commas=True)
+    extra_cost_usd_str = fmt_usd(extra_cost, precision=0, commas=True)
+```
+
+Fitting the step and eliminating input stalls still leaves convergence to verify, because a recipe with shorter steps loses whenever it requires disproportionately more steps to reach the same validation loss. Suppose a controlled test on one H100 compares the walkthrough's BF16 configuration against an alternative (for example, a narrower-precision or lower-memory optimizer recipe) targeting the same GPT-2 XL validation quality. The walkthrough baseline reaches the target in `{python} GPT2TimeToQuality.steps_a_million_str` steps at `{python} GPT2TimeToQuality.step_time_a_ms_str` per step, taking `{python} GPT2TimeToQuality.elapsed_a_day_str` and `{python} GPT2TimeToQuality.cost_a_usd_str` at `{python} MixedPrecisionThroughputCost.price_usd_per_hr_str`. If the alternative trims step time by `{python} GPT2TimeToQuality.step_speedup_pct_str` to `{python} GPT2TimeToQuality.step_time_b_ms_str`, while slower convergence raises its requirement by `{python} GPT2TimeToQuality.extra_steps_pct_str` to `{python} GPT2TimeToQuality.steps_b_million_str` steps, it needs `{python} GPT2TimeToQuality.elapsed_b_day_str` and `{python} GPT2TimeToQuality.cost_b_usd_str`, finishing `{python} GPT2TimeToQuality.extra_day_str` (`{python} GPT2TimeToQuality.time_penalty_pct_str`) later and costing `{python} GPT2TimeToQuality.extra_cost_usd_str` more than the slower-step baseline. At a `{python} GPT2TimeToQuality.step_speedup_pct_str` per-step reduction, any candidate that needs more than `{python} GPT2TimeToQuality.breakeven_extra_steps_pct_str` additional steps loses on both schedule and budget, so optimization finishes only when candidate configurations are compared by wall-clock time and cost to the target quality.
+
 ::: {#chk-training-optimization-evidence .callout-checkpoint title="From a feasible configuration to a validated run"}
 
 The walkthrough combines memory calculations with a modeled execution profile. Use the distinction to decide what an actual run must verify.
@@ -6206,7 +6378,7 @@ Single-accelerator optimizations address complementary constraints. Mixed precis
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ SELF-CHECK NUMBERS: PIPELINE OPTIMIZATIONS
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: Self-check questions that close "Pipeline Optimizations".
+# │ Context: Self-check questions that close "Optimizing a Training Step".
 # │ Goal: Keep the questions and answers consistent with the chapter.
 # │ Show: The values the questions below print.
 # │ How: Apply each question's premises to the chapter's scenarios.
@@ -6289,6 +6461,19 @@ It computes attention tile by tile in on-chip SRAM with running softmax statisti
 :::
 
 ## Scaling Training Systems {#sec-model-training-scaling-training-systems-adfd}
+
+<!-- # SECTION CONTRACT
+Job:
+  Weigh the memory and time that more accelerators buy against the delay of keeping them in
+  step.
+Teaches:
+  - Single-node data parallelism
+  - Sharding within one node
+  - Physical limits of one machine
+Reader can:
+  Choose the fewest accelerators that meet the memory limit and the deadline once input supply
+  and synchronization are counted.
+-->
 
 ```{python}
 #| echo: false
@@ -7408,6 +7593,97 @@ class SingleDeviceWallClock:
 ```
 
 Memory capacity is the first such limit, reached when model weights, gradients, optimizer states, and activations exceed the memory of a single accelerator. A `{python} LlamaTraining.large_params_b_str`-billion-parameter model requires about `{python} GPT2SummaryScalingRecap.large_fp16_gb_str` in FP16 for weights alone, exceeding the reference H100's capacity and leaving little or no headroom on higher-capacity variants once training state is included. Training wall-clock time\index{Training!wall-clock time limit} becomes the limit when the estimated duration on one device exceeds the project's deadline, as in a `{python} SingleDeviceWallClock.workload_math`-FLOP workload that would take roughly `{python} SingleDeviceWallClock.run_years_str` at `{python} SingleDeviceWallClock.rate_math` FLOP/s sustained. Input throughput limits the run when the host pipeline cannot sustain the aggregate accelerator consumption rate, which calls for more input-service capacity rather than more training accelerators. Dataset size alone does not determine this limit, because reuse, compression, locality, transformation cost, and storage bandwidth govern delivery rate.
+
+```{python}
+#| echo: false
+#| label: gpt2-node-sizing-calc
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SINGLE-NODE ACCELERATOR SIZING FOR GPT-2 XL
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Worked scaling selection in @sec-model-training-scale-physical-ceiling-e06c
+# │          (@sec-model-training-scaling-training-systems-adfd).
+# │
+# │ Goal:    Find the smallest feasible replica count for the fixed batch.
+# │ Show:    Memory per replica, step and run times, and input demand.
+# │ How:     Split the batch, add exposed ring traffic time, and compare
+# │          the resulting demand with the tokenizer supply.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import Scenarios, Systems
+from mlsysim.core.units import BYTES_FP16, GB, day, millisecond, second
+from mlsysim.physics import calc_ring_allreduce_data_factor
+from mlsysim.fmt import check, fmt_memory, fmt_rate, fmt_time
+
+class GPT2NodeSizing:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    run = Scenarios.Gpt2XlRunOnOneH100
+    flash = Scenarios.Gpt2MixedPrecisionFlashAttentionOnH100
+    feed = Scenarios.Gpt2XlSingleCoreTokenizerFeed
+    link = Systems.Nodes.DGX_H100.intra_node_bw
+    counts = (1, 2, 4, 8)  # scenario assumption: candidate replica counts
+    deadline = 9 * day  # scenario assumption: completion deadline
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    gradients = run.workload.size_in_bytes(BYTES_FP16)
+    supply = (feed.workers * feed.token_rate).to(1 / second)
+    memory, compute, sync, step, elapsed, demand = {}, {}, {}, {}, {}, {}
+    feasible = []
+    for n in counts:
+        memory[n] = (flash.total + flash.activations / n).to(GB)
+        compute[n] = (run.step_time / n).to(millisecond)
+        sync[n] = (calc_ring_allreduce_data_factor(n) * gradients / link).to(millisecond)
+        step[n] = compute[n] + sync[n]
+        elapsed[n] = (step[n] * run.steps).to(day)
+        demand[n] = (run.tokens_per_step / step[n]).to(1 / second)
+        if memory[n] <= run.hardware.memory.capacity and elapsed[n] <= deadline and demand[n] <= supply:
+            feasible.append(n)
+    ideal_four = (compute[4] * run.steps).to(day)
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(counts == (1, 2, 4, 8) and flash.batch_size == 32 and feed.workers == 8, "Check the batch, candidates, and worker count.")
+    check(supply == 400_000 / second, "Check the workers' combined service rate.")
+    check(
+        run.tokens_per_step == feed.tokens_per_batch == flash.batch_size * run.workload.context_length, "The feed and replicas must cover one batch."
+    )
+    check(memory[1] > run.hardware.memory.capacity > memory[2] > memory[4] > memory[8], "Only the unsplit batch overflows.")
+    check(memory[2] == Scenarios.Gpt2MixedPrecisionTwoMicroBatchesOnH100.training_total, "Accumulation fits the same resident batch as two replicas.")
+    check(sync[1] == 0 * millisecond and elapsed[1] > elapsed[2] > elapsed[4] > deadline > elapsed[8], "Only eight meet the deadline.")
+    check(ideal_four < deadline < elapsed[4] and feasible == [8], "Exposed synchronization rules out four.")
+    check(demand[1] < demand[2] < demand[4] < demand[8] < supply, "The workers must keep up at every count.")
+    for n, days in zip(counts, (35.1, 17.9, 9.4, 5.1)):
+        check(abs(elapsed[n].to(day).magnitude - days) < 0.05, "Check the projected run time.")
+        check(
+            abs(round(compute[n].magnitude, 1) + round(sync[n].magnitude, 1) - round(step[n].magnitude, 1)) < 1e-9, "The displayed times must add up."
+        )
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    deadline_day_str = fmt_time(deadline, unit=day, precision=0, style="word")
+    supply_tokens_per_s_str = fmt_rate(supply.magnitude, "tokens/s", scale="K", precision=0)
+    ideal_four_day_str = fmt_time(ideal_four, unit=day, precision=1, style="word")
+    memory_1_gb_str = fmt_memory(memory[1], unit=GB, precision=1)
+    step_1_ms_str = fmt_time(step[1], unit=millisecond, precision=1)
+    elapsed_1_day_str = fmt_time(elapsed[1], unit=day, precision=1, style="word")
+    demand_1_tokens_per_s_str = fmt_rate(demand[1].magnitude, "tokens/s", scale="K", precision=1)
+    memory_2_gb_str = fmt_memory(memory[2], unit=GB, precision=1)
+    compute_2_ms_str = fmt_time(compute[2], unit=millisecond, precision=1)
+    sync_2_ms_str = fmt_time(sync[2], unit=millisecond, precision=1)
+    step_2_ms_str = fmt_time(step[2], unit=millisecond, precision=1)
+    elapsed_2_day_str = fmt_time(elapsed[2], unit=day, precision=1, style="word")
+    demand_2_tokens_per_s_str = fmt_rate(demand[2].magnitude, "tokens/s", scale="K", precision=1)
+    memory_4_gb_str = fmt_memory(memory[4], unit=GB, precision=1)
+    compute_4_ms_str = fmt_time(compute[4], unit=millisecond, precision=1)
+    sync_4_ms_str = fmt_time(sync[4], unit=millisecond, precision=0)
+    step_4_ms_str = fmt_time(step[4], unit=millisecond, precision=1)
+    elapsed_4_day_str = fmt_time(elapsed[4], unit=day, precision=1, style="word")
+    demand_4_tokens_per_s_str = fmt_rate(demand[4].magnitude, "tokens/s", scale="K", precision=1)
+    memory_8_gb_str = fmt_memory(memory[8], unit=GB, precision=1)
+    compute_8_ms_str = fmt_time(compute[8], unit=millisecond, precision=1)
+    sync_8_ms_str = fmt_time(sync[8], unit=millisecond, precision=1)
+    step_8_ms_str = fmt_time(step[8], unit=millisecond, precision=1)
+    elapsed_8_day_str = fmt_time(elapsed[8], unit=day, precision=1, style="word")
+    demand_8_tokens_per_s_str = fmt_rate(demand[8].magnitude, "tokens/s", scale="K", precision=1)
+```
+
+Suppose the GPT-2 XL run must finish within `{python} GPT2NodeSizing.deadline_day_str` on one node, with the global batch fixed at `{python} GPT2DataPipeline.batch_size_str` and the walkthrough's utilization on each H100. With prefetching, the eight tokenization workers can supply `{python} GPT2NodeSizing.supply_tokens_per_s_str` if storage and PCIe keep up, so we divide the tokens in each batch by the step time to check demand. On one accelerator the full batch needs `{python} GPT2NodeSizing.memory_1_gb_str` against `{python} GPT2WalkthroughCalc.capacity_gb_str` of capacity, and even with accumulation the run takes `{python} GPT2NodeSizing.elapsed_1_day_str` at `{python} GPT2NodeSizing.step_1_ms_str` per step and `{python} GPT2NodeSizing.demand_1_tokens_per_s_str`. Two replicas need `{python} GPT2NodeSizing.memory_2_gb_str` each and spend `{python} GPT2NodeSizing.compute_2_ms_str` computing and `{python} GPT2NodeSizing.sync_2_ms_str` synchronizing per step, giving `{python} GPT2NodeSizing.step_2_ms_str`, `{python} GPT2NodeSizing.demand_2_tokens_per_s_str`, and `{python} GPT2NodeSizing.elapsed_2_day_str` for the run. Four replicas need `{python} GPT2NodeSizing.memory_4_gb_str` each and would finish in `{python} GPT2NodeSizing.ideal_four_day_str` without synchronization, but adding `{python} GPT2NodeSizing.sync_4_ms_str` of exposed Ring AllReduce to `{python} GPT2NodeSizing.compute_4_ms_str` of compute gives `{python} GPT2NodeSizing.step_4_ms_str`, `{python} GPT2NodeSizing.demand_4_tokens_per_s_str`, and `{python} GPT2NodeSizing.elapsed_4_day_str` for the run, past the deadline. Eight replicas need `{python} GPT2NodeSizing.memory_8_gb_str` each and combine `{python} GPT2NodeSizing.compute_8_ms_str` of compute with `{python} GPT2NodeSizing.sync_8_ms_str` of synchronization for a step of `{python} GPT2NodeSizing.step_8_ms_str`, so at `{python} GPT2NodeSizing.demand_8_tokens_per_s_str` they stay within the host supply and finish in `{python} GPT2NodeSizing.elapsed_8_day_str`, making eight the smallest feasible count.
 
 Data parallelism also meets a statistical ceiling. With the per-replica batch and number of accumulation steps fixed, each added replica enlarges the global batch. Beyond the critical batch size (@sec-model-training-minibatch-processing-4eb0), the savings in updates needed to reach a target loss diminish [@mccandlish2018empirical]. More replicas can still raise throughput in samples per second, but the extra samples needed to reach the target can offset that gain. Compare time to the same target quality across replica counts.
 

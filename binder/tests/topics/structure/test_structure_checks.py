@@ -151,4 +151,5 @@ def test_every_volume_has_a_notation_page(tmp_path):
 def test_every_check_has_a_failing_and_a_passing_case():
     failing = {name for name, _, _, expected in CASES.values() if expected}
     passing = {name for name, _, _, expected in CASES.values() if not expected}
-    assert failing == passing == set(CHECK_BY_NAME) - {"parts", "tree", "unnumbered-target"}
+    separate = {"parts", "tree", "unnumbered-target", "contracts"}  # contracts: test_contracts.py
+    assert failing == passing == set(CHECK_BY_NAME) - separate

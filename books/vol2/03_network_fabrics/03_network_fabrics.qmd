@@ -11,6 +11,29 @@ notation-local: [\BufferDependencyEdgeSet, \BufferDependencyGraph, \BufferDepend
 What must a network provide so that machines can work as one?
 :::
 
+<!-- # CHAPTER CONTRACT
+Answer:
+  A network must carry the workload's simultaneous transfers and deliver every result the
+  machines need to proceed within their shared time budget, even under contention.
+Assumes:
+  The reader can trace data through an accelerator node's memory hierarchy, compare bandwidth
+  within and between nodes, and separate a distributed step into compute, communication, and
+  coordination costs.
+Argument:
+  First locate the transfers that hold up computation, then use their timing and destinations to
+  decide what the network must deliver. No layer can outrun its links, so bound reach, power,
+  and delay on the wire before modeling what a message costs and how loss is recovered. Use
+  those message costs to price the paths workers need, then test what happens when they use
+  those paths together. Combine the choices into a whole cluster design before deciding how to
+  share it across jobs. Sharing and silent faults both slow training, so trace slowdowns to
+  their source. Only then can a new technology be judged by whether it removes the limit the
+  workload meets.
+Leaves out:
+  - Deriving the schedules and costs of collective algorithms
+  - Choosing how to partition a model across workers
+  - Designing checkpoint storage and recovery policies
+-->
+
 ::: {layout-narrow}
 ::: {.column-margin}
 
@@ -68,6 +91,15 @@ A single accelerator can perform trillions of operations per second, but distrib
 :::
 
 ## The Network as the Synchronization Backbone {#sec-network-fabrics-introduction}
+
+<!-- # SECTION CONTRACT
+Job:
+  Show how a transfer between nodes can leave otherwise productive accelerators waiting.
+Teaches: none
+Reader can:
+  Name what must be known about a job, beyond the link speeds, to estimate how long each
+  training step waits on the network.
+-->
 
 ```{python}
 #| echo: false
@@ -551,6 +583,17 @@ Compare like with like: `{python} NetworkFabricsContextScenario.nvlink_h100_gb_p
 
 ## Network Demands of ML Workloads {#sec-network-workload-inversion}
 
+<!-- # SECTION CONTRACT
+Job:
+  Derive network requirements from when workers send data, where it goes, and which results must
+  arrive together.
+Teaches:
+  - ML traffic inversion
+  - Five-level network model
+Reader can:
+  Choose a performance measure that exposes the delay most likely to hold up a given exchange.
+-->
+
 A conventional cloud network built for millions of independent web requests breaks down when a training job releases its gradient exchanges in lockstep at the end of a backward pass. Statistical multiplexing relies on traffic peaks not all coinciding, whereas synchronized workers demand the same switch paths at the same microsecond. Web services also have dependency chains and tail-latency requirements, but a bulk-synchronous training job ties every participating worker to a single shared completion boundary.
 
 A transport divides a large message into packets for transmission. A network flow is a stream of packets that the network treats as a unit for purposes such as path selection. A collective can use several flows, even between the same pair of workers. The ML networking inversion\index{ML networking!data-center workload inversion} in @tbl-network-assumptions concerns how the completion of those flows governs progress. Synchronous collective phases can generate correlated bursts and long-lived flows that must complete before the next computation can start. Fabric validation must therefore measure collective completion under the expected load; average per-flow throughput alone does not establish that the job can meet its step-time budget.
@@ -739,6 +782,17 @@ A pipeline handoff is one point-to-point transfer on the critical path, so start
 :::
 
 ## Level 1: Wire and Link {#sec-network-fabrics-wire-link}
+
+<!-- # SECTION CONTRACT
+Job:
+  Bound the reach, power, and per-hop delay that signaling physics imposes on where machines can
+  sit.
+Teaches:
+  - Link physics sets cluster geometry
+Reader can:
+  Decide whether a proposed rack layout permits passive copper links at the required signaling
+  rate.
+-->
 
 ```{python}
 #| echo: false
@@ -1118,6 +1172,18 @@ RS-FEC operates per physical PAM4 link, encoded at each transmitter and decoded 
 :::
 
 ## Level 2: Transport and the Performance Model {#sec-network-fabrics-transport}
+
+<!-- # SECTION CONTRACT
+Job:
+  Establish what a message costs to deliver and what the transport must do when packets go
+  missing.
+Teaches:
+  - RDMA reliable-delivery contract
+  - Alpha-beta model
+Reader can:
+  Predict whether reducing startup time or increasing sustained bandwidth would save more time
+  for a given message.
+-->
 
 ```{python}
 #| echo: false
@@ -1757,6 +1823,18 @@ About `{python} GoBackNWindow.resent_kb_str`, at most `{python} NetworkFabricsCo
 :::
 
 ## Level 3: Switch and Topology {#sec-network-fabrics-topology}
+
+<!-- # SECTION CONTRACT
+Job:
+  Price the switching capacity a workload needs by tracing which transfers must cross each
+  shared boundary.
+Teaches:
+  - Bisection bandwidth and topology economics
+  - Traffic-matched topology
+Reader can:
+  Decide whether saving on switches would leave enough capacity for the planned exchanges to
+  finish on time.
+-->
 
 ```{python}
 #| echo: false
@@ -2842,6 +2920,18 @@ An AllToAll sends much of its traffic between distant endpoints, driving it into
 
 ## Level 4: Fabric Behavior, Congestion, and Routing {#sec-network-fabrics-behavior}
 
+<!-- # SECTION CONTRACT
+Job:
+  Show why simultaneous transfers can stall despite adequate capacity and how attempts to
+  prevent loss can spread the delay.
+Teaches:
+  - Lossless fabric hazards
+  - Fabric behavior under load
+Reader can:
+  Decide whether rerouting can relieve a burst or whether the bottleneck has no spare path
+  around it.
+-->
+
 A collective can finish late even when the topology provides full bisection bandwidth. Levels 1 through 3 determine how long a transfer takes on an unloaded path; fabric behavior determines how much longer it takes once the job's own synchronized traffic loads that path. Competing flows can concentrate on one output path, and the BSP barrier introduced in @sec-network-workload-inversion exposes any delay that extends the last required transfer. The relevant paths are those used by the participating workers; a congested link elsewhere in the fleet need not affect the job. In the Fleet Law (@eq-fleet-law), measured transfer durations contribute to $\CommunicationTime(\DeviceCount)$, while residual waiting at synchronization contributes to $\SynchronizationTime(\DeviceCount)$, the point where the communication axis of C³ hands its cost to the coordination axis. A timeline must assign each interval consistently so the same congestion delay is not counted twice.
 
 The p99 tail latency introduced with the BSP barrier helps expose delays that an average hides, but a particular barrier waits for its last required participant, not for a percentile. Evaluating a fabric therefore requires both transfer-time distributions and the collective completion times they produce under load.
@@ -3335,6 +3425,16 @@ The queue grows at arrivals minus service: `{python} IncastCascadeFigure.buffer_
 
 ## Level 5: Cluster Design and Case Studies {#sec-network-fabrics-cluster}
 
+<!-- # SECTION CONTRACT
+Job:
+  Compare complete cluster designs by how their wiring, transport, and controls support the
+  planned work across nodes.
+Teaches: none
+Reader can:
+  Find which layer of a complete design must take on the work that a choice at another layer
+  leaves undone.
+-->
+
 Cluster design\index{Cluster design!gradient bus integration} reduces to concrete engineering decisions: which cables to buy, how to wire the racks, which protocol to deploy, and how to validate that the resulting fabric delivers the bandwidth the training job expects. At this final level of the stack, wires, transport, topology, and congestion control combine into a coherent system, an end-to-end gradient bus that lets thousands of distributed GPUs work as a single machine. Two representative large-scale architectures, one built on InfiniBand and one on Ethernet, illuminate the trade-offs that define ML infrastructure [@nvidia2023dgxSuperpodH100; @meta2024genaiInfrastructure; @gangidi2024rdma].
 
 ### GPU-to-GPU gradient traffic {#sec-network-fabrics-gradient-bus}
@@ -3437,6 +3537,17 @@ Multi-vendor switch supply and reuse of its front-end fleet's optics and managem
 :::
 
 ## Network Virtualization {#sec-network-fabrics-virtualization}
+
+<!-- # SECTION CONTRACT
+Job:
+  Show what it takes to share interfaces and switch paths among jobs without starving
+  synchronized traffic.
+Teaches:
+  - Fabric sharing and isolation
+Reader can:
+  Determine whether a tenant's allocation guarantees bandwidth along the entire path when other
+  jobs compete for it.
+-->
 
 ```{python}
 #| echo: false
@@ -3561,6 +3672,17 @@ False. A configured VF limit is a hard ceiling: it keeps the job from bursting p
 :::
 
 ## Monitoring and Debugging {#sec-network-fabrics-monitoring}
+
+<!-- # SECTION CONTRACT
+Job:
+  Trace lost training throughput from the application to the path that falls short of its
+  expected performance.
+Teaches:
+  - Silent fabric waste
+Reader can:
+  Distinguish congestion from a degraded link by comparing the affected transfers and port
+  readings with their baselines.
+-->
 
 ```{python}
 #| echo: false
@@ -3819,6 +3941,17 @@ The correct order is: (2) GPU utilization, (5) collective-library logs, (4) pair
 
 ## Emerging Network Technologies {#sec-network-fabrics-emerging}
 
+<!-- # SECTION CONTRACT
+Job:
+  Test whether a proposed network technology moves a physical limit or only trades it for
+  another.
+Teaches:
+  - Disaggregated and composable architectures
+Reader can:
+  Judge whether moving memory or compute out of the node helps a workload once its accesses must
+  cross a new path.
+-->
+
 Scaling a training fleet toward 100,000 GPUs pushes passive copper past its reach budget at higher lane rates, burns megawatts across multi-tier optical transceivers, and strands memory or compute inside fixed server boundaries. New fabric technologies earn attention only when they move one of those physical bounds. Across generations, the durable design variables are power per bit, reach, and the ratio of compute to memory to network capacity, not the product names attached to a particular roadmap.
 
 ### Protocol convergence and link density {#sec-network-fabrics-protocol-convergence}
@@ -3926,6 +4059,60 @@ As the gap between package-level and rack-level interconnects narrows, architect
 :::
 
 A composed node therefore needs a new traffic budget. The $\MessageStartupLatency$-$\LinkBandwidth$ distinction between startup and transfer cost remains useful, but each path requires its own parameters and access model. Remote memory traffic can compete with other transfers, and fine-grained dependent accesses can expose latency that a bulk-bandwidth estimate hides. Disaggregation improves resource flexibility only when these added costs fit the workload's execution budget. Composition relocates the synchronization backbone onto new paths rather than eliminating it.
+
+```{python}
+#| echo: false
+#| label: network-fabrics-disaggregated-path-budget
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ CXL MEMORY POOL ACCESS BUDGET
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-network-fabrics-disaggregated, embedding table placement.
+# │
+# │ Goal:    Test whether pooled memory fits the training step's time budget.
+# │ Show:    Path parameters, time left for reads, and both transfer times.
+# │ How:     Use the PCIe Gen5 latency as a proxy for startup and the CXL
+# │          bandwidth to price the same payload in bulk and in serial reads.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import Hardware, calc_point_to_point_time
+from mlsysim.core.units import GB, MB, byte, microsecond, millisecond, second
+from mlsysim.fmt import check, fmt_bandwidth, fmt_count, fmt_memory, fmt_time
+
+class DisaggregatedPathBudget:
+    """Compare bulk and dependent reads from a CXL memory pool."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    startup = Hardware.Tech.Interconnect.PCIeGen5.latency  # scenario assumption: proxy for path startup
+    bandwidth = Hardware.Tech.Storage.CxlPcieGen5.bandwidth  # scenario assumption: sustained read rate
+    budget = 100 * millisecond  # scenario assumption: step deadline
+    other_time = 90 * millisecond  # scenario assumption: remaining work without overlap
+    row = 512 * byte  # scenario assumption: bytes per embedding row
+    rows = 125_000  # scenario assumption: rows read per step
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    available = budget - other_time
+    payload = rows * row
+    bulk = calc_point_to_point_time(payload, startup, bandwidth)
+    serial = rows * calc_point_to_point_time(row, startup, bandwidth)
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(bulk < available < serial, "Only the bulk transfer fits the time left for reads")
+    check(abs(bulk - 1.001 * millisecond) < 0.0005 * millisecond, "Bulk read takes 1.001 ms")
+    check(abs(serial - 126 * millisecond) < 0.001 * millisecond, "Dependent reads take 126 ms")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    budget_ms_str = fmt_time(budget, unit=millisecond, precision=0)
+    other_ms_str = fmt_time(other_time, unit=millisecond, precision=0)
+    available_ms_str = fmt_time(available, unit=millisecond, precision=0)
+    startup_us_str = fmt_time(startup, unit=microsecond, precision=0)
+    bandwidth_gb_per_s_str = fmt_bandwidth(bandwidth, unit=GB / second, precision=0)
+    row_bytes_str = fmt_memory(row, unit=byte, precision=0)
+    row_count_str = fmt_count(rows)
+    payload_mb_str = fmt_memory(payload, unit=MB, precision=0)
+    bulk_ms_str = fmt_time(bulk, unit=millisecond, precision=3)
+    serial_ms_str = fmt_time(serial, unit=millisecond, precision=0)
+```
+
+Suppose a training step of Archetype B (DLRM at Scale) has a `{python} DisaggregatedPathBudget.budget_ms_str` budget and spends `{python} DisaggregatedPathBudget.other_ms_str` on work that cannot overlap the embedding reads. That leaves `{python} DisaggregatedPathBudget.available_ms_str` to fetch `{python} DisaggregatedPathBudget.row_count_str` rows of `{python} DisaggregatedPathBudget.row_bytes_str` each from a CXL memory pool. Suppose the pool is reached over a PCIe path that sustains `{python} DisaggregatedPathBudget.bandwidth_gb_per_s_str` and has an estimated startup cost of `{python} DisaggregatedPathBudget.startup_us_str` per transfer. If the rows are contiguous and their addresses are known in advance, reading all `{python} DisaggregatedPathBudget.payload_mb_str` in one transfer takes `{python} DisaggregatedPathBudget.bulk_ms_str`, so the pool can free local HBM without delaying the step past its deadline. If each row gives the address of the next, the same bytes require a separate startup for every row. The reads alone then take `{python} DisaggregatedPathBudget.serial_ms_str`, so moving the table to this pool would cause the step to miss its deadline.
 
 ```{python}
 #| echo: false

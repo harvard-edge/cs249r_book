@@ -13,6 +13,29 @@ notation-local: [\AdmittedControlCommand, \AngularFrequency, \BalanceDivergenceT
 How does a machine stay in control while its model is still thinking?
 :::
 
+<!-- # CHAPTER CONTRACT
+Answer:
+  A permission path that never waits on the model keeps checking motion and ends each proposal's
+  authority on its own clock, early enough that the machine can still stop.
+Assumes:
+  The reader can compute a stopping distance, charge the age of a measurement against it, and
+  estimate how often a learned policy can renew its motion proposals.
+Argument:
+  A model can stall while the machine keeps moving, so the checks must first be independent of
+  that stall. Rates then follow from physical time constants and inference cost, and proposals
+  must cross between them without making the faster side wait. Once the renewal rate is known,
+  the stopping budget sets how long a proposal keeps its authority. That limit assumes the check
+  and the stop command arrive on time, so both are bounded next. Timing protects nothing if
+  another writer can reach the motors, a host fault can silence the checks, or a fast proposer
+  can skip them, so those follow. Last, every limit is placed at one interface to test whether
+  renewal and stopping fit together.
+Leaves out:
+  - The checks that decide whether a motion is admissible
+  - Scheduling the two paths on one shared processor
+  - Safety certification of the complete machine
+  - How the age of an observation builds up stage by stage
+-->
+
 ```{python}
 #| echo: false
 #| label: calc-nervous-machine-cadence
@@ -111,6 +134,14 @@ A learned model can pause for a fraction of a second while it interprets a scene
 :::
 
 ## The Multi-Rate Bridge {#sec-nervous-multi-rate-bridge}
+
+<!-- # SECTION CONTRACT
+Job:
+  Show why motor control cannot wait on the model, and pose how long the last proposal may run.
+Teaches: none
+Reader can:
+  Predict what happens to motor updates when a controller waits for each inference result.
+-->
 
 The running machine joins two computational regimes that run on clocks roughly three orders of magnitude apart. A deep neural network processes camera frames into action proposals over tens to hundreds of milliseconds, with latency that fluctuates from frame to frame. An electric motor drive, by contrast, regulates winding current every few tens of microseconds, in a loop that can never pause because the mass it moves keeps its momentum whether or not a new command arrives. The architectural layer between them, the machine's **Nervous System**\index{Nervous system!architecture}, routes action proposals downward toward the actuators, streams physical telemetry back up, and arbitrates whether any proposal is permitted to move the hardware. Industrial motion control, avionics, and automotive engineering solved similar coordination problems decades ago for classical feedback controllers whose worst-case execution times were statically bounded before deployment [@kopetz2011real]. Learned proposers break those classical assumptions. Their inference latencies have long tails, their software runtimes can stall unexpectedly, and their outputs can fail in ways that cannot be exhaustively enumerated at design time.
 
@@ -278,6 +309,19 @@ A loop that waits can run only when the result arrives, so every slow inference 
 :::
 
 ## The Independence Requirement and the Two-Processor Hypothesis {#sec-nervous-silicon-partitioning}
+
+<!-- # SECTION CONTRACT
+Job:
+  Define what the permission path must guarantee under proposer load before choosing where to
+  run it.
+Teaches:
+  - Independence requirement
+  - Worst-case execution time
+  - Safety microcontroller
+Reader can:
+  Judge whether a hardware split still lets the permission path check on time and refuse when
+  the proposer is at full load.
+-->
 
 When an inference model suffers a transient stall or drops a frame, the robot can safely reject the stale proposal and fall back to local control. When a permission check stalls, however, the delay burns directly through the machine's stopping budget, regardless of whether the processor eventually catches up. The two workloads therefore optimize for different guarantees. A neural chunk policy needs high compute throughput and memory bandwidth to stream motion proposals at its target renewal rate, whereas the permission path needs a strict, provable upper bound on the time required to validate and dispatch each step.
 
@@ -556,6 +600,18 @@ Priority decides which task gets the processor, not which transfer gets the memo
 :::
 
 ## Execution Rates from Physical Time Constants {#sec-nervous-cadences}
+
+<!-- # SECTION CONTRACT
+Job:
+  Derive how often each task must run and how faster tasks can take updates without waiting for
+  slower ones.
+Teaches:
+  - Rate tiers from time constants
+  - Delay spends phase margin
+  - Freshest-proposal mailbox
+Reader can:
+  Decide whether a feedback loop can be closed across the bus or must close inside the drive.
+-->
 
 A motor drive cannot wait for the next camera-based proposal before regulating winding current. Conversely, forcing a learned policy to evaluate at current-loop rates wastes compute without generating fresher sensory observations. Decoupling these cadences allows each workload to meet its distinct physical or computational deadline, provided the boundary interface preserves data freshness and never blocks local real-time control.
 
@@ -1208,6 +1264,20 @@ A faster tick shortens only the sample-and-hold delay. Computation and bus delay
 
 ## Chunk Lease Sizing from the Stopping Budget {#sec-nervous-lease-sizing}
 
+<!-- # SECTION CONTRACT
+Job:
+  Bound how long an admitted proposal may drive the machine and show how that limit is enforced
+  without the proposer.
+Teaches:
+  - Chunk lease
+  - Authority-expiry timers
+  - Proposal header and black-channel contract
+  - Setpoint interpolation across rates
+Reader can:
+  Set the longest time an admitted proposal may keep driving after renewals cease, leaving
+  clearance to detect expiry, deliver the stop, and brake.
+-->
+
 A learned policy runtime can stall for many reasons: a page fault, thermal throttling on the vision accelerator, memory fragmentation, or an uncaught exception in perception preprocessing. The robot does not stop when its software does. A loaded base keeps its momentum ($\LinearMomentum = \Mass \SpeedAtDetection$) and covers `{python} TickDelayBudget.mm_per_ms_str` every millisecond at the drive limit, while the downstream controller keeps converting the remaining waypoints of the last admitted chunk into setpoints. To keep an unrenewed chunk from driving the machine into an obstacle, the permission path must end that chunk's authority on its own hardware clock, whether or not the proposer ever reports its failure. How long it should wait before doing so is a question about distance, not software.
 
 ```{python}
@@ -1598,6 +1668,18 @@ If the proposer stalls, the machine keeps following the old chunk until the leas
 :::
 
 ## Real-Time Command Transport and Bus Determinism {#sec-nervous-deterministic-fieldbuses}
+
+<!-- # SECTION CONTRACT
+Job:
+  Bound the time to run a check and deliver its command, so the lease rests on proven limits.
+Teaches:
+  - Response bound not percentile
+  - Fieldbus occupancy vs response
+  - Multi-axis synchronization jitter
+Reader can:
+  Decide whether a claimed response time can be trusted by checking that execution, blocking,
+  and interference each have a proven bound.
+-->
 
 A profiling campaign can run the permission tick for days without a missed deadline and still not establish the tick's worst case. An empirical percentile says how often sampled executions stayed under a threshold. It says nothing about executions that meet a combination of competing tasks, memory contention, or peripheral delay the campaign never produced. The lease budget needs the other kind of number: a response-time bound that accounts for every unit of permitted computation and queuing delay along the critical path under defined operating conditions. In an embodied system, timing determinism protects both stability and safety, because delayed feedback erodes the controller's phase margin and delayed actuation consumes stopping clearance before the chassis can decelerate. Bounding the tick on the microcontroller comes first; bounding the drive network that carries its admitted setpoints to the motors follows the same logic [@kopetz2011real].
 
@@ -2100,6 +2182,17 @@ False. Fitting is necessary, but a command can still be delayed by blocking, ret
 
 ## Actuation Authority {#sec-nervous-actuation-authority}
 
+<!-- # SECTION CONTRACT
+Job:
+  Decide who may energize the motors and what each kind of command leaves the permission path to
+  check.
+Teaches:
+  - Sole-writer actuation authority
+  - Command interface check burden
+Reader can:
+  Find any path that can put current in a winding without passing through the permission path.
+-->
+
 A shared mailbox cannot protect a mobile manipulator if the host processor retains a diagnostic route, an auxiliary bus master, or a JTAG debug port that writes directly to a drive. The silicon partition established in @sec-nervous-silicon-partitioning therefore requires exclusive physical control over every electrical path capable of energizing the motor windings. Actuation authority is this exclusive physical ability to modify drive states, encompassing PWM configuration registers, current references, gate-driver outputs, and bridge-enable lines. Under this architecture, the host publishes candidate proposals $\CandidateProposal_t$ and the safety microcontroller's permission path alone turns them into admitted commands $\AdmittedControlCommand_t$. The difference between holding that authority and merely appearing to is a question of wiring (@fig-04-privilege-enforcer-registers). When the permission path is the sole writer of the drive registers and can trip a drive inhibit, every motion passes its checks. When the host can also write those registers, one unchecked write reaches the motors, and proposer and drives share a single failure domain.
 
 ::: {#fig-04-privilege-enforcer-registers fig-env="figure" fig-pos="t" fig-cap="**Hardware proposal boundary**: (a) The application processor proposes across a black-channel board link into the safety microcontroller's own double buffer; the permission path on that microcontroller is the sole writer of the drive registers and can trip a drive inhibit. (b) When the application processor can write the drive registers directly, an unchecked write reaches the motors, and proposer and drives share a single failure domain." fig-alt="Two panels. (a) Separate permission path: a dashed bronze application processor box, learned proposers with no drive access, sends proposal p t through a dashed black-channel board link with CRC and sequence into a safety MCU container, which has its own memory and is the sole writer of drive registers. Inside it, an MCU-local double buffer feeds the permission path at a `{python} MachineCadence.tick_khz_str` kHz tick, which checks state, freshness, and lease. The permission path sends admitted command u t to drive registers and then drives and motors; a red trip line from the permission path sends drive inhibit to the drives and motors. (b) Collapsed, host writes drives: inside a red dashed box labeled one failure domain, the application processor sends an unchecked register write straight to the drive registers, which feed the drives and motors."}
@@ -2196,6 +2289,17 @@ The permission path must integrate the velocity from the measured state to find 
 
 ## Hardware Isolation and Fault Containment {#sec-nervous-hardware-isolation}
 
+<!-- # SECTION CONTRACT
+Job:
+  Show how the permission path survives faults in hardware shared with the host and how motion
+  resumes after a stop.
+Teaches:
+  - Recovery handshake
+Reader can:
+  Decide whether a stopped machine may move again by checking that the new proposal starts where
+  the machine actually rests.
+-->
+
 A large current transient during a neural accelerator burst can pull down a shared power rail and brown out or reset the permission processor\index{Power-rail coupling!accelerator load transients} without warning, while memory bus contention on a shared interconnect can delay safety checks past the hard real-time execution tick. Even when safety enforcement executes on a dedicated processor, physical coupling to the proposal engine can silently undermine software isolation. Containing faults across the two paths therefore requires isolating or bounding shared physical resources across four domains\index{Fault coupling!hardware isolation domains}: execution hardware, reference oscillators, power distribution rails, and memory hierarchies.[^fn-std-iso26262-ffi] Where any of those resources remain shared, the architecture must demonstrate that cross-domain interference and declared common-cause faults cannot prevent the permission path from meeting its execution deadline or initiating its qualified fallback.
 
 [^fn-std-iso26262-ffi]: **Freedom from Interference (FFI)**\index{Freedom from interference}: ISO 26262 defines FFI in its vocabulary\index{ISO 26262!freedom from interference}, Part 1, as the absence of cascading failures between two or more elements that could lead to the violation of a safety requirement [@iso26262]. Part 6 lists the software interference it covers (timing and execution, memory, and exchange of information), whereas shared power, clocks, and heat are couplings through which common-cause and cascading failures arise, which Part 9 treats in its dependent-failure analysis and IEC 61508 addresses as independence between elements [@iec61508-2-2010]. A neural policy sharing silicon with the permission path therefore needs both arguments, FFI for its software and a dependent-failure analysis for the resources underneath.
@@ -2290,6 +2394,17 @@ The correct order is: (3) Microcontroller latches the fault, (4) Host discards p
 
 ## Invariant Checking {#sec-nervous-invariant-checking}
 
+<!-- # SECTION CONTRACT
+Job:
+  Specify the conditions every check must run under, whoever proposed the motion and however
+  fast.
+Teaches:
+  - Invariant-checking execution contract
+Reader can:
+  Decide whether a design still rechecks the active command against measured state within every
+  deadline when the policy runs as fast as the checks.
+-->
+
 A proposer fast enough to keep pace with the permission tick invites a shortcut. Learned locomotion controllers already emit joint targets within an order of magnitude of a millisecond, and a designer may be tempted to let such a policy write the motor registers directly. Rate does not confer authority. A fast network emitting joint targets or torques carries the same statistical uncertainty as a large model generating waypoints a few times a second. Even when policy and enforcer share one period\index{Proposal boundary!control-rate policies}, the network's output remains a proposal that must pass the proposal boundary before it changes current in a winding. What the permission path can still guarantee when a learned policy commands at control rate, and what it gives up, is examined in @sec-enforcement-thesis-bends.
 
 The interface must reject an inadmissible candidate without waiting for the producer, and recheck the active command against current physical state. Position and velocity limits ($\GeneralizedCoordinates \in [\JointPositionLowerLimit, \JointPositionUpperLimit]$ and $|\GeneralizedVelocities| \le \JointVelocityLimit$) are necessary but do not by themselves establish a feasible stop. A torque-slew constraint, $|\JointTorqueSlew| = |(\JointTorque_k - \JointTorque_{k-1})/\FiniteChange \TimeInstant| \le \JointTorqueSlewLimit$, can limit command changes, but a command that meets the slew limit must still satisfy the other physical limits. Contact may additionally require accounting for exchanged energy\index{Passivity!joint energy exchange}, $\int \JointTorque^\top \GeneralizedVelocities\,d\TimeInstant$.
@@ -2329,6 +2444,15 @@ Speed makes an output timely, not safe. The policy is still a statistical model 
 :::
 
 ## The Handoff Matrix {#sec-nervous-handoffs-matrix}
+
+<!-- # SECTION CONTRACT
+Job:
+  Place every limit at one interface and test whether renewal and stopping fit under one budget.
+Teaches:
+  - Handoff record and event timing
+Reader can:
+  Locate which interface broke its recorded limit when the machine stops late.
+-->
 
 When a mobile manipulator overruns a stop, the diagnosis begins by locating the fault at one of five canonical handoffs between the photons collected by its cameras and the current delivered to its drives. A cloud service governs its interfaces with statistical service-level objectives (SLOs), such as a $\text{p99}$ request latency; when a tail event violates that target, the runtime absorbs the delay through retries, request rerouting, or graceful degradation. The five handoffs of an embodied machine define **hard cyber-physical service-level objectives**\index{Cyber-physical service-level objective!definition} instead. Software cannot recall physical momentum or undo resistive heating in an actuator winding, so no retry mechanism can mask an unbudgeted interface violation.
 

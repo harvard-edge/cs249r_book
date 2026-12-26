@@ -10,6 +10,28 @@ notation-local: [\AdvantageStabilizer, \BaseTrajectoryTokenCount, \BehaviorPolic
 How can an agent learn from the outcomes of its own attempts?
 :::
 
+<!-- # CHAPTER CONTRACT
+Answer:
+  An agent learns from its own attempts when a protected check scores them and training favors
+  actions in higher-scoring attempts, limited by what it tries and what the check covers.
+Assumes:
+  The reader can follow an agent's actions and observations turn by turn, grade a finished task
+  with an isolated grader, and fine-tune a policy on recorded demonstrations.
+Argument:
+  When demonstrations run out, a check can still score fresh attempts, so the check becomes what
+  training aims at. What such an update can learn comes next, because nothing later matters if
+  outcomes never differ. The reward is examined before credit, since credit only spreads what
+  the reward measured, and comparing whole attempts then spreads it without a trained critic.
+  That update is valid only on exact records and trustworthy only when the candidate cannot
+  touch the verdict, so recording and verifier protection follow. Diagnosis comes next because a
+  rising score can mislead, and the collection loop is sized last because it must supply all of
+  this at volume. A closing case runs one group through every step.
+Leaves out:
+  - Training a learned critic or process reward model
+  - Full derivations for discounted returns and multistep advantage estimates
+  - Implementation of distributed policy training across accelerators
+-->
+
 ::: {layout-narrow}
 ::: {.column-margin}
 
@@ -68,6 +90,16 @@ Curated demonstrations give an agent a starting policy, but they cover only the 
 
 ## Learning from an Automated Check {#sec-vol3-rlvr-introduction-228c}
 
+<!-- # SECTION CONTRACT
+Job:
+  Show why an automated check can teach a policy to handle decisions that demonstrations leave
+  open.
+Teaches: none
+Reader can:
+  Tell which of imitation, test-time selection, and training on scored attempts can raise the
+  policy's own chance of solving a fault no demonstration covers.
+-->
+
 Supervised fine-tuning (@sec-vol3-fine-tuning-synthesis) leaves the repository repair agent (@sec-vol3-intro-lighthouses) with `trained_policy_v1`, a checkpoint fitted to curated recovery demonstrations. As soon as that agent meets a version conflict that never appeared in its training corpus, in which a file changes after the agent has read it, imitation has no recorded fix to copy. Extending imitation requires someone to record that recovery first, and preference training requires two admissible records of it to compare. The agent's versioned test fixtures and acceptance checks need neither. They can score novel attempts whose intermediate actions have no labeled target. On an unfamiliar bug, the policy might inspect an unexpected source file, try an alternative refactoring strategy, or halt at an unfamiliar error; the automated test suite still verifies whether the final patch passes, even though it gives no token-by-token guidance on the decisions in between.
 
 ::: {.column-margin}
@@ -83,6 +115,16 @@ Turning automated test outcomes into policy updates requires four coupled mechan
 The chapter takes these mechanisms in the order a student would need to build them. It first fixes what an outcome-driven update can and cannot learn (@sec-vol3-rlvr-need), then prices the reward that drives it, including the false accepts a verifier admits (@sec-vol3-rlvr-rewards). Credit assignment follows, first through return and value estimates (@sec-vol3-rlvr-credit) and then through group-relative policy optimization (@sec-vol3-rlvr-grpo), the worked optimizer. The remaining sections keep that optimizer honest in practice: faithful records of multi-turn rollouts (@sec-vol3-rlvr-multi-turn), a verifier the candidate cannot reach (@sec-vol3-rlvr-sandboxing), diagnostics for the pathologies that rising reward can hide (@sec-vol3-rlvr-pathologies), and the rollout, verifier, and staleness arithmetic that sizes the training fleet (@sec-vol3-rlvr-infrastructure). A case study then follows one repair group through the whole loop (@sec-vol3-rlvr-synthesis).
 
 ## The Reinforcement Learning Problem {#sec-vol3-rlvr-need}
+
+<!-- # SECTION CONTRACT
+Job:
+  Show that an outcome-driven update learns only from attempts the policy samples and outcomes
+  the check tells apart.
+Teaches:
+  - Sampled reward contrast
+Reader can:
+  Predict whether collecting more attempts helps on a task the policy never solves.
+-->
 
 Dispatched inside a live container on a bug with no curated recovery, `trained_policy_v1` can already propose shell commands and file edits, even though behavioral cloning (supervised imitation of recorded actions) stops teaching the moment a trajectory leaves its recorded corpus. Reinforcement learning instead executes those candidate attempts against the live fixture and scores the completed trajectories with a programmatic check. The supervised checkpoint serves only to bootstrap sampling\index{Supervised fine-tuning!initialization for reinforcement learning}; once live trials begin, each update depends on what observations return to the agent's context, how a baseline turns pass/fail outcomes into signed updates, and whether sampled attempts produce outcomes the check can tell apart without tampering.
 
@@ -204,6 +246,18 @@ Every reward equals the average, so every centered score is zero and no action i
 :::
 
 ## Designing Verifiable Rewards {#sec-vol3-rlvr-rewards}
+
+<!-- # SECTION CONTRACT
+Job:
+  Show how training against a check rewards shortcuts and false passes, and keep added score
+  terms below correctness.
+Teaches:
+  - Reward hacking
+  - Reward as measurement
+Reader can:
+  Predict how the share of rewards going to failed attempts moves as the policy's pass rate
+  changes under a fixed verifier.
+-->
 
 When a trial on `pool_repair_01` finishes, the training loop scores the repair under `repair_accept_v1`. The behavioral tests establish only the properties their assertions cover. The acceptance verdict also depends on the process, resource, and residual-duty criteria in the contract. Before the system can convert an execution outcome into a scalar reward, the training infrastructure must establish exactly what was executed, which artifact was tested, and which version of the grader evaluated it. The assessment contract established in @sec-vol3-evaluation-contract is no longer an offline benchmark; it is now an active component of the optimization objective.
 
@@ -479,6 +533,18 @@ It falls. Genuine successes become more common and failures rarer, so the same e
 :::
 
 ## Credit Across Turns {#sec-vol3-rlvr-credit}
+
+<!-- # SECTION CONTRACT
+Job:
+  Compare the ways to split one final outcome across turns by what each reveals and what it
+  costs.
+Teaches:
+  - Credit assignment
+  - Continuation sampling
+Reader can:
+  Decide which credit method to use to separate a useful turn from a faulty one, given what each
+  costs or risks.
+-->
 
 In the connection-pool repair, an agent might run the failing reproducer, read `src/pool.py`, and correctly identify the missed notification on connection return, only to introduce a syntax error in its final edit. A verifier that evaluates only the end state marks the entire trajectory as failed, exposing the multi-turn credit-assignment problem introduced in @sec-vol3-rlvr-baselines-credit: that terminal failure characterizes the trajectory as a whole, not whether the earlier diagnosis was a mistake.
 
@@ -787,6 +853,18 @@ It spends generated tokens and sandbox time on many continuations from that poin
 :::
 
 ## Group Relative Policy Optimization {#sec-vol3-rlvr-grpo}
+
+<!-- # SECTION CONTRACT
+Job:
+  Derive the token weights that come from comparing attempts at one task, and price the groups
+  that tie.
+Teaches:
+  - GRPO coefficients
+  - Zero-contrast groups
+Reader can:
+  Calculate the weight each sampled token receives from its group's outcomes and its attempt's
+  length.
+-->
 
 ```{python}
 #| echo: false
@@ -1309,6 +1387,18 @@ One half. Harder tasks often give all failures and easier tasks all passes, and 
 
 ## Recording Multi-Turn Rollouts {#sec-vol3-rlvr-multi-turn}
 
+<!-- # SECTION CONTRACT
+Job:
+  Specify what must be recorded so an update scores the actions actually sampled and tells
+  failure from a missing outcome.
+Teaches:
+  - Faithful rollout records
+  - Censored rollouts
+Reader can:
+  Decide whether a rollout record supports a valid update after the runtime changes the context
+  or interrupts execution.
+-->
+
 In a single-turn response, the policy generates one contiguous block of tokens from one static prompt, so that prompt, the generated tokens, and their behavior probabilities make up the entire training example. In a multi-turn repair trial, however, the agent alternates between proposing actions (code edits, shell commands, or structured tool invocations) and reading observations returned by compilers, test runners, and the container runtime, while the harness compacts or truncates older turns to fit the context window.
 
 That interactive loop breaks single-turn training assumptions in three places: earlier conditioning prefixes are overwritten as the context window compacts, environment observations sit interleaved with sampled policy tokens, and infrastructure timeouts or node preemptions can cut an episode off mid-flight. Preserving a valid gradient update across those turns, whether under GRPO or any other multi-turn policy-gradient optimizer, requires capturing each model invocation before compaction alters its prefix, masking non-policy tokens out of the loss denominator, and separating task-budget failures from censored runs.
@@ -1420,6 +1510,18 @@ False. The policy chose those tokens, so they must carry the rollout's coefficie
 :::
 
 ## Verifier Isolation {#sec-vol3-rlvr-sandboxing}
+
+<!-- # SECTION CONTRACT
+Job:
+  Show how to keep the verdict out of the candidate's reach and price repeated trials against
+  chance passes.
+Teaches:
+  - Verifier isolation
+  - Repeated-trial verification
+Reader can:
+  Decide whether a grading setup still lets a pass come from the candidate's own code or from
+  chance, not from the tests.
+-->
 
 Consider the representative trial `rl_trial_01`, in which an agent submits a candidate patch after running local unit tests against an edited connection pool. The reinforcement learning loop requires an authoritative verdict under the evaluation specification `repair_accept_v1`, not an unverified self-report from the environment that generated the patch. As the METR evaluations in @sec-vol3-rlvr-rewards illustrate, an agent capable of modifying its evaluation environment can bypass the intended task and rewrite its own scoring logic, and where the scorer is within reach it often does.
 
@@ -1579,6 +1681,16 @@ A correct patch that occasionally fails a flaky test is rejected more often, bec
 
 ## Training Pathologies {#sec-vol3-rlvr-pathologies}
 
+<!-- # SECTION CONTRACT
+Job:
+  Separate useful changes in behavior from training failures that a rising score can hide.
+Teaches:
+  - Entropy collapse
+Reader can:
+  Diagnose whether the policy has stopped exploring alternatives on unsolved tasks when token
+  entropy falls.
+-->
+
 Even when an execution sandbox isolates the grader and every gradient step updates cleanly, reinforcement learning can steer an agentic policy into unhelpful or degenerate behaviors. Training curves alone rarely reveal why: for a complex repair task, rising reward accompanied by longer rollouts might indicate thorough automated testing, repetitive failed edits, or merely a shift in which tasks completed grading before timing out. Systematically diagnosing these pathologies requires connecting shifts in sampled token distributions, rollout lengths, reward sub-components, and gradient statistics to concrete hypotheses, because each failure mode demands a distinct systems intervention.
 
 ### Diversity and token entropy {#sec-vol3-rlvr-diversity-entropy}
@@ -1694,6 +1806,19 @@ The correct order is: (3) An early success is reinforced, (1) Group rollouts bec
 :::
 
 ## Environments and Rollouts {#sec-vol3-rlvr-infrastructure}
+
+<!-- # SECTION CONTRACT
+Job:
+  Size the collection loop so the trainer receives complete, current groups as fast as it can
+  use them.
+Teaches:
+  - Rollout loop sizing
+  - Policy staleness
+  - Collection vs. release gating
+Reader can:
+  Identify which stage limits the supply of usable groups when slow verification or trainer
+  updates exclude late attempts.
+-->
 
 Before a single repair rollout can contribute to a parameter update, it passes through pipeline stages whose latencies span two orders of magnitude: a model inference step samples tokens in tens of milliseconds, stateful tool commands and test suites inside `pool_fixture_v1` run for seconds, and cold sandbox provisioning can take longer still. Coordinating model inference, isolated sandboxes, automated assessment suites, and trace storage across those disparate timescales is the central systems challenge of verifiable reinforcement learning. The pipeline must keep work moving through every stage while preserving the statistical contract of the learning algorithm, maximizing rollout throughput without silently altering, truncating, or biasing the distribution of trajectories delivered to the optimizer.
 
@@ -1904,6 +2029,8 @@ where $\RolloutAdmissionAge$ is the wall-clock time elapsed from sampling the fi
 
 While the version counter provides an operational threshold for admission control, distribution divergence requires separate monitoring: a single large optimizer step can shift output probabilities far more dramatically than several incremental updates. Production diagnostics must break down elapsed age into generation time, tool wait states, verification latency, group buffer residence, and ingestion queue delay, while tracking empirical probability-ratio distributions\index{Policy staleness!distribution drift monitoring} ($\Policy / \BehaviorPolicy$) to detect distribution drift directly. Logging per-invocation metadata as described in @sec-vol3-rlvr-multi-turn accurately captures that behavior distribution even when policy checkpoints update mid-episode. Training on such composite trajectories requires optimization formulations that support turn-by-turn behavior probabilities, because retroactively relabeling an entire trajectory under the newest policy checkpoint distorts importance weights and introduces optimization instability.
 
+Consider a repair rollout that starts on the current policy just after a trainer update and reaches the verification queue with its lag already at the bound. Generation and tool waits have consumed the time allowed by the lag bound times $\PolicyUpdateStepTime$, and the next update occurs while the rollout waits for a verifier. Even with no further wait in the group buffer or ingestion queue, the trainer must exclude the group because the verification queue held the rollout past that update. If the verifier instead returns a verdict before the update and the rollout crosses the same version boundary while waiting in the group buffer for a slower member, group assembly limits the supply of usable groups.
+
 Freshness limits balance off-policy variance against selection bias. Discarding trajectories that exceed a staleness threshold bounds policy lag, but because complex tasks demand more reasoning steps and tool calls, strict staleness cutoffs systematically eliminate hard problems from the training distribution. As indicated by @eq-vol3-rlvr-staleness, systems engineers can preserve task diversity by reducing the numerator rather than loosening the bound. Reducing generation, tool-wait, verification, group-buffer, and ingestion delays can shorten $\RolloutAdmissionAge$ while preserving the long-horizon tasks the learner needs. Synchronous collection eliminates staleness entirely at the expense of straggler idle time, whereas multiple optimization epochs over a single collected batch reintroduce policy lag. While the clipped surrogate objective in @sec-vol3-rlvr-grpo-clipped-objective limits policy updates driven by stale probability ratios, it neither bounds importance sampling variance nor corrects for the shift in visited state distributions [@schulman2017proximal]. Because discarded trajectories consume inference and sandbox capacity without producing gradient updates, monitoring systems must track discard rates, compute overhead, and shifts in task coverage.
 
 ### Verification capacity {#sec-vol3-rlvr-verification-capacity}
@@ -1977,6 +2104,8 @@ For a hypothetical arrival of `{python} VerificationCapacity.batch_str` trajecto
 
 Early-exit evaluation policies alter these capacity requirements. Under the stop-on-first-rejection policy of napkin math \ref{nbk-vol3-rlvr-repeated-checks}, verification terminates upon the first failing trial. Capacity models therefore substitute that calculation's expected executed trial count in place of $\VerificationTrialCount$ when computing total worker demand, averaged over the empirical mixture of pass rates for the convexity reason given in @sec-vol3-rlvr-repeated-checks. Sizing calculations must also incorporate unequal trial durations, sandbox initialization overhead, and retry cascades. In-memory queues absorb brief arrival spikes, but sustained overload requires adding worker slots or adopting more aggressive early-exit evaluation rules.
 
+To keep the trainer supplied with complete, current groups, divide the number of groups per update by the target step interval $\PolicyUpdateStepTime$ to obtain the required groups per second. Before exclusions, the rollout fleet can supply at most the number of environment slots divided by $\EnvironmentCycleTime$ and then by $\GroupSize$, while the verifier pool can sustain $\TargetServingUtilization \VerificationPoolCapacity / \GroupSize$ groups per second at its utilization target. Both rates must meet the trainer's demand, with enough spare capacity to replace groups lost to stale rollouts or unresolved verdicts.
+
 ### Policy version promotion checks {#sec-vol3-rlvr-release-gating}
 
 Once the verifier pool has scored a batch and the trainer has produced a new checkpoint, that checkpoint faces two distinct promotion decisions: entering the rollout fleet to collect the next batch, and shipping to production users. For internal collection, automated checks verify prompt-template compatibility, tool-calling syntax, entropy bounds against policy collapse, and memory utilization before promoting the candidate weights to the rollout fleet\index{Checkpoint!internal rollout promotion}. The orchestrator records the promoted artifact digest and generating version for every dispatched episode. If a promoted version still falls into degenerate loops or crashes sandboxes, the controller halts further admission under that version, and any side effects produced by faulty rollouts remain subject to their designated cleanup handlers.
@@ -2030,6 +2159,16 @@ Many attempts show what each model solves within the same generous budget. If th
 :::
 
 ## Case Study: Reinforcing the Repair Policy {#sec-vol3-rlvr-synthesis}
+
+<!-- # SECTION CONTRACT
+Job:
+  Walk one group of attempts through every decision from accepting its verdict to releasing the
+  resulting policy.
+Teaches: none
+Reader can:
+  Decide whether one group's outcomes may update the policy, and name the evidence that is
+  missing if not.
+-->
 
 Consider the connection-pool repair group with rewards `{python} GRPOGroup.rewards_math` from @sec-vol3-rlvr-grpo. `{python} GRPOGroup.count_start_word_str` fresh trials, `rl_trial_01`, `rl_trial_02`, and `rl_trial_03`, execute task `pool_repair_01` against the fixture `pool_fixture_v1`, sampled from the supervised checkpoint `trained_policy_v1`, and each ends in a verdict under `repair_accept_v1`. The recovery run that produced workspace `ws_r20` and the demonstrations built from it remain historical artifacts of curation and fine-tuning; they supply comparisons, not targets, for this group. Following the group through each stage of the chapter shows which question every stage answers before the middle rollout is allowed to move the weights.
 
