@@ -1486,6 +1486,78 @@ On the A100, ResNet-50 becomes compute bound when batching reuses each loaded we
 ```
 :::
 
+```{python}
+#| echo: false
+#| label: resnet-system-balance
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ RESNET-50 SYSTEM BALANCE COMPARISON
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-ml-systems-matching-workloads-hardware-bf91 (paragraph
+# │          immediately below, following the ResNet-50 cloud vs. mobile
+# │          notebook).
+# │
+# │ Goal: Compute each platform's system balance and ResNet-50's operations per
+# │       byte moved to show the work-per-byte crossover directly.
+# │ Show: A100 FP16 and mobile NPU INT8 system balance, batch-1 ResNet-50 work
+# │       per byte, and the factor by which the workload falls short of each.
+# │ How: Read ridge and intensity from the notebook's cloud and mobile runs;
+# │      compare the shortfall with their memory-to-compute time ratios.
+# │
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.core.units import byte, flop
+from mlsysim.fmt import check, fmt_arithmetic_intensity, fmt_count, fmt_multiple
+
+class ResnetSystemBalance:
+    """System balance and batch-1 ResNet-50 intensity for cloud and mobile."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    cloud_run = ResnetCloud.run
+    mobile_run = ResnetMobile.run
+    cloud_time_ratio = ResnetCloud.cloud_ratio_x_value
+    mobile_time_ratio = ResnetMobile.mobile_ratio_x_value
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    cloud_balance = cloud_run.ridge
+    cloud_intensity = cloud_run.intensity
+    cloud_shortfall = (cloud_balance / cloud_intensity).to("").magnitude
+    mobile_balance = mobile_run.ridge
+    mobile_intensity = mobile_run.intensity
+    mobile_shortfall = (mobile_balance / mobile_intensity).to("").magnitude
+    resnet_ops = mobile_run.workload.inference_flops
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(cloud_run.batch_size == 1 and mobile_run.batch_size == 1, "Prose: single-image ResNet-50")
+    check(cloud_run.precision == "fp16" and mobile_run.precision == "int8", "Prose: FP16 on the A100, INT8 on the NPU")
+    check(cloud_run.efficiency == 1 and mobile_run.efficiency == 1, "Prose: at peak rates")
+    check(mobile_run.workload == cloud_run.workload, "Both platforms must evaluate the same ResNet-50 workload")
+    check(cloud_intensity < cloud_balance and mobile_intensity < mobile_balance, "Prose: both single-image runs sit below platform balance")
+    check(
+        abs(cloud_shortfall - cloud_time_ratio) < 1e-9,
+        f"Prose: A100 shortfall {cloud_shortfall} must equal the notebook's memory/compute time ratio {cloud_time_ratio}",
+    )
+    check(
+        abs(mobile_shortfall - mobile_time_ratio) < 1e-9,
+        f"Prose: NPU shortfall {mobile_shortfall} must equal the notebook's memory/compute time ratio {mobile_time_ratio}",
+    )
+    check(round(cloud_balance.to(flop / byte).magnitude) == 153, f"Prose: A100 FP16 balance is about 153 FLOP/byte, got {cloud_balance}")
+    check(round(cloud_intensity.to(flop / byte).magnitude, 1) == 84.5, f"Prose: A100 ResNet-50 intensity is 84.5 FLOP/byte, got {cloud_intensity}")
+    check(round(mobile_balance.to(flop / byte).magnitude, 1) == 683.6, f"Prose: mobile NPU INT8 balance is 683.6 OP/byte, got {mobile_balance}")
+    check(
+        round(mobile_intensity.to(flop / byte).magnitude, 1) == 169.1, f"Prose: mobile ResNet-50 intensity is 169.1 OP/byte, got {mobile_intensity}"
+    )
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    cloud_balance_flop_per_byte_str = fmt_arithmetic_intensity(cloud_balance, unit=flop / byte, commas=False)
+    cloud_intensity_flop_per_byte_str = fmt_arithmetic_intensity(cloud_intensity, unit=flop / byte, precision=1, commas=False)
+    cloud_shortfall_mult_str = fmt_multiple(cloud_shortfall, precision=1, commas=False)
+    mobile_balance_op_per_byte_str = fmt_arithmetic_intensity(mobile_balance, unit=flop / byte, operation="OP", precision=1, commas=False)
+    mobile_intensity_op_per_byte_str = fmt_arithmetic_intensity(mobile_intensity, unit=flop / byte, operation="OP", precision=1, commas=False)
+    mobile_shortfall_mult_str = fmt_multiple(mobile_shortfall, precision=1, commas=False)
+    resnet_ops_billion_str = fmt_count(resnet_ops, scale="billion", precision=1, commas=False, label="operation")
+```
+
+On the A100 at FP16, dividing the peak compute rate of `{python} ResnetCloud.cloud_peak_tflop_per_s_str` by the memory bandwidth of `{python} ResnetCloud.cloud_bandwidth_tb_per_s_str` gives a system balance of about `{python} ResnetSystemBalance.cloud_balance_flop_per_byte_str`. For a single image, dividing ResNet-50's `{python} ResnetSetup.resnet_gflop_str` by the modeled traffic of `{python} ResnetCloud.cloud_traffic_str` gives about `{python} ResnetSystemBalance.cloud_intensity_flop_per_byte_str`. On the mobile NPU at INT8, dividing `{python} ResnetMobile.mobile_tops_str` by `{python} ResnetMobile.mobile_bw_gb_per_s_str` gives a system balance of about `{python} ResnetSystemBalance.mobile_balance_op_per_byte_str`. Dividing the same `{python} ResnetSystemBalance.resnet_ops_billion_str` by the modeled traffic of `{python} ResnetMobile.mobile_traffic_str` gives about `{python} ResnetSystemBalance.mobile_intensity_op_per_byte_str`. Dividing system balance by the workload's operations per byte gives `{python} ResnetSystemBalance.cloud_shortfall_mult_str` on the A100 and `{python} ResnetSystemBalance.mobile_shortfall_mult_str` on the NPU, the same factors by which memory time exceeded compute time in the notebook. At peak rates, arithmetic takes longer than data movement only when the request's operations per byte exceed the platform's system balance.
+
 The batch-size gap between batched training and single-image inference is one instance of a broader change between execution phases, in which physical constraints reconfigure all three D·A·M axes\index{DAM taxonomy@D·A·M taxonomy!training vs. inference} at once. Training updates model weights from batches of examples, so the weights are mutable; serving applies fixed, immutable weights to new inputs. @Tbl-dam-phase contrasts typical training and latency-sensitive serving demands; cloud serving can also batch requests for throughput.
 
 ```{=latex}
@@ -4624,6 +4696,110 @@ Stripping away the continuous radio uplink and the application processor is what
 [^fn-tinyml-device-range]: **TinyML device range**\index{TinyML!device form factor}: This physical range reflects a direct trade-off between deployment context and computational capability. Millimeter-scale systems prioritize minimal power for single-function, long-duration tasks, whereas palm-sized boards offer more sensing, interfaces, and debugging support at higher cost and power. Development-board size and power therefore should not be treated as limits for a finished TinyML product.
 
 Even for inference alone, microcontrollers commonly provide $10^5$ to $10^6$ bytes of RAM and enforce a strict two-tier memory partition. Static model weights and compiled code reside in non-volatile flash (often a few megabytes), whereas mutable activations and the runtime buffer (the *tensor arena*, a fixed block of SRAM reserved for them) must fit within the much smaller on-chip SRAM. That SRAM typically holds a few hundred kilobytes, such as the ESP32-S3's `{python} HardwareSpectrumSetup.esp_sram_kb_str`, and as little as tens of kilobytes on the smallest parts. As a result, peak intermediate activation volume, rather than static parameter storage, is frequently the barrier that prevents a model from executing. The smart doorbell's level-1 check (@fig-doorbell-scorecard) shows why that check is only a first screen: its weights fill just `{python} DoorbellScorecard.flash_util_pct_str` of flash, a figure that says nothing about whether its intermediate results fit in SRAM.
+
+```{python}
+#| echo: false
+#| label: doorbell-unattended-check
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ DOORBELL THREE-LIMIT TINYML CHECK
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-ml-systems-tinyml-ubiquitous-sensing-scale-a67b and
+# │          @sec-ml-systems-tinyml-advantages-operational-tradeoffs-2d40
+# │          (three-limit unattended sensing check immediately below).
+# │
+# │ Goal:    Evaluate stored code and weights, peak SRAM use, and average
+# │          power separately for unattended smart-doorbell operation
+# │          on an ESP32-S3.
+# │ Show:    Flash use with firmware, tensor-arena size, peak SRAM use and
+# │          headroom, duty-cycled average power with sleep and sensor draw,
+# │          coin-cell ratio, and ideal CR2032 lifetime.
+# │ How:     Reuse DoorbellScorecard and CoinCellLongevity with ESP32-S3 SRAM
+# │          and average energy over one period under stated firmware, arena,
+# │          rate, board sleep, and camera-sensor assumptions.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import Hardware
+from mlsysim.core.units import KB, MB, day, labeled_capacity, mJ, microwatt, milliwatt, second
+from mlsysim.fmt import check, fmt_energy, fmt_memory, fmt_multiple, fmt_percent, fmt_power, fmt_rate, fmt_time
+
+class DoorbellUnattendedCheck:
+    """Three-limit TinyML feasibility check for the smart doorbell on an ESP32-S3."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    weight_bytes = DoorbellScorecard.weight_bytes
+    flash_capacity = DoorbellScorecard.flash_capacity
+    flash_labeled = labeled_capacity(flash_capacity)
+    sram_capacity = Hardware.Tiny.ESP32_S3.memory.sram_capacity
+    sram_labeled = labeled_capacity(sram_capacity)
+    inf_latency = DoorbellScorecard.perf.latency
+    inf_energy = DoorbellScorecard.perf.energy
+    coin_cell_energy = CoinCellLongevity.cell_energy
+    coin_cell_budget = CoinCellLongevity.load_high
+    firmware_bytes = 1 * MB  # scenario assumption: compiled firmware and runtime in flash
+    peak_activations = 256 * KB  # scenario assumption: peak live activations in SRAM
+    other_state = 128 * KB  # scenario assumption: other live firmware state at the peak
+    runtime_buffers = 64 * KB  # scenario assumption: runtime scratch buffers in the tensor arena
+    check_period = 5 * second  # scenario assumption: one porch check every 5 s
+    sleep_power = 0.1 * milliwatt  # scenario assumption: doorbell board sleep draw between frames
+    sensor_power = 0.5 * milliwatt  # scenario assumption: average camera-sensor draw
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    flash_used = weight_bytes + firmware_bytes
+    flash_fits = flash_used <= flash_labeled and flash_used <= flash_capacity
+    tensor_arena = peak_activations + runtime_buffers
+    sram_used = tensor_arena + other_state
+    sram_fits = sram_used <= sram_labeled and sram_used <= sram_capacity
+    sram_util = (tensor_arena / sram_labeled).to("").magnitude
+    sram_headroom = sram_labeled - sram_used
+    inference_rate = (1 / check_period).to(1 / second)
+    sleep_time = check_period - inf_latency
+    inf_avg_power = (inf_energy / check_period).to(milliwatt)
+    sleep_avg_power = (sleep_power * sleep_time / check_period).to(milliwatt)
+    total_avg_power = inf_avg_power + sleep_avg_power + sensor_power
+    power_fits = total_avg_power <= coin_cell_budget
+    over_budget_ratio = (total_avg_power / coin_cell_budget).to("").magnitude
+    over_budget_rounded = round(over_budget_ratio)
+    coin_cell_life = (coin_cell_energy / total_avg_power).to(day)
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(check_period == 5 * second and inf_latency < check_period, "Prose: one inference every 5 s with time to sleep.")
+    check(coin_cell_budget == 50 * microwatt, "Prose: upper coin-cell load of 50 µW.")
+    check(flash_fits, "Doorbell weights and firmware must fit in ESP32-S3 flash.")
+    check(sram_fits, "Doorbell tensor arena and other live state must fit in ESP32-S3 SRAM.")
+    check(not power_fits, "Doorbell average power must fail the coin-cell budget.")
+    check(abs(flash_used.to(MB).magnitude - 1.5) < 1e-6, f"Prose: 1.5 MB total flash use, got {flash_used}.")
+    check(abs(tensor_arena.to(KB).magnitude - 320) < 1e-6, f"Prose: 320 KB tensor arena, got {tensor_arena}.")
+    check(abs(sram_util - 0.625) < 1e-6, f"Prose: 62.5 percent of 512 KB SRAM, got {sram_util:.4f}.")
+    check(sram_used == 448 * KB, f"Prose: 448 KB peak SRAM use, got {sram_used}.")
+    check(abs(sram_headroom.to(KB).magnitude - 64) < 1e-6, f"Prose: 64 KB SRAM headroom, got {sram_headroom}.")
+    check(abs(inf_energy.to(mJ).magnitude - 26.12) < 0.01, f"Prose: 26.1 mJ per inference, got {inf_energy}.")
+    check(abs(inf_avg_power.to(milliwatt).magnitude - 5.224) < 0.001, f"Prose: 5.22 mW inference average, got {inf_avg_power}.")
+    check(abs(total_avg_power.to(milliwatt).magnitude - 5.822) < 0.001, f"Prose: 5.82 mW total load, got {total_avg_power}.")
+    check(over_budget_rounded == 116, f"Prose: 116x the 50 uW budget, got {over_budget_ratio:.1f}x.")
+    check(abs(coin_cell_life.to(day).magnitude - 4.83) < 0.05, f"Prose: 4.8 days on a CR2032 cell, got {coin_cell_life}.")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    firmware_mb_str = fmt_memory(firmware_bytes, unit=MB, precision=0, commas=False)
+    flash_used_mb_str = fmt_memory(flash_used, unit=MB, precision=1, commas=False)
+    peak_activations_kb_str = fmt_memory(peak_activations, unit=KB, precision=0, commas=False)
+    runtime_buffers_kb_str = fmt_memory(runtime_buffers, unit=KB, precision=0, commas=False)
+    tensor_arena_kb_str = fmt_memory(tensor_arena, unit=KB, precision=0, commas=False)
+    sram_util_pct_str = fmt_percent(sram_util, precision=1, commas=False, style="prose")
+    other_state_kb_str = fmt_memory(other_state, unit=KB, precision=0, commas=False)
+    sram_used_kb_str = fmt_memory(sram_used, unit=KB, precision=0, commas=False)
+    sram_headroom_kb_str = fmt_memory(sram_headroom, unit=KB, precision=0, commas=False)
+    inf_energy_mj_str = fmt_energy(inf_energy, unit=mJ, precision=1, commas=False)
+    period_s_str = fmt_time(check_period, unit=second, precision=0, commas=False)
+    rate_inferences_per_s_str = fmt_rate(inference_rate, "inferences/s", precision=1, commas=False)
+    inf_power_mw_str = fmt_power(inf_avg_power, unit=milliwatt, precision=2, commas=False)
+    sleep_power_mw_str = fmt_power(sleep_power, unit=milliwatt, precision=2, commas=False)
+    sensor_power_mw_str = fmt_power(sensor_power, unit=milliwatt, precision=2, commas=False)
+    total_power_mw_str = fmt_power(total_avg_power, unit=milliwatt, precision=2, commas=False)
+    coin_budget_uw_str = fmt_power(coin_cell_budget, unit=microwatt, precision=0, commas=False)
+    over_budget_mult_str = fmt_multiple(over_budget_rounded, precision=0, commas=False)
+    coin_life_day_str = fmt_time(coin_cell_life, unit=day, precision=1, commas=False, style="word")
+```
+
+Suppose the doorbell runs on an ESP32-S3 with `{python} DoorbellUnattendedCheck.firmware_mb_str` of compiled firmware and `{python} DoorbellScorecard.weight_mb_str` of weights, so the total of `{python} DoorbellUnattendedCheck.flash_used_mb_str` fits in `{python} DoorbellScorecard.flash_mb_str` of flash. Suppose the model needs `{python} DoorbellUnattendedCheck.peak_activations_kb_str` for peak live activations and `{python} DoorbellUnattendedCheck.runtime_buffers_kb_str` for runtime buffers, giving a `{python} DoorbellUnattendedCheck.tensor_arena_kb_str` tensor arena that occupies `{python} DoorbellUnattendedCheck.sram_util_pct_str` of the `{python} HardwareSpectrumSetup.esp_sram_kb_str` SRAM. With another `{python} DoorbellUnattendedCheck.other_state_kb_str` of live firmware state at that peak, the total reaches `{python} DoorbellUnattendedCheck.sram_used_kb_str`, leaving `{python} DoorbellUnattendedCheck.sram_headroom_kb_str` free. Suppose the doorbell checks the porch once every `{python} DoorbellUnattendedCheck.period_s_str` (`{python} DoorbellUnattendedCheck.rate_inferences_per_s_str`), so the modeled `{python} DoorbellUnattendedCheck.inf_energy_mj_str` per inference gives an average inference power of `{python} DoorbellUnattendedCheck.inf_power_mw_str`. If the board draws `{python} DoorbellUnattendedCheck.sleep_power_mw_str` while asleep for the rest of each period after the `{python} DoorbellScorecard.latency_ms_str` inference and the camera averages `{python} DoorbellUnattendedCheck.sensor_power_mw_str` throughout, the device averages `{python} DoorbellUnattendedCheck.total_power_mw_str`, or `{python} DoorbellUnattendedCheck.over_budget_mult_str` the `{python} DoorbellUnattendedCheck.coin_budget_uw_str` upper limit of the coin-cell load range. The doorbell passes both memory checks but fails the power check for unattended operation because even the full nominal `{python} CoinCellLongevity.cell_energy_str` of a CR2032 would last only about `{python} DoorbellUnattendedCheck.coin_life_day_str`.
 
 A model that fits inside that memory and power envelope still faces runtime hazards in the field. An energy-harvesting device can satisfy its long-term average power budget yet fail when stored energy is exhausted before the next harvest, so its duty cycle must respect both energy per inference and the timing of available power. Aggressive quantization and pruning narrow the margin from the algorithmic side, because converting 32-bit floating-point weights to 8-bit integers (INT8) saves memory at the risk of degrading accuracy and robustness on out-of-distribution sensor inputs.
 
