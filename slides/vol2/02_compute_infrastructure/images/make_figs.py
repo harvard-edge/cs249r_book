@@ -7,7 +7,7 @@ Every value is from the rendered chapter (Compute Infrastructure, dev build of
     141.2 GB of FP16 weights at 3.35 TB/s = 42.1 ms (Napkin Math 2.1).
   - Walls ladder: HBM 3.35 TB/s against 989 TFLOP/s FP16, ridge 295 FLOP/byte
     (Sec. 2.3); NVLink 450 GB/s against InfiniBand 50 GB/s per direction, 9x
-    (Sec. 2.5.1); 33.5 kW four-node DGX H100 rack against 12 kW (Sec. 2.6);
+    (Sec. 2.5.1); 47 kW four-node DGX H100 rack against 12 kW (Sec. 2.6);
     10,000 GPUs at a per-GPU MTTF of 50,000 h, about 5 h between GPU failures
     (Sec. 2.7.1, Sec. 2.11).
   - Two tests: 141.2 GB of 70B FP16 weights against one H100's 80 GB; decode
@@ -31,7 +31,7 @@ Every value is from the rendered chapter (Compute Infrastructure, dev build of
   - Tensor-parallel AllReduce: 384 per microbatch, 75.2 ms over NVLink, 528 ms
     over PCIe Gen5 at 64 GB/s, against 604 ms of modeled compute (Sec.
     2.5.2, Example 2.3).
-  - Rack power: 12 kW traditional, 33.5 kW four-node DGX H100 scenario,
+  - Rack power: 12 kW traditional, 47 kW four-node DGX H100 scenario,
     100 kW liquid class (Sec. 2.6.2 figure), GB200 NVL72 120 kW (Sec. 2.6.2).
   - Package and system power: MLSysIM vol2/02_compute_infrastructure/data/accelerator_power_ratings.csv
     (14 parts, vendor conventions) and AISupercomputers (Epoch AI Data on AI
@@ -82,7 +82,7 @@ def label(ax, x, y, s, color, shown=True, **kw):
     kw.setdefault('fontweight', 'bold')
     return ax.text(x, y, s, color=color, alpha=1.0 if shown else 0.0, **kw)
 sp.hbars(out / 'hook_decode.svg', [('Arithmetic', 0.14, 'compute', '0.14 ms'), ('Weights', 42.1, 'memory', '42.1 ms')], 'ms', log=True, xlabel='ms per token (log)', size=(3.6, 1.45))
-walls = [('Accelerator', '1 GPU', ('Memory', 'wall'), '3.35 TB/s', ('HBM feeding', '989 TFLOP/s'), 'c1'), ('Node', '8 GPUs', ('Communication', 'wall'), '450 → 50', ('GB/s per GPU:', 'a 9× drop'), 'c2'), ('Rack', '32 GPUs', ('Power', 'wall'), '33.5 kW', ('per rack, against', '12 kW for servers'), 'frame'), ('Pod', '10,000 GPUs', ('Reliability', 'wall'), 'about 5 h', ('between GPU', 'failures'), 'red')]
+walls = [('Accelerator', '1 GPU', ('Memory', 'wall'), '3.35 TB/s', ('HBM feeding', '989 TFLOP/s'), 'c1'), ('Node', '8 GPUs', ('Communication', 'wall'), '450 → 50', ('GB/s per GPU:', 'a 9× drop'), 'c2'), ('Rack', '32 GPUs', ('Power', 'wall'), '47 kW', ('per rack, against', '12 kW for servers'), 'frame'), ('Pod', '10,000 GPUs', ('Reliability', 'wall'), 'about 5 h', ('between GPU', 'failures'), 'red')]
 for k in range(1, 5):
     b = ''
     b += '<line x1="40" y1="34" x2="850" y2="34" stroke="#64748b" stroke-width="3"/>\n'
@@ -282,7 +282,7 @@ ax.set_ylim(-0.5, 1.75)
 ax.spines['left'].set_visible(False)
 ax.set_xlabel('ms per microbatch, no overlap')
 sp.save(fig, out / 'tp_links.svg')
-sp.hbars(out / 'rack_power.svg', [('Server rack', 12.0, 'neutral', '12 kW'), ('4 DGX H100', 33.5, 'compute', '33.5 kW'), ('Liquid class', 100.0, 'danger', '100 kW'), ('GB200 NVL72', 120.0, 'danger', '120 kW')], 'kW', log=False, xlabel='kW per rack', size=(4.2, 2.2))
+sp.hbars(out / 'rack_power.svg', [('Server rack', 12.0, 'neutral', '12 kW'), ('4 DGX H100', 47.0, 'compute', '47 kW'), ('Liquid class', 100.0, 'danger', '100 kW'), ('GB200 NVL72', 120.0, 'danger', '120 kW')], 'kW', log=False, xlabel='kW per rack', size=(4.2, 2.2))
 chips = load_series('vol2/02_compute_infrastructure/data/accelerator_power_ratings.csv').entries
 systems = [r for r in load_series('vol2/02_compute_infrastructure/data/ai_supercomputers.csv').entries if r['power_mw']]
 cx = [r['release_year'] for r in chips]

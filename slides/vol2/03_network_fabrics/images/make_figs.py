@@ -29,8 +29,9 @@ each figure. Derived and illustrative values say so here and on the slide.
   - Torus against fat-tree at 4,096 endpoints: 512 against 2,048 cut links,
     25.6 against 102.4 TB/s, 24 hops against 5 switch traversals (Sec. 3.5.4).
   - PFC spreading and the deadlock cycle: Sec. 3.6.1 and 3.6.2, figure 11.
-  - Incast: 256 senders x 50 GB/s = 12.8 TB/s into one 50 GB/s egress
-    (Def. 3.10); 32 MB fills in 2.5 us, drains in 640 us (derived).
+  - Incast: 63 ingress ports x 50 GB/s = 3.15 TB/s on a radix-64 leaf.
+    One 50 GB/s egress leaves 3.10 TB/s of net fill. Its 4 MB buffer
+    fills in 1.3 us and drains in 80 us (Def. 3.10).
   - Silent waste: 1,024 GPUs x 720 h = 737,280 GPU-hours; 2 and 3 percent
     give 14,746 and 22,118 GPU-hours (Sec. 3.9, scenario; derived).
   - Diagnosis order: Sec. 3.9.3.
@@ -578,13 +579,14 @@ b.append(text(280, 26, 'DCQCN: a queue past its threshold', 18, V['ink'], weight
 b.append(text(280, 56, 'marks packets; senders slow down', 18, V['ink'], weight='bold'))
 write('dcqcn.svg', 560, 330, ''.join(b))
 fig, ax = plt.subplots(figsize=(4.2, 1.9))
-ax.barh([1, 0], [12800.0, 50.0], color=[V['bad'], V['comm']], height=0.55)
-ax.text(12800.0 * 1.15, 1, '12.8 TB/s', va='center', fontsize=15, fontweight='bold', color=V['bad_t'])
+offered_gbs = 3150.0
+ax.barh([1, 0], [offered_gbs, 50.0], color=[V['bad'], V['comm']], height=0.55)
+ax.text(offered_gbs * 1.15, 1, '3.15 TB/s', va='center', fontsize=15, fontweight='bold', color=V['bad_t'])
 ax.text(50.0 * 1.15, 0, '50 GB/s', va='center', fontsize=15, fontweight='bold', color=V['comm_t'])
-ax.text(-0.02, 1, '256 senders', transform=ax.get_yaxis_transform(), ha='right', va='center', fontsize=15, fontweight='bold')
+ax.text(-0.02, 1, '63 ingress ports', transform=ax.get_yaxis_transform(), ha='right', va='center', fontsize=15, fontweight='bold')
 ax.text(-0.02, 0, 'one port', transform=ax.get_yaxis_transform(), ha='right', va='center', fontsize=15, fontweight='bold')
 ax.set_xscale('log')
-ax.set_xlim(10, 200000.0)
+ax.set_xlim(10, 100000.0)
 ax.set_yticks([])
 ax.set_ylim(-0.6, 1.6)
 ax.spines['left'].set_visible(False)

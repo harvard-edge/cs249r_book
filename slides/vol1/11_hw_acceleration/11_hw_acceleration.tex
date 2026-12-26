@@ -120,14 +120,14 @@
   \safeimg[width=0.90\textwidth,height=2.85cm,keepaspectratio]{recall_int8.pdf}\\[0.16cm]
   {\Large\bfseries\textcolor{mlsysaccent}{Why does INT8 help more at large batch?}}\\[0.10cm]
   \uncover<2->{{\small Each batch size runs into a different limit. Today explains both.}}
-  \mlsyscredit{Model Compression, table 12: batch one modeled from an engine profile; large batch from MLPerf Inference against a modeled FP32 rate.}
+  \mlsyscredit{Model Compression, table 12: both gains modeled on one H100 profile; large batch at equal utilization.}
   \note{%
     \mlsysnotemeta{1.5 min}{Core}%
-    We already have a hardware puzzle of our own, left over from Lecture 10b. There we converted ResNet-50 to 8-bit integers and ran it on an H100. With one image at a time, the pass became only 1.3 times faster. With large batches, throughput rose 5.9 times. The chip and the weights were the same in both cases. Before reading on, recall what might make the difference.
+    We already have a hardware puzzle of our own, left over from Lecture 10b. There we converted ResNet-50 to 8-bit integers and estimated its speed on an H100. With one image at a time, the pass became only 1.2 times faster. With large batches, throughput rose 4 times. The chip and the weights were the same in both cases. Before reading on, recall what might make the difference.
 
     \notecue{Check}{A change speeds up a program only if it relieves whatever the program is waiting for. INT8 offers faster arithmetic and fewer bytes. At large batch the chip is waiting for those things, and at batch one it is mostly waiting for something else. We will name both limits by the end of the lecture.}
 
-    \notecue{Watch for}{The 5.9 divides a measured INT8 rate by a modeled FP32 rate, so treat it as approximate. The wide gap between the two bars is what matters here.}
+    \notecue{Watch for}{Both gains come from a model of the chip, so treat them as approximate. The wide gap between the two bars is what matters here.}
   }
 \end{frame}
 
@@ -276,7 +276,7 @@
   }
 \end{frame}
 
-\begin{frame}{Reuse cuts energy 233$\times$ against a naive design}
+\begin{frame}{Reuse cuts energy 176$\times$ against a naive design}
   \frametitle<1|handout:0>{How much energy does a systolic array save?}
   \mlsysactivity{Estimate}{2 min}
   \begin{columns}[c,onlytextwidth]
@@ -284,7 +284,7 @@
       \begin{mlsyscard}[top=0.22em, bottom=0.22em]{mlsysaccent}
         \small\textbf{Given}\\[0.08cm]
         DRAM access: 640 pJ\\
-        One MAC: about 1 pJ\\
+        One FP32 MAC: 4.6 pJ\\
         Naive: 3 loads $+$ 1 write per MAC\\
         Systolic, 128 wide: 2 loads per 128 MACs
       \end{mlsyscard}\par\vspace{0.08cm}
@@ -292,18 +292,18 @@
     \end{column}
     \begin{column}{0.54\textwidth}
       \normalsize
-      \uncover<2->{Naive: $4 \times 640 + 1 = \mathbf{2{,}561}$ pJ\\[0.18cm]}
-      \uncover<2->{Systolic: $\dfrac{2}{128} \times 640 + 1 = 10 + 1 = \mathbf{11}$ pJ\\[0.3cm]}
-      \uncover<3->{{\Large\textbf{\textcolor{mlsysaccent}{232.8$\times$ less energy}}}\\[0.16cm]
-        \scalebars{RedLine}{Naive: 2,561 pJ per MAC}{GreenLine}{Systolic: 11 pJ per MAC, same multiplier}{0.0344}}
+      \uncover<2->{Naive: $4 \times 640 + 4.6 = \mathbf{2{,}564.6}$ pJ\\[0.18cm]}
+      \uncover<2->{Systolic: $\dfrac{2}{128} \times 640 + 4.6 = \mathbf{14.6}$ pJ\\[0.3cm]}
+      \uncover<3->{{\Large\textbf{\textcolor{mlsysaccent}{176$\times$ less energy}}}\\[0.16cm]
+        \scalebars{RedLine}{Naive: 2,564.6 pJ per MAC}{GreenLine}{Systolic: 14.6 pJ per MAC, same multiplier}{0.0455}}
     \end{column}
   \end{columns}
   \mlsyscredit{Hardware Acceleration, Napkin Math 11.1 (a deliberately naive baseline).}
   \note{%
     \mlsysnotemeta{3 min}{Optional}%
-    We can now estimate what this reuse is worth. Suppose a DRAM access costs 640 picojoules and one multiply-accumulate, or MAC, costs about 1, between the INT8 and FP32 costs in Lecture 10b. The naive design keeps nothing on the chip. For every MAC it loads two inputs and the running sum, and then writes the sum back. The systolic array is 128 cells wide. In this design each cell keeps its running sum. One input passes along a row and the other down a column, so each serves 128 MACs. Work out the energy per MAC for each design.
+    We can now estimate what this reuse is worth. Suppose a DRAM access costs 640 picojoules and one 32-bit multiply-accumulate, or MAC, costs 4.6. That is 3.7 for the multiply and 0.9 for the add. The naive design keeps nothing on the chip. For every MAC it loads two inputs and the running sum, and then writes the sum back. The systolic array is 128 cells wide. In this design each cell keeps its running sum. One input passes along a row and the other down a column, so each serves 128 MACs. Work out the energy per MAC for each design.
 
-    \notecue{Check}{The naive design makes 4 accesses per MAC, which comes to 2,561 picojoules. The systolic array spreads 2 accesses over 128 MACs, which adds 10 picojoules to the 1 for arithmetic. The multiplier is the same in both, so the whole 233-fold difference comes from moving less data.}
+    \notecue{Check}{The naive design makes 4 accesses per MAC, which comes to 2,564.6 picojoules with the arithmetic. The systolic array spreads 2 accesses over 128 MACs, which adds 10 picojoules to the 4.6 for arithmetic. The multiplier is the same in both, so the whole 176-fold difference comes from moving less data.}
 
     \notecue{Watch for}{Real processors do better than this baseline, because they have caches and registers. The ratio shows the value of reuse, not the advantage of a TPU over a CPU.}
   }
@@ -821,7 +821,7 @@
     \begin{column}{0.53\textwidth}
       \small\raggedright
       \textbf{Answer: C.} A 32-bit DRAM read costs 173 FP32 multiplies, so the TPU kept activations in a 24 MB buffer beside a $256{\times}256$ array that can use each one up to 256 times.\\[0.3cm]
-      \uncover<2->{\textbf{Lecture 10b:} at large batch ResNet-50 sits near the arithmetic ceiling, so the faster INT8 datapath shows (5.9$\times$). At batch one the arithmetic is about 4 $\mu$s of a 0.3 ms pass; most of the rest is launch overhead (1.3$\times$).}
+      \uncover<2->{\textbf{Lecture 10b:} at large batch ResNet-50 sits near the arithmetic ceiling, so the faster INT8 datapath shows (4.0$\times$). At batch one the arithmetic needs only about 4 $\mu$s of a 0.3 ms pass; most of the rest is the minimum time per kernel (1.2$\times$).}
     \end{column}
   \end{columns}
   \mlsyscredit{Photo: Jouppi et al., ISCA 2017, figure 3 (Google). Hardware Acceleration, Example 11.1, footnotes 1 and 5, \booksec{sec-hardware-acceleration-compiler-support-172e}.}
@@ -829,7 +829,7 @@
     \mlsysnotemeta{2.5 min}{Core}%
     We can now answer both opening questions. The first TPU won with option C. A read from DRAM costs as much energy as 173 multiplies, so the chip was designed to avoid such reads. It kept activations in a 24 MB buffer beside the arithmetic, and its array could use each value up to 256 times before letting it go. A slow clock was no handicap, because up to 65,536 multipliers could work on every tick.
 
-    The second question was why INT8 helped ResNet-50 so much more at large batch. With many images, the large convolutions sit near the arithmetic ceiling, and INT8 raises that ceiling. With one image, the arithmetic takes about 4 microseconds out of a pass of 0.3 milliseconds. Most of the rest is the minimum time each kernel takes on the GPU. That cost does not depend on the number format, so INT8 can do little about it.
+    The second question was why INT8 helped ResNet-50 so much more at large batch. With many images, the large convolutions sit near the arithmetic ceiling, and INT8 raises that ceiling. With one image, the arithmetic needs only about 4 microseconds at the chip's peak rate, out of a pass of 0.3 milliseconds. Most of the rest is the minimum time each kernel takes on the GPU. That cost does not depend on the number format, so INT8 can do little about it.
 
     Both answers have the same form. A chip delivers its speed only when its arithmetic is what the work is waiting for.
   }

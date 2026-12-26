@@ -243,11 +243,11 @@ for k in (1, 2):
 # 2-step monthly monitoring bill (Napkin Math 14.5); step 2 adds what multiplies series
 for k in (1, 2):
     p = svg_open(900, 395)
-    p.append(text(20, 36, 'One model, 150 metric series, one sample every 15 s: about $261 a month', 25, C['text'], 'bold', 'start'))
-    items = [('Dashboard queries', 253.44, '$253.44 (97%)', 'compute'), ('Metric ingestion', 7.78, '$7.78 (3%)', 'memory'), ('Storage', 0.21, '$0.21 (0.1%)', 'neutral')]
+    p.append(text(20, 36, '150 metric series, one sample every 15 s: about $10.50 a month', 25, C['text'], 'bold', 'start'))
+    items = [('Metric ingestion', 7.78, '$7.78 (74%)', 'memory'), ('Dashboard queries', 2.53, '$2.53 (24%)', 'compute'), ('Storage', 0.21, '$0.21 (2%)', 'neutral')]
     for idx, (lab, v, val_s, ck) in enumerate(items):
         yy = 74 + idx * 70
-        bw = max(3, v / 253.44 * 400)
+        bw = max(3, v / 7.78 * 400)
         p.append(text(250, yy + 33, lab, 27, C['text'], anchor='end'))
         p.append(rect(268, yy, bw, 48, C[ck], C[ck], 0, 3))
         p.append(text(268 + bw + 12, yy + 33, val_s, 27, C[ck], 'bold', 'start'))
