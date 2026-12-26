@@ -164,5 +164,9 @@ the part it names, or whether the questions follow from one another. An editor d
 those: the first by reading the section against `Reader can`, the others by reading the
 questions and answers in order with `info outline`.
 
+The `Question` of each section is printed in italics under the section's heading, on the web, in
+EPUB, and in PDF, by `books/shared/filters/section_question.lua`. Change the question in the block
+and the page follows. Everything else in a block stays unpublished.
+
 The blocks are removed from web and EPUB output by `books/shared/filters/strip_contracts.lua`.
 PDF output never contains HTML comments.

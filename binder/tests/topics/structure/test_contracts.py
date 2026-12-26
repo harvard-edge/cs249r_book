@@ -443,3 +443,31 @@ def test_a_value_yaml_would_misread_fails(tmp_path, name):
     assert any("folded form" in message for message in found), found
     folded = YAML_CASES[name].replace("Job:\n", "Job: >-\n")
     assert findings(tmp_path, chapter(heading("The Law"), folded)) == []
+
+
+# 2026-12-26: each section's question is printed under its heading, from the block.
+QUESTION = FILTER.with_name("section_question.lua")
+
+
+@pytest.mark.skipif(shutil.which("quarto") is None, reason="needs Quarto")
+@pytest.mark.parametrize("target", ["html", "latex"])
+def test_section_question_is_printed_once_under_its_heading(target):
+    long = "How can a team that shares one fleet tell whether a slower job is waiting for data?"
+    source = "\n".join(
+        [
+            chapter(heading("The Law"), asked(long, "The secret answer."), "", "Prose."),
+            "",
+            heading("Plain", "cd34"),
+            section("Bubbles"),
+            "",
+            "More.",
+        ]
+    )
+    page = subprocess.run(
+        ["quarto", "pandoc", "-f", "markdown", "-t", target, "--wrap=none", "-L", str(QUESTION), "-L", str(FILTER)],
+        input=source, text=True, capture_output=True, check=True,
+    ).stdout
+    assert page.count(long) == 1 and "secret answer" not in page
+    assert page.index("The Law") < page.index(long) < page.index("Prose.")
+    marker = "section-question" if target == "html" else "\\sectionquestion{"
+    assert page.count(marker) == 1
