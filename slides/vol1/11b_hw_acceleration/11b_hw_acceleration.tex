@@ -106,7 +106,7 @@
     \mlsysnotemeta{1.5 min}{Core}%
     A gap that large should change how we read the roofline from the last lecture. There we placed one layer of ResNet-50, a stage-3 convolution, on the H100's roofline at FP16. Before looking at the plot, try to recall three things. Where is the ridge, the point at which the limit changes from memory to arithmetic? On which side of it does this layer fall? What rate does the roofline then allow?
 
-    \notecue{Check}{The ridge is at 295 FLOP/byte. The layer performs 563 operations for every byte it moves, so it sits to the right of the ridge, where memory can keep up and arithmetic is the limit. The roofline therefore allows the full 989 TFLOP/s. That rate is only a limit, because the roofline assumes a schedule that moves each byte no more often than it must. A careless schedule moves the same bytes many times, as the simple kernel did, and never comes near the ceiling.}
+    \notecue{Check}{The ridge is at 295 FLOP/byte, the peak rate divided by the memory bandwidth. The layer performs 563 operations for every byte it moves, so it sits to the right of the ridge, where memory can keep up and arithmetic is the limit. The roofline therefore allows the full 989 TFLOP/s. That rate is only a limit, because the roofline assumes a schedule that moves each byte no more often than it must. A careless schedule moves the same bytes many times, as the simple kernel did, and never comes near the ceiling.}
 
     \notecue{Watch for}{The photo shows the PCIe card, while the numbers describe the SXM module.}
   }
@@ -155,11 +155,11 @@
   \mlsyscredit{Hardware Acceleration, \S11.4.4 (the 2$\times$2 trace) and figure 4 (interactive Explore figure: Systolic Array Dataflow); Kung 1982. $C_{10}$ and $C_{11}$ follow the same stagger.}
   \note{%
     \mlsysnotemeta{3.5 min}{Core}%
-    A cell in this array never looks up its operands. It multiplies whatever arrives, so the right values must arrive together. Take a 2 by 2 array computing $C = AB$. The weights $b$ stay in the cells, or processing elements (PEs), while the activations $a$ move right and the partial sums move down.
+    A cell in this array never looks up its operands. It multiplies whatever arrives, so the right values must arrive together. Take a 2 by 2 array computing $C = AB$. The weights $b$ stay in the cells, or processing elements (PEs), while the activations $a$ move right and the partial sums move down. Each row of $A$ supplies both rows of the array.
 
     Follow the first output, $C_{00} = a_{00}b_{00} + a_{01}b_{10}$. In cycle 0 the top-left cell forms the first product. In cycle 1 that product moves down to the cell holding $b_{10}$. Which activation should be waiting there, and when must it have entered?
 
-    \notecue{Check}{It must be $a_{01}$, because only $a_{01}b_{10}$ completes this sum. The partial sum needs one cycle to move down, so $a_{01}$ has to enter the second row one cycle after $a_{00}$ enters the first. If both rows started together, $a_{01}$ would pass through before its partial sum arrived. This stagger is called skew, and it is why two input rows take four cycles here.}
+    \notecue{Check}{It must be $a_{01}$, because only $a_{01}b_{10}$ completes this sum. The partial sum needs one cycle to move down, so $a_{01}$ has to enter the second row one cycle after $a_{00}$ enters the first. If both rows started together, $a_{01}$ would pass through before its partial sum arrived. This stagger is called skew, and it is why two input rows take four cycles here. The second starts in cycle 1 and finishes two steps later.}
   }
 \end{frame}
 
@@ -171,7 +171,7 @@
     \mlsysnotemeta{2 min}{Optional}%
     The stagger has a cost, which is easier to see on a larger array. Here eight input rows pass through a 4 by 4 array, and the number in each orange cell is the input row it is working on. The work enters at the top-left corner and spreads diagonally. Early on, most cells have nothing to do yet, and near the end most have nothing left to do. All 16 cells are busy only in cycles 6 and 7.
 
-    The count follows from the picture. The eight rows enter one per cycle, and the last of them still needs $2N - 2$ more cycles to cross the array and leave. For $N = 4$ that makes 14 cycles, so the array is busy 57 percent of the time. The filling and draining cost the same however many rows we send, so a longer stream of rows spreads that cost more thinly.
+    The count follows from the picture. The eight rows enter one per cycle, and the last of them still needs $2N - 2$ more cycles to cross the array and leave. The last cell lies $N - 1$ steps right and $N - 1$ steps down from the first. For $N = 4$ that makes 14 cycles. Each cell works on all eight rows, one per cycle, so it is busy for eight of the 14 cycles, or 57 percent of the time. The filling and draining cost the same however many rows we send, so a longer stream of rows spreads that cost more thinly.
   }
 \end{frame}
 
@@ -259,9 +259,9 @@
   \mlsyscredit{Hardware Acceleration, listing 13 (abridged; W = weights 512$\times$256, X = input 256$\times$32, Z = output) and \S11.7.4.}
   \note{%
     \mlsysnotemeta{3 min}{Core}%
-    So far the weights have stayed in the cells while everything else moved. That was a choice, and the order of the loops makes it. A matrix multiply is three nested loops, and they can be written in any order without changing the answer. Whatever does not change in the innermost loop can stay in the cell. The other two operands must stream past.
+    So far the weights have stayed in the cells while everything else moved. That choice of what stays and what moves is called the dataflow, and the order of the loops determines it. A matrix multiply is three nested loops, and they can be written in any order without changing the answer. Whatever does not change in the innermost loop can stay in the cell. The other two operands must stream past.
 
-    The three columns show the three possibilities for one dense layer, $Z = WX$. On the left, each weight stays while the 32 inputs of the batch pass by. This is the TPU's arrangement, and it pays when one set of weights serves many inputs. In the middle, the running sum stays until it is complete, so each output is written only once. On the right, each input stays and is used for all 512 outputs.
+    The three columns show the three possibilities for one dense layer, $Z = WX$. The index $i$ selects an output neuron, $j$ selects an example in the batch, and $k$ selects the input feature whose contribution we add. On the left, each weight stays while the 32 inputs of the batch pass by. This is the TPU's arrangement, and it pays when one set of weights serves many inputs. In the middle, the running sum stays until it is complete, so each output is written only once. On the right, each input stays and is used for all 512 outputs.
 
     \notecue{Watch for}{None of the three is best in general. The right choice depends on which operand the layer reuses most for the space it takes.}
   }
@@ -317,7 +317,7 @@
   \mlsyscredit{Die photo: Chen, Krishna, Emer, Sze, MIT (eyeriss.mit.edu). Chen, Emer, Sze, ``Eyeriss,'' ISCA 2016 (abstract; same area and parallelism); Hardware Acceleration, Systems Perspective 11.1.}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
-    If holding one operand helps, holding some of all three should help more. In 2016 a team at MIT published a chip built on that idea, called Eyeriss. Each of its 168 cells keeps a short row of weights, a row of inputs, and a row of partial sums, which is why the scheme is called row stationary. On the convolutions of AlexNet it used 1.4 to 2.5 times less energy than the other arrangements.
+    If holding one operand helps, holding some of all three should help more. In 2016 a team at MIT published a chip built on that idea, called Eyeriss. Each of its 168 cells keeps a short row of weights, a row of inputs, and a row of partial sums, which is why the scheme is called row stationary. On the convolutions of AlexNet, the ImageNet winner, it used 1.4 to 2.5 times less energy than the other arrangements.
 
     Now take a different workload. GPT-2 XL is generating text for one user, one token at a time, on an array that holds its weights in place. Which arrangement would let the array reuse its weights more?
 
@@ -351,7 +351,7 @@
   \mlsyscredit{Derived from Hardware Acceleration, \S11.7.5 (interactive Explore figure: Tiling Diagram), listings 12 and 15, and Lighthouse 11.1 (228 KB shared memory per H100 SM). FP16 operands, FP32 outputs.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    We return to the same dense layer and place it on one streaming multiprocessor (SM), one of the processor blocks an H100 is built from. Its shared memory holds 228 KB, and the weights alone need 256 KB. We therefore cut the weight matrix into four tiles of 128 rows each. One weight tile, all of the input, and the matching part of the output need 96 KB together, which fits.
+    We return to the same dense layer and place it on one streaming multiprocessor (SM), one of the processor blocks an H100 is built from. Its shared memory holds 228 KB, and the weights alone need 256 KB. We therefore cut the weight matrix into four tiles of 128 rows each. One weight tile, all of the input, and the matching part of the output need 96 KB together, which fits. The output has half as many rows as the input, but each value takes twice the space.
 
     While one tile is loaded, every weight and input is used many times, and the sums build up on the chip. Over the whole layer each weight is read once, each input four times, and each output is written once. The untiled loop fetched a weight and an input for every multiplication. Tiling moves 47 times fewer values and performs exactly the same arithmetic.
 
@@ -368,9 +368,9 @@
     \mlsysnotemeta{2 min}{Core}%
     A tile must still be fetched from off-chip memory, and memory does not deliver single numbers. It delivers fixed-size blocks called sectors, which are 16 bytes in this drawing. GPU threads also do not ask one at a time. They run in groups called warps, which execute in step and issue their loads together.
 
-    In the top row, four threads ask for four neighboring numbers. The hardware sees that all four lie in one sector and fetches it once, so every byte is used. In the middle row, the threads walk down a matrix column, and each number they want lies in a different sector. Four sectors arrive, and three quarters of the bytes are thrown away. Boehm changed only this in his second kernel, and it ran 6.4 times faster.
+    In the top row, four threads ask for four neighboring numbers. The hardware sees that all four lie in one sector and fetches it once, so every byte is used. In the middle row, the threads read down a matrix column. These strided loads are spaced a row apart, so each number lies in a different sector. Four sectors arrive, and three quarters of the bytes are thrown away. Assigning neighboring threads to neighboring output columns lets their loads share a fetch. Boehm's second kernel ran 6.4 times faster.
 
-    The bottom row shows a different problem. In an embedding lookup, the address of the second load is not known until the first load returns. The thread waits about 273 nanoseconds, and more bandwidth does not shorten that wait.
+    The bottom row shows a different problem. In an embedding lookup, the first load supplies the index of a row in a table of vectors. The address of the second load is not known until the first load returns. The thread waits about 273 nanoseconds, and more bandwidth does not shorten that wait.
   }
 \end{frame}
 
@@ -404,7 +404,7 @@ for (int bkIdx = 0; bkIdx < K; bkIdx += BLOCKSIZE) \{
   \mlsyscredit{Code: github.com/siboehm/SGEMM\_CUDA @ 5a7dcc5, src/kernels 1 and 3 (MIT, Simon Boehm), excerpts; BLOCKSIZE = 32. GFLOP/s: Boehm 2022 (A6000). 32$\times$ (derived).}
   \note{%
     \mlsysnotemeta{2 min}{Optional}%
-    With the loads now in order, Boehm's third kernel adds tiles. The slide shows the first and third kernels side by side. In the first, the inner loop reads one element of $A$ and one of $B$ from global memory for every multiply-add. In the third, a group of threads first copies a 32 by 32 tile of each matrix into shared memory, and the inner loop then reads only from those copies. How many global loads does each kernel make per multiply-add?
+    With the loads now in order, Boehm's third kernel adds tiles. The slide shows the first and third kernels side by side. In the first, the inner loop reads one element of $A$ and one of $B$ from global memory, the off-chip memory all threads share, for every multiply-add. In the third, a group of threads first copies a 32 by 32 tile of each matrix into shared memory, and the inner loop then reads only from those copies. How many global loads does each kernel make per multiply-add?
 
     \notecue{Check}{The first kernel makes 2 loads for each multiply-add. In the third, a thread loads 2 elements and then performs 32 multiply-adds from shared memory, so it makes 32 times fewer. The speed does not rise by 32 times. It goes from 309 to 2,980 GFLOP/s, a factor of 9.6 that already includes the gain from adjacent loads. Once the off-chip traffic falls, other limits take over, including the speed of shared memory itself.}
   }
@@ -429,7 +429,7 @@ for (int bkIdx = 0; bkIdx < K; bkIdx += BLOCKSIZE) \{
 
     Think of one element of $A$. While its tile is loaded, it is used once for every column of the output tile. One element of $B$ is used once for every row. A wider or taller output tile therefore gives every loaded byte more work to do, and the formula on the right says exactly this. The length of the tile along the summed dimension cancels, because it adds operations and bytes in equal proportion.
 
-    With no reuse, a byte supports half an operation. With tiles 128 on a side, it supports 64. Doubling one edge raises that only to 85, because just one of the two operands gains. The bottom bar is the ideal, in which each input is read once and the output written once.
+    With no reuse, a byte supports half an operation. A multiply and an add use two FP16 values, each two bytes wide. With tiles 128 on a side, it supports 64. Doubling one edge raises that only to 85, because just one of the two operands gains. The bottom bar is the ideal, in which each input is read once and the output written once.
   }
 \end{frame}
 
@@ -544,7 +544,7 @@ for (int bkIdx = 0; bkIdx < K; bkIdx += BLOCKSIZE) \{
     \mlsysnotemeta{3 min}{Core}%
     Before generating code, a compiler works through four stages, shown here from left to right. It first rewrites the graph of operations. A convolution, a BatchNorm, and a ReLU that follow one another become a single kernel, as in Lecture 10, so the values between them never go out to memory. It then selects a kernel for each layer, using the Tensor Cores when the layer qualifies. Next it plans memory, so that tensors needed at different times can share space. Finally it schedules the work, so that copying data overlaps with computing.
 
-    ResNet-50 shows what this buys. For a single image on an H100, fusion reduces 174 kernels to 56, and the pass takes a modeled 0.33 milliseconds in FP16, between the FP32 and INT8 times in Lecture 11. The arithmetic itself accounts for only about 8 microseconds of that. Most of the rest is the fixed cost of running each kernel, however little it computes. With one image at a time, then, fewer kernels matter more than faster ones.
+    ResNet-50 shows what this buys. For a single image on an H100, fusion reduces 174 kernels to 56, and the pass takes a modeled 0.33 milliseconds in FP16, between the FP32 and INT8 times in Lecture 11. At peak speed, the arithmetic alone would take about 8 microseconds. At the sustained rate the model uses, it takes about 33 microseconds. Most of the pass goes to the fixed cost of running each kernel, however little it computes. The model allows 5 microseconds per kernel, or 280 microseconds in all. With one image at a time, then, fewer kernels matter more than faster ones.
   }
 \end{frame}
 
@@ -627,7 +627,7 @@ buf2 = extern_kernels.convolution(buf0, buf1, \textcolor{midgray}{...})
     \mlsysnotemeta{2.5 min}{Core}%
     A compiler can do all of this well and still leave the fastest part of the chip unused. In this example from the chapter, a team moves a transformer to A100 GPUs and expects a large speedup from the Tensor Cores. The profiler shows those units sitting idle. What three things would you check?
 
-    \notecue{Check}{Start with the data type. Tensor Cores take narrow formats such as FP16, and plain FP32 goes to the ordinary cores. Then check the shapes. On an A100, NVIDIA recommends multiples of 64, and a width of 1,000 leaves its last block partly empty, while 1,024 fills every block. For convolutions, also check the layout. Tensor Core kernels want all the channels of a pixel side by side, the order called NHWC. With NCHW the runtime may need to rearrange the data first. None of this is a hardware fault. The library has simply chosen a slower kernel, and the profiler shows which one ran.}
+    \notecue{Check}{Start with the data type. Tensor Cores take narrow formats such as FP16, and plain FP32 goes to the ordinary cores. Then check the shapes. On an A100, NVIDIA recommends multiples of 64, and a width of 1,000 leaves its last block partly empty, while 1,024 fills every block. For convolutions, also check the layout. Tensor Core kernels want all the channels of a pixel side by side, the order called NHWC. With NCHW the runtime may need to rearrange the data first. In NHWC the letters stand for batch, height, width, and channel. The last index changes fastest, so NCHW puts neighboring pixels of one channel side by side. None of this is a hardware fault. The library has simply chosen a slower kernel, and the profiler shows which one ran.}
   }
 \end{frame}
 
@@ -710,7 +710,7 @@ torch.backends.cudnn.allow_tf32 = True
   \mlsyscredit{Hardware Acceleration, Lighthouse 11.1 (H100; energies are 45 nm estimates).}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    Our tensor is the output of one stage-2 convolution, and the next layer needs it. The outermost stop is HBM, and fusion decides whether the map goes there at all. The next stop is the L2 cache. It can hold the maps for a whole batch of 32 at INT8, provided the next layer runs soon enough, which is a matter of scheduling. Then comes the shared memory of one SM, with 228 KB. Would one image's map fit there at FP16? Would it fit at INT8?
+    Our tensor is the output of one stage-2 convolution, and the next layer needs it. Each image has 56 by 56 positions, with 64 channels at each position. The outermost stop is HBM, and fusion decides whether the map goes there at all. The next stop is the L2 cache. It can hold the maps for a whole batch of 32 at INT8, provided the next layer runs soon enough, which is a matter of scheduling. Then comes the shared memory of one SM, with 228 KB. Would one image's map fit there at FP16? Would it fit at INT8?
 
     \notecue{Check}{At INT8 the map takes 201 KB and fits. At FP16 it takes 401 KB and does not, so it must be cut into tiles. The number format has changed which level of memory can hold the tensor. The last stop is the registers, where dataflow decides how often each value is reused, at only about 0.1 picojoules per access.}
 

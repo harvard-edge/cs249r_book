@@ -69,7 +69,7 @@
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  Part 1 of this lecture made models smaller by removing work, through pruning, low-rank factors, and distillation. Part 2 leaves the work alone and changes how each number is stored. A quantized value is a small integer that shares a scale with its neighbors. We ask how few bits a value can keep before accuracy breaks, and when fewer bits make a device faster.
+  Part 1 of this lecture made models smaller by removing work, through pruning, low-rank factors, and distillation. Part 2 leaves the work alone and changes how each number is stored. A quantized value is a small integer that shares a scale with its neighbors. The scale tells us how much the value changes when the integer increases by one. We ask how few bits a value can keep before accuracy breaks, and when fewer bits make a device faster.
 }
 \mlsystitle{Model Compression, Part~2}{A quantized value is a small integer and a shared scale. The range sets how much accuracy survives, and the limiting resource sets whether fewer bits run faster.}{cover_model_compression_blueprint.png}
 
@@ -117,7 +117,7 @@
     \mlsysnotemeta{1.5 min}{Core}%
     The need comes from what Part 1 left unfinished. Think back to its three tiers of compression and to the budget each device must meet in memory, latency, and energy. Which tier did we leave alone, and what does each of our two cases still break?
 
-    \notecue{Check}{We left numerical precision alone. On the left, GPT-2 XL on a phone must read all of its weights to produce each token. At 16 bits per weight that is 3 GB, and the phone's memory bus needs 59 ms to deliver it. On the right, pruning brought the blur model from 125 to 87 ms per frame, still far from the 33 ms a camera allows. Part 1 removed weights and operations, but every value that survived kept its full width. The blur model therefore still runs in 32-bit floating point, and the phone's fast accelerator accepts only integers.}
+    \notecue{Check}{We left numerical precision alone. On the left, GPT-2 XL on a phone must read all of its weights to produce each token. At 16 bits per weight that is 3 GB. Dividing by the phone's memory bandwidth of 51.2 GB per second gives about 59 ms. On the right, pruning brought the blur model from 125 to 87 ms per frame, still far from the 33 ms a camera allows. Part 1 removed weights and operations, but every value that survived kept its full width. The blur model therefore still runs in 32-bit floating point, and the phone's fast accelerator accepts only integers.}
 
     \notecue{Watch for}{The blur frame times are an illustrative scenario from the chapter. Section 5 shows times measured on a phone.}
   }
@@ -159,7 +159,7 @@
     \mlsysnotemeta{2 min}{Core}%
     Each bar on this chart is one stored number, drawn to scale. A floating-point number divides its bits between two jobs. The exponent, in blue, sets the range, meaning how large or small a value can be. The mantissa, in green, sets the precision, meaning how finely values are spaced within that range. We met this trade in Lecture 8b, where BF16 kept the exponent of FP32 and FP16 kept more mantissa.
 
-    At eight bits, both FP8 formats still make the trade. E4M3 favors precision and suits weights and activations. E5M2 favors range and suits gradients.
+    At eight bits, both FP8 formats still make the trade. E4M3, with four exponent bits and three mantissa bits, favors precision and suits weights and activations. E5M2, with five exponent bits and two mantissa bits, favors range and suits gradients.
 
     The integers at the bottom have no exponent. INT8 offers 256 evenly spaced levels and INT4 offers 16, and nothing in the number says how large those levels are. A weight of 0.003 and an activation of 40 cannot both be written as integers until something else supplies the size. That something is a scale, a real number stored beside the integers and shared by many of them.
   }
@@ -206,7 +206,7 @@ typedef struct \{
     \mlsysnotemeta{2.5 min}{Optional}%
     A shared scale has to be stored somewhere, so a 4-bit model should take a little more than four bits per weight. We can check this on files people download. These hold Llama 2 7B, a language model with 6.74 billion weights, in the format used by llama.cpp, an open-source inference engine. The file named Q4\_0 is 3.83 GB. How many bits does it spend on each weight?
 
-    \notecue{Check}{Multiply 3.83 GB by 8 and divide by 6.74 billion, and the answer is 4.54 bits. An estimate of exactly 4 counts the integers and forgets their scales. The code on the right shows where the extra goes. Every block of 32 weights holds 16 bytes of 4-bit integers and one 2-byte scale, which is 18 bytes, or 4.5 bits per weight. The small remainder is other tensors and metadata.}
+    \notecue{Check}{At 8 bits per byte, the 3.83 GB file, before rounding, spread over 6.74 billion weights gives 4.54 bits per weight. An estimate of exactly 4 counts the integers and forgets their scales. The code on the right shows where the extra goes. Every block of 32 weights holds 16 bytes of 4-bit integers and one 2-byte scale, which is 18 bytes, or 4.5 bits per weight. The small remainder is other tensors and metadata.}
 
     \notecue{Watch for}{When memory is tight, plan from the size of the quantized file, not from the parameter count times the advertised bits.}
   }
@@ -221,7 +221,7 @@ typedef struct \{
     \mlsysnotemeta{1.5 min}{Optional}%
     FP8 and INT8 both have eight bits, so it is fair to ask what the exponent changes. Each tick here is one positive value that the format can store. The axis is logarithmic, so equal distances are equal ratios.
 
-    The FP8 ticks spread across the whole axis. Nearly half of them lie below 1, so small values are stored finely and large values coarsely. The INT8 levels are evenly spaced instead. If we stretch them to reach the same maximum of 448, the spacing becomes 3.53, and everything in the pink region rounds to zero. An integer grid that must reach one large value loses all the small ones. We will meet this problem again in Section 3.
+    The FP8 ticks spread across the whole axis. Nearly half of them lie below 1, so small values are stored finely and large values coarsely. The INT8 levels are evenly spaced instead. To reach the same maximum of 448, we divide it by the 127 positive levels. The spacing becomes 3.53, and everything in the pink region is closer to zero than to the first positive level, so it rounds to zero. An integer grid that must reach one large value loses all the small ones. We will meet this problem again in Section 3.
 
     \notecue{Watch for}{This does not make FP8 the better choice everywhere. INT8 needs smaller multipliers and runs on most phone and microcontroller accelerators, while FP8 needs hardware built for it.}
   }
@@ -266,7 +266,7 @@ typedef struct \{
 
 \mlsysnote{%
   \mlsysnotemeta{1 min}{Core}%
-  Two numbers define the mapping. The scale, $s$, is the distance between neighboring integer codes, measured in real units. We choose a range from $\alpha$ to $\beta$ and divide it into equal steps, and with $b$ bits there are $2^b - 1$ steps. The zero-point, $z$, is the integer code that stands for real zero.
+  Two numbers define the mapping. The scale, $s$, is the distance between neighboring integer codes, measured in real units. We choose a range from $\alpha$ to $\beta$ and divide it into equal steps, and with $b$ bits there are $2^b - 1$ steps. The zero-point, $z$, is the integer code that stands for real zero. If the first code is zero and the range includes zero, we reach real zero by counting $-\alpha/s$ steps from the bottom of the range and rounding to the nearest code.
 
   To quantize a value, divide it by $s$, add $z$, and round. If the result falls beyond the last code at either end, clamp it to that code. The equation at the top goes the other way, from the code back to an approximate real value.
 
@@ -324,7 +324,7 @@ typedef struct \{
 
     \notecue{Check}{The range is 4 wide and has 255 steps, so $s$ is about 0.0157. Real zero sits 63.75 steps above the bottom, and we round this to 64. The four values then become 0, 128, 64, and 255.
 
-    It is natural to ask why we round the zero-point when 63.75 is more accurate. A code must be an integer, and if zero fell between two codes it could not be stored exactly. Zero is the value we most need to be exact, because convolutions pad the borders of images with zeros and ReLU outputs many of them. A small error there would be repeated all over the network. The price is that $-1$ comes back as $-1.004$, which we can accept.}
+    It is natural to ask why we round the zero-point when 63.75 is more accurate. A code must be an integer, and if zero fell between two codes it could not be stored exactly. Zero is the value we most need to be exact, because convolutions pad the borders of images with zeros and ReLU outputs many of them. A small error there would be repeated all over the network. The price is that $-1$ comes back as $-1.004$, which we can accept. Code 0 now lies 64 steps below zero, so it represents $-64$ times $4/255$.}
   }
 \end{frame}
 
@@ -394,7 +394,7 @@ tensor([[-1.0039,  1.0039],
   \mlsyscredit{Model Compression, \S10.4.3 and listing 2; errors derived. Left: the 3-bit toy grid.}
   \note{%
     \mlsysnotemeta{1.5 min}{Core}%
-    Values come back slightly wrong, so the next question is how wrong they can be. The plot on the left uses the 3-bit grid again and shows the error for every input. Inside the range the error rises and falls like a sawtooth. A value is never farther than half a step from the nearest code, so the error never exceeds $s/2$. Outside the range the error is the distance to the end of the range, and it grows without limit.
+    Values come back slightly wrong, so the next question is how wrong they can be. The plot on the left uses the 3-bit grid again and shows the error for every input. Inside the range the error rises and falls like a sawtooth. A value is never farther than half a step from the nearest code, so the error never exceeds $s/2$. Outside the range the value is clamped to the nearer end. This is clipping, and the error is the distance to that end, which grows without limit.
 
     The table on the right shows the same bound at eight bits, on four weights from the chapter. Every error is below half a step.
 
@@ -410,7 +410,7 @@ tensor([[-1.0039,  1.0039],
   \mlsyscredit{Model Compression, \S10.4.3 and figure 20.}
   \note{%
     \mlsysnotemeta{2 min}{Optional}%
-    The weights on the last slide used a grid centered on zero, with a zero-point of 0. That is called symmetric quantization, and it suits data that spreads evenly to both sides. Many activations do not. After ReLU6, for instance, every value lies between 0 and 6. A symmetric grid reserves half its codes for negative values that never occur. An asymmetric grid shifts the zero-point so that all the codes cover the values we have, and the step is half as large.
+    The weights on the last slide used a grid centered on zero, with a zero-point of 0. That is called symmetric quantization, and it suits data that spreads evenly to both sides. Many activations do not. After ReLU6, a ReLU that caps its output at 6, every value lies between 0 and 6. A symmetric grid reserves half its codes for negative values that never occur. An asymmetric grid shifts the zero-point so that all the codes cover the values we have, and the step is half as large.
 
     The difference can matter a great deal. On the original MobileNet, Krishnamoorthi measured 59.1 percent with symmetric weights and 70.3 percent with asymmetric ones, against 70.9 in float. Both runs gave each output channel its own scale, a choice we take up in Section 3.
 
@@ -447,7 +447,7 @@ tensor([[-1.0039,  1.0039],
     \mlsysnotemeta{3 min}{Core}%
     So far we have quantized single values, but a layer multiplies and adds many of them. This example follows one output of a small layer. Three weights and three inputs become 8-bit codes, and we multiply them in pairs.
 
-    The products are already in the thousands, while an 8-bit integer stops at 127. The layer therefore adds them in a 32-bit integer, which has room for about 133,000 products of the largest size. Here the sum is 4,170.
+    The products are already in the thousands, while an 8-bit integer stops at 127. The layer therefore adds them in a 32-bit integer. With both codes restricted to $-127$ through 127, the largest product is $127 \times 127$. About 133,000 such products fit before their sum exceeds $2^{31}-1$. Here the sum is 4,170.
 
     That sum is in integer units. Multiplying by the two input scales turns it back into a real number, 0.388, close to the exact 0.375. The next layer expects an 8-bit code, so we also divide by the output's own scale. The three scales are known in advance and combine into one multiplier, $M$, which gives the output code 49.
 
@@ -476,7 +476,7 @@ tensor([[-1.0039,  1.0039],
   \mlsyscredit{Wu et al.\ 2020 (arXiv 2004.09602); Model Compression, \S10.4.3 and figure 19. RMSE derived from profile.}
   \note{%
     \mlsysnotemeta{1.5 min}{Core}%
-    Choosing a range from sample data is called calibration. We run a few unlabeled inputs through the model and look at the values that appear. This histogram shows 32.9 million activations from one layer of ResNet-50. The counts are on a log scale, so the tail on the right is far thinner than it looks. If the range covers the largest value, 2.09, many codes are spent on a region that is almost empty. What happens to the total error as we lower the limit?
+    Choosing a range from sample data is called calibration. We run a few unlabeled inputs through the model and look at the values that appear. This histogram shows 32.9 million activations from one layer of ResNet-50. The counts are on a log scale, so the tail on the right is far thinner than it looks. If the range covers the largest value, 2.09, many codes are spent on a region that is almost empty. We measure total error by squaring each activation error, averaging the squares, and taking the square root. What happens to the total error as we lower the limit?
 
     \notecue{Check}{It falls at first and then climbs steeply. Lowering the limit makes every step smaller, which helps the millions of values on the left and hurts only the few that are clipped. At 1.39, a limit chosen by matching the distributions before and after quantization, the error is 34 percent lower. If clipping a little helps, clipping more may seem better still. At 0.50, however, the limit cuts into the bulk of the data, and the error grows to 24.6 times the best.}
   }
@@ -512,7 +512,7 @@ tensor([[-1.0039,  1.0039],
     \mlsysnotemeta{2 min}{Optional}%
     The curve on the left shows the two errors separately. As the limit moves left, rounding error shrinks steadily and clipping error grows, slowly at first and then very fast. The total is lowest where they balance.
 
-    It would be convenient if one rule always found that point. The table compares three rules. Max keeps every value, entropy picks the range that best preserves the distribution, and the percentile rule clips the top 0.01 percent. Wu and colleagues at NVIDIA tested them on several networks, and each rule handles at least one of them badly. Max destroys Inception v4. Entropy does well there but ruins BERT, a language model, which is scored here by F1, a combination of precision and recall. The rule must therefore be tested on each model, using the accuracy of the task itself.
+    It would be convenient if one rule always found that point. The table compares three rules. Max keeps every value, entropy picks the range that best preserves the distribution, and the percentile rule clips the top 0.01 percent. Wu and colleagues at NVIDIA tested them on several networks, and each rule handles at least one of them badly. Max destroys Inception v4. Entropy does well there but ruins BERT, a language model, which answers questions in this test. Its F1 score combines precision and recall for each answer. Precision is the fraction of tokens in the predicted answer that match the reference answer. Recall is the fraction of tokens in the reference answer that the prediction includes. The rule must therefore be tested on each model, using the accuracy of the task itself.
 
     \notecue{Watch for}{This study used a different ResNet-50 checkpoint, so compare numbers only within the table.}
   }
@@ -579,9 +579,9 @@ tensor([[-1.0039,  1.0039],
     \mlsysnotemeta{1.5 min}{Optional}%
     Large language models have a similar problem in a different place. Here it is the activations that spread too widely, not the weights. Tim Dettmers and colleagues quantized a family of models of increasing size in 2022. The vertical axis is perplexity, which measures how uncertain a model is about the next word, so lower is better.
 
-    The green line is 32-bit float, and it improves steadily as models grow. The red line is INT8 with one scale per tensor, set by the largest value. It stays close to the green line through 6.7 billion parameters and then turns upward at 13 billion. At that size a few activation dimensions become extremely large, and they stretch the scale for everything else.
+    The gray line is 32-bit float, and it improves steadily as models grow. The red line is INT8 with one scale per tensor, set by the largest value. It stays close to the gray line through 6.7 billion parameters and then turns upward at 13 billion. At that size a few entries in a token's vector of activations can become extremely large. These outliers stretch the scale for everything else.
 
-    Their method, LLM.int8(), keeps those few dimensions in 16 bits and the rest in INT8. Its results lie on the green line.
+    Their method, LLM.int8(), keeps those few dimensions in 16 bits and the rest in INT8. Its results, the green dashes, lie on the gray line.
 
     \notecue{Watch for}{The smallest model also does badly in INT8. The point of this chart is the failure that returns at 13 billion.}
   }
@@ -737,7 +737,7 @@ tensor([[-1.0039,  1.0039],
 
     \notecue{Check}{Keep the weights that meet the largest activations. They bring perplexity back to 11.39, while keeping the largest weights helps very little. Size seems a sensible guide, since pruning often keeps the largest weights. Rounding is different. The error that reaches the output is the rounding error times the activation, so a small weight can do great harm if its input is large.
 
-    Activation-aware weight quantization, or AWQ, builds on this result. Mixing 16-bit weights into the matrix would slow the kernel, so AWQ instead scales the sensitive weights up before rounding and scales their inputs down by the same factor, so the product is unchanged and the rounding error is smaller.}
+    Activation-aware weight quantization, or AWQ, builds on this result. Mixing 16-bit weights into the matrix would slow the kernel, so AWQ instead scales the sensitive weights up before rounding and scales their inputs down by the same factor. The product is unchanged before rounding, and the smaller input reduces the effect of the rounding error on the product.}
   }
 \end{frame}
 
@@ -773,7 +773,7 @@ tensor([[-1.0039,  1.0039],
     \mlsyscredit{Model Compression, Napkin Math 10.2 and 10.4 (H100: NVIDIA 2022); roofline schematic, positions illustrative.}
   \note{%
     \mlsysnotemeta{3.5 min}{Core}%
-    The answer depends on what the device is waiting for. This is the roofline from Lecture 2. On the slope, a workload waits for memory. On the flat roof, it waits for arithmetic. GPT-2 XL decoding on the phone waits for memory, because every token reads all the weights. A large-batch layer on an H100, NVIDIA's data center GPU, waits for arithmetic. Predict what fewer bits do for each.
+    The answer depends on what the device is waiting for. This is the roofline from Lecture 2. On the slope, a workload waits for memory. On the flat roof, it waits for arithmetic. GPT-2 XL decoding on the phone waits for memory, because every token reads all the weights. A large-batch layer on an H100, NVIDIA's data center GPU, reuses weights across inputs and waits for arithmetic. Predict what fewer bits do for each.
 
     \notecue{Check}{Decoding runs 3.1 times faster because there are fewer bytes to read. One might expect 4 times from weights that are 4 times smaller. However, each token also reads the KV cache, the stored keys and values of earlier tokens, and that remains in 16 bits. The H100 layer gains about 2 times for a different reason. The chip has integer units with twice the peak rate, so the roof itself rises. Fewer bytes would not have helped a layer that was not waiting for them.}
 
@@ -865,7 +865,7 @@ tensor([[-1.0039,  1.0039],
 
     \notecue{Check}{Not yet. The accuracy row invites approval, since it falls only 0.3 points and stays above its limit. The next row fails. Confidence-calibration error rises to 3.4 percent, over a limit of 3.0, which means that the model's stated confidence is less trustworthy than before.
 
-    The last column weakens the rest. Only the INT8 throughput was measured, and it is compared with a modeled FP32 rate from different software. The energy figure assumes the same power for both. Nobody has measured the slowest requests or sustained power. The next step is to repair the confidence and then measure both versions on the same system.}
+    The last column weakens the rest. Only the INT8 throughput was measured, and it is compared with a modeled FP32 rate from different software. The energy figure assumes the same power for both. The chapter estimates energy at equal power and matched utilization. The rates in this table do not establish the energy saving. Nobody has measured the slowest requests or sustained power. The next step is to repair the confidence and then measure both versions on the same system.}
 
     \notecue{Watch for}{Two meanings of calibration appear today. Earlier it meant choosing ranges. Here it means whether confidence matches accuracy.}
   }

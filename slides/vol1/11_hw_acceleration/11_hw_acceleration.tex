@@ -192,7 +192,7 @@
     \mlsysnotemeta{2 min}{Core}%
     GPUs, TPUs, and phone accelerators look different, but most combine similar kinds of parts. This picture shows a server design. We met this picture in Lecture 0, and we can now say why each part is there.
 
-    The orange squares are the compute units, and there are thousands of them. An H100 has 16,896 general-purpose cores and 528 Tensor Cores, which multiply small matrices. Next to them is on-chip memory, called SRAM, which is fast but small. Below is HBM, a much larger memory that sits in the same package and holds the model's weights. On the left is the host computer, reached over a slower link.
+    The orange squares are the compute units, and there are thousands of them. An H100 has 16,896 general-purpose cores and 528 Tensor Cores, which multiply small matrices. Next to them is SRAM, the small, fast memory on the chip. Below is HBM, the larger high-bandwidth memory that sits in the same package and holds the model's weights. On the left is the host computer, reached over a slower link.
 
     Follow a weight through the picture. It starts in HBM, moves into SRAM, and then reaches a compute unit. The trip is the same length whether the weight is used once or a hundred times when it arrives. That is why these chips are designed around reuse.
 
@@ -235,7 +235,7 @@
     \mlsysnotemeta{2.5 min}{Core}%
     If a fetched value is that expensive, the chip should do as much as possible with it. How much it can do depends on the kind of operation, so accelerators have three kinds of units.
 
-    The vector unit handles elementwise work such as ReLU, where each value is used once and there is little to reuse. The matrix unit handles convolutions and projections, where each value takes part in many products. Most of the arithmetic in our models is of this kind. The special-function unit handles exponentials and square roots, which would otherwise take many ordinary instructions. ResNet-50 needs it only for its final softmax, while GPT-2 XL needs it at every step.
+    The vector unit handles elementwise work such as ReLU, where each value is used once and there is little to reuse. The matrix unit handles convolutions and projections, where each value takes part in many products. Most of the arithmetic in our models is of this kind. The special-function unit handles exponentials and square roots, which would otherwise take many ordinary instructions. ResNet-50 needs it only for its final softmax, while GPT-2 XL needs it at every step because each attention head computes a softmax.
 
     The chart shows what a matrix unit is worth. NVIDIA's P100 did its 16-bit arithmetic in vector units. A year later, the V100 added matrix units called Tensor Cores, and peak speed rose about 6 times.
 
@@ -264,7 +264,7 @@
     \mlsysnotemeta{2.5 min}{Core}%
     Google's answer is a design called a systolic array, introduced by H. T. Kung and Charles Leiserson in the late 1970s. The name compares it to a heartbeat, because data moves through the grid one step on every clock tick.
 
-    Look at the first row. Each cell already holds one weight. The input $x_1$ enters from the left, is multiplied by the first weight, and then passes to the next cell, which multiplies it by the second. It is fetched once and used by every cell in the row. Meanwhile, each cell adds its product to a running sum coming from above and passes the sum down. Finished outputs leave at the bottom.
+    Look at the first row. Each cell already holds one weight. The input $x_1$ enters from the left, is multiplied by the first weight, and then passes to the next cell, which multiplies it by the second. It is fetched once and used by every cell in the row. Meanwhile, each cell adds its product to a running sum coming from above and passes the sum down. Each column adds the products for one output, which leaves at the bottom.
 
     Nothing returns to memory along the way. Each value travels only as far as the neighboring cell. This drawing has 4 cells on a side. A TPU v4 array has 128, so each input is used 128 times for one fetch.
 
@@ -297,7 +297,7 @@
   \mlsyscredit{Hardware Acceleration, Napkin Math 11.1 (a deliberately naive baseline).}
   \note{%
     \mlsysnotemeta{3 min}{Optional}%
-    We can now estimate what this reuse is worth. Suppose a DRAM access costs 640 picojoules and one multiply-accumulate, or MAC, costs about 1, between the INT8 and FP32 costs in Lecture 10b. The naive design keeps nothing on the chip. For every MAC it loads two inputs and the running sum, and then writes the sum back. The systolic array is 128 cells wide, so it loads two values and uses them for 128 MACs. Work out the energy per MAC for each design.
+    We can now estimate what this reuse is worth. Suppose a DRAM access costs 640 picojoules and one multiply-accumulate, or MAC, costs about 1, between the INT8 and FP32 costs in Lecture 10b. The naive design keeps nothing on the chip. For every MAC it loads two inputs and the running sum, and then writes the sum back. The systolic array is 128 cells wide. In this design each cell keeps its running sum. One input passes along a row and the other down a column, so each serves 128 MACs. Work out the energy per MAC for each design.
 
     \notecue{Check}{The naive design makes 4 accesses per MAC, which comes to 2,561 picojoules. The systolic array spreads 2 accesses over 128 MACs, which adds 10 picojoules to the 1 for arithmetic. The multiplier is the same in both, so the whole 233-fold difference comes from moving less data.}
 
@@ -344,7 +344,7 @@
 
     Both series use 2014 as their baseline, and each step up the vertical axis is a factor of ten. The red dots are models, whose parameter counts grew about 3,900 times. The blue dots are accelerators, whose memory bandwidth grew 33 times. Divide one by the other and the gap is about 118.
 
-    GPT-2 XL shows why this matters. It writes one token at a time, and for each token it must read all 3 GB of its weights again.
+    GPT-2 XL shows why this matters. It writes one token at a time. For each token it must read all 3 GB of its weights again, since each of its 1.5 billion weights takes two bytes in FP16.
 
     \notecue{Watch for}{DeepSeek-V3, the open marker, is left out of the trend. It uses only some of its parameters for each token, so its total size overstates its traffic.}
   }
@@ -371,7 +371,7 @@
   \mlsyscredit{H100 values: Hardware Acceleration, Lighthouse 11.1 (45 nm energies), Napkin Math 11.2, \S11.5.4. Measured curve: data labels from Chips and Cheese, 2023.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    No memory is both large and fast, so a chip uses several. We can walk outward from the arithmetic. Registers sit inside the compute units and answer in a few cycles. Each processor block, or SM, has 228 KB of shared memory, which answers in about 17 ns. The whole chip shares 50 MB of L2 cache, at about 150 ns. HBM holds 80 GB and takes about 273 ns, which is 546 clock cycles. Every step gives more room and a longer wait.
+    No memory is both large and fast, so a chip uses several. We can walk outward from the arithmetic. Registers sit inside the compute units and answer in a few cycles. Each streaming multiprocessor (SM), a processor block on the chip, has 228 KB of shared memory, which answers in about 17 ns. The whole chip shares 50 MB of L2 cache, at about 150 ns. HBM holds 80 GB and takes about 273 ns, or 546 clock cycles at 2 GHz. Every step gives more room and a longer wait.
 
     The chart on the right checks this on a real card. The website Chips and Cheese timed reads in which each address depends on the previous one, so no two can overlap. As the data grows, it stops fitting in one memory and spills into the next, and the latency jumps. From the first level to HBM, it rises 17 times.
 
@@ -548,9 +548,9 @@
   \mlsyscredit{Hardware Acceleration, Napkin Math 11.4, 11.5, 11.7, 11.8, 11.10.}
   \note{%
     \mlsysnotemeta{3.5 min}{Core}%
-    We can now use the ridge on real layers. The table lists five of them, with the operations each performs and the bytes it moves. For each one, divide operations by bytes and compare the result with 295. For the layers that fall below, multiply their intensity by 3.35 TB/s to find the fastest they could run.
+    We can now use the ridge on real layers. The table lists five of them, with the operations each performs and the bytes it moves. For each one, divide operations by bytes and compare the result with 295. For the layers that fall below, multiply their intensity by 3.35 TB/s to find the fastest they could run. Below the ridge, the fraction of peak is the intensity divided by 295.
 
-    \notecue{Check}{Only the first two are compute bound. The convolution applies one small filter at every position in the image, so its weights are used many times. The QKV projection reuses its weights across 8 prompts of 1,024 tokens each. The other three are below the ridge. The fully connected layer reuses its weights only across the 32 images in the batch, and can reach about 10 percent of peak. LayerNorm does little work on each value, and can reach 0.7 percent. Decoding uses each weight once per token, and can reach 0.3 percent. Decoding is almost all matrix multiplication, so the type of operation does not settle the question. Reuse does.}
+    \notecue{Check}{Only the first two are compute bound. The convolution applies one small filter at every position in the image, so its weights are used many times. The QKV projection forms queries, keys, and values, reusing its weights across 8 prompts of 1,024 tokens each. The other three are below the ridge. The fully connected layer reuses its weights only across the 32 images in the batch, and can reach about 10 percent of peak. LayerNorm does little work on each value, and can reach 0.7 percent. Decoding uses each weight once per token, and can reach 0.3 percent. Decoding is almost all matrix multiplication, so the type of operation does not settle the question. Reuse does.}
 
     \notecue{Watch for}{These are upper limits computed from counted bytes, not measured speeds.}
   }
@@ -678,7 +678,7 @@
     \mlsysnotemeta{3 min}{Core}%
     INT8 doubles the peak and leaves the bandwidth alone, so the ridge moves from 295 to 591. A layer that was above the old ridge can end up below the new one. The top group of bars is the stage-3 convolution from our table. In FP16 it stood at 563, and arithmetic limited it. After the model is converted to INT8, a profiler reports that memory limits it. What happened, and how would you fix it?
 
-    \notecue{Check}{The weights were converted, but the activations passed between layers stayed in FP16. This filter is small, and at batch 32 nearly all of the bytes are activations. Shrinking only the weights barely changes the traffic, so the intensity rises to 569 while the ridge rises to 591. The INT8 hardware is not slow. It is waiting for data. The fix is to keep the activations in INT8 as well, which halves all of the bytes and raises the intensity to 1,126.}
+    \notecue{Check}{The weights were converted, but the activations passed between layers stayed in FP16. This filter is small. At batch 32 the input and output activations take 12.845 MB together, while the FP16 weights take only 0.295 MB. Halving the weight bytes barely changes the traffic. With the unrounded counts, the intensity rises to 569 while the ridge rises to 591. The INT8 hardware is not slow. It is waiting for data. The fix is to keep the activations in INT8 as well, which halves all of the bytes and raises the intensity to 1,126.}
 
     \notecue{Watch for}{Not every layer in a compute-bound model is compute bound. The two stage-2 layers are below the ridge in both formats.}
   }
@@ -714,7 +714,7 @@
     \mlsysnotemeta{2.5 min}{Core}%
     Amdahl's law, from Lecture 1, answers the first question. Let $p$ be the share of the time that the accelerator speeds up, and $G$ how much it speeds it up. Suppose the H100 multiplies matrices 247 times faster than a CPU, and that this covers 95 percent of ResNet-50's time. The job becomes only 18.6 times faster. The other 5 percent, such as loading and preparing images, takes as long as before, and it caps the speedup at 20 however fast the chip is.
 
-    GPT-2 decoding has more work outside the matrix path, so its cap is 5. It also has a second problem. We know that memory limits it, so faster arithmetic is not the gain it receives. Its gain is the ratio of the two memory bandwidths, which is 16.8, and its speedup falls to 4.0.
+    GPT-2 decoding has more work outside the matrix path, so its cap is 5. It also has a second problem. We know that memory limits it, so faster arithmetic is not the gain it receives. Its gain is 16.8, the ratio of HBM's 3.35 TB/s to host memory's 200 GB/s, and its speedup falls to 4.0.
 
     On the chart, moving right means buying a faster chip. Past a certain point the bands turn flat, and only moving up, to a larger accelerated share, helps.
 
@@ -825,7 +825,7 @@
     \mlsysnotemeta{2.5 min}{Core}%
     We can now answer both opening questions. The first TPU won with option C. A read from DRAM costs as much energy as 173 multiplies, so the chip was designed to avoid such reads. It kept activations in a 24 MB buffer beside the arithmetic, and its array could use each value up to 256 times before letting it go. A slow clock was no handicap, because up to 65,536 multipliers could work on every tick.
 
-    The second question was why INT8 helped ResNet-50 so much more at large batch. With many images, the large convolutions sit near the arithmetic ceiling, and INT8 raises that ceiling. With one image, the arithmetic takes about 4 microseconds out of a pass of 0.3 milliseconds. Most of the rest is the fixed cost of launching kernels. That cost does not depend on the number format, so INT8 can do little about it.
+    The second question was why INT8 helped ResNet-50 so much more at large batch. With many images, the large convolutions sit near the arithmetic ceiling, and INT8 raises that ceiling. With one image, the arithmetic takes about 4 microseconds out of a pass of 0.3 milliseconds. Most of the rest is the minimum time each kernel takes on the GPU. That cost does not depend on the number format, so INT8 can do little about it.
 
     Both answers have the same form. A chip delivers its speed only when its arithmetic is what the work is waiting for.
   }
