@@ -2148,9 +2148,69 @@ For a nonzero constraint normal and inactive actuator bounds, the single barrier
 $$\CertifiedControlAction = \NominalControlCommand - \BarrierProjectionMultiplier^* \BarrierConstraintNormal, \qquad \BarrierProjectionMultiplier^* = \max\left(0, \frac{\BarrierConstraintNormal^\top \NominalControlCommand - \BarrierConstraintBound}{\|\BarrierConstraintNormal\|^2}\right)$$ {#eq-enforce-cbf-projection}
 where the optimal dual multiplier\index{Quadratic programming!closed-form half-space projection} $\BarrierProjectionMultiplier^* \ge 0$ is zero whenever the nominal proposal is safe ($\BarrierConstraintNormal^\top \NominalControlCommand \le \BarrierConstraintBound$), leaving $\CertifiedControlAction = \NominalControlCommand$. It is strictly positive when the proposal breaches the boundary ($\BarrierConstraintNormal^\top \NominalControlCommand > \BarrierConstraintBound$). In that case it scales the minimal intervention vector $\FiniteChange \ControlInput = -\BarrierProjectionMultiplier^* \BarrierConstraintNormal$, which projects $\NominalControlCommand$ orthogonally onto the safe half-space boundary $\BarrierConstraintNormal^\top \ControlInput = \BarrierConstraintBound$.
 
+Any correction that carries a violating proposal into the half-space first reaches the boundary, so stopping there gives the shortest change along that direction. The component of the correction parallel to the boundary contributes nothing to closing the breach and only increases the objective in @eq-enforce-cbf-qp. The smallest correction therefore points opposite the constraint normal. Substituting $\NominalControlCommand - \BarrierProjectionMultiplier^* \BarrierConstraintNormal$ into the boundary equality gives $\BarrierConstraintNormal^\top \NominalControlCommand - \BarrierProjectionMultiplier^* \|\BarrierConstraintNormal\|^2 = \BarrierConstraintBound$. Dividing the breach by the squared length of the normal gives the multiplier in @eq-enforce-cbf-projection.
+
 On a two-axis manipulator\index{CBF-QP safety filter!two-axis torque projection} with illustrative values, suppose the tracker following setpoints from an unconstrained neural policy computes nominal joint torques $\NominalControlCommand = [$ `{python} CBFQPProjection.u_nom_1_str`, `{python} CBFQPProjection.u_nom_2_str` $]^\top\text{ N}\cdot\text{m}$ against a validated safety half-space $\BarrierConstraintNormal^\top \ControlInput \le \BarrierConstraintBound$. With half-space parameters $\BarrierConstraintNormal = [$ `{python} CBFQPProjection.a_1_str`, `{python} CBFQPProjection.a_2_str` $]^\top$ and $\BarrierConstraintBound =$ `{python} CBFQPProjection.b_str` $\text{N}\cdot\text{m}$ and per-joint actuator limits of ±`{python} CBFQPProjection.u_lim_str` $\text{N}\cdot\text{m}$, the candidate gives $\BarrierConstraintNormal^\top \NominalControlCommand =$ `{python} CBFQPProjection.a_dot_u_nom_str` $\text{N}\cdot\text{m}$ and breaches the boundary by `{python} CBFQPProjection.breach_str` $\text{N}\cdot\text{m}$. Applying @eq-enforce-cbf-projection yields $\BarrierProjectionMultiplier^* =$ `{python} CBFQPProjection.lambda_star_str` $\text{N}\cdot\text{m}$ and projects the command to $\CertifiedControlAction = [$ `{python} CBFQPProjection.u_proj_1_str`, `{python} CBFQPProjection.u_proj_2_str` $]^\top\text{ N}\cdot\text{m}$, meeting the half-space with equality while keeping both joints within their limits at an intervention norm of `{python} CBFQPProjection.correction_norm_str` $\text{N}\cdot\text{m}$.
 
 By contrast, an independent per-axis clamp that ignores the coupling and cuts only the joint with the larger normal component might hold Joint 1 to a fixed limit of `{python} CBFQPProjection.u_clip_1_str` $\text{N}\cdot\text{m}$ while passing Joint 2 at `{python} CBFQPProjection.u_clip_2_str` $\text{N}\cdot\text{m}$. That clamp gives $\BarrierConstraintNormal^\top \ClampedControlCommand =$ `{python} CBFQPProjection.a_dot_u_clip_str` $\text{N}\cdot\text{m}$, still `{python} CBFQPProjection.clip_penetration_str` $\text{N}\cdot\text{m}$ outside the constraint, while skewing the torque vector from `{python} CBFQPProjection.theta_nom_deg_str`$^\circ$ to `{python} CBFQPProjection.theta_clip_deg_str`$^\circ$. The per-axis clamp both violates the coupled constraint and distorts the command. Orthogonal projection satisfies the constraint with the smallest possible torque change, though it too rotates the torque vector, so the resulting end-effector path still requires checking against the coupled plant model.
+
+```{python}
+#| echo: false
+#| label: calc-enforcement-active-torque-bound
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ TWO-JOINT PROJECTION WITH AN ACTIVE LOWER BOUND
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-enforcement-qp-projection, following the per-axis clamp.
+# │ Goal:    Find the least change when the barrier projection misses a limit.
+# │ Show:    The lower bound, the clipped sum, the corrected torque and both
+# │          shortfalls from the nominal torques.
+# │ How:     Use Scenarios.TwoJointTorqueProjection and solve the barrier
+# │          equality at the raised lower bound.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import Scenarios
+from mlsysim.core.units import meter, newton
+from mlsysim.fmt import check, fmt_torque
+
+class ActiveTorqueBound:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    pair = Scenarios.TwoJointTorqueProjection
+    a, b = pair.normal
+    threshold = pair.bound * (newton * meter)
+    limit = pair.actuator_limit * (newton * meter)
+    nominal_first = pair.proposal[0] * (newton * meter)
+    nominal_second = pair.proposal[1] * (newton * meter)
+    lower = 2.5 * (newton * meter)  # scenario assumption: raised lower bound on the second joint
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    projection = pair.projection["u_projected"]
+    projected_first = projection[0] * (newton * meter)
+    projected_second = projection[1] * (newton * meter)
+    clipped_value = a * projected_first + b * lower
+    remaining = threshold - b * lower
+    first = remaining / a
+    first_gap = nominal_first - first
+    second_gap = nominal_second - lower
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check((a, b) == (2, 1) and threshold == 5 * newton * meter, "The barrier must match the example.")
+    check(-limit <= first < projected_first < nominal_first <= limit, "The first torque must decrease within its limits.")
+    check(-limit <= projected_second < lower < nominal_second <= limit, "Only the second projected torque misses its bound.")
+    check(clipped_value == 5.5 * newton * meter and clipped_value > threshold, "Clipping must breach the barrier.")
+    check(remaining == 2.5 * newton * meter and first == 1.25 * newton * meter, "The intersection changed.")
+    check(a * first + b * lower == threshold, "The corrected command must meet the barrier with equality.")
+    check(first_gap == 2.25 * newton * meter and second_gap == 0.5 * newton * meter, "The torque shortfalls changed.")
+    check(b * first_gap > a * second_gap, "Raising the second torque must increase the squared change.")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    lower_nm_str = fmt_torque(lower, unit=newton * meter, precision=1)
+    clipped_value_nm_str = fmt_torque(clipped_value, unit=newton * meter, precision=1)
+    remaining_nm_str = fmt_torque(remaining, unit=newton * meter, precision=1)
+    first_nm_str = fmt_torque(first, unit=newton * meter, precision=2)
+    first_gap_nm_str = fmt_torque(first_gap, unit=newton * meter, precision=2)
+    second_gap_nm_str = fmt_torque(second_gap, unit=newton * meter, precision=1)
+```
+
+Suppose the same proposal and barrier apply, but the lower torque bound on the second joint rises to `{python} ActiveTorqueBound.lower_nm_str`. Raising only the second projected torque to that bound brings the weighted sum to `{python} ActiveTorqueBound.clipped_value_nm_str`, above the barrier threshold. Fixing the second torque at its bound leaves `{python} ActiveTorqueBound.remaining_nm_str` for twice the first torque, so the closest feasible first torque is `{python} ActiveTorqueBound.first_nm_str`, within its limits. At this intersection the first torque falls short of its nominal value by `{python} ActiveTorqueBound.first_gap_nm_str`, more than twice the second joint's shortfall of `{python} ActiveTorqueBound.second_gap_nm_str`. Any increase in the second torque requires at least half as large a decrease in the first, so the squared error on the first joint grows faster than the squared error on the second can fall. The enforcer therefore selects the intersection.
 
 Rotating the joint-torque vector exposes the distinction between **torque-space and task-space minimal intervention**\index{Minimal intervention!torque vs. task space}. An orthogonal projection $\CertifiedControlAction = \NominalControlCommand + \FiniteChange \ControlInput$ minimizes joint effort deviation $\|\ControlInput - \NominalControlCommand\|^2$, which redistributes multi-axis joint torques and rotates the net Cartesian wrench. While a feasible projection can preserve the safe set $\ForwardInvariantSafeSet$ under the stated model and timing assumptions, it deflects the end-effector trajectory and may arrest task progress. If the upstream neural policy continues emitting unprojected nominal setpoints without awareness of the intervention, the robot can chatter or stall at the boundary. The downstream enforcer must therefore stream the intervention vector\index{Intervention!planner feedback} $\FiniteChange \ControlInput$ back to the application processor as a telemetry signal, notifying the high-level planner to re-plan around the newly active physical constraint.
 
