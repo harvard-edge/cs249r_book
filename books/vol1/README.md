@@ -202,7 +202,7 @@ If you spot an error, find an explanation that could be clearer, or have a sugge
     </tr>
     <tr>
       <td><b>Main README</b></td>
-      <td><a href="../../../../README.md">Repository root</a></td>
+      <td><a href="../../README.md">Repository root</a></td>
     </tr>
     <tr>
       <td><b>Full textbook</b></td>
