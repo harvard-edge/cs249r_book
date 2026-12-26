@@ -6,6 +6,10 @@ chapter has one under its subtitle, and each body section has one under its head
     ## The Training-Time Law {#sec-model-training-iron-law-a53f}
 
     <!-- # SECTION CONTRACT
+    Question:
+      How long does a training run take, and what does it cost?
+    Answer:
+      Time is the work of the run divided by the rate the machine delivers.
     Job:
       Turn the work of a run into time, energy, and cost.
     Teaches:
@@ -14,9 +18,15 @@ chapter has one under its subtitle, and each body section has one under its head
       Estimate how long a run takes and what a gain in utilization saves.
     -->
 
-The ``#`` after ``<!--`` makes the Quarto visual editor highlight the comment. A field is a
-name at the start of a line; its value is the indented lines below it, or the rest of its
-own line. ``docs/CONTRACT_BLOCKS.md`` explains what each field is for.
+The ``#`` after ``<!--`` makes the Quarto visual editor highlight the comment. The body of a
+block is YAML: a field is a name at the start of a line, and its value is the indented lines
+below it, or the rest of its own line. A prose value may be written in YAML's folded form
+(``Job: >-``), which is how ``write_block`` writes it, so that a colon or a ``#`` inside a
+sentence is never read as YAML syntax. ``docs/CONTRACT_BLOCKS.md`` explains what each field is for.
+
+The fields of each block, their order, and the form each value takes are not written here.
+They come from the outline template, ``books/config/outline-template.yml``,
+so that all four volumes are held to one definition.
 """
 
 from __future__ import annotations
@@ -24,25 +34,57 @@ from __future__ import annotations
 import re
 import textwrap
 from dataclasses import dataclass, field
-from typing import Iterator, Mapping, Sequence
+from typing import Any, Iterator, Mapping, Sequence
+
+import yaml
+
+from binder.cli.core.project_config import default_repo_root, resolve_manifest_path
 
 CHAPTER, SECTION = "CHAPTER", "SECTION"
-FIELDS: Mapping[str, tuple[str, ...]] = {
-    CHAPTER: ("Answer", "Assumes", "Argument", "Leaves out"),
-    SECTION: ("Job", "Teaches", "Reader can"),
+TEMPLATE_FILE = "books/config/outline-template.yml"
+FORMS = ("question", "sentence", "prose", "list")
+
+
+def read_template(data: Mapping[str, Any]) -> dict[str, Any]:
+    """Return the outline template in the form the reader, writer, and check use.
+
+    ``specs`` maps a block kind to its fields in order, each field to its rules.
+    """
+    specs: dict[str, dict[str, dict[str, Any]]] = {}
+    for kind, key in ((CHAPTER, "chapter"), (SECTION, "section")):
+        specs[kind] = {}
+        for entry in data[key]["fields"]:
+            if entry.get("form") not in FORMS:
+                raise ValueError(f"{TEMPLATE_FILE}: {entry.get('name')!r} needs a form in {FORMS}")
+            specs[kind][entry["name"]] = dict(entry)
+    return {
+        "specs": specs,
+        "question": dict(data["chapter"].get("question") or {}),
+        "exempt": tuple(data["section"].get("exempt") or ()),
+    }
+
+
+def load_template() -> dict[str, Any]:
+    """Read the outline template from the project."""
+    path = resolve_manifest_path(default_repo_root(), "outline_template")
+    return read_template(yaml.safe_load(path.read_text(encoding="utf-8")))
+
+
+TEMPLATE = load_template()
+SPECS: Mapping[str, Mapping[str, Mapping[str, Any]]] = TEMPLATE["specs"]
+FIELDS: Mapping[str, tuple[str, ...]] = {kind: tuple(spec) for kind, spec in SPECS.items()}
+OPTIONAL: Mapping[str, frozenset[str]] = {
+    kind: frozenset(name for name, rules in spec.items() if rules.get("required") is False)
+    for kind, spec in SPECS.items()
 }
-LISTS = ("Leaves out", "Teaches")
-FIXED_SECTIONS = (
-    "Purpose",
-    "Fallacies and Pitfalls",
-    "Summary",
-    "Historical Perspective and Further Reading",
-)
+LISTS = tuple(name for spec in SPECS.values() for name, rules in spec.items() if rules["form"] == "list")
+FIXED_SECTIONS: tuple[str, ...] = TEMPLATE["exempt"]
 WIDTH = 96
 
 _OPEN = re.compile(r"^<!-- # (CHAPTER|SECTION) CONTRACT[ \t]*$")
 _FENCE = re.compile(r"^\s*(`{3,}|~{3,})")
 _FIELD = re.compile(r"^([A-Z][A-Za-z ]*):\s*(.*)$")
+FOLDED = ">-"  # YAML folded text with no final newline
 _SUBTITLE = re.compile(r"^:{3,}\s*\{\.chapter-subtitle\}")
 _DIV_CLOSE = re.compile(r"^:{3,}\s*$")
 _HEADING = re.compile(r"^(#{1,6})\s+(.+?)\s*(\{[^{}]*\})?\s*$")
@@ -135,7 +177,7 @@ def read_blocks(lines: Sequence[str]) -> Iterator[Block]:
                 name = named[1]
                 if name in fields:
                     problems.append((number, f"{name} appears twice"))
-                fields[name] = [named[2]] if named[2] else []
+                fields[name] = [named[2]] if named[2] and named[2] != FOLDED else []
             elif not line.strip():
                 continue
             elif not name or not line.startswith("  "):
@@ -149,8 +191,57 @@ def read_blocks(lines: Sequence[str]) -> Iterator[Block]:
         if number >= len(lines):
             problems.append((start, "the block is never closed with a line that is only -->"))
             number = len(lines) - 1
+        else:
+            problems += _as_yaml(lines[start:number], fields, start)
         number += 1
         yield Block(opened[1], start, number, fields, tuple(problems))
+
+
+class _Strict(yaml.SafeLoader):
+    """A YAML loader that refuses a key given twice."""
+
+
+def _mapping(loader: yaml.SafeLoader, node: yaml.MappingNode) -> dict[Any, Any]:
+    seen: dict[Any, Any] = {}
+    for key_node, value_node in node.value:
+        key = loader.construct_object(key_node)
+        if key in seen:
+            raise yaml.constructor.ConstructorError(None, None, f"{key} appears twice", key_node.start_mark)
+        seen[key] = loader.construct_object(value_node, deep=True)
+    return seen
+
+
+_Strict.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _mapping)
+
+
+def _as_yaml(body: Sequence[str], fields: Mapping[str, list[str]], start: int) -> list[tuple[int, str]]:
+    """Report a block body that a YAML reader would reject or read differently.
+
+    ``body`` is the lines between the opening and closing lines; ``start`` is the 1-based
+    line of the opening. A sentence holding ``: `` or `` #`` is the usual cause, and the
+    folded form (``Field: >-``) is the cure.
+    """
+    try:
+        loaded = yaml.load("\n".join(body), Loader=_Strict)  # noqa: S506 - a SafeLoader subclass
+    except yaml.YAMLError as error:
+        mark = getattr(error, "problem_mark", None)
+        line = start + 1 + mark.line if mark else start
+        why = getattr(error, "problem", None) or str(error).splitlines()[0]
+        if "appears twice" in why:
+            return []  # the field reader reports this with the field's name
+        return [(line, f"is not valid YAML ({why}); write the value in the folded form, 'Field: >-'")]
+    if not isinstance(loaded, dict):
+        return [(start, "is not a set of YAML fields")] if fields else []
+    out = []
+    for name, value in loaded.items():
+        mine = fields.get(str(name), [])
+        if isinstance(value, list):
+            same = [" ".join(str(item).split()) for item in value] == [" ".join(item.split()) for item in mine]
+        else:
+            same = " ".join(str(value).split()) == " ".join(" ".join(mine).split())
+        if not same:
+            out.append((start, f"{name} reads differently as YAML; write it in the folded form, '{name}: >-'"))
+    return out
 
 
 def read_outline(text: str) -> Outline:
@@ -203,8 +294,10 @@ def write_block(kind: str, values: Mapping[str, str | Sequence[str]]) -> str:
     """Return the text of a block, with its fields in the standard order and wrapped."""
     out = [f"<!-- # {kind} CONTRACT"]
     for name in FIELDS[kind]:
+        if name not in values and name in OPTIONAL[kind]:
+            continue
         value = values[name]
-        out.append(f"{name}:")
+        out.append(f"{name}:" if not isinstance(value, str) else f"{name}: {FOLDED}")
         whole = {"break_long_words": False, "break_on_hyphens": False}  # a name stays in one piece
         if isinstance(value, str):
             out += textwrap.wrap(value, WIDTH, initial_indent="  ", subsequent_indent="  ", **whole)
@@ -235,6 +328,9 @@ def render_outline(path: str, outline: Outline) -> str:
         page.append(f"{number}. **{section.title}**")
         if section.block:
             teaches = "; ".join(section.block.items("Teaches")) or "none"
+            for name in ("Question", "Answer"):
+                if section.block.text(name):
+                    page.append(f"   - {name}: {section.block.text(name)}")
             page += [
                 f"   - Job: {section.block.text('Job')}",
                 f"   - Teaches: {teaches}",

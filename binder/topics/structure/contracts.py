@@ -36,6 +36,9 @@ from binder.cli.core.concept_maps import read_concept_map
 from binder.cli.core.contract_blocks import (
     CHAPTER,
     FIELDS,
+    OPTIONAL,
+    SPECS,
+    TEMPLATE,
     SECTION,
     WIDTH,
     Block,
@@ -63,7 +66,12 @@ def find(page: Page, *, strict: bool = False) -> Iterator[Finding]:
         if strict:
             yield _finding(1, "the chapter has no contract blocks")
         return
-    problems = [*_placement(outline), *_shape(outline, page.lines), *_concepts(outline, page)]
+    problems = [
+        *_placement(outline),
+        *_shape(outline, page.lines),
+        *_questions(outline),
+        *_concepts(outline, page),
+    ]
     for line, message in sorted(problems):
         yield _finding(line, message)
 
@@ -101,11 +109,20 @@ def _shape(outline: Outline, lines: list[str]) -> _Problems:
     for block in outline.blocks:
         yield from block.problems
         expected = FIELDS[block.kind]
-        if tuple(block.fields) != expected:
-            yield block.line, f"fields must be {', '.join(expected)}, in that order"
+        optional = OPTIONAL[block.kind]
+        present = tuple(name for name in expected if name in block.fields or name not in optional)
+        if tuple(block.fields) != present:
+            needed = ", ".join(name for name in expected if name not in optional)
+            extra = f" (optional: {', '.join(n for n in expected if n in optional)})" if optional else ""
+            yield block.line, f"fields must be {needed}, in that order{extra}"
         for name in expected:
             if name in block.fields and not block.fields[name]:
                 yield block.line, f"{name} is empty"
+            elif name in block.fields:
+                rules = SPECS[block.kind][name]
+                value = " ".join(block.fields[name])
+                for message in _form(name, value, rules):
+                    yield block.line, message
         for number in range(block.line, min(block.end - 1, len(lines))):
             line = lines[number]
             if len(line) > WIDTH + 4:
@@ -113,6 +130,44 @@ def _shape(outline: Outline, lines: list[str]) -> _Problems:
             for pattern, why in _BANNED:
                 if pattern.search(line):
                     yield number + 1, f"contains {why}"
+
+
+_END = re.compile(r"[.?!](?=\s|$)")
+
+
+def _form(name: str, value: str, rules: Mapping[str, Any]) -> Iterator[str]:
+    """Report a value that does not have the form the outline template gives its field."""
+    form = rules.get("form")
+    limit = rules.get("max_words")
+    if limit and form != "list" and len(value.split()) > limit:
+        yield f"{name} is longer than {limit} words"
+    if form in ("question", "sentence"):
+        ends = _END.findall(value)
+        mark = "?" if form == "question" else "."
+        kind = "question" if form == "question" else "sentence"
+        if not value.rstrip().endswith(mark):
+            yield f"{name} must be one {kind} that ends with {mark!r}"
+        elif len(ends) != 1:
+            yield f"{name} must be one {kind}, not {len(ends)}"
+
+
+def _questions(outline: Outline) -> _Problems:
+    """Report a subtitle that is not the chapter's question, and two sections that ask the same one."""
+    rules = TEMPLATE["question"]
+    if outline.subtitle and rules:
+        for message in _form("the subtitle", outline.subtitle, rules):
+            yield outline.title_line or 1, message
+    asked: dict[str, str] = {}
+    for section in outline.sections:
+        block = section.block
+        if block is None or section.is_fixed or "Question" not in block.fields:
+            continue
+        if not SPECS[SECTION]["Question"].get("unique_in_chapter"):
+            continue
+        key = " ".join(block.text("Question").casefold().split())
+        if key and key in asked:
+            yield block.line, f"asks the same question as {asked[key]!r}"
+        asked.setdefault(key, section.title)
 
 
 def _concepts(outline: Outline, page: Page) -> _Problems:

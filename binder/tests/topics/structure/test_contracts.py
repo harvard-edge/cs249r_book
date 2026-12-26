@@ -211,3 +211,122 @@ def test_filter_keeps_a_comment_that_only_starts_like_a_contract():
         input=source, text=True, capture_output=True, check=True,
     ).stdout
     assert "keep me" in html
+
+
+# 2026-12-26: the block format comes from the outline template, and a section may carry the
+# question it answers and its answer.
+def asked(question="How long does a run take?", answer="Time is work over rate.", *teaches):
+    return write_block(
+        "SECTION",
+        {
+            "Question": question,
+            "Answer": answer,
+            "Job": "Price a run.",
+            "Teaches": list(teaches),
+            "Reader can": "Estimate run time.",
+        },
+    )
+
+
+TEMPLATE_CASES = {
+    "question and answer are accepted": (
+        chapter(heading("The Law"), asked("How long does a run take?", "Time is work over rate.", "Iron law")),
+        [],
+    ),
+    "a question that is a statement": (
+        chapter(heading("The Law"), asked("The run takes a while.", "Time is work over rate.", "Iron law")),
+        ["Question must be one question that ends with '?'"],
+    ),
+    "two questions in one": (
+        chapter(heading("The Law"), asked("How long? And at what cost?", "Time is work over rate.", "Iron law")),
+        ["Question must be one question, not 2"],
+    ),
+    "a question that runs long": (
+        chapter(heading("The Law"), asked("How " + "very " * 16 + "long is it?", "Time is work over rate.", "Iron law")),
+        ["Question is longer than 16 words"],
+    ),
+    "an answer that asks": (
+        chapter(heading("The Law"), asked("How long does a run take?", "Who can say?", "Iron law")),
+        ["Answer must be one sentence that ends with '.'"],
+    ),
+    "two sections ask the same question": (
+        chapter(
+            heading("The Law"),
+            asked("How long does a run take?", "Time is work over rate.", "Iron law"),
+            heading("Cost", "cd34"),
+            asked("How long does a  run take?", "It costs what it uses."),
+        ),
+        ["asks the same question as 'The Law'"],
+    ),
+    "answer before question": (
+        chapter(
+            heading("The Law"),
+            "<!-- # SECTION CONTRACT\nAnswer:\n  x.\nQuestion:\n  y?\nJob:\n  z\nTeaches:\n  - Iron law\nReader can:\n  w.\n-->",
+        ),
+        ["fields must be Job, Teaches, Reader can, in that order (optional: Question, Answer)"],
+    ),
+    "a subtitle that is not a question": (
+        chapter(heading("The Law"), section("Iron law")).replace("How long?", "Training takes a while."),
+        ["the subtitle must be one question"],
+    ),
+}
+
+
+@pytest.mark.parametrize("name", TEMPLATE_CASES)
+def test_template_cases(tmp_path, name):
+    text, expected = TEMPLATE_CASES[name]
+    found = findings(tmp_path, text)
+    for part in expected:
+        assert any(part in message for message in found), (part, found)
+    if not expected:
+        assert not found, found
+
+
+def test_the_template_defines_the_blocks():
+    from binder.cli.core import contract_blocks as blocks
+
+    assert blocks.FIELDS["CHAPTER"] == ("Answer", "Assumes", "Argument", "Leaves out")
+    assert blocks.FIELDS["SECTION"] == ("Question", "Answer", "Job", "Teaches", "Reader can")
+    assert set(blocks.LISTS) == {"Leaves out", "Teaches"}
+    with pytest.raises(ValueError):
+        blocks.read_template(
+            {"chapter": {"fields": [{"name": "Answer", "form": "essay"}]}, "section": {"fields": []}}
+        )
+
+
+def test_outline_shows_question_and_answer():
+    text = chapter(heading("The Law"), asked("How long does a run take?", "Time is work over rate.", "Iron law"))
+    page = render_outline("vol1/08_training/08_training.qmd", read_outline(text))
+    assert "   - Question: How long does a run take?" in page
+    assert "   - Answer: Time is work over rate." in page
+
+
+# 2026-12-26: a block body is YAML, so any YAML reader gets what the check read.
+def test_written_blocks_are_yaml_that_reads_back_the_same():
+    import yaml
+
+    values = {
+        "Question": "How long: and at what cost #1?",
+        "Answer": 'It is "work over rate": no more.',
+        "Job": "- Price a run: time, then cost.",
+        "Teaches": ["Iron law"],
+        "Reader can": "Estimate run time.",
+    }
+    block = write_block("SECTION", values)
+    assert yaml.safe_load("\n".join(block.splitlines()[1:-1])) == values
+    read = read_outline(chapter(heading("A"), block)).sections[1].block
+    assert read.problems == () and read.text("Job") == values["Job"]
+
+
+YAML_CASES = {
+    "a colon in a plain value": "<!-- # SECTION CONTRACT\nJob:\n  Decide two things: which and when.\nTeaches:\n  - Iron law\nReader can:\n  x.\n-->",
+    "a hash in a plain value": "<!-- # SECTION CONTRACT\nJob:\n  Count item #1 first.\nTeaches:\n  - Iron law\nReader can:\n  x.\n-->",
+}
+
+
+@pytest.mark.parametrize("name", YAML_CASES)
+def test_a_value_yaml_would_misread_fails(tmp_path, name):
+    found = findings(tmp_path, chapter(heading("The Law"), YAML_CASES[name]))
+    assert any("folded form" in message for message in found), found
+    folded = YAML_CASES[name].replace("Job:\n", "Job: >-\n")
+    assert findings(tmp_path, chapter(heading("The Law"), folded)) == []
