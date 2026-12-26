@@ -28,6 +28,11 @@
 \usetikzlibrary{arrows.meta,positioning,calc,decorations.pathreplacing}
 \graphicspath{{images/}}
 \setcounter{mlsystotalsections}{5}
+\mlsysroadmapitem{Execution}{When does each operation run, and what can a compiler see?}
+\mlsysroadmapitem{Overhead}{Why does a fast accelerator sit idle waiting for Python?}
+\mlsysroadmapitem{Autodiff}{Why does training have to remember the forward pass?}
+\mlsysroadmapitem{Devices}{How are tensors laid out, and how far apart are host and device?}
+\mlsysroadmapitem{One Step}{Where does one training step's time go?}
 
 \title{ML Frameworks}
 \author{Vijay Janapa Reddi}
@@ -305,7 +310,7 @@
   \mlsyscredit{TensorFlow 1.x, ML Frameworks, listing 2.}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
-    If running one line at a time prevents planning, the alternative is to write the whole program down first and run it afterward. TensorFlow 1.x worked this way. The first lines here describe a calculation, $2x + 1$, without performing it. A placeholder stands for an input that will arrive later. Before reading on, predict what \texttt{print(y)} shows.
+    If running one line at a time prevents planning, the alternative is to write the whole program down first and run it afterward. TensorFlow 1.x worked this way. The first lines here describe a calculation, $2x + 1$, without performing it. They build a graph. Each operation has a node, and the arrows show which values it needs. A placeholder stands for an input that will arrive later. Before reading on, predict what \texttt{print(y)} shows.
 
     \notecue{Check}{It prints a description of a node in the graph and no numbers, because nothing has been computed yet. The line \texttt{y = x * 2} only recorded a multiply. The numbers appear when \texttt{sess.run} supplies a value for \texttt{x} and asks for \texttt{z}. The wait has a benefit. The compiler now sees the multiply and the add together, so it can combine them into one kernel.}
 
@@ -337,9 +342,9 @@
   \mlsyscredit{ML Frameworks, \S7.3.2. FlashAttention applies the same idea to attention: up to 9$\times$ fewer HBM accesses (Dao et al. 2022; Lecture 8b).}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    To see what combining operations saves, consider three that often appear in a row. They are LayerNorm, Dropout (which sets random activations to zero during training), and ReLU. On the left, each kernel reads its input from HBM, the accelerator's main memory, and writes its result back. The next kernel then reads that same result again.
+    To see what combining operations saves, consider three that often appear in a row. They are LayerNorm (which normalizes one example's features), Dropout (which sets random activations to zero during training), and ReLU. In the idealized count on the left, each kernel reads its input from HBM, the accelerator's main memory, and writes its result back. The next kernel then reads that same result again.
 
-    On the right, the compiler has fused the three into one kernel. The data is read once, stays on the chip while all three operations are applied, and is written once. The arithmetic has not changed. What disappeared is the traffic between the steps, along with two of the three launches. The formula says the same for any chain of $k$ elementwise operations, those that treat each number separately.
+    On the right, the compiler has fused the three into one kernel. The input stays on the chip through all three operations. Fusion saves two launches and the trips to HBM between steps. The formula counts only input and output traffic for an idealized chain of $k$ elementwise operations. Each read or write moves $N$ elements of $b$ bytes each. Separate kernels read and write a tensor at every step. The fused kernel reads the first input and writes the final output.
 
     \notecue{Check}{Why can an eager framework not do this? By the time Python reaches Dropout, LayerNorm has already been launched.}
 
@@ -424,7 +429,7 @@
   \mlsyscredit{ML Frameworks, \S7.3.6; Ansel et al., ASPLOS 2024. Log: TORCH\_LOGS="graph\_breaks", PyTorch 2.14.1, run here (images/profile\_frameworks.py), excerpt.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    A recording of one run can lose a branch, so PyTorch 2 takes a more careful approach. The \texttt{torch.compile} decorator reads the function's Python bytecode, the low-level instructions that the interpreter executes. When it reaches the \texttt{if}, it finds a question that only the data can answer. It compiles the code up to that point, hands control back to Python to read the answer, and compiles each branch when it is first used. This handover is called a graph break. It is why $-1$ now correctly gives $-3$.
+    A recording of one run can lose a branch, so PyTorch 2 takes a more careful approach. The \texttt{torch.compile} decorator tells PyTorch to compile the function it precedes. PyTorch reads the function's Python bytecode, the low-level instructions that the interpreter executes. When it reaches the \texttt{if}, it finds a question that only the data can answer. It compiles the code up to that point, hands control back to Python to read the answer, and compiles each branch when it is first used. This handover is called a graph break. It is why $-1$ now correctly gives $-3$.
 
     Compiled code also carries guards, which are checks that the shape and data type match what was compiled. An input of shape 2 fails the check for shape 1, so PyTorch compiles again.
 
@@ -451,7 +456,7 @@
     \mlsysnotemeta{1 min}{Optional}%
     Once a compiler has a graph, it must translate it for a particular chip. How many operations does that chip have to support? The gray bars show the eager frameworks, where PyTorch alone defines 2,658 operators. The orange bars show smaller sets that compilers can target, each about 200 or fewer. Such a set is called an intermediate representation, or IR, because it sits between the framework and the hardware.
 
-    ONNX is a standard for moving models between tools, Core ATen belongs to PyTorch, and XLA is the compiler behind TensorFlow and JAX. Google's TPU, on the right, runs programs that XLA has compiled.
+    ONNX is a standard for moving models between tools, Core ATen is PyTorch's small set of basic operations for expressing more complex ones, and XLA is the compiler behind TensorFlow and JAX, another framework for writing models in Python. Google's TPU, on the right, runs programs that XLA has compiled.
 
     \notecue{Check}{Which list should a hardware startup implement to run PyTorch models? The small one for exported graphs that PyTorch can lower to Core ATen.}
   }
@@ -491,7 +496,7 @@
   \mlsyscredit{ML Frameworks, \S7.3.4. The per-kernel costs are the chapter's illustrative overhead model.}
   \note{%
     \mlsysnotemeta{2 min}{Optional}%
-    Let us price one real case. GPT-2 XL, the language model from Lecture 1, generates one token at a time on an H100. For each token the GPU must read all 3 GB of weights, which takes 0.9 ms. The model has 48 blocks with about 12 kernels each, and an eager framework issues those kernels one by one. Each costs the host 10 \textmu s of Python work, called dispatch, and 5 \textmu s to launch. Before reading on, predict how long the host needs for one token.
+    Let us price one real case. GPT-2 XL, the language model from Lecture 1, generates one token at a time on an H100. For each token the GPU must read all 3 GB of weights. Dividing that size by the H100's memory bandwidth of 3.35 TB/s gives 0.9 ms. The model has 48 blocks with about 12 kernels each, and an eager framework issues those kernels one by one. The estimate assumes one kernel per counted operation. Each costs the host 10 \textmu s of Python work, called dispatch, and 5 \textmu s to launch. Before reading on, predict how long the host needs for one token.
 
     \notecue{Check}{The answer is D, about 9 ms. There are 576 kernels, and each costs 15 \textmu s. Counting only the launches and leaving out the Python work leads to C. Choosing B assumes that the host keeps pace with the GPU, and nothing forces it to.}
 
@@ -570,7 +575,7 @@
   \mlsysnotemeta{1 min}{Core}%
   We can turn those two recordings into a rule that predicts which one a program will resemble. The top of the fraction is the time the host spends, which is the number of operations times the cost of each. The bottom is the time the device spends on arithmetic and memory. When the ratio is above 1, the host takes more than half of the step, and we call the step overhead bound.
 
-  The two examples lie at opposite ends. A small multilayer perceptron, or MLP, has only six operations, yet its device work is so brief that the ratio is about 35. A GPT-3 layer on a large batch has 12 kernels, and its ratio is close to zero because each kernel is enormous. What matters is the work inside each operation, more than the size of the model.
+  The two examples lie at opposite ends. A small multilayer perceptron, or MLP, has only six operations, yet its device work is so brief that the ratio is about 35. A GPT-3 layer on a large batch has 12 kernels, but its ratio is close to zero. The assumed 100 ms of device work far exceeds the 0.18 ms of dispatch and launch overhead. What matters is the work inside each operation, more than the size of the model.
 
   The fraction also shows the remedies. Fusion makes the top smaller, and a larger batch makes the bottom larger.
 }
@@ -674,7 +679,7 @@
     \mlsysnotemeta{2.5 min}{Core}%
     Training needs the derivative of the loss with respect to every weight, and nobody wants to work those out by hand. PyTorch does it by keeping a record. We mark \texttt{x} as needing a gradient, and from then on each operation adds a note saying how to compute its gradient. The multiply adds one note and the add adds another. This record is called the tape.
 
-    Calling \texttt{z.backward()} walks the tape from the end to the beginning. The red arrows show the chain rule at work. We start with 1 at the output, multiply by 1 to pass the add, and multiply by 2 to pass the multiply. The gradient of \texttt{x} is therefore 2.
+    Calling \texttt{z.backward()} walks the tape from the end to the beginning. The red arrows show the chain rule at work. We start with 1, the derivative of the output with respect to itself. We multiply by 1 because adding a constant leaves the slope unchanged, and by 2 because the multiply doubles any change in its input. The gradient of \texttt{x} is therefore 2.
 
     Why go backward? A model has millions of weights but only one loss. Working forward would take a separate pass for each weight. Working backward from the single loss gives every gradient in one pass. This is called reverse-mode differentiation, and you will build it in TinyTorch module 06.
   }
@@ -729,7 +734,7 @@
   \mlsyscredit{Illustrative scenario: ML Frameworks, \S7.4.3 and \S7.10 (batch 64, $224{\times}224$ images, FP32, Adam).}
   \note{%
     \mlsysnotemeta{2 min}{Optional}%
-    How much memory do those saved values take in a real network? We use ResNet-50, whose weights fill about 102 MB. We train it on batches of 64 images with Adam, an optimizer that keeps two extra numbers for every weight. Predict whether training needs about 2, 10, or 60 times the memory of the weights.
+    How much memory do those saved values take in a real network? We use ResNet-50, the image classifier. Its 25,557,032 parameters take 4 bytes each at single precision, so the weights fill about 102 MB. We train it on batches of 64 images with Adam, an optimizer that keeps two extra numbers for every weight. Predict whether training needs about 2, 10, or 60 times the memory of the weights.
 
     \notecue{Check}{It needs about 60 times. Counting only what belongs to the weights gives a small answer. The gradients add one more copy, and Adam adds two. That makes four times the weights. Everything else is saved activations, 5 to 6 GB of them in this scenario. They also grow with the batch, so a batch of 1,024 would need 80 to 96 GB of activations, which can exceed an 80 GB H100.}
 
@@ -746,7 +751,7 @@
     \mlsysnotemeta{2 min}{Optional}%
     That was an estimate, so we ran the experiment, as we did in Lecture 5 with a different optimizer. This chart shows the memory in use after every layer of ResNet-50, for two training steps on a laptop GPU. During the forward pass, in blue, the curve climbs because each layer saves its values. During the backward pass, in orange, it falls because each saved value is released once it has been used. The weights are the dashed line at the very bottom.
 
-    The peak is 5.8 GB, or 56 times the weights. The second step peaks slightly higher because Adam's extra numbers now exist. When we doubled the batch, the rise doubled too, as the previous slide assumed.
+    The peak is 5.8 GB, or 56 times the weights. The ratio uses the peak and the size of the weights before rounding. The second step peaks slightly higher because Adam's extra numbers now exist. When we doubled the batch, the rise doubled too, as the previous slide assumed.
 
     \notecue{Check}{Does the measured peak agree with the estimate of 5.4 to 6.4 GB? Yes, 5.8 GB falls inside it. The estimate adds up everything training keeps. The real peak depends on which tensors are live at the same time.}
 
@@ -812,7 +817,7 @@
     \mlsysnotemeta{1.5 min}{Optional}%
     Tidier reuse does not make the saved activations any smaller. For that, frameworks offer two tools, and both need only a few lines of code.
 
-    The first is mixed precision. Inside \texttt{autocast}, the framework runs large matrix multiplies and convolutions in 16 bits, which halves the bytes of their results. Sensitive operations such as the loss stay in 32 bits. FP16, the 16-bit format in this code, cannot represent very small gradients, however, and they would round to zero. \texttt{GradScaler} therefore multiplies the loss by a factor $S$ before the backward pass and divides the gradients by $S$ afterward. If a gradient becomes too large to represent, it skips that update.
+    The first is mixed precision. Inside \texttt{autocast}, the framework runs large matrix multiplies and convolutions in 16 bits, which halves the bytes of their results. Sensitive operations such as the loss stay in 32 bits. FP16, the 16-bit format in this code, cannot represent very small gradients, however, and they would round to zero. \texttt{GradScaler} therefore multiplies the loss by a factor $S$ before the backward pass. This multiplies every gradient by $S$ as well, so small gradients can survive the backward pass. Dividing the gradients by $S$ afterward restores their original scale. If a gradient becomes too large to represent, it skips that update.
 
     The second tool is checkpointing, which we met when we imagined deleting \texttt{hidden}. The call at the bottom keeps the input \texttt{h1}, drops \texttt{h2}, and runs the segment again when the backward pass needs it.
   }
@@ -876,7 +881,7 @@
   \mlsyscredit{ML Frameworks, \S7.5.1 (interactive Explore figure: Tensor Memory Layout).}
   \note{%
     \mlsysnotemeta{1.5 min}{Core}%
-    We think of a tensor as a grid, but memory is one long line of cells. The framework connects the two with strides, which say how many cells to skip when moving one step along each axis. Take a tensor with two rows and three columns, holding the numbers 1 to 6. PyTorch stores it row by row. Moving down one row skips three cells, and moving right one column skips one, so its strides are 3 and 1.
+    We think of a tensor as a grid, but memory is one long line of cells. The framework connects the two with strides, which give the distance in cells between successive entries along each axis. Take a tensor with two rows and three columns, holding the numbers 1 to 6. PyTorch stores it row by row. Moving down one row takes us three cells farther along, to the same column in the next row. Moving right one column takes us to the next cell, so the strides are 3 and 1.
 
     Now transpose it. The rows become columns, yet the numbers in memory do not move. The framework only swaps the strides to 1 and 3, and the same six cells are read in a different order. This is why a transpose is nearly free, however large the tensor is. The price comes later. Reading along a row now jumps around in memory, and hardware is fastest when it reads neighboring cells.
 
@@ -1071,7 +1076,7 @@
 
     The line that computes \texttt{h} looks like one action. Run eagerly, it launches three kernels, for a multiply, an add, and a ReLU. That is the execution decision. The \texttt{@} symbol says only that two matrices are multiplied. The framework sees that they are on an NVIDIA GPU and picks a kernel from cuBLAS, NVIDIA's linear algebra library. That is the abstraction decision. The call to \texttt{backward()} then reads the values of \texttt{x} and \texttt{h} that were saved on the way forward, which is the differentiation decision.
 
-    Finally, Adam updates the weights. It reads four numbers for each weight and writes three back, so even this small model moves 2.85 MB.
+    Finally, Adam updates the weights. It reads four numbers per weight (the weight, its gradient, and Adam's two averages) and writes three back (the weight and both averages). At 28 bytes per parameter, even this small model moves 2.85 MB.
 
     \notecue{Check}{Which single line of the forward and backward passes launches the most kernels? It is \texttt{loss.backward()}, because that one call runs a backward kernel for each step on the tape.}
   }
@@ -1085,7 +1090,7 @@
   \mlsyscredit{ML Frameworks, \S7.7.3 (selected forward/backward ops; excludes bias adds, Adam): 67 TFLOP/s, 3.35 TB/s; 5$\times$10\,\textmu s entries + 9$\times$5\,\textmu s launches. Measured: Apple M5 Max, PyTorch 2.14.1, median of 7.}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
-    How long does that step take? The top two bars show the least time an H100 would need for the main forward and backward operations, and both are well under a microsecond. The red bar is the host's share. It covers four forward operations and one call to \texttt{backward()}, at 10 \textmu s each, and the nine kernels they launch, at 5 \textmu s each. The total of 95 \textmu s is more than a hundred times the device work.
+    How long does that step take? The top two bars show the least time an H100 would need for the main forward and backward operations, and both are well under a microsecond. Both estimates exclude bias additions and Adam. The red bar is the host's share. It covers four forward operations and one call to \texttt{backward()}, at 10 \textmu s each, and the nine kernels they launch, at 5 \textmu s each. The total of 95 \textmu s is more than a hundred times the device work.
 
     If the host sets the pace, a larger batch should cost almost nothing. We tried it on a laptop GPU. A batch of 1,024 took no longer than a batch of 32, although it held 32 times as many images.
 
@@ -1121,7 +1126,7 @@
   \mlsyscredit{ML Frameworks, \S7.8 and \S7.9 (hypothetical project measurements, not general rankings). Photo: Project Kei (CC BY-SA 4.0), Wikimedia Commons.}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
-    The choice of framework also shapes how a model is shipped. Suppose we must run a vision model on the small computer shown here. It has to answer 99 of every 100 requests within 20 ms, which is what p99 means, and stay within 256 MB of memory. One path exports a PyTorch model to ONNX Runtime. The other converts a TensorFlow model to TensorFlow Lite. The team already works in PyTorch. Decide which path you would ship.
+    The choice of framework also shapes how a model is shipped. Suppose we must run a vision model on the small computer shown here. It has to answer 99 of every 100 requests within 20 ms, which is what p99 means, and stay within 256 MB of memory. One path exports a PyTorch model to ONNX Runtime, which runs models in that format. The other converts a TensorFlow model to TensorFlow Lite, which runs models on small devices. The team already works in PyTorch. Decide which path you would ship.
 
     \notecue{Check}{Path A is the better choice here. Path B has the lower numbers, but both paths meet both limits, and meeting a limit by more earns little. What separates them is the cost of moving the team to a second framework. The answer would change if the limit were 16 ms, or if ONNX Runtime lacked an operation the model needs. JAX, the third major framework, would face the same test.}
   }
@@ -1151,7 +1156,7 @@
     \mlsysnotemeta{2 min}{Core}%
     We can now return to the orbiter. It was lost because one program made an assumption and nothing in the interface stated it. A framework also makes decisions that our code never states. We asked what each one costs, and this table is our answer.
 
-    When operations run cost GPT-2 XL 8.6 ms of host time for a 0.9 ms weight read. What training keeps raised ResNet-50 to a 5.8 GB peak, although its weights take only 102 MB. Where data lives matters because the link to the host is 52 times slower than the GPU's own memory.
+    Running operations one at a time cost GPT-2 XL 8.6 ms of host time for a 0.9 ms weight read. Saving activations for the backward pass raised ResNet-50 to a 5.8 GB peak, although its weights take only 102 MB. Where data lives matters because the link to the host is 52 times slower than the GPU's own memory.
 
     The last column is the practical part. Each decision has a setting or a call that lets us make it ourselves, and that is what the orbiter's interface lacked.
 

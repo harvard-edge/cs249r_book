@@ -31,6 +31,11 @@
 \usetikzlibrary{arrows.meta,positioning,calc}
 \graphicspath{{images/}}
 \setcounter{mlsystotalsections}{5}
+\mlsysroadmapitem{Attention}{What does attention compute?}
+\mlsysroadmapitem{Quadratic}{What does letting every token see every other token cost?}
+\mlsysroadmapitem{Decode}{Why does generating text wait on memory?}
+\mlsysroadmapitem{Embeddings}{Why is a recommender a memory machine?}
+\mlsysroadmapitem{Choosing}{With all five families on the table, what limits each one?}
 
 \title{Network Architectures, Part 2}
 \author{Vijay Janapa Reddi}
@@ -82,7 +87,7 @@
     \mlsysnotemeta{3 min}{Core}%
     A language model can use only the text it holds at once, and that limit is called its context window. The chart shows how quickly the window has grown. BERT, a 2018 transformer built to read text in both directions, accepted 512 tokens, where a token is a word or a piece of one. By early 2024, Google was previewing Gemini 1.5 Pro with a window of one million.
 
-    From GPT-3 to Gemini the window grew about 500 times, and that growth has a cost. The model must compare the tokens with one another, and it must also remember them. The question is how much each of those costs grows when the window becomes 500 times longer.
+    GPT-3 could read 2,048 tokens at once. From GPT-3 to Gemini the window grew about 500 times, and that growth has a cost. The model must compare the tokens with one another, and it must also remember them. The question is how much each of those costs grows when the window becomes 500 times longer.
 
     \notecue{Check}{Choose an answer and write one sentence defending it. Choosing A assumes that every cost grows in step with the text. We will test that assumption, and a million-token request near the end settles it.}
 
@@ -106,9 +111,9 @@
     \mlsysnotemeta{2 min}{Core}%
     Long inputs were already a problem for the recurrent network (RNN) in the last lecture, so we start with what it paid. An RNN reads a sequence one step at a time and carries forward a single state vector. If it reads 1,000 steps on hardware with ten times the arithmetic rate, how much faster does it run, and how much state does it keep?
 
-    The chart sets that state beside a transformer's. The RNN's line is flat, because one vector is all it ever keeps. The transformer's line climbs, because every layer stores two vectors, a key and a value, for each token it has read. This store is called the key-value cache, or KV cache. Attention, the operation inside a transformer, can reach any earlier token directly, and this growing memory is the price.
+    The chart sets that state beside a transformer's. The RNN's line is flat, because one vector is all it ever keeps. The transformer's line climbs, because every layer stores two vectors, a key and a value, for each token it has read. A later token compares its query with each key to decide how much of the corresponding value to use. This store is called the key-value cache, or KV cache. Attention, the operation inside a transformer, can reach any earlier token directly, and this growing memory is the price.
 
-    \notecue{Check}{The RNN runs barely faster. Each step must wait for the one before it, and spends its time reading memory and launching work rather than multiplying. Its state stays at 2 KB.}
+    \notecue{Check}{The RNN runs barely faster. Each step must wait for the one before it, and spends its time reading memory and launching work rather than multiplying. Its state stays at 2 KB. The RNN overwrites the same 512 FP32 entries, each four bytes wide.}
   }
 \end{frame}
 
@@ -215,7 +220,7 @@
     \mlsysnotemeta{2 min}{Core}%
     We need a calculation that lets each token find the tokens that matter to it, wherever they are. Attention gives every token three vectors, each produced by a learned matrix. The query describes what the token is looking for, the key describes what it offers, and the value is the information it passes on. Stacking these vectors for all $S$ tokens gives the matrices $Q$, $K$, and $V$.
 
-    The equation uses them in order. Multiplying $Q$ by the transpose of $K$ compares every query with every key and gives one score for each pair. Softmax, from Lecture 5, turns each row of scores into positive shares that sum to 1. Multiplying by $V$ uses those shares to mix the values, so each token leaves with a blend of what the others offered.
+    The equation uses them in order. Multiplying $Q$ by the transpose of $K$ gives the dot product of every query with every key. Dividing by the square root of the head width gives one score per pair. Softmax, from Lecture 5, turns each row of scores into positive shares that sum to 1. It raises $e$ to each score and divides each result by the sum of those powers in the row. Multiplying by $V$ uses those shares to mix the values, so each token leaves with a blend of what the others offered.
 
     The cost comes from the pairs. There are $S \times S$ scores, so doubling the input makes four times as many. Producing $Q$, $K$, and $V$ only doubles, because each token is projected once.
   }
@@ -282,7 +287,7 @@
     \mlsysnotemeta{5 min}{Core}%
     The equation is easier to trust after one calculation by hand, so here are four tokens whose vectors have only two entries. Take token 1. Its query is $(1,0)$, and its dot products with the four keys are 2, 0, 1, and 0. Dividing each by 1.41, the square root of the vector width of 2, gives the orange row. In real models, wide vectors produce large dot products. Without the division, softmax would give nearly everything to one token, and training would receive almost no gradient.
 
-    Softmax turns the orange row into the blue shares, and those shares mix the rows of $V$ into the output $(0.75, 0.37)$. Tokens 1 and 4 have equal queries, so their outputs are equal, although they sit at opposite ends. Attention responds to content and ignores order.
+    Softmax turns the orange row into the blue shares. For token 1, summing unrounded shares for keys 1 and 3, then 2 and 3, gives $(0.75, 0.37)$. Tokens 1 and 4 have equal queries, so their outputs are equal, although they sit at opposite ends. Attention responds to content and ignores order.
 
     \notecue{Check}{Work out row 2 before reading the table. Its query is $(0,1)$, so it scores highest against the second key. The scores are $[0, 1.41, 0.71, 0]$, the shares are $[0.12, 0.51, 0.25, 0.12]$, and the output is $(0.37, 0.75)$. Multiplying the scores directly into $V$ skips the softmax and gives a different answer.}
   }
@@ -359,7 +364,7 @@ att = F.softmax(att.masked_fill(mask, -inf), -1)
     \mlsysnotemeta{2 min}{Optional}%
     The same steps appear almost line for line in working code. This excerpt comes from nanoGPT, a short PyTorch implementation of GPT-2. The layer named \texttt{c\_attn} is one wide matrix that produces $Q$, $K$, and $V$, and the next step splits them apart. The first orange line computes the scores. The line below it applies a mask, which sets the score of every later token to minus infinity so that softmax gives it no share. The mask is needed because a model that learns to predict the next word must not see that word in advance. The last line mixes the values.
 
-    The colors separate two kinds of cost. The green layers hold weights, $4d^2$ of them for a block of width $d$, however long the input is. The orange products hold no weights, but their work grows with the square of the input length. Both run as GEMM, the matrix multiply that accelerators are built for.
+    The colors separate two kinds of cost. The green layers hold $4d^2$ weights in the attention part of a block of width $d$, however long the input is. The packed matrix supplies three sets of $d^2$ weights, and the output projection combines the heads with one more set. The orange products hold no weights, but their work grows with the square of the input length. Both run as GEMM, the matrix multiply that accelerators are built for.
   }
 \end{frame}
 
@@ -475,7 +480,7 @@ x = x + self.mlp(self.ln_2(x))
   \mlsyscredit{Derived from the block account, \S6.7.3 and \S6.7.4 ($S = 1{,}024$, $d = 1{,}600$).}
   \note{%
     \mlsysnotemeta{2 min}{Optional}%
-    Work that grows with the square of the input sounds as if it must dominate, so we check it on a real prompt. Take one block of GPT-2 XL reading 1,024 tokens. Its work has two parts. The projections and the MLP apply the block's weights once to each token, so their work grows in step with the input. The two attention products compare every pair of tokens, so their work grows with the square. What share of the total do those products take?
+    Work that grows with the square of the input sounds as if it must dominate, so we check it on a real prompt. Take one block of GPT-2 XL reading 1,024 tokens. Its work has two parts. The projections and the MLP apply the block's weights once to each token, so their work grows in step with the input. The first attention product scores every pair of tokens, and the second uses each pair's share to mix the values. Both do one multiply-add per pair for each entry across the heads, so their work grows with the square. What share of the total do those products take?
 
     \notecue{Check}{The answer is C. The products take 3.36 billion multiply-adds, while everything else takes 31.46 billion. Choosing A confuses how fast a cost grows with how large it is now. At this length the quadratic part has not yet had room to grow.}
   }
@@ -490,7 +495,7 @@ x = x + self.mlp(self.ln_2(x))
     \mlsysnotemeta{2.5 min}{Core}%
     A cost that starts small but grows faster will catch up at some length, and this chart finds that length for GPT-2 XL. The orange line is the work done with the block's weights, to which each new token adds the same amount. The blue line is the two attention products, where each new token must be compared with all the others. Both axes are logarithmic, so growth with the square appears as a line twice as steep.
 
-    The lines meet where $2S^2d$ equals $12Sd^2$. Solving for $S$ gives $6d$, which is 9,600 tokens for this model. At 1,024 tokens attention is only about a tenth of the work, and at 100,000 tokens it does ten times as much as everything else. For short prompts, then, a transformer spends its time on ordinary matrix multiplication. A wider model moves the crossing further out, because the work of the weights grows with $d^2$ and that of the products only with $d$.
+    The lines meet where $2S^2d$ equals $12Sd^2$. Solving for $S$ gives $6d$, which is 9,600 tokens for this model. At 1,024 tokens attention is only about a tenth of the work, and at 100,000 tokens it does ten times as much as everything else. Dividing the attention work by the rest gives $S/(6d)$, the input length divided by the length where the lines meet. For short prompts, then, a transformer spends its time on ordinary matrix multiplication. A wider model moves the crossing further out, because the work of the weights grows with $d^2$ and that of the products only with $d$.
   }
 \end{frame}
 
@@ -516,7 +521,7 @@ x = x + self.mlp(self.ln_2(x))
 
     Now extend the input to 100,000 tokens. Across 12 heads that makes 120 billion scores, and at two bytes each they fill 240 GB. That is three of the 80 GB cards in the photograph, for one layer and one input. Training is harder still, because it keeps the scores of all 32 layers for the backward pass.
 
-    The way out is never to store the table. A kernel can compute the scores in small tiles inside fast on-chip memory, use each tile at once, and discard it. Lecture 8b shows how this works.
+    The way out is never to store the table. A kernel, a routine the accelerator runs, can compute the scores in small tiles inside fast on-chip memory, use each tile at once, and discard it. Lecture 8b shows how this works.
 
     \notecue{Watch for}{Squaring 100,000 gives ten billion. Losing a factor of 100 there leads to 2.4 GB, which would look harmless.}
   }
@@ -634,7 +639,7 @@ x = x + self.mlp(self.ln_2(x))
   \mlsyscredit{Intensity and 140 GB: \S6.7.4; split: \S16.4. H100: 989 TFLOP/s dense FP16, 3.35 TB/s (MLSysIM). Photo: AMD Fiji package, C. Spille/pcgameshardware.de, CC BY-SA 4.0, Wikimedia Commons.}
   \note{%
     \mlsysnotemeta{3.5 min}{Core}%
-    We can put a number on that waiting. Decode uses each two-byte FP16 weight for one multiplication and one addition, which is one operation for each byte it reads. In that format, an H100 needs 295 operations per byte to keep its arithmetic units busy. The speed of a reply therefore depends on how quickly the weights arrive from high-bandwidth memory (HBM), the stacks beside the processor in the photograph.
+    We can put a number on that waiting. Decode uses each two-byte FP16 weight for one multiplication and one addition, which is one operation for each byte it reads. At its peak of 989 TFLOP/s and bandwidth of 3.35 TB/s, an H100 needs 295 operations per byte to keep its arithmetic units busy. The speed of a reply therefore depends on how quickly the weights arrive from high-bandwidth memory (HBM), the stacks beside the processor in the photograph.
 
     Now estimate how fast a 70-billion-parameter model can write one reply. Its weights take 140 GB, more than one 80 GB card holds, so they are split across two H100s.
 
@@ -724,7 +729,7 @@ x = x + self.mlp(self.ln_2(x))
   \mlsyscredit{Network Architectures, \S6.7.4 and Table 7 ($2Ld$ values per token); 314.6 MB (derived). Llama 3.1 8B: github.com/meta-llama/llama-models, models/sku\_list.py (0e0b8c5).}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    The cache gains one row per token, so we need to know how large a row is. In every layer, a token leaves behind one key and one value, which explains the factor of two in the formula. Multiplying by the number of layers, the width of each vector, and the bytes per number gives 307.2 KB for GPT-2 XL. That is the price of remembering one token. A full window of 1,024 tokens takes 314.6 MB, and every conversation needs its own.
+    The cache gains one row per token, so we need to know how large a row is. In every layer, a token leaves behind one key and one value, which explains the factor of two in the formula. GPT-2 XL has 48 layers, with 1,600 entries in each vector. At two bytes per entry, the keys and values across all layers take 307.2 KB per token. A full window of 1,024 tokens takes 314.6 MB, and every conversation needs its own.
 
     The formula also shows where to save. The key-value width is the number of key-value heads times the width of each head, and a designer can choose fewer heads. In Meta's Llama 3.1 8B, the 32 query heads are arranged in groups of four, and each group shares one key-value head, as the drawing shows. This design is called grouped-query attention, and it cuts the cache to a quarter. Storing each number in fewer bytes changes a different factor, so the two savings multiply.
   }
@@ -768,7 +773,7 @@ x = x + self.mlp(self.ln_2(x))
     \mlsysnotemeta{1.5 min}{Optional}%
     A server answers many users at once, and each of them needs a separate cache. This figure comes from the 2023 paper on vLLM, a system for serving language models. It shows the memory of one 40 GB GPU running OPT-13B, a model with 13 billion parameters. The weights take 26 GB, and all users share them. The caches take most of what remains.
 
-    The formula for cache per token tells us how many users that space can hold. A request of 2,048 tokens needs 1.68 GB, so about seven fit, and the next one must wait even if the processor has time to spare. This limits speed as well. Requests that run together share each reading of the weights, so a server that holds more caches gets more tokens from every reading. Halving the key-value width would make room for about fourteen requests.
+    A request of 2,048 tokens needs 1.68 GB of cache. If 30\% of the 40 GB is available for the cache, seven such requests fit, and the eighth must wait even if the processor has time to spare. This limits speed as well. Requests that run together share each reading of the weights, so a server that holds more caches gets more tokens from every reading. Halving the key-value width would make room for about fourteen requests.
   }
 \end{frame}
 
@@ -813,9 +818,9 @@ x = x + self.mlp(self.ln_2(x))
     \mlsysnotemeta{1 min}{Optional}%
     The cache is one part of what decode reads, and the weights are the other. A mixture-of-experts model reduces the second part. In Mixtral 8x7B, each block replaces its single feed-forward network with eight, called experts. A small router looks at each token and sends it to two of them.
 
-    All eight experts must stay in memory, since the next token might need any of them, and the full model is too large for one 80 GB H100. A single token, however, reads only 25.8 GB, as if the model were 3.6 times smaller. The memory a model occupies follows all of its weights, while the reading for each token follows only the weights in use.
+    All eight experts must stay in memory, since the next token might need any of them, and the full model is too large for one 80 GB H100. A single token, however, reads only 25.8 GB, as if the model were 3.6 times smaller. This includes the shared attention weights and the weights of the two selected experts. The memory a model occupies follows all of its weights, while the reading for each token follows only the weights in use.
 
-    The saving shrinks when tokens are processed together. Each token picks its own two experts, so eight tokens between them read about 90\% of the experts if their choices are spread evenly.
+    The saving shrinks when tokens are processed together. Each token picks its own two experts, so different tokens can draw on different experts. If the choices are uniform and independent, only about one expert in ten goes unused across eight tokens. The batch therefore reads about 90\% of the experts.
   }
 \end{frame}
 
@@ -864,7 +869,7 @@ x = x + self.mlp(self.ln_2(x))
   \mlsyscredit{Share: Gupta et al., HPCA 2020. Pipeline after DLRM (\S6.8.2, figure 17; Naumov et al. 2019; interactive Explore figure: DLRM Pipeline).}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
-    When a site chooses what to show someone, it estimates how likely that person is to click on each candidate. Models that do this receive less attention than language models, but a 2020 study found that they used 79\% of the AI inference cycles in Facebook's datacenters. The diagram shows DLRM, which the company, now Meta, published in 2019.
+    When a site chooses what to show someone, it estimates how likely that person is to click on each candidate. Models that do this receive less attention than language models, but a 2020 study found that they used 79\% of the AI inference cycles in Facebook's datacenters. The diagram shows DLRM, the Deep Learning Recommendation Model, which the company, now Meta, published in 2019.
 
     The model has two kinds of input. Quantities such as a user's age pass through a small MLP. Identifiers need different treatment, because the numbers themselves mean nothing. User 1042 is no closer to user 1043 than to any other user. The model therefore uses each ID to look up a row in an embedding table, and training adjusts that row until it describes the user or item.
 
@@ -901,9 +906,9 @@ x = x + self.mlp(self.ln_2(x))
   \mlsyscredit{Illustrative request: 26 categorical features as in Criteo (Naumov et al. 2019); 128-wide FP32 rows, 512 B (\S6.8.3). Bounds derived from MLSysIM H100 (HBM, PCIe Gen5 x16).}
   \note{%
     \mlsysnotemeta{2.5 min}{Optional}%
-    To see what the lookups cost, we follow one request. It carries 26 identifiers, as in the Criteo benchmark for click prediction, and each one selects a row from its own table. Copying the rows moves 13.3 KB and involves no arithmetic. The model then takes dot products between every pair of vectors, which comes to about seven operations for each byte copied. An H100 needs about 20 per byte in FP32 to stay busy, so once again it waits for memory.
+    To see what the lookups cost, we follow one request. It carries 26 identifiers, as in the Criteo benchmark for click prediction, and each one selects a row from its own table. Copying the rows moves 13.3 KB and involves no arithmetic. The model then takes dot products between every pair of vectors, including the MLP output. Each entry costs a multiplication and an addition, so the work comes to about seven operations for each byte copied. An H100 needs about 20 per byte in FP32 to stay busy, so once again it waits for memory.
 
-    The bars show what follows. With the tables in the GPU's own HBM, rows arrive fast enough for up to 252 million requests per second. With the tables in the host's memory, every row must cross the PCIe link, and the limit falls by a factor of 52. The arithmetic is the same in both cases. Only the location of the tables has changed.
+    The bars show what follows. With the tables in the GPU's own HBM, rows arrive fast enough for up to 252 million requests per second. With the tables in the host's memory, every row must cross the PCIe link to the GPU, and the limit falls by a factor of 52. The arithmetic is the same in both cases. Only the location of the tables has changed.
 
     \notecue{Watch for}{Both bars are upper limits. Small scattered reads do not reach the peak rate, although popular rows are often found in on-chip cache.}
   }
@@ -1030,7 +1035,7 @@ x = x + self.mlp(self.ln_2(x))
   \mlsyscredit{Illustrative: a model of Llama 3.1 8B's shape at $1\text{M} = 10^{6}$ tokens (vs.\ binary $128\text{K} = 131{,}072$ for the Llama window). MLSysIM Llama3\_8B and H100.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    We can now answer the question that opened the lecture. Take a model with the shape of Llama 3.1 8B, and give it one request of a million tokens. The weights fit easily on an 80 GB GPU. The KV cache needs 131 GB, so it overflows the GPU before the model has written a word. Storing the scores would take 2 TB for each head in each layer, which is why long inputs depend on tiling.
+    We can now answer the question that opened the lecture. Take a model with the shape of Llama 3.1 8B, and give it one request of a million tokens. The weights fit easily on an 80 GB GPU. The KV cache needs 131 GB, so it overflows the GPU before the model has written a word. Storing the scores would take 2 TB for each head in each layer, at two bytes per pair, which is why long inputs depend on tiling.
 
     Tiling removes that storage but not the work. Comparing all the tokens would take almost nine minutes at the GPU's peak rate, or about half that if each token skips the ones after it.
 

@@ -29,6 +29,10 @@
 \usetikzlibrary{arrows.meta,positioning}
 \graphicspath{{images/}}
 \setcounter{mlsystotalsections}{4}
+\mlsysroadmapitem{Budget}{Where does one request's time go?}
+\mlsysroadmapitem{Queues}{How much idle capacity must a service keep?}
+\mlsysroadmapitem{Batching}{What does a batch buy, and who pays for it?}
+\mlsysroadmapitem{Cold Start}{How long before a new replica can help?}
 
 \title{Model Serving, Part 1}
 \author{Vijay Janapa Reddi}
@@ -180,7 +184,7 @@
     \mlsysnotemeta{2.5 min}{Core}%
     Here is that one request, from the moment the photo reaches the server. Time runs from left to right, and each row is a different piece of hardware.
 
-    The photo arrives as a compressed JPEG file, which the model cannot read. The host CPU must decode it, resize it, and normalize the pixel values. The resulting tensor is then copied to the GPU across the PCIe link. Only then can the model start. By that point 5 ms have passed, and the GPU has spent all of them waiting.
+    The photo arrives as a compressed JPEG file, which the model cannot read. The host CPU must decode it, resize it, and normalize the pixel values. The resulting tensor is then copied to the GPU across the PCIe link. Only then can the model start. The host stages and the copy take 5 ms in all, and the GPU spends all of them waiting.
 
     The forward pass itself takes 3.5 ms, and picking the top five labels takes almost nothing. The whole request takes 8.6 ms, so the model accounts for 41 percent of it. Preparing the image takes longer than classifying it.
 
@@ -204,9 +208,9 @@
   \mlsyscredit{Model Serving, table 3 (ResNet-50) and Lighthouse 13.1, table 4 (DLRM, 10 ms p99 budget). Photo: Theodore Christopher, CC0, Wikimedia Commons.}
   \note{%
     \mlsysnotemeta{1.5 min}{Optional}%
-    Image decoding is only one example of work outside the model that takes most of the time. A recommender shows the same pattern for a different reason. DLRM, the recommendation model from Lecture 6b, must look up more than 100 learned vectors for each request before its neural network can score anything. Those vectors live in tables of about 100 GB.
+    Image decoding is only one example of work outside the model that takes most of the time. A recommender shows the same pattern for a different reason. DLRM, the recommendation model from Lecture 6b, must look up more than 100 learned vectors for each request before its neural network can score anything. Each user or item ID selects a row, called an embedding, from a table. Those vectors live in tables of about 100 GB.
 
-    The lower bar shows the result. The lookups take 6 of the 9 ms, and the neural network, labeled MLP, takes only 1.5 ms. The lookups are slow because they wait on memory. A GPU with more arithmetic would shorten only the small orange piece, whereas a faster way to serve the tables would shorten the large blue one.
+    The lower bar shows the result. The lookups take 6 of the 9 ms, and the multilayer perceptron, labeled MLP, takes only 1.5 ms. The lookups are slow because they wait on memory. A GPU with more arithmetic would shorten only the small orange piece, whereas a faster way to serve the tables would shorten the large blue one.
 
     In both services, an engineer who assumed that the model was the slow part would work on the wrong stage. The safe habit is to time every stage first.
   }
@@ -220,7 +224,7 @@
     \mlsysnotemeta{1.5 min}{Optional}%
     If the GPU waits while the host prepares each image, we can give the host a head start. The upper chart shows the server handling one request completely before it begins the next, so the GPU is idle through most of every cycle. In the lower chart, the host prepares request 2 while the GPU is still running request 1. This is the overlap we used in Lecture 11b, where one buffer was filled while another was being read.
 
-    Once this pipeline is full, a request finishes every 4.5 ms instead of every 8.6 ms. GPU stage occupancy rises from 41 percent to 78 percent. Both percentages are upper bounds on GPU duty cycle because the 3.5 ms stage includes time the host spends launching kernels. Occupancy cannot reach 100 percent with one host worker because preprocessing takes 4.5 ms per image. A second host worker would remove that limit.
+    Once this pipeline is full, a request finishes every 4.5 ms instead of every 8.6 ms. GPU stage occupancy rises from 41 percent to 78 percent. In each case we divide the 3.5 ms spent in the GPU stage by the time between completions. Both percentages are upper bounds on GPU duty cycle because the 3.5 ms stage includes time the host spends launching kernels. Occupancy cannot reach 100 percent with one host worker because preprocessing takes 4.5 ms per image. A second host worker would remove that limit.
 
     \notecue{Watch for}{Pipelining does not make any single request faster. Each photo still passes through every stage and takes 8.6 ms. The server finishes more of them per second.}
   }
@@ -236,7 +240,7 @@
     \mlsysnotemeta{2.5 min}{Core}%
     Teams that want a faster service usually begin by making the model faster. We can now work out what that buys. Take the 8.6 ms request and suppose the model runs 10 times faster, while decoding, copying, and the rest stay as they were. Work out the new total.
 
-    \notecue{Check}{The new total is about 5.5 ms, which is only 1.6 times faster. Dividing the whole 8.6 ms by 10 would be right only if the model were the whole request. In fact 5.1 ms lies outside the model, and it does not change. This is Amdahl's law from Lecture 1, applied to a single request.
+    \notecue{Check}{The new total is about 5.5 ms, which is only 1.6 times faster. Dividing the whole 8.6 ms by 10 would be right only if the model were the whole request. In fact 5.1 ms lies outside the model, and it does not change. To that time we add only a tenth of the model's original 3.5 ms. This is Amdahl's law from Lecture 1, applied to a single request.
 
     The lower bar shows that real services look like this too. Richins and colleagues measured a face-recognition service in a data center. The AI stages took 59 percent of the time. Another 36 percent went to brokers, the queues that pass data between stages. A perfect model could not have removed that part.}
 
@@ -307,7 +311,7 @@
   \end{columns}
   \note{%
     \mlsysnotemeta{4 min}{Core}%
-    How long a request waits depends on how busy the server is, and this curve shows the relation. It comes from the simplest useful model of a queue, called M/M/1. Requests arrive at random, the time to serve each one varies at random, and there is one server.
+    The curve shows how total time, including the wait and service, depends on how busy the server is. It comes from the simplest useful model of a queue, called M/M/1. Requests arrive at random, the time to serve each one varies at random, and there is one server.
 
     On the left, a new request usually starts at once. Farther right, it more often finds others ahead of it. Random arrivals come in bunches, and the queue drains only in the idle gaps between them. As the gaps disappear, waits grow. At 50 percent busy the mean time is 7.1 ms, and at 80 percent it is 17.6 ms. Predict the value at 90 percent.
 
@@ -396,7 +400,7 @@
     \mlsysnotemeta{2.5 min}{Optional}%
     In Section 1, a model that was 10 times faster helped only a little. That request had the server to itself. Here the server is 80 percent busy, and a request spends 17.6 ms inside. Most of that is waiting. Suppose the model becomes about twice as fast while the traffic stays the same. Choose how much the mean time improves.
 
-    \notecue{Check}{The answer is C, about 6 times. The faster model helps twice. Each request takes less time on the GPU, and the GPU is also free more often, because the same traffic now keeps it only 41 percent busy. Most of the queue disappears, and the mean falls to 3.0 ms.
+    \notecue{Check}{The answer is C, about 6 times. The faster model helps twice. Each request takes less time on the GPU, and the GPU is also free more often, because the same traffic now keeps it only 41 percent busy. At fixed traffic, utilization falls in proportion to service time. Most of the queue disappears, and the mean falls to 3.0 ms.
 
     Someone who chose A was applying Amdahl's law, which was the right tool in Section 1. It assumes that everything outside the model stays fixed. The queue does not stay fixed, because it depends on how fast the model is.}
 
@@ -424,7 +428,7 @@
     \mlsysnotemeta{2.5 min}{Core}%
     We sized the fleet as if each request went to one server. Some requests go to many. A search query, for example, may ask 100 servers, each holding part of the index, and it cannot finish until the last one replies. We met this case in Lecture 12, where each server was on time 99 percent of the time. Recall how often all 100 were on time together, and then think of a way to help the requests that were not.
 
-    \notecue{Check}{Only 36.6 percent of the time, which leaves the 63 percent of slow requests we counted in Lecture 12. The whole request waits for whichever server happens to be slow, as in the Google service on the slide.
+    \notecue{Check}{Only 36.6 percent of the time, which leaves the 63 percent of slow requests we counted in Lecture 12. If replies are independent, we multiply the probabilities that each server replies on time, giving $0.99^{100}$. The whole request waits for whichever server happens to be slow, as in the Google service on the slide.
 
     One remedy is hedging. When a reply takes longer than 95 percent of replies normally do, the system sends the same request to a second server and keeps whichever answer comes first. Only about 5 percent of requests are sent twice.}
 
@@ -507,9 +511,9 @@ Request concurrency: 1
     \mlsysnotemeta{2 min}{Optional}%
     Batching shares the fixed cost, but some deadlines are too tight to wait for a batch. The alternative is to make the fixed cost itself smaller, and that is the job of the serving engine. Each bar runs the same ResNet-50 on one image, and each engine removes something from the one above it.
 
-    Ordinary PyTorch starts every operation from Python. TorchScript saves the model as a graph, so Python is no longer involved, and the time is cut in half. ONNX Runtime also merges neighboring operations, which leaves 56 kernels to launch instead of 174. TensorRT, NVIDIA's compiler for inference, launches the whole graph at once. That is 9.3 times faster than where we started, and none of the gain comes from lower precision, because the first bar already ran in FP16.
+    Ordinary PyTorch starts every operation from Python. TorchScript saves the model as a graph of operations and their dependencies, so the server can run the graph without dispatching each operation from Python. This cuts the time in half. ONNX Runtime also merges neighboring operations, which leaves 56 kernels to launch instead of 174. TensorRT, NVIDIA's compiler for inference, launches the whole graph at once. That is 9.3 times faster than where we started, and none of the gain comes from lower precision, because the first bar already ran in FP16.
 
-    The green bars then lower the precision, which adds only another 1.3 times. Lower precision speeds up arithmetic, and a single image has very little arithmetic to speed up. It pays off at large batches.
+    The green bars then lower the precision. Dividing the TensorRT FP32 time by the TensorRT INT8 time gives an additional speedup of only 1.3 times. Lower precision speeds up arithmetic, and a single image has very little arithmetic to speed up. It pays off at large batches.
   }
 \end{frame}
 
@@ -540,9 +544,9 @@ Request concurrency: 1
     \mlsysnotemeta{2.5 min}{Core}%
     So far we have counted only the time a batch spends running, as if the images were already there. In a live service they arrive one by one, and someone has to wait. A simple rule is to collect requests for a fixed window and then send whatever has arrived.
 
-    The upper picture shows three such windows of 10 ms. The first request in a window waits almost the whole time, and the last hardly waits at all. The average is half the window. A 20 ms window therefore uses 10 ms of a 50 ms budget before the model starts.
+    The upper picture shows three such windows of 10 ms. The first request in a window waits almost the whole time, and the last hardly waits at all. With uniform arrivals, the average wait is half the window. A 20 ms window therefore uses 10 ms of a 50 ms budget before the model starts.
 
-    The lower charts show what the wait buys, and that depends on traffic. At 50 requests per second, most windows are empty, so waiting gains almost nothing. At 1,000, a window usually collects about ten. For this reason servers use two limits, a time limit and a maximum batch size, and the batch is ready to go when either one is reached. It runs as soon as a worker is free.
+    The lower charts show what the wait buys. At 50 requests per second, most windows are empty, so waiting gains almost nothing. At 1,000 requests per second, a 10 ms window averages ten arrivals. For this reason servers use two limits, a time limit and a maximum batch size, and the batch is ready to go when either one is reached. It runs as soon as a worker is free.
 
     \notecue{Watch for}{Half the window is only the average. A p99 deadline must allow for the full window, because the first request waits that long.}
   }
@@ -686,7 +690,7 @@ Request concurrency: 1
 
     The weights must be loaded, which is quicker from a local disk than from cloud storage. The process must also set up its connection to the GPU, called a CUDA context. The longest step is the last bar, where TensorRT compiles the model for this particular GPU. After that, the server runs a few practice inputs to finish its preparation. On a first deployment the total is about 35 s. If the compiled engine was saved beforehand and the container is already running, it is about 1.5 s.
 
-    ResNet-50 is a small model. The card shows measurements for much larger ones, where loading the weights alone took PyTorch 34 s and 84 s. With large models the weights themselves become the problem.
+    ResNet-50 is a small model. The card shows measurements for two much larger language models. Loading the weights alone took PyTorch 34 s for OPT-30B and 84 s for Llama 2 70B. With large models the weights themselves become the problem.
 
     \notecue{Watch for}{Cold starts do not affect only the first request of the day. They happen during spikes, new releases, and recovery from failures, which is when capacity is already short.}
   }
@@ -761,7 +765,7 @@ Request concurrency: 1
     \mlsysnotemeta{1 min}{Optional}%
     Suppose the server is already running and only the model is missing. A team with many models might keep them in host memory and copy one to the GPU when a request asks for it. This would save buying a GPU for each model.
 
-    The picture shows why it fails for interactive use. Every byte has to cross the PCIe link, through a connector like the one in the photo. At the link's best possible speed, a 10 GB model takes 312.5 ms. The deadline is 50 ms, so the request is late more than six times over before the model has done any work.
+    The picture shows why it fails for interactive use. Every byte has to cross the PCIe link, through a connector like the one in the photo. At the link's best possible speed, a 10 GB model takes 312.5 ms. The deadline is 50 ms, so the transfer alone takes more than six times the allowed time before the model has done any work.
 
     A model that must answer quickly therefore has to stay in GPU memory. Swapping remains reasonable for models that are used rarely and whose users can wait.
   }
@@ -827,7 +831,7 @@ Request concurrency: 1
     \mlsysnotemeta{3 min}{Core}%
     The second half of our question was what the promise costs. The fleet we sized used the H100, which is a fast and expensive GPU. The prices at the top add an ordinary CPU server and the T4, a smaller and older GPU. Work out the cost per million images when each one is fully busy. Then decide at what load a group of T4s is cheaper than one H100.
 
-    \notecue{Check}{Divide the hourly price by the images served in an hour. When full, the H100 is cheapest at \$0.16, although it costs the most to rent.
+    \notecue{Check}{Divide the hourly price by the number of millions of images served in an hour. When full, the H100 is cheapest at \$0.16, although it costs the most to rent.
 
     It is not always full, however, and it costs \$4 an hour either way. With T4s we can rent only as many as the traffic needs. Seven of them cost \$3.71 an hour and serve 2,800 images per second. Any more traffic needs an eighth, and then the T4s cost more than one H100. So T4s win up to 2,800 images per second, and the H100 wins above that.}
 
