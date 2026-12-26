@@ -16,7 +16,7 @@ Question: >-
   How should training be divided across the fleet?
 Answer:
   - Divide the work where the job runs out of memory or time, because each split shifts some of
-    the burden to communication and waiting.
+    the burden to communication and can leave workers waiting.
   - Replicas that divide a batch preserve the intended update only if they agree on the model
     state, weight each contribution correctly, and wait for every required gradient.
   - Choose the model partitions, replica count, batch schedule, and worker placement together,
@@ -28,14 +28,14 @@ Assumes: >-
   The reader can size training memory and compute time for one accelerator, price a collective
   exchange on a given network, and tell which transfers can hide behind computation.
 Argument: >-
-  A job leaves one accelerator for memory or time, and every split pays in traffic and waiting,
-  so those limits and costs come first. Next come the places the training loop can be cut and
-  what each cut sends over the network. Replicas follow because they change the update least and
-  show what workers wait for. That baseline shows when more replicas stop paying, and what
-  replicas cannot fit or carry motivates splitting the model. Once each split is priced alone,
-  they are combined under shared limits on memory and bandwidth, and the same reasoning extends
-  to jobs that train several models. Last, strategies are matched to the limiting constraint and
-  checked against what the runtime enforces.
+  A job leaves one accelerator for memory or time, and every split adds traffic and can add
+  waiting, so those limits and costs come first. Next come the places the training loop can be
+  cut and what each cut sends over the network. Replicas follow because they change the update
+  least and show what workers wait for. That baseline shows when more replicas stop paying, and
+  what replicas cannot fit or carry motivates splitting the model. Once each split is priced
+  alone, they are combined under shared limits on memory and bandwidth, and the same reasoning
+  extends to jobs that train several models. Last, strategies are matched to the limiting
+  constraint and checked against what the runtime enforces.
 Leaves out:
   - Checkpoint recovery and replacement of failed workers
   - Implementation of collective communication algorithms
@@ -106,8 +106,8 @@ Question: >-
   When does training outgrow an accelerator, and what does spreading the work cost?
 Answer: >-
   Insufficient memory or time can force workers to split computation, but input demand alone
-  cannot, and every split adds transfers, waiting, and failure risks that matter more as devices
-  get faster or links slower.
+  cannot, and every split adds points of failure, possible waiting, and transfers that can take
+  more of each step as devices get faster or links slower.
 Supplies: [1]
 Builds: >-
   The reader can estimate local memory, compute time, and network transfer costs. What workers
@@ -717,8 +717,9 @@ Answer: >-
   times per pass when they split a layer.
 Supplies: [1, 3]
 Builds: >-
-  Every split adds traffic and waiting. What workers send and how often they send it determine
-  which links can carry the traffic, and dividing examples leaves each worker's model whole.
+  Every split adds traffic and can leave workers waiting. What workers send and how often they
+  send it determine which links can carry the traffic, and dividing examples leaves each
+  worker's model whole.
 Teaches: none
 Reader can: >-
   Rule out a link for a proposed cut from what that cut sends between workers and how often.
@@ -2959,8 +2960,8 @@ Question: >-
   When do more replicas get us to the same quality sooner?
 Answer: >-
   More replicas reach the same quality sooner only while the time per update multiplied by the
-  number of updates falls, and lower precision speeds arithmetic but shrinks transfers only if
-  the messages use the narrower format too.
+  number of updates falls, and lower precision can speed arithmetic but shrinks transfers only
+  if the messages use the narrower format too.
 Supplies: [3, 4]
 Builds: >-
   With replicas, we can distinguish how long workers wait from how much progress each update
@@ -4187,9 +4188,9 @@ Compute precision and wire precision are separate choices. FP8 shortens local co
 Question: >-
   What can we split when replicas still overload a device or a link?
 Answer: >-
-  Different splits let workers train deeper or wider models, handle longer contexts, or store
-  more sparse parameters, at the cost of idle stages, frequent exchanges on fast links, or
-  uneven workloads as workers route data.
+  Workers can split the stack of layers, the work inside a layer, a long input sequence, or
+  sparse parameters such as embedding tables, at the cost of idle stages, frequent exchanges
+  that need fast links, or uneven workloads.
 Supplies: [1]
 Builds: >-
   Sharing storage leaves each worker responsible for every layer and can require repeated
@@ -6159,9 +6160,9 @@ Each chunk holds `{python} SelfCheckSystemsModelParallelism.context_str` / `{pyt
 Question: >-
   How do we choose replicas, pipeline stages, and layer shards together?
 Answer: >-
-  Put the most frequent exchanges on the fastest links, divide the model until each device can
-  hold its peak load, and choose between more replicas and deeper pipelines by each plan's time
-  per update and number of updates.
+  Keep only plans within the memory, transfer, batch, and budget limits, then choose the mix of
+  replicas, stages, and shards that reaches the target quality soonest, given its time per
+  update and number of updates.
 Supplies: [3]
 Builds: >-
   Each split has its own traffic and waiting costs, and batch growth has diminishing returns. A
@@ -7646,9 +7647,9 @@ Generated-token KV for `{python} CriticFreeRLBudget.rollout_seqs_str` of `{pytho
 Question: >-
   For a new workload, which split do we try first, and what would rule it out?
 Answer: >-
-  Choose a candidate split based on the limiting resource, then compare only plans that meet
-  memory, batch, bandwidth, and load balance requirements by measuring elapsed time and
-  accelerator use to reach the same quality.
+  Start with replicas if the model fits, sharded replicas or pipeline stages if only its layers
+  fit, and split layers otherwise, then reject plans that break memory, batch, bandwidth, or
+  balance limits and compare time and cost to target quality.
 Supplies: [3, 4]
 Builds: >-
   Different workloads and phases strain different resources. The resulting choice depends on
