@@ -4028,7 +4028,70 @@ Recommendation serving protects freshness rather than conversational continuity.
 
 Vision serving is usually closer to the stateless end of the spectrum because each image or frame can be retried on another replica. That simplicity changes where the checks belong. Thermal throttling threatens latency, while uncorrected memory errors threaten numerical validity; health policy must distinguish those consequences. Preprocessing checks must also prevent invalid resize, crop, color conversion, or normalization from producing apparently valid predictions. When a preprocessing or accelerator-health check fails, the service fails closed, withholding the prediction rather than returning one it cannot trust. At the edge, disconnection can require a validated smaller local model, delayed nonurgent work, or abstention when the available computation cannot meet the prediction contract.
 
-When a replica fails in the active-active pool of @fig-serving-redundancy, suppose each survivor can absorb its share of the failed replica's traffic and still has room for a retry. An image request meets its millisecond deadline if the client retries immediately on a ready replica and the retry finishes within the time left, whereas waiting for the health checks to remove the failed replica would exhaust that budget. Under the same load and deadline, a request that needs the lost KV cache of a long conversation misses the deadline even with an immediate retry, because rebuilding the cache from the retained history alone takes seconds to minutes.
+```{python}
+#| echo: false
+#| label: serving-failover-budget
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SERVING FAILOVER BUDGET
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-fault-tolerance-reliability-reliability-serving-fault-tolerance-5375
+# │          worked comparison below.
+# │
+# │ Goal:    Test whether a retry can finish on time after a replica fails.
+# │ Show:    Spare capacity, demand with retries, and elapsed time with and
+# │          without rebuilding the KV cache.
+# │ How:     Split traffic evenly and add the MLSysIM estimate for rebuilding
+# │          a full context to the time for the failed attempt and retry.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import Scenarios
+from mlsysim.core.units import GB, ms, second
+from mlsysim.fmt import check, fmt_rate, fmt_time
+
+class ServingFailoverBudget:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    replicas = Scenarios.ServingReplicas99x3.replicas
+    prefix = Scenarios.InvariantPrefixRebuildDgxH100
+    traffic = 60 / second  # scenario assumption: incoming requests
+    retries = 6 / second  # scenario assumption: additional attempts during failover
+    capacity = 60 / second  # scenario assumption: per replica for the ordinary workload
+    deadline = 500 * ms  # scenario assumption: time from the original request
+    retry = 200 * ms  # scenario assumption: failed attempt and retry without reconstruction
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    normal = traffic / replicas
+    spare = capacity - normal
+    survivors = replicas - 1
+    demand = (traffic + retries) / survivors
+    required = demand - normal
+    full = prefix.variant(prefix_tokens=prefix.workload.context_length).result
+    rebuild = full.rebuild_time
+    total = retry + rebuild
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(replicas == 3 and survivors == 2, "The pool loses one of three replicas")
+    check(normal == 20 / second and spare == 40 / second, "Normal load and spare capacity")
+    check(demand == 33 / second and required == 13 / second, "Demand including retries")
+    check(required < spare and demand < capacity, "Survivors have room for retries")
+    check(round(full.state.to(GB).magnitude) == 43, "Full context matches the cache in the text")
+    check(retry < deadline < rebuild, "Only the retry without reconstruction fits")
+    check(round(rebuild.to(second).magnitude, 1) == 11.5, "Full-context reconstruction")
+    check(round(total.to(second).magnitude, 1) == 11.7, "Retry with reconstruction")
+
+    # ┌── 4. OUTPUT (Formatting) ────────────────────────────────────────────────
+    traffic_qps_str = fmt_rate(traffic, "QPS", precision=0)
+    retries_qps_str = fmt_rate(retries, "QPS", precision=0)
+    capacity_qps_str = fmt_rate(capacity, "QPS", precision=0)
+    normal_qps_str = fmt_rate(normal, "QPS", precision=0)
+    spare_qps_str = fmt_rate(spare, "QPS", precision=0)
+    demand_qps_str = fmt_rate(demand, "QPS", precision=0)
+    required_qps_str = fmt_rate(required, "QPS", precision=0)
+    deadline_ms_str = fmt_time(deadline, unit=ms, precision=0)
+    retry_ms_str = fmt_time(retry, unit=ms, precision=0)
+    rebuild_s_str = fmt_time(rebuild, unit=second, precision=1)
+    total_s_str = fmt_time(total, unit=second, precision=1)
+```
+
+Suppose that in each of two services the three active replicas in @fig-serving-redundancy split `{python} ServingFailoverBudget.traffic_qps_str` evenly and each can serve `{python} ServingFailoverBudget.capacity_qps_str` within a `{python} ServingFailoverBudget.deadline_ms_str` deadline. Each normally serves `{python} ServingFailoverBudget.normal_qps_str`, leaving `{python} ServingFailoverBudget.spare_qps_str` of spare capacity. If one replica fails, the two survivors divide the original traffic plus `{python} ServingFailoverBudget.retries_qps_str` of retries, raising demand to `{python} ServingFailoverBudget.demand_qps_str` apiece. The increase of `{python} ServingFailoverBudget.required_qps_str` per survivor fits within the spare capacity, so the remaining test is whether the retry and any state recovery fit within the deadline. Suppose the failed attempt and immediate retry on a ready replica take `{python} ServingFailoverBudget.retry_ms_str` when the required state is available. An image request meets the deadline, whereas a request that loses the `{python} KvCacheLiveState.kv_gqa_str` KV cache of a `{python} KvCacheLiveState.context_k_str`-token conversation misses it because reprocessing the retained history on a DGX H100 adds an estimated `{python} ServingFailoverBudget.rebuild_s_str` of computation, bringing the total to about `{python} ServingFailoverBudget.total_s_str`.
 
 When redundancy cannot preserve full service, the remaining choice depends on the application contract. A validated reduced-capability response can preserve useful availability; if no such response is acceptable, the system must reject or defer the work. Graceful degradation makes the permitted reduction explicit before failure occurs.
 

@@ -4165,6 +4165,62 @@ One policy for quota borrowing uses four tiers. Production serving\index{Priorit
 
 As the over-subscription discussion in @sec-fleet-orchestration-bin-packing showed, a partly idle device is still a whole allocated device, so the safe burst limit follows from reclaimability rather than average SM utilization. Fractional sharing is a separate mechanism that requires an explicit MIG, MPS, or time-slicing contract. The scheduler must measure how quickly borrowed jobs can checkpoint, shrink, or terminate, and it must reserve the I/O and network bandwidth required for that transition. Only then can it bound the amount of opportunistic capacity that is safe to lend while still honoring the guarantee's response-time objective. Until reclamation completes, a borrowed job that still runs beside the owner's returning work is a noisy neighbor on the shared network and storage paths (@sec-fleet-orchestration-resource-isolation). Isolation and the reclaim deadline must together bound how much the borrower can slow the owner.
 
+```{python}
+#| echo: false
+#| label: lego-quota-reclaim-budget
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ QUOTA RECLAIM BUDGET
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-fleet-orchestration-burst-capacity, worked case below.
+# │ Goal:    Test concurrent guarantees against capacity and the reclaim deadline.
+# │ Show:    Available GPUs, total guarantees, reclaim time, and lending limit.
+# │ How:     Reuse the serving reservation and team quotas, then compare the
+# │          loan with the number of GPUs borrowers can release by the deadline.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.core.units import count, minute
+from mlsysim.fmt import check, fmt_count, fmt_time
+
+class QuotaReclaimBudget:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    fleet = 1500 * count  # scenario assumption: fleet size
+    serving = DiurnalGpuShift.serving_peak * count
+    headroom = 100 * count  # scenario assumption: failure and maintenance reserve
+    team_a = QuotaLending.guarantee * count
+    team_b = QuotaLending.scenario.borrower_guarantee * count
+    team_c = 200 * count  # scenario assumption: Team C's guarantee
+    loan = QuotaLending.lendable * count
+    deadline = 5 * minute  # scenario assumption: promised reclaim time
+    rate = 25 * count / minute  # scenario assumption: sustained checkpoint and release
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    capacity = fleet - serving - headroom
+    guarantees = team_a + team_b + team_c
+    reclaim_time = (loan / rate).to(minute)
+    limit = (rate * deadline).to(count)
+    shortfall = loan - limit
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(capacity == guarantees == 1000 * count, "Guarantees exactly fill capacity")
+    check(loan == 200 * count and reclaim_time == 8 * minute, "Full loan takes eight minutes")
+    check(deadline == 5 * minute < reclaim_time, "Reclaim misses the deadline")
+    check(limit == 125 * count and shortfall == 75 * count, "Team A falls short by 75 GPUs")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    fleet_gpus_str = fmt_count(fleet, label="GPU")
+    headroom_gpus_str = fmt_count(headroom, label="GPU")
+    capacity_gpus_str = fmt_count(capacity, label="GPU")
+    team_b_gpus_str = fmt_count(team_b, label="GPU")
+    team_c_gpus_str = fmt_count(team_c, label="GPU")
+    guarantees_gpus_str = fmt_count(guarantees, label="GPU")
+    deadline_min_str = fmt_time(deadline, unit=minute, precision=0, style="word")
+    released_gpus_str = fmt_count(rate * minute, label="GPU")
+    reclaim_min_str = fmt_time(reclaim_time, unit=minute, precision=0, style="word")
+    limit_gpus_str = fmt_count(limit, label="GPU")
+    shortfall_gpus_str = fmt_count(shortfall, label="GPU")
+```
+
+Suppose a fleet of `{python} QuotaReclaimBudget.fleet_gpus_str` reserves `{python} DiurnalGpuShift.ds_serving_peak_str` for nonpreemptible serving and holds back `{python} QuotaReclaimBudget.headroom_gpus_str` for failures and maintenance. The remaining `{python} QuotaReclaimBudget.capacity_gpus_str` exactly cover the guarantees of `{python} QuotaLending.guarantee_str` GPUs for Team A, `{python} QuotaReclaimBudget.team_b_gpus_str` for Team B, and `{python} QuotaReclaimBudget.team_c_gpus_str` for Team C, totaling `{python} QuotaReclaimBudget.guarantees_gpus_str`. Suppose Teams B and C use their full shares and Team A lends its idle `{python} QuotaLending.lendable_str` GPUs. When Team A needs its full share, the scheduler promises to return the loan within `{python} QuotaReclaimBudget.deadline_min_str`. If borrowers can checkpoint and release `{python} QuotaReclaimBudget.released_gpus_str` each minute from the moment Team A requests them, returning the full loan takes `{python} QuotaReclaimBudget.reclaim_min_str`. Team A is still short by `{python} QuotaReclaimBudget.shortfall_gpus_str` at the deadline, so the scheduler must cap the loan at the `{python} QuotaReclaimBudget.limit_gpus_str` that borrowers can return on time.
+
 ### Security and namespace isolation {#sec-fleet-orchestration-security-isolation}
 
 Teams that share a fleet must also be kept from observing or altering one another's model weights, training data, and inference traffic. A namespace provides only an administrative boundary that host, device, network, and storage controls must enforce. Network policy must cover the collective paths an admitted gang actually uses, and host networking moves the enforcement point off the pod network, so each path needs its own verification.

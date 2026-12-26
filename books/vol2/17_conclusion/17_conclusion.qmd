@@ -617,6 +617,49 @@ The team can use the expanded cluster to finish the planned run sooner or to do 
 
 Suppose the team needs to finish the planned run by a deadline the reference cluster would miss. A pilot measures the ideal uninterrupted step speedup of `{python} ConclusionExpansionOverhead.ideal_speedup_mult_str`, above the break-even speedup of `{python} ConclusionExpansionOverhead.breakeven_speedup_mult_str`. With the estimated recovery overhead, the expanded run meets the deadline and costs about `{python} ConclusionExpansionOverhead.ideal_accel_hours_extra_pct_str` more in accelerator-hours. The team approves the expansion because the deadline warrants that expense and the pilot confirms that the larger cluster fits within site power.
 
+```{python}
+#| echo: false
+#| label: conclusion-expansion-holdback
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ CONCLUSION EXPANSION HOLD-BACK CASE
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Alternative pilot in @sec-conclusion-complete-production-system-3885.
+# │
+# │ Goal: Test whether an earlier finish fits the accelerator-hour budget.
+# │ Show: Pilot speedup, budget limit, time saved, and extra accelerator-hours.
+# │ How: Apply the cluster doubling scenario to the same work at the assumed
+# │      speedup, including checkpoint-and-rework overhead at both sizes.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import Scenarios
+from mlsysim.fmt import check, fmt_multiple, fmt_percent
+
+class ConclusionExpansionHoldback:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    expansion = Scenarios.Gpt3ClusterDoubling1K
+    pilot_speedup = 1.2  # scenario assumption: uninterrupted step speedup
+    budget_extra_cap = 0.20  # scenario assumption: maximum extra accelerator-hours for fixed work
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    wall_time_cut = -expansion.run_time_change(pilot_speedup)
+    accel_hours_extra = expansion.accelerator_hours_change(pilot_speedup)
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(expansion.factor == 2, "The cluster doubles")
+    check(expansion.breakeven_speedup < pilot_speedup < expansion.factor, "The pilot beats break-even but falls short of ideal scaling")
+    check(round(wall_time_cut, 3) == 0.161, "The run finishes about 16.1 percent sooner")
+    check(round(accel_hours_extra, 3) == 0.678, "Accelerator-hours rise by about 67.8 percent")
+    check(round(accel_hours_extra, 3) > budget_extra_cap, "The increase exceeds the budget")
+    check(
+        round(accel_hours_extra, 3) == round(expansion.factor * (1 - round(wall_time_cut, 3)) - 1, 3),
+        "The displayed time saving must reproduce the displayed increase",
+    )
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    pilot_speedup_mult_str = fmt_multiple(pilot_speedup, precision=1, commas=False)
+    budget_extra_cap_pct_str = fmt_percent(budget_extra_cap, precision=0, commas=False, style="prose")
+    wall_time_cut_pct_str = fmt_percent(wall_time_cut, precision=1, commas=False, style="prose")
+    accel_hours_extra_pct_str = fmt_percent(accel_hours_extra, precision=1, commas=False, style="prose")
+```
+
+Suppose instead that exposed collective communication limits the uninterrupted step speedup in the pilot to `{python} ConclusionExpansionHoldback.pilot_speedup_mult_str`. With the same checkpoint-and-rework estimates, dividing the break-even speedup of `{python} ConclusionExpansionOverhead.breakeven_speedup_mult_str` by the pilot speedup gives the fraction of the original run time the expanded cluster needs for the same work. The run finishes about `{python} ConclusionExpansionHoldback.wall_time_cut_pct_str` sooner, but twice as many GPUs run for that remaining time, raising accelerator-hours by about `{python} ConclusionExpansionHoldback.accel_hours_extra_pct_str`. If the team can spend at most `{python} ConclusionExpansionHoldback.budget_extra_cap_pct_str` more accelerator-hours on the planned run, it rejects the expansion despite the earlier finish.
+
 The release decision then applies its own test to the model the expanded run produces. An end-to-end evaluation contract\index{Evaluation contract!production release} (principle \ref{pri-evaluation-contract}) fixes that test before exposure. The contract is one versioned release record that binds the candidate to production-equivalent measurements, accountable acceptance authority, tested recovery, and explicit conditions that invalidate the evidence. Its serving check requires the model to meet its p99 latency target under production-equivalent load with headroom left for rollback and fallback. For Archetype A, the governance checks require a provenance record that pins the data, code, and weights, evidence bounding what released outputs can disclose, and training-energy accounting over a stated boundary. A failing check sends the revision back to the fleet-stack row that owns the failure, which may mean changing the partition, placement, capacity allocation, or release plan, and the release proceeds only after the revised candidate passes. Suppose the candidate meets its latency target with headroom for rollback and fallback, but the provenance record omits a change to the training data. The team withholds release because it cannot verify which data the model trained on.
 
 ::: {.column-margin .margin-pointer}

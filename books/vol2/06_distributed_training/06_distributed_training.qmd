@@ -2777,6 +2777,74 @@ The allocation lifetimes in @fig-fsdp-parameter-lifetime separate persistent own
 
 A model fits only when all simultaneously live allocations fit. The persistent shards therefore establish a floor, while gathered units, saved activations, and prefetch determine how far the execution peak rises above it.
 
+```{python}
+#| echo: false
+#| label: zero-stage-peak-memory-selection
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ ZERO STAGE PEAK MEMORY SELECTION
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-distributed-training-systems-systems-memoryefficient-data-parallelism-zero-fsdp-0e69
+# │          (peak-memory stage selection after @fig-fsdp-parameter-lifetime).
+# │ Goal:    Compare simultaneous allocations with the space left by each stage.
+# │ Show:    Saved activations, layer buffers, and headroom per GPU.
+# │ How:     Use the ZeRO scenario and dense attention without checkpointing.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import Hardware, Scenarios
+from mlsysim.core.units import GB, BYTES_FP16
+from mlsysim.fmt import check, fmt_count, fmt_memory
+from mlsysim.physics import calc_activation_memory
+
+class ZeroStagePeakMemory:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    scenario = Scenarios.Llama2_7B_ZeroStages64
+    model = scenario.workload
+    state = scenario.result.stage_state
+    budget = Hardware.Cloud.A100.memory.labeled_capacity
+    local_batch = 2  # scenario assumption: sequences per GPU
+    seq_len = 2048  # scenario assumption: tokens per sequence
+    gathered_layers = 2  # scenario assumption: current layer and one prefetched layer
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    activations = calc_activation_memory(
+        model.layers,
+        seq_len,
+        local_batch,
+        model.hidden_dim,
+        n_heads=model.heads,
+        precision_bytes=BYTES_FP16,
+        strategy="none",
+        use_flash_attention=False,
+    ).to(GB)
+    layer = (scenario.result.weights / model.layers).to(GB)
+    gathered = gathered_layers * layer
+    headroom1 = budget - state["ZeRO-1"]
+    headroom2 = budget - state["ZeRO-2"]
+    headroom3 = budget - state["ZeRO-3"]
+    extra2 = activations + layer
+    extra3 = extra2 + gathered
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(gathered_layers == 2 and gathered == 0.875 * GB, "Current and prefetched layers")
+    check(61.2 * GB < activations < 61.21 * GB, "Dense attention activation budget")
+    check(50.68 * GB < headroom1 < 50.69 * GB < activations, "ZeRO-1 overflows")
+    check(61.64 * GB < extra2 < 61.65 * GB < headroom2 < 64.47 * GB, "ZeRO-2 fits")
+    check(62.51 * GB < extra3 < 62.52 * GB < headroom3 == 78.25 * GB, "ZeRO-3 fits")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    local_batch_str = fmt_count(local_batch, label="sequence")
+    seq_len_str = fmt_count(seq_len, label="token")
+    activations_gb_str = fmt_memory(activations, unit=GB, precision=2)
+    layer_gb_str = fmt_memory(layer, unit=GB, precision=2)
+    gathered_gb_str = fmt_memory(gathered, unit=GB, precision=2)
+    headroom1_gb_str = fmt_memory(headroom1, unit=GB, precision=2)
+    headroom2_gb_str = fmt_memory(headroom2, unit=GB, precision=2)
+    headroom3_gb_str = fmt_memory(headroom3, unit=GB, precision=2)
+    extra2_gb_str = fmt_memory(extra2, unit=GB, precision=2)
+    extra3_gb_str = fmt_memory(extra3, unit=GB, precision=2)
+```
+
+Suppose each of the `{python} DistTrainA100Memory.n_gpus_zero_str` processes `{python} ZeroStagePeakMemory.local_batch_str` of `{python} ZeroStagePeakMemory.seq_len_str` each with dense attention and no activation checkpointing. Saved activations alone occupy `{python} ZeroStagePeakMemory.activations_gb_str`, more than the `{python} ZeroStagePeakMemory.headroom1_gb_str` ZeRO-1 leaves. Assume equal layer sizes and a single FP16 gradient buffer for the current layer. With that buffer (`{python} ZeroStagePeakMemory.layer_gb_str`), ZeRO-2 needs `{python} ZeroStagePeakMemory.extra2_gb_str` of its `{python} ZeroStagePeakMemory.headroom2_gb_str` headroom. ZeRO-3 also fits, using `{python} ZeroStagePeakMemory.extra3_gb_str` of `{python} ZeroStagePeakMemory.headroom3_gb_str` when it holds the current layer and prefetches the next (`{python} ZeroStagePeakMemory.gathered_gb_str` together). Provided the remaining space covers workspaces, ZeRO-2 is the lightest stage that fits and preserves the synchronous update by reducing the same global gradient in shards and gathering the updated weights.
+
 The choice between FSDP and DDP\index{FSDP!trade-offs with DDP}\index{DDP!comparison with FSDP} begins with peak memory. If replicated state, activations, and working buffers fit, DDP avoids repeated parameter gathers. When optimizer and gradient storage are the obstacle, ZeRO-2 offers savings while leaving parameters replicated. If parameters themselves do not fit, ZeRO-3/FSDP, offload, or partitioned computation must address that remaining constraint. For a 70B+ model on `{python} DistTrainA100Memory.a100_mem_gb_str` devices, the need for tensor parallelism depends on the gathered layer size, activation budget, and throughput target; parameter count alone does not decide it.
 
 Memory-efficient data parallelism requires careful tuning of sharding strategy\index{Sharded data parallelism!sharding granularity} (by layer, by transformer block, or flat) and mixed precision settings. Finer sharding reduces per-GPU memory but increases communication frequency, because more AllGather and ReduceScatter operations must execute per training step. Replicated or sharded, a data-parallel design earns its added workers only when they turn into faster progress toward target quality, and scaling efficiency measures that conversion.
@@ -6512,6 +6580,65 @@ The deeper pipeline is chosen at this scale for two reasons. Its `{python} Hybri
 
 ```{python}
 #| echo: false
+#| label: hybrid-batch-ceiling-calc
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ GLOBAL BATCH AT FIXED PIPELINE SCHEDULE
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-distributed-training-systems-systems-hybrid-parallelism-configuration-design.
+# │ Goal:    Test both pipeline depths against a workload-specific batch ceiling.
+# │ Show:    Replica counts and sequences per update for each depth.
+# │ How:     Divide the fleet by GPUs per replica and multiply by the sequences
+# │          each replica processes per update in the 3D training loop.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt_count
+
+class HybridBatchCeiling:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    fleet_gpus = TensorParallel3DTraffic.total_gpus
+    tp = HybridMemoryAccounting.tensor_parallel
+    deep_stages = HybridMemoryAccounting.pipeline_parallel
+    shallow_stages = HybridConfigFeasibility.pp_c
+    microbatches = HybridMemoryAccounting.microbatches
+    sequences_per_microbatch = TensorParallel3DTraffic.microbatch
+    ceiling = 20_000  # scenario assumption: critical batch in sequences for this training phase
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    deep_gpus = tp * deep_stages
+    shallow_gpus = HybridMemoryAccounting.replica_gpus_c
+    deep_replicas = fleet_gpus // deep_gpus
+    shallow_replicas = fleet_gpus // shallow_gpus
+    sequences_per_replica = microbatches * sequences_per_microbatch
+    deep_batch = deep_replicas * sequences_per_replica
+    shallow_batch = shallow_replicas * sequences_per_replica
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check((fleet_gpus, tp, deep_stages, shallow_stages) == (16_384, 8, 16, 4), "Expected the two worked placements")
+    check((microbatches, sequences_per_microbatch) == (32, 4), "Expected the 3D loop schedule")
+    check(sequences_per_replica == 128, "Expected 128 sequences per replica per update")
+    check(tp == HybridConfigFeasibility.tp_c == TensorParallel3DTraffic.tp, "Keep TP fixed")
+    check(shallow_gpus == tp * shallow_stages, "Use configuration C's replica size")
+    check(deep_stages == TensorParallel3DTraffic.pp, "Use the 3D loop depth")
+    check(deep_replicas == TensorParallel3DTraffic.dp == HybridMemoryAccounting.scenario.dp_size, "Match the 3D loop")
+    check(deep_replicas * deep_gpus == shallow_replicas * shallow_gpus == fleet_gpus, "Fill both layouts exactly")
+    check((deep_replicas, shallow_replicas) == (128, 512), "Expected the two replica counts")
+    check(ceiling == 20_000, "Expected the assumed ceiling in sequences")
+    check((deep_batch, shallow_batch) == (16_384, 65_536), "Expected the two global batches in sequences")
+    check(deep_batch <= ceiling < shallow_batch, "Only the deeper pipeline should meet the ceiling")
+
+    # ┌── 4. OUTPUT (Formatting) ────────────────────────────────────────────────
+    deep_gpus_str = fmt_count(deep_gpus, label="GPU")
+    ceiling_count_str = fmt_count(ceiling, label="sequence")
+    sequences_per_replica_count_str = fmt_count(sequences_per_replica, label="sequence")
+    deep_replicas_str = fmt_count(deep_replicas, label="replica")
+    shallow_replicas_str = fmt_count(shallow_replicas, label="replica")
+    deep_batch_count_str = fmt_count(deep_batch, label="sequence")
+    shallow_batch_count_str = fmt_count(shallow_batch, label="sequence")
+```
+
+Suppose the team sets a ceiling of `{python} HybridBatchCeiling.ceiling_count_str` per update at the estimated critical batch size for this phase of training. Each replica processes `{python} HybridBatchCeiling.sequences_per_replica_count_str` per update in `{python} HybridMemoryAccounting.microbatches_str` microbatches of `{python} TensorParallel3DTraffic.microbatch_str` sequences each. With TP-`{python} HybridMemoryAccounting.tensor_parallel_str` confined to one node, each PP-`{python} HybridMemoryAccounting.pipeline_parallel_str` replica occupies `{python} HybridBatchCeiling.deep_gpus_str`, so the `{python} TensorParallel3DTraffic.total_gpus_str` hold `{python} HybridBatchCeiling.deep_replicas_str`. At PP-`{python} HybridConfigFeasibility.pp_c_value_str`, each replica occupies `{python} HybridMemoryAccounting.replica_gpus_c_str` GPUs, leaving room for `{python} HybridBatchCeiling.shallow_replicas_str`. Multiplying each replica count by the sequences per replica gives `{python} HybridBatchCeiling.deep_batch_count_str` for the deeper pipeline and `{python} HybridBatchCeiling.shallow_batch_count_str` for the shallower one. Only the deeper pipeline stays within the ceiling at this schedule.
+
+```{python}
+#| echo: false
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ 3D PARALLELISM CONFIGURATION FOR GPT-175B
 # ├─────────────────────────────────────────────────────────────────────────────
@@ -7245,6 +7372,57 @@ class CriticFreeRLBudget:
 **Systems insight**: Dropping the critics moves the limiting constraint from static memory to the distribution of response lengths. Reserving the full cap for every response would exceed the rollout replica's HBM once the weights are included. Releasing cache as responses finish reduces memory pressure, but the fixed batch still leaves most slots idle in the tail. The fleet's levers for critic-free RL therefore act on the tail. When more prompts are waiting than there are slots, refilling each finished slot confines the idle time to the end of the phase. The system can also cap response length, at the risk of truncating useful responses; sample more prompts than an update needs and discard the slowest, which biases training toward short responses; or let rollout run one update ahead of training, at the cost of learning from responses of a slightly older policy.
 
 :::
+
+```{python}
+#| echo: false
+#| label: colocated-vs-dedicated-rollout-budget
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ CO-LOCATED VERSUS DEDICATED ROLLOUT GENERATION
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-distributed-training-rlhf-critic-free (co-located versus
+# │          dedicated rollout comparison).
+# │ Goal:    Compare the cost of serial handoffs with one weight refresh.
+# │ Show:    Payload, transfer time per step, and generation time with a pipeline.
+# │ How:     Add the NDR handoffs to the weight-read time for the same batch.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import Systems
+from mlsysim.core.units import BYTES_FP16, MB, ms, second
+from mlsysim.fmt import check, fmt_memory, fmt_time
+
+class ColocatedVsDedicatedRollout:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    batch = CriticFreeRLBudget.rollout_seqs
+    width = CriticFreeRLBudget.scenario.policy.hidden_dim
+    stages = RLHFBudget.pp
+    fabric = Systems.Fabrics.InfiniBand_NDR
+    steps = CriticFreeRLBudget.max_tokens
+    dedicated = CriticFreeRLBudget.gen_phase
+    refresh = CriticFreeRLBudget.sync_time
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    payload = (batch * width * BYTES_FP16).to(MB)
+    handoffs = ((stages - 1) * (fabric.latency + payload / fabric.bandwidth)).to(ms)
+    saved = (steps * handoffs).to(second)
+    colocated = dedicated + saved
+    gain = saved - refresh
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(stages == 4 and RLHFBudget.tp == CriticFreeRLBudget.tp, "Same tensor degree across four stages")
+    check(4.19 * MB < payload < 4.20 * MB, "Full batch hidden state")
+    check(0.26665 * ms < handoffs < 0.26667 * ms, "Three serial handoffs")
+    check(44.95 * second < colocated < 45.05 * second, "Co-located generation")
+    check(2.175 * second < saved < 2.185 * second, "Time saved before refresh")
+    check(1.825 * second < gain < 1.835 * second, "Time saved after refresh")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    payload_mb_str = fmt_memory(payload, unit=MB, precision=1)
+    handoffs_ms_str = fmt_time(handoffs, unit=ms, precision=4)
+    colocated_s_str = fmt_time(colocated, unit=second, precision=1)
+    saved_s_str = fmt_time(saved, unit=second, precision=2)
+    gain_s_str = fmt_time(gain, unit=second, precision=2)
+```
+
+Suppose the trainer generates the same batch on its `{python} RLHFBudget.pp_value_str` pipeline stages at the same tensor degree, with all sequence slots advancing together. The stages read their weight shards in sequence, so at the same HBM bandwidth their read times sum to the dedicated replica's weight-read time. If each boundary carries the full `{python} ColocatedVsDedicatedRollout.payload_mb_str` hidden state over one NDR link without overlap, the three handoffs add `{python} ColocatedVsDedicatedRollout.handoffs_ms_str` per step. Over `{python} CriticFreeRLBudget.max_steps_str` steps, this model gives `{python} ColocatedVsDedicatedRollout.colocated_s_str` for co-located generation and `{python} CriticFreeRLBudget.gen_phase_s_str` for dedicated generation. The dedicated workers save `{python} ColocatedVsDedicatedRollout.saved_s_str` in handoffs, leaving a gain of `{python} ColocatedVsDedicatedRollout.gain_s_str` after the `{python} CriticFreeRLBudget.sync_time_s_str` weight refresh.
 
 RLHF shows why no single parallelism strategy is sufficient by itself. The policy model may need tensor and pipeline parallelism, the reference and reward models behave like inference services, the value model may require training state, critic-free methods trade that state for a longer rollout tail, and the rollout data pipeline changes shape from step to step. The procedure that handles this case is the general one, which identifies the limiting constraint first and then chooses the parallelism pattern that moves the least data while fitting the required state.
 

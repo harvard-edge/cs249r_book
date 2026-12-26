@@ -5619,6 +5619,64 @@ class StreamVsStageEconomics:
 
 Napkin math \ref{nbk-data-storage-egress-tax} turns the iceberg into a decision rule: the cheapest storage tier is not always the cheapest delivery path. Object storage can remain the source of truth, but repeated reads make egress, request overhead, and idle-accelerator cost part of the storage design. Multi-epoch vision training may justify staging on local NVMe by the `{python} StreamVsStageEconomics.first_cheaper_epoch_word_str` epoch, while single-epoch language-model pretraining may leave the corpus in object storage and optimize the streaming path instead. The running example stages anyway, although it reads its corpus only once, because egress is not what decides it. Each node's share of the shards fits easily on local NVMe, the staging copy happens once before the clock starts, and local reads keep object-store latency tails out of every training step. When compute and bucket share a region, transfer fees largely disappear and the same comparison turns on request charges, latency, and idle accelerators instead. The architecture is therefore chosen from access pattern, read count, and latency sensitivity rather than from \$/GB/month alone.
 
+```{python}
+#| echo: false
+#| label: data-storage-stream-vs-stage-delivery-gate
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ STREAM-VS-STAGE DELIVERY GATE
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-storage-economics, immediately after the egress comparison.
+# │ Goal:    Test both placements against the vision job's epoch deadline.
+# │ Show:    Epoch times, local capacity and bandwidth needs, and annual cost.
+# │ How:     Divide corpus size by each rate, split the load evenly, and
+# │          reuse the annual cost of one staging transfer per run.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.core.units import GB, USD, minute, second
+from mlsysim.fmt import check, fmt_bandwidth, fmt_memory, fmt_time, fmt_usd, fmt_word
+
+class StreamVsStageDeliveryGate:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    dataset = StreamVsStageEconomics.dataset
+    required_bw = TextImageBandwidth.image_bw
+    object_bw = StorageHierarchyTable.object_bw
+    nodes = StorageFuelLineContext.run_nodes
+    node_capacity = NvmeTierContext.local_nvme_capacity
+    node_bw = NvmeTierContext.raid0_bw
+    short_epochs = 2  # scenario assumption: full passes per run
+    source_cost = StreamVsStageEconomics.s3_annual
+    one_pass_cost = StreamVsStageEconomics.stage_egress_annual
+    stage_cost = StreamVsStageEconomics.stage_total
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    deadline = (dataset / required_bw).to(minute)
+    stream_time = (dataset / object_bw).to(minute)
+    shard = (dataset / nodes).to(GB)
+    shard_bw = (required_bw / nodes).to(GB / second)
+    stream_cost = source_cost + short_epochs * one_pass_cost
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(stream_time > deadline, "Streaming misses the epoch deadline")
+    check(round(deadline.magnitude, 2) == 2.75, "Epoch deadline in minutes")
+    check(round(stream_time.magnitude, 2) == 8.33, "Streaming time in minutes")
+    check(shard <= node_capacity and shard_bw <= node_bw, "Each node can hold and serve its share")
+    check(round(shard.magnitude, 1) == 195.3, "Local share in GB")
+    check(round(shard_bw.magnitude, 3) == 1.182, "Local demand in GB/s")
+    check(short_epochs == 2 and StreamVsStageEconomics.runs_per_year == 4, "Two epochs per run, four runs per year")
+    check(abs(stream_cost.to(USD).magnitude - 48_000) < 1, "Annual streaming bill")
+    check(abs(stage_cost.to(USD).magnitude - 90_000) < 1, "Annual staging bill")
+    check(stream_cost < stage_cost, "Streaming has the lower bill")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    deadline_min_str = fmt_time(deadline, unit=minute, precision=2, style="word")
+    stream_min_str = fmt_time(stream_time, unit=minute, precision=2, style="word")
+    shard_gb_str = fmt_memory(shard, unit=GB, precision=1)
+    shard_bw_gb_per_s_str = fmt_bandwidth(shard_bw, unit=GB / second, precision=3)
+    epochs_word_str = fmt_word(short_epochs)
+    stream_usd_str = fmt_usd(stream_cost, precision=0)
+```
+
+Suppose the vision job trains for `{python} StreamVsStageDeliveryGate.epochs_word_str` epochs per run on a `{python} StreamVsStageEconomics.dataset_tb_str` corpus and must sustain `{python} TextImageBandwidth.image_bw_gb_per_s_str` across `{python} StorageFuelLineContext.run_nodes_str` nodes. At that rate, each epoch allows about `{python} StreamVsStageDeliveryGate.deadline_min_str` for delivery. Even at the assumed aggregate limit of `{python} StorageHierarchyTable.object_bw_str`, streaming from S3 takes about `{python} StreamVsStageDeliveryGate.stream_min_str` per epoch. If the team stages equal shares before training and each node reads only its own share, each node needs `{python} StreamVsStageDeliveryGate.shard_gb_str` of space and `{python} StreamVsStageDeliveryGate.shard_bw_gb_per_s_str` of read bandwidth, both within its local NVMe limits of `{python} NvmeTierContext.local_nvme_capacity_tb_str` and `{python} NvmeTierContext.raid0_bw_gb_per_s_str`. Both placements meet the requirement to retain the original in S3 throughout the year. For `{python} StreamVsStageEconomics.runs_str` runs per year, streaming costs `{python} StreamVsStageDeliveryGate.stream_usd_str` in storage and egress and staging costs `{python} StreamVsStageEconomics.stage_total_usd_str`, so the team chooses staging as the only option that meets the deadline at these rates.
+
 The cost analysis extends to the parallel file system tier, which occupies a middle ground between NVMe and object storage in both performance and price. A parallel file system capable of delivering `{python} StoragePyramidContext.pfs_bw_tb_per_s_str` aggregate bandwidth requires roughly 100 OSS nodes, each with multiple NVMe drives and high-bandwidth network connections. Because the throughput target, not the stored capacity, sets that server count, a bandwidth-sized system costs far more than its stored bytes alone would suggest. This expense is justified only if the alternative, streaming from object storage and paying egress fees, is even more expensive, or if the latency requirements of checkpoint writes cannot be met by object storage alone. The break-even analysis depends on the organization's workload mix. A team running a single long training job may find that staging data on local NVMe and bypassing the parallel file system entirely is the cheapest option, while a team running many concurrent short jobs benefits from the shared namespace that a parallel file system provides.
 
 ```{python}
