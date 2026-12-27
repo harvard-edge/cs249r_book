@@ -124,9 +124,9 @@ def restarts():
     ax.set_xlim(0, 20)
     ax.set_xticks([0, 10, 20])
     ax.tick_params(labelsize=13)
-    ax.set_xlabel(f"Restarts, of {r['n']}", fontsize=14)
+    ax.set_xlabel(f"Replies, of {r['n']}", fontsize=14)
     ax.spines['left'].set_visible(False)
-    ax.set_title(f"{len(r['by_tool'])} kinds of first step", fontsize=15, color=C['text'], fontweight='bold', loc='left')
+    ax.set_title(f"{len(r['by_tool'])} kinds of proposed first step", fontsize=15, color=C['text'], fontweight='bold', loc='left')
     sp.save(fig, OUT / 'restarts.svg')
 
 def lost():
@@ -456,8 +456,8 @@ def fence():
         s.save(f'fence_step{k}')
 
 def prefill():
-    p = {'tokens': 10202, 'cold': 8.696280956, 'warm': 0.120057106, 'load': 0.778227584, 'n': 3}
-    rows = [('Same server,\nprefix held', p['warm'], 'memory', '0.12 s'), ('Model reloaded,\nfull prefill', p['cold'], 'danger', '8.7 s')]
+    p = {'cold_tokens': 10202, 'warm_tokens': 10215, 'cold': 8.696280956, 'warm': 0.120057106, 'load': 0.778227584, 'n': 3}
+    rows = [(f"Same server,\nprefix held\n{p['warm_tokens']:,} tokens", p['warm'], 'memory', '0.12 s'), (f"Model reloaded,\nfull prefill\n{p['cold_tokens']:,} tokens", p['cold'], 'danger', '8.7 s')]
     fig, ax = plt.subplots(figsize=(5.8, 1.9))
     for i, (lab, v, ck, txt) in enumerate(rows):
         y = 1 - i
@@ -468,7 +468,7 @@ def prefill():
     ax.set_yticks([])
     ax.spines['left'].set_visible(False)
     ax.tick_params(labelsize=12)
-    ax.set_xlabel('Time to the first token of the next call, s (10,202 tokens)', fontsize=12)
+    ax.set_xlabel('Time to the first token of the next call, s', fontsize=12)
     sp.save(fig, OUT / 'prefill.svg')
 
 def feynman():
