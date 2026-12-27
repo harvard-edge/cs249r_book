@@ -445,6 +445,7 @@ class Pods(Registry):
         chips=4096,
         memory=128 * TiB,
         power=3 * ureg.megawatt,
+        chips_per_cube=64,
         metadata=Metadata(
             provenance=pc.TPU_V4_POD_ENVELOPE,
             description="TPU v4 pod: 4,096 chips and 128 TiB of HBM from the paper; 3 MW is an MLSysIM power estimate, about 3.8 times the chips-only draw, not a published figure.",

@@ -25,6 +25,8 @@ class DatasetProfile(BaseModel):
     total_duration: Optional[Quantity] = None
     embodiments: Optional[int] = None
     tasks: Optional[int] = None
+    # Separate datasets pooled into this collection (None for a single dataset).
+    source_datasets: Optional[int] = Field(default=None, ge=1)
     # Tabular click-log feature counts: integer-valued
     # (dense) and categorical columns per example, e.g. Criteo's 13 and 26.
     dense_features: Optional[int] = Field(default=None, ge=1)

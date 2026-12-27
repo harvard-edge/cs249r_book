@@ -177,6 +177,16 @@ EXPECTED_TRANSFORMER_SPECS = {
     "Mixtral-8x7B": dict(
         parameters_m=46700.0, layers=32, hidden_dim=4096, heads=32,
     ),
+    # Smaller and open models, read 2026-12-27 from each paper or released config.json;
+    # exact counts are element totals of the released weights.
+    "OPT-175B": {"parameters_m": 175000, "layers": 96, "hidden_dim": 12288, "heads": 96},
+    "BLOOM-176B": {"parameters_m": 176247.27, "layers": 70, "hidden_dim": 14336, "heads": 112},
+    "Megatron-Turing NLG 530B": {"parameters_m": 530000, "layers": 105, "hidden_dim": 20480, "heads": 128},
+    "GPT-J 6B": {"parameters_m": 6053.38, "layers": 28, "hidden_dim": 4096, "heads": 16},
+    "Mistral-7B-Instruct-v0.2": {"parameters_m": 7241.73, "layers": 32, "hidden_dim": 4096, "heads": 32},
+    "Mistral 7B": {"parameters_m": 7241.73, "layers": 32, "hidden_dim": 4096, "heads": 32},
+    "Qwen2.5-7B-Instruct": {"parameters_m": 7615.62, "layers": 28, "hidden_dim": 3584, "heads": 28},
+    "DistilBERT (base)": {"parameters_m": 66.99, "layers": 6, "hidden_dim": 768, "heads": 12},
 }
 
 @pytest.mark.parametrize(

@@ -7,7 +7,8 @@ computes it. Prose, captions, alt text, equations, quizzes and study sheets prin
 computed values instead and need no pin (binder/docs/LEGO_CELLS.md). Each pin
 records where such a number appears and how to recompute it. Pins live beside the content they check, one ``<unit>_pins.yml``
 per chapter folder (``books/vol1/13_model_serving/model_serving_pins.yml``), per
-volume ``frontmatter``, ``backmatter`` or ``parts`` folder, per TinyTorch module
+volume ``frontmatter``, ``backmatter`` or ``parts`` folder, per lecture deck
+(``slides/vol3/03_test_time_compute/test_time_compute_pins.yml``), per TinyTorch module
 or StaffML page folder, and ``mlsysim/mlsysim_pins.yml`` for MLSysIM sources
 (``pins_home``). Binder holds the check, not the data (2026-12-18):
 
@@ -75,6 +76,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[3]
 # Where pin files live: beside the content, never under binder/ (2026-12-18).
 PINS_GLOBS = ("books/vol*/*/*_pins.yml", "studysheets/vol*/*/*_pins.yml",
+              "slides/vol*/*/*_pins.yml",
               "mlsysim/*_pins.yml", "tinytorch/src/*/*_pins.yml",
               "staffml/app/src/**/*_pins.yml")
 GLYPH_OUTLINES_PATH = REPO_ROOT / "binder" / "tools" / "audit" / "svg_glyph_outlines.json"
@@ -1362,7 +1364,7 @@ def pins_home(rel: str) -> str:
     and otherwise the file's own folder (a TinyTorch module, a StaffML page).
     """
     parts = rel.split("/")
-    if parts[0] in ("books", "studysheets") and len(parts) > 3 and parts[1].startswith("vol"):
+    if parts[0] in ("books", "studysheets", "slides") and len(parts) > 3 and parts[1].startswith("vol"):
         unit = "/".join(parts[:3])
     elif parts[0] == "mlsysim":
         return "mlsysim/mlsysim_pins.yml"

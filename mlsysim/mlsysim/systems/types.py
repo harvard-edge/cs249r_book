@@ -542,6 +542,8 @@ class PodEnvelope(BaseModel):
     chips: int
     memory: Quantity
     power: Quantity
+    # Chips in one fixed building block of the pod's network (a TPU v4 cube).
+    chips_per_cube: Optional[int] = Field(default=None, ge=1)
     metadata: Metadata = Field(default_factory=Metadata)
 
     @field_validator("memory", mode="after")
