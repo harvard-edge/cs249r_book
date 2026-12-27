@@ -2,9 +2,10 @@
 """Write the question pages of the Instructor Hub from the contracts in the book.
 
 One page per volume, instructors/volN-questions.qmd: the question the volume
-answers, a road map of its chapters, then each chapter's question, then each
-section's, every one with its answer. The numbers beside a section are the parts of
-the chapter's answer that it helps with, from the Supplies field of its contract. The text above the markers
+answers, then a map of its parts and chapters with a line that leads from each part
+to the next. A chapter opens in place to show its answer and its sections. Each
+point of the answer names the sections that support it, from the Supplies field of
+their contracts. The text above the markers
     <!-- questions:start -->  and  <!-- questions:end -->
 is edited by hand. Everything between them is generated.
 
@@ -52,10 +53,6 @@ def plain(text: str) -> str:
     return text
 
 
-def numbered(parts: list) -> str:
-    return "<ol>" + "".join(f"<li>{plain(part)}</li>" for part in parts) + "</ol>"
-
-
 def read_contracts() -> dict:
     """Every volume's contracts, from binder. Stops with binder's message if a chapter fails its check."""
     command = [sys.executable, str(ROOT / "binder" / "binder"), "info", "contracts", "--all", "--json"]
@@ -65,71 +62,35 @@ def read_contracts() -> dict:
     return json.loads(done.stdout)["volumes"]
 
 
-def supported_parts(supplies: list, count: int) -> str:
-    """A section's numbered dots, each in its own column. The columns of the other parts stay empty."""
-    names = [str(part) for part in supplies]
-    listed = names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
-    dots = "".join(f"<b>{part}</b>" if part in supplies else "<i></i>" for part in range(1, count + 1))
-    return (f'<span class="qs-parts"><span class="visually-hidden">Helps with part{"s" * (len(names) > 1)} {listed} '
-            f'of the answer.</span><span aria-hidden="true">{dots}</span></span>')
+def row(kind: str, anchor: str, number: str, title: str, question: str) -> list:
+    """The opening of a chapter or a section: the line that is always visible."""
+    return [f'<details class="qs-row qs-{kind}" id="{anchor}">',
+            f'<summary><span class="qs-num">{number}</span> <span class="qs-title">{plain(title)}</span> '
+            f'<span class="qs-q">{plain(question)}</span></summary>']
 
 
-def supported_text(supplies: list, answer: list) -> str:
-    """The parts of the chapter's answer that a section helps with, in full."""
-    parts = "".join(f'<li value="{part}">{plain(answer[part - 1])}</li>' for part in sorted(supplies))
-    return f"<p>It helps with this part of the chapter\u2019s answer.</p><ol>{parts}</ol>".replace(
-        "this part", "this part" if len(supplies) == 1 else "these parts")
+def chapter_answer(num: int, contract: dict) -> list:
+    """The points of a chapter's answer, each with links to the sections that support it."""
+    lines = ['<ul class="qs-answer">']
+    for part, point in enumerate(contract["fields"]["Answer"], start=1):
+        numbers = [section["number"] for section in contract["sections"] if part in section["fields"]["Supplies"]]
+        links = ", ".join(f'<a href="#sec-{num}-{number}">{num}.{number}</a>' for number in numbers)
+        lines.append(f'<li>{plain(point)} <span class="qs-from">Section{"s" * (len(numbers) > 1)} {links}</span></li>')
+    return [*lines, "</ul>"]
 
 
-def chapter_lines(num: int, url: str, level: int, contract: dict) -> list:
-    """One chapter: a Markdown heading, so that it is in the page's contents, then its list."""
-    title = contract["title"].replace("&", "\\&")
-    answer = contract["fields"]["Answer"]
-    lines = [f'{"#" * level} {num}. {title} {{#ch-{num:02d} .qs-chapter}}', "", "```{=html}",
-             '<details class="qs-answer">',
-             f'  <summary>{plain(contract["fields"]["Question"])}</summary>',
-             f'  {numbered(answer)}',
-             f'  <p><a href="{html.escape(url)}">Read the chapter</a></p>',
-             "</details>", '<p class="qs-key" aria-hidden="true">Part of the answer</p>',
-             '<div class="qs-sections">']
+def chapter_lines(num: int, url: str, contract: dict) -> list:
+    """A chapter: its question, and inside it the answer and the sections in the order of the book."""
+    lines = [*row("chapter", f"ch-{num:02d}", str(num), contract["title"], contract["fields"]["Question"]),
+             '<div class="qs-inside">', *chapter_answer(num, contract),
+             f'<p><a href="{html.escape(url)}">Read chapter {num}</a></p>']
     for section in contract["sections"]:
         number, fields = section["number"], section["fields"]
         link = f'{url}#{section["id"]}' if section["id"] else url
-        lines += ["  <details>",
-                  f'    <summary><span class="qs-num">{num}.{number}</span>'
-                  f'<span class="qs-title">{plain(section["title"])}</span> '
-                  f'<span class="qs-q">{plain(fields["Question"])}</span> '
-                  f'{supported_parts(fields["Supplies"], len(answer))}</summary>',
-                  f'    <p>{plain(fields["Answer"])} '
-                  f'<a href="{html.escape(link)}">Read section {num}.{number}</a></p>',
-                  f'    <div class="qs-helps">{supported_text(fields["Supplies"], answer)}</div>',
-                  "  </details>"]
-    return [*lines, "</div>", "```", ""]
-
-
-def flow(groups: list, next_lines: dict) -> str:
-    """What leads from each part to the next, in words: Foundations → Development, then the line."""
-    names = [part.partition(": ")[2] or part for part, chapters in groups if len(chapters) > 1]
-    parts = [part for part, chapters in groups if len(chapters) > 1]
-    steps = "".join(f'<li><b>{plain(name)} <span aria-hidden="true">\u2192</span>'
-                    f'<span class="visually-hidden">to</span> {plain(after)}</b> {plain(next_lines[part])}</li>'
-                    for part, name, after in zip(parts, names, names[1:]))
-    return f'  <ol class="qs-flow" aria-label="From each part to the next">{steps}</ol>'
-
-
-def road_map(groups: list, next_lines: dict) -> list:
-    """The volume on one screen: a band for each part, and what leads from one part to the next."""
-    lines = ['  <ol class="qs-map" aria-label="Road map of the volume">']
-    for part, chapters in groups:
-        alone = len(chapters) == 1
-        lines.append('    <li><div class="qs-alone"><ol>' if alone else
-                     f'    <li><div class="qs-band"><p>{plain(part)}</p><ol>')
-        lines += [f'      <li><a href="#ch-{num:02d}"><b>{num}. {plain(contract["title"])}</b> '
-                  f'<span>{plain(contract["fields"]["Question"])}</span></a></li>'
-                  for num, _, contract in chapters]
-        then = f'<p class="qs-next">{plain(next_lines[part])}</p>' if part in next_lines else ""
-        lines.append(f"    </ol></div>{then}</li>")
-    return [*lines, "  </ol>"]
+        lines += [*row("section", f"sec-{num}-{number}", f"{num}.{number}", section["title"], fields["Question"]),
+                  f'<p>{plain(fields["Answer"])} <a href="{html.escape(link)}">Read section {num}.{number}</a></p>',
+                  "</details>"]
+    return [*lines, "</div>", "</details>"]
 
 
 def chapters_by_part(vol: str, volume: dict) -> list:
@@ -153,24 +114,25 @@ def chapters_by_part(vol: str, volume: dict) -> list:
 
 
 def volume_block(vol: str, volume: dict) -> str:
-    groups, fields = chapters_by_part(vol, volume), volume["fields"]
-    lines = ["<!-- questions:start -->", "```{=html}", f'<div class="qs-volume qs-{vol}">',
-             f'  <p class="qs-volume-q" role="heading" aria-level="2">{plain(fields["Question"])}</p>',
-             f'  <p class="qs-brief">{plain(fields["Brief"])}</p>',
-             flow(groups, fields["Next"]),
-             '  <details class="qs-roadmap"><summary>See every chapter on a road map</summary>',
-             *road_map(groups, fields["Next"]), "  </details>",
-             '  <p class="qs-volume-a" role="heading" aria-level="2">The volume\u2019s answer in full</p>',
-             f'  {numbered(fields["Answer"])}', "</div>",
+    fields = volume["fields"]
+    points = "".join(f"<li>{plain(point)}</li>" for point in fields["Answer"])
+    lines = [f'<div class="qs-volume qs-{vol}">',
+             f'<p class="qs-volume-q" role="heading" aria-level="2">{plain(fields["Question"])}</p>',
+             f'<p class="qs-brief">{plain(fields["Brief"])}</p>',
+             f'<details class="qs-full"><summary>The volume\u2019s answer in full</summary><ul>{points}</ul></details>',
              '<p class="qs-controls"><button type="button" class="btn btn-sm btn-outline-secondary" '
-             'id="qs-toggle">Show all answers on this page</button></p>', "```", ""]
-    for part, chapters in groups:
+             'id="qs-toggle">Show all answers</button></p>']
+    for part, chapters in chapters_by_part(vol, volume):
         alone = len(chapters) == 1
+        lines.append(f'<div class="qs-part{" qs-alone" * alone}">')
         if not alone:
-            lines += [f"## {part}", ""]
-        for num, url, contract in chapters:
-            lines += chapter_lines(num, url, 2 if alone else 3, contract)
-    return "\n".join([*lines, "<!-- questions:end -->"])
+            lines.append(f'<p class="qs-part-name" role="heading" aria-level="2">{plain(part)}</p>')
+        for chapter in chapters:
+            lines += chapter_lines(*chapter)
+        lines.append("</div>")
+        if part in fields["Next"]:
+            lines.append(f'<p class="qs-next">{plain(fields["Next"][part])}</p>')
+    return "\n".join(["<!-- questions:start -->", "```{=html}", *lines, "</div>", "```", "<!-- questions:end -->"])
 
 
 def main() -> int:
