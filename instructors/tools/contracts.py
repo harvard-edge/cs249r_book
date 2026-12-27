@@ -107,6 +107,16 @@ def chapter_lines(num: int, url: str, level: int, contract: dict) -> list:
     return [*lines, "</div>", "```", ""]
 
 
+def flow(groups: list, next_lines: dict) -> str:
+    """What leads from each part to the next, in words: Foundations → Development, then the line."""
+    names = [part.partition(": ")[2] or part for part, chapters in groups if len(chapters) > 1]
+    parts = [part for part, chapters in groups if len(chapters) > 1]
+    steps = "".join(f'<li><b>{plain(name)} <span aria-hidden="true">\u2192</span>'
+                    f'<span class="visually-hidden">to</span> {plain(after)}</b> {plain(next_lines[part])}</li>'
+                    for part, name, after in zip(parts, names, names[1:]))
+    return f'  <ol class="qs-flow" aria-label="From each part to the next">{steps}</ol>'
+
+
 def road_map(groups: list, next_lines: dict) -> list:
     """The volume on one screen: a band for each part, and what leads from one part to the next."""
     lines = ['  <ol class="qs-map" aria-label="Road map of the volume">']
@@ -147,11 +157,13 @@ def volume_block(vol: str, volume: dict) -> str:
     lines = ["<!-- questions:start -->", "```{=html}", f'<div class="qs-volume qs-{vol}">',
              f'  <p class="qs-volume-q" role="heading" aria-level="2">{plain(fields["Question"])}</p>',
              f'  <p class="qs-brief">{plain(fields["Brief"])}</p>',
-             '  <p class="qs-controls"><button type="button" class="btn btn-sm btn-outline-secondary" '
-             'id="qs-toggle">Show all answers on this page</button></p>',
-             *road_map(groups, fields["Next"]),
+             flow(groups, fields["Next"]),
+             '  <details class="qs-roadmap"><summary>See every chapter on a road map</summary>',
+             *road_map(groups, fields["Next"]), "  </details>",
              '  <p class="qs-volume-a" role="heading" aria-level="2">The volume\u2019s answer in full</p>',
-             f'  {numbered(fields["Answer"])}', "</div>", "```", ""]
+             f'  {numbered(fields["Answer"])}', "</div>",
+             '<p class="qs-controls"><button type="button" class="btn btn-sm btn-outline-secondary" '
+             'id="qs-toggle">Show all answers on this page</button></p>', "```", ""]
     for part, chapters in groups:
         alone = len(chapters) == 1
         if not alone:
