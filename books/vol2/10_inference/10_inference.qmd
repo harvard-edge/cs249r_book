@@ -12,13 +12,25 @@ How does a fleet answer millions of requests on time and affordably?
 :::
 
 <!-- # CHAPTER CONTRACT
+Question: >-
+  How does a fleet answer millions of requests on time and affordably?
 Answer:
-  A fleet lowers the cost per acceptable, timely response by sharing work where deadlines allow
-  and keeping enough capacity ready for bursts and failures.
-Assumes:
+  - Because serving costs recur with each request, the fleet compares choices for the same
+    offered traffic by the total serving cost per acceptable response delivered on time, and it
+    counts rejected requests as well as delays along the entire request path.
+  - Sharing work across requests lowers that cost when the savings outweigh the added waiting
+    and the cost of holding, moving, or rebuilding each request's state.
+  - A change lowers that cost when spending falls relative to the useful responses delivered, so
+    the fleet aims at the workload's bottleneck, and it lowers precision or splits a model
+    across devices only when quality holds and added communication still fits the deadline.
+  - The fleet protects useful capacity by directing requests to replicas that can finish them on
+    time and limiting the work that tenants and retries can impose on others.
+  - The fleet must keep enough capacity ready where it can handle bursts of requests and traffic
+    diverted by failures before new replicas start or failed ones recover.
+Assumes: >-
   The reader can estimate execution and communication time, distinguish memory capacity from
   bandwidth, and measure useful work on a replica under a fixed workload.
-Argument:
+Argument: >-
   Live traffic makes replica speed an incomplete guide, so first name the limits that force work
   onto more devices. Distribution adds delays, so useful capacity must be defined before it can
   be priced, and the price justifies a map of where each decision acts. Inside a replica,
@@ -92,10 +104,17 @@ Training is paid for each model version; serving continues throughout that versi
 ## Inference Cost and Serving Architecture {#sec-inference-scale-scaling-inference-beyond-single-machines-54e6}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show why replica efficiency alone cannot predict how long users wait under live traffic.
+Question: >-
+  Why can users still wait too long when a replica runs efficiently?
+Answer: >-
+  When requests arrive unevenly, waiting in the queue delays the first token, while competing
+  work on the same replica lengthens the gaps between tokens in a reply already streaming.
+Supplies: [1]
+Builds: >-
+  We can measure how much useful work a replica performs under a fixed workload. Live traffic
+  introduces waits that can exceed a deadline even when the model runs quickly.
 Teaches: none
-Reader can:
+Reader can: >-
   Classify a delay by whether it postpones the first response or interrupts an active stream.
 -->
 
@@ -456,11 +475,17 @@ TTFT ends when the first token reaches the client, so queueing, tokenization, an
 ## Limits of Single-Machine Serving {#sec-inference-scale-singlemachine-serving-insufficient-3f13}
 
 <!-- # SECTION CONTRACT
-Job:
-  Separate the limits that call for more replicas from those that call for dividing a model
-  across devices.
+Question: >-
+  Which limits call for more replicas, and which call for splitting the model across devices?
+Answer: >-
+  More replicas can shorten queues when demand exceeds capacity, while a model that cannot fit
+  on a single device or finish a lone request on time may need to run across several devices.
+Supplies: [3]
+Builds: >-
+  Waiting for a busy replica and waiting for the model itself call for different remedies.
+  Adding devices raises capacity but can also add communication and coordination delays.
 Teaches: none
-Reader can:
+Reader can: >-
   Choose between replication and sharding by finding which limit is exceeded, device memory, one
   replica's peak throughput, or the deadline for a lone request.
 -->
@@ -551,14 +576,23 @@ The model fits and one request meets its deadline, so the trigger is throughput,
 ## SLO Goodput and the Serving Tax {#sec-inference-scale-serving-tax-overhead-distribution-5ef3}
 
 <!-- # SECTION CONTRACT
-Job:
-  Define useful serving capacity as responses that meet their requirements, counted across the
-  whole request path.
+Question: >-
+  How much useful capacity remains once every delay along a request's path is counted?
+Answer: >-
+  Useful capacity is SLO goodput, the rate of acceptable responses the service delivers on time
+  for a fixed request mix once every delay on the request path is counted, unlike the fleet's
+  goodput, which is a share of capacity.
+Supplies: [1]
+Builds: >-
+  Distribution can shorten execution while adding waits elsewhere. The rate of acceptable,
+  timely completions gives the fleet a common unit for comparing capacity and pricing useful
+  work.
 Teaches:
   - SLO goodput and the serving tax
-Reader can:
-  Compare configurations by counting acceptable responses delivered on time per second for the
-  same request mix.
+Reader can: >-
+  Compare configurations at the same offered load and request mix by acceptable responses
+  delivered on time per second, and check whether failures and rejections stay within the
+  service target.
 -->
 
 A replica that runs near its hardware limit still wastes its capacity if requests wait so long in queues, network hops, and host processing that responses arrive after the user's deadline. Because a served request counts as useful work only when it meets its latency and quality targets, every stage it crosses spends part of that contract's budget.
@@ -717,12 +751,19 @@ Very little: a faster link shortens only network transfer, while queueing consum
 ## Serving Cost Dominance in Production {#sec-inference-scale-serving-cost-dominates-training-cost-576a}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show when recurring serving cost overtakes training cost, so the cost of each useful response
-  becomes the lever.
+Question: >-
+  When does the cost of serving a model overtake the cost of training it?
+Answer: >-
+  Serving costs, including idle capacity and wasted work, recur for as long as the model is in
+  service, so they overtake the one-time cost of training only if the deployment lasts long
+  enough at its rate of spending.
+Supplies: [1]
+Builds: >-
+  The fleet uses the rate of useful completions to calculate the cost per response. When traffic
+  is heavy, even a small saving per response adds up over the deployment.
 Teaches:
   - Serving cost dominance
-Reader can:
+Reader can: >-
   Calculate when cumulative serving cost overtakes training cost from the rate of useful
   responses and the cost of each one.
 -->
@@ -1278,12 +1319,19 @@ A model cost \$`{python} ServingCostSimple.training_millions_str`M to train and 
 ## Serving Workloads and the Serving Hierarchy {#sec-inference-scale-serving-hierarchy-fe8c}
 
 <!-- # SECTION CONTRACT
-Job:
-  Separate serving decisions by level so a fix is aimed where the workload actually loses
-  capacity.
+Question: >-
+  Where can we cut the cost of a useful response?
+Answer: >-
+  The workload determines whether savings depend on shortening a request's wait, improving
+  execution within a replica, distributing work across replicas, or controlling competition
+  among tenants.
+Supplies: [3]
+Builds: >-
+  Lost capacity adds to the recurring cost of serving requests. A replica can run requests more
+  efficiently if it waits to group them, but the gain depends on how much work they can share.
 Teaches:
   - Serving hierarchy
-Reader can:
+Reader can: >-
   Identify which level of the serving system controls a measured delay.
 -->
 
@@ -1338,15 +1386,22 @@ The serving decisions that follow climb this hierarchy from a single request's w
 ## Batching Strategies at Scale {#sec-inference-scale-batching-strategies-scale-6733}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show how waiting to group requests buys shared work, and how long each kind of workload can
-  afford to wait.
+Question: >-
+  When is it worth making requests wait to share work?
+Answer: >-
+  Waiting to form a batch is worthwhile when requests arrive frequently and sharing work raises
+  useful throughput within the time left, and when replies differ in length, the scheduler can
+  refill each vacated slot if the new request's state fits.
+Supplies: [2]
+Builds: >-
+  A request can wait for others to join its batch if its deadline allows. When replies vary in
+  length, a replica can reuse vacated slots only if it has room for the new requests' state.
 Teaches:
   - Batch formation trades waiting for reuse
   - Iteration-level batching
   - Feature-parallel sparse serving
   - Per-request compute budget
-Reader can:
+Reader can: >-
   Choose a batching policy from the work requests can share, their arrival rate and spread of
   lengths, and the latency left to spend.
 -->
@@ -3595,15 +3650,23 @@ Waste is one minus mean over maximum length: `{python} SelfCheckBatchingStrategi
 ## KV Cache Management {#sec-inference-scale-kv-cache-management-04ed}
 
 <!-- # SECTION CONTRACT
-Job:
-  Bound how many requests a replica can admit by the memory their retained state will grow to
-  need.
+Question: >-
+  How many requests can a replica admit as each request's KV cache grows?
+Answer: >-
+  A replica can admit requests while their cached state fits beside the model, its adapters, and
+  working memory, counting shared data once, and it must reserve space for growth or pay to move
+  or rebuild state later.
+Supplies: [2]
+Builds: >-
+  A replica can reuse a freed slot only if it has room for the new request's state. A worker
+  builds that state in one pass and extends it step by step, so moving a request between workers
+  requires moving or rebuilding its state.
 Teaches:
   - KV cache as admission budget
   - Paged KV allocation and prefix sharing
   - Speculative decoding
   - Multi-LoRA batched adapter execution
-Reader can:
+Reader can: >-
   Calculate how many sequences a replica can admit once memory is reserved for their remaining
   growth.
 -->
@@ -4657,14 +4720,22 @@ Every layer stores a key vector and a value vector per KV head at `{python} Self
 ## Prefill and Decode {#sec-inference-scale-prefill-decode}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show how admitting prompts stalls active streams and when separating the two kinds of work
-  repays the transfer cost.
+Question: >-
+  How can prompts and streaming replies share accelerators without stalls or idle compute?
+Answer: >-
+  Processing a long prompt in pieces between generation steps limits stalls, checking several
+  drafted tokens at once uses idle compute, and separate workers pay off only if they lower the
+  cost of timely responses after state transfers and waits.
+Supplies: [2, 3]
+Builds: >-
+  The size of the cached state affects the cost of moving a request between workers. Each
+  request needs a limit on the compute it may use. Long prompts often strain compute while small
+  batches of replies strain memory bandwidth, so their remedies differ.
 Teaches:
   - Prefill-decode interference and chunked prefill
-Reader can:
-  Decide whether separate pools deliver more on-time responses than interleaving once state
-  transfer is charged against the first-token and token-gap deadlines.
+Reader can: >-
+  Decide whether separate pools lower the cost per timely response compared with interleaving at
+  the same offered load, counting state transfers, waits in both pools, and idle capacity.
 -->
 
 Admitting a 4,096-token prompt onto a worker that is already streaming replies to thirty users saturates the GPU's Tensor Cores for hundreds of milliseconds and freezes every active token stream until the prompt finishes. A language-model request is two workloads in sequence. Prefill reads the whole prompt in one forward pass and writes its keys and values into the cache sized in @sec-inference-scale-kv-cache-wall, while decode extends that cache one token per step until the response ends. When long-prompt prefill and small-batch decode run the same weights on opposite sides of the roofline ridge, their asymmetry determines which optimization helps which phase, how a replica schedules them when they share a worker, and whether they should share one at all.
@@ -5493,12 +5564,20 @@ Verification is cheap only while decode leaves compute idle. A large batch alrea
 ## Weight Quantization for Serving {#sec-inference-scale-weight-quantization-serving-097b}
 
 <!-- # SECTION CONTRACT
-Job:
-  Match numeric precision to the resource that limits execution, without losing the response
-  quality the service requires.
+Question: >-
+  How does the workload's bottleneck determine which numeric precision to test?
+Answer: >-
+  Lower precision for weights alone can reduce storage needs or the bandwidth needed to read
+  weights, while lowering precision for both weights and activations can speed computation if
+  the hardware supports the format and response quality holds.
+Supplies: [3]
+Builds: >-
+  Prompt processing and generation can strain different resources. Lower precision can free
+  memory or shorten execution, but a model may still exceed the space or time available on a
+  single device.
 Teaches:
   - Serving precision decision
-Reader can:
+Reader can: >-
   Pick the precision format worth testing for a workload from the resource that limits it.
 -->
 
@@ -6063,11 +6142,20 @@ Quantizing activations as well as weights moves the arithmetic onto INT8 units, 
 ## Model Sharding for Inference {#sec-inference-scale-model-sharding-inference-82b3}
 
 <!-- # SECTION CONTRACT
-Job:
-  Decide how to divide a model across devices when one device lacks the memory or the speed.
+Question: >-
+  How should we split a model that still cannot fit or finish on time?
+Answer: >-
+  Each shard must fit on its device, and splitting work within layers shortens execution for a
+  lone request only when the time saved exceeds the added communication and synchronization
+  delays.
+Supplies: [3]
+Builds: >-
+  Reducing precision may leave a replica too large or too slow. Dividing the model changes the
+  traffic and waiting inside each replica, which together determine the capacity available to
+  incoming requests.
 Teaches:
   - Serving parallelism chosen by the SLO
-Reader can:
+Reader can: >-
   Judge whether a proposed partition fits each device and still leaves time for communication
   before the deadline.
 -->
@@ -7035,13 +7123,21 @@ Every token pays two AllReduces per layer, and decode's small per-layer compute 
 ## Load Balancing and Request Routing {#sec-inference-scale-load-balancing-request-routing-4997}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show how routing can use spare capacity without spreading overload when a replica slows down.
+Question: >-
+  Which replica can finish an arriving request on time?
+Answer: >-
+  The router sends the request to a replica that can meet the deadline after accounting for
+  unfinished work and any state it must rebuild, rejects it if none can, and limits retries to
+  keep a slow replica from overloading others.
+Supplies: [4]
+Builds: >-
+  Each replica has a service rate and a limit on retained state. Those limits can change when a
+  replica slows down or another tenant consumes resources the router expected to be available.
 Teaches:
   - State-aware request routing
   - Tail latency under fan-out
   - Overload containment
-Reader can:
+Reader can: >-
   Decide where to send a request, or whether to reject it, from each replica's unfinished work
   relative to its capacity and the time remaining.
 -->
@@ -7730,11 +7826,18 @@ The request waits for its slowest leaf: `{python} SelfCheckLoadBalancingRequest.
 ## Multi-Tenancy and Isolation {#sec-inference-scale-multitenancy-isolation-688c}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show how to share capacity while keeping one tenant's burst or failure from disrupting others.
+Question: >-
+  How can tenants share replicas without one tenant’s burst or failure disrupting others?
+Answer: >-
+  Quotas that include outstanding reservations for tokens, memory, and other scarce resources
+  limit interference, while protection from a shared worker’s failure requires separate workers.
+Supplies: [4]
+Builds: >-
+  Routing depends on capacity remaining available after admission. Tenant limits protect each
+  share, but even protected queues can grow faster than the fleet can serve them.
 Teaches:
   - Token-denominated tenant isolation
-Reader can:
+Reader can: >-
   Decide whether to admit a tenant's request against its remaining quotas after counting
   reservations already outstanding.
 -->
@@ -8012,12 +8115,20 @@ class SelfCheckMultitenancyIsolation:
 ## Autoscaling and Capacity Control {#sec-inference-scale-autoscaling-capacity-control}
 
 <!-- # SECTION CONTRACT
-Job:
-  Decide when to add or release replicas from how fast demand changes and how long new capacity
-  takes to become ready.
+Question: >-
+  How much spare capacity must stay ready while new replicas start up?
+Answer: >-
+  The reserve must cover work that existing replicas cannot finish on time during startup, and
+  when separate pools process prompts and generate replies, each pool must match its reserve to
+  its own demand and service rate.
+Supplies: [5]
+Builds: >-
+  The fleet counts both backlogged and rejected work to assess unmet demand. New replicas take
+  time to start, and a regional failure can disable the reserve along with the replicas it
+  protects.
 Teaches:
   - Phase-aware autoscaling and cold start
-Reader can:
+Reader can: >-
   Size the ready reserve needed to cover a surge until new replicas can serve the outstanding
   work.
 -->
@@ -8642,12 +8753,19 @@ Decode can saturate memory bandwidth while arithmetic units look idle, so utiliz
 ## Global Inference Infrastructure {#sec-inference-scale-global-inference-infrastructure-df52}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show how distance, placement rules, and regional failures constrain where the fleet can answer
-  a request.
+Question: >-
+  Where may the fleet answer a request when users are far away or a region fails?
+Answer: >-
+  The fleet rules out cached answers it may not reuse and regions barred by placement or version
+  rules, then compares completion time and cost to choose among regions with ready capacity and
+  access to the required state.
+Supplies: [4, 5]
+Builds: >-
+  A reserve protects users only where the fleet can reach them and process their data. Distance,
+  recovery work, and placement rules narrow the choices before cost can decide among them.
 Teaches:
   - Edge response and semantic caching
-Reader can:
+Reader can: >-
   Rule out the regions and cached answers a request may not use before choosing among the rest
   by latency or cost.
 -->
@@ -9552,14 +9670,21 @@ False. It first excludes regions failing data-placement, artifact-version, readi
 ## Case Studies {#sec-inference-scale-case-studies-9689}
 
 <!-- # SECTION CONTRACT
-Job:
-  Test whether choices made one at a time still meet their latency and capacity budgets when
-  combined, while naming the quality and cost conditions left to measurement.
+Question: >-
+  How do we know whether these choices together deliver affordable answers on time?
+Answer: >-
+  Testing the choices together at the same offered load and request mix reveals which constraint
+  still limits the workload, and comparing cost per acceptable, timely response shows savings
+  only among designs that meet the quality and availability targets.
+Supplies: [1, 3]
+Builds: >-
+  Each choice can move a delay or cost elsewhere. The combined design must preserve the quality
+  and freshness users require while delivering enough timely responses to justify its expense.
 Teaches:
   - Cascaded and decoupled serving pipelines
-Reader can:
+Reader can: >-
   Identify which constraint still keeps a combined serving design from its targets after one
-  part is improved.
+  part is improved, and check timely responses and rejected requests at the same offered load.
 -->
 
 Individual serving optimizations such as quantization, continuous batching, sharding, or caching can look decisive in isolation yet still leave a production endpoint missing its latency, memory, or cost contract when combined under real traffic. The five design cases below are illustrative composites rather than descriptions of named companies' internal deployments, and their request rates, latency budgets, hardware allocations, and update cadences follow the chapter's scenario convention. Each case is governed by a different constraint: one replica's decode step, embedding scale, variable-length generation, cascade cost, or multimodal freshness. Orca and vLLM supply the previously cited scheduling and memory-management mechanisms; the scenarios combine those ideas with precision, routing, sharding, and admission control.

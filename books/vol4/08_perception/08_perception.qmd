@@ -14,13 +14,25 @@ When is a sensor reading good enough to act on?
 :::
 
 <!-- # CHAPTER CONTRACT
+Question: >-
+  When is a sensor reading good enough to act on?
 Answer:
-  A reading can be acted on when its capture time, position, and measured error check out, no
-  fault is flagged, and the machine can still stop within the clearance left.
-Assumes:
+  - The reading must report the physical quantity the proposed motion depends on and cover the
+    relevant region under the conditions of use.
+  - The robot must be able to express the measurement in the required coordinates for the
+    instant of capture, using valid calibration and known limits on clock error.
+  - The oldest required reading must still be fresh enough at each use for the robot to stop
+    within the clearance left after an allowance for measured position error, and independent
+    protection must cover errors larger than that allowance.
+  - To decide whether the path is clear, the robot must check the model's judgment against
+    independent range measurements, because a confident prediction can miss an obstacle and a
+    reading with no fault flag can still be wrong.
+  - Each consumer must be able to verify the reading's origin, integrity, age, calibration,
+    error limits, and health status and refuse it when a required check fails.
+Assumes: >-
   The reader can compute a stopping distance, budget the delay before braking starts, and name
   the operating conditions and runtime checks a learned policy needs.
-Argument:
+Argument: >-
   The proposed motion decides what the sensors must measure. Capture takes time while the
   machine moves, so each sample has its own instant and pose, and a consumer can use them only
   after conversion to its own clock and frame. Once the evidence is dated, its age can be priced
@@ -91,12 +103,19 @@ A camera can recognize an obstacle correctly and still report where it stood bef
 ## Choosing Evidence for a Spatial Decision {#sec-perception-photons-to-claims}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show how the proposed motion decides what the machine must measure before it can judge
-  clearance or contact.
+Question: >-
+  What must the robot measure before it can judge a proposed motion?
+Answer: >-
+  The proposed motion determines which physical quantity the sensor must measure and which
+  region it must cover under the expected conditions.
+Supplies: [1]
+Builds: >-
+  Trials left hazards that only protection on the running machine can cover, and protection
+  needs trustworthy readings. The task determines what the sensor must measure, but motion
+  during capture can distort or erase the details the robot needs.
 Teaches:
   - Sensor chosen by physical quantity
-Reader can:
+Reader can: >-
   Choose the sensor whose measured quantity answers the question a proposed action asks, under
   the conditions it will meet.
 -->
@@ -218,15 +237,22 @@ The benchmark scores the label, not how old the position is. Robot and worker ke
 ## Capture Physics and Calibration {#sec-perception-transduction-calibration}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show how capture timing and calibration limit the geometry a moving machine can recover from a
-  sensor.
+Question: >-
+  What can the robot recover from a sample captured while the sensor was moving?
+Answer: >-
+  The robot can correct shifts between successive samples when it knows the sensor's position
+  and orientation at each capture and has the necessary range information, but it cannot recover
+  detail erased by blur.
+Supplies: [1, 2]
+Builds: >-
+  The task determines what the sensor must resolve. Capture can preserve enough detail to locate
+  a feature, but each sample still belongs to a particular time and viewpoint.
 Teaches:
   - Capture epoch
   - Calibration chain
   - Rolling-shutter and de-skew geometry
   - Event cameras and asynchronous contrast
-Reader can:
+Reader can: >-
   Decide which effects of motion during capture can be removed using each sample's time and
   pose, and which detail is lost for good.
 -->
@@ -797,12 +823,19 @@ Rows are exposed in sequence, so the moving camera sees each lower part of the p
 ## Timestamps and Coordinate Frames {#sec-perception-handoff}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show how to place a measurement in the consumer's clock and frame at the instant it was
-  captured.
+Question: >-
+  What does each part of the machine need to place a sample in time and space?
+Answer: >-
+  The consumer needs a capture time with bounded clock error and a valid calibration for every
+  link between the sensor and its own coordinates, because timing and mounting errors can both
+  displace the measured point.
+Supplies: [2]
+Builds: >-
+  Each sample has its own time and viewpoint. The consumer converts the capture time to its own
+  clock and the measured position to its own frame. The reading's age starts at capture.
 Teaches:
   - Clock domains and the clock-conversion bound
-Reader can:
+Reader can: >-
   Calculate how much skew between two sensors' time stamps a task can tolerate before a moving
   point leaves its position tolerance.
 -->
@@ -1212,17 +1245,24 @@ The yaw error rotates every measured direction by the same angle. The resulting 
 ## Bounding Observation Age {#sec-perception-age-budget}
 
 <!-- # SECTION CONTRACT
-Job:
-  Derive how much stopping clearance the machine spends while its evidence ages on the way to a
-  decision.
+Question: >-
+  How much stopping clearance does the robot lose while its evidence ages?
+Answer: >-
+  The robot's travel toward the hazard, from the capture of the oldest required reading to the
+  decision, uses up an equal amount of clearance, including travel while the reading awaits
+  delivery or reuse.
+Supplies: [3]
+Builds: >-
+  A reading's age starts at capture. The stopping budget limits how long the system can take to
+  deliver the reading under load.
 Teaches:
   - Observation age
   - Current evidence age
   - Latency waterfall
   - Oldest required evidence across sensors
-Reader can:
+Reader can: >-
   Calculate the stopping distance an observation's age costs, counting every stage from capture
-  to dispatch once.
+  to the decision once.
 -->
 
 Even when a rack-end observation is dated at capture and placed in a calibrated coordinate frame, the scene it describes belongs to the past. Delivering that measurement across an embodied runtime adds acquisition, bus transport, queueing, and neural inference delay while the robot continues to move. Any delivery deadline for perception must therefore track the full physical interval from energy integration at the detector through dispatch, bounding the observation's age before downstream actuators act.
@@ -1766,12 +1806,19 @@ Propagation corrects where the object lies relative to the robot now. It cannot 
 ## Ingestion Overhead and Memory Bus Contention {#sec-perception-cost-ingestion}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show why a frame can still arrive late when no one copies it, because devices compete for the
-  same memory.
+Question: >-
+  What can make a frame too old by the time it reaches memory?
+Answer: >-
+  Copies add memory traffic, but even an uncopied frame waits when bursts of camera writes and
+  accelerator reads compete for shared memory, so it can exceed its age limit or be dropped if
+  the receiver's buffer fills.
+Supplies: [3]
+Builds: >-
+  The stopping budget limits how long a reading can wait. Shared memory makes timely delivery
+  depend on peak traffic, and a frame that arrives on time can still misplace an obstacle.
 Teaches:
   - Zero-copy capture ingestion
-Reader can:
+Reader can: >-
   Diagnose a late or dropped frame that average bandwidth says should have arrived on time.
 -->
 
@@ -1905,17 +1952,26 @@ The separate microcontroller keeps checking on schedule and rejects evidence tha
 ## Spatial Error and Clearance Bounds {#sec-perception-error-clearance}
 
 <!-- # SECTION CONTRACT
-Job:
-  Derive the extra separation a clearance check must hold for spatial error and decide which
-  evidence can justify it.
+Question: >-
+  How much extra clearance covers position error, and what must catch the errors it cannot
+  cover?
+Answer: >-
+  Position errors measured against known positions under the conditions of use set an allowance,
+  rare larger errors need independent protection, and range evidence of an obstacle must
+  override a learned judgment that the path is clear.
+Supplies: [3, 4]
+Builds: >-
+  Timely delivery leaves a limited distance for position error. Measurements establish an
+  allowance that can still be exceeded and depends on the sensors working under the conditions
+  tested.
 Teaches:
   - Clearance inset from measured residuals
   - Metric veto
   - Perception-side independence
   - Conformal prediction
-Reader can:
-  Decide how much extra separation to hold from an estimated obstacle, using measured residuals
-  instead of a reported spread.
+Reader can: >-
+  Set an allowance for position error from errors measured against known positions instead of a
+  reported spread, and say what must protect the robot when an error exceeds it.
 -->
 
 If perception places a warehouse rack upright just a few centimeters farther from the base's trajectory than it actually stands, the motion planner consumes those missing centimeters directly from its `{python} RollingShutterSkew.side_clearance_str` side clearance, although no stage of the pipeline decided to spend them. Once downstream control logic uses an estimated coordinate to authorize motion, every spatial error becomes a physical displacement drawn from the clearance that protects the robot from collision. Transforming a raw sensor observation into a trustworthy clearance claim requires **metric grounding**\index{Metric grounding!definition}, which maps detector measurements into Euclidean space. This grounding relies on unprojecting two-dimensional sensor measurements into three dimensions, an inverse problem that assumes calibrated optics, rigid structural mountings, and predictable surface properties.
@@ -2424,14 +2480,22 @@ It should slow or stop the robot. The LiDAR measured occupied space, while the l
 ## Perception Failure Modes and Sensor Degradation {#sec-perception-failure-modes}
 
 <!-- # SECTION CONTRACT
-Job:
-  Separate failures that announce themselves from failures that deliver data that looks valid,
-  and show what monitors can expose.
+Question: >-
+  Which failures can corrupt a reading while it still looks sound?
+Answer: >-
+  Monitors can flag transport faults, poor visibility, unfamiliar inputs, and conflicting
+  readings, yet a plausible capture time can be wrong and an obstacle can escape detection
+  without raising a flag.
+Supplies: [4, 5]
+Builds: >-
+  The measured allowance depends on working sensors and familiar conditions. Monitors can flag
+  some faults and changes in conditions, but consumers must distinguish reported faults from
+  hazards that can go undetected.
 Teaches:
   - Silent versus detectable failure
   - Environmental degradation
   - Input-support monitors
-Reader can:
+Reader can: >-
   Name the failures that can still corrupt a reading after it passes every monitor a design
   provides.
 -->
@@ -2539,12 +2603,20 @@ A dropped frame leaves a visible gap, and uncertainty grows as evidence ages. A 
 ## The Observation Contract {#sec-perception-observation-contract}
 
 <!-- # SECTION CONTRACT
-Job:
-  Specify what a measurement must carry so each consumer can refuse unsuitable evidence before
-  relying on it.
+Question: >-
+  What must a reading carry so that whatever uses it can decide whether to refuse it?
+Answer: >-
+  The record must identify the capture time, clock, coordinate frame, calibration, source, error
+  limits, health status, and integrity checks so each consumer can verify the evidence and judge
+  its current age before use.
+Supplies: [3, 5]
+Builds: >-
+  The consumer knows which limits and faults matter. The record makes those checks possible at
+  every use while preserving the distinction between where something was at capture and where it
+  may be now.
 Teaches:
   - Observation contract
-Reader can:
+Reader can: >-
   Decide whether to refuse an observation from its record, recomputing its age on the consumer's
   own clock before using the payload.
 -->

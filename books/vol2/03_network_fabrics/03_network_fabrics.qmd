@@ -12,14 +12,25 @@ What must a network provide so that machines can work as one?
 :::
 
 <!-- # CHAPTER CONTRACT
+Question: >-
+  What must a network provide so that machines can work as one?
 Answer:
-  A network must carry the workload's simultaneous transfers and deliver every result the
-  machines need to proceed within their shared time budget, even under contention.
-Assumes:
+  - The network must deliver every result the machines need to proceed within the time allowed
+    for the shared step, because the last of those results to arrive can hold up every worker.
+  - At each shared boundary, the links and switches must carry all the data that workers send
+    across it at once, within the limits on link reach and power.
+  - The network must deliver messages reliably, and its startup delay, sustained bandwidth, and
+    recovery time must suit the workload's message sizes and the dependencies between messages.
+  - The network must hold delays within that budget when transfers contend for a path, a queue,
+    or a receiver, whether the contending traffic comes from one job or from several.
+  - The network must meet these requirements together under the intended load, so it must report
+    enough about transfers, queues, and links to verify that results arrive on time and to
+    detect lost capacity even when nothing fails.
+Assumes: >-
   The reader can trace data through an accelerator node's memory hierarchy, compare bandwidth
   within and between nodes, and separate a distributed step into compute, communication, and
   coordination costs.
-Argument:
+Argument: >-
   First locate the transfers that hold up computation, then use their timing and destinations to
   decide what the network must deliver. No layer can outrun its links, so bound reach, power,
   and delay on the wire before modeling what a message costs and how loss is recovered. Use
@@ -93,10 +104,18 @@ A single accelerator can perform trillions of operations per second, but distrib
 ## The Network as the Synchronization Backbone {#sec-network-fabrics-introduction}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show how a transfer between nodes can leave otherwise productive accelerators waiting.
+Question: >-
+  When does a transfer between machines leave other accelerators waiting?
+Answer: >-
+  A transfer holds up the step when the next computation needs its result and independent work
+  cannot cover the wait.
+Supplies: [1]
+Builds: >-
+  The reader knows that bandwidth narrows between machines and that computation can overlap
+  communication. The work assigned to each device determines which results must cross that
+  boundary and when workers need them.
 Teaches: none
-Reader can:
+Reader can: >-
   Name what must be known about a job, beyond the link speeds, to estimate how long each
   training step waits on the network.
 -->
@@ -584,13 +603,21 @@ Compare like with like: `{python} NetworkFabricsContextScenario.nvlink_h100_gb_p
 ## Network Demands of ML Workloads {#sec-network-workload-inversion}
 
 <!-- # SECTION CONTRACT
-Job:
-  Derive network requirements from when workers send data, where it goes, and which results must
-  arrive together.
+Question: >-
+  What must the network provide when workers send data together and wait for the results?
+Answer: >-
+  Synchronized workers send data together and wait for the last result they need, so engineers
+  must judge the network by how long the whole exchange takes under load and choose a measure
+  that reveals delays for that traffic pattern.
+Supplies: [1, 4]
+Builds: >-
+  The results that workers need next determine which transfers can delay computation. The timing
+  and destinations of those transfers show which bursts must share a path and how soon the links
+  must deliver the data.
 Teaches:
   - ML traffic inversion
   - Five-level network model
-Reader can:
+Reader can: >-
   Choose a performance measure that exposes the delay most likely to hold up a given exchange.
 -->
 
@@ -784,12 +811,19 @@ A pipeline handoff is one point-to-point transfer on the critical path, so start
 ## Level 1: Wire and Link {#sec-network-fabrics-wire-link}
 
 <!-- # SECTION CONTRACT
-Job:
-  Bound the reach, power, and per-hop delay that signaling physics imposes on where machines can
-  sit.
+Question: >-
+  How do physical links constrain the cluster layout, power use, and message delivery time?
+Answer: >-
+  Signal loss limits the reach of passive copper, longer connections can require more power and
+  costly equipment, and error correction adds delay at each link along the path.
+Supplies: [2]
+Builds: >-
+  The traffic pattern sets the capacity and timing demands on each path. Signal quality and
+  power constrain the layout, while the delay on each link sets a floor for message delivery
+  time.
 Teaches:
   - Link physics sets cluster geometry
-Reader can:
+Reader can: >-
   Decide whether a proposed rack layout permits passive copper links at the required signaling
   rate.
 -->
@@ -1174,13 +1208,21 @@ RS-FEC operates per physical PAM4 link, encoded at each transmitter and decoded 
 ## Level 2: Transport and the Performance Model {#sec-network-fabrics-transport}
 
 <!-- # SECTION CONTRACT
-Job:
-  Establish what a message costs to deliver and what the transport must do when packets go
-  missing.
+Question: >-
+  What does delivering one message cost once the links can carry its bits?
+Answer: >-
+  Startup delay usually dominates short messages, sustained bandwidth governs large transfers,
+  and reliable delivery after packet loss adds a wait that depends on detection time and the
+  amount of data the sender must resend.
+Supplies: [3]
+Builds: >-
+  Physical links impose a minimum delay and a maximum rate. Processing at each end and recovery
+  from packet loss affect delivery time. The remaining question is which paths can sustain the
+  required rate when all workers send at once.
 Teaches:
   - RDMA reliable-delivery contract
   - Alpha-beta model
-Reader can:
+Reader can: >-
   Predict whether reducing startup time or increasing sustained bandwidth would save more time
   for a given message.
 -->
@@ -1825,13 +1867,22 @@ About `{python} GoBackNWindow.resent_kb_str`, at most `{python} NetworkFabricsCo
 ## Level 3: Switch and Topology {#sec-network-fabrics-topology}
 
 <!-- # SECTION CONTRACT
-Job:
-  Price the switching capacity a workload needs by tracing which transfers must cross each
-  shared boundary.
+Question: >-
+  What arrangement of switches lets all workers exchange at once without paying for unused
+  capacity?
+Answer: >-
+  A cheaper layout can meet the deadline if worker placement and the exchange schedule leave
+  enough bandwidth across every shared boundary, but it can leave accelerators idle when distant
+  workers must exchange large amounts of data at once.
+Supplies: [2]
+Builds: >-
+  Message costs establish what each path must deliver. The arrangement of switches and the
+  placement of workers determine which transfers share capacity and which alternate routes exist
+  between them.
 Teaches:
   - Bisection bandwidth and topology economics
   - Traffic-matched topology
-Reader can:
+Reader can: >-
   Decide whether saving on switches would leave enough capacity for the planned exchanges to
   finish on time.
 -->
@@ -2921,13 +2972,21 @@ An AllToAll sends much of its traffic between distant endpoints, driving it into
 ## Level 4: Fabric Behavior, Congestion, and Routing {#sec-network-fabrics-behavior}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show why simultaneous transfers can stall despite adequate capacity and how attempts to
-  prevent loss can spread the delay.
+Question: >-
+  Why can simultaneous transfers stall even when the switches have enough capacity?
+Answer: >-
+  Simultaneous transfers can overload a path despite spare capacity elsewhere or overwhelm a
+  receiver with only one incoming port, and pauses that prevent packet loss can stall unrelated
+  traffic or leave queues waiting indefinitely for each other.
+Supplies: [4]
+Builds: >-
+  The layout determines which paths exist. Spare routes can relieve uneven traffic, but a
+  saturated receiver still limits arrivals, and preventing loss can shift the delay to other
+  workers.
 Teaches:
   - Lossless fabric hazards
   - Fabric behavior under load
-Reader can:
+Reader can: >-
   Decide whether rerouting can relieve a burst or whether the bottleneck has no spare path
   around it.
 -->
@@ -3426,11 +3485,19 @@ The queue grows at arrivals minus service: `{python} IncastCascadeFigure.buffer_
 ## Level 5: Cluster Design and Case Studies {#sec-network-fabrics-cluster}
 
 <!-- # SECTION CONTRACT
-Job:
-  Compare complete cluster designs by how their wiring, transport, and controls support the
-  planned work across nodes.
+Question: >-
+  What must a complete cluster design do about the delays that remain?
+Answer: >-
+  A complete design overlaps transfers with computation, places work to shorten the remaining
+  wait, and ensures that another layer handles any task a layer leaves undone, such as
+  preventing packet loss or pacing senders.
+Supplies: [1, 5]
+Builds: >-
+  Congestion can persist despite adequate capacity, and computation can hide only part of the
+  wait. Clusters differ in which layers control traffic, so performance depends on how those
+  layers work together under the intended load.
 Teaches: none
-Reader can:
+Reader can: >-
   Find which layer of a complete design must take on the work that a choice at another layer
   leaves undone.
 -->
@@ -3539,12 +3606,20 @@ Multi-vendor switch supply and reuse of its front-end fleet's optics and managem
 ## Network Virtualization {#sec-network-fabrics-virtualization}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show what it takes to share interfaces and switch paths among jobs without starving
-  synchronized traffic.
+Question: >-
+  What protects a training job when another job sends a burst of traffic over shared paths?
+Answer: >-
+  A job needs a bandwidth reservation that every shared interface and switch honors under
+  contention, because a private interface can still lead to shared queues and a rate cap only
+  limits what the job can send.
+Supplies: [4]
+Builds: >-
+  A cluster can meet a job's deadline in isolation yet expose that job to competing traffic.
+  Shared queues and links make interference a possible explanation for a slowdown even when
+  every component remains connected.
 Teaches:
   - Fabric sharing and isolation
-Reader can:
+Reader can: >-
   Determine whether a tenant's allocation guarantees bandwidth along the entire path when other
   jobs compete for it.
 -->
@@ -3674,12 +3749,20 @@ False. A configured VF limit is a hard ceiling: it keeps the job from bursting p
 ## Monitoring and Debugging {#sec-network-fabrics-monitoring}
 
 <!-- # SECTION CONTRACT
-Job:
-  Trace lost training throughput from the application to the path that falls short of its
-  expected performance.
+Question: >-
+  When training slows, what distinguishes competing traffic from a degraded link?
+Answer: >-
+  When an exchange slows, engineers compare queue lengths, link rates, and signal errors along
+  the affected paths with their usual values under comparable load to distinguish contention
+  from lost link capacity.
+Supplies: [5]
+Builds: >-
+  Sharing can delay a job even when its links stay healthy. Evidence from the affected transfers
+  and paths distinguishes interference from silent degradation and reveals when healthy hardware
+  itself limits progress.
 Teaches:
   - Silent fabric waste
-Reader can:
+Reader can: >-
   Distinguish congestion from a degraded link by comparing the affected transfers and port
   readings with their baselines.
 -->
@@ -3942,12 +4025,20 @@ The correct order is: (2) GPU utilization, (5) collective-library logs, (4) pair
 ## Emerging Network Technologies {#sec-network-fabrics-emerging}
 
 <!-- # SECTION CONTRACT
-Job:
-  Test whether a proposed network technology moves a physical limit or only trades it for
-  another.
+Question: >-
+  When does new network technology remove the limit that slows the job?
+Answer: >-
+  An upgrade helps only if it eases the limit that slows the job, stays within the facility's
+  power budget, and leaves enough time for dependent transfers, including a separate startup
+  delay for each remote access that must wait for another.
+Supplies: [2, 3]
+Builds: >-
+  Tracing a slowdown to its source shows what limits the job. Faster links, more efficient
+  optics, and pooled resources can change that limit, but new paths can expose delays that bulk
+  bandwidth conceals.
 Teaches:
   - Disaggregated and composable architectures
-Reader can:
+Reader can: >-
   Judge whether moving memory or compute out of the node helps a workload once its accesses must
   cross a new path.
 -->

@@ -11,13 +11,27 @@ Who decides whether an agent may continue?
 :::
 
 <!-- # CHAPTER CONTRACT
+Question: >-
+  Who decides whether an agent may continue?
 Answer:
-  A harness outside the model decides. It checks every proposed step at the moment it would run
-  and keeps an owner for unfinished work until evidence settles it.
-Assumes:
+  - The harness outside the model decides whether the agent may continue because a model that
+    proposes a valid action and reliably follows instructions on individual turns still cannot
+    guarantee control over the whole run.
+  - The harness checks its own record at each decision and runs a step, lets an event advance
+    the run, or marks the run complete only when current conditions and independent evidence
+    justify the decision.
+  - Every unfinished operation keeps an accountable owner until verified evidence settles its
+    outcome and charges, even if the agent stops waiting or the run ends.
+  - A run that may continue can still wait, because the harness gives each class of ready runs a
+    share of the model service, counted in the tokens its calls commit, and each selected call
+    must pass the capacity and admission checks.
+  - The harness enforces limits on each run's turns, tokens, time, and spending by counting
+    committed work and a reserve for final duties before each step, and engineers choose those
+    limits by comparing the cost per accepted task across trials.
+Assumes: >-
   The reader can trace an agent turn, assess how errors compound across turns, and check a tool
   call for authority, isolation, and unresolved effects from earlier attempts.
-Argument:
+Argument: >-
   Control gets harder to keep as a run grows longer, so the argument starts with why the whole
   run needs a supervisor. Separating what the model proposes from what runs shows what the
   harness must record before rules can govern changes to it. Those rules let an operator
@@ -90,10 +104,19 @@ A single model invocation succeeds or fails on its own, but an autonomous agent 
 ## Supervising an Agent Across Turns {#sec-vol3-harness-overview}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show why safeguards on individual calls leave the decision to continue a whole run unresolved.
+Question: >-
+  Why might an agent need to stop even when every call passes its checks?
+Answer: >-
+  Whether a run may continue depends on conditions outside any single call, and a model that
+  usually obeys a limit can still break it over many turns, so a supervisor outside the model,
+  called the harness, must decide.
+Supplies: [1]
+Builds: >-
+  The reader already knows what makes a tool call permissible and why errors compound across
+  turns. The whole run needs a supervisor that can withhold the next step independently of the
+  model.
 Teaches: none
-Reader can:
+Reader can: >-
   Judge whether a control that guards one call, or that relies on the model, can decide if a
   whole run continues.
 -->
@@ -134,11 +157,19 @@ Every turn is another chance to break the rule, so the per-turn probabilities mu
 ## The Loop and the Harness {#sec-vol3-controlplane-need}
 
 <!-- # SECTION CONTRACT
-Job:
-  Separate the model's proposal from the runtime decision that lets work proceed.
+Question: >-
+  Why can a loop that runs each proposal as it arrives not honor a pause request?
+Answer: >-
+  The loop has no point at which it checks for outside requests to pause, limit, or review work,
+  so the harness treats each reply as a proposal and decides separately whether to run it.
+Supplies: [1]
+Builds: >-
+  A loop that executes every proposal immediately gives the supervisor no chance to stop the
+  next step. To decide separately whether to run a proposal, the harness and operators need
+  facts they can check independently of the conversation.
 Teaches:
   - Harness owns continuation
-Reader can:
+Reader can: >-
   Diagnose why a request to pause has no effect on a loop that runs each model proposal as soon
   as it arrives.
 -->
@@ -213,14 +244,22 @@ A bare loop keeps its state in the message list and call stack, so an outside re
 ## The Trajectory Record {#sec-vol3-controlplane-acb}
 
 <!-- # SECTION CONTRACT
-Job:
-  Specify the record only the harness may write, so later decisions rest on facts and not on the
-  model's account.
+Question: >-
+  What must the harness know beyond what the conversation reports?
+Answer: >-
+  Only the harness may update the record of plans, permissions, evidence, resources, and costs,
+  and even after it discards a plan, an owner remains responsible for running work and its
+  reserved cost until verified evidence settles both.
+Supplies: [2, 3]
+Builds: >-
+  Independent control requires an authoritative account of the run. A plan change can make a
+  result irrelevant to the next decision while leaving the operation and its charges
+  outstanding.
 Teaches:
   - Trajectory record
   - Live plan
   - Settlement rule
-Reader can:
+Reader can: >-
   Decide what the harness must still track when a revised plan drops a step that is already
   running.
 -->
@@ -320,15 +359,23 @@ Losing eligibility only keeps the result away from the model. The remote job may
 ## Trajectory States {#sec-vol3-controlplane-statemachine}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show how the harness decides which events may advance a trajectory when updates compete or
-  results arrive late.
+Question: >-
+  Which events can advance the run when updates compete or results arrive late?
+Answer: >-
+  An event advances the run only if the current record allows it, so a late result settles only
+  what it proves and stays out of a turn that stopped waiting, and a claim of completion
+  triggers only an independent check.
+Supplies: [2, 3]
+Builds: >-
+  The record shows which evidence the model may use now and which obligations remain afterward.
+  The harness can pause new work while results still arrive and end the run once it settles
+  outstanding duties or another owner accepts them.
 Teaches:
   - Guarded transitions
   - Observation eligibility and epoch fencing
-Reader can:
-  Decide whether a late result is staged for the current wait or only recorded as settled
-  evidence for later turns.
+Reader can: >-
+  Decide which obligations a result settles and whether the harness may stage it for the current
+  wait.
 -->
 
 Suppose the wait deadline for candidate `r18`'s test suite elapses before a result arrives, so the harness records the outcome as unknown and proceeds. One minute later, the test service returns a success report. Both statements describe real events, since the outcome was unknown when the deadline expired and the tests ultimately passed. A failure occurs only if the harness splices that late result into an obsolete turn as though the model had possessed the evidence when selecting its next action. This defect, known as **observation crossing**\index{Observation crossing!definition}, conflates the asynchronous execution history of an operation with the causal evidence admitted to a particular continuation. Preventing it requires two mechanisms: guarded transitions that decide when a continuation may advance, and an epoch fence that decides which late results may still inform it (@sec-vol3-agent-harness-late-results).
@@ -544,13 +591,20 @@ The correct order is: (4) Check guards under the lock, (2) Reserve liability and
 ## Control Actions {#sec-vol3-controlplane-signals}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show when an operator can stop new dispatches and how to interrupt generation already
-  underway.
+Question: >-
+  What can an operator still stop once a turn is underway?
+Answer: >-
+  The harness can withhold unsent calls, request cancellation of active generation, and forcibly
+  stop local work, while remote work remains the owner's responsibility until evidence confirms
+  its outcome.
+Supplies: [2, 3]
+Builds: >-
+  A pause can prevent further work while a job continues. The operator needs to know when the
+  stop takes effect and what remains active, especially during a long wait for a remote result.
 Teaches:
   - Turn-boundary control
   - Streaming cancellation
-Reader can:
+Reader can: >-
   Predict which work an operator request can still prevent when it arrives during an active
   turn.
 -->
@@ -672,11 +726,19 @@ A pause holds the trajectory for a possible resume and may let running work fini
 ## Supervised Waiting {#sec-vol3-controlplane-yielding}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show how the harness frees a worker during a long wait yet keeps charge of the pending work.
+Question: >-
+  What can the harness release while a remote job keeps running?
+Answer: >-
+  The harness can free the worker thread while the supervisor tracks the job, retained
+  resources, charges, and deadline and decides whether the evidence permits the run to resume.
+Supplies: [2, 3]
+Builds: >-
+  When a run waits, someone must remain responsible for work already underway. A supervisor can
+  take that responsibility without tying up a worker, even while a reviewer decides whether the
+  harness may send a proposed action.
 Teaches:
   - Supervised waiting
-Reader can:
+Reader can: >-
   Separate what a waiting trajectory has released from what it still holds and pays for.
 -->
 
@@ -769,12 +831,20 @@ The trajectory record now holds the pending state, so the thread can serve other
 ## Approval Gates {#sec-vol3-controlplane-hitl}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show how the harness holds an action for review and rechecks it before sending, even after
-  approval.
+Question: >-
+  When can the harness send an action it held for human review?
+Answer: >-
+  The harness may send only the exact action the reviewer approved, provided the approval
+  remains valid and all current conditions hold, so a capacity shortage can prolong the wait and
+  the harness must withdraw a stale proposal.
+Supplies: [2]
+Builds: >-
+  A wait can end without permission to proceed. Human approval settles whether a reviewer
+  authorized the proposal, leaving the harness to decide whether the action remains permissible
+  and capacity is available.
 Teaches:
   - Approval escrow
-Reader can:
+Reader can: >-
   Decide whether to send, hold, or withdraw an approved proposal when conditions change after
   review.
 -->
@@ -992,11 +1062,19 @@ Approval meets one precondition and does not order execution. During the wait, c
 ## Scheduling Concurrent Trajectories {#sec-vol3-controlplane-scheduling}
 
 <!-- # SECTION CONTRACT
-Job:
-  Derive how to share model service fairly among trajectories whose calls differ widely in size.
+Question: >-
+  When ready runs compete for shared model service, whose call goes next?
+Answer: >-
+  The harness gives each class of runs a weighted share of the tokens its calls may commit, so
+  at equal weights it admits larger calls less often, and each selected call must still pass the
+  capacity and admission checks.
+Supplies: [4]
+Builds: >-
+  Even authorized work can wait for shared capacity. Fair access gives eligible runs a chance to
+  proceed, but a run can keep retrying indefinitely while taking only its allotted share.
 Teaches:
   - Fair model-call scheduling
-Reader can:
+Reader can: >-
   Predict how many calls each busy class gets from its weight and call size when nothing else
   limits admission.
 -->
@@ -1160,15 +1238,24 @@ Equal weights give both classes the same credit, and carryover lets each spend i
 ## Budgets and Ceilings {#sec-vol3-controlplane-accounting}
 
 <!-- # SECTION CONTRACT
-Job:
-  Bound what a run can spend by counting committed work before each dispatch, and set that limit
-  from trials.
+Question: >-
+  What bounds the total a run can consume when every single call is allowed?
+Answer: >-
+  The harness admits a step only if settled usage, outstanding reservations, its maximum charge,
+  and the reserve still needed afterward fit within each cumulative limit, which engineers set
+  by comparing cost per accepted task across trials.
+Supplies: [5]
+Builds: >-
+  Fair scheduling leaves total use unbounded, and pending work may already account for the
+  apparent balance. A limit on the whole run preserves resources for verification and cleanup,
+  while trials show whether extra work yields enough additional accepted tasks to justify its
+  cost.
 Teaches:
   - Trajectory budget vector
   - Budget reservation
   - Bounded-liability admission
   - Budget ceiling selection
-Reader can:
+Reader can: >-
   Decide whether to admit a call when settled spend leaves room but unsettled work and the final
   checks do not.
 -->

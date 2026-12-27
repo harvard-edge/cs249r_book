@@ -11,14 +11,28 @@ When should an agent retry, undo its work, or stop?
 :::
 
 <!-- # CHAPTER CONTRACT
+Question: >-
+  When should an agent retry, undo its work, or stop?
 Answer:
-  Retry only when repeating is safe, undo an established effect when that is permitted and costs
-  less than repair, and stop when nothing permitted makes progress, keeping unsettled duties
-  owned.
-Assumes:
+  - The runtime must treat the outcome of every operation it sends, including cleanup, as
+    unknown until evidence establishes what happened, and may retry only when limits allow and
+    either repetition is known to be safe or evidence shows the earlier attempt had no effect
+    and never will.
+  - Among permitted ways to reach the same goal, the runtime should choose the one with the
+    lowest expected remaining cost, counting what follows if a repair fails, and should undo and
+    rebuild only when that remains possible.
+  - The runtime must prepare for failure by recording each cleanup duty and its dependencies
+    before the action that creates it and completing every available check before a commitment
+    that cleanup cannot reverse.
+  - Some failures raise no error, so when a run stalls, callers overload a shared service, or
+    the run itself is suspect, the runtime must limit or hold new work without relying on the
+    model.
+  - When no permitted action can advance the task, the runtime must stop model-directed work and
+    keep a named owner for each unsettled duty until evidence from the service settles it.
+Assumes: >-
   The reader can rebuild a run from its durable record, tell an unknown tool outcome from a
   confirmed one, and check whether authority and budget permit the next action.
-Argument:
+Argument: >-
   A rebuilt record says what happened but not what to do next. Outside services commit on their
   own, so every later choice must start from what the evidence shows and what the runtime is
   still permitted to do. Cleanup must be recorded and ordered before repair can be weighed
@@ -92,10 +106,17 @@ A durable record tells a restarted agent what it intended and what it observed, 
 ## Recovering After Partial Effects {#sec-vol3-failure-recovery-introduction}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show why a rebuilt record still leaves the runtime to decide what to do next.
+Question: >-
+  What does restoring the task's own record and files leave undone in outside services?
+Answer: >-
+  The runtime must keep someone responsible for unknown outcomes and verify cleanup of confirmed
+  outside effects because restoring local state cannot settle either duty.
+Supplies: [1]
+Builds: >-
+  A replacement worker can reconstruct recorded intentions and observations. The gap between
+  that record and the outside world leaves open what the runtime may safely repeat or undo.
 Teaches: none
-Reader can:
+Reader can: >-
   Decide what a rebuilt run still owes for an outcome that stays unknown and for a confirmed
   effect that local rollback cannot reach.
 -->
@@ -133,12 +154,20 @@ Where no component raises an explicit error, three runtime controls bound the tr
 ## Effects Outside a Shared Transaction {#sec-vol3-sagas-acid-boundary}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show why an outside effect cannot be rolled back, so recovery starts from evidence and
-  permission.
+Question: >-
+  What can the runtime do when it may have changed a service it cannot roll back?
+Answer: >-
+  It may undo a confirmed change only through a new, permitted action verified separately, and
+  may retry an unknown one only when repetition is known to be safe or evidence shows the
+  earlier attempt had no effect and never will.
+Supplies: [1, 2]
+Builds: >-
+  Restoring local state leaves outside effects untouched. The runtime can respond only as the
+  evidence from the service and current permissions allow. A lost reply leaves open how the
+  runtime tracks the cleanup it still owes.
 Teaches:
   - Compensation
-Reader can:
+Reader can: >-
   Classify an outside effect as established, established absent, or unknown from the evidence
   the service returns.
 -->
@@ -205,13 +234,22 @@ External services control their own commits and rarely offer a prepare phase. Ev
 ## The Trajectory Saga Pattern {#sec-vol3-sagas-architecture}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show how to record cleanup before acting and order it when replies are lost or work branches.
+Question: >-
+  What must the runtime record so that cleanup survives a lost reply or an abandoned branch?
+Answer: >-
+  Before acting, the runtime must record each cleanup duty and its dependencies so that even
+  after a lost reply or an abandoned branch, the duty has an owner and a place in the cleanup
+  order until service evidence settles it.
+Supplies: [3, 5]
+Builds: >-
+  A service can act even when its reply is lost, and cleanup can fail. The cleanup record shows
+  what the runtime would discard by undoing the work in the required order, leaving open whether
+  repair in place costs less.
 Teaches:
   - Trajectory saga
   - Cleanup graph
   - Branch-scoped compensation
-Reader can:
+Reader can: >-
   Decide, after a lost reply, which cleanup may run now, which must wait, and which stays open
   with an owner.
 -->
@@ -366,13 +404,22 @@ Deleting the folder can proceed once it passes admission, because an unresolved 
 ## Forward Recovery {#sec-vol3-sagas-forward-vs-backward}
 
 <!-- # SECTION CONTRACT
-Job:
-  Decide when fixing a failed step in place beats undoing the work and rebuilding it.
+Question: >-
+  When is repairing a failed step in place cheaper than undoing the work and rebuilding it?
+Answer: >-
+  A bounded repair is cheaper when its expected cost, including cleanup and rebuilding if it
+  fails, is lower than the cost of undoing and rebuilding now, and the runtime should hold or
+  hand off when no permitted path remains.
+Supplies: [2, 5]
+Builds: >-
+  Known cleanup duties make the cost of discarding useful work visible. The comparison depends
+  on what recovery remains available after a failed repair, a question that becomes decisive
+  when a commitment cannot be undone.
 Teaches:
   - Recovery decision order
   - Repair break-even
   - Repair episode
-Reader can:
+Reader can: >-
   Choose a recovery action for a given failure by checking evidence first, then permission, then
   the cost still ahead.
 -->
@@ -616,14 +663,23 @@ The threshold is repair cost divided by fallback cost, so a cheaper fallback rai
 ## Irreversible Commitments {#sec-vol3-sagas-pivot}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show how to plan around a step that cannot be undone and keep its follow-up duties owned.
+Question: >-
+  What must the runtime settle before a commitment it cannot undo?
+Answer: >-
+  Before making the commitment, the runtime must complete every check that can run in advance,
+  assign owners to the follow-up duties, and set limits on that work, because the effect and the
+  duties remain even if later work fails.
+Supplies: [3, 5]
+Builds: >-
+  If repair fails after an irreversible commitment, the runtime cannot undo that commitment.
+  Advance checks and assigned duties limit the damage a run can cause but leave open how much
+  the run can waste when every call is permitted.
 Teaches:
   - Commitment regions
   - Expected irreversible loss
   - Transactional outbox
   - Finalization contract
-Reader can:
+Reader can: >-
   Reorder a plan so every check that can run before the irreversible step does.
 -->
 
@@ -872,11 +928,20 @@ The commitment cannot be undone, and an outage may outlast the execution window.
 ## Semantic Watchdogs {#sec-vol3-sagas-watchdogs}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show how to catch a run that stays busy without progress, before it spends its budget.
+Question: >-
+  When should the runtime interrupt a busy agent before its budget runs out?
+Answer: >-
+  The runtime should hold new work when repeated task states, unchanged check results, or
+  recurring failures meet its criteria for a stall, since successful calls can consume the
+  budget without advancing the task.
+Supplies: [4]
+Builds: >-
+  A spending limit bounds waste without revealing progress. Evidence of a stall justifies review
+  even when useful work might resume, but a hold on an individual run leaves other callers free
+  to overload a shared service.
 Teaches:
   - Semantic watchdog
-Reader can:
+Reader can: >-
   Predict whether and when a progress detector will hold new work, given a run's history and the
   detector's settings.
 -->
@@ -1128,11 +1193,20 @@ By the time a state returns, its earlier digest has left the window, so nothing 
 ## Dependency Containment {#sec-vol3-sagas-containment}
 
 <!-- # SECTION CONTRACT
-Job:
-  Bound the load many runs place on a shared service, and separate what each control limits.
+Question: >-
+  What limits should apply when many agents retry against a slowing service?
+Answer: >-
+  The runtime must limit new calls, coordinate retry allowances, and cap workers and queue space
+  because individually permitted retries can overwhelm a shared service and starve unrelated
+  work.
+Supplies: [4]
+Builds: >-
+  Individual spending limits leave shared capacity exposed. Limits on traffic and local
+  resources protect other work while earlier requests remain unsettled, leaving open what to do
+  when the caller itself poses the danger.
 Teaches:
   - Dependency containment
-Reader can:
+Reader can: >-
   Choose the control that bounds the quantity at risk when a shared service slows and callers
   retry.
 -->
@@ -1427,12 +1501,19 @@ A dropped connection suggests that the service could not handle work. A returned
 ## Incident Containment {#sec-vol3-sagas-quarantine}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show how to stop a suspect run and hold its outputs without losing evidence or blocking
-  cleanup.
+Question: >-
+  What must the runtime hold when the run itself is suspect?
+Answer: >-
+  The runtime must stop model-directed work and hold every output and approval the run may have
+  affected, while it keeps the evidence and lets trusted handlers run authorized cleanup.
+Supplies: [4, 5]
+Builds: >-
+  Restricting calls to a failing service leaves suspect outputs available elsewhere. An incident
+  hold must also prevent their reuse while preserving obligations that may still depend on an
+  unavailable service.
 Teaches:
   - Incident containment
-Reader can:
+Reader can: >-
   Decide, for a suspect run, which work and which of its outputs to hold while evidence is kept
   and authorized cleanup still runs.
 -->
@@ -1622,12 +1703,20 @@ It proves only that the blocked call had no external effect. Operations sent ear
 ## Combining the Recovery Mechanisms {#sec-vol3-sagas-case-study}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show that the recovery mechanisms work as one protocol, and how to test that against outside
-  evidence.
+Question: >-
+  What proves that recovery works when several failures coincide?
+Answer: >-
+  Independent service records must show whether the runtime respected every active restriction
+  and kept unresolved duties assigned, because a task can pass its checks while leaving
+  duplicate effects or resources without owners.
+Supplies: [4, 5]
+Builds: >-
+  A suspect run may still need cleanup at a failing service even when a progress check suggests
+  resuming. The incident hold takes precedence, and outside evidence shows which effects the
+  runtime has settled regardless of whether the task is complete.
 Teaches:
   - Recovery fault testing
-Reader can:
+Reader can: >-
   Design a fault test that checks outside state and reports task completion separately from
   effects left unsettled.
 -->

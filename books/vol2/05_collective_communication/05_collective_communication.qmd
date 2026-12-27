@@ -12,13 +12,23 @@ How do workers share results without losing what parallelism gained?
 :::
 
 <!-- # CHAPTER CONTRACT
+Question: >-
+  How do workers share results without losing what parallelism gained?
 Answer:
-  Fix the result each computation needs, then choose the schedule that fits the message size and
-  the network, and shrink or hide what still waits.
-Assumes:
+  - Workers avoid unnecessary traffic when they agree on which contributions to combine and
+    deliver to each participant only what its next computation needs.
+  - The fastest schedule depends on message size, group size and network placement because
+    repeated startups, shared links and uneven loads can each hold up the exchange.
+  - Sending less gradient data saves time only when the wait it removes outweighs the cost of
+    compression and any extra training needed to reach the same quality.
+  - Independent computation can hide transfers that finish before their results are needed, but
+    competing demands on the processor and unfinished exchanges can still delay the update.
+  - Estimated costs hold only for the operation, group, placement and runtime that were
+    measured, so each choice has to be confirmed on the setup that will run the job.
+Assumes: >-
   The reader can trace a training step, estimate transfer time from startup latency and
   bandwidth, and identify links that competing flows share.
-Argument:
+Argument: >-
   Start with why keeping workers in agreement limits scale as training spreads out. Bound what
   one transfer costs in time and energy, then map each way of dividing the work to the traffic
   it creates, since no schedule can be judged before its load is known. Fix what each worker
@@ -92,11 +102,19 @@ Computation scales by adding processors; communication scales by moving data bet
 ## Synchronization as a Scaling Limit {#sec-communication-collective-operations-collective-operations-communication-fundamentals-44eb}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show why keeping workers in agreement becomes the limit as training spreads across more of
-  them.
+Question: >-
+  Why does keeping model copies in agreement limit training as models and worker groups grow?
+Answer: >-
+  Before workers can update their model copies, they must combine the gradients they compute
+  independently in an exchange that moves more bytes as the model grows and coordinates more
+  workers as the group grows.
+Supplies: [1]
+Builds: >-
+  Workers must complete each training step together. Since transfers take time, every choice
+  about how workers communicate must account for the cost of keeping their model copies in
+  agreement.
 Teaches: none
-Reader can:
+Reader can: >-
   Explain why the exchange that keeps model copies in agreement grows harder as models and
   worker groups grow together.
 -->
@@ -326,12 +344,18 @@ A `{python} GradSyncSignificance.llama_70b_param_str`-parameter model communicat
 ## The Physics of Data Movement {#sec-communication-collective-operations-physics-data-movement}
 
 <!-- # SECTION CONTRACT
-Job:
-  Bound what one transfer costs in time and energy before any schedule decides how often to pay
-  it.
+Question: >-
+  What does moving a gradient cost in energy as well as time?
+Answer: >-
+  Propagation, message startup and link bandwidth limit transfer time, while energy depends on
+  the amount of data moved and the cost of each component along its path.
+Supplies: [2]
+Builds: >-
+  Workers spend time and energy sharing a gradient. To judge the traffic that each way of
+  dividing the work creates, we need to know what each transfer costs.
 Teaches:
   - Data-movement energy per boundary
-Reader can:
+Reader can: >-
   Estimate transfer energy across the full path without counting any component twice.
 -->
 
@@ -767,11 +791,18 @@ Energy is bits moved times energy per bit: `{python} RingReductionEnergy.n_ranks
 ## Parallelism Strategies and Their Traffic {#sec-communication-parallelism-patterns}
 
 <!-- # SECTION CONTRACT
-Job:
-  Map each way of dividing a workload to the workers that must exchange data and the limit that
-  exchange meets.
+Question: >-
+  How does the way a job is divided decide who must exchange what, and when?
+Answer: >-
+  The division of work decides which workers own each result, who needs it and when, so each way
+  of dividing a job calls for its own kind of exchange.
+Supplies: [1, 2]
+Builds: >-
+  Workers need results from other workers to keep their model copies in agreement. For any
+  exchange, we can tell who must send what to whom and how soon by checking who holds each
+  result, who needs it and when it is ready.
 Teaches: none
-Reader can:
+Reader can: >-
   Predict the traffic pattern and its likely limit from how a workload divides its data and
   parameters.
 -->
@@ -829,14 +860,21 @@ A traffic map names the pattern each parallelism strategy invokes. Pricing and s
 ## Collective Operation Primitives {#sec-communication-collective-operations-collective-operations-collective-operation-vocabulary-fdc7}
 
 <!-- # SECTION CONTRACT
-Job:
-  Define what each worker must receive so that different schedules can be judged against the
-  same result.
+Question: >-
+  Which collective gives each worker the result it needs, and what must workers agree on?
+Answer: >-
+  The right collective combines or routes the needed data and delivers to each worker only what
+  it will use, provided all workers make their calls in the same order with compatible data
+  types and counts.
+Supplies: [1]
+Builds: >-
+  Who holds each result determines who needs data from whom. Once workers agree on the outputs
+  and call compatible operations, they can compare schedules that deliver the same result.
 Teaches:
   - Collective contracts
-Reader can:
-  Choose the collective that delivers exactly the data each worker needs for its next
-  computation.
+Reader can: >-
+  Choose the collective that delivers exactly what each worker needs and check whether the
+  workers agree on call order, data types and the counts the exchange requires.
 -->
 
 Sending a gradient tensor to a peer does not specify which workers must contribute or where the final result belongs. Collective operations supply that group-level contract, using a vocabulary standardized by MPI and inherited by modern ML communication libraries [@mpiforum2015mpi31].
@@ -1195,12 +1233,19 @@ No. Floating-point addition is not associative, so ring and tree sum the same co
 ## A Cost Model for Collectives {#sec-communication-collective-operations-collective-operations-network-performance-modeling-0d8e}
 
 <!-- # SECTION CONTRACT
-Job:
-  Derive the elapsed cost of a collective from its rounds and the chunks workers send
-  concurrently.
+Question: >-
+  What determines how long a schedule takes to deliver the agreed result?
+Answer: >-
+  Each dependent round adds startup and transfer time, so the size of the chunk workers send
+  concurrently determines which cost dominates even when the full tensor is large.
+Supplies: [2]
+Builds: >-
+  Once workers agree on the result, we can estimate how long each round takes from the cost of a
+  transfer. We can then compare schedules by how often workers start transfers and how many
+  bytes they send.
 Teaches:
   - Collective cost by rounds and chunks
-Reader can:
+Reader can: >-
   Determine whether startup or byte transfer dominates a collective from the chunk size in each
   round.
 -->
@@ -1572,14 +1617,21 @@ With $\MessageStartupLatency$ = `{python} MessageFusion.startup_value_str` µs a
 ## AllReduce Algorithms and Topologies {#sec-communication-collective-operations-collective-operations-allreduce-algorithms-7545}
 
 <!-- # SECTION CONTRACT
-Job:
-  Compare reduction schedules against the minimum traffic required and the time their dependent
-  rounds add.
+Question: >-
+  Which schedule returns the combined result to every worker fastest on uniform links?
+Answer: >-
+  For a given group, the fastest schedule has the lowest total startup and transfer time, which
+  favors fewer dependent rounds for small messages and fewer bytes per worker for large ones.
+Supplies: [2]
+Builds: >-
+  The time that dependent rounds add and the number of bytes each worker sends explain why the
+  fastest schedule changes with message and group size. No schedule can reduce traffic below the
+  minimum needed to deliver the result.
 Teaches:
   - Ring AllReduce and the bandwidth bound
   - Ring-tree crossover
   - Double binary tree AllReduce
-Reader can:
+Reader can: >-
   Choose a reduction schedule for a given group and payload on uniform links by comparing
   startup and transfer times.
 -->
@@ -2704,13 +2756,22 @@ Halving-doubling needs a power-of-two group, and its XOR partners grow distant, 
 ## Hierarchical Communication {#sec-communication-collective-operations-collective-operations-mapping-collectives-topology-3214}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show how physical paths and the location of arithmetic change the cost of a reduction.
+Question: >-
+  How does the fastest schedule depend on which links workers share and where they combine
+  contributions?
+Answer: >-
+  Combining contributions locally or in switches can ease traffic on scarce links, but
+  concurrent exchanges save time only when their paths have enough independent capacity.
+Supplies: [2]
+Builds: >-
+  Uniform links make startup and traffic costs easy to compare. Where workers run and where they
+  combine contributions determine which links carry the traffic and whether concurrent transfers
+  compete for capacity.
 Teaches:
   - Hierarchical collectives
   - Dimension-ordered torus reduction
   - In-network collective reduction
-Reader can:
+Reader can: >-
   Predict whether a proposed reduction schedule shortens completion time given the links its
   transfers share and where contributions combine.
 -->
@@ -3680,13 +3741,21 @@ Most of the gain disappears. The `{python} HierarchicalAllreduceCalc.shards_word
 ## AllToAll Exchanges at Scale {#sec-communication-alltoall}
 
 <!-- # SECTION CONTRACT
-Job:
-  Identify what limits an exchange when each worker sends different data to different
-  destinations.
+Question: >-
+  What limits an exchange when each worker sends different data to each destination?
+Answer: >-
+  The greatest delay from sending, receiving, crossing shared links or starting messages sets
+  the minimum time, and packing messages or removing padding cannot relieve a receiver
+  overloaded by required traffic.
+Supplies: [1, 2]
+Builds: >-
+  Shared paths can limit even a balanced reduction. When workers send different data to each
+  destination, a receiver can also become overloaded, and no schedule suffices if moving the
+  required data alone takes too long.
 Teaches:
   - AllToAll active bound
   - AllToAll schedule selection
-Reader can:
+Reader can: >-
   Choose an exchange schedule by separating limits a schedule can lower, such as many small
   messages or padding, from an overloaded receiver it cannot.
 -->
@@ -3968,12 +4037,19 @@ Uniform routing sends each GPU `{python} MoeSkew.uniform_tokens_str` remote toke
 ## Gradient Compression Under Bandwidth Scarcity {#sec-communication-collective-operations-collective-operations-gradient-compression-7a5c}
 
 <!-- # SECTION CONTRACT
-Job:
-  Weigh the time saved by sending fewer gradient bytes against the extra steps needed to reach
-  the same quality.
+Question: >-
+  When does sending fewer gradient bytes let a model reach the same quality sooner?
+Answer: >-
+  Compression saves time when the wait it removes exceeds the time workers spend encoding and
+  decoding gradients and taking any extra steps to reach the same quality.
+Supplies: [3]
+Builds: >-
+  Even the best reduction schedule must still move a fixed amount of gradient data per worker.
+  Compression reduces that amount but can slow convergence, so the time it saves depends on how
+  much of the transfer actually delays training.
 Teaches:
   - Gradient compression with error feedback
-Reader can:
+Reader can: >-
   Decide whether compression shortens training to the same quality target after accounting for
   encoding costs and extra steps.
 -->
@@ -4522,12 +4598,20 @@ Judge compression by time to target: `{python} SelfCheckCommunicationCollectiveO
 ## Communication-Computation Overlap {#sec-communication-overlap}
 
 <!-- # SECTION CONTRACT
-Job:
-  Separate the transfer time independent computation can hide from the delay that still
-  lengthens a training step.
+Question: >-
+  How much gradient transfer time can independent computation hide?
+Answer: >-
+  Independent work can cover network transit until the gradients are needed, but processor
+  overhead, competition for resources and transfers still pending when computation ends can
+  delay the update.
+Supplies: [4, 5]
+Builds: >-
+  The value of reducing traffic depends on the wait it removes. If the runtime can move data
+  while workers compute, the time available for a transfer depends on when the gradient is ready
+  and how much work remains before the update.
 Teaches:
   - Exposed communication under overlap
-Reader can:
+Reader can: >-
   Calculate how much transfer time still delays a training step after independent computation
   has hidden the rest.
 -->
@@ -5031,12 +5115,20 @@ Each reduction overruns its `{python} OverlapBudgetCalc.backward_per_layer_ms_st
 ## Communication Libraries and Runtimes {#sec-communication-collective-operations-collective-operations-communication-libraries-nccl-5307}
 
 <!-- # SECTION CONTRACT
-Job:
-  Decide which runtime to trust by checking its data path and fitting the cost model to matched
-  measurements.
+Question: >-
+  How can we tell whether a runtime completes an exchange in the predicted time?
+Answer: >-
+  Engineers compare measured times with a prediction for the same operation, group, message
+  sizes, placement, and runtime, and a gap points them to the actual data path, the schedule, or
+  contention.
+Supplies: [5]
+Builds: >-
+  Schedule choices and the overlap window all rest on estimated transfer times. Measurements
+  matched to the workload show where those estimates hold and where the real exchange takes
+  longer.
 Teaches:
   - Collective calibration and backend selection
-Reader can:
+Reader can: >-
   Decide whether fitted cost numbers still apply after the operation, group, placement, or
   runtime changes.
 -->

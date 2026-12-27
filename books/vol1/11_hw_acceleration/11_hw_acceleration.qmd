@@ -12,21 +12,33 @@ What makes hardware fast for machine learning?
 :::
 
 <!-- # CHAPTER CONTRACT
+Question: >-
+  What makes hardware fast for machine learning?
 Answer:
-  Hardware runs a model fast when its execution units match the work and can reuse operands
-  locally enough to keep busy.
-Assumes:
+  - Specialized hardware speeds up a model when its operations, shapes, and numerical formats
+    let the execution units do useful work in parallel.
+  - Reusing operands close to the arithmetic units saves time and energy because fetching them
+    repeatedly from distant memory can cost more than the arithmetic itself.
+  - A kernel can run only as fast as its arithmetic units can compute or memory can supply their
+    operands, whichever is slower.
+  - The compiler and runtime determine how fast the model runs by balancing local reuse against
+    storage limits and the need for parallel work, while accounting for the cost of launching
+    kernels.
+  - Because unchanged work, handoffs between devices, and shared memory and power limit how much
+    a faster kernel can speed up the workload, choose the machine that meets the quality and
+    time targets at the lowest cost or energy per unit of completed work.
+Assumes: >-
   The reader can estimate a layer's arithmetic and storage needs, trace its execution through a
   framework, and explain how quantization and pruning change the work and data a model requires.
-Argument:
+Argument: >-
   Start with an accelerator's parts to see where operands can stall. Then show why regular
   tensor work and costly data movement justify dedicated silicon. Sort a layer's operations by
   kind before examining how units execute them and how memory supplies them. With both rates
-  known, bound kernel speed and overall speedup, then choose mappings that capture reuse within
-  local storage. Mapping choices are too many to tune by hand, so separate what a compiler
-  settles in advance from what a runtime decides. Then add the limits between chips and among
-  engines sharing memory and power on one chip, and use them all to choose hardware by cost per
-  completed request.
+  known, bound kernel speed, then use the kernel's share of baseline time to bound overall
+  speedup. Choose mappings that capture reuse within local storage. Mapping choices are too many
+  to tune by hand, so separate what a compiler settles in advance from what a runtime decides.
+  Then add the limits between chips and among engines sharing memory and power on one chip, and
+  use them all to choose hardware by cost or energy per unit of completed work.
 Leaves out:
   - Circuit design for arithmetic units and memory cells
   - Benchmark protocols for comparing hardware under production loads
@@ -92,11 +104,19 @@ Arithmetic is inexpensive relative to data movement. In the time required to fet
 ## Anatomy of an Accelerator {#sec-hardware-acceleration-ai-hardware-acceleration-fundamentals-9b28}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show how the parts of an accelerator work together to keep arithmetic units busy.
+Question: >-
+  Why can a processor with faster arithmetic still stall while running a model?
+Answer: >-
+  Arithmetic units idle while operands travel from memory, so an accelerator needs both a fast
+  supply path and nearby storage that lets each fetch serve repeated operations.
+Supplies: [2]
+Builds: >-
+  Compression can reduce computation and memory traffic without reducing the time to complete a
+  request. The path from external memory to local buffers and registers shows where operands can
+  stall and where reuse can prevent another fetch.
 Teaches:
   - Accelerator anatomy
-Reader can:
+Reader can: >-
   Trace an operand from off-chip memory to the unit that consumes it and identify where the chip
   can retain it for reuse.
 -->
@@ -420,12 +440,20 @@ The arithmetic units are the easy part; the memory tiers stage operands near the
 ## Hardware Specialization {#sec-hardware-acceleration-evolution-hardware-specialization-fdb7}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show why regular tensor work and costly data movement justify silicon built around arithmetic
-  and local storage.
+Question: >-
+  When is it worth dedicating silicon to arithmetic and nearby storage?
+Answer: >-
+  When regular operations dominate the workload, specialization is worthwhile if predictable
+  reuse saves enough time and energy on control and data movement to justify giving up
+  flexibility.
+Supplies: [1, 2]
+Builds: >-
+  Repeated fetches cost more when arithmetic units must wait for their operands. The energy cost
+  of moving operands and the regularity of the work explain why some operations deserve
+  dedicated units.
 Teaches:
   - Energy ladder
-Reader can:
+Reader can: >-
   Judge whether a workload justifies specialized silicon from its regularity and from how its
   data movement energy compares with its arithmetic energy.
 -->
@@ -1032,13 +1060,22 @@ At `{python} SelfCheckEvolutionHardwareSpecialization.node_nm_value_str` nm, eac
 ## Compute Primitives {#sec-hardware-acceleration-ai-compute-primitives-2c99}
 
 <!-- # SECTION CONTRACT
-Job:
-  Separate the operations within a layer by how they depend on and reuse their operands.
+Question: >-
+  Which operations within a layer suit each kind of execution unit?
+Answer: >-
+  Matrix units exploit shared operands across weighted sums, vector units handle independent
+  elements and reductions, and special function units approximate functions that would otherwise
+  require lengthy arithmetic sequences.
+Supplies: [1]
+Builds: >-
+  Regular work justifies dedicated hardware. The dependencies among inputs and outputs
+  distinguish work that can proceed independently from work that must combine partial results or
+  approximate a function.
 Teaches:
   - Matching primitives to execution units
-Reader can:
-  Assign each step of a layer to an execution unit by whether each output needs one input, all
-  inputs, or an approximated function.
+Reader can: >-
+  Assign each step of a layer to an execution unit by whether it computes weighted sums that
+  share operands, handles independent elements or reductions, or approximates a function.
 -->
 
 A single forward pass through a neural network layer can issue millions or billions of MAC operations\index{NN!dominant MAC pattern}, and executing them one scalar instruction at a time would swamp the processor in instruction-fetch and register-access overhead. Across fully connected, convolutional, and attention layers, learned linear transformations reduce to these repeated MACs, whose regular tensor structure exposes the parallel work and operand reuse that hardware specialization requires. MACs do not dominate every model or phase (normalization, routing, indexing, communication, and element-wise operations can become limiting), but much of a modern ML accelerator's peak arithmetic capacity is built to execute them. Whether they dominate elapsed time still depends on tensor shape, data movement, and the surrounding operators.
@@ -1429,14 +1466,22 @@ ResNet-50 uses ReLU, a simple compare, and folds frozen BatchNorm into its convo
 ## Compute Units {#sec-hardware-acceleration-compute-units-execution-models-f406}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show how execution units organize parallel work and which operand formats let them do more
-  work per cycle.
+Question: >-
+  What determines how much parallel work the chosen units can finish per cycle?
+Answer: >-
+  A unit does more work per cycle when its lanes or array elements stay busy without taking
+  different branches, the unit reuses each fetched operand many times, and the kernel uses a
+  narrow or sparse format the hardware supports.
+Supplies: [1, 2]
+Builds: >-
+  How each output depends on its inputs guides the choice of unit. When operands are ready, the
+  kernel's maximum arithmetic rate depends on how fully it uses the unit, how often the unit
+  reuses each operand, and which formats the unit supports.
 Teaches:
   - SIMD and SIMT execution
   - Systolic arrays
   - Reduced-precision and sparse datapaths
-Reader can:
+Reader can: >-
   Predict which features of an operation will leave lanes or array elements idle on its intended
   execution unit.
 -->
@@ -2577,13 +2622,21 @@ Narrow storage shrinks weight traffic, but faster arithmetic needs a kernel that
 ## Memory Systems {#sec-hardware-acceleration-ai-memory-systems-0057}
 
 <!-- # SECTION CONTRACT
-Job:
-  Trace operand supply across memory tiers to explain why arithmetic units can stall even when
-  the working set fits.
+Question: >-
+  Why do arithmetic units still wait for data when the model fits in memory?
+Answer: >-
+  Traffic can exhaust bandwidth along the supply path, scattered reads can waste much of each
+  transfer, and dependent lookups can delay the next request even when bandwidth remains
+  available.
+Supplies: [2, 3]
+Builds: >-
+  Parallel arithmetic requires operands to be ready. The storage tier and access pattern
+  determine how quickly useful data arrives and whether the kernel waits because the link is at
+  its bandwidth limit or because it needs the next address.
 Teaches:
   - Operand-supply hierarchy
   - Irregular memory access
-Reader can:
+Reader can: >-
   Diagnose whether a starved kernel is limited by the tier its operands cross or by the pattern
   of its accesses.
 -->
@@ -3481,14 +3534,23 @@ Each lookup fetches an index before it knows the payload address, so dependent r
 ## Performance Bounds {#sec-hardware-acceleration-roofline-model-42ff}
 
 <!-- # SECTION CONTRACT
-Job:
-  Bound the speed of a kernel and the gain the whole workload can realize from accelerating it.
+Question: >-
+  How fast can a kernel run, and how much can that speed up the whole model?
+Answer: >-
+  The kernel's work per byte determines whether arithmetic or bandwidth sets its throughput
+  ceiling, while the share of original running time spent on unchanged work caps the overall
+  speedup.
+Supplies: [3, 5]
+Builds: >-
+  The arithmetic units and memory set competing limits. The kernel's work per byte shows whether
+  faster arithmetic or more bandwidth could help, while the share of time the kernel originally
+  took shows how much the model could gain.
 Teaches:
   - Amdahl's law
   - Roofline and ridge point
-Reader can:
-  Bound overall speedup using the kernel's baseline time share and the ratio of its throughput
-  ceilings before and after the upgrade.
+Reader can: >-
+  Bound overall speedup from the kernel's share of baseline time, its measured baseline
+  throughput, and its throughput ceiling after the upgrade.
 -->
 
 ::: {.column-margin}
@@ -5439,14 +5501,23 @@ INT8 doubles the arithmetic ceiling but not bandwidth, raising the ridge from `{
 ## Hardware Mapping {#sec-hardware-acceleration-hardware-mapping-fundamentals-neural-networks-f9a9}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show how to capture reuse within local storage limits while keeping the available units busy.
+Question: >-
+  Which execution plan reduces memory traffic without leaving arithmetic units idle?
+Answer: >-
+  A good plan keeps the values with the most reuse per byte close to the arithmetic units,
+  matches layout to access patterns, and leaves enough space for active buffers and enough
+  parallel work to keep units busy.
+Supplies: [2, 4]
+Builds: >-
+  The throughput ceiling shows why fewer transfers can help. Whether those savings outweigh the
+  cost of idle lanes, reduced parallelism, and spills depends on which operands stay local, the
+  block sizes and layouts, and which operations the kernel combines.
 Teaches:
   - Stationary dataflows
   - Tiling
   - Memory-aware tensor layouts and coalescing
   - Fusion limits on accelerators
-Reader can:
+Reader can: >-
   Choose a mapping that reduces memory traffic after accounting for live buffers, partially
   filled tiles, and the work each unit can run concurrently.
 -->
@@ -6395,12 +6466,20 @@ Every value a later operator still needs holds a register, so a large fused kern
 ## Compilers and Runtimes {#sec-hardware-acceleration-compiler-support-172e}
 
 <!-- # SECTION CONTRACT
-Job:
-  Separate the execution choices a compiler can settle in advance from those a runtime makes
-  when work arrives.
+Question: >-
+  Which choices can the compiler make, and which must the runtime make when work arrives?
+Answer: >-
+  The compiler sets layouts, schedules, and buffer plans and determines which kernels are
+  available, while the runtime selects and launches compatible kernels as input shapes and free
+  memory change.
+Supplies: [4]
+Builds: >-
+  A useful plan must preserve reuse and parallelism even as each choice constrains the others.
+  The compiler can eliminate repeated launches, but the runtime must work within the compiled
+  plan and the device's capacity.
 Teaches:
   - Compilers and runtimes
-Reader can:
+Reader can: >-
   Decide whether a problem with shape, memory, or latency needs a recompiled plan or a different
   choice among kernels already compiled.
 -->
@@ -6702,12 +6781,18 @@ A's last use at operation 3 ends before C is produced at 4, so their liveness in
 ## Beyond One Accelerator {#sec-hardware-acceleration-multichip-scaling-c649}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show when splitting work across accelerators within a machine saves time or makes a workload
-  fit.
+Question: >-
+  What if one accelerator is still too slow or too small for the workload?
+Answer: >-
+  Partitioning can make a model fit across devices and shortens execution only when the
+  computation time saved exceeds the communication time that cannot overlap computation.
+Supplies: [5]
+Builds: >-
+  A device can run out of memory or take too long even with a good plan. Combining devices adds
+  capacity and parallelism, but the time spent exchanging results can erase the gain.
 Teaches:
   - Multi-chip scaling within a node
-Reader can:
+Reader can: >-
   Decide whether partitioning a layer shortens execution after accounting for communication that
   cannot overlap computation.
 -->
@@ -6764,12 +6849,19 @@ The layer gets about `{python} SelfCheckMultichipScaling.slowdown_ms_value_str` 
 ## Mobile and Embedded SoCs {#sec-hardware-acceleration-heterogeneous-soc-ai-acceleration-b1bb}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show how shared memory and a common power budget constrain the assignment of work to different
-  engines.
+Question: >-
+  What limits the gain when different engines share a chip's memory and power?
+Answer: >-
+  Matching each stage to a suitable engine helps only if the savings exceed the cost of passing
+  work between engines and the pipeline sustains its required rate despite competing memory
+  traffic and thermal limits.
+Supplies: [5]
+Builds: >-
+  Dividing work among engines introduces handoffs. Shared memory and cooling add a further
+  constraint because traffic and power used by one engine reduce what the others can sustain.
 Teaches:
   - Heterogeneous SoCs and CMOS power
-Reader can:
+Reader can: >-
   Judge whether an engine assignment can sustain the required rate once concurrent traffic and
   thermal limits constrain the chip.
 -->
@@ -6969,13 +7061,22 @@ Under the cubic approximation, halving an NPU's clock frequency cuts its dynamic
 ## Choosing an Accelerator {#sec-hardware-acceleration-choosing-accelerator-6b2d}
 
 <!-- # SECTION CONTRACT
-Job:
-  Turn the workload's limiting resource and sustained throughput into a hardware choice.
+Question: >-
+  Given all these limits, which machine should run a particular workload?
+Answer: >-
+  Among machines that meet the workload's quality and time targets, choose the one with the
+  lowest cost or energy per unit of completed work, whether that is a request answered or a
+  model trained to its target quality.
+Supplies: [5]
+Builds: >-
+  The workload can exhaust different resources on different machines. The throughput each
+  machine sustains under the intended load determines whether a faster machine or one that draws
+  more power costs less or uses less energy for the same work.
 Teaches:
   - Choosing an accelerator
-Reader can:
-  Choose the platform with the lowest cost or energy per completed request among those meeting
-  the same accuracy and latency targets.
+Reader can: >-
+  Choose the platform with the lowest cost or energy per unit of completed work among those
+  meeting the same quality and time targets.
 -->
 
 Every section of this chapter ends in the same question asked at a different level: which machine should run a given workload. The question cannot be answered from a datasheet, because the limiting resource belongs to the workload on a particular machine rather than to the machine alone. The book's five lighthouses make the point on a single reference machine. Their bytes and operations differ by orders of magnitude, and the workloads differ in which H100 resource, if any, they exhaust first (@tbl-hw-acceleration-lighthouse-memory-compute).

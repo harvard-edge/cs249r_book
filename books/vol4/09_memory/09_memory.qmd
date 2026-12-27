@@ -14,22 +14,35 @@ How does a robot know where things are now?
 :::
 
 <!-- # CHAPTER CONTRACT
+Question: >-
+  How does a robot know where things are now?
 Answer:
-  A robot estimates current positions from dated measurements and bounded motion, then checks
-  whether the resulting uncertainty still fits the task's clearance.
-Assumes:
+  - A robot estimates current positions by predicting how objects have moved since each
+    measurement, and tests against known positions must confirm that the reported uncertainty
+    matches the actual errors.
+  - Remembered positions can be compared only at a common instant and in a common frame, and
+    only a new measurement renews the evidence for the quantities it constrains.
+  - The permission path must receive dated observations of occupied and empty space in time to
+    check clearance, without waiting for any object to be identified.
+  - The permission path uses its own clock to judge each stored estimate and can rely on it for
+    motion only while its assumptions hold and its error bound stays within tolerance through
+    any necessary stop, though a statistical bound still allows rare larger errors.
+  - Only independent physical evidence or motion that makes the readings differ can reveal
+    errors that timely, well-formed messages conceal or distinguish states that otherwise give
+    the same readings.
+Assumes: >-
   The reader can interpret a calibrated observation, bound its age on the consumer's clock,
   translate delay into displacement, and distinguish a proposed motion from permission to
   execute it.
-Argument:
+Argument: >-
   The world keeps moving between observations, so memory must carry evidence forward and limit
-  how long motion may rely on it. The estimate comes first because everything later ages it. A
-  consumer can judge an estimate only if it arrives with its evidence time, its frame, and its
-  error growth, so the handoff, the time anchors, and the frames follow in that order, since
-  frames compose only at a common time. Maps then store evidence that stays dated and placed,
-  and expiry is derived from that evidence. Expiry trusts the growth model, so the limits of
-  sensing and the failures that look healthy come next. The full record closes by gathering
-  every check a consumer runs.
+  how long motion may rely on it. The estimate comes first because everything later ages it. The
+  permission path can judge an estimate only if it arrives with its evidence time, its frame,
+  and its error growth, so the handoff, the time anchors, and the frames follow in that order,
+  since frames compose only at a common time. Maps then store evidence that stays dated and
+  placed, and expiry is derived from that evidence. Expiry trusts the growth model, so the
+  limits of sensing and the failures that look healthy come next. The full record closes by
+  gathering every check the permission path runs.
 Leaves out:
   - Deriving the full stopping distance for a moving obstacle
   - Planning trajectories through predicted obstacle motion
@@ -92,11 +105,17 @@ A person hidden behind a storage rack can keep moving while the robot's map stil
 ## Spatial Belief Persistence and Expiry {#sec-memory-preserving-belief}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show why a robot must retain evidence across sensing gaps and limit how long motion can rely
-  on it.
+Question: >-
+  Why must a robot remember what it loses sight of?
+Answer: >-
+  An obstacle can remain in the robot's path after it disappears from view, while unseen motion
+  can consume the clearance that a freshly published estimate still reports.
+Supplies: [4]
+Builds: >-
+  A calibrated reading describes the world at capture. The robot needs a lasting estimate that
+  accounts for what can change before the sensors see the scene again.
 Teaches: none
-Reader can:
+Reader can: >-
   Explain why a freshly published estimate can already be too old to support motion.
 -->
 
@@ -159,17 +178,25 @@ The evidence epoch dates the last physical measurement that constrained the beli
 ## Estimating State from Dated Measurements {#sec-perception-state-estimation}
 
 <!-- # SECTION CONTRACT
-Job:
-  Derive how dated measurements constrain a changing state and test whether the estimator
-  reports enough uncertainty.
+Question: >-
+  What can dated readings tell the robot about current positions and their uncertainty?
+Answer: >-
+  The estimator predicts how positions change between readings and uses measurements to correct
+  them at capture, and only tests against known positions show the true error, because readings
+  can agree with predictions while the estimate is wrong.
+Supplies: [1, 3]
+Builds: >-
+  An estimate must survive gaps in sensing. Tracking can improve estimates of motion and help
+  identify an object over time, but a new obstacle already limits clearance. The permission path
+  needs to know what evidence supports each estimate.
 Teaches:
   - Recursive estimation on dated measurements
   - Covariance is a claim
   - Occupancy before identity
   - Out-of-sequence replay
-Reader can:
-  Diagnose an estimator that reports less uncertainty than its real error, using trials against
-  ground truth or its own measurement residuals.
+Reader can: >-
+  Distinguish what trials against known positions reveal about state error from what measurement
+  residuals reveal about predicted readings.
 -->
 
 A single LiDAR return or stereo match localizes the rack-end upright at one isolated instant. The permission path, however, requires a continuous range estimate that stays current between sweeps, fuses observations across different sensors, and reports an uncertainty bound that matches actual error. A recursive **state estimator**\index{State estimation!recursive estimator} satisfies all three demands by alternating two complementary operations: a prediction step that projects the state forward through a dynamic motion model, and an update step that incorporates each newly arrived, dated measurement. The discrete Kalman filter[^fn-kalman-filter-apollo] [@kalman1960new] provides the classical formulation of this recursion, establishing the mathematical foundation for this chapter [@thrun2005probabilistic, ch. 3; @barshalom2001estimation].
@@ -726,13 +753,21 @@ Confirmation takes several frames, and a real obstacle would stay invisible to c
 ## The Spatial Memory Handoff and State Invariants {#sec-memory-handoff}
 
 <!-- # SECTION CONTRACT
-Job:
-  Identify what an estimator must pass along so a consumer can independently judge a spatial
-  claim.
+Question: >-
+  What must accompany an estimate so the permission path can judge its error independently?
+Answer: >-
+  To bound the current error without trusting the producer, the permission path needs to know
+  what the estimate describes, which units and frame it uses, when the sensor took the
+  measurement, and how error grows under stated conditions.
+Supplies: [2, 4]
+Builds: >-
+  The estimator reports a position and its uncertainty. The permission path needs to know what
+  the position describes and how old its evidence could be before it can judge the error at use.
 Teaches:
   - Belief record
-Reader can:
-  Name what is missing when a consumer cannot bound the present error of a stored estimate.
+Reader can: >-
+  Name what is missing when the permission path cannot bound the present error of a stored
+  estimate.
 -->
 
 Three bare floating-point numbers arriving over an inter-process communication bus could denote a workpiece center in meters, a joint angle in radians, or a contact force in newtons. Because a raw state vector cannot identify the entity, physical quantity, or units it describes, a consumer requires those distinctions before executing a control law; a confusion between meters and millimeters alone scales the interpreted displacement by a factor of one thousand. The belief record therefore explicitly packages entity identity, physical quantity, and measurement units\index{Belief record!quantity and units} at its foundation, rather than relying on conventions hidden in the producing model or transport wrapper.
@@ -773,11 +808,18 @@ A clearance check needs a physical error bound and how fast it grows as evidence
 ## State Epochs and Temporal Anchoring {#sec-memory-state-epoch}
 
 <!-- # SECTION CONTRACT
-Job:
-  Separate the times attached to a belief so measurements taken at different instants can be
-  aligned without renewing evidence.
+Question: >-
+  Which times matter when readings from different clocks describe a moving scene?
+Answer: >-
+  The permission path must use the capture time, never the prediction or publication time, to
+  date each measurement and must project readings taken at different times to a common instant,
+  adding clock uncertainty to each reading's age.
+Supplies: [2]
+Builds: >-
+  The permission path needs the age of each measurement. To place an observation from a moving
+  frame, it needs the pose of that frame at capture.
 Teaches: none
-Reader can:
+Reader can: >-
   Determine how far each measurement must be projected to a common instant, allowing for clock
   uncertainty.
 -->
@@ -950,13 +992,19 @@ One state must be carried to the other's acquisition epoch with a motion model a
 ## Coordinate Transform Expiry and Localization Drift {#sec-memory-reference-frames}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show how mixing transforms from different instants, or revising past poses, misplaces
-  remembered geometry without any software error.
+Question: >-
+  Why can a correctly dated position still be placed in the wrong spot?
+Answer: >-
+  Poses from different instants can place an object where it never was, and drift or corrections
+  to past robot poses can shift remembered coordinates without renewing the evidence.
+Supplies: [2]
+Builds: >-
+  Readings must describe a common instant. The poses that locate them must agree at that
+  instant, and stored geometry must remain tied to the poses that placed it.
 Teaches:
   - Frames age
   - Localization drift and loop-closure jumps
-Reader can:
+Reader can: >-
   Decide whether a stored position still locates its target within tolerance after the
   supporting poses change.
 -->
@@ -1522,14 +1570,22 @@ Correcting past robot poses moves the cells attached to them, but nothing new wa
 ## Maps, Scene Graphs, and Episodic Memory {#sec-memory-scene-attention-buffers}
 
 <!-- # SECTION CONTRACT
-Job:
-  Choose how to store spatial evidence and task history according to what each consumer must
-  retrieve and how quickly.
+Question: >-
+  What must spatial memory preserve for the permission path and the task planner?
+Answer: >-
+  The permission path needs dated evidence of free space within its time and memory limits,
+  while the planner needs object identities, spatial relationships, and task events that may
+  outlast the policy's attention.
+Supplies: [3]
+Builds: >-
+  Remembered geometry depends on dated observations and the poses that placed them. Only space
+  the sensors verified as empty can support a clearance check, and unseen motion can limit how
+  long that evidence remains valid.
 Teaches:
   - Representation follows the query
   - Multi-rate semantic mapping
   - Episodic memory outside policy attention
-Reader can:
+Reader can: >-
   Select a map representation that can support a conservative clearance check within the
   available read and storage budgets.
 -->
@@ -2288,13 +2344,22 @@ The window evicts old tokens to limit its size, even when the event still matter
 ## Error Growth Under Occlusion {#sec-memory-belief-through-occlusion}
 
 <!-- # SECTION CONTRACT
-Job:
-  Derive how long remembered positions and free space can support motion when sensing stops.
+Question: >-
+  How long can remembered positions and free space support motion after sensing stops?
+Answer: >-
+  The estimate expires when its assumptions fail or its error bound, which grows with age and
+  possible unseen motion, first reaches the task's tolerance along the path or the stop, though
+  a statistical bound still allows rare larger errors.
+Supplies: [4]
+Builds: >-
+  Dated observations establish how much space was clear. Initial error and possible unseen
+  motion consume that margin, leaving a deadline that depends on the assumptions behind the
+  error bound.
 Teaches:
   - Belief expiry
   - Occlusion and free-space erosion
   - Covariance growth and probabilistic clearance bounds
-Reader can:
+Reader can: >-
   Calculate how much longer a remembered position can support a task from its evidence age,
   error growth, and tolerance.
 -->
@@ -3067,14 +3132,22 @@ A hidden person could enter from the unseen boundary, so certified space shrinks
 ## Limits of Observability {#sec-memory-state-estimation-bounds}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show that some state changes leave every reading unchanged, so no estimator can detect them
-  without new sensing or motion.
+Question: >-
+  What changes can escape detection even when every reading agrees with the prediction?
+Answer: >-
+  No estimator can detect a change in state that leaves every reading unchanged unless an
+  independent measurement distinguishes the states or the robot moves so that the readings
+  differ.
+Supplies: [5]
+Builds: >-
+  The deadline depends on a trustworthy bound on unseen change. Agreement with predictions
+  cannot establish that bound for changes the sensors cannot distinguish, so the permission path
+  needs evidence beyond the reported estimate.
 Teaches:
   - Observability ceiling
-Reader can:
-  Tell whether two different states would produce the same readings, and so whether agreement
-  with the sensor proves anything.
+Reader can: >-
+  Tell whether two different states would produce the same readings, and name the physical
+  evidence that would tell them apart.
 -->
 
 A force sensor can report the exact same reading when mechanical contact force increases as when its analog conditioning circuit drifts thermally. Sampling that stream repeatedly cannot distinguish the two physical causes. The underlying question is observability, whether a system's available sensor outputs and known physical dynamics suffice to reconstruct the internal states required for control. Consider an instantaneous observation model $\MeasurementVector = \MeasurementFunction(\EstimatorState)$. When distinct physical states $\EstimatorState_1 \neq \EstimatorState_2$ yield identical measurements ($\MeasurementFunction(\EstimatorState_1) = \MeasurementFunction(\EstimatorState_2)$), the sensor mapping alone cannot separate them. In the opening example the state has two components, the contact force and the sensor bias, and the sensor reports only their sum. Raising the force and lowering the bias by the same amount leaves the reading unchanged. A direction in state space along which the state can move without changing the measurement is said to lie in the null space of the observation Jacobian\index{Jacobian!unobservable directions} $\MeasurementMatrix = \partial \MeasurementFunction / \partial \EstimatorState$, and a single reading cannot constrain the state along it.
@@ -3206,12 +3279,20 @@ With no contact, the force is known to be zero, so the reading exposes the bias.
 ## Spatial Belief Failure Modes and Map Corruption {#sec-memory-failure-modes}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show how to detect false spatial claims that pass checks on message delivery and record
-  format.
+Question: >-
+  What other errors can timely, well-formed records conceal?
+Answer: >-
+  A record can repeat an old position, retain a vanished object, name the wrong physical frame,
+  or understate drift, so each claim needs a check against the physical evidence that supports
+  it.
+Supplies: [5]
+Builds: >-
+  Sensor agreement can hide physical change. Regular delivery can also conceal errors in the
+  record itself, leaving the permission path to decide which claims still support motion and
+  what would restore them.
 Teaches:
   - Silent spatial belief corruption
-Reader can:
+Reader can: >-
   Select an independent physical check that could expose the suspected error in an apparently
   healthy record.
 -->
@@ -3335,11 +3416,19 @@ Those checks monitor message timing and whether the publisher is alive, not whet
 ## The Belief Record Schema {#sec-memory-spatial-state-schema}
 
 <!-- # SECTION CONTRACT
-Job:
-  Assemble the checks a consumer needs to decide when a stored belief can support a proposed
-  motion.
+Question: >-
+  What must the permission path check before using a stored estimate or restoring a lapsed one?
+Answer: >-
+  The permission path uses its own clock to measure evidence age, checks the record's status,
+  conditions, and error bound for the proposed motion, and restores a lapsed record only after
+  receiving fresh evidence and recovering any missing physical constraint.
+Supplies: [4]
+Builds: >-
+  The permission path needs evidence that the estimate still holds and that any ambiguity has
+  been resolved. It uses the estimate and its error bound in a separate decision about whether
+  to permit motion.
 Teaches: none
-Reader can:
+Reader can: >-
   Decide whether a belief that stopped supporting motion may support it again after a fresh
   measurement arrives.
 -->

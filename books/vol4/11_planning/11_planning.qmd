@@ -14,22 +14,33 @@ How does a goal become motion that can still stop?
 :::
 
 <!-- # CHAPTER CONTRACT
+Question: >-
+  How does a goal become motion that can still stop?
 Answer:
-  A goal becomes motion that can still stop when its timing joins the current motion smoothly,
-  stays within drive limits throughout, and leaves room for a stop if no replacement arrives.
-Assumes:
+  - The planner must turn the goal into timed joint motion, because a target alone does not say
+    how the joints should move.
+  - A replacement must pass its checks before permission to follow the current motion ends.
+  - The new motion must join the current motion smoothly and, from that join until the machine
+    stops, must clear obstacles and stay within the limits of the drives.
+  - For a machine that can rest safely, the permission path must store a checked stop it can run
+    without the planner, have another ready from the measured state if permission ends sooner,
+    and begin braking while enough clearance remains.
+  - The machine may follow a motion, whatever method produced it, only after the permission
+    path's own checks pass and only while the goal, evidence, and assumptions behind those
+    checks still hold.
+Assumes: >-
   The reader can budget stopping distance from response delay and braking, knows how gearing
   multiplies rotor inertia, and has met the belief record, the intent lease, and the chunk
   lease.
-Argument:
+Argument: >-
   A goal says where to go, not what the machine does while the next plan is late. Planning first
   turns the goal into joint motion with deadlines, because every later check needs both. Those
   deadlines set when a replacement must arrive, and the motion already running sets the state it
-  must join. A replacement that arrives on time must still fit the drives across that join, and
-  the stop that runs when none arrives must fit the same limits and the room left. With those
-  requirements fixed, generators can be compared fairly and each failure given to the check that
-  catches it. The record comes last because it carries what those checks need once the planner
-  goes silent.
+  must join. A replacement that arrives on time must still fit the drives across that join. The
+  stop that runs when none arrives, or when permission ends early, must fit the same limits and
+  the room left. With those requirements fixed, generators can be compared fairly and each
+  failure given to the check that catches it. The record comes last because it carries what
+  those checks need once the planner goes silent.
 Leaves out:
   - Design of feedback controllers for trajectory tracking
   - Proofs of stability for predictive controllers
@@ -92,10 +103,18 @@ A moving robot cannot pause its momentum while a learned policy computes the nex
 ## Continuous Trajectory Generation {#sec-planning-continuous-trajectories}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show why a moving machine needs a plan for the interval when its next proposal may be late.
+Question: >-
+  Can a machine keep moving on queued commands when the next plan is late?
+Answer: >-
+  The machine may follow the queued motion only while its permission and supporting evidence
+  remain valid and the permission path can still begin a checked stop in time.
+Supplies: [5]
+Builds: >-
+  A goal can expire while the machine is moving, and the machine cannot halt instantly. The
+  planner must therefore supply timed motion and a stop the permission path can execute on its
+  own.
 Teaches: none
-Reader can:
+Reader can: >-
   Decide whether a machine with a valid goal and motion still queued may keep moving when the
   next plan is late.
 -->
@@ -179,14 +198,22 @@ Checking that bundle follows a strict order of dependencies. The handoff from pl
 ## The Planning Handoff {#sec-planning-handoff}
 
 <!-- # SECTION CONTRACT
-Job:
-  Translate a goal into joint motion and fix the deadlines and stop that limit how long it may
-  be followed.
+Question: >-
+  What must the planner specify before the permission path can judge the proposed motion?
+Answer: >-
+  The planner must specify joint positions over time because a permitted tool speed can still
+  require a joint to move too fast, and must include the deadlines and checked stop that limit
+  how long the machine may follow the motion.
+Supplies: [1, 5]
+Builds: >-
+  A target alone gives the permission path neither the timing nor the stop it needs during a
+  delay. The planner specifies joint positions over time and sets deadlines that tell the
+  permission path how long the machine may continue and when it needs a replacement.
 Teaches:
   - Configuration space
   - Manipulator Jacobian
   - Trajectory record
-Reader can:
+Reader can: >-
   Decide whether a tool speed within its limit still asks a joint to move faster than its drive
   allows.
 -->
@@ -648,13 +675,21 @@ It accepts some tool error, so the tool lags its target in the arm's weak direct
 ## Replacement Timing and the Planning Horizon {#sec-planning-goal-to-trajectory}
 
 <!-- # SECTION CONTRACT
-Job:
-  Determine when a replacement must arrive and which state of the running plan it must be
-  planned from.
+Question: >-
+  How can a replacement be ready on time while the machine keeps moving?
+Answer: >-
+  The planner must request replacements early enough, overlap requests when the time to prepare
+  a replacement exceeds the time allowed to follow the current motion, and plan each replacement
+  from the state the current trajectory predicts at handoff.
+Supplies: [2, 3]
+Builds: >-
+  The deadlines on the current motion set how soon each replacement must be ready. The state
+  predicted at handoff fixes where the replacement begins, and the actual state may differ from
+  it by the tracking error.
 Teaches:
   - Replacement latency and handoff tail
   - Future-state conditioning
-Reader can:
+Reader can: >-
   Choose a request schedule that keeps replacements arriving on time when each one takes longer
   to produce than the lease lasts.
 -->
@@ -1120,9 +1155,17 @@ Many handoffs give even a rare delay many chances to occur, so at least one late
 ## Kinodynamic Feasibility {#sec-planning-kinodynamic-feasibility}
 
 <!-- # SECTION CONTRACT
-Job:
-  Determine whether the drives can follow the proposed timing through the join and along the
-  entire path.
+Question: >-
+  Can the drives follow a timely replacement through the join and along the path?
+Answer: >-
+  The drives can follow it only if position, velocity, and acceleration match at the join and if
+  speed, torque, and the rate of torque change stay within their limits throughout, including
+  between checked points.
+Supplies: [3]
+Builds: >-
+  The replacement must match the predicted state at handoff. The drives can change torque only
+  gradually, which limits how quickly the machine can switch from one motion to the next and how
+  quickly braking can build up.
 Teaches:
   - Kinodynamic feasibility
   - Manipulator equation and inverse dynamics
@@ -1130,7 +1173,7 @@ Teaches:
   - C2 seam
   - Quintic spline bridge
   - Time parameterization
-Reader can:
+Reader can: >-
   Decide whether a join between two plans fits the drive limits even though its endpoints match.
 -->
 
@@ -2019,13 +2062,21 @@ Closing the same velocity gap in less time needs higher acceleration and much hi
 ## Safe Stopping After a Missed Replacement {#sec-planning-behavior-seam}
 
 <!-- # SECTION CONTRACT
-Job:
-  Size the stop a machine runs when no replacement arrives and fix the deadline by which it must
-  begin.
+Question: >-
+  When must a stop begin if no replacement arrives, given that braking takes time to build?
+Answer: >-
+  The permission path may wait only while the machine still has room to travel during the
+  response delay and then brake, and if permission or evidence expires sooner, it must stop from
+  the measured state.
+Supplies: [3, 4]
+Builds: >-
+  The drives can change torque only gradually, so the machine travels some distance as braking
+  builds up. The remaining clearance sets the latest time to begin the stop, and every planning
+  method must deliver its proposal before then.
 Teaches:
   - Jerk-limited stopping suffix
   - Inevitable collision states
-Reader can:
+Reader can: >-
   Decide whether a machine can stop within its clearance, counting the travel before braking and
   a stop whose deceleration builds gradually.
 -->
@@ -2717,14 +2768,22 @@ The correct order is: (4) The planner's preferred admission time passes, (2) Rep
 ## Choosing a Trajectory Generator {#sec-planning-paradigms}
 
 <!-- # SECTION CONTRACT
-Job:
-  Compare generators by the motion they can propose in time and the checks their proposals still
-  need.
+Question: >-
+  Does any planning method produce motion that the machine can run without further checks?
+Answer: >-
+  The permission path must run the same checks for every method, though the work varies because
+  geometric search leaves the path untimed, optimization depends on its model and may finish
+  late, and a learned policy does not enforce machine limits.
+Supplies: [5]
+Builds: >-
+  The stopping deadline limits the time available for planning and inspection. Different methods
+  leave different work unfinished, but the permission path must judge every proposal against the
+  same physical limits.
 Teaches:
   - Generators are proposers
   - Model predictive control
   - Nonholonomic base planning
-Reader can:
+Reader can: >-
   Name what a proposed motion still has to prove before it runs, given the kind of generator
   that produced it.
 -->
@@ -3046,12 +3105,20 @@ nonholonomic. Wheels that cannot slide sideways impose one, so the base turns, d
 ## Trajectory Planning Failure Modes and Infeasible Seams {#sec-planning-failure-modes}
 
 <!-- # SECTION CONTRACT
-Job:
-  Separate faults that invalidate a candidate from faults that arise when it joins the motion
-  already underway.
+Question: >-
+  When does the permission path have enough evidence to catch each kind of failure?
+Answer: >-
+  The permission path can reject an infeasible path or stop before execution, but it needs fresh
+  measurements to verify the join at handoff and continued monitoring to catch tracking errors
+  or changes in contact during motion.
+Supplies: [3, 5]
+Builds: >-
+  Every proposal needs independent scrutiny. The permission path can inspect the candidate in
+  advance, but judging the actual join and later changes requires live evidence and a record of
+  what the original checks assumed.
 Teaches:
   - Pre-execution bound and boundary checks
-Reader can:
+Reader can: >-
   Assign a fault to the check that has the evidence to catch it: the candidate check, the join
   check, or monitoring during motion.
 -->
@@ -3088,13 +3155,22 @@ False. The arm keeps following the admitted trajectory while its lease, evidence
 ## The Trajectory Record {#sec-planning-trajectory-contract}
 
 <!-- # SECTION CONTRACT
-Job:
-  Bind the proposed motion to the assumptions and stop the controller needs to decide without
-  the planner.
+Question: >-
+  What must the permission path retain to decide whether motion may continue without the
+  planner?
+Answer: >-
+  The permission path must keep the timed motion, its starting state, deadlines, and checked
+  stop together with the goal, dated observations, and physical assumptions behind them, so it
+  can withdraw permission when any of those conditions fails.
+Supplies: [5]
+Builds: >-
+  The permission path compares current conditions with those under which it checked the proposed
+  motion. The record preserves those conditions so the permission path can decide throughout
+  execution whether the machine may keep tracking and can still stop.
 Teaches: none
-Reader can:
-  Judge whether a record gives the controller enough to refuse a motion whose goal or assumed
-  conditions no longer hold.
+Reader can: >-
+  Judge whether a record gives the permission path enough to refuse a motion whose goal or
+  assumed conditions no longer hold.
 -->
 
 Suppose the planner hands the low-level controller a bare array of `{python} PlanningArmTimeline.n_horizon_str` joint setpoints for the reach toward the mug, without the obstacle epoch, payload assumption, and pre-checked stopping suffix under which those setpoints were cleared. The MCU then has no way to tell whether the plan is still safe to run when the host stalls or the load changes. The trajectory record\index{Trajectory record!contract}\index{Cyber-physical contract!trajectory planning}, handed over immutably at every replanning cycle, lets the low-level permission path decide whether to admit those setpoints without consulting the high-level planner again. The record carries the header, four deadlines, and assumption sidecar defined with the planning handoff in @sec-planning-handoff-record. It works as a cyber-physical contract rather than a passive message format. Every field encodes a physical invariant that the downstream runtime can verify before a command crosses the causal boundary.

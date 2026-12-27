@@ -11,22 +11,32 @@ What limits the damage an agent's code can do?
 :::
 
 <!-- # CHAPTER CONTRACT
+Question: >-
+  What limits the damage an agent's code can do?
 Answer:
-  The damage an agent's code can do depends on what the host lets it read, change, disclose, and
-  consume before the host cuts off access.
-Assumes:
+  - Only a mechanism outside the running code and beyond the code's control can limit the damage
+    by restricting what the code can read, change, disclose, and consume.
+  - The runtime grants the code only the authority its task needs and ends that authority by
+    withdrawing every grant and handle the code still holds.
+  - An execution boundary chosen for the workload and the assumed failures enforces that grant
+    and caps what the code can consume.
+  - The host separately controls the task's files and its outbound traffic, but a permitted
+    request can still carry private data out.
+  - An environment may serve another task only after the host verifies that the earlier task's
+    authority has ended, its work has stopped, and its private state is gone.
+Assumes: >-
   The reader can check a tool request against its permitted effects and the conditions for
   acting, distinguish local changes from external commitments, and explain what a separate
   process protects.
-Argument:
+Argument: >-
   Approving a tool request does not settle what the code it starts can reach. So first name
   which inputs may be hostile, what harm is in reach, and which parts every limit depends on.
-  Arbitrary code cannot be confined inside the supervisor's own process, which forces the limit
-  outside it. The runtime must then decide what authority to hand over, because a boundary can
-  only enforce a grant, and only then choose the boundary and what it costs. Inside that
-  boundary the task still needs files that last across turns and a way out to the network, and
-  each needs its own control. Reuse comes last because a reset must cover everything the earlier
-  steps let a task hold.
+  Code that runs in the supervisor's own interpreter can reach the supervisor's objects and
+  authority, so the limit must be enforced by a mechanism the code cannot change. The runtime
+  must then decide what authority to hand over, because a boundary can only enforce a grant, and
+  only then choose the boundary and what it costs. Inside that boundary the task still needs
+  files that last across turns and a way out to the network, and each needs its own control.
+  Reuse comes last because a reset must cover everything the earlier steps let a task hold.
 Leaves out:
   - Detecting hostile instructions in task data
   - Deciding which private data may flow to an approved recipient
@@ -92,10 +102,17 @@ When an agent runs a shell command or a test script, what that code can touch is
 ## The Reach of Admitted Code {#sec-vol3-sandboxes-admitted-reach}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show why approving a tool request leaves open what the code it starts can reach.
+Question: >-
+  What can an approved command reach once it starts running?
+Answer: >-
+  The command can use whatever its process environment permits, including resources the task
+  never received permission to access.
+Supplies: [1]
+Builds: >-
+  The runtime checks a tool request before dispatch. Once code runs, its actual access
+  determines which assets and shared resources are at risk.
 Teaches: none
-Reader can:
+Reader can: >-
   Predict whether an admitted command can open a file its task was never granted, given the
   environment it runs in.
 -->
@@ -132,13 +149,22 @@ Once a command runs, the operating system decides each access from what its proc
 ## The Agent Threat Model {#sec-vol3-sandboxes-threat-model}
 
 <!-- # SECTION CONTRACT
-Job:
-  Define what faulty or hostile code could reach and name the parts every limit depends on.
+Question: >-
+  What harm can code do, and what must stay beyond its control to limit that harm?
+Answer: >-
+  Under the assumed failures, the code can harm everything it can read, change, disclose, or
+  consume, and any limit holds only while the parts that enforce it stay beyond the code's
+  control.
+Supplies: [1, 4]
+Builds: >-
+  Running code can reach beyond what its task was granted. A limit holds only if the code cannot
+  alter the parts that enforce it, so the designer must first decide where the code runs
+  relative to those parts.
 Teaches:
   - Containment beneath the model
   - Blast radius
   - Trusted computing base
-Reader can:
+Reader can: >-
   State what faulty or hostile code can still reach under a stated threat model and a proposed
   set of limits.
 -->
@@ -430,13 +456,21 @@ The trusted computing base contains every component whose failure would break th
 ## Limits of In-Process Restriction {#sec-vol3-sandboxes-in-process-failure}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show why neither filtering names in the supervisor's process nor a plain child process
-  confines arbitrary code.
+Question: >-
+  Can the supervisor confine arbitrary code by hiding names or starting a child process?
+Answer: >-
+  Code in the supervisor's interpreter can still reach private objects and shared memory, while
+  a child process can inherit open handles, credentials, and the user's permissions.
+Supplies: [1]
+Builds: >-
+  The parts that enforce a limit must stay beyond the code's control. A separate process
+  protects the supervisor's memory, but the worker still inherits the supervisor's authority and
+  uses shared resources. The host must limit both authority and resource use from outside the
+  worker.
 Teaches:
   - In-process restriction fails
   - Ambient authority
-Reader can:
+Reader can: >-
   Trace how code can still reach a supervisor's protected resources after the runtime removes
   interpreter names or moves the code into a child process.
 -->
@@ -520,15 +554,23 @@ The supervisor's memory is protected by a separate address space. The child stil
 ## Capabilities and Credentials {#sec-vol3-sandboxes-least-privilege}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show how to hand running code only the task's authority, so an injected command has nothing
-  else to misuse.
+Question: >-
+  What authority should the worker receive, and how does the host revoke it?
+Answer: >-
+  The host grants the worker only the rights its task needs, keeps service credentials beyond
+  the worker's reach, and ends access only by withdrawing every grant and closing every handle
+  the worker still holds.
+Supplies: [2]
+Builds: >-
+  A worker can inherit rights the task never needed. Explicit grants limit what it can delegate,
+  but narrowing a grant leaves earlier access intact, so the host must enforce both scope and
+  lifetime.
 Teaches:
   - Capability grants
   - Attenuation and revocation
   - Credential brokering
   - Least privilege
-Reader can:
+Reader can: >-
   Decide whether a worker can still perform an operation after its grant narrows or expires,
   given what it still holds.
 -->
@@ -719,14 +761,21 @@ Yes. Deriving a narrower child leaves the parent usable. The runtime must withdr
 ## Choosing an Isolation Envelope {#sec-vol3-sandboxes-microvms}
 
 <!-- # SECTION CONTRACT
-Job:
-  Compare execution boundaries by what they expose, which failures they contain, and what the
-  workload pays to use them. Show how the host limits what a running task can consume and when
-  it slows or stops the work.
+Question: >-
+  Which execution boundary can enforce those limits within the task's budget?
+Answer: >-
+  The runtime chooses a boundary that exposes only what the workload needs, contains the assumed
+  failures, and caps resource use, then keeps it across turns when setting it up would take much
+  of each call's time.
+Supplies: [3]
+Builds: >-
+  The grant states what the worker may use and for how long. The boundary enforces that grant
+  and bounds consumption, but a task that spans turns still needs private files that outlive
+  single commands.
 Teaches:
   - Isolation envelopes
   - Accelerator and device isolation
-Reader can:
+Reader can: >-
   Choose an isolation boundary and how long to keep it for a given workload and threat model.
 -->
 
@@ -1026,13 +1075,21 @@ Every fresh envelope pays setup again, so its share of a call shrinks as useful 
 ## The Agent Workspace {#sec-vol3-sandboxes-cow}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show how to preserve private edits across turns and export stable results without copying the
-  entire shared baseline.
+Question: >-
+  How can edits stay private across turns without copying the entire shared baseline?
+Answer: >-
+  Each task writes to a private layer over an immutable shared baseline, so the storage system
+  copies only the files or blocks the task changes, and the host exports only permitted results
+  from a stable view of the workspace.
+Supplies: [4]
+Builds: >-
+  A task that spans turns needs files that outlive single commands. The host controls which
+  files it exports, but a task can still send data over the network or in the observations it
+  returns.
 Teaches:
   - Copy-on-write workspace
   - Workspace leases
-Reader can:
+Reader can: >-
   Predict how much a workspace copies from which shared files the task changes and the unit in
   which storage copies.
 -->
@@ -1225,12 +1282,20 @@ A file-level overlay tracks whole files, so the first write copies the full file
 ## Egress Control {#sec-vol3-sandboxes-network}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show where the host must enforce outbound limits and what permitted requests can still
-  disclose.
+Question: >-
+  What can the host prevent code from sending over live connections?
+Answer: >-
+  The host can use controls the code cannot change to block every route, name lookup,
+  destination, and operation the task lacks permission to use, but a permitted request can still
+  carry private data.
+Supplies: [4]
+Builds: >-
+  Private files can leave through live connections even when exports are restricted. The task's
+  network access must end with its grant, and closing connections cannot recall data already
+  sent.
 Teaches:
   - Egress control
-Reader can:
+Reader can: >-
   Trace an outbound request from name lookup to delivery to identify where private data can
   still escape.
 -->
@@ -1307,13 +1372,22 @@ Telling a fetch from a push requires interpreting the request itself, which the 
 ## Sandbox Pools and Reset {#sec-vol3-sandboxes-pooling}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show how to keep enough clean environments ready for arrivals without reassigning any instance
-  before its reset is verified.
+Question: >-
+  How can the host keep environments ready without passing one task's access or state to
+  another?
+Answer: >-
+  The host keeps enough clean environments in reserve to serve tasks that arrive while it
+  prepares replacements and returns a used environment to service only after verifying its
+  reset.
+Supplies: [5]
+Builds: >-
+  Files, processes, connections, and device state can outlast the task that created them. A
+  verified reset keeps them from the next task, but it leaves open what a contained task sends
+  through its permitted channels.
 Teaches:
   - Reset contract
   - Sandbox pool sizing
-Reader can:
+Reader can: >-
   Decide whether a used environment may serve a new tenant, from what its reset confirmed and
   not from a clean scan.
 -->

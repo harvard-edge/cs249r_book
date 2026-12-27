@@ -42,6 +42,8 @@ DEFAULT_BASELINES_DIR = Path("books/config/binder/baselines")
 
 DEFAULT_MANIFEST_PATHS: dict[str, Path] = {
     "lycheeignore": Path("books/config/.lycheeignore"),
+    "contract_template": Path("books/config/contract-template.yml"),
+    "volume_questions": Path("books/config/volume-questions.yml"),
     "epoch_sustainability_manifest": Path(
         "books/vol2/15_sustainable_ai/data/epoch_sustainability_manifest.json"
     ),

@@ -14,13 +14,24 @@ Where should safety checks run so that they stay on time?
 :::
 
 <!-- # CHAPTER CONTRACT
+Question: >-
+  Where should safety checks run so that they stay on time?
 Answer:
-  Run safety checks where no shared resource lets the proposer delay or silence them, argue that
-  one resource at a time, and then try to break the claim under load.
-Assumes:
+  - Safety checks must run where no activity or fault in the proposer can make a check exceed
+    its declared execution bound or prevent the permission path from refusing unsafe motion.
+  - A separate core or chip still shares some resources with the proposer, so engineers must
+    justify the permission path's independence for each shared resource in turn.
+  - Wherever the checks run, the machine must still reach safety in time when the proposer or
+    the permission path stalls, using brakes that survive the failure if it can rest safely, or
+    a powered recovery that does if it must balance or fly.
+  - A placement that limits interference is acceptable only if, after accounting for its costs,
+    the machine can still renew permission to move and stop in time.
+  - A test under load can rule out a placement, but a passing test supports it only for the
+    hardware and conditions the test covered.
+Assumes: >-
   The reader can distinguish a proposed action from an admitted one, calculate a response bound
   from execution time and scheduling delays, and charge delay against stopping clearance.
-Argument:
+Argument: >-
   A late refusal spends clearance the machine never reserved, so where the check runs is a
   safety question. Each resource the two paths share is a separate claim, so the shared
   resources are listed first. Each coupling is then priced, the fast ones in memory and supply
@@ -90,10 +101,17 @@ A correct refusal computed too late does not stop the motion it was meant to pre
 ## Safety Checks on Shared Silicon {#sec-placement-silicon-substrate}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show why a correct safety check still depends on the hardware it shares to refuse in time.
+Question: >-
+  Why can a safety check finish late on its own core with protected memory?
+Answer: >-
+  A separate core can still share memory, power, and cooling with the proposer, and memory
+  protection controls which addresses each may use, not when each request is served.
+Supplies: [1, 2]
+Builds: >-
+  The stopping budget assumes a timely refusal. A dedicated core can still lose time to the
+  proposer, so the placement must account for every shared resource.
 Teaches: none
-Reader can:
+Reader can: >-
   Explain why a check on its own core with protected memory can still finish late under proposal
   load.
 -->
@@ -140,14 +158,22 @@ Memory protection decides where a transaction may go, but the interconnect and m
 ## Two Paths and the Resources They Share {#sec-placement-two-paths-one-die}
 
 <!-- # SECTION CONTRACT
-Job:
-  Compare candidate placements by what each still shares with the proposer, resource by
-  resource.
+Question: >-
+  Which resources does the permission path still share with the proposer in each placement?
+Answer: >-
+  Placements on the proposer's chip share memory, power, clocks, resets, or cooling to different
+  degrees, while a permission path on its own chip still shares the battery, board supply, and
+  enclosure.
+Supplies: [1, 2]
+Builds: >-
+  For each shared resource, engineers must show that delays or faults cannot prevent a timely
+  refusal. The permission path's execution bound limits how much delay it can tolerate from
+  memory traffic and power disturbances.
 Teaches:
   - Per-resource independence inventory
   - Supply, clock, and reset domains
   - Safety-island platform exposure
-Reader can:
+Reader can: >-
   Name the shared resources a proposed hardware split leaves in place that could still delay or
   silence the check.
 -->
@@ -607,12 +633,19 @@ False. It still shares the package's heat path, the fabric that carries proposal
 ## Contention for Shared Resources {#sec-placement-resource-contention}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show which couplings through shared memory and supply can push a check past its declared bound
-  and which cannot.
+Question: >-
+  When can shared memory or power push a check past its execution bound?
+Answer: >-
+  A check can exceed its bound when the proposer's traffic blocks a shared cache or repeatedly
+  takes precedence over the check's reads, while a brief voltage drop can cost cycles or force a
+  reset.
+Supplies: [1]
+Builds: >-
+  The execution bound limits how long memory stalls and voltage drops can delay a check. Even
+  when the check stays within that bound, sustained inference can heat the shared package.
 Teaches:
   - Memory contention and miss handling
-Reader can:
+Reader can: >-
   Judge whether a shared-memory design bounds the check's wait in the worst case or only keeps
   average traffic low.
 -->
@@ -1195,13 +1228,20 @@ Lower voltage slows the gates, so a signal may not settle before the clock edge 
 ## Thermal and Timing Coupling {#sec-placement-thermal-timing-coupling}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show when heat from sustained proposal load slows a shared clock and why it stays slow after
-  the load stops.
+Question: >-
+  What happens to the check when sustained inference heats a shared chip?
+Answer: >-
+  Once sustained inference heats the chip enough to slow the clock, checks can miss their
+  deadlines until the chip cools below a lower threshold, even after inference stops.
+Supplies: [1]
+Builds: >-
+  Heat from sustained inference can push checks past the execution bound. A permission path on a
+  chip with its own clock avoids the shared clock's slowdown, though heat can still reach it
+  through the enclosure, and it must still receive proposals from the other processor.
 Teaches:
   - Thermal throttling hangover
   - Coupling-timescale ladder
-Reader can:
+Reader can: >-
   Estimate how long a shared clock stays slow after the load that heated it stops.
 -->
 
@@ -1559,12 +1599,21 @@ The correct order is: (2) supply rail droop, (4) queueing at the memory controll
 ## The Boundary Contract {#sec-placement-boundary-contract}
 
 <!-- # SECTION CONTRACT
-Job:
-  Specify how the enforcer takes proposals without waiting and how a watchdog catches feeds that
-  arrive too early or late.
+Question: >-
+  How can the machine stop in time if the proposer or the permission path stalls?
+Answer: >-
+  The permission path reads proposals without waiting for the proposer, and an independent timer
+  triggers surviving brakes, or a powered recovery for machines that balance or fly, in time
+  when the permission path's signal comes early, late, or never.
+Supplies: [3]
+Builds: >-
+  Separate processors still exchange proposals, and either can stall. A timely message renews
+  permission to move only if the permission path admits it. Every placement needs the same
+  exchange and supervision, so placements differ in how much interference remains and what
+  limiting it costs.
 Teaches:
   - Boundary contract and windowed watchdog
-Reader can:
+Reader can: >-
   Set a watchdog window that passes every healthy tick and still trips in time for the machine
   to stop.
 -->
@@ -1717,9 +1766,17 @@ The window's lower limit rejects a feed that arrives too soon, which a countdown
 ## Silicon Isolation Decisions {#sec-placement-isolation-decisions}
 
 <!-- # SECTION CONTRACT
-Job:
-  Match a remedy to a shared-resource coupling and count what the new placement costs in time
-  and energy.
+Question: >-
+  Which placement limits the remaining interference at a cost the machine can afford?
+Answer: >-
+  Choose the remedy for the interference that remains, or a separate chip if the shared one
+  cannot be shown to keep checks timely, provided the cost in capacity, accuracy, or delay lets
+  the machine renew permission and stop in time.
+Supplies: [4]
+Builds: >-
+  The source of interference determines which protection can work. A separate chip adds delay
+  before admission. Both the estimated delay and the claimed isolation remain assumptions until
+  engineers test them under load.
 Teaches:
   - Priced remediation ladder
   - Dispatch-to-admission allocation
@@ -1727,7 +1784,7 @@ Teaches:
   - Mixed-criticality scheduling
   - Static-partitioning hypervisor
   - Mission energy screen
-Reader can:
+Reader can: >-
   Pick the remedy that matches a shared-resource coupling and state what it costs and what it
   leaves exposed.
 -->
@@ -2078,14 +2135,22 @@ Compute and chassis loads both draw power for the whole mission, so finishing so
 ## Empirical Verification of Silicon Isolation {#sec-placement-testing-separation}
 
 <!-- # SECTION CONTRACT
-Job:
-  Name the measurement that would refute the placement and design the loaded test that goes
-  looking for it.
+Question: >-
+  What would a test under load have to show to rule out the chosen placement?
+Answer: >-
+  One check that runs past its declared execution bound under permitted load refutes the
+  placement even if it meets its deadline, while a passing test supports the bound only for the
+  states it reached.
+Supplies: [5]
+Builds: >-
+  The proposed placement sets separate limits on execution time, response time, and braking. A
+  test under load can expose a violation, but a passing trace leaves open which conditions the
+  evidence covers.
 Teaches:
   - Declared WCET as falsification threshold
   - WCET analysis families
   - Adversarial stress testing and brake onset timing
-Reader can:
+Reader can: >-
   Decide from a loaded trace whether a tick broke its execution bound, its deadline, or both,
   after separating out blocking and preemption.
 -->
@@ -2314,11 +2379,19 @@ Refusal runs rarely used code that may have to come from shared memory. An obsta
 ## The Placement Record {#sec-placement-hardware-allocation}
 
 <!-- # SECTION CONTRACT
-Job:
-  Bind the timing claims to the tested hardware and record where the evidence stops.
+Question: >-
+  How can a release reviewer tell which conditions the evidence covers?
+Answer: >-
+  A record ties each timing result to the tested hardware, settings, workload, and physical
+  conditions, and it lists what remains untested, so a reviewer can refuse a deployment the
+  evidence does not cover.
+Supplies: [5]
+Builds: >-
+  A passing test covers only the states it reached. The record lists the result and the untested
+  conditions so reviewers can limit approval to deployments the evidence supports.
 Teaches:
   - Placement record
-Reader can:
+Reader can: >-
   Decide whether a placement record covers a proposed deployment or leaves its conditions
   untested.
 -->

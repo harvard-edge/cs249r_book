@@ -12,14 +12,25 @@ How does a model's structure set its cost?
 :::
 
 <!-- # CHAPTER CONTRACT
+Question: >-
+  How does a model's structure set its cost?
 Answer:
-  A model's connections determine how much work it repeats, what data it must keep and move, and
-  which operations must wait for others.
-Assumes:
+  - A model can learn from fewer examples and with less computation when its connections rule
+    out relationships the task does not need.
+  - The connections determine which interactions the model must compute, how often it repeats
+    them, and which weights it can reuse.
+  - The model's structure determines which weights and intermediate results must remain
+    available and which data each operation needs to read or write.
+  - Dependencies between operations determine which results must wait for others and which work
+    the machine can do in parallel.
+  - Which demand limits the model depends on the machine and on how requests use the model's
+    structure, but engineers must check whether the model's stored state fits in memory before
+    estimating how fast the model can run.
+Assumes: >-
   The reader can trace a neural network's forward and backward passes, count operations and
   stored values from layer shapes, and compare arithmetic intensity with a machine's balance of
   compute and bandwidth.
-Argument:
+Argument: >-
   Start with the assumptions a network makes about its inputs, then use dense connectivity as
   the baseline for pricing those assumptions. Spatial reuse shows what a stronger assumption
   buys, and stacking local filters raises the question of how to train deep networks. Turning
@@ -94,12 +105,20 @@ Selecting a neural network architecture is both a modeling decision and a contra
 ## Architectural Assumptions and Their Costs {#sec-network-architectures-architectural-principles-engineering-tradeoffs-362e}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show that a network's assumptions about its inputs set how much data it needs and how much
-  work it demands.
+Question: >-
+  Why would a network give up connections that a dense layer provides?
+Answer: >-
+  When a network restricts its connections to match patterns in the data, it can learn from
+  fewer examples and reuse weights, while those restrictions determine what the machine must
+  compute and store and which operations must run in order.
+Supplies: [1, 2]
+Builds: >-
+  The reader can count the work of a dense layer. The relationships the task requires explain
+  why some connections are worth keeping and why it helps to compare a network with restricted
+  connections to a fully connected one.
 Teaches:
   - Inductive bias buys data and cost
-Reader can:
+Reader can: >-
   Trace a proposed restriction on connections to the input pattern it assumes and the work it
   could save.
 -->
@@ -145,11 +164,19 @@ The five lighthouse models introduced with the iron law return here with their a
 ## MLPs: Dense Pattern Processing {#sec-network-architectures-multilayer-perceptrons-dense-pattern-processing-bc11}
 
 <!-- # SECTION CONTRACT
-Job:
-  Price the network that assumes the least about its inputs, so later assumptions can be judged
-  against it.
+Question: >-
+  What does it cost to let every input influence every unit in the next layer?
+Answer: >-
+  Each connection needs its own weight and a multiply-accumulate per example, and the network
+  must learn from examples which relationships matter even when it can already represent the
+  desired function.
+Supplies: [1, 2]
+Builds: >-
+  Full connectivity leaves the network free to learn arbitrary feature combinations. Its
+  separate weights for every input and output pair expose the cost of learning the same spatial
+  pattern at different locations.
 Teaches: none
-Reader can:
+Reader can: >-
   Judge whether a dense network that can represent a function can be expected to learn it from
   the data and compute available.
 -->
@@ -1155,12 +1182,20 @@ Each `{python} SelfCheckMultilayerPerceptronsDense.word_bytes_str`-byte weight r
 ## CNNs: Spatial Pattern Processing {#sec-network-architectures-cnns-spatial-pattern-processing-5b8d}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show how local connections and shared weights change the cost of detecting patterns across a
-  grid.
+Question: >-
+  What changes when a filter looks for the same local pattern across an image?
+Answer: >-
+  A shared local filter lets a network learn with fewer weights and training examples and reuse
+  each weight across many positions, so feature maps can dominate storage and memory traffic,
+  while splitting the filter reduces arithmetic without guaranteeing faster execution.
+Supplies: [1, 2, 3]
+Builds: >-
+  Separate weights make repeated patterns expensive to learn. Shared filters let the machine
+  reuse weights across independent positions, and stacking filters lets the network recognize
+  larger patterns at the cost of greater depth.
 Teaches:
   - Efficient architecture families
-Reader can:
+Reader can: >-
   Predict whether arithmetic or memory traffic limits a convolutional layer by setting its
   filter reuse and activation traffic against the machine's balance.
 -->
@@ -2851,12 +2886,19 @@ Each depthwise filter touches one channel, so it cannot fill the matrix units, a
 ## Skip Connections and Normalization {#sec-network-architectures-making-depth-trainable}
 
 <!-- # SECTION CONTRACT
-Job:
-  Explain how deep stacks keep gradients and activations in range and what that costs in memory
-  traffic.
+Question: >-
+  What makes a deep stack of local filters trainable, and what does it cost?
+Answer: >-
+  Skip connections give gradients a shorter path back and keep inputs live longer, while
+  normalization steadies activation scale and adds memory traffic.
+Supplies: [3]
+Builds: >-
+  Stacking local filters enlarges the region of the input that can affect each output. Stable
+  gradients and activations make deeper stacks practical, but even deep stacks cover a limited
+  span when relevant information can occur arbitrarily far back in a stream.
 Teaches:
   - Skip connections and normalization
-Reader can:
+Reader can: >-
   Diagnose whether a deep stack's instability calls for a shorter gradient path or tighter
   control of activation scale.
 -->
@@ -3128,11 +3170,20 @@ Layer normalization uses each token's own features, so it needs no batch and com
 ## RNNs: Sequential Pattern Processing {#sec-network-architectures-rnns-sequential-pattern-processing-f804}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show what a network gives up in parallelism to carry a stream's history in bounded memory.
+Question: >-
+  What does a network give up to track a growing stream with a fixed memory budget?
+Answer: >-
+  During inference, a conventional recurrent network keeps a fixed-size summary that can lose
+  earlier details, and each update must wait for the preceding one, while backpropagation
+  through time ordinarily retains the intermediate states during training.
+Supplies: [3, 4]
+Builds: >-
+  A fixed window limits how far a network can look back. A running summary extends that reach
+  without increasing the size of the network's state during inference, but distant observations
+  can interact only through intervening updates.
 Teaches:
   - Recurrent state and the serial chain
-Reader can:
+Reader can: >-
   Identify which operations must still wait for the preceding state when the entire input
   sequence is available.
 -->
@@ -3577,13 +3628,21 @@ Backpropagation through time keeps every hidden state for the reverse Jacobian p
 ## Attention: Dynamic Pattern Processing {#sec-network-architectures-attention-mechanisms-dynamic-pattern-processing-22df}
 
 <!-- # SECTION CONTRACT
-Job:
-  Derive the cost of letting each position choose directly from the information other positions
-  offer.
+Question: >-
+  What does it cost to let each position draw directly on every other position?
+Answer: >-
+  Dense attention scores every pair of positions to decide which information matters, so the
+  work grows with the square of sequence length even when the machine avoids storing all the
+  scores together.
+Supplies: [2, 3]
+Builds: >-
+  A running summary can lose details and forces distant positions to communicate through
+  intervening states. Direct comparisons let positions exchange information in parallel,
+  although a network that still uses recurrence retains its ordered updates.
 Teaches:
   - Query-key-value attention and content-based routing
   - Quadratic attention
-Reader can:
+Reader can: >-
   Distinguish the work that grows with every pair of positions from the storage an
   implementation can avoid.
 -->
@@ -4436,14 +4495,23 @@ A naive kernel materializes one head's attention scores for a `{python} SelfChec
 ## Transformers: Parallel Sequence Processing {#sec-network-architectures-transformers-attentiononly-architecture-1b56}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show why dropping recurrence lets known positions run together while generation still proceeds
-  in order and often waits on memory.
+Question: >-
+  Why can a transformer process a whole prompt in parallel yet generate tokens in order?
+Answer: >-
+  With no recurrence, a transformer can process all known prompt positions at once, but each
+  generated token after the first depends on the one before it, so every step rereads its
+  weights and the growing record of earlier tokens.
+Supplies: [3, 4]
+Builds: >-
+  Direct links remove the need for ordered state updates across known inputs. Generation
+  restores a dependency between outputs, though requests in a batch can share each weight read.
+  Routing tokens to selected experts separates the weights a model must store from those each
+  step reads.
 Teaches:
   - Tokenization and vocabulary cost
   - Autoregressive decode and the KV cache
   - Mixture of experts
-Reader can:
+Reader can: >-
   Predict which weights and stored context a generation step must read at the intended batch
   size.
 -->
@@ -5692,12 +5760,20 @@ Each token picks its own `{python} SelfCheckTransformersAttentiononlyArchitectur
 ## Sparse Architectures: Recommendation Systems {#sec-network-architectures-sparse-architectures-recommendation-systems-5d19}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show why a model built on lookup tables is limited first by where the tables fit, not by
-  arithmetic.
+Question: >-
+  What limits a model that stores far more weights than any one request reads?
+Answer: >-
+  Because the system must store every learned row even though a request reads only a few,
+  engineers first determine where the tables fit, and that choice sets how fast the selected
+  rows arrive.
+Supplies: [3, 5]
+Builds: >-
+  A request that uses only selected weights may read far less data than the model stores.
+  Engineers must know where large lookup tables fit before estimating speed because that
+  determines which memory or link serves each request.
 Teaches:
   - Embedding capacity wall
-Reader can:
+Reader can: >-
   Decide whether an embedding table can stay on the device or must be shrunk, moved, or split.
 -->
 
@@ -6122,14 +6198,23 @@ d. `{python} SelfCheckSparseArchitecturesRecommendation.bits_as_gb_value_str` GB
 ## Comparing and Choosing Architectures {#sec-network-architectures-architecture-selection-framework-a442}
 
 <!-- # SECTION CONTRACT
-Job:
-  Compare the families on a common basis to turn their resource demands into a procedure for
-  choosing a design.
+Question: >-
+  How can engineers choose among designs by comparing their demands on the same machine?
+Answer: >-
+  For the intended workload, count each design's stored weights, arithmetic operations, bytes
+  moved, and operations that must run in order, compare these counts with the machine's limits,
+  and retain for testing only designs whose assumptions also fit the data.
+Supplies: [5]
+Builds: >-
+  The families share matrix multiplication but differ in reuse, retained state, access patterns,
+  and dependencies. Engineers compare those demands under the intended workload to select
+  candidates whose predictive quality and resource use they must still verify on the target
+  machine.
 Teaches:
   - Architectures as cost signatures
   - Every family lowers onto GEMM
   - Architecture selection by workload profile
-Reader can:
+Reader can: >-
   Select a candidate for target hardware tests by checking its fit to the data and its costs
   against deployment budgets.
 -->

@@ -14,22 +14,37 @@ What can a learned model propose in the time available?
 :::
 
 <!-- # CHAPTER CONTRACT
+Question: >-
+  What can a learned model propose in the time available?
 Answer:
-  A slow model can identify a target while a faster policy proposes motion toward it, provided
-  independent checks confirm the target and motion before their evidence expires.
-Assumes:
+  - A proposal must arrive before the arm needs it and still describe the scene when the arm
+    uses it, but predicting more steps ahead extends only the time available for the next
+    proposal to arrive.
+  - A learned model can recognize targets in scenes too varied for hand-written rules, but when
+    the robot's processor takes longer to process a fresh view than the arm can wait for renewed
+    motion, one large model cannot both identify the target and renew the motion.
+  - In that case, a tracker supplies the selected object's current position to a faster policy
+    that proposes enough motion to last until the next update, but the arm may use that motion
+    only while the error in the target's position stays within grasp tolerance.
+  - The slow model must hand over a position and the fast policy a trajectory, each with the
+    time of its observation, so that the permission path can check each against its own
+    measurements and determine when each expires.
+  - Even a timely, smooth, confident proposal can be wrong, so the permission path must check
+    the proposed grasp against independent measurements and the motion against the machine's
+    current state and limits before permitting movement.
+Assumes: >-
   The reader already treats a learned output as a proposal that a separate path must admit, and
   can apply the body's limits, stopping budget, and freshness deadline to a proposed motion.
-Argument:
+Argument: >-
   The body's limits say what to refuse, not what to do, so first separate how much motion a
   proposal supplies from how long that motion stays true. Hand-written rules fail in open
   scenes, which is why a learned proposer is needed. How that proposer turns observations into
   motion fixes what it must store and reread. Those costs set how often one large model can
-  answer from a fresh observation. That rate is too slow to renew motion in time, so a slow
-  model identifies the target and a faster policy proposes motion in chunks. The design must let
-  the receiver check the target and the motion independently and determine when each expires. A
-  proposal can still be on time and wrong, so the last step asks what independent evidence can
-  expose it.
+  answer from a fresh observation. For the chosen model and processor, that rate is too slow to
+  renew motion in time, so a slow model identifies the target and a faster policy proposes
+  motion in chunks. The design must let the permission path check the target and the motion
+  independently and determine when each expires. A proposal can still be on time and wrong, so
+  the last step asks what independent evidence can expose it.
 Leaves out:
   - Training a motion policy from demonstrations
   - Deriving servo rates from mechanical time constants
@@ -92,11 +107,18 @@ Learned models are what let a physical machine handle objects and scenes that no
 ## The Embodied Brain {#sec-brain-embodied}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show why a proposal must both arrive and stay true while the world moves, and state the design
-  to test.
+Question: >-
+  What makes a proposal useful as the scene changes?
+Answer: >-
+  A proposal must arrive on time and remain accurate when used, which depends separately on how
+  often the model sees a fresh view, how far ahead it predicts, and how long its predictions
+  stay accurate.
+Supplies: [1]
+Builds: >-
+  The body's limits tell the robot which motions to refuse. Choosing a useful motion also
+  requires a proposal based on observations that remain valid when the model finishes.
 Teaches: none
-Reader can:
+Reader can: >-
   Tell apart how often a proposer sees a fresh observation, how far ahead its proposal reaches,
   and how long that proposal stays true.
 -->
@@ -284,12 +306,19 @@ A small model finishes an evaluation quickly, so it can keep replacing the arm's
 ## Limits of Classical Robotics {#sec-brain-classical-wall}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show why hand-written rules run out in open scenes while deterministic control keeps its place
-  underneath.
+Question: >-
+  What can a learned proposal handle that hand-written rules cannot?
+Answer: >-
+  In open scenes, combinations of shape, lighting, and contact multiply faster than engineers
+  can write and test rules for them, while a deterministic controller can still track the
+  proposed motion.
+Supplies: [2]
+Builds: >-
+  A moving target gives the robot little time to choose a motion. Learning broadens the range of
+  scenes the robot can handle, but that breadth costs time on the onboard processor.
 Teaches:
   - Classical wall
-Reader can:
+Reader can: >-
   Judge whether a task's variation can be listed in advance or needs a learned proposer above a
   deterministic controller.
 -->
@@ -338,13 +367,20 @@ Open scenes vary in shape, lighting, and contact, so each patched rule leaves mo
 ## Learned Representations {#sec-brain-learned-representations}
 
 <!-- # SECTION CONTRACT
-Job:
-  Trace how a model turns observations into candidate motion to identify what it must store and
-  reread.
+Question: >-
+  What must the robot's processor store and reread for each motion proposal?
+Answer: >-
+  The model stores more as it retains more observations, and its action decoder determines
+  whether it rereads the full model for each output, rereads a smaller network and stored
+  context, or produces the motion in one pass.
+Supplies: [2]
+Builds: >-
+  Learning lets the robot recognize unfamiliar objects and propose motion. The amount of context
+  the model keeps and the work it repeats to produce motion determine how much time it needs.
 Teaches:
   - KV cache footprint
   - Action decoder families
-Reader can:
+Reader can: >-
   Predict, from a model's retained context and decoder type, what it must reread from memory to
   produce one proposal.
 -->
@@ -654,14 +690,21 @@ Each token depends on the ones before it, so a longer chunk means more evaluatio
 ## The Cost of Onboard Inference {#sec-brain-cognitive-pipeline}
 
 <!-- # SECTION CONTRACT
-Job:
-  Bound how often one large model can answer from a fresh observation, and show what smaller
-  weights cannot speed up.
+Question: >-
+  How often can one large model answer from a fresh view on the robot's processor?
+Answer: >-
+  The chosen model takes longer than the arm can wait, because the processor's arithmetic rate
+  limits how fast it processes a fresh view, and storing fewer bits per weight speeds up only
+  the later outputs, which weight transfers limit.
+Supplies: [2]
+Builds: >-
+  Reading weights and processing observations place different demands on the processor. The
+  large model can revise the target while the arm needs a faster source of motion proposals.
 Teaches:
   - Memory-wall renewal ceiling
   - Prefill-decode split
   - Quantized model is a new model
-Reader can:
+Reader can: >-
   Decide whether reducing weight precision alone can bring a fresh evaluation within the
   required renewal period.
 -->
@@ -1471,11 +1514,17 @@ False. Quantization changes the weights and the loop timing, so task success can
 ## Chunk Supply and Evidence Validity {#sec-brain-chunk-supply}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show why the slow model needs a faster policy to renew motion. Size a chunk against the time
-  its evidence holds. Trace how the tracker matches the selected target to its current position
-  for the faster policy. Distinguish the evidence and deadlines the receiver uses to check the
-  target and the proposed motion independently.
+Question: >-
+  What supplies motion between updates, and how long does each proposal remain valid?
+Answer: >-
+  A faster policy uses the tracked target's position to propose several steps at a time, valid
+  only while the error in that position stays within tolerance, and the permission path checks
+  the target and motion separately using their observation times.
+Supplies: [3, 4]
+Builds: >-
+  The large model can identify the object but cannot renew motion in time. The permission path
+  checks the tracked target and the proposed motion separately because each has its own
+  freshness deadline.
 Teaches:
   - Chunking is a supply lever
   - Two-speed brain
@@ -1483,7 +1532,7 @@ Teaches:
   - Temporal ensembling and real-time chunking
   - Checkable proposer interface
   - Proposal payload
-Reader can:
+Reader can: >-
   Decide whether a chunk can supply motion until its replacement arrives without outliving the
   evidence behind it.
 -->
@@ -2784,14 +2833,22 @@ A pose gives a position to compare with depth, and the capture time gives its ag
 ## Failure Modes of Learned Proposals {#sec-brain-cognitive-vulnerabilities}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show why timely, smooth proposals can still be wrong and what independent evidence can expose
-  the error.
+Question: >-
+  What can expose a wrong grasp even when the proposal is timely, smooth, and confident?
+Answer: >-
+  The permission path needs evidence the proposer did not produce, using depth measurements for
+  a missing target, calibration tests for a confidence score, and an estimate based on several
+  views for a label that flickers.
+Supplies: [5]
+Builds: >-
+  Separate deadlines tell the permission path when the target or motion loses its support. A
+  proposal can still be wrong within those limits, so permission depends on evidence that can
+  expose the particular error.
 Teaches:
   - On-time wrong proposals
   - Softmax illusion
   - Perceptual chattering
-Reader can:
+Reader can: >-
   Choose the independent check that can expose a given error in a proposal that is on time,
   smooth, and confident.
 -->

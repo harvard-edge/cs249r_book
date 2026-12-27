@@ -11,13 +11,24 @@ What can a runtime rely on from one model call?
 :::
 
 <!-- # CHAPTER CONTRACT
+Question: >-
+  What can a runtime rely on from one model call?
 Answer:
-  The runtime can rely on a call's recorded status to tell whether a whole proposal arrived, but
-  permission, execution, and task success each need separate evidence.
-Assumes:
+  - The reply is a proposal with no authority, so permission, execution, and task success each
+    need evidence from outside the model.
+  - The same request can yield different replies, so the runtime reproduces a past call from its
+    recorded reply, not by sending the request again.
+  - Reserving room for the reply does not ensure that it finishes, so only the call's recorded
+    status shows whether a whole proposal arrived within the call's limits.
+  - A check, whether enforced during generation or run afterward, supports only the property it
+    tests, and a proposal can pass even when it violates that property.
+  - The runtime controls a call's time and work mainly by limiting reply length and how much
+    input it resends, and should choose the output format that costs least per accepted result,
+    over all trials started, among those that meet the required acceptance rate and deadline.
+Assumes: >-
   The reader can trace one agent turn, read a task's permitted actions and acceptance criteria,
   and explain why well-formed output can still fail, and has prompted language models.
-Argument:
+Argument: >-
   With no person reading the reply, the runtime must check in code what a person would judge by
   eye. It first needs to know which decisions are its own, then whether the request fits with
   room left for the reply. How the reply is generated comes next, because it explains why
@@ -91,11 +102,18 @@ A model call can return a response that parses cleanly yet violates the tool sch
 ## One Turn of the Repair Loop {#sec-vol3-foundation-model-introduction}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show why an autonomous runtime needs evidence beyond the reply text to decide how a turn
-  proceeds.
+Question: >-
+  Why can the runtime not decide what to do next from the reply alone?
+Answer: >-
+  The reply text alone cannot tell the runtime whether generation finished, whether the proposed
+  action is allowed, or how much of the budget the call used.
+Supplies: [1]
+Builds: >-
+  The runtime already decides whether to act and whether the task succeeded. Without a human
+  reader, it needs a record of the call's limits, outcome, and resource use alongside the
+  proposal.
 Teaches: none
-Reader can:
+Reader can: >-
   Identify a decision about the next step that the reply text alone cannot settle.
 -->
 
@@ -116,12 +134,19 @@ The chapter follows the repair agent's single inspection call from request to bi
 ## The Model Call Boundary {#sec-vol3-foundation-model-role}
 
 <!-- # SECTION CONTRACT
-Job:
-  Separate what the model proposes from what the service reports and what the runtime may
-  authorize.
+Question: >-
+  Who supplies the proposal, who reports the call's outcome, and who decides whether to act?
+Answer: >-
+  The model only proposes and the service generates the reply and reports how the call ended,
+  while the runtime builds the request, decides whether a tool may act, and records what the
+  action returned.
+Supplies: [1]
+Builds: >-
+  The runtime needs evidence beyond the reply. It sets the context, available tools, and limits
+  for the request and must check that the full request fits before sending it.
 Teaches:
   - Proposal boundary
-Reader can:
+Reader can: >-
   Distinguish a proposed action from the effect of executing it and the observation the runtime
   records afterward.
 -->
@@ -251,12 +276,20 @@ The correct order is: (5) Model requests a tool, (2) Check arguments against the
 ## Tokenizing the Request {#sec-vol3-foundation-model-tokenization}
 
 <!-- # SECTION CONTRACT
-Job:
-  Derive the test that admits a request only when its full token count leaves room for the
-  reply.
+Question: >-
+  How does the runtime know that the request it builds leaves room for a reply?
+Answer: >-
+  The runtime counts every token the target model will receive and admits the request only if
+  that count and the reserved reply allowance fit within every limit, leaving room for a reply
+  without guaranteeing completion.
+Supplies: [3]
+Builds: >-
+  The runtime controls what enters the request. Counting everything the model receives
+  establishes that the reply has room to start, while the length and content of the eventual
+  proposal remain open.
 Teaches:
   - Token-measured admission
-Reader can:
+Reader can: >-
   Decide whether an assembled request fits the target model's window with the full reply
   allowance still reserved.
 -->
@@ -428,14 +461,22 @@ output headroom. Without it, a prompt could fit the window yet leave a tool call
 ## Autoregressive Generation {#sec-vol3-foundation-model-autoregressive}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show how successive token choices shape a proposal and why identical requests can yield
-  different replies.
+Question: >-
+  Once the runtime admits a request, what determines the reply and when generation stops?
+Answer: >-
+  The service chooses each token based on the preceding tokens, so changing a choice can change
+  the rest of the reply, a limit can cut the reply short, and only replaying the recorded reply
+  guarantees an exact match.
+Supplies: [2, 3]
+Builds: >-
+  The runtime has reserved room for a reply, but its length and content remain uncertain. Each
+  token choice shapes the choices after it, so the runtime needs a record of where generation
+  stopped before it judges the proposal.
 Teaches:
   - Autoregressive factorization
   - Sampling shapes candidates, not correctness
   - Recorded calls replay, served calls do not
-Reader can:
+Reader can: >-
   Choose between replaying a recorded reply and resending the request when a past behavior must
   be reproduced.
 -->
@@ -667,14 +708,22 @@ A recorded response is fixed, so only the runtime's logic is being tested. Resen
 ## The Invocation Contract {#sec-vol3-foundation-model-contract}
 
 <!-- # SECTION CONTRACT
-Job:
-  Define the request and status records that decide whether a call's payload may go on to be
-  checked.
+Question: >-
+  What tells the runtime whether a whole proposal arrived within the call's limits?
+Answer: >-
+  Only the recorded status can confirm that generation finished normally within the call's
+  limits, so the runtime may reject a malformed reply early but must not act on any reply until
+  that status arrives.
+Supplies: [3]
+Builds: >-
+  A cutoff can leave text that looks complete. A local timeout leaves remote work and charges
+  uncertain. The runtime records any reported usage and checks the structure, permission, and
+  meaning of completed proposals separately.
 Teaches:
   - Invocation contract
-Reader can:
-  Decide whether a partial payload may be checked when a local deadline expires and the service
-  may still be generating.
+Reader can: >-
+  Decide whether a fragment that parses may proceed to dispatch after a local timeout and
+  explain what remains unknown about the service's work and charges.
 -->
 
 When a repair call hits its output token limit after emitting the shell command `cat src/pool` instead of `cat src/pool.py`, or when a local deadline expires while the remote server keeps decoding and billing tokens, raw reply text cannot tell the runtime what happened. Both strings parse as valid commands, and an empty socket says nothing about remote execution. The runtime therefore needs a record that connects the limits placed on each call to the way the call actually ended.
@@ -871,11 +920,20 @@ It knows that no completed reply arrived in time. It does not know whether the s
 ## Checking Candidate Outputs {#sec-vol3-foundation-model-continuations}
 
 <!-- # SECTION CONTRACT
-Job:
-  Bound what a passing verdict establishes about a completed proposal and what risk remains.
+Question: >-
+  What does a passing check establish about a completed proposal?
+Answer: >-
+  A passing result supports only the property tested, and the chance that a passing proposal
+  still violates that property depends on how common defects are and how often the checker
+  passes defective and valid proposals.
+Supplies: [1, 4]
+Builds: >-
+  The runtime can check a complete proposal, but completion alone establishes none of its
+  claims. Each property needs evidence from outside the model, and a structural check can reject
+  malformed text only after the service generates it.
 Teaches:
   - Checks certify named properties
-Reader can:
+Reader can: >-
   Estimate what share of candidates that pass a fallible check still fail the property it
   tested, from the defect and acceptance rates.
 -->
@@ -1016,12 +1074,20 @@ The review uses the same weights and incomplete context, so it is likely to repe
 ## Grammar-Constrained Decoding {#sec-vol3-foundation-model-grammar-constrained}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show which errors can be blocked during generation by restricting token choices, and where
-  that guarantee ends.
+Question: >-
+  Can any property be enforced while the reply is generated, instead of checked afterward?
+Answer: >-
+  The service can enforce only the structure its grammar describes, and only for a reply that
+  ends in a form the grammar accepts, so permission and correctness still need separate
+  evidence.
+Supplies: [4]
+Builds: >-
+  Rejecting malformed text wastes work already spent generating it. Enforcing structure can
+  spare retries, but it adds work and can force guesses when the format leaves no way to express
+  uncertainty.
 Teaches:
   - Grammar-constrained decoding
-Reader can:
+Reader can: >-
   State what a reply generated under a grammar is and is not guaranteed to satisfy, given how
   generation ended.
 -->
@@ -1144,13 +1210,22 @@ The mask permits only outputs that contain a path, so the model must guess one. 
 ## The Cost of a Model Call {#sec-vol3-foundation-model-cost}
 
 <!-- # SECTION CONTRACT
-Job:
-  Separate the time a consumer waits from the work the service repeats and the tokens it bills.
+Question: >-
+  What does one call cost in waiting time, service work, and charges?
+Answer: >-
+  When the consumer needs the whole reply, the wait grows mainly with reply length, while
+  resending more history increases the service's work unless it reuses unchanged input, and each
+  kind of token has its own billing rate.
+Supplies: [5]
+Builds: >-
+  The call record reports the resources a retry or a longer reply consumes but does not explain
+  what drives those costs. Separating waiting time, service work, and charges shows that a
+  shorter reply saves time, which helps only if the proposals remain usable.
 Teaches:
   - First-token latency accounting
   - Output-bound call latency
   - Quadratic resend and prefix reuse
-Reader can:
+Reader can: >-
   Choose which phase of a slow call to shorten first, from its measured phase times and whether
   the consumer reads the reply as it arrives.
 -->
@@ -1590,14 +1665,22 @@ False. The agent still submits the whole history. Reuse only spares the service 
 ## Comparing Output Interfaces {#sec-vol3-foundation-model-interface-design}
 
 <!-- # SECTION CONTRACT
-Job:
-  Compare output designs by how often they deliver accepted results within the same resource
-  limits.
+Question: >-
+  When does a shorter reply make an output format worth choosing?
+Answer: >-
+  A format with shorter replies is worth choosing when it meets the required acceptance rate and
+  deadline at the lowest cost per accepted result, counting every trial started, including those
+  with late or unusable replies.
+Supplies: [5]
+Builds: >-
+  A shorter reply can meet a deadline that a longer reply misses, yet a compact edit can fail to
+  apply. Both failures count against acceptance, and the cost per accepted result includes the
+  calls and checks spent on failed trials.
 Teaches:
   - Interface choice under matched budgets
-Reader can:
-  Choose between two output formats by the share of all started trials that end in an accepted
-  result under the same budget.
+Reader can: >-
+  Choose an output format for a stated objective using the acceptance rate across all started
+  trials and the cost per accepted result under matched limits.
 -->
 
 When the repair agent proposes a fix to the connection-pool locking logic in `src/pool.py`, its output payload does not need to repeat the entire source file. The model could emit a fully rewritten file, or it could target a specific code block and emit only the replacement text. Emitting a localized edit consumes far fewer generation tokens because it omits unchanged code, but the runtime must then locate the exact place in the file where the edit belongs. The interface therefore determines both the computational cost of generating a candidate and the conditions that must hold before the runtime can apply it.

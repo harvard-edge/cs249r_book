@@ -12,13 +12,28 @@ How does a model answer requests on time?
 :::
 
 <!-- # CHAPTER CONTRACT
+Question: >-
+  How does a model answer requests on time?
 Answer:
-  A model answers on time when the deadline is divided across the whole request path, batch
-  waits are capped, and spare capacity absorbs bursts.
-Assumes:
+  - Every stage from a request's arrival to the reply takes time from the same budget, so the
+    service does all the work it can before the request arrives.
+  - Because waiting times rise sharply as a worker approaches full utilization, the service
+    keeps a reserve for bursts and counts only replies that meet both the deadline and the
+    quality requirement when it calculates how much capacity it needs and what that capacity
+    costs.
+  - Batching raises a worker's capacity by sharing fixed execution costs across requests, and
+    the request with the least time to spare limits how long the worker can wait for more
+    requests to join the batch.
+  - To keep the model within its share of the time budget, the service reduces delays around the
+    arithmetic by choosing a compatible engine and precision that preserve accuracy, keeping the
+    accelerator supplied with work from the host, and loading models before requests arrive.
+  - A streamed reply has one target for its first token and another for the pace of the rest,
+    the service can add and remove conversations between tokens rather than wait for a whole
+    batch, and the memory each one holds limits how many can share an accelerator.
+Assumes: >-
   The reader can trace a forward pass, identify compute and memory bottlenecks, and use a
   latency distribution to check whether a benchmark meets a service objective.
-Argument:
+Argument: >-
   Start with the deadline to show why keeping the accelerator busy can make a service worse.
   Decide when and where to compute predictions before tracing how a server turns arrivals into
   work. Account for each delay along that path to determine how much waiting the service can
@@ -125,13 +140,23 @@ Training and serving pursue opposing operating objectives. Training maximizes ag
 ## The Serving Inversion {#sec-model-serving-serving-paradigm-9634}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show why unpredictable arrivals change what counts as efficient use of an accelerator.
+Question: >-
+  Why can the methods that make training efficient fail when requests arrive at unpredictable
+  times?
+Answer: >-
+  Each live request arrives unscheduled with its own deadline, so a service cannot always wait
+  for a full batch and answers more requests on time by keeping capacity free for bursts than by
+  using it all.
+Supplies: [1, 2]
+Builds: >-
+  Training favors large batches and sustained throughput. Each unscheduled request has a
+  deadline, so the service must limit how long requests wait and decide which work can begin
+  only after a request arrives.
 Teaches:
   - Serving inverts training
-Reader can:
-  Explain why a service can complete more requests on time by leaving some accelerator capacity
-  idle.
+Reader can: >-
+  Explain why reserving capacity for bursts can increase the number of replies that arrive on
+  time.
 -->
 
 When a user uploads a photograph and waits for its label, or a chat interface sends a prompt and waits for the first word of the reply, the request arrives at a moment no scheduler chose and must return within a service-level objective (SLO) of tens to hundreds of milliseconds. **Online serving**\index{Serving!production deployment}\index{Model serving!paradigm shift} answers such live clients, whereas the benchmarks of @sec-benchmarking measured models under a load generator that decided when each request arrived. Where predictions can be computed in advance, no client waits, so the chapter first asks which work needs a live service at all.
@@ -241,12 +266,20 @@ At batch one, each input pays the full weight read and per-kernel launch overhea
 ## Serving Modes and Placement {#sec-model-serving-modes-placement-7c41}
 
 <!-- # SECTION CONTRACT
-Job:
-  Decide which work belongs on the request path and where it can run.
+Question: >-
+  When and where should the service compute a prediction to keep the user from waiting?
+Answer: >-
+  The service can store predictions for known inputs when storage and freshness allow, and it
+  must run the rest where memory, power, and travel time permit a timely reply.
+Supplies: [1]
+Builds: >-
+  The deadline favors computing predictions in advance. The inputs the service knows ahead of
+  time determine what it must compute on demand, and where the model runs determines whether
+  those requests must travel over a network to a server.
 Teaches:
   - Static vs dynamic inference
   - Serving architecture spectrum
-Reader can:
+Reader can: >-
   Choose when and where to compute a prediction given input availability, freshness
   requirements, and device limits.
 -->
@@ -582,12 +615,20 @@ Static inference moves the model off the request path, so a query is a key-value
 ## Serving System Architecture {#sec-model-serving-serving-system-architecture-4879}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show how a server absorbs irregular arrivals and decodes payloads without leaving the
-  accelerator waiting on clients.
+Question: >-
+  How does a server turn irregular arrivals into work the accelerator can run without delay?
+Answer: >-
+  The server handles connections and decodes incoming data separately from model execution,
+  queues requests for the accelerator, and limits the time it spends receiving each request by
+  using compact encodings and reusing connections.
+Supplies: [1]
+Builds: >-
+  Clients send requests over the network in bursts and at different speeds. Since the server
+  handles incoming data separately from model execution, an engineer can compare connection
+  setup time with decoding time before tracing the remaining stages of a request.
 Teaches:
   - Inference server architecture and serialization
-Reader can:
+Reader can: >-
   Decide whether a replica loses its time in connection handling or in payload decoding before
   work reaches the accelerator.
 -->
@@ -1104,13 +1145,21 @@ Switching from JSON (`{python} SelfCheckSerialization.json_us_value_str` μs par
 ## The Request Lifecycle {#sec-model-serving-request-lifecycle-d9c6}
 
 <!-- # SECTION CONTRACT
-Job:
-  Separate the time one request spends at each stage from the rate at which overlapping requests
-  can finish.
+Question: >-
+  Where does one request's time go, and would a faster model bring it inside the deadline?
+Answer: >-
+  The stages outside the model can take longer than the model itself, so timing each stage shows
+  what a faster model can save, while overlapping requests raises the completion rate without
+  shortening any one request.
+Supplies: [1]
+Builds: >-
+  The server receives a request, prepares and transfers the input, runs the model, and sends the
+  reply. Timing these stages shows how long the worker takes to serve a request and how busy the
+  accelerator stays, leaving only the wait behind other requests.
 Teaches:
   - Latency budget
   - Request pipelining and accelerator duty cycle
-Reader can:
+Reader can: >-
   Decide from stage timings whether a faster model would bring the request inside its deadline.
 -->
 
@@ -2255,11 +2304,20 @@ In the `{python} LatencyBudgetCalc.total_latency_ms_str` reference ResNet-50 req
 ## Queuing Theory {#sec-model-serving-queuing-theory-tail-latency-29a6}
 
 <!-- # SECTION CONTRACT
-Job:
-  Derive how much spare capacity a worker needs to keep waiting within the time left for it.
+Question: >-
+  How much capacity must a worker leave free so that waiting fits in the deadline?
+Answer: >-
+  A worker must stay far enough below full use that the required share of all arriving requests
+  gets an adequate reply on time, because waits grow sharply near saturation and requests shed
+  in a surge count as misses.
+Supplies: [2]
+Builds: >-
+  A worker's service time and the time allowed for waiting limit how busy it can be. When demand
+  threatens that limit, the service can add workers, admit less work, or raise each worker's
+  completion rate.
 Teaches:
   - Queueing sets headroom
-Reader can:
+Reader can: >-
   Estimate the highest utilization a worker can sustain under a percentile latency target given
   a service rate and a queueing model.
 -->
@@ -3003,14 +3061,22 @@ Hedging helps only when spare capacity exists. Under overload, each duplicate ad
 ## Throughput Optimization {#sec-model-serving-throughput-optimization-18d1}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show when sharing execution costs across requests earns back the time spent waiting for a
-  batch.
+Question: >-
+  When does waiting for a batch save more time than it costs?
+Answer: >-
+  Batching pays when sharing fixed execution costs raises a worker's capacity enough to outweigh
+  the wait to form the batch, and traffic, memory, and the request with the least time to spare
+  limit how large a batch can grow.
+Supplies: [3]
+Builds: >-
+  A worker can relieve congestion by finishing several requests at once. Traffic and the time
+  requests can wait limit how large a batch can grow and how long it can take to form, so the
+  next question is how fast the worker can run it.
 Teaches:
   - Batching trades latency for throughput
-Reader can:
-  Choose a batch size limit and timeout worth load testing, given the offered load and the time
-  the oldest request can wait.
+Reader can: >-
+  Choose a batch size limit and timeout worth load testing, given the offered load and the least
+  time any request in the batch can still afford to wait.
 -->
 
 ```{python}
@@ -4244,12 +4310,20 @@ At batch one arrivals exceed the service rate, so the backlog grows without boun
 ## Inference Runtime Selection {#sec-model-serving-inference-runtime-selection-5eef}
 
 <!-- # SECTION CONTRACT
-Job:
-  Choose a runtime and precision from what the device supports and which cost dominates at the
-  working batch size.
+Question: >-
+  Which runtime and precision meet the execution budget and accuracy target at that batch size?
+Answer: >-
+  A compatible runtime and precision must preserve accuracy and reduce the cost that dominates
+  at the working batch size, whether that cost comes from launching operations, moving data, or
+  doing arithmetic.
+Supplies: [4]
+Builds: >-
+  The batch size determines which costs requests share. Device support and accuracy narrow the
+  choices, and a faster forward pass leaves host work and transfers more likely to limit
+  response time.
 Teaches:
   - Runtime and precision selection
-Reader can:
+Reader can: >-
   Select a compatible runtime and precision for a workload whose latency and accuracy targets
   rule out some faster configurations.
 -->
@@ -4756,11 +4830,19 @@ At batch one each kernel's fixed device floor dominates a single image, so faste
 ## Node-Level Optimization {#sec-model-serving-nodelevel-optimization-3d9d}
 
 <!-- # SECTION CONTRACT
-Job:
-  Locate the stalls that remain once the runtime is running and the model is ready.
+Question: >-
+  Why can requests still miss their deadlines when the accelerator often sits idle?
+Answer: >-
+  Slow input preparation, data transfers, and gaps between kernel launches can leave the
+  accelerator waiting, while competing host work can make otherwise identical requests take
+  different amounts of time.
+Supplies: [4]
+Builds: >-
+  A fast runtime still depends on the host to supply work. Timing the host and device together
+  reveals what limits a warmed worker and leaves open how soon a new worker reaches that state.
 Teaches:
   - Host-path optimization
-Reader can:
+Reader can: >-
   Choose a fix for an idle accelerator from a trace that distinguishes slow input preparation,
   transfer stalls, and gaps between kernel launches.
 -->
@@ -4914,12 +4996,21 @@ Page-locked buffers and asynchronous copies on their own stream let bus transit 
 ## Model Lifecycle on a Serving Node {#sec-model-serving-model-lifecycle-management-ff2e}
 
 <!-- # SECTION CONTRACT
-Job:
-  Decide how to start replicas and share device memory across models without missing deadlines.
+Question: >-
+  How soon can a new replica answer, and which models must already be loaded?
+Answer: >-
+  A new replica must load its model and prepare its engine before it can answer, so models whose
+  startup would use up the available time must stay loaded with enough memory and processing
+  capacity to avoid delaying one another.
+Supplies: [4]
+Builds: >-
+  The speed of a warmed worker says nothing about how soon a new one can answer. For a service
+  that returns one result per request, startup time and the memory that models share determine
+  which models must stay loaded.
 Teaches:
   - Cold start and model loading
   - Multi-model residency and isolation
-Reader can:
+Reader can: >-
   Decide whether a model must stay resident to meet its deadline given loading time, available
   memory, and competing work.
 -->
@@ -5297,14 +5388,22 @@ Transfer time is bytes over bandwidth: `{python} SelfCheckModelLifecycleManageme
 ## LLM Serving {#sec-model-serving-llm-serving-b8bf}
 
 <!-- # SECTION CONTRACT
-Job:
-  Revise the scheduling and memory limits for requests that retain state and deliver answers in
-  stages.
+Question: >-
+  What changes when a model streams a reply while keeping the conversation in memory?
+Answer: >-
+  The first token must arrive quickly and the rest at a steady pace, so the service adds
+  conversations between tokens as others finish, trading slower streams for higher throughput
+  until the memory for conversations runs out.
+Supplies: [5]
+Builds: >-
+  Deadlines, queues, and batches govern requests that return a result and free their memory.
+  Streaming adds a separate timing target and keeps state in memory, so the number of
+  conversations that fit sets only an upper bound on useful throughput.
 Teaches:
   - LLM serving phases
   - Speculative decoding
   - KV cache budget bounds concurrency
-Reader can:
+Reader can: >-
   Determine whether the conversations that fit in memory can advance together fast enough to
   meet the target interval between tokens.
 -->
@@ -6320,14 +6419,22 @@ Each conversation holds `{python} SelfCheckLlmServing.context_str` × `{python} 
 ## Serving Cost and Capacity Planning {#sec-model-serving-economics-capacity-planning-3e7e}
 
 <!-- # SECTION CONTRACT
-Job:
-  Turn the rate of timely completions into a fleet size and a cost per answer at the required
-  load.
+Question: >-
+  Which mix of servers meets peak demand at the lowest cost per successful reply?
+Answer: >-
+  Among fleets that meet the service target at peak load, choose the one with the lowest total
+  cost, including spare capacity, per reply that meets both the deadline and the quality
+  requirement.
+Supplies: [2]
+Builds: >-
+  Single results and streamed replies impose different timing and memory limits on a worker. The
+  rate of successful replies under load turns those limits into a fleet size and a cost per
+  successful reply.
 Teaches:
   - Serving economics
-Reader can:
-  Choose the least costly fleet that can sustain peak demand using completion rates verified
-  against the latency targets.
+Reader can: >-
+  Choose the fleet with the lowest cost per successful reply at peak demand using load tests
+  that count all eligible arrivals and check latency and quality.
 -->
 
 A team that has raised an H100's ResNet-50 throughput several-fold through batching still faces a fleet-level question, namely whether serving a `{python} CapacityPlanningCalc.cp_peak_qps_str` target within the same p99 latency SLO costs less on a few H100s or on several times as many lower-cost T4s. Serving infrastructure cost grows continuously with request volume [@zhang2019mark], while training cost follows a one-time dataset, model, and optimization budget. The bitter lesson sharpens this asymmetry. The methods that win are the ones that scale, so successive models grow larger, and while training pays for that scale once, serving pays for it on every request.

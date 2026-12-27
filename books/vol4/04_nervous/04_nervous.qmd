@@ -14,13 +14,26 @@ How does a machine stay in control while its model is still thinking?
 :::
 
 <!-- # CHAPTER CONTRACT
+Question: >-
+  How does a machine stay in control while its model is still thinking?
 Answer:
-  A permission path that never waits on the model keeps checking motion and ends each proposal's
-  authority on its own clock, early enough that the machine can still stop.
-Assumes:
+  - A physical limit or the cost of computation sets each task's rate, and no faster task ever
+    waits for a slower one.
+  - The permission path checks the active command against measured state on every cycle, and the
+    model can neither delay those checks nor bypass them to reach the drives.
+  - The permission path ends each proposal's authority on its own clock early enough for the
+    machine to stop or recover its balance, and only admitting a fresh proposal, not merely
+    receiving a message, can renew that authority or restore it after a stop.
+  - The lease guarantees a stop only if the expiry check and delivery of the stop command each
+    have a proven worst-case time limit and the machine has been shown to stop within its
+    clearance after each failure of the host or the permission path that the guarantee covers.
+  - The limits recorded at each handoff show whether replacements can arrive in time for
+    uninterrupted motion while leaving enough clearance to stop after accounting for the age of
+    the evidence.
+Assumes: >-
   The reader can compute a stopping distance, charge the age of a measurement against it, and
   estimate how often a learned policy can renew its motion proposals.
-Argument:
+Argument: >-
   A model can stall while the machine keeps moving, so the checks must first be independent of
   that stall. Rates then follow from physical time constants and inference cost, and proposals
   must cross between them without making the faster side wait. Once the renewal rate is known,
@@ -136,10 +149,17 @@ A learned model can pause for a fraction of a second while it interprets a scene
 ## The Multi-Rate Bridge {#sec-nervous-multi-rate-bridge}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show why motor control cannot wait on the model, and pose how long the last proposal may run.
+Question: >-
+  What happens to motor control if every update waits for the model?
+Answer: >-
+  When the controller waits for the model, motor updates arrive late while the machine keeps
+  moving, so neither the drives nor the permission path may wait for the model.
+Supplies: [1]
+Builds: >-
+  The model can propose motion in advance, but the machine keeps moving if the model stalls. The
+  drives keep regulating motion locally, leaving open who can interrupt the last command.
 Teaches: none
-Reader can:
+Reader can: >-
   Predict what happens to motor updates when a controller waits for each inference result.
 -->
 
@@ -311,14 +331,22 @@ A loop that waits can run only when the result arrives, so every slow inference 
 ## The Independence Requirement and the Two-Processor Hypothesis {#sec-nervous-silicon-partitioning}
 
 <!-- # SECTION CONTRACT
-Job:
-  Define what the permission path must guarantee under proposer load before choosing where to
-  run it.
+Question: >-
+  What must the permission path guarantee even when the model runs at full load?
+Answer: >-
+  Even with separate processors, the permission path must finish every check on time and keep
+  the authority to refuse motion under any load the model can impose, a guarantee that tests can
+  disprove but cannot prove.
+Supplies: [2]
+Builds: >-
+  The drives can keep tracking a command through a model stall. To interrupt that motion, the
+  permission path must finish its check on time even when the model competes for shared
+  resources.
 Teaches:
   - Independence requirement
   - Worst-case execution time
   - Safety microcontroller
-Reader can:
+Reader can: >-
   Judge whether a hardware split still lets the permission path check on time and refuse when
   the proposer is at full load.
 -->
@@ -602,14 +630,22 @@ Priority decides which task gets the processor, not which transfer gets the memo
 ## Execution Rates from Physical Time Constants {#sec-nervous-cadences}
 
 <!-- # SECTION CONTRACT
-Job:
-  Derive how often each task must run and how faster tasks can take updates without waiting for
-  slower ones.
+Question: >-
+  What sets each task's pace when faster tasks must never wait for slower ones?
+Answer: >-
+  Each task's rate follows from a physical or computational limit, so the drive closes any
+  feedback loop that cannot tolerate the delay of a shared link, while the permission path reads
+  only the freshest complete proposal without waiting.
+Supplies: [1]
+Builds: >-
+  Independent deadlines let each task run at its own pace. A drive follows a command by
+  measuring and correcting its error, and a correction that arrives late can make the error
+  grow. A timely check can still find no replacement for the active proposal.
 Teaches:
   - Rate tiers from time constants
   - Delay spends phase margin
   - Freshest-proposal mailbox
-Reader can:
+Reader can: >-
   Decide whether a feedback loop can be closed across the bus or must close inside the drive.
 -->
 
@@ -1265,15 +1301,22 @@ A faster tick shortens only the sample-and-hold delay. Computation and bus delay
 ## Chunk Lease Sizing from the Stopping Budget {#sec-nervous-lease-sizing}
 
 <!-- # SECTION CONTRACT
-Job:
-  Bound how long an admitted proposal may drive the machine and show how that limit is enforced
-  without the proposer.
+Question: >-
+  How long may the last admitted proposal drive the motors if no replacement arrives?
+Answer: >-
+  The permission path's own clock enforces a motion lease that leaves time to detect expiry,
+  deliver the stop command, and brake, ends sooner if the evidence expires, and renews only when
+  a fresh proposal is admitted, not merely received.
+Supplies: [3]
+Builds: >-
+  A check can finish on time without finding a fresh proposal. The stopping budget limits the
+  old proposal's remaining authority, provided the check and stop command meet their deadlines.
 Teaches:
   - Chunk lease
   - Authority-expiry timers
   - Proposal header and black-channel contract
   - Setpoint interpolation across rates
-Reader can:
+Reader can: >-
   Set the longest time an admitted proposal may keep driving after renewals cease, leaving
   clearance to detect expiry, deliver the stop, and brake.
 -->
@@ -1670,13 +1713,21 @@ If the proposer stalls, the machine keeps following the old chunk until the leas
 ## Real-Time Command Transport and Bus Determinism {#sec-nervous-deterministic-fieldbuses}
 
 <!-- # SECTION CONTRACT
-Job:
-  Bound the time to run a check and deliver its command, so the lease rests on proven limits.
+Question: >-
+  What evidence justifies the time reserved for checking expiry and delivering the stop command?
+Answer: >-
+  Engineers must prove worst-case bounds on the check's waits, execution, and interruptions and
+  on delivery of the stop command, and where no proof exists they must record the allowance as
+  an assumption and test it under load.
+Supplies: [4]
+Builds: >-
+  The lease assumes the stop command reaches the drives in time after expiry. A bound on the
+  full response supports that assumption, but a timely command can still bypass the checks.
 Teaches:
   - Response bound not percentile
   - Fieldbus occupancy vs response
   - Multi-axis synchronization jitter
-Reader can:
+Reader can: >-
   Decide whether a claimed response time can be trusted by checking that execution, blocking,
   and interference each have a proven bound.
 -->
@@ -2183,13 +2234,21 @@ False. Fitting is necessary, but a command can still be delayed by blocking, ret
 ## Actuation Authority {#sec-nervous-actuation-authority}
 
 <!-- # SECTION CONTRACT
-Job:
-  Decide who may energize the motors and what each kind of command leaves the permission path to
-  check.
+Question: >-
+  How can the design ensure that no command reaches the motors without passing the checks?
+Answer: >-
+  Only the permission path may write to the drives through any interface, and the command type
+  determines what it must predict and check, while independent hardware must remove torque or
+  start any needed powered recovery if the path fails.
+Supplies: [2, 4]
+Builds: >-
+  Timely delivery protects motion only if every route to motor current passes through the
+  checks. Cutting torque can leave the machine coasting, so a stop after the permission path
+  fails requires separately qualified braking.
 Teaches:
   - Sole-writer actuation authority
   - Command interface check burden
-Reader can:
+Reader can: >-
   Find any path that can put current in a winding without passing through the permission path.
 -->
 
@@ -2290,14 +2349,21 @@ The permission path must integrate the velocity from the measured state to find 
 ## Hardware Isolation and Fault Containment {#sec-nervous-hardware-isolation}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show how the permission path survives faults in hardware shared with the host and how motion
-  resumes after a stop.
+Question: >-
+  What must survive a host fault for the machine to stop and resume motion safely?
+Answer: >-
+  The checks and a feasible stop must survive the fault, and motion may resume only after a
+  fresh proposal matches the machine's measured resting pose.
+Supplies: [3, 4]
+Builds: >-
+  Exclusive control matters only while the permission path can act. A fault can invalidate both
+  the planned motion and the model's record of it, so renewed authority depends on measured
+  state.
 Teaches:
   - Recovery handshake
-Reader can:
-  Decide whether a stopped machine may move again by checking that the new proposal starts where
-  the machine actually rests.
+Reader can: >-
+  Decide whether a stopped machine may move again by checking that the permission path has
+  admitted a fresh proposal that starts where the machine actually rests.
 -->
 
 A large current transient during a neural accelerator burst can pull down a shared power rail and brown out or reset the permission processor\index{Power-rail coupling!accelerator load transients} without warning, while memory bus contention on a shared interconnect can delay safety checks past the hard real-time execution tick. Even when safety enforcement executes on a dedicated processor, physical coupling to the proposal engine can silently undermine software isolation. Containing faults across the two paths therefore requires isolating or bounding shared physical resources across four domains\index{Fault coupling!hardware isolation domains}: execution hardware, reference oscillators, power distribution rails, and memory hierarchies.[^fn-std-iso26262-ffi] Where any of those resources remain shared, the architecture must demonstrate that cross-domain interference and declared common-cause faults cannot prevent the permission path from meeting its execution deadline or initiating its qualified fallback.
@@ -2395,12 +2461,20 @@ The correct order is: (3) Microcontroller latches the fault, (4) Host discards p
 ## Invariant Checking {#sec-nervous-invariant-checking}
 
 <!-- # SECTION CONTRACT
-Job:
-  Specify the conditions every check must run under, whoever proposed the motion and however
-  fast.
+Question: >-
+  Does a policy that runs as fast as the checks still need them?
+Answer: >-
+  Even when the policy runs as fast as the checks, it can only propose motion, so the permission
+  path alone writes to the drives and rechecks the active command against measured state within
+  every deadline.
+Supplies: [2]
+Builds: >-
+  The permission path keeps checking when the model stalls, fails, or is bypassed. A model that
+  runs as fast as the checks gains no authority, and each check takes time from the stopping
+  budget.
 Teaches:
   - Invariant-checking execution contract
-Reader can:
+Reader can: >-
   Decide whether a design still rechecks the active command against measured state within every
   deadline when the policy runs as fast as the checks.
 -->
@@ -2446,11 +2520,20 @@ Speed makes an output timely, not safe. The policy is still a statistical model 
 ## The Handoff Matrix {#sec-nervous-handoffs-matrix}
 
 <!-- # SECTION CONTRACT
-Job:
-  Place every limit at one interface and test whether renewal and stopping fit under one budget.
+Question: >-
+  Do all these limits together leave time for both renewal and stopping?
+Answer: >-
+  Each record states an interface limit and the evidence for it, and together the records
+  require a lease that exceeds the renewal interval yet leaves time to stop after accounting for
+  the age of the proposal's evidence.
+Supplies: [5]
+Builds: >-
+  Each check spends part of the time available for stopping. Records tie each limit to its
+  evidence and operating conditions, showing where a delay arose and whether uninterrupted
+  tracking remains feasible.
 Teaches:
   - Handoff record and event timing
-Reader can:
+Reader can: >-
   Locate which interface broke its recorded limit when the machine stops late.
 -->
 

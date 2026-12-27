@@ -11,13 +11,27 @@ How does a task survive the failure of its worker?
 :::
 
 <!-- # CHAPTER CONTRACT
+Question: >-
+  How does a task survive the failure of its worker?
 Answer:
-  A task survives when its history and workspace are durably kept and each intended action is
-  recorded before it is sent, so a successor rebuilds state without guessing outside effects.
-Assumes:
+  - The runtime keeps an ordered history of decisions and observations that survives the
+    failures it promises to tolerate, so a replacement can rebuild the task's control state
+    without repeating past work.
+  - Before sending each request, the runtime waits for confirmation that the intended action and
+    its budget reservation are in durable storage, so the runtime can account for every possible
+    external effect even when the outcome is unknown.
+  - A durable checkpoint ties the control record to the workspace at the same point in the
+    history, limiting recovery time at the cost of pauses and storage writes during execution.
+  - A replacement worker must have exclusive ownership and current permission to proceed, keep
+    reservations for costs it cannot yet verify, and withhold work that depends on unsettled
+    effects.
+  - The records let an engineer inspect a past run, test changed code against its recorded
+    inputs, and find where two runs first differ, but each use, like recovery, is possible only
+    while the necessary records and data remain available.
+Assumes: >-
   The reader can trace how an agent harness admits a tool call, reserves resources, and handles
   a late result or an uncertain outcome.
-Argument:
+Argument: >-
   A crash leaves a successor only what was written somewhere that outlived the worker, so the
   opening shows what restarting from the prompt would lose. The record and the rule for
   rebuilding state from it come next. That record can speak about outside effects only if each
@@ -92,10 +106,17 @@ Real agent tasks, such as migrating an enterprise database or debugging a distri
 ## Worker Failure Mid-Trajectory {#sec-vol3-persistence-need}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show why restarting from the prompt can repeat work that outlived the worker.
+Question: >-
+  Why can a replacement worker not start the task again from its prompt?
+Answer: >-
+  The prompt omits pending calls and reservations, so a replacement can repeat work that
+  outlived the worker or spend resources already reserved.
+Supplies: [1]
+Builds: >-
+  The harness already tracks unfinished work and its costs. A crash can erase that record while
+  the work continues, so the task needs a history that outlives its worker.
 Teaches: none
-Reader can:
+Reader can: >-
   Predict what goes wrong when a replacement worker restarts from the prompt while work the
   failed worker sent is still running.
 -->
@@ -136,13 +157,21 @@ The context is a curated transcript, so it does not track what was admitted or m
 ## The Trajectory Log {#sec-vol3-persistence-event-sourcing}
 
 <!-- # SECTION CONTRACT
-Job:
-  Define the record a successor rebuilds from and name the failures that record must survive.
+Question: >-
+  What history must survive a crash for a replacement to rebuild the task’s state?
+Answer: >-
+  An ordered record of decisions, observations, and their supporting data must survive the
+  declared failures so the replacement can recover control state and distinguish known outcomes
+  from unresolved ones.
+Supplies: [1]
+Builds: >-
+  The prompt omits decisions and obligations that a replacement can recover from the surviving
+  history, provided that history accounts for every request the failed worker may have sent.
 Teaches:
   - Failure-domain durability
   - Trajectory log
   - Log event schema
-Reader can:
+Reader can: >-
   Tell what a given log prefix lets a successor rebuild and what it leaves unknown about the
   outside world.
 -->
@@ -239,15 +268,23 @@ The model samples its replies, so asking again may produce different decisions. 
 ## Durable Intent Before Dispatch {#sec-vol3-persistence-wal}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show why an intended action must be durably recorded before its request leaves, and what that
-  wait costs.
+Question: >-
+  How can the history account for a request sent just before a crash?
+Answer: >-
+  The runtime sends a request only after storage confirms that the recorded intent and
+  reservation will survive the declared failures, so every request that may have taken effect
+  has a record, though that record alone cannot establish the outcome.
+Supplies: [2]
+Builds: >-
+  A replacement can rebuild state only if the history covers every request the failed worker may
+  have sent. Recording each request before sending it meets that condition, but the record alone
+  cannot restore the files the task changed.
 Teaches:
   - Durable intent before dispatch
   - Completeness rule
   - In-doubt action
   - Group commit
-Reader can:
+Reader can: >-
   Classify an action after a crash as not sent, in doubt, or established, and name the evidence
   that verdict needs.
 -->
@@ -482,14 +519,22 @@ No. The replica may lag, so the intent could exist elsewhere. Absence proves non
 ## Checkpoints {#sec-vol3-persistence-checkpointing}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show how to limit rebuilding time while keeping the control record and the workspace
-  consistent.
+Question: >-
+  How can recovery stay fast as the history grows without losing track of workspace changes?
+Answer: >-
+  A checkpoint saves control state and workspace files at the same point in the history, and the
+  runtime chooses how often to save them by weighing the pause against the expected time to
+  reconstruct later changes after a crash.
+Supplies: [3]
+Builds: >-
+  A complete history tracks possible effects but cannot supply missing file contents. A
+  replacement can restore the task's state, including obligations that still need an owner, by
+  applying the later recorded changes to a consistent snapshot.
 Teaches:
   - Checkpoint binding
   - Snapshot representation
   - Checkpoint stride
-Reader can:
+Reader can: >-
   Choose how often to save a consistent snapshot given capture time, crash frequency, and the
   cost of rebuilding later changes.
 -->
@@ -895,12 +940,21 @@ Reading and folding recorded turns is much cheaper than running them again, so a
 ## Resuming a Trajectory {#sec-vol3-persistence-migration}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show what a replacement worker must settle before it may act on rebuilt state.
+Question: >-
+  What must a replacement worker settle before it acts on the rebuilt state?
+Answer: >-
+  The replacement must establish exclusive ownership, check outstanding work and charges, retain
+  reservations for costs it cannot yet verify, and proceed only with independent steps that meet
+  current permissions, deadlines, and budget limits.
+Supplies: [4]
+Builds: >-
+  The restored state shows which operations and charges remain unsettled. Current evidence and
+  authority determine what may proceed, while the same history lets an engineer inspect past
+  decisions without authorizing new work.
 Teaches:
   - Resume protocol
   - Fencing tokens
-Reader can:
+Reader can: >-
   Decide whether a replacement worker may take a proposed step while an earlier action is still
   in doubt.
 -->
@@ -1060,12 +1114,20 @@ The correct order is: (4) Verify the log and acquire ownership, (2) Restore the 
 ## Recorded Trajectory Replay {#sec-vol3-persistence-replay}
 
 <!-- # SECTION CONTRACT
-Job:
-  Separate what a recording shows about past state, about changed harness code, and about a
-  different course of action.
+Question: >-
+  What can the surviving history show an engineer about a failure or a proposed fix?
+Answer: >-
+  Replay can reveal recorded state and test revised code against the original inputs, but a
+  changed request needs fresh observations because the recorded reply answers only the original
+  request.
+Supplies: [5]
+Builds: >-
+  An engineer can inspect the history used for recovery without triggering external effects.
+  When a request changes, the recorded reply no longer applies, and the engineer can investigate
+  that difference.
 Teaches:
   - Record and replay
-Reader can:
+Reader can: >-
   Choose the use of a recording that answers a debugging question and say what that use cannot
   show.
 -->
@@ -1162,11 +1224,20 @@ The recorded reply answers only the original request. Returning it for a differe
 ## Locating a Divergence {#sec-vol3-persistence-non-determinism}
 
 <!-- # SECTION CONTRACT
-Job:
-  Show how to find where two runs first disagree before blaming any later difference.
+Question: >-
+  What does the earliest disagreement between a replay and the original run establish?
+Answer: >-
+  The earliest observable mismatch identifies where the runs first differ under the chosen
+  comparison, but missing evidence can hide earlier differences and the mismatch alone cannot
+  establish what caused the failure.
+Supplies: [5]
+Builds: >-
+  A recorded reply applies only to its matching request. To locate the first mismatch, an
+  engineer needs evidence from every preceding step, so the precision of the diagnosis depends
+  on which records survive.
 Teaches:
   - First-divergence localization
-Reader can:
+Reader can: >-
   Name the first point where two runs disagree and state what that does not prove about the
   cause.
 -->
@@ -1245,14 +1316,23 @@ False. The first mismatch shows where the runs begin to disagree. Whether that d
 ## Log Retention and State Compaction {#sec-vol3-persistence-compaction}
 
 <!-- # SECTION CONTRACT
-Job:
-  Derive what the store must keep, and for how long, from the recovery and replay it promises.
+Question: >-
+  Which records and files must survive for recovery and replay, and for how long?
+Answer: >-
+  The store must keep complete, ordered records and the data they reference until a durable
+  checkpoint suffices to restore the current state and no promised replay, audit, or diagnosis
+  still depends on them.
+Supplies: [5]
+Builds: >-
+  Recovery needs a consistent current state, while diagnosis may need the history behind it. A
+  newer checkpoint can preserve unfinished obligations even as deleting earlier evidence narrows
+  what engineers can later verify.
 Teaches:
   - Recovery retention
   - Content-addressed payload storage
   - Log compaction
   - Storage engine contract
-Reader can:
+Reader can: >-
   Decide whether an old stretch of the log or a stored payload can be deleted without breaking a
   promise.
 -->
