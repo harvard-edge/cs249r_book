@@ -200,7 +200,7 @@ def relay():
     ax.set_ylim(-0.55, 2.4)
     ax.set_yticks([])
     ax.spines['left'].set_visible(False)
-    ax.set_xlabel('Delay before the drives lose torque (ms)', fontsize=FS_S)
+    ax.set_xlabel('Relay release or task wake-up delay (ms)', fontsize=FS_S)
     save_slot(fig, 'relay')
 
 def twoproc(step):
