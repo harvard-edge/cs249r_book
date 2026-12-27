@@ -1,5 +1,6 @@
 """The contract block check, on small chapters that break one rule each."""
 
+import json
 from pathlib import Path
 import shutil
 import subprocess
@@ -7,9 +8,11 @@ import subprocess
 import pytest
 import yaml
 
-from binder.cli.core.contract_blocks import read_outline, render_outline, write_block
 from binder.topics.check import Page
-from binder.topics.structure import contracts
+from binder.topics.contracts import check as contracts
+from binder.topics.contracts.blocks import read_contract, write_block
+from binder.topics.contracts.export import contract_data, contract_markdown
+from binder.topics.contracts.template import expected_fields
 
 FILTER = Path(__file__).resolve().parents[4] / "books/shared/filters/strip_contracts.lua"
 CHAPTER = write_block(
@@ -133,14 +136,14 @@ def test_other_pages_are_not_chapters():
 
 
 def test_block_round_trip_and_outline():
-    outline = read_outline(GOOD)
-    assert outline.subtitle == "How long?"
-    assert outline.chapter.items("Leaves out") == ["Training across machines"]
-    law = outline.sections[1]
+    contract = read_contract(GOOD)
+    assert contract.subtitle == "How long?"
+    assert contract.chapter.items("Leaves out") == ["Training across machines"]
+    law = contract.sections[1]
     assert (law.title, law.identifier) == ("The Law", "sec-training-ab12")
     assert law.block.items("Teaches") == ["Iron law"]
-    assert read_outline(chapter(heading("A"), section())).sections[1].block.items("Teaches") == []
-    page = render_outline("vol1/08_training/08_training.qmd", outline)
+    assert read_contract(chapter(heading("A"), section())).sections[1].block.items("Teaches") == []
+    page = contract_markdown("vol1/08_training/08_training.qmd", contract)
     assert "1. **The Law**" in page and "Summary" not in page
 
 
@@ -148,7 +151,7 @@ def test_long_values_wrap_and_read_back():
     long = "Decide which limit binds before choosing a remedy. " * 6
     block = write_block("SECTION", {"Job": long.strip(), "Teaches": [], "Reader can": "x"})
     assert max(map(len, block.splitlines())) <= 100
-    assert read_outline(chapter(heading("A"), block)).sections[1].block.text("Job") == long.strip()
+    assert read_contract(chapter(heading("A"), block)).sections[1].block.text("Job") == long.strip()
 
 
 @pytest.mark.skipif(not shutil.which("quarto"), reason="requires Quarto's Pandoc")
@@ -205,7 +208,7 @@ def test_a_longer_closing_fence_ends_the_subtitle(tmp_path):
 def test_long_names_are_never_split():
     name = "x" * 110
     block = write_block("SECTION", {"Job": "a-b " * 40, "Teaches": [name], "Reader can": "y"})
-    assert read_outline(chapter(heading("A"), block)).sections[1].block.items("Teaches") == [name]
+    assert read_contract(chapter(heading("A"), block)).sections[1].block.items("Teaches") == [name]
     assert "a-\nb" not in block
 
 
@@ -289,7 +292,7 @@ def test_template_cases(tmp_path, name):
 
 
 def test_the_template_defines_the_blocks():
-    from binder.cli.core import contract_blocks as blocks
+    from binder.topics.contracts import template as blocks
 
     assert blocks.expected_fields("CHAPTER", False) == ("Answer", "Assumes", "Argument", "Leaves out")
     assert blocks.FIELDS["SECTION"] == ("Question", "Answer", "Supplies", "Builds", "Job", "Teaches", "Reader can")
@@ -305,7 +308,7 @@ def test_the_template_defines_the_blocks():
 
 def test_outline_shows_question_and_answer():
     text = chapter(heading("The Law"), asked("How long does a run take?", "Time is work over rate.", "Iron law"))
-    page = render_outline("vol1/08_training/08_training.qmd", read_outline(text))
+    page = contract_markdown("vol1/08_training/08_training.qmd", read_contract(text))
     assert "1. **The Law**: *How long does a run take?*" in page
     assert "   - Answer: Time is work over rate." in page
 
@@ -407,10 +410,10 @@ def test_a_volume_not_yet_outlined_may_carry_the_outline_early(tmp_path, monkeyp
 
 
 def test_parts_and_supplies_read_back_and_print():
-    outline = read_outline(GOOD_OUTLINE)
-    assert outline.chapter.fields["Answer"] == PARTS
-    assert outline.sections[0].block.fields["Supplies"] == ["1"]
-    page = render_outline("vol1/08_training/08_training.qmd", outline)
+    contract = read_contract(GOOD_OUTLINE)
+    assert contract.chapter.fields["Answer"] == PARTS
+    assert contract.sections[0].block.fields["Supplies"] == ["1"]
+    page = contract_markdown("vol1/08_training/08_training.qmd", contract)
     assert "2. A step must fit before it can run." in page and "   - Supplies: part 1" in page
 
 
@@ -427,7 +430,7 @@ def test_written_blocks_are_yaml_that_reads_back_the_same():
     }
     block = write_block("SECTION", values)
     assert yaml.safe_load("\n".join(block.splitlines()[1:-1])) == values
-    read = read_outline(chapter(heading("A"), block)).sections[1].block
+    read = read_contract(chapter(heading("A"), block)).sections[1].block
     assert read.problems == () and read.text("Job") == values["Job"]
 
 
@@ -471,3 +474,41 @@ def test_section_question_is_printed_once_under_its_heading(target):
     assert page.index("The Law") < page.index(long) < page.index("Prose.")
     marker = "section-question" if target == "html" else "\\sectionquestion{"
     assert page.count(marker) == 1
+
+
+# 2026-12-27: other tools read the contracts as data, so binder is the only reader of the blocks.
+def test_contract_data_has_every_template_field_and_the_book_numbers():
+    text = GOOD_OUTLINE.replace("## The Law", "## Purpose {.unnumbered}\n\nProse.\n\n## The Law", 1)
+    data = contract_data("08_training", read_contract(text))
+    assert data["title"] == "Training" and data["fields"]["Answer"] == PARTS
+    law, memory = data["sections"]
+    assert (law["number"], law["title"], law["id"]) == (1, "The Law", "sec-training-ab12")
+    assert (memory["number"], memory["fields"]["Supplies"], memory["fields"]["Teaches"]) == (2, [2], [])
+    assert tuple(law["fields"]) == expected_fields("SECTION", outlined=True)
+
+
+def _contracts_json(tmp_path, monkeypatch, capsys, text):
+    from types import SimpleNamespace
+
+    from binder.cli.commands.info import InfoCommand
+
+    monkeypatch.setattr(contracts, "is_outlined", lambda path: True)
+    folder = tmp_path / "vol1" / "08_training"
+    folder.mkdir(parents=True)
+    (folder / "08_training.qmd").write_text(text, encoding="utf-8")
+    command = InfoCommand(SimpleNamespace(book_dir=tmp_path), None)
+    done = command._run_contracts(tmp_path / "vol1", SimpleNamespace(json=True, output=None))
+    return done, capsys.readouterr()
+
+
+def test_contracts_json_is_only_json(tmp_path, monkeypatch, capsys):
+    done, printed = _contracts_json(tmp_path, monkeypatch, capsys, GOOD_OUTLINE)
+    volume = json.loads(printed.out)["volumes"]["vol1"]
+    assert done and volume["fields"]["Question"].endswith("?")
+    assert [chapter["chapter"] for chapter in volume["chapters"]] == ["08_training"]
+
+
+def test_contracts_json_refuses_a_chapter_that_fails_the_check(tmp_path, monkeypatch, capsys):
+    done, printed = _contracts_json(tmp_path, monkeypatch, capsys, GOOD_OUTLINE.replace("Supplies: [2]", "Supplies: [3]"))
+    assert not done and printed.out == ""
+    assert "supplies part 3" in printed.err

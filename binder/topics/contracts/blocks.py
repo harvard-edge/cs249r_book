@@ -1,4 +1,4 @@
-"""Read and write the contract blocks of a chapter.
+"""Read and write the contract blocks of a chapter. Nothing else parses them.
 
 A contract block is an HTML comment that states the outline the prose is written to. A
 chapter has one under its subtitle, and each body section has one under its heading:
@@ -24,9 +24,7 @@ below it, or the rest of its own line. A prose value may be written in YAML's fo
 (``Job: >-``), which is how ``write_block`` writes it, so that a colon or a ``#`` inside a
 sentence is never read as YAML syntax. ``docs/CONTRACT_BLOCKS.md`` explains what each field is for.
 
-The fields of each block, their order, and the form each value takes are not written here.
-They come from the outline template, ``books/config/outline-template.yml``,
-so that all four volumes are held to one definition.
+The fields and their forms come from the template (``template.py``).
 """
 
 from __future__ import annotations
@@ -38,66 +36,8 @@ from typing import Any, Iterator, Mapping, Sequence
 
 import yaml
 
-from binder.cli.core.project_config import default_repo_root, resolve_manifest_path
+from binder.topics.contracts.template import CHAPTER, FIELDS, FIXED_SECTIONS, LISTS, OPTIONAL, SPECS
 
-CHAPTER, SECTION = "CHAPTER", "SECTION"
-TEMPLATE_FILE = "books/config/outline-template.yml"
-FORMS = ("question", "sentence", "prose", "list", "parts", "refs")
-LISTED = ("list", "parts", "refs")  # forms whose value is a set of entries
-
-
-def read_template(data: Mapping[str, Any]) -> dict[str, Any]:
-    """Return the outline template in the form the reader, writer, and check use.
-
-    ``specs`` maps a block kind to its fields in order, each field to its rules.
-    """
-    specs: dict[str, dict[str, dict[str, Any]]] = {}
-    for kind, key in ((CHAPTER, "chapter"), (SECTION, "section")):
-        specs[kind] = {}
-        for entry in data[key]["fields"]:
-            if entry.get("form") not in FORMS:
-                raise ValueError(f"{TEMPLATE_FILE}: {entry.get('name')!r} needs a form in {FORMS}")
-            specs[kind][entry["name"]] = dict(entry)
-    return {
-        "specs": specs,
-        "question": dict(data["chapter"].get("question") or {}),
-        "exempt": tuple(data["section"].get("exempt") or ()),
-        "outlined": tuple(data.get("outlined") or ()),
-    }
-
-
-def load_template() -> dict[str, Any]:
-    """Read the outline template from the project."""
-    path = resolve_manifest_path(default_repo_root(), "outline_template")
-    return read_template(yaml.safe_load(path.read_text(encoding="utf-8")))
-
-
-TEMPLATE = load_template()
-SPECS: Mapping[str, Mapping[str, Mapping[str, Any]]] = TEMPLATE["specs"]
-FIELDS: Mapping[str, tuple[str, ...]] = {kind: tuple(spec) for kind, spec in SPECS.items()}
-OUTLINED: tuple[str, ...] = TEMPLATE["outlined"]
-
-
-def expected_fields(kind: str, outlined: bool) -> tuple[str, ...]:
-    """Return the fields a block of this kind must have, in order, in a volume of this state."""
-    skip = "legacy" if outlined else "outlined"
-    return tuple(name for name, rules in SPECS[kind].items() if rules.get("when") != skip)
-
-
-def is_outlined(path: str) -> bool:
-    """True if the chapter at this path is in a volume that carries the full outline."""
-    return any(part in OUTLINED for part in str(path).split("/"))
-
-
-OPTIONAL: Mapping[str, frozenset[str]] = {
-    kind: frozenset(name for name, rules in spec.items() if rules.get("when"))
-    for kind, spec in SPECS.items()
-}
-LISTS: Mapping[str, frozenset[str]] = {
-    kind: frozenset(name for name, rules in spec.items() if rules["form"] in LISTED)
-    for kind, spec in SPECS.items()
-}
-FIXED_SECTIONS: tuple[str, ...] = TEMPLATE["exempt"]
 WIDTH = 96
 
 _OPEN = re.compile(r"^<!-- # (CHAPTER|SECTION) CONTRACT[ \t]*$")
@@ -140,6 +80,7 @@ class Section:
     title: str
     identifier: str
     block: Block | None
+    number: int = 0  # its number within the chapter, or 0 if the heading is unnumbered
 
     @property
     def is_fixed(self) -> bool:
@@ -148,8 +89,8 @@ class Section:
 
 
 @dataclass(frozen=True)
-class Outline:
-    """The contract blocks of one chapter, in the order they appear."""
+class ChapterContract:
+    """What one chapter commits to: its own block, and one for each section, in order."""
 
     title: str
     title_line: int
@@ -270,13 +211,14 @@ def _as_yaml(body: Sequence[str], fields: Mapping[str, list[str]], start: int) -
     return out
 
 
-def read_outline(text: str) -> Outline:
+def read_contract(text: str) -> ChapterContract:
     """Find a chapter's title, subtitle, body sections, and the block that belongs to each."""
     lines = text.split("\n")
     blocks = tuple(read_blocks(lines))
     by_line = {block.line: block for block in blocks}
     title, title_line, subtitle, subtitle_end = "", 0, "", 0
     sections: list[Section] = []
+    count = 0
     code = in_fences(lines)
     inside = {n for block in blocks for n in range(block.line, block.end + 1)}
     for number, line in enumerate(lines, 1):
@@ -294,18 +236,21 @@ def read_outline(text: str) -> Outline:
             title, title_line = heading[2], number
         elif len(heading[1]) == 2:
             identifier = _ID.search(heading[3] or "")
+            numbered = ".unnumbered" not in (heading[3] or "")
+            count += numbered
             sections.append(
                 Section(
                     number,
                     heading[2],
                     identifier[1] if identifier else "",
                     by_line.get(_next_content(lines, number)),
+                    count if numbered else 0,
                 )
             )
     chapter = by_line.get(_next_content(lines, subtitle_end)) if subtitle_end else None
     if chapter and chapter.kind != CHAPTER:
         chapter = None
-    return Outline(title, title_line, subtitle, subtitle_end, chapter, tuple(sections), blocks)
+    return ChapterContract(title, title_line, subtitle, subtitle_end, chapter, tuple(sections), blocks)
 
 
 def _next_content(lines: Sequence[str], after: int) -> int:
@@ -339,40 +284,3 @@ def write_block(kind: str, values: Mapping[str, str | Sequence[str]]) -> str:
                 else:
                     out += textwrap.wrap(item, WIDTH, initial_indent="  - ", subsequent_indent="    ", **whole)
     return "\n".join([*out, "-->"])
-
-
-def render_outline(path: str, outline: Outline) -> str:
-    """Return a chapter's contract as a Markdown page: the argument, then each section's job."""
-    page = [f"## {outline.title}", "", f"`{path}`", ""]
-    if outline.subtitle:
-        page += [f"**Question.** {outline.subtitle}", ""]  # the block's Question repeats it
-    if outline.chapter:
-        parts = outline.chapter.fields.get("Answer", [])
-        if len(parts) > 1:
-            page += ["**Answer.**", "", *(f"{n}. {part}" for n, part in enumerate(parts, 1)), ""]
-        else:
-            page += [f"**Answer.** {outline.chapter.text('Answer')}", ""]
-        for name in ("Assumes", "Argument"):
-            page += [f"**{name}.** {outline.chapter.text(name)}", ""]
-        page += ["**Leaves out.** " + "; ".join(outline.chapter.items("Leaves out")), ""]
-    number = 0
-    for section in outline.sections:
-        if section.is_fixed:
-            continue
-        number += 1
-        page.append(f"{number}. **{section.title}**")
-        if section.block:
-            teaches = "; ".join(section.block.items("Teaches")) or "none"
-            if section.block.text("Question"):
-                page[-1] += f": *{section.block.text('Question')}*"
-            for name in ("Answer", "Supplies", "Builds", "Job"):
-                shown = ", ".join(section.block.fields.get(name, [])) if name == "Supplies" else section.block.text(name)
-                if shown:
-                    page.append(f"   - {name}: {('part ' if name == 'Supplies' else '') + shown}")
-            page += [
-                f"   - Teaches: {teaches}",
-                f"   - Reader can: {section.block.text('Reader can')}",
-            ]
-        else:
-            page.append("   - (no contract block)")
-    return "\n".join(page) + "\n"

@@ -12,7 +12,7 @@ from binder.topics.math import attr_leaks
 from binder.topics.pdf import verify as pdf_verify
 from binder.topics.refs import cross_refs, duplicates, orphans
 from binder.topics.registry import CHECKS
-from binder.topics.structure import contracts
+from binder.topics.contracts import check as contracts
 
 FORMS = [
     (attr_leaks.CHECK, {"include_lightbox": True}, attr_leaks.WITH_LIGHTBOX),

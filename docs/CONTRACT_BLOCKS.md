@@ -116,7 +116,7 @@ statement, and the new fields are checked wherever they already appear.
 The shape of both blocks is defined once, for all four volumes, in
 `books/config/outline-template.yml`: which fields a block has, their order,
 the form of each value (a question, one sentence, prose, or a list), and its longest
-length. The check, the block writer, and `info outline` all read that file. To change the
+length. The check, the block writer, and `info contracts` all read that file. To change the
 shape of the outline, change the template; nothing else names the fields.
 
 ## Rules for writing one
@@ -143,11 +143,18 @@ teach it?" Neither is generated from the other. The check below keeps them in ag
 ## Reading and checking
 
 ```bash
-./binder/binder info outline --path books/vol1/08_training   # one chapter's outline
-./binder/binder info outline --vol1 --output vol1_outline.md # a whole volume
-./binder/binder check structure --scope contracts            # runs in the commit hook
-./binder/binder check structure --scope contracts --strict   # also fail chapters with no blocks
+./binder/binder info contracts --path books/vol1/08_training  # one chapter's contracts
+./binder/binder info contracts --vol1 --output vol1.md        # a whole volume
+./binder/binder info contracts --all --json                   # the same as data, for other tools
+./binder/binder check structure --scope contracts             # runs in the commit hook
+./binder/binder check structure --scope contracts --strict    # also fail chapters with no blocks
 ```
+
+A tool that shows the contracts somewhere else, such as the question pages of the Instructor
+Hub (`instructors/tools/contracts.py`), reads `info contracts --json` and does not parse the
+blocks. The command runs the check first and prints no JSON if a chapter fails it.
+[`binder/topics/contracts/README.md`](../binder/topics/contracts/README.md) describes the code
+and the form of the JSON.
 
 The check reports a body section without a block, a block in the wrong place or with
 fields missing or out of order, a value that does not have the form the template gives it
@@ -162,7 +169,7 @@ citation, math, or code inside a block. It does not look for numbers or product 
 it cannot tell whether the prose keeps the contract, whether a section really establishes
 the part it names, or whether the questions follow from one another. An editor decides
 those: the first by reading the section against `Reader can`, the others by reading the
-questions and answers in order with `info outline`.
+questions and answers in order with `info contracts`.
 
 The `Question` of each section is printed in italics under the section's heading, on the web, in
 EPUB, and in PDF, by `books/shared/filters/section_question.lua`. Change the question in the block

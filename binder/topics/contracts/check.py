@@ -33,20 +33,16 @@ from dataclasses import replace
 from typing import Any, Iterator, Mapping
 
 from binder.cli.core.concept_maps import read_concept_map
-from binder.cli.core.contract_blocks import (
-    CHAPTER,
+from binder.topics.check import Check, Finding, Page
+from binder.topics.contracts.blocks import WIDTH, Block, ChapterContract, read_contract
+from binder.topics.contracts.template import (
     FIELDS,
+    SECTION,
     SPECS,
     TEMPLATE,
     expected_fields,
     is_outlined,
-    SECTION,
-    WIDTH,
-    Block,
-    Outline,
-    read_outline,
 )
-from binder.topics.check import Check, Finding, Page
 
 _CHAPTER = re.compile(r"vol\d+/\d\d_[^/]+/\d\d_[^/]+\.qmd$")
 _BANNED = (
@@ -62,18 +58,18 @@ def find(page: Page, *, strict: bool = False) -> Iterator[Finding]:
     """Report missing, misplaced, and malformed contract blocks of a chapter."""
     if not _CHAPTER.search(page.path.replace("\\", "/")):
         return
-    outline = read_outline(page.text)
-    if not outline.blocks:
+    contract = read_contract(page.text)
+    if not contract.blocks:
         if strict:
             yield _finding(1, "the chapter has no contract blocks")
         return
     outlined = is_outlined(page.path.replace("\\", "/"))
     problems = [
-        *_placement(outline),
-        *_shape(outline, page.lines, outlined),
-        *_questions(outline),
-        *(_adds_up(outline) if outlined else ()),
-        *_concepts(outline, page),
+        *_placement(contract),
+        *_shape(contract, page.lines, outlined),
+        *_questions(contract),
+        *(_adds_up(contract) if outlined else ()),
+        *_concepts(contract, page),
     ]
     for line, message in sorted(problems):
         yield _finding(line, message)
@@ -84,16 +80,16 @@ def _finding(line: int, message: str) -> Finding:
     return Finding(line, "contract_block", message)
 
 
-def _placement(outline: Outline) -> _Problems:
+def _placement(contract: ChapterContract) -> _Problems:
     """Report blocks that are missing or in the wrong place."""
-    placed = {id(section.block) for section in outline.sections if section.block}
-    if not outline.subtitle_end:
-        yield outline.title_line or 1, "no closed ::: {.chapter-subtitle} div for the chapter contract to follow"
-    elif outline.chapter is None:
-        yield outline.title_line or 1, "no chapter contract directly under the subtitle"
+    placed = {id(section.block) for section in contract.sections if section.block}
+    if not contract.subtitle_end:
+        yield contract.title_line or 1, "no closed ::: {.chapter-subtitle} div for the chapter contract to follow"
+    elif contract.chapter is None:
+        yield contract.title_line or 1, "no chapter contract directly under the subtitle"
     else:
-        placed.add(id(outline.chapter))
-    for section in outline.sections:
+        placed.add(id(contract.chapter))
+    for section in contract.sections:
         block = section.block
         if section.is_fixed:
             if block:
@@ -102,18 +98,18 @@ def _placement(outline: Outline) -> _Problems:
             yield section.line, f"section {section.title!r} has no contract under its heading"
         elif block.kind != SECTION:
             yield block.line, "a chapter contract under a section heading"
-    for block in outline.blocks:
+    for block in contract.blocks:
         if id(block) not in placed:
             yield block.line, "a contract that follows neither the subtitle nor a ## heading"
 
 
-def _shape(outline: Outline, lines: list[str], outlined: bool = False) -> _Problems:
+def _shape(contract: ChapterContract, lines: list[str], outlined: bool = False) -> _Problems:
     """Report blocks whose fields are missing, out of order, empty, or unreadable.
 
     In a volume that carries the full outline, a block has exactly the outline's fields. In
     the others it has the earlier fields and may already carry the outline's.
     """
-    for block in outline.blocks:
+    for block in contract.blocks:
         yield from block.problems
         needed = expected_fields(block.kind, outlined)
         allowed = needed if outlined else FIELDS[block.kind]
@@ -174,17 +170,17 @@ def _form(name: str, entries: str | list[str], rules: Mapping[str, Any], outline
             yield f"{name} must be one {kind}, not {len(ends)}"
 
 
-def _questions(outline: Outline) -> _Problems:
+def _questions(contract: ChapterContract) -> _Problems:
     """Report a subtitle that is not the chapter's question, and two sections that ask the same one."""
     rules = TEMPLATE["question"]
-    if outline.subtitle and rules:
-        for message in _form("the subtitle", outline.subtitle, rules):
-            yield outline.title_line or 1, message
-    if outline.chapter and "Question" in outline.chapter.fields:
-        if outline.chapter.text("Question").split() != outline.subtitle.split():
-            yield outline.chapter.line, "Question must repeat the subtitle word for word"
+    if contract.subtitle and rules:
+        for message in _form("the subtitle", contract.subtitle, rules):
+            yield contract.title_line or 1, message
+    if contract.chapter and "Question" in contract.chapter.fields:
+        if contract.chapter.text("Question").split() != contract.subtitle.split():
+            yield contract.chapter.line, "Question must repeat the subtitle word for word"
     asked: dict[str, str] = {}
-    for section in outline.sections:
+    for section in contract.sections:
         block = section.block
         if block is None or section.is_fixed or "Question" not in block.fields:
             continue
@@ -196,17 +192,17 @@ def _questions(outline: Outline) -> _Problems:
         asked.setdefault(key, section.title)
 
 
-def _adds_up(outline: Outline) -> _Problems:
+def _adds_up(contract: ChapterContract) -> _Problems:
     """Report a part of the chapter's Answer that no section supplies, and a section that supplies none.
 
     2026-12-26: this is the mechanical half of "the sections add up to the chapter's
     answer". Whether a section really establishes the part it names is an editor's call.
     """
-    if outline.chapter is None:
+    if contract.chapter is None:
         return
-    parts = len(outline.chapter.fields.get("Answer", []))
+    parts = len(contract.chapter.fields.get("Answer", []))
     supplied: set[int] = set()
-    for section in outline.sections:
+    for section in contract.sections:
         block = section.block
         if block is None or section.is_fixed:
             continue
@@ -219,10 +215,10 @@ def _adds_up(outline: Outline) -> _Problems:
         supplied.update(named)
     for number in range(1, parts + 1):
         if number not in supplied:
-            yield outline.chapter.line, f"part {number} of the Answer is supplied by no section"
+            yield contract.chapter.line, f"part {number} of the Answer is supplied by no section"
 
 
-def _concepts(outline: Outline, page: Page) -> _Problems:
+def _concepts(contract: ChapterContract, page: Page) -> _Problems:
     """Report disagreement between what the sections teach and what the chapter owns."""
     if page.file is None:
         return
@@ -234,7 +230,7 @@ def _concepts(outline: Outline, page: Page) -> _Problems:
         return
     owned = set(found.owned)
     taught: Counter[str] = Counter()
-    blocks: list[Block] = [s.block for s in outline.sections if s.block and not s.is_fixed]
+    blocks: list[Block] = [s.block for s in contract.sections if s.block and not s.is_fixed]
     for block in blocks:
         for name in block.items("Teaches"):
             taught[name] += 1
@@ -244,7 +240,7 @@ def _concepts(outline: Outline, page: Page) -> _Problems:
                 yield block.line, f"{name!r} already has a home in an earlier section"
     for name in found.names("primary_concepts"):
         if name not in taught:
-            yield outline.title_line or 1, f"first-order concept {name!r} is taught by no section"
+            yield contract.title_line or 1, f"first-order concept {name!r} is taught by no section"
 
 
 def _strict(page: Page) -> Iterator[Finding]:
