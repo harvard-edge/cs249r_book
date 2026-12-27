@@ -467,8 +467,9 @@ class TransformerWorkload(Workload):
     inference_flops_tokens: Optional[int] = Field(default=1, ge=1)
     # Architecture facts from the model card / paper.
     # ``context_length`` is the pre-training / supported context window in
-    # tokens; ``vocab_size`` is the tokenizer vocabulary. Both are optional
-    # because not every source states them.
+    # tokens; ``vocab_size`` counts token embedding rows, padding included, so
+    # it can exceed the tokenizer's token count. Both are optional because
+    # not every source states them.
     context_length: Optional[int] = None
     vocab_size: Optional[int] = None
     # Reported training emissions (mass of CO2e, e.g. metric tonnes).
@@ -1719,9 +1720,20 @@ class EmbodiedWorkload(Workload):
     action_chunk_horizon: Optional[int] = None
     action_dim: Optional[int] = None
     observation_horizon: Optional[int] = 1
+    # Rate at which the policy outputs motor actions, as its developers report it.
+    # This is not the rate of model evaluations: one evaluation can emit a chunk.
+    action_rate: Optional[Quantity] = None
     inference_flops: Optional[Quantity] = None
     layers: Optional[int] = None
     hidden_dim: Optional[int] = None
+
+    @field_validator("action_rate", mode="after")
+    @classmethod
+    def _validate_action_rate(cls, v):
+        if v is None:
+            return v
+        validate_positive(v, "action_rate")
+        return require_dimensionality(v, ureg.hertz, "action_rate")
 
     def lower(self, precision: Quantity | str = BYTES_FP16) -> ComputationGraph:
         """Lower one declared embodied-policy evaluation.

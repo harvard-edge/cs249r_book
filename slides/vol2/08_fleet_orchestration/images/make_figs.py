@@ -10,7 +10,7 @@ rendered chapter, Fleet Orchestration. Values derived from a trace are labeled
   - Hook pools (FO Example 8.4, table 8): A100-80 GB 400, A100-40 GB 424,
     V100-32 GB 200 GPUs; 45.80 percent of GPU-hours active, 50 jobs pending.
     Synthesis (table 9), allocated share: A100-80 GB 95 to 89 percent; A100-40
-    GB 64 to 88; V100 0 to 71. Cluster-wide active share: 45.80 to 79.97.
+    GB 64 to 88; V100 0 to 71. Cluster-wide active share: 45.80 to 61.25 with policies alone, 79.97 with runtime improvements.
   - Recall (Fault Tolerance, Napkin Math 7.3): detect 60 s, restart 3 min,
     load 24.5 s, warm up 2 min, about 6.4 min.
   - Kalos trace (Hu et al., NSDI 2024; AcmeTrace, CC BY 4.0), read from
@@ -107,7 +107,7 @@ def hook_answer(path, k):
         ax.text(a + 1.2, y - 0.19, f'{a:.0f}%', va='center', fontsize=12, color=C['data'], fontweight='bold', alpha=1.0 if k >= 2 else 0.0)
         ax.text(-1.5, y, lab, ha='right', va='center', fontsize=12, fontweight='bold' if lab.startswith('All') else 'normal', color=C['text'])
     ax.text(0, 3.75, 'before', ha='left', fontsize=12, color=C['neutral'], fontweight='bold')
-    ax.text(22, 3.75, 'after new policies', ha='left', fontsize=12, color=C['data'], fontweight='bold', alpha=1.0 if k >= 2 else 0.0)
+    ax.text(22, 3.75, 'after policy and runtime changes', ha='left', fontsize=12, color=C['data'], fontweight='bold', alpha=1.0 if k >= 2 else 0.0)
     ax.set_xlim(0, 105)
     ax.set_ylim(-0.55, 4.05)
     ax.set_yticks([])
@@ -258,11 +258,11 @@ def backfill(k):
     ax.text(3.09, 1050, 'reservation start', fontsize=11, color=V['c3'], va='bottom')
     ax.add_patch(Rectangle((0, 0), 3.0, held, fc='#fafafa', ec=C['neutral'], lw=1, ls=':'))
     ax.text(1.5, 805, '900 free: the backfill window', ha='center', va='center', fontsize=11, color=C['neutral'])
-    ax.add_patch(Rectangle((0.1, 60), 2.0, 280, fc=V['ok_l'], ec=V['ok'], lw=1.8))
-    ax.text(1.1, 200, '128 GPUs, 2 h:\nadmitted', ha='center', va='center', fontsize=11, color=V['ok'], fontweight='bold')
+    ax.add_patch(Rectangle((0.1, 40), 2.0, 128, fc=V['ok_l'], ec=V['ok'], lw=1.8))
+    ax.text(0.1, 190, '128 GPUs, 2 h: admitted', ha='left', va='bottom', fontsize=11, color=V['ok'], fontweight='bold')
     if k >= 2:
-        ax.add_patch(Rectangle((0.1, 430), 4.2, 280, fc=V['bad_l'], ec=V['bad'], lw=1.8, ls='--'))
-        ax.text(1.5, 570, '128 GPUs, 4 h: waits,\nit would delay the gang', ha='center', va='center', fontsize=11, color=V['bad'], fontweight='bold')
+        ax.add_patch(Rectangle((0.1, 430), 4.0, 256, fc=V['bad_l'], ec=V['bad'], lw=1.8, ls='--'))
+        ax.text(1.5, 558, '256 GPUs, 4 h: waits,\nit would delay the gang', ha='center', va='center', fontsize=11, color=V['bad'], fontweight='bold')
     ax.set_xlim(0, 6)
     ax.set_ylim(0, 1150)
     ax.set_xticks([0, 1, 2, 3, 4, 5, 6])
@@ -366,13 +366,13 @@ def nccl():
     ax.plot(sz[keep], bw[keep], '-o', color=C['memory'], lw=2.4, ms=4.5)
     i = int(np.where(sz == 1073741824)[0][0])
     ax.plot([sz[i]], [bw[i]], 'o', ms=9, color=C['memory'], mec='white', zorder=5)
-    ax.text(sz[i] / 1.6, bw[i] + 18, '1 GB: 468 GB/s', ha='right', fontsize=12, color=C['memory'], fontweight='bold')
+    ax.text(sz[i] / 1.6, bw[i] + 18, '1 GiB: 468 GB/s', ha='right', fontsize=12, color=C['memory'], fontweight='bold')
     ndr = 50.0
     ax.axhline(ndr, color=C['compute'], lw=2.2, ls='--')
     ax.text(2 ** 31, ndr + 12, 'one NDR InfiniBand\nport: 50 GB/s (spec)', fontsize=11.5, ha='right', va='bottom', color=C['compute'], fontweight='bold')
     ax.set_xscale('log', base=2)
     ax.set_xticks([2 ** 20, 2 ** 25, 2 ** 30])
-    ax.set_xticklabels(['1 MB', '32 MB', '1 GB'])
+    ax.set_xticklabels(['1 MiB', '32 MiB', '1 GiB'])
     ax.minorticks_off()
     ax.set_ylim(0, 540)
     ax.set_xlabel('All-reduce message size')
@@ -425,7 +425,7 @@ def elastic(k):
     g1, g2, g3 = (128.0, 512.0, 256.0)
     unit = 0.25 / g1
     # (label, lane floor, segments, epochs, GPU-hours)
-    lanes = [('Start small', 1.98, [(0, T, g1)], '24 epochs', '3,072 GPU-h'), ('Wait for 512', 0.80, [(W, T, g2)], '64 epochs', '10,240 GPU-h'), ('Step up to 256', 0.03, [(0, W, g1), (4.17, T, g3)], '39.7 epochs', '5,632 GPU-h')]
+    lanes = [('Start small', 1.98, [(0, T, g1)], '24 epochs', '3,072 GPU-h'), ('Wait for 512', 0.80, [(W, T, g2)], '64 epochs', '10,240 GPU-h'), ('Step up to 256', 0.03, [(0, W, g1), (W, T, g3)], '39.7 epochs', '5,632 GPU-h')]
     for lab, y0, segs, ep, gh in lanes:
         mid = y0 + max(g for _, _, g in segs) * unit / 2
         ax.text(-0.5, mid, lab, ha='right', va='center', fontsize=12, fontweight='bold', color=V['ink'])

@@ -33,6 +33,7 @@ ALLOWED = {
     "instructors-volume-maps-current": "It checks the Instructor Hub pages that quote the chapters.",
     "instructors-course-planner-current": "It checks the Instructor Hub's course planner data, which quotes the chapters.",
     "slides-lecture-lists-current": "It checks the Slides portal pages against canonical chapter order.",
+    "slides-book-sections-current": "It checks the slides' copy of the book's section numbers.",
     "studysheets-contracts": "Study sheets are a top-level project under studysheets/.",
     "cross-surface-consistency": "It checks cross-project theme tokens and chapter slugs across books, studysheets, slides, and instructors.",
 }

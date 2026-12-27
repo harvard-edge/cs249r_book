@@ -29,6 +29,10 @@
 \usetikzlibrary{arrows.meta,positioning}
 \graphicspath{{images/}}
 \setcounter{mlsystotalsections}{4}
+\mlsysroadmapitem{Budget}{Where does one request's time go?}
+\mlsysroadmapitem{Queues}{How much idle capacity must a service keep?}
+\mlsysroadmapitem{Batching}{What does a batch buy, and who pays for it?}
+\mlsysroadmapitem{Cold Start}{How long before a new replica can help?}
 
 \title{Model Serving, Part 1}
 \author{Vijay Janapa Reddi}
@@ -111,7 +115,7 @@
     \textbf{Failure} & The run finishes late & \leavevmode\uncover<2->{A user waits past the deadline} \\
     \bottomrule
   \end{tabular}
-  \mlsyscredit{Model Serving, \S13.1. The 67.5\% bound is for ResNet-50 on one H100 (modeled) and is derived in Section 2 of this lecture.}
+  \mlsyscredit{\bookref{sec-model-serving-serving-paradigm-9634}. The 67.5\% bound is for ResNet-50 on one H100 (modeled) and is derived in Section 2 of this lecture.}
   \note{%
     \mlsysnotemeta{1.5 min}{Core}%
     A live service sits between those extremes because it is judged differently from the training jobs we studied earlier. The table compares the two, row by row.
@@ -126,7 +130,7 @@
   \centering
   \safeimg[width=0.92\textwidth,height=3.6cm,keepaspectratio]{static_dynamic.pdf}\\[0.3cm]
   {\small Overnight labeling can use large batches, a compiled engine, and INT8.\\ A live moderation service must answer each photo within 100 ms.}
-  \mlsyscredit{Model Serving, \S13.2.1: batch 1 at 3.5 ms (modeled); 89,500 images/s assumed for a compiled INT8 engine at large batch.}
+  \mlsyscredit{\bookref{sec-model-serving-static-vs-dynamic-inference-e864}: batch 1 at 3.5 ms (modeled); 89,500 images/s assumed for a compiled INT8 engine at large batch.}
   \note{%
     \mlsysnotemeta{1.5 min}{Optional}%
     Meeting a deadline for every request is expensive, so the first thing to ask is whether the answer must be computed live at all. Suppose a photo application labels a library of 10,000 pictures. It can do the work overnight and store the labels, and opening a photo then takes only a lookup. This is called static inference. A moderation service cannot work this way, because it must judge a photo that did not exist a moment ago. It needs dynamic inference, which runs the model when the request arrives.
@@ -162,7 +166,7 @@
   \mlsysnotemeta{0.5 min}{Core}%
   We start with one request on a server that has nothing else to do. No other user is waiting, so all of the time we see belongs to the request itself. Knowing where that time goes will tell us how much a faster model can help.
 }
-\mlsysdivider{Where does one request's time go?}{Model Serving, \S13.4}
+\mlsysdivider{Where does one request's time go?}{\bookref{sec-model-serving-request-lifecycle-d9c6}}
 \section{Budget}
 
 \begin{frame}{The model is 41 percent of one request's time}
@@ -180,7 +184,7 @@
     \mlsysnotemeta{2.5 min}{Core}%
     Here is that one request, from the moment the photo reaches the server. Time runs from left to right, and each row is a different piece of hardware.
 
-    The photo arrives as a compressed JPEG file, which the model cannot read. The host CPU must decode it, resize it, and normalize the pixel values. The resulting tensor is then copied to the GPU across the PCIe link. Only then can the model start. By that point 5 ms have passed, and the GPU has spent all of them waiting.
+    The photo arrives as a compressed JPEG file, which the model cannot read. The host CPU must decode it, resize it, and normalize the pixel values. The resulting tensor is then copied to the GPU across the PCIe link. Only then can the model start. The host stages and the copy take 5 ms in all, and the GPU spends all of them waiting.
 
     The forward pass itself takes 3.5 ms, and picking the top five labels takes almost nothing. The whole request takes 8.6 ms, so the model accounts for 41 percent of it. Preparing the image takes longer than classifying it.
 
@@ -204,9 +208,9 @@
   \mlsyscredit{Model Serving, table 3 (ResNet-50) and Lighthouse 13.1, table 4 (DLRM, 10 ms p99 budget). Photo: Theodore Christopher, CC0, Wikimedia Commons.}
   \note{%
     \mlsysnotemeta{1.5 min}{Optional}%
-    Image decoding is only one example of work outside the model that takes most of the time. A recommender shows the same pattern for a different reason. DLRM, the recommendation model from Lecture 6b, must look up more than 100 learned vectors for each request before its neural network can score anything. Those vectors live in tables of about 100 GB.
+    Image decoding is only one example of work outside the model that takes most of the time. A recommender shows the same pattern for a different reason. DLRM, the recommendation model from Lecture 6b, must look up more than 100 learned vectors for each request before its neural network can score anything. Each user or item ID selects a row, called an embedding, from a table. Those vectors live in tables of about 100 GB.
 
-    The lower bar shows the result. The lookups take 6 of the 9 ms, and the neural network, labeled MLP, takes only 1.5 ms. The lookups are slow because they wait on memory. A GPU with more arithmetic would shorten only the small orange piece, whereas a faster way to serve the tables would shorten the large blue one.
+    The lower bar shows the result. The lookups take 6 of the 9 ms, and the multilayer perceptron, labeled MLP, takes only 1.5 ms. The lookups are slow because they wait on memory. A GPU with more arithmetic would shorten only the small orange piece, whereas a faster way to serve the tables would shorten the large blue one.
 
     In both services, an engineer who assumed that the model was the slow part would work on the wrong stage. The safe habit is to time every stage first.
   }
@@ -215,12 +219,12 @@
 \begin{frame}{Pipelining raises GPU stage occupancy to 78 percent}
   \centering
   \mlsyssteps[width=0.95\textwidth,height=5.7cm,keepaspectratio]{pipeline_step}{3}
-  \mlsyscredit{Model Serving, \S13.4 (interactive Explore figure: Request Pipelining).}
+  \mlsyscredit{\bookref{sec-model-serving-request-lifecycle-d9c6} (interactive Explore figure: Request Pipelining).}
   \note{%
     \mlsysnotemeta{1.5 min}{Optional}%
     If the GPU waits while the host prepares each image, we can give the host a head start. The upper chart shows the server handling one request completely before it begins the next, so the GPU is idle through most of every cycle. In the lower chart, the host prepares request 2 while the GPU is still running request 1. This is the overlap we used in Lecture 11b, where one buffer was filled while another was being read.
 
-    Once this pipeline is full, a request finishes every 4.5 ms instead of every 8.6 ms. GPU stage occupancy rises from 41 percent to 78 percent. Both percentages are upper bounds on GPU duty cycle because the 3.5 ms stage includes time the host spends launching kernels. Occupancy cannot reach 100 percent with one host worker because preprocessing takes 4.5 ms per image. A second host worker would remove that limit.
+    Once this pipeline is full, a request finishes every 4.5 ms instead of every 8.6 ms. GPU stage occupancy rises from 41 percent to 78 percent. In each case we divide the 3.5 ms spent in the GPU stage by the time between completions. Both percentages are upper bounds on GPU duty cycle because the 3.5 ms stage includes time the host spends launching kernels. Occupancy cannot reach 100 percent with one host worker because preprocessing takes 4.5 ms per image. A second host worker would remove that limit.
 
     \notecue{Watch for}{Pipelining does not make any single request faster. Each photo still passes through every stage and takes 8.6 ms. The server finishes more of them per second.}
   }
@@ -236,7 +240,7 @@
     \mlsysnotemeta{2.5 min}{Core}%
     Teams that want a faster service usually begin by making the model faster. We can now work out what that buys. Take the 8.6 ms request and suppose the model runs 10 times faster, while decoding, copying, and the rest stay as they were. Work out the new total.
 
-    \notecue{Check}{The new total is about 5.5 ms, which is only 1.6 times faster. Dividing the whole 8.6 ms by 10 would be right only if the model were the whole request. In fact 5.1 ms lies outside the model, and it does not change. This is Amdahl's law from Lecture 1, applied to a single request.
+    \notecue{Check}{The new total is about 5.5 ms, which is only 1.6 times faster. Dividing the whole 8.6 ms by 10 would be right only if the model were the whole request. In fact 5.1 ms lies outside the model, and it does not change. To that time we add only a tenth of the model's original 3.5 ms. This is Amdahl's law from Lecture 1, applied to a single request.
 
     The lower bar shows that real services look like this too. Richins and colleagues measured a face-recognition service in a data center. The AI stages took 59 percent of the time. Another 36 percent went to brokers, the queues that pass data between stages. A perfect model could not have removed that part.}
 
@@ -251,7 +255,7 @@
   \mlsysnotemeta{0.5 min}{Core}%
   Section 1 followed one request through an empty server. Real users arrive together and get in each other's way, so a request may now wait before anyone touches it. This section asks how much of the hardware must stay idle to keep that wait short.
 }
-\mlsysdivider{How much idle capacity must a service keep?}{Model Serving, \S13.5}
+\mlsysdivider{How much idle capacity must a service keep?}{\bookref{sec-model-serving-queuing-theory-tail-latency-29a6}}
 \section{Queues}
 
 \begin{frame}{Requests in the server equal arrival rate times time inside}
@@ -277,17 +281,17 @@
         \node[align=center, text=OrangeLine] at (4.3,0.3) {\textbf{GPU}\\one batch\\of up to 32};
         \draw[-{Latex}, thick, midgray] (5.5,0.3) -- (6.0,0.3);
       \end{tikzpicture}}\\[0.4cm]
-      \uncover<4->{\small 32 can run at once; the rest wait.\\ The other 18 need buffers in host memory.}
+      \uncover<4->{\small 32 can run at once; the rest wait.\\ On average, at least 18 need host buffers.}
     \end{column}
   \end{columns}
-  \mlsyscredit{Little 1961; Model Serving, \S13.5.1 and Napkin Math 13.2.}
+  \mlsyscredit{Little 1961; \bookref{sec-model-serving-littles-law-9352} and Napkin Math 13.2.}
   \note{%
     \mlsysnotemeta{2.5 min}{Optional}%
     When many users are present, the first thing to know is how many requests are inside the server at once, because each one needs memory. A short formula, proved by John Little in 1961, gives the average.
 
     Imagine a shop where people enter at a steady rate and each stays for a while. The number inside is the rate of entry multiplied by the length of the stay. Little's law says the same of a server. In the example, 1,000 requests arrive each second and each spends 0.05 s inside, so 50 are inside on average.
 
-    The GPU in this example runs at most 32 requests in a batch. The other 18 are waiting, and they need space in host memory. An engineer who sized the buffers for one batch would run out.
+    The GPU in this example runs at most 32 requests in a batch. On average, at least 18 are waiting, and they need space in host memory. An engineer who sized the buffers for one batch would run out.
 
     The law is useful because it assumes so little. It holds for any pattern of arrivals, as long as the queue is not growing without end.
 
@@ -307,7 +311,7 @@
   \end{columns}
   \note{%
     \mlsysnotemeta{4 min}{Core}%
-    How long a request waits depends on how busy the server is, and this curve shows the relation. It comes from the simplest useful model of a queue, called M/M/1. Requests arrive at random, the time to serve each one varies at random, and there is one server.
+    The curve shows how total time, including the wait and service, depends on how busy the server is. It comes from the simplest useful model of a queue, called M/M/1. Requests arrive at random, the time to serve each one varies at random, and there is one server.
 
     On the left, a new request usually starts at once. Farther right, it more often finds others ahead of it. Random arrivals come in bunches, and the queue drains only in the idle gaps between them. As the gaps disappear, waits grow. At 50 percent busy the mean time is 7.1 ms, and at 80 percent it is 17.6 ms. Predict the value at 90 percent.
 
@@ -391,12 +395,12 @@
       \uncover<2->{\small 17.6 $\rightarrow$ 3.0 ms: the queue shrinks too.}
     \end{column}
   \end{columns}
-  \mlsyscredit{Model Serving, \S13.12, first fallacy (M/M/1 model).}
+  \mlsyscredit{\bookref{sec-model-serving-fallacies-pitfalls-336b}, first fallacy (M/M/1 model).}
   \note{%
     \mlsysnotemeta{2.5 min}{Optional}%
     In Section 1, a model that was 10 times faster helped only a little. That request had the server to itself. Here the server is 80 percent busy, and a request spends 17.6 ms inside. Most of that is waiting. Suppose the model becomes about twice as fast while the traffic stays the same. Choose how much the mean time improves.
 
-    \notecue{Check}{The answer is C, about 6 times. The faster model helps twice. Each request takes less time on the GPU, and the GPU is also free more often, because the same traffic now keeps it only 41 percent busy. Most of the queue disappears, and the mean falls to 3.0 ms.
+    \notecue{Check}{The answer is C, about 6 times. The faster model helps twice. Each request takes less time on the GPU, and the GPU is also free more often, because the same traffic now keeps it only 41 percent busy. At fixed traffic, utilization falls in proportion to service time. Most of the queue disappears, and the mean falls to 3.0 ms.
 
     Someone who chose A was applying Amdahl's law, which was the right tool in Section 1. It assumes that everything outside the model stays fixed. The queue does not stay fixed, because it depends on how fast the model is.}
 
@@ -419,12 +423,12 @@
       \end{mlsyscard}}
     \end{column}
   \end{columns}
-  \mlsyscredit{Model Serving, \S13.5.4 (independent servers assumed); Dean and Barroso, ``The Tail at Scale,'' CACM 2013, Table 1.}
+  \mlsyscredit{\bookref{sec-model-serving-tailtolerant-techniques-066e} (independent servers assumed); Dean and Barroso, ``The Tail at Scale,'' CACM 2013, Table 1.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
     We sized the fleet as if each request went to one server. Some requests go to many. A search query, for example, may ask 100 servers, each holding part of the index, and it cannot finish until the last one replies. We met this case in Lecture 12, where each server was on time 99 percent of the time. Recall how often all 100 were on time together, and then think of a way to help the requests that were not.
 
-    \notecue{Check}{Only 36.6 percent of the time, which leaves the 63 percent of slow requests we counted in Lecture 12. The whole request waits for whichever server happens to be slow, as in the Google service on the slide.
+    \notecue{Check}{Only 36.6 percent of the time, which leaves the 63 percent of slow requests we counted in Lecture 12. If replies are independent, we multiply the probabilities that each server replies on time, giving $0.99^{100}$. The whole request waits for whichever server happens to be slow, as in the Google service on the slide.
 
     One remedy is hedging. When a reply takes longer than 95 percent of replies normally do, the system sends the same request to a second server and keeps whichever answer comes first. Only about 5 percent of requests are sent twice.}
 
@@ -439,7 +443,7 @@
   \mlsysnotemeta{0.5 min}{Core}%
   Section 2 protected the deadline by buying more GPUs and leaving part of each one idle. The other way is to make each GPU serve more requests per second, and batching does that. This section asks what a batch gains and which requests pay for it.
 }
-\mlsysdivider{What does a batch buy, and who pays for it?}{Model Serving, \S13.6}
+\mlsysdivider{What does a batch buy, and who pays for it?}{\bookref{sec-model-serving-throughput-optimization-18d1}}
 \section{Batching}
 
 \begin{frame}[fragile]{A load generator's report shows every request running alone}
@@ -507,9 +511,9 @@ Request concurrency: 1
     \mlsysnotemeta{2 min}{Optional}%
     Batching shares the fixed cost, but some deadlines are too tight to wait for a batch. The alternative is to make the fixed cost itself smaller, and that is the job of the serving engine. Each bar runs the same ResNet-50 on one image, and each engine removes something from the one above it.
 
-    Ordinary PyTorch starts every operation from Python. TorchScript saves the model as a graph, so Python is no longer involved, and the time is cut in half. ONNX Runtime also merges neighboring operations, which leaves 56 kernels to launch instead of 174. TensorRT, NVIDIA's compiler for inference, launches the whole graph at once. That is 9.3 times faster than where we started, and none of the gain comes from lower precision, because the first bar already ran in FP16.
+    Ordinary PyTorch starts every operation from Python. TorchScript saves the model as a graph of operations and their dependencies, so the server can run the graph without dispatching each operation from Python. This cuts the time in half. ONNX Runtime also merges neighboring operations, which leaves 56 kernels to launch instead of 174. TensorRT, NVIDIA's compiler for inference, launches the whole graph at once. That is 9.3 times faster than where we started, and none of the gain comes from lower precision. The first three bars run in FP16, while this TensorRT bar runs in the more precise FP32.
 
-    The green bars then lower the precision, which adds only another 1.3 times. Lower precision speeds up arithmetic, and a single image has very little arithmetic to speed up. It pays off at large batches.
+    The green bars then lower the precision. Dividing the TensorRT FP32 time by the TensorRT INT8 time gives an additional speedup of only 1.2 times. Lower precision speeds up arithmetic, and a single image has very little arithmetic to speed up. It pays off at large batches.
   }
 \end{frame}
 
@@ -520,7 +524,7 @@ Request concurrency: 1
   \mlsyssteps[width=0.95\textwidth,height=5.05cm,keepaspectratio]{batch_curve_step}{2}\\[0.04cm]
   \only<1|handout:0>{\small\strut NVIDIA L4 GPU: 0.414 ms at batch 1, 0.770 ms at batch 8.}%
   \only<2-|handout:1>{\small\strut NVIDIA L4 GPU: 0.414 ms at batch 1, 0.770 ms at batch 8.\enspace\textbf{\textcolor{mlsysaccent}{1.9$\times$ latency, 4.3$\times$ throughput.}}}
-  \mlsyscredit{Left: Model Serving, \S13.6.4 (modeled). Right: MLPerf Inference v5.0, edge, 3$\times$ L4 (5.0-0047); rates per GPU derived from p90 and p99 latencies and Offline/3.}
+  \mlsyscredit{Left: \bookref{sec-model-serving-dynamic-batching-latencythroughput-tradeoffs-986d} (modeled). Right: MLPerf Inference v5.0, edge, 3$\times$ L4 (5.0-0047); rates per GPU derived from p90 and p99 latencies and Offline/3.}
   \note{%
     \mlsysnotemeta{2.5 min}{Optional}%
     The chapter's curve on the left predicts that throughput rises steeply with batch size. By batch 128, each doubling buys noticeably less than twice the throughput, because the work on the images themselves has become a large part of the pass. That curve is a model, so the right side checks the idea on real hardware, an NVIDIA L4. This GPU takes 0.414 ms for one image and 0.770 ms for eight. Predict how much more throughput batch 8 gives.
@@ -535,14 +539,14 @@ Request concurrency: 1
   \centering
   \mlsyssteps[width=0.98\textwidth,height=5.0cm,keepaspectratio]{window_step}{3}\\[0.05cm]
   {\small Mean wait = window / 2. A 20 ms window spends 10 ms of a 50 ms budget.}
-  \mlsyscredit{Model Serving, \S13.6.4, equations 7 and 8; window arrivals illustrative, counts Poisson.}
+  \mlsyscredit{\bookref{sec-model-serving-dynamic-batching-latencythroughput-tradeoffs-986d}, equations 7 and 8; window arrivals illustrative, counts Poisson.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
     So far we have counted only the time a batch spends running, as if the images were already there. In a live service they arrive one by one, and someone has to wait. A simple rule is to collect requests for a fixed window and then send whatever has arrived.
 
-    The upper picture shows three such windows of 10 ms. The first request in a window waits almost the whole time, and the last hardly waits at all. The average is half the window. A 20 ms window therefore uses 10 ms of a 50 ms budget before the model starts.
+    The upper picture shows three such windows of 10 ms. The first request in a window waits almost the whole time, and the last hardly waits at all. With uniform arrivals, the average wait is half the window. A 20 ms window therefore uses 10 ms of a 50 ms budget before the model starts.
 
-    The lower charts show what the wait buys, and that depends on traffic. At 50 requests per second, most windows are empty, so waiting gains almost nothing. At 1,000, a window usually collects about ten. For this reason servers use two limits, a time limit and a maximum batch size, and the batch is ready to go when either one is reached. It runs as soon as a worker is free.
+    The lower charts show what the wait buys. At 50 requests per second, most windows are empty, so waiting gains almost nothing. At 1,000 requests per second, a 10 ms window averages ten arrivals. For this reason servers use two limits, a time limit and a maximum batch size, and the batch is ready to go when either one is reached. It runs as soon as a worker is free.
 
     \notecue{Watch for}{Half the window is only the average. A p99 deadline must allow for the full window, because the first request waits that long.}
   }
@@ -643,7 +647,7 @@ Request concurrency: 1
     \node[text=OrangeLine] at (33.25,0.27) {run 4.5};
     \node[anchor=west, text=RedLine, font=\footnotesize\bfseries] at (35.8,0.27) {35.5 ms};
   \end{tikzpicture}}
-  \mlsyscredit{Model Serving, \S13.12, fallacy on larger serving batches; \S13.6.2, equation 5.}
+  \mlsyscredit{\bookref{sec-model-serving-fallacies-pitfalls-336b}, fallacy on larger serving batches; \booksec{sec-model-serving-batching-tax}, equation 6.}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
     One limit is still open, and that is how large the cap should be. A larger batch makes the GPU more efficient, so raising the cap can look like a free improvement. Here the service receives 500 requests per second and, to keep the arithmetic simple, each batch waits until it is full. Doubling the cap from 16 to 32 raises the possible throughput by 77 percent and lengthens each run by only half a millisecond. Decide whether to do it.
@@ -661,7 +665,7 @@ Request concurrency: 1
   \mlsysnotemeta{0.5 min}{Core}%
   In every example so far, the replicas were already running. Traffic can grow past what they can handle, and then new ones must start. This section asks how long a new replica takes to become useful, a delay known as cold start.
 }
-\mlsysdivider{How long before a new replica can help?}{Model Serving, \S13.9.1 to \S13.9.4, \S13.12}
+\mlsysdivider{How long before a new replica can help?}{\bookref{sec-model-serving-model-loading-initialization-cc5a} to \booksec{sec-model-serving-multimodel-serving-a9c1}, \booksec{sec-model-serving-fallacies-pitfalls-336b}}
 \section{Cold Start}
 
 \begin{frame}{A new replica needs seconds to minutes before it serves}
@@ -686,7 +690,7 @@ Request concurrency: 1
 
     The weights must be loaded, which is quicker from a local disk than from cloud storage. The process must also set up its connection to the GPU, called a CUDA context. The longest step is the last bar, where TensorRT compiles the model for this particular GPU. After that, the server runs a few practice inputs to finish its preparation. On a first deployment the total is about 35 s. If the compiled engine was saved beforehand and the container is already running, it is about 1.5 s.
 
-    ResNet-50 is a small model. The card shows measurements for much larger ones, where loading the weights alone took PyTorch 34 s and 84 s. With large models the weights themselves become the problem.
+    ResNet-50 is a small model. The card shows measurements for two much larger language models. Loading the checkpoints took PyTorch 34 s for OPT-30B and 84 s for Llama 2 70B. With large models the weights themselves become the problem.
 
     \notecue{Watch for}{Cold starts do not affect only the first request of the day. They happen during spikes, new releases, and recovery from failures, which is when capacity is already short.}
   }
@@ -756,12 +760,12 @@ Request concurrency: 1
   \end{columns}
   \vspace{0.2cm}
   {\centering\normalsize 10 GB $\div$ 32 GB/s (PCIe Gen4 $\times$16) = 312.5 ms, before any warmup.\par}
-  \mlsyscredit{Model Serving, \S13.9.4. Photo: Smial, FAL (Free Art License), Wikimedia Commons.}
+  \mlsyscredit{\bookref{sec-model-serving-multimodel-serving-a9c1}. Photo: Smial, FAL (Free Art License), Wikimedia Commons.}
   \note{%
     \mlsysnotemeta{1 min}{Optional}%
     Suppose the server is already running and only the model is missing. A team with many models might keep them in host memory and copy one to the GPU when a request asks for it. This would save buying a GPU for each model.
 
-    The picture shows why it fails for interactive use. Every byte has to cross the PCIe link, through a connector like the one in the photo. At the link's best possible speed, a 10 GB model takes 312.5 ms. The deadline is 50 ms, so the request is late more than six times over before the model has done any work.
+    The picture shows why it fails for interactive use. Every byte has to cross the PCIe link, through a connector like the one in the photo. At the link's best possible speed, a 10 GB model takes 312.5 ms. The deadline is 50 ms, so the transfer alone takes more than six times the allowed time before the model has done any work.
 
     A model that must answer quickly therefore has to stay in GPU memory. Swapping remains reasonable for models that are used rarely and whose users can wait.
   }
@@ -796,7 +800,7 @@ Request concurrency: 1
     \node[text=midgray, font=\footnotesize, anchor=north] at (4.9,-1.7) {time until it helps (not to scale)};
   \end{tikzpicture}\\[0.35cm]
   {\normalsize Report the rejection rate and the fallback quality beside latency.}
-  \mlsyscredit{Model Serving, \S13.5.4, \S13.9.1, and table 15 (illustrative startup times).}
+  \mlsyscredit{\bookref{sec-model-serving-tailtolerant-techniques-066e}, \booksec{sec-model-serving-model-loading-initialization-cc5a}, and table 15 (illustrative startup times).}
   \note{%
     \mlsysnotemeta{1 min}{Core}%
     The possible actions are easier to judge when we sort them by how soon each one helps.
@@ -827,7 +831,7 @@ Request concurrency: 1
     \mlsysnotemeta{3 min}{Core}%
     The second half of our question was what the promise costs. The fleet we sized used the H100, which is a fast and expensive GPU. The prices at the top add an ordinary CPU server and the T4, a smaller and older GPU. Work out the cost per million images when each one is fully busy. Then decide at what load a group of T4s is cheaper than one H100.
 
-    \notecue{Check}{Divide the hourly price by the images served in an hour. When full, the H100 is cheapest at \$0.16, although it costs the most to rent.
+    \notecue{Check}{Divide the hourly price by the number of millions of images served in an hour. When full, the H100 is cheapest at \$0.16, although it costs the most to rent.
 
     It is not always full, however, and it costs \$4 an hour either way. With T4s we can rent only as many as the traffic needs. Seven of them cost \$3.71 an hour and serve 2,800 images per second. Any more traffic needs an eighth, and then the T4s cost more than one H100. So T4s win up to 2,800 images per second, and the H100 wins above that.}
 
@@ -852,7 +856,7 @@ Request concurrency: 1
       {\normalsize \$8.00 or \$0.67 per million requests}}
     \end{column}
   \end{columns}
-  \mlsyscredit{Model Serving, Napkin Math 13.3, \S13.11.2 (a plan, to be load-tested). Cost: derived, \$4 per H100-hour at 5,000 requests/s.\only<1-2|handout:0>{ Photo: four H100 PCIe cards, Geekerwan, CC BY 3.0, Wikimedia Commons.}}
+  \mlsyscredit{Model Serving, Napkin Math 13.3, \booksec{sec-model-serving-capacity-planning-96a3} (a plan, to be load-tested). Cost: derived, \$4 per H100-hour at 5,000 requests/s.\only<1-2|handout:0>{ Photo: four H100 PCIe cards, Geekerwan, CC BY 3.0, Wikimedia Commons.}}
   \note{%
     \mlsysnotemeta{3 min}{Core}%
     We opened with one GPU, where running images alone cost 7.5 times as much as running them in eights. We can now ask the same question of the whole service, with 5,000 requests per second and a 50 ms limit. First, recall without looking back the three quantities that decide how many accelerators a service needs.
@@ -923,7 +927,7 @@ Request concurrency: 1
 \begin{frame}{Further reading}
   \small
   \begin{itemize}\setlength{\itemsep}{0.08cm}
-    \item \textbf{Explore:} \emph{Request Pipelining} (\S13.4) on mlsysbook.ai/vol1/.
+    \item \textbf{Explore:} \emph{Request Pipelining} (\booksec{sec-model-serving-request-lifecycle-d9c6}) on mlsysbook.ai/vol1/.
     \item Harchol-Balter, \emph{Performance Modeling and Design of Computer Systems: Queueing Theory in Action}, 2013.
     \item Crankshaw et al., ``Clipper: A Low-Latency Online Prediction Serving System,'' NSDI 2017.
     \item Dean and Barroso, ``The Tail at Scale,'' CACM 2013.
@@ -935,7 +939,7 @@ Request concurrency: 1
 
     Four sources go further. Harchol-Balter's book is a readable introduction to queues, and it derives the formulas we used. The Clipper paper describes a serving system that adjusts its batch size to meet a latency target. Dean and Barroso explain why requests that depend on many servers are so often slow, and how hedging helps. Richins and colleagues are the source of the face-recognition measurements, and their paper shows how much of a real AI service lies outside the model.
 
-    \notecue{In the book}{Model Serving, \S13.1, \S13.4 to \S13.7, \S13.9.1 to \S13.9.4, \S13.11.1 to \S13.11.2, \S13.12; Napkin Math 13.2 to 13.4 and Example 13.4 by hand.}
+    \notecue{In the book}{\bookref{sec-model-serving-serving-paradigm-9634}, \booksec{sec-model-serving-request-lifecycle-d9c6} to \booksec{sec-model-serving-inference-runtime-selection-5eef}, \booksec{sec-model-serving-model-loading-initialization-cc5a} to \booksec{sec-model-serving-multimodel-serving-a9c1}, \booksec{sec-model-serving-cost-per-inference-27fc} to \booksec{sec-model-serving-capacity-planning-96a3}, \booksec{sec-model-serving-fallacies-pitfalls-336b}; Napkin Math 13.2 to 13.4 and Example 13.4 by hand.}
   }
 \end{frame}
 

@@ -74,6 +74,7 @@ slides/
 │   └── kit/                    # Shared recurring volume diagrams (make_kit.py)
 ├── tools/
 │   ├── lectures.py             # Canonical chapter ordering & portal/book manifest generator
+│   ├── booksections.py         # Book section numbers by label, for \bookref and \booksec
 │   ├── deckcheck.py            # Static deck contract validator
 │   └── fitcheck.py             # Overflow and rendered pixel-bleed checker
 ├── vol1/                       # Volume I decks (26 decks across 16 chapters + overview)

@@ -766,7 +766,7 @@ for k in (1, 2):
     a1.tick_params(axis='x', labelsize=12.5)
     a1.spines['left'].set_visible(False)
     a1.set_title(
-        'Memory per GPU: fits in 80 GB' if k >= 2 else 'Memory per GPU',
+        'Memory per A100: fits in 80 GB' if k >= 2 else 'Memory per A100',
         loc='left', fontsize=14, fontweight='bold',
         color=C['data'] if k >= 2 else C['text'], pad=3,
     )
@@ -775,8 +775,8 @@ for k in (1, 2):
     a2.barh(1, compute_s, color=C['memory'], height=0.78, alpha=al)
     a2.barh(0, transfer_s, color=C['danger'], height=0.78, alpha=al)
     a2.text(compute_s / 2, 1, f'{compute_s} s', ha='center', va='center', fontsize=13.5, fontweight='bold', color='white', alpha=al)
-    a2.text(compute_s + 0.5, 1, 'Compute (1,024 GPUs)', va='center', fontsize=13.5, fontweight='bold', color=C['memory'], alpha=al)
-    a2.text(transfer_s / 2, 0, f'1.03 TB transfer (64 GPUs): {transfer_s} s', ha='center', va='center', fontsize=13.5, fontweight='bold', color='white', alpha=al)
+    a2.text(compute_s + 0.5, 1, 'Compute (1,024 H100s)', va='center', fontsize=13.5, fontweight='bold', color=C['memory'], alpha=al)
+    a2.text(transfer_s / 2, 0, f'1.03 TB transfer (64 A100s): {transfer_s} s', ha='center', va='center', fontsize=13.5, fontweight='bold', color='white', alpha=al)
     a2.set_xlim(0, 22)
     a2.set_ylim(-0.55, 1.55)
     a2.set_yticks([])

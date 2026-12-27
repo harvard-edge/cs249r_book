@@ -248,29 +248,29 @@ def fiction():
     best, worst = (rows['gpt-5-2025-08-07_medium'], rows['nvidia-nemotron-nano-9b-v2'])
     median = [100.0, 82.2, 77.8, 72.2, 66.7, 58.3, 61.1, 55.6, 55.6]
     x = np.arange(len(lengths))
-    labels = ['shortest'] + [n.upper() for n in lengths[1:]]
+    labels = ['shortest\n8 questions'] + [n.upper() for n in lengths[1:]]
     for k in (1, 2, 3):
         fig, ax = plt.subplots(figsize=(5.8, 2.2))
         if k == 1:
-            ax.plot([0], [median[0]], 'o', color=C['text'], ms=8)
-            ax.text(0.25, median[0] - 2, 'Shortest version: median 100%', fontsize=11, va='top', color=C['text'], fontweight='bold')
+            ax.plot(x[:2], median[:2], 'o', color=C['text'], ms=8)
+            ax.text(1.25, median[0], 'Shortest version: median 100%\n400 tokens: median 82%', fontsize=11, va='top', color=C['text'], fontweight='bold')
             ax.text(8, 50, f'{labels[-1]}: ???', fontsize=15, ha='center', color=C['danger'], fontweight='bold')
         if k >= 2:
-            ax.fill_between(x, [87.5, 66.7, 62.5, 52.8, 50.0, 50.0, 47.2, 44.4, 41.7], [100.0, 97.2, 94.4, 88.9, 91.7, 83.3, 75.0, 75.0, 69.4], color=C['neutral_l'], alpha=0.8, lw=0)
-            ax.plot(x, median, '-o', color=C['text'], lw=2.5, ms=5)
+            ax.fill_between(x[1:], [66.7, 62.5, 52.8, 50.0, 50.0, 47.2, 44.4, 41.7], [97.2, 94.4, 88.9, 91.7, 83.3, 75.0, 75.0, 69.4], color=C['neutral_l'], alpha=0.8, lw=0)
+            ax.plot(np.insert(x.astype(float), 1, np.nan), np.insert(median, 1, np.nan), '-o', color=C['text'], lw=2.5, ms=5)
             ax.text(8.15, median[-1], 'median\n56%', fontsize=11, va='center', color=C['text'], fontweight='bold')
             ax.text(2.2, 40, 'middle half of 53 models', fontsize=11, color=C['neutral'], alpha=1.0 if k == 2 else 0.0)
         if k == 3:
             for e, col, lab, key in [(best, C['data'], 'highest at 60K', 'fl_hi'), (worst, C['danger'], 'lowest at 60K', 'fl_lo')]:
                 y = [100 * e[c] for c in cols]
-                ax.plot(x, y, '-', color=col, lw=1.8)
+                ax.plot(x[1:], y[1:], '-', color=col, lw=1.8)
                 ax.text(8.15, y[-1], f"{lab}\n{ {'highest at 60K': '100', 'lowest at 60K': '22'}[lab]}%", fontsize=10.5, va='center', color=col, fontweight='bold')
             ax.text(0.0, 4, 'Only 3 of 53 stay at\nor above 90% at 60K', fontsize=11, color=C['danger'], fontweight='bold')
         ax.set_xticks(x)
         ax.set_xticklabels(labels)
         ax.set_xlim(-0.3, 9.6)
         ax.set_ylim(0, 106)
-        ax.set_xlabel('Story length placed in context (tokens)')
+        ax.set_xlabel('Story length in context (tokens), 36 questions from 400 to 60K')
         ax.set_ylabel('Accuracy (%)')
         sp.save(fig, out / f'fiction_step{k}.svg')
 

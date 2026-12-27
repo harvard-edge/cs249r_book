@@ -33,6 +33,11 @@
 \definecolor{figcompute}{HTML}{E67817}
 \definecolor{figmemory}{HTML}{006395}
 \setcounter{mlsystotalsections}{5}
+\mlsysroadmapitem{Deadlines}{What sets the first token, and each next one?}
+\mlsysroadmapitem{Sharing}{How many chats can share one decode step, and who waits?}
+\mlsysroadmapitem{Cache}{How many chats fit in memory, and how much does allocation waste?}
+\mlsysroadmapitem{Prefill and Decode}{Should prefill and decode share an accelerator?}
+\mlsysroadmapitem{Cost per Token}{What does one token cost in joules and dollars?}
 
 \title{Model Serving, Part 2}
 \author{Vijay Janapa Reddi}
@@ -64,7 +69,7 @@
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  In Part 1, a single pass through the model answered every request. A language model works differently. It writes its answer one token at a time, and each token takes another pass. In every pass the GPU reads the model's weights from its memory. It also keeps a growing key-value (KV) cache for each conversation until the answer is finished. Those two demands on memory explain most of what happens in this lecture.
+  In Part 1, a single pass through the model answered every request. A language model works differently. It writes its answer one token at a time, and each token takes another pass. In every pass the GPU reads the model's weights from its memory. It also keeps a growing key-value (KV) cache for each conversation until the answer is finished. It stores the attention keys and values of earlier tokens for reuse. Those two demands on memory explain most of what happens in this lecture.
 }
 \mlsystitle{Model Serving, Part~2}{In a stream of tokens, every token costs a weight read, and the KV cache sets how many conversations share it.}{cover_model_serving_blueprint.png}
 
@@ -77,9 +82,9 @@
   \mlsyscredit{MLPerf Inference v5.0, closed, datacenter, Dell PowerEdge XE9680, 8$\times$ H100-SXM-80GB (5.0-0020): Llama 2 70B Offline, Server, and interactive Server. Bounds: v5.0 inference rules.}
   \note{%
     \mlsysnotemeta{3 min}{Core}%
-    Part 1 ended with a question about one server with eight H100 GPUs running Llama 2 70B. Its scores come from MLPerf Inference, the benchmark suite from Lecture 12. The top bar has no deadline, so the server runs as fast as it can. In the second test, requests arrive at random and two deadlines apply. TTFT limits the wait for the first token, and TPOT limits the time for each token after it. With a TPOT of 200 ms, the server loses almost nothing. The third test cuts the TPOT to 40 ms, five times shorter, and tightens the TTFT as well. Before looking at its bar, predict how much throughput remains.
+    Part 1 ended with a question about one server with eight H100 GPUs running Llama 2 70B. Its scores come from MLPerf Inference, the benchmark suite from Lecture 12. The top bar has no deadline, so the server runs as fast as it can. In the second test, requests arrive at random and two deadlines apply. TTFT limits the wait for the first token, and TPOT limits the average time between successive tokens in a reply. With a TPOT of 200 ms, the server loses almost nothing. The third test cuts the TPOT to 40 ms, five times shorter, and tightens the TTFT as well. Before looking at its bar, predict how much throughput remains.
 
-    \notecue{Check}{The answer is C, about 40 percent. A GPU can produce one conversation's next token far faster than 40 ms, which might suggest A. A server earns its throughput by running many conversations together, however, and that is what the deadline limits. If throughput fell in step with the deadline, a fifth would remain, and D is lower still.}
+    \notecue{Check}{The answer is C, about 40 percent. In a published test on eight H100s, the median gap between tokens without batching was 28 ms, which might suggest A. A server earns its throughput by running many conversations together, and the deadline can limit how many join. If throughput fell in step with the deadline, a fifth would remain, and D is lower still.}
   }
 \end{frame}
 
@@ -99,7 +104,7 @@
       \uncover<3->{\begin{mlsyscard}{mlsysaccent}\small\textbf{From Lecture 6b:} decode reads every weight for every token. Llama 3 8B keeps \textbf{131 KB} of KV cache per token.\end{mlsyscard}}
     \end{column}
   \end{columns}
-  \mlsyscredit{Lecture 13 (Part 1): Model Serving, Example 13.3 (modeled, \$4 per GPU-hour). Lecture 6b; 131,072 B per token: Model Serving, \S13.10.7.}
+  \mlsyscredit{Lecture 13 (Part 1): Model Serving, Example 13.3 (modeled, \$4 per GPU-hour). Lecture 6b; 131,072 B per token: \bookref{sec-model-serving-memory-kv-cache-d1ea}.}
   \note{%
     \mlsysnotemeta{1.5 min}{Core}%
     The explanation will rest on things we already know, so we collect them first. Part 1 showed how to size a fleet of servers and what a batch costs the requests inside it. Try to answer both questions from memory.
@@ -122,7 +127,7 @@
   \threadstrip{0}{1}{0}{0}{1}
   \note{%
     \mlsysnotemeta{1 min}{Core}%
-    Together these facts give us today's question. One GPU has to serve many conversations at once and meet both deadlines for each of them, and we want to know what a token costs. The outcomes follow the order of the lecture. We begin with one conversation, let many share a step, and fit their caches into memory. Then we ask whether the two phases belong on the same GPU and what each token costs.
+    Together these facts give us today's question. One GPU has to serve many conversations at once and meet both deadlines for each of them, and we want to know what a token costs. The outcomes follow the order of the lecture. We begin with one conversation, let many share a step, and fit their caches into memory by paging, one block at a time. Then we ask whether the two phases, prefill for the prompt and decode for the answer, belong on the same GPU and what each token costs.
 
     Three models carry the numbers. GPT-2 XL is small enough that its arithmetic is easy to follow. Llama 3 8B is the chapter's case study, and Llama 2 70B is the model in the benchmark we just saw. The strip at the bottom places the lecture in the course. Serving is about being fast enough, and today the hardware sets the pace.
   }
@@ -135,7 +140,7 @@
   \mlsysnotemeta{0.5 min}{Core}%
   We start with the simplest case, one conversation on an otherwise idle server. With nobody else to wait for, we can see what sets the time to the first token and what sets the time to each one after it. We can also see how much room one conversation leaves for others.
 }
-\mlsysdivider{What sets the first token, and each next one?}{Model Serving, \S13.10.1, \S13.10.2, \S13.10.5}
+\mlsysdivider{What sets the first token, and each next one?}{\bookref{sec-model-serving-performance-metrics-ttft-tpot-b009}, \booksec{sec-model-serving-decode-floor-7d3a}, \booksec{sec-model-serving-speculative-decoding-b52e}}
 \section{Deadlines}
 
 \begin{frame}{A chat answer has two deadlines, the first token and each one after it}
@@ -164,14 +169,14 @@
       \textbf{\textcolor{figmemory}{3.35 TB/s}} HBM3 for decode}
     \end{column}
   \end{columns}
-  \mlsyscredit{Model Serving, \S13.10.2 and \S13.11.3 (modeled). Photo: Geekerwan, CC BY 3.0, Wikimedia Commons.}
+  \mlsyscredit{\bookref{sec-model-serving-decode-floor-7d3a} and \booksec{sec-model-serving-production-case-study-serving-llama38b-0499} (modeled). Photo: Geekerwan, CC BY 3.0, Wikimedia Commons.}
   \note{%
     \mlsysnotemeta{3 min}{Core}%
-    Prefill and decode run on the same GPU, but each is held back by a different part of it. In prefill, the prompt tokens are processed together, so one read of the weights serves hundreds of tokens. The arithmetic takes longer than the read, and a longer prompt takes more time. In decode, the GPU reads every weight to produce a single token. The arithmetic for one token is small, so the GPU mostly waits for memory. GPT-2 XL cannot produce a token in less than 0.9 ms, the time to read its weights, however many arithmetic units the chip has.
+    Prefill and decode run on the same GPU, but each is held back by a different part of it. In prefill, the prompt tokens are processed together, so one read of the weights serves hundreds of tokens. The arithmetic takes longer than the read, and a longer prompt takes more time. In decode, the GPU reads every weight to produce a single token. The arithmetic for one token is small, so the GPU mostly waits for memory. GPT-2 XL cannot produce a token in less than 0.9 ms, the time to read its 3 GB of weights at peak bandwidth, however many arithmetic units the chip has.
 
-    That floor assumes efficient software. The gray bar shows the same step launched from Python one operation at a time, which is why servers replay a captured graph (CUDA Graphs, Lecture 7).
+    That floor assumes efficient software. The gray bar shows the same step launched from Python one operation at a time, which is why servers replay a recorded sequence of operations with one launch (CUDA Graphs, Lecture 7).
 
-    The bottom bar shows what one conversation leaves unused. With 4-bit weights, Llama 3 8B needs 1.25 ms per token. A 20 ms target leaves the other 18.8 ms free for more conversations to share the same weight read.
+    The bottom bar shows what one conversation leaves unused. With 4-bit weights, Llama 3 8B reads about 4.2 GB for each token, which takes 1.25 ms. A 20 ms target leaves the other 18.8 ms free for more conversations to share the same weight read.
   }
 \end{frame}
 
@@ -193,10 +198,10 @@
       \wstep{3}{$1.192 / 2.8 = 0.43$ ms per token, against 0.896: \textbf{\textcolor{mlsysaccent}{2.1$\times$}}}
     \end{column}
   \end{columns}
-  \mlsyscredit{Model Serving, \S13.10.5 and equation 13 (acceptance assumed). Leviathan et al., ICML 2023.}
+  \mlsyscredit{\bookref{sec-model-serving-speculative-decoding-b52e} and equation 13 (acceptance assumed). Leviathan et al., ICML 2023.}
   \note{%
     \mlsysnotemeta{2.5 min}{Optional}%
-    Before we give that spare time to other conversations, there is a way to speed up a single one. Decode leaves most of the arithmetic units idle, and speculative decoding puts them to work. A small draft model guesses the next four tokens. The large target model then checks every guess in one pass, which takes about as long as producing one token because the weight read dominates. In the example, two guesses are kept and the third is rejected. The fourth was built on the third, so it goes too, and the target supplies its own token. One weight read has produced three tokens, distributed exactly as the large model's would be. If each guess is accepted with probability 0.7, how many tokens does a round produce on average?
+    Before we give that spare time to other conversations, there is a way to speed up a single one. Decode leaves most of the arithmetic units idle, and speculative decoding puts them to work. A small draft model guesses the next four tokens. The large target model then checks every guess in one pass, which takes about as long as producing one token because the weight read dominates. In the example, two guesses are kept and the third is rejected. The fourth was built on the third, so it goes too, and the target supplies its own token. One read of the target model's weights has produced three tokens. Across all possible outcomes, the acceptance and replacement rules preserve the target model's output distribution. If each guess is accepted with probability 0.7, how many tokens does a round produce on average?
 
     \notecue{Check}{The first token is certain, the second needs one acceptance, the third needs two, and so on. The sum is 2.8 tokens, or 0.43 ms each. Computing $0.7 \times 4 + 1 = 3.8$ wrongly counts tokens that follow a rejection.}
 
@@ -211,7 +216,7 @@
   \mlsysnotemeta{0.5 min}{Core}%
   One conversation uses only a small part of its time budget, so the GPU has room for others. This section asks how many conversations can share a decode step before the deadline is missed. It then asks who waits when answers end at different times, and when a new prompt arrives in the middle.
 }
-\mlsysdivider{How many chats can share one decode step, and who waits?}{Model Serving, \S13.10.2 and \S13.10.4}
+\mlsysdivider{How many chats can share one decode step, and who waits?}{\bookref{sec-model-serving-decode-floor-7d3a} and \booksec{sec-model-serving-continuous-batching-8bb6}}
 \section{Sharing}
 
 \begin{frame}{Decode batches share weights; KV caches stay separate}
@@ -220,10 +225,10 @@
   \mlsyssteps[width=0.95\textwidth,height=4.0cm,keepaspectratio]{decode_bytes_step}{2}\\[0.1cm]
   {\small GPT-2 XL, full 1,024-token contexts. From batch 1 to 32, each user's TPOT grows:}\\[0.15cm]
   {\normalsize\choice{A}{32$\times$}\qquad\answerat{2}{B}{about 4$\times$}\qquad\choice{C}{not at all: the weights are shared}}
-  \mlsyscredit{Model Serving, \S13.10.2 (modeled; 307.2 KB of cache per token, no grouped-query sharing).}
+  \mlsyscredit{\bookref{sec-model-serving-decode-floor-7d3a} (modeled; 307.2 KB of cache per token, no grouped-query sharing).}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    When several conversations decode together, the GPU reads the weights once for all of them. The KV caches cannot be shared this way. Each conversation has its own history, and the model must read that history at every step. For GPT-2 XL, the weights are 3 GB, and a conversation with a full context adds 0.31 GB. One conversation therefore reads 3.3 GB per step, which takes 1.0 ms. Now let 32 such conversations share the step. How much longer does each user wait for a token?
+    When several conversations decode together, the GPU reads the weights once for all of them. The KV caches cannot be shared this way. Each conversation has its own history, and the model must read that history at every step. For GPT-2 XL, the weights are 3 GB, and a conversation with a full context adds 0.31 GB at 307.2 KB per token. One conversation therefore reads 3.3 GB per step, which takes 1.0 ms at 3.35 TB/s. Now let 32 such conversations share the step. How much longer does each user wait for a token?
 
     \notecue{Check}{The answer is B, about four times. The step still reads the weights once, but it now reads 32 caches, and those make up 77 percent of the bytes. Answer A would be right if every conversation brought its own copy of the weights. Answer C remembers the shared weights and leaves out the caches. The batch is still a good trade, because the server produces eight times as many tokens per second.}
 
@@ -234,19 +239,19 @@
 \begin{frame}{A TPOT target caps the batch, and memory caps it again}
   \centering
   \mlsyssteps[width=0.95\textwidth,height=4.9cm,keepaspectratio]{frontier_step}{3}\\[0.0cm]
-  \uncover<3->{\footnotesize Measured (Splitwise, H100): a batch of 64 only doubles TPOT; then memory runs out.}
-  \mlsyscredit{Model Serving, \S13.10.2 (batch 1 and 32) and \S13.10.7 (85.9 GB, the H100's 80 GiB in decimal units). Gray points derived: (3.0 + 0.3146 B) GB / 3.35 TB/s. Patel et al., ``Splitwise,'' \S III-C, Fig.~6b.}
+  \uncover<3->{\footnotesize Measured (Splitwise, eight H100s): a batch of 64 only doubles TPOT; then memory runs out.}
+  \mlsyscredit{\bookref{sec-model-serving-decode-floor-7d3a} (batch 1 and 32) and \booksec{sec-model-serving-memory-kv-cache-d1ea} (85.9 GB, the H100's 80 GiB in decimal units). Gray points derived: (3.0 + 0.3146 B) GB / 3.35 TB/s. Patel et al., ``Splitwise,'' \S III-C, Fig.~5b, and \S III-D, Fig.~6b.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
     The batch of 32 made each user wait longer and made the server more productive. This curve follows that trade as the batch keeps growing. At the left, more conversations share the same weight read, so throughput rises and the TPOT hardly changes. Further right, the caches make up most of what each step reads. Each new conversation then lengthens the step almost as much as it adds tokens, so throughput levels off while the TPOT climbs.
 
-    Two limits decide how far along the curve a server can go. A 20 ms target stops it at 203 conversations. Memory stops it at 263, and would be the first limit under a looser target such as 40 ms. Splitwise measured the same pattern on a real H100. A tighter deadline therefore means a smaller batch and fewer tokens per second, which begins to explain our opening puzzle.
+    Two limits decide how far along the curve a server can go. A 20 ms target stops it at 203 conversations. Memory stops it at 263, and would be the first limit under a looser target such as 40 ms. Splitwise found that throughput also rose with batch size on a server with eight H100s. When a tighter deadline rules out the larger batches, throughput can fall. That gives us one possible explanation for the opening puzzle.
 
     \notecue{Watch for}{The curve is a best case set by memory bandwidth, with every context full. Real software is slower, and shorter contexts allow larger batches.}
   }
 \end{frame}
 
-\begin{frame}{A real server reports both deadlines as distributions}
+\begin{frame}{A real server reports latency distributions for both phases}
   \centering\small
   \renewcommand{\arraystretch}{1.0}
   \setlength{\tabcolsep}{8pt}
@@ -263,26 +268,26 @@
     \bottomrule
   \end{tabular}\par
   \vspace{0.15cm}
-  \raggedright{\small Llama 3.1 8B, vLLM, one H100, 64 conversations at once. ITL: inter-token latency.}\\[0.08cm]
-  \uncover<2->{\small Long prompts: the p99 gap is \textbf{\textcolor{errorstroke}{17.8$\times$}} the median. Something stalls every stream at once.}
+  \raggedright{\small Llama 3.1 8B, vLLM, one H100, up to 64 conversations at once. ITL: inter-token latency.}\\[0.08cm]
+  \uncover<2->{\small Long prompts: the p99 gap is \textbf{\textcolor{errorstroke}{17.8$\times$}} the median. What could cause such long gaps?}
   \mlsyscredit{vLLM 0.10.1.1 serving benchmark, Llama-3.1-8B-Instruct, one H100 80GB HBM3; output posted in github.com/vllm-project/vllm/issues/24684 (2025-09-11). Values quoted as one table; token counts derived.}
   \note{%
     \mlsysnotemeta{2.5 min}{Optional}%
-    The curve was a calculation, and this table is the report of a real server. It is vLLM, the open-source system from Lecture 6b, serving 64 conversations at once. A real server does not have one TTFT or one TPOT. It has a spread of values, so the report gives medians and 99th percentiles.
+    The curve was a calculation, and this table is the report of a real server. It is vLLM, the open-source system from Lecture 6b, serving up to 64 conversations at once. A real server does not have one TTFT or one TPOT. It has a spread of values, so the report gives medians and 99th percentiles.
 
-    With short prompts, on the left, both of the chapter's targets are met comfortably. With long prompts, look at the last two rows. Inter-token latency, or ITL, is the gap between one token and the next. Its median hardly changes, but its 99th percentile jumps to almost 200 ms. Most tokens arrive on time, and a few arrive very late. The mean TPOT roughly doubles, but it cannot show that the delay falls on a few tokens. We will find what causes these stalls at the end of this section.
+    With short prompts, on the left, both of the chapter's targets are met comfortably. With long prompts, look at the last two rows. Inter-token latency, or ITL, is the gap between one token and the next. Its median hardly changes, but its 99th percentile jumps to almost 200 ms. Most tokens arrive on time, and a few arrive very late. The mean TPOT roughly doubles, but it cannot show that the delay falls on a few tokens. Each request's TPOT averages its gaps, so a long pause counts only once among all the short gaps. We will consider one possible cause at the end of this section.
   }
 \end{frame}
 
 \begin{frame}{Fixed batches hold every slot until the longest request ends}
   \centering
   \mlsyssteps[width=0.95\textwidth,height=6.0cm,keepaspectratio]{cb_step}{3}
-  \mlsyscredit{Illustrative schedule, after Model Serving, \S13.10.4 (the 10-of-100 example; Yu et al., OSDI 2022).}
+  \mlsyscredit{Illustrative schedule, after \bookref{sec-model-serving-continuous-batching-8bb6} (the 10-of-100 example; Yu et al., OSDI 2022).}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
     A deadline tells us how large the batch may be. Keeping it full is a separate problem, because answers differ in length and the server learns a length only when the model emits its end-of-sequence token.
 
-    In this example the server has four slots, and each request produces one token per step. The number beside each letter is the length of its answer. Part 1's way of batching chooses four requests and keeps them together until all have finished. Request A is done after 10 steps, but B needs 100, so A's slot does nothing for 90 steps. The hatched areas show this idle time, which is nearly half of the first batch. Requests E to H could have used it. Instead they start at step 100, and the last of them finishes at step 150.
+    In this example the server has four slots, and each request produces one token per step. A slot-step is one slot for one step, busy or idle. The number beside each letter is the length of its answer. Part 1's way of batching chooses four requests and keeps them together until all have finished. Request A is done after 10 steps, but B needs 100, so A's slot does nothing for 90 steps. The hatched areas show this idle time, which is nearly half of the first batch. Requests E to H could have used it. Instead they start at step 100, and the last of them finishes at step 150.
 
     \notecue{Watch for}{Idle slots do more than waste the GPU. Every waiting request pays for them in its TTFT.}
   }
@@ -297,7 +302,7 @@
   \only<4-|handout:1>{\safeimg[width=0.95\textwidth,height=4.9cm,keepaspectratio]{cb_step7.pdf}}\\[0.1cm]
   \only<1-3|handout:0>{\normalsize In pairs: when does each of E to H start and end? What share of slot-steps is used?}%
   \only<4-|handout:1>{\small \textbf{\textcolor{mlsysaccent}{Measured, Orca:}} 36.9$\times$ the throughput of FasterTransformer at the same latency, GPT-3 175B.}
-  \mlsyscredit{Illustrative schedule (derived on the slide). Yu et al., ``Orca,'' OSDI 2022, abstract. Model Serving, \S13.10.4.}
+  \mlsyscredit{Illustrative schedule (derived on the slide). Yu et al., ``Orca,'' OSDI 2022, abstract. \bookref{sec-model-serving-continuous-batching-8bb6}.}
   \note{%
     \mlsysnotemeta{3 min}{Core}%
     Those slots stayed empty because the batch could change only when all its members were done. Continuous batching removes that rule. The scheduler looks at the batch after every decode step, and when one request finishes, the next in the queue takes its slot. A system called Orca introduced the idea in 2022. On GPT-3 175B it reached 36.9 times the throughput of FasterTransformer, an NVIDIA engine with fixed batches, at the same latency. Take the same eight requests and work out when each of E to H starts and ends, and what share of the slot-steps is used.
@@ -345,7 +350,7 @@
   \begin{columns}[c]
     \begin{column}{0.31\textwidth}
       \begin{mlsyscard}{errorstroke}\small
-        TPOT is met most of the time, but now and then all streams pause at once.
+        Suppose TPOT is met most of the time, but now and then all streams pause at once.
       \end{mlsyscard}
       \vspace{0.12cm}
       {\footnotesize Measured (vLLM, H100, long prompts): ITL median 11.13 ms, p99 \textbf{198.59} ms.}
@@ -353,17 +358,17 @@
     \begin{column}{0.67\textwidth}
       \centering
       \mlsyssteps[width=\textwidth,height=4.0cm,keepaspectratio]{stall_step}{3}\\[0.06cm]
-      \uncover<3->{\footnotesize The new chat's first token moves from 44 to 52 ms. Measured (Sarathi-Serve): 2.6 to 3.7$\times$ the capacity of vLLM.}
+      \uncover<3->{\footnotesize The new chat's first token moves from 44 to 52 ms (estimated). Sarathi-Serve measured up to 2.6$\times$ (Mistral 7B) and 3.7$\times$ (Yi 34B) vLLM's capacity.}
     \end{column}
   \end{columns}
-  \mlsyscredit{Derived from Model Serving, \S13.11.3 and \S13.10.4 (interactive Explore figure 8; Llama 3 8B, 4 GB INT4, 20 ms TPOT). Agrawal et al., ``Sarathi-Serve,'' OSDI 2024.}
+  \mlsyscredit{Derived from \bookref{sec-model-serving-production-case-study-serving-llama38b-0499} and \booksec{sec-model-serving-continuous-batching-8bb6} (interactive Explore figure 8; Llama 3 8B, 4 GB INT4, 20 ms TPOT). Agrawal et al., ``Sarathi-Serve,'' OSDI 2024.}
   \note{%
     \mlsysnotemeta{3.5 min}{Core}%
-    Continuous batching keeps the slots full, but it brings a new symptom. Most tokens arrive on time, and then every conversation pauses at the same moment. The measurement on the left shows it in the gaps between tokens, called inter-token latency or ITL. Consider Llama 3 8B serving 32 conversations. A normal step takes 2.8 ms, far inside a 20 ms target. What could make all 32 wait at once?
+    Continuous batching keeps the slots full. Suppose most tokens arrive on time, and then every conversation pauses at the same moment. The measurement on the left summarizes the gaps between tokens, called inter-token latency or ITL. Consider Llama 3 8B serving 32 conversations. A normal step takes 2.8 ms, far inside a 20 ms target. It reads the weights and 32 caches of 1,256 tokens. What could make all 32 wait at once?
 
-    \notecue{Check}{A new conversation has arrived, and its prompt must be processed before it can join. Run in one step, a 1,000-token prompt makes that step 44 ms long, and everyone else waits for it. Random delays would not strike all the streams together. Sarathi-Serve, a 2024 system, splits the prompt into chunks and adds one chunk to each decode step. With four chunks, every step takes 13.1 ms and the running conversations stay within their target. The newcomer pays a little, because its own first token comes 8 ms later.}
+    \notecue{Check}{A new conversation has arrived, and its prompt must be processed before it can join. Run in one step, a 1,000-token prompt makes that step 44 ms long, and everyone else waits for it. One shared step can delay all 32 streams. Sarathi-Serve, a 2024 system, splits the prompt into chunks and adds one chunk to each decode step. With four chunks, the estimated time per step falls to 13.1 ms, leaving room under the 20 ms target. The newcomer pays a little, because its own first token comes 8 ms later.}
 
-    \notecue{Watch for}{The step times in the chart are calculated floors. Only the ITL and the Sarathi-Serve gain are measured.}
+    \notecue{Watch for}{The step times in the chart are calculated floors. Each chunk adds a quarter of the 41.3 ms prefill. Only the ITL and the Sarathi-Serve gain are measured.}
   }
 \end{frame}
 
@@ -374,7 +379,7 @@
   \mlsysnotemeta{0.5 min}{Core}%
   Section 2 asked how fast a batch can run. However, every conversation that joins the batch also brings a cache, and that cache must stay in GPU memory until the answer ends. This section works out how many conversations fit. It then shows that a simple way of handing out memory can waste most of the space.
 }
-\mlsysdivider{How many chats fit in memory, and how much does allocation waste?}{Model Serving, \S13.10.6 and \S13.10.7}
+\mlsysdivider{How many chats fit in memory, and how much does allocation waste?}{\bookref{sec-model-serving-pagedattention-b8d4} and \booksec{sec-model-serving-memory-kv-cache-d1ea}}
 \section{Cache}
 
 \begin{frame}{Estimate: how many 8K-token chats fit on one H100?}
@@ -400,7 +405,7 @@
       \only<5-|handout:1>{\safeimg[width=\textwidth,height=4.6cm,keepaspectratio]{kv_budget_step3.pdf}}
     \end{column}
   \end{columns}
-  \mlsyscredit{Model Serving, \S13.10.7 (interactive Explore figure 10; Llama 3 8B derived, 70B class redrawn at 327,680 B/token). 80 GiB = 85.9 GB decimal.}
+  \mlsyscredit{\bookref{sec-model-serving-memory-kv-cache-d1ea} (interactive Explore figure 10; Llama 3 8B derived, 70B class redrawn at 327,680 B/token). 80 GiB = 85.9 GB decimal.}
   \note{%
     \mlsysnotemeta{3.5 min}{Core}%
     To see how many conversations fit, start with what is already in memory. One H100 holds 85.9 GB, and the 16-bit weights of Llama 3 8B take 16.1 GB of it. The rest can hold caches, at 131 KB for each token of context. Suppose every conversation is 8,192 tokens long, and set aside for now the working space a server also needs. How many conversations fit?
@@ -449,7 +454,7 @@
     \ind{4}req\_blocks.extend(new\_blocks)
   \end{logblock}
   \vspace{0.08cm}
-  {\footnotesize\textbf{The startup log:} Llama 3 8B, 16-bit, one H100, default settings}\par\vspace{0.05cm}
+  {\footnotesize\textbf{The startup log:} Llama 3 8B, 16-bit, one H100}\par\vspace{0.05cm}
   \begin{logblock}[8]\fontsize{8}{9.2}\selectfont
     {}[gpu\_model\_runner.py:1624] Model loading took 14.9596 GiB and 0.153384 seconds\\
     {}[gpu\_worker.py:227] Available KV cache memory: 51.39 GiB\\
@@ -457,13 +462,13 @@
     {}[kv\_cache\_utils.py:719] Maximum concurrency for 8,192 tokens per request: \textbf{\textcolor{errorstroke}{51.39x}}
   \end{logblock}
   \vspace{0.08cm}
-  \uncover<2->{\footnotesize Estimate 65 $\rightarrow$ 51.39: vLLM uses 0.9 of 80 GiB and keeps 5.65 GiB for activations (derived).}
+  \uncover<2->{\footnotesize Estimate 65 $\rightarrow$ 51.39: assuming a budget of 90\% of 80 GiB, about 5.65 GiB goes to overhead.}
   \mlsyscredit{Code: vLLM v0.9.1 (b6553be), vllm/v1/core/single\_type\_kv\_cache\_manager.py, lines 121--127 (Apache 2.0). Log: github.com/vllm-project/vllm/issues/21266 (level and timestamps elided).}
   \note{%
     \mlsysnotemeta{2.5 min}{Optional}%
     We can now check our estimate of 65 against a real server. The code at the top is vLLM's own, and it is paging in a few lines. It works out how many blocks a request needs for its tokens, subtracts the blocks the request already holds, and fetches only the difference.
 
-    The log below it was printed when vLLM started Llama 3 8B on one H100, and its last line reports room for 51.39 conversations. The log counts in GiB, so its 14.96 GiB of weights is our 16.1 GB. Its bytes per token also match ours, so the difference must lie in the memory available. By default vLLM uses only 90 percent of the GPU's memory, and it keeps another 5.65 GiB for activations, the temporary results of each pass. Our estimate counted all of that as free. An estimate like ours gives an upper limit, and the log shows what the server holds back.
+    The log below it was printed when vLLM started Llama 3 8B on one H100, and its last line reports room for 51.39 conversations. The log counts in GiB, so its 14.96 GiB of weights is our 16.1 GB. Its bytes per token also match ours, so the difference must lie in the memory available. If vLLM budgets 90 percent of the full 80 GiB, subtracting the weights and the KV cache leaves about 5.65 GiB for activations and other overhead. Our estimate counted all of that as free. An estimate like ours gives an upper limit, and the log shows what the server holds back.
   }
 \end{frame}
 
@@ -482,7 +487,7 @@
       {\footnotesize Paging was first built on the Atlas computer at Manchester in 1962 (photo: January 1963).}
     \end{column}
   \end{columns}
-  \mlsyscredit{Model Serving, \S13.10.6 and \S13.10.7; Kwon et al., SOSP 2023. Photo: Iain MacCallum, CC BY 3.0, Commons.}
+  \mlsyscredit{\bookref{sec-model-serving-pagedattention-b8d4} and \booksec{sec-model-serving-memory-kv-cache-d1ea}; Kwon et al., SOSP 2023. Photo: Iain MacCallum, CC BY 3.0, Commons.}
   \note{%
     \mlsysnotemeta{2 min}{Optional}%
     These statements test what paging does and what it leaves alone. For each one, ask whether it is about where the cache is stored or about how large it is. For the second, consider what happens if two block tables point to the same block. The photograph shows Atlas, the Manchester computer on which paging was first built.
@@ -497,10 +502,10 @@
   \raggedright
   \uncover<2->{\small Measured (vLLM): sharing saves 37.6 to 55.2\% of KV memory in beam search.}\\[0.15cm]
   \uncover<2->{\small \textbf{Session affinity:} the router sends a chat's next turn to the replica that holds its cache.}
-  \mlsyscredit{Model Serving, \S13.10.7 and \S13.10.8. Kwon et al., SOSP 2023, Fig.~15.}
+  \mlsyscredit{\bookref{sec-model-serving-memory-kv-cache-d1ea} and \booksec{sec-model-serving-session-affinity-constraints-8b1f}. Kwon et al., SOSP 2023, Fig.~15.}
   \note{%
     \mlsysnotemeta{2.5 min}{Optional}%
-    Because a block table can point to any block, two tables can point to the same one. This is useful because many services begin every conversation with the same instructions, called a system prompt. Here the prompt is 2,000 tokens long and its cache takes 262 MB. Without sharing, 100 conversations store 100 identical copies. With sharing, the server stores one copy and saves about 26 GB. It saves time too, because the prompt is processed once. A conversation gets its own copy of a block only when it needs to change it.
+    Because a block table can point to any block, two tables can point to the same one. This is useful because many services begin every conversation with the same instructions, called a system prompt. Here the prompt is 2,000 tokens long and its cache takes 262 MB at 131 KB per token for Llama 3 8B. Without sharing, 100 conversations store 100 identical copies. With sharing, the server stores one copy and saves about 26 GB. It saves time too, because the prompt is processed once. A conversation gets its own copy of a block only when it needs to change it.
 
     The measured savings come from beam search, which develops several candidate answers to one prompt and so has much to share. The same idea applies between the turns of a chat. The earlier turns are already in the memory of one server, so the router tries to send the next turn there. Any other server would have to process the whole history again.
   }
@@ -514,7 +519,7 @@
   The memory is now well used, but prefill and decode still share one GPU and still get in each other's way. Chunking the prompts eased that conflict without removing it. Two research systems from 2024, DistServe and Splitwise, ask whether the phases should run on separate GPUs. This section goes beyond the chapter and follows their papers.
 }
 \mlsysdivider{Should prefill and decode share an accelerator?}{Zhong et al., OSDI 2024 (DistServe); Patel et al., ISCA 2024 (Splitwise)}
-\section{Splitting}
+\section{Prefill and Decode}
 
 \begin{frame}{A GPU running both phases serves fewer requests than either alone}
   \begin{columns}[c]
@@ -597,15 +602,15 @@
   \mlsysnotemeta{0.5 min}{Core}%
   Nearly every method so far had the same aim, to let more conversations share each decode step without missing a deadline. We have judged those methods by speed and by memory. This section asks what the sharing is worth in energy and in money.
 }
-\mlsysdivider{What does one token cost in joules and dollars?}{Model Serving, \S13.10.8 (Napkin Math 13.5), \S13.11.3}
-\section{Per Token}
+\mlsysdivider{What does one token cost in joules and dollars?}{\bookref{sec-model-serving-session-affinity-constraints-8b1f} (Napkin Math 13.5), \booksec{sec-model-serving-production-case-study-serving-llama38b-0499}}
+\section{Cost per Token}
 
 \begin{frame}{Joules per token fall as the batch fills}
   \centering
   \safeimg[width=0.96\textwidth,height=3.7cm,keepaspectratio]{joules_token.pdf}\\[0.25cm]
   {\small Measured: decode power barely rises with the batch, so the token rate sets the joules.}\\[0.15cm]
   \uncover<2->{\small Google, May 2024 to May 2025: \textbf{\textcolor{mlsysaccent}{33$\times$}} less energy per median prompt, 1.4$\times$ of it from utilization.}
-  \mlsyscredit{Derived: 485 and 517 W GPU plus 300 W host (Model Serving, Napkin Math 13.5) over the token rates of \S13.10.2. Patel et al., ``Splitwise,'' Fig.~8. Elsworth et al., arXiv 2508.15734, 2025.}
+  \mlsyscredit{Derived: 485 and 517 W GPU plus 300 W host (Model Serving, Napkin Math 13.5) over the token rates of \booksec{sec-model-serving-decode-floor-7d3a}. Patel et al., ``Splitwise,'' Fig.~8. Elsworth et al., arXiv 2508.15734, 2025.}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
     The energy spent on one token is the server's power divided by the tokens it produces each second. The chapter reports that an H100 draws 485 W when it decodes one request and only 517 W when it decodes sixteen. Since the power hardly changes, a server that produces more tokens per second spends less energy on each.
@@ -639,7 +644,7 @@
       \only<3-|handout:1>{\safeimg[width=\textwidth,height=5.1cm,keepaspectratio]{api_price_step2.pdf}}
     \end{column}
   \end{columns}
-  \mlsyscredit{Model Serving, \S13.11.3 and Checkpoint 13.6. Prices: figure 11, redrawn from its MLSysIM series (vendor list prices per million input tokens, historical).}
+  \mlsyscredit{\bookref{sec-model-serving-production-case-study-serving-llama38b-0499} and Checkpoint 13.6. Prices: figure 11, redrawn from its MLSysIM series (vendor list prices per million input tokens, historical).}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
     Sharing also sets the price in dollars, because the rent on a GPU is the same whether it is busy or idle. The chapter's case study rents one H100 for \$4 an hour to serve Llama 3 8B. The chapter assumes that prefill limits it to 10 requests per second. Each request has a prompt of 1,000 tokens and an answer of 256, and we count both. What does a million tokens cost?
@@ -659,15 +664,15 @@
     \begin{column}{0.41\textwidth}
       \centering\safeimg[width=\textwidth,height=2.6cm,keepaspectratio]{hook_thumb.pdf}\\[0.02cm]
       {\footnotesize\textcolor{midgray}{tokens/s at each TPOT bound}}\\[0.15cm]
-      \uncover<2->{\footnotesize Streams in decode $\le$ tokens/s $\times$ TPOT\\[0.05cm]
+      \uncover<2->{\footnotesize If the mean gap meets the target,\newline mean streams $\le$ tokens/s $\times$ target\\[0.05cm]
       $\text{30{,}904} \times 0.2$: at most $\mathbf{\text{6{,}181}}$\\ $\text{12{,}979} \times 0.04$: at most $\mathbf{519}$\\[0.03cm]
       {\footnotesize\textcolor{midgray}{(derived bounds)}}}
     \end{column}
     \begin{column}{0.57\textwidth}\small
       \only<1|handout:0>{\normalsize Name the three limits on how many sequences share a decode step, and one lever for each.}%
-      \only<2-|handout:1>{\small Memory holds about \textbf{1,330} streams (derived).\\[0.1cm]
-      At 200 ms, memory sets the limit.\\
-      \textbf{\textcolor{mlsysaccent}{At 40 ms, the deadline sets the limit.}}\\[0.2cm]}
+      \only<2-|handout:1>{\small Memory has room for about \textbf{1,330} streams (derived). The tighter limit:\\[0.1cm]
+      At 200 ms, memory.\\
+      \textbf{\textcolor{mlsysaccent}{At 40 ms, the TPOT target.}}\\[0.2cm]}
       \uncover<3->{\small
       \begin{tabular}{@{}P{1.5cm}P{5.6cm}@{}}\toprule
         \textbf{Limit} & \textbf{Levers} \\\midrule
@@ -680,9 +685,9 @@
   \mlsyscredit{MLPerf Inference v5.0, 5.0-0020 (Llama 2 70B, 8$\times$ H100). Little 1961, as in Part 1.}
   \note{%
     \mlsysnotemeta{4 min}{Core}%
-    We can now explain the opening result. Little's law, from Part 1, says that the number of requests in a system is the arrival rate times the time each one stays. Applied to tokens, it says that the conversations decoding at once number at most the throughput times the TPOT. That gives 6,181 at 200 ms and 519 at 40 ms. Memory sets a separate limit, because the eight GPUs have room for about 1,330 caches. At 200 ms, memory fills long before the deadline matters, so the deadline costs almost nothing. At 40 ms, the deadline comes first. The batch must shrink, and throughput falls with it. Before reading the table, name three limits on sharing a decode step and one remedy for each.
+    We can now test one explanation for the opening result. Little's law, from Part 1, says that the number of requests in a system is the arrival rate times the time each one stays. If the average gap between tokens meets the target, the average number in decode is at most throughput times that target. That gives estimates of 6,181 at 200 ms and 519 at 40 ms. We estimate room for about 1,330 caches across the eight GPUs. In this estimate, memory is the tighter limit at 200 ms, and the TPOT target is the tighter one at 40 ms. A smaller batch could explain the drop in throughput. Before reading the table, name three limits on sharing a decode step and one remedy for each.
 
-    \notecue{Check}{The limits are the TPOT target, cache memory, and long prompts that interrupt decode. Paging would not help at 40 ms, because memory is not what runs out. The step itself must get shorter.}
+    \notecue{Check}{The limits are the TPOT target, cache memory, and long prompts that interrupt decode. If TPOT limits the batch at 40 ms, fitting more caches alone will not help. The server must spend less time per output token. It can shorten the step or produce more tokens in each step.}
 
     \notecue{Watch for}{The 1,330 assumes 16-bit weights, a 16-bit cache, and conversations of 1,256 tokens. With both the weights and the cache in 8 bits it would be about 3,000, still below 6,181.}
   }
@@ -704,7 +709,7 @@
 \take{Cache}{Paging cuts wasted cache memory, so one GPU can hold more conversations.}{\takepic{\foreach \y in {0.72,0.4,0.08} \draw[BlueLine,fill=BlueL,line width=1pt] (0.02,\y) rectangle ++(0.75,0.2);
 \foreach \y/\f/\d in {0.84/white/midgray,0.67/BlueL/BlueLine,0.5/GreenL/GreenLine,0.33/BlueL/BlueLine,0.16/GreenL/GreenLine,-0.01/BlueL/BlueLine} \draw[\d,fill=\f,line width=0.9pt] (1.75,\y) rectangle ++(0.82,0.14);
 \foreach \a/\b in {0.82/0.06,0.5/0.74,0.18/0.4} \draw[-{Stealth[length=1.5mm]},midgray,line width=1pt] (0.82,\a) -- (1.7,\b);}}
-\take{Per Token}{The fuller each decode step runs, the less energy and money each token costs.}{\takepic{\fill[RedLine] (0,0.56) rectangle (1.8,0.94); \fill[GreenLine] (0,0.06) rectangle (0.23,0.44);
+\take{Cost per Token}{The fuller each decode step runs, the less energy and money each token costs.}{\takepic{\fill[RedLine] (0,0.56) rectangle (1.8,0.94); \fill[GreenLine] (0,0.06) rectangle (0.23,0.44);
 \draw[midgray,line width=0.8pt] (0,0) -- (0,1.0);
 \node[font=\tiny\bfseries,text=RedLine,inner sep=0pt,anchor=west] at (1.88,0.75) {0.78 J};
 \node[font=\tiny\bfseries,text=GreenLine,inner sep=0pt,anchor=west] at (0.31,0.25) {0.10 J};}}
@@ -744,7 +749,7 @@
 \begin{frame}{Further reading}
   \small
   \begin{itemize}\setlength{\itemsep}{0.02cm}
-    \item \textbf{Explore:} figures 8 to 10 on chunked prefill, paging, and KV cache growth (\S13.10) on mlsysbook.ai/vol1/.
+    \item \textbf{Explore:} figures 8 to 10 on chunked prefill, paging, and KV cache growth (\booksec{sec-model-serving-llm-serving-b8bf}) on mlsysbook.ai/vol1/.
     \item Yu et al., ``Orca,'' OSDI 2022: iteration-level scheduling.
     \item Kwon et al., ``PagedAttention'' (vLLM), SOSP 2023: the block table.
     \item Agrawal et al., ``Sarathi-Serve,'' OSDI 2024: chunked prefill.
@@ -757,7 +762,7 @@
 
     Each paper stands behind one part of the lecture. Orca and PagedAttention are the best place to start, because the three later papers assume continuous batching and a KV cache that must be managed.
 
-    \notecue{In the book}{Model Serving, \S13.10 and \S13.11.3; Checkpoints 13.5 and 13.6; Napkin Math 13.5 and equation 13 by hand.}
+    \notecue{In the book}{\bookref{sec-model-serving-llm-serving-b8bf} and \booksec{sec-model-serving-production-case-study-serving-llama38b-0499}; Checkpoints 13.5 and 13.6; Napkin Math 13.5 and equation 13 by hand.}
   }
 \end{frame}
 

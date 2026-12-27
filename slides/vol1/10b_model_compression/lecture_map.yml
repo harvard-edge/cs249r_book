@@ -114,8 +114,8 @@ concept_questions:
     read: "§10.4.3 (weights vs. activations)"
   - id: 9
     q: "How do we choose the clipping range?"
-    picture: "Book fig-resnet-activations-histogram (copied from Part 1) with two candidate ranges marked, 2.5 and 1.1; step 2 the three methods named on the plot: max, percentile, entropy"
-    numbers: "Bulk below about 1.1, tail past 2.0 (§10.4.3, after Wu et al. 2020); step size 2.5/255 = 0.0098 against 1.1/255 = 0.0043, 2.3x finer for the bulk (derived)"
+    picture: "ResNet-50 activation histogram with max at 2.09, then percentile at 1.12 and entropy at 1.39, then over-clipping at 0.50"
+    numbers: "From the Wu et al. 2020 activation profile, entropy calibration cuts RMSE by 34 percent relative to max. At 0.50, RMSE is 24.6 times the RMSE at the entropy threshold."
     example: "One ResNet-50 layer"
     read: "§10.4.3 (range calibration)"
   - id: 10
@@ -151,7 +151,7 @@ concept_questions:
   - id: 15
     q: "Is this INT8 candidate ready to ship?"
     picture: "Part 1's deployment-card table moved here (rows: accuracy, size, batch-one latency, large-batch throughput, energy, and illustrative calibration error and an empty row for tail latency and sustained power), with the 'what backs it' column revealed after the vote"
-    numbers: "Table 12 and §10.7.2: top-1 76.1 to 75.8 percent against a 75.5 limit; 102.2 to 25.6 MB; batch one 0.38 to 0.30 ms (1.3x); 15,200 (modeled FP32) to 89,470 img/s (MLPerf-measured INT8), 5.9x; energy 46.0 to 7.8 mJ assuming 700 W in both. Illustrative calibration error rises from 2.1 to 3.4 percent, exceeding the 3.0 percent limit."
+    numbers: "Table 12 and §10.7.2: top-1 76.1 to 75.8 percent against a 75.5 limit; 102.2 to 25.6 MB; batch one 0.38 to 0.31 ms (1.2x); 15,200 to 60,900 img/s, 4.0x, both modeled at 25.2 percent utilization; energy 46.0 to 11.5 mJ (4.0x) assuming 700 W in both. MLPerf Offline measures INT8 at 89,470 img/s on a better-tuned stack, so it is not paired with the modeled FP32 rate. Illustrative calibration error rises from 2.1 to 3.4 percent, exceeding the 3.0 percent limit."
     example: "ResNet-50 INT8 on the H100"
     read: "§10.7.2, Checkpoint 10.5"
 
@@ -163,7 +163,7 @@ worked_examples:
   - name: "Napkin Math 10.4 extended: GPT-2 XL decode, FP16, INT4 fused, INT4 unfused"
     steps: ["given: phone bus 51.2 GB/s; GPT-2 XL 1.5B; 1,024-token FP16 KV cache 0.31 GB", "FP16: 3 + 0.31 = 3.3 GB per token, 65 ms, about 15 tokens/s", "INT4, dequantized in registers: 0.75 + 0.31 = 1.06 GB, 21 ms, about 48 tokens/s, 3.1x", "INT4, dequantized by a separate kernel: read 0.75, write 3, read 3, plus 0.31 = 7.06 GB, about 138 ms (derived)", "meaning: the bytes set the gain only when the packed weights are the only weights that cross the bus"]
   - name: "Table 12: accept or reject the ResNet-50 INT8 candidate (diagnose)"
-    steps: ["given: table 12 and a 75.5 percent top-1 limit", "top-1 75.8 percent: passes; per-tensor INT8 suits ResNet-50 (Krishnamoorthi 2018)", "batch one only 1.3x; the 5.9x pairs measured INT8 with modeled FP32; energy assumes 700 W in both", "illustrative calibration error exceeds the limit at 3.4 percent", "meaning: recalibrate and repeat quality checks before testing both precisions on one stack (§10.7.2, Checkpoint 10.5)"]
+    steps: ["given: table 12 and a 75.5 percent top-1 limit", "top-1 75.8 percent: passes; per-tensor INT8 suits ResNet-50 (Krishnamoorthi 2018)", "batch one only 1.2x and large batch 4.0x, both modeled; energy assumes 700 W in both", "illustrative calibration error exceeds the limit at 3.4 percent", "meaning: recalibrate and repeat quality checks before testing both precisions on one stack (§10.7.2, Checkpoint 10.5)"]
 
 active_learning:
   - at_minute: 2
@@ -184,8 +184,8 @@ active_learning:
     answer: "s = 4/255 = 0.0157; z = 64; [[0, 128], [64, 255]]; real 0.0 maps exactly to 64 (Napkin Math 10.1)."
   - at_minute: 30
     type: estimate
-    prompt: "INT8 over a range of 2.5, or clipped to 1.1. How much finer is each step for the bulk of the activations, and what happens to the values above 1.1?"
-    answer: "2.5/255 = 0.0098 against 1.1/255 = 0.0043, about 2.3x finer; values above 1.1 saturate at the top code (derived; §10.4.3, figure 19)."
+    prompt: "What happens to reconstruction RMSE as we lower the clipping threshold from 2.09 to 1.39 and then to 0.50?"
+    answer: "RMSE falls by 34 percent from 0.00241 at max to 0.00158 at the entropy threshold. At 0.50 it rises to 0.0390, or 24.6 times the RMSE at the entropy threshold."
   - at_minute: 39
     type: diagnose
     prompt: "A static INT8 model calibrated on 500 daytime images loses 6 points on night images; the FP32 model loses 1. Name two causes and two fixes."
@@ -200,8 +200,8 @@ active_learning:
     answer: "(a) About 3.1x from bytes (3.3 to 1.06 GB per token), below 4x because the KV cache stays FP16, and only with fused dequantization. (b) About 2x from the INT8 datapath, 1,979 against 989 (Napkin Math 10.2, 10.4)."
   - at_minute: 62
     type: diagnose
-    prompt: "ResNet-50 INT8 profile: top-1 76.1 to 75.8 percent (limit 75.5), batch one 1.3x, large-batch throughput 5.9x, size 4x, energy 5.9x. Which claims are measured, which modeled or assumed, and what is missing?"
-    answer: "Illustrative accuracy passes; size is calculated; batch-one latency is modeled; the 5.9x pairs MLPerf INT8 with modeled FP32; energy assumes 700 W in both; illustrative calibration error fails its limit. Tail latency and sustained power remain unmeasured. Reject (§10.7.2, Checkpoint 10.5)."
+    prompt: "ResNet-50 INT8 profile: top-1 76.1 to 75.8 percent (limit 75.5), batch one 1.2x, large-batch throughput 4.0x, size 4x, energy 4.0x. Which claims are measured, which modeled or assumed, and what is missing?"
+    answer: "Illustrative accuracy passes; size is calculated; batch-one latency and large-batch throughput are modeled; energy assumes 700 W in both; illustrative calibration error fails its limit. Tail latency and sustained power remain unmeasured. Reject (§10.7.2, Checkpoint 10.5)."
   - at_minute: 65
     type: concept_question
     prompt: "True or false: (1) Post-training INT8 costs at most one point of accuracy. (2) INT4 weights make decoding 4x faster. (3) Post-training quantization works without any labeled data."
@@ -263,7 +263,7 @@ closing:
     - cite: "Lin et al., AWQ: Activation-aware Weight Quantization for On-Device LLM Compression and Acceleration, MLSys 2024"
       url: "https://arxiv.org/abs/2306.00978"
       why: "Weight-only 4-bit quantization for decoding, salient channels, and measured speedups."
-  bridge: "Lecture 11: the same INT8 change gave ResNet-50 1.3x at batch one and, against a modeled FP32 baseline, 5.9x at large batch on one chip. Why does moving data cost more than computing it, and where does each layer sit?"
+  bridge: "Lecture 11: the same INT8 change gave ResNet-50 1.2x at batch one and 4.0x at large batch (both modeled) on one chip. Why does moving data cost more than computing it, and where does each layer sit?"
 
 coverage:
   primary_taught: ["Quantization regimes and the cliff (measured: Krishnamoorthi Tables 3 to 5, GPTQ, AWQ; PTQ before QAT)", "When fewer bits run faster (roofline points, measured decode, fused dequantization, Pixel 2 CPU against DSP)", "Measured deployment evidence (table 12 diagnose; closes the chapter as Lecture 11 expects)"]

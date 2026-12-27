@@ -29,6 +29,10 @@
 \usetikzlibrary{arrows.meta,positioning}
 \graphicspath{{images/}}
 \setcounter{mlsystotalsections}{4}
+\mlsysroadmapitem{Allocation}{Where can the next unit of work go?}
+\mlsysroadmapitem{Selection}{Does the pool hold a fix, and will the selector return it?}
+\mlsysroadmapitem{Verification}{How far can a passing check be trusted?}
+\mlsysroadmapitem{Search}{How is a search shaped, revised, paid for, and stopped?}
 
 \title{Test-Time Compute}
 \author{Vijay Janapa Reddi}
@@ -90,7 +94,7 @@
   \mlsyscredit{One real run of images/pool\_reproducer.py (a minimal pool written for this lecture, separate from the book's code), 2026-10-18, laptop. Output unchanged.}
   \note{%
   \mlsysnotemeta{2 min}{Core}%
-  Here is what such a test, a probe of the running pool, sees. We wrote a small connection pool for this lecture with the bug in it, and this is the printed output of one run. Read it from top to bottom. Worker A takes the only connection. Worker B asks for one and waits, with a 30 ms timeout. At 7.6 ms A returns the connection, so from that moment a connection is free. B does not move. It sleeps until its own timeout ends at 32.7 ms, and only then finds the connection that had been free for 25.1 ms.
+  Here is what such a test, a probe of the running pool, sees. We wrote a small connection pool for this lecture with the bug in it, and this is the printed output of one run. Read it from top to bottom. Worker A takes the only connection. Worker B asks for one and waits, with a 30 ms timeout. At 7.6 ms A returns the connection, so from that moment a connection is free. B does not move. It sleeps until its own timeout ends, and only then, at 32.7 ms, acquires the connection that had been free for 25.1 ms.
 
   If the timeout were the problem, B would have given up before a connection was free. Instead the connection was there, and nothing told B. One short run has separated the two explanations.
 
@@ -154,14 +158,14 @@
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
   The model's weights are fixed, and so is the allowance of time and money for this decision. What remains open is where the next unit of work goes. This section compares three choices by what each one costs and by whether it brings in anything new.}
-\mlsysdivider{Where can the next unit of work go?}{Test-Time Compute, \S3.1 and \S3.2}
+\mlsysdivider{Where can the next unit of work go?}{\bookref{sec-vol3-test-time-compute-insufficient-response} and \booksec{sec-vol3-test-time-compute-computation-allocation}}
 \section{Allocation}
 
 \begin{frame}{Depth, breadth, and feedback spend one budget three ways}
   \centering
   \mlsyssteps[width=0.97\textwidth,height=4.8cm,keepaspectratio]{axes_step}{3}\\[0.1cm]
   {\small Three allocation axes share one budget. Only feedback adds an observation.}
-  \mlsyscredit{Test-Time Compute, \S3.2, figure 2 and Definition 3.1 (redrawn).}
+  \mlsyscredit{\bookref{sec-vol3-test-time-compute-computation-allocation}, figure 2 and Definition 3.1 (redrawn).}
   \note{%
   \mlsysnotemeta{2.5 min}{Core}%
   Extra work can go to three places. Depth, on the left, lets the model write a longer chain of reasoning, where each step waits for the one before. Breadth, in the middle, draws several candidates from the same input at the same time, and a selector must then choose among them. Feedback, on the right, runs a candidate in an isolated sandbox and passes what happened there to the next model call.
@@ -205,16 +209,16 @@
 \begin{frame}{One 4,096-token ceiling yields three latencies and three bills}
   \centering
   \mlsyssteps[width=0.95\textwidth,height=4.0cm,keepaspectratio]{alloc_step}{2}\\[0.1cm]
-  {\small Breadth: 4 streams of 1,024 tokens. Feedback: 3 rounds, each with a 1.5 s check.}\\[0.05cm]
+  {\small Breadth: 4 streams of 1,024 tokens. Feedback: 4 rounds, each with a 1.5 s check.}\\[0.05cm]
   \uncover<2->{\small Breadth pays \textbf{\textcolor{mlsysaccent}{1.5$\times$}} depth's bill: 12,288 extra prompt tokens, read once per stream.}
   \mlsyscredit{Test-Time Compute, Napkin Math 3.2 and table 2 (illustrative: \$3 and \$15 per million input and output tokens, no cache discount).}
   \note{%
   \mlsysnotemeta{3 min}{Core}%
-  Feedback found the answer, but it has a price, and so do depth and breadth. Suppose each may write at most 4,096 tokens, starting from a 4,096-token prompt. Depth writes them all in one chain, so it takes the longest. Breadth writes four shorter chains side by side. The four share each read of the weights, so all of them finish in about the time of one. Its bill is still the highest, because each stream is charged for reading the whole prompt.
+  Feedback found the answer, but it has a price, and so do depth and breadth. Suppose each may write at most 4,096 tokens, uses them all, and starts from a 4,096-token prompt. Depth writes them all in one chain, so it takes four times as long as breadth. Breadth writes four shorter chains side by side. The four share each read of the weights, so all of them finish in about the time of one. Its bill is higher than that of depth, because each stream is charged for reading the whole prompt.
 
-  Feedback falls between the two. It waits for every check, and each round rereads the earlier candidates and test reports, so its input grows as it goes. A limit on output tokens therefore says little about how long a policy takes or what it costs.
+  Feedback takes the longest and costs the most. It waits for every check, and each round rereads the earlier candidates and test reports, so its input grows as it goes. A limit on output tokens therefore says little about how long a policy takes or what it costs.
 
-  \notecue{Watch for}{These bars price the work and say nothing about whether the answers are right. A provider that discounts repeated prompts, the subject of Lecture 5, would remove most of breadth's extra charge.}}
+  \notecue{Watch for}{These bars price the work and say nothing about whether the answers are right. A provider that discounts repeated prompts, the subject of Lecture 5, could remove most of breadth's extra charge.}}
 \end{frame}
 
 \begin{frame}{Extra compute pays where the model can sometimes succeed}
@@ -222,7 +226,7 @@
   \begin{tabular}{@{}P{3.0cm}P{4.4cm}P{5.6cm}@{}}\toprule
     \textbf{Problems} & \textbf{Best use of the budget} & \textbf{What was measured} \\\midrule
     Easy & Revise one answer & Revision fixes small mistakes \\[0.15cm]
-    Medium & Sample, scoring each step & Matches plain sampling with 4$\times$ less compute (16 vs.\ 64 samples) \\[0.15cm]
+    Medium & Sample, scoring each step & Beats plain sampling at the same compute \\[0.15cm]
     \rowcolor{mlsysaccent!10} Hardest & Use a larger model & Extra compute helps very little \\\bottomrule
   \end{tabular}\\[0.4cm]
   {\normalsize At equal total compute, a small model that deliberates can beat\\ one \textbf{\textcolor{mlsysaccent}{14$\times$}} larger, except on the hardest problems.}
@@ -261,7 +265,7 @@
 
   \notecue{Check}{Depth already reads the prompt once, so breadth adds three readings. Multiplying by four is the usual slip, because it counts that first reading as extra. Three readings of 4,096 tokens make 12,288. The charge grows in proportion to the prompt, so the longer prompt adds 98,304 tokens, or \$0.29 for every decision.
 
-  The last line on the slide supposes a service that runs one stream at a time. The four streams then take as long as depth, so breadth loses its speed and keeps its larger bill. Feedback, at about 69 s, becomes the quickest of the three.}}
+  The last line on the slide supposes a service that runs one stream at a time. The four streams then take as long as depth, about 86 s, so breadth loses its speed and keeps its larger bill. Feedback is still the slowest, at about 92 s.}}
 \end{frame}
 
 % =============================================================================
@@ -270,7 +274,7 @@
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
   Breadth leaves us with a pool of candidates, and a pool is not yet an answer. The pool has to contain a working fix, and then the selector has to find it. This section measures the two separately, because they fail for different reasons and call for different remedies.}
-\mlsysdivider{Does the pool hold a fix, and will the selector return it?}{Test-Time Compute, \S3.3}
+\mlsysdivider{Does the pool hold a fix, and will the selector return it?}{\bookref{sec-vol3-test-time-compute-candidate-diversity}}
 \section{Selection}
 
 \begin{frame}{Predict: how often does a pool of 8 hold a fix?}
@@ -319,7 +323,7 @@
   \safeimg[width=0.98\textwidth,height=4.1cm,keepaspectratio]{humaneval_code.pdf}\\[0.15cm]
   {\small $n$ samples, $c$ pass. Example: $n = 20$, $c = 4$, $k = 5$.}\\[0.08cm]
   \uncover<2->{\small Subset estimate \textbf{0.718}; the plug-in $1-(1-c/n)^k$ gives 0.672, biased low.}
-  \mlsyscredit{openai/human-eval, human\_eval/evaluation.py @ b9453e8, lines 22 to 28 (MIT License); Chen et al., 2021. Example: estimator of Test-Time Compute, \S3.3.3 (derived).}
+  \mlsyscredit{openai/human-eval, human\_eval/evaluation.py @ b9453e8, lines 22 to 28 (MIT License); Chen et al., 2021. Example: estimator of \bookref{sec-vol3-test-time-compute-pass-at-k} (derived).}
   \note{%
   \mlsysnotemeta{1.5 min}{Optional}%
   Curves like these raise a practical question of how pass@$k$ is measured. The direct way is to generate $n$ samples, count the $c$ that pass, and put the fraction $c/n$ into the formula. On average that estimate comes out too low.
@@ -339,7 +343,7 @@
     \rowcolor{GreenL} \textbf{D} & Notify, valid syntax & \textcolor{GreenLine}{\textbf{Reproducer passes}} & Promising; not yet accepted \\\bottomrule
   \end{tabular}\\[0.3cm]
   \uncover<2->{\small Verifier: a check the candidate cannot modify.\\ No pass: \textbf{\textcolor{mlsysaccent}{abstain}}, never return the most plausible failure.}
-  \mlsyscredit{Test-Time Compute, \S3.3.2, table 3 (hypothetical pool) and Definition 3.2.}
+  \mlsyscredit{\bookref{sec-vol3-test-time-compute-selection-policies}, table 3 (hypothetical pool) and Definition 3.2.}
   \note{%
   \mlsysnotemeta{2 min}{Core}%
   Voting failed because the most common answer was wrong, and the same thing can happen in our repair. The table lists four proposed patches. A and B are written differently but share the timeout diagnosis, so both compile and both leave the bug in place. C has the right idea but does not parse, so the cheapest check removes it before any test runs. D wakes the waiting worker and passes the reproducer, the test that recreates the stall.
@@ -374,7 +378,7 @@
       Compute pass@$k$ per task, then average.}
     \end{column}
   \end{columns}
-  \mlsyscredit{Test-Time Compute, \S3.8 (pitfall: independent samples as independent capabilities); derived.}
+  \mlsyscredit{\bookref{sec-vol3-test-time-compute-fallacies} (pitfall: independent samples as independent capabilities); derived.}
   \note{%
   \mlsysnotemeta{2 min}{Core}%
   With a verifier to do the choosing, we might use pass@$k$ to predict how a whole workload will do. This workload has two kinds of task. Half of them pass at 60\% per candidate, and half never pass. The average is 30\%, the same rate that gave 94.2\% for a pool of 8. Decide whether a pool of 8 would solve 94.2\% of this workload.
@@ -390,7 +394,7 @@
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
   Selection came to depend on a verifier, and so far we have taken its verdict as true. Real checks make mistakes. This section asks when to run a check, how often a passing candidate is valid, and what happens when a search begins to exploit the check itself.}
-\mlsysdivider{How far can a passing check be trusted?}{Test-Time Compute, \S3.4}
+\mlsysdivider{How far can a passing check be trusted?}{\bookref{sec-vol3-test-time-compute-verification}}
 \section{Verification}
 
 \begin{frame}{Checking every step catches the error at step 3 of 16}
@@ -412,7 +416,7 @@
   \mlsyssteps[width=0.95\textwidth,height=4.15cm,keepaspectratio]{precision_step}{3}\\[0.04cm]
   {\small The check passes 90\% of valid candidates and 2\% of broken ones.}\\[0.08cm]
   {\small Per 100 candidates: 4.5 valid passes, 1.9 broken. Verifier precision is $4.5/6.4 = \mathbf{70.3\%}$.}
-  \mlsyscredit{Test-Time Compute, \S3.4.2, equation 3 and Napkin Math 3.4 (illustrative rates; derived).}
+  \mlsyscredit{\bookref{sec-vol3-test-time-compute-check-precision}, equation 3 and Napkin Math 3.4 (illustrative rates; derived).}
   \note{%
   \mlsysnotemeta{3 min}{Core}%
   A test that runs the code gives stronger evidence than a score, yet it can be wrong. In Lecture 2, 14.4\% of the patches that passed a weak check were broken. This test is much better, passing 90\% of valid patches and only 2\% of broken ones, so we might expect nearly everything that passes to be valid. That depends on how many of the patches were valid, which the test does not control.
@@ -464,7 +468,7 @@
       One such loophole: a patch that deletes the failing assertion.
     \end{column}
   \end{columns}
-  \mlsyscredit{Test-Time Compute, \S3.4.3 and eq.\ 4 (independent Gaussian noise; exact expectation). Manheim and Garrabrant 2018.}
+  \mlsyscredit{\bookref{sec-vol3-test-time-compute-selection-pressure} and eq.\ 4 (independent Gaussian noise; exact expectation). Manheim and Garrabrant 2018.}
   \note{%
   \mlsysnotemeta{2.5 min}{Core}%
   Returning the first pass left the precision of the check unchanged. Choosing the highest score need not. Suppose the scorer is fair but noisy, so that each score is the true quality plus a random error. The highest score then tends to belong to a candidate whose error happened to be large and positive.
@@ -482,7 +486,7 @@
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
   We can now generate candidates, choose among them, and judge how far to trust the check. An agent does these things repeatedly, and the repetition is a search. This section asks what shape the search should take, what to keep when a step proves wrong, what it all costs, and when to stop.}
-\mlsysdivider{How is a search shaped, revised, paid for, and stopped?}{Test-Time Compute, \S3.5 to \S3.7}
+\mlsysdivider{How is a search shaped, revised, paid for, and stopped?}{\bookref{sec-vol3-test-time-compute-planning-revision} to \booksec{sec-vol3-test-time-compute-strategy-design}}
 \section{Search}
 
 \begin{frame}{Search programs have scored and pruned candidates since 1950}
@@ -513,7 +517,7 @@
 \begin{frame}{Each search structure selects or prunes at a different point}
   \centering
   \mlsyssteps[width=0.98\textwidth,height=5.6cm,keepaspectratio]{topo_step}{3}
-  \mlsyscredit{Test-Time Compute, \S3.6.1, figure 7 and table 6 (redrawn; interactive version on mlsysbook.ai). Beam: Lowerre 1976. Tree: Yao et al.\ 2023; Silver et al.\ 2016.}
+  \mlsyscredit{\bookref{sec-vol3-test-time-compute-search-structures}, figure 7 and table 6 (redrawn; interactive version on mlsysbook.ai). Beam: Lowerre 1976. Tree: Yao et al.\ 2023; Silver et al.\ 2016.}
   \note{%
   \mlsysnotemeta{2 min}{Core}%
   Applied to a language model, the old idea takes three common shapes, which differ in when they select or prune candidates. Best-of-$N$ writes every candidate to the end and chooses once. The candidates can all run in parallel, but one that went wrong on its first line is still paid for in full.
@@ -531,7 +535,7 @@
   \mlsyssteps[width=0.95\textwidth,height=4.0cm,keepaspectratio]{prune_step}{3}\\[0.15cm]
   {\small Each node proposes 5 children, and on average $5 \times 0.32 = 1.6$ survive the check.}\\[0.05cm]
   \uncover<3->{\small Cut \textbf{\textcolor{mlsysaccent}{83.4\%}}, because rejecting a parent removes its subtree.}
-  \mlsyscredit{Test-Time Compute, \S3.6.2 and equation 6 (illustrative; derived).}
+  \mlsyscredit{\bookref{sec-vol3-test-time-compute-tree-growth} and equation 6 (illustrative; derived).}
   \note{%
   \mlsysnotemeta{2 min}{Optional}%
   Dropping weak starts early sounds useful, and a small tree shows how much it saves. Every node proposes 5 children, and the tree is 3 levels deep. With no check, it grows to 155 nodes. Now let a step check reject 68\% of the children as they appear. A flat cut of 68\% would leave 49.6 nodes. Predict whether the checked tree has more than that, fewer, or the same.
@@ -546,7 +550,7 @@
 \begin{frame}{A refuted premise invalidates only its descendants}
   \centering
   \mlsyssteps[width=0.98\textwidth,height=5.6cm,keepaspectratio]{plan_step}{3}
-  \mlsyscredit{Test-Time Compute, \S3.5, table 5, figure 5, Napkin Math 3.5. Truth maintenance: Doyle 1979; make: Feldman 1979.}
+  \mlsyscredit{\bookref{sec-vol3-test-time-compute-planning-revision}, table 5, figure 5, Napkin Math 3.5. Truth maintenance: Doyle 1979; make: Feldman 1979.}
   \note{%
   \mlsysnotemeta{3 min}{Core}%
   Sometimes a candidate is mostly sound and one assumption in it is wrong. That is where the repair agent stands when the test refutes the timeout diagnosis. Starting over would discard good work, and keeping everything would leave a patch built on a false idea.
@@ -560,13 +564,13 @@
   \centering
   {\small Flat: 16 complete patches. Beam: keep at most 4 after each of 4 segments.}\\[0.15cm]
   \safeimg[width=0.95\textwidth,height=4.1cm,keepaspectratio]{accounts.pdf}\\[0.04cm]
-  {\small The beam costs less only if input is priced under \textbf{17.3\%} of list price.}
-  \mlsyscredit{Test-Time Compute, \S3.6.4 and Napkin Math 3.6 (illustrative: 4,096-token prompt; \$3, \$15, and \$0.50 per million input, output, and scorer tokens; derived).}
+  {\small The beam costs less only if all input, scoring included, is priced under \textbf{15.2\%} of list price.}
+  \mlsyscredit{\bookref{sec-vol3-test-time-compute-search-accounting} and Napkin Math 3.6 (illustrative: 4,096-token prompt; \$3, \$15, and \$0.50 per million input, output, and scorer tokens; derived).}
   \note{%
   \mlsysnotemeta{2 min}{Optional}%
-  Because beam search drops weak patches early, we might expect it to cost less than writing 16 patches in full. The first panel agrees, since the beam writes far fewer output tokens. The second panel shows what it pays in return. Every extension is a new request that sends the whole prompt again, and the beam makes many more requests. Its input more than doubles.
+  Because beam search drops weak patches early, we might expect it to cost less than writing 16 patches in full. The first panel agrees, since the beam writes far fewer output tokens. The second panel shows what it pays in return. Every extension is a new request that sends the whole prompt again, and the beam makes many more requests. Its input more than doubles, and scoring the partial patches reads another 160,896 tokens.
 
-  Before prefill time is counted, the beam finishes slightly sooner, but its bill is higher, \$0.545 against \$0.319. The beam becomes the cheaper of the two only if all input, for both policies, costs less than 17.3\% of its list price. A discount on cached tokens alone would need a separate count of cache hits.
+  Before prefill time is counted, the beam finishes slightly sooner, but its bill is higher, \$0.618 against \$0.319. The beam becomes the cheaper of the two only if all input, for both policies and for the scorer, costs less than 15.2\% of its list price. A discount on cached tokens alone would need a separate count of cache hits.
 
   \notecue{Watch for}{A single figure for the cost of a search would have hidden this. Output, input, time, and money can move in different directions, so each needs its own account.}}
 \end{frame}
@@ -576,7 +580,7 @@
   \centering
   \mlsyssteps[width=0.98\textwidth,height=4.75cm,keepaspectratio]{stop_step}{3}\\[0.05cm]
   {\small Near the ceiling, one candidate meets all acceptance criteria, and predicted gain is still high.}
-  \mlsyscredit{Test-Time Compute, \S3.6.6, figure 8 (redrawn), Checkpoint 3.2. Satisficing: Simon 1956.}
+  \mlsyscredit{\bookref{sec-vol3-test-time-compute-early-exit}, figure 8 (redrawn), Checkpoint 3.2. Satisficing: Simon 1956.}
   \note{%
   \mlsysnotemeta{4 min}{Core}%
   Whatever its shape, a search has to end. Before each new round the runtime asks three questions in order. Has it reached a hard limit on tokens, calls, depth, or time? Does a candidate already meet the acceptance criteria? Is the expected gain too small for the cost of another round?
@@ -592,7 +596,7 @@
   \centering
   \mlsyssteps[width=0.95\textwidth,height=4.35cm,keepaspectratio]{policy_step}{3}\\[0.05cm]
   \uncover<3->{\small Deadline: 75 s. One round takes 31.07 s, so two fit; a third would end at \textbf{93.22 s}.}
-  \mlsyscredit{Test-Time Compute, \S3.7, Napkin Math 3.7 (illustrative: 2,048-token prompt, 1,000-token candidates, 10 s tests; derived).}
+  \mlsyscredit{\bookref{sec-vol3-test-time-compute-strategy-design}, Napkin Math 3.7 (illustrative: 2,048-token prompt, 1,000-token candidates, 10 s tests; derived).}
   \note{%
   \mlsysnotemeta{3 min}{Core}%
   The stopping rules work inside one policy, and someone still has to choose the policy. The chart compares three under the same 75 s deadline. One round, which writes a patch and tests it, takes 31.07 s.
@@ -622,7 +626,7 @@
       A 32.8 ms probe settled what 21.58 s of tokens could not.}
     \end{column}
   \end{columns}
-  \mlsyscredit{Test-Time Compute, \S3.9; Napkin Math 3.1; the real reproducer run.}
+  \mlsyscredit{\bookref{sec-vol3-ch3-summary}; Napkin Math 3.1; the real reproducer run.}
   \note{%
   \mlsysnotemeta{3.5 min}{Core}%
   We can now return to the stalled pool with the whole lecture in hand. Suppose the repair agent works but costs too much for each accepted repair. The engineer could change the pool, the check, or the number of rounds. Decide which to examine first, and why the order matters.
@@ -701,7 +705,7 @@
   \mlsysnotemeta{1 min}{Core}%
   Chapter 3 develops these ideas in more detail. Checkpoints 3.1 and 3.2 are a good place to begin, because they extend the breadth estimate and the stopping vote from this lecture. The papers stand behind the measurements we used. Brown and colleagues produced the coverage curves, and Snell and colleagues the comparison of easy and hard problems. Lightman and colleagues collected the step labels, and Gao and colleagues measured how quality falls when a score is pushed too far. The pool reproducer runs in about a second. Change its timeout and watch when worker B wakes.
 
-  \notecue{In the book}{Test-Time Compute, \S3.1 to \S3.9; Checkpoints 3.1 and 3.2.}
+  \notecue{In the book}{\bookref{sec-vol3-test-time-compute-insufficient-response} to \booksec{sec-vol3-ch3-summary}; Checkpoints 3.1 and 3.2.}
 }
 \end{frame}
 

@@ -289,7 +289,7 @@ for k in (1, 2):
     ax.axvspan(gap, limit, color=C['memory_l'], alpha=al)
     ax.axvline(limit, color=C['memory'], lw=2, ls='--', alpha=al)
     ax.text((gap + limit) / 2, 0.2, 'runs differ', ha='center', fontsize=11, fontweight='bold', color=C['memory'], alpha=al)
-    ax.text((limit + 12000) / 2, 0.2, 'seed noise', ha='center', fontsize=11, fontweight='bold', color=C['neutral'], alpha=al)
+    ax.text((limit + 12000) / 2, 0.2, 'unresolved', ha='center', fontsize=11, fontweight='bold', color=C['neutral'], alpha=al)
     ax.text(limit + 120, -0.65, '6,093', fontsize=11, fontweight='bold', color=C['memory'], alpha=al)
     ax.plot([gap, gap], [-0.4, 0.4], color=C['text'], lw=2)
     ax.text(gap + 120, -0.65, 'at least 153', fontsize=11, fontweight='bold', color=C['text'])
@@ -363,7 +363,7 @@ for k in (1, 2):
     ax.set_xticklabels(['beam 1', 'beam 10\n(+0.5 BLEU)'], fontsize=11)
     ax.set_ylim(0, 245)
     ax.set_ylabel('latency (ms)')
-    tag(ax, 'Illustrative (Example 12.1)', (0.0, -0.42))
+    tag(ax, 'Illustrative (Example 12.3)', (0.0, -0.42))
     sp.save(fig, out / f'beam_step{k}.svg')
 fig, ax = plt.subplots(figsize=(6.2, 0.95))
 for y, lab, v, ck, txt in ((1, 'GFXBench 2.7: 480 MHz', 37.9, 'memory', '37.9M triangles/s'), (0, 'GLBenchmark 2.5.1: 532 MHz', 43.2, 'danger', '43.2M  (+14%)')):
