@@ -515,15 +515,15 @@
     \end{column}
     \begin{column}{0.39\textwidth}
       \centering\safeimg[width=\textwidth,height=4.3cm,keepaspectratio]{dcp_trace.pdf}\\[0.05cm]
-      {\footnotesize\textcolor{midgray}{Shards 12.6 MB each; manifest 2,280 B.}}
+      {\footnotesize\textcolor{midgray}{Shards 12.6 MB each; manifest 2,345 B.}}
     \end{column}
   \end{columns}
-  \mlsyscredit{Code: PyTorch 2.11, torch/distributed/checkpoint/filesystem.py, abridged. Trace: dcp\_trace.py in this deck's images folder, 4 CPU ranks, gloo; file times relative to the first shard.}
+  \mlsyscredit{Code: PyTorch 2.11, torch/distributed/checkpoint/filesystem.py, abridged. Trace: dcp\_trace.py (output in images/data/dcp\_trace.txt), 4 CPU ranks, gloo; file times relative to the first shard.}
   \note{%
     \mlsysnotemeta{2.5 min}{Optional}%
     PyTorch follows the same order, and the code is short enough to read. This function belongs to its distributed checkpoint library (DCP), and it runs after the shards are written. It writes the manifest to a temporary file and calls \texttt{fsync} to force the bytes onto the disk. Then it renames the file. The operating system performs a rename all at once, so a reader finds either no manifest or a complete one.
 
-    The chart times a small save with four workers. All four shards are finished by 3.3 ms, and the manifest appears at 24.4 ms. Suppose the job were killed at 10 ms. The folder would hold four finished shards and no manifest, so a restore would pass over them and use the previous checkpoint.
+    The chart shows when each file was last modified. The last shard was modified at 2.1 ms and the manifest at 4.2 ms. Suppose the job were killed after all four shards were finished but before the coordinator published the manifest. A restore would skip that folder and use the previous checkpoint.
 
     \notecue{Watch for}{This trace ran on a laptop and shows only the order of the writes. The time to save 2.45 TB depends on the bandwidth of shared storage.}
   }
@@ -560,10 +560,10 @@
       \begin{mlsyscard}{midgray}
         {\ttfamily\scriptsize
         \$ torchrun -{}-nproc-per-node=4 -{}-max-restarts=2 crash\_trace.py\\[0.06cm]
-        42.876 SIGTERM $\rightarrow$ pids 41997, 41999, 42000\\
-        42.885 \textcolor{RedLine}{failed (exitcode: 1) local\_rank: 1}\\
-        \uncover<2->{42.886 \textcolor{VioletLine}{Worker group FAILED; restarting (2/2)}\\
-        42.891 Rendezvous complete. restart\_count=1\\
+        31.588 SIGTERM $\rightarrow$ ranks 0, 2, 3\\
+        31.600 \textcolor{RedLine}{failed (exitcode: 1) local\_rank: 1}\\
+        \uncover<2->{31.600 \textcolor{VioletLine}{Worker group FAILED; restarting (2/2)}\\
+        31.605 Rendezvous complete. restart\_count=1\\
         \textcolor{GreenLine}{attempt 1: all 4 ranks passed the barrier}}}
       \end{mlsyscard}
     \end{column}
@@ -571,14 +571,14 @@
       \centering\safeimg[width=\textwidth,height=4.4cm,keepaspectratio]{torchrun_lifecycle.pdf}
     \end{column}
   \end{columns}
-  \mlsyscredit{PyTorch 2.11 torchrun (TorchElastic) log, abridged; timestamps in seconds after 14:55. Run on 4 CPU ranks with crash\_trace.py in this deck's images folder.}
+  \mlsyscredit{PyTorch 2.11 torchrun (TorchElastic) log, abridged; timestamps in seconds after 02:36. Run on 4 CPU ranks with crash\_trace.py; output in images/data/crash\_trace.txt.}
   \note{%
     \mlsysnotemeta{1.5 min}{Optional}%
     Restarting is the longest part of that delay, so it is fair to ask why one crashed worker makes all of them start over. This log comes from \texttt{torchrun}, the program that launches PyTorch training jobs, with four workers on one computer. Worker 1 exits with an error, and the launcher ends the three healthy workers as well. Each of them is still connected to a group that includes the dead worker, so none of them could finish another collective.
 
     The launcher then starts all four again. They find one another through a protocol called rendezvous, form a new group, and pass the barrier together. In a real job they would now load the last checkpoint. Restarting everyone is slower than keeping the survivors, but it leaves no worker holding outdated state.
 
-    \notecue{Watch for}{The restart takes milliseconds here because everything runs on one computer. On a large cluster it is the 3 minutes of the previous slide.}
+    \notecue{Watch for}{In this run on one computer, the new workers finished about a second after the failure. For a large cluster, the previous slide budgets 3 minutes.}
   }
 \end{frame}
 
