@@ -104,7 +104,7 @@ window.MLSysFigureLessons["original-v3-ch01-execution-lifecycle"]=async(root,con
   'Phases 3 → 4 → 5: Runtime authorizes → Tool executes → Runtime logs outcome (timeout = unknown)',
   'Phase 3 → 5 exception: Rejected proposal skips Phase 4 completely; error recorded as observation',
   'Phases 5 → 6 → 1: Rejection recorded → repair still open → feedback included in next context',
-  'Wait detour: Needs approval / async job pauses turn in Wait (resumes; not a terminal exit)',
+  'Wait · Approval decision → phase 3. Background job result → phase 6.',
   'Case A · Sealed tests passed → Reviewer approved the patch → Accept repair',
   'Case B · Phase 5 records an unknown outcome → Budget expires without evidence that meets the contract → Phase 6 stops with the repair unresolved'
  ];

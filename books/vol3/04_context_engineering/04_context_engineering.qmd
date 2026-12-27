@@ -175,7 +175,7 @@ To organize this selection, the runtime builds a **context manifest**\index{Cont
 |:------------------------|:-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | Goal and constraints    | Repair waiter notification; preserve the public API; remain within the approved workspace; do not deploy to production.                                                                                |
 | Current artifacts       | Relevant source and test excerpts from `src/pool.py` and `tests/test_pool.py` at `r17`, together with the configuration used by the controlled test.                                                   |
-| Observed result         | On `r17`, the controlled waiter/return test recorded an available connection while a waiter remained blocked before its timeout expired. Keep the test identity and conditions attached to the result. |
+| Observed result         | On `r17`, `test_waiter_notified_on_return` ran under the controlled `waiter-before-return` schedule. The waiter remained blocked after the connection became available and before its timeout expired. |
 | Hypothesis status       | The timeout explanation has lost support. Missed notification remains a hypothesis, not an established cause.                                                                                          |
 | Repair and check status | No candidate patch has yet been checked. Behavior outside the controlled reproducer remains unresolved.                                                                                                |
 | Next bounded step       | Propose a candidate change to the notification path using the current excerpts; do not report the defect as repaired.                                                                                  |
@@ -435,10 +435,12 @@ Length also degrades comprehension even when every required fact remains in the 
 # │ Goal: Quantify how far comprehension falls as the same story lengthens.
 # │ Show: Median score on the matched 36-question buckets (400, 8K, 60K
 # │       tokens), bucket 0 separately (8 questions), and how many models
-# │       hold 90% at 60K.
+# │       hold 90% at 60K. Compare the lower quartile at 32K before and
+# │       after correcting the transcription error noted in the CSV.
 # │ How:  data/fiction_livebench_by_length.csv, models scored at every
 # │       length through 60K tokens.
 # └─────────────────────────────────────────────────────────────────────────────
+import re
 from itertools import product
 
 import numpy as np
@@ -447,7 +449,14 @@ from mlsysim.fmt import check, fmt_int, fmt_percent, MarkdownStr
 
 class ContextLengthComprehension:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    _rows = load_series("vol3/04_context_engineering/data/fiction_livebench_by_length.csv").entries
+    _series = load_series("vol3/04_context_engineering/data/fiction_livebench_by_length.csv")
+    _rows = _series.entries
+    # The archive preserves the original score and records the correction in its notes.
+    _correction = re.search(
+        r"DeepSeek-V3\.1 score_32k=([\d.]+) is a transcription typo in Epoch AI's CSV for ([\d.]+)",
+        _series.provenance["notes"],
+    )
+    noted_32k, corrected_32k = map(float, _correction.groups())
     band_lengths = ["0", "400", "1k", "2k", "4k", "8k", "16k", "32k", "60k"]
     traces = [
         ("gpt-5-2025-08-07_medium", "GPT-5 (medium)", "BlueLine", "o"),
@@ -480,6 +489,12 @@ class ContextLengthComprehension:
     lo_60k = min(r["score_60k"] for r in _scored)
     hi_60k = max(r["score_60k"] for r in _scored)
     _by_model = {r["model"]: r for r in _rows}
+    # Recompute the quartile on a copy so the plot still shows the archived scores.
+    _scores_32k = _arr[:, band_lengths.index("32k")].copy()
+    _deepseek_idx = _scored.index(_by_model["DeepSeek-V3.1"])
+    archived_32k = _scores_32k[_deepseek_idx]
+    _scores_32k[_deepseek_idx] = corrected_32k
+    corrected_q25_32k = np.percentile(_scores_32k, 25)
     _trace_rows = list(map(_by_model.__getitem__, (trace[0] for trace in traces)))
     _plot_cols = ["score_" + n for n in lengths]
     _top_scores = [row[col] for row, col in product(_trace_rows[:3], _plot_cols)]
@@ -494,6 +509,9 @@ class ContextLengthComprehension:
     median_loss_matched = 1 - median["60k"] / median["400"]
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(archived_32k == noted_32k, "The archive and its note identify the same DeepSeek-V3.1 score")
+    check(corrected_q25_32k > q25["32k"], "The correction raises the lower quartile at 32K")
+    check(np.median(_scores_32k) == median["32k"], "The correction leaves the median unchanged")
     check(median_short > median_400 > median_8k > median_60k, "Prose says the median falls across bucket 0, 400, 8K, and 60K")
     check(n_hold < n_scored / 10, "Prose says only a few models hold 90% at 60K")
     check(0.30 < median_loss_matched < 1 / 3, "Caption and prose say the matched 36-question median loses nearly a third from 400 to 60K")
@@ -521,6 +539,11 @@ class ContextLengthComprehension:
     questions_long_str = fmt_int(questions_long)
     first_tokens_str = MarkdownStr(band_lengths[1])
     mid_tokens_str = MarkdownStr(band_lengths[band_lengths.index("8k")].upper())
+    note_tokens_str = MarkdownStr(band_lengths[band_lengths.index("32k")].upper())
+    archived_32k_pct_str = fmt_percent(archived_32k, precision=0, style="prose")
+    corrected_32k_pct_str = fmt_percent(corrected_32k, precision=0, style="prose")
+    archived_q25_32k_pct_str = fmt_percent(q25["32k"], precision=1, style="prose")
+    corrected_q25_32k_pct_str = fmt_percent(corrected_q25_32k, precision=1, style="prose")
     matched_max_tokens_str = MarkdownStr(band_lengths[-1].upper())
     long_tokens_str = MarkdownStr(lengths[-2].upper())
     max_tokens_str = MarkdownStr(lengths[-1].upper())
@@ -603,6 +626,8 @@ plt.close()
 ```
 
 :::
+
+The band uses Epoch AI's archived score of `{python} ContextLengthComprehension.archived_32k_pct_str` for DeepSeek-V3.1 at `{python} ContextLengthComprehension.note_tokens_str` tokens. The dataset note identifies a transcription error. Using Fiction.live's `{python} ContextLengthComprehension.corrected_32k_pct_str` would raise the lower quartile from `{python} ContextLengthComprehension.archived_q25_32k_pct_str` to `{python} ContextLengthComprehension.corrected_q25_32k_pct_str` without changing the median.
 
 The comparison in @fig-vol3-context-length-comprehension follows the `{python} ContextLengthComprehension.n_scored_str` models that have scores at every length through `{python} ContextLengthComprehension.matched_max_tokens_str` tokens. From `{python} ContextLengthComprehension.first_tokens_str` to `{python} ContextLengthComprehension.matched_max_tokens_str` tokens, the benchmark asks the same `{python} ContextLengthComprehension.questions_str` questions at each length. Median accuracy falls from `{python} ContextLengthComprehension.median_400_pct_str` at `{python} ContextLengthComprehension.first_tokens_str` tokens to `{python} ContextLengthComprehension.median_8k_pct_str` at `{python} ContextLengthComprehension.mid_tokens_str` tokens and `{python} ContextLengthComprehension.median_60k_pct_str` at `{python} ContextLengthComprehension.matched_max_tokens_str`, a relative decline of nearly a third. At `{python} ContextLengthComprehension.matched_max_tokens_str` tokens, scores range from `{python} ContextLengthComprehension.lo_60k_str` to `{python} ContextLengthComprehension.hi_60k_pct_str`, with only `{python} ContextLengthComprehension.n_hold_str` models scoring at least `{python} ContextLengthComprehension.hold_bar_pct_str`. The shortest rewrite has a median of `{python} ContextLengthComprehension.median_short_pct_str` on just `{python} ContextLengthComprehension.questions_0_str` questions, so a comparison with `{python} ContextLengthComprehension.first_tokens_str` tokens changes both the questions and the length. The spread at `{python} ContextLengthComprehension.matched_max_tokens_str` tokens shows why the working budget must be tested with the model, configuration, and workload the agent will use.
 
@@ -992,15 +1017,15 @@ The right representation depends on the next step: checking an interface takes o
 
 The first three classes in @tbl-vol3-compaction-spectrum use deterministic rules that run in host code without calling a language model. @Tbl-vol3-compaction-techniques breaks those three rows into the concrete techniques a runtime builds and asks what specific evidence each one can drop without raising an error. Deterministic filtering guarantees repeatable output, but it cannot guarantee that the remaining lines suffice for the task. A filter is safe only when later decisions do not depend on what it cut.
 
-| Technique                              | What it keeps                                                        | What it can silently drop                                            |
-|:---------------------------------------|:---------------------------------------------------------------------|:---------------------------------------------------------------------|
-| Repeated-poll deduplication            | One copy of an unchanged status output and a repetition count        | The timing of individual repetitions                                 |
-| Terminal-control stripping             | Plain text without escape codes, progress redraws, or spinners       | Timing or ordering signals carried only by the redraws               |
-| Diff hunk folding                      | Changed lines, their location, and a marker for unchanged context    | Surrounding code needed to judge whether the change is correct       |
-| Superseded-read replacement            | A pointer from an old file read to the edit that replaced its source | Old text a later decision needs to explain what changed              |
-| Head, tail, and failure-marker slicing | Setup lines, final lines, and lines matching failure patterns        | An intermediate warning or event ordering that matches no pattern    |
-| Source outline                         | Signatures, types, and docstrings, with bodies folded                | The implementation a repair must read, such as the notification path |
-| Tool-result digest                     | Status, exit code, payload size, and a handle to the retained output | Every detail of the payload until it is retrieved through the handle |
+| Technique                              | What it keeps                                                        | What it can silently drop                                                                                |
+|:---------------------------------------|:---------------------------------------------------------------------|:---------------------------------------------------------------------------------------------------------|
+| Repeated-poll deduplication            | One copy of an unchanged status output and a repetition count        | The timing of individual repetitions                                                                     |
+| Terminal-control stripping             | Plain text without escape codes, progress redraws, or spinners       | Timing or ordering signals carried only by the redraws                                                   |
+| Diff hunk folding                      | Changed lines, their location, and a marker for unchanged context    | Surrounding code needed to judge whether the change is correct                                           |
+| Superseded-read replacement            | A pointer from an old file read to the edit that replaced its source | Old text a later decision needs to explain what changed                                                  |
+| Head, tail, and failure-marker slicing | Setup lines, final lines, and lines matching failure patterns        | An intermediate warning or event ordering that matches no pattern                                        |
+| Source outline                         | Signatures, types, and docstrings, with bodies folded                | The implementation a repair must read, such as the notification path                                     |
+| Tool-result digest                     | Status, exit code, payload size, and a handle to the retained output | Any payload detail omitted from the digest, such as the timeout flag, until retrieved through the handle |
 
 : **Deterministic compaction techniques**: Specific evidence dropped by programmatic pruning methods. The trace in @lst-vol3-compaction-observation demonstrates how naive failure-marker slicing discards the causal ordering behind a test failure. {#tbl-vol3-compaction-techniques tbl-colwidths="[24,38,38]"}
 
@@ -1437,7 +1462,7 @@ Recording each derived entry's supporting observations lets the runtime maintain
 
 [^fn-truth-maintenance-system]: **Invalidation Is Not Retraction**: A truth maintenance system\index{Truth maintenance system!invalidation} [@doyle1979truth] retracts a belief when its premise fails, which suits a candidate plan whose refuted diagnosis should no longer support any later step. An executed observation is different, because the `r17` failure stays true of `r17`. The runtime graph therefore marks an affected observation historical, removing only its support for current-state claims. It flags derived conclusions such as a hypothesis for reassessment, retracting one only when a fresh check refutes it.
 
-::: {#fig-vol3-invalidation-graph fig-env="figure" fig-pos="htb" fig-cap="**Invalidation Follows Recorded Dependencies**: Each staged observation carries the binding $\ObservationBinding(\TrajectoryObservation_{t})$ of @eq-vol3-observation-binding, and arrows point in the propagation direction, from workspace artifacts to bound observations and onward to the derived entries that depend on them. When the patch writes src/pool.py from r17 to r18, propagation marks the source excerpt and the controlled test run historical and flags the missed-notification hypothesis for reassessment. The documentation excerpt and the note derived from it keep their status because nothing they depend on changed. A historical observation remains evidence about r17; the marking removes only its support for claims about r18." fig-alt="Three columns of boxes connected by arrows. Left, workspace artifacts: src/pool.py marked r17 to r18 with a red border, tests/test_pool.py at r17, and docs/pool.md at r17. Middle, staged observations bound by lambda of o: o1 source excerpt at pool.py r17 and o2 controlled test run at r17, both marked historical, and o3 documentation excerpt at pool.md r17 marked unchanged. Right, derived entries: missed-notification hypothesis marked reassess with a red border, and API usage note marked unchanged. Red arrows run from src/pool.py to o1 and o2 and from o1 and o2 to the hypothesis; gray arrows connect tests/test_pool.py to o2 and the documentation chain. The historical observations and the reassess hypothesis are drawn unfilled with colored borders, while the unchanged documentation excerpt and note keep their amber and green tints. A dashed red L-shaped region labeled reached by the write encloses src/pool.py, o1, o2, and the hypothesis, leaving tests/test_pool.py and the documentation row outside."}
+::: {#fig-vol3-invalidation-graph fig-env="figure" fig-pos="htb" fig-cap="**Invalidation Follows Recorded Dependencies**: Each staged observation carries the binding $\ObservationBinding(\TrajectoryObservation_{t})$ of @eq-vol3-observation-binding, and arrows point in the propagation direction, from workspace artifacts to bound observations and onward to the derived entries that depend on them. The graph shows file dependencies for the controlled test run, which also depends on its configuration. When the patch writes src/pool.py from r17 to r18, propagation marks the source excerpt and the controlled test run historical and flags the missed-notification hypothesis for reassessment. The documentation excerpt and the note derived from it keep their status because nothing they depend on changed. A historical observation remains evidence about r17; the marking removes only its support for claims about r18." fig-alt="Three columns of boxes connected by arrows. Left, workspace artifacts: src/pool.py marked r17 to r18 with a red border, tests/test_pool.py at r17, and docs/pool.md at r17. Middle, staged observations bound by lambda of o: o1 source excerpt at pool.py r17 and o2 controlled test run at r17, both marked historical, and o3 documentation excerpt at pool.md r17 marked unchanged. Right, derived entries: missed-notification hypothesis marked reassess with a red border, and API usage note marked unchanged. Red arrows run from src/pool.py to o1 and o2 and from o1 and o2 to the hypothesis; gray arrows connect tests/test_pool.py to o2 and the documentation chain. The historical observations and the reassess hypothesis are drawn unfilled with colored borders, while the unchanged documentation excerpt and note keep their amber and green tints. A dashed red L-shaped region labeled reached by the write encloses src/pool.py, o1, o2, and the hypothesis, leaving tests/test_pool.py and the documentation row outside."}
 ![](images/svg/ch04-invalidation-graph.svg)
 :::
 
