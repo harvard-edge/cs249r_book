@@ -661,20 +661,48 @@ The addresses the kernel uses belong to the framework allocator's virtual addres
 
 ### Two kinds of unused capacity {#sec-vol3-kv-cache-unused-capacity}
 
-Static reservation and incremental contiguous growth each strand capacity in a different place. Static reservation locks thousands of unpopulated slots inside active allocations. Variable-size contiguous buffers instead leave free capacity split across disconnected gaps, which can be too small to satisfy a new contiguous request even when aggregate free memory is ample. The first loss, inside an allocation, is **internal fragmentation**\index{Internal fragmentation!definition}. The second, in the free space between allocations, is **external fragmentation**\index{External fragmentation!definition}. This classic distinction originates in early storage allocation research for multiprogrammed systems[^fn-fragmentation-internal-external] [@randell1969fragmentation]. @Tbl-vol3-kv-fragmentation-taxonomies separates them because each needs a different remedy: eliminating reservation slack cures the first, whereas changing the allocation granularity cures the second.
-
-| **Condition**          | **Where capacity is unavailable**                           | **Consequence**                                                               |
-|:-----------------------|:------------------------------------------------------------|:------------------------------------------------------------------------------|
-| Internal fragmentation | Inside an allocation, beyond its initialized entries        | Other requests cannot use the reserved slots                                  |
-| External fragmentation | In separate free extents of a variable-size allocation pool | A contiguous request can fail even when aggregate free capacity is sufficient |
-
-: **Unused KV capacity**: Reservation slack belongs to an allocation; external fragmentation concerns free space that cannot satisfy a particular contiguous request. {#tbl-vol3-kv-fragmentation-taxonomies tbl-colwidths="[22,40,38]"}
+Static reservation and incremental contiguous growth each strand capacity in a different place. Static reservation keeps other requests from using empty slots inside an active allocation. Variable-size contiguous buffers instead leave free capacity split across disconnected gaps, which can be too small to satisfy a new contiguous request even when aggregate free memory is ample. The first loss, inside an allocation, is **internal fragmentation**\index{Internal fragmentation!definition}. The second, in the free space between allocations, is **external fragmentation**\index{External fragmentation!definition}. This classic distinction originates in early storage allocation research for multiprogrammed systems[^fn-fragmentation-internal-external] [@randell1969fragmentation].
 
 [^fn-fragmentation-internal-external]: **Internal and External Fragmentation**\index{Fragmentation!internal versus external}: The analysis of storage allocation that named the two losses also measured their trade: rounding requests up to fewer standard sizes cost more storage in internal fragmentation than it recovered in external fragmentation [@randell1969fragmentation]. Paged KV allocation makes the same trade on purpose, accepting at most one partial block per sequence in exchange for a pool in which any free block fits any request.
 
-Suppose an allocator has three free extents of 256 token slots each, separated by live allocations, when a new sequence arrives requesting 512 contiguous slots. The allocator has 768 free slots in all, but no single extent can hold 512 slots. The request fails because of external fragmentation.
+```{python}
+#| echo: false
+#| label: kv-fragmentation-calc
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ CONTIGUOUS KV ALLOCATION
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-vol3-kv-cache-unused-capacity.
+# │ Goal: Distinguish fragmentation from a shortage of token slots.
+# │ Show: The free capacity with all gaps open and with only one open.
+# │ How: Compare the request with each gap and with their combined capacity.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt_int, fmt_word
 
-Now suppose only one of the three extents is free and all slots outside them hold live state. If the other two are empty but reserved, internal fragmentation accounts for the shortfall. Releasing those reservations would restore the original three gaps, so the allocator would still face external fragmentation. If the other two extents hold live state, the pool faces an outright shortage. Even packing all the live entries together would leave only 256 free slots.
+class KvFragmentation:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    extents = 3  # scenario assumption: equal gaps separated by live allocations
+    slots_per_extent = 256  # scenario assumption: token slots in each gap
+    requested = 512  # scenario assumption: contiguous token slots needed
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    free_slots = extents * slots_per_extent
+    other_extents = extents - 1
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(extents == 3, "The checkpoint refers to three extents")
+    check(slots_per_extent < requested <= free_slots, "Only the combined space fits the request")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    extents_word_str = fmt_word(extents)
+    other_extents_word_str = fmt_word(other_extents)
+    slots_per_extent_str = fmt_int(slots_per_extent)
+    requested_str = fmt_int(requested)
+    free_slots_str = fmt_int(free_slots)
+```
+
+Suppose live allocations leave `{python} KvFragmentation.extents_word_str` gaps, or free extents, of `{python} KvFragmentation.slots_per_extent_str` token slots each. A new sequence needs `{python} KvFragmentation.requested_str` contiguous slots. The allocator has `{python} KvFragmentation.free_slots_str` free slots in all, but no single extent can hold `{python} KvFragmentation.requested_str` slots. The request fails because of external fragmentation.
+
+Now suppose only one of the `{python} KvFragmentation.extents_word_str` extents is free and all slots outside them hold live state. If the other `{python} KvFragmentation.other_extents_word_str` are empty but reserved, internal fragmentation accounts for the shortfall. Releasing those reservations would restore the original `{python} KvFragmentation.extents_word_str` gaps, so the allocator would still face external fragmentation. If the other `{python} KvFragmentation.other_extents_word_str` extents hold live state, the pool faces an outright shortage. Even packing all the live entries together would leave only `{python} KvFragmentation.slots_per_extent_str` free slots.
 
 The repair agent can hold its allocation throughout a test while other sequences grow. If its live state leaves too little room for another request, the server must decide what to keep during the wait (@sec-vol3-kvcache-swapping). When the pool has room but reservations or scattered gaps strand it, fixed-size blocks let the allocator put that space to use.
 
@@ -1536,8 +1564,8 @@ Each decode takes one position, leaving fewer for prefill. The prompt needs more
 Question: >-
   When should the server keep, move, or rebuild attention state during a tool wait?
 Answer: >-
-  The server keeps the state when memory is spare, the wait is too short to gain from freeing
-  it, or restoring it would miss the deadline, otherwise moves it, or drops it if return is
+  The server keeps the state when memory is spare, or when it can hold the blocks and freeing them
+  gains little or restoring misses the deadline, otherwise moves it, or drops it if return is
   unlikely or rebuilding is faster.
 Supplies: [4]
 Builds: >-

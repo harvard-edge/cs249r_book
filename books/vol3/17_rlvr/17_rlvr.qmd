@@ -910,9 +910,9 @@ It spends generated tokens and sandbox time on many continuations from that poin
 Question: >-
   How much credit does each action get when training compares only whole attempts?
 Answer: >-
-  When an update begins, every sampled token in an attempt gets the same credit, positive above
-  the group's average score and negative below it, and averaging within each attempt makes
-  rewards and penalties per token larger in shorter attempts.
+  Every sampled token in an attempt shares one coefficient, positive above the group's average
+  score and negative below it, and when current and behavior probabilities match, averaging within
+  each attempt makes per-token rewards and penalties larger in shorter attempts.
 Supplies: [2, 3]
 Builds: >-
   Comparing whole attempts costs less than estimating how much each turn helped. A rare pass can
@@ -922,8 +922,8 @@ Teaches:
   - GRPO coefficients
   - Zero-contrast groups
 Reader can: >-
-  Calculate the credit each sampled token receives at the start of an update from its group's
-  scores and its attempt's length.
+  Calculate each sampled token's reward weight at the start of an update from the group's scores
+  and the attempt's length when current and behavior probabilities match.
 -->
 
 ```{python}
@@ -1503,7 +1503,54 @@ To guarantee replay fidelity, the rollout recorder must capture each invocation'
 
 Even with every invocation's input prefix and output tokens preserved in @tbl-vol3-rlvr-rollout-record, only a fraction of the tokens in a multi-turn rollout were chosen by the policy. The rest were supplied by the user prompt, the tool harness, or the container environment. To connect those recorded invocations to the mathematical objectives developed earlier, we map the episode into the flattened policy-token index\index{Rollout!mapping tokens to invocations} $\TokenIndex=1,\ldots,\RolloutPolicyTokenCount_i$ from @sec-vol3-rlvr-grpo-clipped-objective for rollout $\GroupRolloutIndex$, while retaining the structural mapping to invocation $\RolloutTurnIndex$ and the local generation offset. Each conditioning prefix $\ConditioningTokenPrefix_{i,t}$ consists of the exact input context delivered to invocation $\RolloutTurnIndex$ concatenated with the preceding policy tokens generated within that invocation.
 
-A loss that scores actions must separate the tokens the policy generated from those it was conditioned on. Prompts, environment feedback, tool payloads, and harness scaffolding act exclusively as conditioning context\index{Observation loss masking!reinforcement learning}. They propagate activations through the model to shape downstream attention and predictions, but they are not sampled policy actions, so their token log probabilities must never appear in the loss objective. The loss denominator must therefore count only the scored policy tokens\index{Token averaging!loss denominator}, while runtime cost accounting tallies prefill processing and decode generation separately.
+```{python}
+#| echo: false
+#| label: calc-vol3-rlvr-policy-token-index
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ POLICY TOKEN INDICES ACROSS INVOCATIONS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @fig-vol3-rlvr-policy-token-index and
+# │          @sec-vol3-rlvr-policy-actions-conditioning.
+# │ Goal: Locate the first patch token in the rollout.
+# │ Show: Local offsets, policy-token indices, and loss masks for rl_trial_01.
+# │ How: Restart the offset at each invocation and count only sampled tokens.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt_int, fmt_range
+
+class RolloutTokenIndex:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    call_tokens = 12  # scenario assumption: sampled tokens in the test call
+    patch_tokens = 24  # scenario assumption: sampled tokens in the patch
+    prefix_mask, action_mask = 0, 1  # loss mask for inputs and sampled outputs
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    call_offsets = range(call_tokens)
+    patch_offsets = range(patch_tokens)
+    call_indices = range(1, call_tokens + 1)
+    patch_indices = range(call_indices.stop, call_indices.stop + patch_tokens)
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check((call_offsets[-1], patch_offsets[-1]) == (11, 23), "Local offsets in the figure")
+    check((call_indices[-1], patch_indices[0], patch_indices[-1]) == (12, 13, 36), "The policy-token index continues across the failure log")
+    check((prefix_mask, action_mask) == (0, 1), "Only sampled tokens enter the loss")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    call_offsets_str = fmt_range(call_offsets[0], call_offsets[-1], precision=0)
+    patch_offsets_str = fmt_range(patch_offsets[0], patch_offsets[-1], precision=0)
+    call_indices_str = fmt_range(call_indices[0], call_indices[-1], precision=0)
+    patch_indices_str = fmt_range(patch_indices[0], patch_indices[-1], precision=0)
+    first_patch_str = fmt_int(patch_indices[0])
+    prefix_mask_str = fmt_int(prefix_mask)
+    action_mask_str = fmt_int(action_mask)
+```
+
+The tool call appears twice in @fig-vol3-rlvr-policy-token-index, first as a sampled action and then as part of the prefix for the patch.
+
+::: {#fig-vol3-rlvr-policy-token-index fig-env="figure" fig-pos="htb" fig-cap="**Policy Tokens Across Invocations**: In this illustration of `rl_trial_01`, the local offset starts over at the patch. The policy-token index advances from the last token of the tool call to the first token of the patch regardless of the length of the failure log." fig-alt="Two rows share the headings delivered prefix (loss mask `{python} RolloutTokenIndex.prefix_mask_str`) and sampled tokens (loss mask `{python} RolloutTokenIndex.action_mask_str`). In the first turn, the initial prompt precedes the sampled tool call, with local offsets `{python} RolloutTokenIndex.call_offsets_str` and policy-token indices `{python} RolloutTokenIndex.call_indices_str`. In the next turn, the initial prompt, earlier tool call, and returned failure log precede the sampled patch, with local offsets `{python} RolloutTokenIndex.patch_offsets_str` and policy-token indices `{python} RolloutTokenIndex.patch_indices_str`."}
+![](images/svg/policy_token_index.svg)
+:::
+
+To score the first patch token, at policy-token index `{python} RolloutTokenIndex.first_patch_str`, the trainer uses the initial prompt, the earlier tool call, and the truncated failure log. The loss mask\index{Observation loss masking!reinforcement learning} selects the sampled tokens of the tool call and the patch once each. The failure log affects the probability of the patch but contributes no term to the loss. The loss denominator counts only the scored policy tokens\index{Token averaging!loss denominator}, while runtime cost accounting tallies prefill processing and decode generation separately.
 
 This action-scoring mask serves a different purpose from the imitation masks used in supervised fine-tuning\index{Supervised fine-tuning!comparison with policy-action masking}. In the supervised recovery example, the malformed proposal `e2` and its refusal stay in the prefix as context but carry a zero loss mask\index{Observation loss masking!retention of refused actions}, so they are never imitation targets, because the objective is imitation of curated behavior (@sec-vol3-fine-tuning-loss-masking). In reinforcement learning, however, the mask identifies the support of the exploration distribution, and verified trajectory post-training (principle \ref{pri-vol3-trajectory-post-training}) admits every sampled action, weighted by its verified outcome. If the policy samples an invalid JSON schema or an unparsable shell command during exploration, that sequence is an authentic policy action, even if the execution harness subsequently refuses to dispatch it. Masking those tokens out because a curator would not present them as demonstrations corrupts the estimator. The malformed tokens escape the negative update, and the failing rollout's whole negative coefficient lands on its remaining well-formed tokens, so the update pushes down valid syntax in place of the mistake.
 
