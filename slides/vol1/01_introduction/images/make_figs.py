@@ -4,7 +4,7 @@
 Every plotted value and every printed label comes from MLSysIM through
 calcs.py (val() and num() give the formatted string and the float the slides
 print), or from the measured series MLSysIM holds:
-  - Google Flu Trends against the CDC count: slides/vol1/01_introduction/images/data/google_flu_trends_cdc_ilinet.csv
+  - Google Flu Trends against the CDC figure: slides/vol1/01_introduction/images/data/google_flu_trends_cdc_ilinet.csv
     (Delphi Epidata API), seasons and peaks from Scenarios.GoogleFluTrendsDrift.
   - GPU-days: the registry's AlexNet, GPT-3, and GPT-4-class training runs.
   - Iron-law bars: Scenarios.ResNet50Batch64StepH100 and Gpt2XlDecodeStepH100
@@ -80,7 +80,7 @@ for i, (lab, r) in enumerate(seasons):
     if lab in drift_labels:
         ax.text(i, r + 0.04, drift_labels[lab], ha='center', va='bottom', color=C[ck], fontsize=12, fontweight='bold')
 ax.axhline(1.0, color=C['text'], lw=1.2, ls='--')
-ax.text(-0.45, 1.04, 'estimate = CDC count', fontsize=10, color=C['text'], va='bottom')
+ax.text(-0.45, 1.04, 'estimate = CDC figure', fontsize=10, color=C['text'], va='bottom')
 ax.set_xticks(range(len(seasons)))
 ax.set_xticklabels([s[0] for s in seasons], fontsize=10)
 ax.set_ylim(0, 1.95)
