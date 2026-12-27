@@ -150,7 +150,7 @@ def bounds():
         ax.text(s0 * 1.08, s0 * e * 0.17, '0.5', color=C['memory'], fontsize=13, fontweight='bold')
         a3 = alpha(k >= 3)
         ax.plot(S, 1.0 * S * e, color=C['data'], lw=3, ls=(0, (6, 3)), alpha=a3)
-        ax.text(28, 0.0045, 'DAgger, $u=1$: $uS\\varepsilon$', color=C['data'], fontsize=12, fontweight='bold', alpha=a3)
+        ax.text(28, 0.0045, 'DAgger, $u=1$: $uS\\varepsilon_N$', color=C['data'], fontsize=12, fontweight='bold', alpha=a3)
         ax.axvline(s0, color=C['grid'], lw=1, zorder=0)
         ax.set_xscale('log')
         ax.set_yscale('log')
@@ -163,7 +163,10 @@ def bounds():
         ax.set_yticklabels(['0.01', '1', '100'])
         ax.set_xlabel('Horizon $S$ (control steps)')
         ax.set_ylabel('Worst-case\nexcess cost')
-        ax.text(0.015, 1.0, 'average disagreement $\\varepsilon = 0.001$', transform=ax.transAxes, ha='left', va='bottom', fontsize=11, color=C['text'])
+        losses = 'expert-state disagreement $\\varepsilon = 0.001$'
+        if k == 3:
+            losses += ', learner-state loss $\\varepsilon_N = 0.001$'
+        ax.text(0.015, 1.0, losses, transform=ax.transAxes, ha='left', va='bottom', fontsize=11, color=C['text'])
         sp.save(fig, OUT / f'bound_step{k}.svg')
 
 def lerobot():

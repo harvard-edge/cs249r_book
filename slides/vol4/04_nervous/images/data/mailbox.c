@@ -3,7 +3,7 @@
    Three exchanges: a blocking mutex, a one-attempt try-lock (as ros2_control's
    RealtimeBuffer::readFromRT), and a one-attempt seqlock.
    Usage: mailbox VARIANT SECONDS out.csv   (VARIANT: mutex | trylock | seqlock)
-   Each CSV row: tick, read time in ns, outcome (0 fresh, 1 kept prior, 2 rejected torn). */
+   Each CSV row: tick, read time in ns, outcome (0 fresh, 1 kept prior, 2 rejected read attempt). */
 #include <mach/mach.h>
 #include <mach/mach_time.h>
 #include <mach/thread_policy.h>

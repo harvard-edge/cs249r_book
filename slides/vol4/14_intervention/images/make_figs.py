@@ -303,12 +303,15 @@ def fsm():
             out.append(text(x + W / 2, y + 68, token[k], 20, SLATE, italic=True))
         return out
     for step in (1, 2, 3):
-        b = [f'<path d="M4,22 H896 V236 H690 V392 H4 Z" fill="none" stroke="{GRAY}" stroke-width="2" stroke-dasharray="8,6"/>']
+        b = [f'<path d="M4,6 H896 V236 H690 V392 H4 Z" fill="none" stroke="{GRAY}" stroke-width="2" stroke-dasharray="8,6"/>']
         b.append(text(14, 382, 'Italic: who holds the proposal token', 20, SLATE, anchor='start', italic=True))
         for k in ['AUTO', 'PEND', 'BLEND', 'MAN']:
             b += node(k)
         cy = 74 + H / 2
-        for a, c, lab, colr, mk in [('AUTO', 'PEND', 'request', NAVY, 'ahn'), ('PEND', 'BLEND', 'commit', GREEN, 'ahg'), ('BLEND', 'MAN', 'done', BLUE, 'ahb')]:
+        for a, c, lab, colr, mk in [('AUTO', 'PEND', 'policy request', NAVY, 'ahn'), ('PEND', 'BLEND', 'commit', GREEN, 'ahg'), ('BLEND', 'MAN', 'done', BLUE, 'ahb')]:
+            if a == 'AUTO':
+                b.append('<path d="M96,72 V42 H560 V72" fill="none" stroke="#059669" stroke-width="2.5" marker-end="url(#ahg)"/>')
+                b.append(text(328, 33, 'operator override: commit', 18, GREEN, weight='bold'))
             xa = pos[a][0] + W
             xc = pos[c][0]
             b.append(arrow(xa + 2, cy, xc - 2, cy, colr, marker=mk))
