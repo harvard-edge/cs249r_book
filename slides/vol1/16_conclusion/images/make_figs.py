@@ -15,7 +15,7 @@ value is sourced:
     (L10, Model Compression Sec. 10.1); 16 bytes per parameter, PaLM about
     8.6 TB, about 100 H100s (L8, derived there); batch 1 $3.92 against
     batch 8 $0.52 per million requests, 7.5x (L13, Example 13.3); Zillow
-    $304 million write-down (L14, Zillow Q3 2021 letter); 17.7 against 46.5
+    $304 million write-down (L14, Zillow Q3 2021 letter); 17.7 against 59
     percent (L15, Obermeyer et al. 2019); Tay suspended after 16 hours (L4,
     War Story 4.1); GPT-2 saw each WebText token about 17 times (L9).
   - Fleet failure chain: chapter Sec. 16.1 (composite scenario, margin
@@ -149,7 +149,7 @@ def bars(path, rows, size, log=False, ticks=None, xlabel=None, xlim=None, fs=11,
         ax.set_xlabel(xlabel, fontsize=fs - 1)
     sp.save(fig, path)
 g = Svg(900, 366)
-layers = [('Applications', 'Black share enrolled: 17.7% by cost, 46.5% by need', 'L15', 0.12), ('Operations', '$304M inventory write-down', 'L14', 0.17), ('Serving', 'Batch 1 costs 7.5× batch 8', 'L13', 0.22), ('Training', '16 bytes per parameter: PaLM ≈ 100 H100s', 'L8', 0.12), ('Models', '7B model in FP16 = 14 GB; phone has 8 GB', 'L10', 0.17), ('Frameworks', 'Host 8.6 ms against 0.9 ms of weight reads', 'L7', 0.22), ('Hardware', 'TPU 30 to 80× perf/W; 20 TOPS/W rated, 1.5 sustained', 'L11, L12', 0.12)]
+layers = [('Applications', 'Black share enrolled: 17.7% by cost, 59% in simulation', 'L15', 0.12), ('Operations', '$304M inventory write-down', 'L14', 0.17), ('Serving', 'Batch 1 costs 7.5× batch 8', 'L13', 0.22), ('Training', '16 bytes per parameter: PaLM ≈ 100 H100s', 'L8', 0.12), ('Models', '7B model in FP16 = 14 GB; phone has 8 GB', 'L10', 0.17), ('Frameworks', 'Host 8.6 ms against 0.9 ms of weight reads', 'L7', 0.22), ('Hardware', 'TPU 30 to 80× perf/W; 20 TOPS/W rated, 1.5 sustained', 'L11, L12', 0.12)]
 for i, (name, fact, lec, op) in enumerate(layers):
     y = 6 + i * 46
     g.add(1, f'<rect x="10" y="{y}" width="786" height="40" rx="7" fill="{CRIMSON}" fill-opacity="{op}"/>')

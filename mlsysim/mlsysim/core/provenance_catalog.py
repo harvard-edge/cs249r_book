@@ -1026,7 +1026,7 @@ OPEN_X_EMBODIMENT_DATASET = _lit(
     "Open X-Embodiment Collaboration et al. (2023), Open X-Embodiment: Robotic Learning Datasets and RT-X Models",
     url="https://arxiv.org/abs/2310.08864",
     verified="2026-09-18",
-    notes="The paper reports 1M+ real robot trajectories across 22 embodiments and 527 skills, pooled from 60 existing robot datasets; episodes stores that rounded lower bound. The release overview sheet (v1.0) lists 1,372,481 physical episodes. For the exact composition, see the Tier 2 CSV.",
+    notes="The paper reports 1M+ real robot trajectories across 22 embodiments, 527 skills, and 160,266 tasks, pooled from 60 existing robot datasets; episodes stores that rounded lower bound. The release overview sheet (v1.0) lists 1,372,481 physical episodes. For the exact composition, see the Tier 2 CSV.",
 )
 
 DROID_DATASET = _lit(

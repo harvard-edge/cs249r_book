@@ -467,8 +467,9 @@ class TransformerWorkload(Workload):
     inference_flops_tokens: Optional[int] = Field(default=1, ge=1)
     # Architecture facts from the model card / paper.
     # ``context_length`` is the pre-training / supported context window in
-    # tokens; ``vocab_size`` is the tokenizer vocabulary. Both are optional
-    # because not every source states them.
+    # tokens; ``vocab_size`` counts token embedding rows, padding included, so
+    # it can exceed the tokenizer's token count. Both are optional because
+    # not every source states them.
     context_length: Optional[int] = None
     vocab_size: Optional[int] = None
     # Reported training emissions (mass of CO2e, e.g. metric tonnes).
