@@ -149,7 +149,7 @@ def bars(path, rows, size, log=False, ticks=None, xlabel=None, xlim=None, fs=11,
         ax.set_xlabel(xlabel, fontsize=fs - 1)
     sp.save(fig, path)
 g = Svg(900, 366)
-layers = [('Applications', 'Black share enrolled: 17.7% by cost, 46.5% by need', 'L15', 0.12), ('Operations', '$304M write-down, every server up', 'L14', 0.17), ('Serving', 'Batch 1 costs 7.5× batch 8', 'L13', 0.22), ('Training', '16 bytes per parameter: PaLM ≈ 100 H100s', 'L8', 0.12), ('Models', '7B model in FP16 = 14 GB; phone has 8 GB', 'L10', 0.17), ('Frameworks', 'Host 8.6 ms against 0.9 ms of weight reads', 'L7', 0.22), ('Hardware', 'TPU 30 to 80× perf/W; 20 TOPS/W rated, 1.5 sustained', 'L11, L12', 0.12)]
+layers = [('Applications', 'Black share enrolled: 17.7% by cost, 46.5% by need', 'L15', 0.12), ('Operations', '$304M inventory write-down', 'L14', 0.17), ('Serving', 'Batch 1 costs 7.5× batch 8', 'L13', 0.22), ('Training', '16 bytes per parameter: PaLM ≈ 100 H100s', 'L8', 0.12), ('Models', '7B model in FP16 = 14 GB; phone has 8 GB', 'L10', 0.17), ('Frameworks', 'Host 8.6 ms against 0.9 ms of weight reads', 'L7', 0.22), ('Hardware', 'TPU 30 to 80× perf/W; 20 TOPS/W rated, 1.5 sustained', 'L11, L12', 0.12)]
 for i, (name, fact, lec, op) in enumerate(layers):
     y = 6 + i * 46
     g.add(1, f'<rect x="10" y="{y}" width="786" height="40" rx="7" fill="{CRIMSON}" fill-opacity="{op}"/>')

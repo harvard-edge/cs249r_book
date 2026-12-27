@@ -84,7 +84,7 @@
     \mlsysnotemeta{3 min}{Core}%
     Part 1 ended with a question about one server with eight H100 GPUs running Llama 2 70B. Its scores come from MLPerf Inference, the benchmark suite from Lecture 12. The top bar has no deadline, so the server runs as fast as it can. In the second test, requests arrive at random and two deadlines apply. TTFT limits the wait for the first token, and TPOT limits the average time between successive tokens in a reply. With a TPOT of 200 ms, the server loses almost nothing. The third test cuts the TPOT to 40 ms, five times shorter, and tightens the TTFT as well. Before looking at its bar, predict how much throughput remains.
 
-    \notecue{Check}{The answer is C, about 40 percent. A GPU can produce one conversation's next token far faster than 40 ms, which might suggest A. A server earns its throughput by running many conversations together, however, and that is what the deadline limits. If throughput fell in step with the deadline, a fifth would remain, and D is lower still.}
+    \notecue{Check}{The answer is C, about 40 percent. In a published test on eight H100s, the median gap between tokens without batching was 28 ms, which might suggest A. A server earns its throughput by running many conversations together, and the deadline can limit how many join. If throughput fell in step with the deadline, a fifth would remain, and D is lower still.}
   }
 \end{frame}
 
@@ -239,13 +239,13 @@
 \begin{frame}{A TPOT target caps the batch, and memory caps it again}
   \centering
   \mlsyssteps[width=0.95\textwidth,height=4.9cm,keepaspectratio]{frontier_step}{3}\\[0.0cm]
-  \uncover<3->{\footnotesize Measured (Splitwise, H100): a batch of 64 only doubles TPOT; then memory runs out.}
-  \mlsyscredit{\bookref{sec-model-serving-decode-floor-7d3a} (batch 1 and 32) and \booksec{sec-model-serving-memory-kv-cache-d1ea} (85.9 GB, the H100's 80 GiB in decimal units). Gray points derived: (3.0 + 0.3146 B) GB / 3.35 TB/s. Patel et al., ``Splitwise,'' \S III-C, Fig.~6b.}
+  \uncover<3->{\footnotesize Measured (Splitwise, eight H100s): a batch of 64 only doubles TPOT; then memory runs out.}
+  \mlsyscredit{\bookref{sec-model-serving-decode-floor-7d3a} (batch 1 and 32) and \booksec{sec-model-serving-memory-kv-cache-d1ea} (85.9 GB, the H100's 80 GiB in decimal units). Gray points derived: (3.0 + 0.3146 B) GB / 3.35 TB/s. Patel et al., ``Splitwise,'' \S III-C, Fig.~5b, and \S III-D, Fig.~6b.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
     The batch of 32 made each user wait longer and made the server more productive. This curve follows that trade as the batch keeps growing. At the left, more conversations share the same weight read, so throughput rises and the TPOT hardly changes. Further right, the caches make up most of what each step reads. Each new conversation then lengthens the step almost as much as it adds tokens, so throughput levels off while the TPOT climbs.
 
-    Two limits decide how far along the curve a server can go. A 20 ms target stops it at 203 conversations. Memory stops it at 263, and would be the first limit under a looser target such as 40 ms. Splitwise measured the same pattern on a real H100. A tighter deadline therefore means a smaller batch and fewer tokens per second, which begins to explain our opening puzzle.
+    Two limits decide how far along the curve a server can go. A 20 ms target stops it at 203 conversations. Memory stops it at 263, and would be the first limit under a looser target such as 40 ms. Splitwise found that throughput also rose with batch size on a server with eight H100s. When a tighter deadline rules out the larger batches, throughput can fall. That gives us one possible explanation for the opening puzzle.
 
     \notecue{Watch for}{The curve is a best case set by memory bandwidth, with every context full. Real software is slower, and shorter contexts allow larger batches.}
   }
@@ -268,14 +268,14 @@
     \bottomrule
   \end{tabular}\par
   \vspace{0.15cm}
-  \raggedright{\small Llama 3.1 8B, vLLM, one H100, 64 conversations at once. ITL: inter-token latency.}\\[0.08cm]
-  \uncover<2->{\small Long prompts: the p99 gap is \textbf{\textcolor{errorstroke}{17.8$\times$}} the median. Something stalls every stream at once.}
+  \raggedright{\small Llama 3.1 8B, vLLM, one H100, up to 64 conversations at once. ITL: inter-token latency.}\\[0.08cm]
+  \uncover<2->{\small Long prompts: the p99 gap is \textbf{\textcolor{errorstroke}{17.8$\times$}} the median. What could cause such long gaps?}
   \mlsyscredit{vLLM 0.10.1.1 serving benchmark, Llama-3.1-8B-Instruct, one H100 80GB HBM3; output posted in github.com/vllm-project/vllm/issues/24684 (2025-09-11). Values quoted as one table; token counts derived.}
   \note{%
     \mlsysnotemeta{2.5 min}{Optional}%
-    The curve was a calculation, and this table is the report of a real server. It is vLLM, the open-source system from Lecture 6b, serving 64 conversations at once. A real server does not have one TTFT or one TPOT. It has a spread of values, so the report gives medians and 99th percentiles.
+    The curve was a calculation, and this table is the report of a real server. It is vLLM, the open-source system from Lecture 6b, serving up to 64 conversations at once. A real server does not have one TTFT or one TPOT. It has a spread of values, so the report gives medians and 99th percentiles.
 
-    With short prompts, on the left, both of the chapter's targets are met comfortably. With long prompts, look at the last two rows. Inter-token latency, or ITL, is the gap between one token and the next. Its median hardly changes, but its 99th percentile jumps to almost 200 ms. Most tokens arrive on time, and a few arrive very late. The mean TPOT roughly doubles, but it cannot show that the delay falls on a few tokens. Each request's TPOT averages its gaps, so a long pause counts only once among all the short gaps. We will find what causes these stalls at the end of this section.
+    With short prompts, on the left, both of the chapter's targets are met comfortably. With long prompts, look at the last two rows. Inter-token latency, or ITL, is the gap between one token and the next. Its median hardly changes, but its 99th percentile jumps to almost 200 ms. Most tokens arrive on time, and a few arrive very late. The mean TPOT roughly doubles, but it cannot show that the delay falls on a few tokens. Each request's TPOT averages its gaps, so a long pause counts only once among all the short gaps. We will consider one possible cause at the end of this section.
   }
 \end{frame}
 
@@ -350,7 +350,7 @@
   \begin{columns}[c]
     \begin{column}{0.31\textwidth}
       \begin{mlsyscard}{errorstroke}\small
-        TPOT is met most of the time, but now and then all streams pause at once.
+        Suppose TPOT is met most of the time, but now and then all streams pause at once.
       \end{mlsyscard}
       \vspace{0.12cm}
       {\footnotesize Measured (vLLM, H100, long prompts): ITL median 11.13 ms, p99 \textbf{198.59} ms.}
@@ -358,15 +358,15 @@
     \begin{column}{0.67\textwidth}
       \centering
       \mlsyssteps[width=\textwidth,height=4.0cm,keepaspectratio]{stall_step}{3}\\[0.06cm]
-      \uncover<3->{\footnotesize The new chat's first token moves from 44 to 52 ms. Measured (Sarathi-Serve): 2.6 to 3.7$\times$ the capacity of vLLM.}
+      \uncover<3->{\footnotesize The new chat's first token moves from 44 to 52 ms (estimated). Sarathi-Serve measured up to 2.6$\times$ (Mistral 7B) and 3.7$\times$ (Yi 34B) vLLM's capacity.}
     \end{column}
   \end{columns}
   \mlsyscredit{Derived from \bookref{sec-model-serving-production-case-study-serving-llama38b-0499} and \booksec{sec-model-serving-continuous-batching-8bb6} (interactive Explore figure 8; Llama 3 8B, 4 GB INT4, 20 ms TPOT). Agrawal et al., ``Sarathi-Serve,'' OSDI 2024.}
   \note{%
     \mlsysnotemeta{3.5 min}{Core}%
-    Continuous batching keeps the slots full, but it brings a new symptom. Most tokens arrive on time, and then every conversation pauses at the same moment. The measurement on the left shows it in the gaps between tokens, called inter-token latency or ITL. Consider Llama 3 8B serving 32 conversations. A normal step takes 2.8 ms, far inside a 20 ms target. It reads the weights and 32 caches of 1,256 tokens. What could make all 32 wait at once?
+    Continuous batching keeps the slots full. Suppose most tokens arrive on time, and then every conversation pauses at the same moment. The measurement on the left summarizes the gaps between tokens, called inter-token latency or ITL. Consider Llama 3 8B serving 32 conversations. A normal step takes 2.8 ms, far inside a 20 ms target. It reads the weights and 32 caches of 1,256 tokens. What could make all 32 wait at once?
 
-    \notecue{Check}{A new conversation has arrived, and its prompt must be processed before it can join. Run in one step, a 1,000-token prompt makes that step 44 ms long, and everyone else waits for it. Random delays would not strike all the streams together. Sarathi-Serve, a 2024 system, splits the prompt into chunks and adds one chunk to each decode step. With four chunks, every step takes 13.1 ms and the running conversations stay within their target. The newcomer pays a little, because its own first token comes 8 ms later.}
+    \notecue{Check}{A new conversation has arrived, and its prompt must be processed before it can join. Run in one step, a 1,000-token prompt makes that step 44 ms long, and everyone else waits for it. One shared step can delay all 32 streams. Sarathi-Serve, a 2024 system, splits the prompt into chunks and adds one chunk to each decode step. With four chunks, the estimated time per step falls to 13.1 ms, leaving room under the 20 ms target. The newcomer pays a little, because its own first token comes 8 ms later.}
 
     \notecue{Watch for}{The step times in the chart are calculated floors. Each chunk adds a quarter of the 41.3 ms prefill. Only the ITL and the Sarathi-Serve gain are measured.}
   }
@@ -454,7 +454,7 @@
     \ind{4}req\_blocks.extend(new\_blocks)
   \end{logblock}
   \vspace{0.08cm}
-  {\footnotesize\textbf{The startup log:} Llama 3 8B, 16-bit, one H100, default settings}\par\vspace{0.05cm}
+  {\footnotesize\textbf{The startup log:} Llama 3 8B, 16-bit, one H100}\par\vspace{0.05cm}
   \begin{logblock}[8]\fontsize{8}{9.2}\selectfont
     {}[gpu\_model\_runner.py:1624] Model loading took 14.9596 GiB and 0.153384 seconds\\
     {}[gpu\_worker.py:227] Available KV cache memory: 51.39 GiB\\
@@ -462,13 +462,13 @@
     {}[kv\_cache\_utils.py:719] Maximum concurrency for 8,192 tokens per request: \textbf{\textcolor{errorstroke}{51.39x}}
   \end{logblock}
   \vspace{0.08cm}
-  \uncover<2->{\footnotesize Estimate 65 $\rightarrow$ 51.39: vLLM uses 0.9 of 80 GiB and keeps 5.65 GiB for activations (derived).}
+  \uncover<2->{\footnotesize Estimate 65 $\rightarrow$ 51.39: assuming a budget of 90\% of 80 GiB, about 5.65 GiB goes to overhead.}
   \mlsyscredit{Code: vLLM v0.9.1 (b6553be), vllm/v1/core/single\_type\_kv\_cache\_manager.py, lines 121--127 (Apache 2.0). Log: github.com/vllm-project/vllm/issues/21266 (level and timestamps elided).}
   \note{%
     \mlsysnotemeta{2.5 min}{Optional}%
     We can now check our estimate of 65 against a real server. The code at the top is vLLM's own, and it is paging in a few lines. It works out how many blocks a request needs for its tokens, subtracts the blocks the request already holds, and fetches only the difference.
 
-    The log below it was printed when vLLM started Llama 3 8B on one H100, and its last line reports room for 51.39 conversations. The log counts in GiB, so its 14.96 GiB of weights is our 16.1 GB. Its bytes per token also match ours, so the difference must lie in the memory available. By default vLLM uses only 90 percent of the GPU's memory, and it keeps another 5.65 GiB for activations, the temporary results of each pass. Our estimate counted all of that as free. An estimate like ours gives an upper limit, and the log shows what the server holds back.
+    The log below it was printed when vLLM started Llama 3 8B on one H100, and its last line reports room for 51.39 conversations. The log counts in GiB, so its 14.96 GiB of weights is our 16.1 GB. Its bytes per token also match ours, so the difference must lie in the memory available. If vLLM budgets 90 percent of the full 80 GiB, subtracting the weights and the KV cache leaves about 5.65 GiB for activations and other overhead. Our estimate counted all of that as free. An estimate like ours gives an upper limit, and the log shows what the server holds back.
   }
 \end{frame}
 
@@ -664,15 +664,15 @@
     \begin{column}{0.41\textwidth}
       \centering\safeimg[width=\textwidth,height=2.6cm,keepaspectratio]{hook_thumb.pdf}\\[0.02cm]
       {\footnotesize\textcolor{midgray}{tokens/s at each TPOT bound}}\\[0.15cm]
-      \uncover<2->{\footnotesize Streams in decode $\le$ tokens/s $\times$ TPOT\\[0.05cm]
+      \uncover<2->{\footnotesize If the mean gap meets the target,\newline mean streams $\le$ tokens/s $\times$ target\\[0.05cm]
       $\text{30{,}904} \times 0.2$: at most $\mathbf{\text{6{,}181}}$\\ $\text{12{,}979} \times 0.04$: at most $\mathbf{519}$\\[0.03cm]
       {\footnotesize\textcolor{midgray}{(derived bounds)}}}
     \end{column}
     \begin{column}{0.57\textwidth}\small
       \only<1|handout:0>{\normalsize Name the three limits on how many sequences share a decode step, and one lever for each.}%
-      \only<2-|handout:1>{\small Memory holds about \textbf{1,330} streams (derived).\\[0.1cm]
-      At 200 ms, memory sets the limit.\\
-      \textbf{\textcolor{mlsysaccent}{At 40 ms, the deadline sets the limit.}}\\[0.2cm]}
+      \only<2-|handout:1>{\small Memory has room for about \textbf{1,330} streams (derived). The tighter limit:\\[0.1cm]
+      At 200 ms, memory.\\
+      \textbf{\textcolor{mlsysaccent}{At 40 ms, the TPOT target.}}\\[0.2cm]}
       \uncover<3->{\small
       \begin{tabular}{@{}P{1.5cm}P{5.6cm}@{}}\toprule
         \textbf{Limit} & \textbf{Levers} \\\midrule
@@ -685,9 +685,9 @@
   \mlsyscredit{MLPerf Inference v5.0, 5.0-0020 (Llama 2 70B, 8$\times$ H100). Little 1961, as in Part 1.}
   \note{%
     \mlsysnotemeta{4 min}{Core}%
-    We can now explain the opening result. Little's law, from Part 1, says that the number of requests in a system is the arrival rate times the time each one stays. Applied to tokens, it says that the conversations decoding at once number at most the throughput times the TPOT. That gives 6,181 at 200 ms and 519 at 40 ms. Memory sets a separate limit, because the eight GPUs have room for about 1,330 caches. At 200 ms, memory fills long before the deadline matters, so the deadline costs almost nothing. At 40 ms, the deadline comes first. The batch must shrink, and throughput falls with it. Before reading the table, name three limits on sharing a decode step and one remedy for each.
+    We can now test one explanation for the opening result. Little's law, from Part 1, says that the number of requests in a system is the arrival rate times the time each one stays. If the average gap between tokens meets the target, the average number in decode is at most throughput times that target. That gives estimates of 6,181 at 200 ms and 519 at 40 ms. We estimate room for about 1,330 caches across the eight GPUs. In this estimate, memory is the tighter limit at 200 ms, and the TPOT target is the tighter one at 40 ms. A smaller batch could explain the drop in throughput. Before reading the table, name three limits on sharing a decode step and one remedy for each.
 
-    \notecue{Check}{The limits are the TPOT target, cache memory, and long prompts that interrupt decode. Paging would not help at 40 ms, because memory is not what runs out. The step itself must get shorter.}
+    \notecue{Check}{The limits are the TPOT target, cache memory, and long prompts that interrupt decode. If TPOT limits the batch at 40 ms, fitting more caches alone will not help. The server must spend less time per output token. It can shorten the step or produce more tokens in each step.}
 
     \notecue{Watch for}{The 1,330 assumes 16-bit weights, a 16-bit cache, and conversations of 1,256 tokens. With both the weights and the cache in 8 bits it would be about 3,000, still below 6,181.}
   }

@@ -261,7 +261,7 @@ fig, ax = plt.subplots(figsize=(3.4, 2.55))
 ax.step(steps / 1000, logs, where='post', color=C['memory'], lw=2.2)
 ax.plot([s / 1000 for s, _ in skips], [v + 1 for _, v in skips], 'o', ms=6, color=C['danger'], mec='white', mew=1)
 ax.text(1, 23.2, '× 2 every\n2,000 clean\nsteps', color=C['memory'], fontsize=11, fontweight='bold', va='center', linespacing=1.05)
-ax.text(27.5, 26.1, 'overflow: skip, ÷ 2', color=C['danger'], fontsize=11, fontweight='bold', ha='right', va='bottom')
+ax.text(27.5, 26.1, 'inf or NaN: skip, ÷ 2', color=C['danger'], fontsize=11, fontweight='bold', ha='right', va='bottom')
 ax.set_xlim(0, 28)
 ax.set_ylim(15, 27.4)
 ax.set_yticks([16, 20, 24], ['2¹⁶', '2²⁰', '2²⁴'])
@@ -531,7 +531,7 @@ def mixed_precision_steps():
             s.append(_arr(336, 226, 268, 226, C['compute']))
             s.append(_box(24, 178, 240, 96, C['network_l'], C['network'], 2.6))
             s.append(text(144, 208, '5. Divide by S', C['network'], 21, 700, 'middle'))
-            s.append(text(144, 242, 'FP32; skip on overflow', C['text'], 20, 400, 'middle'))
+            s.append(text(144, 242, 'FP32; skip on inf or NaN', C['text'], 20, 400, 'middle'))
 
         # Step 3: Return arrow (Stage 6: Update FP32 Master)
         if step >= 3:
