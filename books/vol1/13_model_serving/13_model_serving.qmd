@@ -116,7 +116,7 @@ class DailySavings:
 
 _Why does serving change the optimization priorities that made training successful?_
 
-A training job can assemble a large batch of images before it starts a pass. A user who has just uploaded a photograph is waiting for its label. The server can save machine time by processing several photographs together, but the first user may have to wait for the others to arrive. During a burst of uploads, requests can arrive faster than the server can finish them. The queue can persist long after the burst ends. Leaving some capacity free lets the server catch up. At the scale of a billion requests a day, freeing a millisecond of machine time per request saves more than `{python} DailySavings.days_word_str` days of machine time each day. Whether that saving helps a user depends on where the request spent its time. The model can run faster while the upload takes just as long. If a queue has formed, the faster model can free the server to start the next request sooner, shortening the wait for everyone behind it. A chat service faces a further constraint. The user waits for the first word and then expects a steady reply. Each conversation occupies memory until the reply is complete. A late answer can be as useless as a wrong one. To find what share of requests received an adequate answer on time, the team must count all arrivals, including the requests the server turned away. To meet the target at peak traffic, the team may have to pay for capacity that sits idle for much of the day. In D·A·M terms, the data determine when work arrives, the algorithm determines what each request needs, and the machine determines how much of that work can finish before the deadline.
+A training job can assemble a large batch of images before it starts a pass. A user who has just uploaded a photograph is waiting for its label. The server can save machine time by processing several photographs together, but the first user may have to wait for the others to arrive. During a burst of uploads, requests can arrive faster than the server can finish them. The queue can persist long after the burst ends. Leaving some capacity free lets the server catch up. At the scale of a billion requests a day, freeing a millisecond of machine time per request saves more than `{python} DailySavings.days_word_str` days of machine time each day. Whether that saving helps a user depends on where the request spent its time. The model can run faster while the upload takes just as long. If a queue has formed, the faster model can free the server to start the next request sooner, shortening the wait for everyone behind it. A chat service faces a further constraint. The user waits for the first word and then expects a steady reply. Each conversation occupies memory until the reply is complete. A late answer can be as useless as a wrong one. To find what share of requests received an adequate answer on time, the team must count all eligible requests, including those the server turned away. To meet the target at peak traffic, the team may have to pay for capacity that sits idle for much of the day. In D·A·M terms, the data determine when work arrives, the algorithm determines what each request needs, and the machine determines how much of that work can finish before the deadline.
 
 ::: {.content-visible when-format="pdf"}
 
@@ -237,7 +237,7 @@ GPT-2 XL is the large language model (LLM) behind the chat service. For a single
 
 : **Chapter Map**: Each section answers one serving decision, in most sections on one of the running cases, and names the iron law term or resource that decision most affects. After placement fixes when and where predictions run, the next four rows follow a request through a single replica, from the architecture of the server to batching. The remaining rows change what the replica executes, how its host feeds it, how it starts, what it produces, and what it costs. {#tbl-model-serving-chapter-spine tbl-colwidths="[22,32,22,24]"}
 
-Leaving capacity free for bursts shortens the queue, but even an idle replica has only part of each request's time budget to spend waiting for a batch. For an uploaded photograph, the server must leave time to prepare the image, run the model, and return the label. For a photograph already in a library, the server can compute the label before anyone asks for it.
+Leaving capacity free for bursts shortens the queue. Even an idle replica can spend only part of a request's time budget waiting for a batch. It must reserve time after arrival to prepare the input, run the model, and send the reply.
 
 ::: {.quiz type="mcq" answer="B"}
 In the serving inversion, what operating target replaces maximum hardware utilization?
@@ -258,7 +258,7 @@ Stochastic arrivals make queues and waits grow nonlinearly as utilization nears 
 Why does serving a model at batch one lower hardware efficiency compared with large training batches?
 
 ::: {.answer}
-At batch one, each input pays the full weight read and per-kernel launch overhead that a large batch shares across many inputs, and one input leaves the matrix units underused. Check that you named an unamortized fixed cost.
+At batch one, each input pays for a full weight read and every kernel launch. A large batch shares both costs and gives the matrix units more work per launch. Check that you named a shared cost.
 
 *Learning Objective*: Explain why batch-one serving exposes fixed costs.
 :::
@@ -611,7 +611,7 @@ c. Memory and power limits of each user's phone
 d. Launch overhead from serving each request at batch one
 
 ::: {.answer}
-Static inference moves the model off the request path, so a query is a key-value lookup; the cost becomes storing predictions per user-item pair and serving stale ones until the next refresh. Stochastic arrivals and batch-one overhead burden dynamic inference.
+A lookup replaces the forward pass. The predictions must fit in storage, and a stale recommendation can persist until the next refresh.
 
 *Learning Objective*: Identify the binding constraints of static inference.
 :::
@@ -3062,7 +3062,7 @@ c. `{python} SelfCheckQueuingTheoryTail.p95_str` times the service time
 d. `{python} SelfCheckQueuingTheoryTail.p99_str` times the service time
 
 ::: {.answer}
-In units of the service time, p99 ≈ `{python} ResponsePercentile.factor_str` / (1 − ρ) = `{python} ResponsePercentile.factor_str` / `{python} SelfCheckQueuingTheoryTail.spare_str` ≈ `{python} SelfCheckQueuingTheoryTail.p99_str`. The `{python} SelfCheckQueuingTheoryTail.mean_str` multiple is the mean at `{python} TailLatencyMultiples.rho_pct_str`; the tail sits `{python} ResponsePercentile.factor_str` times above that mean.
+In units of the service time, p99 ≈ `{python} ResponsePercentile.factor_str` / (1 − ρ) = `{python} ResponsePercentile.factor_str` / `{python} SelfCheckQueuingTheoryTail.spare_str` ≈ `{python} SelfCheckQueuingTheoryTail.p99_str`. At `{python} TailLatencyMultiples.rho_pct_str` utilization, the mean is `{python} SelfCheckQueuingTheoryTail.mean_str` times the service time. The p99 is `{python} ResponsePercentile.factor_str` times that mean.
 
 *Learning Objective*: Calculate M/M/1 p99 latency from utilization.
 :::
@@ -3072,7 +3072,7 @@ In units of the service time, p99 ≈ `{python} ResponsePercentile.factor_str` /
 Why can racing a duplicate request worsen tail latency when every worker is saturated?
 
 ::: {.answer}
-Hedging helps only when spare capacity exists. Under overload, each duplicate adds work to a queue that already grows faster than it drains, so waits rise; admission control or a faster fallback that meets the quality requirement can reduce the load.
+A duplicate adds work when no worker has spare capacity. It can delay other requests and raise tail latency even if the first copy finishes on time. Check that you accounted for both copies.
 
 *Learning Objective*: Analyze why hedging fails when a node is overloaded.
 :::
@@ -4471,7 +4471,7 @@ Mean formation delay is `{python} SelfCheckThroughputOptimization.mean_batch_wai
 A single worker serves ResNet-50 at `{python} BatchingTax.b1_rate_rps_str` at batch one but receives `{python} BatchingTax.lambda_qps_str`. Why can batching lower its loaded latency despite adding formation delay?
 
 ::: {.answer}
-At batch one arrivals exceed the service rate, so the backlog grows without bound. If the worker runs large enough batches often enough to sustain more than `{python} SelfCheckThroughputOptimization.rate_str` requests/s, it can drain the backlog. The reduction in waiting for the worker can outweigh the formation delay and the longer forward pass.
+At batch one, arrivals exceed capacity and the queue grows. If batching raises capacity above `{python} SelfCheckThroughputOptimization.rate_str` requests/s, the worker can drain the queue. Check whether the shorter queue wait outweighs formation delay and longer execution.
 
 *Learning Objective*: Analyze batching as a queue stability requirement.
 :::
@@ -4999,7 +4999,7 @@ class SelfCheckInferenceRuntimeSelection:
 On the reference H100 at matched hardware utilization, TensorRT INT8 is only `{python} SelfCheckInferenceRuntimeSelection.int8_gain_str` times faster than TensorRT FP32 (TF32 compute) at batch one, yet `{python} SelfCheckInferenceRuntimeSelection.large_gain_str` times faster at large batch. Why?
 
 ::: {.answer}
-At batch one, fixed device time per kernel dominates the pass, so faster arithmetic barely moves latency. At large batch, per-image arithmetic dominates, so throughput scales up to the H100's `{python} SelfCheckInferenceRuntimeSelection.large_gain_str`-fold dense INT8-over-TF32 Tensor Core ceiling. Any further speedup in an offline benchmark comes from higher runtime utilization rather than precision itself.
+At batch one, fixed device time per kernel dominates. At large batch, arithmetic dominates, so throughput scales with peak rates. INT8 has `{python} SelfCheckInferenceRuntimeSelection.large_gain_str` times the TF32 peak. Check which cost dominates at each batch size.
 
 *Learning Objective*: Explain where lower precision pays off in serving.
 :::
@@ -6575,7 +6575,7 @@ TPOT averages the gaps between output tokens during decode. A single long gap ca
 Why does continuous batching waste less accelerator capacity than a batch held fixed until every sequence finishes?
 
 ::: {.answer}
-Output lengths vary, so a fixed batch leaves finished sequences' slots idle while the longest one runs. Rescheduling at every decode step reclaims each freed slot so a waiting request can join if memory and both timing targets allow it.
+A fixed batch leaves a finished sequence's slot idle until the last sequence finishes. Continuous batching can fill it on the next decode step if memory and both timing targets allow. Check that you identified when the slot opens.
 
 *Learning Objective*: Explain how iteration-level scheduling reclaims idle slots.
 :::
@@ -6590,7 +6590,7 @@ c. Bandwidth-bound decode leaves arithmetic units idle for verification
 d. Verification skips the KV cache reads for the draft positions
 
 ::: {.answer}
-Batch-one decode sits `{python} SelfCheckLlmServing.orders_str` orders of magnitude below the ridge point, so checking `{python} SelfCheckLlmServing.positions_str` positions still costs about one weight stream. The draft model adds its own small read; it does not replace the target's.
+Batch-one decode is bandwidth bound. Arithmetic intensity sits `{python} SelfCheckLlmServing.orders_str` orders of magnitude below the ridge point, leaving enough arithmetic capacity to check `{python} SelfCheckLlmServing.positions_str` positions with one target weight read. The draft model's reads add to the total.
 
 *Learning Objective*: Explain why speculative verification is nearly free at batch one.
 :::
@@ -6605,7 +6605,7 @@ c. `{python} SelfCheckLlmServing.keys_only_str`
 d. `{python} SelfCheckLlmServing.double_counted_gqa_str`
 
 ::: {.answer}
-Each conversation holds `{python} SelfCheckLlmServing.context_str` × `{python} SelfCheckLlmServing.token_bytes_str` B ≈ `{python} SelfCheckLlmServing.cache_str`, and `{python} KvBudget.free8_gb_str` ÷ `{python} SelfCheckLlmServing.cache_str` ≈ `{python} SelfCheckLlmServing.conversations_str`. Sixty-five is the count for `{python} KvBudget.context_tokens_str`-token conversations, so halving context doubles the number that fit before workspace. That count alone cannot establish how many streams meet the timing targets.
+Each conversation holds `{python} SelfCheckLlmServing.context_str` × `{python} SelfCheckLlmServing.token_bytes_str` B ≈ `{python} SelfCheckLlmServing.cache_str`, and `{python} KvBudget.free8_gb_str` ÷ `{python} SelfCheckLlmServing.cache_str` ≈ `{python} SelfCheckLlmServing.conversations_str`. Halving the context from `{python} KvBudget.context_tokens_str` tokens doubles the count from `{python} SelfCheckLlmServing.long_context_count_str`. That count alone cannot establish how many streams meet the timing targets.
 
 *Learning Objective*: Calculate concurrent conversations from a KV cache budget.
 :::
@@ -6632,13 +6632,13 @@ Reader can: >-
   that count all eligible arrivals and check latency and quality.
 -->
 
-Batching raises an H100's ResNet-50 throughput several-fold. At a peak of `{python} CapacityPlanningCalc.cp_peak_qps_str`, a team must decide whether a few H100s or a larger fleet of lower-cost T4s can return the required share of correct labels on time at the lowest cost per successful reply. Serving infrastructure cost grows continuously with request volume [@zhang2019mark], while training cost follows a one-time dataset, model, and optimization budget. The bitter lesson sharpens this asymmetry. As models grow, training pays for that scale once and serving pays for it on every request.
+Batching raises an H100's ResNet-50 throughput several-fold. At a peak of `{python} CapacityPlanningCalc.cp_peak_qps_str`, a team must decide whether a few H100s or a larger fleet of lower-cost T4s can return the required share of correct labels on time at the lowest cost per successful reply. Each training cycle builds one model version. Its cost depends on the data, the model, and the optimization method. Serving infrastructure cost grows continuously with request volume [@zhang2019mark]. The bitter lesson sharpens this asymmetry. As models grow, the team pays for the extra work once per training cycle and again on every request.
 
 ::: {.column-margin .margin-pointer}
 ↩ The bitter lesson, the historical advantage of methods that can use more computation, is established in @sec-introduction-bitter-lesson-79c7.
 :::
 
-Tail latency dictates the technical design of a serving system, but economics dictates its operational scale. As specialized accelerators and runtime optimizations reduce the compute cycles required per forward pass, the marginal cost per inference declines. Counterintuitively, reduced unit cost need not shrink aggregate serving expenditures. When Jevons paradox[^fn-jevons-paradox-efficiency] applies, lower marginal costs can stimulate disproportionately higher query volumes, integrating model evaluation deeper into user-facing product loops. Whether that recurring expense outweighs the one-time cost of training depends on how many requests a model serves over its lifetime.
+Tail latency dictates the technical design of a serving system, but economics dictates its operational scale. As specialized accelerators and runtime optimizations reduce the compute cycles required per forward pass, the marginal cost per inference declines. Counterintuitively, reduced unit cost need not shrink aggregate serving expenditures. When Jevons paradox[^fn-jevons-paradox-efficiency] applies, lower marginal costs can stimulate disproportionately higher query volumes, integrating model evaluation deeper into user-facing product loops. Suppose the team builds a version in a single training cycle. At a given cost per request, the number of requests that version serves determines which bill is larger.
 
 [^fn-jevons-paradox-efficiency]: **Jevons paradox**\index{Jevons paradox!inference demand}: William Stanley Jevons observed in 1865 that efficiency improvements in coal-powered steam engines increased total coal consumption by making steam power economically viable for applications previously too costly [@jevons1865coal]; the same dynamic can apply to AI inference, where a 10$\times$ cost reduction can open application classes that were economically infeasible at the previous price point and can expand aggregate demand by more than the efficiency gain.
 
@@ -7858,7 +7858,7 @@ False. Serving preprocessing can differ from training, such as resize method, ch
 An autoscaler counts a new replica as capacity the moment it launches. Why does this underestimate what a traffic spike needs?
 
 ::: {.answer}
-A new replica serves nothing until weight loading, compilation, and warmup finish, so existing replicas absorb the spike alone meanwhile; warm pools close the gap and precompiled engines shorten it. Check that you linked startup delay to missing capacity.
+Until the new replica loads its weights, compiles its engine, and warms up, only ready replicas can handle the spike. Check that you counted capacity available when the requests arrive.
 
 *Learning Objective*: Analyze why cold start delays usable capacity.
 :::
@@ -7872,7 +7872,7 @@ The service can store predictions for known inputs. For new inputs, memory, powe
 
 Little's law\index{Queuing Theory!serving foundations} gives the average number of requests in flight. Waiting time rises sharply near full utilization. Batching raises capacity by sharing weight reads and kernel launches. The request with the least time to spare limits how long the batch can stay open. At that batch size, the engine and precision must meet both time and accuracy targets. Slow input preparation can leave the accelerator idle. A new replica must load its model and warm up before serving requests.
 
-A chat service must deliver the first token quickly and the rest at a steady pace. The scheduler can add a conversation between tokens if its cache fits and both targets hold. At batch one, a fresh read of GPT-2 XL's weights at peak bandwidth takes about `{python} ServingLighthouses.gpt2_read_ms_str` on an H100. A larger batch shares that read, but each cache adds traffic that can slow every stream.
+A chat service limits the time to the first token and the average interval between later tokens. The scheduler can add a conversation between tokens if its cache fits and both targets hold. At batch one, a fresh read of GPT-2 XL's weights at peak bandwidth takes about `{python} ServingLighthouses.gpt2_read_ms_str` on an H100. A larger batch shares that read, but each cache adds traffic that can slow every stream.
 
 Among fleets that meet the target at peak load, the team chooses the lowest cost per successful reply.
 
@@ -7890,7 +7890,7 @@ Among fleets that meet the target at peak load, the team chooses the lowest cost
 
 Data determine the arrival pattern and input size, the algorithm determines the work and state each request needs, and the machine determines how fast that work can proceed. The latency budget (principle \ref{pri-latency-budget}) limits the time available for each request. Rejecting requests that would finish late can lower the reported p99 among the replies the service sends. The test must count those rejections among all eligible arrivals when it checks the share that received an adequate reply on time.
 
-The team sizes the fleet from the highest tested arrival rate per worker that meets the required success share for each group. Useful throughput counts successful replies per unit time. Cost per inference divides the full serving bill by the number of those replies in the same period. A faster kernel lowers that cost only if it reduces the bill or increases the number of successful replies for the same bill.
+The team sizes the fleet from the highest tested arrival rate per worker that meets the required success share for each group. Useful throughput counts successful replies per unit time. Cost per inference is each fleet's full serving bill divided by its own count of timely, adequate replies over the same period. A faster kernel lowers that cost only if the fleet delivers more successful replies per dollar.
 
 ::: {.callout-chapter-connection title="From fast to still correct"}
 

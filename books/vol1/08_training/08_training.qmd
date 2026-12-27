@@ -413,7 +413,7 @@ The book uses recurring workloads called lighthouse models to show how these lim
 
 ResNet-50\index{ResNet-50!input-pipeline case}, the book's compute-bound lighthouse, can spend training time waiting for images. The host must read, decode, and augment each image before the accelerator sees it. Both cases use the same reference accelerator, an NVIDIA H100, so their results can be compared. This chapter covers training on one machine with one to eight accelerators. Training across networked machines adds the communication and fault-tolerance costs outlined in @sec-model-training-scaling-beyond-single-node-a671.
 
-The training-time law gives the duration of a run by dividing its total arithmetic $\Operations$ by the rate the machine sustains. That rate is the peak rate $\PeakRate$ times the fraction $\EfficiencyHw$ of that peak actually achieved. The chapter map (@tbl-training-chapter-spine) follows GPT-2 XL from the cost of a planned run to the choice of how many accelerators to use.
+The training-time law gives the duration of a run by dividing its useful work $\Operations$ by the rate the machine sustains. That rate is the peak rate $\PeakRate$ times $\EfficiencyHw$, the average fraction of peak used for model arithmetic over the whole run, including waits. The chapter map (@tbl-training-chapter-spine) follows GPT-2 XL from the cost of a planned run to the choice of how many accelerators to use.
 
 | **Section**                                                                                      | **Question it answers**                                         | **Law term or constraint it moves**                                                                               | **Running case**                                                   |
 |:-------------------------------------------------------------------------------------------------|:----------------------------------------------------------------|:------------------------------------------------------------------------------------------------------------------|:-------------------------------------------------------------------|
@@ -429,7 +429,7 @@ The training-time law gives the duration of a run by dividing its total arithmet
 The step that uses the most memory decides whether the run fits. Dividing the work of all the steps by the time available gives the rate the machine must sustain to meet the deadline.
 
 ::: {.quiz type="mcq" answer="D"}
-For a given number of steps, why must a faster training run shorten each step rather than execute steps in parallel?
+For a fixed step count, why must a faster run shorten the average step time rather than run steps in parallel?
 
 a. Accelerators cannot hold more than one batch at once.
 b. The forward pass and loss must share one kernel.
@@ -437,17 +437,17 @@ c. Optimizer state is rewritten from scratch on every step.
 d. Each update depends on the previous update's result.
 
 ::: {.answer}
-Each step reads the weights the previous step wrote, so one step cannot start its forward pass before the previous update finishes. Batch capacity limits are real, but they concern memory, not this ordering.
+Each forward pass needs the weights the preceding update wrote. The steps therefore run in order and their times add.
 
 *Learning Objective*: Explain why training steps cannot run in parallel.
 :::
 :::
 
 ::: {.quiz type="short"}
-GPT-2 is bandwidth-bound when generating tokens one at a time. Explain why training the same model instead presses on arithmetic throughput.
+GPT-2 is bandwidth-bound when decoding one request a token at a time. Why does training the same model put more pressure on arithmetic throughput?
 
 ::: {.answer}
-A training batch of long sequences reuses each loaded weight across thousands of token positions, so arithmetic per byte read rises far above token-by-token generation. Check that you linked weight reuse across tokens to the shift toward arithmetic.
+A training batch of long sequences reuses each loaded weight across thousands of token positions. Each byte read therefore supports more arithmetic than in single-request decoding. Check that you linked weight reuse across tokens to the shift toward arithmetic.
 
 *Learning Objective*: Explain how training batches shift GPT-2 toward arithmetic limits.
 :::
@@ -830,7 +830,7 @@ c. Megatron's accelerators had a higher peak, inflating its percentage.
 d. Megatron's figure counts optimizer updates as model arithmetic.
 
 ::: {.answer}
-PaLM's count excludes rematerialization, so a figure that credits recomputed work sits higher without more useful progress. Neither figure excludes data stalls, so a difference in stall accounting is not the cause.
+Megatron-LM credits recomputation, which PaLM excludes. Counting those extra operations can raise the reported fraction of peak without increasing useful model work.
 
 *Learning Objective*: Analyze why utilization figures with different counting rules differ.
 :::
@@ -3808,11 +3808,11 @@ Training GPT-2 XL holds `{python} SelfCheckMathematicalFoundations.state_bytes_s
 
 a. The FP32 master weights, since FP16 weights suffice
 b. One Adam moment, rebuilt from the other on resume
-c. The FP16 gradients (recomputed every step) and FP16 working weights (re-cast from the FP32 master copy)
+c. The FP16 gradients and FP16 working weights
 d. The saved activations from the most recent step
 
 ::: {.answer}
-Each backward pass produces gradients afresh, and the FP16 working weights are a deterministic cast of the FP32 master copy, so the per-parameter payload contains the FP32 master weights and two Adam moments: `{python} SelfCheckPipelineArchitecture.checkpoint_parameter_bytes_math` bytes. Dropping the master weights would lose the precise copy the optimizer updates. Exact resume also requires the step and epoch counters, the next batch's position and data order, the random-number state, and the scheduler and gradient-scaler state the run uses.
+Each backward pass produces fresh gradients. The run can rebuild the FP16 working weights from the FP32 master weights. The checkpoint therefore needs only the master weights and Adam moments per parameter, `{python} SelfCheckPipelineArchitecture.checkpoint_parameter_bytes_math` bytes.
 
 *Learning Objective*: Explain why a checkpoint is smaller than training state.
 :::
@@ -3989,9 +3989,9 @@ For a step that fits, the timeline identifies the operation that delayed the nex
 ::: {.quiz type="mcq" answer="A"}
 nvidia-smi shows an accelerator busy 95 percent of the time, yet MFU is 20 percent. Which explanation fits?
 
-a. Kernels run but stall on memory traffic or recomputation
+a. Kernels wait for memory or repeat earlier computations
 b. The input pipeline leaves the accelerator idle most of the time
-c. MFU counts host time, which busy time ignores
+c. MFU counts only time spent inside kernels
 d. Busy time counts only matrix products, missing other work
 
 ::: {.answer}
@@ -6575,9 +6575,9 @@ c. FP16 lacks Tensor Core support, so gradients must be rescaled.
 d. FP16 overflows during the forward pass, so the loss shrinks.
 
 ::: {.answer}
-FP16's `{python} MixedPrecisionHardwareTable.fp16_exp_str`-bit exponent puts its smallest normal value near `{python} SelfCheckPipelineOptimizations.minimum_normal_value_math`, so small gradients underflow unless the loss is scaled up. The mantissa claim is reversed: FP16 has more mantissa bits than BF16.
+FP16's `{python} MixedPrecisionHardwareTable.fp16_exp_str`-bit exponent puts its smallest normal value near `{python} SelfCheckPipelineOptimizations.minimum_normal_value_math`. Scaling the loss helps keep small gradients from rounding to zero. BF16 has FP32's exponent range, so it usually needs no scaling.
 
-*Learning Objective*: Explain why FP16 needs loss scaling and BF16 does not.
+*Learning Objective*: Explain how exponent range affects the need for loss scaling.
 :::
 :::
 
@@ -6612,7 +6612,7 @@ Peak memory holds the stored checkpoints plus the one segment being rebuilt: `{p
 :::
 
 ::: {.quiz type="short"}
-FlashAttention computes the same result as standard attention yet runs faster. Explain where its gain comes from.
+Why can FlashAttention speed up bandwidth-bound attention without reducing the model's FLOPs?
 
 ::: {.answer}
 It computes attention tile by tile in on-chip SRAM with running softmax statistics, never writing the full score matrix to HBM, and recomputes tiles in backward. Less traffic speeds a bandwidth-bound kernel. Check that you credited bytes, not FLOPs.
@@ -8109,7 +8109,7 @@ class SelfCheckScalingTrainingSystems:
 ```
 
 ::: {.quiz type="fill"}
-Splitting a model's layers across `{python} SelfCheckScalingTrainingSystems.stages_str` accelerators without micro-batching leaves each one idle while others work, capping utilization at ____ percent.
+In a naive layer split across `{python} SelfCheckScalingTrainingSystems.stages_str` accelerators without micro-batching, at most ____ percent of the accelerators compute at once.
 
 ::: {.answer}
 `{python} SelfCheckScalingTrainingSystems.utilization_str`\. Only one stage computes at a time in a naive split: `{python} SelfCheckScalingTrainingSystems.pipeline_utilization_math` percent. Micro-batching overlaps stages and shrinks this pipeline bubble.
@@ -8134,7 +8134,7 @@ Each replica still sends about `{python} SelfCheckScalingTrainingSystems.ring_gr
 :::
 
 ::: {.quiz type="short"}
-ZeRO-3 cuts GPT-2 XL's per-accelerator state to `{python} GPT2NodeAllReduce.zero3_gb_str`. Explain why it costs about `{python} GPT2NodeAllReduce.zero_ratio_str` times the communication of plain data parallelism.
+ZeRO-3 cuts GPT-2 XL's static state to `{python} GPT2NodeAllReduce.zero3_gb_str` per accelerator. Why does each replica send about `{python} GPT2NodeAllReduce.zero_ratio_str` times as many bytes as in plain data parallelism?
 
 ::: {.answer}
 No accelerator keeps full weights, so each layer's weights are all-gathered for forward and again for backward before gradients are reduce-scattered: `{python} SelfCheckScalingTrainingSystems.zero_passes_str` parameter-sized passes instead of `{python} SelfCheckScalingTrainingSystems.ring_passes_str`. Check that you counted the extra weight gather.
@@ -8286,10 +8286,10 @@ False. The ratio compares peak rates for matrix products. The time spent waiting
 :::
 
 ::: {.quiz type="short"}
-A team builds an effective batch of 512 from physical batches of 64 to cut activation memory, assuming no cost in run time. Evaluate this assumption.
+A team builds an effective batch of `{python} FallaciesPitfallsSetup.fp_effective_batch_str` from physical batches of `{python} FallaciesPitfallsSetup.fp_physical_batch_str` to cut activation memory, assuming no cost in run time. Evaluate this assumption.
 
 ::: {.answer}
-Flawed. Accumulation cuts activation memory $8\times$ and keeps total FLOPs, but smaller physical batches give each kernel less work, which can lower utilization on every step. Check that you linked smaller physical batches to lower utilization.
+The run can take longer. Accumulation cuts activation memory by `{python} FallaciesPitfallsSetup.fp_memory_reduction_mult_str` and preserves model FLOPs, but smaller batches give each kernel less work and can lower utilization. Check that you linked lower utilization to longer steps.
 
 *Learning Objective*: Evaluate the time cost of gradient accumulation.
 :::
@@ -8303,7 +8303,7 @@ Each update uses the weights the preceding update wrote. Step times add, but suc
 
 Once the step fits, the pipeline model determines whether data arrives fast enough to keep the accelerator busy. With full overlap, the slowest stage sets the pace. Any delay left exposed adds time. A profile distinguishes a wait for the next batch from a memory stall inside a running kernel.
 
-Mixed precision, FlashAttention, and gradient accumulation cut GPT-2 XL's batch-32 tensor budget from `{python} GPT2WalkthroughCalc.total_fp32_gb_str` to `{python} GPT2WalkthroughCalc.total_accum_gb_str` excluding temporary buffers and allocator overhead. A change pays off only if the model reaches the same validation target sooner.
+Mixed precision, FlashAttention, and gradient accumulation cut GPT-2 XL's batch-32 tensor budget from `{python} GPT2WalkthroughCalc.total_fp32_gb_str` to `{python} GPT2WalkthroughCalc.total_accum_gb_str` excluding temporary buffers and allocator overhead. Saving memory can make training possible even if the run takes longer. To test a speedup, compare elapsed times to the same validation target.
 
 ::: {.callout-takeaways title="Training within memory and time limits"}
 

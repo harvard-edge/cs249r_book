@@ -80,9 +80,9 @@ Leaves out:
 :::
 :::
 
-_Why is choosing a neural network architecture an infrastructure commitment as well as a modeling decision?_
+_Why can changing a network's connections force a team to rebuild the system around it?_
 
-Two networks can recognize the same animal in a camera frame with equal accuracy, yet only one may fit in the camera's memory. A network can learn to recognize the outline of an ear in a small patch of neighboring pixels. Giving the detector a connection to every pixel in the frame would cost more memory and leave the network to learn which pixels belong together. When the connections suit the task, the network can learn from fewer examples with less computation. A detector that looks for the same pattern everywhere can reuse one set of weights across the image. The camera still has to store the detector's responses and pass them to the next layer. A language model can link a word directly to another word far away in the same sentence. If it compares every word with every other word, doubling the number of words quadruples the number of comparisons. When the model writes a reply, it must wait for each prediction before it can make the next. The choice of connections can determine whether the model answers in time and how much the team must spend to train it. The cost of that choice extends beyond the model. The data pipeline prepares the inputs the network expects. The team reserves machines for training, provisions the service for the expected requests, and monitors the errors the model can make. As those dependencies accumulate, replacing the architecture can mean rebuilding much of the surrounding system. In D·A·M terms, the data suggest which connections the algorithm needs, and the machine's memory, time, and energy budgets limit which designs can serve the task.
+Two networks can recognize the same animal in a camera frame with equal accuracy, yet only one may fit in the camera's memory. A network can learn to recognize the outline of an ear in a small patch of neighboring pixels. Giving the detector a connection to every pixel in the frame would cost more memory and leave the network to learn which pixels belong together. Each weight corresponds to a particular pixel. If a replacement expects a different number of pixels, the camera's input pipeline must resize each frame to match. A detector that looks for the same pattern everywhere can reuse one set of weights across the image. On a larger image it needs no extra weights, but the camera must store more responses and pass them to the next layer. When the connections suit the task, the network can learn from fewer examples with less computation. A language model can link a word directly to another word far away in the same sentence. If it compares every word with every other word, doubling the number of words quadruples the number of comparisons. When the model writes a reply, it must wait for each prediction before it can make the next. The choice of connections can determine whether the model answers in time and how much the team must spend to train it. A change in the network can therefore force the team to redesign the input pipeline, reserve more machines for training, or replace the device that runs the model. In D·A·M terms, the data suggest which connections the algorithm needs, and the machine's memory, time, and energy budgets limit which designs can serve the task.
 
 ::: {.content-visible when-format="pdf"}
 
@@ -93,7 +93,7 @@ Two networks can recognize the same animal in a camera frame with equal accuracy
 ::: {.callout-learning-objectives}
 
 - Explain how matching a network's connections to the data can reduce training examples and computation
-- Compare how dense layers, convolutions, recurrent networks, attention, and recommenders reuse weights in matrix multiplications
+- Compare how matrix products reuse weights across examples or positions and how recommendation requests select embedding rows
 - Explain how skip connections and normalization affect training and what each costs in memory and bandwidth
 - Calculate stored weights, multiply-accumulates, and bytes moved or retained for a given workload
 - Analyze which operations can run in parallel and which must wait in a recurrent network or transformer
@@ -2891,7 +2891,7 @@ One dense detector weights every value of a `{python} SelfCheckArchitecturalPrin
 :::
 
 ::: {.quiz type="mcq" answer="B"}
-A vertical edge moves two columns right, and a stride-1 convolutional layer's edge response moves two columns with it. Which property produces that shift?
+Away from image boundaries, a vertical edge moves two columns right. A stride-1 convolution shifts its response equally. Which property explains this?
 
 a. Translation invariance from pooling over each small window
 b. Translation equivariance from one filter shared across positions
@@ -2914,7 +2914,7 @@ c. Representational generality, traded for one filter shared everywhere
 d. Extra memory for input values duplicated across patch rows
 
 ::: {.answer}
-Unfolding overlapping receptive fields copies an input element into up to $\KernelSize^2$ rows, so storage and traffic grow while the arithmetic is unchanged. Lost cross-channel reuse is the cost of depthwise separable convolution, not of im2col.
+Unfolding overlapping receptive fields copies an input element into up to $\KernelSize^2$ rows, so storage and traffic grow while the arithmetic is unchanged. Separate filtering by channel belongs to depthwise convolution.
 
 *Learning Objective*: Explain the memory cost of lowering convolution through im2col.
 :::
@@ -2924,7 +2924,7 @@ Unfolding overlapping receptive fields copies an input element into up to $\Kern
 MobileNetV2 needs `{python} SelfCheckCnnsSpatialPattern.mobile_ratio_str` fewer FLOPs than ResNet-50, yet on a data-center GPU at small batch it runs only modestly faster. Explain why.
 
 ::: {.answer}
-Each depthwise filter touches one channel, so it cannot fill the matrix units, and an unfused split rereads an intermediate map. Low arithmetic intensity lets memory traffic, not FLOPs, set latency. Check that you linked depthwise layers to intensity.
+Each depthwise filter touches one channel, which can leave matrix units idle. If the intermediate map spills to memory, rereading it lowers arithmetic intensity and can make bandwidth the limit. Check that you linked depthwise filtering to intensity.
 
 *Learning Objective*: Analyze why depthwise separable convolution cuts FLOPs more than latency.
 :::
@@ -3220,7 +3220,7 @@ Differentiating $\ResidualFunction(\LayerInputVector) + \LayerInputVector$ adds 
 A text generator serves one token at a time. Why does it use layer normalization rather than batch normalization?
 
 ::: {.answer}
-Layer normalization uses each token's own features, so it needs no batch and computes identically in training and serving. Batch normalization switches to running averages at serving, which risks skew when those averages do not match serving inputs. Check that you named the normalization axis.
+Layer normalization uses one token's features, so it needs no batch. Batch normalization relies on running averages at inference, which may misrepresent serving inputs. Check that you named the normalization axis.
 
 *Learning Objective*: Justify layer normalization for single-token generation.
 :::
@@ -5788,7 +5788,7 @@ class SelfCheckTransformersAttentiononlyArchitecture:
     requests_str = fmt_int(requests)
     requests_word_str = MarkdownStr(fmt_word(requests).capitalize())
     cache_gb_value_str = fmt(cache_memory.to("GB").magnitude, precision=2)
-    cross_word_str = fmt_word(cross_multiple)
+    ffn_multiple_word_str = fmt_word(AttentionCrossover.ffn_multiple)
     active_word_str = fmt_word(MoeTotalVsActive.m.active_experts_per_token)
     active_str = MoeTotalVsActive.k_str
     experts_str = MoeTotalVsActive.experts_str
@@ -5809,12 +5809,12 @@ class SelfCheckTransformersAttentiononlyArchitecture:
 For a dense transformer with streamed weights, why can a long prompt make prefill compute-bound while batch-one decode is bandwidth-bound?
 
 a. Decode feeds each output back in; prefill starts from a known prompt
-b. A weight read serves many prompt tokens in prefill and one token in batch-one decode
+b. One weight read serves many prompt tokens but one decode token
 c. Prefill writes every prompt token's cache entry; decode appends one
 d. Prefill needs a causal mask; decode's single query needs none
 
 ::: {.answer}
-Prefill can reuse each projection weight across many known tokens in a matrix-matrix product. At batch one, each decode projection multiplies its weights by one new token vector. The machine does little arithmetic for each byte it reads, so bandwidth can limit the step. Feeding each output back as input forces the steps to run in order.
+Prefill reuses each projection weight across many prompt tokens. At batch one, decode uses each streamed weight for one token. The machine does little arithmetic per byte, so bandwidth can limit the step.
 
 *Learning Objective*: Explain why prefill and decode fall in different bottleneck regimes.
 :::
@@ -5831,25 +5831,25 @@ GPT-2 XL stores `{python} SelfCheckTransformersAttentiononlyArchitecture.token_k
 :::
 
 ::: {.quiz type="mcq" answer="B"}
-Attention arithmetic overtakes a block's dense multiplies past `{python} SelfCheckTransformersAttentiononlyArchitecture.cross_word_str` times the hidden width. Which dominates training a width-`{python} TokenVocabularyCost.xl_hidden_str` transformer on `{python} SelfCheckTransformersAttentiononlyArchitecture.mid_tokens_str`-token sequences?
+A transformer block has hidden width `{python} TokenVocabularyCost.xl_hidden_str` and a feed-forward width `{python} SelfCheckTransformersAttentiononlyArchitecture.ffn_multiple_word_str` times as large. Which work dominates the block's arithmetic during training on `{python} SelfCheckTransformersAttentiononlyArchitecture.mid_tokens_str`-token sequences?
 
 a. Attention products, which grow with the square of sequence length
 b. Projection and feed-forward products, which grow linearly with length
-c. KV-cache reads during full-attention decoding
+c. Reads of stored keys and values during autoregressive decoding
 d. Softmax normalization, which runs once per row of scores
 
 ::: {.answer}
-The crossover is `{python} SelfCheckTransformersAttentiononlyArchitecture.attention_crossover_length_math` tokens, so at `{python} SelfCheckTransformersAttentiononlyArchitecture.mid_tokens_str` tokens the `{python} SelfCheckTransformersAttentiononlyArchitecture.dense_block_flops_math` dense term is about `{python} SelfCheckTransformersAttentiononlyArchitecture.dense_ratio_str` times the attention term. Attention products dominate only beyond `{python} AttentionCrossover.crossover_str` tokens.
+The crossover is `{python} SelfCheckTransformersAttentiononlyArchitecture.attention_crossover_length_math` tokens. At `{python} SelfCheckTransformersAttentiononlyArchitecture.mid_tokens_str` tokens, the `{python} SelfCheckTransformersAttentiononlyArchitecture.dense_block_flops_math` dense term is about `{python} SelfCheckTransformersAttentiononlyArchitecture.dense_ratio_str` times the attention term. Attention products dominate only beyond `{python} AttentionCrossover.crossover_str` tokens.
 
 *Learning Objective*: Apply the block cost account to locate attention's dominance.
 :::
 :::
 
 ::: {.quiz type="short"}
-An MoE model routes each token to `{python} SelfCheckTransformersAttentiononlyArchitecture.active_str` of `{python} SelfCheckTransformersAttentiononlyArchitecture.experts_str` experts, uniformly and independently. Why does a batch of `{python} SelfCheckTransformersAttentiononlyArchitecture.batch_str` tokens stream nearly all expert weights?
+Each token independently selects `{python} SelfCheckTransformersAttentiononlyArchitecture.active_str` of `{python} SelfCheckTransformersAttentiononlyArchitecture.experts_str` experts uniformly. Why does a batch of `{python} SelfCheckTransformersAttentiononlyArchitecture.batch_str` tokens read nearly all expert weights on average?
 
 ::: {.answer}
-Each token picks its own `{python} SelfCheckTransformersAttentiononlyArchitecture.active_word_str` experts, so the batch streams the union of their choices; under uniform, independent routing that union covers about `{python} SelfCheckTransformersAttentiononlyArchitecture.expert_percent_str` percent of experts. Check that you named the union of selected experts.
+Each token selects `{python} SelfCheckTransformersAttentiononlyArchitecture.active_word_str` experts. The chance that all tokens skip a given expert is about `{python} MoeTotalVsActive.untouched_pct_str`, so the batch reads about `{python} SelfCheckTransformersAttentiononlyArchitecture.expert_percent_str` percent of experts on average. Check that you counted each expert once.
 
 *Learning Objective*: Explain why batching erodes mixture-of-experts bandwidth savings.
 :::
@@ -6501,17 +6501,17 @@ The parameter and activation columns of @tbl-nn-architectures-machine-demands de
 
 Random access\index{Memory access!random}, the third pattern, characterizes the DLRM row. A sparse ID selects a row in a multi-gigabyte table. The address of the last row does not tell the accelerator which row the next ID will select. Caching popular rows can avoid off-chip reads, and concurrent lookups can overlap the waits for rows that miss the cache. In dense attention, the input changes how much each value contributes to the result. A tiled kernel can still read the queries, keys, and values in a fixed order and stream contiguous blocks through on-chip SRAM.
 
-Whether an access incurs DRAM traffic at all depends on the working set\index{Working set size}, the data the execution units need at once. Small layers, such as the `{python} MLPLayerStats.weights_math` reference layer at `{python} MLPLayerStats.weight_kb_str` in FP32, fit in on-chip SRAM. Whether a layer of tens of megabytes fits depends on the chip and on what else occupies the cache. When the model's weights exceed the available cache, unbatched MLP inference and transformer decoding must repeatedly fetch weights from off-chip memory. Accelerators answer both ends of the table with memory hierarchy rather than arithmetic. HBM\index{HBM!streaming weights}, DRAM stacked beside the processor, supplies the streaming rows more than an order of magnitude faster than ordinary DRAM. Multi-megabyte on-chip SRAM, often a scratchpad\index{Scratchpad memory!explicit control} that software fills explicitly, lets compilers stage blocks of data so that reuse happens on chip (@sec-hardware-acceleration develops this hierarchy). The intensity column measures how much a family can profit from that staging, and it doubles as an energy column.
+Whether an access incurs DRAM traffic at all depends on the working set\index{Working set size}, the data the execution units need at once. Small layers, such as the `{python} MLPLayerStats.weights_math` reference layer at `{python} MLPLayerStats.weight_kb_str` in FP32, fit in on-chip SRAM. Whether a layer of tens of megabytes fits depends on the chip and on what else occupies the cache. When the model's weights exceed the available cache, unbatched MLP inference and transformer decoding must repeatedly fetch weights from off-chip memory. Accelerators answer both ends of the table with memory hierarchy rather than arithmetic. HBM\index{HBM!streaming weights}, DRAM stacked beside the processor, supplies the streaming rows more than an order of magnitude faster than ordinary DRAM. Multi-megabyte on-chip SRAM, often a scratchpad\index{Scratchpad memory!explicit control} that software fills explicitly, lets compilers stage blocks of data so that reuse happens on chip (@sec-hardware-acceleration develops this hierarchy). The energy saving depends on how many off-chip reads that reuse avoids.
 
 ::: {.column-margin}
 ![](images/svg/vol1_nn_architectures_margin_004.svg){width="100%" fig-alt="Two horizontal log-scale energy bars labeled DRAM `{python} MacEnergyFootnote.e_dram_word_pj_str` pJ and FP32 multiply `{python} MacEnergyFootnote.multiply_pj_str` pJ, with the DRAM bar much longer."}
 
-*Moving a 32-bit value from DRAM costs far more energy than one FP32 multiply.*
+*In the 45 nm reference, a 32-bit DRAM read costs far more energy than an FP32 multiply.*
 :::
 
 ::: {#psp-nn-architectures-energy-cost-data-movement .callout-perspective title="Reuse sets each family's energy cost"}
 
-Moving a 32-bit value from DRAM costs far more energy than one arithmetic operation on it (principle \ref{pri-energy-movement}, developed in @sec-hardware-acceleration-machine-learning-hardware-specialization-09c5). Against the full multiply-accumulate that a dense layer performs, the gap is about `{python} DenseLayerEnergy.move_vs_arith_mult_str`, the basis used for the MLP above. How much of that cost each family pays depends on reuse, so low-intensity rows are energy-dominated by DRAM traffic. At batch one, a dense layer in an MLP or a decode projection uses each streamed weight once per read. Moving the weights then costs more energy than the arithmetic they feed. A CNN amortizes each filter load over $\OutputFeatureMapHeight \times \OutputFeatureMapWidth$ applications, so the locality that makes it compute bound also makes it energy efficient, unless a fully materialized im2col buffer inflates temporary traffic by up to $\KernelSize^2$. An RNN keeps its compact state in SRAM but idles execution units across serial steps, which raises energy per token. Tiled attention keeps score blocks on chip, so its energy tracks matrix multiplication rather than DRAM round-trips.
+In Horowitz's 45 nm estimates, reading one FP32 weight from DRAM costs about `{python} DenseLayerEnergy.move_vs_arith_mult_str` as much energy as one FP32 multiply-accumulate. The ratio depends on the hardware, operation, and precision (@sec-hardware-acceleration-machine-learning-hardware-specialization-09c5). At batch one, a dense layer or decode projection uses each streamed weight for one multiply-accumulate. A CNN can reuse each filter across $\OutputFeatureMapHeight \times \OutputFeatureMapWidth$ positions, so one read can serve many operations. A full im2col buffer can copy one input value into up to $\KernelSize^2$ rows, adding traffic when the machine writes and rereads those rows. An RNN can keep its state in SRAM, but units waiting for the next update can still draw power. Tiled attention avoids the energy cost of writing scores to DRAM and reading them back.
 
 :::
 
@@ -7017,7 +7017,7 @@ class SelfCheckArchitectureSelectionFramework:
 ```
 
 ::: {.quiz type="mcq" answer="C"}
-Batching moves dense layers and decode toward the machine's balance point. Why does it leave an embedding gather's bottleneck in place?
+Why does batching rarely increase weight reuse in an embedding gather as it does in a dense layer?
 
 a. Each row is a contiguous vector the pooling loop fully uses
 b. Tables beyond device memory must shrink, move, or be partitioned
@@ -7025,9 +7025,9 @@ c. Each sample reads its own rows, so fetches are rarely shared
 d. Popular rows stay cached because access popularity is skewed
 
 ::: {.answer}
-Batching helps by reusing each fetched weight across examples; gathers copy distinct rows per sample. Popularity skew is the tempting choice, but cached hot rows are the exception that lets two samples share a fetch.
+A dense layer can apply one weight to every sample. An embedding lookup selects a row by ID. Samples can share a read only when they select the same row.
 
-*Learning Objective*: Explain why batching does not raise embedding-gather reuse.
+*Learning Objective*: Explain why batching rarely increases embedding reuse.
 :::
 :::
 
@@ -7161,9 +7161,9 @@ class A100ClusterMemory:
 
 ::: {.fallacy-pitfall}
 
-**Fallacy**: *Architecture wins on training hardware transfer directly to deployment hardware.*
+**Fallacy**: *A model fits on the target device if its weights fit.*
 
-Teams design for high-end GPU clusters, then discover deployment failures on target hardware. An architecture that needs the memory of `{python} A100ClusterMemory.n_gpus_mult_str` A100 GPUs (`{python} A100ClusterMemory.a100_8x_mem_gb_str` total memory) cannot deploy unchanged to a representative edge node such as the `{python} A100ClusterMemory.edge_device_name_str` (`{python} A100ClusterMemory.edge_mem_gb_str` system memory). As @sec-network-architectures-decision-framework-a889 emphasizes, architecture selection must analyze the full system stack because storage, latency, and power budgets vary by deployment target.
+An architecture that needs the memory of `{python} A100ClusterMemory.n_gpus_mult_str` A100 GPUs (`{python} A100ClusterMemory.a100_8x_mem_gb_str` total memory) cannot deploy unchanged to a representative edge node such as the `{python} A100ClusterMemory.edge_device_name_str` (`{python} A100ClusterMemory.edge_mem_gb_str` system memory). The wildlife camera presents a subtler case. MobileNetV2's weights fit, but the `{python} WildlifeModelSizing.memory_screen_subtotal_mb_str` subtotal counts only the weights, system buffers, and the largest activation. A skip connection keeps its input live while the branch runs. To apply the memory check in @sec-network-architectures-decision-framework-a889, the team must count all tensors live at once and the kernel workspace at peak use.
 
 :::
 
@@ -7260,10 +7260,10 @@ class SelfCheckFallaciesPitfalls:
 ```
 
 ::: {.quiz type="tf"}
-True or False: The bottleneck measured while training a transformer also predicts its bottleneck in batch-one serving.
+True or False: A transformer that is compute-bound in training must also be compute-bound in batch-one decoding.
 
 ::: {.answer}
-False. Training reuses weights across many positions and may be compute-bound; batch-one decode can be bandwidth-bound when weights stream from memory and full attention reads the cache at each step.
+False. Training reuses weights across positions. Batch-one decoding can be bandwidth-bound when it streams weights and reads the growing KV cache at each step.
 
 *Learning Objective*: Analyze why one architecture occupies different regimes.
 :::
@@ -7278,7 +7278,7 @@ c. Validating accuracy on data drawn from the edge deployment
 d. Matching the edge sensor's input symmetries to an operator family
 
 ::: {.answer}
-Constraint filtering checks storage, activation, latency, and power budgets on the target device, so a model sized for `{python} A100ClusterMemory.a100_8x_mem_gb_str` fails there first. Kernel profiling can cut memory traffic but cannot make an oversized model fit.
+Constraint filtering checks the target's memory, latency, and power budgets. A model requiring `{python} A100ClusterMemory.a100_8x_mem_gb_str` already exceeds the edge node's capacity. Even when weights fit, the check must include live activations and workspace.
 
 *Learning Objective*: Diagnose a deployment failure as a skipped constraint-filtering phase.
 :::
@@ -7288,7 +7288,7 @@ Constraint filtering checks storage, activation, latency, and power budgets on t
 A team with a small labeled image dataset picks a vision transformer over a CNN because transformers top leaderboards. Evaluate that choice.
 
 ::: {.answer}
-Leaderboard results alone do not decide it. Without far larger pretraining or heavy augmentation and related training machinery, the CNN's locality bias makes it the stronger, cheaper low-data choice. Check that you weighed the prior against the data.
+A leaderboard cannot settle the choice. Shared filters can help a CNN learn from fewer examples. Without extensive pretraining or augmentation, the team has reason to try a CNN first. Check that you weighed the available data.
 
 *Learning Objective*: Evaluate an architecture choice against inductive bias and data.
 :::

@@ -85,7 +85,7 @@ Leaves out:
 
 _Why can a neural network that fits in memory for prediction run out of space during training?_
 
-A few lines of code can turn an image of a handwritten digit into a list of scores. The same machine may have room to classify the image yet run out of memory when asked to learn from it. The difference lies in what happens to the numbers the network computes along the way. A layer forms weighted sums of its inputs and can apply a nonlinear function to the results. In a fully connected layer, every input contributes to every sum, so the number of inputs and the number of sums together determine how many weights the machine stores and how many products it computes. To learn which weights to change after a mistake, the network works backward through those calculations. It needs some of the original inputs and intermediate results again. Saving them costs memory, while computing them again costs time. When the weights are fixed, the machine can reuse the space a result occupies as soon as the last operation that needs it finishes. Even a prediction that fits in memory can arrive too late. A mail sorter can share the cost of fetching weights across a batch of images, but the first letter may reach the sorting gate while the system waits for the rest of the batch. A confidence threshold tells the sorter when to accept a prediction and when to send the letter for review. The cost of a wrong answer and the time available for review help set that decision rule. These choices link data, algorithm, and machine. In D·A·M terms, the layer calculations tell an engineer which limits the system might reach. Measurements show which resource constrains it in practice.
+A few lines of code can turn an image of a handwritten digit into a list of scores. The same machine may have room to classify the image yet run out of memory when asked to learn from it. A layer forms weighted sums of its inputs and can apply a nonlinear function to the results. In a fully connected layer, every input contributes to every sum, so the number of inputs and the number of sums together determine how many weights the machine stores and how many products it computes. To learn from a mistake, the network works backward to find how a small change in each weight would affect the loss, a measure of how far the prediction is from the label. Training stores one such estimate per weight and may keep a running average as well. It also needs some of the original inputs and intermediate results again. Saving them costs memory, while computing them again costs time. For prediction, the weights stay fixed and the machine can reuse the space for each result as soon as the last operation that needs it finishes. Even a prediction that fits in memory can arrive too late. A mail sorter can share the cost of fetching weights across a batch of images, but the first letter may reach the sorting gate while the system waits for the rest of the batch. A confidence threshold tells the sorter when to accept a prediction and when to send the letter for review. The cost of a wrong answer and the time available for review help set that decision rule. These choices link data, algorithm, and machine. In D·A·M terms, the layer calculations tell an engineer which limits the system might reach. Measurements show which resource constrains it in practice.
 
 ::: {.content-visible when-format="pdf"}
 
@@ -101,7 +101,7 @@ A few lines of code can turn an image of a handwritten digit into a list of scor
 - Derive forward and backward propagation as matrix operations over batches
 - Apply cross-entropy loss and gradient descent to trace a classification error to a weight update
 - Estimate peak training and inference memory by tracking the last use of each intermediate result
-- Evaluate a digit recognition pipeline against its deadline, error limit, review capacity, and cost per arrival
+- Choose a confidence threshold that minimizes expected cost per arrival within error, review capacity, throughput, and latency limits
 
 :::
 
@@ -272,13 +272,13 @@ Training repeats these four stages for each batch, a group of examples processed
 
 The iron law of ML systems (principle \ref{pri-iron-law}) charges each stage for the bytes it moves, the operations it performs, and its fixed overhead. The loss costs almost nothing to compute, yet it supplies the signal for every update. The update does little arithmetic but touches every parameter, so moving the values through memory usually takes most of its time. The training rows of @tbl-nn-computation-stage-costs name the values each stage produces or retains for later use. The weights and any existing optimizer state remain in memory throughout the step.
 
-| **Stage**         | **Work**                                                                            | **Data moved**                                                                       | **State produced or retained**            | **Usually dominant cost**                   |
-|:------------------|:------------------------------------------------------------------------------------|:-------------------------------------------------------------------------------------|:------------------------------------------|:--------------------------------------------|
-| **Forward pass**  | One MAC per weight per example (`{python} MNISTInference.total_macs_str` per digit) | Every weight read; each layer's activations written and read                         | Activations, kept until the backward pass | Bytes at small batch, operations at large   |
-| **Loss**          | A few operations per class                                                          | `{python} MNISTInference.classes_initial_str` scores and one label per example       | One number per batch                      | Negligible                                  |
-| **Backward pass** | Up to twice the forward pass                                                        | Weights and saved activations read; gradients written                                | Gradients                                 | Operations or bytes, as in the forward pass |
-| **Update**        | A few operations per parameter                                                      | Every weight and optimizer value read and written; every gradient read               | Updated weights and optimizer state       | Bytes                                       |
-| **Serving**       | The forward pass alone                                                              | Every weight read; each layer's activations written and read, unless cached or fused | Weights and short-lived activations       | Bytes and fixed overhead at small batch     |
+| **Stage**         | **Work**                                                                            | **Data moved**                                                                       | **State produced or retained**            | **Usually dominant cost**                    |
+|:------------------|:------------------------------------------------------------------------------------|:-------------------------------------------------------------------------------------|:------------------------------------------|:---------------------------------------------|
+| **Forward pass**  | One MAC per weight per example (`{python} MNISTInference.total_macs_str` per digit) | Every weight read; each layer's activations written and read                         | Activations, kept until the backward pass | Bytes or operations, as reuse and rates vary |
+| **Loss**          | A few operations per class                                                          | `{python} MNISTInference.classes_initial_str` scores and one label per example       | One number per batch                      | Negligible                                   |
+| **Backward pass** | Up to twice the forward pass                                                        | Weights and saved activations read; gradients written                                | Gradients                                 | Operations or bytes, as in the forward pass  |
+| **Update**        | A few operations per parameter                                                      | Every weight and optimizer value read and written; every gradient read               | Updated weights and optimizer state       | Bytes                                        |
+| **Serving**       | The forward pass alone                                                              | Every weight read; each layer's activations written and read, unless cached or fused | Weights and short-lived activations       | Bytes and fixed overhead at small batch      |
 
 : **Where Each Stage Spends Its Budget**: Work, data movement, and state produced or retained for the five stages in the life of a model, for the running `{python} MNISTInference.arch_dash_str` network. Training saves the activations and repeats the first four stages for every batch. Serving runs only the forward pass. Later sections derive each row, and the summary returns to the table. {#tbl-nn-computation-stage-costs tbl-colwidths="[14,24,24,19,19]"}
 
@@ -5363,10 +5363,10 @@ In a sequential network, the next layer is the last consumer of each output. Whi
 :::
 
 ::: {.quiz type="short"}
-Serving one request at a time leaves the running network near `{python} SelfCheckInferencePipeline.single_intensity_str` FLOP/byte. Why does batching `{python} MNISTInference.batch_str` requests raise this to about `{python} SelfCheckInferencePipeline.intensity_str`?
+With one off-chip read per weight per batch, the digit classifier's modeled arithmetic intensity at batch one is about `{python} SelfCheckInferencePipeline.single_intensity_str` FLOP/byte. Why does batching `{python} MNISTInference.batch_str` requests raise this to about `{python} SelfCheckInferencePipeline.intensity_str`?
 
 ::: {.answer}
-At batch one, each dense layer is a matrix-vector product that reads every weight for a single MAC. Batching makes it a matrix-matrix product, so one weight read serves all `{python} MNISTInference.batch_str` inputs. Check that you linked weight reuse to intensity.
+At batch one, each dense layer is a matrix-vector product that reads every weight for a single MAC. With `{python} MNISTInference.batch_str` images, the matrix-matrix product uses each weight for every image, so the machine does more arithmetic per byte moved. Check that you counted one read per weight.
 
 *Learning Objective*: Explain how batching raises a dense layer's arithmetic intensity.
 :::
@@ -6147,7 +6147,7 @@ c. It is kept, since it is far below the overflow limit.
 d. It becomes zero, so that weight stays unchanged.
 
 ::: {.answer}
-FP16's smallest normal value is `{python} SelfCheckDeepLearningAi.minimum_normal_gradient_math`, so `{python} SelfCheckDeepLearningAi.gradient_math` is subnormal and this mode flushes it to zero, contributing no update. Overflow to Inf is the opposite failure, for values too large.
+FP16's smallest normal value is `{python} SelfCheckDeepLearningAi.minimum_normal_gradient_math`, so `{python} SelfCheckDeepLearningAi.gradient_math` is subnormal. This mode flushes the gradient to zero, leaving the weight unchanged under plain SGD.
 
 *Learning Objective*: Predict how FP16's range affects a small gradient.
 :::
@@ -6277,7 +6277,7 @@ A fraud detector facing a `{python} FallacyQuantExamples.imbalance_ratio_str` cl
 
 ::: {.fallacy-pitfall}
 
-**Fallacy**: *Deeper networks are always more accurate than wider ones.*
+**Fallacy**: *Adding layers always improves accuracy.*
 
 On CIFAR-10, the 1,202-layer ResNet had higher test error than the 110-layer version [@he2016]. EfficientNet later showed that compound scaling, which grows width, depth, and input resolution together, can outperform depth-only scaling at a given resource budget [@tan2019efficientnet]. At fixed width, adding layers adds sequential work and saved activations. Widening a layer changes the products on both sides of it (@eq-depth-width-cost). The useful comparison is the accuracy each design reaches on the same data within the available time and memory.
 
@@ -6398,7 +6398,7 @@ Inference keeps the weights fixed and reuses storage after each result's last us
 
 A classifier supplies scores. A confidence threshold can route uncertain predictions to review. The system must weigh review costs against the cost of mistakes. The deadline covers preprocessing, any wait for a batch, inference, and the time to turn scores into a decision.
 
-Reading the code reveals what a network is asked to do. Reading the math reveals what it will cost to execute. The iron law of ML systems (principle \ref{pri-iron-law}) accounts for arithmetic, data movement, and overhead at each stage in @tbl-nn-computation-stage-costs. When a change relieves one constraint, measurements reveal the next bottleneck.
+Layer shapes give the number of products and the size of each intermediate result. To estimate execution time, an engineer also needs to know which values the machine reuses, how fast it computes and moves data, and how long each kernel takes to launch. The iron law of ML systems (principle \ref{pri-iron-law}) accounts for arithmetic, data movement, and overhead at each stage in @tbl-nn-computation-stage-costs. When a change relieves one constraint, measurements reveal the next bottleneck.
 
 ```{python}
 #| echo: false
@@ -6443,13 +6443,13 @@ class SummaryParadigmCostRecap:
 
 ::: {.callout-takeaways title="The math behind the model"}
 
-* **Learned weights change the work of recognizing a digit**: In this `{python} MNISTInference.image_math` digit example, a rule-based classifier makes roughly `{python} SummaryParadigmCostRecap.rb_comparisons_str` and an engineered feature extractor performs several thousand operations. The dense network performs `{python} SummaryParadigmCostRecap.dl_total_macs_str` (`{python} SummaryParadigmCostRecap.dl_total_flops_str`) per digit. Its layer widths let an engineer count those products before training.
-* **Both widths matter in a dense layer**: Doubling both widths of a single weight matrix quadruples its arithmetic. Doubling just one width doubles the work for that matrix. Extra layers add sequential steps. Matrix products account for over `{python} MatmulFlopShare.matmul_floor_pct_str` of forward-pass operations in the running network. The speed of those products depends on how often the machine can reuse each weight.
+* **Learned weights replace rule checks**: In this `{python} MNISTInference.image_math` digit example, a rule-based classifier makes roughly `{python} SummaryParadigmCostRecap.rb_comparisons_str` and an engineered feature extractor performs several thousand operations. The dense network performs `{python} SummaryParadigmCostRecap.dl_total_macs_str` (`{python} SummaryParadigmCostRecap.dl_total_flops_str`) per digit.
+* **Both widths matter in a dense layer**: Doubling one dimension of a weight matrix doubles the arithmetic for that product, while doubling both quadruples it. Extra layers add sequential steps. Matrix products account for over `{python} MatmulFlopShare.matmul_floor_pct_str` of forward-pass operations in the running network.
 * **A nonlinear activation changes what a stack of layers can learn**: Without a nonlinearity between layers, a stack of affine maps collapses into one affine map. Sigmoid and tanh require an exponential and have small slopes at large input magnitudes. ReLU needs only a comparison, but its zero slope for negative inputs can leave units inactive.
 * **Batching raises intensity by reusing weights**: With one off-chip read of each weight per batch and no reuse between passes, the modeled intensity for the digit classifier rises from ~`{python} MnistFlopsCalc.single_image_arith_intensity_str` at batch 1 to ~`{python} MnistFlopsCalc.batch_arith_intensity_str` at batch `{python} MnistFlopsCalc.batch_size_str`. A larger batch also needs more activation storage and can delay the first request.
 * **A large loss can give a bounded gradient**: For softmax with cross-entropy, the slope for each raw class score is its predicted probability minus its target. As the probability of the correct digit approaches zero, the loss grows without bound while that score's gradient approaches minus one. Gradient descent moves each parameter against its mean gradient by a step scaled by the learning rate.
-* **The backward pass needs the forward values**: A dense layer uses its inputs to compute weight gradients and its weights to compute input gradients. The first layer can skip the input gradient for fixed inputs. Recomputing a forward value saves storage at the cost of extra arithmetic. The modeled peak depends on when saved activations and gradients coexist with weights and optimizer state.
-* **The whole pipeline must meet the deadline**: Preprocessing, waiting for a batch, inference, and postprocessing all take time. The confidence threshold determines which predictions the service accepts and which go to a person. Among the thresholds that meet the error, review capacity, throughput, and latency limits, the engineer chooses the one with the lowest expected cost per arrival.
+* **The backward pass needs the forward values**: A dense layer uses its inputs for weight gradients and its weights for input gradients. The first layer can skip the input gradient for fixed inputs. Recomputing activations costs arithmetic but can lower peak memory if fewer activations and gradients coexist.
+* **A low-cost threshold can overload reviewers**: The engineer chooses the threshold with the lowest expected cost per arrival that meets the limits on error among accepted digits, review capacity, throughput, and latency.
 
 :::
 

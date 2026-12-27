@@ -41,9 +41,9 @@ concept_map:
     Profile to find the limiting term: After checking feasibility, use a timeline and hardware counters to locate the limiting resource,
       apply one targeted fix, and profile again to see how much of the affected stage lay on the critical
       path.
-    Fine-tuning scope: 'Training scope decides which memory terms exist: full fine-tuning of an 8B model needs about
-      128 GB of static state, while adapters such as LoRA shrink gradients and optimizer state to well under one
-      percent of parameters, and activations still follow the backward path through every frozen layer.'
+    Fine-tuning scope: Training only the head or adapters saves gradient and optimizer storage, but an
+      adapter inside the backbone can still require activations along the backward path through frozen
+      layers.
     Training input pipeline: With full overlap in steady state, the slowest of host preparation, transfer,
       and computation sets the training rate, and incomplete overlap can
       reduce it further.
@@ -56,9 +56,10 @@ concept_map:
     Sharding within one node: When training state exceeds one accelerator’s memory, successive ZeRO stages shard optimizer state,
       gradients, and parameters. Splitting layers across devices introduces pipeline bubbles that microbatching
       can shrink.
-    Training checkpoints: A training checkpoint saves persistent state (weights, master copy, optimizer moments)
-      plus scheduler, RNG, data position, and scaler state for exact resume, and checkpoint cadence trades save
-      stalls against replayed work, so fault tolerance is a throughput decision.
+    Training checkpoints: An exact restart requires the model and optimizer state, the training step,
+      the data order and position, the random-number state, the learning-rate schedule, and any
+      gradient scaler, while the interval between saves trades write pauses against work lost to
+      failures.
     Optimizer state and selection: Optimizers from SGD with momentum through RMSprop, Adam, and AdamW trade
       convergence stability against per-parameter moment buffers, motivating memory-efficient variants such as
       Adafactor, 8-bit optimizers, and low-rank projection methods when optimizer state dominates accelerator RAM.
@@ -180,6 +181,9 @@ concept_map:
       \text{softmax}\left(\frac{\AttentionQueryMatrix\AttentionKeyMatrix^T}{\sqrt{\AttentionHeadDimension}}\right)\AttentionValuesMatrix
     - For equal-size layers, checkpoint storage plus one segment of activations is minimized by spacing
       checkpoints about the square root of the layer count apart.
+    - For independent failures and small overheads, the interval that minimizes time spent saving
+      and repeating work is the square root of twice the visible write pause times the mean time
+      between failures.
     - \Operations \approx 6\Parameters\DatasetSize for dense transformer training when learned matrix
       products dominate, counting all token presentations.
   methodologies:

@@ -92,7 +92,7 @@ A convolution uses the same filter weight at many positions in an image. If the 
 ::: {.callout-learning-objectives}
 
 - Explain how parallel tensor operations and local reuse of operands save time and energy
-- Compare vector units, Tensor Cores, and systolic arrays for different shapes, numerical formats, and sparsity patterns
+- Compare vector units, NVIDIA Tensor Cores, and systolic arrays for different shapes, numerical formats, and sparsity patterns
 - Diagnose stalls by tracing operand transfers from host memory to the arithmetic units
 - Calculate arithmetic intensity and the resulting roofline ceiling, then diagnose shortfalls from a profile
 - Apply Amdahl's law to bound workload speedup from the kernel speedup and the share of baseline time it affects
@@ -205,7 +205,7 @@ ResNet-50 applies the same filter at many positions in an image. At each positio
 
 The anatomy of an accelerator\index{Accelerator!anatomy} is the arrangement of its arithmetic units, on-chip storage, and interfaces to the host CPU and off-chip memory. In @fig-accelerator-anatomy, the CPU launches the convolution kernel through the host interface. If the filter weight is absent from on-chip storage, the accelerator fetches it from high-bandwidth memory (HBM), stacked in the same package as the chip. A wide memory interface carries the weight to the shared L2 cache. From there, a processing element\index{Processing element!accelerator building block} can hold the weight in its local L1 cache or scratchpad. Hardware decides which values a cache retains, whereas software makes that choice for a scratchpad. The kernel loads the weight into a register, a small storage location that the matrix unit reads directly.
 
-::: {#fig-accelerator-anatomy fig-env="figure" fig-pos="htb" fig-cap="**Anatomy of a Modern AI Accelerator**: This generic schematic combines common components rather than depicting one product. A host interface connects the accelerator to a CPU, a high-bandwidth device-memory interface feeds shared on-chip storage, and processing elements contain matrix, vector, and special-function units with local memory. Real accelerators differ in which units they provide and whether storage is hardware-managed cache or software-managed scratchpad." fig-alt="Generic schematic of an AI accelerator chip linked bidirectionally by a host interface to a host CPU and by a memory interface to high-bandwidth memory. Inside the chip, rows of processing elements connect bidirectionally to shared L2 cache. An enlarged processing element shows an L1 cache or scratchpad connected via a bidirectional local data path to a tensor core, a vector unit, and a special function unit (SFU) in parallel. A separate dashed link connects host DRAM to the host CPU."}
+::: {#fig-accelerator-anatomy fig-env="figure" fig-pos="htb" fig-cap="**Anatomy of a Modern AI Accelerator**: This generic schematic combines common components rather than depicting one product. A host interface connects the accelerator to a CPU, and a high-bandwidth device-memory interface feeds shared on-chip storage. The enlarged processing element shows local memory alongside matrix, vector, and special-function units. Real accelerators differ in which units they provide and whether storage is hardware-managed cache or software-managed scratchpad." fig-alt="Generic schematic of an AI accelerator chip linked bidirectionally by a host interface to a host CPU and by a memory interface to high-bandwidth memory. Inside the chip, rows of processing elements connect bidirectionally to shared L2 cache. An enlarged processing element shows an L1 cache or scratchpad connected via a bidirectional local data path to a matrix unit labeled Tensor Core, a vector unit, and a special function unit (SFU) in parallel. A separate dashed link connects host DRAM to the host CPU."}
 
 ```{.tikz}
 \begin{tikzpicture}[line cap=round,line join=round,font=\sffamily\small]
@@ -393,7 +393,7 @@ fit=(BB1)(DPE1)(DPE4)(B1),yshift=0mm](BB2){};
 
 :::
 
-Within each processing element, dedicated matrix units (Tensor Cores)\index{Tensor Core!matrix multiplication} execute dense matrix multiplication. Vector units\index{Vector Unit!element-wise operations} evaluate element-wise arithmetic, and special function units (SFUs)\index{Special Function Unit!activation functions} approximate transcendental functions such as the exponential used in sigmoid activations. The number, grouping, and names of these units vary by vendor. Some designs arrange multiply-accumulate units into a 2D systolic grid, in which each unit passes its operands directly to its neighbor every cycle (@sec-hardware-acceleration-systolic-arrays-6fa8), and others distribute matrix engines among wide parallel cores.
+A processing element can include a matrix unit for dense matrix multiplication. NVIDIA GPUs distribute these units, called Tensor Cores\index{Tensor Core!matrix multiplication}, among their processing elements. Vector units\index{Vector Unit!element-wise operations} evaluate element-wise arithmetic, and special function units (SFUs)\index{Special Function Unit!activation functions} approximate transcendental functions such as the exponential used in sigmoid activations. Other designs arrange multiply-accumulate units in a 2D systolic array. Each cell passes values directly to its neighbors each cycle (@sec-hardware-acceleration-systolic-arrays-6fa8).
 
 As long as the filter weight stays in a register, the matrix unit can use it at the next position without another load. Even if the kernel must reload the weight into a register, a copy in the scratchpad or either cache can spare another trip to HBM. Each avoided off-chip read saves energy and can save time if the arithmetic unit would otherwise have to wait. On-chip storage is small, so the order of the work matters. If the kernel processes too much other data between uses, it may have to fetch the weight from HBM again.
 
@@ -435,7 +435,7 @@ c. Approximating transcendental functions such as exponentials
 d. Executing element-wise arithmetic on vector units
 
 ::: {.answer}
-The arithmetic units are the easy part; the memory tiers stage operands near them so they do not stall. Linking to the host processor is the host interface's job, not the memory tiers'.
+The wide HBM path delivers operands to the chip. On-chip memory keeps them close to the arithmetic units for reuse.
 
 *Learning Objective*: Explain why operand supply is the purpose of an accelerator's memory tiers.
 :::
@@ -1049,7 +1049,7 @@ c. Wider FP32 multipliers raised the precision of arithmetic
 d. Control logic gave way to a dense matrix array
 
 ::: {.answer}
-TPU v1 dropped general-purpose control machinery for a `{python} AcceleratorHistory.array_math` `{python} SelfCheckEvolutionHardwareSpecialization.int8_bits_str`-bit systolic array with software-managed buffers. Out-of-order scheduling belongs to the control machinery it removed, so it cannot explain the gain.
+TPU v1 traded general-purpose control logic for a `{python} AcceleratorHistory.array_math` `{python} SelfCheckEvolutionHardwareSpecialization.int8_bits_str`-bit systolic array with software-managed buffers. The array reused operands on chip, reducing the energy spent on off-chip reads.
 
 *Learning Objective*: Explain how trading control logic for arithmetic raised TPU efficiency.
 :::
@@ -1469,7 +1469,7 @@ Each statistic combines many elements. A reduction tree merges partial sums for 
 At inference, ResNet-50 runs few special-function operations per image, while GPT-2 XL needs more as its context grows. Explain the difference.
 
 ::: {.answer}
-ResNet-50 uses ReLU, a simple compare, and folds frozen BatchNorm into its convolution weights, leaving about a thousand softmax exponentials. GPT-2 XL applies softmax across the whole context in every attention head. Check that you tied exponentials to context length.
+ResNet-50 uses ReLU and folds frozen BatchNorm into its weights. Its final softmax needs one exponential per class. Each GPT-2 XL attention head computes one per context position. Check that you linked exponentials to context length.
 
 *Learning Objective*: Explain why special-function demand differs between ResNet-50 and GPT-2 XL.
 :::
@@ -5482,7 +5482,7 @@ Ridge points are `{python} SelfCheckRooflineModel.ampere_ridge_point_math` and `
 ResNet-50's stage-3 convolution moves about `{python} ResNet50Int8Crossing.s3_activation_mb_str` of activations and `{python} ResNet50Int8Crossing.s3_weight_mb_str` of weights at FP16. Explain why INT8 weights alone leave it below the INT8 ridge.
 
 ::: {.answer}
-The model counts a multiply and an add as two operations in either format. The INT8 path doubles the arithmetic ceiling at the same bandwidth. The ridge rises from `{python} RooflineGap.h100_ridge_value_str` to `{python} SelfCheckRooflineModel.int8_ridge_str` operations per byte. Halving the weight traffic barely changes total traffic, so intensity rises only to `{python} ResNet50Int8Crossing.s3_mixed_str` operations per byte, below the INT8 ridge.
+INT8 doubles peak arithmetic at fixed bandwidth, raising the ridge from `{python} RooflineGap.h100_ridge_value_str` to `{python} SelfCheckRooflineModel.int8_ridge_str` operations per byte. FP16 activations dominate traffic, so halving weight bytes raises intensity only to `{python} ResNet50Int8Crossing.s3_mixed_str` operations per byte. Check which operands stay at FP16.
 
 *Learning Objective*: Analyze why a layer falls below the ridge after quantization.
 :::
@@ -6528,7 +6528,7 @@ d. About `{python} SelfCheckHardwareMappingFundamentals.last_tile_idle_str` perc
 A compiler fuses many elementwise operators into one kernel, yet the fused kernel runs slower than the separate ones. Explain the likely cause.
 
 ::: {.answer}
-Every value a later operator still needs holds a register, so a large fused kernel can raise registers per thread. Excess registers spill to device-memory-backed local memory or cut occupancy below what hides memory latency, giving back the saved time. Check that you linked registers to spills or occupancy.
+Fusion can raise the number of registers each thread needs for intermediate values. Values may spill to device memory, or too few warps may remain active to hide memory latency. Check for spills or lower occupancy.
 
 *Learning Objective*: Analyze how register pressure limits the benefit of kernel fusion.
 :::
@@ -6831,13 +6831,13 @@ class SelfCheckCompilerSupport:
 ::: {.quiz type="mcq" answer="A"}
 A compiled FP16 ResNet-50 engine takes `{python} CompilerSpeedupCalc.optimized_inference_ms_str` per image at batch one, against an arithmetic floor near `{python} ResnetArithmeticFloor.floor_fp16_us_str`. Why does INT8 barely change that latency?
 
-a. The assumed fixed device cost per kernel and the graph launch dominate the pass
+a. Fixed per-kernel costs and the graph launch dominate
 b. INT8 doubles the H100's tensor arithmetic ceiling
 c. Its `{python} SelfCheckCompilerSupport.convolution_kernel_shape_math` convolutions sit near the FP16 ridge
 d. INT8 halves weight bytes but not activation bytes
 
 ::: {.answer}
-The compiled engine launches one graph. The model adds a fixed device cost for each of its `{python} CompilerSpeedupCalc.fused_kernels_str` kernels to the time for the weight read and arithmetic. With the graph launch, those fixed costs account for most of the `{python} CompilerSpeedupCalc.optimized_inference_ms_str` pass. Halving the arithmetic time therefore saves little at batch one.
+The graph launch and fixed costs for the `{python} CompilerSpeedupCalc.fused_kernels_str` kernels account for `{python} CompilerSpeedupCalc.compiled_fixed_us_str` of the `{python} CompilerSpeedupCalc.optimized_inference_ms_str` pass. INT8 shortens the weight read and arithmetic but leaves those costs unchanged.
 
 *Learning Objective*: Explain why batch-one latency depends mainly on fixed costs in this model.
 :::
@@ -6929,9 +6929,9 @@ class SelfCheckMultichipScaling:
 Splitting a layer's matrix multiply across two accelerators would save `{python} SelfCheckMultichipScaling.saved_ms_value_str` ms of arithmetic after combining the sums, with memory time unchanged. It would expose `{python} SelfCheckMultichipScaling.exchange_ms_value_str` ms of partial-result exchange over NVLink. Predict the outcome.
 
 ::: {.answer}
-The layer gets about `{python} SelfCheckMultichipScaling.slowdown_ms_value_str` ms slower, since `{python} SelfCheckMultichipScaling.net_time_saved_math` ms. A split shortens execution only if the time saved on arithmetic and memory traffic exceeds the communication and synchronization time that other work cannot hide.
+The layer takes `{python} SelfCheckMultichipScaling.slowdown_ms_value_str` ms longer. Subtracting the exposed exchange from the arithmetic savings gives `{python} SelfCheckMultichipScaling.net_time_saved_math` ms. Check that you counted only the wait that other work cannot hide.
 
-*Learning Objective*: Predict whether partitioning a layer pays after exposed communication.
+*Learning Objective*: Predict whether partitioning saves time after accounting for communication.
 :::
 :::
 
@@ -7865,7 +7865,7 @@ class SelfCheckFallaciesPitfalls:
 At the reference prices, an A100 (`{python} RooflineGap.a100_bw_tb_per_s_str`) costs `{python} SelfCheckFallaciesPitfalls.cost_ratio_mult_str` as much as a T4 (`{python} SelfCheckFallaciesPitfalls.t4_bw_str` TB/s). For batch-one dense inference at `{python} SelfCheckFallaciesPitfalls.batch_ai_str` FLOP/byte, which device has the higher modeled throughput ceiling per purchase dollar?
 
 ::: {.answer}
-The ceilings per dollar are close. The A100 leads by about `{python} SelfCheckFallaciesPitfalls.price_advantage_str` percent. Bandwidth sets both ceilings at `{python} SelfCheckFallaciesPitfalls.a100_roof_value_str` versus `{python} FpSmallBatchCalc.fp_t4_roof_b1_tflop_per_s_str`, a `{python} SelfCheckFallaciesPitfalls.roof_ratio_mult_str` gap against a `{python} SelfCheckFallaciesPitfalls.cost_ratio_mult_str` price gap. The extra arithmetic capacity leaves both bandwidth bounds unchanged.
+The A100 leads by about `{python} SelfCheckFallaciesPitfalls.price_advantage_str` percent. The bandwidth ceilings are `{python} SelfCheckFallaciesPitfalls.a100_roof_value_str` TFLOP/s and `{python} FpSmallBatchCalc.fp_t4_roof_b1_tflop_per_s_str`, respectively. Check by dividing the `{python} SelfCheckFallaciesPitfalls.roof_ratio_mult_str` throughput ratio by the `{python} SelfCheckFallaciesPitfalls.cost_ratio_mult_str` price ratio.
 
 *Learning Objective*: Evaluate accelerator value per dollar for bandwidth-bound inference.
 :::
@@ -7890,9 +7890,9 @@ Utilization must use the peak of the path that ran the work, and the BF16 tensor
 True or False: Adding a second accelerator over NVLink doubles training throughput as long as each device processes half of the batch.
 
 ::: {.answer}
-False. Even if dividing the batch cuts computation time in half, any gradient exchange that extends beyond backpropagation adds time to the step. In that case the speedup falls below 2$\times$.
+False. Even if computation takes half as long, any gradient exchange that outlasts backpropagation adds time to the step and prevents throughput from doubling.
 
-*Learning Objective*: Explain why adding accelerators within a node can yield less than linear speedup.
+*Learning Objective*: Explain how gradient exchange limits speedup within a node.
 :::
 :::
 
@@ -7900,7 +7900,7 @@ False. Even if dividing the batch cuts computation time in half, any gradient ex
 
 An accelerator runs a model quickly when many arithmetic units can work in parallel without waiting for data. The model's operations, tensor shapes, and numerical formats determine which units stay busy. Fetching a value from memory can cost more time and energy than using it. Accelerators reduce this cost by keeping operands close to the arithmetic units and reusing them across operations.
 
-A matrix unit can multiply a filter weight by inputs from many image positions at once. Each reuse on chip saves a trip to DRAM. In the reference energy model, one DRAM access costs about `{python} EnergyGapAnchor.dram_vs_fp32_mult_str` the energy of an FP32 multiply (@fig-energy-hierarchy).
+A matrix unit can multiply a filter weight by inputs from many image positions at once. Each reuse on chip can spare a DRAM read. In the reference energy model, reading an FP32 operand from DRAM costs about `{python} EnergyGapAnchor.dram_vs_fp32_mult_str` the energy of an FP32 multiply (@fig-energy-hierarchy).
 
 The roofline compares a kernel's work per byte with the ridge point where the arithmetic and bandwidth ceilings meet. At large batch, ResNet-50's stage-3 convolution clears the H100's INT8 ridge when both weights and activations travel at INT8, so faster arithmetic can help. Keeping the activations at FP16 puts the same convolution below the ridge, where bandwidth sets the ceiling.
 
@@ -7950,8 +7950,8 @@ class SummaryRooflineRecap:
 * **The Roofline Model bounds attainable performance**: Below the ridge, bandwidth sets the tighter ceiling. Above it, compute does. On the H100, the ridge rises from `{python} SummaryRooflineRecap.h100_ridge_str` for dense FP16 tensor operations to `{python} ResNet50Int8Crossing.ridge_int8_str` for INT8. A profile can reveal stalls below either ceiling.
 * **Unchanged work bounds the gain**: Amdahl's law (principle \ref{pri-amdahl}) uses the fraction of baseline time spent on the work that gets faster. When the rest stays fixed, even an arbitrarily fast kernel can save at most the time it originally took.
 * **Local storage limits reuse**: A compiler can keep a filter tile on chip or fuse operators to retain an intermediate. Larger tiles and extra live values can leave too little room for parallel work. The runtime selects a plan that fits the arriving batch and available memory.
-* **Handoffs can erase a speedup**: A split across accelerators pays off only when the time saved on arithmetic and memory traffic exceeds the wait for communication and synchronization that other work cannot hide. Engines on one chip also compete for memory bandwidth and share a power budget that can limit their clocks.
-* **Rank machines by completed work**: Among machines that meet every workload requirement, choose the one with the lowest cost or energy per completed task. For inference, count requests answered. For training, count the whole run through the evaluation that confirms the target quality.
+* **A split can make a model fit**: Across accelerators, the split shortens execution only when the time saved on arithmetic and memory traffic exceeds the wait for communication and synchronization that other work cannot hide. Engines on one chip also compete for memory bandwidth and share a power budget that can limit their clocks.
+* **Count completed work**: For serving, count only replies that arrive on time and meet the quality requirement. For training, count the entire run through the evaluation that confirms the target quality.
 
 :::
 

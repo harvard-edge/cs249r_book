@@ -228,7 +228,7 @@ The bitter lesson explains why this gap persists. General methods that scale wit
 
 Model compression brings a model's demands inside the deployment budget by changing what the model computes, how its values are stored, or how its operations execute. A trained model often carries more weights or more numerical precision than the task requires. Removing weights or using fewer bits can eventually cause accuracy to fall steeply, but a quality requirement can rule out further compression well before that point.
 
-Consider two models that both fit in a phone's memory. MobileNetV2 separates the foreground from the background so the camera can blur the background of a live image. If the application requires a minimum accuracy along a person's outline, the model can fail that test by blurring strands of hair even when accuracy across the whole frame barely changes.
+A model can fit in a phone's memory and still fail the camera's quality test. MobileNetV2 separates the foreground from the background so the camera can blur the background of a live image. If the application requires a minimum accuracy along a person's outline, the model can fail that test by blurring strands of hair even when accuracy across the whole frame barely changes.
 
 How much a reduction is worth depends on which part of the budget runs out first. Estimating the time to read the camera model's weights tells us how much of the frame budget one read would use. Suppose a profile shows that most of the time goes to arithmetic and to moving the activations between layers. Removing whole channels then reduces both the arithmetic and the size of the intermediate results. For GPT-2 XL decoding at batch size one, weight reads can dominate instead. Storing each weight in fewer bits can then shorten the time for every token.
 
@@ -635,7 +635,7 @@ class SelfCheckOptimizationFramework:
 ```
 
 ::: {.quiz type="mcq" answer="A"}
-Which compression change leaves a model's FLOPs per sample unchanged while lowering its seconds per FLOP?
+Which change can lower seconds per FLOP without changing the model's FLOPs per sample or layer shapes?
 
 a. Quantizing weights and activations to 8-bit integers
 b. Pruning redundant channels from the trained network
@@ -643,7 +643,7 @@ c. Distilling the model into a compact student
 d. Searching for layer shapes within a hardware bound
 
 ::: {.answer}
-Quantization keeps every operation but shrinks the bytes each value moves and lets integer units run at a higher peak rate. Distilling a compact student lowers FLOPs per sample, because the student does less arithmetic.
+Quantization preserves the operation count. Packed values can reduce memory traffic, and supported integer kernels can raise the arithmetic rate.
 
 *Learning Objective*: Identify which compression tier leaves FLOPs per sample unchanged
 :::
@@ -658,9 +658,9 @@ c. Streaming a growing KV cache for every frame
 d. Loading the model file from flash storage
 
 ::: {.answer}
-Weight streaming is under `{python} SelfCheckOptimizationFramework.share_bound_str`% of the budget (`{python} SelfCheckOptimizationFramework.frame_budget_share_math`), but this estimate alone gives no breakdown of actual frame time. The camera example assumes that most of the time goes to `{python} ModelDeviceComparison.mobilenet_mflop_str` of arithmetic and to activation traffic. A profile on the camera phone would test that assumption.
+The example assumes that arithmetic and activation traffic dominate. One weight read takes under `{python} SelfCheckOptimizationFramework.share_bound_str`% of the budget (`{python} SelfCheckOptimizationFramework.frame_budget_share_math`). A profile on the camera phone would test the assumption.
 
-*Learning Objective*: Identify which cost dominates MobileNetV2's frame time on the phone
+*Learning Objective*: Identify the assumed bottleneck in the camera example
 :::
 :::
 
@@ -3340,7 +3340,7 @@ c. It rises sharply, because dense kernels reject zeroed tensors
 d. It falls slightly, because the stored weight bytes shrink
 
 ::: {.answer}
-A dense kernel fetches and multiplies every entry, zero or not; skipping work needs a sparse format and a kernel that reads it. Stored bytes do not shrink either, since a dense tensor with zeros keeps its size.
+Frame time stays about the same because the dense kernel still reads and multiplies every weight. The tensor keeps its size. Skipping zeros requires a sparse format and a matching kernel.
 
 *Learning Objective*: Predict the frame-time effect of unstructured zeros in dense tensors
 :::
@@ -3360,9 +3360,9 @@ A `{python} SelfCheckStructuralOptimization.dense_matrix_shape_math` weight matr
 Why does early exit cut less latency on a batched GPU than on the phone's one-frame-at-a-time camera pipeline?
 
 ::: {.answer}
-At batch one, an exit ends execution, skipping later layers' arithmetic and weight loads. In a batch, unfinished samples run deeper layers, so the batch waits on its deepest sample. Check that you linked batching to fragmentation.
+At batch one, an early exit skips all remaining layers. If only some samples exit, the batch fragments and the deepest sample sets its latency. Check that you explained why the GPU keeps working.
 
-*Learning Objective*: Explain why early exit helps at batch one but not batched
+*Learning Objective*: Explain how batching limits the latency gain from early exit
 :::
 :::
 
@@ -5657,15 +5657,15 @@ class SelfCheckQuantizationPrecision:
 ```
 
 ::: {.quiz type="mcq" answer="D"}
-Matched tests of the complete request on the target device show that INT8 post-training quantization meets every deployment requirement despite a 0.4-point drop in top-1 accuracy. What should the team do next?
+Matched tests on the target show that INT8 PTQ meets every deployment requirement despite a small drop in top-1 accuracy. What should the team do next?
 
-a. Run QAT to recover the 0.4-point accuracy loss
+a. Run QAT to recover the lost accuracy
 b. Drop to INT4 for further byte savings
 c. Switch every layer to dynamic quantization ranges
 d. Ship the PTQ model without any retraining
 
 ::: {.answer}
-The original and compressed models have been compared on the target, and the candidate meets all quality and resource limits. QAT would spend training compute to recover accuracy the application can spare.
+The team can deploy the PTQ model because it meets every quality and resource limit. QAT would spend training compute to recover accuracy the application can spare.
 
 *Learning Objective*: Apply the PTQ-first rule to a quantization decision
 :::
@@ -6895,17 +6895,17 @@ c. About `{python} SelfCheckArchitecturalEfficiency.break_even_pct_str` percent
 d. About `{python} SelfCheckArchitecturalEfficiency.both_indices_pct_str` percent
 
 ::: {.answer}
-Each kept weight costs `{python} SelfCheckArchitecturalEfficiency.sparse_entry_bytes_math` bytes against `{python} SelfCheckArchitecturalEfficiency.value_bytes_str` byte dense, so saving needs `{python} SelfCheckArchitecturalEfficiency.sparse_storage_condition_math`, or `{python} SelfCheckArchitecturalEfficiency.sparsity_break_even_math`. The `{python} SelfCheckArchitecturalEfficiency.equal_index_pct_str` percent figure holds only when the index is as wide as the value.
+A surviving weight takes `{python} SelfCheckArchitecturalEfficiency.sparse_entry_bytes_math` bytes instead of `{python} SelfCheckArchitecturalEfficiency.value_bytes_str`. Saving space requires `{python} SelfCheckArchitecturalEfficiency.sparse_storage_condition_math`, so `{python} SelfCheckArchitecturalEfficiency.sparsity_break_even_math`. The break-even point is about `{python} SelfCheckArchitecturalEfficiency.break_even_pct_str` percent.
 
 *Learning Objective*: Calculate the storage break-even sparsity for an indexed format
 :::
 :::
 
 ::: {.quiz type="short"}
-Why must batch normalization be folded into MobileNetV2's convolutions before INT8 calibration rather than after it?
+Why does the camera team fold batch normalization into MobileNetV2's convolutions before calibrating the final INT8 ranges?
 
 ::: {.answer}
-Folding multiplies each filter by its per-channel normalization scale, changing the weight values and their ranges. Calibrating first would fit integer ranges to weights that no longer exist. Check that you linked folding to changed weight ranges.
+Folding rescales each filter. If the team calibrates first, the new weights can fall outside the original ranges and be clipped. Check that you linked folding to the change in weight ranges.
 
 *Learning Objective*: Explain why batch-normalization folding precedes INT8 calibration
 :::
@@ -7597,7 +7597,7 @@ class SelfCheckTechniqueSelection:
 ```
 
 ::: {.quiz type="mcq" answer="A"}
-Kernel fusion cuts a dominated model's latency 10 to 30 percent while leaving every layer and weight in place. Where does it move the model?
+Kernel fusion lowers a dominated model's latency while preserving accuracy. Where does it move the model?
 
 a. Toward the frontier, lowering cost at matched accuracy
 b. Along the frontier, trading accuracy for lower cost
@@ -7605,7 +7605,7 @@ c. Past the knee, where savings cost sharper accuracy
 d. Nowhere, since fusion changes execution rather than the model
 
 ::: {.answer}
-Fusion removes only avoidable memory round-trips and kernel launches, so a dominated model gets cheaper with no accuracy loss and moves toward the frontier. Trading accuracy for cost along the frontier describes structure-altering changes such as pruning.
+Fusion saves memory transfers and kernel launches. Lower latency at the same accuracy moves the model toward the frontier. A trade along the frontier would require a change in accuracy.
 
 *Learning Objective*: Classify kernel fusion's effect on the accuracy-efficiency frontier
 :::
@@ -8547,10 +8547,10 @@ class SelfCheckEfficiencyMeasurement:
 ```
 
 ::: {.quiz type="short"}
-INT8 shrinks ResNet-50's weights `{python} ResNet50Int8Metrics.size_reduction_mult_str`, yet its batch-one latency on the H100 improves only `{python} ResNet50Int8Metrics.latency_speedup_mult_str`. Why?
+In the modeled H100 profile, INT8 shrinks ResNet-50's weights `{python} ResNet50Int8Metrics.size_reduction_mult_str`, yet its batch-one latency improves only `{python} ResNet50Int8Metrics.latency_speedup_mult_str`. Why?
 
 ::: {.answer}
-Narrower weights shorten only the weight read. Kernel launch overhead and the device cost per kernel stay fixed, so they dilute the gain for one image. Check that you named the fixed per-request costs.
+The weight read gets shorter, but launch overhead and the fixed device cost per kernel remain. These costs limit the gain for one image. Check that you named both.
 
 *Learning Objective*: Explain why batch-one latency gains trail the weight reduction
 :::
@@ -8565,7 +8565,7 @@ c. Reject it, since top-1 accuracy fell by `{python} ResNet50Int8Metrics.top1_dr
 d. Reject it, since calibration error exceeds the `{python} ResNet50Int8Metrics.calibration_limit_pct_str` limit
 
 ::: {.answer}
-Every quality limit must hold, and `{python} ResNet50Int8Metrics.calibration_error_int8_value_str`% calibration error exceeds the `{python} ResNet50Int8Metrics.calibration_limit_pct_str` limit, so the resource savings cannot justify acceptance. The `{python} ResNet50Int8Metrics.top1_drop_str`-point top-1 drop still clears the `{python} SelfCheckEfficiencyMeasurement.top1_limit_value_str`% floor, so it is not the reason.
+Reject the model. Its `{python} ResNet50Int8Metrics.calibration_error_int8_value_str`% calibration error exceeds the `{python} ResNet50Int8Metrics.calibration_limit_pct_str` limit. Its top-1 accuracy of `{python} SelfCheckEfficiencyMeasurement.int8_top1_value_str`% clears the `{python} SelfCheckEfficiencyMeasurement.top1_limit_value_str`% floor, but every quality limit must hold.
 
 *Learning Objective*: Evaluate a compressed candidate against explicit quality limits
 :::
@@ -8830,7 +8830,7 @@ FP32 carries twice a `{python} SelfCheckFallaciesPitfalls.weight_bits_value_str`
 :::
 
 ::: {.quiz type="mcq" answer="B"}
-A pruned BERT-style model misses its INT8 PTQ accuracy target, even with a larger calibration set and per-channel scales. What should the team try next?
+A pruned BERT model misses its INT8 PTQ accuracy target despite more calibration data and per-channel scales. The team can afford retraining. What should it try?
 
 a. Dropping to INT4, so the weights shrink further
 b. Quantization-aware training, so the weights adapt to rounding
@@ -8838,7 +8838,7 @@ c. Shipping it, since the weight memory target is met
 d. More pruning, so fewer weights need quantizing
 
 ::: {.answer}
-PTQ freezes the weights, so no training step compensates their rounding error; QAT lets the pruned weights adapt to the integer grid. Dropping to INT4 adds rounding error, which tends to widen the accuracy gap.
+PTQ freezes the weights. QAT lets the pruned weights adapt to rounding. Dropping to INT4 can increase rounding error and widen the accuracy gap.
 
 *Learning Objective*: Evaluate when quantization-aware training is justified over PTQ
 :::
@@ -8856,7 +8856,7 @@ Any one: pruned shapes leave matrix tiles partly empty; unfused type conversions
 
 ## Summary {#sec-model-compression-summary-8229}
 
-A model fits when it meets the required quality within the device's memory, time, and energy budgets. A model small enough to store may still need too much working memory. Even when it fits in memory, it may take too long to answer or draw more power than the device can sustain. The first change should relieve the limit the workload reaches first.
+Engineers can make a model fit by removing surplus capacity or precision. The change must relieve the first limit the workload reaches while preserving the required quality. Fewer weights or bits can save memory. When the processor skips work or moves fewer bytes, it can also save time and energy.
 
 For GPT-2 XL decoding on the phone, the weights and the KV cache both cross the memory bus for each token at batch size one. With fused dequantization, the traffic model predicts a `{python} GPT2DecodeQuantization.speedup_mult_str` speedup from FP16 to INT4 weights at full context. The unchanged KV cache accounts for the gap between this estimate and the weight reduction.
 
@@ -8874,7 +8874,7 @@ For the camera, the largest estimated saving comes when INT8 lets MobileNetV2 ru
 
 The conservation-of-complexity heuristic helps explain why a model that saves arithmetic can cost more to run. A sparse kernel must locate the surviving weights, and a low-rank layer can require an extra launch and an intermediate tensor. Fusion can remove avoidable work altogether when the processor keeps that intermediate on chip.
 
-In the illustrative ResNet-50 profile, the INT8 candidate passes the accuracy test and fails the confidence-calibration test. That failure rules it out even if every resource saving holds. A model must meet the application's quality requirements within the limits of the device's silicon contract (principle \ref{pri-silicon-contract}).
+In the illustrative ResNet-50 profile, the INT8 candidate passes the accuracy test and fails the confidence-calibration test. That failure rules it out even if every resource saving holds. Matched measurements of the complete request on the target device must show that the model meets every quality requirement within the limits of the silicon contract (principle \ref{pri-silicon-contract}).
 
 ::: {.callout-chapter-connection title="From math to physics"}
 

@@ -226,7 +226,7 @@ A ranking service chooses which items to show each user. In this illustrative de
 
 To find out whether the model's predictions have grown worse, the team matches each recorded prediction to the click outcome for the item shown. Looking back at week `{python} RankingDriftScenario.elapsed_word_str`, the team finds that click-prediction accuracy had already fallen to `{python} RankingDriftScenario.acc_week4_pct_str`. A competitor's promotion had changed the mix of users and items in the requests. The service had kept both records, but no one had compared them as the click labels arrived.
 
-A **silent failure**\index{Silent failure!definition} occurs when a production model keeps answering requests on time, raises no error, and passes every infrastructure health check while its answers grow worse. Serving infrastructure verifies that the required fraction of requests finishes within the latency budget (@sec-model-serving). A benchmark establishes prediction quality at a point in time. Neither check asks whether the answers are still right. The delay in detecting the decline reflects an operational mismatch\index{Operational mismatch!ML vs. traditional software}. Availability-focused monitoring tracks server uptime, request latency, and request success rates, whereas ML monitoring must also track statistical health, including accuracy over time, input-distribution shift, and per-segment prediction quality.
+A **silent failure**\index{Silent failure!definition} occurs when a production model keeps answering requests on time, raises no error, and passes every infrastructure health check while its answers grow worse. In a labeled test at launch, the team divides the number of correct replies delivered on time by all eligible arrivals, including rejected requests (@sec-model-serving-capacity-planning-96a3). The ranking service passed its live checks on HTTP status and p99 latency. To measure current accuracy, the team had to match predictions to fresh click outcomes. This operational mismatch\index{Operational mismatch!ML vs. traditional software} explains why ML monitoring must track changes in inputs and measure prediction quality over time for each group.
 
 ```{python}
 #| echo: false
@@ -355,7 +355,7 @@ The measurements that reveal a decline consume network bandwidth, and the reques
 
 ***Machine learning operations (MLOps)***\index{MLOps!definition} is the engineering practice of keeping ML systems reliable by coordinating training, evaluation, and release with ongoing monitoring of the model's performance in production [@kreuzberger2023].
 
-1.  **Significance**: When an engineer changes how the ranking service computes session length, continuous integration tests the change against the rest of the system. Continuous delivery prepares the tested version for release. Together these practices (CI/CD) let the team repeat the checks for each update. After release, the team compares predictions with outcomes for each version. Without that feedback, accuracy can fall silently and recovery can take longer. The value of a prediction, the delay before its label arrives, and the cost and risk of an update guide the team's choice of drift thresholds, retraining triggers, and mean time to recovery (MTTR) targets. A retraining run is justified only when the expected accuracy gain outweighs its execution cost and rollout risk.
+1.  **Significance**: When an engineer changes how the ranking service computes session length, continuous integration tests the change against the rest of the system. Continuous delivery prepares the tested version for release. Together these practices (CI/CD) let the team repeat the checks for each update. After release, the team compares predictions with outcomes for each version. Without that feedback, accuracy can fall silently and recovery can take longer. The value of a prediction, the delay before its label arrives, and the cost and risk of an update guide the team's choice of drift thresholds, retraining triggers, and mean time to recovery (MTTR) targets. Retraining is justified only when the expected benefit exceeds the full cost and risk of the run.
 2.  **Distinction**: DevOps monitors functional correctness, throughput, and availability. MLOps adds statistical controls for *predictive correctness*, which can decay while uptime, latency, and HTTP status codes stay healthy.
 3.  **Common pitfall**: A frequent misconception is that retraining on new data automatically resolves distribution shift. Retraining without diagnosing what shifted (the inputs the model receives, the relationship between those inputs and the correct answers, or both) preserves the underlying failure or amplifies collection bias. Reweighting the training data can correct a change in input mix, but only new outcome evidence shows whether a changed input-output relationship requires adaptation; @sec-ml-operations-model-infrastructure-monitoring-3988 separates the two cases formally.
 
@@ -428,7 +428,7 @@ The team needs periods with different levels of divergence to estimate that slop
 
 The ranking service and the keyword spotter are two of the book's lighthouse workloads (@sec-introduction-lighthouse-models-9b1c). The ranking service uses DLRM, the capacity-bound recommendation model that @sec-model-serving-latency-distribution-analysis-b0f8 contrasts with ResNet-50 at batch one. DLRM's `{python} OpsRunningCases.dlrm_gb_str` of embedding tables exceed the `{python} OpsRunningCases.hbm_gb_str` of one H100, so even its smallest deployment spans `{python} OpsRunningCases.dlrm_accels_word_str` accelerators before throughput enters the calculation. A second copy needs the same space. User interests and the item catalog change daily, and the model's own rankings shape the clicks it later trains on.
 
-For the power-bound edge case, suppose the smart speaker's keyword spotter runs on a battery-powered remote. Its `{python} OpsRunningCases.kws_kb_str` INT8 model listens continuously on a microcontroller with `{python} OpsRunningCases.flash_mb_str` of flash, where every radio transmission and flash write draws on a small energy budget. Six months after launch, the spotter's detection rate had fallen four percentage points below its target (@sec-data-engineering-data-debt-hidden-liability-3335). Audio leaves the device only after it wakes or through a separate consented collection. A missed wake word therefore leaves no recording for the team to review in routine operation. The device cannot be reached by hand, so it must recover from a failed update on its own.
+For the power-bound edge case, suppose the smart speaker's keyword spotter runs on a battery-powered remote. Its `{python} OpsRunningCases.kws_kb_str` INT8 model listens continuously on a microcontroller with `{python} OpsRunningCases.flash_mb_str` of flash, where every radio transmission and flash write draws on a small energy budget. Six months after launch, the spotter's measured detection rate had fallen four percentage points below its target (@sec-data-engineering-data-debt-hidden-liability-3335). Audio leaves the device only after it wakes or through a separate consented collection. A missed wake word therefore leaves no recording for the team to review in routine operation. The device cannot be reached by hand, so it must recover from a failed update on its own.
 
 The chapter builds the operations loop in the order a team needs it (@tbl-ml-ops-chapter-spine). The order differs from the order in which the loop runs because the team must prepare to rebuild, release, and withdraw a model before an alarm sounds.
 
@@ -450,7 +450,7 @@ The chapter builds the operations loop in the order a team needs it (@tbl-ml-ops
 The ranking team needs a record linking each prediction to its outcome. The remote can miss a wake word without leaving a record at all. In both cases, the team must decide in advance what evidence it will need to explain a failure.
 
 ::: {.quiz type="mcq" answer="C"}
-The ranking service keeps p99 latency in budget and returns no errors, yet its recommendations get steadily worse. Which signal could have revealed the decline?
+The ranking service meets its p99 latency target and returns no errors. Which signal could reveal a decline in click-prediction accuracy?
 
 a. Accelerator utilization on the serving nodes
 b. Server uptime measured across the serving fleet
@@ -458,7 +458,7 @@ c. Predictions compared with fresh click outcomes
 d. Requests served per second at peak load
 
 ::: {.answer}
-Only comparing predictions with observed outcomes measures whether answers are still right; uptime, throughput, and utilization measure availability and load. Utilization is tempting because it watches the ML hardware, but busy accelerators can serve wrong answers.
+Matching predictions to click outcomes shows which predictions were right. Uptime, throughput, and utilization measure availability and load. Busy accelerators can serve wrong answers.
 
 *Learning Objective*: Identify the signal that reveals silent quality loss.
 :::
@@ -943,7 +943,7 @@ The marketing system reads the score without registration or a contract, so no o
 An upstream team changes how missing ages are filled, and every unit test passes. Explain how a downstream model can still lose accuracy.
 
 ::: {.answer}
-The model learned against the age feature's distribution, not just its type, so the new fill shifts the inputs it scores. Unit tests that check only syntax and types miss the shift. Check that you located the failure in the distribution.
+The serving pipeline can substitute the youngest age for the median. Both values pass a range check, but the model may score the same person differently. Check that you identified what the test missed.
 
 *Learning Objective*: Explain why boundary erosion passes code-level tests.
 :::
@@ -1610,7 +1610,7 @@ class SelfCheckMlops:
 ```
 
 ::: {.quiz type="mcq" answer="D"}
-Two training runs share code, configuration, data order, environment, and seeds on one accelerator model, yet end with slightly different weights. Which change makes reruns match bitwise?
+Two training runs differ only in the order of floating-point additions when they sum gradients. Which change makes the results match bitwise?
 
 a. Pin the framework and driver versions
 b. Train in FP32 instead of mixed precision
@@ -1618,7 +1618,7 @@ c. Content-hash every dataset and config version
 d. Enable deterministic reduction kernels
 
 ::: {.answer}
-Atomic updates reach memory in a varying order, and rounded floating-point addition is not associative, so sums differ; deterministic kernels fix the summation order. FP32 is tempting, but its sums are still rounded and still reorder.
+Rounded sums depend on the order of addition even in FP32. Deterministic reduction kernels fix that order, so both runs produce the same sums.
 
 *Learning Objective*: Select the control that makes seeded training runs bitwise reproducible.
 :::
@@ -1653,7 +1653,7 @@ Both distribution checks see only marginal distributions, and both paths produce
 During an incident, why should the rollback target come from the model registry rather than a shared folder of weight files?
 
 ::: {.answer}
-The registry holds immutable, hash-tagged versions with lifecycle states and linked evaluation metrics, so the team restores exactly the artifact that was evaluated, not a hotfixed copy. Check that you tied rollback to the evaluated artifact.
+The registry links each immutable version to its evaluation results. The team can check the weights against the hash of the version it tested. Check that you identified the evaluated artifact.
 
 *Learning Objective*: Explain why rollback depends on immutable registry versions.
 :::
@@ -2131,7 +2131,7 @@ class SelfCheckProductionOperations:
 ```
 
 ::: {.quiz type="mcq" answer="D"}
-An A/B test shows no significant change in conversion, and every guardrail passes. Without an equivalence test, what decision is supported?
+An A/B test checks only for a difference in conversion. It finds no significant change, and all guardrails pass. What decision is supported?
 
 a. Ship the candidate; no difference was detected
 b. Investigate the trade-offs and iterate the model
@@ -2139,7 +2139,7 @@ c. Ship it after a burn-in removes novelty effects
 d. Retain the incumbent; the evidence is inconclusive
 
 ::: {.answer}
-Failing to detect a difference does not show none exists; only a prespecified equivalence or noninferiority test could support switching. Shipping because no difference was detected treats nonsignificance as proof of equivalence.
+Retain the incumbent. A test for a difference can miss a real change. Switching would require evidence of equivalence or noninferiority within a margin set in advance.
 
 *Learning Objective*: Interpret a nonsignificant A/B result with passing guardrails.
 :::
@@ -2164,7 +2164,7 @@ c. `{python} ReleaseControlFootprint.accels_two_copies_str` H100s
 d. `{python} SelfCheckProductionOperations.doubled_twice_str` H100s
 
 ::: {.answer}
-Any canary request can look up any row, so the candidate keeps its full tables resident whatever its traffic share: `{python} SelfCheckProductionOperations.dual_copy_accelerators_math` H100s. `{python} SelfCheckProductionOperations.partial_copy_cap_str` H100s scales memory with traffic share, which only compute does.
+Any canary request can look up any row. Both copies must stay in memory, so the service needs `{python} SelfCheckProductionOperations.dual_copy_accelerators_math` H100s. `{python} SelfCheckProductionOperations.partial_copy_cap_str` H100s would leave too little memory for the candidate.
 
 *Learning Objective*: Calculate the accelerator memory a canary holds for DLRM.
 :::
@@ -4093,7 +4093,7 @@ The interval scales as one over the square root of traffic, so `{python} SelfChe
 A drift monitor flags a PSI spike on the ranking service. Under the triggered-retraining rule, what must hold before a run is scheduled?
 
 ::: {.answer}
-Estimated recovered value must exceed the full run cost (compute, validation, deployment, and rollout risk), fresh validation data must exist, and diagnosis must point to the model, not to a broken feature pipeline. Drift only feeds the benefit estimate. Check that you separated detecting drift from authorizing a run.
+Diagnosis must show that retraining could reverse the loss. The team needs fresh validation data. The expected benefit must exceed the full cost of the run, including rollout risk. Check that you required all three conditions.
 
 *Learning Objective*: Explain what authorizes an automated retraining run.
 :::
@@ -4516,7 +4516,7 @@ c. Weekly click-through rate falls below its target
 d. Mean session length departs from its training baseline
 
 ::: {.answer}
-A breaker guards invariants whose violation means broken inputs or outputs, then bypasses the model for a fallback. A PSI alert is a drift score, which opens a diagnosis instead of tripping the breaker.
+When every prediction collapses to one score, the output violates a service invariant. The breaker switches to the fallback. A PSI spike or a drop in engagement calls for investigation.
 
 *Learning Objective*: Distinguish breaker trip conditions from gradual drift signals.
 :::
@@ -4561,7 +4561,7 @@ The keyword spotter in @sec-ml-operations-oura-ring-case-study-2444 and the prop
 
 ### Keyword spotting at the edge {#sec-ml-operations-oura-ring-case-study-2444}
 
-Six months after launch, the keyword spotter's measured detection rate had fallen four percentage points below target. Three changes contributed to the drop (@sec-data-engineering-data-debt-hidden-liability-3335). A new microphone revision altered the frequency response, reviewers applied new labeling guidelines, and an upstream team changed the device metadata schema without notice. The team must distinguish changes in what the detector hears from changes in how it measures success. A repair must reach devices that the team cannot access in person.
+Six months after launch, the keyword spotter's measured detection rate had fallen four percentage points below target. Three changes could explain the drop (@sec-data-engineering-data-debt-hidden-liability-3335). A new microphone revision altered the frequency response, reviewers applied new labeling guidelines, and an upstream team changed the device metadata schema without notice. The team must distinguish changes in what the detector hears from changes in how it measures success. A repair must reach devices that the team cannot access in person.
 
 #### Context and motivation {#sec-ml-operations-context-motivation-df0a}
 
@@ -4577,7 +4577,7 @@ In a separate study, participants can agree to have their attempts recorded even
 
 For each revision, the team divides the number of missed wake words by the number spoken in the sample. It estimates a confidence interval for the miss rate and compares it with the largest rate the detection target allows. An interval entirely above that limit supports investigating the revision. If the interval straddles the limit, the team needs more independent attempts or must limit its conclusion to the recordings it reviewed.
 
-The three changes call for different repairs. The new microphone changes the inputs, so the team may need to retrain on recordings from that hardware. The revised labeling guidelines change the yardstick, so the team must rescore the old and new evaluations under one guideline before attributing any part of the drop to the model. The metadata change calls for restoring the data contract. Retraining on records whose fields no longer mean what the pipeline assumes would build the fault into the model.
+The team scores the same predictions under both guidelines to see how much the reported rate changes. It parses the same device records under both schemas and recalculates rates after correcting omissions and group assignments. It compares both periods under one guideline. To isolate the microphone's effect, it compares detections for the same speakers in the same rooms with both microphones, holding preprocessing fixed. If misses remain more frequent on the new hardware, the team can test retraining on those recordings.
 
 #### Key operational insights {#sec-ml-operations-oura-operational-insights-b335}
 
@@ -4985,7 +4985,7 @@ c. Raise the aggregate loss bar for promotion
 d. Evaluate on a larger random held-out split
 
 ::: {.answer}
-Aggregate loss can improve while a slice regresses, as `{python} SliceAnalysisCalc.overall_accuracy_pct_str` overall hid tablets at `{python} SliceAnalysisCalc.tablet_accuracy_pct_str`; slice gates block that promotion. Retraining more often is tempting, but it bakes ingestion errors into weights faster.
+An aggregate improvement can hide a loss in one group. Slice tests can block promotion when that group's performance falls. In the example, `{python} SliceAnalysisCalc.overall_accuracy_pct_str` overall accuracy concealed `{python} SliceAnalysisCalc.tablet_accuracy_pct_str` accuracy on tablets.
 
 *Learning Objective*: Evaluate safeguards against automated promotion of bad candidates.
 :::
@@ -5018,7 +5018,7 @@ The team must meet safety and recovery requirements before weighing the savings 
 * **A shared feature definition needs a test**: Two paths can return the same distribution of session lengths while swapping values between requests. Replay each request with the data available at prediction time and compare the values that reached the model.
 * **The record identifies what ran**: The registry links the model hash to its evaluation and training inputs. Repeating the run requires the data, code, configuration, and environment, and matching the weights bit for bit also requires controlling execution order and other sources of variation.
 * **Exposure and memory scale differently**: A canary limits exposure, yet the ranking model still needs a full copy of its tables. Widen exposure only when each group meets its quality target, the next load fits the budget, and a tested rollback can restore compatible weights, features, and cached state together.
-* **Retraining must earn its cost**: Compare the replacement with the current model on the same later requests. Retrain only if the expected gain outweighs the cost and risk. The staleness model balances the cost of waiting against the cost of each run.
+* **Retraining must earn its cost**: Compare the replacement with the current model on the same later requests. Retrain only if the expected benefit exceeds the cost and risk of the run. The staleness model balances the cost of waiting against the cost of each run.
 * **Safety and recovery come first**: The lowest suite sets the ML Test Score and suggests where to look for gaps. Once required safeguards work, fund an optional improvement only if the distinct losses and routine work it would save outweigh its cost and risk.
 
 :::

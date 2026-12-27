@@ -88,14 +88,14 @@ Leaves out:
 
 _Why can two runs of the same model on the same machine take different amounts of time?_
 
-An accelerator can finish one operation and sit idle while it waits for the next instruction. If each operation takes very little time, the processor running the Python program may struggle to issue instructions fast enough. A framework that sees several operations together can combine them so that one instruction starts more work. During development, however, the programmer may need to stop between those operations to inspect a value and find the first place a prediction went wrong. A change to the program can also force the framework to compile the work again. The time saved on each run matters only if the team runs that version often enough to recover the cost of preparing it. The same model can fit in memory during prediction and run out of room during training. During prediction, the machine can release a layer’s input after its last use. Training may need that input again to compute a gradient. Keeping that value ties up storage. Computing it again takes time. Even when the model fits, the accelerator can sit idle if a batch takes too long to copy from the host. A team can finish training and still find that the software on the deployment device cannot run one of the layers. By then the team may have built its data loaders, saved its training state, and written its export tools around the framework it chose. To move the model to that device, the team needs a way to deliver both its weights and the operations that use them. A change of framework can mean rebuilding and testing that entire path. In D·A·M terms, the framework connects the data and algorithm to the machine by determining what work the machine receives, what it must store, and what it must move.
+An accelerator can finish one operation and sit idle while it waits for the next instruction. If each operation takes very little time, the processor running the Python program may struggle to issue instructions fast enough. A framework that sees several operations together can combine them so that one instruction starts more work. During development, however, the programmer may need to stop between those operations to inspect a value and find the first place a prediction went wrong. A change to the program can also force the framework to compile the work again. The time saved on each run matters only if the team runs that version often enough to recover the cost of preparing it. In one run of a training step, the framework keeps a layer’s input in memory until it computes the weight gradient. In another, it discards the input and runs the preceding layer again to recover it. The same step can then use less memory and take longer. Even when the model fits, the accelerator can sit idle if a batch takes too long to copy from the host. A team can finish training and still find that the software on the deployment device cannot run one of the layers. By then the team may have built its data loaders, saved its training state, and written its export tools around the framework it chose. To move the model to that device, the team needs a way to deliver both its weights and the operations that use them. A change of framework can mean rebuilding and testing that entire path. In D·A·M terms, the framework connects the data and algorithm to the machine by determining what work the machine receives, what it must store, and what it must move.
 
 ::: {.callout-learning-objectives}
 
 - Explain how a framework turns a matrix multiplication into device work and what the programmer must still check
 - Evaluate when compilation repays its cost and when eager execution makes intermediate results easier to inspect
 - Predict which forward values a backward pass needs and when it can release or recompute them
-- Determine whether a kernel can use a tensor in place and whether a required copy can overlap computation
+- Determine whether a kernel can read a tensor where it sits and whether a required copy can overlap computation
 - Predict which tensors a nested model passes to an optimizer from the way each layer registers its state
 - Estimate arithmetic, data movement, and dispatch costs for a training step to identify the first limit to test
 - Select a development framework for a deployment target given operator coverage, numerical tolerances, resource limits, and maintenance costs
@@ -354,7 +354,7 @@ c. Fixed overhead, because it sets the host's launch count
 d. Operation count, because it fixes the model's forward arithmetic
 
 ::: {.answer}
-Running operations one at a time or as a captured unit decides how many launches the host issues, which is the fixed overhead term. Saved activations belong to differentiation, which acts mainly on bytes moved.
+Execution most directly affects fixed overhead. Each launch costs host time, so fusing the matrix product and bias addition into one kernel reduces that cost. Differentiation determines which activations to save.
 
 *Learning Objective*: Identify the iron-law term that execution strategy mainly shapes.
 :::
@@ -369,7 +369,7 @@ Order the layers of the framework abstraction ladder from bottom to top:
 (4) Tuned BLAS linear-algebra kernels
 
 ::: {.answer}
-The correct order is: (4) Tuned BLAS linear-algebra kernels, (2) Array libraries such as NumPy, (3) Frameworks with automatic differentiation, (1) Graph compilers that generate fused kernels. Each layer automates what the one below left manual: hand-coded backward passes, then hand-written combined kernels.
+From bottom to top, the layers are (4) tuned BLAS kernels, (2) array libraries such as NumPy, (3) automatic differentiation frameworks, (1) graph compilers. They take over loop tuning, result allocation, differentiation, and fusion, respectively.
 
 *Learning Objective*: Sequence the four layers of the framework abstraction ladder.
 :::
@@ -3191,7 +3191,7 @@ c. It keeps no forward activations for a later pass
 d. It needs no execution tape to record the operations
 
 ::: {.answer}
-Reverse-mode cost scales with outputs, so one backward sweep from the scalar loss yields every parameter gradient. Scaling with inputs, needing no tape, and keeping no activations all describe forward mode, which needs one tangent direction per parameter.
+Reverse mode needs one sweep per output. With a scalar loss, one backward pass gives all the parameter gradients. Forward mode needs a separate tangent direction for each parameter.
 
 *Learning Objective*: Explain why reverse mode suits scalar-loss, many-parameter training.
 :::
@@ -4423,7 +4423,7 @@ Time is bytes over bandwidth: `{python} SelfCheckAbstractionProblem.pcie_transfe
 A loop overlaps next-batch copies with compute on separate streams, but leftover debug code calls `torch.cuda.synchronize()` after every operation. Explain the effect on step time.
 
 ::: {.answer}
-Full synchronization makes the host wait until all queued work finishes, so copy and compute run back to back and each step pays their sum rather than the longer stage. Check that you contrasted sum with maximum.
+The host waits for the copy to finish before queuing the computation. The two stage times now add. Check that you compared their sum with the time of the longer stage under full overlap.
 
 *Learning Objective*: Analyze how full synchronization removes copy-compute overlap.
 :::
@@ -4704,7 +4704,7 @@ c. They move to the GPU and receive optimizer updates
 d. They stay on the host but appear in `.parameters()`
 
 ::: {.answer}
-Registered buffers travel with module device moves and checkpoints but are excluded from `.parameters()`, so the optimizer never sees them. Expecting updates treats persistent state as trainable weights.
+The statistics move to the GPU with the module. `model.parameters()` excludes buffers, so the optimizer never sees them. A batch normalization layer can still update them during training.
 
 *Learning Objective*: Predict how registered buffers behave under device moves and optimization.
 :::
@@ -5446,7 +5446,7 @@ Suppose training updates the bias between batches. The PyTorch and Keras layers 
 Explain why JAX requires pure functions before it applies transformations such as `grad`, `vmap`, and `jit`.
 
 ::: {.answer}
-Outputs depend only on inputs, so the compiler can reorder, fuse, and parallelize operations, and one transformation can safely wrap another. Check that you named safe reordering.
+A pure function depends only on its inputs. With no side effects to preserve, JAX can reorder independent operations and compose transformations. Check that you explained why a Python counter might stop advancing after tracing.
 
 *Learning Objective*: Explain why JAX transformations depend on pure functions.
 :::
@@ -5563,7 +5563,7 @@ The team first rules out paths that cannot run every required operation correctl
 Explain why operator coverage, rather than measured latency, is the first filter when choosing a development framework for a deployment target.
 
 ::: {.answer}
-A single required operator that the target runtime cannot convert or execute invalidates the whole path, however fast the rest runs; latency can only filter or rank paths that can run. Check that you named a missing operator as disqualifying.
+If the exporter cannot express a required operation or the runtime cannot execute it, the model cannot run on the target. Check that you explained why a faster runtime cannot make up for a missing operation.
 
 *Learning Objective*: Explain why operator coverage filters frameworks before latency.
 :::
@@ -5821,18 +5821,22 @@ Deployment runtimes differ in operator coverage and memory assumptions, so the e
 
 ## Summary {#sec-ml-frameworks-summary-07f0}
 
-A framework turns model code into work a machine can run. The three problems it must solve are execution, differentiation, and hardware abstraction. For a fixed input shape, the architecture specifies the forward operation count $\Operations$. The framework decides when to issue the operations and which can share a kernel. A compiler that sees a matrix product and a bias addition together can save a launch and a round trip to memory. A programmer who runs them separately can inspect the product before adding the bias. The team must reuse the compiled code often enough to recover the cost of compilation.
+A framework turns model code into work a machine can run. The three problems it must solve are execution, differentiation, and hardware abstraction. For a fixed input shape, the architecture specifies the forward operation count $\Operations$. The framework decides when to issue the operations and which can share a kernel. A compiler can fuse a matrix product and a bias addition to save a launch and a round trip to memory. Running them separately lets the programmer inspect the product before adding the bias. The team must reuse the code often enough to recover the cost of compilation.
 
-Training adds work and storage. From a scalar loss the framework can compute all requested parameter gradients in one backward pass. The backward rules determine which forward values must still be available. Saving them occupies memory and can add traffic. Rebuilding them adds arithmetic. The program or the framework places each tensor on a device. The framework then selects a kernel that supports the tensor's shape, data type, and layout. This choice affects hardware efficiency $\EfficiencyHw$. If the kernel cannot reach an input, the program or the framework must arrange a copy before the kernel can use it.
+From a scalar loss, the framework can compute all requested parameter gradients in one backward pass. The backward rules determine which forward values it must save or recompute. Saving them costs memory and can add traffic. Recomputing them adds arithmetic.
+
+The program or framework places each tensor on a device. The framework selects a kernel that supports the tensor's shape, data type, and layout. This choice affects hardware efficiency $\EfficiencyHw$. If the kernel cannot reach an input, the program or framework must copy it first.
+
+Modules group operations with their state. The program can save weights and running statistics together and pass only trainable parameters to the optimizer. The team first checks which paths run the model correctly within the target's time and memory limits. It then compares their development and maintenance costs.
 
 ::: {.callout-takeaways title="The layer between math and hardware"}
 
-* **The first check depends on the task**: A slow PyTorch step calls for a check of repeated dispatch and graph breaks. A TensorFlow export needs target support for every converted operation. In JAX, changing shapes can trigger recompilation and tracing can omit side effects.
+* **The first check depends on the task**: For a slow PyTorch step, check launch costs and graph breaks. In TensorFlow, check for repeated tracing during training or missing operators at export, and in JAX, check for changing shapes or side effects.
 * **Fusion saves traffic when intermediates stay local**: A fused kernel can reduce $\DataVolume/\Bandwidth$ by keeping a temporary in registers or on-chip memory. If a backward rule needs that value, training must save it or compute it again.
-* **Compilation pays only when runs get faster**: If the compiled code runs faster, @eq-compilation-benefit compares the time saved on repeated executions with setup and recompilation costs. The dispatch overhead law (@eq-dispatch-overhead) compares the host cost of issuing the work with device time. Reducing the number of launches can lower the fixed overhead $\Latency$.
+* **Compilation pays only when runs get faster**: Savings on repeated runs must exceed setup and recompilation costs (@eq-compilation-benefit). The dispatch overhead law (@eq-dispatch-overhead) compares host and device time to show when reducing fixed overhead $\Latency$ matters most.
 * **Backward rules determine what must stay live**: The weight gradient of a dense layer needs the layer's forward input. The framework can release that input after its last backward use or rebuild it from a checkpoint when needed.
 * **A copy can overlap computation**: With pinned host memory, independent streams, and hardware that supports concurrent work, the next batch can cross the host link while the current batch runs. Its first consumer must wait for any unfinished transfer.
-* **Registration determines what a module exposes**: Passing `model.parameters()` to an optimizer gives it all the registered parameters, including frozen ones. By default, buffers move with the module and appear in its saved state. A switch to evaluation mode changes layer behavior while gradient recording remains a separate choice.
+* **Registration determines what a module exposes**: In PyTorch, `model.parameters()` includes frozen weights, while registered buffers move with the module and enter its saved state by default. Evaluation mode changes layer behavior independently of gradient recording.
 * **The deployment target filters the choice**: A team first checks operator support, numerical agreement, peak memory, and latency under load. Among the paths that pass, extra capacity must justify any additional development, maintenance, and migration costs.
 
 :::
