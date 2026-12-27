@@ -69,19 +69,8 @@ form for a section that teaches no owned concept, which is common for an opening
 
 ## What each field is for
 
-| Block | Field | Holds |
-|---|---|---|
-| Chapter | `Question` | The subtitle, repeated word for word so the block reads complete on its own |
-| Chapter | `Answer` | The chapter's reply to its subtitle, as two to five numbered claims |
-| Chapter | `Assumes` | The starting point: what the reader already holds |
-| Chapter | `Argument` | The reason for the sections and their order |
-| Chapter | `Leaves out` | The boundary: what belongs elsewhere or nowhere |
-| Section | `Question` | What the student is asking when the section begins |
-| Section | `Answer` | What the section establishes, in one sentence |
-| Section | `Supplies` | Which numbered parts of the chapter's `Answer` the section establishes |
-| Section | `Builds` | How it joins the argument: the idea it takes from earlier, and the idea it hands on |
-| Section | `Teaches` | The owned concepts whose home is this section |
-| Section | `Reader can` | The test: an ability that shows the section worked |
+The template, `books/config/contract-template.yml`, says what each field should give, with an
+example of each. When a field is wrong, the check prints that guidance with the problem.
 
 Purpose, Fallacies and Pitfalls, Summary, and Historical Perspective and Further Reading
 take no block. Every chapter has them, and the chapter template sets their job. Blocks stop
@@ -111,27 +100,18 @@ it under `outlined`. In those, a section block has `Question`, `Answer`, `Suppli
 earlier `Job`, `Teaches`, and `Reader can`, the chapter's `Answer` may be one prose
 statement, and the new fields are checked wherever they already appear.
 
-## The outline template
+## The contract template
 
-The shape of both blocks is defined once, for all four volumes, in
-`books/config/outline-template.yml`: which fields a block has, their order,
-the form of each value (a question, one sentence, prose, or a list), and its longest
-length. The check, the block writer, and `info contracts` all read that file. To change the
-shape of the outline, change the template; nothing else names the fields.
+`books/config/contract-template.yml` defines both blocks once, for all four volumes. Open it
+before writing a contract. It holds:
 
-## Rules for writing one
+- the guidelines for writing one, at the top
+- the fields of each block, in order
+- for each field, what it should give, an example, its form (a question, one sentence, prose,
+  or a list), and its longest length
 
-1. **Say what and why, never how.** Each line must stay true if another author rewrote
-   the prose beneath it. So a block holds no examples, numbers, formulas, product names,
-   figures, citations, section titles, or cross-references.
-2. **One home per fact.** The chapter's concept map (`*_concepts.yml`) records which
-   concepts the chapter owns and one claim for each. A block names those concepts and never
-   restates a claim. The subtitle holds the question. The headings hold the titles.
-3. **One home per concept.** `Teaches` lists a concept under the one section that develops
-   it. A section that uses or mentions the concept does not list it.
-4. **Change a block only when the outline changes**: a section gains a different job, a
-   concept moves, or the argument is reordered. Rewording the prose is never a reason. When
-   the outline does change, change the block first and then write the prose to it.
+The check, the block writer, and `info contracts` all read that file. To change the shape of a
+contract, change the template.
 
 ## How the blocks relate to the concept map
 

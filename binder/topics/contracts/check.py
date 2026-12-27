@@ -35,7 +35,7 @@ from typing import Any, Iterator, Mapping
 from binder.cli.core.concept_maps import read_concept_map
 from binder.topics.check import Check, Finding, Page
 from binder.topics.contracts.blocks import WIDTH, Block, ChapterContract, read_contract
-from binder.topics.contracts.template import (
+from binder.topics.contracts.load_template import (
     FIELDS,
     SECTION,
     SPECS,
@@ -117,14 +117,17 @@ def _shape(contract: ChapterContract, lines: list[str], outlined: bool = False) 
         if tuple(block.fields) != present:
             optional = [name for name in allowed if name not in needed]
             extra = f" (optional: {', '.join(optional)})" if optional else ""
-            yield block.line, f"fields must be {', '.join(needed)}, in that order{extra}"
+            missing = "".join(_guide(block.kind, name) for name in needed if name not in block.fields)
+            yield block.line, f"fields must be {', '.join(needed)}, in that order{extra}{missing}"
         for name in FIELDS[block.kind]:
             if name in block.fields and not block.fields[name]:
-                yield block.line, f"{name} is empty"
+                yield block.line, f"{name} is empty{_guide(block.kind, name)}"
             elif name in block.fields:
                 rules = SPECS[block.kind][name]
+                guide = _guide(block.kind, name)
                 for message in _form(name, block.fields[name], rules, outlined):
-                    yield block.line, message
+                    yield block.line, message + guide
+                    guide = ""  # said once for each field
         for number in range(block.line, min(block.end - 1, len(lines))):
             line = lines[number]
             if len(line) > WIDTH + 4:
@@ -134,11 +137,16 @@ def _shape(contract: ChapterContract, lines: list[str], outlined: bool = False) 
                     yield number + 1, f"contains {why}"
 
 
+def _guide(kind: str, name: str) -> str:
+    """Return the template's guidance for a field, to follow a message about it."""
+    return f". {name} should give {SPECS[kind][name]['guide']}"
+
+
 _END = re.compile(r"[.?!](?=\s|$)")
 
 
 def _form(name: str, entries: str | list[str], rules: Mapping[str, Any], outlined: bool = False) -> Iterator[str]:
-    """Report a value that does not have the form the outline template gives its field."""
+    """Report a value that does not have the form the contract template gives its field."""
     form = rules.get("form")
     limit = rules.get("max_words")
     if isinstance(entries, str):

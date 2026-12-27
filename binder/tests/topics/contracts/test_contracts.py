@@ -12,7 +12,7 @@ from binder.topics.check import Page
 from binder.topics.contracts import check as contracts
 from binder.topics.contracts.blocks import read_contract, write_block
 from binder.topics.contracts.export import contract_data, contract_markdown
-from binder.topics.contracts.template import expected_fields
+from binder.topics.contracts.load_template import SPECS, expected_fields
 
 FILTER = Path(__file__).resolve().parents[4] / "books/shared/filters/strip_contracts.lua"
 CHAPTER = write_block(
@@ -222,7 +222,7 @@ def test_filter_keeps_a_comment_that_only_starts_like_a_contract():
     assert "keep me" in html
 
 
-# 2026-12-26: the block format comes from the outline template, and a section may carry the
+# 2026-12-26: the block format comes from the contract template, and a section may carry the
 # question it answers and its answer.
 def asked(question="How long does a run take?", answer="Time is work over rate.", *teaches):
     return write_block(
@@ -292,7 +292,7 @@ def test_template_cases(tmp_path, name):
 
 
 def test_the_template_defines_the_blocks():
-    from binder.topics.contracts import template as blocks
+    from binder.topics.contracts import load_template as blocks
 
     assert blocks.expected_fields("CHAPTER", False) == ("Answer", "Assumes", "Argument", "Leaves out")
     assert blocks.FIELDS["SECTION"] == ("Question", "Answer", "Supplies", "Builds", "Job", "Teaches", "Reader can")
@@ -304,6 +304,33 @@ def test_the_template_defines_the_blocks():
         blocks.read_template(
             {"chapter": {"fields": [{"name": "Answer", "form": "essay"}]}, "section": {"fields": []}}
         )
+
+
+def test_the_template_needs_a_guide_for_every_field():
+    from binder.topics.contracts.load_template import read_template
+
+    with pytest.raises(ValueError, match="needs a guide"):
+        read_template({"chapter": {"fields": [{"name": "Answer", "form": "prose"}]}, "section": {"fields": []}})
+
+
+@pytest.mark.parametrize(
+    "kind, name", [(kind, name) for kind, spec in SPECS.items() for name, rules in spec.items() if rules.get("when") != "legacy"]
+)
+def test_the_examples_in_the_template_meet_its_rules(kind, name):
+    rules = SPECS[kind][name]
+    example = rules["example"]
+    value = [str(entry) for entry in example] if isinstance(example, list) else example
+    assert not list(contracts._form(name, value, rules, True))
+
+
+def test_a_message_about_a_field_says_what_the_field_should_give(tmp_path, monkeypatch):
+    monkeypatch.setattr(contracts, "is_outlined", lambda path: True)
+    guide = f"Builds should give {SPECS['SECTION']['Builds']['guide']}"
+    good = "Takes the count of work. Hands on a pace to meet."
+    long = findings(tmp_path, GOOD_OUTLINE.replace(good, "word " * 50, 1))
+    assert any("Builds is longer than 45 words" in message and guide in message for message in long), long
+    missing = findings(tmp_path, GOOD_OUTLINE.replace(f"Builds: >-\n  {good}\n", "", 1))
+    assert any("fields must be" in message and guide in message for message in missing), missing
 
 
 def test_outline_shows_question_and_answer():

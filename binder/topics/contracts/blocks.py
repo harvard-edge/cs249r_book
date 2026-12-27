@@ -24,7 +24,7 @@ below it, or the rest of its own line. A prose value may be written in YAML's fo
 (``Job: >-``), which is how ``write_block`` writes it, so that a colon or a ``#`` inside a
 sentence is never read as YAML syntax. ``docs/CONTRACT_BLOCKS.md`` explains what each field is for.
 
-The fields and their forms come from the template (``template.py``).
+The fields and their forms come from the template (``contract-template.yml``).
 """
 
 from __future__ import annotations
@@ -36,7 +36,7 @@ from typing import Any, Iterator, Mapping, Sequence
 
 import yaml
 
-from binder.topics.contracts.template import CHAPTER, FIELDS, FIXED_SECTIONS, LISTS, OPTIONAL, SPECS
+from binder.topics.contracts.load_template import CHAPTER, FIELDS, FIXED_SECTIONS, LISTS, OPTIONAL, SPECS
 
 WIDTH = 96
 

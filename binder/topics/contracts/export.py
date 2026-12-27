@@ -15,7 +15,7 @@ from binder.cli.core.project_config import default_repo_root, resolve_manifest_p
 from binder.topics.check import Page
 from binder.topics.contracts import check
 from binder.topics.contracts.blocks import Block, ChapterContract, read_contract
-from binder.topics.contracts.template import LISTED, SPECS
+from binder.topics.contracts.load_template import LISTED, SPECS
 
 _CHAPTER = re.compile(r"(?:^|/)(vol\d+)/(\d\d_[^/]+)/\2\.qmd$")
 
@@ -55,7 +55,7 @@ def volumes_data(pages: Iterable[Page]) -> tuple[dict[str, Any], list[str]]:
 def contract_data(name: str, contract: ChapterContract) -> dict[str, Any]:
     """Return a chapter's contract as plain data, for tools that show it in another form.
 
-    ``fields`` has whatever fields the outline template gives a block, under their own names,
+    ``fields`` has whatever fields the contract template gives a block, under their own names,
     so a field added to the template reaches every tool without a change here.
     """
 

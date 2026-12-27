@@ -1,7 +1,7 @@
-"""The shape of a contract block: its fields, their order, and the form of each value.
+"""Load the contract template, which defines the fields of a contract block.
 
-The shape is written once, in ``books/config/outline-template.yml``, so that all four volumes
-are held to one definition. This file only reads it. The reader and writer (``blocks.py``),
+The template is ``books/config/contract-template.yml``: the fields, their order, the form of
+each value, and the guidance for writing it. This file only reads it. The reader and writer (``blocks.py``),
 the check (``check.py``), and the export (``export.py``) take the fields from here, so a field
 added to the template needs no change in them.
 """
@@ -15,13 +15,13 @@ import yaml
 from binder.cli.core.project_config import default_repo_root, resolve_manifest_path
 
 CHAPTER, SECTION = "CHAPTER", "SECTION"
-TEMPLATE_FILE = "books/config/outline-template.yml"
+TEMPLATE_FILE = "books/config/contract-template.yml"
 FORMS = ("question", "sentence", "prose", "list", "parts", "refs")
 LISTED = ("list", "parts", "refs")  # forms whose value is a set of entries
 
 
 def read_template(data: Mapping[str, Any]) -> dict[str, Any]:
-    """Return the outline template in the form the reader, writer, and check use.
+    """Return the contract template in the form the reader, writer, and check use.
 
     ``specs`` maps a block kind to its fields in order, each field to its rules.
     """
@@ -31,6 +31,8 @@ def read_template(data: Mapping[str, Any]) -> dict[str, Any]:
         for entry in data[key]["fields"]:
             if entry.get("form") not in FORMS:
                 raise ValueError(f"{TEMPLATE_FILE}: {entry.get('name')!r} needs a form in {FORMS}")
+            if not entry.get("guide"):
+                raise ValueError(f"{TEMPLATE_FILE}: {entry['name']!r} needs a guide")
             specs[kind][entry["name"]] = dict(entry)
     return {
         "specs": specs,
@@ -41,8 +43,8 @@ def read_template(data: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def load_template() -> dict[str, Any]:
-    """Read the outline template from the project."""
-    path = resolve_manifest_path(default_repo_root(), "outline_template")
+    """Read the contract template from the project."""
+    path = resolve_manifest_path(default_repo_root(), "contract_template")
     return read_template(yaml.safe_load(path.read_text(encoding="utf-8")))
 
 
