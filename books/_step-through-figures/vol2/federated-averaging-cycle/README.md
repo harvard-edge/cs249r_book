@@ -1,6 +1,6 @@
 # Whose model enters this FedAvg round?
 
-The original coordinator and five-client round. Declared toy scalar models θk = 1, 3, 5, 7, 9 and example counts nk = 1, 2, 1, 2, 3 illustrate the weighting rule; these are not measurements.
+In this toy example, the four clients that finish on time return scalar models θk = 1, 3, 5, 7. The five clients hold 1, 2, 1, 2, and 3 examples, respectively. Client 5 misses the deadline.
 
 Only clients 1–4 are timely and accepted. Normalize by their sample counts only. No assertion that all invited clients contribute or that model averaging is an unweighted mean.
 

@@ -38,10 +38,10 @@ window.MLSysFigureLessons["original-v2-selective-prediction-routing"]=async(root
  const invariant=document.createElement('p');invariant.className='mlsys-exp-invariant';
  const steps=[
   {label:'Score an incoming request',description:'At an arrival rate of 1,000 requests/s, the model produces prediction f(x) and a competence score κ(x) = 0.66 for this request. Predict what changes if the service raises its acceptance threshold above that score.'},
-  {label:'Answer at τ = 0.55',description:'The request scores 0.66, above 0.55, so the service answers from its primary model. The example assumes 90% coverage and selective risk 0.082. The remaining 10% of 1,000 requests/s gives a fallback load of 100 requests/s.'},
-  {label:'Reassess the same request at τ = 0.72',description:'The same score of 0.66 now falls below the threshold. A stronger model can handle this case within the latency and risk budgets, so the service routes it there. At the assumed 78% coverage and risk of 0.041, fallback receives 220 requests/s.'},
-  {label:'Abstain when escalation cannot meet the budget',description:'A different, out-of-distribution request scores 0.18. It also falls below 0.72, but no escalation path can satisfy the risk and latency budgets for this case. The policy returns its validated default.'},
-  {label:'Budget fallback at τ = 0.85',description:'Assume 62% coverage and selective risk 0.019 at this operating point. The remaining 38% of 1,000 requests/s gives a fallback load of 380 requests/s. Whether higher thresholds reduce selective risk on the deployment population depends on how well the score ranks errors and must be checked against observed outcomes.'}
+  {label:'Answer at τ = 0.50',description:'The score of 0.66 exceeds 0.50, so the primary model answers. At 96% coverage, fallback receives 40 requests/s. Selective risk is 4.2%, above the 2% ceiling. The threshold of 0.70 also fails this check at 2.4%.'},
+  {label:'Reassess the same request at τ = 0.80',description:'The same score of 0.66 now falls below the threshold. A stronger model can handle this case within the latency and risk budgets, so the service routes it there. At 82% coverage, fallback receives 180 requests/s. This fits the limit of 200 requests/s, and the selective risk of 1.7% meets the 2% ceiling.'},
+  {label:'Abstain when escalation cannot meet the budget',description:'A different, out-of-distribution request scores 0.18. It also falls below 0.80, but no escalation path can satisfy the risk and latency budgets for this case. The policy returns its validated default.'},
+  {label:'Budget fallback at τ = 0.90',description:'At 0.90, selective risk falls to 0.9%, but coverage falls to 72%. The fallback must handle 280 requests/s, above its limit of 200. Only 0.80 meets both limits. The team must still check the quality and delay of fallback answers.'}
  ];
 
  const boxDefs=[[20,105,96,56,'#64748b'],[146,88,138,90,'#1F407A'],[314,93,112,80,'#7C3AED'],[472,30,200,52,'#16A34A'],[472,107,200,52,'#7C3AED'],[472,184,200,52,'#DC2626']];
@@ -49,7 +49,7 @@ window.MLSysFigureLessons["original-v2-selective-prediction-routing"]=async(root
  const pkt=add('circle',{r:6,fill:'#1F407A',stroke:'#fff','stroke-width':1.8,'data-motion-object':'true'});
  const tauDot=add('circle',{cx:245,cy:267,r:6,fill:'#7C3AED',stroke:'#fff','stroke-width':2,'data-motion-object':'true'});
  const tauLabel=add('text',{'text-anchor':'middle','font-size':12,'font-weight':'700',fill:'#6d28d9'});
- const thresholds=[0.55,0.55,0.72,0.72,0.85];
+ const thresholds=[0.50,0.50,0.80,0.80,0.90];
  const labelPts=[null,[231,249],[204,265],[204,265],[94,269]];
  const tauLeader=add('line',{x1:103,y1:273,x2:124,y2:289,stroke:'#6d28d9','stroke-width':1});
  const badge=add('text',{x:572,y:314,'text-anchor':'middle','font-size':10.5,'font-weight':'700',fill:'#7C3AED',stroke:'#fff','stroke-width':3.2,'paint-order':'stroke'},'');
@@ -65,10 +65,10 @@ window.MLSysFigureLessons["original-v2-selective-prediction-routing"]=async(root
  const colors=['#1F407A','#16A34A','#7C3AED','#DC2626','#7C3AED'];
  const readouts=[
   'Arrival rate 1,000 requests/s · request score 0.66',
-  '0.66 ≥ 0.55 → Answer · assumed coverage 90%, risk 0.082 · fallback 100 requests/s',
-  '0.66 < 0.72 → Route · assumed coverage 78%, risk 0.041 · fallback 220 requests/s',
-  '0.18 < 0.72 · escalation unavailable within budget → validated default returned',
-  'Assumed coverage 62%, risk 0.019 · fallback (1 − 0.62) × 1,000 = 380 requests/s'
+  '0.66 ≥ 0.50 → Answer · coverage 96%, risk 4.2% · fallback 40 requests/s',
+  '0.66 < 0.80 → Route · coverage 82%, risk 1.7% · fallback 180 requests/s',
+  '0.18 < 0.80 · escalation unavailable within budget → validated default returned',
+  'Coverage 72%, risk 0.9% · fallback (1 − 0.72) × 1,000 = 280 requests/s'
  ];
  const printedPoint=svg.querySelector('circle[cx="190"][cy="286"]');
  const printedThreshold=svg.querySelector('text[x="202"][y="272"]');
@@ -92,20 +92,20 @@ window.MLSysFigureLessons["original-v2-selective-prediction-routing"]=async(root
   if(idx>0&&(!moving||thresholds[from]===thresholds[to])){
    tauLabel.setAttribute('x',labelPts[idx][0]);
    tauLabel.setAttribute('y',labelPts[idx][1]);
-   tauLabel.textContent=`τ = ${thresholds[idx]}`;
+   tauLabel.textContent=`τ = ${thresholds[idx].toFixed(2)}`;
   }
   badge.setAttribute('fill',colors[idx]);
-  badge.textContent=['κ(x) computed','Fallback: 100 req/s (10%)','Fallback: 220 req/s (22%)','Safe default emitted','Fallback: 380 req/s (38%)'][idx];
+  badge.textContent=['κ(x) computed','Fallback: 40 req/s (4%)','Fallback: 180 req/s (18%)','Safe default emitted','Fallback: 280 req/s (28%)'][idx];
   readout.textContent=readouts[idx];
   invariant.textContent='Combined fallback traffic equals (1 − coverage) × arrival rate. The service must budget both escalation and default responses.';
-  root.dataset.values=JSON.stringify({step:idx,tau:thresholds[idx],fallback_rps:[100,100,220,220,380][idx]});
+  root.dataset.values=JSON.stringify({step:idx,tau:thresholds[idx],fallback_rps:[40,40,180,180,280][idx]});
  }
 
  const player=window.MLSysOriginalPlayer.create({
   root,outer:context.outer,layout:'compact',
   title:"How does raising threshold \u03c4 trade accepted risk against fallback load?",
   intro:"Predict how the same request is handled at two thresholds and use the assumed coverage to calculate the traffic fallback must serve.",
-  scope:"The trace assumes an arrival rate of 1,000 requests/s and three illustrative coverage and risk pairs. Fallback load follows from coverage. Each rejected request uses a stronger model or reviewer if that path can meet the budget, and otherwise receives the application’s validated default.",
+  scope:"The service receives 1,000 requests/s. The chapter’s four candidate thresholds must meet a 2% selective-risk ceiling and a fallback limit of 200 requests/s. The curve shows the direction of change for this example. Whether risk falls depends on how well the score orders requests by error risk. Each rejected request uses a stronger model or reviewer if that path can meet the budget, and otherwise receives the application’s validated default.",
   steps,
   render(i,{stage,details}){if(!canvas.isConnected)stage.append(canvas);if(details&&!readout.isConnected)details.append(readout,invariant);root.dataset.sceneStep=String(i);paint(i,i,1);},
   transition({from,to,onFrame}){if(to!==from+1)return;onFrame(p=>{root.dataset.animationProgress=String(p);paint(from,to,p);});}

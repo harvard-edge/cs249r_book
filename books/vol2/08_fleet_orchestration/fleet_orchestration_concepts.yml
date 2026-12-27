@@ -20,52 +20,45 @@ concept_map:
     - Failure-aware scheduling and spare capacity
     - Topology discovery and quarantine
   claims:
-    Scheduler as allocation control plane: A cluster scheduler loses direct observation, atomic effect, and binary
-      failure, so it separates admission, placement, and reconciliation, and reusing a suspect node's accelerators
-      requires versioned allocations, leases, and fencing.
-    Gang scheduling: A rigid synchronous job makes no progress below its minimum gang, so partial allocation can
-      deadlock two jobs at full cost, and atomic all-or-nothing allocation removes hold-and-wait but needs reservation,
-      safe backfill, and holistic preemption.
-    Feasibility before fairness: A fair share of accelerators a job cannot run on delivers nothing, so the scheduler
-      first filters feasible bundles (every resource dimension, gang atomicity, topology, memory) and only then
-      applies dominant-resource fairness, while multi-dimensional packing strands capacity.
-    Scheduling objectives and matched signals: Throughput, latency, fairness, and cost pull allocation apart, so
-      fairness is measured as slowdown, queue delay grows with job-size variability (M/G/1), and an ML-aware policy
-      earns its cost only when its signal matches the objective.
-    Topology-aware placement: Equal-size allocations can deliver different throughput when heavily communicating
-      workers contend for slow links. Placement trades communication cost against the wait for a compact
-      allocation.
-    Elastic scheduling contract: Elasticity replaces keep-or-kill with a declared size range, valid increments,
-      a measured transition cost, and a scaling-efficiency curve, and each resize must be amortized over the run
-      and judged by time to target quality.
-    Interruption economics: A graceful checkpoint preserves completed progress at the cost of saving and
-      restarting. A forced interruption can also require replay. Cascading evictions multiply these costs, so
-      compare spot and on-demand prices per unit of retained progress and route workloads across reserved,
-      on-demand, and spot capacity tiers by deadline and restart tolerance using FinOps and TCO price signals.
-    Utilization tiers: 'Allocated utilization counts complete allocations, active utilization measures hardware activity,
-      and productive utilization measures retained training progress against the fault-free step rate or
-      timely serving completions against measured replica capacity.'
-    Batch versus declarative orchestration: Slurm's imperative batch allocation and Kubernetes' level-triggered
-      reconciliation are different contracts for which lifecycle the platform manages, chosen by workload semantics,
-      and a hybrid works only when exactly one layer owns each placement.
-    Quota guarantees bounded by reclaim: Hierarchical quotas separate a team's guarantee from its maximum and borrowing
-      idle guarantees lifts utilization, but concurrently honored guarantees must fit the capacity the platform
-      can reclaim in time, and a noisy neighbor, one tenant whose consumption of a shared resource slows the
-      others, is what isolation and reclaim contracts must bound.
-    Serving envelope and accelerator sharing: The orchestrator's serving unit is a ready replica sized by measured
-      capacity at a latency target, colocation trades density against interference along an isolation spectrum (time-slicing,
-      MPS, MIG, exclusive), and moving devices between training and serving is safe only on forecast.
-    Waiting time versus utilization: In a stable single-server queue with Poisson arrivals and independent, identically distributed service
-      times, mean wait in arrival order equals mean service time times rho/(1-rho) times (1+C_s^2)/2. Service
-      variability increases wait at fixed mean service time and utilization.
-    Priority inversion and deadlock detection: Gang atomicity removes hold-and-wait only for the allocated bundle,
-      so a high-priority job can still wait on a low-priority holder that medium-priority work starves, cycles are
-      detected on a wait-for graph the scheduler rarely holds current, and preemption must reserve the victim's
-      checkpoint and exit path (holistic preemption).
-    Failure-aware scheduling and spare capacity: 'The scheduler estimates interruption risk from each job''s failure domains and sizes spare capacity
-      from the devices faults remove from service and the time until they return.'
-    Topology discovery and quarantine: 'The scheduler uses runtime performance evidence to quarantine degraded resources and migrates
-      running jobs when the expected throughput recovery repays the transition and placement delay.'
+    Scheduler as allocation control plane: The scheduler admits eligible jobs, places them on feasible nodes, and compares
+      desired allocations with observed node and job state, then starts, retries, evicts, or fences work until the two
+      agree.
+    Gang scheduling: For a rigid gang, the scheduler must grant all $\DeviceCount$ GPUs atomically or leave the job queued
+      without a partial allocation, which prevents competing jobs from blocking one another by holding partial bundles.
+    Feasibility before fairness: A production scheduler therefore applies capability, gang, and topology constraints to
+      the feasible set before using dominant resource fairness to allocate runnable bundles.
+    Scheduling objectives and matched signals: The scheduler weighs throughput, latency, fairness, and cost using measures
+      suited to each objective, such as slowdown for relative delay and statistical goodput for progress toward a training
+      target.
+    Topology-aware placement: Equal-size allocations can deliver different throughput when heavily communicating workers
+      contend for slow links. Placement trades communication cost against the wait for a compact allocation.
+    Elastic scheduling contract: Elasticity replaces keep-or-kill with a declared size range, valid increments, a measured
+      transition cost, and a scaling-efficiency curve, and each resize must be amortized over the run and judged by time
+      to target quality.
+    Interruption economics: To compare spot and on-demand prices per unit of retained progress, the scheduler charges
+      each interruption for saving, restarting, and any replay, including the cost of further evictions, then checks whether
+      the job can still meet its deadline.
+    Utilization tiers: Allocated utilization counts complete allocations, active utilization measures hardware activity,
+      and productive utilization measures retained training progress against the fault-free step rate or timely serving
+      completions against measured replica capacity.
+    Batch versus declarative orchestration: Slurm's imperative batch allocation and Kubernetes' level-triggered reconciliation
+      are different contracts for which lifecycle the platform manages, chosen by workload semantics, and a hybrid works
+      only when exactly one layer owns each placement.
+    Quota guarantees bounded by reclaim: A team may borrow idle capacity up to its quota only if the scheduler can return
+      all promised guarantees on time and reserve enough bandwidth for borrowers to leave without slowing returning owners.
+    Serving envelope and accelerator sharing: The scheduler sizes the serving pool from measured replica capacity at the
+      latency target, checks interference when workloads share a device, and lends capacity to training only when it can
+      restore the required reserve before demand rises.
+    Waiting time versus utilization: In a stable single-server queue with Poisson arrivals, independent service times
+      of finite variance, and service in arrival order, mean wait grows with service-time variability at fixed mean and
+      load and grows without bound as load approaches capacity.
+    Priority inversion and deadlock detection: A higher-priority job can wait on a resource holder that other work starves
+      without a cycle, so the scheduler must distinguish that delay from unavoidable blocking cycles and reserve enough
+      resources for the preempted job to checkpoint and exit.
+    Failure-aware scheduling and spare capacity: The scheduler estimates interruption risk from each job's failure domains
+      and sizes spare capacity from the devices faults remove from service and the time until they return.
+    Topology discovery and quarantine: The scheduler uses runtime performance evidence to quarantine degraded resources
+      and migrates running jobs when the expected throughput recovery repays the transition and placement delay.
   previews:
     - concept: Phase-aware autoscaling and cold start
       owner: 10_inference
@@ -199,14 +192,15 @@ concept_map:
     - Themis
     - Pollux
   formulas:
-    - d_i = \max_r \frac{a_{i,r}}{C_r}
-    - \frac{W_q}{1/\mu} = \frac{\rho}{1-\rho} \cdot \frac{1+C_s^2}{2}
-    - \text{Priority}_{\text{effective}} = \text{Priority}_{\text{base}} \times \frac{F_{\text{target}}}{F_{\text{actual}}
-      + \epsilon}
-    - \text{Cost}_{\text{locality}} = \sum_{i < j} w(d(g_i, g_j))
-    - S_j = (W_j + T_j) / T_j
-    - C_{\text{effective}} = C_{\text{spot}} \times \frac{T_{\text{total}}}{T_{\text{productive}}}
-    - Q_{\text{effective}} = \min\left(Q_{\text{team}},\ Q_{\text{department}} - \sum_{\text{other teams}} U_{\text{allocated}}\right)
+    - \DominantShare_i=\max_{\ResourceTypeIndex}(\TenantResourceAllocation/\FleetResourceCapacity)
+    - \frac{\QueueWaitTime}{1/\ServiceRate} = \frac{\ServingUtilization}{1-\ServingUtilization} \cdot \frac{1+\ServiceTimeVariationCoefficient^2}{2}
+    - \text{Priority}_{\text{effective}} = \text{Priority}_{\text{base}} \times \frac{\TargetFairShare}{\RecentUsageShare+
+      \FairShareStabilizingConstant}
+    - \PlacementLocalityPenalty = \sum_{i < j} \NetworkTrafficVolume_{ij} \, \LocalityPenaltyFunction(\GpuTopologicalDistance(\AssignedJobGpu_i,
+      \AssignedJobGpu_j))
+    - \JobSlowdown_j=(\JobQueueWaitTime_j+\IsolatedJobRunTime_j)/\IsolatedJobRunTime_j
+    - \EffectiveSpotTrainingCost= \SpotHourlyPrice\times \frac{\BilledAllocationTime}{\RetainedProductiveTime}
+    - \EffectiveAdmissionCeiling= \min\left(\TeamQuotaCap,\ \DepartmentQuotaLimit- \sum_{\text{other teams}} \SiblingTeamAllocation\right)
   methodologies:
     - Gang scheduling for atomic multi-worker allocation
     - Multi-dimensional bin packing and fragmentation analysis
@@ -270,14 +264,10 @@ concept_map:
       evidence:
       - chapter: 08_fleet_orchestration
         concept: Scheduler as allocation control plane
-        quote: A cluster scheduler loses direct observation, atomic effect, and binary failure, so it separates
-          admission, placement, and reconciliation, and reusing a suspect node's accelerators requires versioned
-          allocations, leases, and fencing.
+        quote: compares desired allocations with observed node and job state
       - chapter: 08_fleet_orchestration
         concept: Gang scheduling
-        quote: A rigid synchronous job makes no progress below its minimum gang, so partial allocation can deadlock
-          two jobs at full cost, and atomic all-or-nothing allocation removes hold-and-wait but needs reservation,
-          safe backfill, and holistic preemption.
+        quote: leave the job queued without a partial allocation
     - source: Feasibility before fairness
       predicate: filters feasible gangs before
       target:
@@ -289,14 +279,10 @@ concept_map:
       evidence:
       - chapter: 08_fleet_orchestration
         concept: Feasibility before fairness
-        quote: A fair share of accelerators a job cannot run on delivers nothing, so the scheduler first filters
-          feasible bundles (every resource dimension, gang atomicity, topology, memory) and only then applies
-          dominant-resource fairness, while multi-dimensional packing strands capacity.
+        quote: applies capability, gang, and topology constraints to the feasible set
       - chapter: 08_fleet_orchestration
         concept: Gang scheduling
-        quote: A rigid synchronous job makes no progress below its minimum gang, so partial allocation can deadlock
-          two jobs at full cost, and atomic all-or-nothing allocation removes hold-and-wait but needs reservation,
-          safe backfill, and holistic preemption.
+        quote: leave the job queued without a partial allocation
     - source: Gang scheduling
       predicate: supplies all workers required by
       target:
@@ -308,24 +294,19 @@ concept_map:
       evidence:
       - chapter: 08_fleet_orchestration
         concept: Gang scheduling
-        quote: A rigid synchronous job makes no progress below its minimum gang, so partial allocation can deadlock
-          two jobs at full cost, and atomic all-or-nothing allocation removes hold-and-wait but needs reservation,
-          safe backfill, and holistic preemption.
+        quote: leave the job queued without a partial allocation
       - chapter: 06_distributed_training
         concept: Synchronization models and stragglers
-        quote: Bulk-synchronous training gives single-device semantics but waits for the slowest required contribution
-          every step, so at thousands of GPUs the tail worker sets step time, and SSP and ASP trade that waiting
-          for staleness with a convergence cost.
-
+        quote: BSP waits for every required contribution
   learner_graph:
     schema_version: 1
     field_example:
-      question: 'Why can splitting a cluster evenly between waiting jobs leave every accelerator idle?'
+      question: Why can splitting a cluster evenly between waiting jobs leave every accelerator idle?
       links:
-        - relationship: rel.gang-scheduling.resource-deadlock
-          section: sec-fleet-orchestration-gang-scheduling
-          quote: 'two jobs each hold half the resources they need and block each other indefinitely'
-          context: 'If both jobs need the whole cluster to start, each partial allocation blocks the other job.'
+      - relationship: rel.gang-scheduling.resource-deadlock
+        section: sec-fleet-orchestration-gang-scheduling
+        quote: two of them can each hold half the resources they need and block each other indefinitely
+        context: If both jobs need the whole cluster to start, each partial allocation blocks the other job.
     concepts:
     - id: vol2.scheduling.gang
       label_from: mlsys.gang-scheduling
@@ -350,28 +331,21 @@ concept_map:
       predicate: admits workers together for
       target: vol2.training.data-parallelism
       explanation: Tightly coupled synchronous jobs require their worker set to be available together.
-      conditions: The job may combine data, tensor, and pipeline parallelism; a gang is not exclusive to
-        data parallelism.
+      conditions: The job may combine data, tensor, and pipeline parallelism; a gang is not exclusive to data parallelism.
       status: draft
       evidence:
         section: sec-fleet-orchestration-gang-scheduling
-        quote: Partial allocation of rigid multi-GPU jobs creates a distributed scheduling failure mode
-          in which two jobs each hold half the resources they need and block each other indefinitely while
-          every allocated GPU sits idle. In the left panel of @fig-gang-scheduling-deadlock, jobs J1 and
-          J2 each hold 4 of the 8 GPUs they require, and the whole pool stalls. Atomic gang scheduling\index{Gang
-          scheduling!atomic allocation} (right panel) instead grants J1 all 8 GPUs as one allocation while
-          J2 waits without holding any, which prevents this allocation deadlock.
+        quote: each collective stalls until every rank in its communication group arrives
     - id: vol2.field.24
       source: vol2.scheduling.placement
       predicate: matches traffic to
       target: vol2.hardware.bandwidth-hierarchy
-      explanation: Topology-aware placement keeps the most communication-intensive groups within fast physical
-        domains.
+      explanation: Topology-aware placement keeps the most communication-intensive groups within fast physical domains.
       conditions: Feasible placements must also satisfy capacity, power, and isolation requirements.
       status: draft
       evidence:
         section: sec-fleet-orchestration-topology-aware
-        quote: "A **hierarchical placement**\\index{Hierarchical placement!definition} algorithm applies these constraints from the most restrictive communication domain outward, matching each 3D parallelism dimension to the interconnect tier its traffic can tolerate (@fig-fleet-orchestration-hierarchical-placement)."
+        quote: 'penalizes allocations that place heavily communicating rank pairs across slower topology boundaries:'
     - id: vol2.field.25
       source: vol2.scheduling.fairness
       predicate: is applied after feasible
@@ -381,5 +355,5 @@ concept_map:
       status: draft
       evidence:
         section: sec-fleet-orchestration-core-allocation
-        quote: "-GPU fine-tuning run its fair share of the cluster delivers zero progress if those GPUs sit on nodes with exhausted host memory, lack the interconnect its parallel layout requires, or arrive only 32 at a time. A scheduling objective can choose only among allocations that a job can actually run. A request must fit every dimension of the node that receives it, a rigid group must arrive whole, and the resources each job holds must not block one another. Each of these constraints narrows the feasible set, and only then does fairness, computed across every resource a tenant consumes, select within it."
+        quote: A scheduling objective can choose only among allocations that a job can actually run.
     maps: []

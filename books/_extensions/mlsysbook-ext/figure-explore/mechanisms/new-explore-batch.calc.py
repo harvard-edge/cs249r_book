@@ -64,7 +64,8 @@ def compute_all() -> dict:
     # 6. Vol II Ch14: Selective Prediction Routing (illustrative risk-coverage curve & arrival rate)
     arrival_rps = 1000
     pts_selective = []
-    for tau, cov, risk in [(0.55, 0.90, 0.082), (0.72, 0.78, 0.041), (0.85, 0.62, 0.019)]:
+    # Candidate thresholds from the chapter's SelectivePredictionBudget example.
+    for tau, cov, risk in [(0.50, 0.96, 0.042), (0.70, 0.88, 0.024), (0.80, 0.82, 0.017), (0.90, 0.72, 0.009)]:
         fallback_frac = round(1.0 - cov, 4)
         fallback_rps = round(fallback_frac * arrival_rps)
         pts_selective.append({

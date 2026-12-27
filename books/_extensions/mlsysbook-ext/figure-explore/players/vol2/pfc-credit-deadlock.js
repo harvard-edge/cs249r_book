@@ -158,7 +158,9 @@ window.MLSysFigureLessons['original-v2-pfc-credit-deadlock'] = async (root, cont
         el('text', { x: 340, y: 216, 'text-anchor': 'middle', 'font-size': 10.5, 'font-family': 'sans-serif', fill: '#334155' }, cSub)
       );
 
-      status.textContent = index <= 2
+      status.textContent = index === 0
+        ? 'All 16 packets remain queued. Each head packet needs space in the next queue clockwise.'
+        : index <= 2
         ? 'Clockwise: packets wait for the next queue. Counterclockwise: PAUSE blocks the previous sender. All 16 packets remain queued.'
         : `A0 dropped by watchdog. ${q.reduce((n, a) => n + a.length, 0)} packets remain queued; free slot is in Switch ${freeIdx + 1} (b${freeIdx + 1}).`;
     },

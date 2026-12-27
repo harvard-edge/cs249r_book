@@ -57,7 +57,7 @@ window.MLSysFigureLessons['original-v2-federated-averaging-cycle'] = async (root
   status.className = 'v2c-status';
   const note = document.createElement('p');
   note.className = 'v2c-reading';
-  note.textContent = 'The coordinator accepts completed model uploads before the round deadline and never transfers raw client datasets D1–D5. The scalar models θk and local counts nk illustrate example-weighted FedAvg.';
+  note.textContent = 'Clients upload trained weights and example counts. The keyboard protocol sends changes from the starting weights instead. Both give the same average when all clients start from the same model.';
   let mounted = false, stageNode = null, stageResize = null, cameraTarget = 0;
   function camera(x) {
     cameraTarget = x;

@@ -19,46 +19,40 @@ concept_map:
     - Double binary tree AllReduce
     - AllToAll schedule selection
   claims:
-    Collective contracts: 'A collective is a contract on what each rank holds afterward, not a schedule or a barrier:
-      AllReduce = ReduceScatter + AllGather, AllToAll is a distributed transpose, and the right primitive is the
-      narrowest one whose output the next computation consumes. Gradient synchronization, the AllReduce of the
-      full gradient that every synchronous data-parallel step repeats, is defined here as the central case.'
-    Collective cost by rounds and chunks: A collective pays alpha + n/beta per round on a chunk of n bytes, so even a large bucket can become
-      latency-bound when split among many ranks, and fusion amortizes startup while compression helps most
-      above the chunk crossover.
-    Ring AllReduce and the bandwidth bound: Any point-to-point AllReduce must send at least 2(N-1)M/N bytes from
-      some rank, and Ring AllReduce meets that bound with a ReduceScatter phase and an AllGather phase while paying
-      a startup term that grows linearly with N.
+    Collective contracts: The operation's contract specifies the output at each rank, so a replicated update can use AllReduce
+      while a rank that needs only its own shard can stop after ReduceScatter.
+    Collective cost by rounds and chunks: A collective pays one startup per dependent round, so the size of each chunk
+      determines whether startup or transfer dominates, even for a large total payload.
+    Ring AllReduce and the bandwidth bound: At least one rank must send the average share of the minimum traffic for uncompressed
+      point-to-point AllReduce without switch reduction, and the ring attains that bound with a startup cost that grows
+      linearly with rank count.
     Ring-tree crossover: The simple ring and tree schedules trade off round count and payload per round. Recursive halving
-      and doubling can combine logarithmic rounds with optimal byte volume for power-of-two groups in the
-      flat network model.
-    Hierarchical collectives: A hierarchical AllReduce can reduce and scatter within each node, exchange one shard per GPU across
-      nodes, then gather locally. Parallel transfers exploit multiple ports only to the extent that the
-      ports offer independent capacity.
-    AllToAll active bound: Startup, source injection, destination reception, and cut capacity give lower bounds on AllToAll
-      completion time. Skew can make the hottest receiver limiting, and routing or contention can further
-      delay completion.
-    Gradient compression with error feedback: Quantization and sparsification shrink only the byte term, biased
-      compressors need an error-feedback residual to preserve cumulative gradient information, and compression pays
-      only in time to target quality, not in bytes saved.
-    Exposed communication under overlap: Gradient hooks launch each bucket's AllReduce as soon as it is ready so
-      transfers hide under remaining backward work, but the last bucket is always exposed and a per-layer reduction
-      slower than per-layer backward builds a backlog. LogP sets the limit by separating network latency, which
-      independent work can hide, from processor overhead, which stays on the critical path.
-    Collective calibration and backend selection: 'Fit effective alpha and beta across message sizes within a matched collective regime, recalibrate
-      when that regime changes, and select a backend by its memory path, topology awareness, portability,
-      observability, and measured performance.'
-    Data-movement energy per boundary: Communication energy equals the sum across boundaries of bits transferred times energy per bit at
-      each boundary, so leaving the package or node can raise energy use by orders of magnitude.
-    Dimension-ordered torus reduction: Axis-by-axis rings on a multidimensional torus cut startup rounds from 2(N-1)
-      to 2 sum(d_k - 1), at extra byte cost unless paired with dimension-wise ReduceScatter followed by reverse
-      AllGather.
-    In-network collective reduction: 'SHARP moves aggregation into switches, shortening the dependency chain and reducing endpoint and
-      upper-tier traffic subject to operator, datatype, and active-tree limits.'
-    Double binary tree AllReduce: 'Two pipelined trees carrying half the tensor each assign complementary interior and leaf roles to
-      balance endpoint work while combining logarithmic startup rounds with near-optimal byte volume.'
-    AllToAll schedule selection: 'Direct exchange suits balanced coarse chunks, hierarchical coalescing amortizes inter-node startup
-      for small chunks, and variable-size exchange avoids padding without eliminating receiver skew.'
+      and doubling can combine logarithmic rounds with optimal byte volume for power-of-two groups in the flat network
+      model.
+    Hierarchical collectives: A hierarchical AllReduce can reduce and scatter within each node, exchange one shard per
+      GPU across nodes, then gather locally. Parallel transfers exploit multiple ports only to the extent that the ports
+      offer independent capacity.
+    AllToAll active bound: AllToAll completion time is bounded below by source injection, destination reception, bisection
+      traffic, and startup or scheduling costs, with skew or contention capable of making a receiver or a link the bottleneck.
+    Gradient compression with error feedback: Error feedback carries the part of a gradient that compression discards
+      into the next update, and compression saves time only when the wait it removes exceeds the cost of encoding, decoding,
+      and any extra steps to reach the same quality.
+    Exposed communication under overlap: Gradient hooks let ready buckets transfer during backward computation, but a
+      reduction longer than the interval between arrivals builds a backlog, and the last transfer and the processor overhead
+      on the same execution resource remain exposed.
+    Collective calibration and backend selection: Fit effective alpha and beta across message sizes within a matched collective
+      regime, recalibrate when that regime changes, and select a backend by its memory path, topology awareness, portability,
+      observability, and measured performance.
+    Data-movement energy per boundary: Communication energy equals the sum across boundaries of bits transferred times
+      energy per bit at each boundary, so leaving the package or node can raise energy use by orders of magnitude.
+    Dimension-ordered torus reduction: Short rings along each torus axis reduce startup rounds, and a ReduceScatter along
+      successive axes followed by a reverse AllGather keeps the byte count at the ring bound.
+    In-network collective reduction: SHARP moves aggregation into switches, shortening the dependency chain and reducing
+      endpoint and upper-tier traffic subject to operator, datatype, and active-tree limits.
+    Double binary tree AllReduce: Two pipelined trees carrying half the tensor each assign complementary interior and
+      leaf roles to balance endpoint work while combining logarithmic startup rounds with near-optimal byte volume.
+    AllToAll schedule selection: Direct exchange suits balanced coarse chunks, hierarchical coalescing amortizes inter-node
+      startup for small chunks, and variable-size exchange avoids padding without eliminating receiver skew.
   previews:
     - concept: Topology-aware placement
       owner: 08_fleet_orchestration
@@ -111,7 +105,7 @@ concept_map:
     - Tree Reduce Phase
     - Tree Broadcast Phase
     - Recursive Doubling
-    - XOR Partner Exchange
+    - XOR pairings
     - Complementary Trees
     - NVLink
     - NVSwitch
@@ -152,25 +146,29 @@ concept_map:
     - Compression Residual
     - Sparse Indices
   formulas:
-    - T(n) = \alpha + \frac{n}{\beta}
-    - n^* = \alpha \cdot \beta
-    - T_{\text{bandwidth}} = 2 \cdot \frac{N-1}{N} \cdot \frac{n}{\beta}
-    - T_{\text{latency}} = 2(N-1) \cdot \alpha
-    - T_{\text{bandwidth}}^{\text{min}} = \frac{2(N-1)}{N} \cdot \frac{M}{\beta}
-    - T_{\text{ring}} = \underbrace{2(N-1)\alpha}_{\text{Latency Term}} + \underbrace{2\frac{N-1}{N} \frac{M}{\beta}}_{\text{Bandwidth
-      Term}}
-    - T_{\text{tree-like}} \approx \underbrace{2\log_2 N \cdot \alpha}_{\text{Latency}} + \underbrace{2 \log_2 N
-      \frac{M}{\beta}}_{\text{Bandwidth penalty in full-message exchange variants}}
-    - T_{\text{butterfly}} = 2\log_2 N \cdot \alpha + 2\frac{N-1}{N} \cdot \frac{M}{\beta}
-    - T_{\text{double-tree}} \approx 2\log_2 N \cdot \alpha + \frac{2M}{\beta}
-    - T_{\text{tree}} = 2\log_2 N \cdot \alpha + 2\log_2 N \cdot \frac{M}{\beta}
-    - T_{\text{ring}} \approx 2N\alpha + \frac{2M}{\beta}, \quad T_{\text{tree}} \approx 2\log_2 N \cdot \alpha
-      + \frac{2\log_2 N \cdot M}{\beta}
-    - M_{\text{crossover}} \approx \frac{N \cdot \alpha \cdot \beta}{\log_2 N}
-    - e_{t+1} = (g_t + e_t) - v_t
-    - \sum_{t=1}^{T} v_t = \sum_{t=1}^{T} g_t + e_1 - e_{T+1}
-    - T_{\text{pipelined}} = T_{\text{backward}} + T_{\text{first layer comm}} + (N_{\text{layers}} - 1) \times
-      T_{\text{exposed}}
+    - \PointToPointTransferTime(\PointToPointMessageSize) = \MessageStartupLatency+ \PointToPointMessageSize/\LinkBandwidth
+    - \LatencyBandwidthCrossoverSize = \MessageStartupLatency\cdot \LinkBandwidth
+    - \RingAllReduceBandwidthTime= 2 \cdot \frac{\DeviceCount-1}{\DeviceCount} \cdot \frac{\CollectivePayloadSize}{\LinkBandwidth}
+    - \RingAllReduceStartupTime= 2(\DeviceCount-1) \cdot \MessageStartupLatency
+    - \AllReduceMinimumBandwidthTime= \frac{2(\DeviceCount-1)}{\DeviceCount} \cdot \frac{\CollectivePayloadSize}{\LinkBandwidth}
+    - \RingAllReduceCompletionTime = \underbrace{2(\DeviceCount-1)\MessageStartupLatency}_{\text{Latency Term}} + \underbrace{2\frac{\DeviceCount-1}{\DeviceCount}
+      \frac{\CollectivePayloadSize}{\LinkBandwidth}}_{\text{Bandwidth Term}}
+    - \TreeLikeAllReduceTime\approx \underbrace{2\log_2 \DeviceCount\cdot \MessageStartupLatency}_{\text{Latency}} + \underbrace{2
+      \log_2 \DeviceCount\frac{\CollectivePayloadSize}{\LinkBandwidth}}_{\text{Bandwidth penalty in full-message exchange
+      variants}}
+    - \ButterflyAllReduceTime= 2\log_2 \DeviceCount\cdot \MessageStartupLatency+ 2\frac{\DeviceCount-1}{\DeviceCount}
+      \cdot \frac{\CollectivePayloadSize}{\LinkBandwidth}
+    - \DoubleTreeAllReduceTime\approx 2\log_2 \DeviceCount\cdot \MessageStartupLatency+ \frac{2\CollectivePayloadSize}{\LinkBandwidth}
+    - \TreeAllReduceCompletionTime = 2\log_2 \DeviceCount\cdot \MessageStartupLatency+ 2\log_2 \DeviceCount\cdot \frac{\CollectivePayloadSize}{\LinkBandwidth}
+    - \RingAllReduceCompletionTime \approx 2\DeviceCount\MessageStartupLatency+ \frac{2\CollectivePayloadSize}{\LinkBandwidth},
+      \quad \TreeAllReduceCompletionTime \approx 2\log_2 \DeviceCount\cdot \MessageStartupLatency+ \frac{2\log_2 \DeviceCount\cdot
+      \CollectivePayloadSize}{\LinkBandwidth}
+    - \RingTreeCrossoverPayload \approx \frac{\DeviceCount\cdot \MessageStartupLatency\cdot \LinkBandwidth}{\log_2 \DeviceCount}
+    - \ErrorFeedbackResidual_{t+1} = (\LocalGradient_t + \ErrorFeedbackResidual_t) - \CompressedGradientUpdate_t
+    - \sum_{t=1}^{\TrainingStepCount} \CompressedGradientUpdate_t = \sum_{t=1}^{\TrainingStepCount} \left[(\LocalGradient_t
+      + \ErrorFeedbackResidual_t) - \ErrorFeedbackResidual_{t+1}\right] = \sum_{t=1}^{\TrainingStepCount} \LocalGradient_t
+      + \ErrorFeedbackResidual_1 - \ErrorFeedbackResidual_{\TrainingStepCount+1}
+    - \OverlappedBackwardCommunicationTime= \BackwardPassTime+ \LayerAllReduceTime+ (\LayerCount - 1) \times \LayerExposedCommunicationTime
   methodologies:
     - Alpha-Beta Communication Modeling
     - LogP Overlap Analysis
@@ -247,35 +245,26 @@ concept_map:
       evidence:
       - chapter: 05_collective_communication
         concept: Collective contracts
-        quote: 'A collective is a contract on what each rank holds afterward, not a schedule or a barrier: AllReduce
-          = ReduceScatter + AllGather, AllToAll is a distributed transpose, and the right primitive is the narrowest
-          one whose output the next computation consumes. Gradient synchronization, the AllReduce of the full
-          gradient that every synchronous data-parallel step repeats, is defined here as the central case.'
+        quote: The operation's contract specifies the output at each rank
       - chapter: 06_distributed_training
         concept: Data-parallel update equivalence
-        quote: Replicated data parallelism reproduces the single-device global-batch update only when sampling,
-          valid-item denominators, optimizer state, and update order match, and its price is one gradient AllReduce
-          per step that throughput hides only while local compute covers it.
+        quote: contribute complete local gradients, and apply a single synchronized update
     - source: Ring AllReduce and the bandwidth bound
       predicate: meets a byte bound but still pays startup in
       target:
         chapter: 05_collective_communication
         concept: Collective cost by rounds and chunks
-      explanation: Ring AllReduce and the bandwidth bound meets a byte bound but still pays startup in Collective
-        cost by rounds and chunks.
+      explanation: Ring AllReduce and the bandwidth bound meets a byte bound but still pays startup in Collective cost
+        by rounds and chunks.
       conditions: Read with the workload, scope, and qualifications in the supporting teaching claims.
       status: draft
       evidence:
       - chapter: 05_collective_communication
         concept: Ring AllReduce and the bandwidth bound
-        quote: Any point-to-point AllReduce must send at least 2(N-1)M/N bytes from some rank, and Ring AllReduce
-          meets that bound with a ReduceScatter phase and an AllGather phase while paying a startup term that
-          grows linearly with N.
+        quote: At least one rank must send the average share
       - chapter: 05_collective_communication
         concept: Collective cost by rounds and chunks
-        quote: A collective pays alpha + n/beta per round on a chunk of n bytes, so even a large bucket can
-          become latency-bound when split among many ranks, and fusion amortizes startup while compression
-          helps most above the chunk crossover.
+        quote: A collective pays one startup per dependent round
     - source: Collective cost by rounds and chunks
       predicate: prices implementations of
       target:
@@ -287,25 +276,20 @@ concept_map:
       evidence:
       - chapter: 05_collective_communication
         concept: Collective cost by rounds and chunks
-        quote: A collective pays alpha + n/beta per round on a chunk of n bytes, so even a large bucket can
-          become latency-bound when split among many ranks, and fusion amortizes startup while compression
-          helps most above the chunk crossover.
+        quote: A collective pays one startup per dependent round
       - chapter: 05_collective_communication
         concept: Collective contracts
-        quote: 'A collective is a contract on what each rank holds afterward, not a schedule or a barrier: AllReduce
-          = ReduceScatter + AllGather, AllToAll is a distributed transpose, and the right primitive is the narrowest
-          one whose output the next computation consumes. Gradient synchronization, the AllReduce of the full
-          gradient that every synchronous data-parallel step repeats, is defined here as the central case.'
-
+        quote: The operation's contract specifies the output at each rank
   learner_graph:
     schema_version: 1
     field_example:
-      question: 'Why can the last gradient bucket delay an optimizer update even with asynchronous AllReduce?'
+      question: Why can the last gradient bucket delay an optimizer update even with asynchronous AllReduce?
       links:
-        - relationship: rel.communication-overlap.collectives
-          section: sec-communication-layer-overlap
-          quote: 'queued communication can consume part of that window, and the last bucket''s transfer remains exposed'
-          context: 'Earlier buckets transfer while backpropagation continues, but the last bucket becomes ready as that independent work ends.'
+      - relationship: rel.communication-overlap.collectives
+        section: sec-communication-layer-overlap
+        quote: A ready bucket can still wait behind an earlier reduction, leaving less time to hide its transfer
+        context: Earlier buckets transfer while backpropagation continues, but the last bucket becomes ready as that independent
+          work ends.
     concepts:
     - id: vol2.collective.allreduce
       label: AllReduce
@@ -342,19 +326,12 @@ concept_map:
       source: vol2.network.startup-latency
       predicate: adds per-round cost to
       target: vol2.collective.allreduce
-      explanation: Collective latency depends on the number of communication rounds as well as transferred
-        bytes.
+      explanation: Collective latency depends on the number of communication rounds as well as transferred bytes.
       conditions: Alpha-beta approximations require calibration for the backend and message regime.
       status: draft
       evidence:
-        section: sec-communication-collective-operations-collective-operations-network-performance-modeling-0d8e
-        quote: The $\MessageStartupLatency$-$\LinkBandwidth$ model\index{Hockney model!latency and bandwidth}
-          $\PointToPointTransferTime(\PointToPointMessageSize) = \MessageStartupLatency+ \PointToPointMessageSize/\LinkBandwidth$
-          prices a transfer over a single link (principle \ref{pri-alpha-beta-model}), separating a fixed
-          startup cost ($\MessageStartupLatency$) from a per-byte transfer cost ($\PointToPointMessageSize/\LinkBandwidth$)
-          [@hockney1994]. A collective pays that price at every step of its schedule, so the two terms,
-          multiplied by the schedule's round count and traffic factor (the multiple of the tensor each rank
-          sends), determine algorithm selection across the fleet.
+        section: sec-communication-nccl-reality
+        quote: The startup cost applies to each round and the bandwidth term counts the bytes a rank sends over all rounds.
     - id: vol2.field.14
       source: vol2.collective.overlap
       predicate: reduces exposed time in
@@ -363,74 +340,40 @@ concept_map:
       conditions: Only communication concurrent with independent useful compute can be hidden.
       status: draft
       evidence:
-        section: sec-communication-overlap-limits
-        quote: "The backward pass also has boundary effects\\index{Communication-computation overlap!boundary effects}. During the first backward computation, no gradient from this pass is ready to communicate. Once the output-side gradient is ready, however, its communication can overlap with the remaining backward work. At the other end, the input-side gradient has no subsequent backward computation to hide its transfer. More layers create a longer overlap window, but depth alone does not guarantee high coverage. If communication takes longer than each compute interval, a backlog remains even in a deep model."
+        section: sec-communication-overlap
+        quote: hides that stall by running transfers concurrently with independent backward-pass computation
     - id: vol2.field.15
       source: vol2.collective.gradient-compression
       predicate: reduces
       target: vol2.fleet.communication-intensity
-      explanation: Compression changes transmitted bytes at the cost of encoding work and possible convergence
-        effects.
+      explanation: Compression changes transmitted bytes at the cost of encoding work and possible convergence effects.
       conditions: Compare time to target quality, including error feedback and encoding overhead.
       status: draft
       evidence:
-        section: sec-communication-collective-operations-collective-operations-gradient-compression-7a5c
-        quote: Training across data centers over wide-area links or on cloud instances with commodity Ethernet
-          can leave each worker with 10--100$\times$ less network bandwidth than the reference InfiniBand
-          fabric. Federated training on phone-class devices, the Archetype C (Federated MobileNet) regime,
-          faces cellular or Wi-Fi uplinks that are both slower and intermittently available. Even after
-          hierarchical routing and schedule tuning extract all usable capacity from such links, moving a
-          full-precision gradient or a multi-step client update can still dominate step time. Gradient compression
-          attacks the payload size directly by trading numerical representation fidelity for fewer transmitted
-          bits, offering nominal value-payload reductions of 4--1000$\times$ before metadata and aggregation
-          costs reduce the realized savings. Because noisy or biased updates can slow or stall optimization,
-          the central engineering question is how much communication volume a compressor can remove while
-          preserving progress toward the training quality target.
+        section: sec-communication-collective-operations-compression-tradeoffs
+        quote: Across quantization, sparsification, error feedback, and 1-bit Adam, removing more bytes demands stronger residual or preconditioner safeguards to protect convergence
     - id: vol2.field.56
       source: vol2.training.state-sharding
       predicate: gathers parameters with
       target: vol2.collective.allgather
-      explanation: Fully sharded workers gather a module's parameter shards before computation needs full
-        weights.
-      conditions: This describes full parameter sharding; other ZeRO stages and resharding policies have
-        different schedules.
+      explanation: Fully sharded workers gather a module's parameter shards before computation needs full weights.
+      conditions: This describes full parameter sharding; other ZeRO stages and resharding policies have different schedules.
       status: draft
       evidence:
         section: sec-collective-communication-six-core-primitives-8a66
-        quote: Ring achieves AllReduce's bandwidth-optimal cost while the simple full-message Tree model\index{Broadcast!tree
-          topology} trades bandwidth for logarithmic latency [@patarasuk2009; @thakur2005]. AllReduce itself
-          also decomposes into ReduceScatter\index{ReduceScatter!decomposition} followed by AllGather\index{AllGather!decomposition}.
-          The decomposition is operational as well as mathematical, since Ring AllReduce's first phase is
-          a ReduceScatter and its second phase is an AllGather. ReduceScatter performs arithmetic, so it
-          does not undo an AllGather even though it shrinks buffers where AllGather expands them. Full ZeRO
-          sharding\index{ZeRO!parameter sharding} and PyTorch FSDP use the pair the same way, gathering
-          parameter shards with AllGather before a module needs them and reducing gradients with ReduceScatter
-          during backward so each rank retains only its shard for the optimizer step [@rajbhandari2020; @zhao2023].
-          Sharding parameters, gradients, and optimizer state across workers reduces persistent model-state
-          memory roughly by $\DeviceCount\times$, while temporary full-parameter buffers and prefetching
-          determine peak memory. That memory saving and the communication schedule sharding adds are developed in @sec-distributed-training-systems-systems-memoryefficient-data-parallelism-zero-fsdp-0e69.
+        quote: They gather parameter shards with AllGather before a module needs them
     - id: vol2.field.57
       source: vol2.training.state-sharding
       predicate: reduces gradient shards with
       target: vol2.collective.reduce-scatter
-      explanation: After backward computation, ReduceScatter leaves each rank the reduced gradient shard
-        needed for its optimizer update.
+      explanation: After backward computation, ReduceScatter leaves each rank the reduced gradient shard needed for its
+        optimizer update.
       conditions: Tensor layout, reduction weighting, rank membership, and collective ordering must agree.
       status: draft
       evidence:
         section: sec-collective-communication-six-core-primitives-8a66
-        quote: Ring achieves AllReduce's bandwidth-optimal cost while the simple full-message Tree model\index{Broadcast!tree
-          topology} trades bandwidth for logarithmic latency [@patarasuk2009; @thakur2005]. AllReduce itself
-          also decomposes into ReduceScatter\index{ReduceScatter!decomposition} followed by AllGather\index{AllGather!decomposition}.
-          The decomposition is operational as well as mathematical, since Ring AllReduce's first phase is
-          a ReduceScatter and its second phase is an AllGather. ReduceScatter performs arithmetic, so it
-          does not undo an AllGather even though it shrinks buffers where AllGather expands them. Full ZeRO
-          sharding\index{ZeRO!parameter sharding} and PyTorch FSDP use the pair the same way, gathering
-          parameter shards with AllGather before a module needs them and reducing gradients with ReduceScatter
-          during backward so each rank retains only its shard for the optimizer step [@rajbhandari2020; @zhao2023].
-          Sharding parameters, gradients, and optimizer state across workers reduces persistent model-state
-          memory roughly by $\DeviceCount\times$, while temporary full-parameter buffers and prefetching
-          determine peak memory. That memory saving and the communication schedule sharding adds are developed in @sec-distributed-training-systems-systems-memoryefficient-data-parallelism-zero-fsdp-0e69.
+        quote: reduce gradients with ReduceScatter during backward so each rank retains only its shard for the optimizer
+          step
     - id: vol2.field.58
       source: vol2.collective.allreduce
       predicate: decomposes into reduction by
@@ -441,18 +384,7 @@ concept_map:
       status: draft
       evidence:
         section: sec-collective-communication-six-core-primitives-8a66
-        quote: Ring achieves AllReduce's bandwidth-optimal cost while the simple full-message Tree model\index{Broadcast!tree
-          topology} trades bandwidth for logarithmic latency [@patarasuk2009; @thakur2005]. AllReduce itself
-          also decomposes into ReduceScatter\index{ReduceScatter!decomposition} followed by AllGather\index{AllGather!decomposition}.
-          The decomposition is operational as well as mathematical, since Ring AllReduce's first phase is
-          a ReduceScatter and its second phase is an AllGather. ReduceScatter performs arithmetic, so it
-          does not undo an AllGather even though it shrinks buffers where AllGather expands them. Full ZeRO
-          sharding\index{ZeRO!parameter sharding} and PyTorch FSDP use the pair the same way, gathering
-          parameter shards with AllGather before a module needs them and reducing gradients with ReduceScatter
-          during backward so each rank retains only its shard for the optimizer step [@rajbhandari2020; @zhao2023].
-          Sharding parameters, gradients, and optimizer state across workers reduces persistent model-state
-          memory roughly by $\DeviceCount\times$, while temporary full-parameter buffers and prefetching
-          determine peak memory. That memory saving and the communication schedule sharding adds are developed in @sec-distributed-training-systems-systems-memoryefficient-data-parallelism-zero-fsdp-0e69.
+        quote: Ring AllReduce's first phase is a ReduceScatter and its second phase is an AllGather.
     - id: vol2.field.59
       source: vol2.collective.allreduce
       predicate: completes reconstruction with
@@ -461,35 +393,20 @@ concept_map:
       conditions: This follows ReduceScatter in the decomposition; it is not an independent arithmetic reduction.
       status: draft
       evidence:
-        section: sec-collective-communication-six-core-primitives-8a66
-        quote: Ring achieves AllReduce's bandwidth-optimal cost while the simple full-message Tree model\index{Broadcast!tree
-          topology} trades bandwidth for logarithmic latency [@patarasuk2009; @thakur2005]. AllReduce itself
-          also decomposes into ReduceScatter\index{ReduceScatter!decomposition} followed by AllGather\index{AllGather!decomposition}.
-          The decomposition is operational as well as mathematical, since Ring AllReduce's first phase is
-          a ReduceScatter and its second phase is an AllGather. ReduceScatter performs arithmetic, so it
-          does not undo an AllGather even though it shrinks buffers where AllGather expands them. Full ZeRO
-          sharding\index{ZeRO!parameter sharding} and PyTorch FSDP use the pair the same way, gathering
-          parameter shards with AllGather before a module needs them and reducing gradients with ReduceScatter
-          during backward so each rank retains only its shard for the optimizer step [@rajbhandari2020; @zhao2023].
-          Sharding parameters, gradients, and optimizer state across workers reduces persistent model-state
-          memory roughly by $\DeviceCount\times$, while temporary full-parameter buffers and prefetching
-          determine peak memory. That memory saving and the communication schedule sharding adds are developed in @sec-distributed-training-systems-systems-memoryefficient-data-parallelism-zero-fsdp-0e69.
+        section: sec-communication-collective-operations-collective-operations-ring-allreduce-ffce
+        quote: subsequent AllGather steps forward those finished shards around the ring until every device holds the complete
+          sum.
     - id: vol2.field.60
       source: vol2.collective.allgather
       predicate: can be prefetched for
       target: vol2.collective.overlap
-      explanation: An FSDP parameter gather can overlap independent work only while its arrival still satisfies
-        the layer dependency.
-      conditions: Extra materialized parameters consume memory; the available compute window and actual
-        transfer rate bound hidden time.
+      explanation: An FSDP parameter gather can overlap independent work only while its arrival still satisfies the layer
+        dependency.
+      conditions: Extra materialized parameters consume memory; the available compute window and actual transfer rate
+        bound hidden time.
       status: draft
       evidence:
         section: sec-communication-overlap-limits
-        quote: Memory pressure sets the last limit. Buffers used by an in-flight transfer must remain valid
-          while independent computation produces or consumes other tensors. Their overlapping lifetimes can
-          increase peak GPU memory use\index{Communication-computation overlap!memory overhead}, although views
-          and buffer reuse can avoid separate copies. For FSDP workloads, prefetching parameters can keep multiple
-          materialized groups resident at once, trading memory savings for communication overlap. The engineering
-          challenge is to hide transfers within the available memory budget, and FSDP's prefetch and resharding
-          policies\index{FSDP!prefetch tuning} are the controls that set this trade-off.
+        quote: For FSDP workloads, prefetching parameters can keep multiple materialized groups resident at once, trading
+          memory savings for communication overlap.
     maps: []

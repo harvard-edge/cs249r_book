@@ -7,17 +7,17 @@ format:
 
 # Fleet Principles {.unnumbered}
 
-Part I builds the physics of supply for warehouse-scale machine learning: the silicon, the wires, the cooling systems, and the storage hierarchies of a fleet in which the network is the bus, power density limits deployment, and component failures are routine at scale. The broader fleet also includes geographically distributed serving systems and heterogeneous edge devices, whose constraints appear in Part III. Across this physical foundation, the focus shifts from the single accelerator to the data-center-scale machine, and the engineering question is no longer how to compute on one device but how to move energy and information at a scale that challenges the limits of the physical infrastructure.
+Part I builds the physics of supply for warehouse-scale machine learning: the silicon, the wires, the cooling systems, and the storage hierarchies of a fleet in which the network is the bus, power density limits deployment, and component failures are routine at scale. The broader fleet also includes geographically distributed serving systems and heterogeneous edge devices, whose constraints appear in Part III. Across this physical foundation, the focus shifts from the single accelerator to the data-center-scale machine. The engineering question is no longer how to compute on one device but how to move energy and information at a scale that challenges the limits of the physical infrastructure.
 
-At this scale the individual accelerator becomes one component of a larger, tightly coupled system. The principles of the fleet are therefore not best practices for cluster management. They are constraints, most of them physical, that dictate what kind of models can be trained and how they can be served. These constraints range from the efficiency of specialized silicon and the heat a rack can shed to the bisection bandwidth of the network fabric. They define the boundaries of the Infrastructure band of the fleet stack, the two rows (Facility and Accelerators, Fabric and Storage) on which every other part of the book rests. The C³ taxonomy tracks costs across Compute, Communication, and Coordination. An optimization can reduce total execution time while shifting which cost dominates; reducing local compute, for example, can expose communication that was previously hidden. The engineering obligation is to measure the complete path rather than assume that a local saving yields the same fleet-wide gain.
+At this scale the individual accelerator becomes one component of a larger, tightly coupled system. The principles of the fleet are therefore not best practices for cluster management. They are constraints, most of them physical, that dictate what kind of models can be trained and how they can be served. These constraints range from the efficiency of specialized silicon and the heat a rack can shed to the bisection bandwidth of the network fabric. They define the boundaries of the Infrastructure band of the fleet stack, the two rows (Facility and Accelerators, Fabric and Storage) on which every other part of the book rests. The C³ taxonomy tracks costs across Compute, Communication, and Coordination. An optimization can reduce total execution time while shifting which cost dominates. Reducing local compute, for example, can expose communication that was previously hidden. The engineer must therefore measure the complete path rather than assume that a local saving yields the same fleet-wide gain.
 
-The principles below preview the constraints that Part I makes concrete through compute infrastructure, network fabrics, and storage, in the order those chapters develop them. Their implications name some mechanisms developed later in the book; those names are signposts, not prerequisites for reading this part. The first constraint applies before any machine is assembled, because the choice of accelerator decides how much of its silicon and power go to useful arithmetic.
+Some implications name mechanisms that the reader need not know yet. The first constraint applies before any machine is assembled, because the choice of accelerator decides how much of its silicon and power go to useful arithmetic.
 
 ::: {#pri-generality-tax .callout-principle title="The generality tax"}
 
 **Heuristic**: For workloads with stable computation patterns, specialization can improve performance per watt by reducing general-purpose overhead, while also reducing programmability and workload flexibility.
 $$ \SpecializedEnergyProductivity\gg \GeneralPurposeEnergyProductivity\quad \text{for a matched workload, precision, and energy boundary} $$
-Here, $\FleetEnergyProductivity$ denotes useful computation per unit energy; the comparison illustrates the potential advantage for a workload suited to the specialized design, translating into higher sustained throughput within a fixed power budget.
+Here, $\FleetEnergyProductivity$ denotes useful computation per unit energy. The comparison illustrates the potential advantage for a workload suited to the specialized design, which translates into higher sustained throughput within a fixed power budget.
 
 **Implication**: The trajectory from CPU to GPU to Tensor Processing Unit (TPU) to fixed-function ASIC is a workload-dependent architecture trade-off, not a universal physical law. Each step can trade programmability for efficiency, and the fleet architect must choose the right point on this curve for each workload.
 
@@ -29,7 +29,7 @@ A specialized accelerator still holds only as much model state as its memory all
 
 **Heuristic**: Frontier model memory requirements have grown faster and more irregularly than single-accelerator high-bandwidth memory (HBM) capacity.
 
-**Implication**: When a model and its training state exceed one device's memory and must remain in device memory, the system must divide that state across devices. Part II develops the parallelism strategies for doing so: tensor parallelism divides individual operations, and pipeline parallelism assigns groups of layers to different devices. Complementary data parallelism distributes training examples across model replicas. Because per-device bandwidth falls roughly tenfold at each physical boundary, from device memory to the node interconnect to the cluster fabric, tensor parallelism, which exchanges intermediate results within each layer, is usually kept inside the fastest domain. Part I establishes the capacity and communication constraints those strategies must respect.
+**Implication**: When a model and its training state exceed one device's memory and must remain in device memory, the system must divide that state across devices. Part II develops the parallelism strategies for doing so: tensor parallelism divides individual operations, and pipeline parallelism assigns groups of layers to different devices. Complementary data parallelism distributes training examples across model replicas. Per-device bandwidth falls roughly tenfold at each physical boundary, from device memory to the node interconnect to the cluster fabric. Tensor parallelism exchanges intermediate results within each layer, so it is usually kept inside the fastest domain. Part I establishes the capacity and communication constraints those strategies must respect.
 
 :::
 
@@ -43,7 +43,7 @@ Dividing a model across more accelerators creates pressure to pack them densely,
 
 :::
 
-Every watt the rack draws becomes heat that the facility must remove. Sustaining that electrical load therefore turns a power-delivery specification into a continuous heat-rejection requirement.
+Every watt the rack's IT equipment draws becomes heat that the facility must remove. Sustaining that electrical load therefore turns a power-delivery specification into a continuous heat-rejection requirement.
 
 ::: {#pri-thermodynamic-limit .callout-principle title="The thermodynamic limit"}
 
@@ -51,18 +51,18 @@ Every watt the rack draws becomes heat that the facility must remove. Sustaining
 $$ \InformationTechnologyHeatLoad\leq \FacilityHeatRemovalCapacity(\text{facility},\text{cooling configuration}) $$
 where $\InformationTechnologyHeatLoad$ is the rate at which IT equipment produces heat and $\FacilityHeatRemovalCapacity$ is the maximum heat-removal rate of the installed facility and cooling configuration.
 
-**Implication**: A rack can operate continuously only while its sustained heat output remains within the installed cooling system's capacity. The cooling class is chosen to match that heat load. Engineered air cooling remains viable for configurations designed for its airflow, while denser configurations need cold-plate or immersion liquid loops, which carry the same heat with far less flow at a cost in serviceability and leak and loss-of-flow risk.
+**Implication**: A rack can operate continuously only while its sustained heat output remains within the installed cooling system's capacity. The cooling class is chosen to match that heat load. Engineered air cooling remains viable for configurations designed for its airflow. Denser configurations need cold-plate or immersion liquid loops, which carry the same heat with far less flow but are harder to service and add leak and loss-of-flow risk.
 
 :::
 
-Because power delivery and heat removal cap how many accelerators can share one rack, scaling a model further forces communication across racks and, beyond the fast interconnect domain, places the cluster network on the execution path. The time to move a single message across that fabric has a structure of its own, which determines whether a transfer is limited by fixed startup cost or by bandwidth.
+Because power delivery and heat removal cap how many accelerators can share one rack, a model that must span racks can put the cluster network on the execution path. The time to move a single message across that fabric has a structure of its own, which determines whether a transfer is limited by fixed startup cost or by bandwidth.
 
 ::: {#pri-alpha-beta-model .callout-principle title="The bandwidth-latency trade-off (α-β model)"}
 
 **Decomposition**: In the latency-bandwidth model, communication time combines fixed startup latency ($\MessageStartupLatency$) with the transfer time for a message of size $\PointToPointMessageSize$ at effective bandwidth $\LinkBandwidth$.
 $$ \PointToPointTransferTime(\PointToPointMessageSize) = \MessageStartupLatency+ \frac{\PointToPointMessageSize}{\LinkBandwidth} $$
 
-**Implication**: Small messages (for example, routing metadata or control signals) are latency-bound; large messages (for example, gradients) are bandwidth-bound. Optimization strategies must match the regime: fuse small messages to amortize $\MessageStartupLatency$, compress large messages to reduce $\PointToPointMessageSize$.
+**Implication**: Small messages (for example, routing metadata or control signals) are latency-bound; large messages (for example, gradients) are bandwidth-bound. Optimization strategies must match the regime: fuse small messages to amortize $\MessageStartupLatency$, and compress large messages to reduce $\PointToPointMessageSize$.
 
 :::
 
@@ -72,11 +72,11 @@ The $\MessageStartupLatency$-$\LinkBandwidth$ model prices one message on one pa
 
 **Bound**: Communication that crosses a network cut is limited by the aggregate bandwidth of that cut. The minimum bisection bandwidth is the smallest such capacity over all divisions of the cluster into two equal halves, and it bounds the transfer rate for traffic that must cross the worst-case division.
 
-**Implication**: Synchronized training requires bisection bandwidth commensurate with the traffic crossing the fabric. A collective operation coordinates communication among a group of workers; AllReduce, for example, combines their contributions and returns the result to every worker. Part I explains how network topology limits this traffic; Part II develops the collective algorithms that generate it.
+**Implication**: Synchronized training requires bisection bandwidth that matches the traffic crossing the fabric. A collective operation coordinates communication among a group of workers. AllReduce, for example, combines their contributions and returns the result to every worker. Part I explains how network topology limits this traffic, and Part II develops the collective algorithms that generate it.
 
 :::
 
-A fabric that carries every exchange on time still helps only if the training pipeline can keep the accelerators fed. Every training step consumes fresh batches from storage, so an underprovisioned input path eventually stalls the cluster, however fast its arithmetic and gradient exchange may be.
+A fabric that carries every exchange on time still helps only if the training pipeline can keep the accelerators fed. Each training step needs a ready batch, so an underprovisioned input path eventually stalls the cluster, however fast its arithmetic and gradient exchange may be.
 
 ::: {#pri-io-wall .callout-principle title="The I/O wall"}
 
@@ -84,7 +84,7 @@ A fabric that carries every exchange on time still helps only if the training pi
 $$ \text{Active-time fraction} \le \min\!\left(1,\;\frac{\StorageBandwidth}{\InputConsumerAcceleratorCount \times \AcceleratorDataConsumptionRate}\right) $$
 where $\StorageBandwidth$ is aggregate storage bandwidth, $\InputConsumerAcceleratorCount$ is the count of distinct input-batch consumers (not total accelerators: devices sharing one batch under model parallelism count once), and $\AcceleratorDataConsumptionRate$ is each consumer's data-consumption rate.
 
-**Implication**: A storage system that was adequate for 8 data-parallel accelerators can become the bottleneck at 64 if its provisioned throughput cannot meet the higher aggregate demand. The I/O wall scales with the number of distinct input consumers: at a fixed per-consumer consumption rate, every independent data-parallel consumer added raises the throughput floor that storage must sustain. Without matching throughput, the data pipeline can become the limiting factor.
+**Implication**: A storage system that was adequate for 8 data-parallel accelerators can become the bottleneck at 64 if its provisioned throughput cannot meet the higher aggregate demand. The I/O wall scales with the number of distinct input consumers: at a fixed per-consumer consumption rate, every independent data-parallel consumer added raises the throughput floor that storage must sustain.
 
 :::
 
@@ -94,10 +94,10 @@ Meeting that demand economically calls for a hierarchy rather than a single undi
 
 **Heuristic**: Storage hierarchies are designed so that tiers farther from the accelerator typically trade higher access latency and lower per-stream bandwidth for greater capacity and lower cost per byte; aggregate throughput still depends on provisioning and parallelism.
 
-**Implication**: The systems engineer's task is to ensure that the right data is on the right tier at the right time. Data format choices, caching strategies, prefetch buffer sizing, and tiering policies all exist to manage movement upward through the hierarchy so that accelerators do not starve.
+**Implication**: The systems engineer must ensure that the right data is on the right tier at the right time. Data format choices, caching strategies, prefetch buffer sizing, and tiering policies all exist to manage movement upward through the hierarchy so that accelerators do not starve.
 
 :::
 
-These eight constraints make the fleet a first-class engineering object. Part I builds the physical machine from the ground up, starting with silicon, memory, power, and cooling in @sec-compute-infrastructure, moving through the cluster interconnect in @sec-network-fabrics, and closing in @sec-data-storage with the storage hierarchy that feeds the training pipeline, preserves its checkpoints, versions the artifacts a run depends on, and serves retrieval at inference time. Each chapter governs concrete terms of the Fleet Law (@eq-fleet-law). Compute infrastructure sets the per-device rate behind $\IronLawComputeTime/\DeviceCount$, fixes the intra-node and pod link rates feeding $\CommunicationTime(\DeviceCount)$, and establishes the hardware failure exposure that later surfaces in $\SynchronizationTime(\DeviceCount)$. Network fabrics determine inter-node $\CommunicationTime(\DeviceCount)$ and how link tail latency stretches synchronous waiting in $\SynchronizationTime(\DeviceCount)$. Storage has no separate term in @eq-fleet-law because the equation assumes resident inputs. Prefetching protects step time by keeping incoming batches ready, whereas exposed input stalls add overhead outside the equation. For checkpointing, tiered staging shrinks the save pause that enters $\SynchronizationTime(\DeviceCount)$ to the local write and moves the asynchronous durable copy off the step's critical path unless it contends with collectives or shared-storage reads.
+These eight constraints make the fleet a first-class engineering object. Part I builds the physical machine from the ground up. It starts with silicon, memory, power, and cooling in @sec-compute-infrastructure and moves through the cluster interconnect in @sec-network-fabrics. It closes in @sec-data-storage with the storage hierarchy that feeds the training pipeline, preserves its checkpoints, versions the artifacts a run depends on, and serves retrieval at inference time. Each chapter governs concrete terms of the Fleet Law (@eq-fleet-law). Compute infrastructure sets the per-device rate behind $\IronLawComputeTime/\DeviceCount$, fixes the intra-node and pod link rates feeding $\CommunicationTime(\DeviceCount)$, and establishes the hardware failure exposure that later surfaces in $\SynchronizationTime(\DeviceCount)$. Network fabrics determine inter-node $\CommunicationTime(\DeviceCount)$ and how link tail latency stretches synchronous waiting in $\SynchronizationTime(\DeviceCount)$. Storage has no separate term in @eq-fleet-law because the equation assumes resident inputs. Prefetching protects step time by keeping incoming batches ready, whereas exposed input stalls add overhead outside the equation. For checkpointing, tiered staging can shorten the save pause that enters $\SynchronizationTime(\DeviceCount)$ by letting training resume after the local write. The durable copy then runs in the background and can delay a step if it contends with collectives or shared-storage reads.
 
 Together, these chapters fix the data-center physical rates within which the communication, partitioning, recovery, and orchestration mechanisms of Part II must work for the cluster-scale lighthouse archetypes (@sec-vol2-introduction-archetypes). Edge-scale devices sit outside this shared cluster substrate, and Part III develops their constraints.
