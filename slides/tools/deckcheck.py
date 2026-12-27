@@ -153,6 +153,7 @@ for _v in ("vol1", "vol2", "vol3", "vol4"):
 
 NOTE_MIN, NOTE_MAX = 68.0, 73.0
 NOTE_WORD_LIMIT = 220
+FORMULA_LINE_WORDS = 14  # a line of prose on the notes page holds about this many
 ACTIVITY_MIN_COUNT = 3
 ACTIVITY_LABELS = ("Predict", "Estimate", "Vote", "Diagnose", "Discuss", "Recall", "Your turn")
 ACTIVITY_GAP_WARN, ACTIVITY_GAP_ERR = 15.0, 16.0
@@ -1162,7 +1163,12 @@ def rule_notes(deck, vol, out):
             if stacked:
                 out("notes", "error", f.num, deck.line_of(off),
                     f"note uses {stacked.group(0)}, which PowerPoint notes cannot show; write a/b or say it in words")
-            n = len(detex(re.sub(r"\\[A-Za-z]+", " ", text)).split())
+            # 2026-12-28: a displayed formula line takes the room of one line of prose,
+            # however many LaTeX words it is made of.
+            formulas = re.findall(r"\\begin\{gathered\}.*?\\end\{gathered\}", text, re.S)
+            prose = re.sub(r"\\begin\{gathered\}.*?\\end\{gathered\}", " ", text, flags=re.S)
+            n = len(detex(re.sub(r"\\[A-Za-z]+", " ", prose)).split())
+            n += FORMULA_LINE_WORDS * sum(x.count(r"\\") + 1 for x in formulas)
             if n > NOTE_WORD_LIMIT:
                 out("notes", "error", f.num, deck.line_of(off),
                     f"note has {n} words (limit {NOTE_WORD_LIMIT}; the notes PDF truncates it)")

@@ -296,7 +296,7 @@
   \mlsysnotemeta{2 min}{Core}%
   Sharing helps because part of the work costs the same however many requests take part. To produce a token, the GPU reads the model's weights from memory, and one read can serve every request in the batch. That fixed cost is $t_0$. Each request then adds a little work of its own, $t_{\text{req}}$. In a small batch the fixed cost dominates, so each added request is nearly free and throughput climbs. In a large batch the requests' own work dominates, and adding more gains little.
 
-  \notecue{Work it out}{The knee is the batch size at which the two costs are equal.
+  \notecue{Work it out}{The knee is the batch size at which the two costs are equal. The vision model takes 2 ms plus 1 ms per image.
   \[\begin{gathered}% calc: batching-knee
     B_{\text{knee}} = t_0 / t_{\text{req}}\\
     \text{vision: } 2\ \text{ms} / 1\ \text{ms} = 2 \qquad \text{language: } 40\ \text{ms} / 0.5\ \text{ms} = 80
@@ -351,11 +351,11 @@
   \mlsyscredit{Serving at Scale, Theorem 10.1. Chat line derived: Azure trace 2023 mean answer, 50 ms TPOT target of \booksec{sec-inference-scale-replica-decode-budget} (illustrative).}
   \note{%
   \mlsysnotemeta{2.5 min}{Core}%
-  We have seen how requests share a step. We also need to know how many requests are open at the same moment, because each of them occupies the fleet. Little's law gives this number from two averages, the arrival rate and the time each request stays.
+  We have seen how requests share a step. We also need to know how many requests are open at the same moment, because each of them occupies the fleet. Little's law gives this number from two averages, the arrival rate and the time each request stays. A shop works the same way. With the same number of customers arriving, it is more crowded when each one stays longer.
 
   Two services each receive 1,000 requests per second. A vision request stays a tenth of a second, and a chat answer averages 211 tokens at 50 ms each (decode only). Estimate the requests in flight and the vision replicas needed.
 
-  \notecue{Work it out}{Multiply the arrival rate by the mean time in the system.
+  \notecue{Work it out}{Multiply the arrival rate by the mean time.
   \[\begin{gathered}% calc: littles-law
     \text{requests in flight} = \text{arrival rate} \times \text{mean time}\\
     \text{vision: } 1{,}000 \times 0.1 = 100 \qquad \text{chat: } 1{,}000 \times (211 \times 0.05) = 10{,}550
@@ -538,7 +538,7 @@
   \mlsyscredit{\bookref{sec-inference-scale-fragmentation-problem-28be} to \booksec{sec-inference-scale-prefix-caching-8e8b} and Napkin Math 10.5 (each user adds 500 tokens of their own); Kwon et al., SOSP 2023. Explore: Paged Attention (mlsysbook.ai).}
   \note{%
   \mlsysnotemeta{2 min}{Core}%
-  Our count assumed that each request takes only the memory it uses. Earlier servers did not work that way. They could not know how long an answer would be, so they set aside room for the longest one allowed. In the top row, A and B reserve eight slots each and fill half of them. The vLLM authors measured even more waste in the systems they studied (Kwon et al. 2023).
+  Our count assumed that each request takes only the memory it uses. Earlier servers did not work that way. They could not know how long an answer would be, so they set aside room for the longest one allowed. In the top row, A and B each reserve eight slots and fill three and five of them, so half the memory holds nothing. The vLLM authors measured even more waste in the systems they studied (Kwon et al. 2023).
 
   Paging borrows its solution from operating systems. Memory is cut into small blocks, a request receives a new block only when it needs one, and a table records where its blocks are. Only the final page of each sequence can be partly filled. Blocks can also be shared. If a thousand users begin with the same system prompt, the server stores that prompt once.
 
@@ -673,7 +673,7 @@
   \mlsysnotemeta{2 min}{Core}%
   Whether or not the phases are split, a replica spans several GPUs, and we should ask how many. The Fleet Law from Lecture 1 applies directly. Splitting a layer across $N$ GPUs divides its compute by $N$, but the GPUs must then combine their partial results with an AllReduce, and each layer needs two of them.
 
-  For a long prompt, the serial reference assumes 30 ms of compute per layer, and each AllReduce takes 0.3 ms.
+  For a long prompt, the serial reference assumes 30 ms of compute per layer. This reference is independent of how many GPUs hold the weights. Each AllReduce takes 0.3 ms.
 
   \notecue{Work it out}{Divide the compute by the number of GPUs, then add the communication.
   \[\begin{gathered}% calc: tensor-parallel-layer
@@ -681,7 +681,7 @@
     (30 / 8 + 2 \times 0.3)\ \text{ms} = 4.35\ \text{ms} \qquad \text{speedup: } 30 / 4.35 \approx 6.9
   \end{gathered}\]}
 
-  The speedup is 6.9 rather than 8, and the difference is communication. Decode loses more, because it has much less compute to divide and still pays for both AllReduces. The weights therefore set the smallest number of GPUs that will do, and the latency target decides whether to use more.
+  The result is 6.9 times faster rather than 8, and the difference is communication. Decode loses more, because it has much less compute to divide and still pays for both AllReduces. The weights therefore set the smallest number of GPUs that will do, and the latency target decides whether to use more.
 
   \notecue{Watch for}{An 80-layer model performs 160 AllReduces for every decode step. Any added network delay is paid 160 times, so the group should stay inside one NVLink domain.}
 }
@@ -736,11 +736,11 @@
   \mlsyscredit{\bookref{sec-inference-scale-replica-decode-budget} and equation 7 (constructed budget; each draft accepted with probability 0.78). Explore: Speculative Decoding (mlsysbook.ai).}
   \note{%
   \mlsysnotemeta{2 min}{Core}%
-  At 49.6 ms the replica meets its target with almost nothing to spare. Speculative decoding gets several tokens from one pass of the large model. A small draft model guesses the next five tokens. The 70B model then checks all five in a single pass. The check takes about as long as producing one token, because the weights are read only once.
+  At 49.6 ms the replica meets its target with almost nothing to spare. Speculative decoding goes further by getting several tokens out of one pass of the large model. A small draft model guesses the next five tokens, one after another, in 4 ms. The 70B model then checks all five in a single pass. The check takes about as long as producing one token, because the weights are read only once and decode has arithmetic to spare.
 
-  The large model keeps the guesses up to the first one it rejects, replaces that one with its own choice, and discards the rest. If it accepts all five, it adds one more token. The output still follows the large model's probabilities, so quality does not change.
+  The large model keeps the guesses up to the first one it rejects, replaces that one with its own choice, and discards the rest. If all pass, it adds one more. The acceptance rule is built so that the output follows the large model's own probabilities, which means quality does not change.
 
-  \notecue{Work it out}{Let $\alpha$ be the chance that each guess is accepted, independently, and $K$ the number of guesses.
+  \notecue{Work it out}{Each guess is accepted independently with probability $\alpha$; $K = 5$.
   \[\begin{gathered}% calc: speculative-round
     \text{tokens per round} = (1 - \alpha^{K+1}) / (1 - \alpha) = (1 - 0.78^{6}) / 0.22 \approx 3.52\\
     \text{mean TPOT} = (\text{draft} + \text{check}) / \text{tokens per round} = (4 + 49.6)\ \text{ms} / 3.52 \approx 15.2\ \text{ms}
