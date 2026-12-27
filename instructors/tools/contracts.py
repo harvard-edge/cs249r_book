@@ -2,8 +2,9 @@
 """Write the question pages of the Instructor Hub from the contracts in the book.
 
 One page per volume, instructors/volN-questions.qmd: the question the volume
-answers, then each chapter's question, then each section's, every one with its
-answer. The text above the markers
+answers, a road map of its chapters, then each chapter's question, then each
+section's, every one with its answer. The dots beside a section are the parts of
+the chapter's answer that it supports, from the Supplies field of its contract. The text above the markers
     <!-- questions:start -->  and  <!-- questions:end -->
 is edited by hand. Everything between them is generated.
 
@@ -28,6 +29,7 @@ import json
 import re
 import subprocess
 import sys
+from itertools import groupby
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -63,47 +65,83 @@ def read_contracts() -> dict:
     return json.loads(done.stdout)["volumes"]
 
 
+def supported_parts(supplies: list, count: int) -> str:
+    """The dots of a section: one for each part of the chapter's answer, numbered if it supports it."""
+    names = [str(part) for part in supplies]
+    listed = names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
+    dots = "".join(f"<b>{part}</b>" if part in supplies else "<i></i>" for part in range(1, count + 1))
+    return (f'<span class="qs-parts"><span class="visually-hidden">Supports part{"s" * (len(names) > 1)} {listed} '
+            f'of the answer.</span><span aria-hidden="true">{dots}</span></span>')
+
+
 def chapter_lines(num: int, url: str, level: int, contract: dict) -> list:
     """One chapter: a Markdown heading, so that it is in the page's contents, then its list."""
     title = contract["title"].replace("&", "\\&")
+    answer = contract["fields"]["Answer"]
     lines = [f'{"#" * level} {num}. {title} {{#ch-{num:02d} .qs-chapter}}', "", "```{=html}",
              '<details class="qs-answer">',
              f'  <summary>{plain(contract["fields"]["Question"])}</summary>',
-             f'  {numbered(contract["fields"]["Answer"])}',
+             f'  {numbered(answer)}',
              f'  <p><a href="{html.escape(url)}">Read the chapter</a></p>',
-             "</details>", '<div class="qs-sections">']
+             "</details>", '<p class="qs-key" aria-hidden="true">Supports answer part</p>',
+             '<div class="qs-sections">']
     for section in contract["sections"]:
         number, fields = section["number"], section["fields"]
         link = f'{url}#{section["id"]}' if section["id"] else url
         lines += ["  <details>",
                   f'    <summary><span class="qs-num">{num}.{number}</span>'
                   f'<span class="qs-title">{plain(section["title"])}</span> '
-                  f'<span class="qs-q">{plain(fields["Question"])}</span></summary>',
+                  f'<span class="qs-q">{plain(fields["Question"])}</span> '
+                  f'{supported_parts(fields["Supplies"], len(answer))}</summary>',
                   f'    <p>{plain(fields["Answer"])} '
                   f'<a href="{html.escape(link)}">Read section {num}.{number}</a></p>',
                   "  </details>"]
     return [*lines, "</div>", "```", ""]
 
 
-def volume_block(vol: str, volume: dict) -> str:
+def road_map(groups: list) -> list:
+    """The volume on one screen: a band for each part, with its chapters and their questions."""
+    lines = ['  <ol class="qs-map" aria-label="Road map of the volume">']
+    for part, chapters in groups:
+        lines.append(f"    <li><p>{plain(part)}</p><ol>" if part else '    <li class="qs-alone"><ol>')
+        lines += [f'      <li><a href="#ch-{num:02d}"><b>{num}. {plain(contract["title"])}</b> '
+                  f'<span>{plain(contract["fields"]["Question"])}</span></a></li>'
+                  for num, _, contract in chapters]
+        lines.append("    </ol></li>")
+    return [*lines, "  </ol>"]
+
+
+def chapters_by_part(vol: str, volume: dict) -> list:
+    """The volume in reading order, as (part, [(number, link, contract), ...]).
+
+    The Introduction and the Conclusion stand outside the parts, so their part is "".
+    """
     contracts = {contract["chapter"]: contract for contract in volume["chapters"]}
+    parts, urls = lectures.book_parts(vol), lectures.book_chapters(vol)
+    rows = []
+    for num, chapter in enumerate(lectures.canonical_chapters(vol), start=1):
+        if chapter not in urls:
+            sys.exit(f"contracts.py: books/config/_quarto-html-{vol}.yml does not list {chapter}")
+        contract, part = contracts[chapter], parts.get(chapter, "")
+        rows.append(("" if part == contract["title"] else part, (num, urls[chapter], contract)))
+    return [(part, [row for _, row in found]) for part, found in groupby(rows, key=lambda row: row[0])]
+
+
+def volume_block(vol: str, volume: dict) -> str:
+    groups = chapters_by_part(vol, volume)
     lines = ["<!-- questions:start -->", "```{=html}", f'<div class="qs-volume qs-{vol}">',
              f'  <p class="qs-volume-q">{plain(volume["fields"]["Question"])}</p>',
+             *road_map(groups),
+             '  <p class="qs-volume-a">The answer the chapters build</p>',
              f'  {numbered(volume["fields"]["Answer"])}', "</div>",
              '<p class="qs-controls"><button type="button" class="btn btn-sm btn-outline-secondary" '
              'id="qs-toggle">Show all answers</button></p>',
              "```", ""]
-    parts, urls, current = lectures.book_parts(vol), lectures.book_chapters(vol), None
-    for num, chapter in enumerate(lectures.canonical_chapters(vol), start=1):
-        if chapter not in urls:
-            sys.exit(f"contracts.py: books/config/_quarto-html-{vol}.yml does not list {chapter}")
-        contract = contracts[chapter]
-        part = parts.get(chapter, "")
-        alone = part == contract["title"]  # Introduction and Conclusion stand outside the parts
-        if part != current and not alone:
+    for part, chapters in groups:
+        if part:
             lines += [f"## {part}", ""]
-        current = part
-        lines += chapter_lines(num, urls[chapter], 2 if alone else 3, contract)
+        for num, url, contract in chapters:
+            lines += chapter_lines(num, url, 3 if part else 2, contract)
     return "\n".join([*lines, "<!-- questions:end -->"])
 
 
