@@ -78,7 +78,13 @@
   \mlsysnotemeta{2.5 min}{Core}%
   We start with the bill, because it shows why serving deserves a lecture of its own. A team pays to train a model once, but it pays to serve the model every time someone sends a request. Suppose the training run for a 70-billion-parameter (70B) model cost \$2 million. The service then attracts one million users a day, each sending 50 requests, and we assume that each request costs a tenth of a cent. Choose the answer closest to the first year's serving bill.
 
-  \notecue{Check}{The answer is C. One million users sending 50 requests each make 50 million requests a day, or about 18 billion a year. At a tenth of a cent each, the bill is \$18.25 million, roughly nine times the training run. A tenth of a cent looks negligible, which makes A or B seem safe, but it is paid on every request. Small savings count for the same reason, and cutting the cost by 10\% returns about \$1.8 million a year.}
+  \notecue{Work it out}{The yearly bill is the number of requests in a year times the cost of each one.
+  \[\begin{gathered}
+    \text{yearly bill} = \text{users} \times \text{requests per user per day} \times 365 \times \text{cost per request}\\
+    1{,}000{,}000 \times 50 \times 365 \times \$0.001 = \$18.25\ \text{million}
+  \end{gathered}\]}
+
+  \notecue{Check}{The answer is C, roughly nine times the training run. A tenth of a cent looks negligible, which makes A or B seem safe, but it is paid on every request. Small savings count for the same reason, and cutting the cost by 10\% returns about \$1.8 million a year.}
 
   \notecue{Watch for}{The price per request is an assumption. At the end of the lecture we compare it with a price derived from measurements.}
 }
@@ -290,7 +296,13 @@
   \mlsysnotemeta{2 min}{Core}%
   Sharing helps because part of the work costs the same however many requests take part. To produce a token, the GPU reads the model's weights from memory, and one read can serve every request in the batch. That fixed cost is $t_0$. Each request then adds a little work of its own, $t_{\text{req}}$. In a small batch the fixed cost dominates, so each added request is nearly free and throughput climbs. In a large batch the requests' own work dominates, and adding more gains little.
 
-  The knee lies where the two costs are equal, so its batch size is their ratio. The vision model reaches it at 2 images. The language model reaches it near 80, because streaming the weights takes about 40 ms on one H100 while each added sequence costs only half a millisecond. If eight GPUs shorten both costs by the same factor, the knee stays where it is.
+  \notecue{Work it out}{The knee is the batch size at which the two costs are equal.
+  \[\begin{gathered}
+    B_{\text{knee}} = t_0 / t_{\text{req}}\\
+    \text{vision: } 2\ \text{ms} / 1\ \text{ms} = 2 \qquad \text{language: } 40\ \text{ms} / 0.5\ \text{ms} = 80
+  \end{gathered}\]}
+
+  The language model has the larger ratio because streaming its weights would take about 40 ms at the bandwidth of one H100, while each added sequence costs only half a millisecond. If eight GPUs shorten both costs by the same factor, the knee stays where it is.
 
   \notecue{Watch for}{The knee is a starting point for choosing a batch. The batch must still finish in the time left after queueing.}
 }
@@ -339,11 +351,17 @@
   \mlsyscredit{Serving at Scale, Theorem 10.1. Chat line derived: Azure trace 2023 mean answer, 50 ms TPOT target of \booksec{sec-inference-scale-replica-decode-budget} (illustrative).}
   \note{%
   \mlsysnotemeta{2.5 min}{Core}%
-  We have seen how requests share a step. We also need to know how many requests are open at the same moment, because each of them occupies the fleet. Little's law gives this number from two averages, the arrival rate and the time each request stays. A shop works the same way. With the same number of customers arriving, it is more crowded when each one stays longer.
+  We have seen how requests share a step. We also need to know how many requests are open at the same moment, because each of them occupies the fleet. Little's law gives this number from two averages, the arrival rate and the time each request stays.
 
-  Two services each receive 1,000 requests per second. A vision request stays a tenth of a second, and a chat answer averages 211 tokens at 50 ms each. Estimate how many requests each has in flight, and how many vision replicas are needed.
+  Two services each receive 1,000 requests per second. A vision request stays a tenth of a second, and a chat answer averages 211 tokens at 50 ms each (decode only). Estimate the requests in flight and the vision replicas needed.
 
-  \notecue{Check}{Vision has 100 requests in flight and chat has 10,550. Equal arrival rates suggest equal crowds, but a chat stays over 100 times longer because its answer comes one token at a time. For the vision replicas, a batch of 8 in 80 ms gives 100 requests per second. Kept at most 80\% busy, each replica handles 80, so the service needs 13.}
+  \notecue{Work it out}{Multiply the arrival rate by the mean time in the system.
+  \[\begin{gathered}
+    \text{requests in flight} = \text{arrival rate} \times \text{mean time}\\
+    \text{vision: } 1{,}000 \times 0.1 = 100 \qquad \text{chat: } 1{,}000 \times (211 \times 0.05) = 10{,}550
+  \end{gathered}\]}
+
+  \notecue{Check}{Equal arrival rates suggest equal crowds, but a chat stays over 100 times longer because its answer comes one token at a time. A vision replica finishes 8 requests in 80 ms, or 100 per second. At 80\% busy it handles 80, so the service needs 13.}
 
   \notecue{Watch for}{Little's law describes averages. It says nothing about the slowest requests, such as the 99th percentile (p99).}
 }
@@ -501,7 +519,14 @@
   \mlsysnotemeta{3 min}{Core}%
   With the cost of a token known, we can count requests. The node has 640 GB of memory. The weights take 141.2 GB, the system keeps 20 GB, and the rest is for KV caches. Estimate how many requests fit if each holds 128K tokens, which is 131,072. Then try a chat with the median Azure prompt of 1,020 tokens and the median answer of 129 tokens, for 1,149 tokens in all.
 
-  \notecue{Check}{The space left is 478.8 GB. A 128K-token request needs 42.9 GB, so 11 fit. The 1,149-token chat needs 376.5 MB, so 1,271 fit. The same machine holds over a hundred times more of one than of the other, so its capacity means little until we say which requests it serves. The estimate uses eight times the 80 GB on the label, in decimal units. Now return to the 10,550 chats in flight. At average lengths, each holds about 413 MB halfway through its answer. Together they need about 4.4 TB, at least ten of these replicas.}
+  \notecue{Work it out}{Divide the free memory by the memory that one request needs.
+  \[\begin{gathered}
+    \text{requests} = (\text{memory} - \text{weights} - \text{system}) / (\text{tokens} \times \text{bytes per token})\\
+    (640 - 141.2 - 20)\ \text{GB} / (131{,}072 \times 327{,}680\ \text{B}) = 478.8 / 42.95 \approx 11.1
+  \end{gathered}\]
+  Only whole requests count, so 11 fit.}
+
+  \notecue{Check}{The 1,149-token chat needs only 376.5 MB, so 1,271 fit. The same machine holds over a hundred times more of one than of the other, so its capacity means little until we say which requests it serves. Now return to the 10,550 chats in flight. With the mean prompt of 1,155 tokens, each holds about 413 MB halfway through a mean answer of 211. Together they need about 4.4 TB, at least ten of these replicas.}
 }
 \end{frame}
 
@@ -509,15 +534,21 @@
   \centering
   \mlsyssteps[width=0.95\textwidth,height=4.2cm,keepaspectratio]{paging_step}{3}\\[0.08cm]
   \uncover<2->{\small Measured: earlier systems left 60 to 80\% of reserved KV memory unused (vLLM authors).\\[0.04cm]}%
-  \uncover<3->{\small Shared 2,000-token system prompt, 1,000 users: 6.6 TB $\rightarrow$ 1.3 TB.}
-  \mlsyscredit{\bookref{sec-inference-scale-fragmentation-problem-28be} to \booksec{sec-inference-scale-prefix-caching-8e8b} and Napkin Math 10.5 (8 KV heads, scaled here to 64); Kwon et al., SOSP 2023. Explore: Paged Attention (mlsysbook.ai).}
+  \uncover<3->{\small Shared 2,000-token system prompt, 1,000 users: 819 GB $\rightarrow$ 164 GB.}
+  \mlsyscredit{\bookref{sec-inference-scale-fragmentation-problem-28be} to \booksec{sec-inference-scale-prefix-caching-8e8b} and Napkin Math 10.5 (each user adds 500 tokens of their own); Kwon et al., SOSP 2023. Explore: Paged Attention (mlsysbook.ai).}
   \note{%
   \mlsysnotemeta{2 min}{Core}%
-  Our count assumed that each request takes only the memory it uses. Earlier servers did not work that way. They could not know how long an answer would be, so they set aside room for the longest one allowed. In the top row, A and B each reserve eight slots and fill three and five of them, so half the memory holds nothing. The vLLM authors measured even more waste in the systems they studied (Kwon et al. 2023).
+  Our count assumed that each request takes only the memory it uses. Earlier servers did not work that way. They could not know how long an answer would be, so they set aside room for the longest one allowed. In the top row, A and B reserve eight slots each and fill half of them. The vLLM authors measured even more waste in the systems they studied (Kwon et al. 2023).
 
-  Paging borrows its solution from operating systems. Memory is cut into small blocks, a request receives a new block only when it needs one, and a table records where its blocks are. Only the final page of each sequence can be partly filled. A's three tokens fit in one page. Blocks can also be shared. If a thousand users begin with the same system prompt, the server stores that prompt once.
+  Paging borrows its solution from operating systems. Memory is cut into small blocks, a request receives a new block only when it needs one, and a table records where its blocks are. Only the final page of each sequence can be partly filled. Blocks can also be shared. If a thousand users begin with the same system prompt, the server stores that prompt once.
 
-  \notecue{Watch for}{Paging lets more requests in, but it does not make a step faster. The 6.6 TB example uses 64 KV heads, so each token takes eight times the memory it does in our replica.}
+  \notecue{Work it out}{Count the tokens stored, then multiply by 327,680 bytes per token. Each user also has 500 tokens of their own.
+  \[\begin{gathered}
+    \text{separate: } 1{,}000 \times (2{,}000 + 500) \times 327{,}680\ \text{B} \approx 819\ \text{GB}\\
+    \text{shared: } (2{,}000 + 1{,}000 \times 500) \times 327{,}680\ \text{B} \approx 164\ \text{GB}
+  \end{gathered}\]}
+
+  \notecue{Watch for}{Paging lets more requests in, but it does not make a step faster.}
 }
 \end{frame}
 
@@ -636,13 +667,21 @@
   \vspace*{-0.25cm}\centering
   {\small $T_{\text{step}}(N) = \dfrac{T_{\text{compute}}}{N} + T_{\text{comm}}(N) + T_{\text{sync}}(N) - T_{\text{overlap}}$}\\[0.1cm]
   \mlsyssteps[width=0.95\textwidth,height=3.5cm,keepaspectratio]{tp_step}{2}\\[0.05cm]
-  \uncover<2->{\small 80 layers: 2,400 ms $\rightarrow$ 348 ms (6.9$\times$ on 8 GPUs).\\ Weights set the minimum shard count; the SLO chooses the serving parallelism.}
+  \uncover<2->{\small Long-prompt prefill, 80 layers: 2,400 ms $\rightarrow$ 348 ms (6.9$\times$ on 8 GPUs).\\ Weights set the minimum shard count; the SLO chooses the serving parallelism.}
   \mlsyscredit{Serving at Scale, equations 12 and 13, Example 10.6 (assumed 30 ms serial reference per layer, 0.3 ms per AllReduce).}
   \note{%
   \mlsysnotemeta{2 min}{Core}%
   Whether or not the phases are split, a replica spans several GPUs, and we should ask how many. The Fleet Law from Lecture 1 applies directly. Splitting a layer across $N$ GPUs divides its compute by $N$, but the GPUs must then combine their partial results with an AllReduce, and each layer needs two of them.
 
-  For a long prompt, the serial reference assumes 30 ms of compute per layer. This reference is independent of how many GPUs hold the weights. Eight GPUs cut the compute to 3.75 ms, and the two AllReduces add 0.6 ms. The result is 6.9 times faster rather than 8, and the difference is communication. Decode loses more, because it has much less compute to divide and still pays for both AllReduces. The weights therefore set the smallest number of GPUs that will do, and the latency target decides whether to use more.
+  For a long prompt, the serial reference assumes 30 ms of compute per layer, and each AllReduce takes 0.3 ms.
+
+  \notecue{Work it out}{Divide the compute by the number of GPUs, then add the communication.
+  \[\begin{gathered}
+    \text{time per layer} = T_{\text{compute}} / N + 2 \times T_{\text{AllReduce}}\\
+    30 / 8 + 2 \times 0.3 = 4.35\ \text{ms} \qquad \text{speedup: } 30 / 4.35 \approx 6.9
+  \end{gathered}\]}
+
+  The speedup is 6.9 rather than 8, and the difference is communication. Decode loses more, because it has much less compute to divide and still pays for both AllReduces. The weights therefore set the smallest number of GPUs that will do, and the latency target decides whether to use more.
 
   \notecue{Watch for}{An 80-layer model performs 160 AllReduces for every decode step. Any added network delay is paid 160 times, so the group should stay inside one NVLink domain.}
 }
@@ -697,9 +736,15 @@
   \mlsyscredit{\bookref{sec-inference-scale-replica-decode-budget} and equation 7 (constructed budget; each draft accepted with probability 0.78). Explore: Speculative Decoding (mlsysbook.ai).}
   \note{%
   \mlsysnotemeta{2 min}{Core}%
-  At 49.6 ms the replica meets its target with almost nothing to spare. Speculative decoding goes further by getting several tokens out of one pass of the large model. A small draft model guesses the next five tokens, one after another. The 70B model then checks all five in a single pass. The check takes about as long as producing one token, because the weights are read only once and decode has arithmetic to spare.
+  At 49.6 ms the replica meets its target with almost nothing to spare. Speculative decoding gets several tokens from one pass of the large model. A small draft model guesses the next five tokens. The 70B model then checks all five in a single pass. The check takes about as long as producing one token, because the weights are read only once.
 
-  The large model keeps the guesses up to the first one it rejects, replaces that one with its own choice, and discards the rest. The acceptance rule is built so that the output follows the large model's own probabilities, which means quality does not change. On average a round yields 3.52 tokens in 53.6 ms.
+  The large model keeps the guesses up to the first one it rejects, replaces that one with its own choice, and discards the rest. If it accepts all five, it adds one more token. The output still follows the large model's probabilities, so quality does not change.
+
+  \notecue{Work it out}{Let $\alpha$ be the chance that each guess is accepted, independently, and $K$ the number of guesses.
+  \[\begin{gathered}
+    \text{tokens per round} = (1 - \alpha^{K+1}) / (1 - \alpha) = (1 - 0.78^{6}) / 0.22 \approx 3.52\\
+    \text{mean TPOT} = (\text{draft} + \text{check}) / \text{tokens per round} = (4 + 49.6) / 3.52 \approx 15.2\ \text{ms}
+  \end{gathered}\]}
 
   \notecue{Watch for}{The tokens arrive in bursts, so this service meets a 50 ms target on the average gap and misses it on the gap between bursts. The gain also shrinks as batches grow, because they leave less idle arithmetic for checking.}
 }
@@ -761,7 +806,10 @@
   \mlsysnotemeta{2.5 min}{Core}%
   Good routing protects a request that goes to one replica, but some requests need many machines at once. This ranking request is sent to 100 shards and cannot be answered until the last one replies. Each shard keeps its own promise and is slow only 1\% of the time. Work out how often the whole request is slow, assuming the shards are independent.
 
-  \notecue{Check}{About 63\% of requests are slow. It may seem that the request should be slow as rarely as its shards, but it waits for the slowest shard, not an average one. It is fast only when all 100 are fast, and that happens with probability $0.99^{100}$. To keep the request itself at 1\%, each shard may be slow only about once in 10,000 times. A service can ask fewer shards, keep their queues short, send a duplicate when a reply is late, as in Lecture 4, or return a partial answer at a deadline.}
+  \notecue{Work it out}{The request is fast only when every shard is fast.
+  \[P(\text{slow request}) = 1 - P(\text{fast shard})^{\text{shards}} = 1 - 0.99^{100} \approx 63\%\]}
+
+  \notecue{Check}{It may seem that the request should be slow as rarely as its shards, but it waits for the slowest shard, not an average one. To keep the request itself at 1\%, each shard may be slow only about once in 10,000 times. A service can ask fewer shards, keep their queues short, send a duplicate when a reply is late, as in Lecture 4, or return a partial answer at a deadline.}
 
   \notecue{Watch for}{Real shards can share a switch or a popular key and slow down together. The combined tail should be measured, not only calculated.}
 }
@@ -913,6 +961,7 @@ class TenantQuota:
     \item Zhong et al., ``DistServe,'' OSDI 2024: separate prefill and decode pools.
     \item Mitzenmacher, ``The Power of Two Choices,'' IEEE TPDS 2001.
   \end{itemize}
+  \mlsyscredit{Numbers: MLSysIM 0.4.0 (December 2026), except where a slide cites another source.}
   \note{%
   \mlsysnotemeta{0.5 min}{Core}%
   To review the lecture, begin with the chapter and work Napkin Math 10.4 by hand, because it is the memory estimate that decided how many requests fit. The interactive figures let you watch a batch refill and pages being assigned. The papers give the original argument for each idea. Orca and vLLM cover continuous batching and paged memory. Sarathi-Serve and DistServe offer the two answers to the conflict between prefill and decode, and Mitzenmacher's paper analyzes the two random probes. The Azure traces and the InferenceX results are public, so a course project can build on the data shown today.
