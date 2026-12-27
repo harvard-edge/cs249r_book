@@ -62,7 +62,7 @@ instructors/
 ├── assets/course-planner.js # The planner itself: plan, schedule, downloads
 ├── assets/planner/          # Generated: one data file per released volume, and index.json
 ├── volN-map.qmd            # Volume maps, one per volume (list written by tools/volume_maps.py)
-├── volN-questions.qmd      # A road map of each volume, and the questions it, its chapters, and its sections answer (written by tools/contracts.py)
+├── volN-questions.qmd      # A map of each volume with the questions it, its chapters, and its sections answer (written by tools/contracts.py)
 ├── vol4/                    # Physical AI syllabus (index.qmd) and forwarding stub
 ├── tools/                   # Generators for the volume maps, the question pages, and the course planner data
 ├── styles.css               # Styles for the volume maps, the question pages, and the course planner
@@ -131,6 +131,10 @@ The `volN-questions.qmd` pages come from the contracts in the chapters
 `books/config/volume-questions.yml` changes, run
 `python3 instructors/tools/contracts.py` and commit the pages with the change.
 A commit hook and the validate workflow stop when a page is out of date.
+
+The lines that lead from one part to the next are the `Next` entries of
+`volume-questions.yml`. When a volume gains, loses, or renames a part, the generator
+stops and names the parts that need a line.
 
 ### What changes by itself, and what needs an edit
 
