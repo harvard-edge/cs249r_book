@@ -360,6 +360,11 @@ class EffectiveSampleSize:
     _log = Scenarios.PermissionTickTelemetryHour
     f_log = _log.rate  # one record per permission tick; category: datasheet
     t_log = _log.duration  # category: chosen
+    # Illustrative command rates for @tbl-05-sources-taxonomy, in hertz.
+    teleop_hz = (20, 50)
+    scripted_hz = (50, 500)
+    exploratory_hz = (50, 100)
+    deployment_hz = (10, 50)
     rho = _log.lag1_correlation  # lag-1 autocorrelation of a slowly varying statistic; category: illustrative
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
@@ -381,15 +386,19 @@ class EffectiveSampleSize:
     n_eff_str = fmt_int(round(n_eff, -2))
     t_tick_str = fmt_latency((1 / f_log).to(millisecond), unit=millisecond, precision=0)
     tick_rate_math = fmt_math(rf"{fmt_int(f_log.to(kilohertz).magnitude)}\text{{ kHz}}")
+    teleop_math = fmt_math(rf"{teleop_hz[0]}\text{{--}}{teleop_hz[1]}\text{{ Hz}}")
+    scripted_math = fmt_math(rf"{scripted_hz[0]}\text{{--}}{scripted_hz[1]}\text{{ Hz}}")
+    exploratory_math = fmt_math(rf"{exploratory_hz[0]}\text{{--}}{exploratory_hz[1]}\text{{ Hz}}")
+    deployment_math = fmt_math(rf"{deployment_hz[0]}\text{{--}}{deployment_hz[1]}\text{{ Hz}}")
 ```
 
 When an engineer records demonstrations of the warehouse cage-door latch, the choice of collection rig\index{Data collection!source selection} decides which contact forces, hesitations, and recovery maneuvers ever reach the archive. Guiding the robot arm by hand gives the demonstrator direct tactile feel of the binding latch, but the demonstrator's torso blocks the onboard cameras. Puppeteering the arm over a network clears the camera view, but display delay makes the operator inch forward in a stop-and-go hunt. A script that repeats the same spline produces clean, repeatable approaches, but the gripper can jam if the strike plate shifts by a millimeter. Because every attempt on the physical robot spends facility hours, joint life, and human effort, choosing a collection path trades collection cost against the behaviors the resulting archive can support. Seven collection paths appear in practice, six on physical hardware and a seventh in simulation:
 
 1. In **kinesthetic teaching**, a colocated human demonstrator physically grasps and guides the unpowered or gravity-compensated links of the mechanism. The logging pipeline records joint encoder positions at the native controller rate without network transport delays. However, human biomechanics limit the bandwidth of the motion, which is far slower than the controller's sampling loop, while labor costs scale $1:1$ with demonstrator time. The demonstrator's body also frequently occludes onboard camera views, introducing systematic visual distribution shifts relative to autonomous operation.
 2. In **teleoperation**, a remote operator manipulates an input device to puppet the follower robot across a network fabric.[^fn-goertz-force-teleop] Teleoperation interfaces differ in how operator inputs map to robot actuators and how much physical contact information reflects back to the human. Joint-space leader-follower arms such as ALOHA\index{ALOHA!joint-space teleoperation} [@zhao2023learning] and GELLO [@wu2023gello] mirror the follower's joint topology, often at reduced scale. They stream joint angles directly to the follower without inverse kinematics (computing the joint angles that place the tool at a commanded pose). In contrast, tracked spatial controllers and rate-controlled space mice command Cartesian tool poses or velocities that require inverse kinematics\index{Inverse kinematics!teleoperation interfaces} solvers at runtime. Force-reflecting bilateral arms actively transmit measured contact forces back to the operator's hands. @Sec-data-bilateral-passivity compares these interfaces and names the artifact each leaves in the recording.
-3. In **scripted collection**, a deterministic trajectory generator executes automated motion primitives, such as cubic splines or impedance-governed state machines. Ingestion rates are high and predictable ($50\text{--}500\text{ Hz}$). An engineer can write a recovery into the script, such as withdrawing and realigning the gripper when the latch binds. If the script only repeats the planned approach, a change in workpiece dimensions can jam the gripper, and the recording contains no recovery.
-4. In **exploratory collection**, a neural policy or reinforcement learning agent selects actions for the information they can provide. A policy that already predicts the result of a centered approach might try an oblique one to learn whether the gripper slips. Although data throughput matches the robot's peak policy cadence ($50\text{--}100\text{ Hz}$), unconstrained exploratory actions risk high-energy collisions, which can trip hardware safety tripwires or degrade mechanical gearboxes through repeated high-torque shock loads.
-5. In **autonomous deployment logging**, production policies propose actions during routine factory or warehouse operation. The permission path determines which commands reach the actuators, and the logger streams multimodal telemetry into local circular buffers. This channel yields zero-marginal-labor data at the system's full execution rate ($10\text{--}50\text{ Hz}$ for high-level policies, `{python} EffectiveSampleSize.tick_rate_math` for joint servos). However, runtime safety barriers heavily censor the recorded state distribution, so the log captures almost exclusively nominal operating regimes and excludes boundary failures.
+3. In **scripted collection**, a deterministic trajectory generator executes automated motion primitives, such as cubic splines or impedance-governed state machines. Ingestion rates are high and predictable (`{python} EffectiveSampleSize.scripted_math`). An engineer can write a recovery into the script, such as withdrawing and realigning the gripper when the latch binds. If the script only repeats the planned approach, a change in workpiece dimensions can jam the gripper, and the recording contains no recovery.
+4. In **exploratory collection**, a neural policy or reinforcement learning agent selects actions for the information they can provide. A policy that already predicts the result of a centered approach might try an oblique one to learn whether the gripper slips. Although data throughput matches the robot's peak policy cadence (`{python} EffectiveSampleSize.exploratory_math`), unconstrained exploratory actions risk high-energy collisions, which can trip hardware safety tripwires or degrade mechanical gearboxes through repeated high-torque shock loads.
+5. In **autonomous deployment logging**, production policies propose actions during routine factory or warehouse operation. The permission path determines which commands reach the actuators, and the logger streams multimodal telemetry into local circular buffers. This channel yields zero-marginal-labor data at the system's full execution rate (`{python} EffectiveSampleSize.deployment_math` for high-level policies, `{python} EffectiveSampleSize.tick_rate_math` for joint servos). However, runtime safety barriers heavily censor the recorded state distribution, so the log captures almost exclusively nominal operating regimes and excludes boundary failures.
 6. In **robot-free demonstration**, the operator carries a hand-held gripper fitted with a wrist camera and performs tasks directly in the physical environment, as in the Universal Manipulation Interface (UMI)\index{UMI!hand-held demonstration collection} [@chi2024umi]. Collection incurs zero robot operating hours or actuator wear, allowing a single demonstrator to gather data across locations where no robot is deployed. The engineering cost shifts to label synthesis. Because the hand-held rig records its own Cartesian trajectory and visual feed without robot joint states, actions must be expressed relative to the gripper's pose frame and executed downstream through the target robot's controller. The deployed robot's observation and actuation latencies must also be calibrated to match the recording timing (@sec-data-multimodal-time-sync).
 
 [^fn-goertz-force-teleop]: **Bilateral Telemanipulation**\index{Raymond Goertz!bilateral telemanipulation}: Raymond Goertz's 1949 master-slave manipulator at Argonne National Laboratory moved tongs behind radiation shielding in exact correspondence with a master handle, and its mechanical linkage returned the forces at the tongs to the operator's hand [@goertz1949master; @hokayem2006bilateral]. Bilateral telemanipulation therefore began with contact force inside the loop. A demonstration recorded through an interface that drops that force channel cannot contain the contact corrections the operator would have made by feel.
@@ -398,17 +407,17 @@ A seventh source removes physical hardware entirely. Simulation pipelines elimin
 
 The choice depends on which part of the correction the recording must capture. To show how to ease off when the latch binds, a demonstrator can guide the arm by hand if the force and speed limits permit direct contact (@tbl-05-sources-taxonomy). If the cameras must also see the gripper throughout the correction, a remote operator can feel the binding through a force-reflecting leader without blocking the view, although the delay in that feedback can change the timing of the correction. Even on the same task, the choice of method can therefore change which states the robot visits and which actions it takes.
 
-| Physical Data Source                     | Ingestion Bandwidth & Cadence                                                                                   | Contact Compliance & Force Awareness                     | Scaling Labor Economics                                     | Collection Boundary Conditions to Check                                          |
-|:-----------------------------------------|:----------------------------------------------------------------------------------------------------------------|:---------------------------------------------------------|:------------------------------------------------------------|:---------------------------------------------------------------------------------|
-| **Kinesthetic teaching**                 | Controller rate; motion bandwidth set by the human arm                                                          | High (direct physical feel of binding and compliance)    | Very high ($1:1$ dedicated human demonstrator)              | Human contact with links; qualified force and speed limits                       |
-| **Teleoperation (bilateral/isomorphic)** | Moderate ($20\text{--}50\text{ Hz}$, network + human latency)                                                   | Moderate to high (depends on haptic force feedback)      | High ($1:1$ human operator per active cell)                 | Bounded delay and visibility; isolation and qualified response                   |
-| **Scripted primitives**                  | High ($50\text{--}500\text{ Hz}$, deterministic trajectory generators)                                          | Low (rigid trajectories unless impedance-governed)       | Low (automated once authored; engineering upfront)          | Fixture mismatch and contact; guarded trajectory                                 |
-| **Exploratory policy**                   | High ($50\text{--}100\text{ Hz}$, active neural exploration)                                                    | Variable (learned or randomized contact behaviors)       | Very low (fully autonomous hardware execution)              | Bounded exploration; qualified containment                                       |
-| **Autonomous deployment logging**        | Full system rate ($10\text{--}50\text{ Hz}$ policy, `{python} EffectiveSampleSize.tick_rate_math` joint servos) | Operational (reflects live deployed closed-loop control) | Zero marginal labor (harvested passively during production) | Qualified operating domain and runtime enforcement                               |
-| **Robot-free hand-held device**          | Device camera and pose rate; no robot joint stream                                                              | High (operator feels real contact through the device)    | Moderate (one person per device; no robot time or wear)     | No robot actuation during capture; target execution separately qualified         |
-| **Synthetic generation**                 | Simulator step rate, limited by compute                                                                         | Modeled (contact set by engine and parameters)           | Low after seed demonstrations are recorded                  | No physical actuation during generation; model fidelity and target qualification |
+| Physical Data Source                     | Sampling or command cadence                                                                                       | Contact Compliance & Force Awareness                     | Scaling Labor Economics                                     | Collection Boundary Conditions to Check                                          |
+|:-----------------------------------------|:------------------------------------------------------------------------------------------------------------------|:---------------------------------------------------------|:------------------------------------------------------------|:---------------------------------------------------------------------------------|
+| **Kinesthetic teaching**                 | Controller sampling rate; the operator limits motion speed                                                        | High (direct physical feel of binding and compliance)    | Very high ($1:1$ dedicated human demonstrator)              | Human contact with links; qualified force and speed limits                       |
+| **Teleoperation (bilateral/isomorphic)** | `{python} EffectiveSampleSize.teleop_math` commands; network and human delay                                      | Moderate to high (depends on haptic force feedback)      | High ($1:1$ human operator per active cell)                 | Bounded delay and visibility; isolation and qualified response                   |
+| **Scripted primitives**                  | `{python} EffectiveSampleSize.scripted_math` commands from a trajectory generator                                 | Low (rigid trajectories unless impedance-governed)       | Low (automated once authored; engineering upfront)          | Fixture mismatch and contact; guarded trajectory                                 |
+| **Exploratory policy**                   | `{python} EffectiveSampleSize.exploratory_math` policy commands                                                   | Variable (learned or randomized contact behaviors)       | Very low (fully autonomous hardware execution)              | Bounded exploration; qualified containment                                       |
+| **Autonomous deployment logging**        | `{python} EffectiveSampleSize.deployment_math` policy, `{python} EffectiveSampleSize.tick_rate_math` joint servos | Operational (reflects live deployed closed-loop control) | Zero marginal labor (harvested passively during production) | Qualified operating domain and runtime enforcement                               |
+| **Robot-free hand-held device**          | Device camera and pose rate; no robot joint stream                                                                | High (operator feels real contact through the device)    | Moderate (one person per device; no robot time or wear)     | No robot actuation during capture; target execution separately qualified         |
+| **Synthetic generation**                 | Simulator step rate, limited by compute                                                                           | Modeled (contact set by engine and parameters)           | Low after seed demonstrations are recorded                  | No physical actuation during generation; model fidelity and target qualification |
 
-: **Systems trade-offs across physical demonstration and telemetry sources**: Seven collection sources compared across ingestion bandwidth and cadence, contact awareness, human labor economics, and the boundary conditions that collection must satisfy. {#tbl-05-sources-taxonomy tbl-colwidths="[20,20,20,20,20]"}
+: **Systems trade-offs across physical demonstration and telemetry sources**: Seven collection sources compared across cadence, contact awareness, human labor economics, and the boundary conditions that collection must satisfy. {#tbl-05-sources-taxonomy tbl-colwidths="[20,20,20,20,20]"}
 
 Some of the least labor-intensive sources in @tbl-05-sources-taxonomy produce large logs. The raw record count $\RawRecordCount$ can overstate the precision of a mean if the engineer treats each reading as independent. An edge logger sampling at `{python} EffectiveSampleSize.f_log_str` records `{python} EffectiveSampleSize.n_records_str` state-action pairs every hour. Yet during a slow approach, successive kinematic readings sampled `{python} EffectiveSampleSize.t_tick_str` apart may differ only by sub-millimeter displacements and sensor quantization noise, so a reading above the mean tends to be followed by another above the mean. This correlation between readings of the same quantity at different times is *autocorrelation*. When adjacent readings are almost identical, their correlation approaches one ($\SerialAutocorrelation \to 1.0$).
 
@@ -982,11 +991,11 @@ When an operator guides a leader arm to unlatch the warehouse cage door, every c
 ↪ Where a deployment moves operators' labor, and which uses of their recorded sessions it must bar, is developed in @sec-responsibility-worker-burden.
 :::
 
-::: {#fig-05-teleop-rig fig-env="figure" fig-pos="t" fig-cap="**Kinematically Isomorphic Teleoperation Loop**: The operator moves a leader arm whose joints mirror the follower's, and the host copies joint angles across, as in low-cost leader-follower rigs such as GELLO [@wu2023gello]. Because the leader shares the follower's joint structure, the interface needs no inverse-kinematics solver, preserving the operator's direct joint-level coordination. The arm can still enter kinematic singularities, where its joints lose a direction of end-effector motion. The loop still closes through the operator: human reaction, command transfer, mechanical response, and display delay all enter the recording as phase lag, so the demonstration carries the operator's delay as if it were policy." fig-alt="Block diagram of a teleoperation loop. An operator box labeled see, decide, move sends an arrow labeled t hum to a small leader arm with joints q1, q2, and q3. The leader feeds a joint copy box stating q follower equals q leader, noted no inverse kinematics, which sends an arrow labeled t cmd to a larger follower arm with the same three joints, reaching toward a latch across a gap labeled t mech. A dashed arrow runs from the follower down to a workspace camera, whose arrow labeled t disp runs left to a display, which feeds back up to the operator."}
+::: {#fig-05-teleop-rig fig-env="figure" fig-pos="t" fig-cap="**Kinematically Isomorphic Teleoperation Loop**: The operator moves a leader arm whose joints mirror the follower's, and the host copies joint angles across, as in low-cost leader-follower rigs such as GELLO [@wu2023gello]. Because the leader shares the follower's joint structure, the interface needs no inverse-kinematics solver, preserving the operator's direct joint-level coordination. The arm can still enter kinematic singularities, where its joints lose a direction of end-effector motion. The loop still closes through the operator: human reaction, command transfer, mechanical response, and display delay all enter the recording as phase lag, so the demonstration carries the operator's delay as if it were policy." fig-alt="Block diagram of a teleoperation loop. An operator box labeled see, decide, move sends an arrow labeled t hum to a small leader arm with joints q1, q2, and q3. The leader feeds a joint copy box stating that the follower setpoint equals q leader, with no inverse kinematics, which sends an arrow labeled t cmd to a larger follower arm with the same three joints, reaching toward a latch across a gap labeled t mech. A dashed arrow runs from the follower down to a workspace camera, whose arrow labeled t disp runs left to a display, which feeds back up to the operator."}
 ![](images/svg/fig05_leader_follower_loop.svg){width="100%"}
 :::
 
-This isomorphic leader-follower topology\index{Teleoperation!isomorphic joint mapping} uses each leader joint position as the position setpoint of the corresponding follower joint ($\FollowerJointPositions$ tracks $\LeaderJointPositions$), so it avoids numerical inverse kinematics and algorithmic kinematic singularities. Even without software kinematic conversion, however, every recorded trajectory remains bound to the physical transport and neuromuscular delays of the complete loop, which place hard upper bounds on corrective bandwidth.
+This isomorphic leader-follower topology\index{Teleoperation!isomorphic joint mapping} uses each leader joint position as the position setpoint of the corresponding follower joint ($\FollowerJointPositions$ tracks $\LeaderJointPositions$), so the host can copy joint angles directly without solving inverse kinematics. The follower can still reach a physical singularity where the tool loses a direction of motion. Even without software kinematic conversion, however, every recorded trajectory remains bound to the physical transport and neuromuscular delays of the complete loop, which place hard upper bounds on corrective bandwidth.
 
 ### Human-in-the-loop latency and bilateral passivity breakdown {#sec-data-bilateral-passivity}
 
@@ -1473,6 +1482,7 @@ class LeRobotHub:
     check((0, 1) in _pooled, "Prose: zero episodes have their own bin")
     check(all(hi == nxt for ((lo, hi), _), ((nxt, _), _) in zip(_bins, _bins[1:])), "Prose: adjacent histogram bins have no gaps or overlaps")
     check(below_cutoff > n_counted / 2, "Most datasets with a recorded count fall below the stated bin edge")
+    check(_bins[-1] == ((65_536, 1_000_000_000_000), 34), "The last bar pools 34 datasets at the 65,536-episode edge")
     check(
         [lo for (lo, hi), n in _bins if lo] == [2**i for i in range(len(_bins) - 1)] and last_edge > rounded_edge,
         "Prose: doubling bin edges extend beyond 65k",
@@ -1487,7 +1497,7 @@ class LeRobotHub:
     small_str, large_str = fmt_int(small), fmt_int(large)
     median_lo_str, median_hi_str = fmt_int(median_lo), fmt_int(median_hi - 1)
     early_count_word_str = fmt_word(round(_counts[min(_counts)], -1))
-    edge_str = fmt_int(rounded_edge, commas=True)
+    edge_str = fmt_int(last_edge, commas=True)
     mass_cutoff_str = fmt_int(mass_cutoff)
     session_yield_str = fmt_int(round(session_yield))
 ```
@@ -1778,7 +1788,7 @@ The missing recovery actions identified in @fig-05-latch-corridor show why even 
 
 A **support envelope relational join**\index{Support envelope relational join!definition} exposes the unsupported operating regimes. It cross-references empirical occupancy $\CollectionStateVisitationDistribution(\DecisionProcessState,\DemonstrationActionLabel)$ (where the machine went) against the scenario table $\RequiredScenarioSet$ (where the machine must be able to go). The table declares a count unit\index{Support envelope relational join!counting and eligibility rules} (transitions, independent episodes, or retained demonstrations), an eligibility and retention rule, and a minimum in that same unit. For each cell, the join tallies $\ScenarioCellRecordCount$ under these rules and partitions the table into cells meeting the minimum ($\ScenarioCellRecordCount \ge \MinimumCellSupportCount$), low-count cells, and blind spots with no eligible record ($\ScenarioCellRecordCount = 0$). A count of zero does not by itself show whether the machine ever went there (@sec-data-intervention-recovery). A populated cell has a nonzero count but need not meet the minimum. The contact-angle example counts transitions, while the latch campaign's table counts retained demonstrations. These bins define collection categories. The threshold $\MinimumCellSupportCount$ represents a declared data requirement rather than a test of policy competence, so neither an occupied cell nor a large sample count confers autonomous deployment authority.
 
-A held-out validation split drawn from the same collecting policy\index{Validation!occupancy bias} can evaluate action prediction accuracy over that occupancy while remaining completely blind to gaps in the required operational domain. The comparison in @tbl-data-collector-coverage separates collection coverage metrics from downstream policy outcomes. Its loss row is the root-mean-square error, in radians, of the predicted action on held-out records, and the cautious archive posts the lower value precisely because a narrow, repetitive archive is easier to fit. Low validation loss does not demonstrate recovery capability in unvisited conditions, just as wide exploratory coverage does not prove that collected corrective labels are dynamically stabilizing. Closed-loop evaluation must test the candidate policy directly against the declared task population.
+A held-out validation split drawn from the same collecting policy\index{Validation!occupancy bias} can evaluate action prediction accuracy over that occupancy while remaining completely blind to gaps in the required operational domain. The comparison in @tbl-data-collector-coverage separates collection coverage metrics from downstream policy outcomes. Its loss row is the root-mean-square error, in radians, of the predicted action on held-out records. In this example, the cautious archive has lower held-out error despite covering fewer bins. Low validation loss does not demonstrate recovery capability in unvisited conditions, just as wide exploratory coverage does not prove that collected corrective labels are dynamically stabilizing. Closed-loop evaluation must test the candidate policy directly against the declared task population.
 
 | Metric                                                      | Cautious Teleoperation ($\TeleoperationStateVisitationDistribution$)                               | Exploratory Policy ($\ExploratoryStateVisitationDistribution$)                                     | Systems Consequence               |
 |:------------------------------------------------------------|:---------------------------------------------------------------------------------------------------|:---------------------------------------------------------------------------------------------------|:----------------------------------|
@@ -2103,7 +2113,7 @@ class BoundComparison:
 
 For a horizon of $\BehaviorCloningHorizon =$ `{python} BoundComparison.T_str` steps (`{python} BoundComparison.t_episode_str` at `{python} BoundComparison.f_ctrl_str`) and $\SingleStepImitationError =$ `{python} BoundComparison.eps_str`, the behavioral cloning bound $\BehaviorCloningHorizon^2\SingleStepImitationError =$ `{python} BoundComparison.bc_str`. The aggregation term $\DeviationDisadvantage\,\BehaviorCloningHorizon\AggregatedSurrogateLoss$ in @eq-data-dagger-bound evaluates to `{python} BoundComparison.agg_str` for a recoverable task with `{python} BoundComparison.u_math` and matching per-step error. In this setting, the quadratic cloning bound equals half the episode's maximum budget, while the leading aggregation term is less than the maximum cost of a single control step. This comparison is conceptual, since the two error terms evaluate losses over different state distributions and the comparison omits the additive term in the aggregation bound. The quadratic bound adds no information when $\SingleStepImitationError$ reaches $1/\BehaviorCloningHorizon =$ `{python} BoundComparison.eps_vacuous_str`, since $\BehaviorCloningHorizon^2\SingleStepImitationError$ then equals the maximum possible episode cost of $\BehaviorCloningHorizon$. At the same disagreement and control rate, doubling the horizon to `{python} BoundComparison.doubled_steps_str` steps brings the quadratic term to `{python} BoundComparison.doubled_cloning_str`, exactly the new ceiling. @Fig-05-compounding-error-flywheel pairs that closed-loop error feedback with the curation timeline that identifies which states an expert can relabel after a takeover.
 
-::: {#fig-05-compounding-error-flywheel data-explore="original-v4-05-compounding-error-flywheel" data-explore-key="vol4:fig-05-compounding-error-flywheel" fig-env="figure" fig-pos="t" fig-cap="**Covariate shift and intervention curation**: (a) The learned policy's own actions choose the states it sees next. The worst-case cost bound grows as $\CovariateDriftBound$ for behavioral cloning and as $\mathcal{O}(\DeviationDisadvantage\BehaviorCloningHorizon\AggregatedSurrogateLoss)$ for aggregation on a recoverable task; these are bound orders, not measured drift [@ross2011reduction; @spencer2021feedback]. (b) One takeover under the chapter's curation protocol. Here the `{python} DataLookbackWindow.t_lookback_str` lookback captures the divergence point. An automated expert can relabel the states between divergence and takeover while the learner's commands there stay masked. After takeover, the enforcer's blend and the operator's reorientation are retained for diagnosis but excluded from expert imitation targets, and only the reviewed segment from measured stabilization to recovery becomes an expert demonstration. Based on @ross2011reduction and @spencer2021feedback." fig-alt="Two panels. Left: a closed loop in which a learned policy sends an action to the plant, a disturbance enters the plant, and the plant state returns to the policy, with the bound orders big-O of S squared epsilon for behavioral cloning and big-O of u S epsilon sub N for aggregation written inside the loop. Right: tracking error against time, flat until t div and rising under the learner to a peak at t takeover. A dashed segment marks the enforcer blend, an oscillating segment marks the operator's reorientation, and from t stabilize the expert's curve falls smoothly to zero at t rec. A bracket marks a `{python} DataLookbackWindow.lookback_seconds_str`-second lookback window ending at t takeover and reaching back past t div. Below the axis, a row names the four intervals: drift, blend, re-orient, and stabilized. A states row marks drift as relabel-eligible, blend and re-orient as excluded, and stabilized as expert recovery. A commands row marks drift, blend, and re-orient as masked and the reviewed, stabilized recovery as expert labels."}
+::: {#fig-05-compounding-error-flywheel data-explore="original-v4-05-compounding-error-flywheel" data-explore-key="vol4:fig-05-compounding-error-flywheel" fig-env="figure" fig-pos="t" fig-cap="**Covariate shift and intervention curation**: (a) The learned policy's own actions choose the states it sees next. The worst-case cost bound grows as $\CovariateDriftBound$ for behavioral cloning and as $\mathcal{O}(\DeviationDisadvantage\BehaviorCloningHorizon\AggregatedSurrogateLoss)$ for aggregation on a recoverable task; these are bound orders, not measured drift [@ross2011reduction; @spencer2021feedback]. (b) One takeover under the chapter's curation protocol. Here the `{python} DataLookbackWindow.t_lookback_str` lookback captures the divergence point. An automated expert can relabel the states between divergence and takeover while the learner's commands there stay masked. After takeover, the enforcer's blend and the operator's reorientation are retained for diagnosis but excluded from expert imitation targets, and only the reviewed segment from measured stabilization to recovery becomes an expert demonstration. Based on @ross2011reduction and @spencer2021feedback." fig-alt="Two panels. Left: a closed loop in which a learned policy sends an action to the plant, a disturbance enters the plant, and the plant state returns to the policy, with the bound orders big-O of S squared epsilon for behavioral cloning and big-O of u S epsilon sub N for aggregation written inside the loop. Right: tracking error against time, flat until t div and rising through t takeover. The error peaks during the dashed enforcer blend. An oscillating segment marks the operator's reorientation, and from t stabilize the expert's curve falls smoothly to zero at t rec. A bracket marks a `{python} DataLookbackWindow.lookback_seconds_str`-second lookback window ending at t takeover and reaching back past t div. Below the axis, a row names the four intervals: drift, blend, re-orient, and stabilized. A states row marks drift as relabel-eligible, blend and re-orient as excluded, and stabilized as expert recovery. A commands row marks drift, blend, and re-orient as masked and the reviewed, stabilized recovery as expert labels."}
 ![](images/svg/fig05_compounding_error_flywheel.svg){width="100%"}
 :::
 
@@ -2471,7 +2481,7 @@ class OxeComposition:
     quadruped_str = fmt_int(_morph["Quadrupedal Robot"])
 ```
 
-:::: {#fig-05-oxe-composition fig-env="figure" fig-pos="htb" fig-cap="**What a pooled corpus actually contains**: Episodes of the Open X-Embodiment overview sheet (including both physical and simulated constituent datasets), weighted by dataset size, (a) by robot morphology on a logarithmic axis and (b) by declared command rate, split into physical (solid) and simulated (hatched) episodes. Single-arm table-top manipulation dominates, declared numeric rates cluster at or below `{python} OxeComposition.leading_hz_str` Hz, explicit non-rate paradigms (primitive skills and quasistatic control, dominated by simulated VIMA) account for `{python} OxeComposition.na_nonrate_pct_str`, and truly unstated rates account for only `{python} OxeComposition.unstated_str` episodes. Green marks the running machine's class in (a) and its chunk renewal rate in (b). Data from the collection's published dataset overview [@open_x_embodiment_collaboration2024open]." fig-alt="Two panels. Panel a is a horizontal bar chart of episodes on a logarithmic axis extending from 1 past 10 million by robot morphology: single arm about `{python} OxeComposition.single_arm_millions_str` million, mobile manipulator about `{python} OxeComposition.mobile_thousands_str` thousand, a mixed human and robot group about `{python} OxeComposition.mixed_thousands_str` thousand, wheeled robot about `{python} OxeComposition.wheeled_thousands_str` thousand, human about `{python} OxeComposition.human_thousands_str` thousand, bimanual about `{python} OxeComposition.bimanual_count_str`, and quadruped `{python} OxeComposition.quadruped_str`. Panel b is a stacked bar chart of episodes in millions by declared command rate from `{python} OxeComposition.min_hz_str` to `{python} OxeComposition.max_hz_str` hertz plus separate bars for explicit N/A non-rate paradigms and truly unstated rates, distinguishing physical episodes (solid) from simulated episodes (hatched). The `{python} OxeComposition.leading_hz_str` hertz bar is tallest at about `{python} OxeComposition.leading_millions_str` million, followed by the gray N/A non-rate bar at about `{python} OxeComposition.na_millions_str` million (nearly all simulated VIMA), while the truly unstated bar holds only `{python} OxeComposition.unstated_str` episodes (TidyBot). The small `{python} OxeComposition.chunk_hz_str` hertz bar is green and labeled as the running machine's chunk rate, mostly simulated; the mobile manipulator bar in panel a is also green."}
+:::: {#fig-05-oxe-composition fig-env="figure" fig-pos="htb" fig-cap="**What a pooled corpus actually contains**: Episodes of the Open X-Embodiment overview sheet (including both physical and simulated constituent datasets), weighted by dataset size, (a) by robot morphology on a logarithmic axis and (b) by declared command rate, split into physical (solid) and simulated (hatched) episodes. Single-arm table-top manipulation dominates, declared numeric rates cluster at or below `{python} OxeComposition.leading_hz_str` Hz, explicit non-rate paradigms (primitive skills and quasistatic control, dominated by simulated VIMA) account for `{python} OxeComposition.na_nonrate_pct_str`, and truly unstated rates account for only `{python} OxeComposition.unstated_str` episodes. An asterisk marks the running machine's class in (a). The arrow in (b) points to its chunk renewal rate. Data from the collection's published dataset overview [@open_x_embodiment_collaboration2024open]." fig-alt="Two panels. Panel a is a horizontal bar chart of episodes on a logarithmic axis extending from 1 past 10 million by robot morphology: single arm about `{python} OxeComposition.single_arm_millions_str` million, mobile manipulator about `{python} OxeComposition.mobile_thousands_str` thousand, a mixed human and robot group about `{python} OxeComposition.mixed_thousands_str` thousand, wheeled robot about `{python} OxeComposition.wheeled_thousands_str` thousand, human about `{python} OxeComposition.human_thousands_str` thousand, bimanual about `{python} OxeComposition.bimanual_count_str`, and quadruped `{python} OxeComposition.quadruped_str`. Panel b is a stacked bar chart of episodes in millions by declared command rate from `{python} OxeComposition.min_hz_str` to `{python} OxeComposition.max_hz_str` hertz plus separate bars for explicit N/A non-rate paradigms and truly unstated rates, distinguishing physical episodes (solid) from simulated episodes (hatched). The `{python} OxeComposition.leading_hz_str` hertz bar is tallest at about `{python} OxeComposition.leading_millions_str` million, followed by the gray N/A non-rate bar at about `{python} OxeComposition.na_millions_str` million (nearly all simulated VIMA), while the truly unstated bar holds only `{python} OxeComposition.unstated_str` episodes (TidyBot). The small `{python} OxeComposition.chunk_hz_str` hertz bar is green and labeled as the running machine's chunk rate, mostly simulated; the green mobile manipulator bar in panel a is marked with an asterisk."}
 
 ```{python}
 #| echo: false
@@ -2502,7 +2512,7 @@ COLORS = viz.COLORS
 rows = [r for r in viz.load_series("vol4/05_data/data/open_x_embodiment_composition.csv").entries if r["episodes"]]
 sim_names = frozenset({"Maniskill", "USC Cloth Sim", "VIMA", "SPOC", "Plex RoboSuite"})
 chunk_hz = Embodied.MobileManipulator.WarehouseMobileManipulator.chunk_rate.to(hertz).magnitude
-fig, (a1, a2) = plt.subplots(1, 2, figsize=(10.6, 4.0), gridspec_kw=dict(width_ratios=[1.0, 1.32]))
+fig, (a1, a2) = plt.subplots(1, 2, figsize=(6.5, 2.95), gridspec_kw=dict(width_ratios=[1.0, 1.35]))
 
 morph = {}
 for r in rows:
@@ -2510,12 +2520,16 @@ for r in rows:
     morph[key] = morph.get(key, 0) + r["episodes"]
 order = sorted(morph, key=morph.get)
 a1.barh(order, [morph[k] for k in order], color=[COLORS["GreenLine"] if k == "Mobile manipulator" else COLORS["BlueLine"] for k in order])
+a1.set_yticks(range(len(order)), [f"{k}*" if k == "Mobile manipulator" else k for k in order], fontsize=9)
 for i, k in enumerate(order):
-    a1.text(morph[k] * 1.15, i, f"{morph[k]:,.0f}", va="center", fontsize=8)
+    if k == "Single arm":
+        a1.text(morph[k] / 1.3, i, f"{morph[k]:,.0f}", ha="right", va="center", fontsize=9, color="white")
+    else:
+        a1.text(morph[k] * 1.15, i, f"{morph[k]:,.0f}", va="center", fontsize=9)
 a1.set_xscale("log")
 a1.set_xlim(1, 1.5e8)
 a1.set_xticks([1, 1e2, 1e4, 1e6])
-a1.set_xticklabels(["1", "100", "10,000", "1 million"])
+a1.set_xticklabels(["1", "100", "10k", "1M"], fontsize=9)
 a1.set_xlabel("Episodes")
 a1.set_title("(a) By robot morphology", loc="left", fontsize=10.5)
 a1.grid(axis="y", visible=False)
@@ -2534,7 +2548,7 @@ for r in rows:
 
 stated = sorted(k for k in set(rate_phys) | set(rate_sim) if isinstance(k, float))
 cats = stated + ["NA", "UNSTATED"]
-labels = [f"{k:g}" for k in stated] + ["N/A\n(non-rate)", "unstated"]
+labels = [f"{k:g}" for k in stated] + ["N/A", "unstated"]
 phys_h = [rate_phys.get(k, 0) / 1e6 for k in cats]
 sim_h = [rate_sim.get(k, 0) / 1e6 for k in cats]
 tot_h = [p + s for p, s in zip(phys_h, sim_h)]
@@ -2557,50 +2571,52 @@ a2.bar(
     width=0.76,
 )
 a2.annotate(
-    f"chunk rate, {chunk_hz:.0f} Hz\n" + r"($\geq$20 Hz: <1% of phys)",
+    f"Chunk rate\n{OxeComposition.chunk_hz_str} Hz",
     (x[k_chunk], tot_h[k_chunk]),
-    xytext=(x[k_chunk] - 0.1, max(tot_h) * 0.58),
-    fontsize=7.6,
-    color=COLORS["GreenLine"],
+    xytext=(x[k_chunk] + 0.65, max(tot_h) * 0.56),
+    fontsize=9,
+    color=COLORS["primary"],
     ha="center",
-    arrowprops=dict(arrowstyle="-", color=COLORS["GreenLine"], lw=0.8),
+    arrowprops=dict(arrowstyle="-", color=COLORS["primary"], lw=0.9),
 )
 a2.annotate(
-    "660k sim VIMA +\n9.2k phys MaskVIT",
+    f"{OxeComposition.na_sim_str} VIMA\n{OxeComposition.na_phys_str} MaskVIT",
     (x[k_na], tot_h[k_na]),
-    xytext=(x[k_na] - 1.6, max(tot_h) * 0.84),
-    fontsize=7.6,
-    color="#334155",
+    xytext=(x[k_na] - 2.8, max(tot_h) * 0.95),
+    fontsize=9,
+    color=COLORS["primary"],
     ha="center",
-    arrowprops=dict(arrowstyle="-", color="#64748B", lw=0.8),
+    arrowprops=dict(arrowstyle="-", color=COLORS["secondary"], lw=0.8),
 )
 a2.annotate(
-    "24 ep\n(TidyBot)",
+    f"{OxeComposition.unstated_str} TidyBot",
     (x[k_unst], tot_h[k_unst] + 0.015),
-    xytext=(x[k_unst], max(tot_h) * 0.28),
-    fontsize=7.6,
-    color="#334155",
-    ha="center",
-    arrowprops=dict(arrowstyle="-", color="#64748B", lw=0.8),
+    xytext=(x[k_unst] + 0.1, max(tot_h) * 1.28),
+    fontsize=9,
+    color=COLORS["primary"],
+    ha="right",
+    arrowprops=dict(arrowstyle="-", color=COLORS["secondary"], lw=0.8, connectionstyle="angle,angleA=0,angleB=90"),
 )
 a2.set_xticks(x)
-a2.set_xticklabels(labels, fontsize=7.0)
+a2.set_xticklabels(labels, fontsize=9, rotation=90)
 a2.set_xlim(-0.7, x[-1] + 0.95)
-a2.set_ylim(0, max(tot_h) * 1.12)
-a2.set_xlabel("Declared command rate (Hz) or non-rate category")
-a2.set_ylabel("Episodes (millions)")
+a2.set_ylim(0, max(tot_h) * 1.4)
+a2.set_xlabel("Command rate (Hz) or category", fontsize=9)
+a2.set_ylabel("Episodes (millions)", fontsize=9)
 a2.set_title("(b) By declared command rate", loc="left", fontsize=10.5)
 a2.legend(
     handles=[
-        Patch(facecolor=COLORS["BlueLine"], edgecolor="none", label="Physical (67 datasets)"),
-        Patch(facecolor="white", edgecolor=COLORS["BlueLine"], hatch="////", label="Simulated (5 datasets)"),
+        Patch(facecolor=COLORS["BlueLine"], edgecolor="none", label=f"Physical ({OxeComposition.n_phys_datasets})"),
+        Patch(facecolor="white", edgecolor=COLORS["BlueLine"], hatch="////", label=f"Simulated ({OxeComposition.n_sim_datasets})"),
     ],
     loc="upper left",
+    handlelength=1.2,
+    handletextpad=0.4,
     frameon=False,
-    fontsize=7.8,
+    fontsize=9,
 )
 a2.grid(axis="x", visible=False)
-fig.tight_layout()
+fig.tight_layout(pad=0.4, w_pad=0.6)
 plt.show()
 plt.close()
 ```
@@ -2752,7 +2768,7 @@ class StateOfPractice:
     """Reported scale of dated robot-data systems (literature values)."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    # Epoch AI (2026), training_dataset_size. Match base releases only.
+    # Match the archived catalog entries to the model registry.
     _language = Models.Language
     _token_models = {
         "Gopher (280B)": _language.Gopher_280B,
@@ -2767,7 +2783,16 @@ class StateOfPractice:
         "DeepSeek-V3": _language.DeepSeek_V3,
         "DeepSeek-V3 (Mar 2025)": _language.DeepSeek_V3,
     }
-    # The remaining plotted models have no comparable registry token budget.
+    _budget_models = {
+        "GPT-3 175B (davinci)": _language.GPT3,
+        "Gopher (280B)": _language.Gopher_280B,
+        "PaLM (540B)": _language.PaLM_540B,
+        "Chinchilla": _language.Chinchilla_70B,
+        "Llama 2-70B": _language.Llama2_70B,
+        "Llama 3.1-405B": _language.Llama3_405B,
+        "DeepSeek-V3": _language.DeepSeek_V3,
+    }
+    # Check parameter counts independently of the plotted token budgets.
     _parameter_models = {
         **_token_models,
         "BERT-Large": _language.BERT_Large,
@@ -2784,6 +2809,8 @@ class StateOfPractice:
     _gpt3_dataset = 238_000_000_000  # Epoch AI (2026), davinci training_dataset_size
     _gpt3_tokens = _language.GPT3.training_tokens.to(count).magnitude
     _traj = viz.load_series("vol4/05_data/data/robot_trajectory_datasets.csv")
+    plot_start = 200  # displayed episode interval
+    plot_end = 2.5e6
     _epoch = viz.load_series("vol4/05_data/data/epoch_models_scale_by_domain.csv")
     oxe_datasets = 60  # Open X-Embodiment, Fig. 2; category: literature
     oxe_embodiments = Datasets.OpenXEmbodiment.embodiments
@@ -2837,16 +2864,13 @@ class StateOfPractice:
     epoch_rob = _data_rows(_rob_entries)
     epoch_vis = _data_rows(_vis_entries, _rob_keys)
     epoch_lang = _data_rows(_lang_entries, _rob_keys | _vis_keys)
-    _lang_seen = {}
-    for _r in _lang_entries:
-        _lang_seen[(str(_r["model"]), str(_r["publication_date"]))] = (
-            _dec_year_data(_r["publication_date"]),
-            float(_r["training_dataset_size"]),
-            str(_r["model"]),
-        )
-    epoch_lang_only = list(_lang_seen.values())
-    n_epoch_lang = len(epoch_lang_only)
-    lang_max_tokens = max(d for _, d, _ in epoch_lang_only)
+    # Use one base release per family. Dates come from the catalog and
+    # pretraining budgets from the model papers recorded in MLSysIM.
+    _dates = {str(r["model"]): _dec_year_data(r["publication_date"]) for r in _lang_entries}
+    language_budgets = {}
+    for _name, _model in _budget_models.items():
+        language_budgets[_name] = (_dates[_name], _model.training_tokens.to(count).magnitude)
+    n_budgets = len(language_budgets)
     gpt3_dataset_b = _gpt3_dataset / 1e9
     epoch_rob_by_model = {m: (y, d) for y, d, m in epoch_rob}
     epoch_lang_by_model = {str(r["model"]): (_dec_year_data(r["publication_date"]), float(r["training_dataset_size"])) for r in _lang_entries}
@@ -2884,7 +2908,7 @@ class StateOfPractice:
     check(_episodes.get("Levine Grasping Farm") == levine_episodes, "Levine Grasping Farm episode mismatch")
     check(_episodes.get("BridgeData V2") == bridgedata_v2_episodes, "BridgeData V2 episode mismatch")
     check(_episodes.get("Open X-Embodiment") == oxe_episodes, "Open X-Embodiment episode mismatch")
-    # Epoch AI (2026), Robotics training_dataset_size before panel b label scaling.
+    # Cross-check the robotics catalog separately from the language budgets.
     check(epoch_rob_by_model["QT-Opt"][1] == 11_600_000, "QT-Opt training count changed")
     check(epoch_rob_by_model["DD-PPO"][1] == 2_500_000_000, "DD-PPO training count changed")
     check(epoch_rob_by_model["RT-1 + AutoRT"][1] == 207_000, "RT-1 + AutoRT training count changed")
@@ -2931,8 +2955,14 @@ class StateOfPractice:
             elif _ops is not None:
                 check(_row["training_flop"] == _ops.to("flop").magnitude, f"Epoch training FLOPs mismatch for {_name}")
     check(n_epoch_data == 815 and n_epoch_rows == 902, f"Epoch catalog dataset count drifted: {n_epoch_data} distinct, {n_epoch_rows} rows")
-    check(n_epoch_lang == 722, f"Epoch language model count drifted: {n_epoch_lang}")
-    check(abs(lang_max_tokens - 4.5e13) < 1e9, f"Epoch language max token count drifted: {lang_max_tokens}")
+    check(
+        n_budgets == 7 and language_budgets.keys() <= {name for _, _, name in epoch_lang},
+        "Panel b uses seven documented releases outside the robotics and vision groups",
+    )
+    check(
+        language_budgets["GPT-3 175B (davinci)"][1] == _gpt3_tokens != _gpt3_dataset,
+        "GPT-3 training budget differs from the catalog dataset estimate",
+    )
     check(abs(latch_rate - 35.36) < 1e-9, f"Latch campaign hourly yield drifted: {latch_rate}")
     check(abs(one_m_years_1rig - 3.228) < 0.01 and abs(one_m_days_100rig - 11.78) < 0.05, "1M-episode ceiling time drifted")
     check(pi05_homes_max > pi05_homes_min, "Prose: home count increases")
@@ -2953,15 +2983,13 @@ class StateOfPractice:
         "Epoch dates must match the catalog window",
     )
     check(1e15 <= max(d for y, d, m in epoch_vis) < 1e16, "Prose: vision frontier reaches the quadrillion decade")
-    check(1e13 <= max(d for y, d, m in epoch_lang) < 1e16, "Prose: language frontier lies in the stated decades")
+    check(max(d for _, d in language_budgets.values()) == 15.6e12, "Check the largest documented token budget")
     check(
         oxe_threshold == 1_000_000 and min(oxe_episodes, agibot_traj) > oxe_threshold,
         "Prose: both pooled counts exceed the OXE million-episode threshold",
     )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    first_epoch_year_str = fmt_int(first_epoch_year, commas=False)
-    last_epoch_year_str = fmt_int(last_epoch_year, commas=False)
     last_traj_year_str = fmt_int(last_traj_year, commas=False)
     campaign_orders_word_str = fmt_word(campaign_orders)
     oxe_datasets_str = fmt_int(oxe_datasets)
@@ -2992,9 +3020,9 @@ class StateOfPractice:
     levine_episodes_str = fmt_int(levine_episodes, commas=True)
     bridgedata_v2_str = fmt_int(bridgedata_v2_episodes, commas=True)
     oxe_episodes_str = fmt_int(oxe_episodes, commas=True)
-    n_epoch_lang_str = fmt_int(n_epoch_lang, commas=True)
+    n_budgets_str = fmt_int(n_budgets)
     gpt3_dataset_b_str = fmt_int(round(gpt3_dataset_b))
-    lang_max_t_str = fmt(lang_max_tokens / 1e12, precision=0)
+    gpt3_training_b_str = fmt_int(_gpt3_tokens / 1e9)
     pi0_datapoints_str = fmt_int(pi0_datapoints, commas=True)
     deepseek_v3_trillion_str = fmt(deepseek_v3_tokens / 1e12, precision=1)
     threshold_word_str = fmt_word(oxe_threshold / 1e6)
@@ -3003,10 +3031,8 @@ class StateOfPractice:
     one_m_hours_1rig_str = fmt_int(round(one_m_hours_1rig), commas=True)
     one_m_years_1rig_str = fmt(one_m_years_1rig, precision=1)
     one_m_days_100rig_str = fmt(one_m_days_100rig, precision=1)
-    gpt1_billions_str = fmt(epoch_lang_by_model["GPT-1"][1] / 1e9, precision=1)
+    llama3_trillion_str = fmt(language_budgets["Llama 3.1-405B"][1] / 1e12, precision=1)
     fleet_sizes_str = [fmt_int(size) for size in fleet_sizes]
-    plot_start = 200  # displayed episode interval
-    plot_end = 2.5e6
     plot_start_str = fmt_int(plot_start)
     plot_end_millions_str = fmt(plot_end / 1e6, precision=1)
 ```
@@ -3021,7 +3047,7 @@ Each approach has its own limits. A homogeneous fleet removes nominal kinematic 
 
 Community uploads extend pooling beyond organized campaigns. The open-source LeRobot toolchain records teleoperated sessions in a common format and publishes them to the Hugging Face Hub with an auto-generated metadata card [@cadene2024lerobot]. @Fig-05-lerobot-hub plots, from the Hub's own listing, how many such datasets exist and how many episodes each holds.
 
-:::: {#fig-05-lerobot-hub fig-env="figure" fig-pos="htb" fig-cap="**Many datasets, few episodes each**: (a) Cumulative count of public datasets tagged with the LeRobot format on the Hugging Face Hub, by creation month; only datasets still public at retrieval are counted, so earlier values are lower bounds. (b) Episodes per dataset for the datasets whose card records a count, in power-of-two bins with a separate bar for zero. The count of datasets has grown by orders of magnitude, yet most datasets with a recorded count hold few episodes. Data retrieved from the Hub API on 2026-10-12." fig-alt="Two panels. Panel a is a rising line on a logarithmic count axis from about `{python} LeRobotHub.early_count_word_str` datasets in early 2024 to about `{python} LeRobotHub.approx_count_str` in late 2026. Panel b is a histogram of datasets against episodes per dataset with a separate bar for zero and power-of-two bins extending past `{python} LeRobotHub.edge_str` episodes, with most of its mass below `{python} LeRobotHub.mass_cutoff_str` episodes and a long thin tail to the right."}
+:::: {#fig-05-lerobot-hub fig-env="figure" fig-pos="htb" fig-cap="**Many datasets, few episodes each**: (a) Cumulative count of public datasets tagged with the LeRobot format on the Hugging Face Hub, by creation month; only datasets still public at retrieval are counted, so earlier values are lower bounds. (b) Episodes per dataset for the datasets whose card records a count, in power-of-two bins with a separate bar for zero and an overflow bin for `{python} LeRobotHub.edge_str` or more episodes. The count of datasets has grown by orders of magnitude, yet most datasets with a recorded count hold few episodes. Data retrieved from the Hub API on 2026-10-12." fig-alt="Two panels. Panel a is a rising line on a logarithmic count axis from about `{python} LeRobotHub.early_count_word_str` datasets in early 2024 to about `{python} LeRobotHub.approx_count_str` in late 2026. Panel b is a histogram of datasets against episodes per dataset with a separate bar for zero and power-of-two bins ending in an overflow bar labeled `{python} LeRobotHub.edge_str`+, with most of its mass below `{python} LeRobotHub.mass_cutoff_str` episodes and a long thin tail to the right."}
 
 ```{python}
 #| echo: false
@@ -3047,13 +3073,13 @@ from mlsysim import Literature, viz
 viz.set_book_style()
 plt = viz.plt
 COLORS = viz.COLORS
-fig, (a1, a2) = plt.subplots(1, 2, figsize=(10, 3.6), layout="constrained")  # re-lays out on every draw, so labels stay clear at any width
+fig, (a1, a2) = plt.subplots(1, 2, figsize=(6.5, 2.65), layout="constrained")  # re-lays out on every draw, so labels stay clear at any width
 months = viz.load_series("vol4/05_data/data/lerobot_hub_monthly.csv").entries
 a1.plot([dt.datetime.strptime(m["month"], "%Y-%m") for m in months], [m["cumulative_datasets"] for m in months], color=COLORS["BlueLine"], lw=2)
 a1.set_yscale("log")
 a1.set_yticks([10, 100, 1000, 10000, 100000])
 a1.set_yticklabels(["10", "100", "1,000", "10,000", "100,000"])
-a1.xaxis.set_major_locator(mdates.MonthLocator(bymonth=[1, 7]))
+a1.xaxis.set_major_locator(mdates.MonthLocator(bymonth=[7]))
 a1.xaxis.set_major_formatter(mdates.DateFormatter("%b\n%Y"))
 a1.set_ylabel("Public datasets (cumulative)")
 a1.set_title("(a) Datasets published", loc="left", fontsize=10.5)
@@ -3062,10 +3088,11 @@ for b in viz.load_series("vol4/05_data/data/lerobot_hub_episode_histogram.csv").
     tot[b["bin_lo"]] = tot.get(b["bin_lo"], 0) + b["datasets"]
 lo = sorted(tot)
 labels = ["0"] + [f"{int(v):,}" for v in lo[1:]]
+labels[-1] = f"{LeRobotHub.edge_str}+"
 a2.bar(range(len(lo)), [tot[v] for v in lo], color=COLORS["BlueLine"], width=0.85)
-a2.set_xticks(range(len(lo))[::3])  # every third bin keeps five-digit labels apart
-a2.set_xticklabels(labels[::3], fontsize=7.5)
-a2.set_xlabel("Episodes per dataset (bin lower edge)")
+ticks = [0, 3, 6, 9, 12, len(lo) - 1]
+a2.set_xticks(ticks, [labels[i] for i in ticks], fontsize=9)
+a2.set_xlabel("Episodes per dataset (lower edge)")
 a2.set_ylabel("Datasets")
 a2.yaxis.set_major_formatter(plt.FuncFormatter(lambda v, _: f"{v:,.0f}"))
 a2.set_title("(b) Episodes per dataset", loc="left", fontsize=10.5)
@@ -3080,9 +3107,9 @@ Of the datasets still public at retrieval, `{python} LeRobotHub.n_2024_12_str` h
 
 Physical robot collection has grown by pooling scenes and fleets rather than lengthening single sessions (@fig-05-robot-data-scaling, panel a). Across `{python} StateOfPractice.n_traj_corpora_str` major physical collection campaigns since `{python} StateOfPractice.first_traj_year_str`, single-lab grasping campaigns came first, collecting hundreds of thousands of attempts, with one reporting more than `{python} StateOfPractice.levine_episodes_str` [@levine2018learning; @kalashnikov2018qtopt]. Multi-scene teleoperation next gathered `{python} StateOfPractice.bridgedata_v2_str` trajectories in BridgeData V2 and `{python} StateOfPractice.droid_traj_str` in DROID [@walke2023bridgedata; @khazatsky2024droid]. Pooled and fleet archives then crossed `{python} StateOfPractice.threshold_word_str` million episodes. They reached `{python} StateOfPractice.oxe_episodes_str` physical episodes across the `{python} StateOfPractice.oxe_phys_datasets_str` physical datasets of Open X-Embodiment's initial release (the expanded `{python} OxeComposition.total_m_str`-million-episode overview sheet in @fig-05-oxe-composition includes simulated datasets) and `{python} StateOfPractice.agibot_traj_str` in AgiBot World [@open_x_embodiment_collaboration2024open; @bu2025agibot]. Those pooled campaigns sit `{python} StateOfPractice.campaign_orders_word_str` orders of magnitude above the `{python} LeRobotHub.median_lo_str`–`{python} LeRobotHub.median_hi_str` episode bin containing the median for community datasets with reported counts in @fig-05-lerobot-hub.
 
-Comparing physical robot archives against web-scale language corpora requires keeping each domain on its own unit-consistent axis rather than plotting incompatible sample definitions together. In the Epoch AI catalog [@epochai2026models], `{python} StateOfPractice.n_epoch_lang_str` language models scale across a dedicated token axis from GPT-3's `{python} StateOfPractice.gpt3_dataset_b_str` billion tokens to DeepSeek-V3's `{python} StateOfPractice.deepseek_v3_trillion_str` trillion tokens and `{python} StateOfPractice.lang_max_t_str` trillion tokens by `{python} StateOfPractice.last_epoch_year_str` (@fig-05-robot-data-scaling, panel b), because scraping existing text decouples corpus volume from physical wall-clock execution. Physical robot corpora cannot scale the same way. Even a pretraining archive exceeding `{python} StateOfPractice.hours_math` robot-hours such as $\pi_0$'s (approximately `{python} StateOfPractice.pi0_datapoints_str` state-action steps [@black2024pi0]) must be gathered one real-time episode at a time. At the illustrative latch campaign yield of `{python} StateOfPractice.latch_rate_str` retained episodes per scheduled hour (@eq-data-demonstration-yield), reaching `{python} StateOfPractice.threshold_word_str` million episodes requires `{python} StateOfPractice.one_m_hours_1rig_str` scheduled hours (`{python} StateOfPractice.one_m_years_1rig_str` continuous years) on one rig, falling to `{python} StateOfPractice.one_m_days_100rig_str` continuous days only with a `{python} StateOfPractice.agibot_robots_str`-robot fleet (@fig-05-robot-data-scaling, panel c). Because text tokens, video patches, simulator steps, timesteps, and whole episodes are dimensionally incompatible, the operational contrast lies in collection rate and fleet parallelism rather than a ratio of raw sample counts.
+Comparing physical robot archives against web-scale language corpora requires keeping each domain on its own unit-consistent axis rather than plotting incompatible sample definitions together. The Epoch AI catalog [@epochai2026models] gives a dataset size of `{python} StateOfPractice.gpt3_dataset_b_str` billion for GPT-3. The archived table gives no unit for this count. GPT-3's authors report processing `{python} StateOfPractice.gpt3_training_b_str` billion tokens in training, with some text sampled more than once [@brown2020language]. @Fig-05-robot-data-scaling (b) compares documented pretraining budgets, including DeepSeek-V3's `{python} StateOfPractice.deepseek_v3_trillion_str` trillion tokens [@deepseek2024v3]. A pretraining archive exceeding `{python} StateOfPractice.hours_math` robot-hours such as $\pi_0$'s (approximately `{python} StateOfPractice.pi0_datapoints_str` state-action steps [@black2024pi0]) must be gathered one real-time episode at a time. At the illustrative latch campaign yield of `{python} StateOfPractice.latch_rate_str` retained episodes per scheduled hour (@eq-data-demonstration-yield), reaching `{python} StateOfPractice.threshold_word_str` million episodes requires `{python} StateOfPractice.one_m_hours_1rig_str` scheduled hours (`{python} StateOfPractice.one_m_years_1rig_str` continuous years) on one rig, falling to `{python} StateOfPractice.one_m_days_100rig_str` continuous days only with a `{python} StateOfPractice.agibot_robots_str`-robot fleet (@fig-05-robot-data-scaling, panel c). Because text tokens, video patches, simulator steps, timesteps, and whole episodes are dimensionally incompatible, the operational contrast lies in collection rate and fleet parallelism rather than a ratio of raw sample counts.
 
-:::: {#fig-05-robot-data-scaling fig-env="figure" fig-pos="htb" fig-cap="**Physical Robot Demonstration Scaling on Unit-Consistent Axes**: (a) Reported physical trajectory or episode counts of `{python} StateOfPractice.n_traj_corpora_str` landmark robot corpora from `{python} StateOfPractice.first_traj_year_str` to `{python} StateOfPractice.last_traj_year_str` on a logarithmic episode axis, grouped by collection regime alongside the median episode bin of community LeRobot Hub uploads (@fig-05-lerobot-hub); Open X-Embodiment plots its initial physical subset, excluding simulated constituents. (b) Reported training token counts for `{python} StateOfPractice.n_epoch_lang_str` language models in the Epoch AI catalog from `{python} StateOfPractice.first_epoch_year_str` to `{python} StateOfPractice.last_epoch_year_str` on a separate token-only axis [@epochai2026models], without mixing vision patches, simulator steps, or robot episodes. (c) Modeled wall-clock collection time against target retained episodes at the illustrative latch campaign yield of `{python} StateOfPractice.latch_rate_str` episodes per scheduled hour (@eq-data-demonstration-yield) for fleets of `{python} StateOfPractice.fleet_sizes_str[0]`, `{python} StateOfPractice.fleet_sizes_str[1]`, and `{python} StateOfPractice.fleet_sizes_str[2]` parallel rigs, showing why million-episode physical corpora require large multi-robot fleets or multi-institution pooling." fig-alt="Three panels, each with its own unit-consistent logarithmic vertical axis. Top panel a plots `{python} StateOfPractice.n_traj_corpora_str` landmark physical robot corpora by year and collection regime in physical episodes, rising past `{python} StateOfPractice.threshold_word_str` million well above a dashed line for the community LeRobot Hub median bin of `{python} LeRobotHub.median_lo_str` to `{python} LeRobotHub.median_hi_str` episodes. Bottom-left panel b plots `{python} StateOfPractice.n_epoch_lang_str` language models from `{python} StateOfPractice.first_epoch_year_str` to `{python} StateOfPractice.last_epoch_year_str` strictly in training tokens, rising from GPT-1 at `{python} StateOfPractice.gpt1_billions_str` billion and GPT-3 at `{python} StateOfPractice.gpt3_dataset_b_str` billion to DeepSeek-V3 at `{python} StateOfPractice.deepseek_v3_trillion_str` trillion and `{python} StateOfPractice.lang_max_t_str` trillion tokens by `{python} StateOfPractice.last_epoch_year_str`. Bottom-right panel c plots modeled wall-clock collection time in hours against target retained episodes from `{python} StateOfPractice.plot_start_str` to `{python} StateOfPractice.plot_end_millions_str` million for `{python} StateOfPractice.fleet_sizes_str[0]`, `{python} StateOfPractice.fleet_sizes_str[1]`, and `{python} StateOfPractice.fleet_sizes_str[2]` parallel rigs at `{python} StateOfPractice.latch_rate_str` episodes per hour per rig, marking the `{python} DemonstrationYieldFatigue.n_target_str`-episode latch campaign at `{python} DemonstrationYieldFatigue.t_sched_campaign_str` on `{python} StateOfPractice.fleet_sizes_str[0]` rig and showing `{python} StateOfPractice.threshold_word_str` million episodes taking `{python} StateOfPractice.one_m_years_1rig_str` continuous years on `{python} StateOfPractice.fleet_sizes_str[0]` rig versus `{python} StateOfPractice.one_m_days_100rig_str` continuous days on `{python} StateOfPractice.agibot_robots_str` rigs."}
+:::: {#fig-05-robot-data-scaling fig-env="figure" fig-pos="htb" fig-cap="**Physical Robot Demonstration Scaling on Unit-Consistent Axes**: (a) Reported physical trajectory or episode counts of `{python} StateOfPractice.n_traj_corpora_str` landmark robot corpora from `{python} StateOfPractice.first_traj_year_str` to `{python} StateOfPractice.last_traj_year_str` on a logarithmic episode axis, grouped by collection regime alongside the median episode bin of community LeRobot Hub uploads (@fig-05-lerobot-hub); Open X-Embodiment plots its initial physical subset, excluding simulated constituents. (b) Pretraining budgets for `{python} StateOfPractice.n_budgets_str` language models in tokens processed [@brown2020language; @rae2021scaling; @chowdhery2022palm; @hoffmann2022chinchilla; @touvron2023llama2; @dubey2024llama; @deepseek2024v3]. Epoch AI supplies the release dates and the separate dataset estimate for GPT-3 [@epochai2026models]. (c) Modeled wall-clock collection time against target retained episodes at the illustrative latch campaign yield of `{python} StateOfPractice.latch_rate_str` episodes per scheduled hour (@eq-data-demonstration-yield) for fleets of `{python} StateOfPractice.fleet_sizes_str[0]`, `{python} StateOfPractice.fleet_sizes_str[1]`, and `{python} StateOfPractice.fleet_sizes_str[2]` parallel rigs, showing why million-episode physical corpora require large multi-robot fleets or multi-institution pooling." fig-alt="Three panels, each with its own unit-consistent logarithmic vertical axis. Top panel a plots `{python} StateOfPractice.n_traj_corpora_str` landmark physical robot corpora by year and collection regime in physical episodes, rising past `{python} StateOfPractice.threshold_word_str` million well above a dashed line for the community LeRobot Hub median bin of `{python} LeRobotHub.median_lo_str` to `{python} LeRobotHub.median_hi_str` episodes. Bottom-left panel b plots pretraining tokens processed by `{python} StateOfPractice.n_budgets_str` language models by release year. GPT-3 is plotted at `{python} StateOfPractice.gpt3_training_b_str` billion tokens, with a separate catalog dataset estimate of `{python} StateOfPractice.gpt3_dataset_b_str` billion in its label. The points for DeepSeek-V3 and Llama 3.1 show `{python} StateOfPractice.deepseek_v3_trillion_str` and `{python} StateOfPractice.llama3_trillion_str` trillion tokens. Bottom-right panel c plots modeled wall-clock collection time in hours against target retained episodes from `{python} StateOfPractice.plot_start_str` to `{python} StateOfPractice.plot_end_millions_str` million for `{python} StateOfPractice.fleet_sizes_str[0]`, `{python} StateOfPractice.fleet_sizes_str[1]`, and `{python} StateOfPractice.fleet_sizes_str[2]` parallel rigs at `{python} StateOfPractice.latch_rate_str` episodes per hour per rig, marking the `{python} DemonstrationYieldFatigue.n_target_str`-episode latch campaign at `{python} DemonstrationYieldFatigue.t_sched_campaign_str` on `{python} StateOfPractice.fleet_sizes_str[0]` rig and showing `{python} StateOfPractice.threshold_word_str` million episodes taking `{python} StateOfPractice.one_m_years_1rig_str` continuous years on `{python} StateOfPractice.fleet_sizes_str[0]` rig versus `{python} StateOfPractice.one_m_days_100rig_str` continuous days on `{python} StateOfPractice.agibot_robots_str` rigs."}
 
 ```{python}
 #| echo: false
@@ -3096,20 +3123,21 @@ Comparing physical robot archives against web-scale language corpora requires ke
 # │ Goal:    Show physical robot dataset scaling without mixing incompatible
 # │          counting units on one vertical axis.
 # │ Show:    (a) 11 landmark physical robot corpora in physical episodes vs.
-# │          LeRobot Hub median; (b) 722 Epoch AI language models strictly in
-# │          training tokens (2018-2026); (c) wall-clock collection time
-# │          ceiling from @eq-data-demonstration-yield for 1, 10, and 100 rigs.
+# │          LeRobot Hub median; (b) documented pretraining token budgets
+# │          by release date, with GPT-3's dataset estimate shown separately;
+# │          (c) modeled collection time from @eq-data-demonstration-yield.
 # │ How:     StateOfPractice (above); mlsysim.viz.set_book_style()
 # │ Provenance: Panel (a) Tier-2 CSV vol4/05_data/data/robot_trajectory_datasets.csv
 # │   (author-reported physical episode counts across 11 manipulation corpora,
 # │   with Open X-Embodiment restricted to its 1,372,481 physical v1.0 episodes)
 # │   and LeRobotHub median bin; panel (b) Tier-2 CSV
 # │   vol4/05_data/data/epoch_models_scale_by_domain.csv (Epoch AI AI Models
-# │   database, CC-BY 4.0, filtered to the 722 Language models in tokens);
-# │   panel (c) analytical yield ceiling from mlsysim Scenarios.LatchDemonstrationCampaign
+# │   database, CC-BY 4.0, release dates and GPT-3 dataset estimate);
+# │   budgets from Models.Language, checked against the cited model papers.
+# │   Panel (c) uses mlsysim Scenarios.LatchDemonstrationCampaign
 # │   (@eq-data-demonstration-yield, 35.36 retained episodes/h/rig).
 # │   Epistemic: measured (panel a published physical corpus counts), cataloged
-# │   (panel b Epoch AI language token counts), and modeled (panel c yield ceiling).
+# │   (panel b dates and dataset estimate), reported (pretraining budgets), and modeled (panel c).
 # └─────────────────────────────────────────────────────────────────────────────
 import numpy as np
 from matplotlib.gridspec import GridSpec
@@ -3121,8 +3149,8 @@ plt = viz.plt
 COLORS = viz.COLORS
 
 _S = StateOfPractice
-fig = plt.figure(figsize=(8.2, 6.8))
-gs = GridSpec(2, 2, figure=fig, height_ratios=[1.05, 1.0], hspace=0.44, wspace=0.32)
+fig = plt.figure(figsize=(6.5, 5.55))
+gs = GridSpec(2, 2, figure=fig, height_ratios=[1.05, 1.0], hspace=0.52, wspace=0.38)
 ax1 = fig.add_subplot(gs[0, :])
 ax2 = fig.add_subplot(gs[1, 0])
 ax3 = fig.add_subplot(gs[1, 1])
@@ -3139,17 +3167,17 @@ _regime_style = {
 }
 _seen_regimes = set()
 _offsets_a = {
-    "Pinto & Gupta": (6, -12),
-    "Levine Grasping Farm": (6, 4),
-    "QT-Opt": (-44, -14),
-    "RoboNet": (-48, -14),
+    "Pinto & Gupta": (5, -13),
+    "Levine Grasping Farm": (6, 3),
+    "QT-Opt": (-38, -13),
+    "RoboNet": (-45, -13),
     "BridgeData V1": (-68, -4),
-    "RT-1": (-51, 1),
-    "BridgeData V2": (-76, -10),
-    "Open X-Embodiment": (-118, 5),
-    "DROID": (8, -10),
-    "OpenVLA pretraining": (-94, -10),
-    "AgiBot World": (-26, -24),
+    "RT-1": (-45, -3),
+    "BridgeData V2": (-70, -13),
+    "Open X-Embodiment": (-105, 5),
+    "DROID": (6, -10),
+    "OpenVLA pretraining": (-60, -13),
+    "AgiBot World": (-31, 6),
 }
 for _r in _S.traj_rows:
     _name = str(_r["dataset"])
@@ -3174,7 +3202,7 @@ for _r in _S.traj_rows:
         xy=(_yr, _ep),
         xytext=(_dx, _dy),
         textcoords="offset points",
-        fontsize=8.5,
+        fontsize=9,
         color=_col,
         arrowprops=dict(arrowstyle="-", color=_col, lw=0.6, alpha=0.65),
     )
@@ -3184,68 +3212,51 @@ ax1.axhline(_median_bin_midpoint, ls="--", color=COLORS["secondary"], lw=1.0, zo
 ax1.text(
     2015.4,
     34.0,
-    f"LeRobot Hub median bin ({LeRobotHub.median_lo_str}–{LeRobotHub.median_hi_str} episodes)",
-    fontsize=8.5,
+    f"Hub median bin ({LeRobotHub.median_lo_str}–{LeRobotHub.median_hi_str} episodes)",
+    fontsize=9,
     color=COLORS["secondary"],
 )
 ax1.set_xlim(2015.2, 2026.3)
 ax1.set_ylim(8, 1.5e7)
 ax1.set_xlabel("Publication year")
-ax1.set_ylabel("Physical episodes / trajectories")
-ax1.set_title("(a) Landmark physical robot datasets (episodes only)", loc="left", fontsize=10)
-ax1.legend(bbox_to_anchor=(0.99, 0.10), loc="lower right", frameon=False, fontsize=8.5)
+ax1.set_ylabel("Physical episodes / trajectories", fontsize=9)
+ax1.set_title("(a) Landmark physical robot datasets", loc="left", fontsize=10)
+ax1.legend(bbox_to_anchor=(0.99, 0.06), loc="lower right", frameon=False, fontsize=9)
 
-# ── Panel (b): Language pretraining corpora (tokens only, Epoch AI) ─────────
+# ── Panel (b): Documented pretraining budgets, dated by the Epoch catalog ───
 ax2.set_yscale("log")
-ax2.scatter(
-    [r[0] for r in _S.epoch_lang_only],
-    [r[1] for r in _S.epoch_lang_only],
-    s=10,
-    color=COLORS["RedLine"],
-    alpha=0.35,
-    marker="o",
-    zorder=2,
-)
-
-def _tok_label(point, name, scale, suffix, precision=0):
-    year, size = point
-    digits = fmt(size / scale, precision=precision, trim_trailing_zeros=True)
-    return year, size, f"{name} ({digits}{suffix})"
-
-_top_lang = max(_S.epoch_lang_only, key=lambda r: r[1])
-_b_annots = [
-    (*_tok_label(_S.epoch_lang_by_model["GPT-1"], "GPT-1", 1e9, "B", 1), (10, -34), "left"),
-    (*_tok_label(_S.epoch_lang_by_model["GPT-3 175B (davinci)"], "GPT-3", 1e9, "B", 0), (-58, 22), "left"),
-    (*_tok_label(_S.epoch_lang_by_model["DeepSeek-V3"], "DeepSeek-V3", 1e12, "T", 1), (-118, 12), "left"),
-    (_top_lang[0], _top_lang[1], f"2026 frontier ({fmt(_top_lang[1] / 1e12, precision=0)}T)", (-116, 18), "left"),
-]
-for _x, _y, _txt, (_dx, _dy), _ha in _b_annots:
-    ax2.plot(_x, _y, "o", ms=4.5, color=COLORS["RedLine"], zorder=5)
+_b_labels = {
+    "GPT-3 175B (davinci)": (f"GPT-3 ({_S.gpt3_training_b_str}B)\nDataset est. {_S.gpt3_dataset_b_str}B", (-8, -28), "left"),
+    "Gopher (280B)": ("Gopher", (10, -13), "left"),
+    "PaLM (540B)": ("PaLM", (8, -7), "left"),
+    "Chinchilla": ("Chinchilla", (-9, 9), "right"),
+    "Llama 2-70B": ("Llama 2", (8, -5), "left"),
+    "Llama 3.1-405B": ("Llama 3.1", (-8, 10), "right"),
+    "DeepSeek-V3": ("DeepSeek-V3", (-3, -17), "right"),
+}
+for _name, (_year, _tokens) in _S.language_budgets.items():
+    _caption, _offset, _align = _b_labels[_name]
+    ax2.plot(_year, _tokens, "o", ms=5, color=COLORS["RedLine"], zorder=5)
     ax2.annotate(
-        _txt,
-        xy=(_x, _y),
-        xytext=(_dx, _dy),
+        _caption,
+        xy=(_year, _tokens),
+        xytext=_offset,
         textcoords="offset points",
-        fontsize=7.8,
-        color=COLORS["RedLine"],
-        ha=_ha,
+        fontsize=9,
+        color=COLORS["primary"],
+        ha=_align,
         va="center",
-        bbox=dict(facecolor="white", edgecolor="none", alpha=0.88, pad=1.0),
-        arrowprops=dict(arrowstyle="-", color=COLORS["RedLine"], lw=0.7, alpha=0.8),
-        zorder=6,
+        arrowprops=dict(arrowstyle="-", color=COLORS["RedLine"], lw=0.7),
     )
+ax2.set_xlim(2019.9, 2025.4)
+ax2.set_ylim(2e10, 8e13)
+ax2.set_xticks(sorted({int(year) for year, _ in _S.language_budgets.values()}))
+ax2.set_xlabel("Publication year", fontsize=9)
+ax2.set_ylabel("Tokens processed", fontsize=9)
+ax2.set_title("(b) Language model pretraining", loc="left", fontsize=10)
 
-_b_vals = [r[1] for r in _S.epoch_lang_only]
-_b_ymin, _b_ymax = 4e4, 2e15
-check(min(_b_vals) >= _b_ymin and max(_b_vals) <= _b_ymax, "Panel b ylim clips language points")
-ax2.set_xlim(2017.8, 2026.9)
-ax2.set_ylim(_b_ymin, _b_ymax)
-ax2.set_xlabel("Publication year")
-ax2.set_ylabel("Training tokens (language)")
-ax2.set_title("(b) Language corpora (tokens only)", loc="left", fontsize=9.8)
-
-# ── Panel (c): Physical collection-time ceiling (@eq-data-demonstration-yield)
-_ep_grid = np.logspace(2.3, 6.2, 200)
+# ── Panel (c): Modeled collection time (@eq-data-demonstration-yield) ──────
+_ep_grid = np.geomspace(_S.plot_start, _S.plot_end, 200)
 _fleets = [
     (_S.fleet_sizes[0], COLORS["BlueLine"], "-", f"{_S.fleet_sizes[0]} rig"),
     (_S.fleet_sizes[1], POOL_COLOR, "--", f"{_S.fleet_sizes[1]} rigs"),
@@ -3258,7 +3269,7 @@ for _n_rigs, _col, _ls, _lbl in _fleets:
 
 for _ref_h, _ref_lbl in [(24.0, "1 day"), (720.0, "30 days"), (8760.0, "1 year")]:
     ax3.axhline(_ref_h, ls=":", color="#94A3B8", lw=0.8, zorder=1)
-    ax3.text(240, _ref_h * 1.18, _ref_lbl, fontsize=7.5, color="#64748B", va="bottom")
+    ax3.text(240, _ref_h * 1.18, _ref_lbl, fontsize=9, color=COLORS["secondary"], va="bottom")
 
 ax3.axvline(_S.oxe_threshold, ls="--", color="#CBD5E1", lw=0.8, zorder=1)
 
@@ -3267,9 +3278,9 @@ ax3.plot(_S.latch_campaign_episodes, _S.latch_campaign_hours, "o", ms=5.5, color
 ax3.annotate(
     f"Latch ({_S.latch_campaign_episodes // 1000}k, {fmt(_S.latch_campaign_hours, precision=1)} h)",
     xy=(_S.latch_campaign_episodes, _S.latch_campaign_hours),
-    xytext=(-14, 34),
+    xytext=(19, 16),
     textcoords="offset points",
-    fontsize=7.6,
+    fontsize=9,
     color=COLORS["BlueLine"],
     ha="center",
     bbox=dict(facecolor="white", edgecolor="none", alpha=0.88, pad=1.0),
@@ -3281,9 +3292,9 @@ ax3.plot(_S.oxe_threshold, _S.one_m_hours_1rig, "o", ms=5.5, color=COLORS["BlueL
 ax3.annotate(
     f"1M ep: {_S.one_m_years_1rig_str} yr",
     xy=(_S.oxe_threshold, _S.one_m_hours_1rig),
-    xytext=(-84, 6),
+    xytext=(-84, 5),
     textcoords="offset points",
-    fontsize=7.6,
+    fontsize=9,
     color=COLORS["BlueLine"],
     bbox=dict(facecolor="white", edgecolor="none", alpha=0.88, pad=1.0),
     arrowprops=dict(arrowstyle="-", color=COLORS["BlueLine"], lw=0.7),
@@ -3295,9 +3306,9 @@ ax3.plot(_S.oxe_threshold, _h_1m_100, "s", ms=5.5, color=PROPOSAL, zorder=5)
 ax3.annotate(
     f"100 rigs: {_S.one_m_days_100rig_str} d",
     xy=(_S.oxe_threshold, _h_1m_100),
-    xytext=(-2, -34),
+    xytext=(-3, -21),
     textcoords="offset points",
-    fontsize=7.6,
+    fontsize=9,
     color=PROPOSAL,
     ha="right",
     bbox=dict(facecolor="white", edgecolor="none", alpha=0.88, pad=1.0),
@@ -3306,13 +3317,14 @@ ax3.annotate(
 )
 
 ax3.set_xlim(_S.plot_start, _S.plot_end)
-ax3.set_ylim(1.0, 1.5e5)
-ax3.set_xlabel("Target retained episodes")
-ax3.set_ylabel("Wall-clock collection time (hours)")
-ax3.set_title("(c) Collection-time ceiling (35.36 ep/h/rig)", loc="left", fontsize=9.8)
-ax3.legend(loc="lower right", frameon=False, fontsize=8.0)
+check(_ep_grid[0] == _S.plot_start and _ep_grid[-1] == _S.plot_end, "Curves span the full interval in the alt text")
+ax3.set_ylim(0.03, 1.5e5)
+ax3.set_xlabel("Target retained episodes", fontsize=9)
+ax3.set_ylabel(f"Hours at {_S.latch_rate_str} ep/h/rig", fontsize=9)
+ax3.set_title("(c) Modeled collection time", loc="left", fontsize=10)
+ax3.legend(loc="lower right", frameon=False, fontsize=9, handlelength=1.4)
 
-fig.subplots_adjust(left=0.10, right=0.98, top=0.95, bottom=0.09)
+fig.subplots_adjust(left=0.105, right=0.985, top=0.951, bottom=0.095)
 plt.show()
 plt.close()
 ```
@@ -3423,7 +3435,7 @@ If mechanical vibration, fastener relaxation, or an accidental impact displaces 
 
 This form of the check requires a camera that views the arm from a fixed mount. A wrist camera moves with the arm\index{Camera calibration!fixed versus wrist-mounted verification} and sees little of it beyond the gripper, so its check views a stationary target of known pose instead, with forward kinematics supplying the pose of the camera's mount.
 
-::: {#fig-05-camera-calibration fig-env="figure" fig-pos="t" fig-cap="**Camera-to-robot calibration check on DROID scenes**: Randomly chosen DROID scenes with a robot mask rendered from the robot's URDF mesh at the recorded joint angles and projected through each camera's audited calibration, from the dataset's own post-hoc recalibration [@khazatsky2024droid]. Where the mask and the visible arm coincide, the extrinsics are consistent with the joint encoders; a displaced camera shows up as a mask that misses the arm, before any corrupted trajectory reaches the training pipeline. Source: Khazatsky et al., Fig. 13, CC BY 4.0." fig-alt="A seven-by-seven grid of darkened robot workspace photographs from many different rooms. In each, a colored silhouette of the robot arm, rendered from its kinematic model and recorded joint angles, is overlaid on the camera image."}
+::: {#fig-05-camera-calibration fig-env="figure" fig-pos="t" fig-cap="**Camera-to-robot calibration check on DROID scenes**: These DROID views show the arm after camera recalibration [@khazatsky2024droid]. The purple mask projects the robot's URDF mesh at the recorded joint angles. In the bottom-left frame, compare the mask with the outline of the gripper holding the can against the orange cabinet. The mask ends at the wrist, leaving the fingers exposed. Source: Khazatsky et al., arXiv:2403.12945v2, Fig. 13, CC BY 4.0." fig-alt="A seven-by-seven grid of darkened robot workspace photographs from many different rooms. In each, a colored silhouette of the robot arm, rendered from its kinematic model and recorded joint angles, is overlaid on the camera image. In the bottom-left frame, the purple mask ends above the gripper holding a can in front of an orange cabinet."}
 ![](images/jpg/fig05_real_camera_calibration.jpg){width="95%"}
 :::
 

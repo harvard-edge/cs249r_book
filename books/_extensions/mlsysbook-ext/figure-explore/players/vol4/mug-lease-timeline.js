@@ -8,12 +8,14 @@
   const art=context.verifiedArtwork.cloneNode(true),vb=art.viewBox.baseVal;
   if(!vb.width||!vb.height)throw Error('Original geometry missing');
   art.classList.add(NAME+'-art');art.setAttribute('role','img');art.setAttribute('aria-label',CFG.question+' Original artwork with synchronized mechanism overlay.');
+  // Overlay coordinates start after the first 33 pixels, the room the row labels need.
+  const inset=33,plotWidth=vb.width-inset;
   // The raster duration spans x=340–485 inside the bar at y=400–442.
-  const duration=el('g',{transform:`scale(${vb.width/1000})`,display:'none'});
+  const duration=el('g',{transform:`translate(${inset} 0) scale(${plotWidth/1000})`,display:'none'});
   duration.append(el('rect',{x:335,y:407,width:155,height:26,fill:'#EFE0D2'}),
    el('text',{x:645,y:426,'text-anchor':'end','font-family':'Arial, sans-serif','font-size':19,fill:'#1A202C'},'inference 336 ms'));
   art.append(duration);
-  const layer=el('svg',{viewBox:'0 0 1000 1000',width:vb.width,height:vb.height,preserveAspectRatio:'none','aria-hidden':'true'});art.append(layer);art.append(el('path',{d:`M${(vb.x+vb.width*.08).toFixed(1)},${(vb.y+vb.height*.08).toFixed(1)}h${(vb.width*.84).toFixed(1)}v${(vb.height*.84).toFixed(1)}h-${(vb.width*.84).toFixed(1)}z`,fill:'none',stroke:'none','data-mlsys-focus':''}));
+  const layer=el('svg',{viewBox:'0 0 1000 1000',x:inset,width:plotWidth,height:vb.height,preserveAspectRatio:'none','aria-hidden':'true'});art.append(layer);art.append(el('path',{d:`M${(vb.x+vb.width*.08).toFixed(1)},${(vb.y+vb.height*.08).toFixed(1)}h${(vb.width*.84).toFixed(1)}v${(vb.height*.84).toFixed(1)}h-${(vb.width*.84).toFixed(1)}z`,fill:'none',stroke:'none','data-mlsys-focus':''}));
   const scene=el('svg',{viewBox:'0 0 680 185',role:'img','aria-label':'Synchronized mechanism assembly',class:NAME+'-scene'});const proof=document.createElement('p');proof.className=NAME+'-proof';
   const sceneObserver=new IntersectionObserver(([entry])=>{
    root.classList.toggle(NAME+'-scene-visible',entry.isIntersecting);

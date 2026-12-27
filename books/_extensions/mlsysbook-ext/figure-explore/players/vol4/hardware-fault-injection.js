@@ -6,7 +6,7 @@
  window.MLSysFigureLessons[NAME]=async(root,context)=>{
   if(!context.verifiedArtwork||!window.MLSysOriginalPlayer)throw Error('Verified original artwork and shared player required');
   const art=context.verifiedArtwork.cloneNode(true),vb=art.viewBox.baseVal;
-  if (vb.width !== 3875 || vb.height !== 3323) throw Error('Expected the reviewed F1 plot geometry');
+  if (vb.width !== 3966 || vb.height !== 3323) throw Error('Expected the reviewed F1 plot geometry');
   // The onset bound and time labels extend beyond the highlighted traces.
   art.setAttribute('data-mlsys-keep', 'witness-and-speed-labels');
   art.classList.add(NAME+'-art');art.setAttribute('role','img');art.setAttribute('aria-label',CFG.question+' Original artwork with synchronized mechanism overlay.');
@@ -59,12 +59,12 @@
   const allowance = (D.travel_bound_mm - nominal).toFixed(0);
   const results = el('g',{'aria-hidden':'true','font-family':'Helvetica, Arial, sans-serif','font-size':75,'text-anchor':'end'});
   for (const [x,y,fill,ms,travel,margin] of [
-   [2840,2280,'#008F45',rest,nominal,`${allowance} mm allowance remains`],
-   [3170,2580,'#CB202D',D.rest_late_ms,D.travel_late_mm,`ρ = +${D.travel_margin_mm.toFixed(0)} mm`]
+   [2931,2280,'#008F45',rest,nominal,`${allowance} mm allowance remains`],
+   [3261,2580,'#CB202D',D.rest_late_ms,D.travel_late_mm,`ρ = +${D.travel_margin_mm.toFixed(0)} mm`]
   ]) {
-   results.append(el('rect',{x,y,width:3752-x,height:305,fill:'#fff'}));
+   results.append(el('rect',{x,y,width:3843-x,height:305,fill:'#fff'}));
    const lines = [`rest at ${Math.round(ms).toLocaleString('en-US')} ms`,`travel ${travel.toFixed(1)} mm`,margin];
-   lines.forEach((line,i)=>results.append(el('text',{x:3740,y:y+80+i*90,fill},line)));
+   lines.forEach((line,i)=>results.append(el('text',{x:3831,y:y+80+i*90,fill},line)));
   }
   art.append(results);
   // Both panels start at -3 ms and share the same horizontal pixel bounds
@@ -72,7 +72,7 @@
   const witnessEnd = 130, speedEnd = 1250;
   function timeX(ms, end) {
    const fraction = (ms + 3) / (end + 3);
-   return (916 + (3752 - 916) * fraction) * 1000 / vb.width;
+   return (1007 + (3843 - 1007) * fraction) * 1000 / vb.width;
   }
   function speedY(velocity) {
    // The source speed axis runs from zero to 1.18 times the aisle speed.

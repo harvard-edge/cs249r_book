@@ -164,6 +164,7 @@ class TwoSpeedRates:
     t_chunk = RM.chunk_inference_latency.to(millisecond)  # category: illustrative (P99 incl. vision)
     chunk_period = RM.chunk_period  # category: derived (renewal period)
     f_tick = RM.permission_rate  # category: chosen
+    f_current = RM.current_loop_rate  # category: chosen
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     intent_billions = RM.intent_model.parameters.to(param).magnitude / 1e9
@@ -187,6 +188,7 @@ class TwoSpeedRates:
     f_intent_str = fmt_frequency(f_intent, unit=hertz, precision=0)
     f_chunk_str = fmt_frequency(f_chunk, unit=hertz, precision=0)
     f_tick_str = fmt_frequency(f_tick, unit=kilohertz, precision=0)
+    f_current_str = fmt_frequency(f_current, unit=kilohertz, precision=0)
     t_intent_str = fmt_latency(round(t_intent.magnitude) * millisecond, unit=millisecond, precision=0)
     t_chunk_str = fmt_latency(t_chunk, unit=millisecond, precision=0)
     chunk_period_str = fmt_latency(chunk_period, unit=millisecond, precision=0)
@@ -203,9 +205,9 @@ The large model can propose many waypoints at once, but it takes longer to proce
 ![](images/svg/fig03_two_speed_brain.svg){width="90%"}
 :::
 
-The time to fetch the weights sets a limit on how often either proposer can answer. If every fresh evaluation must stream all of a model's weights from off-chip memory, its renewal rate can be no higher than the sustained bandwidth divided by the bytes of weights. At a fixed precision, that ceiling falls as the parameter count rises (@fig-cadence-gap). The intent model stores its weights as `{python} TwoSpeedRates.int4_bits_str`-bit integers (INT4, priced in @sec-brain-quantization) rather than `{python} TwoSpeedRates.fp16_bits_str`-bit floating point (FP16), which raises the ceiling. Both proposers still sit below their ceilings, well short of the kilohertz rate at which the permission path and the servo loops run. The weight transfer alone leaves out the work of processing the input in one pass through the model (the *prefill*) and then decoding the output. @Sec-brain-memory-wall accounts for both costs.
+The time to fetch the weights sets a limit on how often either proposer can answer. If every fresh evaluation must stream all of a model's weights from off-chip memory, its renewal rate can be no higher than the sustained bandwidth divided by the bytes of weights. At a fixed precision, that ceiling falls as the parameter count rises (@fig-cadence-gap). The intent model stores its weights as `{python} TwoSpeedRates.int4_bits_str`-bit integers (INT4, priced in @sec-brain-quantization) rather than `{python} TwoSpeedRates.fp16_bits_str`-bit floating point (FP16), which raises the ceiling. Both proposers run below their ceilings and far more slowly than the permission path, which checks motion at `{python} TwoSpeedRates.f_tick_str`. The drive current loop runs faster still, at `{python} TwoSpeedRates.f_current_str`. The weight transfer alone leaves out the work of processing the input in one pass through the model (the *prefill*) and then decoding the output. @Sec-brain-memory-wall accounts for both costs.
 
-::: {#fig-cadence-gap fig-env="figure" fig-pos="htb" fig-cap="**Cadence regimes on the machine's processor**: The weight-streaming ceiling $\ProposerEvaluationRate \le \SustainedMemoryBandwidth/\WeightMemory$ on the mobile manipulator's application processor for FP16 and INT4 weights (`{python} TwoSpeedRates.fp16_bits_str`-bit floating-point and `{python} TwoSpeedRates.int4_bits_str`-bit integer representations, @sec-brain-quantization) plotted against model parameter counts, alongside the operating points for the machine's intent model and chunk policy. This ceiling establishes an upper bound on throughput rather than an achieved operating frequency, because input token prefill, vision encoding, and autoregressive generation consume execution cycles beyond raw DRAM weight traffic (@sec-brain-memory-wall)." fig-alt="Log-log plot of update rate against parameter count. Two parallel descending lines show the FP16 and INT4 weight-streaming ceilings. The chunk policy at `{python} TwoSpeedRates.chunk_millions_str` million parameters and `{python} TwoSpeedRates.chunk_hz_str` hertz and the intent model at `{python} TwoSpeedRates.intent_billions_str` billion parameters and `{python} TwoSpeedRates.intent_hz_str` hertz both sit below their ceilings. Shaded bands mark the permission-loop, chunk, and intent rate ranges."}
+::: {#fig-cadence-gap fig-env="figure" fig-pos="htb" fig-cap="**Cadence regimes on the machine's processor**: The weight-streaming ceiling $\ProposerEvaluationRate \le \SustainedMemoryBandwidth/\WeightMemory$ on the mobile manipulator's application processor for FP16 and INT4 weights (`{python} TwoSpeedRates.fp16_bits_str`-bit floating-point and `{python} TwoSpeedRates.int4_bits_str`-bit integer representations, @sec-brain-quantization) plotted against model parameter counts, alongside the operating points for the machine's intent model and chunk policy. This ceiling establishes an upper bound on throughput rather than an achieved operating frequency, because input token prefill, vision encoding, and autoregressive generation consume execution cycles beyond raw DRAM weight traffic (@sec-brain-memory-wall)." fig-alt="Log-log plot of update rate against parameter count. Two parallel descending lines show the FP16 and INT4 weight-streaming ceilings. The chunk policy at `{python} TwoSpeedRates.chunk_millions_str` million parameters and `{python} TwoSpeedRates.chunk_hz_str` hertz and the intent model at `{python} TwoSpeedRates.intent_billions_str` billion parameters and `{python} TwoSpeedRates.intent_hz_str` hertz both sit below their ceilings. Shaded bands mark the rate ranges for stabilization and permission, chunk renewal, and intent revision."}
 
 ```{python}
 #| echo: false
@@ -256,7 +258,7 @@ check(_chunk[1] < _chunk_wall, "Chunk rate must sit below its FP16 streaming cei
 fig, ax, COLORS, plt = viz.setup_plot(figsize=(6.2, 5.2))
 ax.set_xscale("log")
 ax.set_yscale("log")
-ax.axhspan(100, 1000, color="gray", alpha=0.12, label="Permission and servo loops (100–1000 Hz)")
+ax.axhspan(100, 1000, color="gray", alpha=0.12, label="Stabilization and permission (100–1000 Hz)")
 # Vol IV roles: learned proposers in the proposal role (bronze); red is reserved for consequence.
 PROPOSAL = "#B87333"
 ax.axhspan(10, 50, color="#007A87", alpha=0.08, label="Chunk renewal (10–50 Hz)")
@@ -402,7 +404,7 @@ Where web-scale pretraining supplies semantic breadth for the slow intent tier, 
 
 A transformer reads *tokens*\index{Token!embedding of an input slice}, vectors called embeddings that each represent one slice of input, such as an image patch, a word fragment, or a joint angle. The words "pick up the mug" and the image patches showing the mug enter the model as tokens in the same sequence. Self-attention lets each token draw on information from other tokens (@fig-vla-architecture). Each additional camera view adds tokens, and with them work for the model. How much of that work the model repeats depends on what it saves for the next prediction.
 
-::: {#fig-vla-architecture fig-env="figure" fig-pos="t" fig-cap="**Embodied Vision-Language-Action (VLA) architecture**: A representative dataflow. (1) Camera patches receive 2D image-position and camera identifiers alongside language and robot-state tokens; metric depth still requires calibrated evidence. (2) Self-attention mixes the combined token sequence; the colored grid illustrates internal attention weights, not a verified affordance or grasp pose. (3) Autoregressive token decoders emit tokens sequentially, whereas one-pass chunk heads and iterative action experts generate candidate multi-step chunks ($\PolicyActionWindow$) in one pass or over several refinement steps. (4) An independent permission path checks candidate motion against sensed state and modeled limits before actuation. The schematic draws on the RT architectures [@brohan2023rt1; @brohan2023rt2], OpenVLA [@kim2024openvla], and Octo [@octo_2023]." fig-alt="Comprehensive architectural schematic of a Vision-Language-Action foundation model showing spatial patch slicing, 2D positional embeddings, multimodal self-attention weights in an illustrative image grid, discrete vs. continuous action decoders, and an independent proposal boundary. A teal arrow labeled measured state branches from the state feedback line into box 4, the permission path."}
+::: {#fig-vla-architecture fig-env="figure" fig-pos="t" fig-cap="**Embodied Vision-Language-Action (VLA) architecture**: A representative dataflow. (1) Camera patches receive 2D image-position and camera identifiers alongside language and robot-state tokens; metric depth still requires calibrated evidence. (2) Self-attention mixes the combined token sequence; the colored grid illustrates internal attention weights, not a verified affordance or grasp pose. (3) Autoregressive token decoders emit tokens sequentially, whereas one-pass chunk heads and iterative action experts generate candidate multi-step chunks ($\PolicyActionWindow$) in one pass or over several refinement steps. (4) An independent permission path checks candidate motion against sensed state and modeled limits before actuation. The schematic draws on the RT architectures [@brohan2023rt1; @brohan2023rt2], OpenVLA [@kim2024openvla], and Octo [@octo_2023]." fig-alt="Comprehensive architectural schematic of a Vision-Language-Action foundation model showing spatial patch slicing, 2D positional embeddings, multimodal self-attention weights in an illustrative image grid, a shared representation feeding three alternative decoders, and a proposal boundary. A teal arrow labeled measured state branches from the state feedback line into box 4, the permission path."}
 ![](images/svg/fig03_vla_architecture.svg){width="100%"}
 :::
 
@@ -738,7 +740,7 @@ Perception grounds what it recognizes in metric coordinates relative to the base
 
 [^fn-se3-pose-group]: **SE(3) Pose**\index{Special Euclidean group!SE(3) grounding}\index{Metric spatial grounding}: SE(3), the special Euclidean group in three dimensions, is the set of rigid-body poses, a rotation plus a translation with six degrees of freedom; "special" excludes mirror reflections, which no rigid object can undergo. Both a pose and a semantic label such as "mug handle" can be aged from their capture time, but only the pose has coordinates to compare with measured depth, which is why the handoff to planning is a pose and not a label.
 
-::: {#fig-cognitive-pipeline fig-env="figure" fig-pos="t" fig-cap="**The physical AI cognitive flow**: Ingestion supplies tokens to perception, which estimates the object's pose and dates it from capture. Memory carries that estimate forward with the time of the observation that supports it. Intent supplies a target under a lease, and planning produces candidate setpoints. Only the permission path, on its own `{python} TwoSpeedRates.f_tick_str` tick across the proposal boundary, can turn a proposal into an admitted command for the drives." fig-alt="Two rows of boxes. Top row: sensors (cameras, IMU, encoders) feed ingestion (hands on tokens), which feeds perception (hands on pose plus age), which feeds memory (hands on belief plus epoch). An arrow wraps from memory down to the second row: intent (hands on intent lease) feeds planning (hands on candidate setpoints). A dashed region labeled application processor encloses the stages from ingestion through planning. A dashed proposal arrow from planning crosses a vertical dashed line labeled proposal boundary into a permission path box (safety MCU, `{python} TwoSpeedRates.f_tick_str` tick), which sends an admitted command to drives and plant."}
+::: {#fig-cognitive-pipeline fig-env="figure" fig-pos="t" fig-cap="**The physical AI cognitive flow**: Ingestion supplies tokens to perception, which estimates the object's pose and dates it from capture. Memory carries that estimate forward with the time of the observation that supports it. Intent supplies a target under a lease, and planning produces candidate setpoints. Only the permission path, on its own `{python} TwoSpeedRates.f_tick_str` tick across the proposal boundary, can turn a proposal into an admitted command for the drives." fig-alt="Two rows of boxes. Top row: sensors (cameras, IMU, encoders) feed ingestion (tokens), which feeds perception (pose plus age), which feeds memory (belief plus epoch). An arrow wraps from memory down to the second row: intent (intent lease) feeds planning (candidate setpoints). A dashed region labeled application processor encloses the stages from ingestion through planning. A dashed proposal arrow from planning crosses a vertical dashed line labeled proposal boundary into a permission path box (safety MCU, `{python} TwoSpeedRates.f_tick_str` tick), which sends an admitted command to drives and plant."}
 ![](images/svg/fig03_cognitive_pipeline_horizontal.svg){width="100%"}
 :::
 
@@ -900,10 +902,10 @@ colors = [COLORS["BlueLine"] if v <= t_chunk else (COLORS["OrangeLine"] if v <= 
 y = range(len(tasks))
 ax.barh(list(y), vals, color=colors, height=0.6)
 for i, v in enumerate(vals):
-    ax.text(v * 1.15, i, f"{v:,.2f} ms" if v < 10 else (f"{v:,.0f} ms" if v < 1000 else f"{v / 1000:.1f} s"), va="center", fontsize=8.5)
+    ax.text(v * 1.15, i, f"{v:,.2f} ms" if v < 10 else (f"{v:,.0f} ms" if v < 1000 else f"{v / 1000:.1f} s"), va="center", fontsize=10)
 for t, label, side in ((t_chunk, "chunk period", "right"), (t_intent, "intent period", "left")):
     ax.axvline(t, color=COLORS["primary"], ls="--", lw=1)
-    ax.text(t / 1.08 if side == "right" else t * 1.08, -0.75, f"{label}: {t:.0f} ms", fontsize=8, va="center", ha=side)
+    ax.text(t / 1.08 if side == "right" else t * 1.08, -0.75, f"{label}: {t:.0f} ms", fontsize=10, va="center", ha=side)
 ax.set_yticks(list(y))
 ax.set_yticklabels([t for _, t in tasks])
 ax.set_xscale("log")
@@ -2114,11 +2116,11 @@ class EmbodiedModelScaling:
     band_high_str = fmt_int(band_high_millions)
 ```
 
-The machine needs a small, fast policy because the intent model's prefill alone takes longer than one renewal period. Two size ranges in the published models illustrate this division of labor\index{Two-speed brain architecture!parameter scaling} (@fig-03-parameter-by-domain). Across `{python} EmbodiedModelScaling.n_models_str` distinct language and robotics models with disclosed parameter counts in the Epoch AI catalog between `{python} EmbodiedModelScaling.start_year_str` and `{python} EmbodiedModelScaling.end_year_str` (`{python} EmbodiedModelScaling.n_lang_str` language entries and `{python} EmbodiedModelScaling.n_rob_str` robotics entries, with `{python} EmbodiedModelScaling.n_overlap_str` multimodal models tagged in both domains) [@epochai2026models], language models climbed past hundreds of billions of parameters.
+The machine needs a small, fast policy because the intent model's prefill alone takes longer than one renewal period. Two size ranges in the published models illustrate this division of labor\index{Two-speed brain architecture!parameter scaling} (@fig-03-parameter-by-domain). Across `{python} EmbodiedModelScaling.n_models_str` distinct language and robotics models with reported or estimated parameter counts in the Epoch AI catalog between `{python} EmbodiedModelScaling.start_year_str` and `{python} EmbodiedModelScaling.end_year_str` (`{python} EmbodiedModelScaling.n_lang_str` language entries and `{python} EmbodiedModelScaling.n_rob_str` robotics entries, with `{python} EmbodiedModelScaling.n_overlap_str` multimodal models tagged in both domains) [@epochai2026models], language models climbed past hundreds of billions of parameters.
 
-Embodied models rose with that curve from RT-1 (`{python} EmbodiedModelScaling.rt1_str`) to PaLM-E (`{python} EmbodiedModelScaling.palm_e_str`) and RT-2 (`{python} EmbodiedModelScaling.rt2_str`) in 2023, then settled lower with OpenVLA (`{python} IntentModelLatency.params_str`), $\pi_0$ (`{python} StateOfPractice.pi0_params_str`), Helix System 2 (`{python} StateOfPractice.helix_s2_params_str`), and GR00T N1 (`{python} StateOfPractice.gr00t_params_str`), each drawing on pretrained vision-language models to inherit web-scale semantic and visual breadth [@brohan2023rt1; @bjorck2025gr00t; @black2024pi0; @kim2024openvla; @figureai2025helix; @brohan2023rt2; @driess2023palme]. Alongside those backbones, a compact tier of visuomotor chunk policies and action experts, including ACT (`{python} EmbodiedModelScaling.chunk_params_str`), Octo-Base (`{python} EmbodiedModelScaling.octo_str`), Helix System 1 (`{python} StateOfPractice.helix_s1_params_str`), and the $\pi_0$ action expert (`{python} StateOfPractice.pi0_expert_str`), stayed near $10^8$ parameters to support rapid trajectory renewal [@zhao2023learning; @octo_2023; @figureai2025helix; @black2024pi0]. The machine's `{python} IntentModelLatency.params_str` intent model has about `{python} EmbodiedModelScaling.split_ratio_mult_str` as many parameters as ACT.
+Embodied models rose with that curve from RT-1 (`{python} EmbodiedModelScaling.rt1_str`) to PaLM-E (`{python} EmbodiedModelScaling.palm_e_str`) and RT-2 (`{python} EmbodiedModelScaling.rt2_str`) in 2023, then settled lower with OpenVLA (`{python} IntentModelLatency.params_str`), $\pi_0$ (`{python} StateOfPractice.pi0_params_str`), Helix System 2 (`{python} StateOfPractice.helix_s2_params_str`), and GR00T N1 (`{python} StateOfPractice.gr00t_params_str`), each drawing on pretrained vision-language models to inherit web-scale semantic and visual breadth [@brohan2023rt1; @bjorck2025gr00t; @black2024pi0; @kim2024openvla; @figureai2025helix; @brohan2023rt2; @driess2023palme]. Alongside those large models and backbones, a compact tier of visuomotor chunk policies and action experts, including ACT (`{python} EmbodiedModelScaling.chunk_params_str`), Octo-Base (`{python} EmbodiedModelScaling.octo_str`), Helix System 1 (`{python} StateOfPractice.helix_s1_params_str`), and the $\pi_0$ action expert (`{python} StateOfPractice.pi0_expert_str`), stayed near $10^8$ parameters to support rapid trajectory renewal [@zhao2023learning; @octo_2023; @figureai2025helix; @black2024pi0]. The machine's `{python} IntentModelLatency.params_str` intent model has about `{python} EmbodiedModelScaling.split_ratio_mult_str` as many parameters as ACT.
 
-::: {#fig-03-parameter-by-domain fig-env="figure" fig-pos="htb" fig-cap="**Parameter scaling of language and robotics models, 2018 to 2026**: Each point plots a model or component with a disclosed parameter count on a logarithmic axis against its publication date (multimodal robotics models tagged in both domains are plotted once in the robotics series). Language models scale past $10^{11}$ parameters, while the highlighted robotics models and components after 2022 illustrate two design regimes, marked by the shaded bands: multi-billion-parameter vision-language-action backbones that supply open-world semantic grounding, and compact `{python} EmbodiedModelScaling.helix_s1_size_math`–`{python} EmbodiedModelScaling.expert_size_math` visuomotor chunk policies and action experts sized for real-time renewal budgets. Catalog series from @epochai2026models; component sizes for ACT, Helix System 1, and the $\pi_0$ action expert from @zhao2023learning, @figureai2025helix, and @black2024pi0." fig-alt="Scatter plot of model parameter counts on a logarithmic axis from below 10 to the 5 to above 10 to the 14 against publication years from 2018 to 2026. Gray points show language models rising from about 10 to the 7 to above 10 to the 14. Blue circles mark other robotics models, including the labeled pre-bifurcation baseline RT-1 at `{python} EmbodiedModelScaling.rt1_millions_str` million parameters below the shaded bands, copper squares mark multi-billion-parameter robotics backbones including PaLM-E at `{python} EmbodiedModelScaling.palm_e_billions_str` billion, RT-2 at `{python} EmbodiedModelScaling.rt2_billions_str` billion, OpenVLA labeled `{python} IntentModelLatency.params_str`, Helix System 2 at `{python} StateOfPractice.helix_s2_params_str`, pi0 at `{python} EmbodiedModelScaling.pi0_billions_str` billion, and GR00T N1 at `{python} EmbodiedModelScaling.gr00t_billions_str` billion, and teal triangles inside a shaded band between `{python} EmbodiedModelScaling.band_low_str` million and `{python} EmbodiedModelScaling.band_high_str` million parameters mark compact chunk policies and action experts including ACT at `{python} EmbodiedModelScaling.act_millions_str` million, Octo-Base at `{python} EmbodiedModelScaling.octo_millions_str` million, Helix System 1 at `{python} EmbodiedModelScaling.helix_s1_millions_str` million, and the pi0 action expert at `{python} EmbodiedModelScaling.expert_millions_str` million."}
+::: {#fig-03-parameter-by-domain fig-env="figure" fig-pos="htb" fig-cap="**Parameter scaling of language and robotics models, 2018 to 2026**: Each point plots a model or component with a reported or estimated parameter count on a logarithmic axis against its publication date (multimodal robotics models tagged in both domains are plotted once in the robotics series). Language models scale past $10^{11}$ parameters, while the highlighted robotics models and components after 2022 illustrate two design regimes, marked by the shaded bands: large models and backbones that supply open-world semantic grounding, and compact `{python} EmbodiedModelScaling.helix_s1_size_math`–`{python} EmbodiedModelScaling.expert_size_math` visuomotor chunk policies and action experts sized for real-time renewal budgets. Catalog series from @epochai2026models; component sizes for ACT, Helix System 1, and the $\pi_0$ action expert from @zhao2023learning, @figureai2025helix, and @black2024pi0." fig-alt="Scatter plot of model parameter counts on a logarithmic axis from below 10 to the 5 to above 10 to the 14 against publication years from 2018 to 2026. Gray points show language models rising from about 10 to the 7 to above 10 to the 14. Open blue circles mark other robotics models. A filled blue circle marks RT-1 at `{python} EmbodiedModelScaling.rt1_millions_str` million parameters below the shaded bands. Copper squares mark large models and backbones including PaLM-E at `{python} EmbodiedModelScaling.palm_e_billions_str` billion, RT-2 at `{python} EmbodiedModelScaling.rt2_billions_str` billion, OpenVLA labeled `{python} IntentModelLatency.params_str`, Helix System 2 at `{python} StateOfPractice.helix_s2_params_str`, pi0 at `{python} EmbodiedModelScaling.pi0_billions_str` billion and GR00T N1 at `{python} EmbodiedModelScaling.gr00t_billions_str` billion. The counts for pi0 and GR00T N1 cover the entire models. Teal triangles inside a shaded band between `{python} EmbodiedModelScaling.band_low_str` million and `{python} EmbodiedModelScaling.band_high_str` million parameters mark compact chunk policies and action experts including ACT at `{python} EmbodiedModelScaling.act_millions_str` million, Octo-Base at `{python} EmbodiedModelScaling.octo_millions_str` million, Helix System 1 at `{python} EmbodiedModelScaling.helix_s1_millions_str` million, and the pi0 action expert at `{python} EmbodiedModelScaling.expert_millions_str` million."}
 
 ```{python}
 #| echo: false
@@ -2130,18 +2132,19 @@ Embodied models rose with that curve from RT-1 (`{python} EmbodiedModelScaling.r
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: @fig-03-parameter-by-domain in @sec-brain-two-proposers
 # │ Goal:    show how robotics models split into a multi-billion-parameter
-# │          VLM/VLA backbone tier and a compact fast chunk-policy tier
+# │          model and backbone tier and a compact fast chunk-policy tier
 # │ Show:    Language vs. Robotics scatter from Epoch AI (2018-2026) plus
-# │          labeled VLM/VLA backbones and visuomotor chunk policies/experts
+# │          labeled large models, backbones, and visuomotor chunk policies/experts
 # │ How:     EmbodiedModelScaling (above); mlsysim.viz.setup_plot()
 # │ Provenance: Tier-2 CSV vol4/03_brain/data/epoch_models_scale_by_domain.csv
 # │   (Epoch AI AI Models database, CC-BY 4.0, deduplicated across multi-domain
 # │   tags to 1,516 distinct models) supplemented by component parameter counts
 # │   for ACT (Zhao et al. 2023), Helix System 1 (Figure AI 2025), and the pi0
-# │   action expert (Black et al. 2024). Epistemic: modeled (literature-reported
+# │   action expert (Black et al. 2025). Epistemic: modeled (literature-reported
 # │   and Epoch-estimated parameter counts).
 # └─────────────────────────────────────────────────────────────────────────────
 import numpy as np
+import matplotlib.patheffects as path_effects
 from mlsysim import viz
 from mlsysim.fmt import check
 
@@ -2170,16 +2173,28 @@ ax.scatter(_ly, _lp, s=11, color=COLORS["grid"], alpha=0.45, label="Language mod
 
 _rob_bg = [(y, p) for y, p, m in _S.rob_rows if m not in _highlighted_csv_names]
 ax.scatter(
-    [r[0] for r in _rob_bg], [r[1] for r in _rob_bg], s=22, color=COLORS["BlueLine"], alpha=0.65, label="Other robotics models (Epoch AI)", zorder=3
+    [r[0] for r in _rob_bg],
+    [r[1] for r in _rob_bg],
+    s=22,
+    facecolors="none",
+    edgecolors=COLORS["BlueLine"],
+    linewidths=1.1,
+    alpha=0.8,
+    label="Other robotics models (Epoch AI)",
+    zorder=3,
 )
 
 # 2. Shaded regime bands for the two-speed split
 ax.axhspan(1.5e9, 7e11, color=PROPOSAL, alpha=0.07, zorder=1)
 ax.axhspan(_S.band_low_millions * 1e6, _S.band_high_millions * 1e6, color=CHUNK_COLOR, alpha=0.09, zorder=1)
 
+# Separate the labels and their leaders from the dense catalog points.
+_label_outline = [path_effects.withStroke(linewidth=3, foreground="white")]
+_leader_outline = [path_effects.withStroke(linewidth=3.5, foreground="white")]
+
 # 2b. Labeled pre-bifurcation single-step baseline (3 Hz, neutral robotics series)
 _rt1_x, _rt1_y = _S.rob_by_model["RT-1"]
-ax.plot(_rt1_x, _rt1_y, "o", ms=5.5, color=COLORS["BlueLine"], zorder=5)
+ax.plot(_rt1_x, _rt1_y, "o", ms=5.5, color=COLORS["BlueLine"], path_effects=_label_outline, zorder=6)
 ax.annotate(
     f"RT-1 ({_S.rt1_str})",
     xy=(_rt1_x, _rt1_y),
@@ -2187,17 +2202,18 @@ ax.annotate(
     textcoords="offset points",
     fontsize=9,
     color=COLORS["BlueLine"],
-    arrowprops=dict(arrowstyle="-", color=COLORS["BlueLine"], lw=0.7, alpha=0.7),
+    path_effects=_label_outline,
+    arrowprops=dict(arrowstyle="-", color=COLORS["BlueLine"], lw=0.7, path_effects=_leader_outline),
 )
 
-# 3. Highlighted tier 2 (slow VLM/VLA backbones, CSV dates and Helix S2 component size) and tier 1 (fast chunk policies / experts)
+# 3. Large models and backbones (CSV dates and Helix S2 component size) and fast chunk policies / experts
 _vla_pts = [
-    (*_S.rob_by_model["PaLM-E"], f"PaLM-E ({_S.palm_e_str})", (-90, -3)),
+    (*_S.rob_by_model["PaLM-E"], f"PaLM-E ({_S.palm_e_str})", (-90, 9)),
     (*_S.rob_by_model["RT-2"], f"RT-2 ({_S.rt2_str})", (-66, -4)),
     (*_S.rob_by_model["OpenVLA"], f"OpenVLA ({IntentModelLatency.params_str})", (-86, -3)),
     (*_S.rob_by_model["π0 (pi-zero)"], fr"$\pi_0$ ({StateOfPractice.pi0_params_str})", (-54, -18)),
     (_S.rob_by_model["Helix"][0], _S.helix_s2_params, f"Helix S2 ({StateOfPractice.helix_s2_params_str})", (10, 14)),
-    (*_S.rob_by_model["GR00T N1 2B"], f"GR00T N1 ({StateOfPractice.gr00t_params_str})", (16, -13)),
+    (*_S.rob_by_model["GR00T N1 2B"], f"GR00T N1 ({StateOfPractice.gr00t_params_str})", (16, -11)),
 ]
 for _i, (_x, _y, _lbl, (_dx, _dy)) in enumerate(_vla_pts):
     ax.plot(
@@ -2206,8 +2222,9 @@ for _i, (_x, _y, _lbl, (_dx, _dy)) in enumerate(_vla_pts):
         "s",
         ms=6.5,
         color=PROPOSAL,
-        zorder=5,
-        label="VLM / VLA backbones (1–10 Hz)" if _i == 0 else None,
+        path_effects=_label_outline,
+        zorder=6,
+        label="Large models and backbones" if _i == 0 else None,
     )
     ax.annotate(
         _lbl,
@@ -2216,13 +2233,14 @@ for _i, (_x, _y, _lbl, (_dx, _dy)) in enumerate(_vla_pts):
         textcoords="offset points",
         fontsize=9,
         color=PROPOSAL,
-        arrowprops=dict(arrowstyle="-", color=PROPOSAL, lw=0.7, alpha=0.7),
+        path_effects=_label_outline,
+        arrowprops=dict(arrowstyle="-", color=PROPOSAL, lw=0.7, path_effects=_leader_outline),
     )
 
 _fast_pts = [
     (_S.act_year, _S.chunk_params, f"ACT ({_S.chunk_params_str})", (-52, 16)),
     (*_S.rob_by_model["Octo-Base"], f"Octo-Base ({_S.octo_str})", (14, -36)),
-    (_S.rob_by_model["π0 (pi-zero)"][0], _S.pi0_expert_params, fr"$\pi_0$ Expert ({StateOfPractice.pi0_expert_str})", (14, -3)),
+    (_S.rob_by_model["π0 (pi-zero)"][0], _S.pi0_expert_params, fr"$\pi_0$ Expert ({StateOfPractice.pi0_expert_str})", (14, -5)),
     (_S.rob_by_model["Helix"][0], _S.helix_s1_params, f"Helix S1 ({StateOfPractice.helix_s1_params_str})", (12, -12)),
 ]
 for _i, (_x, _y, _lbl, (_dx, _dy)) in enumerate(_fast_pts):
@@ -2232,7 +2250,8 @@ for _i, (_x, _y, _lbl, (_dx, _dy)) in enumerate(_fast_pts):
         "^",
         ms=7,
         color=CHUNK_COLOR,
-        zorder=5,
+        path_effects=_label_outline,
+        zorder=6,
         label="Chunk policies and experts (10–200 Hz)" if _i == 0 else None,
     )
     ax.annotate(
@@ -2242,7 +2261,8 @@ for _i, (_x, _y, _lbl, (_dx, _dy)) in enumerate(_fast_pts):
         textcoords="offset points",
         fontsize=9,
         color=CHUNK_COLOR,
-        arrowprops=dict(arrowstyle="-", color=CHUNK_COLOR, lw=0.7, alpha=0.7),
+        path_effects=_label_outline,
+        arrowprops=dict(arrowstyle="-", color=CHUNK_COLOR, lw=0.7, path_effects=_leader_outline),
     )
 
 _ymin, _ymax = 3e4, 3e14
@@ -3015,12 +3035,12 @@ class CalibrationRegimes:
 
 The stipulated values in @tbl-03-calibration-degradation illustrate how a change in the scene or the sensors can open a gap between confidence and task success. The near-OOD row illustrates *covariate shift*. Reflections or shadows change the inputs the model encounters while the correct output for a given input stays the same. In each shifted regime the reported confidence exceeds the task success rate\index{Confidence score!distribution shift and task success}. If every near-OOD proposal receives the tabulated score, any threshold that admits the successful ones also admits those that fail. Whether a failed attempt poses a hazard depends on the motion and the scene. Glare can hide a glass partition from the camera, for example, so the model can give a high score to a reach that would strike the glass. The permission path needs independent evidence about the obstruction and the machine's ability to respond before it can choose whether to slow down, collect another frame, or stop.
 
-| Distribution Shift Regime               | Physical & Environmental Trigger                                             | Confidence vs. Success                         | Confidence–Success Gap ($\text{conf}-\text{succ}$) | Downstream Supervisory Action                                                     |
-|:----------------------------------------|:-----------------------------------------------------------------------------|:-----------------------------------------------|:---------------------------------------------------|:----------------------------------------------------------------------------------|
-| **In-Distribution** (Nominal Baseline)  | Clean optics, structured laboratory lighting, nominal workpiece textures     | `{python} CalibrationRegimes.in_pair_math`     | `{python} CalibrationRegimes.in_gap_math`          | Apply independent limits before nominal execution                                 |
-| **Near-OOD Shift** (Covariate Shift)    | Specular reflections, lens water droplets, dynamic shadow transitions        | `{python} CalibrationRegimes.near_pair_math`   | `{python} CalibrationRegimes.near_gap_math`        | Abstain or seek new evidence; permit probing only with a qualified contact policy |
-| **Far-OOD Shift** (Semantic Shift)      | Uncataloged deformable obstacles, human limb intrusion into workspace        | `{python} CalibrationRegimes.far_pair_math`    | `{python} CalibrationRegimes.far_gap_math`         | Reject proposal; use feasible controlled response                                 |
-| **Sensor Degradation** (Hardware Drift) | Photodetector thermal noise ($>75^\circ\text{C}$), focal blur from vibration | `{python} CalibrationRegimes.sensor_pair_math` | `{python} CalibrationRegimes.sensor_gap_math`      | Restrict operation to modes supported despite the sensor degradation              |
+| Distribution Shift Regime               | Physical & Environmental Trigger                                              | Confidence vs. Success                         | Confidence–Success Gap ($\text{conf}-\text{succ}$) | Downstream Supervisory Action                                                     |
+|:----------------------------------------|:------------------------------------------------------------------------------|:-----------------------------------------------|:---------------------------------------------------|:----------------------------------------------------------------------------------|
+| **In-Distribution** (Nominal Baseline)  | Clean optics, structured laboratory lighting, nominal workpiece textures      | `{python} CalibrationRegimes.in_pair_math`     | `{python} CalibrationRegimes.in_gap_math`          | Apply independent limits before nominal execution                                 |
+| **Near-OOD Shift** (Covariate Shift)    | Specular reflections, lens water droplets, dynamic shadow transitions         | `{python} CalibrationRegimes.near_pair_math`   | `{python} CalibrationRegimes.near_gap_math`        | Abstain or seek new evidence; permit probing only with a qualified contact policy |
+| **Far-OOD Shift** (Semantic Shift)      | Uncataloged deformable obstacles, human limb intrusion into workspace         | `{python} CalibrationRegimes.far_pair_math`    | `{python} CalibrationRegimes.far_gap_math`         | Reject proposal; use feasible controlled response                                 |
+| **Sensor Degradation** (Hardware Drift) | Photodetector noise at elevated sensor temperature, focal blur from vibration | `{python} CalibrationRegimes.sensor_pair_math` | `{python} CalibrationRegimes.sensor_gap_math`      | Restrict operation to modes supported despite the sensor degradation              |
 
 : **Illustrative Confidence–Success gaps under distribution shift**: Stipulated confidence and task-success rates for four operating regimes, with candidate responses requiring separate physical justification. These values are illustrative, not test results. {#tbl-03-calibration-degradation tbl-colwidths="[18,18,20,24,20]"}
 
@@ -3219,14 +3239,14 @@ Learning lets a robot recognize targets in scenes too varied for hand-written ru
 
 Once the tracker confirms the match, it supplies the mug's current position to the policy. The policy dates the trajectory from the oldest observation it used. The permission path checks the target and motion separately. It dates the target from the capture that supports the tracker's latest confirmed estimate and the motion from the trajectory's timestamp. Even a timely, smooth, confident proposal can be wrong, so before admitting movement the permission path compares the grasp with independent measurements and the trajectory with the machine's current state and limits. @Tbl-03-key-equations gives the bounds on inference and on the use of a chunk.
 
-| Equation                                                                                                                                                                                                                         | What it bounds or decides                                                                                                                                                                                                                        | Derived                        |
-|:---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|:-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|:-------------------------------|
-| $\ProposerEvaluationRate \le \SustainedMemoryBandwidth/\WeightMemory$                                                                                                                                                            | An upper bound on renewal rate when each fresh evaluation streams the weights at least once                                                                                                                                                      | @eq-brain-memory-wall          |
-| $\ArithmeticIntensity = \text{FLOPs}/\text{bytes transferred}$                                                                                                                                                                   | Arithmetic intensity vs. the processor ridge point, determining whether a workload phase is bandwidth-bound or compute-bound (batch-1 decode with FP16 weights sits near one FLOP per byte; prefill approaches $\SequenceLength$ FLOPs per byte) | @eq-brain-arithmetic-intensity |
-| $\ProposerInferenceTime \approx \max\!\left(\frac{\PrefillOperations}{\EfficiencyHw\,\PeakRate}, \frac{\WeightMemory}{\SustainedMemoryBandwidth}\right) + (\EmittedTokenCount-1)\frac{\WeightMemory}{\SustainedMemoryBandwidth}$ | Estimated prefill and decode time. With compute-bound prefill, weight-only quantization shortens only the decode sweeps                                                                                                                          | @eq-brain-eval-latency         |
-| $\KvCacheMemory = 2 \times \LayerCount \times \HiddenDimension \times \SequenceLength \times \ElementStorageSize$                                                                                                                | Storage for full-width keys and values, proportional to the number of retained tokens                                                                                                                                                            | @eq-brain-kv-cache             |
-| $\MinimumChunkSetpointCount = \left\lceil (\ChunkRenewalPeriod + \ProposerInferenceTime)/\SetpointStepInterval \right\rceil$                                                                                                     | Minimum action intervals from capture to replacement, with $\ProposerInferenceTime$ the time to compute the successor. Interpolating between waypoints requires one additional endpoint                                                          | @eq-brain-min-supply           |
-| $\EvidenceHorizon = \sqrt{2(\PositionalTaskTolerance - \InitialTrackingError)/\SlipAccelerationBound}$                                                                                                                           | Time until residual slip can exhaust the grasp tolerance, assuming an exact velocity estimate. The replacement age $\ChunkRenewalPeriod + \ProposerInferenceTime$ must fit within it                                                             | @eq-brain-evidence-horizon     |
+| Equation                                                                                                                                                                                                                         | What it bounds or decides                                                                                                                                                                                 | Derived                        |
+|:---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|:----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|:-------------------------------|
+| $\ProposerEvaluationRate \le \SustainedMemoryBandwidth/\WeightMemory$                                                                                                                                                            | An upper bound on renewal rate when each fresh evaluation streams the weights at least once                                                                                                               | @eq-brain-memory-wall          |
+| $\ArithmeticIntensity = \text{FLOPs}/\text{off-chip bytes transferred}$                                                                                                                                                          | The ridge point separates bandwidth-bound from compute-bound work. Counting FP16 weight traffic alone, batch-one decoding uses about one FLOP per byte and prefill about $\SequenceLength$ FLOPs per byte | @eq-brain-arithmetic-intensity |
+| $\ProposerInferenceTime \approx \max\!\left(\frac{\PrefillOperations}{\EfficiencyHw\,\PeakRate}, \frac{\WeightMemory}{\SustainedMemoryBandwidth}\right) + (\EmittedTokenCount-1)\frac{\WeightMemory}{\SustainedMemoryBandwidth}$ | Estimated prefill and decode time. With compute-bound prefill, weight-only quantization shortens only the decode sweeps                                                                                   | @eq-brain-eval-latency         |
+| $\KvCacheMemory = 2 \times \LayerCount \times \HiddenDimension \times \SequenceLength \times \ElementStorageSize$                                                                                                                | Storage for full-width keys and values, proportional to the number of retained tokens                                                                                                                     | @eq-brain-kv-cache             |
+| $\MinimumChunkSetpointCount = \left\lceil (\ChunkRenewalPeriod + \ProposerInferenceTime)/\SetpointStepInterval \right\rceil$                                                                                                     | Minimum action intervals from capture to replacement, with $\ProposerInferenceTime$ the time to compute the successor. Interpolating between waypoints requires one additional endpoint                   | @eq-brain-min-supply           |
+| $\EvidenceHorizon = \sqrt{2(\PositionalTaskTolerance - \InitialTrackingError)/\SlipAccelerationBound}$                                                                                                                           | Time until residual slip can exhaust the grasp tolerance, assuming an exact velocity estimate. The replacement age $\ChunkRenewalPeriod + \ProposerInferenceTime$ must fit within it                      | @eq-brain-evidence-horizon     |
 
 : **Key equations of the cognitive brain**: The first four relations bound renewal rate and estimate inference time and storage. The last two compare the time to replacement with the available motion and the evidence horizon. {#tbl-03-key-equations tbl-colwidths="[36,46,18]"}
 

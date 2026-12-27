@@ -57,14 +57,14 @@
       const fl = FLOORS[fk];
       return [
         {
-          label: 'Sum translational and rotating mass (387 kg)',
+          label: 'Bound effective mass (at most 387 kg)',
           description:
             'The drives must slow the loaded chassis and the spinning parts. At the 387 kg upper bound on effective mass, a 2.0 m/s² stop requires 774 N of rim effort. Only the chassis mass enters the floor shear.'
         },
         {
-          label: 'Check direct-drive hub torque (2.33 m/s²)',
+          label: 'Check the torque-limited deceleration ceiling (≥ 2.33 m/s²)',
           description:
-            'In panel (b), each direct-drive hub motor converts 60 N·m at a radius of 133 mm into 451 N of rim effort. The pair supplies 902 N. At the upper bound on effective mass, the torque ceiling is 2.33 m/s².'
+            'In panel (b), each direct-drive hub motor converts 60 N·m at a radius of 133 mm into 451 N of rim effort. The pair supplies 902 N. At the upper bound on effective mass, the torque-limited deceleration ceiling is 2.33 m/s².'
         },
         {
           label: 'Check the rated load share φ ≈ 0.815',
@@ -186,29 +186,29 @@
 
       const regions = [
         [
-          { x: 186, y: 122, w: 120, h: 66, rx: 3, s: '#007A87', f: 'rgba(0, 122, 135, 0.12)' },
-          { x: 474, y: 266, w: 182, h: 50, rx: 3, s: '#007A87', f: 'rgba(0, 122, 135, 0.10)' }
+          { x: 74, y: 120, w: 223, h: 94, rx: 3, s: '#007A87', f: 'rgba(0, 122, 135, 0.12)' },
+          { x: 474, y: 267, w: 182, h: 51, rx: 3, s: '#007A87', f: 'rgba(0, 122, 135, 0.10)' }
         ],
         [{ x: 466, y: 12, w: 198, h: 312, rx: 4, s: '#059669', f: 'rgba(5, 150, 105, 0.09)' }],
         [
-          { x: 126, y: 208, w: 72, h: 86, rx: 3, s: '#007A87', f: 'rgba(0, 122, 135, 0.13)' },
-          { x: 68, y: 222, w: 50, h: 68, rx: 3, s: '#475569', f: 'rgba(71, 85, 105, 0.12)' },
-          { x: 314, y: 222, w: 54, h: 68, rx: 3, s: '#475569', f: 'rgba(71, 85, 105, 0.12)' }
+          { x: 124, y: 208, w: 74, h: 49, rx: 3, s: '#007A87', f: 'rgba(0, 122, 135, 0.13)' },
+          { x: 68, y: 222, w: 50, h: 34, rx: 3, s: '#475569', f: 'rgba(71, 85, 105, 0.12)' },
+          { x: 314, y: 222, w: 54, h: 34, rx: 3, s: '#475569', f: 'rgba(71, 85, 105, 0.12)' }
         ],
         [
           {
-            x: 78,
+            x: 18,
             y: 238,
-            w: 310,
-            h: 62,
+            w: 434,
+            h: 90,
             rx: 4,
             s: fl.pass ? '#059669' : '#DC2626',
             f: fl.pass ? 'rgba(5, 150, 105, 0.11)' : 'rgba(220, 38, 38, 0.13)'
           }
         ],
-        [{ x: 214, y: 126, w: 190, h: 146, rx: 4, s: '#DC2626', f: 'rgba(220, 38, 38, 0.11)' }],
+        [{ x: 201, y: 118, w: 253, h: 186, rx: 4, s: '#DC2626', f: 'rgba(220, 38, 38, 0.11)' }],
         [
-          { x: 30, y: 140, w: 396, h: 160, rx: 4, s: '#D97706', f: 'rgba(217, 119, 6, 0.08)' },
+          { x: 30, y: 118, w: 424, h: 186, rx: 4, s: '#D97706', f: 'rgba(217, 119, 6, 0.08)' },
           { x: 466, y: 12, w: 198, h: 312, rx: 4, s: '#059669', f: 'rgba(5, 150, 105, 0.06)' }
         ]
       ];
@@ -229,10 +229,10 @@
       }
 
       if (index === 0) {
-        addPill(185, 58, 'm_eff = 368 kg + 19 kg rotating = 387 kg', '#007A87', '#F0FDFA', '#0F766E');
+        addPill(185, 58, 'm_eff ≤ 368 kg + 19 kg = 387 kg', '#007A87', '#F0FDFA', '#0F766E');
         focusGuard.setAttribute('d', 'M20,12h644v312h-644z');
       } else if (index === 1) {
-        addPill(185, 58, 'Torque limit: 902 N / 387 kg = 2.33 m/s²', '#059669', '#DCFCE7', '#047857');
+        addPill(185, 58, 'Torque ceiling ≥ 2.33 m/s²', '#059669', '#DCFCE7', '#047857');
         focusGuard.setAttribute('d', 'M454,10h212v316h-212z');
       } else if (index === 2) {
         addPill(185, 58, 'Rated φ ≈ 0.815 · 18.5% on casters', '#007A87', '#F0FDFA', '#0F766E');
@@ -253,20 +253,20 @@
         addPill(185, 58, 'Pitch: tips if h_cg / d_lead > 4.90', '#DC2626', '#FEE2E2', '#991B1B');
         focusGuard.setAttribute('d', 'M20,14h434v308h-434z');
       } else {
-        addPill(185, 58, 'h_cg & d_lead unmeasured → conditional record', '#D97706', '#FEF3C7', '#B45309');
+        addPill(160, 58, 'h_cg & d_lead unmeasured → conditional record', '#D97706', '#FEF3C7', '#B45309');
         focusGuard.setAttribute('d', 'M20,12h644v312h-644z');
       }
 
       liveStrip.innerHTML = `
-        <span class="is-pass">Torque <strong>2.33 m/s² PASS</strong></span>
+        <span class="is-pass">Torque <strong>≥ 2.33 m/s² PASS</strong></span>
         <span class="${fl.pass ? 'is-pass' : 'is-fail'}">Traction <strong>${fl.shortLabel}</strong></span>
         <span class="is-open">Pitch <strong>≤ 4.90 UNMEASURED</strong></span>
       `;
 
       cards.innerHTML = `
         <div class="v4-brk-card is-pass">
-          <span>Drive torque ceiling</span>
-          <strong>2.33 m/s² (902 N / 387 kg · PASS)</strong>
+          <span>Torque-limited deceleration ceiling</span>
+          <strong>≥ 2.33 m/s² (902 N / 387 kg · PASS)</strong>
         </div>
         <div class="v4-brk-card ${fl.pass ? 'is-pass' : 'is-fail'}">
           <span>Floor traction (${fl.label})</span>
@@ -278,9 +278,7 @@
         </div>
       `;
 
-      readout.textContent = `Credible deceleration a_brake ≤ min(a_torque = 2.33 m/s², a_traction = ${fl.aTraction.toFixed(
-        2
-      )} m/s², a_tip = unmeasured) vs. 2.00 m/s² stopping-budget premise.`;
+      readout.textContent = `For the 2.00 m/s² stop, the modeled torque ceiling is at least 2.33 m/s². Traction allows at most ${fl.aTraction.toFixed(2)} m/s² at the stated load share. The tip-over limit remains unmeasured.`;
       root.dataset.step = String(index);
       root.dataset.floor = floorKey;
       root.dataset.tractionPass = String(fl.pass);
@@ -294,7 +292,7 @@
       intro:
         'Compare the hub torque, floor friction, and pitch limits against the 2.0 m/s² braking budget.',
       scope:
-        'Physical braking-ceiling audit from fig02_braking_fbd.svg and mlsysim Scenarios.WarehouseBaseBrakingCeilings: 368 kg loaded mass + 19 kg reflected rotor inertia (m_eff = 387 kg), two ZLTECH 60 N·m direct-drive hub motors at r = 133 mm (902 N, 2.33 m/s²), rated load share φ ≈ 0.815 (minimum μ ≈ 0.250 vs. 0.204 at φ = 1), and unmeasured CoG geometry (h_cg / d_lead ≤ 4.90).',
+        'Physical braking-ceiling audit from fig02_braking_fbd.svg and mlsysim Scenarios.WarehouseBaseBrakingCeilings: 368 kg loaded mass plus at most 19 kg of equivalent rotor mass (m_eff ≤ 387 kg), two ZLTECH 60 N·m direct-drive hub motors at r = 133 mm (902 N, at least 2.33 m/s²), rated load share φ ≈ 0.815 (minimum μ ≈ 0.250 vs. 0.204 at φ = 1), and unmeasured CoG geometry (h_cg / d_lead ≤ 4.90).',
       viewControls,
       steps,
       render(i, { stage, details }) {

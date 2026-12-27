@@ -49,8 +49,9 @@
     ];
     const freeCounts=[0,0,5,6,9,9,9];
     function epoch(label,value,color) {
+      const size=label.querySelector('tspan').getAttribute('font-size');
       label.replaceChildren(document.createTextNode('t'));
-      const sub=document.createElementNS(ns,'tspan');sub.setAttribute('baseline-shift','sub');sub.setAttribute('font-size','8.5');sub.textContent=String(value);label.append(sub);label.setAttribute('fill',color);
+      const sub=document.createElementNS(ns,'tspan');sub.setAttribute('dy','2.5');sub.setAttribute('font-size',size);sub.textContent=String(value);label.append(sub);label.setAttribute('fill',color);
     }
     const stepOverlay=document.createElementNS(ns,'g');svg.append(stepOverlay);
     const sensorRect=[...svg.querySelectorAll('rect')].find(n=>+n.getAttribute('x')<74&&+n.getAttribute('y')>=95&&+n.getAttribute('y')<=140);
