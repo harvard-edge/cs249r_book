@@ -64,8 +64,8 @@ Builds: >-
   Takes two things: which limit binds, and what it costs to move it.
 ```
 
-The folded form is always safe, and it is what binder writes. `Teaches: none` is the
-form for a section that teaches no owned concept, which is common for an opening section.
+The folded form is always safe. `Teaches: none` is the form for a section that teaches no
+owned concept, which is common for an opening section.
 
 ## The contract template
 
@@ -77,9 +77,8 @@ before writing a contract. It holds:
 - for each field, what it should give, an example, its form (a question, one sentence, prose,
   or a list), and its longest length
 
-When a field is wrong, the check prints the template's guidance with the problem. The check,
-the block writer, and `info contracts` all read that file. To change the shape of a
-contract, change the template.
+When a field is wrong, the check prints the template's guidance with the problem. The check and
+`info contracts` both read that file. To change the shape of a contract, change the template.
 
 ## Which sections have a block
 

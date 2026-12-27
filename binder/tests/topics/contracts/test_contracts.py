@@ -11,7 +11,7 @@ import yaml
 from binder.topics.check import Page
 from binder.topics.contracts import check as contracts
 from binder.topics.contracts.blocks import read_contract, write_block
-from binder.topics.contracts.export import contract_data, contract_markdown
+from binder.topics.contracts.export import contract_data, contract_markdown, volumes_data
 from binder.topics.contracts.load_template import FIELDS, read_fields
 
 FILTER = Path(__file__).resolve().parents[4] / "books/shared/filters/strip_contracts.lua"
@@ -455,3 +455,47 @@ def test_contracts_json_refuses_a_chapter_that_fails_the_check(tmp_path, capsys)
     done, printed = _contracts_json(tmp_path, capsys, GOOD_OUTLINE.replace("Supplies: [2]", "Supplies: [3]"))
     assert not done and printed.out == ""
     assert "supplies part 3" in printed.err
+
+
+# 2026-12-27: cases from an independent audit of the merged code.
+ODD_CASES = {
+    "a digit that is not a number": (law().replace("[1, 2]", "[1, ²]"), "Supplies must list part numbers"),
+    "a list as a field name": (law().replace("Supplies: [1, 2]", "? [a, b]\n: x"), "a field name must be text"),
+    "an unknown field": (law().replace("Teaches:", "Job: Price a run.\nTeaches:"), "'Job' is not a field"),
+    "a section with no identifier": (law().replace(" {#sec-training-ab12}", ""), "no {#sec-...} identifier"),
+    "two sections with one identifier": (GOOD_OUTLINE.replace("cd34", "ab12"), "the same identifier as 'The Law'"),
+    "an empty entry in a list": (
+        law().replace("  - Training across machines", "  - Training across machines\n  -"),
+        "Leaves out has an empty entry",
+    ),
+}
+
+
+@pytest.mark.parametrize("name", ODD_CASES)
+def test_odd_cases_are_reported(tmp_path, name):
+    text, expected = ODD_CASES[name]
+    found = findings(tmp_path, text)
+    assert any(expected in message for message in found), found
+
+
+def test_an_unclosed_block_is_the_only_thing_reported(tmp_path):
+    closing = GOOD_OUTLINE.index("-->", GOOD_OUTLINE.index("SECTION CONTRACT"))
+    text = GOOD_OUTLINE[:closing] + GOOD_OUTLINE[closing + 3 :]
+    assert findings(tmp_path, text) == ["the block is never closed with a line that is only -->"]
+
+
+@pytest.mark.parametrize(
+    "answered, problem",
+    [
+        (None, "needs a Question and an Answer"),
+        ("abc", "needs a Question and an Answer"),
+        ({"Question": "Not a question", "Answer": PARTS}, "Question must be one question"),
+        ({"Question": ["How?"], "Answer": PARTS}, "Question must be one question"),
+        ({"Question": "How?", "Answer": "One sentence."}, "Answer must be a list"),
+        ({"Question": "How?", "Answer": ["One sentence.", None]}, "Answer must be a list"),
+    ],
+)
+def test_a_malformed_volume_question_is_a_problem(monkeypatch, answered, problem):
+    monkeypatch.setattr("binder.topics.contracts.export.load_volume_questions", lambda: {"vol1": answered})
+    _, problems = volumes_data([Page("vol1/08_training/08_training.qmd", GOOD_OUTLINE)])
+    assert len(problems) == 1 and problem in problems[0], problems

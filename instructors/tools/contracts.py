@@ -91,7 +91,7 @@ def volume_block(vol: str, volume: dict) -> str:
              f'  <p class="qs-volume-q">{plain(volume["fields"]["Question"])}</p>',
              f'  {numbered(volume["fields"]["Answer"])}', "</div>",
              '<p class="qs-controls"><button type="button" class="btn btn-sm btn-outline-secondary" '
-             'id="qs-toggle" aria-pressed="false">Show all answers</button></p>',
+             'id="qs-toggle">Show all answers</button></p>',
              "```", ""]
     parts, urls, current = lectures.book_parts(vol), lectures.book_chapters(vol), None
     for num, chapter in enumerate(lectures.canonical_chapters(vol), start=1):
