@@ -749,10 +749,10 @@ print("Pruned (4 nonzeros):", pruned_weights)
 
 :::
 
-::: {#fig-sparse-matrix fig-env="figure" fig-pos="htb" fig-cap="**Sparse Matrix Transformation**: Magnitude-based pruning replaces weights below a numerical threshold with exact zeros (white cells) while preserving salient high-magnitude connections (colored cells). The resulting sparsity cuts the nonzero parameter count, but realizing hardware speedups requires translating these unstructured zero entries into sparse storage formats or specialized execution kernels." fig-alt="Two 11×11 matrices side by side. Left matrix shows every cell shaded uniformly with its weight value, including many near-zero entries. Right matrix shows sparse version with most cells white (zero) and only high-magnitude values retained in color."}
+::: {#fig-sparse-matrix fig-env="figure" fig-pos="htb" fig-cap="**Sparse Matrix Transformation**: Magnitude-based pruning sets weights below the magnitude cutoff to zero (white cells). The remaining weights keep their positions. To skip the zeros, the runtime needs a sparse storage format and a matching kernel." fig-alt="Two 11×11 matrices side by side. Left matrix shows every cell shaded uniformly with its weight value, including many near-zero entries. The right matrix retains weights at or above the magnitude cutoff and shows zeros in the other cells."}
 
 ```{.tikz}
-\begin{tikzpicture}[line join=round,font=\sffamily\footnotesize]
+\begin{tikzpicture}[line join=round,font=\sffamily\fontsize{10pt}{11pt}\selectfont,inner sep=0pt]
 \tikzset{%
 cell/.style={draw=black!80,line width=0.5pt, minimum size=\cellsize,
     minimum height=\cellheight}
@@ -885,7 +885,7 @@ cell/.style={draw=black!80,line width=0.5pt, minimum size=\cellsize,
 \node[above=0.2 of M1,align=center,
             font=\sffamily\normalsize]{Weight matrix \\ (before pruning)};
 \node[above=0.2 of M2,align=center,
-            font=\sffamily\normalsize]{Weight matrix \\ (after pruning -- very sparse)};
+            font=\sffamily\normalsize]{Weight matrix \\ (after pruning, $|w|\geq 0.2$)};
 \path[draw=OrangeLine, line width=2mm, -{Triangle[length=4mm, bend]},
 shorten >=1.1mm, shorten <=1.15mm](cell-11-1M1.north east) to [bend left] (cell-1-1M2.north west);
 \end{tikzpicture}
@@ -910,7 +910,7 @@ When a model contains removable stages, **layer pruning**\index{Pruning!layer} r
 ::: {#fig-channel-layer-pruning fig-env="figure" fig-pos="htb" fig-cap="**Channel vs. Layer Pruning**: Structural pruning operates at different architectural granularities. Channel pruning (left) removes feature map slices within convolutional layers while preserving overall network topology and dense execution, whereas layer pruning (right) eliminates entire computational stages, requiring graph rewiring and risking greater capacity loss in exchange for removing more computation with each cut." fig-alt="Side-by-side diagrams showing channel pruning (left) and layer pruning (right). Each shows three-stage CNN with feature maps as 3D blocks connected by dashed lines. Red highlights indicate pruned channels or layers."}
 
 ```{.tikz}
-\begin{tikzpicture}[line join=round,font=\small\sffamily]
+\begin{tikzpicture}[line join=round,font=\large\sffamily]
 \colorlet{PrunedGreen}{green!30!red}
 \tikzset{
  Line/.style={line width=0.5pt,black!50,dashed},
@@ -1068,14 +1068,13 @@ cubecolor=\clr,picname=\i-cube#1,\da}};
       minimum width=8pt, single arrow head extend=3pt,
       minimum height=13mm, line width=1pt] (ST1)
       at($(ROW1.south)!0.75!(ROW2.north)$){};
-\node[below right=1pt and 12pt of ST1.south,align=center,anchor=west]{Prune the selected\\ channel (in red)};
+\node[anchor=west,inner sep=0pt] at ([xshift=5mm]ST1.center){Prune channel};
 \node[draw,
       single arrow, draw=green!90!black, fill=green!90!black,rotate=-90,
       minimum width=8pt, single arrow head extend=3pt,
       minimum height=13mm, line width=1pt] (ST2)
       at($(ROW2.south)!0.75!(ROW3.north)$){};
-\node[below right=1pt and 12pt of ST2.south,align=center,anchor=west]{Reconfigure model's\\
-architecture to adjust \\ to the changes};
+\node[anchor=west,inner sep=0pt] at ([xshift=5mm]ST2.center){Reconnect layers};
 \node[above=2pt of ROW1]{\textbf{Channel/Filter Pruning}};
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 %RIGHT
@@ -1160,15 +1159,13 @@ architecture to adjust \\ to the changes};
       minimum width=8pt, single arrow head extend=3pt,
       minimum height=13mm, line width=1pt] (RST1)
       at($(RROW1.south)!0.75!(RROW2.north)$){};
-\node[below right=1pt and 12pt of RST1.south,align=center,anchor=west]{Prune the entire layer\\
-(all channels in red)};
+\node[anchor=west,inner sep=0pt] at ([xshift=5mm]RST1.center){Prune the layer};
 \node[draw,
       single arrow, draw=green!90!black, fill=green!90!black,rotate=-90,
       minimum width=8pt, single arrow head extend=3pt,
       minimum height=13mm, line width=1pt] (RST2)
       at($(RROW2.south)!0.75!(RROW3.north)$){};
-\node[below right=1pt and 12pt of RST2.south,align=center,anchor=west]{Reconfigure model's\\
-architecture to adjust \\ to the changes};
+\node[anchor=west,inner sep=0pt] at ([xshift=5mm]RST2.center){Reconnect layers};
 \node[above=2pt of RROW1]{\textbf{Layer Pruning}};
 \draw[violet!30,line width=2pt]($(ROW1.north east)!0.5!(RROW1.north west)$)--
 ($(ROW3.south east)!0.26!(RROW3.south west)$);
@@ -1422,7 +1419,7 @@ A given reduction in the number of active weights can have different consequence
 
 These categories describe deployed execution rather than mutually exclusive training algorithms. A structured subnetwork may be learned with a mask that changes during training and then frozen for serving, so the artifact is classified by what its runtime actually executes. Once the structural granularity is chosen, the next decision is whether to remove that capacity in a single cut or across gradual prune-and-retrain cycles.
 
-| **Aspect**                  | **Unstructured Pruning**                                                                  | **Structured Pruning**                                                         | **Dynamic Pruning**                                                                       |
+| **Aspect**                  | **Unstructured Pruning**                                                                  | **Coarse-grained structured pruning**                                          | **Dynamic Pruning**                                                                       |
 |:----------------------------|:------------------------------------------------------------------------------------------|:-------------------------------------------------------------------------------|:------------------------------------------------------------------------------------------|
 | **Removed unit**            | Individual weights in the model                                                           | Entire neurons, channels, filters, or layers                                   | Neurons, channels, or filters skipped for a particular input                              |
 | **Model structure**         | Sparse weight matrices; original architecture remains unchanged                           | Model architecture is modified; pruned layers are fully removed                | Structure adapts dynamically                                                              |
@@ -1432,7 +1429,7 @@ These categories describe deployed execution rather than mutually exclusive trai
 | **Fine-tuning requirement** | Often used to recover accuracy after pruning                                              | Often used after structural modification                                       | Depends on how the routing policy and subnetworks are trained                             |
 | **Use cases**               | Targets whose runtime provides sparse formats and kernels, or storage-bound high sparsity | Real-time inference optimization, mobile/edge AI, and efficient training       | Adaptive AI applications, real-time systems                                               |
 
-: **Pruning Strategies**: Unstructured pruning removes individual weights but needs sparse storage and matching kernels for deployment gains; structured pruning removes whole components that map more directly to dense hardware, while dynamic pruning adds runtime adaptation and overhead. {#tbl-pruning tbl-colwidths="[20,29,30,21]"}
+: **Pruning Strategies**: Unstructured pruning removes individual weights. Coarse-grained pruning removes whole components and leaves smaller dense tensors. The structured 2:4 pattern retains the matrix shape and requires a matching sparse kernel to skip zeros. Dynamic pruning skips work according to the input. {#tbl-pruning tbl-colwidths="[20,29,30,21]"}
 
 #### Pruning schedules {#sec-model-compression-pruning-strategies-03f7}
 
@@ -1596,9 +1593,10 @@ class PruningScheduleAccuracy:
 \scoped[on background layer]
 \node[draw=BlueLine,inner xsep=8,inner ysep=14,yshift=0mm,
            fill=BlueL!10,fit=(G1)(G4),line width=1.0pt](BB1){};
-\node[fill=BlueL,below left=5.5pt and 11pt of  BB1.north east,anchor=north east,align=center]{
-Starting Accuracy:\\ \textbf{#4}};
-\node[above=1pt of  BB1.north west,anchor=south west,align=left]{\large #8};
+\node[fill=BlueL,below left=5.5pt and 11pt of BB1.north east,anchor=north east,align=center]{
+\Large\textbf{#4}};
+\node[anchor=north west,inner sep=3pt,font=\large\sffamily] at (BB1.north west){#8};
+
 }
 
 %%%%%%
@@ -1633,35 +1631,35 @@ arc[radius=0.5*\ra, start angle=100, end angle= 260]coordinate(K2);
 \fill[draw=none,fill=black,even odd rule,xshift=3mm,yshift=2mm]\gear{10}{0.18}{0.22}{10}{2}{0.08};
 
 \scoped[on background layer]
-\node[draw=BlueLine,minimum width=27mm,minimum height=29mm,
+\node[draw=BlueLine,minimum width=31mm,minimum height=29mm,
            fill=BlueL!20,fit=(K1)(K2)(KR),line width=1.0pt](BB3){};
 \end{scope}
 %
 \begin{scope}[local bounding box=TA1,shift={($(BB1.east)+(3.25,0)$)},
 scale=1.0, every node/.append style={transform shape}]
 \node[draw=BrownLine,
-minimum width=27mm,minimum height=29mm,
+minimum width=31mm,minimum height=29mm,
            fill=brown!10,line width=1.0pt](BB2){};
-\node[below=0.2 of BB2.north](TTA1){\textbf{Test Accuracy:}};
-\node[below right= 0.7 and -0.6 of TTA1, draw,
+
+\node[draw,
       single arrow, draw=red, fill=red, rotate=-90,
       minimum width=8pt, single arrow head extend=3pt,
-      minimum height=9mm, line width=1pt] (ST1) {};
-\node[left=0.3 of ST1,anchor=north east](BR1){\large\textbf{#1}};
+      minimum height=9mm, line width=1pt] (ST1) at ([xshift=-4mm]BB2.east) {};
+\node[anchor=center,xshift=-3mm](BR1) at (BB2.center){\Large\textbf{#1}};
 \end{scope}
 %%
 \begin{scope}[local bounding box=TA2,shift={($(BB3.east)+(2.5,0)$)},
 scale=1.0, every node/.append style={transform shape}]
 \node[draw=GreenLine,
-minimum width=27mm,minimum height=29mm,
+minimum width=31mm,minimum height=29mm,
            fill=yellow!10,line width=1.0pt](BB4){};
-\node[below=0.2 of BB4.north](TTA1){\textbf{Test Accuracy:}};
-\node[below right= 1.1 and -0.9 of TTA1, draw,
+
+\node[draw,
       single arrow, draw=GreenLine, fill=GreenL!90!black, rotate=90,
       minimum width=8pt, single arrow head extend=3pt,
-      minimum height=9mm, line width=1pt] (ST1) {};
+      minimum height=9mm, line width=1pt] (ST1) at ([xshift=-4mm]BB4.east) {};
 
-\node[left=0.3 of ST1,anchor=south east](BR1){\large\textbf{#2}};
+\node[anchor=center,xshift=-3mm](BR1) at (BB4.center){\Large\textbf{#2}};
 \end{scope}
      \node[draw,
       single arrow, draw=red, fill=red,
@@ -1678,8 +1676,7 @@ minimum width=27mm,minimum height=29mm,
       minimum width=8pt, single arrow head extend=3pt,
       minimum height=9mm, line width=1pt] (ST3)
       at($(BB3.east)!0.5!(BB4.west)$){};
-\node[align=center,above=3pt of ST1]{Prune\\ selected\\ channels};
-\node[align=center,above=3pt of ST2]{Fine-tune\\ on new\\ structure};
+
 }
 
 %%%%%%%%%%%%%%%%%%%%
@@ -1692,13 +1689,16 @@ minimum width=27mm,minimum height=29mm,
 %\Iteration{#1}{#1}{#2}{#3}{#4}{#5}{#6}{#7}{#8}
 %%%%%%%%%%%%%%%%%%%%%%%
 \begin{scope}[local bounding box=ROW1,shift={(0,0)}]
-\Iteration{1,...,12}{3}{4}{0.995}{1,...,6}{13}{14}{1st Iteration}\Test{0.971}{0.992};
+\Iteration{1,...,12}{3}{4}{0.995}{1,...,6}{13}{14}{Cycle 1}\Test{0.971}{0.992};
+\node[above=3pt of BB1.north,font=\large\sffamily\bfseries]{Test accuracy before pruning};
+\node[above=3pt of BB2.north,font=\large\sffamily\bfseries]{After pruning};
+\node[above=3pt of BB4.north,font=\large\sffamily\bfseries]{After fine-tuning};
 \end{scope}
 \begin{scope}[local bounding box=ROW2,shift={(0,-6)}]
-\Iteration{1,2,5,6,...,12}{3}{4}{0.992}{1,...,6}{3}{4}{2nd Iteration}\Test{0.956}{0.993};
+\Iteration{1,2,5,6,...,12}{3}{4}{0.992}{1,...,6}{3}{4}{Cycle 2}\Test{0.956}{0.993};
 \end{scope}
 \begin{scope}[local bounding box=ROW3,shift={(0,-12)}]
-\Iteration{1,2,5,6,...,12}{9}{10}{0.993}{1,2,5,6}{3}{4}{3rd Iteration}\Test{0.967}{0.991};
+\Iteration{1,2,5,6,...,12}{9}{10}{0.993}{1,2,5,6}{3}{4}{Cycle 3}\Test{0.967}{0.991};
 \end{scope}
 \end{tikzpicture}
 ```
@@ -1813,8 +1813,8 @@ Removing all six highlighted channels from the same network at once (@fig-onesho
 \node[draw=BlueLine,inner xsep=8,inner ysep=14,yshift=0mm,
            fill=BlueL!10,fit=(G1)(G4),line width=1.0pt](BB1){};
 \node[fill=BlueL,below left=5.5pt and 11pt of  BB1.north east,anchor=north east,align=center]{
-Starting Accuracy:\\ \textbf{0.995}};
-\node[above=1pt of  BB1.north west,anchor=south west,align=left]{\large One-shot (a single iteration)};
+\Large\textbf{0.995}};
+
 
 \begin{scope}[local bounding box=GEAR,
 shift={($(BB1.east)+(8,0)$)},
@@ -1849,7 +1849,7 @@ arc[radius=0.5*\ra, start angle=100, end angle= 260]coordinate(K2);
 
 \scoped[on background layer]
 \node[draw=BlueLine,%inner xsep=8,inner ysep=8,yshift=0mm,
-minimum width=27mm,minimum height=29mm,
+minimum width=31mm,minimum height=29mm,
            fill=BlueL!20,fit=(K1)(K2)(KR),line width=1.0pt](BB3){};
 \end{scope}
 
@@ -1858,34 +1858,34 @@ minimum width=27mm,minimum height=29mm,
 shift={($(BB1.east)+(3.25,0)$)},
 scale=1.0, every node/.append style={transform shape}]
 \node[draw=BrownLine,
-minimum width=27mm,minimum height=29mm,
+minimum width=31mm,minimum height=29mm,
            fill=brown!10,line width=1.0pt](BB2){};
-\node[below=0.2 of BB2.north](TTA1){\textbf{Test Accuracy:}};
-\node[below right= 0.7 and -0.9 of TTA1, draw,
-      single arrow, draw=red, fill=red, rotate=-90,
-      minimum width=8pt, single arrow head extend=3pt,
-      minimum height=9mm, line width=1pt] (ST1) {};
 
-\node[below right= 0.7 and -0.9 of TTA1, draw, xshift=6mm,
+\node[draw,
       single arrow, draw=red, fill=red, rotate=-90,
       minimum width=8pt, single arrow head extend=3pt,
-      minimum height=9mm, line width=1pt] (ST2) {};
-\node[left=0.3 of ST1,anchor=north east](BR1){\large\textbf{0.914}};
+      minimum height=9mm, line width=1pt] (ST1) at ([xshift=-4mm]BB2.east) {};
+
+\node[draw,
+      single arrow, draw=red, fill=red, rotate=-90,
+      minimum width=8pt, single arrow head extend=3pt,
+      minimum height=9mm, line width=1pt] (ST2) at ([xshift=-8.5mm]BB2.east) {};
+\node[anchor=center,xshift=-5mm](BR1) at (BB2.center){\Large\textbf{0.914}};
 \end{scope}
 %%
 \begin{scope}[local bounding box=TA2,
 shift={($(BB3.east)+(2.5,0)$)},
 scale=1.0, every node/.append style={transform shape}]
 \node[draw=GreenLine,
-minimum width=27mm,minimum height=29mm,
+minimum width=31mm,minimum height=29mm,
            fill=yellow!10,line width=1.0pt](BB4){};
-\node[below=0.2 of BB4.north](TTA1){\textbf{Test Accuracy:}};
-\node[below right= 1.1 and -0.9 of TTA1, draw,
+
+\node[draw,
       single arrow, draw=GreenLine, fill=GreenL!90!black, rotate=90,
       minimum width=8pt, single arrow head extend=3pt,
-      minimum height=9mm, line width=1pt] (ST1) {};
+      minimum height=9mm, line width=1pt] (ST1) at ([xshift=-4mm]BB4.east) {};
 
-\node[left=0.3 of ST1,anchor=south east](BR1){\large\textbf{0.943}};
+\node[anchor=center,xshift=-3mm](BR1) at (BB4.center){\Large\textbf{0.943}};
 \end{scope}
 
 \node[draw,
@@ -1903,8 +1903,10 @@ minimum width=27mm,minimum height=29mm,
       minimum width=8pt, single arrow head extend=3pt,
       minimum height=9mm, line width=1pt] (ST3)
       at($(BB3.east)!0.5!(BB4.west)$){};
-\node[align=center,above=3pt of ST1]{Prune\\ selected\\ channels};
-\node[align=center,above=3pt of ST2]{Fine-tune\\ on new\\ structure};
+
+\node[above=3pt of BB1.north,font=\large\sffamily\bfseries]{Initial accuracy for one-shot pruning};
+\node[above=3pt of BB2.north,font=\large\sffamily\bfseries]{After pruning};
+\node[above=3pt of BB4.north,font=\large\sffamily\bfseries]{After fine-tuning};
 \end{tikzpicture}
 ```
 
@@ -1920,7 +1922,7 @@ Standard pruning workflows remove weights from a fully trained dense model. The 
 
 The discovery procedure is an iterative pruning-and-rewinding loop. After training to convergence and pruning low-magnitude connections, the surviving weights reset to their initialization state $\ModelParameters_0$, which isolates a sparse subnetwork (@fig-winning-ticket). Repeating the cycle can produce a subnetwork that, in the reported settings, trains to accuracy comparable with the original network [@frankle2019lottery]. Whether the same procedure succeeds depends on architecture, scale, optimizer, and training budget.
 
-::: {#fig-winning-ticket fig-env="figure" fig-pos="htb" fig-cap="**Lottery Ticket Iteration Cycle**: The original procedure repeatedly trains, prunes low-magnitude weights, and resets surviving weights to their initial state $\ModelParameters_0$. The cycle tests whether the resulting sparse subnetwork can match the dense baseline when trained in isolation; the outcome is empirical rather than guaranteed." fig-alt="Left, a flowchart starts at randomly initialize the weights and then cycles through train the network until convergence, prune a percentage of the lowest-magnitude weights, and reset weights to initial values, with the loop labeled Iterate. Right, a dense network diagram highlights in red the surviving neurons and connections, labeled as the candidate winning ticket subnetwork."}
+::: {#fig-winning-ticket fig-env="figure" fig-pos="htb" fig-cap="**Lottery Ticket Iteration Cycle**: The original procedure repeatedly trains, prunes low-magnitude weights, and resets surviving weights to their initial state $\ModelParameters_0$. The cycle tests whether the resulting sparse subnetwork can match the dense baseline when trained in isolation; the outcome is empirical rather than guaranteed." fig-alt="Left, a flowchart starts with random weights. Each cycle trains to convergence, prunes the lowest-magnitude weights, and restores the initial weights of the survivors. Right, a dense network diagram highlights in red the surviving neurons and connections, labeled as the candidate winning ticket."}
 
 ```{.tikz}
 \begin{tikzpicture}[line join=round,font=\small\sffamily]
@@ -2034,7 +2036,7 @@ scale=1.0, every node/.append style={transform shape}]
 }
 \fill[draw=none,fill=green!40!black,even odd rule,xshift=-2mm]\gear{12}{0.4}{0.33}{10}{2}{0.1};
 \fill[draw=none,fill=green!40!black,even odd rule,xshift=4mm,yshift=4mm]\gear{10}{0.22}{0.28}{10}{2}{0.08};
-\node[align=center](TTN) at (0,1.25){Train the network\\ until convergence};
+\node[align=center,font=\sffamily\large](TTN) at (0,1.25){Train until\\ convergence};
 \node[align=center](TTN1) at (0,-0.5){};
 
 \scoped[on background layer]
@@ -2044,7 +2046,7 @@ scale=1.0, every node/.append style={transform shape}]
 %%right
 \begin{scope}[local bounding box=PRUNE,shift={($(330: 0.5*\ra)+(0,-0.5)$)},
 scale=1.0, every node/.append style={transform shape}]
-\node[align=center,inner xsep=0pt](TTN) at (0,1.25){Prune a percentage\\of the lowest-\\magnitude weights};
+\node[align=center,inner xsep=0pt,font=\sffamily\large](TTN) at (0,1.25){Prune by\\ magnitude};
 \node[align=center](TTN1) at (0,-0.5){};
 
 \begin{scope}[local bounding box=MC,shift={($(TTN)+(-0.2,-0.5)$)},
@@ -2085,14 +2087,14 @@ scale=1.0, every node/.append style={transform shape}]
 %%left
 \begin{scope}[local bounding box=PUMPE,shift={($(210: 0.5*\ra)+(0,-0.3)$)},
 scale=1.0, every node/.append style={transform shape}]
-\node[align=center](TTN) at (0,1.25){Reset weights\\ to initial values};
+\node[align=center,font=\sffamily\large](TTN) at (0,1.25){Reset to $\theta_0$};
 \node[align=center](TTN1) at (0,-0.5){};
 \scoped[on background layer]
-\node[draw=BlueLine,yshift=-1mm,
-minimum width=30mm,minimum height=27mm,
+\node[draw=BlueLine,yshift=-1.4mm,
+minimum width=30mm,minimum height=28mm,
            fill=BlueL!20,fit=(TTN1)(TTN),line width=1.0pt](BB3){};
 %
-\begin{scope}[local bounding box=RESETA,shift={($(TTN)+(0.25,-1.2)$)}]
+\begin{scope}[local bounding box=RESETA,shift={($(TTN)+(0.25,-1.13)$)}]
 \def\ra{12mm}
 \tikzset{%
  Arrow/.style={{Triangle[width=15pt,length=8pt]}-, line width=7pt,}
@@ -2101,13 +2103,13 @@ minimum width=30mm,minimum height=27mm,
 arc[radius=0.5*\ra, start angle=-80, end angle= 80]coordinate(K1);
 \node[circle,minimum size=\ra](KR){};
 \end{scope}
-\node[]at(-0.50,0){$\left[\begin{array}{c} 0.5\\ 0.08\\ 0.45\\ 0.98\end{array}\right]$};
+\node[font=\fontsize{11pt}{11.5pt}\selectfont]at(-0.5,-0.02){$\left[\begin{array}{c} 0.5\\ 0.08\\ 0.45\\ 0.98\end{array}\right]$};
 \end{scope}
 \end{scope}
 %%%%TOP
 \begin{scope}[local bounding box=KOCKICE,shift={($(GEAR)+(0,3.2)$)},
 scale=1.0, every node/.append style={transform shape}]
-\node[align=center](TTN) at (0,1.25){Randomly\\ initialize\\ the weights};
+\node[align=center,font=\sffamily\large](TTN) at (0,1.25){Initialize weights\\ at random};
 \node[align=center](TTN1) at (0,-0.5){};
 \scoped[on background layer]
 \node[draw=RedLine,yshift=-1mm,
@@ -2149,12 +2151,11 @@ at($(0,0,0)!0.7!(0,-\cubey,-\cubez)$){};
       minimum height=8mm, line width=1pt] (1ST2)
       at($(KOCKICE.south)!0.45!(GEAR.north)$){};
 %
-      \node[draw, align=left,anchor=south west,
+      \node[draw, align=left,anchor=south west,font=\sffamily\large,
       single arrow, draw=BlueLine, fill=BlueL,
       minimum width=8pt, single arrow head extend=10pt,
       minimum height=8mm, line width=1pt] (2ST2)
-      at($(KOCKICE.east)+(2.26,-0.5)$){Remaining structure is\\the candidate winning\\
-      ticket subnetwork};
+      at($(KOCKICE.east)+(2.26,-0.5)$){Candidate\\winning ticket};
 \end{tikzpicture}
 ```
 
@@ -2442,10 +2443,10 @@ Storage and accuracy bound that choice. The factors save storage only while they
 \draw[GreenLine,line width=0.75pt](B)--(C)--(G)--(F)--(B)
 (A)--(E)--(D)--(G)
 (B)--(A) (F)--(E);
-\path [every edge/.append style={line width=0.75pt,draw=blue, |-|}](C)+(0,-7pt)coordinate (C2)
-edge [auto, text=blue, "$J$"']  (C2 -|G)
-(G) +(4.5pt,-4.5pt) coordinate (G2) edge [text=blue,"$T$"'] ([xshift=4.5pt,yshift=-4.5pt]D)
-(C) +(-7pt,0) coordinate (C1) edge [blue,"$I$"] (C1 |- B);
+\path [every edge/.append style={line width=0.75pt,draw=BlueLine, |-|}](C)+(0,-7pt)coordinate (C2)
+edge [auto, text=BlueLine!80!black,font=\large, "$J$"']  (C2 -|G)
+(G) +(4.5pt,-4.5pt) coordinate (G2) edge [text=BlueLine!80!black,font=\large,"$T$"'] ([xshift=4.5pt,yshift=-4.5pt]D)
+(C) +(-7pt,0) coordinate (C1) edge [text=BlueLine!80!black,font=\large,"$I$"] (C1 |- B);
 \end{scope}
 
 \begin{scope}[shift={(0.75,0.75)},line width=0.5pt]
@@ -2468,13 +2469,13 @@ edge [auto, text=blue, "$J$"']  (C2 -|G)
 \draw[RedLine,fill=none] (MC) -- (MB) -- (MF) -- (MG) -- cycle;% Front Face
 \draw[RedLine,fill=none] (MA) -- (MB) -- (MF) -- (ME) -- cycle;% Top Face
 \draw[latex-]($(MC)!0.5!(MG)$)--++(260:0.81)node[below,text=black]{$(i,j,t)$-th};
-\node[RedLine,below right=0pt and 0pt of MG]{$y_{ijt}$};
+\node[RedLine!70!black,font=\large,below right=0pt and 0pt of MG]{$y_{ijt}$};
 %
 \draw[RedLine,line width=0.75pt](MB)--(MC)--(MG)--(MF)--(MB)
 (MA)--(ME)--(MD)--(MG)
 (MB)--(MA) (MF)--(ME);
 %
-\node[below=0.8of $(C)!0.5!(G)$]{$\mathcal{Y}\in\mathbb{R}^{I\times J\times T}$};
+\node[font=\large,below=0.8of $(C)!0.5!(G)$]{$\mathcal{Y}\in\mathbb{R}^{I\times J\times T}$};
 \end{scope}
 
 %the second
@@ -2501,7 +2502,7 @@ edge [auto, text=blue, "$J$"']  (C2 -|G)
 (A2)--(E2)--(D2)--(G2)
 (B2)--(A2) (F2)--(E2);
 %
-\node[below=0.3 of $(C2)!0.5!(G2)$]{$\mathbf{A}\in\mathbb{R}^{I\times k}$};
+\node[font=\large,below=0.3 of $(C2)!0.5!(G2)$]{$\mathbf{A}\in\mathbb{R}^{I\times k}$};
 \end{scope}
 
 %the second small
@@ -2529,7 +2530,7 @@ edge [auto, text=blue, "$J$"']  (C2 -|G)
 (MA2)--(ME2)--(MD2)--(MG2)
 (MB2)--(MA2) (MF2)--(ME2);
 %
-\node[RedLine,left=1pt of $(MB2)!0.5!(MC2)$](UI){$\mathbf{a}_i$};
+\node[RedLine!70!black,font=\large,left=1pt of $(MB2)!0.5!(MC2)$](UI){$\mathbf{a}_i$};
 \node[left=0.17 of UI,font=\Large]{$\boldsymbol{\approx}$};
 \end{scope}
 
@@ -2558,7 +2559,7 @@ edge [auto, text=blue, "$J$"']  (C2 -|G)
 (A3)--(E3)--(D3)--(G3)
 (B3)--(A3) (F3)--(E3);
 %
-\node[right=0.3 of $(G3)!0.5!(D3)$]{$\mathbf{C}\in\mathbb{R}^{T\times k}$};
+\node[font=\large,right=0.3 of $(G3)!0.5!(D3)$]{$\mathbf{C}\in\mathbb{R}^{T\times k}$};
 \end{scope}
 
 %the threed small
@@ -2587,8 +2588,8 @@ edge [auto, text=blue, "$J$"']  (C2 -|G)
 %
 \draw[BlueLine,fill=none,line width=0.75pt] (F3) -- (E3) -- cycle;% Right Face
 %
-\node[right=0.3 of $(G3)!0.5!(D3)$]{$\mathbf{C}\in\mathbb{R}^{T\times k}$};
-\node[RedLine,left=2pt of $(MB3)!0.9!(MA3)$](UI){$\mathbf{c}_t$};
+\node[font=\large,right=0.3 of $(G3)!0.5!(D3)$]{$\mathbf{C}\in\mathbb{R}^{T\times k}$};
+\node[RedLine!70!black,font=\large,left=2pt of $(MB3)!0.9!(MA3)$](UI){$\mathbf{c}_t$};
 \end{scope}
 
 %%%%%%%%%%%%%%%%%%%%%
@@ -2617,7 +2618,7 @@ edge [auto, text=blue, "$J$"']  (C2 -|G)
 (A4)--(E4)--(D4)--(G4)
 (B4)--(A4)  (F4)--(E4);
 %
-\node[below=0.6 of $(C4)!0.5!(G4)$]{$\mathbf{B}^T\in\mathbb{R}^{k\times J}$};
+\node[font=\large,below=0.6 of $(C4)!0.5!(G4)$]{$\mathbf{B}^T\in\mathbb{R}^{k\times J}$};
 \end{scope}
 %
 %the fourth small
@@ -2643,7 +2644,7 @@ edge [auto, text=blue, "$J$"']  (C2 -|G)
 \draw[RedLine,line width=0.75pt](MB4)--(MC4)--(MG4)--(MF4)--(MB4)
 (MA4)--(ME4)--(MD4)--(MG4)
 (MB4)--(MA4)  (MF4)--(ME4);
-\node[RedLine,below=2pt of $(MC4)!0.5!(MG4)$](UI){$\mathbf{b}_j$};
+\node[RedLine!70!black,font=\large,below=2pt of $(MC4)!0.5!(MG4)$](UI){$\mathbf{b}_j$};
 %
 \draw[OliveLine,fill=none,line width=0.75pt] (B4) -- (F4) -- cycle;% Right Face
 \end{scope}
@@ -2767,81 +2768,38 @@ The student must learn both from the teacher's predictions and from the labels t
 ::: {#fig-kd-overview fig-env="figure" fig-pos="htb" fig-cap="**Knowledge Distillation Workflow**: An input sample passes through both the teacher and the student network. The teacher produces soft labels via temperature-scaled softmax, while the student output is compared against both the soft labels (distillation loss) and the hard labels (student loss)." fig-alt="Block diagram showing knowledge distillation. Input flows to both teacher and student models. Teacher outputs soft labels via temperature-scaled softmax. Student outputs feed into distillation loss and student loss functions."}
 
 ```{.tikz}
-\begin{tikzpicture}[font=\small\sffamily]
-\tikzset{%
-helvetica/.style={align=flush center,font=\small\sffamily},
-Line/.style={line width=1.0pt,black!50},
-Box/.style={inner xsep=2pt,
-    node distance=0.7,
-    draw=GreenLine,
-    line width=0.75pt,
-    fill=GreenL,
-    align=flush center,
-    minimum width=15mm, minimum height=10mm
-  },
-Box2/.style={Box, minimum width=25mm, minimum height=10mm}
+\begin{tikzpicture}[font=\sffamily\large]
+\tikzset{
+  Line/.style={line width=1pt,black!50,-latex},
+  Box/.style={inner xsep=3pt,minimum height=10mm,align=center,line width=0.75pt},
+  Softmax/.style={Box,minimum width=22mm,fill=OliveL,draw=OliveLine},
+  Prediction/.style={Box,minimum width=25mm,fill=BlueL,draw=BlueLine},
+  Loss/.style={Box,minimum width=21mm,fill=OliveL,draw=OliveLine,text=VioletLine!85!black}
 }
-
-\node[Box,fill=BrownL,draw=BrownLine](B1){Layer 1};
-\node[Box,right=of B1,fill=BrownL,draw=BrownLine](B2){Layer 2};
-\node[, node distance=0.7,right=of B2,fill=none,draw=none,
-           font=\Large\bfseries](B0){$\cdots$};
-\node[Box,right=of B0,fill=BrownL,draw=BrownLine](B3){Layer $N_{L,\text{student}}$};
-\draw[Line,-latex](B1)--(B2);
-\draw[Line,-latex](B2)--(B0);
-\draw[Line,-latex](B0)--(B3);
-\scoped[on background layer]
-\node[draw=BrownLine,inner xsep=4mm,inner ysep=5mm,
-yshift=2.5mm,fill=none,fit=(B1)(B3),line width=0.75pt](BB2){};
-\node[below=4pt of  BB2.north,inner sep=0pt,
-anchor=north]{Student (distilled) model};
-%%
-\node[Box,above=1.95 of B1,fill=RedL,draw=RedLine](GB1){Layer 1};
-\node[Box,right=of GB1,fill=RedL,draw=RedLine](GB2){Layer 2};
-\node[, node distance=0.7,right=of GB2,fill=none,draw=none,
-           font=\Large\bfseries](GB0){$\cdots$};
-\node[Box,right=of GB0,fill=RedL,draw=RedLine](GB3){Layer $N_{L,\text{teacher}}$};
-\draw[Line,-latex](GB1)--(GB2);
-\draw[Line,-latex](GB2)--(GB0);
-\draw[Line,-latex](GB0)--(GB3);
-\scoped[on background layer]
-\node[draw=red,inner xsep=4mm,inner ysep=5mm,
-yshift=2.5mm,fill=none,fit=(GB1)(GB3),line width=0.75pt](GBB2){};
-\node[below=4pt of  GBB2.north,inner sep=0pt,
-anchor=north]{Teacher model};
-%%
-\node[Box, rounded corners=7pt, left=2of $(GB1)!0.5!(B1)$](IN){Input $x$};
-\draw[Line,-latex](IN.east)--++(0:0.4)|-(GB1);
-\draw[Line,-latex](IN.east)--++(0:0.4)|-(B1);
-%%
-\node[Box2, right= 1.3of GB3,fill=OliveL,draw=OliveLine](S1){Softmax (${T_{\text{distill}}}>1$)};
-\node[Box2,above right=0 and 1.3 of B3,fill=OliveL,draw=OliveLine](S2){Softmax (${T_{\text{distill}}}>1$)};
-\node[Box2,below right=0 and 1.3 of B3,fill=OliveL,draw=OliveLine](S3){Softmax (${T_{\text{distill}}}=1$)};
-%
-\node[Box2, right= 0.65of S1,fill=BlueL,draw=BlueLine](SL1){Soft labels};
-\node[Box2, right= 0.65of S2,fill=BlueL,draw=BlueLine](SL2){Soft predictions};
-\node[Box2, right= 0.65of S3,fill=BlueL,draw=BlueLine](SL3){Unscaled\\ predictions};
-\node[Box, rounded corners=7pt, below =1.0of SL3.250](HL){Hard\\ label y};
-%
-\node[Box,right=1.5of $(SL1)!0.5!(SL2)$,fill=OliveL,draw=OliveLine](L1){Loss Fn};
-\node[Box,below right=0.2 and 0.2of SL3,fill=OliveL,draw=OliveLine](L2){Loss Fn};
-%%
-\node[left=2pt of L1,align=right,violet]{Distillation\\ loss};
-\node[left=2pt of L2,align=right,violet]{Student\\ loss};
-\node[below=2pt of HL,align=center]{(Ground truth)};
-%
-\draw[Line,-latex](GB3)--(S1);
-\draw[Line,-latex](S1)--(SL1);
-\draw[Line,-latex](SL1)-|(L1);
-\draw[Line,-latex](SL2)-|(L1);
-%
-\draw[Line,-latex](B3.east)--++(0:0.74)|-(S2);
-\draw[Line,-latex](B3.east)--++(0:0.74)|-(S3);
-\draw[Line,-latex](S2)--(SL2);
-\draw[Line,-latex](S3)--(SL3);
-\draw[Line,-latex](SL3)-|(L2);
-\draw[Line,-latex](HL)-|(L2);
-%
+\node[Box,rounded corners=7pt,fill=GreenL,draw=GreenLine](IN) at (0,0){Input $x$};
+\node[Box,fill=RedL,draw=RedLine](GB3) at (2.8,1.6){Teacher\\model};
+\node[Box,fill=BrownL,draw=BrownLine](B3) at (2.8,-0.7){Student\\model};
+\node[Softmax](S1) at (5.6,1.6){Softmax\\$T_{\text{distill}}>1$};
+\node[Softmax](S2) at (5.6,0.1){Softmax\\$T_{\text{distill}}>1$};
+\node[Softmax](S3) at (5.6,-1.5){Softmax\\$T_{\text{distill}}=1$};
+\node[Prediction](SL1) at (8.7,1.6){Soft labels};
+\node[Prediction](SL2) at (8.7,0.1){Soft\\predictions};
+\node[Prediction](SL3) at (8.7,-1.5){Unscaled\\predictions};
+\node[Box,rounded corners=7pt,fill=GreenL,draw=GreenLine](HL) at (8.7,-3){Hard label $y$};
+\node[Loss](L1) at (12,0.85){Distillation\\loss};
+\node[Loss](L2) at (12,-2.25){Student\\loss};
+\draw[Line](IN.east)--++(0.45,0)|-(GB3.west);
+\draw[Line](IN.east)--++(0.45,0)|-(B3.west);
+\draw[Line](GB3)--(S1);
+\draw[Line](B3.east)--++(0.4,0)|-(S2.west);
+\draw[Line](B3.east)--++(0.4,0)|-(S3.west);
+\draw[Line](S1)--(SL1);
+\draw[Line](S2)--(SL2);
+\draw[Line](S3)--(SL3);
+\draw[Line](SL1.east)-|(L1.north);
+\draw[Line](SL2.east)-|(L1.south);
+\draw[Line](SL3.east)-|(L2.north);
+\draw[Line](HL.east)-|(L2.south);
 \end{tikzpicture}
 ```
 
@@ -3416,7 +3374,7 @@ The illustrative CNN and transformer curves in @fig-quantization-free-lunch trac
 
 A uniform integer quantizer divides a fixed range into evenly spaced levels. Removing a bit roughly doubles the spacing, and with it the largest rounding error within the range. A model can absorb small errors without changing its predictions. As the gaps widen, the errors can change enough predictions to produce an accuracy cliff. Even on the plateau, a small loss can put the model below its quality target. Engineers therefore test each candidate on the target workload and check how the result changes with calibration, the procedure that chooses the range of real values the integer levels cover (@sec-model-compression-calibration-c650).
 
-::: {#fig-quantization-free-lunch fig-env="figure" fig-pos="htb" fig-cap="**Illustrative Quantization Regimes**: The curves depict a qualitative plateau followed by an accuracy cliff as bit width falls. Their breakpoints are illustrative; actual boundaries depend on the model, layer distributions, quantizer, calibration or training method, and evaluation task." fig-alt="Illustrative line chart of accuracy versus precision. Two example curves remain nearly flat over part of the range and then fall at different low-bit thresholds. Shaded regions mark a low-loss plateau and a model-dependent cliff."}
+::: {#fig-quantization-free-lunch fig-env="figure" fig-pos="htb" fig-cap="**Illustrative Quantization Regimes**: The curves depict a qualitative plateau followed by an accuracy cliff as bit width falls. Their breakpoints are illustrative; actual boundaries depend on the model, layer distributions, quantizer, calibration or training method, and evaluation task." fig-alt="Illustrative line chart of accuracy versus precision. Both curves drop sharply from INT4 to INT3. The transformer has higher accuracy than the CNN at INT4 and lower accuracy at INT3. Shaded regions mark a low-loss plateau and a model-dependent cliff."}
 
 ```{python}
 #| echo: false
@@ -3597,6 +3555,10 @@ class FormatThroughput:
 
 Cutting a tensor from `{python} FormatThroughput.fp32_width_str` bits to `{python} FormatThroughput.fp16_width_str` or `{python} FormatThroughput.int8_width_str` bits can still overflow on large activation outliers if the format lacks exponent range, or stall in software unpacking if the target processor lacks a native datapath for that bit width. How a format divides its bits between exponent range and fraction precision decides which values survive conversion, and whether the silicon provides a matching execution unit decides whether narrower values run any faster. Neither property follows from bit count alone, so choosing a numerical format means balancing dynamic range and hardware execution support against memory traffic rather than minimizing bit width blindly. The formats commonly deployed across accelerator architectures differ in raw storage, bit layout and dynamic range, and dense peak arithmetic rate on one reference chip (@tbl-numerics). Storage is measured against standard `{python} FormatThroughput.fp32_width_str`-bit floating point (FP32).
 
+::: {.content-visible when-format="pdf"}
+\newpage
+:::
+
 | **Precision Format**             |                 **Bit-Width**                  |                                     **Storage Reduction (vs. FP32)**                                     | **Bit Layout / Dynamic Range**                                                                                                                                | **H100 Dense Peak**                                             | **Use Cases**                                                             |
 |:---------------------------------|:----------------------------------------------:|:--------------------------------------------------------------------------------------------------------:|:--------------------------------------------------------------------------------------------------------------------------------------------------------------|:----------------------------------------------------------------|:--------------------------------------------------------------------------|
 | **FP32**                         | `{python} FormatThroughput.fp32_width_str`-bit |                                           Baseline (1$\times$)                                           | 1 sign, `{python} FormatThroughput.fp32_exp_str` exp, `{python} FormatThroughput.fp32_frac_str` frac; max $\approx$ `{python} FormatThroughput.fp32_max_math` | `{python} FormatThroughput.h100_fp32_tflop_str`                 | Training & inference (general-purpose)                                    |
@@ -3615,70 +3577,35 @@ At `{python} FormatThroughput.fp16_width_str` bits, FP16 and BF16 halve memory s
 ::: {#fig-3float fig-env="figure" fig-pos="htb" fig-cap="**Floating-Point Bit Layouts**: Bit allocation trades dynamic range against significand precision. FP32 uses `{python} FormatThroughput.fp32_exp_str` exponent and `{python} FormatThroughput.fp32_frac_str` fraction (mantissa) bits. BF16 retains FP32's `{python} FormatThroughput.fp32_exp_str`-bit exponent and therefore a similar numerical range, but reduces the fraction to `{python} FormatThroughput.bf16_frac_str` bits. FP16 uses `{python} FormatThroughput.fp16_exp_str` exponent and `{python} FormatThroughput.fp16_frac_str` fraction bits, providing more significand precision than BF16 but a narrower range that can require loss scaling during training." fig-alt="Three horizontal bit-layout diagrams. FP32 shows 1 sign bit, `{python} FormatThroughput.fp32_exp_str` exponent bits, and `{python} FormatThroughput.fp32_frac_str` fraction bits. FP16 shows 1 sign bit, `{python} FormatThroughput.fp16_exp_str` exponent bits, and `{python} FormatThroughput.fp16_frac_str` fraction bits. BF16 shows 1 sign bit, `{python} FormatThroughput.bf16_exp_str` exponent bits, and `{python} FormatThroughput.bf16_frac_str` fraction bits."}
 
 ```{.tikz}
-\begin{tikzpicture}[font=\small\sffamily]
+\begin{tikzpicture}[font=\sffamily\Large]
 \definecolor{col1}{RGB}{239,230,197}
 \definecolor{col2}{RGB}{245,208,122}
 \definecolor{col3}{RGB}{242,162,57}
 \colorlet{col1}{VioletL}
 \colorlet{col2}{RedL}
 \colorlet{col3}{RedLine!50}
-\tikzset{
-  Box/.style={inner xsep=2pt,
-  %rounded corners,
-  node distance=0,
-  draw=black!90,
-    line width=0.75pt,
-    anchor=west,
-    align=flush center,
-    minimum width=54mm, minimum height=11mm
-  },
+% Each bit occupies 20 pt. The sign label sits outside its one-bit field.
+\newcommand{\bitlayout}[4]{%
+  \node[anchor=east,align=right] at (-1mm,5.5mm){\textbf{#1}\\1-bit sign};
+  \draw[fill=col1,line width=0.75pt] (0,0) rectangle (20pt,11mm);
+  \draw[fill=col2,line width=0.75pt] (20pt,0) rectangle ({20pt*(1+#2)},11mm);
+  \draw[fill=col3,line width=0.75pt] ({20pt*(1+#2)},0) rectangle ({20pt*#4},11mm);
+  \node at ({10pt*(2+#2)},5.5mm){\textbf{#2-bit} exponent};
+  \node at ({10pt*(1+#2+#4)},5.5mm){\textbf{#3-bit} mantissa};
 }
-
-\node[Box,fill=col1,anchor=south west,minimum width=30
-](B1){\textbf{1-bit}\\sign};
-\node[Box,fill=col2,right=of B1,minimum width=160
-](B2){\textbf{8-bit} exponent};
- \node[Box,fill=col3,right=of B2,minimum width=470,name path=GG,
-](B3){\textbf{23-bit} mantissa};
-\node[left=2mmof B1]{\textbf{FP32}};
-
+\bitlayout{FP32}{8}{23}{32}
 \begin{scope}[shift={(0,-1.7)}]
-\node[Box,fill=col1,anchor=south west,minimum width=30
-](BB1){\textbf{1-bit}\\sign};
-\node[Box,fill=col2,right=of BB1,minimum width=100
-](BB2){\textbf{5-bit} exponent};
- \node[Box,fill=col3,right=of BB2,minimum width=200
-](BB3){\textbf{10-bit} mantissa};
-\node[left=2mmof BB1]{\textbf{FP16}};
+\bitlayout{FP16}{5}{10}{16}
 \end{scope}
-
 \begin{scope}[shift={(0,-3.4)}]
-\node[Box,fill=col1,anchor=south west,minimum width=30
-](DB1){\textbf{1-bit}\\sign};
-\node[Box,fill=col2,right=of DB1,minimum width=160
-](DB2){\textbf{8-bit} exponent};
- \node[Box,fill=col3,right=of DB2,minimum width=140
-](DB3){\textbf{7-bit} mantissa};
-\node[left=2mmof DB1]{\textbf{BF16}};
+\bitlayout{BF16}{8}{7}{16}
 \end{scope}
-
-\draw[dashed,line width=0.75pt](DB3.south east)--++(270:0.5);
-\draw[dashed,line width=0.75pt,name path=D](DB3.south east)--++(90:6);
-%\node[Box,fill=cyan!10,minimum width=640](B13){S};
-
-\path [name intersections={of=D and GG,by={X,Y}}];
-
-\draw[align=center,
-text width=62mm,
-decoration={brace,amplitude=13pt},
-decorate,thick] ([yshift=5mm,xshift=0mm]B1.north west) -- ([yshift=5mm]X)
-node [midway,above=5mm] {\textbf{16 bits}};
-
-\draw[align=center,
-text width=62mm,
-decoration={brace,amplitude=13pt},
-decorate,thick] ([yshift=5mm,xshift=0mm]X) -- ([yshift=5mm]B3.north east)
-node [midway,above=5mm] {\textbf{16 bits}};
+\draw[dashed,line width=0.75pt] (320pt,-3.9) -- (320pt,2.1);
+\foreach \start in {0,320}{
+  \draw[decoration={brace,amplitude=13pt},decorate,thick]
+    (\start pt,16mm) -- ({(\start+320)*1pt},16mm)
+    node[midway,above=5mm]{\textbf{16 bits}};
+}
 \end{tikzpicture}
 ```
 
@@ -4694,9 +4621,9 @@ Assigning a single scale and zero-point to an entire tensor works only when its 
 
 ```{.tikz}
 \resizebox{.8\textwidth}{!}{%
-\begin{tikzpicture}[line join=round,font=\sffamily]
+\begin{tikzpicture}[line join=round,font=\sffamily\Large]
 \tikzset{%
-helvetica/.style={align=flush center,font=\small\sffamily},
+helvetica/.style={align=flush center,font=\Large\sffamily},
 Line/.style={line width=1.0pt,black!50,text=black},
 Box/.style={inner xsep=2pt,
     node distance=1.2,
@@ -4738,21 +4665,21 @@ Box/.style={inner xsep=2pt,
 \draw($(B2)!0.66!(C2)$)--($(F2)!0.66!(G2)$)--($(E2)!0.66!(D2)$);
 \draw($(B2)!0.33!(A2)$)--($(F2)!0.33!(E2)$)--($(G2)!0.33!(D2)$);
 \draw($(B2)!0.66!(A2)$)--($(F2)!0.66!(E2)$)--($(G2)!0.66!(D2)$);
-\node[below=0.1of $(C2)!0.5!(G2)$]{Filter 1};
+\node[below=0.07of $(C2)!0.5!(G2)$]{Filter 1};
 \end{scope}
 
 \begin{scope}[line width=0.5pt,shift={(4.5,-1)},scale=0.7]
 \draw[line width=2pt] plot[domain=-3.9:3.9,samples=51,
             smooth,xscale=0.5,yscale=2.0] (\x,{2*exp(-\x*\x/3});
-\draw[red,dashed](3.2,0)--(3.2,4);
-\draw[red,dashed](-3.2,0)--(-3.2,4);
+\draw[RedLine!80!black,dash pattern=on 5pt off 3pt,line width=1.6pt](3.2,0)--(3.2,4);
+\draw[RedLine!80!black,dash pattern=on 5pt off 3pt,line width=1.6pt](-3.2,0)--(-3.2,4);
 \end{scope}
 
 \begin{scope}[line width=0.5pt,shift={(10,-1)},scale=0.7]
 \draw[line width=2pt] plot[domain=-3.9:3.9,samples=51,
              smooth,xscale=0.5,yscale=2.0] (\x,{2*exp(-\x*\x/3});
-\draw[blue,dashed](1.95,0)--(1.95,4);
-\draw[blue,dashed](-1.95,0)--(-1.95,4);
+\draw[BlueLine,dash pattern=on 5pt off 3pt,line width=1.6pt](1.95,0)--(1.95,4);
+\draw[BlueLine,dash pattern=on 5pt off 3pt,line width=1.6pt](-1.95,0)--(-1.95,4);
 \end{scope}
 \end{scope}
 %%%%%%%%%%%%%%%%%%%%%%%%%%
@@ -4781,21 +4708,21 @@ Box/.style={inner xsep=2pt,
 \draw($(B2)!0.66!(C2)$)--($(F2)!0.66!(G2)$)--($(E2)!0.66!(D2)$);
 \draw($(B2)!0.33!(A2)$)--($(F2)!0.33!(E2)$)--($(G2)!0.33!(D2)$);
 \draw($(B2)!0.66!(A2)$)--($(F2)!0.66!(E2)$)--($(G2)!0.66!(D2)$);
-\node[below=0.1of $(C2)!0.5!(G2)$]{Filter 2};
+\node[below=0.07of $(C2)!0.5!(G2)$]{Filter 2};
 \end{scope}
 
 \begin{scope}[line width=0.5pt,shift={(4.5,-1)},scale=0.7]
 \draw[line width=2pt] plot[domain=-3:3,samples=51,
             smooth,xscale=0.8,yscale=1.5] (\x,{2*exp(-\x*\x/3});
-\draw[red,dashed](3.2,0)--(3.2,3.5);
-\draw[red,dashed](-3.2,0)--(-3.2,3.5);
+\draw[RedLine!80!black,dash pattern=on 5pt off 3pt,line width=1.6pt](3.2,0)--(3.2,3.5);
+\draw[RedLine!80!black,dash pattern=on 5pt off 3pt,line width=1.6pt](-3.2,0)--(-3.2,3.5);
 \end{scope}
 
 \begin{scope}[line width=0.5pt,shift={(10,-1)},scale=0.7]
 \draw[line width=2pt] plot[domain=-3:3,samples=51,
              smooth,xscale=0.8,yscale=1.5] (\x,{2*exp(-\x*\x/3});
-\draw[blue,dashed](2.4,0)--(2.4,3.5);
-\draw[blue,dashed](-2.4,0)--(-2.4,3.5);
+\draw[BlueLine,dash pattern=on 5pt off 3pt,line width=1.6pt](2.4,0)--(2.4,3.5);
+\draw[BlueLine,dash pattern=on 5pt off 3pt,line width=1.6pt](-2.4,0)--(-2.4,3.5);
 \end{scope}
 \end{scope}
 %%%%%%%%%%%%%%%%%%%%%%%%%
@@ -4824,21 +4751,21 @@ Box/.style={inner xsep=2pt,
 \draw($(B2)!0.66!(C2)$)--($(F2)!0.66!(G2)$)--($(E2)!0.66!(D2)$);
 \draw($(B2)!0.33!(A2)$)--($(F2)!0.33!(E2)$)--($(G2)!0.33!(D2)$);
 \draw($(B2)!0.66!(A2)$)--($(F2)!0.66!(E2)$)--($(G2)!0.66!(D2)$);
-\node[below=0.1of $(C2)!0.5!(G2)$](F3){Filter 3};
+\node[below=0.07of $(C2)!0.5!(G2)$](F3){Filter 3};
 \end{scope}
 
 \begin{scope}[local bounding box=S1,line width=0.5pt,shift={(4.5,-0.5)},scale=0.7]
 \draw[line width=2pt] plot[domain=-4:4,samples=51,
              smooth,xscale=0.8] (\x,{1.7*exp(-\x*\x/3});
-\draw[red,dashed](3.2,0)--(3.2,2);
-\draw[red,dashed](-3.2,0)--(-3.2,2);
+\draw[RedLine!80!black,dash pattern=on 5pt off 3pt,line width=1.6pt](3.2,0)--(3.2,2);
+\draw[RedLine!80!black,dash pattern=on 5pt off 3pt,line width=1.6pt](-3.2,0)--(-3.2,2);
 \end{scope}
 
 \begin{scope}[local bounding box=S2,line width=0.5pt,shift={(10,-0.5)},scale=0.7]
 \draw[line width=2pt] plot[domain=-4:4,samples=51,
             smooth,xscale=0.8] (\x,{1.7*exp(-\x*\x/3});
-\draw[blue,dashed](3.2,0)--(3.2,2);
-\draw[blue,dashed](-3.2,0)--(-3.2,2);
+\draw[BlueLine,dash pattern=on 5pt off 3pt,line width=1.6pt](3.2,0)--(3.2,2);
+\draw[BlueLine,dash pattern=on 5pt off 3pt,line width=1.6pt](-3.2,0)--(-3.2,2);
 \end{scope}
 \end{scope}
 %%%%%%%%%%%%%%%%%%%%%%%%%%
@@ -4867,23 +4794,23 @@ Box/.style={inner xsep=2pt,
 \draw($(CB2)!0.66!(CC2)$)--($(CF2)!0.66!(CG2)$)--($(CE2)!0.66!(CD2)$);
 \draw($(CB2)!0.33!(CA2)$)--($(CF2)!0.33!(CE2)$)--($(CG2)!0.33!(CD2)$);
 \draw($(CB2)!0.66!(CA2)$)--($(CF2)!0.66!(CE2)$)--($(CG2)!0.66!(CD2)$);
-\node[below=0.1of $(CC2)!0.5!(CG2)$](FC){Filter $d_{\text{out}}$};
+\node[below=0.07of $(CC2)!0.5!(CG2)$](FC){Filter $d_{\text{out}}$};
 \end{scope}
 
 \begin{scope}[local bounding box=S3,line width=0.5pt,shift={(4.5,-1)},scale=0.7]
 \draw[line width=2pt] plot[domain=-3:3,samples=51,
              smooth,xscale=0.8,yscale=1.5] (\x,{2*exp(-\x*\x/3});
-\draw[red,dashed](3.2,0)coordinate(X2)--(3.2,3.5);
-\draw[red,dashed](-3.2,0)coordinate(X1)--(-3.2,3.5);
-\node[below=0.35of $(X1)!0.5!(X2)$,align=center]{Layerwise\\ Quantization};
+\draw[RedLine!80!black,dash pattern=on 5pt off 3pt,line width=1.6pt](3.2,0)coordinate(X2)--(3.2,3.5);
+\draw[RedLine!80!black,dash pattern=on 5pt off 3pt,line width=1.6pt](-3.2,0)coordinate(X1)--(-3.2,3.5);
+\node[below=0.25of $(X1)!0.5!(X2)$,align=center]{Layerwise};
 \end{scope}
 
 \begin{scope}[local bounding box=S4,line width=0.5pt,shift={(10,-1)},scale=0.7]
 \draw[line width=2pt] plot[domain=-3:3,samples=51,
             smooth,xscale=0.8,yscale=1.5] (\x,{2*exp(-\x*\x/3});
-\draw[blue,dashed](2.4,0)coordinate(D2)--(2.4,3.5);
-\draw[blue,dashed](-2.4,0)coordinate(D1)--(-2.4,3.5);
-\node[below=0.35of $(D1)!0.5!(D2)$,align=center]{Channelwise\\ Quantization};
+\draw[BlueLine,dash pattern=on 5pt off 3pt,line width=1.6pt](2.4,0)coordinate(D2)--(2.4,3.5);
+\draw[BlueLine,dash pattern=on 5pt off 3pt,line width=1.6pt](-2.4,0)coordinate(D1)--(-2.4,3.5);
+\node[below=0.25of $(D1)!0.5!(D2)$,align=center]{Channelwise};
 \end{scope}
 \node[rotate=90,font=\Large\bfseries]at($(S1)!0.42!(S3)$){...};
 \node[rotate=90,font=\Large\bfseries]at($(S2)!0.42!(S4)$){...};
@@ -4893,8 +4820,8 @@ Box/.style={inner xsep=2pt,
 %diagram
 \begin{scope}[local bounding box=DI,line width=0.5pt,shift={(-5,-1)}]
 \node[Box](B1){Layer $N_L$};
-\node[Box,below=of B1](B2){Layer $N_L-1$};
-\node[Box,node distance=2.2,,below=of B2](B3){Layer 2};
+\node[Box,below=of B1,font=\sffamily\Large](B2){Layer $N_L-1$};
+\node[Box,node distance=2.2,below=of B2](B3){Layer 2};
 \node[Box,below=of B3,fill=RedL,draw=RedLine](B4){Layer 1};
 \node[rotate=90,font=\Large\bfseries](B0)at($(B2)!0.5!(B3)$){...};
 \draw[Line,-latex](B4)--(B3);
@@ -4937,7 +4864,7 @@ The ratio $\RequantizationScale$ follows from what the integers stand for. Ignor
 ::: {#fig-weight-activations-quantization data-explore="original-quantization" data-explore-key="vol1:fig-weight-activations-quantization" fig-env="figure" fig-pos="H" fig-cap="**Quantized Matrix Multiplication Pipeline**: Floating-point weights and activation inputs are quantized to INT8 (violet), fed into integer SIMD/Tensor Core matrix multiplication (blue), accumulated in 32-bit registers (red), and requantized back to INT8 (green) before non-linear activation. The inset below the activation stage plots three common choices for that function: ReLU, sigmoid, and tanh. From the HarvardX TinyML course." fig-alt="Matrix multiplication diagram. Violet boxes quantize floating-point activations and weights to INT8 before matrix multiplication, a blue block performs the multiplication, a red box shows the INT32 intermediate output, a green block requantizes before activation (with an inset showing labeled ReLU, sigmoid, and tanh curves), and a green box shows the final INT8 output."}
 
 ```{.tikz}
-\begin{tikzpicture}[font=\small\sffamily]
+\begin{tikzpicture}[font=\sffamily\fontsize{9.5pt}{10.5pt}\selectfont]
 \tikzset{%
 helvetica/.style={align=flush center,font=\small\sffamily},
 Line/.style={line width=1.0pt,black!50,text=black},
@@ -4951,23 +4878,23 @@ Box/.style={inner xsep=2pt,
   },
 }
 
-\node[Box](B1){Matrix\\ Multiplication};
+\node[Box](B1){Matrix\\\makebox[0pt]{Multiplication}};
 \node[Box,right=of B1,fill=RedL,draw=RedLine](B2){INT32\\ Output};
-\node[Box,right=of B2,fill=GreenL,draw=GreenLine,inner xsep=1pt,text width=19.7mm,minimum width=19.7mm,font=\fontsize{8.2pt}{9.5pt}\selectfont\sffamily](B3){Requantization};
+\node[Box,right=of B2,fill=GreenL,draw=GreenLine,inner xsep=1pt,text width=19.7mm,minimum width=19.7mm,font=\fontsize{9pt}{10.5pt}\selectfont\sffamily](B3){\makebox[0pt]{Requantization}};
 \node[Box,node distance=1.4,right=of B3,fill=BrownL,draw=BrownLine](B4){Activation};
 \node[Box,right=of B4,fill=GreenL,draw=GreenLine](B5){INT8\\ Output};
-\node[Box,above left=0.2 and 0 of B1,fill=VioletL2,draw=VioletLine2](GB2){Quantization};
-\node[Box,left=of GB2,fill=VioletL2,draw=VioletLine2](GB1){Float\\ activations};
-\node[Box,below left=0.2 and 0 of B1,fill=VioletL2,draw=VioletLine2](DB2){Quantization};
+\node[Box,above left=0.2 and 0 of B1,fill=VioletL2,draw=VioletLine2](GB2){\makebox[0pt]{Quantization}};
+\node[Box,left=of GB2,fill=VioletL2,draw=VioletLine2](GB1){Float\\\makebox[0pt]{activations}};
+\node[Box,below left=0.2 and 0 of B1,fill=VioletL2,draw=VioletLine2](DB2){\makebox[0pt]{Quantization}};
 \node[Box,left=of DB2,fill=VioletL2,draw=VioletLine2](DB1){Float\\ weights};
 %%%
-\begin{scope}[font=\fontsize{7pt}{7}\selectfont\sffamily,scale=0.75,shift={($(B4)+(0,-3.25)$)}]
+\begin{scope}[font=\fontsize{9pt}{10}\selectfont\sffamily,scale=0.75,shift={($(B4)+(0,-3.25)$)}]
 \draw[line width=0.5pt, -{Latex[length=6pt,width=4pt]}] (-3,0)--(3,0)node[below, xshift=-0.12cm]{$x$};
 \draw[line width=0.5pt, -{Latex[length=6pt,width=4pt]}] (0,-1.8)--(0,2.2)node[left, yshift=-0.15cm]{$y$};
 \draw[line width=0.45pt, dashed, GrayLine!80] (0,1.4)--(2.95,1.4);
 \draw[line width=0.45pt, dashed, GrayLine!80] (0,-1.4)--(-2.95,-1.4);
 \draw[line width=0.5pt] (-0.1,1.4)node[left]{1}--(0,1.4);
-\draw[line width=0.5pt] (-0.1,0.7)node[left,fill=white,inner sep=1.5pt,yshift=4pt]{0.5}--(0.1,0.7);
+\draw[line width=0.5pt] (-0.1,0.7)node[left,fill=white,inner sep=1.5pt,yshift=5.5pt]{0.5}--(0.1,0.7);
 \draw[line width=0.5pt] (-0.1,-0.7)--(0.1,-0.7)node[right]{–0.5};
 \draw[line width=0.5pt] (-0.1,-1.4)--(0,-1.4)node[right]{–1};
 % Mathematically exact curves (1 math unit = 1.4 vertical TikZ units)
@@ -6406,7 +6333,7 @@ Line/.style={line width=1.0pt,black!50,text=black},
 
 %%%%%%%%%%%%
 %%right matrix
-\begin{scope}[local bounding box=BL2,shift={(6,0)}]
+\begin{scope}[local bounding box=BL2,shift={(5.84,0)},xscale=1.08,transform shape]
 \begin{scope}
 \def\rowone{Blue2,Blue3,Blue2}
 \def\rowtwo{Blue2,Blue1,Blue2}
@@ -6612,10 +6539,10 @@ Line/.style={line width=1.0pt,black!50,text=black},
 
 %%%%%%%%%%%
 %%third matrix-other color
-\begin{scope}[local bounding box=BL3,shift={(9.5,0.5)}]
+\begin{scope}[local bounding box=BL3,shift={(9.56,0.5)}]
 \def\columns{2}
 \def\rows{1}
-\def\cellsize{5mm}
+\def\cellsize{6mm}
 \def\cellheight{15mm}
 \begin{scope}
 \def\rowone{OrangeL,OrangeL}
@@ -6679,8 +6606,8 @@ Line/.style={line width=1.0pt,black!50,text=black},
 \end{scope}
 \end{scope}
 \foreach \row/\first/\second in {A3/1/2,B3/1/3,C3/2/3}{
-    \node at (cell-1-1\row) {\first};
-    \node at (cell-2-1\row) {\second};
+    \node[font=\sffamily\Large\bfseries] at (cell-1-1\row) {\first};
+    \node[font=\sffamily\Large\bfseries] at (cell-2-1\row) {\second};
 }
 \node[below=0.2 of BL2,align=center](NZ){Non-zero\\ data values};
 \node[below=0.2 of BL3,align=center](BI){Block indices\\(1-based)};
@@ -6953,14 +6880,14 @@ If reading weights takes most of the time, quantization can reduce the bytes tra
 | **Technique**              | **Systems gain**                                                                                                                             | **Typical impact**                                                                                                                  | **Training cost**                   | **Hardware dependency**                       | **Region** |
 |:---------------------------|:---------------------------------------------------------------------------------------------------------------------------------------------|:------------------------------------------------------------------------------------------------------------------------------------|:------------------------------------|:----------------------------------------------|:----------:|
 | **Kernel fusion**          | 10–30% latency reduction                                                                                                                     | No accuracy loss                                                                                                                    | None                                | The compiler must recognize the pattern       |     1      |
-| **FP32 → BF16**            | `{python} FormatThroughput.bf16_ratio_mult_str` smaller weights, ~2$\times$ throughput                                                       | $<0.1\%$ accuracy drop                                                                                                              | None for inference                  | A native BF16 path                            |     1      |
-| **FP16 → INT8**            | `{python} FormatThroughput.half_to_int8_ratio_mult_str` smaller weights, up to 2$\times$ throughput                                          | Quantization error, 0.5–1% accuracy drop                                                                                            | Low for PTQ; higher for QAT         | INT8 kernels for a runtime speedup            |     2      |
-| **50% pruning**            | ~`{python} TheoryPracticeSpeedup.pruning_ratio_mult_str` fewer nonzero weights                                                               | Capacity loss, 0.5–1% accuracy drop                                                                                                 | Usually includes fine-tuning        | Structured shapes or supported sparse kernels |     2      |
-| **Knowledge distillation** | 2--10$\times$ smaller student                                                                                                                | Capability ceiling, 1–3% accuracy drop                                                                                              | Teacher inference and a student run | Low; the student is an ordinary dense model   |     2      |
+| **FP32 → BF16**            | `{python} FormatThroughput.bf16_ratio_mult_str` smaller weights                                                                              | $<0.1$ pp accuracy drop                                                                                                             | None for inference                  | A native BF16 path                            |     1      |
+| **FP16 → INT8**            | `{python} FormatThroughput.half_to_int8_ratio_mult_str` smaller weights, up to 2$\times$ throughput                                          | Quantization error, 0.5–1 pp accuracy drop                                                                                          | Low for PTQ; higher for QAT         | INT8 kernels for a runtime speedup            |     2      |
+| **50% pruning**            | ~`{python} TheoryPracticeSpeedup.pruning_ratio_mult_str` fewer nonzero weights                                                               | Capacity loss, 0.5–1 pp accuracy drop                                                                                               | Usually includes fine-tuning        | Structured shapes or supported sparse kernels |     2      |
+| **Knowledge distillation** | 2--10$\times$ smaller student                                                                                                                | Capability ceiling, 1–3 pp accuracy drop                                                                                            | Teacher inference and a student run | Low; the student is an ordinary dense model   |     2      |
 | **FP16 → INT4**            | `{python} FormatThroughput.half_to_int4_ratio_mult_str` smaller weights (`{python} FormatThroughput.single_to_int4_ratio_mult_str` vs. FP32) | Often small for weight-only INT4 with fine-grained scales; larger when one scale covers a whole tensor or activations are also INT4 | Low for PTQ; higher for QAT         | Low-bit kernels with fused dequantization     |    2–3     |
 | **90% pruning**            | ~10$\times$ fewer nonzero weights                                                                                                            | Severe capacity loss; accuracy drop from small on overparameterized networks to steep on compact ones                               | Iterative fine-tuning               | Sparse kernels past the break-even point      |     3      |
 
-: **Optimization Trade-Offs**: Systems gain, quality impact, training cost, and hardware dependency for common compression choices. Accuracy drops are absolute differences in percentage points. Region 1 marks little or no quality loss, region 2 a moderate trade, and region 3 steep quality loss. The ranges are rough guides assembled from separate studies of different networks and tasks, covering inference runtimes, quantization, pruning, low-bit LLM quantization, and distillation [@nvidia2024tensorrt; @jacob2018; @han2015deep; @lin2023awq; @hinton2015distilling]; actual results vary with architecture, task, range-calibration data, and implementation quality. The rows identify first-order candidates, not guaranteed outcomes, and the hardware dependency decides whether pruning or quantization changes latency at all. {#tbl-optimization-tradeoffs tbl-colwidths="[17,19,20,15,20,9]"}
+: **Optimization Trade-Offs**: Systems gain, quality impact, training cost, and hardware dependency for common compression choices. Accuracy drops are absolute differences in percentage points (pp). Region 1 marks little or no quality loss, region 2 a moderate trade, and region 3 steep quality loss. The ranges are rough guides assembled from separate studies of different networks and tasks, covering inference runtimes, quantization, pruning, low-bit LLM quantization, and distillation [@nvidia2024tensorrt; @jacob2018; @han2015deep; @lin2023awq; @hinton2015distilling]; actual results vary with architecture, task, range-calibration data, and implementation quality. The rows identify first-order candidates, not guaranteed outcomes, and the hardware dependency decides whether pruning or quantization changes latency at all. {#tbl-optimization-tradeoffs tbl-colwidths="[17,19,20,15,20,9]"}
 
 ### The accuracy-efficiency frontier {#sec-model-compression-balancing-tradeoffs-6ae3}
 
@@ -7037,7 +6964,7 @@ The regions in @tbl-optimization-tradeoffs describe the likely quality cost of a
 # │ Goal: Show how fast the size needed for a fixed benchmark score fell.
 # │ Show: The decline in parameter count between the first and last records.
 # │ How: Running minimum of parameters among data/mmlu_dense_models.csv
-# │      rows at or above the threshold, ordered by release date.
+# │      rows at or above the threshold, ordered by model or report date.
 # │
 # └─────────────────────────────────────────────────────────────────────────────
 import datetime as dt
@@ -7105,7 +7032,7 @@ class SmallestCapableModel:
 
 The model size needed to reach a given score can fall over time. @Fig-smallest-capable-model follows the smallest dense model in the plotted sample reported to score at least `{python} SmallestCapableModel.threshold_pct_str` on the Massive Multitask Language Understanding (MMLU) benchmark [@hendrycks2021mmlu] at each point in time. That size fell from `{python} SmallestCapableModel.first_params_str` parameters for Gopher at the end of `{python} SmallestCapableModel.first_year_str` to `{python} SmallestCapableModel.last_params_str` for `{python} SmallestCapableModel.last_model_str` in `{python} SmallestCapableModel.last_year_str`, about `{python} SmallestCapableModel.shrink_mult_str` smaller in `{python} SmallestCapableModel.span_years_str` years [@epochai2026benchmarks; @yang2025qwen3]. Each point represents a different model. The models differ in training data, training time, architecture, and use of distillation. The plot therefore shows how much smaller a model can be at this score, but it cannot isolate the contribution of compression or predict how far Gopher itself could be compressed.
 
-::: {#fig-smallest-capable-model fig-env="figure" fig-pos="htb" fig-cap="**Smallest Model Reaching a Fixed Score**: Parameter counts of dense language models against release date on a logarithmic axis, with models scoring at least 60 percent on the MMLU benchmark in blue and the rest in gray. The red step line tracks the smallest model in the plotted sample at or above that score by each date. The sample includes Llama 2 34B, whose results were published although the model was not released. Scores are as reported by each source, and parameter counts come from model names, so the line is a lower envelope of reported results rather than a controlled comparison. Data from @epochai2026benchmarks, with 2025 models from their technical reports [@yang2025qwen3]." fig-alt="Scatter plot of parameters on a logarithmic axis from about 10 to the 8.7 to 10 to the 11.7 against release dates from mid-2020 to mid-2025. Blue points mark models at or above 60 percent MMLU and gray points those below. A red step line descends from Gopher `{python} SmallestCapableModel.first_billions_str`B in late `{python} SmallestCapableModel.first_year_str` through several smaller record holders, including Chinchilla `{python} SmallestCapableModel.chinchilla_billions_str`B, Llama 2 `{python} SmallestCapableModel.llama_billions_str`B, Mistral `{python} SmallestCapableModel.mistral_billions_str`B, Phi-3-mini, and Qwen2.5-Coder-`{python} SmallestCapableModel.coder_billions_str`B, to `{python} SmallestCapableModel.last_model_str` in May `{python} SmallestCapableModel.last_year_str`."}
+::: {#fig-smallest-capable-model fig-env="figure" fig-pos="htb" fig-cap="**Smallest Model Reaching a Fixed Score**: The logarithmic axis shows parameter counts for dense language models by model or report date. Blue dots mark models scoring at least 60 percent on MMLU and hollow gray circles mark lower scores. The red step line tracks the smallest model in the plotted sample at or above that score by each date. The sample includes Llama 2 34B, whose results were published although the model was not released. Scores are as reported by each source, and parameter counts come from model names, so the line is a lower envelope of reported results rather than a controlled comparison. Data from @epochai2026benchmarks, with 2025 models from their technical reports [@yang2025qwen3]." fig-alt="Scatter plot of parameters on a logarithmic axis from about 10 to the 8.7 to 10 to the 11.7 by model or report date from mid-2020 to mid-2025. Blue points mark models at or above 60 percent MMLU and hollow gray circles mark those below. A red step line descends from Gopher `{python} SmallestCapableModel.first_billions_str`B in late `{python} SmallestCapableModel.first_year_str` through several smaller record holders, including Chinchilla `{python} SmallestCapableModel.chinchilla_billions_str`B, Llama 2 `{python} SmallestCapableModel.llama_billions_str`B, Mistral `{python} SmallestCapableModel.mistral_billions_str`B, Phi-3-mini, and Qwen2.5-Coder-`{python} SmallestCapableModel.coder_billions_str`B, to `{python} SmallestCapableModel.last_model_str` in May `{python} SmallestCapableModel.last_year_str`."}
 
 ```{python}
 #| echo: false
@@ -7133,7 +7060,16 @@ def _yr(s):
 
 _below = [r for r in _S.rows if r["mmlu"] < _S.threshold]
 _above = [r for r in _S.rows if r["mmlu"] >= _S.threshold]
-ax.scatter([_yr(r["date"]) for r in _below], [r["parameters"] for r in _below], s=14, color=COLORS["grid"], label="MMLU below 60%", zorder=2)
+ax.scatter(
+    [_yr(r["date"]) for r in _below],
+    [r["parameters"] for r in _below],
+    s=18,
+    facecolors="none",
+    edgecolors=COLORS["secondary"],
+    linewidths=1.1,
+    label="MMLU below 60%",
+    zorder=2,
+)
 ax.scatter(
     [_yr(r["date"]) for r in _above], [r["parameters"] for r in _above], s=18, color=COLORS["BlueLine"], label="MMLU at or above 60%", zorder=3
 )
@@ -7166,7 +7102,7 @@ for _r in _S.frontier:
 ax.set_xticks([2020, 2021, 2022, 2023, 2024, 2025])
 ax.set_xlim(2020.2, 2025.8)
 ax.set_yscale("log")
-ax.set_xlabel("Release date")
+ax.set_xlabel("Model or report date")
 ax.set_ylabel("Parameters (log scale)")
 ax.legend(loc="lower left", frameon=True, framealpha=0.95)
 plt.show()
@@ -7191,15 +7127,15 @@ A candidate is dominated when another is at least as accurate and no more costly
 
 A camera layer can run just as slowly after its weights shrink to 8 bits. If arithmetic takes most of the time and the processor has no faster 8-bit path, the smaller weights ease the storage limit while leaving the arithmetic time unchanged. In D·A·M terms, the calibration examples supply the data, the quantizer changes how the algorithm represents its weights, and the machine determines which kernels can use them. Each system constraint maps to the optimization tiers that can relieve it (@tbl-constraint-opt-mapping), where the marks identify mechanisms to investigate rather than guaranteed deployment gains.
 
-| **System Constraint**      | **Model Representation** | **Numerical Precision** | **Hardware Implementation** |
-|:---------------------------|:------------------------:|:-----------------------:|:---------------------------:|
-| **Computational Cost**     |            ✓             |       $\triangle$       |              ✓              |
-| **Memory and Storage**     |            ✓             |            ✓            |         $\triangle$         |
-| **Latency and Throughput** |            ✓             |       $\triangle$       |              ✓              |
-| **Energy Efficiency**      |            ✓             |            ✓            |              ✓              |
-| **Memory Bandwidth**       |            ✓             |            ✓            |              ✓              |
+| **System Constraint**      |                       **Model Representation**                       |            **Numerical Precision**            |                 **Hardware Implementation**                  |
+|:---------------------------|:--------------------------------------------------------------------:|:---------------------------------------------:|:------------------------------------------------------------:|
+| **Computational Cost**     |                                  ✓                                   |                  $\triangle$                  |                              ✓                               |
+| **Memory and Storage**     |                                  ✓                                   |                       ✓                       |                         $\triangle$                          |
+| **Latency and Throughput** | $\triangle$ Smaller dense layers or a sparse kernel that skips zeros | $\triangle$ Packed reads or faster arithmetic | $\triangle$ Fewer launches or transfers on the critical path |
+| **Energy Efficiency**      |       $\triangle$ Skipped work saves more than indexing costs        |  $\triangle$ Savings exceed conversion costs  |        $\triangle$ Fusion avoids transfers to memory         |
+| **Memory Bandwidth**       |                                  ✓                                   |                       ✓                       |                              ✓                               |
 
-: **Optimization Tiers**: System constraints drive optimization along three core tiers: model representation, numerical precision, and hardware implementation, each addressing different resource limitations and performance goals. ✓ marks a direct lever, while $\triangle$ marks a workload- or hardware-dependent benefit; for example, low-precision arithmetic helps only when the accelerator and runtime provide a supported path. {#tbl-constraint-opt-mapping}
+: **Optimization Tiers**: System constraints drive optimization along three core tiers: model representation, numerical precision, and hardware implementation, each addressing different resource limitations and performance goals. ✓ marks a change to the underlying work or traffic. $\triangle$ marks a change that needs a specific execution path. The target workload determines whether the saving matters. {#tbl-constraint-opt-mapping}
 
 Quantizing weights from FP32 to INT8 reduces the storage requirement and can change both the traffic and arithmetic terms of the iron law. A bandwidth-limited operator approaches proportional latency savings only when the affected traffic dominates and conversion overhead does not consume the gain. For a compute-limited operator, a faster integer path can shorten the arithmetic time. Unstructured pruning reduces executed arithmetic only when sparse kernels exploit the removed weights, and indexing and irregular memory accesses can offset that saving.
 
@@ -7444,7 +7380,7 @@ That pruned graph is the distillation student. Teacher supervision recovers its 
 
 Because these transformations interact through shared parameters and activation distributions, alternative schedules should be compared at matched recovery and calibration budgets. Combining techniques also changes the size-quality trade-off itself [@han2016deep]. On AlexNet evaluated on ImageNet (@fig-compression-methods), standalone SVD and pruning curves hit steep accuracy cliffs below about `{python} BertCompression.alexnet_svd_cliff_pct_str` and `{python} BertCompression.alexnet_pruning_cliff_pct_str` model size respectively, whereas combining pruning with quantization extends the near-zero-loss plateau down to roughly `{python} BertCompression.alexnet_combined_plateau_pct_str` of the original parameter footprint.
 
-::: {#fig-compression-methods fig-env="figure" fig-pos="htb" fig-cap="**Compression Methods on AlexNet (ImageNet)**: ImageNet accuracy change against compressed model-size ratio for pruning plus quantization, pruning alone, quantization alone, and singular value decomposition (SVD) on AlexNet. Combining pruning with quantization reaches the smallest model-size ratio near baseline accuracy; the ordering is model- and implementation-specific. Digitized from @han2016deep." fig-alt="Line graph of AlexNet ImageNet accuracy change from minus 5 to plus 0.4 percentage points versus compressed model-size ratio from 2 to 21 percent across four series: pruning plus quantization, pruning only, quantization only, and SVD. SVD drops steeply below `{python} BertCompression.alexnet_svd_cliff_pct_str` model size, quantization only and pruning only drop below about `{python} BertCompression.alexnet_pruning_cliff_pct_str`, while pruning plus quantization stays near zero loss down to roughly `{python} BertCompression.alexnet_combined_plateau_pct_str`."}
+::: {#fig-compression-methods fig-env="figure" fig-pos="htb" fig-cap="**Compression Methods on AlexNet (ImageNet)**: Top-5 ImageNet accuracy change in percentage points against compressed model-size ratio for pruning plus quantization, pruning alone, quantization alone, and singular value decomposition (SVD) on AlexNet. Combining pruning with quantization reaches the smallest model-size ratio near baseline accuracy; the ordering is model- and implementation-specific. Digitized from @han2016deep." fig-alt="Line graph of AlexNet ImageNet accuracy change from minus 5 to plus 0.4 percentage points versus compressed model-size ratio from 2 to 21 percent across four series: pruning plus quantization, pruning only, quantization only, and SVD. SVD drops steeply below `{python} BertCompression.alexnet_svd_cliff_pct_str` model size, quantization only and pruning only drop below about `{python} BertCompression.alexnet_pruning_cliff_pct_str`, while pruning plus quantization stays near zero loss down to roughly `{python} BertCompression.alexnet_combined_plateau_pct_str`."}
 
 ```{python}
 #| echo: false
@@ -7504,9 +7440,9 @@ ax.set_ylim(-5.2, 0.45)
 ax.set_xticks([2, 5, 8, 11, 14, 17, 20])
 ax.set_xticklabels([f"{t}%" for t in [2, 5, 8, 11, 14, 17, 20]])
 ax.set_yticks([-5, -4, -3, -2, -1, 0])
-ax.set_yticklabels([f"{t}%" for t in [-5, -4, -3, -2, -1, 0]])
+
 ax.set_xlabel("Model size ratio after compression")
-ax.set_ylabel("Top-5 accuracy change")
+ax.set_ylabel("Top-5 accuracy change (percentage points)")
 ax.legend(handles=_handles, loc="center", bbox_to_anchor=(0.46, 0.47), fontsize=9, frameon=True, framealpha=0.95)
 plt.show()
 plt.close()
@@ -7891,14 +7827,14 @@ Model FLOPs utilization (MFU) measures how much of the accelerator's peak arithm
 %\renewcommand{\arraystretch}{1.3}
 ```
 
-| **Metric**                       | **FP32 (TF32 compute)**                                       | **INT8 result**                                                                                                                     | **Deployment reading**                                                                                                                       |
-|:---------------------------------|:--------------------------------------------------------------|:------------------------------------------------------------------------------------------------------------------------------------|:---------------------------------------------------------------------------------------------------------------------------------------------|
-| **Top-1 accuracy**               | `{python} ResNet50Int8Metrics.fp32_top1_pct_str`              | `{python} ResNet50Int8Metrics.int8_top1_pct_str` (`{python} ResNet50Int8Metrics.top1_drop_pp_str` drop)                             | Aggregate accuracy mostly holds, but subgroup checks still matter.                                                                           |
-| **Batch-one latency**            | `{python} ResNet50Int8Metrics.fp32_latency_ms_str`            | `{python} ResNet50Int8Metrics.int8_latency_ms_str` (`{python} ResNet50Int8Metrics.latency_speedup_mult_str`)                        | Fixed per-request costs dilute the gain for one image.                                                                                       |
-| **Large-batch throughput**       | `{python} ResNet50Int8Metrics.fp32_throughput_str`            | `{python} ResNet50Int8Metrics.int8_throughput_str` (`{python} ResNet50Int8Metrics.throughput_gain_mult_str` at matched utilization) | Matches H100's dense INT8/TF32 peak ratio; MLPerf Offline reaches `{python} ResNet50Int8Metrics.int8_offline_throughput_str` via higher MFU. |
-| **Weight size**                  | `{python} ResNet50Int8Metrics.fp32_size_mb_str`               | `{python} ResNet50Int8Metrics.int8_size_mb_str` (`{python} ResNet50Int8Metrics.size_reduction_mult_str`)                            | Smaller weights are easier to cache and transmit to edge devices.                                                                            |
-| **Energy/inference**             | `{python} ResNet50Int8Metrics.fp32_energy_mj_str` (at TDP)    | `{python} ResNet50Int8Metrics.int8_energy_mj_str` (at equal TDP)                                                                    | Scales by at most `{python} ResNet50Int8Metrics.energy_improvement_mult_str` under constant power; measure board power directly.             |
-| **Confidence-calibration error** | `{python} ResNet50Int8Metrics.calibration_error_fp32_pct_str` | `{python} ResNet50Int8Metrics.calibration_error_int8_pct_str`                                                                       | Confidence calibration can drift even when accuracy looks acceptable.                                                                        |
+| **Metric**                       | **FP32 (TF32 compute)**                                       | **INT8 result**                                                                                                                     | **Deployment reading**                                                                                                                                |
+|:---------------------------------|:--------------------------------------------------------------|:------------------------------------------------------------------------------------------------------------------------------------|:------------------------------------------------------------------------------------------------------------------------------------------------------|
+| **Top-1 accuracy**               | `{python} ResNet50Int8Metrics.fp32_top1_pct_str`              | `{python} ResNet50Int8Metrics.int8_top1_pct_str` (`{python} ResNet50Int8Metrics.top1_drop_pp_str` drop)                             | Aggregate accuracy mostly holds, but subgroup checks still matter.                                                                                    |
+| **Batch-one latency**            | `{python} ResNet50Int8Metrics.fp32_latency_ms_str`            | `{python} ResNet50Int8Metrics.int8_latency_ms_str` (`{python} ResNet50Int8Metrics.latency_speedup_mult_str`)                        | Fixed per-request costs dilute the gain for one image.                                                                                                |
+| **Large-batch throughput**       | `{python} ResNet50Int8Metrics.fp32_throughput_str`            | `{python} ResNet50Int8Metrics.int8_throughput_str` (`{python} ResNet50Int8Metrics.throughput_gain_mult_str` at matched utilization) | Matches H100's dense INT8/TF32 peak ratio; MLPerf Offline reaches `{python} ResNet50Int8Metrics.int8_offline_throughput_str` via higher MFU.          |
+| **Weight size**                  | `{python} ResNet50Int8Metrics.fp32_size_mb_str`               | `{python} ResNet50Int8Metrics.int8_size_mb_str` (`{python} ResNet50Int8Metrics.size_reduction_mult_str`)                            | Smaller weights are easier to cache and transmit to edge devices.                                                                                     |
+| **Energy/inference**             | `{python} ResNet50Int8Metrics.fp32_energy_mj_str` (at TDP)    | `{python} ResNet50Int8Metrics.int8_energy_mj_str` (at equal TDP)                                                                    | At equal power, energy per image falls by the large-batch throughput ratio, `{python} ResNet50Int8Metrics.energy_improvement_mult_str` in this model. |
+| **Confidence-calibration error** | `{python} ResNet50Int8Metrics.calibration_error_fp32_pct_str` | `{python} ResNet50Int8Metrics.calibration_error_int8_pct_str`                                                                       | Confidence calibration can drift even when accuracy looks acceptable.                                                                                 |
 
 : **ResNet-50 INT8 Deployment Profile on the Reference H100**: Latency, large-batch throughput, and constant-TDP energy come from the modeled H100 engine profile at matched sustained utilization (`{python} ResNet50Int8Metrics.sustained_mfu_prose_pct_str` of dense peak, comparing FP32 storage on TF32 Tensor Cores against dense INT8), and the accuracy and calibration values are illustrative. The separate MLPerf Inference Offline throughput reflects higher inference-stack utilization rather than precision scaling alone; a real profile must measure all six metrics on one stack on the target system. {#tbl-resnet50-int8-profile tbl-colwidths="[20,19,25,36]"}
 
@@ -8225,7 +8161,7 @@ Visual diagnostics expose those internal perturbations before deployment. Quanti
 
 Sparsity diagnostics identify candidate layers for sparse execution. The layer-wise schematic in @fig-sparse-heat-map spans convolutional, fully connected, and transformer layer types and is not a measurement from one model or pruning run. Its rows illustrate how a pruning policy might distribute zeros unevenly across architectural blocks. A real diagnostic would pair each layer's density with its storage format and target-kernel profile to determine whether those zeros reduce memory traffic or execution time. Graph viewers and sparsity inspection tools help locate the affected tensors, but only profiling establishes the deployment benefit.
 
-::: {#fig-sparse-heat-map fig-env="figure" fig-pos="htb" fig-cap="**Illustrative Layer-Wise Sparsity Distribution**: This schematic combines several layer types to illustrate non-uniform parameter removal. Each row is one layer type, and each column is one block of that layer's weight matrix. Darker tiles indicate a greater fraction of zero-valued weights within a block; their shade establishes neither task redundancy nor a runtime benefit." fig-alt="Schematic heatmap of convolutional, fully connected, attention, and MLP layer types with weight matrix blocks. Darker regions indicate higher sparsity where more weights have been removed. Lighter regions show retained weights."}
+::: {#fig-sparse-heat-map fig-env="figure" fig-pos="htb" fig-cap="**Illustrative Layer-Wise Sparsity Distribution**: This schematic combines several layer types to illustrate non-uniform parameter removal. Each row is one layer type, and each column is one block of that layer's weight matrix. Darker tiles indicate a greater fraction of zero-valued weights within a block; their shade establishes neither task redundancy nor a runtime benefit." fig-alt="Schematic heatmap of convolutional, fully connected, attention, and MLP layer types with weight matrix blocks. Darker tiles mark a higher fraction of zero weights. The fully connected rows have the highest sparsity."}
 
 ```{.tikz}
 \begin{tikzpicture}[x=13mm,y=13mm,line join=round,font=\sffamily\footnotesize]
@@ -8392,7 +8328,7 @@ Sparsity diagnostics identify candidate layers for sparse execution. The layer-w
 \newcommand{\DrawRowColors}[3]{%
   \node[
     anchor=east,
-    font=\sffamily\bfseries\small,
+    font=\sffamily\bfseries\large,
     text=black!85
   ] at (-0.25,#1+0.5*\BoxH) {#2};
 
@@ -8406,22 +8342,22 @@ Sparsity diagnostics identify candidate layers for sparse execution. The layer-w
 % TITLE
 %====================================================
 \node[
-  font=\sffamily\bfseries\normalsize,
+  font=\sffamily\bfseries\large,
   text=black!80
 ] at (\CenterX,1.85)
 {Weight Sparsity Distribution Across Layers};
 
 \node[
-  font=\sffamily\itshape\normalsize,
-  text=black!55
+  font=\sffamily\itshape\large,
+  text=black!75
 ] at (\CenterX,1.45)
-{Darker shades indicate higher sparsity (more weights pruned)};
+{Darker shades indicate a higher fraction of zero weights};
 
 \node[
-  font=\sffamily\itshape\small,
-  text=black!55
+  font=\sffamily\itshape\large,
+  text=black!75
 ] at (\CenterX,-9.51)
-{Illustrated policy prunes FC blocks more heavily; layer tolerance and redundancy require empirical validation};
+{Test the effect of pruning each layer on model quality.};
 
 %====================================================
 % COLUMN TITLE
@@ -8429,7 +8365,7 @@ Sparsity diagnostics identify candidate layers for sparse execution. The layer-w
 \foreach \txt [count=\i from 0] in {Block 1,Block 2,Block 3,Block 4,Block 5,Block 6,Block 7,Block 8}{
   \pgfmathsetmacro{\xc}{\i*(\BoxW+\GapX)+0.5*\BoxW}
   \node[
-    font=\sffamily\small,
+    font=\sffamily\large,
     text=black!75
   ] at (\xc,0.9) {\txt};
 }
@@ -8460,7 +8396,7 @@ Sparsity diagnostics identify candidate layers for sparse execution. The layer-w
 %====================================================
 \node[
   anchor=east,
-    font=\sffamily\normalsize,
+    font=\sffamily\large,
   text=black!75
 ] at (1.30,-8.5) {Sparsity:};
 
@@ -8478,31 +8414,32 @@ Sparsity diagnostics identify candidate layers for sparse execution. The layer-w
     draw=none
   ] (\xx,-8.8) rectangle ++(1.15,0.56);
 
-  \node[
-    font=\sffamily\small,
-    text=black!75
-  ] at (\xx+0.575,-9.04) {\lab};
+  \node[font=\sffamily\bfseries\large,text=black!85] at (\xx+0.575,-9.04) {\lab};
 }
 %
 \draw[black!70,thick](106*\StartY,0.35)--++(0.5,0)
-node[align=left,anchor=west]{\textit{\color{black!50}Low sparsity}\\
-\textit{\color{black!50}(early layers preserved)}};
+node[align=left,anchor=west,font=\sffamily\large]{\textit{\color{black!75}Low sparsity}\\
+\textit{\color{black!75}(early layers)}};
 %
-\draw[black!70,thick](106*\StartY,-3.25)--++(0.5,0)
-node[align=left,anchor=west]{\textbf{\color{crimson}High sparsity}\\
-\textit{\color{black!50}FC layers: most}\\
-\textit{\color{black!50}parameters pruned}
+\draw[black!70,thick](106*\StartY,-1.81)--++(0.5,0)
+node[align=left,anchor=west,font=\sffamily\large,text=black!75]{Intermediate\\sparsity};
+%
+\draw[black!70,thick](106*\StartY,-3.97)--++(0.5,0)
+node[align=left,anchor=west,font=\sffamily\large]{\textbf{\color{crimson}High sparsity}\\
+\textit{\color{black!75}FC layers have the}\\
+\textit{\color{black!75}highest fraction}\\
+\textit{\color{black!75}pruned}
 };
 %
 \draw[black!70,thick](106*\StartY,-6.85)--++(0.5,0)
-node[align=left,anchor=west]{\textit{\color{black!50}Transformer layers:}\\
-\textit{\color{black!50}(variable sparsity)}};
+node[align=left,anchor=west,font=\sffamily\large]{\textit{\color{black!75}Transformer layers}\\
+\textit{\color{black!75}(variable sparsity)}};
 \end{tikzpicture}
 ```
 
 :::
 
-The diagnostic value is the nonuniformity, not the exact shade of any one cell. Greater sparsity in the fully connected layers shows where the policy removed the most weights. It does not establish that those representations were redundant. Compare task quality after removing weights from a candidate layer and after recovery training, including performance on important input slices. Early-layer sparsity warrants the same checks because damaging feature extraction can propagate through subsequent layers. Only those comparisons can establish whether the observed removal pattern preserves required behavior. Each density also has a machine reading, because a layer whose zeros never cross the storage and execution break-even (@sec-model-compression-sparse-break-even-7e4a) saves neither bytes nor time, however dark its tile.
+The diagnostic value is the nonuniformity, not the exact shade of any one cell. The fully connected layers have the highest fraction of weights pruned. It does not establish that those representations were redundant. Compare task quality after removing weights from a candidate layer and after recovery training, including performance on important input slices. Early-layer sparsity warrants the same checks because damaging feature extraction can propagate through subsequent layers. Only those comparisons can establish whether the observed removal pattern preserves required behavior. Each density also has a machine reading, because a layer whose zeros never cross the storage and execution break-even (@sec-model-compression-sparse-break-even-7e4a) saves neither bytes nor time, however dark its tile.
 
 ::: {#chk-model-compression-deployment-evidence .callout-checkpoint title="From compression claim to deployment evidence"}
 

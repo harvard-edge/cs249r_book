@@ -351,8 +351,8 @@ A unit test can check that the filter computes the expected score for a given me
 # │ Context: "Deep Learning Era" section and @fig-alexnet caption
 # │
 # │ Goal: Demonstrate AlexNet's breakthrough as a systems co-design achievement.
-# │ Show: The winning ensemble's relative reduction in top-5 test error.
-# │ How: Calculate top-5 error improvement over second place.
+# │ Show:    The relative reduction in top-5 test error and the first layer's output width.
+# │ How:     Compare error rates and count filter positions on the padded input.
 # │
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Models, Hardware, Literature, load_series
@@ -374,11 +374,16 @@ class AlexNetBreakthrough:
     alexnet_top5_error = 15.3  # Krizhevsky et al. (2012), Table 2, seven-CNN ensemble, test split
     second_place_error = 26.2  # Krizhevsky et al. (2012), Table 2, runner-up, test split
     vram_per_gpu = Hardware.Workstation.GTX580_3GB.memory.capacity
+    filter_width = 11  # Krizhevsky et al. (2012), Sec. 3.5
+    stride = 4
+    padding = 2  # Symmetric padding per side in the illustrated convention.
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     relative_improvement = (second_place_error - alexnet_top5_error) / second_place_error * 100
     params_m = model.parameters.to(Mparam).magnitude
     weights_fp32 = model.size_in_bytes(BYTES_FP32)
+    padded_width = VerificationGap.space.dataset.image_width + 2 * padding
+    output_width = (padded_width - filter_width) // stride + 1
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check((alexnet_top5_error, second_place_error) == (15.3, 26.2), "Prose: top-five test errors for the winner and runner-up")
@@ -387,12 +392,16 @@ class AlexNetBreakthrough:
     check(parameter_bits == 32, "Prose: FP32 parameters use 32 bits")
     check(relative_improvement >= 40, f"AlexNet improvement should be ~42%, got {relative_improvement:.1f}%")
     check(weights_fp32 < vram_per_gpu / 2, "Prose: weights fit well within one card with more than half free")
+    check((filter_width, stride, padding, output_width) == (11, 4, 2, 55), "AlexNet first layer in the diagram.")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     gpu_count_cap_str = MarkdownStr(fmt_word(gpu_count).capitalize())
     runner_up_error_pct_str = fmt_percent(second_place_error / 100, precision=1, style="prose")
     gpu_count_word_str = fmt_word(gpu_count)
     gpu_count_str = fmt_int(gpu_count)
+    stride_word_str = fmt_word(stride)
+    padding_word_str = fmt_word(padding)
+    output_width_str = fmt_int(output_width)
     training_days_word_str = fmt_word(training_days)
     training_days_str = fmt_int(training_days)
     release_year_str = fmt_int(model.release_year, commas=False)
@@ -544,7 +553,7 @@ class TimelineMilestone:
     year_str = fmt_int(year, commas=False)
 ```
 
-::: {#fig-ai-timeline fig-env="figure" fig-pos="t!" fig-cap="**AI Development Timeline**: The red curve plots the annual share (in percent) of case-sensitive lowercase *artificial intelligence* among all English 2-grams in the 2019 Google Books English corpus from 1950 to 2019 (unsmoothed), extending the culturomics method of @michel2011quantitative (whose original corpus ended in 2008). The curve reflects publication attention rather than technical capability, and the light-brown bands mark the first (1974--1980) and second (1987--1993) AI winters. Milestone pins place Turing's 1950 paper [@turing1950], the 1956 Dartmouth workshop [@mccarthy1955dartmouth], Rosenblatt's 1958 Perceptron [@rosenblatt1958], ELIZA [@weizenbaum1966], the Stanford Cart, Japan's Fifth-Generation project, Deep Blue [@campbell2002], the 2005 DARPA Grand Challenge, IBM Watson, and the post-corpus `{python} TimelineMilestone.year_str` release of GPT-3 [@brown2020language] against that trajectory." fig-alt="Line chart from 1948 to 2023 showing the percentage share of the phrase artificial intelligence among English 2-grams in the 2019 Google Books English corpus from 1950 to 2019. Light-brown vertical bands mark the 1974 to 1980 and 1987 to 1993 AI winters, with labeled milestone pins from Turing's 1950 paper and Rosenblatt's 1958 Perceptron through IBM Watson in 2011 and GPT-3 in `{python} TimelineMilestone.year_str`."}
+::: {#fig-ai-timeline fig-env="figure" fig-pos="t!" fig-cap="**AI Development Timeline**: The red curve plots the annual share (in percent) of case-sensitive lowercase *artificial intelligence* among all English 2-grams in the 2019 Google Books English corpus from 1950 to 2019 (unsmoothed), extending the culturomics method of @michel2011quantitative (whose original corpus ended in 2008). The curve reflects publication attention rather than technical capability, and the light-brown bands mark the first (1974--1980) and second (1987--1993) AI winters. Milestone pins place Turing's 1950 paper [@turing1950], the 1956 Dartmouth workshop [@mccarthy1955dartmouth], Rosenblatt's 1958 Perceptron [@rosenblatt1958], ELIZA [@weizenbaum1966], the Stanford Cart, Japan's Fifth-Generation Computer Systems conference, Deep Blue [@campbell2002], the 2005 DARPA Grand Challenge, IBM Watson, and the post-corpus `{python} TimelineMilestone.year_str` release of GPT-3 [@brown2020language] against that trajectory." fig-alt="Line chart from 1948 to 2023 showing the percentage share of the phrase artificial intelligence among English 2-grams in the 2019 Google Books English corpus from 1950 to 2019. Light-brown vertical bands mark the 1974 to 1980 and 1987 to 1993 AI winters, with labeled milestone pins from Turing's 1950 paper and Rosenblatt's 1958 Perceptron through the 1981 Fifth-Generation Computer Systems conference, IBM Watson in 2011, and GPT-3 in `{python} TimelineMilestone.year_str`."}
 
 ```{python}
 #| echo: false
@@ -589,10 +598,10 @@ milestones = [
     (1958, pct_by_year[1958], (1959.5, 0.000108), "left", "1958: Perceptron"),
     (1966, pct_by_year[1966], (1963.5, 0.000055), "left", "1966: ELIZA"),
     (1979, pct_by_year[1979], (1974.5, 0.000155), "center", "1979: Stanford Cart"),
-    (1981, pct_by_year[1981], (1982.5, 0.000024), "left", "1981: Fifth-Gen AI"),
+    (1981, pct_by_year[1981], (1981.9, 0.000026), "left", "1981: Fifth-Generation\nconference"),
     (1997, pct_by_year[1997], (1994.5, 0.000073), "center", "1997: Deep Blue"),
     (2005, pct_by_year[2005], (2005.5, 0.000166), "center", "2005: DARPA Challenge"),
-    (2011, pct_by_year[2011], (2009.0, 0.000030), "center", "2011: IBM Watson"),
+    (2011, pct_by_year[2011], (2010.5, 0.000030), "center", "2011: IBM Watson"),
 ]
 
 for yr, y_anchor, text_xy, ha, label in milestones:
@@ -754,7 +763,7 @@ An engineer designing a pedestrian detector had to decide how to describe the ed
 
 Convolutional neural networks (CNNs) existed earlier [@lecun1989; @lecun1998]. Their convolutional layers slide small learned weight patterns called filters across an image to detect the same feature at every position. What AlexNet added was to pair architecture and training with **systems co-design**\index{Systems co-design!definition}, choosing the model, training procedure, and hardware mapping together [@krizhevsky2012imagenet]. Its parallel matrix operations matched GPU capabilities. To train a single network, the team split its `{python} AlexNetBreakthrough.alexnet_params_m_str` parameters across `{python} AlexNetBreakthrough.gpu_count_word_str` GTX 580 GPUs\index{GTX 580!AlexNet training} (@fig-alexnet). For the competition, the team averaged the predictions of seven separately trained CNNs. This ensemble achieved `{python} AlexNetBreakthrough.alexnet_top5_error_pct_str` top-5 test error, a `{python} AlexNetBreakthrough.alexnet_relative_improvement_pct_str` relative reduction in error compared with the runner-up.
 
-::: {#fig-alexnet data-explore="original-v1-alexnet" data-explore-key="vol1:fig-alexnet" fig-env="figure" fig-pos="H" fig-cap="**AlexNet Architecture**: `{python} AlexNetBreakthrough.gpu_count_cap_str` parallel GPU streams process `{python} VerificationGap.input_size_math` input images through convolutional layers (green blocks) that extract spatial features at decreasing resolutions, converging through three fully connected layers to `{python} VerificationGap.classes_str` output classes. Because each stream holds half of the network, the figure also shows how the model was partitioned across `{python} AlexNetBreakthrough.gpu_count_word_str` GPUs. Translucent red overlays mark the sliding convolutional filters, and the numbers on them give filter height and width. Numbers along the sides of the green blocks give the height and width of the input and of the layer outputs. The number beneath the input block counts its color channels, the number beneath each later green block counts the filters computed on that GPU, and the number beneath each hidden dense (fully connected) layer counts its outputs in that stream. Layer operations such as stride and max pooling are developed in @sec-network-architectures. Adapted from @krizhevsky2012imagenet." fig-alt="3D diagram of AlexNet with `{python} AlexNetBreakthrough.gpu_count_word_str` parallel GPU streams. Green blocks show convolutional layers decreasing from `{python} VerificationGap.input_dimensions_str` input. Red kernels overlay green blocks. Right side shows three dense layers converging to `{python} VerificationGap.classes_plain_str` outputs."}
+::: {#fig-alexnet data-explore="original-v1-alexnet" data-explore-key="vol1:fig-alexnet" fig-env="figure" fig-pos="H" fig-cap="**AlexNet Architecture**: `{python} AlexNetBreakthrough.gpu_count_cap_str` parallel GPU streams process `{python} VerificationGap.input_size_math` input images through convolutional layers (green blocks) that extract spatial features at decreasing resolutions, converging through three fully connected layers to `{python} VerificationGap.classes_str` output classes. The rows show how the team divided the network across `{python} AlexNetBreakthrough.gpu_count_word_str` GPUs. Translucent red overlays mark the sliding convolutional filters, and the numbers on them give filter height and width. Numbers along the sides of the green blocks give the height and width of the input and of the layer outputs. The drawing assumes `{python} AlexNetBreakthrough.padding_word_str` pixels of padding on each side of the input, so the first layer has `{python} AlexNetBreakthrough.output_width_str` filter positions along each axis. The number beneath the input counts its color channels. The number beneath each convolutional block counts the filters on that GPU, and the number beside each hidden dense layer counts its outputs in that stream. Layer operations such as stride and max pooling are developed in @sec-network-architectures. Adapted from @krizhevsky2012imagenet." fig-alt="3D diagram of AlexNet with `{python} AlexNetBreakthrough.gpu_count_word_str` parallel GPU streams. Green blocks show convolutional layers decreasing from `{python} VerificationGap.input_dimensions_str` input. Red filters overlay green blocks. The first layer shows a stride of `{python} AlexNetBreakthrough.stride_word_str` and padding of `{python} AlexNetBreakthrough.padding_word_str` pixels per side. Diagonal lines connect the streams at the third convolution and the dense layers, which converge to `{python} VerificationGap.classes_plain_str` outputs."}
 
 ```{.tikz}
 \begin{tikzpicture}[line join=round,font=\sffamily\fontsize{13.5pt}{15pt}\selectfont,inner xsep=2pt,inner ysep=3pt]
@@ -770,10 +779,10 @@ Convolutional neural networks (CNNs) existed earlier [@lecun1989; @lecun1998]. T
   % ----------------------------------------------------------
   \tikzset{%
     LineD/.style={
-      line width=0.7pt,
-      black!65,
+      line width=1.05pt,
+      black!75,
       dashed,
-      dash pattern=on 3pt off 2pt
+      dash pattern=on 4pt off 2pt
     },
     LineG/.style={
       line width=0.75pt,
@@ -784,12 +793,9 @@ Convolutional neural networks (CNNs) existed earlier [@lecun1989; @lecun1998]. T
       RedLine
     },
     LineA/.style={
-      line width=0.75pt,
+      line width=1.4pt,
       BrownLine,
-      -latex,
-      font=\sffamily\small,
-      inner sep=3pt,
-      text=black
+      -latex
     }
   }
 
@@ -1156,11 +1162,12 @@ Convolutional neural networks (CNNs) existed earlier [@lecun1989; @lecun1998]. T
   \begin{scope}[shift={(15.0,1.0)}]
     \Boxx{B3}{19mm}{1000}
   \end{scope}
+  \node[font=\sffamily\bfseries\fontsize{15pt}{17pt}\selectfont] at (13.35,10.3) {Dense layers};
 
   % ----------------------------------------------------------
   % Pooling and stride labels
   % ----------------------------------------------------------
-  \node[below=3pt of B1VD,align=center,xshift=0.9cm] {Stride\\of 4};
+  \node[below=3pt of B1VD,align=center,xshift=1.15cm] {Stride 4\\Padding 2};
   \node[below=3pt,align=center,xshift=0.95cm] at (B2VD |- B1VD) {Max\\pooling};
   \node[below=3pt,align=center,xshift=0.85cm] at (B3VD |- B1VD) {Max\\pooling};
   \node[below=3pt,align=center,xshift=0.3cm] at (B6VD |- B1VD) {Max\\pooling};
@@ -1236,10 +1243,9 @@ Convolutional neural networks (CNNs) existed earlier [@lecun1989; @lecun1998]. T
   % Dense-layer connections: lower row
   % ----------------------------------------------------------
   \draw[LineA]
-    ($(B6VD)!0.52!(C6VD)$) coordinate (X1) --
-    node[below]{dense} (X1-|B1D.north west);
+    ($(B6VD)!0.52!(C6VD)$) coordinate (X1) -- (X1-|B1D.north west);
   \draw[LineA]
-    (B1D) -- node[below]{dense} (B2D);
+    (B1D) -- (B2D);
   \draw[LineA]
     (B2D) -- (B3);
   % ----------------------------------------------------------
@@ -1256,7 +1262,7 @@ Convolutional neural networks (CNNs) existed earlier [@lecun1989; @lecun1998]. T
   \draw[LineA]
     (B1G) -- (B2D);
   \draw[LineA]
-    (B2G) -- node[right]{dense} (B3);
+    (B2G) -- (B3);
   \draw[LineA]
     ($(B1G.north east)!0.7!(B1G.south east)$) -- ($(B2G.north west)!0.7!(B2G.south west)$);
 
@@ -1807,9 +1813,9 @@ The **limiting constraint**\index{Limiting constraint!definition} is the one who
 
 Suppose an accelerator, a processor specialized for computations such as matrix multiplication, stays busy throughout training. Its replacement finishes the arithmetic sooner, but the number of examples processed per second barely rises. The faster accelerator now sits idle waiting for storage to deliver the next batch. Engineers measure how many bytes they read per batch and how fast storage delivers them. They can reduce the volume by leaving out unused fields (Data) or, if the drive has reached its transfer limit, use faster storage (Machine). Even a faster drive may leave the accelerator waiting. Measuring the wait and throughput again tells the engineers whether the same limit still applies.
 
-The wait for a batch illustrates how Data and Machine interact. @Fig-ai-triad shows the questions that each pair of axes raises together. Engineers must decide what the system can learn from ($\text{D} \cap \text{A}$), how information moves ($\text{D} \cap \text{M}$), and how computation executes efficiently ($\text{A} \cap \text{M}$). The boxes beside the overlaps identify techniques such as mixed precision and the chapters that develop them.
+The wait for a batch illustrates how Data and Machine interact. @Fig-ai-triad shows the questions that each pair of axes raises together. Engineers must decide what the system can learn from ($\text{D} \cap \text{A}$), how information moves ($\text{D} \cap \text{M}$), and how computation executes efficiently ($\text{A} \cap \text{M}$). The boxes give examples. @Sec-data-selection and @sec-model-training show how active learning selects examples, augmentation varies them, and curriculum learning orders them. @Sec-data-engineering and @sec-hardware-acceleration explain how data formats and the memory hierarchy affect I/O bandwidth and the energy cost of transfers. @Sec-ml-frameworks and @sec-model-compression show how computation graphs guide operator scheduling and kernel fusion and how quantization and pruning reduce work.
 
-::: {#fig-ai-triad fig-env="figure" fig-pos="H" fig-cap="**The D·A·M Intersection Landscape**: Each circle lists the concerns that belong to one axis, and each pairwise overlap is titled with the question that axis pair must answer jointly. The central region, where all three circles overlap, is labeled ML systems engineering." fig-alt="Three-circle Venn diagram labeled Data, Algorithm, and Machine. Data lists storage formats, data quality, distribution properties, and labeling. Algorithm lists loss functions, architectures, optimization mathematics, and gradients. Machine lists silicon, memory hierarchy, peak FLOP/s, and power envelope. The Data–Algorithm overlap is titled What to Learn From, the Data–Machine overlap is titled How to Move Information, and the Algorithm–Machine overlap is titled How to Execute Efficiently. The central overlap is labeled ML systems engineering. Each pairwise overlap connects to a box of techniques and the chapters that develop them."}
+::: {#fig-ai-triad fig-env="figure" fig-pos="H" fig-cap="**The D·A·M Intersection Landscape**: Each circle lists the concerns that belong to one axis, and each pairwise overlap is titled with the question that axis pair must answer jointly. The central region, where all three circles overlap, is labeled ML systems engineering." fig-alt="Three-circle Venn diagram labeled Data, Algorithm, and Machine. Data lists storage formats, data quality, distribution properties, and labeling. Algorithm lists loss functions, architectures, optimization mathematics, and gradients. Machine lists silicon, memory hierarchy, peak FLOP/s, and power envelope. The Data–Algorithm overlap is titled What to Learn From, the Data–Machine overlap is titled How to Move Information, and the Algorithm–Machine overlap is titled How to Execute Efficiently. The central overlap is labeled ML systems engineering. Lines connect the overlaps to examples including data selection, prefetching, and mixed precision."}
 
 ```{.tikz}
 \begin{tikzpicture}[
@@ -1829,23 +1835,23 @@ The wait for a batch illustrates how Data and Machine interact. @Fig-ai-triad sh
       align=center
     },
     TxtIT/.style={
-      font=\sffamily\itshape\fontsize{8}{11}\selectfont,
-      text=black!70,
+      font=\sffamily\itshape\fontsize{8.5}{10}\selectfont,
+      text=black!85,
       align=center
     },
     TxtSM/.style={
-      font=\fontsize{7}{9}\selectfont\sffamily,
+      font=\sffamily\fontsize{8.5}{10}\selectfont,
       text=black,
       align=center
     },
     TxtJM/.style={
-      font=\fontsize{6}{8}\selectfont\sffamily\itshape,
-      text=black!70,
+      font=\sffamily\itshape\fontsize{8.5}{10}\selectfont,
+      text=black!85,
       align=center
     },
     TxtCOL/.style={
-      font=\fontsize{8}{11}\selectfont\sffamily,
-      text=violet!70!black,
+      font=\sffamily\bfseries\fontsize{9}{10.5}\selectfont,
+      text=violet!60!black,
       align=center
     },
     LineA/.style={
@@ -1860,7 +1866,7 @@ The wait for a batch illustrates how Data and Machine interact. @Fig-ai-triad sh
       draw=mybrown,
       line width=0.75pt,
       fill=mybrown!05,
-      font=\fontsize{7}{9}\selectfont\sffamily,
+      font=\sffamily\fontsize{9}{11}\selectfont,
       text width=41mm,
       minimum width=41mm
       % minimum height=28mm
@@ -1934,7 +1940,7 @@ The wait for a batch illustrates how Data and Machine interact. @Fig-ai-triad sh
     TxtJM,
     below=0pt of STO
   ] (CH1) {
-    Ch: Data Engineering
+    Data Engineering
   };
 
   % ==========================================================
@@ -1944,20 +1950,20 @@ The wait for a batch illustrates how Data and Machine interact. @Fig-ai-triad sh
   \node[
     TxtC,
     text=algocol
-  ] (AL) at (-3.2,-0.8) {
+  ] (AL) at (-3.12,-0.65) {
     Algorithm
   };
 
   \node[
     TxtIT,
-    below=0pt of AL
+    below=-1pt of AL
   ] (TFI1) {
     The Blueprint --- Logic
   };
 
   \node[
     TxtSM,
-    below=0pt of TFI1
+    below=-1pt of TFI1
   ] (STO1) {
     Loss functions, architectures\\
     Optimization math, gradients
@@ -1965,9 +1971,9 @@ The wait for a batch illustrates how Data and Machine interact. @Fig-ai-triad sh
 
   \node[
     TxtJM,
-    below=0pt of STO1
+    below=-3pt of STO1
   ] (CH2) {
-    Ch: Neural Computation,\\
+    Neural Computation,\\
     Network Architectures
   };
 
@@ -1977,21 +1983,21 @@ The wait for a batch illustrates how Data and Machine interact. @Fig-ai-triad sh
 
   \node[
     TxtC,
-    text=machcol
-  ] (MA) at (3.1,-0.8) {
+    text=machcol!78!black
+  ] (MA) at (3.06,-0.65) {
     Machine
   };
 
   \node[
     TxtIT,
-    below=0pt of MA
+    below=-1pt of MA
   ] (TFI2) {
     The Engine --- Physics
   };
 
   \node[
     TxtSM,
-    below=0pt of TFI2
+    below=-1pt of TFI2
   ] (STO2) {
     Silicon, memory hierarchy\\
     Peak FLOP/s, power envelope
@@ -1999,9 +2005,9 @@ The wait for a batch illustrates how Data and Machine interact. @Fig-ai-triad sh
 
   \node[
     TxtJM,
-    below=0pt of STO2
+    below=-2pt of STO2
   ] (CH3) {
-    Ch: Hardware Acceleration
+    Hardware Acceleration
   };
 
   % ==========================================================
@@ -2011,7 +2017,7 @@ The wait for a batch illustrates how Data and Machine interact. @Fig-ai-triad sh
   \node[
     TxtC,
     text=black!75
-  ] (PDA) at (-2.17,2.2) {
+  ] (PDA) at (-2.01,2.2) {
     {D} $\cap$ A
   };
 
@@ -2034,16 +2040,8 @@ The wait for a batch illustrates how Data and Machine interact. @Fig-ai-triad sh
     Box,
     anchor=south
   ] at (TXT1) {
-    Data selection, curriculum learning\\
-    Active learning, augmentation\\
-    Compute-optimal scaling\\[1ex]
-    {
-      \sffamily\itshape
-      \fontsize{6}{8}\selectfont
-      \textcolor{black!80}{
-        Ch: Data Selection, Training
-      }
-    }
+    Data selection\\
+    Compute-optimal scaling
   };
 
   % ==========================================================
@@ -2076,16 +2074,8 @@ The wait for a batch illustrates how Data and Machine interact. @Fig-ai-triad sh
     Box,
     anchor=south
   ] at (TXT1) {
-    I/O bandwidth, prefetching\\
-    Memory hierarchy, data formats\\
-    Data Gravity, Energy-Movement\\[1ex]
-    {
-      \sffamily\itshape
-      \fontsize{6}{8}\selectfont
-      \textcolor{black!80}{
-        Ch: Data Eng, HW Accel
-      }
-    }
+    I/O bandwidth and prefetching\\
+    Data gravity
   };
 
   % ==========================================================
@@ -2118,16 +2108,8 @@ The wait for a batch illustrates how Data and Machine interact. @Fig-ai-triad sh
     Box,
     anchor=north
   ] at (TXT1) {
-    Quantization, pruning, kernel fusion\\
-    Comp. graphs, mixed precision\\
-    Operator scheduling, Tensor Cores\\[1ex]
-    {
-      \sffamily\itshape
-      \fontsize{6}{8}\selectfont
-      \textcolor{black!80}{
-        Ch: Frameworks, Model Compression
-      }
-    }
+    Mixed precision\\
+    Tensor Cores
   };
 
   % ==========================================================
@@ -2181,11 +2163,10 @@ The wait for a batch illustrates how Data and Machine interact. @Fig-ai-triad sh
   % Explanatory note
   \node[
     align=center,
-    font=\sffamily\fontsize{7}{10}\selectfont,
-    text=black!70
+    font=\sffamily\fontsize{8.5}{10}\selectfont,
+    text=black!85
   ] at (0,-6.125) {
-    The center --- where Data, Algorithm, and Machine
-    converge --- is ML Systems Engineering itself.
+    The center --- where Data, Algorithm, and Machine converge --- is ML Systems Engineering itself.
   };
 
 \end{tikzpicture}
@@ -2761,7 +2742,7 @@ Under the stated workload conditions, the iron law turns these differences into 
 | **MobileNetV2**                               | Compute within a power envelope | Efficient operator design          | Real-time latency deadlines within battery limits   |
 | **Keyword spotting (KWS)**                    | Power envelope                  | Tiny memory and energy budgets     | Continuous inference within milliwatt power budgets |
 
-: **Lighthouse Models as Reference Workloads**: Each workload illustrates a resource constraint under the stated conditions, providing a concrete setting for investigating how system constraints affect architectural choices. Each model's architectural background appears in @sec-network-architectures, and its quantitative specifications in @sec-network-architectures-understanding-arithmetic-intensity-ade5. {#tbl-lighthouse-examples tbl-colwidths="[30,20,24,26]"}
+: **Lighthouse Models as Reference Workloads**: Each workload illustrates a resource constraint under the stated conditions, providing a concrete setting for investigating how system constraints affect architectural choices. The architectures appear in @sec-network-architectures. The comparison in @sec-network-architectures-understanding-arithmetic-intensity-ade5 gives specifications for the five reference workloads, using GPT-2 XL for text generation. {#tbl-lighthouse-examples tbl-colwidths="[30,20,24,26]"}
 
 ```{=latex}
 \endgroup

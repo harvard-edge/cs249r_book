@@ -197,46 +197,14 @@
       const yCpu = Y(cpuSupply);
       const yAch = Y(Math.min(achieved, HOST_CAP));
 
-      // Top-of-chart reference notice in 2-GPU mode explaining off-scale 6,400 img/s demand
-      if (accelCount > 1) {
-        const bw = 2050 * uScale;
-        const bh = 78 * uScale;
-        const bx = (xLeft + xRight - bw) / 2;
-        const by = yTop + 18 * uScale;
-        const bfs = 42 * uScale;
-        dynLayer.append(
-          mk('rect', {
-            x: bx.toFixed(1),
-            y: by.toFixed(1),
-            width: bw.toFixed(1),
-            height: bh.toFixed(1),
-            rx: (12 * uScale).toFixed(1),
-            fill: '#FCE4CC',
-            stroke: '#E67817',
-            'stroke-width': (4 * uScale).toFixed(1)
-          }),
-          mk(
-            'text',
-            {
-              x: (bx + bw / 2).toFixed(1),
-              y: (by + bh / 2 + bfs * 0.34).toFixed(1),
-              'text-anchor': 'middle',
-              'font-size': bfs.toFixed(1),
-              'font-weight': '700',
-              fill: '#7A3E08'
-            },
-            '2-GPU demand: 6,400 img/s (above y-axis; red line = 1-GPU 3,200 reference)'
-          )
-        );
-      }
-
-      // Vertical worker cursor across plot frame
+      // Stop above the legend when the cursor enters the lower-right corner.
+      const cursorBottom = xCur >= 2340 * uScale ? 1690 * uScale : yBot;
       dynLayer.append(
         mk('line', {
           x1: xCur.toFixed(1),
           y1: yTop.toFixed(1),
           x2: xCur.toFixed(1),
-          y2: yBot.toFixed(1),
+          y2: cursorBottom.toFixed(1),
           stroke: saturated ? '#008F45' : '#006395',
           'stroke-width': (6 * uScale).toFixed(1),
           'stroke-dasharray': `${18 * uScale} ${11 * uScale}`
@@ -348,6 +316,9 @@
         : accelCount > 1 && cpuSnap >= HOST_CAP
           ? `Host choke point: CPU decode capped at 3,500 img/s leaves ${accelCount} accelerators short by ${shortfallSnap.toLocaleString()} img/s.`
           : `CPU-starved regime: host supply falls ${shortfallSnap.toLocaleString()} img/s short of sustained demand (${utilSnap.toFixed(1)}% met).`;
+      if (accelCount > 1) {
+        readout.textContent += ' The dashed line and the training rate on the chart refer to one GPU. The two-GPU demand lies above the plot.';
+      }
 
       root.dataset.step = String(currentStep);
       root.dataset.workers = String(wSnap);

@@ -1,9 +1,8 @@
 # Reviewed HTML artwork
 
 These five SVGs are reviewed artifacts. Their bytes match the `figure-registry.json`
-artwork identities and the geometry that the lessons use. Two are recovered files
-whose generation environment is not known. The gradient accumulation, mixed precision,
-and attention storage SVGs were redrawn with the shared chapter icons in December 2026. They are ordinary versioned
+artwork identities and the geometry that the lessons use. All five were drawn from the
+chapter source in December 2026. They are ordinary versioned
 book assets, not a cache to regenerate during publication.
 
 The HTML-only `reviewed_figure_assets.lua` filter runs before the diagram filter.

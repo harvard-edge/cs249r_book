@@ -61,7 +61,7 @@ assert len(markers) == 16 and all(sum(m['g'] == g and m['y'] == y for m in marke
 # ---- LOAD: the verified artwork's transform and the sixteen drawn marker paths ----
 art = json.load(open(args.art_index))[KEY]
 svg = Path(art['asset']).read_text()
-assert art['asset_sha1'] == '1c925a5d3062f7e01d90523c4d35e3b27660b87d', art['asset_sha1']
+assert art['asset_sha1'] == '4b340606f3e000b54adda20b1927b2c0b1485f98', art['asset_sha1']
 VIEWBOX = '0 0 292.214 87.545'
 assert f'viewBox="{VIEWBOX}"' in svg
 body = svg[svg.index('</defs>'):]

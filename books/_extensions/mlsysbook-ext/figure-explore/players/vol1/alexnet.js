@@ -143,7 +143,7 @@
         stageFlops: '299.0 MFLOPs (20.6%)',
         stageParams: '0.885M params (1.5%)',
         focus: [272, 74, 160, 274],
-        badge: { x: 368, y: 212, text: 'Cross-GPU sync · 256 → 384 filters', tone: 'coupling' }
+        badge: { x: 368, y: 212, text: '256 channels → 384 filters', tone: 'coupling' }
       },
       {
         stageLabel: 'Conv4–5 (intra-GPU)',
@@ -182,7 +182,7 @@
         stageFlops: '109.1 MFLOPs (7.5%)',
         stageParams: '54.53M params (89.5%)',
         focus: [612, 56, 132, 314],
-        badge: { x: 640, y: 28, text: 'FC6–7: 89.5% of weights · 7.5% of FLOPs', tone: 'memory' }
+        badge: { x: 640, y: 20, text: 'FC6–7: 89.5% of weights · 7.5% of FLOPs', tone: 'memory' }
       },
       {
         stageLabel: 'FC6–8 (1,000 classes)',
@@ -195,7 +195,7 @@
         stageFlops: '1.449 GFLOPs total',
         stageParams: '60.97M params total',
         focus: [40, 14, 730, 368],
-        badge: { x: 630, y: 28, text: 'FC6–8: 96.2% of parameters · 1,000 classes', tone: 'memory' }
+        badge: { x: 630, y: 20, text: 'FC6–8: 96.2% of parameters · 1,000 classes', tone: 'memory' }
       }
     ];
 
@@ -204,7 +204,7 @@
         {
           label: 'Split input across 2 GPU streams',
           description:
-            'Both 3 GB GTX 580 GPUs read the 224×224×3 input image and run Conv1 (11×11, stride 4, 48 filters per GPU = 96 total at 55×55), spending 210.8 MFLOPs (14.6% of compute) in 0.035M parameters.'
+            'Both 3 GB GTX 580 GPUs read the 224×224×3 input image and run Conv1 (11×11, stride 4, two pixels of padding per side, 48 filters per GPU = 96 total at 55×55), spending 210.8 MFLOPs (14.6% of compute) in 0.035M parameters.'
         },
         {
           label: 'Run Conv2 locally on each GPU',

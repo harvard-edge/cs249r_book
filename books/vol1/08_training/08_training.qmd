@@ -2596,10 +2596,10 @@ Keeping an accelerator's arithmetic units saturated requires streaming training 
 
 The data pipeline connects raw storage to accelerator execution. @Fig-data-pipeline divides this data movement across three physical zones: staging raw files from persistent storage into host memory, formatting and augmenting tensors across CPU worker threads, and streaming batched inputs over the interconnect to parallel GPU accelerators.
 
-::: {#fig-data-pipeline fig-env="figure" fig-pos="htb" fig-cap="**CPU-to-GPU Data Flow**: Training data transitions through storage, CPU preprocessing, and GPU execution zones. Each stage represents a potential throughput bottleneck; disk read bandwidth, transformation latency, and PCIe host-to-device transfers must collectively sustain the GPU consumption rate to keep accelerators at peak utilization." fig-alt="Block diagram showing data flow through three zones: Storage zone with raw data, CPU preprocessing zone with format, process, and batch stages, and GPU training zone with three GPU workers. An arrow labeled PCIe connects the CPU and GPU zones."}
+::: {#fig-data-pipeline fig-env="figure" fig-pos="htb" fig-cap="**CPU-to-GPU Data Flow**: Training data transitions through storage, CPU preprocessing, and GPU execution zones. Storage, preprocessing, and PCIe transfers must each keep up with GPU demand to prevent input stalls." fig-alt="Block diagram showing data flow through three zones: Storage zone with raw data, CPU preprocessing zone with format, process, and batch stages, and GPU training zone with three GPU workers. An arrow labeled PCIe connects the CPU and GPU zones."}
 
 ```{.tikz}
-\begin{tikzpicture}[font=\small\sffamily, >=stealth]
+\begin{tikzpicture}[font=\normalsize\sffamily, >=stealth]
 % ============================================================================
 % 0. Figure Setup and Local TikZ Styles
 % ============================================================================
@@ -2610,7 +2610,7 @@ LineA/.style={violet!50,line width=4.0pt,{-{Triangle[width=1.5*6pt,length=2.0*5p
 ALine/.style={black!50, line width=1.1pt,{{Triangle[width=0.9*6pt,length=1.2*6pt]}-}},
 Larrow/.style={fill=violet!50, single arrow,  inner sep=2pt, single arrow head extend=3pt,
             single arrow head indent=0pt,minimum height=10mm, minimum width=3pt},
-Text2/.style={font=\sffamily\bfseries\small,align=center}
+Text2/.style={font=\sffamily\bfseries\normalsize,align=center}
 }
 
 % ============================================================================
@@ -3384,7 +3384,7 @@ Because of this dependency, the optimizer's memory traffic adds directly to the 
 
 #### Batch size and parameter updates {#sec-model-training-batch-size-parameter-updates-4d0b}
 
-A larger batch spreads that per-step update cost over more examples. It improves accelerator utilization by raising the arithmetic intensity of matrix multiplications and reducing synchronization frequency, but it also alters optimization dynamics. Scaling batch size without retuning the learning-rate schedule can degrade convergence, creating an optimization gap where hardware efficiency comes at the expense of model quality. @Fig-linear-scaling-failure isolates this dynamic across synthetic loss trajectories: holding the learning rate fixed while expanding from batch 32 to batch 256 leaves an acute optimization gap (dashed silver curve), whereas linearly scaling the learning rate brings convergence close to the baseline path (green curve).
+A larger batch spreads that per-step update cost over more examples. It improves accelerator utilization by raising the arithmetic intensity of matrix multiplications and reducing synchronization frequency, but it also alters optimization dynamics. Scaling batch size without retuning the learning-rate schedule can degrade convergence, creating an optimization gap where hardware efficiency comes at the expense of model quality. @Fig-linear-scaling-failure isolates this dynamic across synthetic loss trajectories: holding the learning rate fixed while expanding from batch 32 to batch 256 leaves an acute optimization gap (dashed curve), whereas linearly scaling the learning rate brings convergence close to the baseline path (dash-dot curve).
 
 ::: {#fig-linear-scaling-failure fig-env="figure" fig-pos="htb" fig-cap="**Illustrative Linear-Scaling Scenario**: Synthetic training-loss curves (arbitrary units) compare a batch-32 baseline with batch 256 under a fixed or linearly scaled learning rate. The curves illustrate why increasing batch size may require retuning; they are not measured traces or a guarantee that linear scaling preserves convergence." fig-alt="Synthetic line chart of loss vs. epochs. A batch-32 baseline and a batch-256 run with a scaled learning rate converge faster than the illustrative batch-256 run with a fixed learning rate."}
 
@@ -3423,8 +3423,8 @@ gap_scaled = loss_large_scaled[gap_epoch]
 
 # ┌── 3. RENDER ────────────────────────────────────────────────────────────────
 ax.plot(epochs, loss_base, '-', color=COLORS['BlueLine'], label='Batch 32')
-ax.plot(epochs, loss_large_naive, '--', color=COLORS['grid'], label='Batch 256 (fixed learning rate)')
-ax.plot(epochs, loss_large_scaled, '-', color=COLORS['GreenLine'], label='Batch 256 (scaled learning rate)')
+ax.plot(epochs, loss_large_naive, '--', color=COLORS['primary'], label='Batch 256 (fixed learning rate)')
+ax.plot(epochs, loss_large_scaled, '-.', color=COLORS['GreenLine'], label='Batch 256 (scaled learning rate)')
 
 # ┌── 4. DECORATE ──────────────────────────────────────────────────────────────
 ax.annotate(
@@ -3970,9 +3970,9 @@ class GilLockedLoader:
 
 :::
 
-The GPU streams in @fig-tf-bottleneck-trace show brief bursts of work separated by idle intervals. To test whether the input pipeline caused a gap, follow the first kernel after it back to the operation that supplied its batch. The `MemcpyH2D` rows show copies from host to device. If the kernel starts as soon as its batch arrives, the host rows can show what delayed the copy. If the batch was ready earlier, check when the host launched the kernel and whether it had to wait for another operation.
+The GPU streams in @fig-tf-bottleneck-trace show brief bursts of work separated by idle intervals. To test whether a late batch caused a gap, trace the first kernel after the gap back to the operation that supplied its batch. The `MemcpyH2D` rows show copies from host to device. If the kernel starts as soon as its batch arrives, the host rows can show what delayed the copy. If the batch was ready earlier, check when the host launched the kernel and whether it had to wait for another operation.
 
-::: {#fig-tf-bottleneck-trace fig-env="figure" fig-pos="htb" fig-cap="**Idle Intervals in a GPU Trace**: Blank intervals between colored blocks show where the recorded GPU streams have no work. The host rows below locate operations on the same clock. The dependency that delays the next kernel distinguishes a late batch from host dispatch or synchronization." fig-alt="TensorFlow trace-view screenshot of two training steps with compute and MemcpyH2D streams, repeated colored compute blocks, white intervals between the blocks, and host-side TensorFlow operation rows below."}
+::: {#fig-tf-bottleneck-trace fig-env="figure" fig-pos="htb" fig-cap="**Idle Intervals in a GPU Trace**: The selected GPU streams and host operations share a clock. Between compute bursts, the host begins the next training step and the GPU streams show brief copies. The trace does not identify which copy supplied the next kernel." fig-alt="TensorFlow trace showing two training steps. A gap separates bursts of work on GPU streams for compute and copies. Host operations appear below on the same time axis."}
 
 ![](images/png/tf_profiler.png)
 
@@ -4136,7 +4136,7 @@ The memory check comes first in @fig-optimization-flowchart because the step mus
     draw=RedLine, fill=magenta!10,
     minimum width=3.5cm, minimum height=1.2cm, align=center, font=\small\sffamily
   },
-  BranchLabel/.style={font=\scriptsize\sffamily, fill=white, inner sep=1.2pt}
+  BranchLabel/.style={font=\footnotesize\sffamily, fill=white, inner sep=1.2pt}
 }
 
 % ------------------------------------------------------------------------------
@@ -4524,7 +4524,7 @@ Framework data loaders such as PyTorch `DataLoader` and `tf.data` [@murray2021] 
   \path (#3, #2+0.18) coordinate (A);
   \path (#4, #2+0.82) coordinate (B);
   \draw[#1] (A) rectangle (B);
-  \node[font=\scriptsize\sffamily, anchor=center] at ($ (A)!0.5!(B) $) {#5};
+  \node[font=\fontsize{7.6pt}{9pt}\selectfont\sffamily, anchor=center] at ($ (A)!0.5!(B) $) {#5};
 }
 
 % ========================================================================
@@ -4564,7 +4564,7 @@ Framework data loaders such as PyTorch `DataLoader` and `tf.data` [@murray2021] 
   60/01:00,
   65/01:05
 }{
-  \node[font=\scriptsize\sffamily, anchor=north] at (\t,\yAxis+0.20) {\lbl};
+  \node[font=\fontsize{7.6pt}{9pt}\selectfont\sffamily, anchor=north] at (\t,\yAxis+0.20) {\lbl};
 }
 \end{tikzpicture}
 ```
@@ -4864,13 +4864,14 @@ _labels = {
     "fp8": ("FP8 tensor", COLORS["OrangeLine"]),
     "fp4": ("FP4 tensor", COLORS["RedLine"]),
 }
+_hatches = {"fp32": "", "tf32": "//", "fp16_dense": "\\\\", "fp8": "xx", "fp4": ".."}
 _x = np.arange(len(PrecisionLadder.chips))
 _w = 0.16
 for _i, _f in enumerate(PrecisionLadder.formats):
     _vals = [PrecisionLadder.rates[c][_f] for c in PrecisionLadder.chips]
     _xs = [xi + (_i - 2) * _w for xi, v in zip(_x, _vals) if v]
     _vs = [v for v in _vals if v]
-    _bars = ax.bar(_xs, _vs, width=_w, color=_labels[_f][1], label=_labels[_f][0], edgecolor="white", linewidth=0.5)
+    _bars = ax.bar(_xs, _vs, width=_w, color=_labels[_f][1], label=_labels[_f][0], hatch=_hatches[_f], edgecolor="white", linewidth=0.5)
     for _b, _v in zip(_bars, _vs):
         ax.text(
             _b.get_x() + _b.get_width() / 2,
@@ -5538,7 +5539,7 @@ No full $\SequenceLength{\times}\SequenceLength$ score or probability matrix is 
 
 The storage boundary distinguishes the tiled algorithm from the materialized implementation. @Fig-training-attention-storage follows the same inputs and output through both paths, of which only the materialized path writes the full intermediate matrices to HBM.
 
-::: {#fig-training-attention-storage data-explore="original-v1-training-attention-storage" data-explore-key="vol1:fig-training-attention-storage" fig-env="figure" fig-pos="htb" fig-cap="**Attention Across the Memory Boundary**: The materialized path writes score and probability matrices to HBM between kernels. The tiled path retains only current blocks and running softmax state in SRAM, then writes completed output tiles. Inputs and outputs still occupy HBM; the savings come from avoiding full quadratic intermediates, not from removing attention arithmetic. The drawing shows forward execution, not a complete training-memory budget." fig-alt="Two vertical paths begin with queries, keys, and values in HBM. The materialized path alternates orange compute boxes with blue HBM boxes for full scores and full probabilities before writing the output. The tiled path encloses score tiles, probability tiles, and running state in one SRAM region and writes completed output tiles to HBM. Solid arrows point downward in both paths."}
+::: {#fig-training-attention-storage data-explore="original-v1-training-attention-storage" data-explore-key="vol1:fig-training-attention-storage" fig-env="figure" fig-pos="htb" fig-cap="**Attention Across the Memory Boundary**: The materialized path writes score and probability matrices to HBM between kernels. The tiled path retains only current blocks and running softmax state in SRAM, then writes completed output tiles and saved row statistics to HBM. Inputs and outputs still occupy HBM; the savings come from avoiding full quadratic intermediates, not from removing attention arithmetic. The drawing shows forward execution, not a complete training-memory budget." fig-alt="Two vertical paths begin with queries, keys, and values in HBM. The materialized path alternates orange compute boxes with blue HBM boxes for full scores and full probabilities before writing the output. The tiled path encloses score tiles, probability tiles, and running state in one SRAM region and writes completed output tiles and saved row statistics to HBM. Solid arrows point downward in both paths."}
 
 ```{.tikz}
 % ---------------------------------------------------------------------------
@@ -5597,7 +5598,7 @@ The storage boundary distinguishes the tiled algorithm from the materialized imp
 %    SR positions the output node bo at the level of the left-panel output ao.
 % ---------------------------------------------------------------------------
 \path[](br)|-coordinate(SR)(ao);
-\node[mem] (bo)at(SR) {HBM: attention output};
+\node[mem, font=\footnotesize\sffamily, inner ysep=0pt] (bo)at(SR) {HBM: attention output\\and saved row statistics};
 
 \node[font=\small\sffamily\bfseries,above=2pt of ai] {(a) Materialized attention};
 \node[font=\small\sffamily\bfseries,above=2pt of bi] {(b) Tiled attention};
@@ -5986,7 +5987,7 @@ Where gradient accumulation splits the batch into sequential micro-batches, acti
 
 In this segment schedule, recomputed intermediate values remain available until their backward consumers finish, because recomputing a segment afresh for each layer would add more work. The recomputation must also reproduce the forward values, so the framework restores the random-number state used by dropout before rebuilding a segment. For layers with comparable activation sizes and forward costs, spacing checkpoints uniformly every $\sqrt{\LayerCount}$ layers reduces peak activation memory from $\mathcal{O}(\LayerCount)$ to $\mathcal{O}(\sqrt{\LayerCount})$ at the cost of one additional forward pass of arithmetic per training step [@chen2016training]. This increases executed step computation from roughly $3\times$ to $4\times$ the forward-pass FLOPs. The useful model FLOP count $\Operations$ is unchanged, so the additional work enters the training-time law through effective utilization $\EfficiencyHw$. Actual fit and wall-clock overhead still depend on the full memory budget and execution profile. @Sec-model-training-optimal-checkpoint-placement-strategy-4a0d derives why $\sqrt{\LayerCount}$ spacing minimizes this footprint and works out its cost for GPT-2's `{python} GPT2Compute.n_layers_gpt2_str` layers.
 
-::: {#fig-activation-checkpointing data-explore="original-activation-checkpointing" data-explore-key="vol1:fig-activation-checkpointing" fig-env="figure" fig-pos="htb" fig-cap="**Activation Checkpointing**: Trading memory usage for recomputation during backpropagation enables training deeper neural networks. Solid green circles are stored activations, dashed gray circles are activations dropped during the forward pass, and orange circles are activations recomputed for the backward pass. The leftward arrows show the order of the backward pass; each orange activation is recomputed in the forward direction from the nearest stored activation to its left. Peak memory falls at the cost of additional forward computation." fig-alt="Two-row diagram showing activation checkpointing. Top row: forward pass with checkpointed nodes (filled) and discarded nodes (dashed). Bottom row: backward pass recomputing discarded activations from checkpoints."}
+::: {#fig-activation-checkpointing data-explore="original-activation-checkpointing" data-explore-key="vol1:fig-activation-checkpointing" fig-env="figure" fig-pos="htb" fig-cap="**Activation Checkpointing**: Trading memory usage for recomputation during backpropagation enables training deeper neural networks. Both passes keep the input, an intermediate checkpoint, and the final output (solid green circles). The forward pass drops the other activations (dashed gray circles), and the backward pass recomputes them (orange circles). The leftward arrows show the order of the backward pass; each orange activation is recomputed in the forward direction from the nearest stored activation to its left. Peak memory falls at the cost of additional forward computation." fig-alt="The forward row stores the input, an intermediate checkpoint, and the final output. It drops the two activations between the input and the checkpoint. The backward row keeps the same three stored values and shows the two recomputed activations."}
 
 ```{.tikz}
 \begin{tikzpicture}[line cap=round,line join=round,font=\small\sffamily]
@@ -6008,7 +6009,7 @@ In this segment schedule, recomputed intermediate values remain available until 
   Line/.style={line width=1.0pt, black!40, -latex},
   Node/.style={circle, draw=black!60, line width=0.75pt, minimum size=8mm},
   Checkpoint/.style={Node, fill=GreenL, draw=GreenLine},
-  Discarded/.style={Node, dashed, fill=gray!10, draw=gray!40},
+  Discarded/.style={Node, dashed, fill=gray!10, draw=gray!85!black},
   Recomputed/.style={Node, fill=OrangeL, draw=OrangeLine},
   Label/.style={font=\footnotesize\bfseries\sffamily, anchor=east, xshift=-0.5cm}
 }
@@ -6021,7 +6022,7 @@ In this segment schedule, recomputed intermediate values remain available until 
 \node[Discarded] (f2) at (3, 1.2) {};
 \node[Discarded] (f3) at (5, 1.2) {};
 \node[Checkpoint] (f4) at (7, 1.2) {};
-\node[Discarded] (f5) at (9, 1.2) {};
+\node[Checkpoint] (f5) at (9, 1.2) {};
 
 % ---------------------------------------------------------------------------
 % 4. Forward-pass connections: left to right
@@ -6039,7 +6040,7 @@ In this segment schedule, recomputed intermediate values remain available until 
 \node[Recomputed] (b2) at (3, 0) {};
 \node[Recomputed] (b3) at (5, 0) {};
 \node[Checkpoint] (b4) at (7, 0) {};
-\node[Recomputed] (b5) at (9, 0) {};
+\node[Checkpoint] (b5) at (9, 0) {};
 
 % ---------------------------------------------------------------------------
 % 6. Backward-pass connections: right to left
@@ -6050,11 +6051,12 @@ In this segment schedule, recomputed intermediate values remain available until 
 \draw[Line] (b2) -- (b1);
 
 % ---------------------------------------------------------------------------
-% 7. Activation-state annotations beneath the backward pass
+% 7. Activation-state annotations for both passes
 % ---------------------------------------------------------------------------
-\node[below=0.2 of b1, font=\tiny\sffamily] {Stored};
-\node[below=0.2 of b2, font=\tiny\sffamily] {Recomputed};
-\node[below=0.2 of b4, font=\tiny\sffamily] {Stored};
+\foreach \x/\forward/\backward in {1/Stored/Stored, 3/Dropped/Recomputed, 5/Dropped/Recomputed, 7/Stored/Stored, 9/Stored/Stored} {
+  \node[font=\scriptsize\sffamily, inner sep=0pt] at (\x,0.6) {\forward};
+  \node[font=\scriptsize\sffamily, inner sep=0pt] at (\x,-0.88) {\backward};
+}
 
 \end{tikzpicture}
 ```
@@ -6073,9 +6075,9 @@ Frameworks like PyTorch provide tools such as `torch.utils.checkpoint` that spli
 | **One checkpoint ($\ActivationCheckpointCount=1$)** |                                $\ActivationMemory^{(\LayerIndex)} + \LayerCount \times \ActivationMemory^{(\LayerIndex)}$                               | $(\LayerCount-1)$ forward ops                          |
 | **$\ActivationCheckpointCount$ checkpoints**        | $\ActivationCheckpointCount\times \ActivationMemory^{(\LayerIndex)} + (\LayerCount/\ActivationCheckpointCount)\times \ActivationMemory^{(\LayerIndex)}$ | $(\LayerCount-\ActivationCheckpointCount)$ forward ops |
 
-: **Checkpointing Memory-Compute Trade-Offs**: Different checkpoint strategies trade memory savings against recomputation overhead. Memory cost is lowest when the memory for stored checkpoints equals the memory for the one segment being recomputed. {#tbl-checkpoint-tradeoffs}
+: **Checkpointing Memory-Compute Trade-Offs**: For equal-cost layers, treating the checkpoint count as continuous gives a minimum when stored checkpoints and the segment being rebuilt occupy equal space. {#tbl-checkpoint-tradeoffs}
 
-The memory column counts two things, the stored checkpoints and the one segment that must be rematerialized at a time during backward, which holds $\LayerCount/\ActivationCheckpointCount$ layers of activations. The one-checkpoint row shows why both terms matter. With a single checkpoint the only segment spans the whole network, so backward rebuilds all $\LayerCount$ layers of activations at once and the peak is no lower than storing everything. Checkpoints pay off only when they are spread out so that each recomputed segment is short. In the recompute column, which counts layer forwards, every layer that is not itself a checkpoint is run forward once more. That makes $(\LayerCount - \ActivationCheckpointCount)$ layer forwards in all, which is nearly one full forward pass when $\ActivationCheckpointCount$ is much smaller than $\LayerCount$.
+Each checkpoint marks the start of a segment. The count includes the network input but excludes the final output, which the algorithm keeps separately. The memory column counts the checkpoints and one live segment of average length $\LayerCount/\ActivationCheckpointCount$. With evenly spaced checkpoints, round this ratio up to find the longest segment. The one-checkpoint row shows why both terms matter. With a single checkpoint the only segment spans the whole network, so backward rebuilds all $\LayerCount$ layers of activations at once and the peak is no lower than storing everything. Checkpoints pay off only when they are spread out so that each recomputed segment is short. In the recompute column, which counts layer forwards, every layer that is not itself a checkpoint is run forward once more. That makes $(\LayerCount - \ActivationCheckpointCount)$ layer forwards in all, which is nearly one full forward pass when $\ActivationCheckpointCount$ is much smaller than $\LayerCount$.
 
 ```{python}
 #| echo: false
@@ -6530,13 +6532,13 @@ The walkthrough combines memory calculations with a modeled execution profile. U
 
 The arithmetic cost of a training step gives little indication of how much memory it needs. In @tbl-training-memory-compute, the GPT-2 XL and Llama 3 8B steps require arithmetic of the same order, yet FlashAttention and micro-batches bring GPT-2 XL's tensor subtotal below the H100's capacity, whereas the static state of full Llama 3 8B fine-tuning exceeds the accelerator before any activation is stored.
 
-| **Workload (step)**                                                                                                             |                **FLOPs per step**                |                     **Static state**                     | **Activations**                                                                                                                                            | **Within H100 budget**                                                                                                                      |
-|:--------------------------------------------------------------------------------------------------------------------------------|:------------------------------------------------:|:--------------------------------------------------------:|:-----------------------------------------------------------------------------------------------------------------------------------------------------------|:--------------------------------------------------------------------------------------------------------------------------------------------|
-| **GPT-2 XL, `{python} GPT2WalkthroughCalc.batch_size_str` sequences of `{python} StepToRunScale.gpt2_seq_len_str` tokens**      |  `{python} TrainingMemoryCompute.gpt2_step_str`  |       `{python} StepToRunScale.gpt2_state_gb_str`        | `{python} GPT2FlashAttentionMemory.act_stored_gb_str` stored; `{python} GPT2FlashAttentionMemory.act_flash_gb_str` with FlashAttention                     | With FlashAttention and `{python} GPT2WalkthroughCalc.micro_count_word_str` micro-batches of `{python} GPT2WalkthroughCalc.micro_batch_str` |
-| **ResNet-50, `{python} ResNetMemoryScaling.resnet_batch_32_str` images**                                                        | `{python} TrainingMemoryCompute.resnet_step_str` |  `{python} TrainingMemoryCompute.resnet_static_gb_str`   | `{python} TrainingMemoryCompute.resnet_act_gb_str` saved in FP32, plus `{python} TrainingMemoryCompute.resnet_workspace_gb_str` for workspaces and buffers | Yes; the limiting term is the input feed                                                                                                    |
-| **Llama 3 8B fine-tuning, `{python} LlamaFinetuneMemory.batch_str` sequences of `{python} LlamaFinetuneMemory.seq_str` tokens** | `{python} TrainingMemoryCompute.llama_step_str`  | `{python} LlamaFinetuneMemory.full_static_gb_str` (full) | `{python} LlamaFinetuneMemory.activations_gb_str`                                                                                                          | With adapters (`{python} LlamaFinetuneMemory.lora_total_gb_str`)                                                                            |
+| **Workload (step)**                                                                                                             |                   **FLOPs per step**                   |                     **Static state**                     | **Activations**                                                                                                                                            | **Within H100 budget**                                                                                                                      |
+|:--------------------------------------------------------------------------------------------------------------------------------|:------------------------------------------------------:|:--------------------------------------------------------:|:-----------------------------------------------------------------------------------------------------------------------------------------------------------|:--------------------------------------------------------------------------------------------------------------------------------------------|
+| **GPT-2 XL, `{python} GPT2WalkthroughCalc.batch_size_str` sequences of `{python} StepToRunScale.gpt2_seq_len_str` tokens**      |     `{python} TrainingMemoryCompute.gpt2_step_str`     |       `{python} StepToRunScale.gpt2_state_gb_str`        | `{python} GPT2FlashAttentionMemory.act_stored_gb_str` stored; `{python} GPT2FlashAttentionMemory.act_flash_gb_str` with FlashAttention                     | With FlashAttention and `{python} GPT2WalkthroughCalc.micro_count_word_str` micro-batches of `{python} GPT2WalkthroughCalc.micro_batch_str` |
+| **ResNet-50, `{python} ResNetMemoryScaling.resnet_batch_32_str` images**                                                        |    `{python} TrainingMemoryCompute.resnet_step_str`    |  `{python} TrainingMemoryCompute.resnet_static_gb_str`   | `{python} TrainingMemoryCompute.resnet_act_gb_str` saved in FP32, plus `{python} TrainingMemoryCompute.resnet_workspace_gb_str` for workspaces and buffers | Yes; the limiting term is the input feed                                                                                                    |
+| **Llama 3 8B fine-tuning, `{python} LlamaFinetuneMemory.batch_str` sequences of `{python} LlamaFinetuneMemory.seq_str` tokens** | `{python} TrainingMemoryCompute.llama_step_str` (full) | `{python} LlamaFinetuneMemory.full_static_gb_str` (full) | `{python} LlamaFinetuneMemory.activations_gb_str`                                                                                                          | With adapters (`{python} LlamaFinetuneMemory.lora_total_gb_str` total)                                                                      |
 
-: **Memory and Compute per Training Step**: The fit column compares the stated estimates with capacity. A runtime peak-memory check must include all remaining buffers. Step FLOPs follow from `{python} StepToRunScale.train_word_str` FLOPs per parameter per token or three forward passes per image; static state is `{python} OptimizerScenarios.state_bytes_str` bytes per trained parameter in the mixed-precision Adam recipe; activations come from the chapter's per-layer estimates or, for ResNet-50, its stated FP32 scenario. {#tbl-training-memory-compute tbl-colwidths="[24,14,16,28,18]"}
+: **Memory and Compute per Training Step**: The fit column compares the stated estimates with capacity. The Llama work estimate assumes full fine-tuning. The adapter total includes frozen weights, adapter state, and saved activations. A runtime peak-memory check must include all remaining buffers. Step FLOPs follow from `{python} StepToRunScale.train_word_str` FLOPs per parameter per token or three forward passes per image; static state is `{python} OptimizerScenarios.state_bytes_str` bytes per trained parameter in the mixed-precision Adam recipe; activations come from the chapter's per-layer estimates or, for ResNet-50, its stated FP32 scenario. {#tbl-training-memory-compute tbl-colwidths="[24,14,16,28,18]"}
 
 The walkthrough gives GPT-2 XL a tensor budget that leaves room for runtime overhead on one H100 and a host pipeline that can keep it supplied. If the run still misses the deadline, the next question is how much of the step several accelerators can share and how long they must wait for one another.
 
@@ -6717,7 +6719,7 @@ Inside a single server, adding accelerators forces a choice between replicating 
 
 Not all workloads benefit equally from adding GPUs inside a node. Adding accelerators helps only until exposed gradient-synchronization traffic consumes the time saved. Amdahl's law already caps the gain through the work that cannot be divided (@sec-hardware-acceleration-end-to-end-speedup-limit), and synchronization adds work that one accelerator never had. @Fig-communication-tax charts single-node strong scaling, in which a fixed global batch is split across 1 to 8 GPUs. Its curves model the traffic of Ring AllReduce, an exchange in which $\AcceleratorCount$ accelerators pass gradients around a ring until each holds the sum. The traffic factor is $2(\AcceleratorCount - 1)/\AcceleratorCount$ (@eq-training-ring-allreduce, derived in @sec-model-training-data-parallelism-ad1c). The curves set ideal linear scaling against compute-bound (NVLink), balanced (NVLink with moderate overlap), and interconnect-limited (PCIe) single-node regimes.
 
-::: {#fig-communication-tax fig-env="figure" fig-pos="htb" fig-cap="**Single-Node Communication Overhead**: Modeled strong scaling across 1 to 8 GPUs on a single server, where per-GPU Ring AllReduce traffic scales as $2(\\AcceleratorCount - 1)/\\AcceleratorCount$ while each GPU's local batch shrinks as $1/\\AcceleratorCount$, so exposed communication relative to per-GPU compute grows as $2(\\AcceleratorCount - 1)$. Faster intra-node interconnects (NVLink) and backward-pass communication overlap keep scaling closer to linear than PCIe-limited configurations." fig-alt="Line plot of modeled speedup versus GPU count from 1 to 8 GPUs. Ideal linear scaling reaches 8x, while NVLink compute-bound, NVLink balanced, and PCIe interconnect-limited curves fall progressively below linear due to exposed Ring AllReduce overhead."}
+::: {#fig-communication-tax fig-env="figure" fig-pos="htb" fig-cap="**Single-Node Communication Overhead**: Modeled strong scaling across 1 to 8 GPUs on a single server, with a fixed global batch. As GPUs join the ring, each GPU computes on fewer examples but transfers more gradient data. At a fixed link rate and degree of overlap, the ratio of exposed communication time to compute time grows in proportion to the number of other GPUs. Faster intra-node interconnects (NVLink) and backward-pass communication overlap keep scaling closer to linear than PCIe-limited configurations." fig-alt="Line plot of modeled speedup versus GPU count from 1 to 8 GPUs. Ideal linear scaling reaches 8x, while NVLink compute-bound, NVLink balanced, and PCIe interconnect-limited curves fall progressively below linear due to exposed Ring AllReduce overhead."}
 
 ```{python}
 #| echo: false
@@ -6748,7 +6750,7 @@ def ring_strong_speedup(n_gpu, exposed_ratio):
     return n_gpu / (1.0 + exposed_ratio * comm_factor * n_gpu)
 
 scenarios = [
-    {'a': 0.0, 'name': 'Ideal Linear', 'color': COLORS['grid'], 'style': '--', 'marker': None},
+    {'a': 0.0, 'name': 'Ideal Linear', 'color': COLORS['primary'], 'style': '--', 'marker': None},
     {'a': 0.015, 'name': 'Compute Bound (NVLink)', 'color': COLORS['BlueLine'], 'style': '-', 'marker': 'o'},
     {'a': 0.045, 'name': 'Balanced (NVLink, partial overlap)', 'color': COLORS['GreenLine'], 'style': '-', 'marker': 's'},
     {'a': 0.12, 'name': 'Interconnect Bound (PCIe)', 'color': COLORS['RedLine'], 'style': '-', 'marker': '^'},
@@ -6821,7 +6823,7 @@ The two foundational strategies partition different things. Data parallelism rep
 
 Data parallelism\index{Data parallelism!gradient synchronization}\index{Data parallelism!framework implementation} replicates the entire model on each GPU and splits each input batch across the replicas. The GPUs run\index{Data parallelism!gradient averaging} independent forward and backward passes on their shares, then combine their gradients through an AllReduce\index{AllReduce!definition} collective, which sums the gradients from every worker and returns the result to each of them. When the replicas process equal shares and each computes a mean gradient, dividing the sum by the worker count gives the gradient of the whole batch. Every replica then applies the same update (@fig-train-data-parallelism).
 
-::: {#fig-train-data-parallelism fig-env="figure" fig-pos="htb" fig-cap="**Data Parallelism**: Each GPU holds a complete model copy, processes a different data shard, and synchronizes gradients. The single Model Update box stands for the identical update that every GPU applies to its own copy after AllReduce returns the summed gradients. Throughput can approach linear scaling only while computation dominates synchronization, input, and imbalance costs." fig-alt="Diagram showing input data splitting into four batches, each assigned to a GPU for forward and backward computation, followed by gradient aggregation."}
+::: {#fig-train-data-parallelism fig-env="figure" fig-pos="htb" fig-cap="**Data Parallelism**: Each GPU holds a complete model copy, processes its share of the batch, and synchronizes gradients. The single Model Update box stands for the identical update that every GPU applies to its own copy after AllReduce returns the summed gradients. Throughput can approach linear scaling only while computation dominates synchronization, input, and imbalance costs." fig-alt="Diagram showing one batch split into four shares, each assigned to a GPU for forward and backward computation, followed by gradient aggregation."}
 
 ```{.tikz}
 % ---------------------------------------------------------------------------
@@ -6834,7 +6836,7 @@ Data parallelism\index{Data parallelism!gradient synchronization}\index{Data par
  Box/.style={draw=none,minimum width=41mm, minimum height=20mm, node distance=20mm and -16mm},
  Arr/.style={-{Triangle[width=10pt,length=8pt]}, line width=5pt,cyan!40,shorten >=1pt, shorten <=2pt},
  Box2/.style={align=flush center, inner xsep=2pt,draw=none,
-  font=\footnotesize\sffamily, line width=0.75pt, fill=OrangeL!30, text width=41mm,
+  font=\fontsize{9.5pt}{11pt}\selectfont\sffamily, line width=0.75pt, fill=OrangeL!30, text width=41mm,
     minimum width=36mm, minimum height=7mm},
   Box3/.style = {Box2,draw=none,fill=cyan!10},
   Box4/.style = {Box2,draw=none,fill=GreenFill!60},
@@ -6889,7 +6891,7 @@ Linewidth=1.5pt}};
 }};
 
 \draw[mybrown,line width=1.5pt](2B2.south west)--coordinate(2S2)(2B2.south east);
-\node[Box3,anchor=north,below= 0.2 of 2B2](2T2){Batch 2\\ GPU 2
+\node[Box3,anchor=north,below= 0.2 of 2B2](2T2){Share 2\\ GPU 2
 Forward \& Backward};
 
 % 3.2 GPU 3 / Batch 3 (2B3, 2S3, 2T3)
@@ -6911,7 +6913,7 @@ Forward \& Backward};
 }};
 
 \draw[mybrown,line width=1.5pt](2B3.south west)--coordinate(2S3)(2B3.south east);
-\node[Box3,anchor=north,below= 0.2 of 2B3](2T3){Batch 3\\ GPU 3
+\node[Box3,anchor=north,below= 0.2 of 2B3](2T3){Share 3\\ GPU 3
 Forward \& Backward};
 
 % 3.3 GPU 4 / Batch 4 (2B4, 2S4, 2T4)
@@ -6933,7 +6935,7 @@ Forward \& Backward};
 }};
 
 \draw[mybrown,line width=1.5pt](2B4.south west)--coordinate(2S4)(2B4.south east);
-\node[Box3,anchor=north,below= 0.2 of 2B4](2T4){Batch 4\\ GPU 4
+\node[Box3,anchor=north,below= 0.2 of 2B4](2T4){Share 4\\ GPU 4
 Forward \& Backward};
 
 % 3.4 GPU 1 / Batch 1 (2B1, 2S1, 2T1)
@@ -6955,7 +6957,7 @@ Forward \& Backward};
 }};
 
 \draw[mybrown,line width=1.5pt](2B1.south west)--coordinate(2S1)(2B1.south east);
-\node[Box3,anchor=north,below= 0.2 of 2B1](2T1){Batch 1\\ GPU 1
+\node[Box3,anchor=north,below= 0.2 of 2B1](2T1){Share 1\\ GPU 1
 Forward \& Backward};
 
 % ---------------------------------------------------------------------------
@@ -7231,7 +7233,7 @@ Model parallelism\index{Model parallelism!memory constraints}\index{Distributed 
 %    Box and Box2 define the stage containers; LineA, LineAA, and LineA2
 %    distinguish forward, backward, and main-stage connections.
 % ---------------------------------------------------------------------------
-\begin{tikzpicture}[line join=round,font=\sffamily\small]
+\begin{tikzpicture}[line join=round,font=\sffamily\normalsize]
 \tikzset{%
   Box/.style={align=flush center,
     inner xsep=2pt,
@@ -7248,7 +7250,7 @@ Model parallelism\index{Model parallelism!memory constraints}\index{Distributed 
   shorten <=2pt,shorten >=2pt},
   LineAA/.style={myorange!80,line width=1.25pt,{-{Triangle[width=1.0*5pt,length=1.0*8pt]}},
   shorten <=2pt,shorten >=2pt},
-  LineA2/.style={black!25,line width=1.25pt,{-{Triangle[width=1.0*5pt,length=1.0*8pt]}},
+  LineA2/.style={black!50,line width=1.25pt,{-{Triangle[width=1.0*5pt,length=1.0*8pt]}},
   shorten <=0pt,shorten >=0pt},
 }
 
@@ -7722,12 +7724,12 @@ Crossing device and node boundaries adds communication traffic, synchronization 
 
 @Tbl-scaling-decision structures this progression as a resource lookup keyed to measured hardware bottlenecks rather than arbitrary parameter thresholds.
 
-| **Observed constraint**                                  | **Candidate approach**                 | **Rationale**                                             |
-|:---------------------------------------------------------|:---------------------------------------|:----------------------------------------------------------|
-| Training state fits one device and time is acceptable    | Single GPU                             | Minimizes communication and operational complexity        |
-| State or throughput exceeds one device but fits one node | Single multi-GPU node                  | Uses fast local interconnects before crossing the network |
-| Required state or schedule exceeds one node              | Multi-node cluster                     | Adds aggregate memory or compute at a communication cost  |
-| Input service rate is below accelerator demand           | Parallel or distributed input pipeline | Adds input throughput where profiling shows it is needed  |
+| **Observed constraint**                                                       | **Candidate approach**                 | **Rationale**                                             |
+|:------------------------------------------------------------------------------|:---------------------------------------|:----------------------------------------------------------|
+| Training state fits one device and time is acceptable                         | Single GPU                             | Minimizes communication and operational complexity        |
+| Required memory or throughput exceeds one device’s capacity but fits one node | Single multi-GPU node                  | Uses fast local interconnects before crossing the network |
+| One node cannot fit the state or meet the deadline                            | Multi-node cluster                     | Adds aggregate memory or compute at a communication cost  |
+| Input service rate is below accelerator demand                                | Parallel or distributed input pipeline | Adds input throughput where profiling shows it is needed  |
 
 : **Scaling Decision Guidelines**: Choose the least distributed configuration that satisfies measured memory, throughput, and schedule requirements. Model architecture, training state, input pipeline, hardware, and topology all affect the boundary. {#tbl-scaling-decision}
 
