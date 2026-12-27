@@ -15,7 +15,8 @@ to the book come from slides/tools/lectures.py, as they do for the volume maps.
 
 A volume is written when its page exists. To add one, create the page with its
 front matter, its introduction, and an empty pair of markers, add it to the menu
-in _quarto.yml, and run this script.
+in _quarto.yml, and run this script. The page of an unreleased volume must also be
+in the list of files that .github/workflows/instructors-publish-live.yml removes.
 
 Usage: python3 instructors/tools/contracts.py           write the pages
        python3 instructors/tools/contracts.py --check   fail if a page is stale
