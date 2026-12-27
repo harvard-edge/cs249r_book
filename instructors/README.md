@@ -62,6 +62,7 @@ instructors/
 ├── assets/course-planner.js # The planner itself: plan, schedule, downloads
 ├── assets/planner/          # Generated: one data file per released volume, and index.json
 ├── volN-map.qmd            # Volume maps, one per volume (list written by tools/volume_maps.py)
+├── volN-questions.qmd      # The questions a volume, its chapters, and its sections answer (written by tools/contracts.py)
 ├── vol4/                    # Physical AI syllabus (index.qmd) and forwarding stub
 ├── tools/                   # Generators for the volume maps and the course planner data
 ├── styles.css               # Styles for the volume maps and the course planner
