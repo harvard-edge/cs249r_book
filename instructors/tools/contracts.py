@@ -69,21 +69,36 @@ def row(kind: str, anchor: str, number: str, title: str, question: str) -> list:
             f'<span class="qs-q">{plain(question)}</span></summary>']
 
 
+def section_links(num: int, numbers: list) -> str:
+    """Links to sections in the order of the book, with a run of three or more as its two ends."""
+    runs = [[numbers[0]]]
+    for number in numbers[1:]:
+        if number == runs[-1][-1] + 1:
+            runs[-1].append(number)
+        else:
+            runs.append([number])
+    link = '<a href="#sec-{0}-{1}">{0}.{1}</a>'.format
+    return ", ".join(f"{link(num, run[0])}\u2013{link(num, run[-1])}" if len(run) > 2 else
+                     ", ".join(link(num, number) for number in run) for run in runs)
+
+
 def chapter_answer(num: int, contract: dict) -> list:
     """The points of a chapter's answer, each with links to the sections that support it."""
-    lines = ['<ul class="qs-answer">']
+    lines = ['<p class="qs-head" aria-hidden="true"><span>Answer</span> <span>Sections</span></p>',
+             '<ul class="qs-answer">']
     for part, point in enumerate(contract["fields"]["Answer"], start=1):
         numbers = [section["number"] for section in contract["sections"] if part in section["fields"]["Supplies"]]
-        links = ", ".join(f'<a href="#sec-{num}-{number}">{num}.{number}</a>' for number in numbers)
-        lines.append(f'<li>{plain(point)} <span class="qs-from">Section{"s" * (len(numbers) > 1)} {links}</span></li>')
+        lines.append(f'<li><span>{plain(point)}</span> '
+                     f'<span class="qs-from"><span>Section{"s" * (len(numbers) > 1)}</span> '
+                     f'{section_links(num, numbers)}</span></li>')
     return [*lines, "</ul>"]
 
 
 def chapter_lines(num: int, url: str, contract: dict) -> list:
     """A chapter: its question, and inside it the answer and the sections in the order of the book."""
     lines = [*row("chapter", f"ch-{num:02d}", str(num), contract["title"], contract["fields"]["Question"]),
-             '<div class="qs-inside">', *chapter_answer(num, contract),
-             f'<p><a href="{html.escape(url)}">Read chapter {num}</a></p>']
+             '<div class="qs-inside">', '<div class="qs-panel">', *chapter_answer(num, contract),
+             f'<p><a href="{html.escape(url)}">Read chapter {num}</a></p>', "</div>"]
     for section in contract["sections"]:
         number, fields = section["number"], section["fields"]
         link = f'{url}#{section["id"]}' if section["id"] else url
