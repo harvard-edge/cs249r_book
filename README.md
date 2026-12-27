@@ -439,6 +439,17 @@ The two differ the way a recipe differs from an understanding of how heat, salt,
 </details>
 
 <details>
+<summary><b>How is this different from <i>Machine Learning Systems: Design and Implementation</i>?</b></summary>
+
+<br>
+
+The OpenMLSys community's open textbook, [*Machine Learning Systems: Design and Implementation*](https://openmlsys.github.io/html-en/), explains how machine learning frameworks and infrastructure are built, from programming interfaces and compilers to accelerators, distributed training, and reinforcement learning systems. If you want to build a framework or a compiler, read it.
+
+This curriculum asks a complementary question: what limits a system's performance, and how can an engineer find out? It follows the full lifecycle, from data engineering to operations and responsible engineering, and uses the same quantitative models throughout. The two books work well together.
+
+</details>
+
+<details>
 <summary><b>How is this different from <i>The Datacenter as a Warehouse-Scale Computer</i>?</b></summary>
 
 <br>
