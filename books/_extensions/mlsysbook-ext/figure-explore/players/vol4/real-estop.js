@@ -81,12 +81,12 @@
         {
           label: 'Cut STO gate-drive (τ = 0); clamp brake',
           description:
-            'Releasing K1 and K2 drops both STO1 and STO2 to 0 V (disabling gate-drive power so inverter torque τ = 0 even if 1 channel had faulted; rotor may coast briefly) while power loss clamps the spring holding brake.'
+            'Releasing K1 and K2 drops both STO1 and STO2 to 0 V (disabling gate-drive power so inverter torque τ = 0 and the rotor may coast briefly) while power loss clamps the spring holding brake.'
         },
         {
           label: 'Verify series EDM closed before reset',
           description:
-            'Re-closing S1 and S2 alone does not restart the drive (an undrawn manual-reset latch holds coils off): because both K1 and K2 released cleanly (0 of 1 contacts welded), series NC EDM closes and permits reset.'
+            'Re-closing S1 and S2 alone does not restart the drive (an undrawn manual-reset latch holds coils off): because both K1 and K2 released cleanly, series NC EDM closes and permits reset.'
         }
       ],
       weldedK1: [
@@ -98,7 +98,7 @@
         {
           label: 'Energize 24 V coils K1 and K2',
           description:
-            'Energizing 24 V coils K1 and K2 closes both NO enable blades (STO1 = 24 V, STO2 = 24 V, torque permitted) and force-guides both NC EDM contacts open; K1 NO now welds shut.'
+            'Energizing 24 V coils K1 and K2 closes both NO enable blades (STO1 = 24 V, STO2 = 24 V, torque permitted) and force-guides both NC EDM contacts open; K1 NO can weld shut during operation.'
         },
         {
           label: 'Drive active while K1 NO welds shut',
@@ -113,7 +113,7 @@
         {
           label: 'Cut torque via K2/STO2 under 1 weld',
           description:
-            'Even with STO1 stuck at 24 V, healthy K2 opens STO2 = 0 V; because gate-drive power requires both channels, losing STO2 alone forces inverter torque τ = 0 while K2 switches off the spring holding brake.'
+            'Even with STO1 stuck at 24 V, healthy K2 opens STO2 = 0 V; because gate-drive power requires both channels, losing STO2 alone forces inverter torque τ = 0 while K2 cuts power to the separate brake circuit. The spring clamps the shaft as the coil current decays.'
         },
         {
           label: 'Lock out restart via force-guided K1 EDM',
@@ -482,7 +482,7 @@
       intro:
         'Switch the 24 V dual-channel interlock through normal energization, positive-break E-stop torque removal, spring-brake clamping, and EDM restart blocking when 1 contact welds.',
       scope:
-        'Deterministic hardware interlock trace over fig04_sto_safety_circuit.svg (synthesized from ISO 13849-1 and IEC 61800-5-2; 24 V control rail): positive-break E-stop contacts S1/S2, force-guided relays K1/K2 (mechanically linked NO enable and NC external-device-monitoring contacts), dual drive STO1/STO2 inputs gating the inverter bridge, and separate power-loss spring brake. Illustrates single-fault response mechanisms, not a certified integrity level or stopping distance.',
+        'Deterministic hardware interlock trace over fig04_sto_safety_circuit.svg (synthesized from ISO 13849-1 and IEC 61800-5-2; 24 V control rail): positive-break E-stop contacts S1/S2, force-guided relays K1/K2 (mechanically linked NO enable and NC external-device-monitoring contacts), dual drive STO1/STO2 inputs gating the inverter bridge, and separate power-loss spring brake. The holding brake requires separate qualification for dynamic stopping. The circuit illustrates a single-fault response without establishing an integrity level or stopping distance.',
       viewControls,
       steps,
       render(i, { stage, details }) {

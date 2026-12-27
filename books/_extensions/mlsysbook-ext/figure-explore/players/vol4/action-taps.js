@@ -41,7 +41,7 @@ window.MLSysFigureLessons["original-v4-05-action-taps"]=async(root,context)=>{
  ['Enforce a clamp','On the discrete safety MCU, the 1 kHz permission path applies velocity and barrier limits, clamps +0.8 to +0.4, and logs the result at Tap 3 (a_enf = +0.4) along with the intervention.'],
  ['Apply the admitted command','The admitted command a_enf = +0.4 drives the motor current loops and applies effort to the physical plant, where the latch strike plate resists motion.'],
  ['Measure the stalled plant','Tap 4 (a_meas) records motion from joint encoders and motor current from current shunts over Δt. Contact stalls the joint, so motion is 0.0 while the motor draws current to maintain holding torque.'],
- ['Keep the full tuple','The log retains all 4 taps. The choice of training label determines what the model learns to imitate. Using the raw request (+1.0) as the label teaches the model to repeat a demand the safety MCU clamped. Using motion alone (0.0) treats a stall as a stop command.']
+ ['Keep the full tuple','The log retains all 4 taps and the override flag. For latch imitation, the mapped expert command supplies a label only if it passes unchanged. Here the clamp disqualifies all 4 taps as expert targets. The zero velocity records a stall under load.']
  ].map(([label,description])=>({label,description}));
  // Center the marker on the shaft between the Drives box and the Plant arrowhead.
  const endpoints=[[131,95],[131,95],[272,95],[499,95],[594,133],[594,262],[594,262]];

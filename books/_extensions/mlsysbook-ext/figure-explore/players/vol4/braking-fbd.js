@@ -48,8 +48,8 @@
     // sensory/kinematics #007A87/#F0FDFA/#0F766E, deterministic safe #059669/#DCFCE7/#047857,
     // hazard/slip #DC2626/#FEE2E2/#991B1B, warning/open #D97706/#FEF3C7/#B45309, boundary #475569.
     const FLOORS = {
-      dry: { label: 'Dry concrete (μ = 0.60, φ = 0.815)', shortLabel: '4.80 m/s² PASS', aTraction: 4.8, pass: true },
-      threshold: { label: 'Rated threshold (μ = 0.250, φ = 0.815)', shortLabel: '2.00 m/s² PASS', aTraction: 2.0, pass: true },
+      dry: { label: 'Dry concrete (μ = 0.60, φ = 0.815)', shortLabel: '4.80 m/s² LIMIT', aTraction: 4.8, pass: true },
+      threshold: { label: 'Rated threshold (μ ≈ 0.250, φ ≈ 0.815)', shortLabel: '2.00 m/s² LIMIT', aTraction: 2.0, pass: true },
       slick: { label: 'Inspected slick patch (μ = 0.12, φ = 1.0)', shortLabel: '1.18 m/s² SLIP', aTraction: 1.18, pass: false }
     };
 
@@ -59,41 +59,41 @@
         {
           label: 'Sum translational and rotating mass (387 kg)',
           description:
-            'Decelerating the loaded 368 kg mobile manipulator also decelerates 19 kg (5.2%) of reflected wheel-and-rotor inertia, giving m_eff ≤ 387 kg and requiring 774 N of rim force for a 2.0 m/s² stop.'
+            'The drives must slow the loaded chassis and the spinning parts. At the 387 kg upper bound on effective mass, a 2.0 m/s² stop requires 774 N of rim effort. Only the chassis mass enters the floor shear.'
         },
         {
-          label: 'Check Ceiling 1: direct-drive hub torque (2.33 m/s²)',
+          label: 'Check direct-drive hub torque (2.33 m/s²)',
           description:
-            'In Panel (b), each N_gear = 1 hub motor converts τ = 60 N·m at r = 133 mm into 451 N (902 N across two wheels), setting an actuator ceiling (2τ/r)/m_eff = 2.33 m/s² (16.6% margin above 2.0 m/s²).'
+            'In panel (b), each direct-drive hub motor converts 60 N·m at a radius of 133 mm into 451 N of rim effort. The pair supplies 902 N. At the upper bound on effective mass, the torque ceiling is 2.33 m/s².'
         },
         {
-          label: 'Partition normal load φ = 0.815 on driven wheels',
+          label: 'Check the rated load share φ ≈ 0.815',
           description:
-            'In Panel (a), only the driven wheels brake (normal reaction φ m g) while passive front and rear casters carry (1 − φ) m g freely; at the 300 kg dual-drive rating (φ = 0.815 of 368 kg), 18.5% of weight provides zero braking traction.'
+            'In panel (a), only the driven wheels brake. At the 300 kg rating, they carry about 81.5% of the 368 kg load. Braking shifts weight toward the front casters, so the rated share gives an optimistic traction limit.'
         },
         {
           label:
             fk === 'dry'
-              ? 'Check Ceiling 2: floor friction (μ ≥ 0.204 to 0.250)'
+              ? 'Check floor friction at the rated load share'
               : fk === 'threshold'
-                ? 'Hit exact μ = 0.250 rated floor threshold (2.00 m/s²)'
+                ? 'Reach the rated threshold μ ≈ 0.250 (2.00 m/s²)'
                 : 'Slip on μ = 0.12 low-friction patch (1.18 m/s² < 2.0)',
           description:
             fk === 'dry'
-              ? 'Achieving 2.0 m/s² demands μ ≥ 0.204 if φ = 1 and μ ≥ 0.250 at rated φ = 0.815: dry floor (μ = 0.60, 4.80 m/s²) clears the budget, whereas an inspected μ = 0.12 patch caps deceleration at 1.18 m/s² and slips.'
+              ? 'For 2.0 m/s², the minimum μ is about 0.204 at φ = 1 and 0.250 at the rated share. Dry concrete gives a ceiling of 4.80 m/s² at that share. Even with all the weight on the driven wheels, the slick patch limits braking to 1.18 m/s².'
               : fk === 'threshold'
-                ? 'At the minimum rated-load friction floor μ = 0.250 (with φ = 0.815 vs. μ ≥ 0.204 at φ = 1), contact traction equals 0.250 × 0.8152 × 9.81 = 2.00 m/s², matching the 2.0 m/s² budget with zero traction margin.'
+                ? 'At the rated share, the friction threshold rounds to 0.250. At the exact threshold, traction allows 2.00 m/s² with no margin. Any transfer of load to the casters lowers that ceiling.'
                 : 'On an inspected low-friction patch (μ = 0.12, below the 0.204 to 0.250 floor), traction caps deceleration at 1.18 m/s² even at φ = 1.0 (0.96 m/s² at φ = 0.815), so the wheels slip despite the 2.33 m/s² motor ceiling.'
         },
         {
-          label: 'Check Ceiling 3: pitch moment ratio (h_cg / d_lead ≤ 4.90)',
+          label: 'Check the pitch moment ratio (h_cg / d_lead ≤ 4.90)',
           description:
             'Inertial force m a_brake acting at center-of-gravity height h_cg pitches the chassis forward about the leading caster at distance d_lead, tipping the machine if h_cg / d_lead exceeds 4.90 at 2.0 m/s².'
         },
         {
           label: 'Flag unmeasured premises before release sign-off',
           description:
-            `Even with torque at 2.33 m/s² and selected floor traction at ${fl.aTraction.toFixed(2)} m/s², h_cg, d_lead, and corner-scale φ remain unmeasured on the physical assembly, keeping 2.0 m/s² a conditional premise until measurements close the limit record.`
+            `The traction ceiling of ${fl.aTraction.toFixed(2)} m/s² assumes the stated load share. ${fl.pass ? 'Stopping trials must establish the available deceleration. The driven-wheel load share and both pitch dimensions remain unmeasured.' : 'Even with all the weight on the driven wheels, this floor rules out 2.0 m/s².'}`
         }
       ];
     }
@@ -123,8 +123,8 @@
       sel.setAttribute('aria-label', 'Floor surface');
       sel.append(
         new Option('Dry floor (μ = 0.60 → 4.80 m/s²)', 'dry'),
-        new Option('Rated floor (μ = 0.250 → 2.00 m/s²)', 'threshold'),
-        new Option('Slick patch (μ = 0.12 → 1.18 SLIP)', 'slick')
+        new Option('Rated threshold (μ ≈ 0.250 → 2.00 m/s²)', 'threshold'),
+        new Option('Slick patch (μ = 0.12 → 1.18 m/s² SLIP)', 'slick')
       );
       sel.addEventListener('change', () => {
         floorKey = sel.value;
@@ -232,25 +232,25 @@
         addPill(185, 58, 'm_eff = 368 kg + 19 kg rotating = 387 kg', '#007A87', '#F0FDFA', '#0F766E');
         focusGuard.setAttribute('d', 'M20,12h644v312h-644z');
       } else if (index === 1) {
-        addPill(185, 58, 'Ceiling 1 PASS: 902 N / 387 kg = 2.33 m/s²', '#059669', '#DCFCE7', '#047857');
+        addPill(185, 58, 'Torque limit: 902 N / 387 kg = 2.33 m/s²', '#059669', '#DCFCE7', '#047857');
         focusGuard.setAttribute('d', 'M454,10h212v316h-212z');
       } else if (index === 2) {
-        addPill(185, 58, 'Rated φ = 0.815 on driven pair · 18.5% free', '#007A87', '#F0FDFA', '#0F766E');
+        addPill(185, 58, 'Rated φ ≈ 0.815 · 18.5% on casters', '#007A87', '#F0FDFA', '#0F766E');
         focusGuard.setAttribute('d', 'M20,14h434v308h-434z');
       } else if (index === 3) {
         addPill(
           185,
           58,
           fl.pass
-            ? `Ceiling 2 PASS: ${fl.aTraction.toFixed(2)} ≥ 2.00 m/s²`
-            : `Ceiling 2 SLIP: ${fl.aTraction.toFixed(2)} < 2.00 m/s²`,
+            ? `Traction limit: ${fl.aTraction.toFixed(2)} m/s²`
+            : `Traction: ${fl.aTraction.toFixed(2)} < 2.00 m/s²`,
           fl.pass ? '#059669' : '#DC2626',
           fl.pass ? '#DCFCE7' : '#FEE2E2',
           fl.pass ? '#047857' : '#991B1B'
         );
         focusGuard.setAttribute('d', 'M20,14h434v310h-434z');
       } else if (index === 4) {
-        addPill(185, 58, 'Ceiling 3: tips if h_cg / d_lead > 4.90', '#DC2626', '#FEE2E2', '#991B1B');
+        addPill(185, 58, 'Pitch: tips if h_cg / d_lead > 4.90', '#DC2626', '#FEE2E2', '#991B1B');
         focusGuard.setAttribute('d', 'M20,14h434v308h-434z');
       } else {
         addPill(185, 58, 'h_cg & d_lead unmeasured → conditional record', '#D97706', '#FEF3C7', '#B45309');
@@ -265,15 +265,15 @@
 
       cards.innerHTML = `
         <div class="v4-brk-card is-pass">
-          <span>1 · Drive Torque Ceiling</span>
+          <span>Drive torque ceiling</span>
           <strong>2.33 m/s² (902 N / 387 kg · PASS)</strong>
         </div>
         <div class="v4-brk-card ${fl.pass ? 'is-pass' : 'is-fail'}">
-          <span>2 · Floor Traction (${fl.label})</span>
-          <strong>${fl.aTraction.toFixed(2)} m/s² (${fl.pass ? 'PASS' : 'SLIPS < 2.0 m/s²'})</strong>
+          <span>Floor traction (${fl.label})</span>
+          <strong>${fl.aTraction.toFixed(2)} m/s² (${fl.pass ? 'upper bound' : 'SLIPS < 2.0 m/s²'})</strong>
         </div>
         <div class="v4-brk-card is-open">
-          <span>3 · Pitch Stability (h_cg / d_lead ≤ 4.90)</span>
+          <span>Pitch stability (h_cg / d_lead ≤ 4.90)</span>
           <strong>UNMEASURED (blocks sign-off)</strong>
         </div>
       `;
@@ -292,9 +292,9 @@
       layout: 'compact',
       title: 'Which physical ceiling caps the 2.0 m/s² braking budget—and which premise is still unmeasured?',
       intro:
-        'Evaluate the 2.33 m/s² hub-torque ceiling, the 0.250 rated-load friction floor, and the 4.90 pitch ratio against the 2.0 m/s² braking budget.',
+        'Compare the hub torque, floor friction, and pitch limits against the 2.0 m/s² braking budget.',
       scope:
-        'Physical braking-ceiling audit from fig02_braking_fbd.svg and mlsysim Scenarios.WarehouseBaseBrakingCeilings: 368 kg loaded mass + 19 kg reflected rotor inertia (m_eff = 387 kg), two ZLTECH 60 N·m direct-drive hub motors at r = 133 mm (902 N, 2.33 m/s²), rated load share φ = 0.815 (requiring μ ≥ 0.250 vs. 0.204 at φ = 1), and unmeasured CoG geometry (h_cg / d_lead ≤ 4.90).',
+        'Physical braking-ceiling audit from fig02_braking_fbd.svg and mlsysim Scenarios.WarehouseBaseBrakingCeilings: 368 kg loaded mass + 19 kg reflected rotor inertia (m_eff = 387 kg), two ZLTECH 60 N·m direct-drive hub motors at r = 133 mm (902 N, 2.33 m/s²), rated load share φ ≈ 0.815 (minimum μ ≈ 0.250 vs. 0.204 at φ = 1), and unmeasured CoG geometry (h_cg / d_lead ≤ 4.90).',
       viewControls,
       steps,
       render(i, { stage, details }) {

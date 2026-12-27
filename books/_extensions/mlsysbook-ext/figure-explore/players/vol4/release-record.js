@@ -19,8 +19,8 @@ window.MLSysFigureLessons["original-v4-16-release-record"]=async(root,context)=>
  const readout=document.createElement('p');readout.className='mlsys-exp-readout';
  const invariant=document.createElement('p');invariant.className='mlsys-exp-invariant';
  const cases=[
-  {label:'Admit a full-envelope case',description:'The signed UNCOND case authenticates and all physical premises hold.',result:'UNCOND',nodes:[0,1,2,5],route:[[115,49],[340,49],[565,49],[565,207]],color:'#1A4D3E'},
-  {label:'Admit a signed restricted case',description:'The evidence and current conditions satisfy the signed restricted envelope.',result:'COND',nodes:[0,1,2,4],route:[[115,49],[340,49],[565,49],[565,185],[400,185],[400,207]],color:'#007A87'},
+  {label:'Admit a full-envelope case',description:'The signed UNCOND case authenticates, the signed approval record is current for this release, and all physical premises hold.',result:'UNCOND',nodes:[0,1,2,5],route:[[115,49],[340,49],[565,49],[565,207]],color:'#1A4D3E'},
+  {label:'Admit a signed restricted case',description:'The approval record is current for this release. The evidence and conditions satisfy the signed restricted envelope.',result:'COND',nodes:[0,1,2,4],route:[[115,49],[340,49],[565,49],[565,185],[400,185],[400,207]],color:'#007A87'},
   {label:'Refuse an authentication failure',description:'An expired case, modified image, or incomplete fault record prevents authentication.',result:'REFUSE',nodes:[0,1,6],route:[[115,49],[265,49],[265,291]],color:'#A51C30'},
   {label:'Refuse uncovered stale calibration',description:'Authentication succeeds, but no separately signed restricted case covers the sensor’s stale calibration.',result:'REFUSE',nodes:[0,1,2,3,6],route:[[115,49],[340,49],[490,49],[490,145],[300,145],[300,291]],color:'#A51C30'},
   {label:'Admit stale calibration under a covering case',description:'The separately signed COND case covers this stale calibration by locking out dependent motion, or by widening the uncertainty allowance and reducing speed to cover worst-case drift.',result:'COND',nodes:[0,1,2,3,4],route:[[115,49],[340,49],[490,49],[490,145],[370,145],[370,207]],color:'#B87333'}
@@ -32,7 +32,7 @@ window.MLSysFigureLessons["original-v4-16-release-record"]=async(root,context)=>
  const verdict=add('text',{x:145,y:242,'text-anchor':'middle','font-size':11,'font-weight':'700',fill:'#1A4D3E',stroke:'#fff','stroke-width':3.5,'paint-order':'stroke'},'');
  const reference=document.createElement('a');
  reference.href='#tbl-16-release-authorization';reference.textContent='Release authorization truth table';
- invariant.append('A signed REFUSE or a false or unknown physical premise keeps the permit off. Every permitted action still passes runtime checks. ',reference);
+ invariant.append('A signed REFUSE or a false or unknown physical premise keeps the permit off. Both operating verdicts require a current signed approval record for this release. The permission path still checks each proposal. ',reference);
  // Fold the entry row above the physical check on phones. Authentication
  // failure uses the left-hand column directly, without the fold.
  const phone=matchMedia('(max-width: 540px)');
@@ -103,11 +103,11 @@ window.MLSysFigureLessons["original-v4-16-release-record"]=async(root,context)=>
   verdict.style.setProperty('fill',current.color,'important');
   verdict.textContent=moving?'Checking case…':`Result: ${current.result}`;
   const predicates=[
-   'Case: UNCOND · Auth: PASS · Premises: PASS · COND cover: N/A',
-   'Case: COND · Auth: PASS · Premises: PASS · COND cover: COVERED',
+   'Case: UNCOND · Auth: PASS · Premises: PASS · Approval: current',
+   'Case: COND · Auth: PASS · Premises: PASS · Approval: current',
    'Case: UNCOND/COND · Auth: FAIL · Premises: UNTESTED · COND cover: N/A',
    'Case: UNCOND · Auth: PASS · Premises: STALE · COND cover: NONE',
-   'Case: COND · Auth: PASS · Premises: STALE · COND cover: COVERED'
+   'Case: COND · Auth: PASS · Calibration: STALE · COND cover: valid · Approval: current'
   ];
   readout.textContent=moving?`${predicates[index]} · Checking gate…`:`${predicates[index]} → Gate result: ${current.result} · Permit: ${current.result==='REFUSE'?'OFF':'ON'}.`;
   root.dataset.values=JSON.stringify({step:index,gate_result:moving?'pending':current.result});
@@ -117,7 +117,7 @@ window.MLSysFigureLessons["original-v4-16-release-record"]=async(root,context)=>
   root,outer:context.outer,layout:'compact',
   title:"When can stale calibration still reach COND instead of REFUSE?",
   intro:"Step through signed UNCOND and COND cases across authentication, physical premises, and restricted coverage to see when the fail-closed gate grants permission or outputs REFUSE.",
-  scope:"Examples from the fail-closed release gate: Signed release case, key/image/fault-record authentication, physical standing check (calibration, brakes, envelope, age), and separate restricted COND coverage.",
+  scope:"Examples from the fail-closed release gate: Signed release case, key/image/fault-record authentication, standing checks (signed approval, calibration, brakes, envelope, age), and separate restricted COND coverage.",
   steps:cases,
   render(i,{stage,details}){if(!canvas.isConnected)stage.append(canvas);if(details&&!readout.isConnected)details.append(readout,invariant);root.dataset.sceneStep=String(i);paint(i);},
   transition({from,to,onFrame}){if(to!==from+1)return;onFrame(p=>{root.dataset.animationProgress=String(p);paint(to,p);});}

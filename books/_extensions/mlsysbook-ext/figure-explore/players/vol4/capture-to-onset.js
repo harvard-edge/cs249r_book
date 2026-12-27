@@ -50,7 +50,7 @@ window.MLSysFigureLessons["original-v4-12-capture-to-onset"]=async(root,context)
  miniAdd('text',{x:250,y:98,'text-anchor':'middle','font-size':13,fill:'currentColor'},'Pre-onset travel (mm) · base size schematic');
  const times=[0,D.dispatch,D.admission,D.expiry,D.tick_end,D.onset];
  const steps=[
- ['Date the last clear frame at capture','At capture origin t = 0.00 ms (0.00 mm pre-onset travel at v = 1.3 m/s), the camera lane marks the exposure midpoint of the last clear-aisle frame. The worker steps out just afterward and stops. This frame supports one more admitted chunk; the following renewal stalls.'],
+ ['Date the last clear frame at capture','At capture origin t = 0.00 ms (0.00 mm pre-onset travel at v = 1.3 m/s), the camera lane marks the first row’s exposure midpoint in the last clear frame. The worker steps out just after the last row finishes its exposure and stops. This frame supports one more admitted chunk; the following renewal stalls.'],
  ['Age the observation until dispatch','Across the teal perception row from 0.00 to 51.6 ms, exposure, readout, and inference age the observation by 51.6 ms while the base advances d = 1.3 × 51.6 = 67.08 mm before any candidate proposal is dispatched.'],
  ['Charge dispatch-to-admission separately','The hatched 63.3 ms is a placement allocation. If it holds under load, admission occurs at 114.91 ms, leaving 37.46 ms before the latest admission.'],
  ['Run the lease from admission','With admission at the allocated time of 114.91 ms, the permission core admits the command and starts the 60 ms green lease window; when that 60 ms lease expires at 174.91 ms (227.38 mm cumulative travel), the underlying sensor evidence is already 174.91 ms old.'],
