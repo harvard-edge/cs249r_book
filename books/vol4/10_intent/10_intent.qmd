@@ -2262,7 +2262,51 @@ All four grounded-affordance quantities from definition \ref{dfn-intent-grounded
 
 The covariance ellipsoid for the mug handle in @sec-intent-estimate-identity describes a statistical region, so a box drawn around it would still leave some possible errors outside the box. For the closer view, the producer needs a separate bound on the initial error and a law for how that error grows. Engineers qualify the initial bound against independently measured handle positions under the intended viewing conditions. They must account for calibration drift, latency jitter, and the declared tail risk, and justify any limit they claim on errors the trials may have missed.
 
-Instead of sending a dense, oriented $3\times3$ covariance matrix, the producer expresses the qualified position bounds as three axis-aligned **position-error envelopes**\index{Position-error envelope!definition} $(\XPositionErrorEnvelope, \YPositionErrorEnvelope, \ZPositionErrorEnvelope)$ alongside three requested **task tolerances**\index{Tolerance region!axis-aligned task limits} $(\XTaskToleranceSemiAxis, \YTaskToleranceSemiAxis, \ZTaskToleranceSemiAxis)$ expressed in the robot base frame $\ManipulatorBaseFrame$. The componentwise test $0 \le \PositionErrorEnvelope_i \le \TaskToleranceSemiAxis_i$ is a necessary preliminary screen, yet passing each axis independently does not prove containment inside the ellipsoidal task region defined in @sec-intent-grounded-affordances. Three axis-aligned bounds define a rectangular box rather than an ellipsoid, so a corner where errors peak along all three axes simultaneously can protrude outside the curved task boundary even when each individual axis stays within its limit. Admission must therefore evaluate the ellipsoidal norm at the worst-case corner of that error box after adding reserved controller tracking error. For the mug, an error bound of `{python} IntentLeaseArchetypes.d_in_str` along every axis would pass each `{python} IntentLeaseArchetypes.r_tol_str` axis check, yet at a corner the three squared ratios in @eq-intent-goal-set-se3 sum to more than one, so the box protrudes even before the controller takes its reserve.
+```{python}
+#| echo: false
+#| label: calc-intent-mug-error-box
+#| warning: false
+#| message: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ MUG ERROR BOX AND TOLERANCE SPHERE
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @fig-10-mug-error-box and the containment test in @sec-intent-lease.
+# │ Goal:    Test the corner that combines three individually admissible offsets.
+# │ Show:    Squared normalized distance at the corner and the SVG scale checks.
+# │ How:     Apply the inside offset of Scenarios.ConveyorMugGoalSetOffsets
+# │          along all three axes and sum the squared ratios in @eq-intent-goal-set-se3.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import Scenarios
+from mlsysim.core.units import millimeter
+from mlsysim.fmt import check, fmt
+
+class MugErrorBox:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    goal_set = Scenarios.ConveyorMugGoalSetOffsets
+    axis_error = goal_set.offsets[0]  # Illustrative bound on each coordinate
+    tolerance = goal_set.site.grasp_tolerance
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    axis_ratio = goal_set.norms[0]
+    squared_distance = 3 * axis_ratio**2
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(axis_error == 10 * millimeter, "fig10_mug_error_box.svg draws the box half-width")
+    check(tolerance == 15 * millimeter, "fig10_mug_error_box.svg draws the sphere radius")
+    check(axis_ratio <= 1 < squared_distance, "Each axis passes but the corner fails")
+    check(round(squared_distance, 2) == 1.33, "fig10_mug_error_box.svg labels the squared distance")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    squared_distance_str = fmt(squared_distance, precision=2, commas=False)
+```
+
+Instead of sending a dense, oriented $3\times3$ covariance matrix, the producer expresses the qualified position bounds as three axis-aligned **position-error envelopes**\index{Position-error envelope!definition} $(\XPositionErrorEnvelope, \YPositionErrorEnvelope, \ZPositionErrorEnvelope)$ alongside three requested **task tolerances**\index{Tolerance region!axis-aligned task limits} $(\XTaskToleranceSemiAxis, \YTaskToleranceSemiAxis, \ZTaskToleranceSemiAxis)$ expressed in the robot base frame $\ManipulatorBaseFrame$. The componentwise test $0 \le \PositionErrorEnvelope_i \le \TaskToleranceSemiAxis_i$ screens each axis separately. The three bounds form an error box that must fit inside the ellipsoidal task region defined in @sec-intent-grounded-affordances. For the mug, the error bound of `{python} IntentLeaseArchetypes.d_in_str` passes the `{python} IntentLeaseArchetypes.r_tol_str` check along each axis. In @fig-10-mug-error-box, the diagonal from the center of the box to the marked corner crosses the tolerance sphere.
+
+::: {#fig-10-mug-error-box fig-env="figure" fig-pos="htb" fig-cap="**The Mug’s Error Box**: The solid box extends `{python} IntentLeaseArchetypes.d_in_str` in either direction along each axis from the estimated handle position. The radius of the dashed sphere is the mug’s `{python} IntentLeaseArchetypes.r_tol_str` grasp tolerance." fig-alt="A box and a dashed sphere share a center on three coordinate axes. The box extends `{python} IntentLeaseArchetypes.d_in_str` in either direction along each axis. The sphere has radius `{python} IntentLeaseArchetypes.r_tol_str`. A diagonal runs from the center through the sphere to a dot at the upper-right corner, labeled outside tolerance and squared normalized distance `{python} MugErrorBox.squared_distance_str`."}
+![](images/svg/fig10_mug_error_box.svg){width="70%"}
+:::
+
+At the marked corner, all three errors reach their bounds at once. The squared ratios in @eq-intent-goal-set-se3 sum to `{python} MugErrorBox.squared_distance_str`, which exceeds one. The MCU must reject this proposal even before it allows for controller tracking error. To admit a proposal, the MCU must add the tracking reserve to the error bounds and check that the worst-case corner of the enlarged box lies inside the task region.
 
 To judge whether the proposed box still covers the error, the MCU first checks the belief record's evidence epoch\index{Belief record!evidence epoch} (`t_evidence_ns`, the physical instant of sensor exposure rather than processing completion), mapped into the safety MCU's monotonic clock domain with bounded conversion error `sync_error_ns`. The safety MCU verifies `parent_digest` and `t_evidence_ns` against retained belief records in local memory and clamps `t_expire_ns` using @eq-intent-lease-expiry-bound. It then checks that the record's validity conditions still hold, adds the clock uncertainty to the elapsed time, and evaluates the growth law at that upper age. The box must cover the resulting error bound and leave room for the controller's tracking error inside the task tolerance.
 

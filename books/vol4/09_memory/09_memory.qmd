@@ -659,9 +659,65 @@ The buffer needs $\RingBufferSlotCount = \lceil \RingBufferHorizon / \FiniteChan
 In the rollback equations that follow, subscripts index integer IMU ring-buffer slots rather than continuous timestamps. The indices $\CaptureSampleIndex$ and $\ReceiptSampleIndex$ denote the slots whose capture times are nearest the observation's capture epoch and its receipt. When an out-of-sequence observation\index{Out-of-sequence observation!historical correction} $\DelayedObservation$ arrives at receipt slot $\ReceiptSampleIndex$, the estimator rolls back to slot $\CaptureSampleIndex$, retrieves the historical prediction $\CaptureSamplePredictedEstimate$, computes the corresponding innovation and Kalman gain, and applies the update of @eq-percep-kf-update at that historical instant (@eq-percep-oosm-correction):
 $$\CaptureSampleUpdatedEstimate = \CaptureSamplePredictedEstimate + \CaptureSampleKalmanGain (\DelayedObservation - \CaptureSampleMeasurementMatrix \CaptureSamplePredictedEstimate), \quad \CaptureSampleUpdatedCovariance = (\IdentityMatrix - \CaptureSampleKalmanGain\CaptureSampleMeasurementMatrix) \CaptureSamplePredictedCovariance$$ {#eq-percep-oosm-correction}
 
-The estimator must then carry this correction forward to the present. Consider first the baseline case with no intervening updates from other sensors. In general configurations, any intervening sensor updates within the interval must be sequentially re-applied in timestamp order. Because nonlinear motion models and their linearized transition matrices $\StateTransitionMatrix_k$ depend on the state trajectory itself, the estimator cannot add the historical state shift directly to the current estimate. Instead, it runs a sequential replay sweep\index{Out-of-sequence observation!forward replay} from slot $\CaptureSampleIndex$ to slot $\ReceiptSampleIndex$. It initializes the replayed iterate at $\StateEstimate_{\CaptureSampleIndex} = \CaptureSampleUpdatedEstimate$ and steps forward through the buffered IMU inputs $\MotionModelInput_k$. At each step it evaluates the continuous motion model $\ContinuousMotionModel(\EstimatorState, \MotionModelInput)$ at the newly updated replayed iterate $\StateEstimate_k$ rather than at the old pre-correction buffered prediction $\PredictedStateEstimate$. This forward recursion carries the correction to the updated current estimate $\ReplayedStateEstimate$, which can therefore step when the late observation is applied (@eq-percep-oosm-replay):
+Suppose the estimator uses a LiDAR reading while the camera frame is in transit. In @fig-09-ring-buffer-replay, the estimator repeats the LiDAR update at its original timestamp before it uses the next IMU input.
+
+::: {#fig-09-ring-buffer-replay fig-env="figure" fig-pos="htb" fig-cap="**Replay in the Ring Buffer**: The arrows trace the stored IMU inputs in timestamp order. The estimator replaces the prediction and its covariance in every slot after capture, including those between the marked events." fig-alt="A timeline runs from the capture slot, where the estimator applies the delayed camera update, to the LiDAR reading, where it replaces the prediction and repeats the LiDAR update. A second arrow leads to the receipt slot, where the estimator updates the current state and covariance. Both arrows are labeled Replay IMU inputs."}
+
+```{python}
+#| echo: false
+#| label: plot-memory-ring-buffer-replay
+#| warning: false
+#| message: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ REPLAY IN THE RING BUFFER
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @fig-09-ring-buffer-replay in @sec-perception-discrete-state-estimation.
+# │ Goal:    Locate the repeated LiDAR update within the forward replay.
+# │ Show:    The camera correction, the intervening update, and the current state.
+# │ How:     Arrows group the stored IMU inputs between marked slots.
+# │ Provenance: Constructed sequence from the prediction and update steps in
+# │          @sec-perception-state-estimation. Spacing shows order only.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import viz
+
+fig, ax, colors, plt = viz.setup_plot(figsize=(viz.BODY_FIGSIZE[0], 1.35))
+ax.set_axis_off()
+ax.set_position([0.05, 0, 0.90, 1])
+ax.set_xlim(0, 1)
+ax.set_ylim(0, 1)
+
+# The positions are drawing coordinates, not sample times.
+slots = [
+    (0.135, "Capture slot", "Apply the delayed\ncamera update", "o"),
+    (0.50, "LiDAR reading", "Replace the prediction,\nthen repeat the LiDAR update", "o"),
+    (0.865, "Receipt slot", "Update the current\nstate and covariance", "s"),
+]
+for x, label, action, marker in slots:
+    ax.text(x, 0.9, label, ha="center", va="center", weight="bold")
+    ax.plot(x, 0.5, marker=marker, markersize=6, color=viz.VOL4_ROLES["measured"])
+    ax.text(x, 0.33, action, ha="center", va="top")
+
+for start, end in zip(slots, slots[1:]):
+    left, right = start[0], end[0]
+    ax.annotate(
+        "",
+        xy=(right, 0.5),
+        xytext=(left, 0.5),
+        arrowprops=dict(arrowstyle="-|>", color=colors["primary"], lw=1.6, shrinkA=6, shrinkB=6),
+    )
+    ax.text((left + right) / 2, 0.59, "Replay IMU inputs", ha="center", va="bottom")
+
+plt.show()
+plt.close(fig)
+```
+
+:::
+
+At the LiDAR slot in @fig-09-ring-buffer-replay, the estimator subtracts the new predicted range from the stored reading to recompute the innovation. It also recomputes the Kalman gain from the new covariance.
+
+Because nonlinear motion models and their linearized transition matrices $\StateTransitionMatrix_k$ depend on the state trajectory itself, the estimator cannot add the historical state shift directly to the current estimate. With no intervening updates, the forward replay\index{Out-of-sequence observation!forward replay} starts at $\StateEstimate_{\CaptureSampleIndex} = \CaptureSampleUpdatedEstimate$. At each step the estimator evaluates the continuous motion model $\ContinuousMotionModel(\EstimatorState, \MotionModelInput)$ at the corrected state $\StateEstimate_k$ using the stored IMU input $\MotionModelInput_k$. This recursion gives the estimate $\ReplayedStateEstimate$ at receipt (@eq-percep-oosm-replay):
 $$\StateEstimate_{\CaptureSampleIndex} = \CaptureSampleUpdatedEstimate, \qquad \StateEstimate_{k+1} = \StateEstimate_k + \ContinuousMotionModel(\StateEstimate_k, \MotionModelInput_k)\,\FiniteChange \ImuSampleTime \quad (\EstimatorStepIndex = \CaptureSampleIndex, \dots, \ReceiptSampleIndex - 1), \qquad \ReplayedStateEstimate = \StateEstimate_{\ReceiptSampleIndex}$$ {#eq-percep-oosm-replay}
-while propagating the contracted historical covariance $\CaptureSampleUpdatedCovariance$ forward through the single-step covariance recursion of @eq-percep-kf-predict at each replayed IMU tick (linearized around the replayed iterate $\StateEstimate_k$), adding each step's process noise $\ProcessNoiseCovariance_k$ along the way.
+At each replayed IMU tick, the estimator also propagates the corrected covariance $\CaptureSampleUpdatedCovariance$ using @eq-percep-kf-predict. It linearizes the motion model around $\StateEstimate_k$ and adds the process noise covariance $\ProcessNoiseCovariance_k$ for that step.
 
 This rewind-and-replay routine (@eq-percep-oosm-replay) works only within the ring buffer horizon $\RingBufferHorizon$. If scheduling jitter or memory bus contention delays an observation such that $\ObservationAge > \RingBufferHorizon$, the buffer no longer guarantees that it retains the history needed to replay from sample $\CaptureSampleIndex$. The estimator must then reject the stale measurement\index{Out-of-sequence observation!buffer overrun}, permit process noise covariance $\ProcessNoiseCovariance$ to grow the predictive covariance $\EstimationErrorCovariance$, and immediately notify downstream safety paths that external visual grounding has degraded.
 
