@@ -63,7 +63,7 @@ def bar_steps(stem, rows, steps, size, xmax, xlabel, note=None, vlines=None, log
         if note:
             fig.text(0.99, 0.01, note, ha='right', va='bottom', fontsize=9, color=C['neutral'])
         sp.save(fig, out / f'{stem}_step{k}.svg')
-fig_rows = [('Rule in use', 17.7, 'neutral', '17.7%', 1), ('Simulated: equal score,\nequal health', 46.5, 'danger', '46.5%, 2.6 times as many', 3)]
+fig_rows = [('Rule in use', 17.7, 'neutral', '17.7%', 1), ('Simulated: sicker\npatients swapped in', 59, 'danger', '59%, 3.3 times as many', 3)]
 for k in (1, 2, 3):
     fig, ax = plt.subplots(figsize=(5.8, 1.6))
     for i, (label, v, ck, txt, first) in enumerate(fig_rows):
@@ -73,8 +73,8 @@ for k in (1, 2, 3):
         ax.text(-0.01, y, label, transform=ax.get_yaxis_transform(), ha='right', va='center', fontsize=12, fontweight='bold', color=C['text'])
         ax.text(v + 0.8, y, txt, va='center', fontsize=12, fontweight='bold', color=C[ck], alpha=1.0 if on else 0.0)
     show_q = k == 2
-    ax.barh(0, 46.5, height=0.6, fill=False, ls='--', lw=1.2, edgecolor=C['neutral'], alpha=1.0 if show_q else 0.0)
-    ax.text(23, 0, '???', ha='center', va='center', fontsize=16, fontweight='bold', color=C['danger'], alpha=1.0 if show_q else 0.0)
+    ax.barh(0, 59, height=0.6, fill=False, ls='--', lw=1.2, edgecolor=C['neutral'], alpha=1.0 if show_q else 0.0)
+    ax.text(29.5, 0, '???', ha='center', va='center', fontsize=16, fontweight='bold', color=C['danger'], alpha=1.0 if show_q else 0.0)
     ax.set_yticks([])
     ax.set_xlim(0, 75)
     ax.set_ylim(-0.6, 1.6)

@@ -11,7 +11,7 @@ input listed here. "Ch." is the rendered chapter (Volume II, Chapter 16).
   - COMPAS: recomputed from ProPublica's compas-scores-two-years.csv with
     ProPublica's filters (counts and rates in calcs.py).
   - Dual thresholds: illustrative scores in calcs.py (after Ch. figure 5).
-  - Obermeyer et al. 2019 (Ch. footnote 7): 17.7 and 46.5 percent.
+  - Obermeyer et al. 2019 (Ch. footnote 7): 17.7 percent, and 59 percent as corrected by the authors in 2022.
   - z-test: Ch. 16.5.2 formula, computed in calcs.py.
   - Gender Shades: mlsysim literature series gender_shades_audit
     (Buolamwini and Gebru 2018, Table 4; Raji and Buolamwini 2019, Table 1).
@@ -294,7 +294,7 @@ def dual_thresholds():
     frame(2)
 
 def obermeyer():
-    rows = [('Before (cost label)', 17.7, 'neutral', '17.7%'), ('After (simulated fix)', 46.5, 'memory', '46.5%')]
+    rows = [('Before (cost label)', 17.7, 'neutral', '17.7%'), ('After (simulated swaps)', 59, 'memory', '59%')]
     sp.hbars(out('obermeyer.svg'), rows, '%', log=False, xlabel='Black patients among those auto-identified (%)', size=(4.6, 1.5))
 
 def ztest():
