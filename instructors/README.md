@@ -124,6 +124,14 @@ instructor's browser and can be shared as a link. The download is a folder:
 | `materials.html`, `get-materials.sh`, `get-materials.ps1` | Links to every deck, notes file, and study sheet, and scripts that fetch them into one folder per week |
 | `assistant-brief.md`, `plan.txt` | The plan as a brief for further drafting, and the link that reopens it |
 
+### The question pages
+
+The `volN-questions.qmd` pages come from the contracts in the chapters
+(`docs/CONTRACT_BLOCKS.md`). After a contract, a chapter or section title, or
+`books/config/volume-questions.yml` changes, run
+`python3 instructors/tools/contracts.py` and commit the pages with the change.
+A commit hook and the validate workflow stop when a page is out of date.
+
 ### What changes by itself, and what needs an edit
 
 | When this changes | Do this |
@@ -136,7 +144,7 @@ instructor's browser and can be shared as a link. The download is a folder:
 | A week of a syllabus table, or a suggested paper | Edit the syllabus page, then run the commands. |
 | A new plan, such as a summer term | Add a table to the syllabus page under a heading like `### Summer (6 weeks)`, then run the commands. The page offers it with no other edit. |
 | The recommended classes per week or minutes per class | Edit the Format row of the syllabus page, then run the commands. |
-| A volume is released | First bring its syllabus page in line with the rules below: today the Format rows of Volumes III and IV do not state lectures per week, so the generator stops on them. Then remove the volume from `UNRELEASED` in `tools/volume_maps.py`, and run the commands and `python3 instructors/tools/volume_maps.py` (the volume maps mark releases too). `SYLLABUS` in `tools/course_planner.py` names each volume's page. |
+| A volume is released | First bring its syllabus page in line with the rules below: today the Format rows of Volumes III and IV do not state lectures per week, so the generator stops on them. Then remove the volume from `UNRELEASED` in `tools/volume_maps.py`, and run the commands and `python3 instructors/tools/volume_maps.py` (the volume maps mark releases too). Take the volume's map and question pages off the list of files that `.github/workflows/instructors-publish-live.yml` removes, and take its links out of the `unreleased` markers. `SYLLABUS` in `tools/course_planner.py` names each volume's page. |
 | A chapter is added, removed, or moved | Run the commands. Plan links that instructors saved before the change reopen with their term settings and a notice asking them to choose the chapters again. |
 
 ### What a syllabus page must look like

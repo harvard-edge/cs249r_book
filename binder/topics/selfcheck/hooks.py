@@ -31,6 +31,7 @@ _BINDER = re.compile(r"\s*\.?/?binder\b")
 ALLOWED = {
     "taxonomy-check": "The taxonomy is a project of its own, with its own command.",
     "instructors-volume-maps-current": "It checks the Instructor Hub pages that quote the chapters.",
+    "instructors-question-pages-current": "It checks the Instructor Hub pages that show the contracts, which Binder hands over.",
     "instructors-course-planner-current": "It checks the Instructor Hub's course planner data, which quotes the chapters.",
     "slides-lecture-lists-current": "It checks the Slides portal pages against canonical chapter order.",
     "slides-book-sections-current": "It checks the slides' copy of the book's section numbers.",
