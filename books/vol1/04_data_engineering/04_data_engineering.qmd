@@ -1052,7 +1052,78 @@ class FalsePositiveTarget:
 *Even `{python} FalsePositiveTarget.margin_rejection_pct_str` per-window rejection multiplies into `{python} FalsePositiveTarget.margin_false_wakes_str` false wakes a month.*
 :::
 
-Evaluation therefore reports the two rates together, as a detection/error trade-off curve that plots false accepts per hour against false rejection rate on streaming audio representative of deployment [@nayak2022]. Each point on the curve corresponds to one detection threshold. The false rejection rate is the fraction of spoken wake words the detector misses, so the detection rate is one minus that fraction, read off the curve at the false-wake budget. Operational metrics complete the contract by bounding response time from the end of the keyword to the system's reaction alongside the average power drawn while listening.
+A detection/error trade-off curve plots false accepts per hour against the false rejection rate on streaming audio representative of deployment [@nayak2022]. The false rejection rate is the fraction of spoken wake words the detector misses. Its maximum is therefore one minus the required detection rate. In @fig-kws-thresholds, the low threshold meets only the detection target and the high threshold meets only the false-wake target.
+
+::: {#fig-kws-thresholds fig-env="figure" fig-pos="htb" fig-cap="**Illustrative Detection/Error Trade-off**: Each point gives both error rates at a single threshold. To compare false accepts per hour with the monthly budget, the team multiplies the hourly rate by the hours of listening in a month. The shaded rectangle marks the region at or below both limits." fig-alt="A descending curve plots expected false wakes per month against the false rejection rate. The low threshold lies above the dashed horizontal limit and the high threshold lies to the right of the dashed vertical limit. Only the middle threshold lies in the shaded lower-left rectangle."}
+
+```{python}
+#| echo: false
+#| label: kws-threshold-tradeoff
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ KEYWORD DETECTION THRESHOLDS (FIGURE)
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @fig-kws-thresholds and the threshold choice that follows it.
+# │ Goal:    Choose one threshold that meets both error targets.
+# │ Show:    The error rates at low, middle, and high thresholds.
+# │ How:     Compare each pair with the rejection and false-wake limits.
+# │ Provenance: Constructed examples for the smart speaker. The limits come
+# │   from the chapter's keyword detection and monthly false-wake targets.
+# └─────────────────────────────────────────────────────────────────────────────
+from binder.tools.figures import style as book_style
+from mlsysim.fmt import check, fmt, fmt_percent
+
+class KWSThresholdCurve:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    detection_target = KWSProblemTargets.targets.detection_target
+    wake_limit = FalsePositiveTarget.tolerance_per_month
+    # Illustrative pairs in order of increasing threshold.
+    rejection = (0.005, 0.015, 0.04)  # fraction of spoken wake words missed
+    wakes = (2.5, 0.5, 0.25)  # expected false wakes per month
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    rejection_limit = 1 - detection_target
+    middle_detection = 1 - rejection[1]
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(rejection[0] < rejection[1] <= rejection_limit < rejection[2], "Only the low and middle thresholds meet the detection target.")
+    check(wakes[0] > wake_limit >= wakes[1] > wakes[2], "Only the middle and high thresholds meet the false-wake target.")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    middle_detection_pct_str = fmt_percent(middle_detection, precision=1, style="prose")
+    middle_wakes_str = fmt(wakes[1], precision=1)
+
+fig, ax, COLORS, plt = book_style.setup_plot(figsize=(6.0, 3.5))
+_curve = KWSThresholdCurve
+ax.grid(False)
+ax.set_title("Illustrative detection/error trade-off", loc="left")
+ax.set_xlabel("False rejection rate (%)")
+ax.set_ylabel("Expected false wakes per month")
+ax.set_xticks(range(6))
+ax.set_yticks(range(4))
+ax.set_xlim(0, 5)
+ax.set_ylim(0, 3)
+
+_limit = 100 * _curve.rejection_limit
+ax.fill_between([0, _limit], 0, _curve.wake_limit, color=COLORS["GreenL"], zorder=0)
+ax.axvline(_limit, color=COLORS["RedLine"], ls="--", lw=1.2)
+ax.axhline(_curve.wake_limit, color=COLORS["RedLine"], ls="--", lw=1.2)
+ax.annotate("False rejection limit", (_limit, ax.get_ylim()[1]), xytext=(6, -6), textcoords="offset points", va="top")
+ax.annotate("False-wake limit", (ax.get_xlim()[1], _curve.wake_limit), xytext=(-6, 6), textcoords="offset points", ha="right")
+ax.text(_limit / 2, _curve.wake_limit / 5, "Both targets met", ha="center", va="center")
+
+_rejection_pct = [100 * rate for rate in _curve.rejection]
+ax.plot(_rejection_pct, _curve.wakes, "o-", color=COLORS["BlueLine"], lw=1.4, ms=6)
+ax.annotate("Low threshold", (_rejection_pct[0], _curve.wakes[0]), xytext=(0, 7), textcoords="offset points", ha="center")
+ax.annotate("Middle threshold", (_rejection_pct[1], _curve.wakes[1]), xytext=(-7, 0), textcoords="offset points", ha="right", va="center")
+ax.annotate("High threshold", (_rejection_pct[2], _curve.wakes[2]), xytext=(0, 7), textcoords="offset points", ha="center")
+fig.tight_layout()
+plt.show()
+plt.close()
+```
+
+:::
+
+Only the middle threshold meets both targets. At that setting, the detector catches `{python} KWSThresholdCurve.middle_detection_pct_str` of spoken wake words and averages `{python} KWSThresholdCurve.middle_wakes_str` false wakes per month. The team must still measure the time from the end of the wake word to the speaker's response and the average power the speaker draws while listening.
 
 The device sets hard boundaries on any design that meets those targets. Limited memory requires lightweight models, typically tens to a few hundred kilobytes [@zhang2017hello], to fit in the always-on island of the system-on-chip (SoC).[^fn-soc-always-on] This budget must accommodate both model weights and the feature extraction buffers and preprocessing state. Limited compute (often a few hundred MHz of clock speed) demands aggressive model optimization. On phones and wearables the detector runs from a battery, and even a plugged-in smart speaker must keep its idle power low. KWS systems therefore target sub-milliwatt consumption during continuous listening.
 

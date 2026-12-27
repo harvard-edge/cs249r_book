@@ -1924,44 +1924,7 @@ Choosing a measurement boundary means deciding which question the benchmark must
 \endgroup
 ```
 
-A convolution can run quickly in isolation and still leave users waiting for an answer. @Fig-benchmark-tradeoffs shows the trade-off between isolating the cause of a delay and reproducing the conditions under which it occurs. An engineer can measure the convolution's bandwidth use in isolation, then time the model to see how much of the gain survives across layers. The full request includes queueing and host work, but its total time alone cannot identify the stage that caused a delay.
-
-::: {#fig-benchmark-tradeoffs fig-env="figure" fig-pos="htb" fig-cap="**Isolation vs. Representativeness**: The core trade-off in benchmarking granularity. Micro-benchmarks provide high diagnostic precision but limited real-world relevance, while end-to-end benchmarks capture realistic system behavior but offer less precise component-level insights. Effective ML system evaluation requires strategic combination of all three levels." fig-alt="Scatter plot with three labeled points along a diagonal: micro-benchmarks at high isolation, macro-benchmarks, and end-to-end benchmarks at high representativeness."}
-
-```{.tikz}
-\begin{tikzpicture}[font=\sffamily\small,x=8mm,y=8mm]
-\tikzset{%
-  axis/.style={-latex,thick,black},
-  grid/.style={very thin,gray!40},
-  point/.style={circle,fill,inner sep=1.75pt}
-}
-% Draw axes
-\draw[axis] (0,0) -- node[pos=.5, sloped, above=17pt]{\footnotesize Isolation/Diagnostic Power} (0,5.6);
-\draw[axis] (0,0) --node[below=10pt] {\footnotesize Real-World Representativeness} (8,0) ;
-% Draw grid lines
-\foreach \x in {1,2,3,4,5,6,7}
-  \draw[grid] (\x,0) -- (\x,4.75);
-\foreach \y in {1,2,3,4}
-  \draw[grid] (0,\y) -- (7.25,\y);
-% Add trend line (passes through all three points)
-\draw[dashed,thick,gray!60] (1.5,4) -- (7,0.7);
-% Draw benchmark points
-\node[point,color=RedLine] (micro) at (1.5,4) {};
-\node[point,color=BlueLine] (macro) at (4,2.5) {};
-\node[point,color=GreenD] (endtoend) at (7,0.7) {};
-% Add labels
-\node[right=6pt,inner sep=1pt,fill=white,text=RedLine] at (micro) {\footnotesize \textbf{Micro-benchmarks}};
-\node[right=6pt,inner sep=1pt,fill=white,text=BlueLine] at (macro) {\footnotesize \textbf{Macro-benchmarks}};
-\node[left=6pt,inner sep=1pt,fill=white,text=GreenD] at (endtoend) {\footnotesize \textbf{End-to-End benchmarks}};
-% Add axis labels
-\node[rotate=90] at (-0.3,4.5) {\footnotesize High};
-\node[rotate=90] at (-0.3,0.45) {\footnotesize Low};
-\node[below] at (0.5,-0.0) {\footnotesize Low};
-\node[below] at (7.5,-0.0) {\footnotesize High};
-\end{tikzpicture}
-```
-
-:::
+A convolution can run quickly in isolation and still leave users waiting for an answer. An engineer can measure the convolution's bandwidth use in isolation, then time the model to see how much of the gain survives across layers. The full request includes queueing and host work, but its total time alone cannot identify the stage that caused a delay.
 
 This trade-off maps directly onto the D·A·M taxonomy. Micro-benchmarks assess the physical capability of the Machine ($\text{M}$) executing a primitive Algorithm ($\text{A}$). Macro-benchmarks evaluate how the Algorithm ($\text{A}$) orchestrates tensor data flow across composed layers on the Machine ($\text{M}$). End-to-end benchmarks evaluate how raw Data ($\text{D}$) ingestion from external storage and network infrastructure interacts with both Algorithm and Machine under production load.
 
@@ -3692,13 +3655,15 @@ The service objective specifies which arrivals are eligible. For the camera, eve
 # │ CAMERA-TRAP SERVING REPORT
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: @sec-benchmarking-inference-performance-evaluation-6793.
+# │          @fig-benchmarking-camera-burst uses the highest offered load.
 # │ Goal:    Find the highest tested load that meets the frame deadline.
 # │ Show:    Offered load, mean and p99 latency, and peak memory at each load.
-# │ How:     Time a repeating burst on the serial accelerator path and count
-# │          the most frame buffers in use at once.
+# │ How:     Time each frame on the serial accelerator path and count the
+# │          buffers still in use immediately after each arrival.
 # └─────────────────────────────────────────────────────────────────────────────
+import numpy as np
 from mlsysim.core.units import MB, ms, second
-from mlsysim.fmt import check, fmt_count, fmt_fps, fmt_memory, fmt_multiple, fmt_time
+from mlsysim.fmt import check, fmt_count, fmt_fps, fmt_memory, fmt_multiple, fmt_percent, fmt_time
 
 class CameraTrapServingReport:
     """Model a repeating burst of frames on the camera trap's accelerator path."""
@@ -3717,16 +3682,27 @@ class CameraTrapServingReport:
     limit = 64 * MB  # scenario assumption: process memory budget
 
     # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    # Each frame arrives before its predecessor finishes, so service is continuous.
+    frame_numbers = np.arange(1, frames + 1)
+    starts = (frame_numbers - 1) * service
+    completions = starts + service
     report = []
     for rate in (stream, middle, high):
         gap = (1 / (pace * rate)).to(ms)
+        arrivals = (frame_numbers - 1) * gap
+        latencies = completions - arrivals
         # The last frame is the slowest and accounts for more than one percent.
-        p99 = frames * service - (frames - 1) * gap
-        mean = (service + p99) / 2
-        completed = int(((frames - 1) * gap / service).to("").magnitude)
-        peak = weights + workspace + (frames - completed) * buffer
-        report.append((mean, p99, peak))
+        # A completion at the instant of an arrival releases its buffer first.
+        completed = np.searchsorted(completions.to(ms).magnitude, arrivals.to(ms).magnitude, side="right")
+        live = frame_numbers - completed
+        peak = weights + workspace + int(live.max()) * buffer
+        report.append((latencies.mean(), latencies[-1], peak))
+        if rate == high:
+            high_arrivals = arrivals
+            high_live = live
     (mean_1, p99_1, peak_1), (mean_2, p99_2, peak_2), (mean_3, p99_3, peak_3) = report
+    high_deadlines = high_arrivals + deadline
+    last_share = 1 / frames
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(1 / (pace * stream) < service < 1 / high, "Each burst must queue and drain before the next.")
@@ -3735,6 +3711,13 @@ class CameraTrapServingReport:
     check(mean_1 < mean_2 < mean_3 < deadline, "All three means must meet the deadline.")
     check(p99_1 < p99_2 < deadline < p99_3, "Only the first two loads must meet the p99 target.")
     check(peak_1 < peak_2 < peak_3 < limit, "All peak allocations must fit.")
+    check(last_share > 0.01, "The last frame must set p99.")
+    check(completions[0] <= high_arrivals[-1] < completions[1], "Only the first frame has finished at the last arrival.")
+    check(high_live[-1] == high_live.max(), "The last arrival must give the peak buffer count.")
+    check(
+        (completions[:-1] <= high_deadlines[:-1]).all() and completions[-1] > high_deadlines[-1],
+        "Only the last frame misses its deadline at the highest load.",
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     frame_count_str = fmt_count(frames, label="frame")
@@ -3746,6 +3729,14 @@ class CameraTrapServingReport:
     stream_per_s_str = fmt_fps(stream)
     middle_per_s_str = fmt_fps(middle)
     high_per_s_str = fmt_fps(high)
+    last_arrival_ms_str = fmt_time(high_arrivals[-1], unit=ms, precision=1)
+    last_start_ms_str = fmt_time(starts[-1], unit=ms, precision=0)
+    last_deadline_ms_str = fmt_time(high_deadlines[-1], unit=ms, precision=0)
+    last_completion_ms_str = fmt_time(completions[-1], unit=ms, precision=0)
+    buffer_counts_str = ", ".join(fmt_count(count) for count in high_live)
+    peak_buffers_str = fmt_count(high_live[-1], label="frame buffer")
+    peak_buffer_mb_str = fmt_memory(int(high_live[-1]) * buffer, unit=MB, precision=0)
+    last_share_pct_str = fmt_percent(last_share, precision=1, style="prose")
     mean_1_ms_str = fmt_time(mean_1, unit=ms, precision=1)
     mean_2_ms_str = fmt_time(mean_2, unit=ms, precision=2)
     mean_3_ms_str = fmt_time(mean_3, unit=ms, precision=1)
@@ -3757,11 +3748,99 @@ class CameraTrapServingReport:
     peak_3_mb_str = fmt_memory(peak_3, unit=MB, precision=1)
 ```
 
-In a modeled open-loop test of the accelerator path, the harness varies the arrival pattern and keeps the camera's original frame budget as the deadline for each frame. It sends bursts of `{python} CameraTrapServingReport.frame_count_str` at `{python} CameraTrapServingReport.pace_mult_str` the average offered rate. It pauses between bursts to maintain that average. The model admits every frame and the queue drains before the next burst. The board processes one frame at a time in `{python} EdgeAccelSpeedupCalc.accel_e2e_ms_str` and reserves `{python} CameraTrapServingReport.buffer_mb_str` per frame from arrival to completion, in addition to `{python} MobileNetLighthouseSetup.mobilenet_v2_int8_size_mb_str` of shared INT8 weights and `{python} CameraTrapServingReport.workspace_mb_str` of workspace. During a burst, the next frame arrives before the board finishes the first. The last frame waits longest. These last frames account for more than 1 percent of arrivals, so their latency sets p99 in this model.
+In a modeled open-loop test of the accelerator path, the harness varies the arrival pattern and keeps the camera's original frame budget as the deadline for each frame. It sends bursts of `{python} CameraTrapServingReport.frame_count_str` at `{python} CameraTrapServingReport.pace_mult_str` the average offered rate. It pauses between bursts to maintain that average. The model admits every frame and the queue drains before the next burst. The board processes one frame at a time in `{python} EdgeAccelSpeedupCalc.accel_e2e_ms_str` and reserves `{python} CameraTrapServingReport.buffer_mb_str` per frame from arrival to completion, in addition to `{python} MobileNetLighthouseSetup.mobilenet_v2_int8_size_mb_str` of shared INT8 weights and `{python} CameraTrapServingReport.workspace_mb_str` of workspace. At an average offered rate of `{python} CameraTrapServingReport.high_per_s_str`, the wait grows with each arrival in @fig-benchmarking-camera-burst, even when the first completion frees a buffer.
+
+::: {#fig-benchmarking-camera-burst fig-env="figure" fig-pos="htb" fig-cap="**Waiting and Buffer Use in a Camera-Trap Burst**: Each bar runs from the start of service to completion. The hatched part of the last bar extends past the deadline. The count beneath each arrival includes the newly arrived frame." fig-alt="The first frame starts at arrival. Dashed waits lengthen down the rows. The live buffer counts at successive arrivals are `{python} CameraTrapServingReport.buffer_counts_str`. The last frame starts service at `{python} CameraTrapServingReport.last_start_ms_str` and finishes at `{python} CameraTrapServingReport.last_completion_ms_str`, past its deadline at `{python} CameraTrapServingReport.last_deadline_ms_str`."}
+
+```{python}
+#| echo: false
+#| label: camera-trap-burst-timeline
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ CAMERA-TRAP BURST TIMELINE
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @fig-benchmarking-camera-burst.
+# │ Goal:    Relate the last frame's wait to peak buffer use.
+# │ Show:    Arrivals, service intervals, deadlines, and live buffer counts.
+# │ How:     Plot the highest-load schedule from CameraTrapServingReport on
+# │          one time axis, with a guide from each arrival to its count.
+# │ Provenance: CameraTrapServingReport uses the composite camera-trap board
+# │             and the chapter's burst assumptions. The schedule and buffer
+# │             counts are modeled for the highest offered load.
+# └─────────────────────────────────────────────────────────────────────────────
+# ┌── 1. CANVAS ────────────────────────────────────────────────────────────────
+from binder.tools.figures import style as book_style
+from mlsysim.core.units import ms
+from mlsysim.fmt import fmt_count
+
+fig, ax, COLORS, plt = book_style.setup_plot(figsize=(5.9, 3.2))
+
+# ┌── 2. ARRAYS ────────────────────────────────────────────────────────────────
+burst = CameraTrapServingReport
+rows = burst.frame_numbers
+arrivals = burst.high_arrivals.to(ms).magnitude
+starts = burst.starts.to(ms).magnitude
+ends = burst.completions.to(ms).magnitude
+deadlines = burst.high_deadlines.to(ms).magnitude
+buffer_row = rows[-1] + 1.2
+
+# ┌── 3. RENDER ────────────────────────────────────────────────────────────────
+ax.vlines(ends, 0.4, rows[-1] + 0.5, colors=COLORS['grid'], linestyles='dashed', linewidth=0.7, alpha=0.55, zorder=0)
+ax.vlines(arrivals, rows, buffer_row - 0.4, colors=COLORS['grid'], linewidth=0.8, zorder=1)
+waiting = ax.hlines(rows, arrivals, starts, colors=COLORS['secondary'], linestyles='dashed', linewidth=1.2, label='Waiting')
+service = ax.barh(
+    rows, ends - starts, left=starts, height=0.5, color=COLORS['OrangeL'], edgecolor=COLORS['OrangeLine'], linewidth=1.2, label='Service', zorder=2
+)
+ax.barh(
+    rows[-1],
+    ends[-1] - deadlines[-1],
+    left=deadlines[-1],
+    height=0.5,
+    color=COLORS['RedL'],
+    edgecolor=COLORS['RedLine'],
+    hatch='///',
+    linewidth=1.2,
+    zorder=3,
+)
+(arrival_marks,) = ax.plot(arrivals, rows, 'o', color=COLORS['GreenLine'], markersize=5, label='Arrival', zorder=4)
+(completion_marks,) = ax.plot(ends, rows, 's', color=COLORS['primary'], markersize=4, label='Completion', zorder=4)
+(deadline_marks,) = ax.plot(deadlines, rows, '|', color=COLORS['RedLine'], markersize=11, markeredgewidth=1.5, label='Deadline', zorder=4)
+for arrival, count in zip(arrivals, burst.high_live):
+    ax.text(arrival, buffer_row, fmt_count(count), ha='center', va='center', color=COLORS['BlueLine'], fontweight='bold')
+
+# ┌── 4. DECORATE ──────────────────────────────────────────────────────────────
+ax.set_yticks([*rows, buffer_row], [f'Frame {i}' for i in rows] + ['Live buffers'])
+ax.set_xticks([starts[0], *ends])
+ax.set_xlabel('Time (ms)', color=COLORS['primary'])
+ax.set_ylim(buffer_row + 0.6, 0.4)
+ax.set_xlim(-1, ends[-1] + 1)
+ax.tick_params(colors=COLORS['primary'])
+ax.tick_params(axis='y', length=0)
+ax.grid(False)
+ax.spines[['left', 'top', 'right']].set_visible(False)
+ax.spines['bottom'].set_color(COLORS['secondary'])
+ax.legend(
+    handles=[arrival_marks, waiting, service, completion_marks, deadline_marks],
+    loc='lower left',
+    bbox_to_anchor=(0, 1, 1, 0),
+    mode='expand',
+    ncol=5,
+    frameon=False,
+    handlelength=1.5,
+    handletextpad=0.4,
+    borderaxespad=0,
+)
+fig.tight_layout()
+plt.show()
+plt.close()
+```
+
+:::
+
+When the last frame arrives at `{python} CameraTrapServingReport.last_arrival_ms_str`, only the first has finished. The `{python} CameraTrapServingReport.peak_buffers_str` still in use occupy `{python} CameraTrapServingReport.peak_buffer_mb_str`. The last frame waits until `{python} CameraTrapServingReport.last_start_ms_str` for service and finishes at `{python} CameraTrapServingReport.last_completion_ms_str`, past its deadline at `{python} CameraTrapServingReport.last_deadline_ms_str`. Subtracting the arrival time from the completion time gives a latency of `{python} CameraTrapServingReport.p99_3_ms_str`. One frame per burst has this latency, which sets p99 because these frames account for `{python} CameraTrapServingReport.last_share_pct_str` of arrivals.
 
 At the camera's `{python} CameraTrapServingReport.stream_per_s_str` average rate, the modeled bursts yield a mean latency of `{python} CameraTrapServingReport.mean_1_ms_str`, a p99 latency of `{python} CameraTrapServingReport.p99_1_ms_str`, and a peak allocation of `{python} CameraTrapServingReport.peak_1_mb_str`. At `{python} CameraTrapServingReport.middle_per_s_str`, these rise to `{python} CameraTrapServingReport.mean_2_ms_str`, `{python} CameraTrapServingReport.p99_2_ms_str`, and `{python} CameraTrapServingReport.peak_2_mb_str`, respectively.
 
-At `{python} CameraTrapServingReport.high_per_s_str`, the mean of `{python} CameraTrapServingReport.mean_3_ms_str` still clears the `{python} CameraTrapServingReport.deadline_ms_str` deadline and peak memory of `{python} CameraTrapServingReport.peak_3_mb_str` fits within `{python} CameraTrapServingReport.limit_mb_str`, but p99 rises past the deadline to `{python} CameraTrapServingReport.p99_3_ms_str`. Since every frame receives a classification, p99 can test the on-time share here. The highest tested rate that meets both the timing and memory limits for this burst pattern is `{python} CameraTrapServingReport.middle_per_s_str`.
+At `{python} CameraTrapServingReport.high_per_s_str`, the mean of `{python} CameraTrapServingReport.mean_3_ms_str` still clears the `{python} CameraTrapServingReport.deadline_ms_str` deadline and peak memory of `{python} CameraTrapServingReport.peak_3_mb_str` fits within `{python} CameraTrapServingReport.limit_mb_str`, but p99 exceeds the deadline. Since every frame receives a classification, p99 can test the on-time share here. The highest tested rate that meets both the timing and memory limits for this burst pattern is `{python} CameraTrapServingReport.middle_per_s_str`.
 
 The modeled supported load applies to this burst pattern. A deployment test must reproduce the camera's actual arrivals and count any rejected frames. The energy comparison covers only active model execution on each component. To estimate battery life, the team must measure the energy the board uses over its whole operating cycle, including idle time.
 

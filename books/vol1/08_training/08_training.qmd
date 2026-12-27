@@ -413,16 +413,16 @@ The book uses recurring workloads called lighthouse models to show how these lim
 
 ResNet-50\index{ResNet-50!input-pipeline case}, the book's compute-bound lighthouse, can spend training time waiting for images, because the host must read, decode, and augment each image before the accelerator sees it. Both cases use the same reference accelerator, an NVIDIA H100, so their results can be compared. This chapter covers training on one machine with one to eight accelerators. Training across networked machines adds the communication and fault-tolerance costs outlined in @sec-model-training-scaling-beyond-single-node-a671.
 
-The training-time law gives the duration of a run by dividing its useful work $\Operations$ by the rate the machine sustains. That rate is the peak rate $\PeakRate$ times $\EfficiencyHw$, the average fraction of peak used for model arithmetic over the whole run, including waits. The chapter map (@tbl-training-chapter-spine) follows GPT-2 XL from the cost of a planned run to the choice of how many accelerators to use.
+The training-time law gives the duration of a run by dividing its useful work $\Operations$ by the rate the machine sustains. Model FLOPs utilization (MFU) measures the share of peak throughput that goes to useful model arithmetic over the whole run, including waits. Multiplying the peak rate $\PeakRate$ by this fraction gives the sustained rate. For several accelerators, $\PeakRate$ is their combined peak rate. The chapter map (@tbl-training-chapter-spine) follows GPT-2 XL from the cost of a planned run to the choice of how many accelerators to use.
 
-| **Section**                                                                                      | **Question it answers**                                         | **Law term or constraint it moves**                                                                               | **Running case**                                                   |
-|:-------------------------------------------------------------------------------------------------|:----------------------------------------------------------------|:------------------------------------------------------------------------------------------------------------------|:-------------------------------------------------------------------|
-| **The Training-Time Law** (@sec-model-training-iron-law-training-performance-a53f)               | How long, and how much energy, a run takes                      | All terms of $\TrainingTime = \Operations/(\PeakRate \times \EfficiencyHw)$                                       | GPT-2 XL run on one H100                                           |
-| **Computation and Memory Costs of Training** (@sec-model-training-mathematical-foundations-d894) | What one step costs in FLOPs and in bytes                       | $\Operations$ per step; the memory constraint                                                                     | GPT-2 XL step; Llama 3 8B fine-tuning                              |
-| **The Training Pipeline** (@sec-model-training-pipeline-architecture-81c9)                       | How data, compute, updates, and saved state flow through a step | $\EfficiencyHw$ lost between stages                                                                               | ResNet-50 input feed; GPT-2 XL step                                |
-| **Identifying Bottlenecks** (@sec-model-training-identifying-bottlenecks-f57f)                   | Which stage limits a modeled step                               | $\EfficiencyHw$, diagnosed                                                                                        | GPT-2 XL profile                                                   |
-| **Optimizing a Training Step** (@sec-model-training-pipeline-optimizations-cd9d)                 | Which technique removes the limiting term                       | $\PeakRate$ (precision), $\EfficiencyHw$ (overlap, I/O), memory (gradient accumulation, activation checkpointing) | GPT-2 XL on one H100                                               |
-| **Scaling Training Systems** (@sec-model-training-scaling-training-systems-adfd)                 | When to add accelerators, and what synchronization costs        | $\PeakRate \times \EfficiencyHw$ across devices, with communication losses included in utilization.               | GPT-2 XL on an `{python} ReferenceMachine.node_word_str`-H100 node |
+| **Section**                                                                                      | **Question it answers**                                         | **Law term or constraint it moves**                                                                                        | **Running case**                                                   |
+|:-------------------------------------------------------------------------------------------------|:----------------------------------------------------------------|:---------------------------------------------------------------------------------------------------------------------------|:-------------------------------------------------------------------|
+| **The Training-Time Law** (@sec-model-training-iron-law-training-performance-a53f)               | How long, and how much energy, a run takes                      | All terms of $\TrainingTime = \Operations/(\PeakRate \times \ModelFlopsUtilization)$                                       | GPT-2 XL run on one H100                                           |
+| **Computation and Memory Costs of Training** (@sec-model-training-mathematical-foundations-d894) | What one step costs in FLOPs and in bytes                       | $\Operations$ per step; the memory constraint                                                                              | GPT-2 XL step; Llama 3 8B fine-tuning                              |
+| **The Training Pipeline** (@sec-model-training-pipeline-architecture-81c9)                       | How data, compute, updates, and saved state flow through a step | $\ModelFlopsUtilization$ falls when a stage waits                                                                          | ResNet-50 input feed; GPT-2 XL step                                |
+| **Identifying Bottlenecks** (@sec-model-training-identifying-bottlenecks-f57f)                   | Which stage limits a modeled step                               | Causes of low $\ModelFlopsUtilization$                                                                                     | GPT-2 XL profile                                                   |
+| **Optimizing a Training Step** (@sec-model-training-pipeline-optimizations-cd9d)                 | Which technique removes the limiting term                       | $\PeakRate$ (precision), $\ModelFlopsUtilization$ (overlap, I/O), memory (gradient accumulation, activation checkpointing) | GPT-2 XL on one H100                                               |
+| **Scaling Training Systems** (@sec-model-training-scaling-training-systems-adfd)                 | When to add accelerators, and what synchronization costs        | $\PeakRate \times \ModelFlopsUtilization$ across devices, including communication delays                                   | GPT-2 XL on an `{python} ReferenceMachine.node_word_str`-H100 node |
 
 : **Chapter Map**: Each section answers one question about the training run and names the term of the training-time law, or the memory constraint, that its techniques move. Memory does not appear in the law; it decides whether a configuration runs at all. {#tbl-training-chapter-spine tbl-colwidths="[24,28,30,18]"}
 
@@ -475,7 +475,7 @@ Reader can: >-
 
 The planned GPT-2 XL training run requires an estimated `{python} GPT2LighthouseSpecs.gpt2_total_flops_str`. To find out how many days it will take on one accelerator, we divide that count by the rate of useful model arithmetic in FLOP/s and convert the seconds to days. The clock keeps running when the accelerator waits for a batch, so that wait lowers the rate the machine sustains over the run.
 
-The iron law of ML systems (principle \ref{pri-iron-law}) gives the duration of a run as a product of three factors.\index{Training!training-time law}\index{Training-time law!utilization gap} The run processes $\DatasetSize$ tokens (Data), counting a token each time the model sees it. For a dense transformer with $\Parameters$ parameters, each token costs roughly `{python} StepToRunScale.train_token_math` forward-and-backward FLOPs (Algorithm), for approximately `{python} StepToRunScale.run_work_math` total operations [@kaplan2020scaling]. The machine sustains a fraction $\EfficiencyHw$ of its peak rate $\PeakRate$ at the chosen precision. Each useful operation therefore takes $1/(\PeakRate \times \EfficiencyHw)$ seconds on average (Machine). This D·A·M product is the training-time law.
+The iron law of ML systems (principle \ref{pri-iron-law}) gives the duration of a run as a product of three factors.\index{Training!training-time law}\index{Training-time law!utilization gap} The run processes $\DatasetSize$ tokens (Data), counting a token each time the model sees it. For a dense transformer with $\Parameters$ parameters, each token costs roughly `{python} StepToRunScale.train_token_math` forward-and-backward FLOPs (Algorithm), for approximately `{python} StepToRunScale.run_work_math` total operations [@kaplan2020scaling]. At the chosen precision, the machine sustains a fraction $\ModelFlopsUtilization$ of its peak rate $\PeakRate$ over the run. Each useful operation therefore takes $1/(\PeakRate \times \ModelFlopsUtilization)$ seconds on average (Machine). This D·A·M product is the training-time law.
 
 ```{python}
 #| echo: false
@@ -516,14 +516,14 @@ class MeasuredUtilizationAnchors:
 
 ::: {#dfn-training-iron-law-training-performance .callout-definition title="The training-time law"}
 
-***The training-time law***\index{Training-time law!definition} expresses training time through the workload's operation count and its effective achieved throughput:
-$$\TrainingTime= \frac{\Operations}{\PeakRate \times \EfficiencyHw}$$ {#eq-training-iron-law}
+***The training-time law***\index{Training-time law!definition} gives the duration $\TrainingTime$ of a run by dividing its useful model FLOPs $\Operations$ by the sustained rate $\PeakRate \times \ModelFlopsUtilization$.
+$$\TrainingTime = \frac{\Operations}{\PeakRate \times \ModelFlopsUtilization}$$ {#eq-training-iron-law}
 
-Here $\Operations$ counts useful model forward-and-backward FLOPs, excluding rematerialization (recomputing activations). The end-to-end utilization $\EfficiencyHw$ is the achieved rate of useful model arithmetic divided by the relevant hardware peak. Time spent on optimizer updates, recomputation, data stalls, communication, synchronization, and kernel launches lowers this fraction, as do inefficient kernels. Prefetching and overlap can hide part of those costs.
+Here $\Operations$ counts the FLOPs of the forward and backward passes. Recomputing an activation (rematerialization) takes time but adds nothing to this count. Optimizer updates, kernel launches, and synchronization also take time, so they lower $\ModelFlopsUtilization$ when they delay the next step.
 
-1.  **Significance**: The numerator $\Operations = (\text{Samples/Task}) \times (\text{FLOPs/Sample})$ counts the work of the whole run. Data sets the number of samples processed, here the training token count $\DatasetSize$. The algorithm sets the work per sample through the model architecture and methods such as pruning and distillation, which @sec-model-compression defines. The Machine factor $\text{Seconds/FLOP} = 1/(\PeakRate \times \EfficiencyHw)$ combines the peak rate at the chosen precision ($\PeakRate$) with the fraction the system sustains ($\EfficiencyHw$).
-2.  **Distinction**: The training-time law (@eq-training-iron-law) uses the rate sustained over the whole run. If that rate includes a wait for data, adding the wait to the estimated time would count it twice. The three-term form of the iron law helps explain a low training rate by separating the time to move data ($\DataVolume/\Bandwidth$), the time to compute, and the fixed latency ($\Latency$). In its compute term, $\EfficiencyHw$ measures the fraction of peak achieved while arithmetic runs. The three times add when the work runs in sequence.
-3.  **Common pitfall**: The peak rate alone cannot tell an engineer what limits $\EfficiencyHw$ in the training-time law. A profile of the whole pipeline can reveal a wait for the next batch.
+1.  **Significance**: The numerator $\Operations = (\text{Samples/Task}) \times (\text{FLOPs/Sample})$ counts the work of the whole run. Data sets the number of samples processed, here the training token count $\DatasetSize$. The algorithm sets the work per sample through the model architecture and methods such as pruning and distillation, which @sec-model-compression defines. The Machine factor $\text{Seconds/FLOP} = 1/(\PeakRate \times \ModelFlopsUtilization)$ gives the average time per useful FLOP at the chosen precision.
+2.  **Distinction**: In the iron law, hardware efficiency $\EfficiencyHw$ measures the fraction of peak achieved while arithmetic runs. Suppose the accelerator waits for the next batch and then computes at the same rate as before. The longer run has the same $\EfficiencyHw$ and a lower $\ModelFlopsUtilization$ because it takes more time to do the same work. Adding the wait to the time from @eq-training-iron-law would count it twice. For stages that run in sequence, the additive iron law accounts separately for data movement ($\DataVolume/\Bandwidth$), arithmetic, and fixed latency ($\Latency$).
+3.  **Common pitfall**: A low $\ModelFlopsUtilization$ alone cannot tell an engineer where the time went. A profile of the whole pipeline can distinguish a wait for the next batch from a slow kernel.
 
 :::
 
@@ -565,7 +565,7 @@ GPT-2 (`{python} GPT2LighthouseSpecs.params_billion_str` billion parameters) is 
 **Mechanism**:
 In dense transformer models, the arithmetic work per token in the learned matrix products is proportional to parameter count $\Parameters$. In the forward pass, each weight in those products participates in one multiply-accumulate operation ($1\text{ MAC} = 2\text{ FLOPs}$), consuming about `{python} StepToRunScale.forward_work_math`. Backpropagation adds two matrix products for each of those layers, one to propagate gradients backward with respect to activations ($2\Parameters\text{ FLOPs}$ in total) and another to calculate weight gradients for the optimizer ($2\Parameters\text{ FLOPs}$). The backward pass therefore requires twice the compute of the forward pass ($4\Parameters\text{ FLOPs/token}$), yielding a total work factor of `{python} StepToRunScale.step_work_math`. The estimate leaves out the attention products, which involve no learned weights. Across $\DatasetSize$ token presentations, counting every pass through the data, total training work is `{python} StepToRunScale.run_estimate_math`, or `{python} GPT2LighthouseSpecs.gpt2_total_flops_str`.
 
-The run must also fit the four-term training-memory budget of @eq-training-memory, $\TotalMemoryFootprint =\WeightMemory + \GradientMemory + \OptimizerStateMemory + \ActivationMemory$, and its execution time follows @eq-training-iron-law, $\TrainingTime= \frac{\Operations}{\PeakRate \times \EfficiencyHw}$. A fast run therefore keeps the accelerator supplied with data and busy with arithmetic while weights, gradients, optimizer state, and activations all fit in HBM.
+The run must also fit the four-term training-memory budget of @eq-training-memory, $\TotalMemoryFootprint =\WeightMemory + \GradientMemory + \OptimizerStateMemory + \ActivationMemory$, and its execution time follows @eq-training-iron-law, $\TrainingTime = \frac{\Operations}{\PeakRate \times \ModelFlopsUtilization}$. A fast run therefore keeps the accelerator supplied with data and busy with arithmetic while weights, gradients, optimizer state, and activations all fit in HBM.
 
 :::
 
@@ -594,7 +594,7 @@ The chapter uses one reference machine, an NVIDIA H100 labeled `{python} Referen
 # │ Goal:    Turn the lighthouse's registry training FLOPs into wall-clock time,
 # │          step time, and accelerator energy on the reference machine.
 # │ Show:    Run time in days, step time, steps, run energy, energy per step.
-# │ How:     T = O / (R_peak x eta); E = P_device x T at the H100's TDP.
+# │ How:     T = O / (R_peak x MFU); E = P_device x T at the H100's TDP.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Hardware, Models, Literature, Scenarios
 from mlsysim.core.units import flop, param, second, day, kWh, joule
@@ -606,7 +606,7 @@ class GPT2RunTimeEnergy:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     run = Scenarios.Gpt2XlRunOnOneH100
     h100 = run.hardware
-    eta = run.efficiency  # high end of measured large-model utilization
+    mfu = run.efficiency  # high end of reported large-model MFU
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     run_flops = run.workload.training_ops
@@ -621,10 +621,10 @@ class GPT2RunTimeEnergy:
     check(34 < run_time.to(day).magnitude < 36, f"Prose says about 35 days on one H100, got {run_time.to(day):.1f}.")
     check(0.55 < step_time.to(second).magnitude < 0.65, f"Prose says about 0.6 s per step, got {step_time:.3f}.")
     check(550 < run_energy.to(kWh).magnitude < 620, f"Prose says about 590 kWh, got {run_energy:.0f}.")
-    check(eta == Literature.Training.MfuHigh, "Prose: GPT-2 uses the high MFU assumed for Llama")
+    check(mfu == Literature.Training.MfuHigh, "Prose: GPT-2 uses the high MFU assumed for Llama")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    eta_pct_str = fmt_percent(eta, precision=0, commas=False, style="prose")
+    mfu_pct_str = fmt_percent(mfu, precision=0, commas=False, style="prose")
     run_days_str = fmt_time(round(run_time.to(day).magnitude), "day", precision=0, commas=False, style="word")
     step_time_s_str = fmt_time(step_time, second, precision=2, commas=False)
     steps_m_str = fmt_count(steps, scale="million", precision=1, commas=False)
@@ -633,7 +633,7 @@ class GPT2RunTimeEnergy:
     step_energy_j_str = fmt_energy(round(step_energy.to(joule).magnitude) * joule, unit=joule, precision=0, commas=False)
 ```
 
-Suppose the GPT-2 XL step fits on one H100 and the run sustains `{python} GPT2RunTimeEnergy.eta_pct_str` of the accelerator's `{python} ReferenceMachine.h100_peak_str` dense 16-bit peak. This assumption for $\EfficiencyHw$ covers the entire run, including time spent waiting for batches and updating weights. It is near the high end of the utilization reported for large training runs [@chowdhery2022palm]. Dividing the estimated work by that sustained rate gives about `{python} GPT2RunTimeEnergy.run_days_str` on one accelerator. At `{python} StepToRunScale.gpt2_batch_str` sequences of `{python} StepToRunScale.gpt2_seq_len_str` tokens per step, the same estimate gives about `{python} GPT2RunTimeEnergy.steps_m_str` steps of `{python} GPT2RunTimeEnergy.step_time_s_str` each. An engineer can test the assumed rate by dividing the useful model FLOPs of consecutive steps by their full elapsed time.
+Suppose the GPT-2 XL step fits on one H100 and the run sustains `{python} GPT2RunTimeEnergy.mfu_pct_str` of the accelerator's `{python} ReferenceMachine.h100_peak_str` dense 16-bit peak. This assumption for $\ModelFlopsUtilization$ covers the entire run, including time spent waiting for batches and updating weights. It is near the high end of the utilization reported for large training runs [@chowdhery2022palm]. Dividing the estimated work by that sustained rate gives about `{python} GPT2RunTimeEnergy.run_days_str` on one accelerator. At `{python} StepToRunScale.gpt2_batch_str` sequences of `{python} StepToRunScale.gpt2_seq_len_str` tokens per step, the same estimate gives about `{python} GPT2RunTimeEnergy.steps_m_str` steps of `{python} GPT2RunTimeEnergy.step_time_s_str` each. An engineer can test the assumed rate by dividing the useful model FLOPs of consecutive steps by their full elapsed time.
 
 At constant power, the accelerator's energy use is $\TotalEnergy = \DevicePower \times \TrainingTime$. If the H100 draws its thermal design power of `{python} GPT2RunTimeEnergy.tdp_w_str` throughout the run, the accelerator alone uses about `{python} GPT2RunTimeEnergy.run_energy_kwh_str`, or about `{python} GPT2RunTimeEnergy.step_energy_j_str` per step. A rental bill follows the same calculation with the hourly price in place of power and the duration in hours. At constant power and price, a shorter run saves energy and rental cost in the same proportion.
 
@@ -652,12 +652,12 @@ At constant power, the accelerator's energy use is $\TotalEnergy = \DevicePower 
 # │
 # │ Goal:    Apply the training-time law to a frontier-scale run on a cluster.
 # │ Show:    Cluster days, rental cost, and the purchase-to-rental breakeven.
-# │ How:     6PD FLOPs over (H100 peak x utilization x accelerator count);
+# │ How:     6PD FLOPs over (H100 peak x MFU x accelerator count);
 # │          rental and purchase prices from the infrastructure registry.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Hardware, Models, Literature, Systems, Infrastructure
 from mlsysim.core.units import param, count, flop, second, hour, USD, SEC_PER_DAY, HOURS_PER_DAY
-from mlsysim.fmt import check, fmt, fmt_count, fmt_time, fmt_tokens, fmt_usd, fmt_int, fmt_math, fmt_word
+from mlsysim.fmt import check, fmt, fmt_count, fmt_time, fmt_tokens, fmt_usd, fmt_int, fmt_math, fmt_word, sci_latex
 
 class LlamaTraining:
     """Llama 2 70B training run on a 1,024-accelerator H100 cluster."""
@@ -714,13 +714,14 @@ class LlamaTraining:
     alex_gpus_str = fmt_word(runs.AlexNetGpus)
     alex_year_str = fmt(alex.release_year, precision=0, commas=False)
     gpt3_year_str = fmt(gpt3.release_year, precision=0, commas=False)
+    gpt3_work_math = fmt_math(sci_latex(gpt3.training_ops.to(flop), precision=2))
     sram_low_mb_str = fmt_int(sram.capacity_low.to("MB").magnitude)
     sram_high_mb_str = fmt_int(sram.capacity_high.to("MB").magnitude)
     sram_bw_math = fmt_math(rf"{fmt_int(bw_low)}\text{{--}}{fmt_int(bw_high)}\text{{ TB/s}}")
     large_params_b_str = fmt_int(model.parameters.to("Bparam").magnitude)
 ```
 
-For a larger run, the rental bill counts the hours of every accelerator. Suppose a `{python} LlamaTraining.ub_params_b_str`-parameter Llama 2 model trains on `{python} LlamaTraining.ub_tokens_t_str` tokens across a `{python} LlamaTraining.ub_num_gpus_str`-accelerator H100 cluster. If each accelerator sustains the same utilization as in the GPT-2 XL estimate, the run takes about `{python} LlamaTraining.ub_cluster_days_str`. Multiplying the duration in hours by the accelerator count and the price of `{python} LlamaTraining.ub_rental_rate_str` per accelerator-hour gives a rental bill of about `{python} LlamaTraining.ub_rental_usd_str`. Communication can lower the sustained rate as more accelerators share the work (@sec-model-training-scaling-training-systems-adfd).
+For a larger run, the rental bill counts the hours of every accelerator. Suppose a `{python} LlamaTraining.ub_params_b_str`-parameter Llama 2 model trains on `{python} LlamaTraining.ub_tokens_t_str` tokens across a `{python} LlamaTraining.ub_num_gpus_str`-accelerator H100 cluster. If the cluster sustains the same MFU as in the GPT-2 XL estimate, the run takes about `{python} LlamaTraining.ub_cluster_days_str`. Multiplying the duration in hours by the accelerator count and the price of `{python} LlamaTraining.ub_rental_rate_str` per accelerator-hour gives a rental bill of about `{python} LlamaTraining.ub_rental_usd_str`. Communication can lower the sustained rate as more accelerators share the work (@sec-model-training-scaling-training-systems-adfd).
 
 The purchase price of the GPUs alone (`{python} LlamaTraining.ub_purchase_price_str` per GPU) equals the rental charge for about `{python} LlamaTraining.ub_breakeven_str` such runs. Buying and operating a cluster also requires hosts, networking, facilities, power, and staff (@sec-responsible-engineering-total-cost-ownership-35c1 develops the full cost model).
 
@@ -728,19 +729,19 @@ Not every training workload is bound by arithmetic. DLRM\index{DLRM!embedding bo
 
 ::: {#chk-training-physics-training .callout-checkpoint title="The physics of training"}
 
-Training speed is governed by the utilization of hardware peaks.
+For a fixed amount of work, the duration of a run depends on the peak rate and the fraction of that rate the machine sustains.
 
 **Utilization gap**
 
-- [ ] **Peak vs. real**: why does sustained end-to-end utilization remain below the arithmetic peak?
-- [ ] **Utilization losses**: which sources of lost time does the definition of $\EfficiencyHw$ fold in, and which of them can overlap hide rather than remove?
-- [ ] **Order of magnitude**: a frontier run needs on the order of $10^{23}$ FLOPs at a utilization $\EfficiencyHw$ well below 1. Estimate which lever shortens wall-clock time more, doubling $\PeakRate$ or doubling $\EfficiencyHw$, and why, in practice, the two levers differ in cost and reachability even though the training-time law treats them symmetrically.
+- [ ] **Peak vs. real**: why can $\ModelFlopsUtilization$ fall even when hardware efficiency $\EfficiencyHw$ stays the same?
+- [ ] **Utilization losses**: which delays lower $\ModelFlopsUtilization$, and which can the system hide by overlapping them with arithmetic?
+- [ ] **Order of magnitude**: for a run of roughly `{python} LlamaTraining.gpt3_work_math` FLOPs, compare the time saved by doubling $\PeakRate$ with the time saved by doubling $\ModelFlopsUtilization$ at fixed work. What limits each gain in practice?
 
 :::
 
-The forward and backward products in GPT-2 XL illustrate how the cost of training has changed. Backpropagation, popularized for multilayer networks in 1986 [@rumelhart1986], made gradients computable at a small multiple of the forward cost. AlexNet's `{python} LlamaTraining.alex_low_str`-to-`{python} LlamaTraining.alex_high_str`-day ImageNet run on `{python} LlamaTraining.alex_gpus_str` GPUs in `{python} LlamaTraining.alex_year_str` [@krizhevsky2012imagenet] showed how to exploit the higher $\PeakRate$ of graphics hardware. Transformers\index{Transformer!training evolution} from 2017 onward [@vaswani2017] concentrated the work in large matrix products and left large activations to store. At the scale of GPT-3\index{GPT-3!training compute}, roughly $3.14 \times 10^{23}$ FLOPs in `{python} LlamaTraining.gpt3_year_str` [@brown2020language], the utilization $(\EfficiencyHw)$ a run sustains has a large effect on its cost. FlashAttention later raised $\EfficiencyHw$ by reducing the memory traffic of attention.
+The forward and backward products in GPT-2 XL illustrate how the cost of training has changed. Backpropagation, popularized for multilayer networks in 1986 [@rumelhart1986], made gradients computable at a small multiple of the forward cost. AlexNet's `{python} LlamaTraining.alex_low_str`-to-`{python} LlamaTraining.alex_high_str`-day ImageNet run on `{python} LlamaTraining.alex_gpus_str` GPUs in `{python} LlamaTraining.alex_year_str` [@krizhevsky2012imagenet] showed how to exploit the higher $\PeakRate$ of graphics hardware. Transformers\index{Transformer!training evolution} from 2017 onward [@vaswani2017] concentrated the work in large matrix products and left large activations to store. At the scale of GPT-3\index{GPT-3!training compute}, roughly `{python} LlamaTraining.gpt3_work_math` FLOPs in `{python} LlamaTraining.gpt3_year_str` [@brown2020language], a higher $\ModelFlopsUtilization$ saves accelerator hours for the same work. FlashAttention later raised $\ModelFlopsUtilization$ by reducing the memory traffic of attention.
 
-If capability tracks the computation a general method can absorb, as the bitter lesson holds, then every point of $\EfficiencyHw$ lost to stalls, and every gigabyte of memory that forces a smaller model or batch, is capability forgone at a fixed budget.
+If capability tracks the computation a general method can absorb, as the bitter lesson holds, then every point of $\ModelFlopsUtilization$ lost to stalls, and every gigabyte of memory that forces a smaller model or batch, is capability forgone at a fixed budget.
 
 ::: {.column-margin .margin-pointer}
 ↩ The bitter lesson, the historical advantage of search and learning methods that can use more computation, is established in @sec-introduction-bitter-lesson-79c7.
@@ -812,7 +813,7 @@ Each parameter does one multiply-accumulate forward, `{python} SelfCheckIronLawT
 :::
 
 ::: {.quiz type="fill"}
-GPT-2 XL's run takes about `{python} GPT2RunTimeEnergy.run_days_str` at `{python} GPT2RunTimeEnergy.eta_pct_str` utilization. At `{python} SelfCheckIronLawTraining.target_percent_str` percent utilization, with operations and peak unchanged, it takes about ____ days.
+GPT-2 XL's run takes about `{python} GPT2RunTimeEnergy.run_days_str` at `{python} GPT2RunTimeEnergy.mfu_pct_str` utilization. At `{python} SelfCheckIronLawTraining.target_percent_str` percent utilization, with operations and peak unchanged, it takes about ____ days.
 
 ::: {.answer}
 `{python} SelfCheckIronLawTraining.improved_days_str`\. Time scales inversely with utilization: `{python} SelfCheckIronLawTraining.improved_training_days_math` days. At constant power and hourly price, energy and rental cost fall in the same proportion.
@@ -2332,7 +2333,7 @@ Reader can: >-
 
 The accelerator finishes updating GPT-2 XL's weights, but the host is still turning text into tokens for the next batch. Until that batch arrives, the accelerator sits idle. A training pipeline\index{Training pipeline!architecture}\index{Training pipeline!data flow} can hide some of this wait by preparing one batch while the accelerator works on another.
 
-The host CPUs read records from storage and prepare a batch in host DRAM. The batch crosses the interconnect, typically PCIe, into the accelerator's HBM. If the host waits for each step to finish before it starts the next batch, preparation, transfer, and computation take place in sequence and their times add. If the stages instead overlap fully, the slowest one sets the interval between completed steps once the pipeline fills. A late transfer can still delay the next step even when the transfer itself takes less time than computation. If the copy starts during computation and finishes after the update, only the gap between the end of the update and the arrival of the batch adds to the step. That wait lowers the hardware utilization factor $\EfficiencyHw$ in the training-time law.
+The host CPUs read records from storage and prepare a batch in host DRAM. The batch crosses the interconnect, typically PCIe, into the accelerator's HBM. If the host waits for each step to finish before it starts the next batch, preparation, transfer, and computation take place in sequence and their times add. If the stages instead overlap fully, the slowest one sets the interval between completed steps once the pipeline fills. A late transfer can still delay the next step even when the transfer itself takes less time than computation. If the copy starts during computation and finishes after the update, only the gap between the end of the update and the arrival of the batch adds to the step. That wait lowers $\ModelFlopsUtilization$ in the training-time law.
 
 The data pipeline reads, transforms, and batches examples on the host\index{Data pipeline!ingestion and preprocessing}. The training loop uses each batch to update the weights. At intervals, the evaluation pipeline scores the current model on held-out data\index{Evaluation pipeline!validation metrics}. If evaluation uses the same accelerator, training may have to wait for it to finish (@fig-training-pipeline). In @eq-training-bottleneck the data pipeline supplies the rates for host preparation and transfer, and the training loop supplies the rate for computation.
 
@@ -2957,7 +2958,7 @@ class StorageBandwidthNvme:
 
 ::: {#exmp-training-gpt-2-language-model-data-pipeline .callout-example title="GPT-2 language model data pipeline"}
 
-**Scenario**: Quantifying storage access, CPU tokenization, and PCIe host-to-device transfers supplying one H100 training GPT-2 XL at batch `{python} GPT2DataPipeline.batch_size_str`. For a batch already in device memory, assume that the forward and backward passes sustain `{python} GPT2RunTimeEnergy.eta_pct_str` of peak. This uses the same fraction as the run estimate in @sec-model-training-iron-law-training-performance-a53f for a different interval. Here the FLOPs-per-parameter estimate gives about `{python} GPT2DataPipeline.accelerator_step_ms_str` per batch for those passes alone. The example sets aside the update, evaluation, and save times. It counts input waits separately, so a late batch lowers end-to-end utilization. Fitting that batch in memory requires the techniques of @sec-model-training-pipeline-optimizations-cd9d, but the input path does not depend on which ones are used.
+**Scenario**: Quantifying storage access, CPU tokenization, and PCIe host-to-device transfers supplying one H100 training GPT-2 XL at batch `{python} GPT2DataPipeline.batch_size_str`. For a batch already in device memory, assume that the forward and backward passes sustain `{python} GPT2RunTimeEnergy.mfu_pct_str` of peak. This uses the same fraction as the run estimate in @sec-model-training-iron-law-training-performance-a53f for a different interval. Here the FLOPs-per-parameter estimate gives about `{python} GPT2DataPipeline.accelerator_step_ms_str` per batch for those passes alone. The example sets aside the update, evaluation, and save times. It counts input waits separately, so a late batch lowers end-to-end utilization. Fitting that batch in memory requires the techniques of @sec-model-training-pipeline-optimizations-cd9d, but the input path does not depend on which ones are used.
 
 **Stage trace**:
 
@@ -2978,7 +2979,7 @@ The H100's peak rate of `{python} PipelineThroughputHardware.h100_fp16_tflop_per
 
 #### System implications {#sec-model-training-system-implications-2539}
 
-Comparing supply with demand requires both in the same unit. We group the two host-side terms of @eq-training-bottleneck into a single pipeline rate $\InputPipelineRate$, in batches per second. We write the accelerator's consumption rate as $\AcceleratorConsumptionRate= \SustainedComputeRate/\BatchOperations$, also in batches per second (where $\SustainedComputeRate$ stays in FLOP/s). The throughput of the coupled system is then $\min(\InputPipelineRate, \AcceleratorConsumptionRate)$. When $\InputPipelineRate< \AcceleratorConsumptionRate$, the accelerator sits idle waiting for data, and its busy-time fraction drops proportionally in this ideal supply model, as @eq-gpu-utilization shows. Busy time counts every moment the accelerator is executing, so it is an upper bound on, and distinct from, the model-FLOP utilization defined later in the chapter:
+Comparing supply with demand requires both in the same unit. We group the two host-side terms of @eq-training-bottleneck into a single pipeline rate $\InputPipelineRate$, in batches per second. We write the accelerator's consumption rate as $\AcceleratorConsumptionRate= \SustainedComputeRate/\BatchOperations$, also in batches per second (where $\SustainedComputeRate$ stays in FLOP/s). The throughput of the coupled system is then $\min(\InputPipelineRate, \AcceleratorConsumptionRate)$. When $\InputPipelineRate< \AcceleratorConsumptionRate$, the accelerator sits idle waiting for data, and its busy-time fraction drops proportionally in this ideal supply model, as @eq-gpu-utilization shows. The busy-time fraction gives an upper bound on MFU over the same interval because only an active accelerator can do useful arithmetic.
 $$\text{Accelerator Utilization} = \min\left(1, \frac{\InputPipelineRate}{\AcceleratorConsumptionRate}\right) \times 100\%$$ {#eq-gpu-utilization}
 
 ```{python}
@@ -3520,7 +3521,7 @@ class GPT2CheckpointPayload:
     export_bytes_str = fmt_int(export_bytes)
 ```
 
-At the end of an update, a checkpoint must pair the weights with the optimizer state from that same step. In the mixed-precision Adam recipe of @sec-model-training-optimization-algorithm-system-implications-f9f2, the checkpoint stores the FP32 master weights (`{python} OptimizerScenarios.fp32_bytes_str` bytes per parameter) and the two FP32 Adam moments (`{python} OptimizerScenarios.moment_bytes_str` bytes for the averages of gradients and squared gradients), totaling `{python} GPT2CheckpointPayload.checkpoint_bytes_str` bytes per parameter. It can omit the gradients because the next backward pass produces fresh ones. The FP16 working weights come from a deterministic cast of the master weights, so the run can rebuild them too. PyTorch `autocast` need not store them as separate persistent tensors (@sec-model-training-mixedprecision-hardware-support-d7c1). Frameworks that maintain an explicit FP16 parameter buffer sometimes also serialize those extra `{python} OptimizerScenarios.fp16_bytes_str` bytes per parameter (`{python} GPT2CheckpointPayload.export_bytes_str` bytes per parameter, or `{python} GPT2CheckpointPayload.export_total_gb_str` for GPT-2 XL) for direct inference convenience. Without the extra copy, GPT-2 XL's master weights and moments occupy about `{python} GPT2CheckpointPayload.total_gb_str` (`{python} GPT2CheckpointPayload.master_gb_str` + `{python} GPT2CheckpointPayload.adam_gb_str`), `{python} GPT2CheckpointPayload.ckpt_mult_str` the `{python} GPT2CheckpointPayload.fp16_gb_str` FP16 weights alone. Writing those tensors to a local NVMe drive takes about `{python} GPT2CheckpointPayload.write_time_sustained_s_str` at the `{python} StorageBandwidthPractical.nvme_bw_sustained_gb_per_s_str` sustained rate assumed earlier (or `{python} GPT2CheckpointPayload.write_time_peak_s_str` as an optimistic lower bound at the `{python} GPT2CheckpointPayload.nvme_bw_str` rated peak). If training waits for the write, the pause lowers $\EfficiencyHw$.
+At the end of an update, a checkpoint must pair the weights with the optimizer state from that same step. In the mixed-precision Adam recipe of @sec-model-training-optimization-algorithm-system-implications-f9f2, the checkpoint stores the FP32 master weights (`{python} OptimizerScenarios.fp32_bytes_str` bytes per parameter) and the two FP32 Adam moments (`{python} OptimizerScenarios.moment_bytes_str` bytes for the averages of gradients and squared gradients), totaling `{python} GPT2CheckpointPayload.checkpoint_bytes_str` bytes per parameter. It can omit the gradients because the next backward pass produces fresh ones. The FP16 working weights come from a deterministic cast of the master weights, so the run can rebuild them too. PyTorch `autocast` need not store them as separate persistent tensors (@sec-model-training-mixedprecision-hardware-support-d7c1). Frameworks that maintain an explicit FP16 parameter buffer sometimes also serialize those extra `{python} OptimizerScenarios.fp16_bytes_str` bytes per parameter (`{python} GPT2CheckpointPayload.export_bytes_str` bytes per parameter, or `{python} GPT2CheckpointPayload.export_total_gb_str` for GPT-2 XL) for direct inference convenience. Without the extra copy, GPT-2 XL's master weights and moments occupy about `{python} GPT2CheckpointPayload.total_gb_str` (`{python} GPT2CheckpointPayload.master_gb_str` + `{python} GPT2CheckpointPayload.adam_gb_str`), `{python} GPT2CheckpointPayload.ckpt_mult_str` the `{python} GPT2CheckpointPayload.fp16_gb_str` FP16 weights alone. Writing those tensors to a local NVMe drive takes about `{python} GPT2CheckpointPayload.write_time_sustained_s_str` at the `{python} StorageBandwidthPractical.nvme_bw_sustained_gb_per_s_str` sustained rate assumed earlier (or `{python} GPT2CheckpointPayload.write_time_peak_s_str` as an optimistic lower bound at the `{python} GPT2CheckpointPayload.nvme_bw_str` rated peak). If training waits for the write, the pause lowers $\ModelFlopsUtilization$.
 
 At the framework level, optimizers expose internal state dictionaries via `state_dict()` for serialization (@lst-state-dict-interface).
 
@@ -3619,7 +3620,7 @@ class PalmTrainingRun:
 
 :::
 
-PaLM's recoveries kept `{python} PalmTrainingRun.chips_str` chips busy on steps that the team later discarded. When we count only the work that advanced the run, this lost time lowers $\EfficiencyHw$ in the training-time law. More frequent saves shorten the replay after a failure but take more time to write.
+PaLM's recoveries kept `{python} PalmTrainingRun.chips_str` chips busy on steps that the team later discarded. When we count only the work that advanced the run, this lost time lowers $\ModelFlopsUtilization$ in the training-time law. More frequent saves shorten the replay after a failure but take more time to write.
 
 Suppose a failure is equally likely at any point between saves. Just after a save, the run loses almost no work. Just before the next save, it loses nearly a whole interval. On average it must repeat half an interval. Doubling the interval therefore halves the time spent writing per hour of training and doubles the expected time spent repeating work. A fixed restart delay adds time at each failure, whichever interval we choose.
 
@@ -3690,7 +3691,7 @@ The first half of the chapter costed one training step and assembled the pipelin
 
 **Cost of a step**
 
-- [ ] **Run time and energy**: Using the training-time law, estimate how many days one accelerator needs for a run of $10^{21}$ FLOPs at a given peak rate and utilization, and how much energy it draws at a given device power.
+- [ ] **Run time and energy**: Given a run of `{python} GPT2LighthouseSpecs.gpt2_total_flops_str`, a peak rate, and an MFU, how many days does one accelerator need? How much energy does it use at a given constant power?
 - [ ] **Static state**: Explain why the common mixed-precision Adam recipe holds `{python} OptimizerScenarios.state_bytes_str` bytes per parameter, and why switching to 16-bit arithmetic does not shrink that number.
 - [ ] **Memory estimate**: For GPT-2 XL in mixed precision at batch `{python} GPT2DataPipeline.batch_size_str` and sequence length `{python} StepToRunScale.gpt2_seq_len_str`, estimate weights, gradients, master weights, optimizer state, and activations, identify the largest term, and decide whether the total fits on an `{python} ResNetMemoryScaling.h100_capacity_str` accelerator.
 - [ ] **Fine-tuning scope**: Explain why full fine-tuning of a model with `{python} LlamaFinetuneMemory.params_b_str` parameters overflows one `{python} ResNetMemoryScaling.h100_capacity_str` accelerator while low-rank adapters fit, and which memory terms each choice populates.
@@ -3845,7 +3846,7 @@ Reader can: >-
   counters.
 -->
 
-A GPU can report near-100 percent activity in `nvidia-smi` while a running kernel spends much of its time waiting for data from HBM\index{Training bottleneck!profiling}. The same reading can accompany useful matrix products or work on padding. To find what limits a training step\index{Training bottleneck!compute-bound vs. memory-bound}, we therefore first need to know how much useful work the accelerator completed. Model FLOPs utilization (MFU)\index{Model FLOPs utilization!origin}[^fn-mfu-hardware-utilization] quantifies useful work by measuring achieved model arithmetic against the hardware's peak rate.
+A GPU can report near-100 percent activity in `nvidia-smi` while a running kernel spends much of its time waiting for data from HBM\index{Training bottleneck!profiling}. The same reading can accompany useful matrix products or work on padding. To find what limits a training step\index{Training bottleneck!compute-bound vs. memory-bound}, we therefore first need to know how much useful work the accelerator completed. MFU\index{Model FLOPs utilization!origin}[^fn-mfu-hardware-utilization] quantifies useful work by measuring achieved model arithmetic against the hardware's peak rate.
 
 ```{python}
 #| echo: false
@@ -3854,7 +3855,7 @@ A GPU can report near-100 percent activity in `nvidia-smi` while a running kerne
 # │ MFU WORKED EXAMPLE
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: MFU example in @sec-model-training-identifying-bottlenecks-f57f.
-# │ Goal:    Compute model FLOP utilization for GPT-2 XL processing 32 sequences
+# │ Goal:    Compute model FLOPs utilization for GPT-2 XL processing 32 sequences
 # │          of 1,024 tokens per step on an H100.
 # │ Show:    Parameter count, tokens per step, FLOPs per parameter-token, step
 # │          time, H100 peak, the MFU, and the lost fraction.
@@ -3872,7 +3873,7 @@ class MFUExampleCalc:
     params = model.parameters.to(param).magnitude
     flops_per_param_token = Literature.Chinchilla.ComputeConstant
     tokens_per_step = 32 * 1024  # 32 sequences of 1,024 tokens
-    step_time = GPT2DataPipeline.effective_step_time  # the step the training-time law gives at the chapter's utilization
+    step_time = GPT2DataPipeline.effective_step_time  # modeled forward and backward passes with the batch ready
     h100_flops = Hardware.Cloud.H100.compute.peak_flops
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
@@ -3900,7 +3901,7 @@ class MFUExampleCalc:
 
 ***Model FLOPs utilization (MFU)***\index{Model FLOPs utilization!definition} is the efficiency metric $\ModelFlopsUtilization = \ModelStepOperations/ (\PeakRate \cdot \TrainingStepTime)$, where $\ModelStepOperations$ is the useful per-step model FLOP count (forward plus backward, excluding rematerialization) and $\TrainingStepTime$ is the measured wall-clock time per training step. It expresses what fraction of peak hardware throughput is doing useful model computation.
 
-1.  **Significance**: Over the whole run, MFU gives the utilization $\EfficiencyHw$ in the training-time law (@eq-training-iron-law). For GPT-2 XL (`{python} MFUExampleCalc.params_b_str` parameters) processing `{python} MFUExampleCalc.tokens_per_step_str` per step on an H100 (`{python} MFUExampleCalc.h100_tflop_per_s_str` dense FP16/BF16 Tensor Core peak), the modeled step time of `{python} MFUExampleCalc.step_time_s_str` gives an MFU of approximately `{python} MFUExampleCalc.mfu_str` (`{python} MFUExampleCalc.mfu_pct_str`). This recovers the assumed utilization. Measuring MFU requires timing the whole step, including any wait for input. The remaining `{python} MFUExampleCalc.lost_pct_str` of peak capacity can go to memory traffic, communication, other operations, or idle time. A profile can distinguish these causes.
+1.  **Significance**: For the whole run, we divide the total useful model FLOPs by the peak rate times the full elapsed time. The resulting $\ModelFlopsUtilization$ is the fraction in @eq-training-iron-law. For GPT-2 XL (`{python} MFUExampleCalc.params_b_str` parameters) processing `{python} MFUExampleCalc.tokens_per_step_str` per step on an H100 (`{python} MFUExampleCalc.h100_tflop_per_s_str` dense FP16/BF16 Tensor Core peak), the forward and backward passes take an estimated `{python} MFUExampleCalc.step_time_s_str` with the batch ready. This gives an MFU of approximately `{python} MFUExampleCalc.mfu_str` (`{python} MFUExampleCalc.mfu_pct_str`). The estimate recovers the assumed fraction of peak. To measure MFU for a complete step, the engineer must also time the update and any wait for input. The remaining `{python} MFUExampleCalc.lost_pct_str` of peak capacity can go to memory traffic, communication, other operations, or idle time. A profile can distinguish these causes.
 2.  **Distinction**: Hardware utilization reports whether device engines are active, whereas MFU credits the analytical model-FLOP estimate used in its numerator. It can therefore exclude recomputation and padding even when those operations keep the device busy. Comparisons across accelerators remain sensitive to the selected peak-throughput specification and FLOP-counting convention.
 3.  **Common pitfall**: A frequent misconception is that 100 percent MFU is a realistic sustained target. Memory traffic, communication, and non-matrix work keep end-to-end runs below peak. Reported values depend on the model, precision, batch shape, hardware, and MFU definition, and can improve with FlashAttention and careful tuning.
 
@@ -4089,16 +4090,16 @@ The memory budget and the step profile guide the choice of technique\index{Train
 \renewcommand{\arraystretch}{1.3}
 ```
 
-| **Bottleneck the profile shows**             | **Technique**                    | **Law term moved**                             | **Memory effect**                                       | **Developed in**                                                        |
-|:---------------------------------------------|:---------------------------------|:-----------------------------------------------|:--------------------------------------------------------|:------------------------------------------------------------------------|
-| **Accelerator idle while input is prepared** | Prefetching and overlap          | $\EfficiencyHw$ ↑                              | Prefetch buffers ↑ in host or device memory             | @sec-model-training-data-prefetching-pipeline-overlapping-e984          |
-| **FP32 scalar arithmetic**                   | Mixed precision (FP16/BF16)      | $\PeakRate$ ↑; bytes moved ↓                   | Converted activations ↓; static state unchanged         | @sec-model-training-mixedprecision-training-9218                        |
-| **Attention's quadratic HBM traffic**        | FlashAttention (IO-aware tiling) | $\EfficiencyHw$ ↑; same model FLOPs            | Stored attention activations ↓ from quadratic to linear | @sec-model-training-flash-attention-ioaware-attention-optimization-3da0 |
-| **Batch too large for memory**               | Gradient accumulation            | $\EfficiencyHw$ may ↓ at smaller micro-batches | Activations ↓ to one micro-batch                        | @sec-model-training-gradient-accumulation-308f                          |
-| **Activations exceed memory**                | Activation checkpointing         | $\EfficiencyHw$ ↓ (recomputation adds work)    | Boundaries and one live segment                         | @sec-model-training-activation-checkpointing-2ee1                       |
-| **Kernel launches and intermediate traffic** | Kernel fusion                    | $\EfficiencyHw$ ↑                              | Intermediates ↓                                         | @sec-ml-frameworks-execution-strategy-matters-memory-wall-1ce8          |
+| **Bottleneck the profile shows**             | **Technique**                    | **Law term moved**                                      | **Memory effect**                                       | **Developed in**                                                        |
+|:---------------------------------------------|:---------------------------------|:--------------------------------------------------------|:--------------------------------------------------------|:------------------------------------------------------------------------|
+| **Accelerator idle while input is prepared** | Prefetching and overlap          | $\ModelFlopsUtilization$ ↑                              | Prefetch buffers ↑ in host or device memory             | @sec-model-training-data-prefetching-pipeline-overlapping-e984          |
+| **FP32 scalar arithmetic**                   | Mixed precision (FP16/BF16)      | $\PeakRate$ ↑; bytes moved ↓                            | Converted activations ↓; static state unchanged         | @sec-model-training-mixedprecision-training-9218                        |
+| **Attention's quadratic HBM traffic**        | FlashAttention (IO-aware tiling) | $\ModelFlopsUtilization$ ↑; same model FLOPs            | Stored attention activations ↓ from quadratic to linear | @sec-model-training-flash-attention-ioaware-attention-optimization-3da0 |
+| **Batch too large for memory**               | Gradient accumulation            | $\ModelFlopsUtilization$ may ↓ at smaller micro-batches | Activations ↓ to one micro-batch                        | @sec-model-training-gradient-accumulation-308f                          |
+| **Activations exceed memory**                | Activation checkpointing         | $\ModelFlopsUtilization$ ↓ (recomputation adds work)    | Boundaries and one live segment                         | @sec-model-training-activation-checkpointing-2ee1                       |
+| **Kernel launches and intermediate traffic** | Kernel fusion                    | $\ModelFlopsUtilization$ ↑                              | Intermediates ↓                                         | @sec-ml-frameworks-execution-strategy-matters-memory-wall-1ce8          |
 
-: **Matching Optimizations to Bottlenecks**: The memory budget identifies a capacity limit. A profile of a complete step identifies the delays that remain. The third column shows how each technique affects the training-time law, @eq-training-iron-law, and the fourth shows how it changes the memory budget. Gradient accumulation and activation checkpointing relieve memory and can lower utilization as their cost. Kernel fusion is developed with the frameworks that apply it. {#tbl-optimization tbl-colwidths="[22,18,18,20,22]"}
+: **Matching Optimizations to Bottlenecks**: The memory budget identifies a capacity limit. A profile of a complete step identifies the delays that remain. The third column shows how each technique affects the training-time law, @eq-training-iron-law, and the fourth shows how it changes the memory budget. Gradient accumulation and activation checkpointing save memory but can lower MFU. Kernel fusion is developed with the frameworks that apply it. {#tbl-optimization tbl-colwidths="[22,18,18,20,22]"}
 
 ```{=latex}
 \endgroup
@@ -4210,7 +4211,7 @@ The memory check comes first in @fig-optimization-flowchart because the step mus
 
 :::
 
-Once a step fits, the rate of useful arithmetic can still fall well below the hardware peak. At a model FLOPs utilization of `{python} UtilizationGap.mfu_low_pct_str` to `{python} UtilizationGap.mfu_high_pct_str`, an H100 rated at `{python} UtilizationGap.gpu_advertised_tflop_per_s_str` delivers only `{python} UtilizationGap.gpu_real_min_tflop_per_s_str`--`{python} UtilizationGap.gpu_real_max_tflop_per_s_str` of useful model arithmetic. These derived scenario values reflect the gaps between peak and realized throughput reported across published large-model systems [@narayanan2021; @chowdhery2022palm].
+Once a step fits, the rate of useful arithmetic can still fall well below the hardware peak. At an MFU of `{python} UtilizationGap.mfu_low_pct_str` to `{python} UtilizationGap.mfu_high_pct_str`, an H100 rated at `{python} UtilizationGap.gpu_advertised_tflop_per_s_str` delivers only `{python} UtilizationGap.gpu_real_min_tflop_per_s_str`--`{python} UtilizationGap.gpu_real_max_tflop_per_s_str` of useful model arithmetic. These derived scenario values reflect the gaps between peak and realized throughput reported across published large-model systems [@narayanan2021; @chowdhery2022palm].
 
 Changing one part of the step can change the memory available to another. Asynchronous prefetching hides data-movement latency behind computation, but double-buffered batch queues (keeping one batch in use while the next waits ready over PCIe) consume pinned host memory and device HBM. Mixed precision and activation checkpointing can together free enough memory for a larger batch. That batch reuses each weight across more examples, which can raise the arithmetic intensity of matrix products on the Tensor Cores in @tbl-precision-comparison.
 
@@ -5207,9 +5208,9 @@ Once training is numerically stable, reduced-precision arithmetic and reduced me
 # │          pitfall in @sec-model-training-fallacies-pitfalls-cf7d.
 # │
 # │ Goal:    Bound the run-time and cost effect of precision with the
-# │          training-time law, holding utilization fixed.
+# │          training-time law, holding MFU fixed.
 # │ Show:    Days and rental cost on the FP32, TF32, and BF16 paths; peak ratios.
-# │ How:     T = O / (R_peak(precision) x eta) with the registry H100 peak for
+# │ How:     T = O / (R_peak(precision) x MFU) with the registry H100 peak for
 # │          each path; cost = T x registry training price per accelerator-hour.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios
@@ -5224,7 +5225,7 @@ class MixedPrecisionThroughputCost:
     run_fp32 = Scenarios.Gpt2XlRunOnOneH100Fp32
     run_tf32 = Scenarios.Gpt2XlRunOnOneH100Tf32
     run_bf16 = Scenarios.Gpt2XlRunOnOneH100
-    eta = run_bf16.efficiency  # held fixed across paths: a bound, not a benchmark
+    mfu = run_bf16.efficiency  # assumed MFU held fixed across precision paths
     price = run_bf16.hourly_price
     rate_fp32 = run_fp32.peak_rate
     rate_tf32 = run_tf32.peak_rate
@@ -5241,6 +5242,7 @@ class MixedPrecisionThroughputCost:
     bf16_over_fp32 = (rate_bf16 / rate_fp32).to("").magnitude
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(run_fp32.efficiency == run_tf32.efficiency == mfu, "The precision comparison holds MFU fixed.")
     check(1.9 < bf16_over_tf32 < 2.1, f"Prose says BF16 is about 2x the TF32 tensor path, got {bf16_over_tf32:.2f}.")
     check(14 < bf16_over_fp32 < 16, f"Prose says about 15x the FP32 scalar path, got {bf16_over_fp32:.1f}.")
     check(cost_bf16 < cost_tf32 < cost_fp32, "Cost must fall with the faster precision path.")
@@ -5262,11 +5264,11 @@ class MixedPrecisionThroughputCost:
 
 ::: {#nbk-training-gpt-2-mixed-precision-throughput-cost .callout-notebook title="GPT-2 mixed precision throughput and cost"}
 
-**Problem**: Holding utilization fixed, how much time and rental cost could GPT-2 XL save on one H100 by running matrix products in BF16 instead of in 32-bit formats? This estimate assumes a schedule that fits in memory for each precision. Even the mixed-precision run in the preceding example exceeds capacity if the entire batch stays resident at once.
+**Problem**: Holding MFU fixed, how much time and rental cost could GPT-2 XL save on one H100 by running matrix products in BF16 instead of in 32-bit formats? This estimate assumes a schedule that fits in memory for each precision. Even the mixed-precision run in the preceding example exceeds capacity if the entire batch stays resident at once.
 
 **Peak rates by path**: FP32 on scalar units `{python} MixedPrecisionThroughputCost.rate_fp32_str`; TF32 on Tensor Cores `{python} MixedPrecisionThroughputCost.rate_tf32_str`; BF16 on Tensor Cores `{python} MixedPrecisionThroughputCost.rate_bf16_str`.
 
-**Run time and cost** at `{python} GPT2RunTimeEnergy.eta_pct_str` utilization and `{python} MixedPrecisionThroughputCost.price_usd_per_hr_str` per accelerator:
+**Run time and cost** at `{python} GPT2RunTimeEnergy.mfu_pct_str` MFU and `{python} MixedPrecisionThroughputCost.price_usd_per_hr_str` per accelerator:
 
 - FP32: about `{python} MixedPrecisionThroughputCost.t_fp32_str`, `{python} MixedPrecisionThroughputCost.cost_fp32_usd_str`
 - TF32: about `{python} MixedPrecisionThroughputCost.t_tf32_str`, `{python} MixedPrecisionThroughputCost.cost_tf32_usd_str`
@@ -5274,7 +5276,7 @@ class MixedPrecisionThroughputCost:
 
 **Quality check**: The comparison is valid only if a controlled validation run shows that the BF16 recipe meets the same acceptance criteria as the 32-bit baseline. The scenario does not assume a particular difference in perplexity, the standard validation measure for language models, which falls as predictions of held-out text improve.
 
-**Systems insight**: The peak ratios, `{python} MixedPrecisionThroughputCost.bf16_over_tf32_mult_str` over TF32 and `{python} MixedPrecisionThroughputCost.bf16_over_fp32_mult_str` over FP32, bound the gain under the fixed-utilization assumption. Elementwise kernels, optimizer updates, and input waits do not run on Tensor Cores. By Amdahl's law, the more time these stages take, the smaller the speedup from faster matrix products alone. A deployment decision requires measured throughput, billing, and quality validation for the target workload.
+**Systems insight**: The peak ratios, `{python} MixedPrecisionThroughputCost.bf16_over_tf32_mult_str` over TF32 and `{python} MixedPrecisionThroughputCost.bf16_over_fp32_mult_str` over FP32, bound the gain at fixed MFU. Elementwise kernels, optimizer updates, and input waits do not run on Tensor Cores. By Amdahl's law, the more time these stages take, the smaller the speedup from faster matrix products alone. A deployment decision requires measured throughput, billing, and quality validation for the target workload.
 
 :::
 
@@ -5985,7 +5987,7 @@ Where gradient accumulation splits the batch into sequential micro-batches, acti
 \end{algorithm}
 ```
 
-In this segment schedule, recomputed intermediate values remain available until their backward consumers finish, because recomputing a segment afresh for each layer would add more work. The recomputation must also reproduce the forward values, so the framework restores the random-number state used by dropout before rebuilding a segment. For layers with comparable activation sizes and forward costs, spacing checkpoints uniformly every $\sqrt{\LayerCount}$ layers reduces peak activation memory from $\mathcal{O}(\LayerCount)$ to $\mathcal{O}(\sqrt{\LayerCount})$ at the cost of one additional forward pass of arithmetic per training step [@chen2016training]. This increases executed step computation from roughly $3\times$ to $4\times$ the forward-pass FLOPs. The useful model FLOP count $\Operations$ is unchanged, so the additional work enters the training-time law through effective utilization $\EfficiencyHw$. Actual fit and wall-clock overhead still depend on the full memory budget and execution profile. @Sec-model-training-optimal-checkpoint-placement-strategy-4a0d derives why $\sqrt{\LayerCount}$ spacing minimizes this footprint and works out its cost for GPT-2's `{python} GPT2Compute.n_layers_gpt2_str` layers.
+In this segment schedule, recomputed intermediate values remain available until their backward consumers finish, because recomputing a segment afresh for each layer would add more work. The recomputation must also reproduce the forward values, so the framework restores the random-number state used by dropout before rebuilding a segment. For layers with comparable activation sizes and forward costs, spacing checkpoints uniformly every $\sqrt{\LayerCount}$ layers reduces peak activation memory from $\mathcal{O}(\LayerCount)$ to $\mathcal{O}(\sqrt{\LayerCount})$ at the cost of one additional forward pass of arithmetic per training step [@chen2016training]. This increases executed step computation from roughly $3\times$ to $4\times$ the forward-pass FLOPs. The useful model FLOP count $\Operations$ is unchanged, so the additional time for recomputation lowers $\ModelFlopsUtilization$ in the training-time law. Actual fit and wall-clock overhead still depend on the full memory budget and execution profile. @Sec-model-training-optimal-checkpoint-placement-strategy-4a0d derives why $\sqrt{\LayerCount}$ spacing minimizes this footprint and works out its cost for GPT-2's `{python} GPT2Compute.n_layers_gpt2_str` layers.
 
 ::: {#fig-activation-checkpointing data-explore="original-activation-checkpointing" data-explore-key="vol1:fig-activation-checkpointing" fig-env="figure" fig-pos="htb" fig-cap="**Activation Checkpointing**: Trading memory usage for recomputation during backpropagation enables training deeper neural networks. Both passes keep the input, an intermediate checkpoint, and the final output (solid green circles). The forward pass drops the other activations (dashed gray circles), and the backward pass recomputes them (orange circles). The leftward arrows show the order of the backward pass; each orange activation is recomputed in the forward direction from the nearest stored activation to its left. Peak memory falls at the cost of additional forward computation." fig-alt="The forward row stores the input, an intermediate checkpoint, and the final output. It drops the two activations between the input and the checkpoint. The backward row keeps the same three stored values and shows the two recomputed activations."}
 
@@ -6409,7 +6411,7 @@ The modeled step leaves room for runtime buffers, but the accelerator can still 
 
 Eight worker processes, page-locked (pinned) host memory for asynchronous DMA transfers, and a prefetch queue overlap host preparation with accelerator computation, and the parallel preparation interval falls well inside the device's step. In the ideal overlapped model the accelerator is then busy for the whole step. A busy accelerator is not yet an efficient one, however. MFU measures useful model arithmetic as a fraction of the peak arithmetic available over the entire step, and re-profiling must establish whether memory bandwidth, arithmetic throughput, or another stage now limits execution.
 
-**Result**: With batches ready and the assumed `{python} GPT2RunTimeEnergy.eta_pct_str` end-to-end utilization, one step takes `{python} GPT2WalkthroughCalc.step_time_s_str`, the accelerator processes about `{python} GPT2WalkthroughCalc.tokens_per_s_str`, and the run takes about `{python} GPT2WalkthroughCalc.run_days_str` on one accelerator (about `{python} GPT2WalkthroughCalc.ckpt_run_days_str` with segment checkpointing at the same executed rate). @Tbl-training-gpt2-final-profile collects the result. Its last rows carry run time into facility energy, using the facility's power usage effectiveness (PUE), the ratio of a data center's total power to the power its computing equipment draws, and then into electricity cost and carbon, as in @sec-responsible-engineering-environmental-impact-0292.
+**Result**: With batches ready and the assumed `{python} GPT2RunTimeEnergy.mfu_pct_str` MFU, one step takes `{python} GPT2WalkthroughCalc.step_time_s_str`, the accelerator processes about `{python} GPT2WalkthroughCalc.tokens_per_s_str`, and the run takes about `{python} GPT2WalkthroughCalc.run_days_str` on one accelerator (about `{python} GPT2WalkthroughCalc.ckpt_run_days_str` with segment checkpointing at the same executed rate). @Tbl-training-gpt2-final-profile collects the result. Its last rows carry run time into facility energy, using the facility's power usage effectiveness (PUE), the ratio of a data center's total power to the power its computing equipment draws, and then into electricity cost and carbon, as in @sec-responsible-engineering-environmental-impact-0292.
 
 ```{=latex}
 \begingroup
@@ -6423,13 +6425,13 @@ Eight worker processes, page-locked (pinned) host memory for asynchronous DMA tr
 | **Tensor subtotal**           | **`{python} GPT2WalkthroughCalc.total_fp32_gb_str`** |  **`{python} GPT2WalkthroughCalc.total_accum_gb_str`**  | `{python} GPT2WalkthroughCalc.memory_reduction_mult_str` smaller                                                                                        |
 | **Tensor subtotal fits**      |                          No                          |                           Yes                           | Capacity `{python} GPT2WalkthroughCalc.capacity_label_str` binary (`{python} GPT2WalkthroughCalc.capacity_gb_str` decimal)                              |
 | **Accelerator busy time**     |                         N/A                          |                    Whole step (ideal)                   | Prefetching, eight workers                                                                                                                              |
-| **Throughput**                |                         N/A                          |     `{python} GPT2WalkthroughCalc.tokens_per_s_str`     | At the assumed utilization                                                                                                                              |
+| **Throughput**                |                         N/A                          |     `{python} GPT2WalkthroughCalc.tokens_per_s_str`     | At the assumed MFU                                                                                                                                      |
 | **Run time**                  |                         N/A                          |       `{python} GPT2WalkthroughCalc.run_days_str`       | One accelerator                                                                                                                                         |
 | **Facility energy**           |                         N/A                          |  `{python} GPT2WalkthroughCalc.facility_energy_kwh_str` | Accelerator energy $\times$ PUE `{python} GPT2WalkthroughCalc.pue_str`                                                                                  |
 | **Electricity cost**          |                         N/A                          | `{python} GPT2WalkthroughCalc.electricity_cost_usd_str` | At `{python} GPT2WalkthroughCalc.electricity_rate_usd_str`                                                                                              |
 | **Carbon**                    |                         N/A                          |       `{python} GPT2WalkthroughCalc.carbon_t_str`       | Average grid intensity                                                                                                                                  |
 
-: **GPT-2 XL on One H100**: The tensor subtotal excludes temporary buffers and allocator overhead. The busy-time estimate uses the tokenization and step-time scenario. Run time, energy, cost, and carbon follow from the assumed utilization, the accelerator's thermal design power, and registry values for facility overhead, electricity price, and grid carbon intensity. The FP32 baseline does not fit, so it has no run to measure. {#tbl-training-gpt2-final-profile tbl-colwidths="[24,20,22,34]"}
+: **GPT-2 XL on One H100**: The tensor subtotal excludes temporary buffers and allocator overhead. The busy-time estimate uses the tokenization and step-time scenario. Run time, energy, cost, and carbon follow from the assumed MFU, the accelerator's thermal design power, and registry values for facility overhead, electricity price, and grid carbon intensity. The FP32 baseline does not fit, so it has no run to measure. {#tbl-training-gpt2-final-profile tbl-colwidths="[24,20,22,34]"}
 
 ```{=latex}
 \endgroup
@@ -6439,7 +6441,7 @@ Eight worker processes, page-locked (pinned) host memory for asynchronous DMA tr
 
 :::
 
-The three memory changes together reduce the modeled footprint by `{python} GPT2WalkthroughCalc.memory_reduction_mult_str`. To test the estimate of `{python} GPT2WalkthroughCalc.run_days_str` on one accelerator, time consecutive updates on the optimized system. Each update includes both micro-batches, any input wait, and one optimizer step. Count the useful forward and backward FLOPs for the full batch once per update, using the same estimate as in @sec-model-training-iron-law-training-performance-a53f. Divide the total useful work by the peak rate times the elapsed time. The result is the MFU to compare with the assumed `{python} GPT2RunTimeEnergy.eta_pct_str`.
+The three memory changes together reduce the modeled footprint by `{python} GPT2WalkthroughCalc.memory_reduction_mult_str`. To test the estimate of `{python} GPT2WalkthroughCalc.run_days_str` on one accelerator, time consecutive updates on the optimized system. Each update includes both micro-batches, any input wait, and one optimizer step. Count the useful forward and backward FLOPs for the full batch once per update, using the same estimate as in @sec-model-training-iron-law-training-performance-a53f. Divide the total useful work by the peak rate times the elapsed time. The result is the MFU to compare with the assumed `{python} GPT2RunTimeEnergy.mfu_pct_str`.
 
 ```{python}
 #| echo: false
@@ -7046,7 +7048,7 @@ Implementations commonly run one process per accelerator, as PyTorch's `Distribu
 # │          ZeRO traffic for GPT-2 XL and static state for both models.
 # │ How:     Ring AllReduce sends 2(N-1)/N of the gradient per rank; time =
 # │          bytes / intra-node bandwidth (bandwidth term only); compute time
-# │          from the training-time law at the chapter's utilization.
+# │          from the training-time law at single-accelerator MFU.
 # └─────────────────────────────────────────────────────────────────────────────
 import math
 from mlsysim import Models, Systems, Scenarios
@@ -7746,7 +7748,7 @@ A measured single-device baseline guides scaling decisions, but a decisive lower
 # │
 # │ Goal:    Show that a frontier-scale operation count cannot finish on one device.
 # │ Show:    The workload in FLOPs, the sustained rate, and the run time in years.
-# │ How:     T = O / R_sustained (the training-time law with eta folded into R).
+# │ How:     T = O / R_sustained, where R_sustained = R_peak x MFU.
 # └─────────────────────────────────────────────────────────────────────────────
 import math
 from mlsysim.core.units import flop, second
@@ -8307,7 +8309,7 @@ The run can take longer. Accumulation cuts activation memory by `{python} Fallac
 
 To train a model on one machine, every step must fit in memory and the model must reach the required quality on time. The model and the amount of data processed set the work. The rate the machine sustains determines how long that work takes. At constant power and hourly price, that time determines energy use and cost. A profile shows what slows the step. An engineer can shorten the run by removing that delay or by reducing the number of updates. Extra accelerators help only if the host can keep them supplied and the gain outweighs the cost of coordinating them.
 
-Each update uses the weights the preceding update wrote, so step times add, but successive batches reuse memory. The training-time law, $\TrainingTime= \Operations/(\PeakRate \times \EfficiencyHw)$, divides total work by sustained throughput. At the assumed `{python} GPT2RunTimeEnergy.eta_pct_str` utilization, GPT-2 XL's `{python} StepToRunScale.run_product_math` FLOPs take about `{python} GPT2RunTimeEnergy.run_days_str` on one H100. That estimate assumes the weights, gradients, optimizer state, saved activations, and temporary buffers fit together.
+Each update uses the weights the preceding update wrote, so step times add, but successive batches reuse memory. The training-time law, $\TrainingTime = \Operations/(\PeakRate \times \ModelFlopsUtilization)$, divides total work by sustained throughput. At the assumed `{python} GPT2RunTimeEnergy.mfu_pct_str` MFU, GPT-2 XL's `{python} StepToRunScale.run_product_math` FLOPs take about `{python} GPT2RunTimeEnergy.run_days_str` on one H100. That estimate assumes the weights, gradients, optimizer state, saved activations, and temporary buffers fit together.
 
 Once the step fits, the pipeline model determines whether data arrives fast enough to keep the accelerator busy. With full overlap, the slowest stage sets the pace. Any delay left exposed adds time. A profile distinguishes a wait for the next batch from a memory stall inside a running kernel.
 

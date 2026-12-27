@@ -3393,7 +3393,7 @@ The emissions of a single large training run depend on how much electricity it c
 # │          single-node 8-H100 Vol I scope).
 # │
 # │ Goal:    Quantify single-node training energy, household-month equivalence,
-# │          and the carbon dividend of raising hardware utilization by one-fifth.
+# │          and the carbon dividend of raising MFU by one-fifth.
 # │ Show:    Run time, modeled node energy (kWh), household-months, and energy
 # │          and CO2 avoided when sustained MFU rises by one-fifth.
 # │ How:     T = 6*P*D / (MFU * R_peak * N); E = (N*P_gpu + P_host) * T;
@@ -3439,7 +3439,7 @@ class TrainingCarbonEfficiency:
 
     node_power = num_gpus * gpu_tdp + host_cpu_tdp
     energy = (node_power * time_hours * hour).to(kWh)
-    utilization_gain = Fraction(1, 5)  # scenario assumption: utilization rises by one-fifth
+    utilization_gain = Fraction(1, 5)  # scenario assumption: MFU rises by one-fifth
     saved_fraction = 1 - 1 / (1 + utilization_gain)
     energy_saved = energy * float(saved_fraction)
     co2_saved = (energy_saved * us_grid.carbon_intensity_kg_kwh * kilogram / kWh).to(metric_ton)
@@ -3482,7 +3482,7 @@ class TrainingCarbonEfficiency:
     household_months_str = fmt_time(household_months, 'month', precision=1, commas=False, style='word')
 ```
 
-The same energy-to-carbon link turns training utilization into an environmental lever on a single multi-GPU server. Because accelerators and their host keep drawing power while they wait for data or synchronization, sustained hardware utilization $\EfficiencyHw$ affects not only execution time $\TrainingTime$ but also total training electricity $\TotalEnergy$. Napkin math \ref{nbk-responsible-engr-training-carbon-efficiency} works out that effect on a single `{python} TrainingCarbonEfficiency.accelerators_word_str`-H100 node.
+During training, the accelerators and their host draw power even while they wait for data or synchronization. These waits lower model FLOPs utilization (MFU), the share of peak throughput devoted to useful model arithmetic over the whole run. For a fixed amount of work, lower MFU lengthens training time $\TrainingTime$ and, at constant power, raises energy use $\TotalEnergy$. Napkin math \ref{nbk-responsible-engr-training-carbon-efficiency} works out that effect on a single `{python} TrainingCarbonEfficiency.accelerators_word_str`-H100 node.
 
 ::: {#nbk-responsible-engr-training-carbon-efficiency .callout-notebook title="The utilization dividend in training carbon"}
 
@@ -3490,13 +3490,13 @@ The same energy-to-carbon link turns training utilization into an environmental 
 
 1.  **Workload**: Continued pretraining of a `{python} TrainingCarbonEfficiency.params_b_str`-parameter model for `{python} TrainingCarbonEfficiency.tokens_str` tokens.
 2.  **Compute**: $\Operations \approx$ `{python} TrainingCarbonEfficiency.flops_eqn_str`.
-3.  **Efficiency**: `{python} TrainingCarbonEfficiency.sustained_tflop_per_s_str` sustained per H100 (`{python} TrainingCarbonEfficiency.gpu_tdp_w_str` thermal design power).
+3.  **Useful model arithmetic**: At the assumed MFU, each H100 sustains `{python} TrainingCarbonEfficiency.sustained_tflop_per_s_str` (`{python} TrainingCarbonEfficiency.gpu_tdp_w_str` thermal design power).
 4.  **Execution time**: $\TrainingTime \approx$ `{python} TrainingCarbonEfficiency.time_days_str` (`{python} TrainingCarbonEfficiency.time_hours_str`) on `{python} TrainingCarbonEfficiency.num_gpus_str`.
 5.  **Energy footprint**: $\TotalEnergy = (\AcceleratorCount \cdot \DevicePower + \HostPower) \cdot \TrainingTime$ evaluates to (`{python} TrainingCarbonEfficiency.num_gpus_str` $\times$ `{python} TrainingCarbonEfficiency.gpu_tdp_w_str` + `{python} TrainingCarbonEfficiency.host_cpu_tdp_w_str`) $\times$ `{python} TrainingCarbonEfficiency.time_hours_str` $\approx$ `{python} TrainingCarbonEfficiency.energy_kwh_str`.
 
 **Impact**: Under constant modeled GPU and host-CPU power, this single-node subtotal equals `{python} TrainingCarbonEfficiency.household_months_str` of average US household electricity use. Thermal design power is a modeling input rather than measured draw, and memory, storage, networking, and facility PUE are excluded from this subtotal.
 
-**Systems lesson**: At constant node power, execution time $\TrainingTime$ and total energy $\TotalEnergy$ both fall in inverse proportion to sustained hardware utilization $\EfficiencyHw$. Raising that utilization by one-fifth therefore cuts both by one-sixth, saving roughly `{python} TrainingCarbonEfficiency.energy_saved_kwh_str` of electricity and avoiding `{python} TrainingCarbonEfficiency.co2_saved_kg_str` of CO~2~ under US average grid intensity on just one continued-pretraining run. Because real power varies with load, environmental audits must integrate measured wall power over time ($\TotalEnergy = \int \DevicePower(\TimeInstant)\,d\TimeInstant$) across the full measurement boundary (@sec-benchmarking-power-measurement-boundaries-982c) rather than relying on GPU utilization counters alone.
+**Systems lesson**: At fixed work, peak rate, and node power, training time $\TrainingTime$ and total energy $\TotalEnergy$ are both inversely proportional to $\ModelFlopsUtilization$. Raising MFU by one-fifth therefore cuts both by one-sixth, saving roughly `{python} TrainingCarbonEfficiency.energy_saved_kwh_str` of electricity and avoiding `{python} TrainingCarbonEfficiency.co2_saved_kg_str` of CO~2~ under US average grid intensity on just one continued-pretraining run. Because real power varies with load, environmental audits must integrate measured wall power over time ($\TotalEnergy = \int \DevicePower(\TimeInstant)\,d\TimeInstant$) across the full measurement boundary (@sec-benchmarking-power-measurement-boundaries-982c) rather than relying on GPU utilization counters alone.
 
 :::
 
@@ -3645,257 +3645,7 @@ Privacy governs what leaves the device. Once data arrives in the cloud, complian
 
 To prove that those security, privacy, and retention rules were followed, the team needs lineage and audit systems that make the entire data lifecycle open to inspection. Retained lineage links deployed weights through training snapshots to authorized source records, which supports verification of security claims and applicable obligations. In the KWS pipeline, content hashes and signed manifests establish that provenance. They link each deployed DS-CNN binary back through specific training splits and acoustic augmentation seeds to the original raw recordings.
 
-Suppose a user allows the assistant to retain a recording for troubleshooting alone. The data catalog records that restriction, the training pipeline refuses to read the recording, and the audit log records the attempted access. The framework in @fig-data-governance-pillars connects these duties. In D·A·M terms, the restriction on the Data determines which recordings may train the Algorithm. The Machine enforces that restriction through access controls and records the result in an audit log.
-
-::: {#fig-data-governance-pillars fig-env="figure" fig-pos="htb" fig-cap="**Data Governance Framework**: Eight operating elements surround Data Governance as a central hub: policies, organization, security, operations, data quality and master data, sourcing, catalogs, and shared analytic definitions. The circular arrangement presents governance as a coordinated operating model rather than a single control, spanning organizational functions such as catalogs, sourcing, and analytic definitions alongside technical controls such as data security. Adapted from standard enterprise data governance frameworks." fig-alt="Circular diagram with 'Data Governance' at center, surrounded by eight topical elements: Organization, Policies, Data catalogs, Data & analytic definitions, Data Sourcing, Data quality & master Data, Data Operations, Data Security."}
-
-```{.tikz}
-\resizebox{.85\textwidth}{!}{
-\begin{tikzpicture}[line join=round,font=\sffamily]
-%Gear style
-% #1 number of teeths
-% #2 radius intern
-% #3 radius extern
-% #4 angle from start to end of the first arc
-% #5 angle to decale the second arc from the first
-% #6 inner radius to cut off
-\tikzset{
-  pics/gear/.style args={#1/#2/#3/#4/#5/#6/#7}{
-   code={
-           \pgfkeys{/channel/.cd, #7}
-\begin{scope}[shift={($(0,0)+(0,0)$)},scale=\scalefac,every node/.append style={transform shape}]
-    \pgfmathtruncatemacro{\N}{#1}%
-    \def\rin{#2}\def\rout{#3}\def\aA{#4}\def\aOff{#5}\def\rcut{#6}%
-    \path[rounded corners=1.5pt,draw=\drawcolor,fill=\filllcolor]
-      (0:\rin)
-      \foreach \i [evaluate=\i as \n using (\i-1)*360/\N] in {1,...,\N}{%
-        arc (\n:\n+\aA:\rin)
-        -- (\n+\aA+\aOff:\rout)
-        arc (\n+\aA+\aOff:\n+360/\N-\aOff:\rout)
-        -- (\n+360/\N:\rin)
-      } -- cycle;
-      \draw[draw=none,fill=white](0,0) circle[radius=\rcut];
-\end{scope}
-  }}
-}
-%Data style
-\tikzset{mycylinder/.style={cylinder, shape border rotate=90, aspect=1.3, draw, fill=white,
-minimum width=25mm,minimum height=11mm,line width=\Linewidth,node distance=-0.15},
-pics/data/.style = {
-        code = {
-        \pgfkeys{/channel/.cd, #1}
-\begin{scope}[local bounding box=STREAMING,scale=\scalefac, every node/.append style={transform shape}]
-\node[mycylinder,fill=\filllcolor!50] (A) {};
-\node[mycylinder, above=of A,fill=\filllcolor!30] (B) {};
-\node[mycylinder, above=of B,fill=\filllcolor!10] (C) {};
- \end{scope}
-     }
-  }
-}
-%cloud style
-\tikzset {
-pics/cloud/.style = {
-        code = {
- \pgfkeys{/channel/.cd, #1}
-\begin{scope}[local bounding box=CLO,scale=\scalefac, every node/.append style={transform shape}]
-\draw[draw=\drawcolor,line width=\Linewidth](0,0)to[out=170,in=180,distance=11](0.1,0.61)
-to[out=90,in=105,distance=17](1.07,0.71)
-to[out=20,in=75,distance=7](1.48,0.36)
-to[out=350,in=0,distance=7](1.48,0)--(0,0);
-\draw[draw=\drawcolor,line width=\Linewidth](0.27,0.71)to[bend left=25](0.49,0.96);
-\draw[draw=\drawcolor,line width=\Linewidth](0.67,1.21)to[out=55,in=90,distance=13](1.5,0.96)
-to[out=360,in=30,distance=9](1.68,0.42);
-\end{scope}
-     }
-  }
-}
-%person style
-\tikzset {
-pics/person/.style = {
-        code = {
- \pgfkeys{/channel/.cd, #1}
-\begin{scope}[local bounding box=PER,scale=\scalefac, every node/.append style={transform shape}]
-\coordinate (head-center) at (0,0);
-\coordinate (top) at ([yshift=-2mm]head-center);
-\coordinate (left) at ([yshift=-10mm,xshift=-7mm]head-center);
-\coordinate (right) at ([yshift=-10mm,xshift=7mm]head-center);
-\draw[rounded corners=1.5mm,line width=\Linewidth,fill=\filllcolor]
-  (top) to [out=-10,in=100]
-  (right) to [bend left=15]
-  (left) to [out=80,in=190]
-  (top);
- \draw[fill=\filllcirclecolor,line width=\Linewidth] (head-center) circle (0.35);
-\end{scope}
-     }
-  }
-}
-%padlock
-\tikzset{
-pics/lokot/.style = {
-        code = {
-        \pgfkeys{/channel/.cd, #1}
-\begin{scope}[shift={($(0,0)+(0,0)$)},scale=\scalefac,every node/.append style={transform shape}]
-\fill[fill=\filllcolor](0,0)--(2.7,0)--++(270:1.6)to[out=270,in=0](1.85,-2.45)--++(180:1.1)to[out=180,in=270](0,-1.3)--cycle;
-\fill[fill=white](1.32,-0.9)+(230:0.3)arc[start angle=230, end angle=-50, radius=0.3]--++(280:0.75)--++(180:0.62)--cycle;
-\path[](0.27,0)circle(1pt)coordinate(K1);
-\path[](0.57,0)circle(1pt)coordinate(K2);
-\path[](2.10,0)circle(1pt)coordinate(K3);
-\path[](2.4,0)circle(1pt)coordinate(K4);
-\path[](K1)--++(90:0.6)coordinate(KK1);
-\path[](K2)--++(90:0.5)coordinate(KK2);
-\path[](K4)--++(90:0.6)coordinate(KK4);
-\path[](K3)--++(90:0.5)coordinate(KK3);
-\fill[fill=\filllcolor](K1)--(KK1)to[out=90,in=90,distance=37](KK4)--(K4)--(K3)--(KK3)to[out=90,in=90,distance=29](KK2)--(K2)--cycle;
-\end{scope}
-    }
-  }
-}
-%testing
-\tikzset{
-pics/testing/.style = {
-        code = {
-        \pgfkeys{/channel/.cd, #1}
-\begin{scope}[local bounding box=TESTING1,shift={($(0,0)+(0,0)$)},scale=\scalefac,every node/.append style={transform shape}]
-\newcommand{\tikzxmark}{%
-\tikz[scale=0.18] {
-    \draw[line width=0.7,line cap=round,GreenLine] (0,0) to [bend left=6] (1,1);
-    \draw[line width=0.7,line cap=round,GreenLine] (0.2,0.95) to [bend right=3] (0.8,0.05);
-}}
-\newcommand{\tikzxcheck}{%
-\tikz[scale=0.16] {
-    \draw[line width=0.7,line cap=round,GreenLine] (0.5,0.75)--(0.85,-0.1) to [bend left=16] (1.5,1.55);
-}}
- \node[draw, minimum width  =15mm, minimum height = 20mm, inner sep = 0pt,
-        rounded corners,draw = \drawcolor, fill=\filllcolor!10, line width=\Linewidth](COM){};
-\node[draw=GreenLine,inner sep=4pt,fill=white](CB1) at ($(COM.north west)!0.25!(COM.south west)+(0.3,0)$){};
-\node[xshift=0pt]at(CB1){\tikzxcheck};
-\node[draw=GreenLine,inner sep=4pt,fill=white](CB2) at ($(COM.north west)!0.5!(COM.south west)+(0.3,0)$){};
-\node[xshift=0pt]at(CB2){\tikzxmark};
-\node[draw=GreenLine,inner sep=4pt,fill=white](CB3) at ($(COM.north west)!0.75!(COM.south west)+(0.3,0)$){};
-\node[xshift=0pt]at(CB3){\tikzxmark};
-\draw[GreenLine,decoration={zigzag,segment length=4pt, amplitude=0.5pt},decorate]($(CB1)+(0.3,0.05)$)--++(0:0.8);
-\draw[GreenLine,decoration={zigzag,segment length=4pt, amplitude=0.5pt},decorate]($(CB1)+(0.3,-0.12)$)--++(0:0.7);
-\draw[GreenLine,decoration={zigzag,segment length=4pt, amplitude=0.5pt},decorate]($(CB2)+(0.3,0.05)$)--++(0:0.8);
-\draw[GreenLine,decoration={zigzag,segment length=4pt, amplitude=0.5pt},decorate]($(CB2)+(0.3,-0.12)$)--++(0:0.6);
-\draw[GreenLine,decoration={zigzag,segment length=4pt, amplitude=0.5pt},decorate]($(CB3)+(0.3,0.05)$)--++(0:0.8);
-\draw[GreenLine,decoration={zigzag,segment length=4pt, amplitude=0.5pt},decorate]($(CB3)+(0.3,-0.12)$)--++(0:0.6);
-\end{scope}
-    }
-  }
-}
-%quality
-\tikzset{
-pics/quality/.style = {
-        code = {
-        \pgfkeys{/channel/.cd, #1}
-\begin{scope}[local bounding box=QUALITY1,shift={($(0,0)+(0,0)$)},scale=\scalefac,every node/.append style={transform shape}]
- \node[draw=\drawcolor, minimum width  =20mm, minimum height = 12mm, inner sep      = 0pt,
-        rounded corners,fill=\filllcolor, line width=2.0pt](COM){};
- \draw[draw = \drawcolor,line width=1.0pt]
- ($(COM.north west)!0.85!(COM.south west)$)-- ($(COM.north east)!0.85!(COM.south east)$);
-\node[GreenLine](CB1) at ($(COM.north west)!0.25!(COM.south west)+(0.3,0)$){
-\mbox{\ooalign{$\checkmark$\cr\hidewidth$\square$\hidewidth\cr}}};
-\node[GreenLine](CB2) at ($(COM.north west)!0.6!(COM.south west)+(0.3,0)$){
-\makebox[0pt][l]{$\square$}\raisebox{.15ex}{\hspace{0.1em}$\checkmark$}};
- \draw[GreenLine,decoration={zigzag,segment length=4pt, amplitude=0.5pt},decorate]($(CB1)+(0.3,0.05)$)--++(0:1.3);
-\draw[GreenLine,decoration={zigzag,segment length=4pt, amplitude=0.5pt},decorate]($(CB1)+(0.3,-0.12)$)--++(0:1.0);
-\draw[GreenLine,decoration={zigzag,segment length=4pt, amplitude=0.5pt},decorate]($(CB2)+(0.3,0.05)$)--++(0:1.3);
-\draw[GreenLine,decoration={zigzag,segment length=4pt, amplitude=0.5pt},decorate]($(CB2)+(0.3,-0.12)$)--++(0:1.0);
-\end{scope}
-    }
-  }
-}
-%graph
-\tikzset{pics/graph/.style = {
-        code = {
-        \pgfkeys{/channel/.cd, #1}
-\begin{scope}[local bounding box=GRAPH,scale=\scalefac, every node/.append style={transform shape}]
-\draw[line width=2*\Linewidth,draw = \drawcolor](-0.20,0)--(2,0);
-\draw[line width=2*\Linewidth,draw = \drawcolor](-0.20,0)--(-0.20,2);
-\foreach \i/\vi in {0/10,0.5/17,1/9,1.5/5}{
-\node[draw, minimum width  =4mm, minimum height = \vi mm, inner sep = 0pt,
-      draw = \drawcolor, fill=\filllcolor!20, line width=\Linewidth,anchor=south west](COM)at(\i,0.2){};
-}
- \end{scope}
-     }
-  }
-}
-\pgfkeys{
-  /channel/.cd,
-   Depth/.store in=\Depth,
-  Height/.store in=\Height,
-  Width/.store in=\Width,
-  filllcirclecolor/.store in=\filllcirclecolor,
-  filllcolor/.store in=\filllcolor,
-  drawcolor/.store in=\drawcolor,
-  drawcircle/.store in=\drawcircle,
-  scalefac/.store in=\scalefac,
-  Linewidth/.store in=\Linewidth,
-  picname/.store in=\picname,
-  filllcolor=BrownLine,
-  filllcirclecolor=violet!20,
-  drawcolor=black,
-  drawcircle=violet,
-  scalefac=1,
-  Linewidth=0.5pt,
-  Depth=1.3,
-  Height=0.8,
-  Width=1.1,
-  picname=C
-}
-% Styles for planets, satellites, and arrows
-\tikzset{%
-planet/.style = {circle, draw=none,semithick, fill=blue!30,fill=cyan!80!black!30,text width=27mm, inner sep=1mm,align=center},
-satellite/.style = {circle, draw=none, semithick, fill=#1!20,text width=18mm, inner sep=1pt, align=flush center,minimum size=21mm},
-arr/.style = {-{Triangle[length=3mm,width=6mm]}, color=#1,line width=3mm, shorten <=1mm, shorten >=1mm}
-}
-% Outer circle and central planet
-\node[draw=BackLine!50,line width=5pt,circle,minimum size=216.8]{};
-\node (p) [planet] {\bfseries Data\\ Governance };
-% Satellites around the planet
-\foreach \i [count=\k] in {red,cyan, purple, green!80!black!70!, orange, yellow,brown!80!,violet}
-{
-\node (s\k) [satellite=\i] at (\k*45:3.6) {};
-}
-% Arcs around satellites
-\def\ra{24mm}
-\foreach \i [count=\k] in{-45,0,45,90,135,180,225,270}{
-\pgfmathtruncatemacro{\newX}{\i + 180}
-\draw[BrownLine, line width=0.75pt,{Circle[BrownLine,length=4pt]}-{Circle[BrownLine,length=4pt]}]
-   (s\k)+(\i:0.5*\ra) arc[start angle=\i, end angle=\newX, radius=0.5*\ra];
-}
-%Gears decoration
-\pic[shift={(0.33,0.23)}] at (s4) {gear={10/1.45/1.9/10/2/0.7/scalefac=0.22,drawcolor=RedLine,filllcolor=RedLine}};
-\pic[shift={(-0.4,-0.2)}] at (s4) {gear={10/1.45/1.9/8/2/0.75/scalefac=0.25,drawcolor=RedLine,filllcolor=RedLine}};
-% Persons icons
-\pic[shift={(0.1,0.45)}] at (s2) {person={scalefac=0.7,drawcolor=RedLine,filllcolor=Green!70,Linewidth=1pt,filllcirclecolor=yellow}};
-\pic[shift={(-0.1,0.3)}] at (s2) {person={scalefac=0.7,drawcolor=RedLine,filllcolor=Green!70,Linewidth=1pt,filllcirclecolor=yellow}};
-% Padlock icon
-\pic[shift={(-0.5,0.15)}] at  (s3){lokot={scalefac=0.35,picname=1,drawcolor=violet!,filllcolor=violet,Linewidth=0.7pt}};
-% Cloud icon
-\pic[shift={(-0.6,-0.49)}] at (s6) {cloud={scalefac=0.75,drawcolor=red,filllcolor=red,Linewidth=1.75pt}};
-% Data quality block
-\pic[shift={(0,-0.0)}] at (s5) {quality={scalefac=0.70,drawcolor=BlueLine,filllcolor=cyan!10,Linewidth=1.75pt}};
-% Data element placement
-\pic[shift={(0.03,-0.43)}] at  (s8){data={scalefac=0.4,picname=1,drawcolor=BlueLine, filllcolor=BlueLine,Linewidth=0.7pt}};
-% Policies block with checkmarks
-\pic[shift={(0.04,0.0)}] at  (s1){testing={scalefac=0.7,picname=1,drawcolor= BrownLine,filllcolor=BrownL!80!, Linewidth=0.75pt}};
-% Bar chart icon
-\pic[shift={(-0.35,-0.51)}] at  (s7){graph={scalefac=0.5,picname=1,drawcolor=RedLine, filllcolor=RedL!40!,Linewidth=1.0pt}};
-% Labels for satellites
-\node[above=5pt of s2]{Organization};
-\node[left=5pt of s3]{Data Security};
-\node[left=5pt of s4]{Data Operations};
-\node[left=5pt of s5,align=center]{Data quality \&\\ master data};
-\node[below=5pt of s6]{Data Sourcing};
-\node[right=5pt of s7,align=center]{Data  \& \\ analytic definitions};
-\node[right=5pt of s8]{Data  catalogs};
-\node[right=5pt of s1]{Policies};
-\end{tikzpicture}
-}
-```
-
-:::
+Suppose a user allows the assistant to retain a recording for troubleshooting alone. The team enters the recording's source and permitted use in the data catalog. When a training job requests the recording, the storage service checks the job's purpose against the catalog entry and denies the request. The audit log records which job tried to read the recording and why the service denied access. In D·A·M terms, the Machine enforces the user's restriction on which Data the Algorithm may learn from.
 
 Engineering teams do not operate in isolation. Team-level technical practices such as audit logging, bias testing, and explainable interfaces sit at the core of expanding organizational, industry, and regulatory structures (@fig-governance-layers). Requirements and legal mandates flow inward across each boundary, and the technical controls at the center supply the evidence that external compliance rests on. For the voice assistant, the first control determines who may read the recording.
 
