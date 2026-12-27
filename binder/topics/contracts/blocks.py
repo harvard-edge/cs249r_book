@@ -62,6 +62,7 @@ class Block:
     end: int
     fields: dict[str, list[str]] = field(default_factory=dict)  # name -> paragraphs or items
     problems: tuple[tuple[int, str], ...] = ()
+    closed: bool = True  # False if no line that is only --> ends it
 
     def text(self, name: str) -> str:
         """Return a prose field as one string."""
@@ -123,6 +124,11 @@ def in_fences(lines: Sequence[str]) -> set[int]:
     return inside
 
 
+def is_part_number(entry: str) -> bool:
+    """True for the number of a part, as Supplies lists it. ``str.isdigit`` alone accepts ``²``."""
+    return entry.isascii() and entry.isdigit() and int(entry) > 0
+
+
 def read_blocks(lines: Sequence[str]) -> Iterator[Block]:
     """Yield each contract block, noting lines that are not part of a field.
 
@@ -135,16 +141,27 @@ def read_blocks(lines: Sequence[str]) -> Iterator[Block]:
         if not opened or start <= end or start - 1 in code:
             continue
         kind = opened[1]
-        close = next((n for n in range(start, len(lines)) if lines[n].strip() == "-->"), None)
+        close = _closing_line(lines, start)
+        if close is None:
+            end = start
+            problem = (start, "the block is never closed with a line that is only -->")
+            yield Block(kind, start, end, problems=(problem,), closed=False)
+            continue
+        end = close + 1
         body = lines[start:close]
         fields, problems = _read_fields(kind, body, start + 1)
-        if close is None:
-            end = len(lines)
-            problems.append((start, "the block is never closed with a line that is only -->"))
-        else:
-            end = close + 1
-            problems += _as_yaml(body, fields, start)
+        problems += _as_yaml(body, fields, start)
         yield Block(kind, start, end, fields, tuple(problems))
+
+
+def _closing_line(lines: Sequence[str], start: int) -> int | None:
+    """Return the 0-based line that closes a block, or None if a heading or a block comes first."""
+    for number in range(start, len(lines)):
+        if lines[number].strip() == "-->":
+            return number
+        if _HEADING.match(lines[number]) or _OPEN.match(lines[number]):
+            return None
+    return None
 
 
 def _read_fields(kind: str, body: Sequence[str], first: int) -> tuple[dict[str, list[str]], list[tuple[int, str]]]:
@@ -167,8 +184,8 @@ def _read_fields(kind: str, body: Sequence[str], first: int) -> tuple[dict[str, 
             continue
         elif not name or not line.startswith("  "):
             problems.append((number, f"not part of a field: {text[:40]!r}"))
-        elif is_listed(kind, name) and text.startswith("- "):
-            entry = text[2:].strip()
+        elif is_listed(kind, name) and (text == "-" or text.startswith("- ")):
+            entry = text[1:].strip()
             fields[name].append("" if entry == FOLDED else entry)
         elif fields[name]:  # the line continues the entry or the sentence above it
             fields[name][-1] = f"{fields[name][-1]} {text}".strip()
@@ -184,6 +201,8 @@ class _Strict(yaml.SafeLoader):
 def _mapping(loader: yaml.SafeLoader, node: yaml.MappingNode) -> dict[Any, Any]:
     seen: dict[Any, Any] = {}
     for key_node, value_node in node.value:
+        if not isinstance(key_node, yaml.ScalarNode):
+            raise yaml.constructor.ConstructorError(None, None, "a field name must be text", key_node.start_mark)
         key = loader.construct_object(key_node)
         if key in seen:
             raise yaml.constructor.ConstructorError(None, None, f"{key} appears twice", key_node.start_mark)
@@ -192,6 +211,11 @@ def _mapping(loader: yaml.SafeLoader, node: yaml.MappingNode) -> dict[Any, Any]:
 
 
 _Strict.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _mapping)
+
+
+def _plain(value: Any) -> str:
+    """Return a YAML value as text on one line. A value left out is the empty string."""
+    return "" if value is None else " ".join(str(value).split())
 
 
 def _as_yaml(body: Sequence[str], fields: Mapping[str, list[str]], start: int) -> list[tuple[int, str]]:
@@ -216,9 +240,9 @@ def _as_yaml(body: Sequence[str], fields: Mapping[str, list[str]], start: int) -
     for name, value in loaded.items():
         mine = fields.get(str(name), [])
         if isinstance(value, list):
-            same = [" ".join(str(item).split()) for item in value] == [" ".join(item.split()) for item in mine]
+            same = [_plain(item) for item in value] == [_plain(item) for item in mine]
         else:
-            same = " ".join(str(value).split()) == " ".join(" ".join(mine).split())
+            same = _plain(value) == _plain(" ".join(mine))
         if not same:
             out.append((start, f"{name} reads differently as YAML; write it in the folded form, '{name}: >-'"))
     return out

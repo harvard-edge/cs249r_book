@@ -39,7 +39,7 @@ from typing import Any, Iterator, Mapping
 
 from binder.cli.core.concept_maps import read_concept_map
 from binder.topics.check import Check, Finding, Page
-from binder.topics.contracts.blocks import WIDTH, Block, ChapterContract, Section, read_contract
+from binder.topics.contracts.blocks import WIDTH, Block, ChapterContract, Section, is_part_number, read_contract
 from binder.topics.contracts.load_template import FIELDS, SECTION, Rules
 
 _CHAPTER = re.compile(r"vol\d+/\d\d_[^/]+/\d\d_[^/]+\.qmd$")
@@ -62,6 +62,11 @@ def find(page: Page, *, strict: bool = False) -> Iterator[Finding]:
         if strict:
             yield _finding(1, "the chapter has no contract blocks")
         return
+    unclosed = [problem for block in contract.blocks if not block.closed for problem in block.problems]
+    if unclosed:  # the rest of the chapter cannot be judged until these are closed
+        for line, message in unclosed:
+            yield _finding(line, message)
+        return
     problems = [
         *_placement(contract),
         *_shape(contract, page.lines),
@@ -79,7 +84,7 @@ def _finding(line: int, message: str) -> Finding:
 
 
 def _placement(contract: ChapterContract) -> _Problems:
-    """Report blocks that are missing or in the wrong place."""
+    """Report blocks that are missing or in the wrong place, and sections that cannot be linked to."""
     placed = {id(section.block) for section in contract.sections if section.block}
     if not contract.subtitle_end:
         yield contract.title_line or 1, "no closed ::: {.chapter-subtitle} div for the chapter contract to follow"
@@ -96,6 +101,15 @@ def _placement(contract: ChapterContract) -> _Problems:
             yield section.line, f"section {section.title!r} has no contract under its heading"
         elif block.kind != SECTION:
             yield block.line, "a chapter contract under a section heading"
+    linked: dict[str, str] = {}
+    for section in contract.sections:
+        if section.is_fixed:
+            continue
+        if not section.identifier:
+            yield section.line, f"section {section.title!r} has no {{#sec-...}} identifier to link to"
+        elif section.identifier in linked:
+            yield section.line, f"section {section.title!r} has the same identifier as {linked[section.identifier]!r}"
+        linked.setdefault(section.identifier, section.title)
     for block in contract.blocks:
         if id(block) not in placed:
             yield block.line, "a contract that follows neither the subtitle nor a ## heading"
@@ -108,7 +122,8 @@ def _shape(contract: ChapterContract, lines: list[str]) -> _Problems:
         fields = FIELDS[block.kind]
         if list(block.fields) != list(fields):
             missing = "".join(_guide(rules) for name, rules in fields.items() if name not in block.fields)
-            yield block.line, f"fields must be {', '.join(fields)}, in that order{missing}"
+            unknown = "".join(f". {name!r} is not a field" for name in block.fields if name not in fields)
+            yield block.line, f"fields must be {', '.join(fields)}, in that order{unknown}{missing}"
         for name, rules in fields.items():
             if name in block.fields:
                 problems = list(_form(name, block.fields[name], rules))
@@ -135,7 +150,7 @@ def _form(name: str, entries: list[str], rules: Rules) -> Iterator[str]:
     if not entries:
         yield f"{name} is empty"
     elif form == "refs":
-        if not all(entry.isdigit() and int(entry) > 0 for entry in entries):
+        if not all(is_part_number(entry) for entry in entries):
             yield f"{name} must list part numbers, as [1] or [1, 3]"
     elif form == "parts":
         low, high = rules["min_items"], rules["max_items"]
@@ -143,8 +158,31 @@ def _form(name: str, entries: list[str], rules: Rules) -> Iterator[str]:
             yield f"{name} must have {low} to {high} numbered parts, not {len(entries)}"
         for number, entry in enumerate(entries, 1):
             yield from _text_form(f"{name} part {number}", entry, "sentence", rules.get("max_words"))
-    elif form != "list":
+    elif form == "list":
+        if not all(entry.strip() for entry in entries):
+            yield f"{name} has an empty entry"
+    else:
         yield from _text_form(name, " ".join(entries), form, rules.get("max_words"))
+
+
+def volume_problems(answered: Any) -> Iterator[str]:
+    """Report a volume's Question and Answer that do not have the form of a chapter's.
+
+    They may be longer, so the template's word limits do not apply.
+    """
+    if not isinstance(answered, dict):
+        yield "needs a Question and an Answer"
+        return
+    question, parts = answered.get("Question"), answered.get("Answer")
+    if isinstance(question, str):
+        yield from _text_form("Question", question, "question", None)
+    else:
+        yield "Question must be one question"
+    if isinstance(parts, list) and len(parts) > 1 and all(isinstance(part, str) for part in parts):
+        for number, part in enumerate(parts, 1):
+            yield from _text_form(f"Answer part {number}", part, "sentence", None)
+    else:
+        yield "Answer must be a list of two or more sentences"
 
 
 def _text_form(name: str, text: str, form: str, max_words: int | None) -> Iterator[str]:
@@ -192,7 +230,7 @@ def _adds_up(contract: ChapterContract) -> _Problems:
     parts = len(contract.chapter.fields.get("Answer", []))
     supplied: set[int] = set()
     for _, block in _body(contract):
-        named = [int(entry) for entry in block.fields.get("Supplies", []) if entry.isdigit()]
+        named = [int(entry) for entry in block.fields.get("Supplies", []) if is_part_number(entry)]
         if not named:
             yield block.line, "supplies no part of the chapter's Answer"
         for number in named:

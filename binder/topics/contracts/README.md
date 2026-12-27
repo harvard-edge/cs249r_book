@@ -20,7 +20,7 @@ books/config/volume-questions.yml ──────┴─▶ export.py    Markd
 | Read a volume's contracts | `./binder/binder info contracts --vol1` |
 | Show contracts in another tool | `./binder/binder info contracts --all --json` |
 | Change the fields of a block, or the guidance for writing one | `books/config/contract-template.yml`, and no code |
-| Change how a block is written in a chapter | `blocks.py` |
+| Write blocks from a script | `write_block` in `blocks.py`; no command uses it, and the tests build their chapters with it |
 | Add a rule | `check.py` |
 
 No other Python code parses the blocks, checks them, or numbers the sections. The question pages of

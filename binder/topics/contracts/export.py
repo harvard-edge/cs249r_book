@@ -14,7 +14,7 @@ import yaml
 from binder.cli.core.project_config import default_repo_root, resolve_manifest_path
 from binder.topics.check import Page
 from binder.topics.contracts import check
-from binder.topics.contracts.blocks import Block, ChapterContract, read_contract
+from binder.topics.contracts.blocks import Block, ChapterContract, is_part_number, read_contract
 from binder.topics.contracts.load_template import CHAPTER, FIELDS, SECTION
 
 _CHAPTER = re.compile(r"(?:^|/)(vol\d+)/(\d\d_[^/]+)/\2\.qmd$")
@@ -23,7 +23,8 @@ _CHAPTER = re.compile(r"(?:^|/)(vol\d+)/(\d\d_[^/]+)/\2\.qmd$")
 def load_volume_questions() -> dict[str, Any]:
     """Return the question each volume answers, and its answer in parts, by volume."""
     path = resolve_manifest_path(default_repo_root(), "volume_questions")
-    return yaml.safe_load(path.read_text(encoding="utf-8"))
+    questions = yaml.safe_load(path.read_text(encoding="utf-8"))
+    return questions if isinstance(questions, dict) else {}
 
 
 def volumes_data(pages: Iterable[Page]) -> tuple[dict[str, Any], list[str]]:
@@ -42,9 +43,10 @@ def volumes_data(pages: Iterable[Page]) -> tuple[dict[str, Any], list[str]]:
         volume, chapter = found.groups()
         problems += [f"{page.path}:{item.line}: {item.message}" for item in check.find(page, strict=True)]
         if volume not in volumes:
-            fields = questions.get(volume) or {}
-            if not (fields.get("Question") and fields.get("Answer")):
-                problems.append(f"books/config/volume-questions.yml: {volume} needs a Question and an Answer")
+            fields = questions.get(volume)
+            problems += [
+                f"books/config/volume-questions.yml: {volume}: {problem}" for problem in check.volume_problems(fields)
+            ]
             volumes[volume] = {"fields": fields, "chapters": []}
         volumes[volume]["chapters"].append(contract_data(chapter, read_contract(page.text)))
     if not volumes:
@@ -79,7 +81,7 @@ def _field_data(block: Block | None) -> dict[str, Any]:
     for name, rules in FIELDS[block.kind].items():
         if name in block.fields:
             value = block.value(name)
-            is_numbers = rules["form"] == "refs" and all(entry.isdigit() for entry in value)
+            is_numbers = rules["form"] == "refs" and all(is_part_number(entry) for entry in value)
             data[name] = [int(entry) for entry in value] if is_numbers else value
     return data
 
