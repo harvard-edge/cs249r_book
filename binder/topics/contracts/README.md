@@ -23,7 +23,7 @@ books/config/volume-questions.yml ──────┴─▶ export.py    Markd
 | Change how a block is written in a chapter | `blocks.py` |
 | Add a rule | `check.py` |
 
-No other code parses the blocks, checks them, or numbers the sections. The question pages of
+No other Python code parses the blocks, checks them, or numbers the sections. The question pages of
 the Instructor Hub (`instructors/tools/contracts.py`) read the JSON. The command checks every
 chapter first and prints no JSON if one fails:
 
@@ -36,7 +36,8 @@ chapter first and prints no JSON if one fails:
 ```
 
 `fields` holds the template's fields under their own names. A list field is a list, `Supplies`
-is a list of numbers, and any other field is one string. `number` is the section's number
+is a list of numbers, and any other field is one string. A field added to the template appears
+here, in the Markdown, and in the check without a change in the code. `number` is the section's number
 within its chapter, as the book prints it.
 
 The two Lua filters that act on the blocks when the book is built are in `books/shared/filters/`:

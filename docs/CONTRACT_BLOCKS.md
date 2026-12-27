@@ -67,10 +67,21 @@ Builds: >-
 The folded form is always safe, and it is what binder writes. `Teaches: none` is the
 form for a section that teaches no owned concept, which is common for an opening section.
 
-## What each field is for
+## The contract template
 
-The template, `books/config/contract-template.yml`, says what each field should give, with an
-example of each. When a field is wrong, the check prints that guidance with the problem.
+`books/config/contract-template.yml` defines both blocks once, for all four volumes. Open it
+before writing a contract. It holds:
+
+- the guidelines for writing one, at the top
+- the fields of each block, in order
+- for each field, what it should give, an example, its form (a question, one sentence, prose,
+  or a list), and its longest length
+
+When a field is wrong, the check prints the template's guidance with the problem. The check,
+the block writer, and `info contracts` all read that file. To change the shape of a
+contract, change the template.
+
+## Which sections have a block
 
 Purpose, Fallacies and Pitfalls, Summary, and Historical Perspective and Further Reading
 take no block. Every chapter has them, and the chapter template sets their job. Blocks stop
@@ -93,25 +104,6 @@ chapter's answer that the section establishes. Three things then hold:
 A volume reads the same way one level up: its chapter questions, in order, lead to what
 the volume promises. Each volume's question and answer are in
 `books/config/volume-questions.yml`.
-
-The outline is being written volume by volume. The template lists the volumes that carry
-it under `outlined`. In those, a section block has `Question`, `Answer`, `Supplies`,
-`Builds`, `Teaches`, and `Reader can`. In the others, a section block still has the
-earlier `Job`, `Teaches`, and `Reader can`, the chapter's `Answer` may be one prose
-statement, and the new fields are checked wherever they already appear.
-
-## The contract template
-
-`books/config/contract-template.yml` defines both blocks once, for all four volumes. Open it
-before writing a contract. It holds:
-
-- the guidelines for writing one, at the top
-- the fields of each block, in order
-- for each field, what it should give, an example, its form (a question, one sentence, prose,
-  or a list), and its longest length
-
-The check, the block writer, and `info contracts` all read that file. To change the shape of a
-contract, change the template.
 
 ## How the blocks relate to the concept map
 

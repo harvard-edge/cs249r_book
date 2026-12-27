@@ -60,7 +60,7 @@ Scripts under `binder/tools/` are not the public API. Pre-commit and CI call Bin
 | `release` | End-to-end release readiness checks (`--dry-run`, `--json`, `--source-only`). |
 | `clean` | Remove generated artifacts, Quarto caches, and stale worktrees. |
 | `reset` | Restore build YAML manifests after scoped builds. |
-| `info` | Read-only reports and inventories (`stats`, `figures`, `concepts`, `headers`, `acronyms`). |
+| `info` | Read-only reports and inventories (`stats`, `figures`, `concepts`, `concept-map`, `contracts`, `headers`, `acronyms`). `info contracts` prints what each chapter and section commits to, or hands it to another tool with `--json` ([guide](../../docs/CONTRACT_BLOCKS.md)). |
 | `render` | Generate derived assets such as plot galleries (`--vol1`–`--vol4`). |
 | `audit` | Heavier or ledgered audits outside normal commit checks. |
 | `layout` | PDF visual/layout diagnostics: whitespace, margin overflow, header/footer collisions, mapped chapter proofs, opener-fit checks, and table-only PDF audits. |

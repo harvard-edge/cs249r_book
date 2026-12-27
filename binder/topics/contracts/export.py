@@ -15,7 +15,7 @@ from binder.cli.core.project_config import default_repo_root, resolve_manifest_p
 from binder.topics.check import Page
 from binder.topics.contracts import check
 from binder.topics.contracts.blocks import Block, ChapterContract, read_contract
-from binder.topics.contracts.load_template import LISTED, SPECS
+from binder.topics.contracts.load_template import CHAPTER, FIELDS, SECTION
 
 _CHAPTER = re.compile(r"(?:^|/)(vol\d+)/(\d\d_[^/]+)/\2\.qmd$")
 
@@ -53,32 +53,17 @@ def volumes_data(pages: Iterable[Page]) -> tuple[dict[str, Any], list[str]]:
 
 
 def contract_data(name: str, contract: ChapterContract) -> dict[str, Any]:
-    """Return a chapter's contract as plain data, for tools that show it in another form.
-
-    ``fields`` has whatever fields the contract template gives a block, under their own names,
-    so a field added to the template reaches every tool without a change here.
-    """
-
-    def values(block: Block) -> dict[str, Any]:
-        found: dict[str, Any] = {}
-        for field_name in block.fields:
-            form = SPECS[block.kind].get(field_name, {}).get("form")
-            if form == "refs":
-                found[field_name] = [int(entry) for entry in block.items(field_name)]
-            else:
-                found[field_name] = block.items(field_name) if form in LISTED else block.text(field_name)
-        return found
-
+    """Return a chapter's contract as plain data, for tools that show it in another form."""
     return {
         "chapter": name,
         "title": contract.title,
-        "fields": values(contract.chapter) if contract.chapter else {},
+        "fields": _field_data(contract.chapter),
         "sections": [
             {
                 "number": section.number,
                 "title": section.title,
                 "id": section.identifier,
-                "fields": values(section.block) if section.block else {},
+                "fields": _field_data(section.block),
             }
             for section in contract.sections
             if not section.is_fixed
@@ -86,38 +71,45 @@ def contract_data(name: str, contract: ChapterContract) -> dict[str, Any]:
     }
 
 
+def _field_data(block: Block | None) -> dict[str, Any]:
+    """Return a block's fields under the template's names. Part numbers become integers."""
+    if block is None:
+        return {}
+    data: dict[str, Any] = {}
+    for name, rules in FIELDS[block.kind].items():
+        if name in block.fields:
+            value = block.value(name)
+            is_numbers = rules["form"] == "refs" and all(entry.isdigit() for entry in value)
+            data[name] = [int(entry) for entry in value] if is_numbers else value
+    return data
+
+
 def contract_markdown(path: str, contract: ChapterContract) -> str:
-    """Return a chapter's contract as a Markdown page: the argument, then each section's job."""
+    """Return a chapter's contract as a Markdown page: the chapter's fields, then each section's."""
     page = [f"## {contract.title}", "", f"`{path}`", ""]
-    if contract.subtitle:
-        page += [f"**Question.** {contract.subtitle}", ""]  # the block's Question repeats it
     if contract.chapter:
-        parts = contract.chapter.fields.get("Answer", [])
-        if len(parts) > 1:
-            page += ["**Answer.**", "", *(f"{n}. {part}" for n, part in enumerate(parts, 1)), ""]
-        else:
-            page += [f"**Answer.** {contract.chapter.text('Answer')}", ""]
-        for name in ("Assumes", "Argument"):
-            page += [f"**{name}.** {contract.chapter.text(name)}", ""]
-        page += ["**Leaves out.** " + "; ".join(contract.chapter.items("Leaves out")), ""]
-    number = 0
+        for name, rules in FIELDS[CHAPTER].items():
+            if rules["form"] == "parts":
+                parts = contract.chapter.items(name)
+                page += [f"**{name}.**", "", *(f"{n}. {part}" for n, part in enumerate(parts, 1)), ""]
+            else:
+                page += [f"**{name}.** {_field_text(contract.chapter, name)}", ""]
     for section in contract.sections:
         if section.is_fixed:
             continue
-        number += 1
-        page.append(f"{number}. **{section.title}**")
-        if section.block:
-            teaches = "; ".join(section.block.items("Teaches")) or "none"
-            if section.block.text("Question"):
-                page[-1] += f": *{section.block.text('Question')}*"
-            for name in ("Answer", "Supplies", "Builds", "Job"):
-                shown = ", ".join(section.block.fields.get(name, [])) if name == "Supplies" else section.block.text(name)
-                if shown:
-                    page.append(f"   - {name}: {('part ' if name == 'Supplies' else '') + shown}")
-            page += [
-                f"   - Teaches: {teaches}",
-                f"   - Reader can: {section.block.text('Reader can')}",
-            ]
-        else:
-            page.append("   - (no contract block)")
+        if section.block is None:
+            page += [f"{section.number}. **{section.title}**", "   - (no contract block)"]
+            continue
+        page.append(f"{section.number}. **{section.title}**: *{section.block.text('Question')}*")
+        page += [f"   - {name}: {_field_text(section.block, name)}" for name in FIELDS[SECTION] if name != "Question"]
     return "\n".join(page) + "\n"
+
+
+def _field_text(block: Block, name: str) -> str:
+    """Return a field on one line."""
+    value = block.value(name)
+    if isinstance(value, str):
+        return value
+    if FIELDS[block.kind][name]["form"] == "refs":
+        return "part " + ", ".join(value)
+    return "; ".join(value) or "none"

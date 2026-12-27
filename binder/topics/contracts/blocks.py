@@ -6,25 +6,26 @@ chapter has one under its subtitle, and each body section has one under its head
     ## The Training-Time Law {#sec-model-training-iron-law-a53f}
 
     <!-- # SECTION CONTRACT
-    Question:
-      How long does a training run take, and what does it cost?
-    Answer:
-      Time is the work of the run divided by the rate the machine delivers.
-    Job:
-      Turn the work of a run into time, energy, and cost.
+    Question: >-
+      What determines the time, energy, and rental cost of a planned run?
+    Answer: >-
+      The work and the machine's sustained rate set the time, and the time sets the cost.
+    Supplies: [1]
+    Builds: >-
+      Updates happen in order, so their times add up. The total sets the pace to sustain.
     Teaches:
       - Training-time law
-    Reader can:
-      Estimate how long a run takes and what a gain in utilization saves.
+    Reader can: >-
+      Estimate how long a planned run takes, then price that time in energy and money.
     -->
 
 The ``#`` after ``<!--`` makes the Quarto visual editor highlight the comment. The body of a
 block is YAML: a field is a name at the start of a line, and its value is the indented lines
-below it, or the rest of its own line. A prose value may be written in YAML's folded form
-(``Job: >-``), which is how ``write_block`` writes it, so that a colon or a ``#`` inside a
-sentence is never read as YAML syntax. ``docs/CONTRACT_BLOCKS.md`` explains what each field is for.
+below it, or the rest of its own line. ``write_block`` writes prose in YAML's folded form
+(``Answer: >-``), so that a colon or a ``#`` inside a sentence is never read as YAML syntax.
 
-The fields and their forms come from the template (``contract-template.yml``).
+The fields come from ``books/config/contract-template.yml``, which says what each one is for.
+``docs/CONTRACT_BLOCKS.md`` is the guide for authors.
 """
 
 from __future__ import annotations
@@ -36,7 +37,7 @@ from typing import Any, Iterator, Mapping, Sequence
 
 import yaml
 
-from binder.topics.contracts.load_template import CHAPTER, FIELDS, FIXED_SECTIONS, LISTS, OPTIONAL, SPECS
+from binder.topics.contracts.load_template import CHAPTER, FIELDS, FIXED_SECTIONS, is_listed
 
 WIDTH = 96
 
@@ -70,6 +71,10 @@ class Block:
         """Return a list field's entries. ``Teaches: none`` is an empty list."""
         found = self.fields.get(name, [])
         return [] if [entry.casefold() for entry in found] == ["none"] else found
+
+    def value(self, name: str) -> str | list[str]:
+        """Return a field in its own form: a list of entries, or one string."""
+        return self.items(name) if is_listed(self.kind, name) else self.text(name)
 
 
 @dataclass(frozen=True)
@@ -124,44 +129,52 @@ def read_blocks(lines: Sequence[str]) -> Iterator[Block]:
     A block shown inside fenced code is an example, not a block.
     """
     code = in_fences(lines)
-    number = 0
-    while number < len(lines):
-        opened = _OPEN.match(lines[number]) if number not in code else None
-        number += 1
-        if not opened:
+    end = 0  # the 1-based line where the last block ended
+    for start, line in enumerate(lines, 1):
+        opened = _OPEN.match(line)
+        if not opened or start <= end or start - 1 in code:
             continue
-        start, fields, problems, name = number, {}, [], ""
-        while number < len(lines) and lines[number].strip() != "-->":
-            line = lines[number]
-            number += 1
-            named = _FIELD.match(line)
-            if named:
-                name = named[1]
-                if name in fields:
-                    problems.append((number, f"{name} appears twice"))
-                rest = named[2]
-                if _FLOW.match(rest) and name in LISTS.get(opened[1], ()):
-                    fields[name] = [entry.strip() for entry in rest[1:-1].split(",") if entry.strip()]
-                else:
-                    fields[name] = [rest] if rest and rest != FOLDED else []
-            elif not line.strip():
-                continue
-            elif not name or not line.startswith("  "):
-                problems.append((number, f"not part of a field: {line.strip()[:40]!r}"))
-            elif name in LISTS.get(opened[1], ()) and line.strip().startswith("- "):
-                entry = line.strip()[2:].strip()
-                fields[name].append("" if entry == FOLDED else entry)
-            elif fields[name]:
-                fields[name][-1] = (fields[name][-1] + " " + line.strip()).strip()
-            else:
-                fields[name].append(line.strip())
-        if number >= len(lines):
+        kind = opened[1]
+        close = next((n for n in range(start, len(lines)) if lines[n].strip() == "-->"), None)
+        body = lines[start:close]
+        fields, problems = _read_fields(kind, body, start + 1)
+        if close is None:
+            end = len(lines)
             problems.append((start, "the block is never closed with a line that is only -->"))
-            number = len(lines) - 1
         else:
-            problems += _as_yaml(lines[start:number], fields, start)
-        number += 1
-        yield Block(opened[1], start, number, fields, tuple(problems))
+            end = close + 1
+            problems += _as_yaml(body, fields, start)
+        yield Block(kind, start, end, fields, tuple(problems))
+
+
+def _read_fields(kind: str, body: Sequence[str], first: int) -> tuple[dict[str, list[str]], list[tuple[int, str]]]:
+    """Return the fields of a block's body, and its problems. ``first`` is the body's first line."""
+    fields: dict[str, list[str]] = {}
+    problems: list[tuple[int, str]] = []
+    name = ""  # the field that an indented line belongs to
+    for number, line in enumerate(body, first):
+        text = line.strip()
+        named = _FIELD.match(line)
+        if named:
+            name, rest = named.groups()
+            if name in fields:
+                problems.append((number, f"{name} appears twice"))
+            if _FLOW.match(rest) and is_listed(kind, name):
+                fields[name] = [entry.strip() for entry in rest[1:-1].split(",") if entry.strip()]
+            else:
+                fields[name] = [rest] if rest and rest != FOLDED else []
+        elif not text:
+            continue
+        elif not name or not line.startswith("  "):
+            problems.append((number, f"not part of a field: {text[:40]!r}"))
+        elif is_listed(kind, name) and text.startswith("- "):
+            entry = text[2:].strip()
+            fields[name].append("" if entry == FOLDED else entry)
+        elif fields[name]:  # the line continues the entry or the sentence above it
+            fields[name][-1] = f"{fields[name][-1]} {text}".strip()
+        else:
+            fields[name].append(text)
+    return fields, problems
 
 
 class _Strict(yaml.SafeLoader):
@@ -216,41 +229,48 @@ def read_contract(text: str) -> ChapterContract:
     lines = text.split("\n")
     blocks = tuple(read_blocks(lines))
     by_line = {block.line: block for block in blocks}
-    title, title_line, subtitle, subtitle_end = "", 0, "", 0
+    skipped = in_fences(lines).union(*(range(block.line - 1, block.end) for block in blocks))
+
+    title, title_line = "", 0
     sections: list[Section] = []
-    count = 0
-    code = in_fences(lines)
-    inside = {n for block in blocks for n in range(block.line, block.end + 1)}
+    count = 0  # numbered sections so far
     for number, line in enumerate(lines, 1):
-        if number - 1 in code or number in inside:
-            continue
-        if _SUBTITLE.match(line) and not subtitle_end:
-            rest = range(number, len(lines))
-            close = next((n for n in rest if _DIV_CLOSE.match(lines[n])), None)
-            if close is not None:
-                subtitle, subtitle_end = " ".join(lines[number:close]).strip(), close + 1
-        heading = _HEADING.match(line)
+        heading = None if number - 1 in skipped else _HEADING.match(line)
         if not heading:
             continue
-        if len(heading[1]) == 1 and not title_line:
-            title, title_line = heading[2], number
-        elif len(heading[1]) == 2:
-            identifier = _ID.search(heading[3] or "")
-            numbered = ".unnumbered" not in (heading[3] or "")
+        level, words, attributes = len(heading[1]), heading[2], heading[3] or ""
+        if level == 1 and not title_line:
+            title, title_line = words, number
+        elif level == 2:
+            numbered = ".unnumbered" not in attributes
             count += numbered
+            identifier = _ID.search(attributes)
             sections.append(
                 Section(
-                    number,
-                    heading[2],
-                    identifier[1] if identifier else "",
-                    by_line.get(_next_content(lines, number)),
-                    count if numbered else 0,
+                    line=number,
+                    title=words,
+                    identifier=identifier[1] if identifier else "",
+                    block=by_line.get(_next_content(lines, number)),
+                    number=count if numbered else 0,
                 )
             )
+
+    subtitle, subtitle_end = _read_subtitle(lines, skipped)
     chapter = by_line.get(_next_content(lines, subtitle_end)) if subtitle_end else None
     if chapter and chapter.kind != CHAPTER:
         chapter = None
     return ChapterContract(title, title_line, subtitle, subtitle_end, chapter, tuple(sections), blocks)
+
+
+def _read_subtitle(lines: Sequence[str], skipped: set[int]) -> tuple[str, int]:
+    """Return the text of the subtitle div and the line that closes it, or "" and 0."""
+    for number, line in enumerate(lines):
+        if number in skipped or not _SUBTITLE.match(line):
+            continue
+        close = next((n for n in range(number + 1, len(lines)) if _DIV_CLOSE.match(lines[n])), None)
+        if close is not None:
+            return " ".join(lines[number + 1 : close]).strip(), close + 1
+    return "", 0
 
 
 def _next_content(lines: Sequence[str], after: int) -> int:
@@ -262,25 +282,33 @@ def _next_content(lines: Sequence[str], after: int) -> int:
 
 
 def write_block(kind: str, values: Mapping[str, str | Sequence[str]]) -> str:
-    """Return the text of a block, with its fields in the standard order and wrapped."""
+    """Return the text of a block, with the template's fields in order and wrapped."""
     out = [f"<!-- # {kind} CONTRACT"]
-    for name in FIELDS[kind]:
-        if name not in values and name in OPTIONAL[kind]:
-            continue
+    for name, rules in FIELDS[kind].items():
         value = values[name]
-        out.append(f"{name}:" if not isinstance(value, str) else f"{name}: {FOLDED}")
-        whole = {"break_long_words": False, "break_on_hyphens": False}  # a name stays in one piece
         if isinstance(value, str):
-            out += textwrap.wrap(value, WIDTH, initial_indent="  ", subsequent_indent="  ", **whole)
-        elif SPECS[kind][name]["form"] == "refs":
-            out[-1] += " [" + ", ".join(str(item) for item in value) + "]"
+            out += [f"{name}: {FOLDED}", *_wrap(value, "  ")]
+        elif rules["form"] == "refs":
+            out.append(f"{name}: [{', '.join(str(entry) for entry in value)}]")
         elif not value:
-            out[-1] += " none"
+            out.append(f"{name}: none")
         else:
-            for item in value:
-                if _UNSAFE.search(item):  # the folded form keeps a colon or hash as text
-                    out.append(f"  - {FOLDED}")
-                    out += textwrap.wrap(item, WIDTH, initial_indent="    ", subsequent_indent="    ", **whole)
+            out.append(f"{name}:")
+            for entry in value:
+                if _UNSAFE.search(entry):  # the folded form keeps a colon or hash as text
+                    out += [f"  - {FOLDED}", *_wrap(entry, "    ")]
                 else:
-                    out += textwrap.wrap(item, WIDTH, initial_indent="  - ", subsequent_indent="    ", **whole)
+                    out += _wrap(entry, "    ", first="  - ")
     return "\n".join([*out, "-->"])
+
+
+def _wrap(text: str, indent: str, first: str | None = None) -> list[str]:
+    """Wrap text at ``WIDTH``. A long name or a hyphenated word stays in one piece."""
+    return textwrap.wrap(
+        text,
+        WIDTH,
+        initial_indent=indent if first is None else first,
+        subsequent_indent=indent,
+        break_long_words=False,
+        break_on_hyphens=False,
+    )

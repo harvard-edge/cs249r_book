@@ -1,28 +1,33 @@
-"""A chapter states its outline in contract blocks, and they agree with its concept map.
+"""Every chapter states its outline in contract blocks, and they agree with its concept map.
 
-The chapter block sits under the subtitle and says why the chapter has its sections. Each
-body section then opens with a block that says what the section is for, which of the
-chapter's owned concepts it teaches, and what a reader can do afterward.
+The chapter block sits under the subtitle and answers the question the subtitle asks. Each body
+section then opens with a block that says what the section asks and answers, which parts of the
+chapter's answer it supplies, which owned concepts it teaches, and what a reader can do afterward.
 
-Bad: a body section with no block, a block that teaches a concept the chapter does not own,
-or a first-order concept that no section teaches.
+Bad: a body section with no block, a part of the chapter's answer that no section supplies, a
+block that teaches a concept the chapter does not own, or a first-order concept with no home.
 
 Good:
 
     ## The Training-Time Law {#sec-model-training-iron-law-a53f}
 
     <!-- # SECTION CONTRACT
-    Job:
-      Turn the work of a run into time, energy, and cost.
+    Question: >-
+      What determines the time, energy, and rental cost of a planned run?
+    Answer: >-
+      The work and the machine's sustained rate set the time, and the time sets the cost.
+    Supplies: [1]
+    Builds: >-
+      Updates happen in order, so their times add up. The total sets the pace to sustain.
     Teaches:
       - Training-time law
-    Reader can:
-      Estimate how long a run takes and what a gain in utilization saves.
+    Reader can: >-
+      Estimate how long a planned run takes, then price that time in energy and money.
     -->
 
 Purpose, Fallacies and Pitfalls, Summary, and Historical Perspective and Further Reading
 take no block: the chapter template sets their job. A chapter with no blocks at all is
-reported once, so that the rule can be adopted one chapter at a time with ``--strict``.
+reported only with ``--strict``.
 """
 
 from __future__ import annotations
@@ -34,15 +39,8 @@ from typing import Any, Iterator, Mapping
 
 from binder.cli.core.concept_maps import read_concept_map
 from binder.topics.check import Check, Finding, Page
-from binder.topics.contracts.blocks import WIDTH, Block, ChapterContract, read_contract
-from binder.topics.contracts.load_template import (
-    FIELDS,
-    SECTION,
-    SPECS,
-    TEMPLATE,
-    expected_fields,
-    is_outlined,
-)
+from binder.topics.contracts.blocks import WIDTH, Block, ChapterContract, Section, read_contract
+from binder.topics.contracts.load_template import FIELDS, SECTION, Rules
 
 _CHAPTER = re.compile(r"vol\d+/\d\d_[^/]+/\d\d_[^/]+\.qmd$")
 _BANNED = (
@@ -51,6 +49,7 @@ _BANNED = (
     (re.compile(r"\{python\}|`"), "code; a contract holds no computed value"),
     (re.compile(r"\$"), "math; a contract holds no formula"),
 )
+_END = re.compile(r"[.?!](?=\s|$)")  # the end of a sentence or a question
 _Problems = Iterator[tuple[int, str]]
 
 
@@ -63,12 +62,11 @@ def find(page: Page, *, strict: bool = False) -> Iterator[Finding]:
         if strict:
             yield _finding(1, "the chapter has no contract blocks")
         return
-    outlined = is_outlined(page.path.replace("\\", "/"))
     problems = [
         *_placement(contract),
-        *_shape(contract, page.lines, outlined),
+        *_shape(contract, page.lines),
         *_questions(contract),
-        *(_adds_up(contract) if outlined else ()),
+        *_adds_up(contract),
         *_concepts(contract, page),
     ]
     for line, message in sorted(problems):
@@ -103,117 +101,97 @@ def _placement(contract: ChapterContract) -> _Problems:
             yield block.line, "a contract that follows neither the subtitle nor a ## heading"
 
 
-def _shape(contract: ChapterContract, lines: list[str], outlined: bool = False) -> _Problems:
-    """Report blocks whose fields are missing, out of order, empty, or unreadable.
-
-    In a volume that carries the full outline, a block has exactly the outline's fields. In
-    the others it has the earlier fields and may already carry the outline's.
-    """
+def _shape(contract: ChapterContract, lines: list[str]) -> _Problems:
+    """Report blocks whose fields are missing, out of order, empty, or unreadable."""
     for block in contract.blocks:
         yield from block.problems
-        needed = expected_fields(block.kind, outlined)
-        allowed = needed if outlined else FIELDS[block.kind]
-        present = tuple(name for name in allowed if name in block.fields or name in needed)
-        if tuple(block.fields) != present:
-            optional = [name for name in allowed if name not in needed]
-            extra = f" (optional: {', '.join(optional)})" if optional else ""
-            missing = "".join(_guide(block.kind, name) for name in needed if name not in block.fields)
-            yield block.line, f"fields must be {', '.join(needed)}, in that order{extra}{missing}"
-        for name in FIELDS[block.kind]:
-            if name in block.fields and not block.fields[name]:
-                yield block.line, f"{name} is empty{_guide(block.kind, name)}"
-            elif name in block.fields:
-                rules = SPECS[block.kind][name]
-                guide = _guide(block.kind, name)
-                for message in _form(name, block.fields[name], rules, outlined):
-                    yield block.line, message + guide
-                    guide = ""  # said once for each field
-        for number in range(block.line, min(block.end - 1, len(lines))):
-            line = lines[number]
+        fields = FIELDS[block.kind]
+        if list(block.fields) != list(fields):
+            missing = "".join(_guide(rules) for name, rules in fields.items() if name not in block.fields)
+            yield block.line, f"fields must be {', '.join(fields)}, in that order{missing}"
+        for name, rules in fields.items():
+            if name in block.fields:
+                problems = list(_form(name, block.fields[name], rules))
+                if problems:
+                    problems[0] += _guide(rules)  # said once for each field
+                yield from ((block.line, problem) for problem in problems)
+        for number in range(block.line + 1, min(block.end, len(lines) + 1)):
+            line = lines[number - 1]
             if len(line) > WIDTH + 4:
-                yield number + 1, f"line is longer than {WIDTH + 4} characters"
+                yield number, f"line is longer than {WIDTH + 4} characters"
             for pattern, why in _BANNED:
                 if pattern.search(line):
-                    yield number + 1, f"contains {why}"
+                    yield number, f"contains {why}"
 
 
-def _guide(kind: str, name: str) -> str:
+def _guide(rules: Rules) -> str:
     """Return the template's guidance for a field, to follow a message about it."""
-    return f". {name} should give {SPECS[kind][name]['guide']}"
+    return f". {rules['name']} should give {rules['guide']}"
 
 
-_END = re.compile(r"[.?!](?=\s|$)")
-
-
-def _form(name: str, entries: str | list[str], rules: Mapping[str, Any], outlined: bool = False) -> Iterator[str]:
-    """Report a value that does not have the form the contract template gives its field."""
-    form = rules.get("form")
-    limit = rules.get("max_words")
-    if isinstance(entries, str):
-        entries = [entries]
-    if form == "refs":
+def _form(name: str, entries: list[str], rules: Rules) -> Iterator[str]:
+    """Report a value that does not have the form the template gives its field."""
+    form = rules["form"]
+    if not entries:
+        yield f"{name} is empty"
+    elif form == "refs":
         if not all(entry.isdigit() and int(entry) > 0 for entry in entries):
             yield f"{name} must list part numbers, as [1] or [1, 3]"
-        return
-    if form == "parts":
-        if not outlined and len(entries) == 1:
-            return  # a chapter Answer still written as prose, in a volume not yet outlined
-        low, high = rules.get("min_items", 1), rules.get("max_items", len(entries))
+    elif form == "parts":
+        low, high = rules["min_items"], rules["max_items"]
         if not low <= len(entries) <= high:
             yield f"{name} must have {low} to {high} numbered parts, not {len(entries)}"
         for number, entry in enumerate(entries, 1):
-            for message in _form(f"{name} part {number}", entry, {"form": "sentence", "max_words": limit}):
-                yield message
+            yield from _text_form(f"{name} part {number}", entry, "sentence", rules.get("max_words"))
+    elif form != "list":
+        yield from _text_form(name, " ".join(entries), form, rules.get("max_words"))
+
+
+def _text_form(name: str, text: str, form: str, max_words: int | None) -> Iterator[str]:
+    """Report text that is too long, or that is not the one question or sentence it should be."""
+    if max_words and len(text.split()) > max_words:
+        yield f"{name} is longer than {max_words} words"
+    if form == "prose":
         return
-    value = " ".join(entries)
-    if limit and form != "list" and len(value.split()) > limit:
-        yield f"{name} is longer than {limit} words"
-    if form in ("question", "sentence"):
-        ends = _END.findall(value)
-        mark = "?" if form == "question" else "."
-        kind = "question" if form == "question" else "sentence"
-        if not value.rstrip().endswith(mark):
-            yield f"{name} must be one {kind} that ends with {mark!r}"
-        elif len(ends) != 1:
-            yield f"{name} must be one {kind}, not {len(ends)}"
+    mark = "?" if form == "question" else "."
+    count = len(_END.findall(text))
+    if not text.rstrip().endswith(mark):
+        yield f"{name} must be one {form} that ends with {mark!r}"
+    elif count != 1:
+        yield f"{name} must be one {form}, not {count}"
 
 
 def _questions(contract: ChapterContract) -> _Problems:
-    """Report a subtitle that is not the chapter's question, and two sections that ask the same one."""
-    rules = TEMPLATE["question"]
-    if contract.subtitle and rules:
-        for message in _form("the subtitle", contract.subtitle, rules):
-            yield contract.title_line or 1, message
+    """Report a chapter Question that is not the subtitle, and two sections that ask the same one."""
     if contract.chapter and "Question" in contract.chapter.fields:
         if contract.chapter.text("Question").split() != contract.subtitle.split():
             yield contract.chapter.line, "Question must repeat the subtitle word for word"
     asked: dict[str, str] = {}
+    for section, block in _body(contract):
+        question = " ".join(block.text("Question").casefold().split())
+        if question in asked:
+            yield block.line, f"asks the same question as {asked[question]!r}"
+        elif question:
+            asked[question] = section.title
+
+
+def _body(contract: ChapterContract) -> Iterator[tuple[Section, Block]]:
+    """Yield each body section that has a block, with its block."""
     for section in contract.sections:
-        block = section.block
-        if block is None or section.is_fixed or "Question" not in block.fields:
-            continue
-        if not SPECS[SECTION]["Question"].get("unique_in_chapter"):
-            continue
-        key = " ".join(block.text("Question").casefold().split())
-        if key and key in asked:
-            yield block.line, f"asks the same question as {asked[key]!r}"
-        asked.setdefault(key, section.title)
+        if section.block and not section.is_fixed:
+            yield section, section.block
 
 
 def _adds_up(contract: ChapterContract) -> _Problems:
     """Report a part of the chapter's Answer that no section supplies, and a section that supplies none.
 
-    2026-12-26: this is the mechanical half of "the sections add up to the chapter's
-    answer". Whether a section really establishes the part it names is an editor's call.
+    Whether a section really establishes the part it names is an editor's call.
     """
     if contract.chapter is None:
         return
     parts = len(contract.chapter.fields.get("Answer", []))
     supplied: set[int] = set()
-    for section in contract.sections:
-        block = section.block
-        if block is None or section.is_fixed:
-            continue
+    for _, block in _body(contract):
         named = [int(entry) for entry in block.fields.get("Supplies", []) if entry.isdigit()]
         if not named:
             yield block.line, "supplies no part of the chapter's Answer"
@@ -238,8 +216,7 @@ def _concepts(contract: ChapterContract, page: Page) -> _Problems:
         return
     owned = set(found.owned)
     taught: Counter[str] = Counter()
-    blocks: list[Block] = [s.block for s in contract.sections if s.block and not s.is_fixed]
-    for block in blocks:
+    for _, block in _body(contract):
         for name in block.items("Teaches"):
             taught[name] += 1
             if name not in owned:
