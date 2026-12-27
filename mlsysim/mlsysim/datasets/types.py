@@ -24,6 +24,7 @@ class DatasetProfile(BaseModel):
     episodes: Optional[Quantity] = None
     total_duration: Optional[Quantity] = None
     embodiments: Optional[int] = None
+    skills: Optional[int] = Field(default=None, ge=1)
     tasks: Optional[int] = None
     # Separate datasets pooled into this collection (None for a single dataset).
     source_datasets: Optional[int] = Field(default=None, ge=1)
