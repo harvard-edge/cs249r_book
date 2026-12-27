@@ -19,7 +19,7 @@ hook:
 
 driving_question: "How should one training job that is too large and too slow for one node split across 1,024 GPUs?"
 
-recall: "Lecture 5: a ring AllReduce moves 2(N-1)/N times the payload per worker; for the 175B model's 350 GB of FP16 gradients that is about 699 GB per GPU at N = 1,024, about 14 s at 50 GB/s, whatever N is (derived)."
+recall: "Lecture 5: a ring AllReduce moves 2(N-1)/N times the payload per worker; for the 175B model's 350 GB of BF16 gradients that is about 699 GB per GPU at N = 1,024, about 14 s at 50 GB/s, whatever N is (derived)."
 
 running_example: "The volume's Archetype A reference job: a 175B dense transformer, 16 B per parameter of mixed-precision Adam state (2,800 GB), on 1,024 H100s in 128 nodes of 8 (NVLink 450 GB/s per direction inside a node, NDR InfiniBand 50 GB/s per port between nodes). Scoreboard: pure data parallelism 15% efficiency (Napkin Math 6.5); then the section 6.6 step model: TP 8 x DP 128 76%; TP 8 x PP 4 x DP 32 80% with ZeRO-1 to fit about 24 GB per GPU; TP 8 x PP 8 x DP 16 81%, fits unsharded at 43.8 GB. Shown as the real thing through an 8-GPU NVLink board photo, InfiniBand cables, and Llama 3 405B's published layouts (Dubey et al. 2024, Table 4)."
 
@@ -124,8 +124,8 @@ concept_questions:
     read: "§6.3.3"
   - id: 11
     q: "Can ZeRO-3 alone train the 175B model?"
-    picture: "Prediction card, then memory use and separate bars for transfer on 64 GPUs and compute on the 1,024-GPU reference fleet."
-    numbers: "2,800/64 = 43.75 GB + 4.8 GB activations = 48.55 GB (chapter rounds 48.6). Each of the 64 GPUs transfers 1.03 TB per step in gathers and ReduceScatter. At 20.7 s on one NDR port, transfer takes about 3x the 7.25 s of compute per GPU on the 1,024-GPU reference fleet (Napkin Math 6.7, §6.5, §6.6)."
+    picture: "Prediction card, then memory use and separate bars for transfer on 64 A100s and compute on the 1,024-H100 reference fleet."
+    numbers: "2,800/64 = 43.75 GB + 4.83 GB activations = 48.58 GB (chapter rounds 48.6). Each of the 64 A100s transfers 1.03 TB per step in gathers and ReduceScatter. At 20.7 s on one NDR port, transfer takes about 3x the 7.25 s of compute per GPU on the 1,024-H100 reference fleet (Napkin Math 6.7, §6.5, §6.6)."
     example: "the reference model"
     read: "§6.5"
   - id: 12
@@ -183,7 +183,7 @@ worked_examples:
   - name: "Napkin Math 6.5: scaling efficiency of the 175B job"
     steps: ["given: 175B, 2M tokens per update, 1,024 H100s, FP8 at 50% of 1,979 TFLOP/s, FP16 gradients, 50 GB/s", "6 x 175e9 x 2e6 = 2.1e18 FLOPs; 2.07 s per GPU", "ring transfer of 350 GB about 14 s; 11.9 s exposed", "eta = 2.1 / 14.0 = 15%", "meaning: the scaling wall of pure data parallelism"]
   - name: "Napkin Math 6.4 and 6.7: ZeRO stages and the 175B fit"
-    steps: ["7B x 16 B = 112 GB > 80 GB", "ZeRO-1 29.3 GB, ZeRO-2 15.5 GB, ZeRO-3 1.75 GB on 64 GPUs", "175B: 2,800/64 = 43.75 GB + 4.8 GB = 48.55 GB, fits", "Each of the 64 GPUs transfers 1.03 TB per step in 20.7 s on one port, about three times the 7.25 s of compute per GPU on the 1,024-GPU reference fleet.", "meaning: capacity bought with bandwidth"]
+    steps: ["7B x 16 B = 112 GB > 80 GB", "ZeRO-1 29.3 GB, ZeRO-2 15.5 GB, ZeRO-3 1.75 GB on 64 GPUs", "175B on 64 A100s: 2,800/64 = 43.75 GB + 4.83 GB = 48.58 GB, fits", "Each of the 64 GPUs transfers 1.03 TB per step in 20.7 s on one port, about three times the 7.25 s of compute per GPU on the 1,024-H100 reference fleet.", "meaning: capacity bought with bandwidth"]
   - name: "Napkin Math 6.8: the pipeline bubble"
     steps: ["(p-1)/(m+p-1)", "p = 4, m = 4: 42.9%; p = 8, m = 32: 17.9%", "your turn: p = 16, m = 32: 31.9%", "below 10% needs m > 135", "meaning: microbatches must outnumber stages, and they grow the batch"]
   - name: "Section 6.6: the hybrid scoreboard"
@@ -196,7 +196,7 @@ active_learning:
     answer: "C: 24.84% without warmup, 23.74% with gradual warmup, against 23.60% (Goyal Table 1)."
   - at_minute: 6
     type: retrieval
-    prompt: "Write the bytes each worker sends in a ring AllReduce of M bytes; price 350 GB at 50 GB/s."
+    prompt: "Write the bytes each worker sends in a ring AllReduce of M bytes; price 350 GB of BF16 gradients at 50 GB/s."
     answer: "2(N-1)/N x M, about 699 GB per GPU at N = 1,024, about 14 s."
   - at_minute: 16
     type: estimate
@@ -208,8 +208,8 @@ active_learning:
     answer: "Bcrit = 16,000; 8,192 is 0.51 of it; crossover near 125 GPUs."
   - at_minute: 37.5
     type: predict
-    prompt: "Can ZeRO-3 alone train the 175B model on 64 GPUs of 80 GB? Does it fit? Is it fast?"
-    answer: "It fits at 48.55 GB per GPU. Each of the 64 GPUs takes 20.7 s to transfer 1.03 TB per step, about three times the 7.25 s of compute per GPU on the 1,024-GPU reference fleet. No layer is split."
+    prompt: "Can ZeRO-3 alone train the 175B model on 64 A100s of 80 GB? Does it fit? Is it fast?"
+    answer: "It fits at 48.58 GB per A100. Each of the 64 GPUs takes 20.7 s to transfer 1.03 TB per step, about three times the 7.25 s of compute per GPU on the 1,024-H100 reference fleet. No layer is split."
   - at_minute: 46
     type: estimate
     prompt: "What fraction idles at p = 16, m = 32?"
@@ -346,7 +346,7 @@ coverage:
   secondary: ["Sparse embedding sharding (one card)", "Sequence and context parallelism (one card)", "Expert parallelism (one card)", "Alignment training co-location (optional frame)", "FP8 training precision contract (one line)"]
 
 notes_for_author:
-  - "Derived numbers are computed in images/calcs.py (run it to print every value with its slide label). Where the deck's exact value differs from the chapter's rounded one, the slide shows the computed value and the note names the chapter's: 699 GB (chapter about 700), 48.55 GB (chapter 48.6)."
+  - "Derived numbers are computed in images/calcs.py (run it to print every value with its slide label). Where the deck's exact value differs from the chapter's rounded one, the slide shows the computed value and the note names the chapter's: 699 GB (chapter about 700), 48.58 GB (chapter 48.6)."
   - "Outside numbers were read from the papers on 2026-10-18: Goyal et al. 2017 Table 1, Figure 3 legends, sections 4.3 and 5.5 (PDF text); Shoeybi et al. 2019 Figure 5 and section 5 (PDF text); Dubey et al. 2024 Table 4 (arXiv HTML)."
   - "Code and config lines were checked against PyTorch 2.14 docs (DistributedDataParallel, FSDP ShardingStrategy, init_process_group timeout default 10 minutes for NCCL, torch.distributed.pipelining Schedule1F1B signature, torch.utils.checkpoint) and the DeepSpeed configuration docs (zero_optimization.stage 0-3; train_micro_batch_size_per_gpu; gradient_accumulation_steps)."
   - "The HGX photo shows a B200 board; the slide labels it so and uses it as the 8-GPU NVLink domain, the same layout as the reference cluster's H100 nodes."

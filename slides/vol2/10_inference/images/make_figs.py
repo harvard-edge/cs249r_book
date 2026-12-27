@@ -18,8 +18,8 @@ Sources (all via MLSysIM)
   - Azure LLM inference traces (CC BY): Scenarios.LlmChatTrace2023,
     LlmCodeTrace2023 (Patel et al., ISCA 2024) and LlmChatWeekTraffic2024
     (Stojkovic et al., HPCA 2025), series in Literature.
-  - KV admission: Scenarios.Llama3_70BLongContextAdmissionDgxH100 and
-    Llama3_70BChatAdmissionDgxH100 (Napkin Math 10.5).
+  - KV admission: Scenarios.Llama3_70BLongContextAdmissionDgxH100 with 80 decimal GB per GPU (Napkin Math 10.4).
+    Chat example: the same calculation with 1,149 tokens, the sum of the median prompt and median answer in the Azure 2023 conversation trace.
   - Precision: Scenarios.Llama2_70BPrecisionDividendGqaTp8 (Napkin Math 10.7).
   - Roofline: Hardware.Cloud.H100 ridge point; decode intensity from
     Scenarios.Llama3_70B_DecodeH100.
@@ -294,7 +294,7 @@ for k in (1, 2, 3):
     cb(k)
 
 def reasoning():
-    # Napkin Math 10.4: 100 ms per token (assumed), 128 reasoning tokens, one-token answer
+    # Napkin Math 10.6: 100 ms per token (assumed), 128 reasoning tokens, one-token answer
     think, ans = 12.8, 0.1
     fig, ax = plt.subplots(figsize=(5.8, 1.9))
     ax.barh(1, ans, color=C['data'], height=0.5)
@@ -313,7 +313,7 @@ def reasoning():
     ax.set_xlabel('Seconds of decoding (assumed 100 ms per token)')
     sp.save(fig, out / 'reasoning.svg')
 reasoning()
-FREE, LONG, N_LONG = (526.0, 42.9, int(12.0))
+FREE, LONG, N_LONG = (478.8, 42.9, int(11.0))
 
 def kv(k):
     fig, ax = plt.subplots(figsize=(4.4, 3.3))
@@ -321,16 +321,16 @@ def kv(k):
     ax.add_patch(Rectangle((0, 0), W, FREE, fill=False, ec=C['text'], lw=1.2))
     for i in range(N_LONG):
         ax.add_patch(Rectangle((0.06, i * LONG + 1.5), W - 0.12, LONG - 2.4, color=C['memory']))
-    ax.text(W / 2, 260, '12 requests\n× 42.9 GB\n(128K tokens)', ha='center', va='center', color='white', fontsize=12, fontweight='bold', bbox=dict(fc=C['memory'], ec='none', pad=2))
+    ax.text(W / 2, 239.4, '11 requests\n× 42.9 GB\n(128K tokens)', ha='center', va='center', color='white', fontsize=12, fontweight='bold', bbox=dict(fc=C['memory'], ec='none', pad=2))
     ax.plot([0, 2 * W + 0.6], [FREE, FREE], color=C['danger'], lw=2)
-    ax.text(W + 0.3, 545, '526 GB free for KV, 8× H100', ha='center', fontsize=11.5, color=C['danger'], fontweight='bold')
+    ax.text(W + 0.3, 497.8, '478.8 GB free for KV, 8× H100', ha='center', fontsize=11.5, color=C['danger'], fontweight='bold')
     a = 1.0 if k >= 2 else 0.0
     x2 = W + 0.6
     ax.add_patch(Rectangle((x2, 0), W, FREE, fill=False, ec=C['text'], lw=1.2, alpha=a))
     ax.add_patch(Rectangle((x2 + 0.06, 1.5), W - 0.12, FREE - 3, color=C['data'], alpha=a))
-    ax.text(x2 + W / 2, 260, '1,397 requests\n× 377 MB\n(median chat,\n1,149 tokens)', ha='center', va='center', color='white', fontsize=12, fontweight='bold', alpha=a)
+    ax.text(x2 + W / 2, 239.4, '1,271 requests\n× 376.5 MB\n(chat example,\n1,149 tokens)', ha='center', va='center', color='white', fontsize=12, fontweight='bold', alpha=a)
     ax.set_xlim(-0.05, 2 * W + 0.65)
-    ax.set_ylim(0, 580)
+    ax.set_ylim(0, 532.8)
     hide(ax)
     sp.save(fig, out / f'kv_step{k}.svg')
 for k in (1, 2):

@@ -108,7 +108,7 @@ def hook(k, size=(5.9, 2.8), fs=12.5, name=None):
     fig, ax = plt.subplots(figsize=size)
     t = np.linspace(0, 60, 400)
     t_end = T_CHANGE + 48.0
-    rows = [('HTTP errors', 'neutral', lambda t: np.zeros_like(t), 'normal'), ('p99 latency', 'neutral', lambda t: np.zeros_like(t), 'under 12 ms'), ('feature nulls', 'danger', lambda t: np.where((t >= T_CHANGE) & (t < t_end), 1.0, 0.0), '8% of queries'), ('conversion', 'danger', lambda t: np.where((t >= T_CHANGE) & (t < t_end), -1.0, 0.0), 'down 3.2%')]
+    rows = [('HTTP errors', 'neutral', lambda t: np.zeros_like(t), 'normal'), ('request latency', 'neutral', lambda t: np.zeros_like(t), 'under 12 ms'), ('feature nulls', 'danger', lambda t: np.where((t >= T_CHANGE) & (t < t_end), 1.0, 0.0), '8% of queries'), ('conversion', 'danger', lambda t: np.where((t >= T_CHANGE) & (t < t_end), -1.0, 0.0), 'down 3.2%')]
     for i, (lab, ck, f, note) in enumerate(rows):
         y = 3 - i
         a = 1.0 if i < 2 or k >= 2 else 0.0
@@ -445,9 +445,9 @@ for k in (1, 2):
 fig, ax = plt.subplots(figsize=(5.4, 3.0))
 ax.add_patch(Rectangle((15.83333333, 0.6), 21.33333333 - 15.83333333, 0.8, facecolor=C['danger_l'], edgecolor=C['danger'], lw=1.5))
 ax.text((15.83333333 + 21.33333333) / 2, 1.0, 'facebook.com unreachable\nabout 5.5 h', ha='center', va='center', fontsize=13, fontweight='bold', color=C['danger'])
-for t, lab, y, ha in (('meta_peak', '15:40 routing\nchanges peak', 2.15, 'center'), ('meta_return', '21:17 routes\nreturn', 2.15, 'center')):
-    ax.plot([{'15:40 routing\nchanges peak': 15.66666667, '21:17 routes\nreturn': 21.28333333}[lab]], [1.6], 'v', ms=12, color=C['network'])
-    ax.text({'15:40 routing\nchanges peak': 15.66666667, '21:17 routes\nreturn': 21.28333333}[lab], y, lab, ha=ha, va='center', fontsize=12, fontweight='bold', color=C['network'])
+for t, lab, y, ha in (('meta_peak', '15:40 routing\nchanges peak', 2.15, 'center'), ('meta_return', '21:17 BGP\nactivity peaks', 2.15, 'center')):
+    ax.plot([{'15:40 routing\nchanges peak': 15.66666667, '21:17 BGP\nactivity peaks': 21.28333333}[lab]], [1.6], 'v', ms=12, color=C['network'])
+    ax.text({'15:40 routing\nchanges peak': 15.66666667, '21:17 BGP\nactivity peaks': 21.28333333}[lab], y, lab, ha=ha, va='center', fontsize=12, fontweight='bold', color=C['network'])
 ax.text(18.6, 0.15, 'resolvers saw 30× normal DNS queries', ha='center', fontsize=12, fontweight='bold', color=C['neutral'])
 ax.set_xlim(14.5, 22.5)
 ax.set_ylim(-0.1, 2.7)
@@ -474,7 +474,7 @@ ax.set_yticks([])
 ax.spines['left'].set_visible(False)
 ax.set_xlabel('Share (%), Microsoft Philly, 96,260 jobs over two months')
 sp.save(fig, out / 'philly.svg')
-life = 36.0
+life = 30.0
 months = np.linspace(0, life, 200)
 own = 59800000.0 / 1000000.0 + 125000.0 / 1000000.0 * months
 rent80 = 2392064.0 / 1000000.0 * months
@@ -491,7 +491,7 @@ for k in (1, 2):
     ax.text(14, 79, 'cross at 26.4 months', ha='left', color=C['danger'], fontsize=11.5, fontweight='bold')
     a = 1.0 if k >= 2 else 0.0
     ax.plot(months, rent50, color=C['compute'], lw=2.4, ls='--', alpha=a)
-    ax.text(1, 56, 'rent, 50% busy:\nno crossing in 36\nmonths (derived)', color=C['compute'], fontsize=11, fontweight='bold', ha='left', va='top', alpha=a)
+    ax.text(1, 56, 'rent, 50% busy:\nno crossing in 30\nmonths (derived)', color=C['compute'], fontsize=11, fontweight='bold', ha='left', va='top', alpha=a)
     ax.set_xlim(0, life)
     ax.set_ylim(0, 110)
     ax.set_xticks(np.arange(0, life + 1, 6))

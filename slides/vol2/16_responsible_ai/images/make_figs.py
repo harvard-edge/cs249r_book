@@ -411,10 +411,11 @@ def alerts():
     ax.set_ylim(-0.2, rows_)
     ax.set_aspect('equal')
     ax.axis('off')
+    ax.set_title('7.5 expected false alerts per check', color=RED, fontweight='bold')
     sp.save(fig, out('alerts.svg'))
 
 def overhead():
-    rows = [('Fairness-aware training', 5.0, 15.0, 'train'), ('DP-SGD', 30.0, 300.0, 'train'), ('Federated learning', 200.0, 500.0, 'train'), ('Adversarial training', 100.0, 1000.0, 'train'), ('Sampled KernelSHAP', 50.0, 200.0, 'serve'), ('Exhaustive SHAP', 5000.0, 100000.0, 'serve')]
+    rows = [('Fairness-aware training', 5.0, 15.0, 'train'), ('DP-SGD', 30.0, 300.0, 'train'), ('Federated learning', 200.0, 500.0, 'train'), ('Adversarial training', 100.0, 1000.0, 'train'), ('Sampled KernelSHAP', 50.0, 200.0, 'serve'), ('Exhaustive SHAP (6–10 features)', 6300.0, 102300.0, 'serve')]
     for k in (1, 2):
         fig, ax = plt.subplots(figsize=(5.2, 2.6))
         for i, (lab, lo, hi, path) in enumerate(rows):

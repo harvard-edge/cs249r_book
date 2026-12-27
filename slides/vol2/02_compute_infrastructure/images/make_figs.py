@@ -14,7 +14,7 @@ Every value is from the rendered chapter (Compute Infrastructure, dev build of
     floors 69.2, 42.1, 17.6 ms at 2.04, 3.35, 8 TB/s (Sec. 2.3.1).
   - Roofline: H100 FP16 989 TFLOP/s, 3.35 TB/s, ridge 295.2 FLOP/byte;
     decode 1 FLOP/byte (0.34 percent of peak), batch 64 (about 22 percent),
-    training with 2,048 local tokens (Sec. 2.3.2, Example 2.2).
+    training with 2,048 local tokens (Sec. 2.3.2, table 7 and Figure 8; batch 64 in the paragraph following Figure 8).
   - H200 against H100: same peak, 1.4x bandwidth, 1.8x labeled capacity, modeled
     decode speedup 1.4x (Napkin Math 2.2).
   - Die arithmetic share: CPU 5-10, GPU 50-60, TPU 70-80, ASIC over 90
@@ -23,14 +23,14 @@ Every value is from the rendered chapter (Compute Infrastructure, dev build of
     dense FP16/BF16 rate and a TDP (via MLSysIM local CSV series), fit about 1.2x
     per year; V100 0.42, A100 0.78, H100 1.41, B200 2.25 TFLOP/s/W (table 2).
   - Node state: 175B with mixed-precision Adam, 350 + 350 + 700 + 700 + 700 GB
-    plus 100-400 GB activations (table 11); DGX H100 640 GB. Per GPU under
+    plus 100-400 GB activations (table 9); DGX H100 640 GB. Per GPU under
     TP-8 without ZeRO: optimizer 175, master 87.5, weights and gradients 87.5,
-    total 375 GB; offloading optimizer and master leaves 112.5 GB (Example 2.4).
-    The 25 GB of activations and workspace is derived as the remainder.
+    total 375 GB; offloading optimizer and master leaves 112.5 GB (Example 2.3).
+    The example assumes 20 GB for activations and 5 GB for workspace per GPU.
   - Staircase: 10 GB at 3,350, 450, 50 GB/s: 3.0, 22.2, 200 ms (Napkin 2.3).
   - Tensor-parallel AllReduce: 384 per microbatch, 75.2 ms over NVLink, 528 ms
     over PCIe Gen5 at 64 GB/s, against 604 ms of modeled compute (Sec.
-    2.5.2, Example 2.3).
+    2.5.3, Example 2.4).
   - Rack power: 12 kW traditional, 47 kW four-node DGX H100 scenario,
     100 kW liquid class (Sec. 2.6.2 figure), GB200 NVL72 120 kW (Sec. 2.6.2).
   - Package and system power: MLSysIM vol2/02_compute_infrastructure/data/accelerator_power_ratings.csv
@@ -42,8 +42,8 @@ Every value is from the rendered chapter (Compute Infrastructure, dev build of
     percent local efficiency, 24.0 h; / 0.51 = 47.1; x 1.03 = 48.5; x 1.10 =
     53.3; x 1.05 = 56.0 h (Napkin Math 2.4). At 100 percent of the FP16 peak,
     10.8 h (derived).
-  - Delivered share of peak: batch-1 decode bound 0.34 percent (FP16, Example
-    2.2); assumed local efficiency 45 percent (FP16, Napkin Math 2.4); 8,192-GPU
+  - Delivered share of peak: batch-1 decode bound 0.34 percent (FP16, Figure
+    8); assumed local efficiency 45 percent (FP16, Napkin Math 2.4); 8,192-GPU
     scenario 10.8 / 56.0 = 19 percent (derived).
 
 Run from this folder: python3 make_figs.py
@@ -369,7 +369,7 @@ for k, upto in ((1, 2), (2, 3), (3, 6)):
     ax.text(0, 20.5, 'derived', ha='center', fontsize=12.5, color=C['neutral'], fontweight='bold')
     sp.save(fig, out / f'pod_chain_step{k}.svg')
 sp.hbars(out / 'delivered.svg', [('Decode, batch 1\n(FP16)', 0.34, 'memory', '0.34%, a bound'), ('Local training\n(FP16)', 45.0, 'compute', '45%, assumed'), ('Llama 3 405B\n(BF16)', 41.0, 'data', '41% MFU, measured'), ('8,192-GPU scenario\n(FP16)', 19.0, 'network', '19%, derived')], '%', log=False, xlabel='Share of peak that becomes progress, %', size=(4.3, 2.9))
-# State per GPU as pipeline stages are added: 2,800 GB / (8 GPUs x stages) (Sec. 2.5.3)
+# State per GPU as pipeline stages are added: 2,800 GB / (8 GPUs x stages) (Sec. 2.5.1)
 _pipe = [(1, 350.0), (2, 175.0), (4, 87.5), (8, 43.8)]
 for k in (1, 2):
     fig, ax = plt.subplots(figsize=(4.4, 2.6))
