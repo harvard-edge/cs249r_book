@@ -493,9 +493,14 @@ def test_an_unclosed_block_is_the_only_thing_reported(tmp_path):
         ({"Question": ["How?"], "Answer": PARTS}, "Question must be one question"),
         ({"Question": "How?", "Answer": "One sentence."}, "Answer must be a list"),
         ({"Question": "How?", "Answer": ["One sentence.", None]}, "Answer must be a list"),
+        ({"Brief": " "}, "needs a Brief"),
+        ({"Next": None}, "Next must give one line"),
+        ({"Next": {"Part I: Foundations": ""}}, "Next must give one line"),
     ],
 )
 def test_a_malformed_volume_question_is_a_problem(monkeypatch, answered, problem):
+    if isinstance(answered, dict):
+        answered = {"Question": "How?", "Answer": PARTS, "Brief": "In short.", "Next": {}} | answered
     monkeypatch.setattr("binder.topics.contracts.export.load_volume_questions", lambda: {"vol1": answered})
     _, problems = volumes_data([Page("vol1/08_training/08_training.qmd", GOOD_OUTLINE)])
     assert len(problems) == 1 and problem in problems[0], problems

@@ -132,6 +132,10 @@ The `volN-questions.qmd` pages come from the contracts in the chapters
 `python3 instructors/tools/contracts.py` and commit the pages with the change.
 A commit hook and the validate workflow stop when a page is out of date.
 
+The lines between the parts of the road map are the `Next` entries of
+`volume-questions.yml`. When a volume gains, loses, or renames a part, the generator
+stops and names the parts that need a line.
+
 ### What changes by itself, and what needs an edit
 
 | When this changes | Do this |
