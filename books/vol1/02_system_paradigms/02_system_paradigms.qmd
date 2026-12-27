@@ -365,6 +365,8 @@ class LightLatency:
         rf" \approx \frac{{2 \times \text{{Distance}}}}{{{fiber_speed_tex_str} \text{{ km/s}}}}"
     )
     fiber_speed_math = fmt_math(rf"\FiberPropagationSpeed\approx {fiber_speed_tex_str}")
+    safety_budget_ms_str = fmt_time(safety_budget_ms, "millisecond", precision=0, commas=False)
+    safety_budget_math = fmt_math(rf"<{fmt_int(safety_budget_ms)}\text{{ ms}}")
     min_latency_ms_str = fmt_time(min_latency_ms, 'millisecond', precision=0, commas=False)
     min_latency_str = fmt_text(min_latency_ms_str, " round-trip")
     distance_km_str = fmt_length(distance_km, unit=kilometer, precision=0, commas=True)
@@ -374,7 +376,7 @@ LightLatency.min_latency_value = LightLatency.min_latency_ms_str
 
 Even if the server could decide the instant the frame arrived, the camera would still have to wait for the reply. The **light barrier**\index{Light barrier!definition}\index{Light barrier!latency floor} is the lower bound on latency that the speed of light\index{Physical constraints!speed of light} imposes on that round trip.[^fn-latency-system-tradeoff] Let $\text{Distance}$ denote the one-way path length and $\FiberPropagationSpeed$ the propagation speed in optical fiber. The round trip in @eq-latency-physics covers the distance twice, once in each direction:
 `{python} LightLatency.latency_equation_math` {#eq-latency-physics}
-In optical fiber, `{python} LightLatency.fiber_speed_math` km/s, roughly two-thirds of the speed of light in a vacuum. Within the plant, the time the signal spends traveling is negligible on the scale of the inspection deadline. Consider instead a sensor in California that sends data to a server in Virginia. The straight-line distance is about `{python} LightLatency.distance_km_str`, so even along that shortest path the signal takes about `{python} LightLatency.min_latency_str`. A safety system with a 10 ms reaction budget must rule out this path on propagation time alone, before accounting for routing, queuing, or computation.
+In optical fiber, `{python} LightLatency.fiber_speed_math` km/s, roughly two-thirds of the speed of light in a vacuum. Within the plant, the time the signal spends traveling is negligible on the scale of the inspection deadline. Consider instead a sensor in California that sends data to a server in Virginia. The straight-line distance is about `{python} LightLatency.distance_km_str`, so even along that shortest path the signal takes about `{python} LightLatency.min_latency_str`. A safety system with a `{python} LightLatency.safety_budget_ms_str` reaction budget must rule out this path on propagation time alone, before accounting for routing, queuing, or computation.
 
 ### The power wall {.unnumbered}
 
@@ -623,7 +625,7 @@ Keeping the weight on chip also saves the energy of fetching it again from off-c
 
 Deployment choices are governed by physics, not just preference. Check your understanding:
 
-- [ ] **Light barrier**: Can you use the cross-country propagation bound to explain why that distant cloud path cannot meet a $<10\text{ ms}$ safety deadline?
+- [ ] **Light barrier**: Can you use the cross-country propagation bound to explain why that distant cloud path cannot meet a `{python} LightLatency.safety_budget_math` safety deadline?
 - [ ] **Power wall**: Can you explain why a workload that exceeds a phone's sustained heat-dissipation budget cannot maintain its initial performance?
 - [ ] **Memory wall**: Can you explain why data movement is often more expensive (in time and energy) than computation?
 
@@ -1175,7 +1177,7 @@ For a microcontroller listening for a wake word, the rate of work matters even w
 # └─────────────────────────────────────────────────────────────────────────────
 import mlsysim
 from mlsysim.fmt import check, fmt, fmt_flops, fmt_flop_rate, fmt_memory, fmt_memory_capacity, fmt_percent, fmt_time
-from mlsysim.core.units import MB, MiB, MFLOPs, GFLOPs, byte, millisecond, second
+from mlsysim.core.units import bit, MB, MiB, MFLOPs, GFLOPs, byte, millisecond, second
 
 class DoorbellScorecard:
     """Flash and latency values behind the smart doorbell scorecard."""
@@ -1214,6 +1216,7 @@ class DoorbellScorecard:
     compute_ms_str = fmt_time(round(perf.latency_compute.to(millisecond).magnitude) * millisecond, millisecond, precision=0, commas=False)
     overhead_ms_str = fmt_time(round(perf.latency_overhead.to(millisecond).magnitude) * millisecond, millisecond, precision=0, commas=False)
     latency_ms_str = fmt_time(round(latency.to(millisecond).magnitude) * millisecond, millisecond, precision=0, commas=False)
+    weight_bits_str = fmt((weight_bytes / scenario.workload.parameters.magnitude).to(bit).magnitude, precision=0)
     weight_mb_str = fmt_memory(weight_bytes, unit=MB, precision=1, commas=False)
     flash_mb_str = fmt_memory_capacity(flash_capacity, unit=MiB, precision=0, commas=False)
     flash_decimal_m_str = fmt(flash_decimal_m, precision=2, commas=False)
@@ -1223,9 +1226,9 @@ class DoorbellScorecard:
     strict_sla_ms_str = fmt_time(strict_sla, millisecond, precision=0, commas=False)
 ```
 
-A smart doorbell uses a visual wake-word model [@chowdhery2019vww] to decide whether a person is in view. On the ESP32-S3 microcontroller used in @tbl-representative-systems, the model's `{python} DoorbellScorecard.weight_mb_str` of 16-bit weights occupy `{python} DoorbellScorecard.flash_util_pct_str` of the flash labeled `{python} DoorbellScorecard.flash_mb_str` (`{python} DoorbellScorecard.flash_decimal_m_str` million bytes). The weights fit, but the intermediate results and runtime state must fit separately in static random-access memory (SRAM). The device must also supply enough power to run the camera, process frames, and sleep between inspections. Both checks remain open until @sec-ml-systems-tinyml-advantages-operational-tradeoffs-2d40.
+A smart doorbell uses a visual wake-word model [@chowdhery2019vww] to decide whether a person is in view. On the ESP32-S3 microcontroller used in @tbl-representative-systems, the model's `{python} DoorbellScorecard.weight_mb_str` of `{python} DoorbellScorecard.weight_bits_str`-bit weights occupy `{python} DoorbellScorecard.flash_util_pct_str` of the flash labeled `{python} DoorbellScorecard.flash_mb_str` (`{python} DoorbellScorecard.flash_decimal_m_str` million bytes). The weights fit, but the intermediate results and runtime state must fit separately in static random-access memory (SRAM). The device must also supply enough power to run the camera, process frames, and sleep between inspections. Both checks remain open until @sec-ml-systems-tinyml-advantages-operational-tradeoffs-2d40.
 
-The model requires `{python} DoorbellScorecard.flops_str` per frame. The hardware specification gives a rate for FP32 arithmetic but no separate rate for the model's 16-bit operations. Using the FP32 rate of `{python} DoorbellScorecard.rate_str` as an estimate gives `{python} DoorbellScorecard.compute_ms_str` for the arithmetic. The estimate assumes that the shorter memory transfer overlaps the arithmetic, so only the `{python} DoorbellScorecard.overhead_ms_str` of fixed overhead adds to that time. The resulting `{python} DoorbellScorecard.latency_ms_str` fits within a `{python} DoorbellScorecard.canonical_sla_ms_str` deadline. Sensor acquisition and any other work outside the estimate must fit in the time left.
+The model requires `{python} DoorbellScorecard.flops_str` per frame. The hardware specification gives a rate for FP32 arithmetic but no separate rate for the model's `{python} DoorbellScorecard.weight_bits_str`-bit operations. Using the FP32 rate of `{python} DoorbellScorecard.rate_str` as an estimate gives `{python} DoorbellScorecard.compute_ms_str` for the arithmetic. The estimate assumes that the shorter memory transfer overlaps the arithmetic, so only the `{python} DoorbellScorecard.overhead_ms_str` of fixed overhead adds to that time. The resulting `{python} DoorbellScorecard.latency_ms_str` fits within a `{python} DoorbellScorecard.canonical_sla_ms_str` deadline. Sensor acquisition and any other work outside the estimate must fit in the time left.
 
 Suppose the chime must now sound within `{python} DoorbellScorecard.strict_sla_ms_str`. The model and machine stay fixed, so the estimate stays the same. In @fig-doorbell-scorecard the weights fit in flash as before, while the estimated latency now reaches `{python} DoorbellScorecard.latency_util_pct_str` of the tighter budget. The arithmetic alone exceeds the new deadline.
 
@@ -2996,7 +2999,7 @@ Suppose instead that the factory permits raw video to leave the site. The uplink
 
 ::: {#nbk-ml-systems-bandwidth-bottleneck .callout-notebook title="The bandwidth bottleneck"}
 
-**Problem**: A factory has `{python} BandwidthBottleneck.num_cameras_str` cameras recording 1080p video at `{python} BandwidthBottleneck.bb_fps_str`. Can the uplink carry the raw video streams\index{Bandwidth!bottleneck, video streaming}? How much traffic remains if an edge server\index{Edge ML!bandwidth reduction} sends one record per detected defect?
+**Problem**: A factory has `{python} BandwidthBottleneck.num_cameras_str` cameras recording `{python} BandwidthBottleneck.video_height_str`p video at `{python} BandwidthBottleneck.bb_fps_str`. Can the uplink carry the raw video streams\index{Bandwidth!bottleneck, video streaming}? How much traffic remains if an edge server\index{Edge ML!bandwidth reduction} sends one record per detected defect?
 
 **Physics**:
 
@@ -6405,8 +6408,8 @@ A model that fits in a phone's memory for prediction can exhaust that memory dur
 # │      FP16 byte width.
 # │
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import check, fmt_multiple, fmt_qty
-from mlsysim.core.units import BYTES_FP16, BYTES_TRAINING_STATE_MIXED_PRECISION, byte
+from mlsysim.fmt import check, fmt_int, fmt_multiple, fmt_qty
+from mlsysim.core.units import BYTES_FP16, BYTES_TRAINING_STATE_MIXED_PRECISION, bit, byte
 
 class TrainServeBytes:
     """Per-parameter memory of mixed-precision training versus FP16 inference."""
@@ -6425,11 +6428,12 @@ class TrainServeBytes:
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     train_bytes_str = fmt_qty(train_bytes_per_param, unit=byte, precision=0)
+    infer_bits_str = fmt_int(infer_bytes_per_param.to(bit).magnitude)
     infer_bytes_str = fmt_qty(infer_bytes_per_param, unit=byte, precision=0)
     train_to_infer_mult_str = fmt_multiple(train_to_infer_ratio, precision=0)
 ```
 
-In a **train-serve split**\index{Train-serve split!definition}\index{Train-serve split!economics}\index{Hybrid ML!train-serve split}, a server trains the model and sends its weights to the device that makes predictions. In a common mixed-precision setup, the weights and the state needed to update them take about `{python} TrainServeBytes.train_bytes_str` per parameter [@rajbhandari2020]. For prediction, the device stores `{python} TrainServeBytes.infer_bytes_str` per parameter for the 16-bit weights alone. The training state thus occupies `{python} TrainServeBytes.train_to_infer_mult_str` as much storage per parameter before we count intermediate results on either machine (@sec-model-training-optimization-algorithm-system-implications-f9f2).[^fn-train-serve-asymmetry]
+In a **train-serve split**\index{Train-serve split!definition}\index{Train-serve split!economics}\index{Hybrid ML!train-serve split}, a server trains the model and sends its weights to the device that makes predictions. In a common mixed-precision setup, the weights and the state needed to update them take about `{python} TrainServeBytes.train_bytes_str` per parameter [@rajbhandari2020]. For prediction, the device stores `{python} TrainServeBytes.infer_bytes_str` per parameter for the `{python} TrainServeBytes.infer_bits_str`-bit weights alone. The training state thus occupies `{python} TrainServeBytes.train_to_infer_mult_str` as much storage per parameter before we count intermediate results on either machine (@sec-model-training-optimization-algorithm-system-implications-f9f2).[^fn-train-serve-asymmetry]
 
 Once the device has the weights, it can make many predictions before the next update. It spreads the cost of training and delivering the model over those predictions and avoids a round trip for each one. The device still needs room for the rest of the working set and enough energy to keep up with the inputs.
 

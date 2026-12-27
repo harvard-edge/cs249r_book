@@ -1250,25 +1250,6 @@ As established in @sec-network-architectures-evolution-perceptron-multilayer-net
 
 #### Matrix operations hardware acceleration {#sec-hardware-acceleration-matrix-operations-hardware-acceleration-514a}
 
-Accelerators therefore need units that handle whole tiles\index{Matrix operation!hardware acceleration}. @Lst-matrix_unit demonstrates a representative dedicated matrix unit that processes an entire $16{\times}16$ block at once, illustrating why matrix instructions and Tensor Cores can deliver much higher throughput than scalar or vector-only execution paths [@nvidia_tensors_fp16_2017; @intel2021amx].
-
-::: {#lst-matrix_unit lst-cap="**Illustrative Matrix-Unit Operation**: Representative load, matrix-multiply-accumulate, and store instructions operate on matrix blocks rather than individual scalar elements."}
-
-```{.text}
-mload mr1, (weight_ptr)     # Load e.g., 16x16 block of
-                            # weight matrix
-mload mr2, (input_ptr)      # Load corresponding input block
-mzero mr3                   # Clear the accumulator block
-matmul.mm mr3, mr1, mr2     # Multiply and accumulate entire
-                            # blocks at once
-mstore (output_ptr), mr3    # Store computed output block
-```
-
-:::
-
-```{=latex}
-\vspace*{-1.5ex}
-```
 ```{python}
 #| echo: false
 # ┌─────────────────────────────────────────────────────────────────────────────
@@ -1292,10 +1273,31 @@ class MatrixTile:
     check(side > 0, "Tile dimensions must be positive.")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    tile_math = fmt_math(rf"{side}{{\times}}{side}")
+    cube_math = fmt_math(rf"{side}{{\times}}{side}{{\times}}{side}")
     product_math = fmt_math(rf"{side}^3={fmt_int(macs).replace(',', '{,}')}")
 ```
 
-The instruction `matmul.mm` specifies the work for a whole tile. A full $16{\times}16{\times}16$ tile product contains `{python} MatrixTile.product_math` multiply-accumulate operations. A single instruction can take several cycles to complete that work. The cycle count depends on the instruction and the architecture. Sustained throughput also depends on the number of matrix units, operand precision, issue rate, pipeline behavior, and whether memory can keep the units fed.
+Accelerators therefore need units that handle whole tiles\index{Matrix operation!hardware acceleration}. @Lst-matrix_unit demonstrates a representative dedicated matrix unit that processes an entire `{python} MatrixTile.tile_math` block at once, illustrating why matrix instructions and Tensor Cores can deliver much higher throughput than scalar or vector-only execution paths [@nvidia_tensors_fp16_2017; @intel2021amx].
+
+::: {#lst-matrix_unit lst-cap="**Illustrative Matrix-Unit Operation**: Representative load, matrix-multiply-accumulate, and store instructions operate on matrix blocks rather than individual scalar elements."}
+
+```{.text}
+mload mr1, (weight_ptr)     # Load e.g., 16x16 block of
+                            # weight matrix
+mload mr2, (input_ptr)      # Load corresponding input block
+mzero mr3                   # Clear the accumulator block
+matmul.mm mr3, mr1, mr2     # Multiply and accumulate entire
+                            # blocks at once
+mstore (output_ptr), mr3    # Store computed output block
+```
+
+:::
+
+```{=latex}
+\vspace*{-1.5ex}
+```
+The instruction `matmul.mm` specifies the work for a whole tile. A full `{python} MatrixTile.cube_math` tile product contains `{python} MatrixTile.product_math` multiply-accumulate operations. A single instruction can take several cycles to complete that work. The cycle count depends on the instruction and the architecture. Sustained throughput also depends on the number of matrix units, operand precision, issue rate, pipeline behavior, and whether memory can keep the units fed.
 
 Much like vector processing, matrix acceleration has deep historical roots; digital signal processors (DSPs) and graphics processors optimized matrix computations in the 1980s–1990s for image processing, scientific computing, and 3D rendering [@owens2008; @hwu2011]. Neural networks have made matrix multiplication commercially dominant, driving the integration of two-dimensional systolic arrays and matrix execution engines (such as NVIDIA Tensor Cores and Google TPUs) directly into processor datapaths.
 
@@ -1362,7 +1364,7 @@ output = gamma * (H - mean) / sqrt(var + eps) + beta  # Normalization
 
 The label *nonlinear* hides three different execution patterns. Pointwise functions such as ReLU leave elements independent and therefore map naturally to vector lanes or parallel threads. Reductions such as the mean and variance in batch normalization introduce cross-element dependencies: partial results must be combined before later stages can proceed. Special functions such as exponential, logarithm, and reciprocal square root add a numerical trade-off because their implementations balance latency, precision, and valid input range. The dependency pattern, not the mathematical label alone, determines whether vector arithmetic, a reduction tree, or a specialized approximation path is appropriate. A faster special-function path accelerates only the operation it implements; it does not remove surrounding tensor traffic or synchronization.
 
-During training, batch normalization [@ioffe2015batch] collects statistics across samples for each feature. Once the variance is ready, the kernel can compute a reciprocal square root and apply the normalization. Softmax needs an exponential for each score and a sum across the entire normalization dimension. \index{Batch normalization!hardware implementation}\index{ReLU!conditional operation overhead} A naive scalar implementation of a rectified linear unit (ReLU) can incur branch overhead or extra memory transfers. @Lst-traditional_overhead contrasts the memory and dependency overheads of pointwise activation against multi-pass normalization in an unfused loop model.
+During training, batch normalization\index{Batch normalization!hardware implementation} [@ioffe2015batch] collects statistics across samples for each feature. Once the variance is ready, the kernel can compute a reciprocal square root and apply the normalization. Softmax needs an exponential for each score and a sum across the entire normalization dimension.  A naive scalar implementation of a rectified linear unit (ReLU)\index{ReLU!conditional operation overhead} can incur branch overhead or extra memory transfers. @Lst-traditional_overhead contrasts the memory and dependency overheads of pointwise activation against multi-pass normalization in an unfused loop model.
 
 ::: {#lst-traditional_overhead lst-cap="**ReLU and BatchNorm Operations**: Neural networks process input data through element-wise selections and multiple normalization passes, highlighting efficiency challenges in naive implementations."}
 
@@ -1623,6 +1625,7 @@ class AttentionHeadTensorCoreCalc:
     head_dim_str = fmt(head_dim, precision=0, commas=False)
     macs_m_str = fmt_count(macs, scale="M", precision=1, commas=False, label="MAC")
     flops_mflop_str = fmt_flops(flops * flop, unit=MFLOP, precision=1, commas=False)
+    scalar_clock_ghz_str = fmt_int(scalar_clock_hz / 1e9)
     scalar_ms_str = fmt_time(scalar_ms, unit="millisecond", precision=1, commas=False)
     tensor_speedup_mult_str = fmt_multiple(round(tensor_speedup), precision=0, commas=False)
     tensor_core_ms_str = fmt_time(tensor_core_ms, unit="millisecond", precision=1, commas=False)
@@ -1631,7 +1634,7 @@ class AttentionHeadTensorCoreCalc:
     key_math = fmt_math(rf"{head_dim}{{\times}}{seq_len}")
 ```
 
-For a single transformer attention head over a `{python} AttentionHeadTensorCoreCalc.seq_len_str`-token sequence with `{python} AttentionHeadTensorCoreCalc.head_dim_str`-dimensional embeddings, the $\AttentionQueryMatrix\times \AttentionKeyMatrix^T$ product multiplies a `{python} AttentionHeadTensorCoreCalc.query_math` matrix by a `{python} AttentionHeadTensorCoreCalc.key_math` matrix. That is roughly `{python} AttentionHeadTensorCoreCalc.macs_m_str`, or `{python} AttentionHeadTensorCoreCalc.flops_mflop_str` when the multiply and add are counted separately. At an assumed rate of one FLOP per cycle on a 2 GHz scalar processor, that matrix product would take `{python} AttentionHeadTensorCoreCalc.scalar_ms_str`. In the SIMT kernel of @lst-cuda_simt, each thread executes a scalar fused multiply-add for every pair of inputs in its dot product. Dedicated matrix engines\index{Matrix operation!neural network workloads} group these dot products into tiles and reuse operands across many multiply-accumulate operations on chip. NVIDIA GPUs expose Tensor Cores\index{Tensor Core!hardware execution}\index{Tensor Core!energy efficiency}, the reduced-precision matrix units,[^fn-dally-gpu-precision] whereas Google TPUs use matrix units built around systolic arrays. Both execute tiled matrix multiplication and accumulation.[^fn-tensor-core-alignment]
+For a single transformer attention head over a `{python} AttentionHeadTensorCoreCalc.seq_len_str`-token sequence with `{python} AttentionHeadTensorCoreCalc.head_dim_str`-dimensional embeddings, the $\AttentionQueryMatrix\times \AttentionKeyMatrix^T$ product multiplies a `{python} AttentionHeadTensorCoreCalc.query_math` matrix by a `{python} AttentionHeadTensorCoreCalc.key_math` matrix. That is roughly `{python} AttentionHeadTensorCoreCalc.macs_m_str`, or `{python} AttentionHeadTensorCoreCalc.flops_mflop_str` when the multiply and add are counted separately. At an assumed rate of one FLOP per cycle on a `{python} AttentionHeadTensorCoreCalc.scalar_clock_ghz_str` GHz scalar processor, that matrix product would take `{python} AttentionHeadTensorCoreCalc.scalar_ms_str`. In the SIMT kernel of @lst-cuda_simt, each thread executes a scalar fused multiply-add for every pair of inputs in its dot product. Dedicated matrix engines\index{Matrix operation!neural network workloads} group these dot products into tiles and reuse operands across many multiply-accumulate operations on chip. NVIDIA GPUs expose Tensor Cores\index{Tensor Core!hardware execution}\index{Tensor Core!energy efficiency}, the reduced-precision matrix units,[^fn-dally-gpu-precision] whereas Google TPUs use matrix units built around systolic arrays. Both execute tiled matrix multiplication and accumulation.[^fn-tensor-core-alignment]
 
 Assume, for illustration, that the Tensor Cores of a single streaming multiprocessor complete the score matrix product for that `{python} AttentionHeadTensorCoreCalc.seq_len_str`-token sequence in `{python} AttentionHeadTensorCoreCalc.tensor_core_ms_str`, an implied rate of about `{python} AttentionHeadTensorCoreCalc.tensor_rate_str` and a small slice of a full GPU's tensor peak. The tiled path is then roughly `{python} AttentionHeadTensorCoreCalc.tensor_speedup_mult_str` faster than the scalar baseline. The tiled datapath lets each fetched operand serve multiple operations without a higher clock frequency. Whether a workload reaches that rate depends on tile reuse, matrix shape, numeric precision, and memory delivery.
 
@@ -1712,7 +1715,7 @@ mma.sync.aligned.m16n8k16.row.col.f32.f16.f16.f32
 
 :::
 
-Here inputs $\GemmLeftOperand$ (`{python} WarpTile.left_math`) and $\GemmRightOperand$ (`{python} WarpTile.right_math`) are FP16, while accumulator $\GemmOutputMatrix$ and destination $\MatrixMultiplyDestination$ (`{python} WarpTile.output_math`) are FP32. The register operands in @lst-tensor_core_op represent the per-thread fragment held by each of the `{python} WarpLayout.threads_str` threads in the warp rather than the entire matrix tile. Because each 32-bit GPU register packs two `{python} WarpTile.fp16_str`-bit FP16 values, a single thread's four source registers `{a0,a1,a2,a3}` hold `{python} WarpTile.a_str` FP16 elements of $\GemmLeftOperand$, so all `{python} WarpLayout.threads_str` threads together supply the `{python} WarpTile.a_math` elements of the `{python} WarpTile.left_math` tile. Similarly, `{b0,b1}` holds `{python} WarpTile.b_str` FP16 elements per thread (`{python} WarpTile.b_math` elements for the `{python} WarpTile.right_math` tile $\GemmRightOperand$), and `{c0,c1,c2,c3}` holds four `{python} WarpTile.fp32_str`-bit FP32 accumulator elements per thread (`{python} WarpTile.c_math` elements for the `{python} WarpTile.output_math` tile $\GemmOutputMatrix$).
+Here inputs $\GemmLeftOperand$ (`{python} WarpTile.left_math`) and $\GemmRightOperand$ (`{python} WarpTile.right_math`) are FP16, while accumulator $\GemmOutputMatrix$ and destination $\MatrixMultiplyDestination$ (`{python} WarpTile.output_math`) are FP32. The register operands in @lst-tensor_core_op represent the per-thread fragment held by each of the `{python} WarpLayout.threads_str` threads in the warp rather than the entire matrix tile. Because each `{python} WarpTile.fp32_str`-bit GPU register packs two `{python} WarpTile.fp16_str`-bit FP16 values, a single thread's four source registers `{a0,a1,a2,a3}` hold `{python} WarpTile.a_str` FP16 elements of $\GemmLeftOperand$, so all `{python} WarpLayout.threads_str` threads together supply the `{python} WarpTile.a_math` elements of the `{python} WarpTile.left_math` tile. Similarly, `{b0,b1}` holds `{python} WarpTile.b_str` FP16 elements per thread (`{python} WarpTile.b_math` elements for the `{python} WarpTile.right_math` tile $\GemmRightOperand$), and `{c0,c1,c2,c3}` holds four `{python} WarpTile.fp32_str`-bit FP32 accumulator elements per thread (`{python} WarpTile.c_math` elements for the `{python} WarpTile.output_math` tile $\GemmOutputMatrix$).
 
 A single warp instruction evaluates all `{python} WarpTile.work_math` multiply-accumulate operations that would otherwise require `{python} WarpTile.fmas_str` separate scalar fused multiply-add (`fma`) instructions per thread. The scalar count comes from updating each of the four accumulators once for every step along the reduction dimension. Each time the scheduler issues a scalar `fma` to the warp, every active lane needs an element of `A`, an element of `B`, and its running sum. The scheduler can issue only a limited number of instructions per cycle. The lanes also share the register file's read ports, the connections that carry operands to the arithmetic units. When the lanes request more reads than those ports can serve in a cycle, some operations must wait.
 
@@ -3215,7 +3218,7 @@ Each bank stores bits in rows and columns. If the requested row is closed, the c
 from mlsysim import Hardware
 from mlsysim.core.units import millimeter
 from mlsysim.core.units import ureg
-from mlsysim.fmt import check, fmt_area, fmt_int, fmt_math
+from mlsysim.fmt import check, fmt_area, fmt_int, fmt_math, fmt_length
 
 class SpeedOfLightLimitCalc:
     """Chip-area reference for the signal-propagation callout."""
@@ -3238,10 +3241,13 @@ class SpeedOfLightLimitCalc:
     check(bus_bits == 1024, "Prose: HBM3 bus width")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    distance_mm_str = fmt_length(distance, unit=millimeter, precision=0)
+    speed_math = fmt_math(rf"\approx {speed_fraction:g}\VacuumLightSpeed")
     transit_math = fmt_math(
         rf"{distance.magnitude:g}\text{{ mm}}/({speed_fraction:g}\VacuumLightSpeed) \approx {round(transit_ps, -1):.0f}\text{{ ps}}"
     )
     h100_die_area_mm2_str = fmt_area(h100_die_area, unit=millimeter**2, commas=False)
+    clock_ghz_str = fmt_int(clock.to("GHz").magnitude)
     period_math = fmt_math(rf"1/({fmt_int(clock.to('GHz').magnitude)}\text{{ GHz}}) = {fmt_int(period_ps)}\text{{ ps}}")
     bus_bits_str = fmt_int(bus_bits)
 ```
@@ -3252,9 +3258,9 @@ class SpeedOfLightLimitCalc:
 
 **Math**:
 
-1.  **Clock cycle**: At 2 GHz, `{python} SpeedOfLightLimitCalc.period_math`.
+1.  **Clock cycle**: At `{python} SpeedOfLightLimitCalc.clock_ghz_str` GHz, `{python} SpeedOfLightLimitCalc.period_math`.
 2.  **DRAM access**: A request may wait in a queue while the bank is busy. Opening the row, selecting the data, and sending it back take additional time. At the assumed clock rate, the full read can take 100+ cycles.
-3.  **Distance, for comparison**: On an H100-class `{python} SpeedOfLightLimitCalc.h100_die_area_mm2_str` die, signals travel ~20 mm; at $\approx 0.5\VacuumLightSpeed$, `{python} SpeedOfLightLimitCalc.transit_math`, less than one cycle, so wire distance is not what makes an HBM access slow.
+3.  **Distance, for comparison**: On an H100-class `{python} SpeedOfLightLimitCalc.h100_die_area_mm2_str` die, signals travel ~`{python} SpeedOfLightLimitCalc.distance_mm_str`; at `{python} SpeedOfLightLimitCalc.speed_math`, `{python} SpeedOfLightLimitCalc.transit_math`, less than one cycle, so wire distance is not what makes an HBM access slow.
 
 **Systems insight**: Most of the wait comes from the steps in the read. The propagation estimate omits wiring and routing delays. Independent reads can overlap the 100-plus-cycle access path. A lookup that needs the result of the first read must wait before it can issue the next request. Registers and SRAM supply operands at the rate the array needs while reusing values that would otherwise cross HBM repeatedly.
 
@@ -4218,6 +4224,10 @@ class TransformerLayerCalc:
     check(softmax.elements == batch_size * num_heads * seq_len**2, "Prose: one softmax score per batch, head and position pair")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    projection_count_str = fmt_int(qkv.out_features // hidden_dim)
+    value_bytes_str = fmt_int(qkv.bytes_per_weight.to("byte").magnitude)
+    softmax_flops_per_element_str = fmt_int(softmax.flops_per_element)
+    softmax_bytes_math = fmt_math(rf"\times 2 \times {fmt_int(softmax.bytes_per_value.to('byte').magnitude)}")
     t_hidden_str = fmt(hidden_dim, precision=0, commas=False)
     t_batch_str = fmt(batch_size, precision=0, commas=False)
     t_seq_str = fmt(seq_len, precision=0, commas=False)
@@ -4240,14 +4250,14 @@ For one GPT-2 XL layer during prefill, with hidden dimension $\HiddenDimension$ 
 
 **Attention QKV projection**:
 
-- FLOPs: 2 $\times$ 3 $\times$ `{python} TransformerLayerCalc.t_batch_str` $\times$ `{python} TransformerLayerCalc.t_seq_str` $\times$ `{python} TransformerLayerCalc.t_hidden_str` $\times$ `{python} TransformerLayerCalc.t_hidden_str` $\approx$ `{python} TransformerLayerCalc.qkv_gflop_str`
-- Bytes: (input + weights + output) = (`{python} TransformerLayerCalc.t_batch_str` $\times$ `{python} TransformerLayerCalc.t_seq_str` $\times$ `{python} TransformerLayerCalc.t_hidden_str` + 3 $\times$ `{python} TransformerLayerCalc.t_hidden_str` $\times$ `{python} TransformerLayerCalc.t_hidden_str` + `{python} TransformerLayerCalc.t_batch_str` $\times$ `{python} TransformerLayerCalc.t_seq_str` $\times$ `{python} TransformerLayerCalc.t_hidden_str` $\times$ 3) $\times$ 2 $\approx$ `{python} TransformerLayerCalc.qkv_mb_str`
+- FLOPs: 2 $\times$ `{python} TransformerLayerCalc.projection_count_str` $\times$ `{python} TransformerLayerCalc.t_batch_str` $\times$ `{python} TransformerLayerCalc.t_seq_str` $\times$ `{python} TransformerLayerCalc.t_hidden_str` $\times$ `{python} TransformerLayerCalc.t_hidden_str` $\approx$ `{python} TransformerLayerCalc.qkv_gflop_str`
+- Bytes: (input + weights + output) = (`{python} TransformerLayerCalc.t_batch_str` $\times$ `{python} TransformerLayerCalc.t_seq_str` $\times$ `{python} TransformerLayerCalc.t_hidden_str` + `{python} TransformerLayerCalc.projection_count_str` $\times$ `{python} TransformerLayerCalc.t_hidden_str` $\times$ `{python} TransformerLayerCalc.t_hidden_str` + `{python} TransformerLayerCalc.t_batch_str` $\times$ `{python} TransformerLayerCalc.t_seq_str` $\times$ `{python} TransformerLayerCalc.t_hidden_str` $\times$ `{python} TransformerLayerCalc.projection_count_str`) $\times$ `{python} TransformerLayerCalc.value_bytes_str` $\approx$ `{python} TransformerLayerCalc.qkv_mb_str`
 - $\ArithmeticIntensity$ = `{python} TransformerLayerCalc.qkv_mflop_str` / `{python} TransformerLayerCalc.qkv_mb_str` $\approx$ `{python} TransformerLayerCalc.qkv_ai_str` FLOP/byte, placing the projection above the `{python} TransformerLayerCalc.h100_ridge_str` ridge point on the H100
 
 **Softmax**:
 
-- FLOPs: `{python} TransformerLayerCalc.t_batch_str` $\times$ `{python} TransformerLayerCalc.t_heads_str` $\times$ `{python} TransformerLayerCalc.t_seq_str` $\times$ `{python} TransformerLayerCalc.t_seq_str` $\times$ 3 $\approx$ `{python} TransformerLayerCalc.softmax_mflop_str` (exp, sum, div)
-- Bytes: `{python} TransformerLayerCalc.t_batch_str` $\times$ `{python} TransformerLayerCalc.t_heads_str` $\times$ `{python} TransformerLayerCalc.t_seq_str` $\times$ `{python} TransformerLayerCalc.t_seq_str` $\times 2 \times 2$ $\approx$ `{python} TransformerLayerCalc.softmax_mb_str`
+- FLOPs: `{python} TransformerLayerCalc.t_batch_str` $\times$ `{python} TransformerLayerCalc.t_heads_str` $\times$ `{python} TransformerLayerCalc.t_seq_str` $\times$ `{python} TransformerLayerCalc.t_seq_str` $\times$ `{python} TransformerLayerCalc.softmax_flops_per_element_str` $\approx$ `{python} TransformerLayerCalc.softmax_mflop_str` (exp, sum, div)
+- Bytes: `{python} TransformerLayerCalc.t_batch_str` $\times$ `{python} TransformerLayerCalc.t_heads_str` $\times$ `{python} TransformerLayerCalc.t_seq_str` $\times$ `{python} TransformerLayerCalc.t_seq_str` `{python} TransformerLayerCalc.softmax_bytes_math` $\approx$ `{python} TransformerLayerCalc.softmax_mb_str`
 - $\ArithmeticIntensity$ = `{python} TransformerLayerCalc.softmax_mflop_str` / `{python} TransformerLayerCalc.softmax_mb_str` $\approx$ `{python} TransformerLayerCalc.softmax_ai_str` FLOP/byte under this simple operation count, placing it below the reference tensor-path HBM ridge. Counting exponentials and division as multiple operations raises the numerical intensity, but those instructions use different execution units. The relevant vector, reduction, and special-function ceilings, together with profiling, determine whether bandwidth is actually the bottleneck.
 
 **Systems insight**: This analysis explains why FlashAttention\index{FlashAttention!memory optimization}\index{Attention Mechanism!memory-bound softmax} focuses on reducing memory traffic in attention rather than reducing FLOPs.
@@ -5117,7 +5127,7 @@ $$ \text{Speedup} = \frac{1}{(1 - \ParallelFraction) + \frac{\ParallelFraction}{
 # │ How:     Take the infinite-gain limit.
 # └─────────────────────────────────────────────────────────────────────────────
 import math
-from mlsysim.fmt import MarkdownStr, fmt_multiple
+from mlsysim.fmt import MarkdownStr, fmt, fmt_math, fmt_multiple, fmt_percent
 from mlsysim.physics import calc_amdahls_speedup
 
 class AmdahlLimit:
@@ -5133,10 +5143,12 @@ class AmdahlLimit:
     check(math.isclose(1 - fraction, 0.1), "The pitfall leaves ten percent unaffected.")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    unaffected_pct_str = fmt_percent(1 - fraction, precision=0, style="prose")
+    fraction_math = fmt_math(rf"\ParallelFraction={fmt(fraction, precision=1)}")
     ceiling_str = MarkdownStr(fmt_multiple(ceiling, precision=0).replace("×", r"$\times$"))
 ```
 
-**Pitfall**: *Unaccelerated work caps total speedup.* If 10 percent of baseline time is unaffected ($\ParallelFraction=0.9$), even infinite path gain ($\AcceleratorGain=\infty$) yields at most `{python} AmdahlLimit.ceiling_str` overall. Once the accelerated component is fast enough, unaffected work dominates.
+**Pitfall**: *Unaccelerated work caps total speedup.* If `{python} AmdahlLimit.unaffected_pct_str` of baseline time is unaffected (`{python} AmdahlLimit.fraction_math`), even infinite path gain ($\AcceleratorGain=\infty$) yields at most `{python} AmdahlLimit.ceiling_str` overall. Once the accelerated component is fast enough, unaffected work dominates.
 
 :::
 
@@ -5766,9 +5778,9 @@ In a systolic array or tiled vector unit, the temporal schedule and spatial rout
 
 Three recurring architectural decisions structure this design space, providing a compact vocabulary for navigating dataflow choices without exhaustive search across billions of candidate schedules:
 
-1. **Locality**: Stationary operand selection\index{Data movement!optimization strategies} (weight-stationary, output-stationary, or input-stationary) dictates which tensor remains pinned in local registers or processing-element scratchpads, trading off memory traffic against register pressure. Loop tiling then sets how large a block of each tensor stays local at one time.
+1. **Locality**: Stationary operand selection\index{Data movement!optimization strategies} (weight-stationary, output-stationary, or input-stationary) dictates which tensor remains pinned in local registers or processing-element scratchpads, trading off memory traffic against register pressure. Loop tiling\index{Tiling!memory optimization} then sets how large a block of each tensor stays local at one time.
 2. **Organization**: Physical tensor layouts\index{Tensor layout!memory-aware} (such as channels-last `NHWC`\index{NHWC!channels-last layout} versus channels-first `NCHW`\index{NCHW!channels-first layout})[^fn-nhwc-nchw-layout] govern whether memory accesses match hardware memory controller burst sizes and SIMD vector widths, preventing uncoalesced memory transactions.
-3. **Combination**: Kernel fusion\index{Kernel fusion!reducing memory writes} merges\index{Tiling!memory optimization} adjacent operations to eliminate round-trips to off-chip memory for intermediate tensors.
+3. **Combination**: Kernel fusion\index{Kernel fusion!reducing memory writes} merges adjacent operations to eliminate round-trips to off-chip memory for intermediate tensors.
 
 [^fn-nhwc-nchw-layout]: **NHWC vs. NCHW**\index{NHWC vs. NCHW!performance impact}: NHWC lists dimensions as batch, height, width, channel; NCHW lists batch, channel, height, width. Physical memory format determines whether adjacent threads read adjacent addresses, so the performance effect is backend-specific. Layout-to-hardware mismatch is not a micro-optimization; it can create multi-fold performance gaps, especially when a conversion prevents Tensor Core convolution or fusion paths from being used.
 
@@ -5936,7 +5948,7 @@ class TilingPrinciple:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(output_tiles == 1024, f"Output tiles for 4096/128 should be 1024. Got {output_tiles:.0f}")
     check(tile_products == 32768, f"Tile products for 4096/128 should be 32768. Got {tile_products:.0f}")
-    # The fringe paragraph writes $129/256$ and $129 \times 129$ in math, so pin the tile width
+    # The margin figure fixes the tile width and the one-column overhang.
     check(array_dim == 128, f"Fringe-penalty math assumes a 128-wide tile. Got {array_dim}")
     check(round(fringe_util_1d * 100) == 50, f"One-axis fringe utilization should be about 50 percent, got {fringe_util_1d:.3f}")
     check(round(fringe_util_2d * 100) == 25, f"Two-axis fringe utilization should be about 25 percent, got {fringe_util_2d:.3f}")
@@ -5954,6 +5966,8 @@ class TilingPrinciple:
     fringe_idle_units_str = fmt_int(fringe_idle_units, commas=False)
     fringe_util_1d_pct_str = fmt_percent(round(fringe_util_1d, 2), precision=0, style="prose")
     fringe_util_2d_pct_str = fmt_percent(round(fringe_util_2d, 2), precision=0, style="prose")
+    fringe_ratio_math = fmt_math(f"{fringe_dim}/{2 * array_dim}")
+    fringe_area_math = fmt_math(f"({fringe_dim}/{2 * array_dim})^2")
     fringe_math = fmt_math(rf"{fringe_dim} \times {fringe_dim}")
     tile_math = fmt_math(rf"{array_dim} \times {array_dim}")
 ```
@@ -5974,7 +5988,7 @@ To process the `{python} TilingPrinciple.layer_dim_str`-wide worked-example laye
 
 Tile dimensions balance on-chip capacity against arithmetic intensity. A larger tile reuses each loaded byte across more multiply-accumulate operations, raising arithmetic intensity toward the compute-bound regime of the Roofline Model. The capacity ceiling is how much of $\GemmLeftOperand$, $\GemmRightOperand$, and $\GemmOutputMatrix$ fits simultaneously in fast on-chip memory. Tiling sustains high hardware efficiency $(\EfficiencyHw)$ by ensuring that each input operand in a full tile is used `{python} TilingPrinciple.reuse_factor_mult_str` within the systolic grid.
 
-When a layer dimension is not an exact multiple of the hardware tile size, the accelerator pays a *fringe penalty* in idle silicon. Consider a layer where only one output dimension expands from `{python} TilingPrinciple.array_dim_str` to `{python} TilingPrinciple.fringe_dim_str` while the other dimensions remain perfectly aligned to the `{python} TilingPrinciple.array_dim_str`-element tile. Processing that single extra column requires scheduling a second `{python} TilingPrinciple.array_dim_str`-wide tile across the systolic array, leaving `{python} TilingPrinciple.fringe_idle_units_str` of the array's `{python} TilingPrinciple.array_dim_str` columns idle during the fringe pass. Two tiles execute where one nearly sufficed, so the utilization factor along that dimension falls to $129/256$, or approximately `{python} TilingPrinciple.fringe_util_1d_pct_str`, creating the efficiency cliff illustrated in the margin figure. When multiple dimensions misalign simultaneously, these padding losses multiply across the tiled axes: a `{python} TilingPrinciple.fringe_math` output block partitioned into four `{python} TilingPrinciple.tile_math` physical tiles yields a useful-area efficiency of $(129/256)^2$, or barely `{python} TilingPrinciple.fringe_util_2d_pct_str`.
+When a layer dimension is not an exact multiple of the hardware tile size, the accelerator pays a *fringe penalty* in idle silicon. Consider a layer where only one output dimension expands from `{python} TilingPrinciple.array_dim_str` to `{python} TilingPrinciple.fringe_dim_str` while the other dimensions remain perfectly aligned to the `{python} TilingPrinciple.array_dim_str`-element tile. Processing that single extra column requires scheduling a second `{python} TilingPrinciple.array_dim_str`-wide tile across the systolic array, leaving `{python} TilingPrinciple.fringe_idle_units_str` of the array's `{python} TilingPrinciple.array_dim_str` columns idle during the fringe pass. Two tiles execute where one nearly sufficed, so the utilization factor along that dimension falls to `{python} TilingPrinciple.fringe_ratio_math`, or approximately `{python} TilingPrinciple.fringe_util_1d_pct_str`, creating the efficiency cliff illustrated in the margin figure. When multiple dimensions misalign simultaneously, these padding losses multiply across the tiled axes: a `{python} TilingPrinciple.fringe_math` output block partitioned into four `{python} TilingPrinciple.tile_math` physical tiles yields a useful-area efficiency of `{python} TilingPrinciple.fringe_area_math`, or barely `{python} TilingPrinciple.fringe_util_2d_pct_str`.
 
 For the clean, aligned tile decomposition before boundary handling, @algo-tiled-gemm formalizes the loop nest emitted by the compiler to orchestrate on-chip staging and accumulation.
 
@@ -7712,6 +7726,8 @@ class FpSmallBatchCalc:
     check(B == 256, "Prose: batch 256")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    widths_math = fmt_math(rf"\LayerInputWidth=\LayerOutputWidth={M}")
+    batch_math = fmt_math(rf"\BatchSize={B}")
     fp_ai_b1_flops_per_byte_str = fmt_arithmetic_intensity(ai_b1 * flop / byte, unit=flop / byte, commas=False)
     fp_ai_b256_flops_per_byte_str = fmt_arithmetic_intensity(ai_b256 * flop / byte, unit=flop / byte, commas=False)
     fp_t4_ridge_str = fmt_arithmetic_intensity(Hardware.Cloud.T4.ridge_point(), unit=flop / byte, precision=1, commas=False)
@@ -7727,7 +7743,7 @@ class FpSmallBatchCalc:
 
 **Pitfall**: *Deploying small-batch inference workloads on high-compute accelerators.*
 
-For a dense linear projection with widths $\LayerInputWidth=\LayerOutputWidth=2048$, assume each invocation reads the FP16 weights once from device memory, reads the input, and writes the output. With no reuse across invocations, a single request ($\BatchSize=1$) gives an arithmetic intensity of `{python} FpSmallBatchCalc.fp_ai_b1_flops_per_byte_str`. At batch size $\BatchSize=256$, the same weight read serves the whole batch and intensity rises to `{python} FpSmallBatchCalc.fp_ai_b256_flops_per_byte_str`. At $\BatchSize=1$, memory bandwidth bounds performance at `{python} FpSmallBatchCalc.fp_a100_roof_b1_tflop_per_s_str` on an A100 and `{python} FpSmallBatchCalc.fp_t4_roof_b1_tflop_per_s_str` on a T4. The T4 has a peak of `{python} FpSmallBatchCalc.fp_t4_flops_tflop_per_s_str` and a ridge point of `{python} FpSmallBatchCalc.fp_t4_ridge_str`. At the larger batch, the projection's intensity clears both ridges, so compute sets the tighter ceiling on each device. The two batch-one ceilings differ by `{python} FpSmallBatchCalc.fp_roof_ratio_b1_mult_str`, which is exactly their memory-bandwidth ratio. At batch one, the A100's `{python} FpSmallBatchCalc.fp_peak_ratio_mult_str` advantage in peak compute leaves the bandwidth ceiling unchanged. At the reference prices, the A100 costs `{python} FpSmallBatchCalc.fp_cost_ratio_mult_str` as much as the T4, so their modeled batch-one throughput ceilings per dollar are nearly the same. If the weights stay in cache between requests, the traffic count changes. Before choosing either device, the team must verify that the system meets every requirement under the intended request mix.
+For a dense linear projection with widths `{python} FpSmallBatchCalc.widths_math`, assume each invocation reads the FP16 weights once from device memory, reads the input, and writes the output. With no reuse across invocations, a single request ($\BatchSize=1$) gives an arithmetic intensity of `{python} FpSmallBatchCalc.fp_ai_b1_flops_per_byte_str`. At batch size `{python} FpSmallBatchCalc.batch_math`, the same weight read serves the whole batch and intensity rises to `{python} FpSmallBatchCalc.fp_ai_b256_flops_per_byte_str`. At $\BatchSize=1$, memory bandwidth bounds performance at `{python} FpSmallBatchCalc.fp_a100_roof_b1_tflop_per_s_str` on an A100 and `{python} FpSmallBatchCalc.fp_t4_roof_b1_tflop_per_s_str` on a T4. The T4 has a peak of `{python} FpSmallBatchCalc.fp_t4_flops_tflop_per_s_str` and a ridge point of `{python} FpSmallBatchCalc.fp_t4_ridge_str`. At the larger batch, the projection's intensity clears both ridges, so compute sets the tighter ceiling on each device. The two batch-one ceilings differ by `{python} FpSmallBatchCalc.fp_roof_ratio_b1_mult_str`, which is exactly their memory-bandwidth ratio. At batch one, the A100's `{python} FpSmallBatchCalc.fp_peak_ratio_mult_str` advantage in peak compute leaves the bandwidth ceiling unchanged. At the reference prices, the A100 costs `{python} FpSmallBatchCalc.fp_cost_ratio_mult_str` as much as the T4, so their modeled batch-one throughput ceilings per dollar are nearly the same. If the weights stay in cache between requests, the traffic count changes. Before choosing either device, the team must verify that the system meets every requirement under the intended request mix.
 
 :::
 

@@ -967,7 +967,7 @@ Synthetic workloads carry a parallel limitation even when an open-loop harness g
 
 In sensor-driven embedded and edge deployments, workloads are neither stochastic network streams nor unconstrained batch queues. Instead, inputs arrive sequentially from physical sensors (such as an audio analog-to-digital converter or an image sensor) governed by fixed hardware sampling clocks. The harness must feed these sensor streams into limited on-chip SRAM buffers at their sampling rate and verify that each inference completes before the next input window or frame is due, because inference that falls steadily behind the sensor overflows the buffer. Measuring battery drain requires recording voltage and current through both active execution and low-power sleep.
 
-Across all of these arrival regimes, reproducibility requires specifying which runtime and environmental conditions are controlled and which are part of the workload. Warm-up matters at every scale, from a single kernel to a whole run, because modern accelerators and runtime frameworks have substantial cold-start transients. Initial inference passes trigger on-demand memory allocations, dynamic just-in-time (JIT) compilation, driver initialization, and weight transfers from secondary storage into accelerator memory. For steady-state measurements, the harness executes unmeasured warm-up iterations until caches populate, memory allocators stabilize, and the intended thermal operating state is reached. Controlled experiments may fix clocks and remove competing processes; deployment tests retain and report the relevant DVFS policy and contention. Cold-start measurements time initialization separately instead of discarding it. Finally, telemetry logging must minimize the probe effect by recording execution timestamps and performance counters into non-blocking, pre-allocated memory buffers. The remaining instrumentation overhead should be checked against a minimally instrumented run.
+Across all of these arrival regimes, reproducibility requires specifying which runtime and environmental conditions are controlled and which are part of the workload. Warm-up matters at every scale, from a single kernel to a whole run, because modern accelerators and runtime frameworks have substantial cold-start transients. Initial inference passes trigger on-demand memory allocations, dynamic just-in-time (JIT) compilation, driver initialization, and weight transfers from secondary storage into accelerator memory. For steady-state measurements, the harness executes unmeasured warm-up iterations until caches populate, memory allocators stabilize, and the intended thermal operating state is reached. Controlled experiments may fix clocks and remove competing processes; deployment tests retain and report the relevant DVFS\index{DVFS!dynamic voltage and frequency scaling} policy and contention. Cold-start measurements time initialization separately instead of discarding it. Finally, telemetry logging must minimize the probe effect by recording execution timestamps and performance counters into non-blocking, pre-allocated memory buffers. The remaining instrumentation overhead should be checked against a minimally instrumented run.
 
 ### Specifications and run rules {#sec-benchmarking-run-rules-c33f}
 
@@ -1030,6 +1030,7 @@ class H100TdpClaim:
     check(vendor_claim_ips == 10_000, "Prose: Up to 10,000 images/sec")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    vendor_images_str = fmt_count(vendor_claim_ips, commas=True)
     vendor_claim_ips_str = fmt_count(vendor_claim_ips, commas=True, label="inference")
     spec_batch_size_str = fmt(spec_batch_size, precision=0, commas=False)
     spec_top1_pct_str = fmt_percent(spec_top1_pct / 100, precision=0, commas=False, style='prose')
@@ -1058,12 +1059,12 @@ The example includes JPEG decoding, but the throughput figure alone leaves open 
 \renewcommand{\arraystretch}{1.4}
 ```
 
-| **Vendor Claim**               | **What It Often Means**                                            |
-|:-------------------------------|:-------------------------------------------------------------------|
-| **"Up to 10,000 images/sec"**  | Peak throughput at maximum batch size, INT8, without preprocessing |
-| **"Sub-millisecond latency"**  | Accelerator compute only, excluding data transfer                  |
-| **"5$\times$ more efficient"** | Per-operation efficiency, not total system efficiency              |
-| **"Optimized for AI"**         | May only accelerate specific operations or precisions              |
+| **Vendor Claim**                                                 | **What It Often Means**                                            |
+|:-----------------------------------------------------------------|:-------------------------------------------------------------------|
+| **"Up to `{python} H100TdpClaim.vendor_images_str` images/sec"** | Peak throughput at maximum batch size, INT8, without preprocessing |
+| **"Sub-millisecond latency"**                                    | Accelerator compute only, excluding data transfer                  |
+| **"5$\times$ more efficient"**                                   | Per-operation efficiency, not total system efficiency              |
+| **"Optimized for AI"**                                           | May only accelerate specific operations or precisions              |
 
 : **Decoding Vendor Benchmark Claims**: Four common marketing phrases and the technical caveats that determine whether a claim describes end-to-end performance, a narrow accelerator measurement, or an unsupported efficiency comparison. {#tbl-benchmarking-vendor-claims}
 
@@ -2691,7 +2692,7 @@ When a single accelerator's throughput is not enough, scalability\index{Scalabil
 # │
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios
-from mlsysim.fmt import fmt, check, MarkdownStr
+from mlsysim.fmt import fmt, check, MarkdownStr, fmt_multiple, fmt_word
 
 class ScalingEfficiencyCalc:
     """Strong scaling efficiency for the illustrative image-classifier run."""
@@ -2726,6 +2727,10 @@ class ScalingEfficiencyCalc:
     n_gpus_str = fmt_count(n_gpus, commas=False, label="GPU")
     n_gpus_value_str = fmt(n_gpus, precision=0, commas=False)  # "8" (prose: -GPU configuration)
     tn_hours_str = fmt_time(tn_hours, "hour", precision=0, commas=False, style="word")
+    wide_speedup_mult_str = fmt_multiple(wide_speedup, precision=0)
+    narrow_speedup_mult_str = fmt_multiple(narrow_speedup, precision=1)
+    wide_devices_word_str = fmt_word(wide_devices)
+    narrow_devices_word_str = fmt_word(narrow_devices)
     wide_eff_pct_str = fmt_percent(wide_eff, precision=0, commas=False, style='prose')
     narrow_eff_pct_str = fmt_percent(narrow_eff, precision=0, commas=False, style='prose')
     scaling_eq_str = fmt_math(
@@ -2778,7 +2783,7 @@ The percentages in @tbl-benchmarking-scaling-efficiency-loss illustrate possible
 <!-- lego-ok-block: typical strong-scaling efficiency ranges at different GPU counts -->
 Scaling efficiency can decrease as $\AcceleratorCount$ grows when exposed communication and other overheads fail to shrink with per-GPU compute. In this worked example, `{python} ScalingEfficiencyCalc.n_gpus_str` reach `{python} ScalingEfficiencyCalc.eff_pct_str` efficiency; at larger scales, the same arithmetic makes clear why sophisticated communication and input-pipeline optimization become necessary.
 
-MLPerf reports raw performance, while scaling efficiency can be calculated across matched submissions. A system that reaches 2$\times$ throughput on four accelerators (`{python} ScalingEfficiencyCalc.wide_eff_pct_str` efficiency) costs more per unit of speedup than one that reaches 1.8$\times$ on two (`{python} ScalingEfficiencyCalc.narrow_eff_pct_str` efficiency) whenever the accelerators cost the same, and only cheaper accelerators in the larger system could reverse that ranking.
+MLPerf reports raw performance, while scaling efficiency can be calculated across matched submissions. A system that reaches `{python} ScalingEfficiencyCalc.wide_speedup_mult_str` throughput on `{python} ScalingEfficiencyCalc.wide_devices_word_str` accelerators (`{python} ScalingEfficiencyCalc.wide_eff_pct_str` efficiency) costs more per unit of speedup than one that reaches `{python} ScalingEfficiencyCalc.narrow_speedup_mult_str` on `{python} ScalingEfficiencyCalc.narrow_devices_word_str` (`{python} ScalingEfficiencyCalc.narrow_eff_pct_str` efficiency) whenever the accelerators cost the same, and only cheaper accelerators in the larger system could reverse that ranking.
 <!-- end lego-ok-block -->
 
 :::
@@ -3047,7 +3052,7 @@ A camera trap must classify each frame before the next one arrives, a voice assi
 # └─────────────────────────────────────────────────────────────────────────────
 import math
 from mlsysim import Scenarios
-from mlsysim.fmt import check, fmt_percent
+from mlsysim.fmt import check, fmt_int, fmt_percent
 
 class TailFanout:
     """Compute the chance of at least one slow shard."""
@@ -3064,12 +3069,15 @@ class TailFanout:
     check(math.isclose(slow_share, 1 - 0.99**100, rel_tol=1e-9), "Prose: about 63 percent hit the tail")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    shard_count_str = fmt_int(fanout.n_components)
+    slow_reply_pct_str = fmt_percent(1 - fanout.availability, precision=0, style="prose")
+    fast_reply_pct_str = fmt_percent(fanout.availability, precision=0, style="prose")
     slow_pct_str = fmt_percent(round(100 * slow_share) / 100, precision=0, commas=False, style="prose")
 ```
 
 A service averaging 10 ms per request can still miss its deadline when a burst of arrivals or a garbage collection pause delays the slowest 1 percent of requests. Latency\index{Latency!inference real-time requirement} measures the time for an inference system to process an input and produce a prediction. Because averages conceal those high-percentile delays, benchmarks also report tail latency\index{Tail latency!p99 significance},[^fn-tail-latency-percentile] commonly the 95th percentile (p95) or 99th percentile (p99), the time within which 95 percent or 99 percent of inferences complete. A percentile computed from completed replies alone leaves out rejected requests. Applications with hard deadlines require explicit deadline-miss or worst-case analysis beyond these percentiles. Each such measured statistic is a service-level indicator, and SLOs and SLAs formalize performance expectations by setting targets on these indicators.
 
-[^fn-tail-latency-percentile]: **Tail latency**\index{Tail latency!fan-out amplification}: A percentile determines compliance only if the objective specifies it. In a recommendation service, a request may fan out to many servers [@dean2013]. Suppose a request needs replies from 100 backend shards. Each shard has a 1 percent chance of a slow reply and a 99 percent chance of a fast one. The service waits for the slowest shard. With independent reply times, multiply the 100 probabilities to find the chance that all reply quickly. Subtracting this product from one gives about a `{python} TailFanout.slow_pct_str` chance that at least one shard is slow. A mean latency hides this risk.
+[^fn-tail-latency-percentile]: **Tail latency**\index{Tail latency!fan-out amplification}: A percentile determines compliance only if the objective specifies it. In a recommendation service, a request may fan out to many servers [@dean2013]. Suppose a request needs replies from `{python} TailFanout.shard_count_str` backend shards. Each shard has a `{python} TailFanout.slow_reply_pct_str` chance of a slow reply and a `{python} TailFanout.fast_reply_pct_str` chance of a fast one. The service waits for the slowest shard. With independent reply times, multiply the `{python} TailFanout.shard_count_str` probabilities to find the chance that all reply quickly. Subtracting this product from one gives about a `{python} TailFanout.slow_pct_str` chance that at least one shard is slow. A mean latency hides this risk.
 
 ::: {#dfn-benchmarking-slo-vs-sla .callout-definition title="SLOs and SLAs"}
 
@@ -4335,7 +4343,7 @@ For one MobileNetV2 image, suppose each weight is read once from DRAM. The cost 
 
 Beyond individual server nodes, large-scale deployments introduce shared infrastructure that complicates boundary definition. In data centers, cooling systems and power delivery draw electricity on top of what the IT equipment itself consumes [@barroso2019]. This facility-level overhead is captured by power usage effectiveness (PUE)\index{Power usage effectiveness!data center cooling metric}:
 $$\text{PUE} = \frac{\text{Total Facility Energy}}{\text{IT Equipment Energy}}$$
-PUE values range from approximately 1.1 in hyperscale facilities using direct-to-chip liquid cooling to over 2.0 in legacy facilities relying on computer room air conditioning [@barroso2019]. When an evaluation reports only server-plug energy, it excludes this facility multiplier. The multiplier also varies with load and typically rises as the IT load decreases\index{DVFS!dynamic voltage and frequency scaling} [@barroso2019]. On untethered edge and tiny devices, the boundary moves from the facility plug to the battery rail, where device lifetime depends on how active bursts, idle intervals, and rising junction temperatures accumulate over time.
+PUE values range from approximately 1.1 in hyperscale facilities using direct-to-chip liquid cooling to over 2.0 in legacy facilities relying on computer room air conditioning [@barroso2019]. When an evaluation reports only server-plug energy, it excludes this facility multiplier. The multiplier also varies with load and typically rises as the IT load decreases [@barroso2019]. On untethered edge and tiny devices, the boundary moves from the facility plug to the battery rail, where device lifetime depends on how active bursts, idle intervals, and rising junction temperatures accumulate over time.
 
 ### Battery and thermal benchmarking {#sec-benchmarking-battery-thermal-benchmarking-79dd}
 
@@ -4704,6 +4712,7 @@ class StatisticalConfidenceTrap:
     diff_ci_high_pp_str = fmt_pp(diff_ci_high * 100)
     one_prop_n_str = fmt(one_prop_n, precision=0, commas=True)
     target_margin_pp_str = fmt_pp(target_margin * 100, precision=0)
+    z_str = fmt(z_95, precision=2, commas=False)
     ci_confidence_pct_str = fmt_percent(ci_confidence_pct_value / 100, precision=0, commas=False, style='prose')
 ```
 
@@ -4772,7 +4781,7 @@ class McNemarThreshold:
 
     $$ \operatorname{SE}(\EstimatedAccuracy_1-\EstimatedAccuracy_2) = \sqrt{\frac{\EstimatedAccuracy_1(1-\EstimatedAccuracy_1)}{\EvaluationSampleCount} + \frac{\EstimatedAccuracy_2(1-\EstimatedAccuracy_2)}{\EvaluationSampleCount}}. $$
 
-    A `{python} StatisticalConfidenceTrap.ci_confidence_pct_str` interval extends about 1.96 standard errors on either side of the observed difference. For a normal distribution, that span around the mean contains 95 percent of the probability. The observed `{python} StatisticalConfidenceTrap.accuracy_diff_pp_str` difference therefore has an approximate interval from `{python} StatisticalConfidenceTrap.diff_ci_low_pp_str` to `{python} StatisticalConfidenceTrap.diff_ci_high_pp_str`, which includes zero. Treated as independent samples, the `{python} StatisticalConfidenceTrap.accuracy_diff_pp_attr_str` drop is indistinguishable from sampling noise. On the shared images, the two models can make many of the same mistakes.
+    A `{python} StatisticalConfidenceTrap.ci_confidence_pct_str` interval extends about `{python} StatisticalConfidenceTrap.z_str` standard errors on either side of the observed difference. For a normal distribution, that span around the mean contains `{python} StatisticalConfidenceTrap.ci_confidence_pct_str` of the probability. The observed `{python} StatisticalConfidenceTrap.accuracy_diff_pp_str` difference therefore has an approximate interval from `{python} StatisticalConfidenceTrap.diff_ci_low_pp_str` to `{python} StatisticalConfidenceTrap.diff_ci_high_pp_str`, which includes zero. Treated as independent samples, the `{python} StatisticalConfidenceTrap.accuracy_diff_pp_attr_str` drop is indistinguishable from sampling noise. On the shared images, the two models can make many of the same mistakes.
 
 3.  **Paired test on the same images**: Suppose the compressed model makes the same `{python} StatisticalConfidenceTrap.baseline_errors_str` as the baseline plus `{python} McNemarThreshold.error_gap_str` new ones. All the disagreements favor the baseline. Now suppose the compressed model also corrects some of the baseline's mistakes. To end with the same scores, it must make one more new mistake for each mistake it corrects.
 
@@ -5979,6 +5988,7 @@ class VerificationGapCalc:
     channel_count = img_side * img_side * rgb_channels
     input_bytes = channel_count * channel_bytes
     log10_cardinality = channel_count * math.log10(levels_per_channel)
+    confidence = math.erf(z_95 / math.sqrt(2))
     half_width_small = z_95 * math.sqrt(measured_accuracy * (1.0 - measured_accuracy) / n_small)
     lower_small = measured_accuracy - half_width_small
     half_width_large = z_95 * math.sqrt(measured_accuracy * (1.0 - measured_accuracy) / n_large)
@@ -5992,7 +6002,7 @@ class VerificationGapCalc:
     check(362000 < log10_cardinality < 363000, f"Unexpected cardinality exponent: {log10_cardinality}")
     check(lower_small < gate_accuracy, "n=1,000 lower bound should fall below the 95% release gate")
     check(lower_large > gate_accuracy, "n=2,500 lower bound should clear the 95% release gate")
-    check(round(100 * math.erf(z_95 / math.sqrt(2))) == 95, "Prose: 95 percent binomial confidence interval")
+    check(round(100 * confidence) == 95, "Prose: 95 percent binomial confidence interval")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     size_math = fmt_math(rf"{img_side}{{\times}}{img_side}")
@@ -6001,6 +6011,7 @@ class VerificationGapCalc:
     log10_card_str = fmt_int(round(log10_cardinality), commas=True)
     approx_card_math = fmt_math(f"10^{{{log10_card_str.replace(',', '{,}')}}}")
     input_space_math = fmt_math(f"{levels_per_channel}^{{{input_bytes_str.replace(',', '{,}')}}}")
+    confidence_pct_str = fmt_percent(confidence, precision=0, style="prose")
     gate_pct_str = fmt_percent(gate_accuracy, precision=0, commas=False, style='prose')
     measured_pct_str = fmt_percent(measured_accuracy, precision=0, commas=False, style='prose')
     n_small_str = fmt(n_small, precision=0, commas=True)
@@ -6015,7 +6026,7 @@ class VerificationGapCalc:
 
 Consider releasing a ResNet-50 vision classifier that accepts `{python} VerificationGapCalc.size_math` `{python} VerificationGapCalc.bits_str`-bit RGB images. Each image carries `{python} VerificationGapCalc.input_bytes_str` bytes, so the input space contains `{python} VerificationGapCalc.input_space_math`, or roughly `{python} VerificationGapCalc.approx_card_math` distinct images. A test set of the size used here covers a negligible fraction of that space.
 
-In this illustrative comparison, suppose the deployment criterion requires at least `{python} VerificationGapCalc.gate_pct_str` accuracy on the named production population, and a candidate model measures `{python} VerificationGapCalc.measured_pct_str` accuracy on a test set of `{python} VerificationGapCalc.n_small_str` i.i.d. examples. The point estimate sits above the bar, yet the approximate 95 percent binomial confidence interval has a half-width of `{python} VerificationGapCalc.hw_small_pp_str`, placing the lower bound at `{python} VerificationGapCalc.lower_small_pct_str`, still below the `{python} VerificationGapCalc.gate_pct_str` threshold. Expanding the test set to `{python} VerificationGapCalc.n_large_str` examples at the same `{python} VerificationGapCalc.measured_pct_str` measured accuracy tightens the half-width to `{python} VerificationGapCalc.hw_large_pp_str` and lifts the lower bound to `{python} VerificationGapCalc.lower_large_pct_str`, clearing the criterion on the sampled population. That bound applies to the sampled population. A change in conditions calls for a fresh estimate on the affected inputs.
+In this illustrative comparison, suppose the deployment criterion requires at least `{python} VerificationGapCalc.gate_pct_str` accuracy on the named production population, and a candidate model measures `{python} VerificationGapCalc.measured_pct_str` accuracy on a test set of `{python} VerificationGapCalc.n_small_str` i.i.d. examples. The point estimate sits above the bar, yet the approximate `{python} VerificationGapCalc.confidence_pct_str` binomial confidence interval has a half-width of `{python} VerificationGapCalc.hw_small_pp_str`, placing the lower bound at `{python} VerificationGapCalc.lower_small_pct_str`, still below the `{python} VerificationGapCalc.gate_pct_str` threshold. Expanding the test set to `{python} VerificationGapCalc.n_large_str` examples at the same `{python} VerificationGapCalc.measured_pct_str` measured accuracy tightens the half-width to `{python} VerificationGapCalc.hw_large_pp_str` and lifts the lower bound to `{python} VerificationGapCalc.lower_large_pct_str`, clearing the criterion on the sampled population. That bound applies to the sampled population. A change in conditions calls for a fresh estimate on the affected inputs.
 
 :::
 

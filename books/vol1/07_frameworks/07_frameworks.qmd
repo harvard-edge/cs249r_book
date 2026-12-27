@@ -731,9 +731,7 @@ with tf.Session() as sess:
 
 In eager execution, `y` refers to the result of this particular multiplication. On an accelerator, the runtime can put the kernel in the device’s command queue and return a tensor handle, a reference to the result, before the device finishes computing the values. Python moves on to the next line while the device works through its queue asynchronously, and later operations that use `y` queue up behind the multiplication. If the host needs the values to print `y` or to choose a branch, it must wait until the device finishes. That wait is called synchronization.
 
-\index{Dynamic graph!definition}\index{Dynamic graph!runtime construction}
-
-To support gradient computation, the framework records operations that require gradient tracking as they execute in an autograd tape\index{Autograd tape!definition}\index{Autograd tape!dynamic graph construction},[^fn-autograd-tape-memory] a transient data structure built during execution. Each recorded operation creates a node with a backward rule and references to the values that rule needs. These nodes form a DAG that records the actual path taken during forward-pass execution rather than a graph fixed in advance. @Lst-autograd-tape-example shows how PyTorch records operations as they execute in its default eager mode.
+To support gradient computation, the framework records operations that require gradient tracking as they execute in an autograd tape\index{Autograd tape!definition}\index{Autograd tape!dynamic graph construction},[^fn-autograd-tape-memory] a transient data structure built during execution. Each recorded operation creates a node with a backward rule and references to the values that rule needs. These nodes form a DAG that records the actual path taken during forward-pass execution\index{Dynamic graph!runtime construction} rather than a graph fixed in advance. @Lst-autograd-tape-example shows how PyTorch records operations as they execute in its default eager mode.
 
 [^fn-autograd-tape-memory]: **Autograd tape**\index{Autograd tape!memory cost}: The tape's own nodes are small; its memory cost comes from the tensors they reference. That footprint grows with model depth and sequence length as saved activations accumulate until backpropagation releases them, a cost that @sec-ml-frameworks-memory-management-strategies-b008 quantifies.
 
@@ -3017,11 +3015,12 @@ class FrameworkPrecision:
 
     # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
     floor_math = fmt_math(rf"\approx {fmt(coefficient, precision=2, commas=False)} \times 10^{{{fmt_int(exponent)}}}")
+    fp16_exponent_bits_str = fmt_int(fp16_exp)
     exponent_bits_str = fmt_int(fp32_exp)
     tf32_bits_str = fmt_int(tf32_bits)
 ```
 
-Alongside `autocast`, a second framework component, `GradScaler`, compensates for FP16's narrow exponent range (5 bits, with normal values bounded below by `{python} FrameworkPrecision.floor_math`). Below that bound, FP16 represents nonzero magnitudes with progressively less relative precision, and sufficiently small magnitudes round to zero. This numerical underflow can occur even when the network avoids the vanishing gradients described in @sec-neural-computation-parameter-initialization-5d1a. The scaler multiplies the scalar loss by a loss-scale factor $\LossScaleFactor$ before backward traversal so that small gradients remain representable\index{Loss Scaling!gradient underflow prevention}, divides the parameter gradients by $\LossScaleFactor$ before the optimizer update, and skips any step whose gradients overflow. BF16 (bfloat16), another 16-bit floating-point format, keeps FP32's `{python} FrameworkPrecision.exponent_bits_str`-bit exponent. Its wider exponent range lets BF16 represent gradients that would round to zero in FP16, so BF16 recipes usually run under `autocast` with the scaler disabled. While the framework supplies this dispatch and scaling machinery (@lst-autocast-usage shows both components working together in the FP16 path), the choice of number format and adaptive loss-scaling policy are developed in @sec-model-training-mixedprecision-training-9218 and @sec-model-training-loss-scaling-f9f5.
+Alongside `autocast`, a second framework component, `GradScaler`, compensates for FP16's narrow exponent range (`{python} FrameworkPrecision.fp16_exponent_bits_str` bits, with normal values bounded below by `{python} FrameworkPrecision.floor_math`). Below that bound, FP16 represents nonzero magnitudes with progressively less relative precision, and sufficiently small magnitudes round to zero. This numerical underflow can occur even when the network avoids the vanishing gradients described in @sec-neural-computation-parameter-initialization-5d1a. The scaler multiplies the scalar loss by a loss-scale factor $\LossScaleFactor$ before backward traversal so that small gradients remain representable\index{Loss Scaling!gradient underflow prevention}, divides the parameter gradients by $\LossScaleFactor$ before the optimizer update, and skips any step whose gradients overflow. BF16 (bfloat16), another 16-bit floating-point format, keeps FP32's `{python} FrameworkPrecision.exponent_bits_str`-bit exponent. Its wider exponent range lets BF16 represent gradients that would round to zero in FP16, so BF16 recipes usually run under `autocast` with the scaler disabled. While the framework supplies this dispatch and scaling machinery (@lst-autocast-usage shows both components working together in the FP16 path), the choice of number format and adaptive loss-scaling policy are developed in @sec-model-training-mixedprecision-training-9218 and @sec-model-training-loss-scaling-f9f5.
 
 ::: {#lst-autocast-usage lst-cap="**Mixed-Precision API**: The `autocast` context selects operation precision during the forward pass. `GradScaler` scales the loss before backpropagation, checks gradients before the optimizer update, and adjusts the scale for subsequent iterations."}
 
@@ -4089,7 +4088,7 @@ The loader supplies a batch in host memory. Once the program sends it to the acc
 
 ### Core operations {#sec-ml-frameworks-core-operations-914f}
 
-In `y = torch.matmul(x, w)`, the shapes of `x` and `w` determine whether the product is defined. Their devices, dtypes, and strides help determine which kernels can compute it. A compatible kernel may still run slowly if it cannot use the accelerator's matrix units. The framework handles this call at three levels\index{Operator kernel!dispatch hierarchy}. The scheduler decides when the product can run, and the memory manager finds space for `y`. The numerical routine computes the product, and the hardware layer dispatches the kernel and manages the transfers it needs. @Fig-mlfm-core-ops shows how these tasks fit together.
+In `y = torch.matmul(x, w)`, the shapes of `x` and `w` determine whether the product is defined. Their devices, dtypes, and strides help determine which kernels can compute it. A compatible kernel may still run slowly if it cannot use the accelerator's matrix units. The framework handles this call at three levels. The scheduler decides when the product can run, and the memory manager finds space for `y`. The numerical routine computes the product, and the hardware layer dispatches the kernel\index{Operator kernel!dispatch hierarchy} and manages the transfers it needs. @Fig-mlfm-core-ops shows how these tasks fit together.
 
 ::: {#fig-mlfm-core-ops fig-env="figure" fig-pos="htb" fig-cap="**Core Operations Stack**: Three functional tiers bridge high-level Python code to physical execution. Hardware operations manage low-level kernel dispatch and memory transfers, basic numerical operations execute dense GEMM and element-wise routines, and system-level operations coordinate graph scheduling and memory lifetimes across accelerators." fig-alt="Three grouped boxes connected left to right by arrows. System level: Scheduling, memory management, resource optimization. Numerical: GEMM, other BLAS operations, element-wise operations. Hardware: Kernel management, memory abstraction, execution control."}
 
@@ -4850,7 +4849,7 @@ The forward and backward rules tell us which products to count and which buffers
 # │ Note:    Reads TrainingStepDims (training-step-dims cell); the following
 # │          runtime calculation reuses these operator counts.
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim import KB, KFLOPs, MB, MFLOPs, MiB, byte, flop
+from mlsysim import KB, KFLOPs, MB, MFLOPs, MiB, bit, byte, flop
 from mlsysim.fmt import check, fmt, fmt_arithmetic_intensity, fmt_flops, fmt_math, fmt_memory, fmt_memory_capacity, fmt_multiple
 
 class TrainingStepCalc:
@@ -4938,6 +4937,7 @@ class TrainingStepCalc:
     train_pointwise_bwd_mem_kb_str = fmt_memory(pointwise_bwd_mem, unit=KB, precision=1, commas=False)
     train_pointwise_bwd_ai_str = fmt_arithmetic_intensity(pointwise_bwd_flops / pointwise_bwd_mem, unit=flop / byte, precision=3, commas=False)
     train_dense_ratio_mult_str = fmt_multiple(dense_training_ratio, precision=3, commas=False)
+    label_bits_str = fmt(TrainingStepDims.step.label_bytes.to(bit).magnitude, precision=0)
     train_value_bytes_str = fmt_count(TrainingStepDims.step.bytes_per_value.to(byte).magnitude, precision=0, commas=False, label="byte")  # 4 bytes
 ```
 
@@ -4949,7 +4949,7 @@ The backward products use the same read/read/write rule. The weight gradient `h.
 
 The forward loss estimate counts one operation per logit for each of three tasks. The model exponentiates the logit, adds the result to the row sum, and divides by that sum. It counts one read of the logits and one write of the scores saved for backward. It omits the cost of selecting the correct class, taking its negative log, and averaging over the batch.
 
-For the nonlinear backward work, the ReLU model reads the saved activation and upstream gradient and writes a masked gradient. The simplified cross-entropy derivative reads saved probabilities and 64-bit integer labels. For each logit it subtracts the target indicator from the probability and divides by the batch size to form the gradient. The indicator is one for the class named by the label and zero for every other class. The model counts the label read only in backward. The estimates in @tbl-training-step-roofline allow for a single operation per loss pass, though an implementation may use several kernels.
+For the nonlinear backward work, the ReLU model reads the saved activation and upstream gradient and writes a masked gradient. The simplified cross-entropy derivative reads saved probabilities and `{python} TrainingStepCalc.label_bits_str`-bit integer labels. For each logit it subtracts the target indicator from the probability and divides by the batch size to form the gradient. The indicator is one for the class named by the label and zero for every other class. The model counts the label read only in backward. The estimates in @tbl-training-step-roofline allow for a single operation per loss pass, though an implementation may use several kernels.
 
 | **Component**                       |                                           **Modeled Work**                                          |                     **Memory Traffic**                     |                **Arithmetic Intensity**                |
 |:------------------------------------|:---------------------------------------------------------------------------------------------------:|:----------------------------------------------------------:|:------------------------------------------------------:|

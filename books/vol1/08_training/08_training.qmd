@@ -1015,7 +1015,8 @@ class GPT2Compute:
     # Formula structure constants
     mac_factor = 2
     n_projections = 3
-    ffn_coeff = 2 * 2 * 4  # 2 MAC × 2 linear layers × 4 expansion
+    ffn_expansion = block.ffn_multiple
+    ffn_coeff = 2 * 2 * ffn_expansion  # 2 MAC × 2 linear layers × 4 expansion
     goyal_batch = Literature.TrainingRuns.Goyal2017Minibatch
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
@@ -1035,7 +1036,7 @@ class GPT2Compute:
     flops_out_proj = 2 * macs_out_proj
 
     # Step 4: FFN (Hidden -> 4*Hidden -> Hidden)
-    macs_ffn = 2 * (batch * seq_len * hidden_dim * (4 * hidden_dim))
+    macs_ffn = 2 * (batch * seq_len * hidden_dim * (ffn_expansion * hidden_dim))
     flops_ffn = 2 * macs_ffn
 
     # Step 5: Total per Layer (Forward), from the scenario; the breakdown above sums to it
@@ -1114,6 +1115,7 @@ class GPT2Compute:
     n_layers_gpt2_str = fmt(layers, precision=0, commas=False)
     mac_factor_str = fmt_ratio(mac_factor, precision=0, commas=False)
     n_projections_str = fmt(n_projections, precision=0, commas=False)
+    ffn_expansion_str = fmt_int(ffn_expansion)
     ffn_coeff_str = fmt(ffn_coeff, precision=0, commas=False)
     ideal_word_str = fmt_word(math.ceil(ideal_accels))
     traffic_bytes_str = fmt_int(traffic_bytes)
@@ -1124,7 +1126,7 @@ class GPT2Compute:
 
 Each GPT-2 layer performs attention computations that exemplify dense matrix multiplication demands. For one GPT-2 transformer layer (all heads combined) with batch size $\BatchSize$ = `{python} GPT2Compute.batch_str`, sequence length $\SequenceLength$ = `{python} GPT2Compute.seq_len_str`, and hidden dimension $\HiddenDimension$ = `{python} GPT2Compute.hidden_str` ($\AttentionHeadCount$ = `{python} GPT2Compute.heads_str` heads of dimension $\AttentionHeadDimension$ = `{python} GPT2Compute.head_dim_str`, so $\AttentionHeadCount \cdot \AttentionHeadDimension = \HiddenDimension$):
 
-**Query, Key, Value Projections** (the three linear transformations that create attention inputs, 3 separate matrix multiplications):
+**Query, Key, Value Projections** (the three linear transformations that create attention inputs, `{python} GPT2Compute.n_projections_str` separate matrix multiplications):
 \begin{gather*}
 \QkvProjectionOperations = `{python} GPT2Compute.mac_factor_str` \times `{python} GPT2Compute.n_projections_str` \times (\BatchSize \times \SequenceLength \times \HiddenDimension \times \HiddenDimension)
 \\
@@ -1142,7 +1144,7 @@ Each GPT-2 layer performs attention computations that exemplify dense matrix mul
 $$
 \OutputProjectionOperations= `{python} GPT2Compute.mac_factor_str` \times \BatchSize\times \SequenceLength\times \HiddenDimension\times \HiddenDimension\approx `{python} GPT2Compute.out_proj_billion_str` \text{ billion FLOPs}
 $$
-**Feed-Forward Network** (Two linear transformations with expansion factor 4):
+**Feed-Forward Network** (Two linear transformations with expansion factor `{python} GPT2Compute.ffn_expansion_str`):
 $$
 \FeedForwardOperations\approx `{python} GPT2Compute.ffn_coeff_str` \times \BatchSize\times \SequenceLength\times \HiddenDimension^2 \approx `{python} GPT2Compute.ffn_billion_math_str` \text{ billion FLOPs}
 $$
@@ -1435,9 +1437,9 @@ Auxiliary state memory increases progressively from SGD (zero auxiliary state) t
 \endgroup
 ```
 
-The number to carry forward is `{python} OptimizerScenarios.state_bytes_str` bytes per parameter, the static state of Adam training before any activation is stored. Plain FP32 Adam reaches it with `{python} OptimizerScenarios.fp32_bytes_str` bytes for weights, `{python} OptimizerScenarios.fp32_bytes_str` for gradients, and `{python} OptimizerScenarios.moment_bytes_str` for the `{python} OptimizerScenarios.moment_count_str` moments. The standard mixed-precision recipe reaches the same total with `{python} OptimizerScenarios.fp16_bytes_str` bytes for FP16 weights, 2 for FP16 gradients, 4 for FP32 master weights, and 8 for the moments. Two other multipliers in this chapter describe Adam's memory with a different count or baseline:
+The number to carry forward is `{python} OptimizerScenarios.state_bytes_str` bytes per parameter, the static state of Adam training before any activation is stored. Plain FP32 Adam reaches it with `{python} OptimizerScenarios.fp32_bytes_str` bytes for weights, `{python} OptimizerScenarios.fp32_bytes_str` for gradients, and `{python} OptimizerScenarios.moment_bytes_str` for the `{python} OptimizerScenarios.moment_count_str` moments. The standard mixed-precision recipe reaches the same total with `{python} OptimizerScenarios.fp16_bytes_str` bytes for FP16 weights, `{python} OptimizerScenarios.fp16_bytes_str` for FP16 gradients, `{python} OptimizerScenarios.fp32_bytes_str` for FP32 master weights, and `{python} OptimizerScenarios.moment_bytes_str` for the moments. Two other multipliers in this chapter describe Adam's memory with a different count or baseline:
 
-- The `{python} OptimizerScenarios.adam_factor_mult_str` of @tbl-optimizer-properties leaves out gradients and compares FP32 weights plus moments with the FP32 weights alone, `{python} OptimizerScenarios.adam_bytes_str` bytes per parameter against 4.
+- The `{python} OptimizerScenarios.adam_factor_mult_str` of @tbl-optimizer-properties leaves out gradients and compares FP32 weights plus moments with the FP32 weights alone, `{python} OptimizerScenarios.adam_bytes_str` bytes per parameter against `{python} OptimizerScenarios.fp32_bytes_str`.
 - The `{python} TrainingScenarios.adam_training_memory_mult_str` in the definition of training systems divides the `{python} OptimizerScenarios.state_bytes_str` bytes by the `{python} OptimizerScenarios.fp16_bytes_str` bytes of FP16 weights that an inference server stores.
 
 The costs quantified in @tbl-optimizer-properties create a design tension. Adam's two moment buffers may improve optimization for a given workload, but their memory can reduce the model size or batch size that fits on an accelerator. AdamW\index{AdamW!decoupled weight decay}[^fn-adamw-decoupled-decay] [@loshchilov2019adamw] leaves the memory side of that tension unchanged, because it decouples weight decay from Adam's adaptive gradient update without adding another per-parameter state tensor.
@@ -1539,7 +1541,7 @@ For GPT-2's `{python} GPT2Optimizer.model_params_b_str` parameters in FP32 (`{py
 - Adam State ($\AdamFirstMoment_t$, $\AdamSecondMoment_t$): `{python} GPT2Optimizer.model_params_b_str` $\times$ `{python} GPT2Optimizer.adam_bytes_value_str` bytes = `{python} GPT2Optimizer.adam_state_gb_str`
 - Total static memory: `{python} GPT2Optimizer.total_static_fp32_gb_str`
 
-This static training state alone, `{python} GPT2Optimizer.total_static_fp32_gb_str` for GPT-2, takes about `{python} GPT2Optimizer.h100_share_pct_str` of an H100's `{python} GPT2Optimizer.h100_mem_capacity_gb_str` binary (`{python} GPT2Optimizer.h100_mem_decimal_gb_str` decimal) capacity before any activation is stored, and how much room the activations need depends on batch size and sequence length. Napkin math \ref{nbk-training-gpt-2-activation-memory-breakdown} adds the batch-dependent term at batch 32, and the walkthrough (@sec-model-training-putting-together-gpt2-optimization-walkthrough-def7) reduces the activation budget enough to leave room for runtime buffers on one accelerator.
+This static training state alone, `{python} GPT2Optimizer.total_static_fp32_gb_str` for GPT-2, takes about `{python} GPT2Optimizer.h100_share_pct_str` of an H100's `{python} GPT2Optimizer.h100_mem_capacity_gb_str` binary (`{python} GPT2Optimizer.h100_mem_decimal_gb_str` decimal) capacity before any activation is stored, and how much room the activations need depends on batch size and sequence length. Napkin math \ref{nbk-training-gpt-2-activation-memory-breakdown} adds the batch-dependent term at batch `{python} GPT2Compute.batch_str`, and the walkthrough (@sec-model-training-putting-together-gpt2-optimization-walkthrough-def7) reduces the activation budget enough to leave room for runtime buffers on one accelerator.
 
 ```{python}
 #| echo: false
@@ -1880,6 +1882,10 @@ class GPT2ActivationMemory:
     softmax_bytes_str = fmt_int(SCORE_SOFTMAX_BYTES)
     mask_bytes_str = fmt_int(SCORE_DROPOUT_MASK_BYTES)
     dropped_bytes_str = fmt_int(SCORE_DROPPED_BYTES)
+    total_bytes_math = fmt_math(
+        rf"\LayerCount({KORTHIKANTI_PER_TOKEN_BYTES}\BatchSize\SequenceLength\HiddenDimension"
+        rf" + {KORTHIKANTI_SCORE_BYTES}\BatchSize\AttentionHeadCount\SequenceLength^2)"
+    )
     score_math = fmt_math(rf"{KORTHIKANTI_SCORE_BYTES} \times \AttentionHeadCount \times \SequenceLength^2 \times \BatchSize")
     qkvo_math = fmt_math(rf"4 \times {fmt_int(BYTES_FP16.to('byte').magnitude)}")
 ```
@@ -1972,7 +1978,7 @@ For GPT-2 with batch size $\BatchSize$ = `{python} GPT2ActivationMemory.batch_si
 - Adam moment state (FP32): `{python} GPT2ActivationMemory.opt_gb_str`
 - Static state plus saved activations: ~`{python} GPT2ActivationMemory.peak_gb_str`
 
-The line items count the expanded feed-forward vector only once. Backward needs the vector before GELU for the activation derivative and the vector after GELU for the second linear layer's weight gradient. The fuller estimate [@korthikanti2023activation] replaces the line-item subtotal. It counts the inputs to both layer norms in place of the separate allowance for their statistics. It also counts the shared input to Q, K, and V, the projections and attention output above, the feed-forward input, and both expanded vectors. Each FP16 value takes `{python} OptimizerScenarios.fp16_bytes_str` bytes. The attention and feed-forward blocks each save an output dropout mask at `{python} GPT2ActivationMemory.mask_bytes_str` byte per entry. These tensors and masks account for `{python} GPT2ActivationMemory.linear_bytes_str` bytes per token per hidden unit in each layer. Adding the quadratic attention term gives the total in bytes $\LayerCount(34\BatchSize\SequenceLength\HiddenDimension + 5\BatchSize\AttentionHeadCount\SequenceLength^2)$
+The line items count the expanded feed-forward vector only once. Backward needs the vector before GELU for the activation derivative and the vector after GELU for the second linear layer's weight gradient. The fuller estimate [@korthikanti2023activation] replaces the line-item subtotal. It counts the inputs to both layer norms in place of the separate allowance for their statistics. It also counts the shared input to Q, K, and V, the projections and attention output above, the feed-forward input, and both expanded vectors. Each FP16 value takes `{python} OptimizerScenarios.fp16_bytes_str` bytes. The attention and feed-forward blocks each save an output dropout mask at `{python} GPT2ActivationMemory.mask_bytes_str` byte per entry. These tensors and masks account for `{python} GPT2ActivationMemory.linear_bytes_str` bytes per token per hidden unit in each layer. Adding the quadratic attention term gives the total in bytes `{python} GPT2ActivationMemory.total_bytes_math`
 
 Even before temporary buffers, the subtotal exceeds a single H100's `{python} GPT2ActivationMemory.h100_mem_capacity_gb_str` binary capacity (`{python} GPT2ActivationMemory.h100_mem_decimal_gb_str` in decimal units).
 
@@ -1983,7 +1989,7 @@ Even before temporary buffers, the subtotal exceeds a single H100's `{python} GP
 3. Mixed precision: FP16 activations (already applied) vs. FP32 (at most `{python} GPT2ActivationMemory.act_fp32_gb_str`, if every saved byte doubled)
 4. Reduced micro-batch size and gradient accumulation: Build a larger effective batch from multiple memory-feasible forward/backward passes
 
-**Systems insight**: Even after selective recomputation, the modeled activations plus static state total about `{python} GPT2ActivationMemory.ckpt_peak_gb_str`, still above the H100's `{python} GPT2ActivationMemory.h100_mem_decimal_gb_str` decimal capacity before workspace and allocator overhead. FlashAttention, the tiled kernel in @sec-model-training-flash-attention-ioaware-attention-optimization-3da0, avoids storing that same quadratic term. With FlashAttention, the segment schedule in napkin math \ref{nbk-training-gpt-2-segment-checkpointing} brings the batch-32 tensor subtotal below capacity.
+**Systems insight**: Even after selective recomputation, the modeled activations plus static state total about `{python} GPT2ActivationMemory.ckpt_peak_gb_str`, still above the H100's `{python} GPT2ActivationMemory.h100_mem_decimal_gb_str` decimal capacity before workspace and allocator overhead. FlashAttention, the tiled kernel in @sec-model-training-flash-attention-ioaware-attention-optimization-3da0, avoids storing that same quadratic term. With FlashAttention, the segment schedule in napkin math \ref{nbk-training-gpt-2-segment-checkpointing} brings the batch-`{python} GPT2ActivationMemory.batch_size_str` tensor subtotal below capacity.
 
 :::
 
@@ -3982,7 +3988,7 @@ A late batch points to the Data row of @tbl-dam-training-bottlenecks. Prefetchin
 
 When kernels run back to back, compare each slow kernel's memory throughput and arithmetic rate with the corresponding peaks. If HBM traffic saturates while arithmetic units idle, the kernel is memory-bound. Kernel fusion and memory-efficient attention can keep intermediate values in on-chip SRAM and avoid round trips to HBM. If the arithmetic units operate near capacity and memory buses have spare bandwidth, the kernel is compute-bound. Lower precision, such as BF16 or FP8, can raise the arithmetic rate on hardware that supports it. Low rates on both counters leave the cause open.
 
-The FP32 GPT-2 XL step at batch 32 exceeds the H100's memory. A trace can show where allocation failed, but the step must fit before we can time it from start to finish. Once it fits, the input path can still hold up the step. With single-core tokenization, the pipeline model gives about `{python} GPT2DataPipeline.prep_ms_str` of preparation per batch against about `{python} GPT2DataPipeline.accelerator_step_ms_str` for the forward and backward passes (example \ref{exmp-training-gpt-2-language-model-data-pipeline}). With these stages in sequence and update time set aside, the device is busy for about `{python} GPT2DataPipeline.serial_service_fraction_pct_str` of each step. The timeline can confirm whether the next batch actually arrived late. For ResNet-50 on the H100, the available host cores supply too few decoded images even with overlap. The estimated busy fraction is about `{python} ResNetFeedH100.busy_pct_str`.
+The FP32 GPT-2 XL step at batch `{python} GPT2ActivationMemory.batch_size_str` exceeds the H100's memory. A trace can show where allocation failed, but the step must fit before we can time it from start to finish. Once it fits, the input path can still hold up the step. With single-core tokenization, the pipeline model gives about `{python} GPT2DataPipeline.prep_ms_str` of preparation per batch against about `{python} GPT2DataPipeline.accelerator_step_ms_str` for the forward and backward passes (example \ref{exmp-training-gpt-2-language-model-data-pipeline}). With these stages in sequence and update time set aside, the device is busy for about `{python} GPT2DataPipeline.serial_service_fraction_pct_str` of each step. The timeline can confirm whether the next batch actually arrived late. For ResNet-50 on the H100, the available host cores supply too few decoded images even with overlap. The estimated busy fraction is about `{python} ResNetFeedH100.busy_pct_str`.
 
 For a step that fits, the timeline identifies the operation that delayed the next kernel. The counters distinguish a bandwidth limit from an arithmetic limit inside a running kernel. After a change, profiling the same workload again shows how much of the delay the change removed.
 
@@ -4753,7 +4759,7 @@ class TrainingMemoryCompute:
     state_bytes_str = fmt_int(state_bytes.to("byte").magnitude)
 ```
 
-A neural network's stored FP32 weights require `{python} MixedPrecisionIntro.bytes_fp32_value_str` bytes per parameter, while FP16 and BF16 weights use `{python} MixedPrecisionIntro.bytes_fp16_value_str` bytes. For a model with `{python} MixedPrecisionIntro.model_params_math` parameters, the working copy of the weights shrinks from `{python} MixedPrecisionIntro.model_1b_fp32_gb_str` to `{python} MixedPrecisionIntro.model_1b_fp16_gb_str`. That saving does not carry over to the static training state because the common FP16 recipe keeps FP32 master weights and FP32 Adam moments. Per parameter, it spends 2 + 2 + 4 + 8 = `{python} TrainingMemoryCompute.state_bytes_str` bytes on weights, gradients, master copy, and moments, exactly what FP32 Adam spends on its 4 + 4 + 8. Mixed precision's memory benefit therefore comes from the tensors stored in 16 bits, above all the activations, together with the halved bytes moved for every 16-bit read, write, and gradient exchange.
+A neural network's stored FP32 weights require `{python} MixedPrecisionIntro.bytes_fp32_value_str` bytes per parameter, while FP16 and BF16 weights use `{python} MixedPrecisionIntro.bytes_fp16_value_str` bytes. For a model with `{python} MixedPrecisionIntro.model_params_math` parameters, the working copy of the weights shrinks from `{python} MixedPrecisionIntro.model_1b_fp32_gb_str` to `{python} MixedPrecisionIntro.model_1b_fp16_gb_str`. That saving does not carry over to the static training state because the common FP16 recipe keeps FP32 master weights and FP32 Adam moments. Per parameter, it spends `{python} MixedPrecisionIntro.bytes_fp16_value_str` + `{python} MixedPrecisionIntro.bytes_fp16_value_str` + `{python} MixedPrecisionIntro.bytes_fp32_value_str` + `{python} OptimizerScenarios.moment_bytes_str` = `{python} TrainingMemoryCompute.state_bytes_str` bytes on weights, gradients, master copy, and moments, exactly what FP32 Adam spends on its `{python} MixedPrecisionIntro.bytes_fp32_value_str` + `{python} MixedPrecisionIntro.bytes_fp32_value_str` + `{python} OptimizerScenarios.moment_bytes_str`. Mixed precision's memory benefit therefore comes from the tensors stored in 16 bits, above all the activations, together with the halved bytes moved for every 16-bit read, write, and gradient exchange.
 
 ```{python}
 #| echo: false
@@ -5092,7 +5098,7 @@ class MixedPrecisionBenefits:
     mp_mem_savings_pct_str = fmt_percent(mp_mem_savings, precision=0, commas=False, style='prose')
 ```
 
-In the mixed-precision Adam recipe, static training state remains fixed at `{python} OptimizerScenarios.state_bytes_str` bytes per parameter. Activations converted from FP32 to 16 bits shrink by `{python} MixedPrecisionBenefits.mp_mem_savings_pct_str`. Reduced precision can route dense matrix multiplication kernels to high-throughput Tensor Core pipelines (@sec-model-training-mixedprecision-hardware-support-d7c1), while in distributed topologies, transferring 16-bit rather than 32-bit gradients halves the traffic of AllReduce, the collective step that sums gradients across accelerators (@sec-model-training-data-parallelism-ad1c). If the saving allows larger micro-batches, more examples can reuse each loaded weight. Narrower gradients also take less time to transfer at the same link rate. Napkin math \ref{nbk-training-gpt-2-mixed-precision-memory} compares these FP32 and FP16 totals on GPT-2 XL at batch 32.
+In the mixed-precision Adam recipe, static training state remains fixed at `{python} OptimizerScenarios.state_bytes_str` bytes per parameter. Activations converted from FP32 to 16 bits shrink by `{python} MixedPrecisionBenefits.mp_mem_savings_pct_str`. Reduced precision can route dense matrix multiplication kernels to high-throughput Tensor Core pipelines (@sec-model-training-mixedprecision-hardware-support-d7c1), while in distributed topologies, transferring 16-bit rather than 32-bit gradients halves the traffic of AllReduce, the collective step that sums gradients across accelerators (@sec-model-training-data-parallelism-ad1c). If the saving allows larger micro-batches, more examples can reuse each loaded weight. Narrower gradients also take less time to transfer at the same link rate. Napkin math \ref{nbk-training-gpt-2-mixed-precision-memory} compares these FP32 and FP16 totals on GPT-2 XL at batch `{python} GPT2ActivationMemory.batch_size_str`.
 
 ```{python}
 #| echo: false
@@ -5181,7 +5187,7 @@ class MixedPrecisionMemory:
 - **Activations**: ~`{python} MixedPrecisionMemory.fp32_act_gb_str` in FP32 vs. ~`{python} MixedPrecisionMemory.fp16_act_gb_str` in FP16, a `{python} MixedPrecisionBenefits.mp_mem_savings_pct_str` reduction under uniform scaling.
 - **Total step memory**: ~`{python} MixedPrecisionMemory.fp32_t_gb_str` in FP32 vs. ~`{python} MixedPrecisionMemory.fp16_t_gb_str` in FP16 mixed precision, still about `{python} MixedPrecisionMemory.mp_over_capacity_mult_str` the H100's `{python} MixedPrecisionMemory.capacity_str` binary (`{python} MixedPrecisionMemory.capacity_gb_str` decimal) capacity.
 
-**Systems insight**: This estimate scales all activation bytes with precision, including dropout masks. A mask stored as one byte in both formats would save no space. Under the uniform scaling assumption, mixed precision halves activation storage and leaves the static state unchanged at `{python} MixedPrecisionMemory.static_gb_str`. At batch 32 the remaining activations still dominate, and most of them are the quadratic attention-score matrices, which FlashAttention (@sec-model-training-flash-attention-ioaware-attention-optimization-3da0) removes next.
+**Systems insight**: This estimate scales all activation bytes with precision, including dropout masks. A mask stored as one byte in both formats would save no space. Under the uniform scaling assumption, mixed precision halves activation storage and leaves the static state unchanged at `{python} MixedPrecisionMemory.static_gb_str`. At batch `{python} MixedPrecisionMemory.mp_batch_size_str` the remaining activations still dominate, and most of them are the quadratic attention-score matrices, which FlashAttention (@sec-model-training-flash-attention-ioaware-attention-optimization-3da0) removes next.
 
 :::
 
@@ -5313,7 +5319,7 @@ Specialized matrix execution units such as Tensor Cores\index{Tensor Core!mixed 
 
 Microarchitecture generation also determines whether a training recipe must run the dynamic loss-scaling loop of @sec-model-training-loss-scaling-f9f5. NVIDIA introduced FP16 Tensor Cores in Volta [@nvidia_tensors_fp16_2017], and FP16 remains the only 16-bit floating-point input format that Volta and Turing Tensor Cores accept, so small gradients risk underflowing to zero\index{FP16!subnormal flushing} unless the loss is scaled. On Google TPUs [@google_bfloat16] and on NVIDIA GPUs from Ampere (A100) onward [@NVIDIA2020], native BF16\index{BF16!dynamic range preservation}\index{BF16!hardware support} Tensor Core paths preserve FP32's normal exponent range (@tbl-precision-comparison), avoiding loss scaling while still relying on FP32 accumulation registers to limit rounding error. NVIDIA's Hopper architecture (H100) adds FP8\index{FP8!hardware acceleration} Tensor Core paths for 8-bit floating-point values at about `{python} MixedPrecisionHardwareDetail.h100_fp8_speedup_vs_fp16_mult_str` the FP16/BF16 rate (`{python} MixedPrecisionHardwareDetail.h100_fp8_pflop_per_s_str` on H100 dense vs. `{python} MixedPrecisionHardwareDetail.h100_fp16_pflop_per_s_str` for FP16 dense, without sparsity); FP8's two bit layouts and the per-tensor scaling they require are developed in @sec-model-compression-numerical-format-comparison-8fa2.
 
-@Sec-ml-frameworks-mixedprecision-training-support-d31d describes how `autocast` and `GradScaler` implement the split between 16-bit and FP32 operations inside the framework, and @lst-autocast-usage places both in the training loop. The policy decision that remains for the training recipe is which format to run, and @lst-mixed-precision makes it a single switch. The FP16 path enables gradient scaling, and the BF16 path disables it. The listing stores its state differently from the recipe used in this chapter's memory accounting. Under `autocast` the parameters themselves stay in FP32 and serve as the master weights, and their gradients are FP32 as well. The static state is still `{python} OptimizerScenarios.state_bytes_str` bytes per parameter, 4 + 4 + 8 with the Adam moments, but gradients exchanged between accelerators shrink to 16 bits only if the recipe casts them.
+@Sec-ml-frameworks-mixedprecision-training-support-d31d describes how `autocast` and `GradScaler` implement the split between 16-bit and FP32 operations inside the framework, and @lst-autocast-usage places both in the training loop. The policy decision that remains for the training recipe is which format to run, and @lst-mixed-precision makes it a single switch. The FP16 path enables gradient scaling, and the BF16 path disables it. The listing stores its state differently from the recipe used in this chapter's memory accounting. Under `autocast` the parameters themselves stay in FP32 and serve as the master weights, and their gradients are FP32 as well. The static state is still `{python} OptimizerScenarios.state_bytes_str` bytes per parameter, `{python} OptimizerScenarios.fp32_bytes_str` + `{python} OptimizerScenarios.fp32_bytes_str` + `{python} OptimizerScenarios.moment_bytes_str` with the Adam moments, but gradients exchanged between accelerators shrink to 16 bits only if the recipe casts them.
 
 ::: {#lst-mixed-precision lst-cap="**Mixed-Precision Format Policy**: The recipe selects BF16 where the accelerator supports it and FP16 otherwise, and enables gradient scaling only on the FP16 path; the training step itself is unchanged."}
 
@@ -6216,7 +6222,7 @@ A practical schedule treats $\sqrt{\LayerCount}$ as a starting point rather than
 - Activation allowance: `{python} GPT2SegmentCheckpoint.ckpt_act_gb_str`, against `{python} GPT2SegmentCheckpoint.act_flash_gb_str` without checkpointing (`{python} GPT2SegmentCheckpoint.checkpoint_factor_mult_str` smaller)
 - Static state plus activations: `{python} GPT2SegmentCheckpoint.ckpt_total_gb_str`, leaving about `{python} GPT2SegmentCheckpoint.headroom_gb_str` of the H100's `{python} GPT2SegmentCheckpoint.capacity_gb_str` decimal capacity
 
-**Systems insight**: Checkpointing brings the batch-32 tensor budget below capacity by retaining the segment inputs and one live reconstructed segment. A peak-memory measurement must confirm that output and loss buffers, temporary backward workspaces, and allocator overhead fit in the remaining space. Gradient accumulation keeps the activations of a smaller micro-batch and avoids recomputation, but it can reduce accelerator utilization and increase kernel-launch overhead.
+**Systems insight**: Checkpointing brings the batch-`{python} GPT2SegmentCheckpoint.batch_str` tensor budget below capacity by retaining the segment inputs and one live reconstructed segment. A peak-memory measurement must confirm that output and loss buffers, temporary backward workspaces, and allocator overhead fit in the remaining space. Gradient accumulation keeps the activations of a smaller micro-batch and avoids recomputation, but it can reduce accelerator utilization and increase kernel-launch overhead.
 
 :::
 
@@ -6238,7 +6244,7 @@ Both techniques introduce explicit trade-offs. Activation checkpointing recomput
 
 ### GPT-2 optimization walkthrough {#sec-model-training-putting-together-gpt2-optimization-walkthrough-def7}
 
-A GPT-2 XL step at batch 32 on one H100 first encounters a limit on memory. Once the tensor budget fits, single-core tokenization leaves the accelerator waiting for batches. Both obstacles can be addressed on this one device.
+A GPT-2 XL step at batch `{python} GPT2SegmentCheckpoint.batch_str` on one H100 first encounters a limit on memory. Once the tensor budget fits, single-core tokenization leaves the accelerator waiting for batches. Both obstacles can be addressed on this one device.
 
 ```{python}
 #| echo: false
@@ -6524,11 +6530,11 @@ The walkthrough combines memory calculations with a modeled execution profile. U
 
 The arithmetic cost of a training step gives little indication of how much memory it needs. In @tbl-training-memory-compute, the GPT-2 XL and Llama 3 8B steps require arithmetic of the same order, yet FlashAttention and micro-batches bring GPT-2 XL's tensor subtotal below the H100's capacity, whereas the static state of full Llama 3 8B fine-tuning exceeds the accelerator before any activation is stored.
 
-| **Workload (step)**                                                             |                **FLOPs per step**                |                     **Static state**                     | **Activations**                                                                                                                                            | **Within H100 budget**                                                                          |
-|:--------------------------------------------------------------------------------|:------------------------------------------------:|:--------------------------------------------------------:|:-----------------------------------------------------------------------------------------------------------------------------------------------------------|:------------------------------------------------------------------------------------------------|
-| **GPT-2 XL, 32 sequences of `{python} StepToRunScale.gpt2_seq_len_str` tokens** |  `{python} TrainingMemoryCompute.gpt2_step_str`  |       `{python} StepToRunScale.gpt2_state_gb_str`        | `{python} GPT2FlashAttentionMemory.act_stored_gb_str` stored; `{python} GPT2FlashAttentionMemory.act_flash_gb_str` with FlashAttention                     | With FlashAttention and `{python} GPT2WalkthroughCalc.micro_count_word_str` micro-batches of 16 |
-| **ResNet-50, 32 images**                                                        | `{python} TrainingMemoryCompute.resnet_step_str` |  `{python} TrainingMemoryCompute.resnet_static_gb_str`   | `{python} TrainingMemoryCompute.resnet_act_gb_str` saved in FP32, plus `{python} TrainingMemoryCompute.resnet_workspace_gb_str` for workspaces and buffers | Yes; the limiting term is the input feed                                                        |
-| **Llama 3 8B fine-tuning, 4 sequences of 2,048 tokens**                         | `{python} TrainingMemoryCompute.llama_step_str`  | `{python} LlamaFinetuneMemory.full_static_gb_str` (full) | `{python} LlamaFinetuneMemory.activations_gb_str`                                                                                                          | With adapters (`{python} LlamaFinetuneMemory.lora_total_gb_str`)                                |
+| **Workload (step)**                                                                                                             |                **FLOPs per step**                |                     **Static state**                     | **Activations**                                                                                                                                            | **Within H100 budget**                                                                                                                      |
+|:--------------------------------------------------------------------------------------------------------------------------------|:------------------------------------------------:|:--------------------------------------------------------:|:-----------------------------------------------------------------------------------------------------------------------------------------------------------|:--------------------------------------------------------------------------------------------------------------------------------------------|
+| **GPT-2 XL, `{python} GPT2WalkthroughCalc.batch_size_str` sequences of `{python} StepToRunScale.gpt2_seq_len_str` tokens**      |  `{python} TrainingMemoryCompute.gpt2_step_str`  |       `{python} StepToRunScale.gpt2_state_gb_str`        | `{python} GPT2FlashAttentionMemory.act_stored_gb_str` stored; `{python} GPT2FlashAttentionMemory.act_flash_gb_str` with FlashAttention                     | With FlashAttention and `{python} GPT2WalkthroughCalc.micro_count_word_str` micro-batches of `{python} GPT2WalkthroughCalc.micro_batch_str` |
+| **ResNet-50, `{python} ResNetMemoryScaling.resnet_batch_32_str` images**                                                        | `{python} TrainingMemoryCompute.resnet_step_str` |  `{python} TrainingMemoryCompute.resnet_static_gb_str`   | `{python} TrainingMemoryCompute.resnet_act_gb_str` saved in FP32, plus `{python} TrainingMemoryCompute.resnet_workspace_gb_str` for workspaces and buffers | Yes; the limiting term is the input feed                                                                                                    |
+| **Llama 3 8B fine-tuning, `{python} LlamaFinetuneMemory.batch_str` sequences of `{python} LlamaFinetuneMemory.seq_str` tokens** | `{python} TrainingMemoryCompute.llama_step_str`  | `{python} LlamaFinetuneMemory.full_static_gb_str` (full) | `{python} LlamaFinetuneMemory.activations_gb_str`                                                                                                          | With adapters (`{python} LlamaFinetuneMemory.lora_total_gb_str`)                                                                            |
 
 : **Memory and Compute per Training Step**: The fit column compares the stated estimates with capacity. A runtime peak-memory check must include all remaining buffers. Step FLOPs follow from `{python} StepToRunScale.train_word_str` FLOPs per parameter per token or three forward passes per image; static state is `{python} OptimizerScenarios.state_bytes_str` bytes per trained parameter in the mixed-precision Adam recipe; activations come from the chapter's per-layer estimates or, for ResNet-50, its stated FP32 scenario. {#tbl-training-memory-compute tbl-colwidths="[24,14,16,28,18]"}
 
@@ -6695,12 +6701,12 @@ class GPT2SummaryScalingRecap:
     gtx_capacity_str = fmt_int(gtx.memory.labeled_capacity.to("GB").magnitude)
 ```
 
-At the assumed utilization, the GPT-2 walkthrough projects about `{python} GPT2SummaryScalingRecap.one_days_str` for the batch-32 run on one H100. If the deadline is shorter, timing representative steps on that accelerator tests the estimate. Spread across the `{python} GPT2SummaryScalingRecap.node_count_str` accelerators of one server with perfect scaling, the same run would take about `{python} GPT2SummaryScalingRecap.node_days_str`. For a `{python} LlamaTraining.large_params_b_str`-billion-parameter model, by contrast, the memory limit is decisive. Its FP16 weights alone need about `{python} GPT2SummaryScalingRecap.large_fp16_gb_str`, more than one H100 holds. Training that model requires a different memory layout, such as sharding its state across devices or offloading part of it to host memory.
+At the assumed utilization, the GPT-2 walkthrough projects about `{python} GPT2SummaryScalingRecap.one_days_str` for the batch-`{python} GPT2WalkthroughCalc.batch_size_str` run on one H100. If the deadline is shorter, timing representative steps on that accelerator tests the estimate. Spread across the `{python} GPT2SummaryScalingRecap.node_count_str` accelerators of one server with perfect scaling, the same run would take about `{python} GPT2SummaryScalingRecap.node_days_str`. For a `{python} LlamaTraining.large_params_b_str`-billion-parameter model, by contrast, the memory limit is decisive. Its FP16 weights alone need about `{python} GPT2SummaryScalingRecap.large_fp16_gb_str`, more than one H100 holds. Training that model requires a different memory layout, such as sharding its state across devices or offloading part of it to host memory.
 
 ::: {.column-margin}
 ![](images/svg/vol1_training_margin_004.svg){width="100%" fig-alt="Memory bars on a decimal-gigabyte scale: GPT-2 XL with `{python} GPT2WalkthroughCalc.micro_count_word_str` micro-batches of `{python} GPT2WalkthroughCalc.micro_batch_str` (`{python} GPT2WalkthroughCalc.total_accum_gb_str`), the H100's capacity (`{python} GPT2WalkthroughCalc.capacity_gb_str`), GPT-2 XL at batch `{python} GPT2WalkthroughCalc.batch_size_str` (`{python} GPT2WalkthroughCalc.total_flash_gb_str`), and `{python} LlamaTraining.ub_params_b_str` FP16 weights (`{python} GPT2SummaryScalingRecap.large_fp16_gb_str`); only the micro-batched tensor subtotal falls below capacity."}
 
-*Only the two micro-batches of 16 leave room for runtime buffers on one H100 in this comparison.*
+*Only the two micro-batches of `{python} GPT2WalkthroughCalc.micro_batch_str` leave room for runtime buffers on one H100 in this comparison.*
 :::
 
 When a chosen workload still exceeds one device's memory or schedule, spreading it across devices provides aggregate memory and compute. Other responses include reducing the model, batch, sequence length, or training scope; offloading state; and parameter-efficient adaptation, which trains only a small set of added parameters on top of a frozen model. Scaling beyond one device\index{Training!scaling strategies} begins with multi-GPU configurations inside one machine and may extend across nodes. The major parallelism strategies make different communication trade-offs; a full treatment of distributed-training implementation lies beyond this chapter.
@@ -8303,7 +8309,7 @@ Each update uses the weights the preceding update wrote. Step times add, but suc
 
 Once the step fits, the pipeline model determines whether data arrives fast enough to keep the accelerator busy. With full overlap, the slowest stage sets the pace. Any delay left exposed adds time. A profile distinguishes a wait for the next batch from a memory stall inside a running kernel.
 
-Mixed precision, FlashAttention, and gradient accumulation cut GPT-2 XL's batch-32 tensor budget from `{python} GPT2WalkthroughCalc.total_fp32_gb_str` to `{python} GPT2WalkthroughCalc.total_accum_gb_str` excluding temporary buffers and allocator overhead. Saving memory can make training possible even if the run takes longer. To test a speedup, compare elapsed times to the same validation target.
+Mixed precision, FlashAttention, and gradient accumulation cut GPT-2 XL's batch-`{python} GPT2WalkthroughCalc.batch_size_str` tensor budget from `{python} GPT2WalkthroughCalc.total_fp32_gb_str` to `{python} GPT2WalkthroughCalc.total_accum_gb_str` excluding temporary buffers and allocator overhead. Saving memory can make training possible even if the run takes longer. To test a speedup, compare elapsed times to the same validation target.
 
 ::: {.callout-takeaways title="Training within memory and time limits"}
 

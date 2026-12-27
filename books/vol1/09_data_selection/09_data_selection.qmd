@@ -4962,7 +4962,38 @@ Once the dominant constraint is named, it points to a candidate technique, and t
 
 Data selection principles apply to all five lighthouse models, though the dominant constraint determines the technique. @Tbl-data-selection-lighthouse-priorities maps each workload to a priority. Compute-bound ResNet-50 training benefits from coreset selection, while GPT-2 XL training relies on deduplication and quality filtering to cut the raw tokens it must process. MobileNetV2, compute-bound in its efficient regime, is limited at deployment by latency and power, constraints that apply at inference, where no choice of training data changes the cost of a prediction. The data lever that matters is therefore the one that helps a small model generalize, augmentation matched to its capacity (compact networks underfit under distortion that a large model absorbs). The work is validating that the augmentation preserves the invariances the deployment environment requires.
 
-DLRM, the capacity-bound lighthouse, stores a learned vector (an embedding) for every user and item ID in tables that total 100 GB in the lighthouse configuration, and much of that capacity goes to cold IDs, users or items that appear rarely in training data. It uses interaction deduplication to remove repeated user-item records and embedding pruning to shrink those tables, but removing repeated interactions does not by itself shrink a table, because the table holds one row per ID, not per interaction. It shrinks only when whole IDs leave the data or the team changes how IDs are assigned to rows. Finally, keyword spotting, the power-bound lighthouse, is bound for data selection by a scarce, costly seed set as much as by its power and memory budget. It overcomes that scarcity by using augmentation and synthesis to build robust datasets from minimal seed samples.
+```{python}
+#| echo: false
+#| label: lighthouse-dlrm-table-size
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ DLRM EMBEDDING TABLES
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Lighthouse data selection, before @tbl-data-selection-lighthouse-priorities.
+# │ Goal:    Identify the memory that pruning cold IDs can reclaim.
+# │ Show:    Total size of the reference embedding tables.
+# │ How:     Read the FP32 footprint of the lighthouse DLRM from MLSysIM.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import Models
+from mlsysim.core.units import GB
+from mlsysim.fmt import check, fmt_memory
+
+class DLRMTableSize:
+    """Reference footprint before any user or item IDs are removed."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    dlrm = Models.Recommendation.DLRM
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    table_memory = dlrm.model_size
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(table_memory.to(GB).magnitude == 100, "The lighthouse uses 100 GB of embedding tables.")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    table_gb_str = fmt_memory(table_memory, unit=GB, precision=0, commas=False)
+```
+
+DLRM, the capacity-bound lighthouse, stores a learned vector (an embedding) for every user and item ID in tables that total `{python} DLRMTableSize.table_gb_str` in the lighthouse configuration, and much of that capacity goes to cold IDs, users or items that appear rarely in training data. It uses interaction deduplication to remove repeated user-item records and embedding pruning to shrink those tables, but removing repeated interactions does not by itself shrink a table, because the table holds one row per ID, not per interaction. It shrinks only when whole IDs leave the data or the team changes how IDs are assigned to rows. Finally, keyword spotting, the power-bound lighthouse, is bound for data selection by a scarce, costly seed set as much as by its power and memory budget. It overcomes that scarcity by using augmentation and synthesis to build robust datasets from minimal seed samples.
 
 ```{=latex}
 \begingroup
