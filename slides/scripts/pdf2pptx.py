@@ -60,7 +60,7 @@ def check_dependencies():
 
 NOTE_START = re.compile(r"(?:\[\d+(?:\.\d+)?\s*min\]|\b\d+(?:\.\d+)?\s*min\s*[·\u00b7])")
 FRAME_NUM_RE = re.compile(r"\b(\d+)\s*/\s*(\d+)\b")
-CUE_START_RE = re.compile(r"^(?:Check|Watch for|Next|Optional(?:\s*\([^)]*\))?)\s*:")
+CUE_START_RE = re.compile(r"^(?:Check|Watch for|Work it out|Next|Optional(?:\s*\([^)]*\))?)\s*:")
 
 
 def page_count(pdf_path: str) -> int:
@@ -165,7 +165,7 @@ def _extract_portrait_note(page) -> str:
             if "Study & Presenter Notes" in txt or "Machine Learning Systems" in txt:
                 continue
             y0, y1 = ln["bbox"][1], ln["bbox"][3]
-            raw_lines.append((y0, y1, txt))
+            raw_lines.append((y0, ln["bbox"][0], txt))
     if not raw_lines:
         return ""
     raw_lines.sort(key=lambda t: t[0])
@@ -173,6 +173,9 @@ def _extract_portrait_note(page) -> str:
     gaps = [raw_lines[i][0] - raw_lines[i - 1][0] for i in range(1, len(raw_lines))]
     normal_gaps = sorted(g for g in gaps if 6.0 <= g <= 22.0)
     line_step = normal_gaps[len(normal_gaps) // 2] if normal_gaps else 13.5
+
+    # A centered formula stands on a line of its own; pieces of one row stay together.
+    left = min(x0 for _, x0, _ in raw_lines)
 
     paras = []
     cur = [raw_lines[0][2]]
@@ -182,6 +185,7 @@ def _extract_portrait_note(page) -> str:
         prev_txt = raw_lines[i - 1][2]
         new_para = (
             gap > line_step * 1.32
+            or (gap > 4 and raw_lines[i][1] > left + 30)
             or bool(CUE_START_RE.match(txt))
             or bool(NOTE_START.match(prev_txt))
         )
