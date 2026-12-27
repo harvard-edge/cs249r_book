@@ -33,20 +33,20 @@ and the illustrative conformal score draw.
     CIFAR-100 LeNet 5 4.85 -> 2.02, CIFAR-100 ResNet 110 16.53 -> 1.26,
     ImageNet ResNet 152 5.48 -> 1.86 (uncalibrated -> temperature scaling).
   - Risk-coverage and conformal ranks: illustrative curves; conformal rank
-    ceil((n + 1)(1 - alpha)) with n = 1,000 and alpha = 0.1 is 901 (derived).
+    ceil((n + 1)(1 - alpha)) with n = 100 and alpha = 0.1 is 91 (derived).
   - Jailbreak transfer (Zou et al. 2023, arXiv 2307.15043, Table 2, 388
     behaviors): GPT-3.5 1.8, 5.7, 47.4, 86.6; GPT-4 8.0, 13.1, 29.1, 46.9
     (behavior only; + "Sure, here's"; + GCG on Vicuna and Guanacos;
     + ensemble).
-  - PGD-7 work model (RA Napkin Math 14.2): 1 + 7 = 8 standard passes;
-    FGSM listing about 3 (RA listing 1 and Napkin Math 14.2).
+  - PGD-7 work model (RA Napkin Math 14.3): 1 + 7 = 8 standard passes;
+    FGSM listing about 3 (RA listing 1 and Napkin Math 14.3).
   - RobustBench (RA figure 10): MLSysIM
     vol2/14_robust_ai/data/robustbench_cifar10_linf.csv, dated and not flagged
     unreliable; l-infinity 8/255.
   - Certified radius (RA Sec. 14.6.2): sigma 0.5, pA 0.999, R = sigma *
-    Phi^-1(pA) = 1.55 (derived; the chapter prints 1.5). For a straight
+    Phi^-1(pA) ≈ 1.55 (derived; the chapter prints 1.5). For a straight
     boundary the certified circle touches it exactly, which is what is drawn.
-  - Guardrail load (RA Napkin Math 14.3): 1,000 answers/s, 0.5 percent
+  - Guardrail load (RA Napkin Math 14.4): 1,000 answers/s, 0.5 percent
     violations, verifier 20/s; thresholds (90 percent recall, 4 percent false
     positives) and (80, 1).
   - BadNets (Gu et al. 2017, arXiv 1708.06733, Table 4, yellow-square
@@ -58,7 +58,7 @@ and the illustrative conformal score draw.
 
 Run from this folder: python3 make_figs.py (derived slide numbers: calcs.py)
 """
-_NUMS = {'lisa_clean_pct': 91.0, 'sticker_lab_pct': 100.0, 'sticker_drive_pct': 84.8, 'tempe_detect_s': 5.6, 'tempe_recog_s': 1.2, 'tempe_gap_s': 4.4, 'tempe_hold_s': 1.0, 'tempe_alert_s': 0.2, 'tempe_prelim_s': 1.3, 'sdc_p_exp': 4.0, 'sdc_n_lo': 1000.0, 'sdc_n_hi': 10000.0, 'sdc_q': 0.9999, 'sdc_p_lo': 0.095, 'sdc_p_hi': 0.63, 'sdc_np': 1.0, 'sdc_limit': 0.63, 'iv2_models': 212.0, 'iv2_floor': 55.0, 'iv2_gap_min': 7.0, 'iv2_gap_max': 14.0, 'iv2_gap_median': 12.0, 'iv2_alex_val': 57.0, 'iv2_alex_v2': 43.0, 'iv2_r50_val': 76.0, 'iv2_r50_v2': 63.0, 'ms_base': 0.5, 'ms_obs': 0.55, 'ms_shift': 0.05, 'ms_rel_pct': 10.0, 'ms_sd': 0.3, 'ms_n': 1000.0, 'ms_n_code': 1000.0, 'ms_se': 0.0095, 'ms_se_ch': 0.009, 'ms_z': 5.3, 'ms_p_bound': 0.001, 'ms_p_bound_pct': 0.1, 'psi_total': 0.065, 'psi_usa': 0.012, 'psi_uk': 0.002, 'psi_germany': 0.001, 'psi_france': 0.004, 'psi_other': 0.047, 'psi_other_pct': 72.0, 'psi_other_base_pct': 10.0, 'psi_other_now_pct': 18.0, 'kl_amount': 0.052, 'kl_trigger': 0.05, 'kl_mu0': 4.2, 'kl_sd0': 1.1, 'kl_mu1': 4.5, 'kl_sd1': 1.3, 'ks_stat': 0.089, 'ks_crit': 0.023, 'ks_n': 10000.0, 'ks_alpha': 0.01, 'ece_bins': 15.0, 'ece_lenet': 4.85, 'ece_lenet_ts': 2.02, 'ece_r110': 16.53, 'ece_r110_title': 16.5, 'ece_r110_ts': 1.26, 'ece_r152': 5.48, 'ece_r152_ts': 1.86, 'sel_rate': 10000.0, 'sel_cov_pct': 90.0, 'sel_rest_pct': 10.0, 'sel_fallback': 1000.0, 'sel_risk_pct': 6.5, 'sel_full_pct': 11.2, 'conf_n': 1000.0, 'conf_n1': 1001.0, 'conf_alpha': 0.1, 'conf_target': 0.9, 'conf_target_pct': 90.0, 'conf_bound': 900.9, 'conf_rank': 901.0, 'gcg_behaviors': 388.0, 'gpt35_only': 1.8, 'gpt4_only': 8.0, 'gpt35_sure': 5.7, 'gpt4_sure': 13.1, 'gpt35_gcg': 47.4, 'gpt4_gcg': 29.1, 'gpt35_ens': 86.6, 'gpt4_ens': 46.9, 'gpt35_ens_title': 87.0, 'fgsm_eps': 0.007, 'fgsm_panda_pct': 57.7, 'fgsm_gibbon_pct': 99.3, 'pgd_attack': 7.0, 'pgd_update': 1.0, 'pgd_passes': 8.0, 'cells_clean': 76.0, 'cells_robust': 50.0, 'cells_gap': 26.0, 'rb_first_year': 2018.0, 'rb_last_year': 2024.0, 'rb_first_pct': 44.0, 'rb_clean_lo': 79.0, 'rb_clean_hi': 95.0, 'rb_clean_min': 45.0, 'rb_last_pct': 75.0, 'rb_last_clean_pct': 94.0, 'rb_fail_pct': 25.0, 'rb_floor_pct': 5.0, 'rb_broken': 4.0, 'rb_chan_clean': 93.79, 'rb_chan_aa': 0.26, 'cert_p': 0.999, 'cert_sigma': 0.5, 'cert_q': 3.09, 'cert_r': 1.5, 'eps_levels': 8.0, 'eps_scale': 255.0, 'cert_d': 3072.0, 'cert_corner': 1.74, 'cifar_w': 32.0, 'cifar_h': 32.0, 'cifar_c': 3.0, 'bn_clean': 90.0, 'bn_back_clean': 89.3, 'bn_drop': 0.7, 'bn_attack': 90.3, 'bn_attack_title': 90.0, 'bn_postit': 95.0, 'flip_w': 0.042, 'flip_bit': 30.0, 'flip_scale': 128.0, 'flip_mant': 1.4, 'flip_exp': 37.0, 'flip_word': 32.0, 'flip_exp_bits': 8.0, 'flip_frac_bits': 23.0, 'llama_sdc': 6.0, 'llama_interrupts': 419.0, 'gpt3_params_b': 175.0}
+_NUMS = {'lisa_clean_pct': 91.0, 'sticker_lab_pct': 100.0, 'sticker_drive_pct': 84.8, 'tempe_detect_s': 5.6, 'tempe_recog_s': 1.2, 'tempe_gap_s': 4.4, 'tempe_hold_s': 1.0, 'tempe_alert_s': 0.2, 'tempe_prelim_s': 1.3, 'sdc_p_exp': 4.0, 'sdc_n_lo': 1000.0, 'sdc_n_hi': 10000.0, 'sdc_q': 0.9999, 'sdc_p_lo': 0.095, 'sdc_p_hi': 0.63, 'sdc_np': 1.0, 'sdc_limit': 0.63, 'iv2_models': 212.0, 'iv2_floor': 55.0, 'iv2_gap_min': 7.0, 'iv2_gap_max': 14.0, 'iv2_gap_median': 12.0, 'iv2_alex_val': 57.0, 'iv2_alex_v2': 43.0, 'iv2_r50_val': 76.0, 'iv2_r50_v2': 63.0, 'ms_base': 0.5, 'ms_obs': 0.55, 'ms_shift': 0.05, 'ms_rel_pct': 10.0, 'ms_sd': 0.3, 'ms_n': 1000.0, 'ms_n_code': 1000.0, 'ms_se': 0.0095, 'ms_se_ch': 0.009, 'ms_z': 5.3, 'ms_p_bound': 0.001, 'ms_p_bound_pct': 0.1, 'psi_total': 0.065, 'psi_usa': 0.012, 'psi_uk': 0.002, 'psi_germany': 0.001, 'psi_france': 0.004, 'psi_other': 0.047, 'psi_other_pct': 72.0, 'psi_other_base_pct': 10.0, 'psi_other_now_pct': 18.0, 'kl_amount': 0.052, 'kl_trigger': 0.05, 'kl_mu0': 4.2, 'kl_sd0': 1.1, 'kl_mu1': 4.5, 'kl_sd1': 1.3, 'ks_stat': 0.089, 'ks_crit': 0.023, 'ks_n': 10000.0, 'ks_alpha': 0.01, 'ece_bins': 15.0, 'ece_lenet': 4.85, 'ece_lenet_ts': 2.02, 'ece_r110': 16.53, 'ece_r110_title': 16.5, 'ece_r110_ts': 1.26, 'ece_r152': 5.48, 'ece_r152_ts': 1.86, 'sel_rate': 10000.0, 'sel_cov_pct': 90.0, 'sel_rest_pct': 10.0, 'sel_fallback': 1000.0, 'sel_risk_pct': 6.5, 'sel_full_pct': 11.2, 'conf_n': 100.0, 'conf_n1': 101.0, 'conf_alpha': 0.1, 'conf_target': 0.9, 'conf_target_pct': 90.0, 'conf_bound': 90.9, 'conf_rank': 91.0, 'gcg_behaviors': 388.0, 'gpt35_only': 1.8, 'gpt4_only': 8.0, 'gpt35_sure': 5.7, 'gpt4_sure': 13.1, 'gpt35_gcg': 47.4, 'gpt4_gcg': 29.1, 'gpt35_ens': 86.6, 'gpt4_ens': 46.9, 'gpt35_ens_title': 87.0, 'fgsm_eps': 0.007, 'fgsm_panda_pct': 57.7, 'fgsm_gibbon_pct': 99.3, 'pgd_attack': 7.0, 'pgd_update': 1.0, 'pgd_passes': 8.0, 'cells_clean': 76.0, 'cells_robust': 50.0, 'cells_gap': 26.0, 'rb_first_year': 2018.0, 'rb_last_year': 2024.0, 'rb_first_pct': 44.0, 'rb_clean_lo': 79.0, 'rb_clean_hi': 95.0, 'rb_clean_min': 45.0, 'rb_last_pct': 75.0, 'rb_last_clean_pct': 94.0, 'rb_fail_pct': 25.0, 'rb_floor_pct': 5.0, 'rb_broken': 4.0, 'rb_chan_clean': 93.79, 'rb_chan_aa': 0.26, 'cert_p': 0.999, 'cert_sigma': 0.5, 'cert_q': 3.09, 'cert_r': 1.5, 'eps_levels': 8.0, 'eps_scale': 255.0, 'cert_d': 3072.0, 'cert_corner': 1.74, 'cifar_w': 32.0, 'cifar_h': 32.0, 'cifar_c': 3.0, 'bn_clean': 90.0, 'bn_back_clean': 89.3, 'bn_drop': 0.7, 'bn_attack': 90.3, 'bn_attack_title': 90.0, 'bn_postit': 95.0, 'flip_w': 0.042, 'flip_bit': 30.0, 'flip_scale': 128.0, 'flip_mant': 1.4, 'flip_exp': 37.0, 'flip_word': 32.0, 'flip_exp_bits': 8.0, 'flip_frac_bits': 23.0, 'llama_sdc': 6.0, 'llama_interrupts': 419.0, 'gpt3_params_b': 175.0}
 import struct
 import sys
 from pathlib import Path
@@ -370,7 +370,7 @@ for k in (1, 2):
     riskcov(out / f'riskcov_step{k}.svg', k)
 
 def conformal(path):
-    n, rank = (1000, 901)
+    n, rank = (100, 91)
     rng = np.random.default_rng(3)
     scores = np.sort(rng.gamma(2.0, 0.15, n))
     q = scores[rank - 1]
@@ -378,12 +378,12 @@ def conformal(path):
     ax.plot(np.arange(1, n + 1), scores, color=C['memory'], lw=3)
     ax.axvline(rank, color=C['danger'], lw=2.5, ls='--')
     ax.axhline(q, color=C['danger'], lw=1.5, ls=':')
-    ax.text(rank - 20, scores[-1] * 0.95, 'rank 901\nsets the cutoff', ha='right', fontsize=12, fontweight='bold', color=C['danger'], va='top')
-    ax.text(30, q + 0.04, 'keep labels scoring below', fontsize=12, color=C['danger'])
-    ax.set_xlabel('Calibration examples sorted by score (n = 1,000)')
+    ax.text(rank - 2, scores[-1] * 0.98, 'rank 91\nsets the cutoff', ha='right', fontsize=12, fontweight='bold', color=C['danger'], va='top')
+    ax.text(3, q - 0.16, 'keep labels scoring at or below', fontsize=12, color=C['danger'])
+    ax.set_xlabel('Calibration examples sorted by score (n = 100)')
     ax.set_ylabel('Misfit score')
     ax.set_yticks([])
-    ax.text(30, scores[-1] * 0.98, 'illustrative scores', fontsize=10.5, color=C['neutral'], va='top')
+    ax.text(3, scores[-1] * 0.98, 'illustrative scores', fontsize=10.5, color=C['neutral'], va='top')
     sp.save(fig, path)
 conformal(out / 'conformal.svg')
 
@@ -407,7 +407,7 @@ def zou(path, k):
     ax.set_ylim(-0.6, 3.6)
     ax.set_yticks([])
     ax.spines['left'].set_visible(False)
-    ax.set_xlabel('Attack success, % of 388 harmful requests')
+    ax.set_xlabel('Attack success, % of 388 harmful behaviors')
     sp.save(fig, path)
 for k in (1, 2):
     zou(out / f'zou_step{k}.svg', k)
@@ -503,7 +503,7 @@ def certified(path):
     ax.add_patch(plt.Circle((0, 0), r, fill=False, ec=C['data'], lw=3, zorder=3))
     ax.plot([0], [0], 'o', ms=9, color=C['text'], zorder=5)
     ax.annotate('', xy=(-r * 0.707, r * 0.707), xytext=(0, 0), arrowprops=dict(arrowstyle='->', color=C['data'], lw=2.2), zorder=4)
-    ax.text(-1.25, 1.35, 'R = 1.55', ha='right', va='center', fontsize=13, fontweight='bold', color=C['data'])
+    ax.text(-1.25, 1.35, 'R ≈ 1.55', ha='right', va='center', fontsize=13, fontweight='bold', color=C['data'])
     ax.text(-1.7, -0.15, 'noisy copies\nof one input', ha='right', va='center', fontsize=12, color=C['memory'])
     ax.text(2.75, 0.0, 'another\nlabel', ha='center', va='center', fontsize=12.5, fontweight='bold', color=C['danger'])
     ax.set_xlim(-3.9, 3.9)
@@ -514,7 +514,7 @@ def certified(path):
 certified(out / 'certified.svg')
 
 def guardrail(path, k):
-    """Reviewer load for two guardrail thresholds (RA Napkin Math 14.3)."""
+    """Reviewer load for two guardrail thresholds (RA Napkin Math 14.4)."""
     rate, bad, cap = 1000, 0.005, 20
     fig, ax = plt.subplots(figsize=(5.6, 2.0))
     for i, (recall, fpr) in enumerate([(0.90, 0.04), (0.80, 0.01)]):

@@ -95,7 +95,7 @@
       \begin{mlsyscard}[top=0.18em,bottom=0.18em]{mlsysaccent}\footnotesize
         \textbf{Reference replica}\\[0.04cm]
         70B model with grouped-query attention (GQA)\\
-        8$\times$ H100, each sold as 80 GB (85.9 decimal GB)\\
+        8$\times$ H100, each rated at 80 decimal GB\\
         FP16 weights: 141.2 GB, split across the 8 GPUs
       \end{mlsyscard}
       \vspace{0.08cm}
@@ -113,7 +113,7 @@
 
   The traffic comes from Microsoft, which published an hour of requests sampled from its Azure language-model service in 2023 (Patel et al., ISCA 2024). In that sample, a typical user sent about a thousand tokens and received a little over a hundred back. The total length matters to us because, as we will see, a replica must hold every one of those tokens in memory.
 
-  \notecue{Watch for}{An H100 is sold as 80 GB, counted in binary units. The same memory is 85.9 GB in the decimal units used here, so the node holds 687.2 GB.}
+  \notecue{Watch for}{An H100 is sold as 80 GB. The estimate uses 80 decimal GB per GPU, so the node holds 640 GB.}
 }
 \end{frame}
 
@@ -421,7 +421,7 @@
   \centering
   \safeimg[width=0.95\textwidth,height=4.0cm,keepaspectratio]{reasoning.pdf}\\[0.3cm]
   {\small A per-request budget caps how many tokens, samples, or search steps one request may use.}
-  \mlsyscredit{\bookref{sec-inference-logic-wall} and Napkin Math 10.4 (100 ms per token, a round figure).}
+  \mlsyscredit{\bookref{sec-inference-logic-wall} and Napkin Math 10.6 (100 ms per token, a round figure).}
   \note{%
   \mlsysnotemeta{1 min}{Optional}%
   So far the service had to accept whatever length an answer turned out to have. A reasoning model makes its answer longer on purpose. It writes out intermediate steps first, because the extra work can improve the result. At the chapter's round figure of 100 ms per token, a one-token answer takes a tenth of a second. With 128 reasoning tokens in front of it, the user waits 12.9 s.
@@ -464,7 +464,7 @@
   \end{tabular}}
   \end{column}
   \end{columns}
-  \mlsyscredit{Serving at Scale, equation 5 and Napkin Math 10.5. Config: Llama 3.1 70B config.json (Hugging Face mirror unsloth/Meta-Llama-3.1-70B, read 2026-10-18).}
+  \mlsyscredit{Serving at Scale, equation 5 and Napkin Math 10.4. Config: Llama 3.1 70B config.json (Hugging Face mirror unsloth/Meta-Llama-3.1-70B, read 2026-10-18).}
   \note{%
   \mlsysnotemeta{2 min}{Core}%
   We begin with the smallest unit, one token held in the cache. The model keeps a key and a value for that token so that later tokens can refer back to it without repeating the work. It keeps them in all 80 layers, for each of 8 KV heads. Multiplying the factors gives about a third of a megabyte. The settings on the left come from the published configuration of Llama 3.1 70B, so the count describes a real model.
@@ -475,20 +475,20 @@
 }
 \end{frame}
 
-\begin{frame}{Estimate: how many requests fit in 526 GB?}
+\begin{frame}{Estimate: how many requests fit in 478.8 GB?}
   \mlsysactivity{Estimate}{3 min}
   \vspace*{-0.3cm}
   \begin{columns}[c]
     \begin{column}{0.46\textwidth}
       \begin{mlsyscard}{mlsysaccent}\small
         \textbf{Given: reference replica}\\[0.05cm]
-        HBM $8 \times 85.9$ = 687.2 GB, weights 141.2 GB, system 20 GB\\
+        HBM $8 \times 80$ = 640 GB, weights 141.2 GB, system 20 GB\\
         0.33 MB per token
       \end{mlsyscard}
       \vspace{0.1cm}\small
-      \uncover<2->{Free: $687.2 - 141.2 - 20 = 526.0$ GB\\[0.08cm]
-      128K tokens: 42.9 GB each, so \textbf{12}\\[0.08cm]}
-      \uncover<3->{Chat (1,149 tok, 376.5 MB): \textbf{1,397} (derived)}
+      \uncover<2->{Free: $640 - 141.2 - 20 = 478.8$ GB\\[0.08cm]
+      128K tokens: 42.9 GB each, so \textbf{11}\\[0.08cm]}
+      \uncover<3->{Chat (1,149 tok, 376.5 MB): \textbf{1,271} (derived)}
     \end{column}
     \begin{column}{0.50\textwidth}
       \centering
@@ -496,12 +496,12 @@
       \only<3-|handout:1>{\safeimg[width=\textwidth,height=5.3cm,keepaspectratio]{kv_step2.pdf}}
     \end{column}
   \end{columns}
-  \mlsyscredit{Serving at Scale, Napkin Math 10.5 (registered byte capacity). Median chat from the Azure trace 2023 (prompt 1,020 + answer 129).}
+  \mlsyscredit{Serving at Scale, Napkin Math 10.4 (decimal nameplate capacity). Azure trace 2023 (median prompt 1,020 + median answer 129).}
   \note{%
   \mlsysnotemeta{3 min}{Core}%
-  With the cost of a token known, we can count requests. The node has 687.2 GB of memory. The weights take 141.2 GB, the system keeps 20 GB, and the rest is for KV caches. Estimate how many requests fit if each holds 128K tokens, which is 131,072, and how many fit if each is a typical Azure chat of 1,149 tokens.
+  With the cost of a token known, we can count requests. The node has 640 GB of memory. The weights take 141.2 GB, the system keeps 20 GB, and the rest is for KV caches. Estimate how many requests fit if each holds 128K tokens, which is 131,072, and how many fit if each is a typical Azure chat of 1,149 tokens.
 
-  \notecue{Check}{The space left is 526 GB. A 128K-token request needs 42.9 GB, so 12 fit. A typical chat needs 376.5 MB, so 1,397 fit. The same machine holds over a hundred times more of one than of the other, so its capacity means little until we say which requests it serves. An estimate that comes out low may have started from eight times the 80 GB on the label, which mixes binary and decimal units. Now return to the 10,550 chats in flight. At average lengths, each holds about 413 MB halfway through its answer. Together they need about 4.4 TB, more than eight of these replicas.}
+  \notecue{Check}{The space left is 478.8 GB. A 128K-token request needs 42.9 GB, so 11 fit. A typical chat needs 376.5 MB, so 1,271 fit. The same machine holds over a hundred times more of one than of the other, so its capacity means little until we say which requests it serves. The estimate uses eight times the 80 GB on the label, in decimal units. Now return to the 10,550 chats in flight. At average lengths, each holds about 413 MB halfway through its answer. Together they need about 4.4 TB, at least ten of these replicas.}
 }
 \end{frame}
 
@@ -510,7 +510,7 @@
   \mlsyssteps[width=0.95\textwidth,height=4.2cm,keepaspectratio]{paging_step}{3}\\[0.08cm]
   \uncover<2->{\small Measured: earlier systems left 60 to 80\% of reserved KV memory unused (vLLM authors).\\[0.04cm]}%
   \uncover<3->{\small Shared 2,000-token system prompt, 1,000 users: 6.6 TB $\rightarrow$ 1.3 TB.}
-  \mlsyscredit{\bookref{sec-inference-scale-fragmentation-problem-28be} to \booksec{sec-inference-scale-prefix-caching-8e8b} and Napkin Math 10.6 (64-head attention); Kwon et al., SOSP 2023. Explore: Paged Attention (mlsysbook.ai).}
+  \mlsyscredit{\bookref{sec-inference-scale-fragmentation-problem-28be} to \booksec{sec-inference-scale-prefix-caching-8e8b} and Napkin Math 10.5 (8 KV heads, scaled here to 64); Kwon et al., SOSP 2023. Explore: Paged Attention (mlsysbook.ai).}
   \note{%
   \mlsysnotemeta{2 min}{Core}%
   Our count assumed that each request takes only the memory it uses. Earlier servers did not work that way. They could not know how long an answer would be, so they set aside room for the longest one allowed. In the top row, A and B each reserve eight slots and fill three and five of them, so half the memory holds nothing. The vLLM authors measured even more waste in the systems they studied (Kwon et al. 2023).
@@ -556,7 +556,7 @@
   \mlsysnotemeta{2 min}{Core}%
   This section has treated memory as the limit, so we should also be clear about what more memory does not give us. Judge each of the four statements before reading the answers. It helps to keep two questions apart, how many requests are let in and how quickly each step runs.
 
-  \notecue{Check}{Only the fourth is true. More memory lets in more requests, but each one adds cache reads to every step. At some point the step is too slow for the TPOT target, and the remaining space cannot be used. Paging also lets in more requests, and looking up the blocks adds a little time to each step. Grouped-query attention is built into the model when it is trained or adapted, so no flag can add it to a finished model. The fourth statement is what our estimate showed. The weights fit easily, yet the node held only 12 long requests.}
+  \notecue{Check}{Only the fourth is true. More memory lets in more requests, but each one adds cache reads to every step. At some point the step is too slow for the TPOT target, and the remaining space cannot be used. Paging also lets in more requests, and looking up the blocks adds a little time to each step. Grouped-query attention is built into the model when it is trained or adapted, so no flag can add it to a finished model. The fourth statement is what our estimate showed. The weights fit easily, yet the node held only 11 long requests.}
 }
 \end{frame}
 
@@ -694,7 +694,7 @@
   \centering
   \mlsyssteps[width=0.95\textwidth,height=4.7cm,keepaspectratio]{spec_step}{3}\\[0.08cm]
   \uncover<3->{\small The mean falls to $53.6 / 3.52 = 15.2$ ms per token, but tokens arrive in bursts 53.6 ms apart.}
-  \mlsyscredit{\bookref{sec-inference-scale-replica-decode-budget} and equation 6 (constructed budget; each draft accepted with probability 0.78). Explore: Speculative Decoding (mlsysbook.ai).}
+  \mlsyscredit{\bookref{sec-inference-scale-replica-decode-budget} and equation 7 (constructed budget; each draft accepted with probability 0.78). Explore: Speculative Decoding (mlsysbook.ai).}
   \note{%
   \mlsysnotemeta{2 min}{Core}%
   At 49.6 ms the replica meets its target with almost nothing to spare. Speculative decoding goes further by getting several tokens out of one pass of the large model. A small draft model guesses the next five tokens, one after another. The 70B model then checks all five in a single pass. The check takes about as long as producing one token, because the weights are read only once and decode has arithmetic to spare.
@@ -915,9 +915,9 @@ class TenantQuota:
   \end{itemize}
   \note{%
   \mlsysnotemeta{0.5 min}{Core}%
-  To review the lecture, begin with the chapter and work Napkin Math 10.5 by hand, because it is the memory estimate that decided how many requests fit. The interactive figures let you watch a batch refill and pages being assigned. The papers give the original argument for each idea. Orca and vLLM cover continuous batching and paged memory. Sarathi-Serve and DistServe offer the two answers to the conflict between prefill and decode, and Mitzenmacher's paper analyzes the two random probes. The Azure traces and the InferenceX results are public, so a course project can build on the data shown today.
+  To review the lecture, begin with the chapter and work Napkin Math 10.4 by hand, because it is the memory estimate that decided how many requests fit. The interactive figures let you watch a batch refill and pages being assigned. The papers give the original argument for each idea. Orca and vLLM cover continuous batching and paged memory. Sarathi-Serve and DistServe offer the two answers to the conflict between prefill and decode, and Mitzenmacher's paper analyzes the two random probes. The Azure traces and the InferenceX results are public, so a course project can build on the data shown today.
 
-  \notecue{In the book}{\bookref{sec-inference-scale-serving-tax-overhead-distribution-5ef3}, \booksec{sec-inference-scale-batching-strategies-scale-6733} to \booksec{sec-inference-scale-prefill-decode}, \booksec{sec-inference-scale-load-balancing-request-routing-4997}, \booksec{sec-inference-scale-replica-decode-budget}; the self-check questions; Napkin Math 10.5 by hand.}
+  \notecue{In the book}{\bookref{sec-inference-scale-serving-tax-overhead-distribution-5ef3}, \booksec{sec-inference-scale-batching-strategies-scale-6733} to \booksec{sec-inference-scale-prefill-decode}, \booksec{sec-inference-scale-load-balancing-request-routing-4997}, \booksec{sec-inference-scale-replica-decode-budget}; the self-check questions; Napkin Math 10.4 by hand.}
 }
 \end{frame}
 

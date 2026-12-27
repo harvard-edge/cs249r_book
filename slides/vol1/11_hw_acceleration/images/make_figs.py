@@ -40,7 +40,7 @@ ax.minorticks_off()
 ax.grid(axis='x', color=C['grid'], linewidth=0.6)
 ax.set_axisbelow(True)
 sp.save(fig, out / 'hook_gains.svg')
-sp.hbars(out / 'recall_int8.svg', [('Batch one', 1.2, 'neutral', '1.2×   (0.38 → 0.31 ms)'), ('Large batch', 4.0, 'compute', '4.0×')], '×', log=False, xlabel='INT8 against FP32, ResNet-50, same H100', size=sp.SHORT)
+sp.hbars(out / 'recall_int8.svg', [('Batch one', 1.2, 'neutral', '1.2×   (0.38 → 0.31 ms)'), ('Large batch', 4.0, 'compute', '4.0×')], '×', log=False, xlabel='INT8 against FP32 storage with TF32 compute, ResNet-50, same H100', size=sp.SHORT)
 energy_rows = [('INT8 add', 0.03, 'compute', '0.03 pJ'), ('FP32 add', 0.9, 'compute', '0.9 pJ'), ('FP32 multiply', 3.7, 'compute', '3.7 pJ'), ('SRAM read (8 KB)', 5.0, 'memory', '5 pJ'), ('DRAM read (32-bit)', 640.0, 'danger', '640 pJ = 173 multiplies')]
 for k, shown in ((1, 3), (2, 4), (3, 5)):
     sp.hbars(out / f'energy_step{k}.svg', energy_rows, 'pJ', step=shown, xlabel='Energy per operation or access (pJ, log scale; 45 nm)', size=(5.8, 2.3))

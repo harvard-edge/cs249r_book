@@ -290,7 +290,7 @@ $\Tstep(N) = \dfrac{\Tcomp}{N} + \underbrace{\Tcomm(N)}_{\text{placement}} + \un
     \mlsysnotemeta{2 min}{Core}%
     Gang scheduling removes the deadlock, but it creates a new difficulty. A gang that holds nothing while it waits may never get its turn. Suppose a job needs 1,024 GPUs and 900 are free. If smaller jobs keep taking the free GPUs, the gang never starts. If the 900 are kept empty for it, they sit idle for hours.
 
-    Backfill resolves this with a reservation. The scheduler estimates when the running jobs will finish, here at hour 3, and promises that time to the gang. Until then, the free GPUs may go to any job that will be gone in time. The 2-hour job fits. The 4-hour job would still be running at hour 3, so it is held back. This idea became popular through the scheduler of an IBM supercomputer at Argonne National Laboratory (Lifka, 1995).
+    Backfill resolves this with a reservation. The scheduler estimates when the running jobs will finish, here at hour 3, and promises that time to the gang. Until then, the free GPUs may go to any job that will be gone in time. The 2-hour job fits. The 256-GPU, 4-hour job would still be running at hour 3, so it is held back. This idea became popular through the scheduler of an IBM supercomputer at Argonne National Laboratory (Lifka, 1995).
 
     \notecue{Watch for}{Backfill relies on the run times that users declare. A job that runs past its declared time would delay the gang, so the scheduler must be able to stop it.}
   }
@@ -387,7 +387,7 @@ $\Tstep(N) = \dfrac{\Tcomp}{N} + \underbrace{\Tcomm(N)}_{\text{placement}} + \un
       \mlsyssteps[width=\textwidth,height=5.0cm,keepaspectratio]{mg1_step}{3}
     \end{column}
   \end{columns}
-  \mlsyscredit{Fleet Orchestration, Napkin Math 8.1 (Pollaczek-Khinchine; one-server model). Kalos bound derived from size-class means.}
+  \mlsyscredit{Fleet Orchestration, Napkin Math 8.1 (Pollaczek-Khinchine; one-server model). Kalos bound derived from mean GPU-hours at each GPU count.}
   \note{%
     \mlsysnotemeta{3 min}{Core}%
     We can estimate how much a mixture of short and long jobs adds to the wait. The formula describes a line with one server, where jobs arrive at random. It multiplies two factors. The first depends on the load $\rho$, which is the arriving work as a fraction of capacity. The second depends on $C_s$, which measures how much job lengths vary. At 80\% load, the first factor is 4. Work out the wait when $C_s$ is 1, and again when it is 3.
@@ -434,7 +434,7 @@ $\Tstep(N) = \dfrac{\Tcomp}{N} + \underbrace{\Tcomm(N)}_{\text{placement}} + \un
 \mlsysdivider{Where should a job's GPUs sit, and how many?}{\bookref{sec-fleet-orchestration-topology-aware}, \booksec{sec-fleet-orchestration-elastic-training}}
 \section{Placement}
 
-\begin{frame}{A node's NVLink measures 468 GB/s; each network port gives 50}
+\begin{frame}{NCCL bus bandwidth is 468 GB/s at 1 GiB; one NDR port gives 50}
   \begin{columns}[c]
     \begin{column}{0.36\textwidth}
       \centering
@@ -451,11 +451,11 @@ $\Tstep(N) = \dfrac{\Tcomp}{N} + \underbrace{\Tcomm(N)}_{\text{placement}} + \un
   \mlsyscredit{Photos: HGX B200 board, Pokiiri, CC BY-SA 4.0; InfiniBand switch, ChrisDag, CC BY 2.0; Wikimedia Commons. Plot: NVIDIA exemplar-performance, NCCL all\_reduce\_perf on 8$\times$ H100 (MLSysIM). Port: \booksec{sec-fleet-orchestration-bin-packing}.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    How fast a group of GPUs can work together depends on the links between them, so we compare two kinds of link. The upper photograph shows a board of eight GPUs joined by NVLink. The lower one shows an InfiniBand switch, which connects separate nodes. The curve is the measurement from Lecture 3, made by NVIDIA on one node with eight H100 GPUs. The rate rises with message size, and at 1 GB it reaches 468 GB/s. The dashed line marks the 50 GB/s that one network port can carry. For large messages, the links inside the node are roughly ten times faster.
+    How fast a group of GPUs can work together depends on the links between them, so we compare two kinds of link. The upper photograph shows a board of eight GPUs joined by NVLink. The lower one shows an InfiniBand switch, which connects separate nodes. The curve shows in-place NCCL all-reduce bus bandwidth, measured by NVIDIA on one node with eight H100 GPUs. The rate rises with message size, and at 1 GiB it reaches 468 GB/s. The dashed line marks the 50 GB/s that one network port can carry. At 450 GB/s per direction, H100 NVLink is rated nine times as fast as one NDR port.
 
     Lecture 6 showed that the difference matters most for tensor parallelism, whose GPUs exchange data at every layer of every step. The scheduler should therefore keep them on one board.
 
-    \notecue{Watch for}{The curve is a measurement and the dashed line is a specification. The curve even passes NVLink's own specification of 450 GB/s, and the published data do not say whether the switches helped with the reduction. The gap is therefore approximate.}
+    \notecue{Watch for}{The curve is a measurement and the dashed line is a specification. The curve even passes NVLink's own specification of 450 GB/s because NCCL reports bus bandwidth using the ring traffic factor. The published data do not say whether the switches helped with the reduction.}
   }
 \end{frame}
 
@@ -480,7 +480,7 @@ $\Tstep(N) = \dfrac{\Tcomp}{N} + \underbrace{\Tcomm(N)}_{\text{placement}} + \un
       {\footnotesize\uncover<2->{\textbf{Topology-aware placement} gives the most frequent traffic the fastest link.}}
     \end{column}
   \end{columns}
-  \mlsyscredit{Fleet Orchestration, Napkin Math 8.2 and figure 10.}
+  \mlsyscredit{Fleet Orchestration, Napkin Math 8.2 and figure 9.}
   \note{%
     \mlsysnotemeta{3 min}{Core}%
     Suppose the scheduler ignores that advice and splits a tensor-parallel group across two nodes. The job here uses 256 GPUs. Eight GPUs share each layer, four such groups form a pipeline, and eight copies of the pipeline train on different data. In a good placement, each group of eight fills one node, a pipeline stays in one rack, and the copies occupy different racks. The red box shows a group that crosses two nodes instead. Estimate how long a 1 GB exchange takes in each case.
@@ -556,7 +556,7 @@ $\Tstep(N) = \dfrac{\Tcomp}{N} + \underbrace{\Tcomm(N)}_{\text{placement}} + \un
   \vspace{0.18cm}
   \centering
   \mlsyssteps[width=0.94\textwidth,height=2.9cm,keepaspectratio]{spot_step}{2}
-  \mlsyscredit{\bookref{sec-fleet-orchestration-fallacies} (fallacy), equation 3, \booksec{sec-fleet-orchestration-spot-instances}, and Systems Perspective 8.3 (512 GPUs, 14 days, \$2 and \$0.70 per GPU-hour). Break-even derived.}
+  \mlsyscredit{\bookref{sec-fleet-orchestration-fallacies} (fallacy), equation 4, \booksec{sec-fleet-orchestration-spot-instances}, and Systems Perspective 8.3 (512 GPUs, 14 days, \$2 and \$0.70 per GPU-hour). Break-even derived.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
     Cloud providers also take GPUs back, and they offer a discount in return. A spot GPU is spare capacity sold cheaply, which the provider may reclaim at short notice. The customer pays for every hour the GPUs are held, including time spent saving, restarting, and repeating lost work. The fair comparison is therefore the cost of each hour of progress that the job keeps. Decide whether spot is always cheaper for training.
@@ -585,7 +585,7 @@ $\Tstep(N) = \dfrac{\Tcomp}{N} + \underbrace{\Tcomm(N)}_{\text{placement}} + \un
   \mlsyscredit{Photo: NVIDIA A100, Nvidia, CC BY-SA 4.0, Wikimedia Commons. Fleet Orchestration, Napkin Math 8.4, \booksec{sec-fleet-orchestration-resource-isolation} (NVIDIA 2020).}
   \note{%
     \mlsysnotemeta{2.5 min}{Optional}%
-    So far, each GPU has belonged to one job at a time. Some jobs leave much of a GPU unused, so two of them could share it. The upper bar shows a language model with 7 billion parameters. Its weights and working memory take 26 GB of an 80 GB GPU, and the rest is empty. Two such models fit together. The 175B model gains nothing from sharing, because one copy already needs eight GPUs. A study of the Perlmutter supercomputer suggests that empty memory is common. Half of its jobs used less than a quarter of their GPU memory (Li et al., 2023).
+    So far, each GPU has belonged to one job at a time. Some jobs leave much of a GPU unused, so two of them could share it. The upper bar shows a language model with 7 billion parameters. Its weights and working memory take 26 GB of an 80 GB GPU, and the rest is empty. Two such models fit together. In this example, one copy of the 175B model uses eight GPUs exclusively for tensor parallelism. A study of the Perlmutter supercomputer suggests that empty memory is common. Half of its GPU jobs used at most a quarter of their GPU memory (Li et al., 2023).
 
     Two models on one GPU can slow each other down, so fitting in memory is only the first test. The pair must also meet its response-time target under load. Multi-Instance GPU (MIG) reduces the interference by giving each model its own slice of memory and compute.
   }
@@ -719,18 +719,18 @@ $\Tstep(N) = \dfrac{\Tcomp}{N} + \underbrace{\Tcomm(N)}_{\text{placement}} + \un
     \end{column}
     \begin{column}{0.39\textwidth}
       \small
-      \textbf{Answer: C.} Users copied A100-80 GB templates for jobs that needed 35 GB, so GPUs in the older pools sat idle.\\[0.2cm]
+      \textbf{Answer: C.} Users copied A100-80 GB templates for jobs that needed 35 GB, so A100-40 GB GPUs sat idle.\\[0.2cm]
       \uncover<2->{\begin{mlsyscard}{mlsysaccent}\footnotesize
-        New policies gained the work of \textbf{350} fully active GPUs. Under the old policies, that gain would take \textbf{764} more GPUs, or \textbf{\$13.4M} a year.
+        New policies gained the work of \textbf{158} fully active GPUs. With runtime and pipeline improvements, the gain reached \textbf{350}. Under the old policies, that combined gain would take \textbf{764} more GPUs, or \textbf{\$13.4M} a year.
       \end{mlsyscard}}
     \end{column}
   \end{columns}
-  \mlsyscredit{Fleet Orchestration, Example 8.4 and table 9 (a constructed example), at \$2 per GPU-hour.}
+  \mlsyscredit{Fleet Orchestration, Example 8.4 and table 9 (a constructed example). The cost is an upper bound at \$2 per GPU-hour across all pools.}
   \note{%
     \mlsysnotemeta{3.5 min}{Core}%
     We can now explain why 50 jobs waited beside idle GPUs. The gray bars show the cluster as we first met it. The 80 GB pool was 95\% allocated, while the oldest pool was not used at all. Users had copied templates that asked for an 80 GB GPU, even for jobs that needed only 35 GB. The scheduler did what it was told, so a better algorithm would not have helped. Its rules were written for a fleet in which every GPU was alike.
 
-    The green bars show the same hardware under new rules. Jobs were matched to GPUs by the memory they really needed, and backfill used the gaps. The older pools went to work, and that alone takes the active share of the fleet from 46\% to 61\%. The example also assumes that jobs keep their GPUs busy 94\% of the time instead of 72\%, and that brings it to 80\%. Matching that gain under the old rules would have taken 764 more GPUs, because more than half of their time would also have been lost.
+    The green bars show the same hardware after both the policy changes and the runtime improvements. Jobs were matched to GPUs by the memory they really needed, and backfill used the gaps. The older pools went to work. The new allocations alone take the active share of the fleet from 46\% to 61\%. The example assumes runtime and pipeline improvements raise activity from 72\% to 94\%, bringing the fleet to 80\%. Matching that gain under the old rules would have taken 764 more GPUs, because more than half of their time would also have been lost.
 
     \notecue{Watch for}{Allocation in the 80 GB pool fell from 95\% to 89\%. This is an improvement, because jobs that never needed those GPUs moved elsewhere.}
   }

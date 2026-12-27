@@ -24,7 +24,7 @@ goals:
   - "Place a layer on the roofline and decide what would speed it up."
   - "Use Amdahl's law to estimate how much a faster chip speeds up a whole job."
 
-recall: "Lecture 10b closed on ResNet-50 INT8 on the H100: batch-one latency 0.38 -> 0.31 ms (1.2x) but large-batch throughput 4.0x (both modeled). Same chip, same INT8 weights. Why does one barely move? (This lecture answers it in the synthesis: batch one sits on the overhead floor, large batch near the arithmetic ceiling, and INT8 raises only that ceiling.)"
+recall: "Lecture 10b closed on ResNet-50 INT8 on the H100: batch-one latency 0.38 -> 0.31 ms (1.2x) but large-batch throughput 4.0x (both modeled). Same chip, same INT8 weights. Why does one barely move? (This lecture answers it in the synthesis: batch one sits on the overhead floor, and at large batch throughput rises with the peak rate at matched 25.2 percent utilization.)"
 
 running_example: "ResNet-50 INT8 on the reference H100 (989 TFLOP/s dense FP16, 1,979 TOPS INT8, 3.35 TB/s HBM, 50 MB L2, 228 KB shared memory per SM) carries the compute-bound side: its stage-3 3x3 convolution clears the FP16 ridge, its stage-2 layers and FC head do not, and its Amdahl budget (18.6x) opens the last segment. GPT-2 XL batch-1 decode (3 GB FP16 weights per token, about 1 FLOP/byte, 0.3 percent of peak) is the single contrast. The first TPU opens and closes the lecture."
 
@@ -89,13 +89,13 @@ concept_questions:
   - id: 6
     q: "What does each step of the memory hierarchy cost, and why can HBM not feed the array directly?"
     picture: "Kit machine_hl_compute, _sram, _hbm, _link, one tier per step, with the H100 values in the right column (registers; shared memory and L2; HBM and the 100+ cycle count); final step a four-row tier table and one line for the off-chip taper (one-way NVLink 450, PCIe 64, network 50 GB/s). The taper bars were dropped to keep the final state readable"
-    numbers: "Registers about 0.1 pJ per access; shared memory 228 KB per SM, about 17 ns; L2 50 MB, about 150 ns; HBM about 300 ns dependent access, about 160 pJ per byte (Lighthouse 11.1); at 2 GHz a cycle is 500 ps and an HBM access is 100+ cycles (Napkin Math 11.2); taper HBM 3,350, one-way NVLink 450, PCIe 64, network 50 GB/s (§11.5.4)"
+    numbers: "Registers about 0.1 pJ per access; shared memory 228 KB per SM, about 17 ns; L2 50 MB, about 150 ns; HBM about 273 ns dependent access, about 160 pJ per byte (Lighthouse 11.1); at 2 GHz a cycle is 500 ps and an HBM access takes about 546 cycles (Napkin Math 11.2); taper HBM 3,350, one-way NVLink 450, PCIe 64, network 50 GB/s (§11.5.4)"
     example: "H100"
     read: "§11.5.3, §11.5.4"
   - id: 7
     q: "What is the ridge point, and why does every precision path have its own?"
     picture: "New numeric roofline for the H100 (make_figs.py, log-log, drawn at slide size): one bandwidth slope, ceilings revealed one per step: FP32, FP16, INT8, ridge labeled on each"
-    numbers: "FP32 67 TFLOP/s -> ridge about 20; FP16 989 -> 295.2; INT8 1,979 TOPS -> 590.7 OP/byte, all on 3.35 TB/s (Napkin Math 11.10, 11.6); FP16 against FP32 peak about 15x on the same chip (§11.12)"
+    numbers: "FP32 67 TFLOP/s -> ridge about 20; FP16 989 -> 295.2; INT8 1,979 TOPS -> 590.7 OP/byte, all on 3.35 TB/s (Napkin Math 11.9, 11.6); FP16 against FP32 peak about 15x on the same chip (§11.12)"
     example: "Same H100, three ridges; opened by the focus slide (roofline equation) with a recall of Lecture 2's A100 (312 TFLOP/s, 2.04 TB/s, ridge 153)"
     read: "§11.6.3"
   - id: 8
@@ -107,13 +107,13 @@ concept_questions:
   - id: 9
     q: "Where do real layers sit on the H100 roofline?"
     picture: "Variant of book fig-hw-acceleration-h100-roofline-lighthouses at slide size, FP16 points revealed one per step, each labeled with its bound as a share of peak"
-    numbers: "GPT-2 XL QKV projection, prefill batch 8: 125.8 GFLOP / 120.2 MB = 1,046.7 (compute bound); ResNet-50 stage-3 3x3 conv, batch 32: 7.4 GFLOP / 13.1 MB = 563.1 (compute bound); ResNet-50 FC head, batch 32: 131.1 MFLOP / 4.3 MB = 30.5 -> 102.3 TFLOP/s, 10.3 percent; LayerNorm: 104.9 MFLOP / 52.4 MB = 2.0 -> 6.7 TFLOP/s, 0.7 percent; softmax 0.75; GPT-2 XL decode batch 1: 1 FLOP/byte -> 3.4 TFLOP/s, 0.3 percent (Napkin Math 11.4, 11.5, 11.7, 11.8, 11.10)"
+    numbers: "GPT-2 XL QKV projection, prefill batch 8: 125.8 GFLOP / 120.2 MB = 1,046.7 (compute bound); ResNet-50 stage-3 3x3 conv, batch 32: 7.4 GFLOP / 13.1 MB = 563.1 (compute bound); ResNet-50 FC head, batch 32: 131.1 MFLOP / 4.3 MB = 30.5 -> 102.3 TFLOP/s, 10.3 percent; LayerNorm: 104.9 MFLOP / 52.4 MB = 2.0 -> 6.7 TFLOP/s, 0.7 percent; softmax 0.75; GPT-2 XL decode batch 1: 1 FLOP/byte -> 3.4 TFLOP/s, 0.3 percent (Napkin Math 11.4, 11.5, 11.7, 11.8, 11.9)"
     example: "Five layers, two lighthouses, one chip"
     read: "§11.6.3, §11.6.4"
   - id: 10
     q: "How does batch size move a layer along the roofline, and when does INT8 move it below the ridge?"
     picture: "Two frames: a new plot of intensity against batch for a 2048x2048 FP16 dense layer with the 295.2 line (batch_step1..3); then new grouped bars for three ResNet-50 layers at FP16 and INT8, with the stage-3 conv also shown at INT8 weights and FP16 activations (569), against both ridges (int8ridge_step1..3)"
-    numbers: "I approximately B: batch 1 -> 1, 32 -> 31, 512 -> 341.3 FLOP/byte (Napkin Math 11.9, equation 5); exact crossing of the FP16 ridge near batch 415 (derived from equation 5, labeled derived); stage-3 3x3 conv 563 FP16, 1,126 with INT8 activations, about 569 if activations stay FP16 (below 590.7); stage-2 3x3 287 / 574, just below both ridges; stage-2 1x1 expansion 51 / 102, far below (Napkin Math 11.6)"
+    numbers: "I approximately B: batch 1 -> 1, 32 -> 31, 512 -> 341.3 FLOP/byte (Napkin Math 11.10, equation 5); exact crossing of the FP16 ridge near batch 415 (derived from equation 5, labeled derived); stage-3 3x3 conv 563 FP16, 1,126 with INT8 activations, about 569 if activations stay FP16 (below 590.7); stage-2 3x3 287 / 574, just below both ridges; stage-2 1x1 expansion 51 / 102, far below (Napkin Math 11.6)"
     example: "The same weights cross the ridge or not depending on how activations travel, a compiler decision"
     read: "§11.6.4, §11.6.5"
   - id: 15
@@ -150,9 +150,9 @@ concept_questions:
 worked_examples:
   - name: "Napkin Math 11.1: the energy of pulsing data through a systolic array"
     steps: ["given: DRAM read 640 pJ, one FP32 MAC 4.6 pJ, a 128x128 array", "naive: 3 loads + 1 write per op = 2,564.6 pJ per op", "systolic: 2 loads per 128 ops = 0.016 accesses -> 14.6 pJ per op", "result: 176x", "meaning: the ratio measures locality, not a better multiplier; the baseline is deliberately naive"]
-  - name: "Napkin Math 11.4, 11.5, 11.7, 11.8, 11.10: five layers on the H100 roofline (student exercise)"
+  - name: "Napkin Math 11.4, 11.5, 11.7, 11.8, 11.9: five layers on the H100 roofline (student exercise)"
     steps: ["given: H100 ridge 295.2 FLOP/byte (989 TFLOP/s, 3.35 TB/s); FLOPs and bytes for each layer", "QKV prefill 1,046.7 and stage-3 conv 563.1: above the ridge, compute bound", "FC head 30.5: 102.3 TFLOP/s ceiling, 10.3 percent of peak", "LayerNorm 2.0: 6.7 TFLOP/s, 0.7 percent; decode 1: 3.4 TFLOP/s, 0.3 percent", "meaning: the same chip spans three orders of magnitude of attainable rate; below the ridge the lever is fewer bytes (fusion, lower precision, batching)"]
-  - name: "Napkin Math 11.9: batch size and arithmetic intensity"
+  - name: "Napkin Math 11.10: batch size and arithmetic intensity"
     steps: ["given: 2048x2048 FP16 dense layer, I = 2Bn^2 / (4Bn + 2n^2)", "batch 1: about 1 FLOP/byte", "batch 32: about 31", "batch 512: 341.3, above the 295.2 ridge (crossing near 415, derived)", "meaning: batching buys intensity with waiting time, the trade Lecture 13 develops"]
   - name: "Napkin Math 11.6: when INT8 moves a layer below the ridge (diagnose)"
     steps: ["given: H100 ridges 295.2 (FP16) and 590.7 (INT8); three ResNet-50 layers at batch 32", "stage-3 3x3: 563 -> 1,126 if activations are INT8; about 569 if they stay FP16, below 590.7", "stage-2 3x3: 287 / 574, just below both ridges", "stage-2 1x1: 51 / 102, far below; gains only the halved bytes", "meaning: INT8 doubles the ceiling without moving the slope, so whether a layer gains 2x depends on how its activations travel, a compiler and runtime choice"]
@@ -193,7 +193,7 @@ active_learning:
   - at_minute: 43.5
     type: predict
     prompt: "A 2048x2048 FP16 dense layer sits at about 1 FLOP/byte at batch one. Roughly what batch puts it above the H100's ridge?"
-    answer: "Intensity is roughly the batch size, so a few hundred: 512 gives 341.3 (Napkin Math 11.9); the exact crossing is near 415 (derived)."
+    answer: "Intensity is roughly the batch size, so a few hundred: 512 gives 341.3 (Napkin Math 11.10); the exact crossing is near 415 (derived)."
   - at_minute: 46.5
     type: diagnose
     prompt: "INT8 doubles the H100's arithmetic ceiling. ResNet-50's stage-3 conv was compute bound at FP16 (563). After INT8, the profile shows it bandwidth bound. What happened, and what fixes it?"
@@ -236,7 +236,7 @@ left_to_reading:
     why: "Hypothetical fleet numbers; Lecture 12 measures power and Lecture 15b owns energy accounting. The table 15 frame carries the selection rule."
 
 closing:
-  return_to_hook: "Back to the TPU. Its 30-80x performance per watt is this lecture in one chip: the energy ladder says a DRAM read costs about 173 multiplies, so it kept activations in a 24 MB buffer beside a 256x256 array that can use each one up to 256 times, a dataflow chosen for convolutions and dense layers above the ridge. Back to Lecture 10b's question: ResNet-50 INT8 at large batch sits near the arithmetic ceiling, so INT8's higher ceiling shows up (4.0x); at batch one the arithmetic takes about 4 us of a modeled 0.31 ms compiled pass, so the time is overhead and faster arithmetic barely moves it (1.2x)."
+  return_to_hook: "Back to the TPU. Its 30-80x performance per watt is this lecture in one chip: the energy ladder says a DRAM read costs about 173 multiplies, so it kept activations in a 24 MB buffer beside a 256x256 array that can use each one up to 256 times, a dataflow chosen for convolutions and dense layers above the ridge. Back to Lecture 10b's question: ResNet-50 at large batch runs at 25.2 percent of peak in both formats, so INT8's higher ceiling shows up (4.0x); at batch one the arithmetic would take about 4 us at peak speed and takes about 16 us in the modeled 0.31 ms compiled pass, so graph launch and minimum device time per kernel dominate and faster arithmetic barely moves it (1.2x)."
   read_and_practice: ["§11.1 and §11.11", "self-check questions at the end of each section; Checkpoint 11.3 (two ridges) and 11.5 (feasibility)", "Napkin Math 11.1, 11.5, 11.6, 11.9, 11.10 by hand", "TinyTorch modules on matrix multiplication and acceleration, if assigned"]
   further_reading:
     - cite: "Hardware Acceleration, §11.5, §11.6, §11.11"

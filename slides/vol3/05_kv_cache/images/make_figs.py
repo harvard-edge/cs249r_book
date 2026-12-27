@@ -367,8 +367,10 @@ def chunked():
     for k in (1, 2):
         fig, ax = plt.subplots(figsize=(5.6, 2.1))
         ax.barh(1, pre, left=0, height=0.44, color=C['compute'])
-        ax.text(pre / 2, 1, 'prefill 4,096 tokens', ha='center', va='center', color='white', fontsize=11, fontweight='bold')
+        ax.text(pre / 3, 1, 'prefill 4,096 tokens', ha='center', va='center', color='white', fontsize=11, fontweight='bold')
+        ax.text(pre - 3, 1, 'done 162 ms', ha='right', va='center', color='white', fontsize=11, fontweight='bold')
         ax.barh(1, dec, left=pre, height=0.44, color=C['memory'])
+        ax.text(pre + dec + 3, 1, 'decode ends\nat 168 ms', va='center', fontsize=11, color=C['memory'])
         for x in (0, pre + dec):
             ax.plot([x, x], [1.26, 1.40], color=C['text'], lw=2)
         ax.annotate('', (0, 1.50), (pre + dec, 1.50), arrowprops=dict(arrowstyle='<->', color=C['danger'], lw=1.5))
@@ -388,7 +390,7 @@ def chunked():
         ax.set_ylim(-0.75, 1.90)
         ax.set_yticks([])
         ax.spines['left'].set_visible(False)
-        ax.set_xlabel('Time (ms); black ticks: output tokens of the 32 other streams')
+        ax.set_xlabel('Weight-only estimate (ms); black ticks: output tokens of the 32 other streams')
         save(fig, f'chunk_step{k}')
 
 def tool_waits():

@@ -514,7 +514,7 @@ def credit_steps():
         pc += text(405, 280, lbl_c, 19.5, GREEN if step == 3 else INK, weight='bold' if step == 3 else 'normal')
         b += pc
         if step == 3:
-            b += text(450, 326, 'Verifier stall drains credits: dispatch halts before 32 GB fills.', 20, PURPLE, weight='bold')
+            b += text(450, 326, 'Verifier stall drains credits: dispatch halts before the store overflows.', 20, PURPLE, weight='bold')
         svg(f'credit_step{step}.svg', W, H, b)
 
 if __name__ == '__main__':

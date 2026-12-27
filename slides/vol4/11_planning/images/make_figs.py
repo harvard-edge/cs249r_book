@@ -28,7 +28,7 @@ Every derived value comes from calcs.py (imported as K); values labeled
     ruckig_run.py) with the chapter's bounds; constant-deceleration and
     polynomial curves from TP equations 16 and 17.
   - runway, late_plan: TP Napkin Math 11.4 and Sec. 11.5.2 (open mug).
-  - timeline: TP figure 2 values (both schedules).
+  - timeline: TP figure 5 values (both schedules).
   - base_view: TP figure 6 (differential drive), schematic.
 
 Run from this folder: python3 make_figs.py
@@ -517,7 +517,7 @@ def timeline(step):
     ax.text(60.0, y1 + 0.31, 'lease lapses 60', ha='center', va='bottom', fontsize=FS_S, color=V4['lag'])
     ax.text(-8, y1, 'Running lease', ha='right', va='center', fontsize=FS, fontweight='bold')
     a = 1 if step >= 2 else 0
-    seg(y2, 0, 300.0, V4['nervous'], 'track', a=a)
+    seg(y2, 0, 300.0, V4['nervous'], 'cruise', a=a)
     ax.plot([300.0, 16 * 25.0], [y2 - 0.48, y2 - 0.48], color=V4['proposal'], lw=2, ls='--', alpha=a)
     ax.text(16 * 25.0 + 6, y2 - 0.48, 'setpoints to 400, unused', color=V4['proposal'], fontsize=FS_S - 1, va='center', alpha=a)
     seg(y2, 300.0, 575.0, V4['veto'], a=a)
@@ -526,7 +526,7 @@ def timeline(step):
         ax.plot([xv, xv], [y2 - 0.22, y2 + 0.32], color=V4['text'], lw=1.5, alpha=a)
         below = ha == 'below'
         ax.text(xv, y2 - 0.3 if below else y2 + 0.34, lab, ha='right' if below else ha, fontsize=FS_S, color=V4['text'], alpha=a, va='top' if below else 'bottom')
-    ax.text(575.0 + 6, y2, '197.5 of 300 mm', va='center', fontsize=FS, color=V4['text'], alpha=a)
+    ax.text(575.0 + 6, y2, '437.5 of 540 mm', va='center', fontsize=FS, color=V4['text'], alpha=a)
     ax.text(-8, y2, 'Longer lease', ha='right', va='center', fontsize=FS, fontweight='bold', alpha=a)
     ax.set_xlim(0, 760)
     ax.set_ylim(-0.75, 1.62)

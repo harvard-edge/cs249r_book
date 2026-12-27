@@ -5,7 +5,7 @@
 % Thesis: storage must deliver a streaming rate and absorb burst writes; when
 % it cannot, faster accelerators only wait at the same delivery rate.
 % Running case: the chapter's 175B job on 256 nodes of eight H100s (2,048
-% GPUs), 30 days, 6 TB of token IDs read once, a 2,450 GB checkpoint every
+% GPUs), 30-day storage budget, 6 TB of token IDs read once, a 2,450 GB checkpoint every
 % 10 minutes (10.6 PB written).
 %
 % Build (from slides/): make deck V=2 D=04_data_storage   (figures: images/make_figs.py)
@@ -60,7 +60,7 @@
   \mlsysnotemeta{0.5 min}{Core}%
   The last lecture connected the GPUs to one another. This lecture asks what feeds them. A training fleet reads its data from storage, and it saves its progress back to storage so that a failure does not erase weeks of work. If reading is too slow, the GPUs sit idle, and faster GPUs do not help because they wait for the same data. If saving is too slow, training stops for a long time at every save.
 
-  One job runs through the whole lecture. It trains the 175-billion-parameter model we have followed since Lecture 1, this time for 30 days on 2,048 H100 GPUs, housed in 256 nodes of eight. We want to know how fast storage must feed and save that fleet.
+  One job runs through the whole lecture. It trains the 175-billion-parameter model we have followed since Lecture 1, this time for about 26.8 days on 2,048 H100 GPUs, housed in 256 nodes of eight. The storage plan budgets 30 days. We want to know how fast storage must feed and save that fleet.
 }
 \mlsystitle{Storage Systems}{Storage must deliver a streaming rate and absorb burst writes; when it cannot, faster accelerators only wait at the same delivery rate.}{cover_data_storage_blueprint.png}
 
@@ -74,7 +74,7 @@
 \mlsysdivider{How much data does a training fleet move, and in which direction?}{\bookref{sec-storage-fuel-line} and \booksec{sec-storage-workload-inversion}}
 \section{Fuel Line}
 
-\begin{frame}{Which moves more bytes in one 30-day run?}
+\begin{frame}{Which moves more bytes in a 30-day storage plan?}
   \mlsysactivity{Predict}{2.5 min}
   \begin{columns}[c]
     \begin{column}{0.42\textwidth}
@@ -84,7 +84,7 @@
     \begin{column}{0.55\textwidth}
       \begin{mlsyscard}{mlsysaccent}
         \small
-        175B-parameter model, 2,048 H100s, 30 days\\[0.08cm]
+        175B model, 2,048 H100s, 30-day budget\\[0.08cm]
         Reads: 1.5 trillion tokens, 4 B each, once\\[0.08cm]
         Writes: a 2,450 GB checkpoint every 10 minutes
       \end{mlsyscard}
@@ -98,7 +98,7 @@
   \mlsyscredit{Photo: Geekerwan, CC BY 3.0, Wikimedia Commons. Running case: \bookref{sec-storage-fuel-line}.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    Our running job moves data in two directions. It reads its training text once, as 1.5 trillion tokens stored in 4 bytes each. It also writes a checkpoint every 10 minutes. A checkpoint is a full copy of the training state, so that the job can restart from it after a failure. Before reading on, decide which direction moves more bytes over the 30 days.
+    Our running job moves data in two directions. It reads its training text once, as 1.5 trillion tokens stored in 4 bytes each. It also writes a checkpoint every 10 minutes. A checkpoint is a full copy of the training state, so that the job can restart from it after a failure. Before reading on, decide which direction moves more bytes under the 30-day storage budget.
 
     \notecue{Check}{The answer is B, saving the model. The training text is 6 TB, while one checkpoint is 2,450 GB, or 2.45 TB. If we compare one with one, reading looks larger, which is why A seems reasonable. The comparison leaves out repetition. The text is read once, but a save every 10 minutes for 30 days makes 4,320 saves, and together they write 10.6 PB.}
   }
@@ -154,7 +154,7 @@
         \item Compare storage choices by the total cost of delivery.
       \end{itemize}
       \vspace{0.02cm}
-      {\scriptsize\textcolor{midgray}{Running case: 175B model, 256 nodes $\times$ 8 H100s, 30 days, 6 TB read, 10.6 PB written.}}
+      {\scriptsize\textcolor{midgray}{Case: 175B model, 256 nodes $\times$ 8 H100s, 30-day budget, 6 TB read, 10.6 PB written.}}
     \end{column}
     \begin{column}{0.31\textwidth}
       \centering\mlsyskitfig[width=\textwidth,height=3.55cm,keepaspectratio]{stack_fabric}
@@ -560,20 +560,20 @@ dcp.save(state, checkpoint_id="ckpt/31000")
   }
 \end{frame}
 
-\begin{frame}{Writing a copy from every replica takes 1,024$\times$ longer}
+\begin{frame}{Writing a copy from every replica takes 64$\times$ longer}
   \centering
   \safeimg[width=\textwidth,height=3.6cm,keepaspectratio]{storm.pdf}\\[0.25cm]
-  {\small 70B model, 980 GB of state, 1,024 replicas, 100 GB/s of storage ingest.}
-  \mlsyscredit{Storage Systems, Definition 4.5 and figure (checkpoint storm; a bound on write volume, not a deployable layout).}
+  {\small 70B model, 980 GB of state, 64 replicas of 16 H100s, 100 GB/s of storage ingest.}
+  \mlsyscredit{Storage Systems, Definition 4.5 and figure (checkpoint storm, 1,024 H100s).}
   \note{%
     \mlsysnotemeta{2 min}{Optional}%
-    It is worth seeing what happens when the rule is broken. This example uses a smaller model, with 70 billion parameters and 980 GB of state, and 1,024 copies of it training in parallel. All the copies hold the same state, so one of them would be enough to save.
+    It is worth seeing what happens when the rule is broken. This example uses a smaller model, with 70 billion parameters and 980 GB of state, and 64 copies of it training in parallel. All the copies hold the same state, so one of them would be enough to save.
 
-    If every copy writes anyway, storage receives the same 980 GB 1,024 times. At 100 GB/s that takes 10,035 seconds, almost three hours for one save. If each byte is written once, the save takes 9.8 seconds. The model and the hardware are the same in both cases.
+    If every copy writes anyway, storage receives the same 980 GB 64 times. At 100 GB/s that takes 627.2 seconds, about 10.5 minutes for one save. If each byte is written once, the save takes 9.8 seconds. The model and the hardware are the same in both cases.
 
     When all nodes write at the same moment, the burst is called a checkpoint storm. It is at least predictable, because the job itself decides when to save. The writes can therefore be planned and spread out.
 
-    \notecue{Watch for}{This is a bound, not a real setup. A GPU with 80 GB of memory could not hold a full 980 GB copy.}
+    \notecue{Watch for}{A GPU with 80 GB of memory could not hold a full 980 GB copy. Each replica spans two nodes of eight GPUs.}
   }
 \end{frame}
 
@@ -733,7 +733,7 @@ dcp.save(state, checkpoint_id="ckpt/31000")
 
     The weights here are 350 GB. From the object store, at 1 GB/s, they take 350 s, close to six minutes. Each bar below reads from something faster or closer, and with the weights already in host memory the load takes 1.8 s.
 
-    A new model version makes this harder, because every replica needs the new weights. If 100 replicas load at once, they read 35 TB together. That would occupy the entire 1 TB/s file system for 35 s, and training jobs would wait. Teams therefore copy the weights to local drives ahead of time and update the replicas in groups.
+    A new model version makes this harder, because every replica needs the new weights. If 100 replicas load at once, they read 35 TB together. At 10 GB/s per replica, that would occupy the entire 1 TB/s file system for 35 s, and training jobs would wait. Teams therefore copy the weights to local drives ahead of time and update the replicas in groups.
   }
 \end{frame}
 
@@ -772,7 +772,7 @@ dcp.save(state, checkpoint_id="ckpt/31000")
   }
 \end{frame}
 
-\begin{frame}{The run reads once, saves 4,320 times, and pauses 0.34 s each}
+\begin{frame}{The run reads once, budgets 4,320 saves, and pauses 0.34 s each}
   \centering
   \begin{columns}[c]
     \begin{column}{0.32\textwidth}
@@ -799,7 +799,7 @@ dcp.save(state, checkpoint_id="ckpt/31000")
     \mlsysnotemeta{2 min}{Core}%
     We began by asking how fast storage must feed and save this fleet, and we can now answer for our job. The feeding side turned out to be easy. The job reads 6 TB in one pass that lasts about 26.8 days, or 2.6 MB/s on average, from shards copied to local drives before training starts. One batch kept ready is enough to hide a slow local read. An image job on the same machines would need far more.
 
-    The saving side took more thought. The job writes 10.6 PB in 4,320 saves. Each node writes only its own share to its own drives, so training stops for 0.34 s, and the rest of the copying happens while the GPUs work. The manifest is written last, so a half-finished checkpoint is never mistaken for a complete one.
+    The saving side took more thought. The 30-day storage plan budgets 10.6 PB in 4,320 saves. Each node writes only its own share to its own drives, so training stops for 0.34 s, and the rest of the copying happens while the GPUs work. The manifest is written last, so a half-finished checkpoint is never mistaken for a complete one.
 
     Good storage is hardly noticed. An operator can confirm this by watching three numbers, namely the pause at each save, the time to finish the background copy, and the share of each step spent waiting for input.
   }

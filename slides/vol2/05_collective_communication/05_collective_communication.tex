@@ -559,7 +559,7 @@ $T_{\text{ring}} \;=\; \underbrace{2(N-1)\,\alpha}_{\text{one startup per round}
       8 GPUs, 64 experts, 512 tokens per GPU.\\
       Token: 2,048 values in BF16, 4.096 KB.\\[0.2cm]
       Sent per GPU: $7 \times 64 \times 4.096$ KB $=$ \textbf{1.835 MB}\\[0.2cm]
-      \uncover<2->{Bound: $\geq 1.835$ MB $/$ 50 GB/s $=$ \textbf{36.7 $\mu$s}\\[0.15cm]
+      \uncover<2->{Sending takes at least \textbf{38.2 $\mu$s} including startup.\\[0.15cm]
       {\footnotesize It cannot end before the largest of four terms: startup, injection, reception, and bytes over the bisection.}}\\[0.15cm]
       {\footnotesize\ttfamily\begin{tabular}{@{}l@{}}dist.all\_to\_all\_single(output, input,\\\hspace*{1em}output\_split\_sizes,\\\hspace*{1em}input\_split\_sizes)\end{tabular}}
     \end{column}
@@ -569,7 +569,7 @@ $T_{\text{ring}} \;=\; \underbrace{2(N-1)\,\alpha}_{\text{one startup per round}
     \mlsysnotemeta{2.5 min}{Core}%
     We begin with the even case. A mixture-of-experts layer has 64 experts spread over 8 GPUs, and each GPU holds 512 tokens. If the tokens spread evenly, each GPU sends 64 to every GPU, including itself. The highlighted row shows this for GPU 0, which keeps 64 tokens and sends the other 448 away.
 
-    Those tokens come to 1.835 MB. Seven transfers leave at once, but they share one port, so the GPU has 50 GB/s in total and not 50 GB/s for each destination. Sending therefore takes at least 36.7 \textmu s.
+    Those tokens come to 1.835 MB. Seven transfers leave at once, but they share one port, so the GPU has 50 GB/s in total and not 50 GB/s for each destination. With one shared startup, sending takes at least 38.2 \textmu s.
 
     Sending is only one of four possible limits. The exchange may instead wait on startup, on a GPU that must receive a great deal, or on the narrowest part of the network between two halves of the cluster. The exchange cannot finish before the largest of the four. The PyTorch call at the bottom accepts a separate size for each destination, because in practice the sizes differ.
 
@@ -580,16 +580,16 @@ $T_{\text{ring}} \;=\; \underbrace{2(N-1)\,\alpha}_{\text{one startup per round}
 \begin{frame}{What if one rank receives 1.5$\times$ the tokens?}
   \mlsysactivity{Diagnose}{2.5 min}
   \centering
-  {\normalsize Routing is data dependent. One GPU's experts receive 672 remote tokens, not 448.\\How long does dispatch take for the whole layer?}\\[0.3cm]
+  {\normalsize Routing is data dependent. One GPU's experts receive 672 remote tokens, not 448.\\How does the receive bound on dispatch change?}\\[0.3cm]
   \only<1|handout:0>{\safeimg[width=0.92\textwidth,height=2.9cm,keepaspectratio]{a2a_hot_step1.pdf}}%
   \only<2-|handout:1>{\safeimg[width=0.92\textwidth,height=2.9cm,keepaspectratio]{a2a_hot_step2.pdf}}\\[0.2cm]
-  {\normalsize\uncover<2->{Every rank waits for the hottest receiver, \textbf{1.5$\times$ longer}.}}
+  {\normalsize\uncover<2->{The hottest receiver raises the receive bound by a factor of \textbf{1.5}.}}
   \mlsyscredit{Collective Communication, Napkin Math 5.6 (assumed skew on one rank; 50 GB/s receive port).}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    Real tokens do not spread evenly, because the model chooses an expert from the content of each token. Suppose one GPU holds popular experts and receives 672 tokens from the others, not 448. The other seven GPUs receive a little less than before. Does the layer finish sooner, later, or at about the same time?
+    Real tokens do not spread evenly, because the model chooses an expert from the content of each token. Suppose one GPU holds popular experts and receives 672 tokens from the others, not 448. The other seven GPUs receive a little less than before. Does the receive bound rise, fall, or stay about the same?
 
-    \notecue{Check}{Its dispatch finishes later: the receive bound rises by a factor of 1.5. The busy GPU must take in 2.75 MB through one 50 GB/s port, and that needs 55.1 \textmu s, compared with 36.7 \textmu s in the even case. The total number of tokens has not changed, so an average over the eight GPUs would show no delay. But the next layer needs the outputs of every expert, so it waits for the last GPU to finish. The busy GPU also has more expert computation to do. Only more balanced routing removes this delay.}
+    \notecue{Check}{The receive bound rises by a factor of 1.5. The busy GPU must take in 2.75 MB through one 50 GB/s port, and that needs at least 55.1 \textmu s, compared with 36.7 \textmu s in the even case. The total number of tokens has not changed, so an average over the eight GPUs would show no delay. But the next layer needs the outputs of every expert, so it waits for the last GPU to finish. The busy GPU also has more expert computation to do if its total assignments increase. More balanced routing lowers this bound, and so does a faster receive port.}
   }
 \end{frame}
 
@@ -733,7 +733,7 @@ $T_{\text{ring}} \;=\; \underbrace{2(N-1)\,\alpha}_{\text{one startup per round}
     \begin{column}{0.54\textwidth}
       \centering
       \mlsyssteps[width=\textwidth,height=4.5cm,keepaspectratio]{horovod_trace_step}{2}\\[0.05cm]
-      {\footnotesize\uncover<2->{Horovod Timeline: bytes move for 19 of 325 ms (6\%).}}
+      {\footnotesize\uncover<2->{Horovod Timeline: NCCL takes 19 of 323 ms (6\%).}}
     \end{column}
   \end{columns}
   \mlsyscredit{Code: PyTorch v2.4.0, torch/nn/parallel/distributed.py, lines 793 to 799 (comment line split for the slide). Trace: Sergeev and Del Balso 2018, Figure 5, redrawn (phase edges read to about 2 ms).}
@@ -741,7 +741,7 @@ $T_{\text{ring}} \;=\; \underbrace{2(N-1)\,\alpha}_{\text{one startup per round}
     \mlsysnotemeta{2 min}{Optional}%
     The code on the left is PyTorch's answer to a choice we have met from both sides. Sending each gradient alone starts transfers early but pays many startups. Waiting to send them all together pays one startup but leaves nothing to overlap. PyTorch collects gradients into buckets of up to 25 MiB and sends each bucket once all of its gradients are ready.
 
-    The trace on the right shows what one real run did with its time. It comes from Horovod, and each row is one gradient tensor. In the lower rows, the violet bar is time spent confirming that every rank is ready, the gray is waiting, and the small orange pieces at the end are the actual transfer. Bytes move for 19 of 325 ms. A faster network would shorten only those pieces, so look at a trace before deciding what to improve. Lecture 9 returns to traces in detail.
+    The trace on the right shows what one real run did with its time. It comes from Horovod, and each row is one gradient tensor. In the lower rows, the violet bar is time spent confirming that every rank is ready, the gray is waiting, and the small orange pieces at the end are the NCCL transfer and the copy. NCCL takes 19 of 323 ms. A faster network would mainly shorten the NCCL transfer, so look at a trace before deciding what to improve. Lecture 9 returns to traces in detail.
   }
 \end{frame}
 
@@ -812,8 +812,8 @@ $T_{\text{ring}} \;=\; \underbrace{2(N-1)\,\alpha}_{\text{one startup per round}
   \take{Algorithms}{When links differ in speed, a hierarchical AllReduce keeps most of the bytes on the fast ones.}{\takepic{\foreach \y in {0.2,0.5,0.8} \draw[OrangeLine!45,line width=0.8pt] (0.1,\y) -- (2.5,\y);
 \foreach \x in {0.05,0.71,1.37,2.03} {\draw[midgray,fill=white,line width=0.8pt,rounded corners=1.5pt] (\x,0.02) rectangle ++(0.52,0.96);
 \foreach \y in {0.1,0.4,0.7} \draw[BlueLine,fill=BlueL,line width=0.8pt] (\x+0.06,\y) rectangle ++(0.24,0.2); \draw[OrangeLine,line width=2pt] (\x+0.41,0.1) -- ++(0,0.8);}}}
-  \take{AllToAll}{When an AllToAll is uneven, everyone waits for the GPU that receives the most.}{\takepic{\fill[OrangeLine] (0.05,0.58) rectangle (1.65,0.9); \fill[RedLine] (0.05,0.1) rectangle (2.45,0.42); \draw[midgray,line width=0.8pt] (0.05,0) -- (0.05,1);
-\node[font=\scriptsize\bfseries,text=white,inner sep=0pt] at (1.25,0.26) {1.5$\boldsymbol{\times}$};}}
+  \take{AllToAll}{The GPU that receives the most sets the receive bound for an AllToAll.}{\takepic{\fill[OrangeLine] (0.05,0.58) rectangle (1.65,0.9); \fill[RedLine] (0.05,0.1) rectangle (2.45,0.42); \draw[midgray,line width=0.8pt] (0.05,0) -- (0.05,1);
+\node[font=\tiny\bfseries,text=white,inner sep=0pt] at (1.25,0.26) {1.5$\boldsymbol{\times}$ receive bound};}}
   \take{Exposed Time}{Judge compression by how soon the model reaches its target quality, not by the bytes saved.}{\takepic{\fill[midgray] (0.25,0.04) rectangle (0.68,0.98); \fill[GreenLine] (0.7,0.04) rectangle (1.13,0.764); \fill[midgray] (1.5,0.04) rectangle (1.93,0.66); \fill[RedLine] (1.95,0.04) rectangle (2.38,0.676);
 \draw[midgray,line width=0.8pt] (0.05,0.03) -- (2.56,0.03);}}
   \end{takerows}

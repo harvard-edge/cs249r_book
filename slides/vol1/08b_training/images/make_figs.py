@@ -225,7 +225,7 @@ for k in (1, 2):
     sp.save(fig, out / f'swamp_step{k}.svg')
 bins = [(-60.0, -45.0, 0.008819056815), (-45.0, -40.0, 0.09246376912), (-40.0, -38.0, 0.1378073696), (-38.0, -36.0, 0.3199851279), (-36.0, -34.0, 0.7766812032), (-34.0, -32.0, 1.843860117), (-32.0, -30.0, 3.832182615), (-30.0, -28.0, 6.241059841), (-28.0, -26.0, 7.128945538), (-26.0, -24.0, 5.839489363), (-24.0, -22.0, 3.281341424), (-22.0, -20.0, 1.444847116), (-20.0, -18.0, 0.6504594006), (-18.0, -16.0, 0.3344917756), (-16.0, -14.0, 0.1440549192), (-14.0, -12.0, 0.04970413179), (-12.0, -10.0, 0.008251609466)]
 SHIFT = 3.0
-SUBF, NORMF = (-24.0, -14.0)
+SUBF, NORMF = (-25.0, -14.0)
 OVF = np.log2(65504.0)
 for k in (1, 2):
     fig, ax = plt.subplots(figsize=(5.6, 2.25))
@@ -236,12 +236,12 @@ for k in (1, 2):
         ax.bar(lo, p, hi - lo, align='edge', color=C['neutral'], edgecolor='white', lw=0.6, alpha=1.0 if k == 1 else 0.3, bottom=0)
         ax.bar(lo + SHIFT, p, hi - lo, align='edge', color='none', edgecolor=C['compute'], lw=1.8, alpha=1.0 if k == 2 else 0.0)
     ax.axvline(OVF, color=C['danger'], lw=2.5)
-    ax.text(15.3, 4.5, 'overflow\n65,504', color=C['danger'], fontsize=11, fontweight='bold', ha='right', va='top', linespacing=1.0)
+    ax.text(15.3, 4.5, 'FP16 max\n65,504', color=C['danger'], fontsize=11, fontweight='bold', ha='right', va='top', linespacing=1.0)
     ax.text(-2, 250, 'FP16 normal', color=C['data'], fontsize=12, fontweight='bold', ha='center', va='top')
     ax.annotate('', xy=(14.5, 0.011), xytext=(-5.5, 0.011), arrowprops=dict(arrowstyle='<->', color=C['data'], lw=1.5))
     ax.text(4.5, 0.014, 'unused', color=C['data'], fontsize=11, fontweight='bold', ha='center', va='bottom')
     ax.text(-19, 250, 'sub-\nnormal', color=C['data'], fontsize=11, ha='center', va='top', linespacing=1.0)
-    ax.text(-43, 250, 'becomes zero in FP16', color=C['danger'], fontsize=12, fontweight='bold', ha='center', va='top')
+    ax.text(-43.5, 250, 'rounds to zero in FP16', color=C['danger'], fontsize=12, fontweight='bold', ha='center', va='top')
     ax.text(-60.5, 1.6, '+ 67% exactly\nzero (own bin)', color=C['neutral'], fontsize=10.5, ha='left', va='center', linespacing=1.0)
     label(ax, -9.5, 0.3, 'loss × 8', C['compute'], k == 2, ha='left', va='bottom', fontsize=12)
     ax.set_yscale('log')
@@ -249,7 +249,7 @@ for k in (1, 2):
     ax.set_yticks([0.01, 0.1, 1, 10], ['0.01%', '0.1%', '1%', '10%'])
     ax.minorticks_off()
     ax.set_xlim(-62, 18)
-    ax.set_xticks([-60, -45, SUBF, NORMF, 0, OVF], ['2⁻⁶⁰', '2⁻⁴⁵', '2⁻²⁴', '2⁻¹⁴', '1', '2¹⁶'], fontsize=11)
+    ax.set_xticks([-60, -45, SUBF, NORMF, 0, OVF], ['2⁻⁶⁰', '2⁻⁴⁵', '2⁻²⁵', '2⁻¹⁴', '1', '2¹⁶'], fontsize=11)
     ax.set_xlabel('Activation-gradient magnitude, SSD (log scale)', fontsize=11)
     ax.set_ylabel('Share of values', fontsize=11)
     sp.save(fig, out / f'loss_scale_step{k}.svg')

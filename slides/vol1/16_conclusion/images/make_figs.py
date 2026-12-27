@@ -45,8 +45,8 @@ value is sourced:
   - Composed request: retrieval 50 ms, tools 110 and 70 ms in parallel,
     generation 180 ms, verifier 30 ms; critical path 370 ms
     (illustrative stage times).
-  - Voice request: KWS 200 KB INT8 in 1 MB flash, 20 MFLOP, milliwatts;
-    front end 600 MFLOP, 3.5 MB INT8, 5 W; DLRM 100 GB of embeddings
+  - Voice request: KWS 200 KB INT8 in 1 MB flash, 20 million integer operations per inference, milliwatts;
+    front end 600 million integer operations per inference, 3.5 MB INT8, 5 W; DLRM 100 GB of embeddings
     against 80 GB; GPT-2 3 GB per token, 0.9 ms floor, 295x the compute
     floor (chapter Sec. 16.8).
 
@@ -219,7 +219,7 @@ for k in (1, 2, 3):
     ax.annotate('GPT-2 XL decode,\n1 FLOP/byte', (1.0, BW), xytext=(-16, 52), textcoords='offset points', ha='left', va='bottom', fontsize=11, arrowprops=dict(arrowstyle='-', color=C['memory'], lw=1.2), fontweight='bold', color=C['memory'])
     a2 = 1.0 if k >= 2 else 0.0
     ax.plot([PREFILL_I], [P16], 'o', ms=11, color=C['compute'], mec='white', mew=1.5, zorder=5, alpha=a2)
-    ax.annotate('Same model,\nbatched prefill: 1,047', (PREFILL_I, P16), xytext=(6, -44), textcoords='offset points', ha='left', va='top', fontsize=11, fontweight='bold', color=C['compute'], alpha=a2)
+    ax.annotate('Batched prefill,\nQKV projection: 1,047', (PREFILL_I, P16), xytext=(6, -44), textcoords='offset points', ha='left', va='top', fontsize=11, fontweight='bold', color=C['compute'], alpha=a2)
     ax.plot([RESNET_INT8_I], [BW * RESNET_INT8_I], 'o', ms=11, color=C['danger'], mec='white', mew=1.5, zorder=6, alpha=on3)
     ax.annotate('ResNet-50 conv, INT8\nweights: 569, below 591', (RESNET_INT8_I, BW * RESNET_INT8_I), xytext=(-30, 14), textcoords='offset points', ha='right', va='bottom', fontsize=11, fontweight='bold', color=C['danger'], alpha=on3)
     ax.set_xscale('log')
@@ -339,15 +339,15 @@ for i, (head_, one, many) in enumerate(rows):
     g.text(475, y + 44, one, 27, C['text'], 'normal', 'start', last=1)
     g.text(475, y + 44, many, 27, C['network'], 'bold', 'start', first=2)
 g.write('fleet', 2)
-g = Svg(900, 248)
-stages = [('Wake word', 'KWS, microcontroller', ['200 KB INT8 in 1 MB', '20 MFLOP', 'milliwatts'], 'Power', C['danger']), ('Front end', 'MobileNetV2-size, phone', ['600 MFLOP', '3.5 MB INT8', '5 W'], 'Compute', C['compute']), ('Ranking', 'DLRM, cloud', ['100 GB of tables', 'one H100: 80 GB'], 'Capacity', C['network']), ('Reply', 'GPT-2 XL, cloud H100', ['3 GB per token', '0.9 ms floor', '295× compute floor'], 'Bandwidth', C['memory'])]
+g = Svg(904, 248)
+stages = [('Wake word', 'KWS, microcontroller', ['200 KB INT8 in 1 MB', '20M integer ops', 'milliwatts'], 'Power', C['danger']), ('Front end', 'MobileNetV2-size, phone', ['600M integer ops', '3.5 MB INT8', '5 W'], 'Compute', C['compute']), ('Ranking', 'DLRM, cloud', ['100 GB of tables', 'one H100: 80 GB'], 'Capacity', C['network']), ('Reply', 'GPT-2 XL, cloud H100', ['3 GB per token', '0.9 ms floor', '295× compute floor'], 'Bandwidth', C['memory'])]
 for i, (name, sub, nums, limit_term, col) in enumerate(stages):
     x = 2 + i * 228
     g.rect(x, 2, 215, 180, 'white', C['neutral'], sw=2)
     g.text(x + 107, 26, name, 22, CRIMSON, 'bold')
     g.text(x + 107, 54, sub, 17, C['neutral'])
     for j, s in enumerate(nums):
-        g.text(x + 107, 90 + j * 28, s, 19, C['text'])
+        g.text(x + 107, 84 + j * 28, s, 19, C['text'])
     if i < 3:
         g.line(x + 216, 92, x + 227, 92, C['neutral'], sw=2.5)
     g.rect(x + 12, 194, 191, 50, 'white', C['neutral'], sw=1.5, dash='5 4', last=i + 1)

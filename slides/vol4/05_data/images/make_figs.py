@@ -163,7 +163,7 @@ def bounds():
         ax.set_yticklabels(['0.01', '1', '100'])
         ax.set_xlabel('Horizon $S$ (control steps)')
         ax.set_ylabel('Worst-case\nexcess cost')
-        ax.text(0.015, 1.0, 'error $\\varepsilon = 0.001$ per step', transform=ax.transAxes, ha='left', va='top', fontsize=11, color=C['text'])
+        ax.text(0.015, 1.0, 'average disagreement $\\varepsilon = 0.001$', transform=ax.transAxes, ha='left', va='bottom', fontsize=11, color=C['text'])
         sp.save(fig, OUT / f'bound_step{k}.svg')
 
 def lerobot():
@@ -294,22 +294,27 @@ def teleop():
     sp.save(fig, OUT / 'teleop_strip.svg')
 
 def oxe():
-    morph, rate = ({'Mobile Manipulator': 119386.0, 'Single Arm': 2212108.0, 'Quadrupedal Robot': 20.0, 'Bi-Manual': 521.0, 'Wheeled Robot': 22158.0, '3 embodiments: single-armed robot, single-armed human, single-armed human using grasping tools': 61153.0, 'Human': 3847.0}, {3.0: 87589.0, 10.0: 1378291.0, 5.0: 55550.0, 15.0: 95853.0, 20.0: 36505.0, 30.0: 6859.0, 2.0: 150.0, 50.0: 747.0, 1.0: 82628.0, None: 669327.0, 12.5: 110.0, 66.6: 120.0, 500.0: 256.0, 3.75: 5208.0})
+    morph, rate = ({'Mobile Manipulator': 119386.0, 'Single Arm': 2212108.0, 'Quadrupedal Robot': 20.0, 'Bi-Manual': 521.0, 'Wheeled Robot': 22158.0, '3 embodiments: single-armed robot, single-armed human, single-armed human using grasping tools': 61153.0, 'Human': 3847.0}, {3.0: 87589.0, 10.0: 1378291.0, 5.0: 55550.0, 15.0: 95853.0, 20.0: 36505.0, 30.0: 6859.0, 2.0: 150.0, 50.0: 747.0, 1.0: 82628.0, None: 669303.0, 12.5: 110.0, 66.6: 120.0, 500.0: 256.0, 3.75: 5208.0})
     stated = sorted((k for k in rate if k is not None))
-    labels = [f'{k:g}' for k in stated] + ['none']
-    h = [rate[k] / 1000000.0 for k in stated] + [rate[None] / 1000000.0]
-    cols = [C['data'] if k == 20.0 else C['memory'] for k in stated] + [C['neutral']]
+    labels = [f'{k:g}' for k in stated] + ['N/A\n(non-rate)', 'unstated\n(24)']
+    h = [rate[k] / 1000000.0 for k in stated] + [rate[None] / 1000000.0, 24 / 1000000.0]
+    cols = [C['data'] if k == 20.0 else C['memory'] for k in stated] + [C['neutral'], C['neutral']]
     fig, ax = plt.subplots(figsize=(6.2, 2.55))
-    ax.bar(range(len(h)), h, color=cols, width=0.75)
-    ax.set_xticks(range(len(h)))
-    ax.set_xticklabels(labels, fontsize=10)
-    ax.set_xlabel('Declared command rate (Hz)')
+    ax.bar([*range(len(stated)), 13.6, 15.6], h, color=cols, width=0.75)
+    ax.bar([stated.index(10.0), stated.index(20.0), 13.6],
+           [0.234, 0.03045, 0.660103], bottom=[1.144291, 0.006055, 0.0092],
+           color='white', edgecolor=[C['memory'], C['data'], C['neutral']], hatch='////', width=0.75)
+    ax.text(0, 1.45, 'Solid: physical\nHatched: simulated', fontsize=10, va='top', color=C['text'])
+    ax.set_xticks([*range(len(stated)), 13.6, 15.6])
+    ax.set_xticklabels(labels, fontsize=9)
+    ax.set_xlabel('Declared command rate (Hz) or category')
     ax.set_ylabel('Episodes (millions)')
     i10 = stated.index(10.0)
     ax.text(i10, h[i10] + 0.03, '57%', ha='center', va='bottom', color=C['memory'], fontsize=12.5, fontweight='bold')
-    ax.text(len(h) - 1, h[-1] + 0.03, '28%', ha='center', va='bottom', color=C['neutral'], fontsize=12.5, fontweight='bold')
+    ax.text(13.6, h[-2] + 0.03, '28%', ha='center', va='bottom', color=C['neutral'], fontsize=12.5, fontweight='bold')
     i20 = stated.index(20.0)
     ax.annotate("20 Hz: the running\nmachine's chunk rate", (i20, h[i20] + 0.02), (i20 - 2.2, 0.75), color=C['data'], fontsize=11.5, fontweight='bold', ha='left', arrowprops=dict(arrowstyle='-', color=C['data'], lw=1.5))
+    ax.set_xlim(-0.7, 16.6)
     ax.set_ylim(0, 1.65)
     sp.save(fig, OUT / 'oxe_rate.svg')
     names = {'Single Arm': 'Single arm', 'Mobile Manipulator': 'Mobile manipulator', 'Wheeled Robot': 'Wheeled robot', 'Human': 'Human', 'Bi-Manual': 'Bimanual', 'Quadrupedal Robot': 'Quadruped'}
