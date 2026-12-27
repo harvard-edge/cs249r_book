@@ -218,7 +218,7 @@
   \mlsyscredit{Measured by the lecture authors, 19 Oct 2026: C, mach\_wait\_until, Apple M5 Max, macOS 26.4; load = 18 memory-streaming processes (images/data).}
   \note{%
   \mlsysnotemeta{2 min}{Optional}%
-  The tick now has two duties, to check every command and to supply setpoints, both on time. The cheapest place to run it would be the same computer as the models, so we tried that on a laptop. A small program asked to be woken every millisecond, 60,000 times. It ran once under ordinary load, and once with all 18 cores streaming memory, much as a model does when it reads its weights.
+  The tick now has two duties, to check every command and to supply setpoints, both on time. The cheapest place to run it would be the same computer as the models, so we tried that on a laptop. A small program asked to be woken every millisecond, 60,000 times. It ran once under ordinary load, and once with 18 processes streaming memory, much as a model does when it reads its weights.
 
   The top of the chart looks harmless. The median wake-up is about 0.2 ms late in both runs. The trouble is at the bottom. Under load, 401 wake-ups came more than a whole period late, and the worst came 35.8 ms late. In that time the base would have rolled 53.7 mm with nothing checking it.
 
@@ -312,9 +312,9 @@
   \mlsyscredit{Measured by the lecture authors, 19 Oct 2026: C, pthreads, reader as a macOS real-time thread, Apple M5 Max (images/data/mailbox.c).}
   \note{%
   \mlsysnotemeta{2.5 min}{Core}%
-  When two programs share one slot, the reader may look while the writer is halfway through. The usual protection is a lock, and a lock is what stopped Pathfinder. We measured three ways to guard the slot. A blocking mutex waits until the lock is free. A try-lock asks once and moves on. A seqlock lets the reader copy the data without a lock and then check a counter to see whether the copy was disturbed. The writer in this test freezes for 3 ms during every fourth write. Predict the longest wait for each reader.
+  When two programs share one slot, the reader may look while the writer is halfway through. The usual protection is a lock, and a lock is what stopped Pathfinder. We measured three ways to guard the slot. A blocking mutex waits until the lock is free. A try-lock asks once and moves on. With a seqlock, the reader checks a counter before copying. If it sees an odd number, it skips the copy. Otherwise it copies the data and checks the counter again. The writer in this test freezes for 3 ms during every fourth write. Predict the longest wait for each reader.
 
-  \notecue{Check}{The mutex held the reader for almost 3.8 ms, because waiting for a lock includes every delay of its holder. The other two took at most 4.4 $\mu$s, since neither waits. Their cost is that they sometimes return without a new plan. The seqlock rejected 358 disturbed copies, and the reader kept its current plan each time. A robot can accept that, because the tick stays on time and can still order a stop.}
+  \notecue{Check}{The mutex held the reader for almost 3.8 ms, because waiting for a lock includes every delay of its holder. The other two took at most 4.4 $\mu$s, since neither waits. Their cost is that they sometimes return without a new plan. The seqlock rejected 358 read attempts, and the reader kept its current plan each time. A robot can accept that, because the tick stays on time and can still order a stop.}
 }
 \end{frame}
 
@@ -325,9 +325,9 @@
   \mlsyscredit{\bookref{sec-nervous-mailbox-exchanges} (figure 4 panel b, redrawn); Lamport 1977; Kopetz and Reisinger 1993.}
   \note{%
   \mlsysnotemeta{3 min}{Core}%
-  Our mailbox uses the seqlock, and its method can be followed by hand. A counter sits beside the slot. The writer adds one before it starts copying and one more when it finishes, so an odd number means that a copy is in progress. The tick reads the counter, copies the plan, and reads the counter again.
+  Our mailbox uses the seqlock, and its method can be followed by hand. A counter sits beside the slot. The writer adds one before it starts copying and one more when it finishes, so an odd number means that a copy is in progress. The tick reads the counter. If the number is even, it copies the plan and reads the counter again.
 
-  In the first panel the tick sees 8 both times, so the copy is good. In the second panel the tick has interrupted the writer. It sees 9, discards the copy, and keeps the plan it already has. On a later tick the counter reads 10, and the new plan goes through.
+  In the first panel the tick sees 8 both times, so the copy is good. In the second panel the tick has interrupted the writer. It sees 9, skips the copy, and keeps the plan it already has. On a later tick the counter reads 10, and the new plan goes through.
 
   In the third panel the host has stalled. The counter stays at 10, and the tick finds nothing new each time it looks. The tick is never held up, but the old plan is still driving the robot. That is why every admitted plan also carries a time limit.
 

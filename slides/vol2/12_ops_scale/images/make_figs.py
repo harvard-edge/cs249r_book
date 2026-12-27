@@ -363,7 +363,7 @@ ax.set_xlabel('Smallest lift to detect (percentage points)', fontsize=14.5)
 ax.set_ylabel('Users per variant', fontsize=14.5)
 sp.save(fig, out / 'mde.svg')
 fig, ax = plt.subplots(figsize=(4.6, 2.4))
-for y, lab, lo, hi, ck in ((1, 'Shared\nthreads', 500.0, 1500.0, 'danger'), (0, 'Own load\nthread', 75.0, 150.0, 'data')):
+for y, lab, lo, hi, ck in ((1, 'Shared\nthreads', 500.0, 1500.0, 'danger'), (0, 'Separate\nload pool', 75.0, 150.0, 'data')):
     ax.barh(y, hi - lo, left=lo, color=C[ck], height=0.5)
     ax.text(hi + 40 if y == 0 else (lo + hi) / 2, y + (0 if y == 0 else 0.42), f'{lo:,.0f} to {hi:,.0f} ms', va='center', ha='left' if y == 0 else 'center', fontsize=14, fontweight='bold', color=C[ck])
     ax.text(-30, y, lab, ha='right', va='center', fontsize=14, fontweight='bold')

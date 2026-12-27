@@ -649,7 +649,7 @@ def horovod_trace_steps():
         ax.spines['left'].set_visible(False)
         ax.set_xticks([0, 100, 200, 300])
         ax.tick_params(axis='x', labelsize=12.5)
-        ax.set_xlabel('Trace time (ms after 18,500 ms)', fontsize=13)
+        ax.set_xlabel('Time since first tick (ms)', fontsize=13)
         sp.save(fig, out / f'horovod_trace_step{k}.svg')
     # Wide vector banner replacing low-res horovod-timeline.png on synthesis slide
     fig, ax = plt.subplots(figsize=(6.2, 1.55))

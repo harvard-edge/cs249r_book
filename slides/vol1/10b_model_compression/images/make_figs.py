@@ -445,7 +445,7 @@ ax.text(0.84, 0.017, 'clipping\n(tail loss)', fontsize=11, fontweight='bold', co
 ax.annotate('99.99%', (1.1221, rt_999), xytext=(1.02, 0.0062), fontsize=11, fontweight='bold', color=C['memory'], ha='center', arrowprops=dict(arrowstyle='->', color=C['memory'], lw=1.2))
 ax.annotate('entropy', (1.3940, rt_ent), xytext=(1.55, 0.0062), fontsize=11, fontweight='bold', color=C['data'], ha='center', arrowprops=dict(arrowstyle='->', color=C['data'], lw=1.2))
 ax.text(2.05, 0.0036, 'max', fontsize=11.5, fontweight='bold', color=C['danger'], ha='right', va='bottom')
-ax.text(1.78, 0.00043, 'rounding\n(linear in β)', fontsize=11, color=C['memory'], fontweight='bold', ha='center', va='bottom')
+ax.text(1.78, 0.00043, 'rounding\n(generally rises)', fontsize=11, color=C['memory'], fontweight='bold', ha='center', va='bottom')
 ax.set_yscale('log')
 ax.set_xlim(0.42, 2.20)
 ax.set_ylim(3.2e-4, 0.085)

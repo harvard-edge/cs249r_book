@@ -204,12 +204,12 @@
 \begin{frame}{Loss scaling moves small gradients into FP16's range}
   \centering
   \mlsyssteps[width=0.94\textwidth,height=4.35cm,keepaspectratio]{loss_scale_step}{2}\\[0.0cm]
-  {\normalsize\uncover<2->{Scaling the loss by $S$ adds $\log_2 S$ to every gradient's exponent.}}\\[0.05cm]
+  {\normalsize\uncover<2->{Scaling the loss by $S$ shifts each nonzero gradient magnitude right by $\log_2 S$.}}\\[0.05cm]
   {\footnotesize\uncover<3->{\textbf{Dynamic scaler:} nonfinite gradients $\rightarrow$ skip the step, halve $S$.\enspace 2,000 clean steps $\rightarrow$ double $S$.}}
   \mlsyscredit{Data: Micikevicius et al., ICLR 2018, Figure 3 (SSD activation gradients, FP32 training; bins read from the figure, redrawn) and \S3.2 ($\times 8$). Rule: \bookref{sec-model-training-mixedprecision-training-9218}.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    FP16 loses gradients that are too small, so the remedy is to make them larger for a while. The gray histogram shows gradients measured by Micikevicius and colleagues while training an object-detection network. Most of the nonzero values lie in the red region, where FP16 stores zero. At the other end, the top of the FP16 range is empty. If we multiply the loss by a factor $S$, the chain rule multiplies every gradient by $S$ as well. On this logarithmic axis the whole histogram slides right. The orange outline shows a factor of 8, which was enough for this network to match FP32 training. Before the weights are updated, the gradients are divided by $S$ in 32 bits, so the update keeps its proper size.
+    FP16 loses gradients that are too small, so the remedy is to make them larger for a while. The gray histogram shows gradients measured by Micikevicius and colleagues while training an object-detection network. Most of the nonzero values lie in the red region, where FP16 stores zero. At the other end, the top of the FP16 range is empty. If we multiply the loss by a factor $S$, the chain rule multiplies every gradient by $S$ as well. On this logarithmic axis the nonzero gradients shift right. The separate bin for zeros stays put. The orange outline shows a factor of 8, which was enough for this network to match FP32 training. Before the weights are updated, the gradients are divided by $S$ in 32 bits, so the update keeps its proper size.
 
     A larger $S$ saves more small gradients, but the largest ones may pass 65,504 and overflow. Software therefore adjusts $S$ as training runs. It skips a step whose gradients contain an infinity or a NaN and halves $S$, and it doubles $S$ after 2,000 clean steps.
   }
@@ -242,15 +242,15 @@
       \textbf{\textcolor{BlueLine}{Run A.}} The scale halves every few dozen steps; many steps are skipped.\\[0.05cm]
       \uncover<2->{\textbf{Infinite or NaN gradients.} Look for overflow, a gradient spike, or a bad batch.}\\[0.4cm]
       \textbf{\textcolor{OrangeLine}{Run B.}} The scale stays at 1. Loss flattens early; late-layer gradients read exactly zero.\\[0.05cm]
-      \uncover<2->{\textbf{Underflow:} small gradients fall below FP16's floor. Enable dynamic scaling, or use BF16.}
+      \uncover<2->{\textbf{Likely underflow:} small gradients fall below FP16's floor. Enable dynamic scaling, or use BF16.}
     \end{column}
   \end{columns}
   \mlsyscredit{Left: our run, torch.amp.GradScaler at its defaults, two-layer MLP in FP16 autocast, PyTorch 2.13, Apple M5 Max GPU (images/scaler\_run.py). \bookref{sec-model-training-mixedprecision-training-9218}.}
   \note{%
     \mlsysnotemeta{2.5 min}{Optional}%
-    When this loop goes wrong in practice, the loss scale is the first place to look. The trace on the left comes from a small network we trained in FP16. The scale climbs by doubling, reaches a level where gradients overflow, drops back by half, and tries again 2,000 steps later. An occasional skipped step is therefore normal. Now consider two runs that are not healthy. In Run A the scale halves every few dozen steps. In Run B it stays at 1, and some gradients are exactly zero. Name the failure in each.
+    When this loop goes wrong in practice, the loss scale is the first place to look. The trace on the left comes from a small network we trained in FP16. The scale doubles until the scaler detects an infinity or a NaN in the gradients. It skips that update, halves the scale, and tries again after 2,000 clean steps. An occasional skipped step is therefore normal. Now consider two runs that are not healthy. In Run A the scale halves every few dozen steps. In Run B it stays at 1, and some gradients are exactly zero. Name the failure in each.
 
-    \notecue{Check}{Run A is overflowing again and again. Something keeps producing very large gradients, such as a bad batch or a learning rate that is too high. Run B is underflowing. With a scale of 1 nothing lifts the small gradients, and FP16 turns them into zeros. Raising the learning rate would not help Run B, because a gradient that has become zero leaves nothing to multiply. Turn on dynamic scaling, or use BF16.}
+    \notecue{Check}{In Run A the scaler keeps finding infinite or NaN gradients. Look for overflow, a bad batch, or a learning rate that is too high. In Run B, suspect underflow. With a scale of 1 nothing lifts the small gradients, and FP16 can turn them into zeros. Raising the learning rate would not help Run B, because a gradient that has become zero leaves nothing to multiply. Turn on dynamic scaling, or use BF16.}
   }
 \end{frame}
 
@@ -438,7 +438,7 @@
     \node[anchor=west, text=GreenLine, font=\small\bfseries] at (2.43, 3.0) {Default (fused): 13.2 ms};
     \fill[RedL, draw=RedLine] (0, 2.1) rectangle (8.0, 2.6);
     \node[anchor=west, text=RedLine, font=\small\bfseries] at (8.1, 2.35) {Unfused: 45.2 ms};
-    \node[anchor=west, font=\small\bfseries, text=darktext] at (0, 1.5) {Largest allocation};
+    \node[anchor=west, font=\small\bfseries, text=darktext] at (0, 1.5) {Largest reported self memory by operator};
     \fill[GreenL, draw=GreenLine] (0, 0.7) rectangle (0.47, 1.2);
     \node[anchor=west, text=GreenLine, font=\small\bfseries] at (0.57, 0.95) {Default (fused): 6.6 MB};
     \fill[RedL, draw=RedLine] (0, 0.05) rectangle (8.0, 0.55);
@@ -448,7 +448,7 @@
   \mlsyscredit{Our torch.profiler run, PyTorch 2.13, Apple M5 Max CPU (images/sdpa\_profile.py; rows from images/data/sdpa\_profile.txt). API: PyTorch docs, scaled\_dot\_product\_attention.}
   \note{%
     \mlsysnotemeta{1 min}{Optional}%
-    None of this has to be written by hand. PyTorch provides one attention call and chooses the kernel itself. We timed that call on a CPU for one GPT-2 XL sequence, first with the default choice and then with fusion turned off. The unfused version allocates 111.4 MB, nearly all of it for the score matrix. The fused version allocates 6.6 MB, which is only the output, and finishes 3.4 times sooner. The largest absolute difference between corresponding output values is about one millionth. On a GPU with 16-bit inputs, the same call can select FlashAttention.
+    None of this has to be written by hand. PyTorch provides one attention call and chooses the kernel itself. We timed that call on a CPU for one GPT-2 XL sequence, first with the default choice and then with fusion turned off. The profiler reports 111.4 MB of self memory for the unfused path’s batched matrix multiplications. The score matrix alone takes about 104.9 MB. In the fused path, the largest reported self memory is 6.6 MB, the size of the output. The fused call runs 3.4 times as fast. The largest absolute difference between corresponding output values is about one millionth. On a GPU with 16-bit inputs, the same call can select FlashAttention.
 
     \notecue{Watch for}{These are CPU timings. They show that the default path avoids the matrix, and they do not predict GPU speed.}
   }
