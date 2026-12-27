@@ -65,6 +65,8 @@ const LEFT_MENUS: MenuGroup[] = [
       { icon: "bi-journal", label: "Volume III: Agentic Machine Learning Systems (in preparation)", href: `${BASE}/vol3/`, unreleased: true },
       { icon: "bi-journal", label: "Volume IV: Physical AI (in preparation)", href: `${BASE}/vol4/`, unreleased: true },
       { icon: "bi-file-earmark-text", label: "Study Sheets", href: `${BASE}/studysheets/` },
+      { icon: "bi-fire", label: "TinyTorch (Standalone Book)", href: `${BASE}/tinytorch/` },
+      { icon: "bi-book", label: "Volume I in Print (MIT Press)", href: `${BASE}/about/editions.html` },
     ]
   },
   {
