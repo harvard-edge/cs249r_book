@@ -10337,10 +10337,10 @@ A short request can wait behind a long prefill or fail admission because earlier
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ RANKING CASCADE COST
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: Google ranking cascade case study.
+# │ Context: Search ranking under a deadline and @fig-ranking-cascade.
 # │
 # │ Goal: Make the L3-evaluation reduction and simplified cascade-cost ratio
-# │       reproducible from the table assumptions.
+# │       reproducible from the illustrative counts and latency budgets.
 # │ Show: 10,000x fewer final L3 evaluations; about 5,600x less model work.
 # │       Time left for the rest of the request under the end-to-end target.
 # │ How: Treat latency budgets as request-level stage costs. Derive the L3
@@ -10386,10 +10386,10 @@ class RankingCascadeCost:
     )
     check(final_eval_reduction == 10_000, "Final L3 evaluation reduction should be 10,000x")
     check(5_500 <= cost_reduction_rounded <= 5_600, "Rounded cascade cost reduction should be about 5,600x")
-    check(l0_budget_ms == 10, "Prose: L0 table budget")
-    check(l1_budget_ms == 20, "Prose: L1 table budget")
-    check(l2_budget_ms == 50, "Prose: L2 table budget")
-    check(l3_budget_ms == 100, "Prose: L3 table budget")
+    check(l0_budget_ms == 10, "Figure: L0 latency budget")
+    check(l1_budget_ms == 20, "Figure: L1 latency budget")
+    check(l2_budget_ms == 50, "Figure: L2 latency budget")
+    check(l3_budget_ms == 100, "Figure: L3 latency budget")
     check(discard == 0.99 and orders == 4, "Prose: retrieval discards 99 percent and the cascade cuts four orders")
     check(cascade_budget_ms < deadline_ms, "The cascade must leave time for the rest of the request")
 
@@ -10414,32 +10414,23 @@ class RankingCascadeCost:
     orders_word_str = fmt_word(orders)
 ```
 
-The search-ranking scenario\index{Search ranking!illustrative cascade} is governed by cascade cost, because each query coordinates many smaller models for query understanding, document relevance, and result ranking under one end-to-end budget rather than serving one large model. The system processes billions of searches per day under a target below `{python} RankingCascadeCost.deadline_ms_str` and each query starts from a million candidate documents, so screening candidates with cheaper models reserves the expensive ranking budget for a smaller set.
+Each query in this illustrative search service\index{Search ranking!illustrative cascade} starts with `{python} RankingCascadeCost.initial_candidates_str` candidate documents. The service handles billions of searches per day and must return a ranked list in less than `{python} RankingCascadeCost.deadline_ms_str` per query. The models that interpret the query, estimate document relevance, and rank the results share that budget.
 
-The ranking cascade in @fig-ranking-cascade passes a smaller set of candidates to each successive model. Early lexical and approximate-nearest-neighbor (ANN) embedding retrievers discard `{python} RankingCascadeCost.discard_pct_str` of candidates within a `{python} RankingCascadeCost.l0_budget_str` budget, reserving compute-intensive cross-attention transformers for the final top `{python} RankingCascadeCost.l3_candidates_str` items. This saving creates a recall constraint. A relevant document discarded upstream cannot be recovered by a more accurate downstream ranker, so each stage's candidate budget must be evaluated for retained relevant items as well as latency.
+A ranking cascade uses inexpensive scores to discard candidates before applying more costly models [@wang2011cascade]. In @fig-ranking-cascade, the retrieval stage (L0) uses lexical matching and approximate nearest-neighbor (ANN) search over embeddings to discard `{python} RankingCascadeCost.discard_pct_str` of the candidates in at most `{python} RankingCascadeCost.l0_budget_str`. A later ranker cannot recover a relevant document that an earlier stage discards. The team must therefore check both latency and recall at each stage. Recall is the fraction of all relevant documents that remain in the candidate set.
 
 ::: {.column-margin .margin-pointer}
 ↩ The vector indexes behind the L0 retrieval stage, and the storage cost of keeping them fast enough for a serving deadline, are established in @sec-data-storage-retrieval-infrastructure.
 :::
 
-::: {#fig-ranking-cascade fig-env="figure" fig-pos="htb" fig-cap="**Ranking Cascade Architecture**: To optimize latency and cost, search and recommendation systems use a cascade of increasingly complex models. Retrieval screens the full candidate pool with inexpensive lexical and embedding matching, and each later stage applies a more expensive model to a smaller set. The bars at the right show the latency budget growing from stage to stage as the candidate set shrinks." fig-alt="A funnel of four stacked trapezoid bands that narrow from top to bottom and deepen in blue, with band widths proportional to the logarithm of the candidate count. L0 Retrieval, using lexical and ANN embeddings, cuts 1,000,000 candidates to 10,000; L1 First-stage ranking, using two-tower models and GBDTs, cuts 10,000 to 1,000; L2 Second-stage scoring, using deep MLPs and DLRM, cuts 1,000 to 100; and L3 Final re-ranking, using a cross-attention transformer, cuts 100 to 10. A separate column of horizontal bars, with length proportional to the latency budget, grows downward as the funnel shrinks: at most 10 ms, about 20 ms, about 50 ms, and about 100 ms."}
+::: {#fig-ranking-cascade fig-env="figure" fig-pos="htb" fig-cap="**Ranking Cascade Architecture**: The candidate counts and latency budgets are illustrative. Each band shows how many candidates enter and leave a stage. The bars at the right show how the latency budget grows as each successive model scores fewer candidates." fig-alt="A funnel of four blue bands narrows from top to bottom. Band width is proportional to the logarithm of the candidate count. Each band gives the illustrative input and output counts for a stage. The bars at the right show the illustrative latency budgets. L0 retrieval uses lexical matching and ANN embeddings to narrow the field from `{python} RankingCascadeCost.initial_candidates_str` to `{python} RankingCascadeCost.retrieval_survivors_str` candidates in at most `{python} RankingCascadeCost.l0_budget_str`. L1 first-stage ranking uses a two-tower model or GBDT to reduce the count to `{python} RankingCascadeCost.l1_survivors_str` in about `{python} RankingCascadeCost.l1_budget_str`. L2 second-stage scoring, labeled deep MLP and DLRM, reduces the count to `{python} RankingCascadeCost.l3_candidates_str` in about `{python} RankingCascadeCost.l2_budget_str`. L3 final re-ranking uses a cross-attention transformer to select `{python} RankingCascadeCost.final_results_str` results in about `{python} RankingCascadeCost.l3_budget_str`."}
 
 ![](images/svg/ranking-cascade.svg){width="100%"}
 
 :::
 
-A ranking cascade uses inexpensive scores to discard candidates before applying more costly models [@wang2011cascade]. At L1 a two-tower model scores the similarity of separately computed query and document embeddings. A model built from gradient-boosted decision trees (GBDT) can instead score features of the query and document. By L3 the candidate set has shrunk by `{python} RankingCascadeCost.orders_word_str` orders of magnitude (@tbl-google-ranking-cascade). The final transformer uses cross-attention to compare query tokens with document tokens, paying that cost only for the surviving pairs.
+At L1, a two-tower model scores the similarity of separately computed query and document embeddings. A model built from gradient-boosted decision trees (GBDT) can instead score features of the query and document. At L2, a deep multilayer perceptron scores the candidates that pass L1 and sends the highest-scoring documents to L3. By the time the candidates reach L3, the set has shrunk by `{python} RankingCascadeCost.orders_word_str` orders of magnitude. For each of the `{python} RankingCascadeCost.l3_candidates_str` remaining documents, the final transformer uses cross-attention to compare query tokens with document tokens.
 
-| **Stage**            |     **Model complexity**    |                                                **Candidates**                                                |              **Latency budget**             |
-|:---------------------|:---------------------------:|:------------------------------------------------------------------------------------------------------------:|:-------------------------------------------:|
-| **L0 (Retrieval)**   |  Lexical and ANN embeddings | `{python} RankingCascadeCost.initial_candidates_str` → `{python} RankingCascadeCost.retrieval_survivors_str` | `{python} RankingCascadeCost.l0_budget_str` |
-| **L1 (First pass)**  |      Two-tower or GBDT      |    `{python} RankingCascadeCost.retrieval_survivors_str` → `{python} RankingCascadeCost.l1_survivors_str`    | `{python} RankingCascadeCost.l1_budget_str` |
-| **L2 (Second pass)** |       Deep MLP (DLRM)       |       `{python} RankingCascadeCost.l1_survivors_str` → `{python} RankingCascadeCost.l3_candidates_str`       | `{python} RankingCascadeCost.l2_budget_str` |
-| **L3 (Final rank)**  | Cross-attention transformer |      `{python} RankingCascadeCost.l3_candidates_str` → `{python} RankingCascadeCost.final_results_str`       | `{python} RankingCascadeCost.l3_budget_str` |
-
-: **Illustrative Ranking Cascade**: Each stage evaluates fewer candidates with a more expensive model. The final stage has the largest latency allocation in this scenario; candidate reduction makes that expense affordable. {#tbl-google-ranking-cascade}
-
-The cascade reduces final L3 evaluations by `{python} RankingCascadeCost.final_eval_reduction_mult_str` compared to running L3 on all candidates. If the stage budgets are treated as additive model work and L3 cost scales linearly with candidate count, the L3 allocation implies `{python} RankingCascadeCost.l3_per_candidate_ms_str` per candidate. Applying L3 to the full million-candidate set would then consume about `{python} RankingCascadeCost.l3_all_s_str` of model work, while the cascade budget sums to `{python} RankingCascadeCost.cascade_budget_ms_str`. The resulting reduction is roughly `{python} RankingCascadeCost.cost_reduction_rounded_mult_str` under these assumptions. The estimate compares model work. Batching and parallel execution can change elapsed time without changing the candidate count.
+Without the earlier stages, the transformer would have to score `{python} RankingCascadeCost.final_eval_reduction_mult_str` as many documents. With so few candidates left, the service can allocate `{python} RankingCascadeCost.l3_budget_str` to L3, the largest budget of any stage. If L3 cost scales linearly with the number of candidates, that allocation implies `{python} RankingCascadeCost.l3_per_candidate_ms_str` per candidate. Applying L3 to all `{python} RankingCascadeCost.initial_candidates_str` candidates would then consume about `{python} RankingCascadeCost.l3_all_s_str` of model work. If we count each stage's latency budget as model work, the cascade requires `{python} RankingCascadeCost.cascade_budget_ms_str` in total. Under these assumptions, running L3 alone on the full pool requires roughly `{python} RankingCascadeCost.cost_reduction_rounded_mult_str` as much model work as the cascade. Batching and parallel execution can change elapsed time without changing the candidate count.
 
 If all stages use their allocations in sequence, queueing, communication, and delivery must together take less than `{python} RankingCascadeCost.outside_budget_ms_str` to meet the end-to-end target.
 
