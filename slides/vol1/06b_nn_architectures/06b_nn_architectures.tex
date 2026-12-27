@@ -540,12 +540,12 @@ x = x + self.mlp(self.ln_2(x))
   \uncover<2->{%
     \begin{mlsyscard}{mlsysaccent}\raggedright\footnotesize
       \textbf{1.\ \textcolor{GreenLine}{True.}} BERT learned embeddings for only 512 positions, and memory cannot add more.\\
-      \textbf{2.\ \textcolor{mlsysaccent}{False.}} Tiling removes $S^2$ storage (memory $\times 2$/doubling); all $S^2$ pairs remain (runtime $\times 4$).
+      \textbf{2.\ \textcolor{mlsysaccent}{False.}} Tiling removes $S^2$ storage; all $S^2$ pairs remain (work $\times 4$/doubling).
     \end{mlsyscard}}
-  \mlsyscredit{Network Architectures, Example 6.3 (Devlin et al. 2019) and \booksec{sec-network-architectures-system-implications-05a3}. Plot: Dao et al., NeurIPS 2022, Tables 20 and 21 (A100, batch 16, 8 heads of 64, FP16).}
+  \par\mlsyscredit{Network Architectures, Example 6.3 (Devlin et al. 2019) and \booksec{sec-network-architectures-system-implications-05a3}. Plot: Dao et al., NeurIPS 2022, Tables 20 and 21 (A100, batch 16, 8 heads of 64, FP16).}
   \note{%
     \mlsysnotemeta{2.5 min}{Optional}%
-    FlashAttention, published by Dao and colleagues in 2022, is a kernel that computes scores in tiles and never stores the full table. These charts compare it with a PyTorch version that does store it. Runtime is on the left and memory is on the right, both on logarithmic axes. The PyTorch line stops at 4,000 tokens because the GPU runs out of memory, while FlashAttention continues to 64,000. Use the charts to judge the two claims.
+    FlashAttention, published by Dao and colleagues in 2022, is a kernel that computes scores in tiles and never stores the full table. These charts compare it with a PyTorch version that does store it. Runtime is on the left and memory is on the right, both on logarithmic axes. The PyTorch line stops at 4,096 tokens because the GPU runs out of memory, while FlashAttention continues to 65,536. Use the charts to judge the two claims.
 
     \notecue{Check}{The first is true and the second is false. BERT learned one vector for each of 512 positions, so a later position means nothing to it, however much memory we add. For the second claim, compare the two blue lines. When a long input doubles, FlashAttention's memory doubles, but its runtime goes up about four times. It avoids storing the scores, yet it still computes every one of them.}
   }
@@ -583,7 +583,7 @@ x = x + self.mlp(self.ln_2(x))
     \node[text width=2.9cm, align=center, text=darktext, anchor=north] at (0.5,0.1) {Causal mask: each token sees itself and earlier tokens};
     % Step 2: prefill caches the prompt and predicts the first reply token
     \uncover<2->{
-      \node[font=\small\bfseries, text=OrangeLine] at (4.1,2.75) {Prefill: compute bound};
+      \node[font=\small\bfseries, text=OrangeLine] at (4.1,2.75) {Prefill: parallel reuse};
       \foreach \i/\w in {0/The,1/cat,2/sat,3/on}
         \node[blk=midgray, font=\footnotesize, minimum width=0.8cm, minimum height=0.55cm] (p\i) at (2.75+0.9*\i,1.95) {\w};
       \node[blk=OrangeLine, minimum width=3.6cm, minimum height=0.9cm] (pp) at (4.1,0.7) {One pass, all prompt\\tokens: matrix $\times$ matrix};
@@ -595,7 +595,7 @@ x = x + self.mlp(self.ln_2(x))
       \draw[arr, color=OrangeLine] (pp.south) -- (pp.south |- kv.north) node[pos=0.45, right, font=\scriptsize, text=OrangeLine] {writes};}
     % Step 3: each decode step caches its input and predicts the next token
     \uncover<3->{
-      \node[font=\small\bfseries, text=BlueLine] at (9.15,2.75) {Decode: memory bound};
+      \node[font=\small\bfseries, text=BlueLine] at (9.15,2.75) {Decode: often memory bound};
       \node[prediction] (o1) at (9.15,1.95) {mat};
       \node[prediction] (o2) at (11.2,1.95) {today};
       \node[prediction] (o3) at (12.85,1.95) {[end]};
@@ -606,15 +606,15 @@ x = x + self.mlp(self.ln_2(x))
         \node[cache, minimum width=1.85cm] (k\i) at (o\i |- kv) {Add KV for\\\textbf{``\w''}};
         \draw[{Stealth[length=2mm]}-{Stealth[length=2mm]}, line width=0.9pt, color=VioletLine] (d\i.south) -- (k\i.north);}}
   \end{tikzpicture}\mlsysaltend\\[0.35cm]
-  \uncover<3->{\normalsize The same weights are compute bound in prefill and memory bound in decode.}
-  \mlsyscredit{After the chapter's prefill and decode figure, \booksec{sec-network-architectures-algorithmic-structure-60ef} (figure 13). Mask: \booksec{sec-network-architectures-algorithmic-structure-60ef}.}
+  \uncover<3->{\small Long prompts can make prefill compute bound. Small-batch decode is usually memory bound.}
+  \par\mlsyscredit{After the chapter's prefill and decode figure, \booksec{sec-network-architectures-algorithmic-structure-60ef} (figure 13). Mask: \booksec{sec-network-architectures-algorithmic-structure-60ef}.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
     In this example the prompt is ``The cat sat on,'' and the model continues with ``the mat today.'' The grid on the left shows what each token may read. A token sees itself and the tokens before it, and the gray cells hide everything later.
 
-    Because the whole prompt is known, the model processes its tokens together, in a stage called prefill. Prefill stores the prompt tokens' keys and values in the KV cache and predicts ``the.'' Each weight read from memory serves every prompt token, so the processor stays busy with arithmetic. We call that compute bound.
+    Because the whole prompt is known, the model processes its tokens together, in a stage called prefill. Prefill stores the prompt tokens' keys and values in the KV cache and predicts ``the.'' Each weight read from memory serves every prompt token. Whether this reuse keeps the processor busy with arithmetic depends on the prompt length and the hardware.
 
-    The first decode step takes ``the'' as input, appends its key and value to the cache, and predicts ``mat.'' The next step takes ``mat'' and predicts ``today.'' Each step must wait for the previous prediction. It reads all the weights and the entire cache to produce a single token, so most of its time goes to waiting for memory. The same model has two different limits, depending on the stage it is in.
+    The first decode step takes ``the'' as input, appends its key and value to the cache, and predicts ``mat.'' The next step takes ``mat'' and predicts ``today.'' Each step must wait for the previous prediction. It reads all the weights and the entire cache to produce a single token, so at small batch sizes it usually spends most of its time waiting for memory. The same model can have two different limits, depending on the stage it is in.
   }
 \end{frame}
 
@@ -838,8 +838,8 @@ x = x + self.mlp(self.ln_2(x))
   \begin{columns}[c]
     \begin{column}{0.30\textwidth}
       \centering
-      {\fontsize{40}{44}\selectfont\bfseries\textcolor{mlsysaccent}{79\%}}\\[0.3cm]
-      {\small of AI inference cycles in Facebook's datacenters went to recommendation models}
+      {\fontsize{40}{44}\selectfont\bfseries\textcolor{mlsysaccent}{$\sim$79\%}}\\[0.3cm]
+      {\small of AI inference cycles in one Facebook production data center went to recommendation models}
     \end{column}
     \begin{column}{0.68\textwidth}
       \centering
@@ -866,10 +866,10 @@ x = x + self.mlp(self.ln_2(x))
   \vspace{0.3cm}
   \centering
   \uncover<3->{\normalsize GPT-2 XL's token table, with 80M weights, is one such table.}
-  \mlsyscredit{Share: Gupta et al., HPCA 2020. Pipeline after DLRM (\booksec{sec-network-architectures-algorithmic-structure-732e}, figure 17; Naumov et al. 2019; interactive Explore figure: DLRM Pipeline).}
+  \par\mlsyscredit{Share: Gupta et al., HPCA 2020. Pipeline after DLRM (\booksec{sec-network-architectures-algorithmic-structure-732e}, figure 17; Naumov et al. 2019; interactive Explore figure: DLRM Pipeline).}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
-    When a site chooses what to show someone, it estimates how likely that person is to click on each candidate. Models that do this receive less attention than language models, but a 2020 study found that they used 79\% of the AI inference cycles in Facebook's datacenters. The diagram shows DLRM, the Deep Learning Recommendation Model, which the company, now Meta, published in 2019.
+    When a site chooses what to show someone, it estimates how likely that person is to click on each candidate. Models that do this receive less attention than language models, but a 2020 study found that they used about 79\% of the AI inference cycles in one Facebook production data center. The diagram shows DLRM, the Deep Learning Recommendation Model, which the company, now Meta, published in 2019.
 
     The model has two kinds of input. Quantities such as a user's age pass through a small MLP. Identifiers need different treatment, because the numbers themselves mean nothing. User 1042 is no closer to user 1043 than to any other user. The model therefore uses each ID to look up a row in an embedding table, and training adjusts that row until it describes the user or item.
 
@@ -1004,7 +1004,7 @@ x = x + self.mlp(self.ln_2(x))
   \renewcommand{\arraystretch}{1.3}
   \begin{tabular}{@{}l l r r l@{}}
     \toprule
-    \textbf{Lighthouse} & \textbf{Family} & \textbf{\shortstack[r]{FLOP/byte\\(FP32)}} & \textbf{Training state} & \textbf{Limiting factor} \\
+    \textbf{Lighthouse} & \textbf{Family} & \textbf{\shortstack[r]{FLOP/byte\\(FP32)}} & \textbf{\shortstack[r]{Parameter\\training state}} & \textbf{Limiting factor} \\
     \midrule
     \textcolor{midgray}{ResNet-50} & \textcolor{midgray}{CNN} & \textcolor{midgray}{80.2} & 408.9 MB & \textcolor{midgray}{Compute} \\
     \textcolor{midgray}{MobileNetV2} & \textcolor{midgray}{depthwise CNN} & \textcolor{midgray}{42.8} & 56.1 MB & \textcolor{midgray}{Dispatch, memory access} \\
@@ -1014,13 +1014,13 @@ x = x + self.mlp(self.ln_2(x))
     DLRM & embeddings + MLPs & n/a & \alert<3->{400 GB} & \uncover<3->{\textbf{\textcolor{VioletLine}{Capacity}}} \\
     \bottomrule
   \end{tabular}\\[0.25cm]
-  {\normalsize Use each workload profile to select the models that could train on one 80 GB GPU.}
-  \mlsyscredit{Network Architectures, Tables 8 and 10. Intensity: FLOPs over FP32 weight bytes (weight-only proxy). Training state: 16 B per parameter.}
+  {\small Use each workload profile to select the models whose training state fits on one 80 GB GPU.}
+  \par\mlsyscredit{Network Architectures, Tables 8 and 10. Intensity: FLOPs over FP32 weight bytes (weight-only proxy). Parameter training state: 16 B per parameter.}
   \note{%
     \mlsysnotemeta{3.5 min}{Core}%
-    The three gray rows are the convolutional models from the last lecture, already diagnosed. The task is to add GPT-2 XL and DLRM, and two columns help. The first gives operations per byte of weights. A low number suggests waiting on memory. The second gives the memory needed for training, which stores a gradient and two optimizer values beside every weight. Decide what limits each new model, and which of the five could train on one 80 GB GPU.
+    The three gray rows are the convolutional models from the last lecture, already diagnosed. The task is to add GPT-2 XL and DLRM, and two columns help. The first gives operations per byte of weights. A low number suggests waiting on memory. The second gives the memory needed for the parameter training state, which stores a gradient and two optimizer values beside every weight. Whether a full training step fits also depends on batch size and the memory needed for saved activations. Decide what limits each new model, and which of the five have parameter training state that fits on one 80 GB GPU.
 
-    \notecue{Check}{GPT-2 XL is limited by bandwidth when it generates text, because it does only half an operation for each byte it reads. Its training state still fits. DLRM is limited by capacity. Its MLPs might suggest a compute limit, but its tables need 400 GB of training state, so it is the only model of the five that does not fit.}
+    \notecue{Check}{GPT-2 XL is limited by bandwidth when it generates text, because it does only half an operation for each byte it reads. Its parameter training state still fits. DLRM is limited by capacity. Its MLPs might suggest a compute limit, but its tables need 400 GB of parameter training state, so it is the only model of the five whose state does not fit.}
 
     \notecue{Watch for}{This table assumes FP32 weights. The figure of 1 operation per byte used earlier for decode assumed FP16, so the two agree.}
   }

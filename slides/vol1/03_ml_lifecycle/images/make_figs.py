@@ -350,8 +350,8 @@ def roc_real(step):
     full = Image.new('RGB', (im.width, im.height + top + bot), 'white')
     full.paste(im, (0, top))
     d2 = ImageDraw.Draw(full)
-    d2.text((0, 10), 'Sick patients flagged: sensitivity (%)', font=font, fill='#333333')
-    d2.text((xr, im.height + top + 14), 'Healthy patients flagged: 100 − specificity (%)', font=font, fill='#333333', anchor='ra')
+    d2.text((0, 10), 'With referable disease: sensitivity (%)', font=font, fill='#333333')
+    d2.text((xr, im.height + top + 14), 'Without referable disease: 100 − specificity (%)', font=font, fill='#333333', anchor='ra')
     im = full
     im.thumbnail((1500, 1500))
     im.save(out / f'roc_real_step{step}.png')
@@ -438,7 +438,7 @@ def release_check(step):
     p.append(text(430, 92, 'Target', 21, C['neutral'], 'bold', 'start'))
     p.append(text(572, 92, 'Result', 21, C['neutral'], 'bold', 'start'))
     p.append('<line x1="22" y1="104" x2="688" y2="104" stroke="#BBBBBB" stroke-width="2"/>')
-    rows = [(1, 'Sensitivity, all clinic photos', '90%', '94% pass', C['data']), (2, 'Sensitivity, cataract patients', '90%', '<80% fail', C['danger']), (3, 'Peak memory on clinic device', '500 MB', 'pending', C['neutral']), (3, 'Latency on clinic device', 'seconds', 'pending', C['neutral']), (3, 'Confidence matches accuracy', 'set by use', 'pending', C['neutral'])]
+    rows = [(1, 'Sensitivity, all clinic photos', '>90%', '94% pass', C['data']), (2, 'Sensitivity, cataract patients', '>90%', '<80% fail', C['danger']), (3, 'Peak memory on clinic device', '500 MB', 'pending', C['neutral']), (3, 'Latency on clinic device', 'seconds', 'pending', C['neutral']), (3, 'Confidence matches accuracy', 'set by use', 'pending', C['neutral'])]
     for i, (k, name, floor, res, col) in enumerate(rows):
         if step < k:
             continue

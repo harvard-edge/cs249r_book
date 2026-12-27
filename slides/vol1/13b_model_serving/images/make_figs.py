@@ -42,7 +42,7 @@ def hide_axis(ax):
     ax.set_yticks([])
     for s in ax.spines.values():
         s.set_visible(False)
-HOOK = [('No deadline\n(Offline)', 31216.8, 'neutral', '31,217'), ('TTFT 2 s,\nTPOT 200 ms', 30903.6, 'compute', '30,904  (99%)'), ('TTFT 450 ms,\nTPOT 40 ms', 12979.4, 'danger', '12,979  (42%)')]
+HOOK = [('No deadline\n(Offline)', 31216.8, 'neutral', '31.217'), ('TTFT 2 s,\nTPOT 200 ms', 30903.6, 'compute', '30.904  (99%)'), ('TTFT 450 ms,\nTPOT 40 ms', 12979.4, 'danger', '12.979  (42%)')]
 
 def hook_fig(path, k, size=(5.8, 2.6), note=True, fs=12, xlabel=True, rows=None, slot=False):
     """slot=True: size is the slide slot, so the figure is placed at scale 1."""

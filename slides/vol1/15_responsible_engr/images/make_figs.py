@@ -81,7 +81,7 @@ for k in (1, 2, 3):
     ax.spines['left'].set_visible(False)
     ax.grid(axis='x', color=C['grid'], linewidth=0.6)
     ax.set_axisbelow(True)
-    ax.set_xlabel('Black patients among those auto-enrolled (%)')
+    ax.set_xlabel('Black patients among those flagged for enrollment (%)')
     sp.save(fig, out / f'hook_share_step{k}.svg')
 bar_steps('label_choice', [('Label: total cost', 14.1, 'neutral', '14.1%', 1), ('Label: avoidable cost', 21.0, 'compute', '21.0%', 2), ('Label: active chronic illnesses', 26.7, 'data', '26.7%, 1.9 times the cost label', 3)], 3, (5.8, 2.2), 40, 'Black patients among the top 3% of predicted risk (%)')
 t = np.linspace(0, 1, 200)
@@ -383,13 +383,13 @@ g = Svg(900, 340)
 for grp, ck, y in (('A', 'memory', 95), ('B', 'danger', 200)):
     g.add(1, f'''<line x1="{x_lo}" y1="{y + 32}" x2="{x_hi}" y2="{y + 32}" stroke="{C['neutral']}" stroke-width="4"/>''')
     g.text(10, y + 32, f'Subgroup {grp}', 22, C['text'], 'bold', 'start')
-    for score in {'memory': [0.75, 0.65, 0.58, 0.51], 'danger': [0.95, 0.88, 0.81, 0.58]}[ck]:
+    for score in {'memory': [0.95, 0.88, 0.81, 0.74], 'danger': [0.92, 0.52, 0.44, 0.24]}[ck]:
         g.circle(ax_x(score), y, 16, 'none', C[ck], sw=4)
-    for score in {'memory': [0.32, 0.25, 0.18, 0.11], 'danger': [0.65, 0.51, 0.44, 0.25]}[ck]:
+    for score in {'memory': [0.62, 0.55, 0.48, 0.2], 'danger': [0.31, 0.17, 0.1, 0.03]}[ck]:
         cx = ax_x(score)
         g.add(1, f'<path d="M{cx - 16},{y} H{cx + 16} M{cx},{y - 16} V{y + 16}" stroke="{C[ck]}" stroke-width="7"/>')
-cx75 = ax_x(0.7)
-cx81 = ax_x(0.37)
+cx75 = ax_x(0.37)
+cx81 = ax_x(0.7)
 g.add(1, f'''<line x1="{cx75}" y1="55" x2="{cx75}" y2="256" stroke="{C['neutral']}" stroke-width="2.5" stroke-dasharray="8 6"/>''')
 g.text(cx75, 30, 'Cutoff 1:\n75% correct', 20, C['neutral'], 'bold', first=1)
 g.add(2, f'''<line x1="{cx81}" y1="55" x2="{cx81}" y2="256" stroke="{C['text']}" stroke-width="3" stroke-dasharray="8 6"/>''', last=2)
