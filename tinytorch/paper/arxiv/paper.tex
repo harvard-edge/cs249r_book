@@ -112,6 +112,12 @@
 }
 
 % Python code highlighting
+\definecolor{ttnavy}{HTML}{1B3A5F}
+\definecolor{ttink}{HTML}{111827}
+\definecolor{ttgray}{HTML}{6B7280}
+\definecolor{ttband}{HTML}{F1F5F9}
+\definecolor{ttwarm}{HTML}{FFF1E8}
+\definecolor{ttrust}{HTML}{B4500F}
 \definecolor{codegreen}{rgb}{0,0.5,0}
 \definecolor{codegray}{rgb}{0.4,0.4,0.4}
 \definecolor{codepurple}{rgb}{0.58,0,0.82}
@@ -221,7 +227,7 @@
 \maketitle
 
 \begin{abstract}
-  A student can finish a machine learning course knowing how to train a model but not where the memory goes. The student may never learn what gradient descent must store, that the cost of full self-attention grows as $O(n^2)$, or that Adam keeps two extra buffers, each the size of the parameters. Engineers need this knowledge whenever training runs out of memory or a model responds too slowly. TinyTorch is a 20-module curriculum in which students acquire it by building a framework. Working in Python and NumPy, they write the central parts of simplified versions of PyTorch's core components, from tensors and automatic differentiation to convolutional networks and transformers. In the default release, students write 54 of 239 marked regions of code and read the rest, so no part of the finished framework is hidden from them. Three ideas organize the curriculum. \emph{Progressive disclosure} teaches the forward half of each basic operation first and its gradient later, without rewriting earlier code. \emph{Systems-first integration} has students account for memory from the first module. \emph{Build-to-validate milestones} test the framework on tasks drawn from the history of the field, from the perceptron (1958) to transformers (2017) and MLPerf-style benchmarks. TinyTorch needs no GPU, and the code and curriculum are freely available at \href{https://tinytorch.ai/}{\texttt{tinytorch.ai}}. This paper describes the design. Its effect on learning has yet to be measured in a controlled study.
+  Machine learning education has a gap. Students often learn algorithms without learning about the systems that execute them. They study gradient descent without measuring its memory, attention without analyzing how its cost grows as $O(n^2)$, and optimizers without learning that Adam keeps two extra buffers, each the size of the parameters. This \emph{algorithm-systems divide} leaves them able to train a model but not to debug a memory failure, reduce latency, or reason about the trade-offs of deployment. TinyTorch is a 20-module curriculum that addresses the divide through \emph{implementation-based systems pedagogy}. Working in Python and NumPy, students write the central parts of a framework modeled on PyTorch, from tensors and automatic differentiation to convolutional networks and transformers. In the default release they write 54 of 239 marked regions of code and read the rest, so no part of the finished framework is hidden from them. The design follows three patterns. \emph{Progressive disclosure} teaches the forward half of each basic operation first and its gradient later, without rewriting earlier code. \emph{Systems-first integration} has students account for memory from the first module. \emph{Build-to-validate milestones} test the framework on tasks drawn from the history of the field, from the perceptron (1958) to transformers (2017) and MLPerf-style benchmarks. TinyTorch needs no GPU, and the code and curriculum are freely available at \href{https://tinytorch.ai/}{\texttt{tinytorch.ai}}. This paper describes the design. Its effect on learning has yet to be measured in a controlled study.
 \end{abstract}
 
 % Main content
@@ -229,23 +235,21 @@
 \section{Introduction}
 \label{sec:intro}
 
-In ``The Bitter Lesson,'' Rich Sutton looks back over seventy years of artificial intelligence research and finds that general methods that use more computation eventually overtake methods built on human knowledge of a problem~\citep{sutton2019bitter}. Learned features replaced handcrafted ones in computer vision. Statistical models of language replaced systems of linguistic rules. AlphaZero mastered chess and Go by playing against itself. Each of these advances depended on hardware, and on software that could put the hardware to use. Researchers have taken the lesson to heart and build models that grow with the computation available to them. Teaching has changed less. A student can still learn algorithms in one course and computer systems in another and never be shown how the two connect.
+In ``The Bitter Lesson,'' Rich Sutton looks back over seventy years of artificial intelligence research and finds that general methods that use more computation eventually overtake methods built on human knowledge of a problem~\citep{sutton2019bitter}. Learned features replaced handcrafted ones in computer vision. Statistical models of language replaced systems of linguistic rules. AlphaZero mastered chess and Go by playing against itself. Each of these advances depended on hardware, and on software that could put the hardware to use. We have learned this lesson in our algorithms, and we build models that grow with the computation available to them. We have not yet built it into our teaching. A student can still learn algorithms in one course and computer systems in another and never be shown how the two connect.
 
-The result is easy to observe. A student who has completed an introductory machine learning course can call \texttt{loss.backward()} and train a model. The same student may be unable to explain why a gradient is missing, where the memory of a training step goes, or why attention becomes expensive as sequences grow. These are questions about computation, and they decide what can be trained at all. In full self-attention, doubling the length of a sequence quadruples the size of the attention matrix~\citep{vaswani2017attention}. Training with Adam requires memory for the gradients and for two further buffers, in addition to the parameters themselves. Training on many machines adds the cost of keeping their gradients synchronized. A student who has met these costs only as remarks in a lecture has little to reason with when a program fails.
+The gap is easy to observe. A student who has completed an introductory machine learning course can call \texttt{loss.backward()} and train a model. The same student may be unable to explain why a gradient is missing, where the memory of a training step goes, or why attention becomes expensive as sequences grow. The student may be able to derive the chain rule on paper and not know that a framework applies it by recording a graph and traversing it in reverse. These are questions about computation, and they decide what can be trained at all. In full self-attention, doubling the length of a sequence quadruples the size of the attention matrix~\citep{vaswani2017attention}. Training with Adam requires memory for the gradients and for two further buffers, in addition to the parameters themselves. Training on many machines adds the cost of keeping their gradients synchronized. A student who has met these costs only as remarks in a lecture has little to reason with when a program fails.
 
-Someone has to make large models run, and the people who do so need this knowledge every day. They decide whether lower precision preserves accuracy, whether to store an activation or compute it again, and how large a batch will fit in memory. Recruiting firms report that employers have trouble finding people with skills in AI and machine learning~\citep{roberthalf2024talent,keller2025ai}, and AI engineering has emerged as a discipline distinct from both machine learning research and traditional software engineering~\citep{sei2020aieng}. Engineers in this discipline share a set of mental models of systems~\citep{meadows2008thinking}. Such models are hard to acquire from a high-level API, because the API exists to hide how a framework manages memory, schedules operations, and records the computational graph. We propose that students can form such models by building a small system of their own.
+The gap matters to the people who make large models run. They are not the scientists who invent new architectures but the engineers who make existing ones practical. They decide whether lower precision preserves accuracy, whether to store an activation or compute it again, and how large a batch will fit in memory. Recruiting firms report that employers have trouble finding people with skills in AI and machine learning~\citep{roberthalf2024talent,keller2025ai}, and AI engineering has emerged as a discipline distinct from both machine learning research and traditional software engineering~\citep{sei2020aieng}. Engineers in this discipline share a set of mental models of systems~\citep{meadows2008thinking}. Such models are hard to acquire from a high-level API, because the API exists to hide how a framework manages memory, schedules operations, and records the computational graph. We propose that students can form such models by building a small system of their own.
 
 TinyTorch is a 20-module curriculum in which students learn single-node machine learning systems engineering by building a PyTorch-style framework from Python and NumPy primitives. It serves as a hands-on companion to the textbook \emph{Introduction to Machine Learning Systems}~\citep{reddi2027intromlsys}. Students write matrix multiplication and work out how the memory of its operands grows with the batch. They write gradient rules and follow them through a computation graph. They write optimizers and account for the state that the optimizers keep. A framework also contains a great deal of code that teaches little, and TinyTorch supplies that code for students to read. In the default release, students complete 54 of the 239 marked regions of code (\Cref{subsec:exercise}). When they reach convolution, they write the sliding window themselves and can count the operations in its loops. For a $32\times32$ color image, a convolution with 32 filters of size $3\times3$ has 896 parameters, and a dense layer with 32 outputs on the same input has 98,336. The convolution nevertheless performs more arithmetic, and students see why.
 
-Computer engineering has long been taught this way. Students begin with transistors, combine them into logic gates, combine the gates into arithmetic units, and finish with a working processor. In TinyTorch, tensors support layers, layers form networks, and networks become part of a complete training system. \Cref{fig:code-comparison} shows the two ends of that progression and one of the steps between them.
+This approach mirrors the way computer engineering is taught. Students begin with transistors, combine them into logic gates, combine the gates into arithmetic units, and finish with a working processor. In TinyTorch, tensors support layers, layers form networks, and networks become part of a complete training system. \Cref{fig:code-comparison} shows the two ends of that progression and one of the steps between them.
 
 \begin{figure*}[t]
 \centering
-\hfill
-\begin{minipage}[b]{0.32\textwidth}
-\begin{subfigure}[b]{\textwidth}
+\begin{subfigure}[b]{0.29\textwidth}
 \centering
-\begin{lstlisting}[style=pythonstyle]
+\begin{lstlisting}[style=pythonstyle,moredelim={[is][\color{ttrust}\bfseries]{|}{|}}]
 import torch.nn as nn
 import torch.optim as optim
 
@@ -255,7 +259,8 @@ model = nn.Linear(784, 10)
 # Why does Adam need more
 # memory than SGD?
 optimizer = optim.Adam(
-              model.parameters())
+    model.parameters())
+
 loss_fn = nn.CrossEntropyLoss()
 
 for epoch in range(10):
@@ -263,43 +268,37 @@ for epoch in range(10):
     optimizer.zero_grad()
     pred = model(x)
     loss = loss_fn(pred, y)
+
     loss.backward()  # How?
-    optimizer.step() # How?
+    |optimizer.step()| # How?
 \end{lstlisting}
 \vspace{0.15em}
 \subcaption{Using PyTorch}
 \label{lst:pytorch-usage}
 \end{subfigure}
-\end{minipage}
 \hfill
-\begin{minipage}[b]{0.31\textwidth}
-\begin{subfigure}[b]{\textwidth}
+\begin{subfigure}[b]{0.36\textwidth}
 \centering
-\begin{lstlisting}[style=pythonstyle]
+\begin{lstlisting}[style=pythonstyle,moredelim={[is][\color{ttrust}\bfseries]{|}{|}}]
 class Adam:
-  def __init__(self, params,
-               lr=0.001):
+  def __init__(self, params, lr=0.001):
     self.params = params
     self.lr, self.t = lr, 0
-    # 2x optimizer state: means
-    # of g and of g squared
+    # Two buffers: means of g and g**2
     self.m = [np.zeros_like(p.data)
               for p in params]
     self.v = [np.zeros_like(p.data)
               for p in params]
 
-  def step(self):
+  |def step(self):|
     self.t += 1
-    for i, p in enumerate(
-            self.params):
+    for i, p in enumerate(self.params):
       g = p.grad
-      self.m[i] = (0.9*self.m[i]
-                   + 0.1*g)
+      self.m[i] = 0.9*self.m[i] + 0.1*g
       self.v[i] = (0.999*self.v[i]
                    + 0.001*g**2)
-      m = self.m[i]/(1-0.9**self.t)
-      v = (self.v[i]
-           / (1-0.999**self.t))
+      m = self.m[i] / (1-0.9**self.t)
+      v = self.v[i] / (1-0.999**self.t)
       p.data -= (self.lr * m
                  / (v**0.5 + 1e-8))
 \end{lstlisting}
@@ -307,12 +306,10 @@ class Adam:
 \subcaption{Adam in TinyTorch}
 \label{lst:tinytorch-build}
 \end{subfigure}
-\end{minipage}
 \hfill
-\begin{minipage}[b]{0.3\textwidth}
-\begin{subfigure}[b]{\textwidth}
+\begin{subfigure}[b]{0.30\textwidth}
 \centering
-\begin{lstlisting}[style=pythonstyle]
+\begin{lstlisting}[style=pythonstyle,moredelim={[is][\color{ttrust}\bfseries]{|}{|}}]
 # After Module 13: train a
 # transformer with TinyTorch
 from tinytorch import (
@@ -322,14 +319,16 @@ from tinytorch import (
 model = GPT(
   vocab_size=1000, embed_dim=64,
   num_layers=2, num_heads=4)
+
 opt = Adam(model.parameters())
 loss_fn = CrossEntropyLoss()
 
 for x, y in DataLoader(data, 8):
   loss = loss_fn(model(x), y)
   loss.backward()
-  opt.step()
+  |opt.step()|
   opt.zero_grad()
+
   # You wrote parts of the
   # modules this loop uses.
 \end{lstlisting}
@@ -337,23 +336,21 @@ for x, y in DataLoader(data, 8):
 \subcaption{Training with TinyTorch}
 \label{lst:tinytorch-culmination}
 \end{subfigure}
-\end{minipage}
-\hfill
-\caption{\textbf{The Same Training Loop from Outside and Inside.} (a) PyTorch's high-level APIs hide framework internals. (b) A simplified form of the Adam optimizer in TinyTorch. The full version allocates its two buffers at a parameter's first update and counts updates for each parameter separately. Students write the update rule. (c) By Module 13, transformers train on a framework that students have partly written and can read in full.}
+\caption{\textbf{From User to Engineer.} The orange lines show the same step from outside and inside. (a) PyTorch's high-level APIs hide framework internals. (b) A simplified form of the Adam optimizer in TinyTorch. The full version allocates its two buffers at a parameter's first update and counts updates for each parameter separately. Students write the update rule. (c) By Module 13, transformers train on a framework that students have partly written and can read in full.}
 \label{fig:code-comparison}
 \end{figure*}
 
 Teaching systems alongside the fundamentals of machine learning raises three difficulties. Beginners must learn to think about systems early without being overwhelmed (\Cref{sec:systems}). They must learn an algorithm and its implementation at the same time (\Cref{sec:progressive}). And the components they build must work together, which tests of single components cannot establish (\Cref{subsec:milestones}). Compiler courses have faced the same difficulties for decades, and their answer is to have students build one complete system in stages~\citep{aho2006compilers}. We follow that example. Each module adds something to the framework and leaves it in working order. The sequence follows the dependencies between components. Tensors (Module 01) support activations (02), layers (03), losses (04), and data loading (05), and automatic differentiation (06) supplies the gradients that optimizers (07) use in the training loop (08). Students put each module to use as soon as it is finished. They can assemble networks after Module 03, compute gradients after Module 06, and build language models after Module 13.
 
-We wrote TinyTorch for people who have used a framework and want to know how it works. Some have finished an introductory course such as CS229 or fast.ai, some plan to do research on machine learning systems, and some maintain models in production. The curriculum assumes Python classes, NumPy arrays, and matrix multiplication, and later modules draw on basic probability and the chain rule. Experience with machine learning helps but is not required. The required modules run on a CPU and do not teach distributed training. Optional extensions introduce GPU kernels, and students who need those skills at once should begin elsewhere. We estimate that the 20 modules take 90 to 130 hours and that Modules 01--08 take 33 to 49, without the milestones (\Cref{subsec:tier-configs}).
+TinyTorch is meant for students who are moving from being users of a framework to being engineers of one. Some have finished an introductory course such as CS229 or fast.ai, some plan to do research on machine learning systems, and some maintain models in production. The curriculum assumes Python classes, NumPy arrays, and matrix multiplication, and later modules draw on basic probability and the chain rule. Experience with machine learning helps but is not required. The required modules run on a CPU and do not teach distributed training. Optional extensions introduce GPU kernels, and students who need those skills at once should begin elsewhere. We estimate that the 20 modules take 90 to 130 hours and that Modules 01--08 take 33 to 49, without the milestones (\Cref{subsec:tier-configs}).
 
 This paper makes three contributions.
 \begin{enumerate}[leftmargin=*, itemsep=0.5em]
-\item \textbf{A curriculum that students validate by building} (\Cref{sec:curriculum}). Students test a framework they have partly written on tasks modeled on the history of machine learning, from Rosenblatt's perceptron (1958) to modern transformers. A milestone can check whether training changed the weights of a network as well as how accurate the network is. The distinction matters because, as we show, a convolution with faulty gradients can pass a test of accuracy alone.
+\item \textbf{A build-to-validate curriculum} (\Cref{sec:curriculum}). Students test a framework they have partly written on tasks modeled on the history of machine learning, from Rosenblatt's perceptron (1958) to modern transformers. A milestone can check whether training changed the weights of a network as well as how accurate the network is. The distinction matters because, as we show, a convolution with faulty gradients can pass a test of accuracy alone.
 
-\item \textbf{Progressive disclosure of automatic differentiation} (\Cref{sec:progressive}). The basic operations of Modules 01--04 have only a forward computation. In Module 06 the same operations receive their gradient rules, and the layers and losses that students finished earlier can then be trained without being changed.
+\item \textbf{Progressive disclosure of complexity} (\Cref{sec:progressive}). Students work with a single \texttt{Tensor} class whose abilities grow as they need them. The basic operations of Modules 01--04 have only a forward computation. In Module 06 the same operations receive their gradient rules, and the layers and losses that students finished earlier can then be trained without being changed.
 
-\item \textbf{Systems from the first module} (\Cref{sec:systems}). Students account for memory and computation starting with the first tensor. In Module 07, for example, they write the update of Adam's two moment buffers and see that each occupies as much memory as the parameters.
+\item \textbf{Systems from day one} (\Cref{sec:systems}). Students account for memory and computation starting with the first tensor. They learn that Adam needs two extra buffers by writing the code that updates them, not by reading documentation.
 \end{enumerate}
 
 TinyTorch grew out of CS249r, the Tiny Machine Learning course at Harvard University. We made the first tagged release in January 2026, and people outside the university now use the modules online. By December 2026, 36 people other than the author had reported a problem on GitHub or contributed a change. Many of the reports identified errors in the early releases, and we have corrected them. One contributor wrote the tests that compare gradients with finite differences. A release for classrooms is planned for spring 2027. We have not measured learning outcomes in a controlled study, so what this paper says about students describes what the design asks of them and what it is meant to teach. \Cref{subsec:validation} presents the evaluation we plan.
@@ -361,15 +358,17 @@ TinyTorch grew out of CS249r, the Tiny Machine Learning course at Harvard Univer
 \section{Related Work}
 \label{sec:related}
 
+TinyTorch draws on two bodies of work. The first is the teaching of operating systems and compilers, where students have long built small versions of large programs. The second is a group of small machine learning frameworks and courses that show students what a library such as PyTorch does internally. A comparison with the closest of these shows what TinyTorch adds.
+
 \subsection{Pedagogical Precedents in Systems Education}
 
-Teachers of computer systems have long asked students to build small versions of large things. When AT\&T restricted the teaching of Unix internals, Andrew Tanenbaum wrote MINIX, an operating system whose source students could read in class~\citep{tanenbaum1987os}. Students who worked through it could follow a process from its creation to the scheduler and see how the kernel divided memory. MINIX never competed with Unix, but it taught people how such a system is made, and Linus Torvalds began Linux on a machine that ran it. We think of TinyTorch in the same way. PyTorch is the system that people use, and TinyTorch is the one that they can read.
+TinyTorch joins a long tradition in systems education, in which students learn how a large system works by building a small one. When AT\&T restricted the teaching of Unix internals, Andrew Tanenbaum wrote MINIX, an operating system whose source students could read in class~\citep{tanenbaum1987os}. Students who worked through it could follow a process from its creation to the scheduler and see how the kernel divided memory. MINIX never competed with Unix, but it taught people how such a system is made, and Linus Torvalds began Linux on a machine that ran it. The parallel to our work is direct. PyTorch is Unix, and TinyTorch is MINIX.
 
-Other teaching systems followed. Nachos at Berkeley~\citep{christopher1993nachos} and Pintos at Stanford~\citep{pfaff2009} gave students small kernels to extend with scheduling, virtual memory, and file system features. At MIT, xv6~\citep{kaashoek2023xv6} reimplemented the Sixth Edition of Unix in a form that a class can read in a semester. Its authors later moved it from the x86 to the RISC-V architecture for a new undergraduate course.
+Other teaching systems followed, none of them meant to replace the systems that people use. Nachos at Berkeley~\citep{christopher1993nachos} and Pintos at Stanford~\citep{pfaff2009} gave students small kernels to extend with scheduling, virtual memory, and file system features. At MIT, xv6~\citep{kaashoek2023xv6} reimplemented the Sixth Edition of Unix in a form that a class can read in a semester. Its authors later moved it from the x86 to the RISC-V architecture for a new undergraduate course.
 
-Compiler courses reached the same conclusion independently. Industrial compilers such as GCC and LLVM represent decades of work by many people, and no student could absorb one in a term. Students therefore write a lexer, a parser, a type checker, and a code generator for a small language~\citep{aho2006compilers,appel2002}. The language matters little. What they learn is how the stages depend on one another. \emph{Structure and Interpretation of Computer Programs} takes the idea furthest and teaches programming itself by having students write interpreters~\citep{abelson1996sicp}.
+Compiler courses work in the same way. Industrial compilers such as GCC and LLVM represent decades of work by many people, and no student could absorb one in a term. Students therefore write a lexer, a parser, a type checker, and a code generator for a small language~\citep{aho2006compilers,appel2002}. The language matters little. What they learn is how the stages depend on one another. \emph{Structure and Interpretation of Computer Programs} takes the idea furthest and teaches programming itself by having students write interpreters~\citep{abelson1996sicp}.
 
-These courses share a principle. A production system is written to be fast and complete, and both goals hide its design from a reader. A small version gives up speed and completeness, and the design becomes visible. Machine learning frameworks have now reached the size at which this trade is worth making. PyTorch and TensorFlow span several languages, many hardware targets, and years of optimization, and a student who opens their source to learn how a gradient is computed will meet all of that before finding the answer.
+These courses share a principle, which is that to understand a system, one should build it. A production system is written to be fast and complete, and both goals hide its design from a reader. A small version gives up speed and completeness, and the design becomes visible. Machine learning frameworks have now reached the size at which this trade is worth making. PyTorch and TensorFlow span several languages, many hardware targets, and years of optimization, and a student who opens their source to learn how a gradient is computed will meet all of that before finding the answer.
 
 \subsection{Educational ML Frameworks}
 
@@ -379,15 +378,15 @@ Several small frameworks already teach the internals of machine learning, and th
 
 Hotz's \textbf{tinygrad}~\citep{hotz2023tinygrad} is a complete framework that remains small enough to inspect, including its compiler. It is meant to be used as well as studied. A reader needs some knowledge of compilers and hardware to follow it, and it is not organized as a course with assignments.
 
-University courses form a second group. In \textbf{Stanford's CS231n}~\citep{johnson2016cs231n}, students implement convolutional networks, backpropagation, and optimizers in NumPy. The assignments lead from image classification to image captioning. They are exercises in vision and do not add up to one framework. \textbf{Carnegie Mellon's Deep Learning Systems course (10-414)}~\citep{chen2022dlsyscourse} is the closest relative of TinyTorch. Its students build a library called Needle over successive assignments, from automatic differentiation and network modules to an array library with CPU and CUDA backends, and finish with a project. The course expects C++ and recommends a GPU. TinyTorch has no accelerator backend, and it supplies much of its code. It runs on an ordinary laptop, and it adds exercises on tokenization, quantization, pruning, and the caching of attention keys and values. \textbf{Harvard's TinyML program}~\citep{janapa_reddi2022} approaches systems from the opposite direction. Its students fit models onto microcontrollers with very little memory and learn what the hardware will allow. TinyTorch students learn why the framework behaves as it does. The two complement each other, and TinyTorch grew out of the Harvard course on the same subject.
+University courses form a second group. In \textbf{Stanford's CS231n}~\citep{johnson2016cs231n}, students implement convolutional networks, backpropagation, and optimizers in NumPy. The assignments lead from image classification to image captioning. They are exercises in vision and do not add up to one framework. \textbf{Carnegie Mellon's Deep Learning Systems course (10-414)}~\citep{chen2022dlsyscourse} is the closest relative of TinyTorch. Its students build a library called Needle over successive assignments, from automatic differentiation and network modules to an array library with CPU and CUDA backends, and finish with a project. The course expects C++ and recommends a GPU. TinyTorch has no accelerator backend, and it supplies much of its code. It runs on an ordinary laptop, and it adds exercises on tokenization, quantization, pruning, and the caching of attention keys and values. \textbf{Harvard's TinyML program}~\citep{janapa_reddi2022} approaches systems from the opposite direction. Its students fit models onto microcontrollers with very little memory and learn how to optimize for the limits of the hardware. TinyTorch students learn why frameworks work as they do. The two complement each other, and TinyTorch grew out of the Harvard course on the same subject.
 
 Broader resources teach machine learning as a whole. \textbf{Dive into Deep Learning}~\citep{zhang2023dive} pairs each algorithm with an executable notebook, and some of those notebooks implement the algorithm from scratch. The \textbf{fast.ai} course~\citep{howard2020} begins with working applications and moves toward the details. Neither asks students to build one framework from start to finish.
 
 A growing literature also treats machine learning systems as a subject in its own right. The OpenMLSys community's textbook, \emph{Machine Learning Systems: Design and Implementation}~\citep{openmlsys2022}, explains how frameworks are designed, from programming interfaces and compilers to distributed training. The textbook that TinyTorch accompanies, \emph{Introduction to Machine Learning Systems}~\citep{reddi2027intromlsys}, asks what limits the performance of a system and how an engineer can find out. Books of this kind explain such systems, and TinyTorch gives their readers one to build.
 
-\subsection{How TinyTorch Differs}
+\subsection{Positioning and Unique Contributions}
 
-TinyTorch builds from the bottom up. The fast.ai course begins with an application and descends toward its details, and \emph{Dive into Deep Learning} begins with an algorithm and shows it at work. TinyTorch begins with the tensor. Students compose tensors into layers and layers into networks, and they then make the networks smaller and faster. The CMU course also has students build one library over a semester, so that feature alone does not set TinyTorch apart. The combination does. Students account for memory and computation from the first module. They continue past training to profiling, quantization, pruning, and caching, all on a framework that they have partly written. The work requires only a laptop CPU, because the models and datasets are small.
+TinyTorch takes a bottom-up, systems-first approach. The fast.ai course begins with an application and descends toward its details, and \emph{Dive into Deep Learning} begins with an algorithm and shows it at work. TinyTorch begins with the tensor. Students compose tensors into layers and layers into networks, and they then make the networks smaller and faster. The CMU course also has students build one library over a semester, so that feature alone does not set TinyTorch apart. The combination does. Students account for memory and computation from the first module. They continue past training to profiling, quantization, pruning, and caching, all on a framework that they have partly written. The work requires only a laptop CPU, because the models and datasets are small.
 
 \begin{table*}[tp]
 \centering
@@ -417,55 +416,48 @@ CMU 10-414 & A library with autograd, modules, optimizers, and CPU and CUDA arra
 
 The design of TinyTorch rests on three ideas from the study of learning. Papert's constructionism holds that people learn well by making things~\citep{papert1980mindstorms}, so TinyTorch has students write code. Cognitive apprenticeship asks teachers to make expert thinking visible~\citep{collins1989apprenticeship}, so each notebook explains a step before asking for it. Some ideas change how a student understands everything around them, and Meyer and Land call these threshold concepts~\citep{meyer2003threshold}. Automatic differentiation is one, and it has its own place in the sequence.
 
+These ideas guided the structure of the curriculum. The competency matrix states what students should learn, and three tiers and a capstone arrange the modules that teach it. Every module has the same structure, which a single exercise illustrates. Milestones then test whether the finished modules work together, and an experiment shows how much such a test can prove.
+
+\subsection{The ML Systems Competency Matrix}
+\label{subsec:matrix}
+
+What must a student master to understand machine learning systems? We answered this question before we designed the modules. Our answer, for a single machine, is the matrix in \Cref{tab:competency-matrix}. It crosses eight areas of knowledge with five kinds of capability, which makes forty competencies, and it marks the modules that address each one.
+
+\begin{table*}[t]
+\centering
+\caption{\textbf{ML Systems Competency Matrix (Single Node).} Each cell names a competency and the modules that address it. \fullmark~= an exercise, a measurement, or a worked analysis. \halfmark~= explanation only. The marks are our own assessment.}
+\label{tab:competency-matrix}
+\small
+\renewcommand{\arraystretch}{1.05}
+\setlength{\tabcolsep}{6pt}
+\begin{tabularx}{0.98\textwidth}{@{}>{\raggedright\arraybackslash}p{2.4cm}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X@{}}
+\toprule
+\textbf{Knowledge Area} & \textbf{Knows} & \textbf{Measures} & \textbf{Implements} & \textbf{Debugs} & \textbf{Optimizes} \\
+\midrule
+Tensors \& Memory & Layouts, strides, dtypes (\fullmark~M01) & Bytes, peak allocation (\fullmark~M01, M14) & Tensor class, broadcasting (\fullmark~M01) & Running out of memory (\halfmark~M08) & Avoiding temporary arrays (\halfmark~M17) \\
+\addlinespace[2pt]
+Operations \& Compute & Broadcast rules, semantics (\fullmark~M01, M02) & FLOPs, arithmetic intensity (\fullmark~M14) & MatMul, Conv2d, activations (\fullmark~M01, M02, M09, M12) & Shape mismatch, instability (\fullmark~M02, M09) & Vectorization, fusion (\fullmark~M17) \\
+\addlinespace[2pt]
+Graphs \& Differentiation & Computation graphs, memory lifecycle (\fullmark~M06) & Graph size (\fullmark~M06), gradient memory (\fullmark~M14) & Gradient rules (\fullmark~M06) & Vanishing and exploding gradients (\fullmark~M06, M08) & Checkpointing (\halfmark~M17) \\
+\addlinespace[2pt]
+Optimization \& Training & Optimizer state, update costs (\fullmark~M07, M08) & State size (\fullmark~M07, M14), convergence rate (\fullmark~M07) & Optimizers, training loop (\fullmark~M07, M08) & Divergence (\halfmark~M08) & LR scheduling, clipping (\fullmark~M08) \\
+\addlinespace[2pt]
+Architectures \& Models & Parameter scaling, compute patterns (\fullmark~M03, M09--M13) & Parameters (\fullmark~M09, M14), receptive field (\fullmark~M09) & Layers, blocks, full models (\fullmark~M03, M09--M13) & Overfitting (\fullmark~Milestones 3--5) & Pruning, distillation (\fullmark~M16) \\
+\addlinespace[2pt]
+Pipelines \& Data & Batching, shuffling (\fullmark~M05) & Throughput (\fullmark~M05, M14) & Dataset, DataLoader (\fullmark~M05) & Data bottleneck, stalls (\fullmark~M05) & Parallel loading, prefetch (\fullmark~M05) \\
+\addlinespace[2pt]
+Efficiency \& Compression & Quantization, pruning trade-offs (\fullmark~M15, M16) & Compression ratio, output change (\fullmark~M15, M16), accuracy change (\fullmark~M19) & INT8, magnitude pruning (\fullmark~M15, M16) & Accuracy degradation (\fullmark~Milestone 6) & Calibration, sparsity (\fullmark~M15, M16) \\
+\addlinespace[2pt]
+Deployment \& Serving & Batch vs streaming, caching (\fullmark~M18) & Latency p50/p99 (\fullmark~M19), throughput (\fullmark~M18, M20) & KV cache, cached generation (\fullmark~M18) & Timeout, memory bloat (\fullmark~M18) & Dynamic batching (\fullmark~M20) \\
+\bottomrule
+\end{tabularx}
+\end{table*}
+
+The matrix is ordered in both directions. The rows run from tensors, which everything else uses, through training to deployment, which presupposes a working model. The columns run from knowing a concept to measuring its cost, implementing it, finding what is wrong with it, and improving it. An engineer who cannot measure an operation cannot tell whether a change improved it, so optimization stands last. The order of the rows guided the order of the modules, and the order of the columns guided the work within each one. \Cref{subsec:coverage} reports how much of the matrix the curriculum covers.
+
 \input{module_flow_horizontal.tex}
 
-\subsection{One Exercise from Start to Finish}
-\label{subsec:exercise}
-
-Matrix multiplication shows how the parts of the curriculum fit together. In Module 01, each arithmetic operation is a class whose \texttt{forward()} method computes the result, and \texttt{Tensor.matmul()} calls that class. The student opens a notebook that explains the operation and supplies most of the \texttt{Tensor} class, including the method that checks whether two shapes are compatible. The body of \texttt{MatMul.forward()} holds only a \texttt{raise} statement (\Cref{lst:nbgrader-example}), which the student replaces with code that loops over the rows of one matrix and the columns of the other and computes each entry with \texttt{np.dot}.
-
-\begin{lstlisting}[caption={\textbf{A Student Exercise.} The student replaces the \texttt{raise} statement in the first cell. The second cell is locked and carries the points. Docstring and tests are shortened.},label={lst:nbgrader-example},float=t]
-class MatMul(Function):
-  def forward(self, a, b):
-    """Multiply two matrices.
-    TODO: Use loops for 2D inputs and
-    np.matmul for every other case.
-    HINT: np.dot(a[i, :], b[:, j]) gives
-    one output element."""
-    # YOUR CODE HERE
-    raise NotImplementedError()
-
-# Locked test cell, 15 points
-def test_unit_matrix_multiplication():
-  a = Tensor([[1, 2], [3, 4]])
-  b = Tensor([[5, 6], [7, 8]])
-  expected = np.array([[19, 22], [43, 50]])
-  assert np.array_equal(a.matmul(b).data,
-                        expected)
-
-test_unit_matrix_multiplication()
-\end{lstlisting}
-
-A locked test cell checks the result and awards 15 points. The module closes with reflection questions, and one of them asks how memory and computation time change when the batch size doubles. The student then exports the module, and the operation becomes part of the \texttt{tinytorch} package. It returns throughout the course. In Module 03, the \texttt{Linear} layer calls it. In Module 06, the student writes the rule that carries gradients back through it. In Module 17, the student writes a tiled version that reuses blocks of the two matrices.
-
-The hardest choice in each module was what to leave for the student. A framework contains much repetition, and writing all of it would take time away from the ideas. Once a student has written elementwise addition, elementwise multiplication teaches little that is new, so we supply it. For each module we asked which code would give the student the central idea, and we left that code to be written. In Module 01 it includes matrix multiplication, on which the \texttt{Linear} layer of Module 03 depends. In Module 07 students write the update rules of SGD and Adam, and in Module 12 they write attention itself. We supply the rest, so students can run the whole module and read how its parts fit together.
-
-The source records these choices. It contains 239 solution regions, most of them the body of one function or method, and each is either core, which students write, or scaffold, which we supply. The default release clears the 54 core regions and keeps the 185 scaffold regions, which hold helpers, variations of the core code, and some complete components, such as evaluation and checkpoint saving in the \texttt{Trainer}. Students therefore write a little under a quarter of the regions, most of them between 5 and 25 lines long. \Cref{tab:objectives} summarizes what they write in each module.
-
-\subsection{Module Structure}
-\label{subsec:module-pedagogy}
-
-Every module follows the same cycle. Students build a component, use it with the modules they have already completed, and reflect on how it behaves. We call the parts \textbf{Build}, \textbf{Use}, and \textbf{Reflect}.
-
-Building happens in a Jupyter notebook. The notebook opens with a summary of the modules a student must have completed, what this one teaches, and what it will make possible. It then alternates explanation with exercises. To keep 20 modules consistent, a written specification (\texttt{MODULE\_ANATOMY.md}) fixes the order of sections, the form of each exercise, and the form of each test, and an automated check enforces it. Difficult operations are divided into smaller problems that a student can solve and test one at a time~\citep{sweller1988}. \Cref{subsec:intra-module} describes that division.
-
-Use begins with tests, and the tests are of two kinds. A unit test checks one component, such as the output of \texttt{Tensor.reshape()}. An integration test checks several together, such as a backward pass through two matrix multiplications and the addition between them. Both are needed, because a layer that passes its own tests in Module 03 can still fail when automatic differentiation arrives.
-
-Suppose that in \texttt{Linear.forward()} a student multiplies the underlying NumPy arrays, adds the bias, and wraps the result in a new \texttt{Tensor}. The output is correct, and a unit test that compares values will pass. When the network is trained, \texttt{loss.backward()} returns without an error and the weights receive no gradient, because the new tensor has lost its connection to them. A test that runs the layer and checks the gradients of its weights finds the fault at once. The student learns something that the unit test could not teach. A layer must compute the right numbers, and it must also preserve the information that later operations need. Engineers call such an obligation an interface contract, and failures of this kind are common wherever separately tested parts meet.
-
-Reflection asks students to reason about the code they have just run. Some questions require a calculation. Module 07 asks how much memory SGD and Adam need for a model with 10 billion parameters and what constraints might favor SGD. Module 12 asks how the memory of the attention matrix grows when the sequence length doubles and what the result implies for long contexts. Others are worked analyses that students read and compare with their own reasoning. The questions carry the exercises to larger models and different hardware, because a skill that is practiced only in its original setting often stays there~\citep{perkins1992transfer}.
-
-\subsection{Three Tiers and a Capstone}
+\subsection{The Three-Tier Learning Journey and Capstone}
 \label{subsec:tiers}
 
 TinyTorch arranges its 20 modules in three tiers and a capstone (\Cref{fig:module-flow}). The order follows the work of an engineer, who first makes a model train, then chooses an architecture suited to the data, and then makes the result small and fast enough to use. \Cref{tab:objectives} lists the content of every module. Each pairs a concept from machine learning with one from systems, so that students meet an algorithm and its cost together.
@@ -542,7 +534,7 @@ The second tier divides into two tracks because images and text make different d
 
 TinyTorch ships with small datasets for both. TinyDigits contains 1,200 grayscale handwritten digits, and TinyTalks contains pairs of questions and answers. A sample of Shakespeare supplies text for language models. Together they occupy less than 1 MB, and students can train every required model on a CPU without a network connection. Students whose institutions restrict network access or whose connections are slow can therefore complete the course. On an Apple M5 Max, Milestone 4 trained its convolutional network in under three minutes. The network is small, with one convolution of eight $3\times3$ filters on $8\times8$ images.
 
-In the vision track, students write convolution as explicit nested loops, whose cost \Cref{sec:systems} analyzes. Module 09 then compares a convolutional network with a dense one. The two layers of \Cref{sec:intro} show the difference. For a $32\times32$ color image, the dense layer needs about 110 times as many parameters as the convolution. Yet the convolution performs about 7.9 times as many multiply-accumulate operations, because it applies each filter at 900 positions. Fewer parameters do not mean less computation, and students who have written the loops can see where the work goes. They validate their code by training a convolutional network on TinyDigits, and they can extend it to CIFAR-10~\citep{krizhevsky2009cifar,lecun1998}.
+In the vision track, students write convolution as explicit nested loops, whose cost \Cref{sec:systems} analyzes. Module 09 then compares a convolutional network with a dense one. The two layers of \Cref{sec:intro} show the difference. For a $32\times32$ color image, the dense layer needs about 110 times as many parameters as the convolution. The saving comes from sharing the weights of each filter across the image. Yet the convolution performs about 7.9 times as many multiply-accumulate operations, because it applies each filter at 900 positions. Fewer parameters do not mean less computation, and students who have written the loops can see where the work goes. They validate their code by training a convolutional network on TinyDigits, and they can extend it to CIFAR-10~\citep{krizhevsky2009cifar,lecun1998}.
 
 The language track turns text into tokens, tokens into embeddings, and embeddings into the representations that attention computes~\citep{vaswani2017attention}. In a language model, the output of each step is the input to the next. Attention operates on vectors, an embedding table must be indexed by integers, and tokenization produces those integers from text. Tokenization also introduces a trade-off that reaches the whole system. A larger vocabulary needs a larger embedding table, and it can shorten the sequences that represent a text. Because the cost of attention grows with the square of sequence length, a designer may accept more memory in the table to save computation later. Students calculate that quadratic growth, time the operation, and then validate their transformers in Milestone 5.
 
@@ -560,10 +552,56 @@ Module 19 asks whether an improvement is real. Heat, other programs, and the sta
 
 In the capstone, students write a small baseline model and run it through supplied code that profiles, optimizes, and benchmarks it. The result is a submission file in a standard JSON format that records the system, the metrics, and the comparison with the baseline. The format is inspired by MLPerf~\citep{mattson2020mlperf}, whose shared rules let organizations compare their measurements. The shared format does the same for students, and an instructor can use it to run a class competition.
 
-\subsection{Milestones}
+\subsection{Module Structure}
+\label{subsec:module-pedagogy}
+
+Every module follows the same cycle of \textbf{Build}, \textbf{Use}, and \textbf{Reflect}. Students build a component, use it with the modules they have already completed, and reflect on how it behaves.
+
+Building happens in a Jupyter notebook. The notebook opens with a summary of the modules a student must have completed, what this one teaches, and what it will make possible. It then alternates explanation with exercises. To keep 20 modules consistent, a written specification (\texttt{MODULE\_ANATOMY.md}) fixes the order of sections, the form of each exercise, and the form of each test, and an automated check enforces it. Difficult operations are divided into smaller problems that a student can solve and test one at a time~\citep{sweller1988}. \Cref{subsec:intra-module} describes that division.
+
+Use begins with tests, and the tests are of two kinds. A unit test checks one component, such as the output of \texttt{Tensor.reshape()}. An integration test checks several together, such as a backward pass through two matrix multiplications and the addition between them. Both are needed, because a layer that passes its own tests in Module 03 can still fail when automatic differentiation arrives.
+
+Suppose that in \texttt{Linear.forward()} a student multiplies the underlying NumPy arrays, adds the bias, and wraps the result in a new \texttt{Tensor}. The output is correct, and a unit test that compares values will pass. When the network is trained, \texttt{loss.backward()} returns without an error and the weights receive no gradient, because the new tensor has lost its connection to them. A test that runs the layer and checks the gradients of its weights finds the fault at once. The student learns something that the unit test could not teach. A layer must compute the right numbers, and it must also preserve the information that later operations need. Engineers call such an obligation an interface contract, and failures of this kind are common wherever separately tested parts meet.
+
+Reflection asks students to reason about the code they have just run. Some questions require a calculation. Module 07 asks how much memory SGD and Adam need for a model with 10 billion parameters and what constraints might favor SGD. Module 12 asks how the memory of the attention matrix grows when the sequence length doubles and what the result implies for long contexts. Others are worked analyses that students read and compare with their own reasoning. The questions carry the exercises to larger models and different hardware, because a skill that is practiced only in its original setting often stays there~\citep{perkins1992transfer}.
+
+\subsection{One Exercise from Start to Finish}
+\label{subsec:exercise}
+
+Matrix multiplication shows how the cycle works in practice. In Module 01, each arithmetic operation is a class whose \texttt{forward()} method computes the result, and \texttt{Tensor.matmul()} calls that class. The student opens a notebook that explains the operation and supplies most of the \texttt{Tensor} class, including the method that checks whether two shapes are compatible. The body of \texttt{MatMul.forward()} holds only a \texttt{raise} statement (\Cref{lst:nbgrader-example}), which the student replaces with code that loops over the rows of one matrix and the columns of the other and computes each entry with \texttt{np.dot}.
+
+\begin{lstlisting}[caption={\textbf{A Student Exercise.} The student replaces the \texttt{raise} statement in the first cell. The second cell is locked and carries the points. Docstring and tests are shortened.},label={lst:nbgrader-example},float=t]
+class MatMul(Function):
+  def forward(self, a, b):
+    """Multiply two matrices.
+    TODO: Use loops for 2D inputs and
+    np.matmul for every other case.
+    HINT: np.dot(a[i, :], b[:, j]) gives
+    one output element."""
+    # YOUR CODE HERE
+    raise NotImplementedError()
+
+# Locked test cell, 15 points
+def test_unit_matrix_multiplication():
+  a = Tensor([[1, 2], [3, 4]])
+  b = Tensor([[5, 6], [7, 8]])
+  expected = np.array([[19, 22], [43, 50]])
+  assert np.array_equal(a.matmul(b).data,
+                        expected)
+
+test_unit_matrix_multiplication()
+\end{lstlisting}
+
+A locked test cell checks the result and awards 15 points. The module closes with reflection questions, and one of them asks how memory and computation time change when the batch size doubles. The student then exports the module, and the operation becomes part of the \texttt{tinytorch} package. It returns throughout the course. In Module 03, the \texttt{Linear} layer calls it. In Module 06, the student writes the rule that carries gradients back through it. In Module 17, the student writes a tiled version that reuses blocks of the two matrices.
+
+The hardest choice in each module was what to leave for the student. A framework contains much repetition, and writing all of it would take time away from the ideas. Once a student has written elementwise addition, elementwise multiplication teaches little that is new, so we supply it. For each module we asked which code would give the student the central idea, and we left that code to be written. In Module 01 it includes matrix multiplication, on which the \texttt{Linear} layer of Module 03 depends. In Module 07 students write the update rules of SGD and Adam, and in Module 12 they write attention itself. We supply the rest, so students can run the whole module and read how its parts fit together.
+
+The source records these choices. It contains 239 solution regions, most of them the body of one function or method, and each is either core, which students write, or scaffold, which we supply. The default release clears the 54 core regions and keeps the 185 scaffold regions, which hold helpers, variations of the core code, and some complete components, such as evaluation and checkpoint saving in the \texttt{Trainer}. Students therefore write a little under a quarter of the regions, most of them between 5 and 25 lines long. \Cref{tab:objectives} summarizes what they write in each module.
+
+\subsection{Milestone Arcs}
 \label{subsec:milestones}
 
-A milestone is a complete program that runs on the student's framework. Each is modeled on a development in the history of machine learning, and together they span the years from 1958 to the present. The models and their training use only TinyTorch components. The milestone scripts supply the data and the checks. Milestone 3 also supplies its own training loop, so students can train a network before they write the reusable \texttt{Trainer} in Module 08. \Cref{tab:milestones} lists the seven milestones with their tasks and main checks.
+At each milestone, students recreate a breakthrough from the history of machine learning on their own framework. A milestone is a complete program with a real task, and together the seven span the years from 1958 to the present. The models and their training use only TinyTorch components. The milestone scripts supply the data and the checks. Milestone 3 also supplies its own training loop, so students can train a network before they write the reusable \texttt{Trainer} in Module 08. \Cref{tab:milestones} lists the seven milestones with their tasks and main checks.
 
 \begin{table*}[t]
 \centering
@@ -604,7 +642,7 @@ The last two reflect recent engineering practice. Milestone 6 is named for the M
 \subsection{What a Milestone Can Prove}
 \label{subsec:faults}
 
-A program that uses many components at once can reveal errors that tests of single components miss. A student may pass every unit test in Modules 01--08 and still fail Milestone 3, because the components do not work together. The opposite failure concerned us more. A milestone can succeed although one of its components is broken.
+A program that uses many components at once can reveal errors that tests of single components miss. A student may pass every unit test in Modules 01--08 and still fail Milestone 3, because the components do not work together. We call this the \emph{implementation-example gap}. The opposite failure concerned us more. A milestone can succeed although one of its components is broken.
 
 We found such a case in Milestone 4. We multiplied the gradients of the convolution filters by a factor, so that the filters learned slowly or not at all, and trained the network as usual (\Cref{tab:faults}). Such a fault arises when the gradient rule of the convolution is wrong. The default release supplies that rule, but a student who writes the whole module could make the mistake. Every faulty version reached at least 80 percent on the 200 test images of TinyDigits, because the final linear layer can classify the digits from filters that are close to random. The milestone requires 75 percent, so all of them would have passed on accuracy alone. The least accurate correct run classified only seven more images correctly than the most accurate faulty one, a margin too small for a dependable threshold. We therefore added a second check, which requires the filters to receive gradients and to change by at least 25 percent.
 
@@ -632,7 +670,9 @@ We chose the threshold of 25 percent after an earlier set of runs with the same 
 \section{Progressive Disclosure}
 \label{sec:progressive}
 
-Automatic differentiation is difficult to teach early, because it asks students to think about gradients before they have anything to differentiate. We wanted students to build tensors, layers, and losses first, and we did not want them to rewrite that code when gradients arrived. The solution comes from the operations themselves. A differentiable operation has two halves, a forward computation and a gradient rule, and the halves can be introduced at different times. In Modules 01--04, students work only with the forward halves. In Module 06, once a network and its loss exist, the same operations receive their gradient rules. Operations that appear after Module 06, such as convolution and embedding, define both halves in one place.
+Automatic differentiation is difficult to teach early, because it asks students to think about gradients before they have anything to differentiate. We wanted students to build tensors, layers, and losses first, and we did not want them to rewrite that code when gradients arrived. The solution comes from the operations themselves. A differentiable operation has two halves, a forward computation and a gradient rule, and the halves can be introduced at different times. Students therefore work with a single \texttt{Tensor} class throughout, and its abilities grow as the modules progress. In Modules 01--04, students work only with the forward halves. In Module 06, once a network and its loss exist, the same operations receive their gradient rules. Operations that appear after Module 06, such as convolution and embedding, define both halves in one place.
+
+Progressive disclosure works at two scales. Across modules, it separates the forward computation from the gradient. Within a module, it divides a difficult operation into steps. We explain how each works, why we chose this design over the alternatives, and how closely it follows PyTorch.
 
 \subsection{Pattern Implementation}
 
@@ -701,32 +741,44 @@ The operations inside the layers and losses of Modules 03 and 04 already pass th
 \begin{figure}[t]
 \centering
 \begin{tikzpicture}[
-    every node/.style={font=\footnotesize\sffamily},
-    name/.style={anchor=west, inner sep=0pt},
-    cell/.style={anchor=west, minimum width=2.65cm, minimum height=0.5cm, inner sep=1pt, rounded corners=2pt},
-    before/.style={cell, draw=blue!60!black, fill=blue!10, text=blue!40!black},
-    after/.style={cell, draw=orange!60!black, fill=orange!20, text=orange!40!black, font=\footnotesize\bfseries\sffamily},
-    head/.style={font=\footnotesize\bfseries\sffamily}
+    every node/.style={font=\footnotesize\sffamily, text=ttink},
+    ttl/.style={anchor=west, inner sep=0pt, font=\footnotesize\bfseries\sffamily},
+    lbl/.style={text=ttgray, inner sep=0pt, anchor=base},
+    half/.style={anchor=west, minimum width=2.1cm, minimum height=0.6cm, inner sep=1pt, line width=0.6pt},
+    data/.style={half, draw=ttink, fill=white},
+    off/.style={half, draw=ttgray, densely dashed, text=ttgray},
+    on/.style={half, draw=ttrust, fill=ttwarm, text=ttrust, line width=0.9pt},
+    fw/.style={->, >=stealth, line width=0.7pt, ttink},
+    bk/.style={->, >=stealth, line width=0.9pt, ttrust}
 ]
-\node[head] at (4.305,0.6) {Modules 01--05};
-\node[head] at (7.075,0.6) {Modules 06--20};
-\node[name] at (0,-0.00) {\texttt{forward()}};
-\node[before] at (2.98,-0.00) {computes the result};
-\node[before] at (5.75,-0.00) {computes the result};
-\node[name] at (0,-0.62) {\texttt{backward()}};
-\node[before] at (2.98,-0.62) {raises an error};
-\node[after] at (5.75,-0.62) {returns gradients};
-\node[name] at (0,-1.24) {\texttt{Function.apply()}};
-\node[before] at (2.98,-1.24) {runs \texttt{forward()}};
-\node[after] at (5.75,-1.24) {runs and records};
-\node[name] at (0,-1.86) {\texttt{Tensor.backward()}};
-\node[before] at (2.98,-1.86) {raises an error};
-\node[after] at (5.75,-1.86) {traverses the graph};
-\node[name] at (0,-2.48) {\texttt{Tensor.grad}};
-\node[before] at (2.98,-2.48) {\texttt{None}};
-\node[after] at (5.75,-2.48) {holds the gradient};
+\node[ttl] at (0,1.62) {Modules 01--05};
+\node[lbl] at (1.05,1.13) {Inputs \texttt{a}, \texttt{b}};
+\node[data] at (0,0.55) {\texttt{.data}};
+\node[off,sharp corners] at (0,-0.15) {\texttt{.grad}: \texttt{None}};
+\node[lbl] at (7.1,1.13) {Output \texttt{out}};
+\node[data] at (6.05,0.55) {\texttt{.data}};
+\node[off,sharp corners] at (6.05,-0.15) {\texttt{.grad}: \texttt{None}};
+\node[lbl] at (4.075,1.13) {\texttt{Mul}};
+\node[data,minimum width=2.35cm] at (2.9,0.55) {\texttt{forward()}};
+\node[off,minimum width=2.35cm] at (2.9,-0.15) {raises an error};
+\draw[fw] (2.1,0.55) -- (2.9,0.55);
+\draw[fw] (5.25,0.55) -- (6.05,0.55);
+\node[ttl] at (0,-1.13) {Module 06 onward};
+\node[lbl] at (1.05,-1.62) {Inputs \texttt{a}, \texttt{b}};
+\node[data] at (0,-2.2) {\texttt{.data}};
+\node[on,sharp corners] at (0,-2.9) {\texttt{.grad}};
+\node[lbl] at (7.1,-1.62) {Output \texttt{out}};
+\node[data] at (6.05,-2.2) {\texttt{.data}};
+\node[on,sharp corners] at (6.05,-2.9) {\texttt{.grad}};
+\node[lbl] at (4.075,-1.62) {\texttt{Mul}};
+\node[data,minimum width=2.35cm] at (2.9,-2.2) {\texttt{forward()}};
+\node[on,minimum width=2.35cm] at (2.9,-2.9) {\texttt{backward()}};
+\draw[fw] (2.1,-2.2) -- (2.9,-2.2);
+\draw[fw] (5.25,-2.2) -- (6.05,-2.2);
+\draw[bk] (6.05,-2.9) -- (5.25,-2.9);
+\draw[bk] (2.9,-2.9) -- (2.1,-2.9);
 \end{tikzpicture}
-\caption{\textbf{Progressive Disclosure of Autograd.} Each row shows one part of the framework before and after Module 06. Orange cells mark the behavior that Module 06 adds. The forward computation remains the same, so the layers and losses of Modules 03 and 04 become differentiable without modification.}
+\caption{\textbf{Progressive Disclosure of Autograd.} The multiplication \texttt{out~=~a~*~b} before and after Module 06. An operation has a forward half and a backward half. Until Module 06 only the forward half works. Module 06 supplies the backward half (orange), and \texttt{apply()} begins to record each operation, so \texttt{out.backward()} can carry gradients back to the inputs. The forward half remains the same, so the layers and losses of Modules 03 and 04 become differentiable without modification.}
 \label{fig:progressive-timeline}
 \end{figure}
 
@@ -767,7 +819,7 @@ def scaled_dot_product_attention(Q, K, V, mask=None):
 
 Other modules follow the same pattern. Module 09 separates the output shape, the padding, and the sliding window of convolution. Module 08 divides the \texttt{Trainer} class into short methods, of which students write the training epoch and read the rest. Module 07 separates the extraction of gradients from the updates of the moments.
 
-\subsection{Rationale and Alternatives}
+\subsection{Pedagogical Justification}
 
 Learners can attend to only a few new elements at a time, a limit that cognitive load theory describes~\citep{sweller1988}. Progressive disclosure is our response to it, both across modules and within them. The placement of automatic differentiation follows from its nature as a threshold concept~\citep{meyer2003threshold}. A student who has built a forward pass and a loss knows what a gradient is for, and the idea can then change how that student sees everything built before it.
 
@@ -782,9 +834,9 @@ The single \texttt{Tensor} class reflects PyTorch's history. Before version 0.4,
 \section{Systems-First Integration}
 \label{sec:systems}
 
-Many courses introduce performance after students have learned the algorithms. We introduce it in the first module, because the size of a tensor is as basic a property as its shape. The curriculum then proceeds in three phases. Students first account for memory, then count operations, and finally use both accounts to decide what to optimize. The order follows good practice in performance engineering, where measurement comes before optimization. Lave and Wenger argue that a skill is best learned within the practice that uses it~\citep{lave1991}.
+Many courses introduce performance after students have learned the algorithms. We introduce it in the first module, because the size of a tensor is as basic a property as its shape. The curriculum then proceeds in three phases. Students first account for memory, then analyze complexity by counting operations, and finally use both to decide what to optimize. The order follows good practice in performance engineering, where measurement comes before optimization. Lave and Wenger argue that a skill is best learned within the practice that uses it~\citep{lave1991}.
 
-\subsection{Phase 1: Accounting for Memory}
+\subsection{Phase 1: Understanding and Characterizing Memory Usage}
 
 Production frameworks handle memory on the user's behalf, whereas TinyTorch makes the calculation explicit (\Cref{lst:tensor-memory}). Students find the size of a tensor from its shape and data type. The calculation is short, and its results are often surprising. A batch of 32 ImageNet images, stored as $224 \times 224$ RGB arrays in 32-bit floating point (FP32), requires 19 MB. The full ILSVRC 2012 training set in the same form requires about 770 GB, which is why a program loads images in batches as it needs them. The modules then ask questions that extend the calculation.
 \begin{itemize}
@@ -795,7 +847,7 @@ Production frameworks handle memory on the user's behalf, whereas TinyTorch make
 
 Students learn to keep separate accounts for parameters, gradients, optimizer state, and activations. Plain SGD stores the parameters and their gradients. Adam also stores its two moment buffers, so the four parts together occupy twice the memory that SGD needs. For a model with 175 billion parameters, they occupy about 2.8 TB in FP32. Activation memory comes on top of this and grows with the batch size. An engineer who keeps these accounts can estimate whether a training run will fit on a machine before starting it.
 
-\subsection{Phase 2: Counting Operations}
+\subsection{Phase 2: Analyzing Complexity Through Transparent Implementations}
 
 Module 09 introduces convolution as seven explicit nested loops (\Cref{lst:conv-explicit}). The cost, $O(B \times C_{\text{out}} \times H_{\text{out}} \times W_{\text{out}} \times C_{\text{in}} \times K_h \times K_w)$, can be read from the code, because each loop contributes one factor.
 
@@ -831,35 +883,37 @@ Loops in Python make even one image slow to process. On an Apple M5 Max, the Mod
 
 We kept the slow version so that students meet the cost before its remedy. Kapur found that students who had struggled with an ill-structured problem later did better on new problems than students who had worked on a well-structured one, and he called the effect productive failure~\citep{kapur2008}. In TinyTorch the problem arrives in Module 09 and the solution in Module 17.
 
-\subsection{Phase 3: Optimizing from Measurements}
+\subsection{Phase 3: Optimizing Systems Through Measurement-Driven Iteration}
 
 In Modules 14--19, students use these measurements to decide what to improve. The tier teaches three habits.
 
-The first is to measure before changing anything. Profiling comes first in the tier so that students know where time and memory go. If convolution accounts for 80 percent of training time, for example, Amdahl's Law limits the overall speedup to a factor of five, however fast the convolution becomes. A student who begins elsewhere can gain even less.
+The first is to measure first and optimize second. Profiling comes first in the tier so that students know where time and memory go. If convolution accounts for 80 percent of training time, for example, Amdahl's Law limits the overall speedup to a factor of five, however fast the convolution becomes. A student who begins elsewhere can gain even less.
 
 The second is to look at both sides of a trade. Most optimizations give up one thing to gain another, and students measure both on their own models. In Milestone 6, for a network of 2,410 parameters on the 200 test images of TinyDigits, packing the INT8 weights would reduce their storage by a factor of 3.95, and the model restored from those weights kept its test accuracy of 86.5 percent. After half of the weights were pruned, the number of correct answers differed by one.
 
 The caching of attention keys and values (KV caching) shows why both sides must be measured. It gave a median speedup of 1.4 in 29 comparisons on small models with at most 100 tokens. Module 18 timed generation, and Milestone 6 timed the replay of a fixed sequence. The timings are short and vary from run to run. Single comparisons ranged from 0.6, where caching was slower, to 3.9, and caching always used additional memory. The median gain is far smaller than the reduction in key and value computations would suggest. Every step still reads the weights of the dense layers and pays the overhead of Python, and the cache adds copies. A student who expected a tenfold improvement learns to ask what the remaining time is spent on.
 
-The third is to respect implementation. The same algorithm can differ widely in speed depending on how it is written. Students see this when they write a second convolution with NumPy matrix operations and compare it with the seven loops of Module 09. In seven runs of Milestone 6, some on a busy machine, the \texttt{im2col} version of a small convolution was between 32 and 123 times as fast as the loops, with a median of 60. Both versions compute the same convolution. The faster one builds a matrix of patches and hands it to a compiled matrix multiplication routine, and the slower one works through Python loops.
+The third is to remember that implementation matters. The same algorithm can differ widely in speed depending on how it is written. Students see this when they write a second convolution with NumPy matrix operations and compare it with the seven loops of Module 09. In seven runs of Milestone 6, some on a busy machine, the \texttt{im2col} version of a small convolution was between 32 and 123 times as fast as the loops, with a median of 60. Both versions compute the same convolution. The faster one builds a matrix of patches and hands it to a compiled matrix multiplication routine, and the slower one works through Python loops.
 
 Students thus calculate memory in Module 01, count operations in Module 09, and use these estimates to guide optimization in Modules 14--19. We want three questions to become habitual when they encounter a new technique. How much memory does it require? How does its computational cost scale? What does it give up in return? Only a study with students can show whether the curriculum achieves this.
 
-\section{Teaching with TinyTorch}
+\section{Course Deployment}
 \label{sec:deployment}
 
-\subsection{Three Settings}
+TinyTorch can serve a person studying alone, a university course, or a team of engineers, and an instructor can assign all 20 modules or a single tier. That choice comes first, along with the competencies that the modules cover. The practical questions follow. They concern how work is graded, what computers students need, how the package is organized, how to support students and teaching assistants, and how the materials may be used and changed.
+
+\subsection{Integration Models}
 \label{subsec:integration}
 
-TinyTorch was designed for three kinds of learners. The first work alone. They move through the modules at their own pace and use local tests and milestones as feedback. Someone who wants to understand \texttt{loss.backward()} can stop after Module 08, and someone curious about attention can study Module 12 with the earlier modules supplied. Independent learners need Python, Git, and a terminal, and the installer sets up the rest.
+TinyTorch supports three models of deployment. The first is self-paced learning. Learners who work alone move through the modules at their own pace and use local tests and milestones as feedback. Someone who wants to understand \texttt{loss.backward()} can stop after Module 08, and someone curious about attention can study Module 12 with the earlier modules supplied. Independent learners need Python, Git, and a terminal, and the installer sets up the rest.
 
-The second are students at a university. An instructor can offer the 20 modules as a course, assign the foundation tier as half of one, or use a few modules to open up a framework that students otherwise use from the outside. A course taught in PyTorch might assign Module 06 before students first rely on automatic differentiation, or Module 09 when they reach convolution.
+The second is institutional integration. An instructor at a university can offer the 20 modules as a course, assign the foundation tier as half of one, or use a few modules to open up a framework that students otherwise use from the outside. A course taught in PyTorch might assign Module 06 before students first rely on automatic differentiation, or Module 09 when they reach convolution.
 
-The third are engineers on a team that depends on a framework. A new member who has built a small one has a place to begin when the production system misbehaves. The license of the curriculum materials excludes commercial use, so a company would need permission to use them for training.
+The third is team onboarding. An engineer who joins a team and has built a small framework has a place to begin when the production one misbehaves. The license of the curriculum materials excludes commercial use, so a company would need permission to use them for training.
 
 TinyTorch also accompanies the textbook \emph{Introduction to Machine Learning Systems}~\citep{reddi2027intromlsys}. The textbook explains how production systems work across the whole lifecycle, from data engineering to deployment, and TinyTorch lets students build one part of that picture themselves. The chapters of the textbook on training and model compression provide the background for the corresponding modules. Two companion books follow the modules directly, the textbook \emph{TinyTorch: From Tensors to Transformers} and the \emph{TinyTorch Lab Guide}. The notebooks explain the work themselves, so none of these books is required. Slide decks are available for all 20 modules.
 
-\subsection{Course Configurations}
+\subsection{Tier-Based Curriculum Configurations}
 \label{subsec:tier-configs}
 
 The tiers support three configurations.
@@ -872,51 +926,17 @@ In the \textbf{optimization} configuration (Modules 14--19), the instructor supp
 
 The sample 16-week schedule in \texttt{INSTRUCTOR.md} assigns one week to each of Modules 01--13, one to a midterm project, one to Modules 14--19 together, and one to the capstone. We estimate between 3 and 10 hours for each module, depending on its content. Added together, the estimates come to 33 to 49 hours for Modules 01--08, 59 to 85 for Modules 01--13, and 90 to 130 for the full course, without the milestones. We have not yet measured these times in a class. One week allows only a survey of the optimization tier. Instructors who want students to complete it should divide the 20 modules over two courses or omit part of the architecture tier.
 
-\subsection{Competency Coverage}
+\subsection{ML Systems Competency Coverage}
 \label{subsec:coverage}
 \label{subsec:competency-matrix}
 
-What must an engineer be able to do to work on machine learning systems? \Cref{tab:competency-matrix} gives our answer for a single machine. It crosses eight areas of knowledge with five kinds of capability, which makes forty competencies, and it marks the modules that address each one.
-
-\begin{table*}[t]
-\centering
-\caption{\textbf{Competencies for Single-Node ML Systems.} Each cell names a competency and the modules that address it. \fullmark~= an exercise, a measurement, or a worked analysis. \halfmark~= explanation only. The marks are our own assessment.}
-\label{tab:competency-matrix}
-\small
-\renewcommand{\arraystretch}{1.05}
-\setlength{\tabcolsep}{6pt}
-\begin{tabularx}{0.98\textwidth}{@{}>{\raggedright\arraybackslash}p{2.4cm}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X@{}}
-\toprule
-\textbf{Knowledge Area} & \textbf{Knows} & \textbf{Measures} & \textbf{Implements} & \textbf{Debugs} & \textbf{Optimizes} \\
-\midrule
-Tensors \& Memory & Layouts, strides, dtypes (\fullmark~M01) & Bytes, peak allocation (\fullmark~M01, M14) & Tensor class, broadcasting (\fullmark~M01) & Running out of memory (\halfmark~M08) & Avoiding temporary arrays (\halfmark~M17) \\
-\addlinespace[2pt]
-Operations \& Compute & Broadcast rules, semantics (\fullmark~M01, M02) & FLOPs, arithmetic intensity (\fullmark~M14) & MatMul, Conv2d, activations (\fullmark~M01, M02, M09, M12) & Shape mismatch, instability (\fullmark~M02, M09) & Vectorization, fusion (\fullmark~M17) \\
-\addlinespace[2pt]
-Graphs \& Differentiation & Computation graphs, memory lifecycle (\fullmark~M06) & Graph size (\fullmark~M06), gradient memory (\fullmark~M14) & Gradient rules (\fullmark~M06) & Vanishing and exploding gradients (\fullmark~M06, M08) & Checkpointing (\halfmark~M17) \\
-\addlinespace[2pt]
-Optimization \& Training & Optimizer state, update costs (\fullmark~M07, M08) & State size (\fullmark~M07, M14), convergence rate (\fullmark~M07) & Optimizers, training loop (\fullmark~M07, M08) & Divergence (\halfmark~M08) & LR scheduling, clipping (\fullmark~M08) \\
-\addlinespace[2pt]
-Architectures \& Models & Parameter scaling, compute patterns (\fullmark~M03, M09--M13) & Parameters (\fullmark~M09, M14), receptive field (\fullmark~M09) & Layers, blocks, full models (\fullmark~M03, M09--M13) & Overfitting (\fullmark~Milestones 3--5) & Pruning, distillation (\fullmark~M16) \\
-\addlinespace[2pt]
-Pipelines \& Data & Batching, shuffling (\fullmark~M05) & Throughput (\fullmark~M05, M14) & Dataset, DataLoader (\fullmark~M05) & Data bottleneck, stalls (\fullmark~M05) & Parallel loading, prefetch (\fullmark~M05) \\
-\addlinespace[2pt]
-Efficiency \& Compression & Quantization, pruning trade-offs (\fullmark~M15, M16) & Compression ratio, output change (\fullmark~M15, M16), accuracy change (\fullmark~M19) & INT8, magnitude pruning (\fullmark~M15, M16) & Accuracy degradation (\fullmark~Milestone 6) & Calibration, sparsity (\fullmark~M15, M16) \\
-\addlinespace[2pt]
-Deployment \& Serving & Batch vs streaming, caching (\fullmark~M18) & Latency p50/p99 (\fullmark~M19), throughput (\fullmark~M18, M20) & KV cache, cached generation (\fullmark~M18) & Timeout, memory bloat (\fullmark~M18) & Dynamic batching (\fullmark~M20) \\
-\bottomrule
-\end{tabularx}
-\end{table*}
-
-The table is ordered in both directions. The rows run from tensors, which everything else uses, through training to deployment, which presupposes a working model. The columns run from knowing a concept to measuring its cost, implementing it, finding what is wrong with it, and improving it. An engineer who cannot measure an operation cannot tell whether a change improved it, so optimization stands last.
-
-The curriculum treats thirty-six of the forty competencies through an exercise, a measurement, or a worked analysis. Some of the worked analyses are read and not performed, so the count describes what the curriculum treats in detail rather than what students practice. The marks are our own assessment and do not measure what students attain.
+The competency matrix (\Cref{tab:competency-matrix}) guided the design, and it also shows what the finished curriculum covers. The modules and milestones treat thirty-six of the forty competencies through an exercise, a measurement, or a worked analysis. Some of the worked analyses are read and not performed, so the count describes what the curriculum treats in detail rather than what students practice. The marks are our own assessment and do not measure what students attain.
 
 Several competencies are treated only through worked analyses. Module 05 works out how much time prefetching could save, but students do not implement parallel loading, because we did not want to teach concurrency alongside the rest. Module 18 follows a server whose requests time out without a cache and whose memory runs out with one. Module 20 works out how long the first request waits for a batch to fill.
 
 The other four competencies are only explained, and an instructor may want to add exercises for them. Module 08 explains how small batches avoid running out of memory and why training diverges, but students do not debug such failures. Module 17 explains how to avoid temporary arrays and when to recompute activations instead of storing them.
 
-\subsection{Assessment}
+\subsection{Automated Assessment Infrastructure}
 \label{subsec:assessment}
 
 Students edit designated solution cells, and locked test cells carry the points (\Cref{lst:nbgrader-example}). They run the test cells in the notebook before submitting it, and students who work in the \texttt{modules/} directory can also run \texttt{tito module test 01}. The program \texttt{tito} is TinyTorch's command-line tool for testing and exporting modules and running milestones. Instructors collect the notebooks and run \texttt{tito nbgrader autograde 01\_tensor}, which uses NBGrader~\citep{jupyter2019}, the autograding system for Jupyter notebooks, to execute the tests and record scores. Points reflect the emphasis of each module. The automated tests of Module 01 carry 90 points, for example, and those of Module 07 carry 105.
@@ -950,13 +970,13 @@ from tinytorch import (
 
 Each module is maintained as one Python source file that contains both code and explanation. The notebooks and the package are generated from it. A plain Python file can be compared, merged, and reviewed like any other program, which is difficult with notebooks, and students still receive the notebook format that suits them. Educators who build similar curricula can adopt the same arrangement.
 
-\subsection{Supporting Students}
+\subsection{Teaching Assistant and Student Support}
 \label{subsec:ta-support}
 \label{subsec:student-support}
 
 We expect Modules 06 (Autograd), 09 (Convolutions), and 13 (Transformers) to require the most support. Instructors should plan more office hours for those weeks. Teaching assistants should complete these modules before the course and introduce bugs on purpose, because the quickest way to recognize an error is to have caused it. The module notebooks describe typical errors, such as mismatched gradient shapes, and how to diagnose them.
 
-Some struggle is useful. A student who tries different approaches, passes more tests than an hour ago, and reads error messages with growing understanding is learning and should be left to continue. A student who repeats the same error, or changes code at random in the hope that something will work, needs help. A teaching assistant can then suggest a smaller step, such as checking one gradient numerically or working a scalar example by hand. A good question from the assistant usually serves better than the answer.
+TinyTorch accepts that some struggle is productive. A student who tries different approaches, passes more tests than an hour ago, and reads error messages with growing understanding is learning and should be left to continue. A student who repeats the same error, or changes code at random in the hope that something will work, needs help. A teaching assistant can then suggest a smaller step, such as checking one gradient numerically or working a scalar example by hand. A good question from the assistant usually serves better than the answer.
 
 Students also differ in the time they have. Many balance their studies with work or with the care of others. The modules carry no deadlines of their own, and an independent learner can spend a week or a month on any one of them.
 
@@ -970,10 +990,12 @@ Instructors can adapt the curriculum. They can replace the datasets with images 
 \section{Discussion and Limitations}
 \label{sec:discussion}
 
-\subsection{Scope as a Design Decision}
+TinyTorch leaves out some subjects in order to teach others well. It omits GPU programming and distributed training from the required modules so that students can study the framework itself on an ordinary computer. We chose that limit and explain why. Other limits are not choices, and the most important is that we have not yet measured what students learn.
+
+\subsection{Pedagogical Scope as a Design Decision}
 \label{subsec:scope}
 
-TinyTorch teaches the internals of a framework on one CPU. We chose that scope for two reasons.
+TinyTorch teaches the internals of a framework on one CPU. This scope is a choice, and we made it for two reasons.
 
 The first is access. Python and NumPy run on any ordinary computer, and GPUs are unevenly distributed. Well-funded institutions can buy cloud credits, and some students can buy their own hardware, but a curriculum that depends on either will leave others out. The price is speed. The explicit convolution of Module 09 ran thousands of times slower than PyTorch's (\Cref{sec:systems}). That is acceptable because the goal is to understand a framework, not to train production models with it.
 
@@ -994,6 +1016,8 @@ Keeping the modules in order requires constant care. An advanced idea can slip i
 \section{Future Directions}
 \label{sec:future-work}
 
+Three kinds of work lie ahead. The first is to find out in classrooms whether the design teaches what we intend. The second is to extend the curriculum to subjects such as performance modeling and energy without asking students to buy more hardware. The third is to help instructors share what they learn from using it.
+
 \subsection{Empirical Validation}
 \label{subsec:validation}
 
@@ -1011,20 +1035,24 @@ Energy profiling~\citep{strubell2019,patterson2021carbon} would add a third meas
 
 New architectures will tempt us as well. Our test for including one is whether it teaches something about systems that the existing modules do not. Graph neural networks might teach sparse operations, and diffusion models might teach the cost of repeated refinement. TinyTorch will remain incomplete as a framework. Complete frameworks already exist, and their size is the reason that a small one is needed.
 
+\subsection{Community and Sustainability}
+
+TinyTorch belongs to a family of open teaching materials gathered at \texttt{mlsysbook.ai}, and it will improve fastest if instructors share what they learn from using it. The submission format of Module 20 gives them one way to begin. Classes that record their results in the same format can compare accuracy, speed, and compression with one another, as organizations do with MLPerf~\citep{mattson2020mlperf}. The purpose of such a comparison is to understand why an optimization works, and the competition gives students a reason to care.
+
 \section{Conclusion}
 \label{sec:conclusion}
 
-Machine learning courses often teach students to use frameworks without teaching what happens inside \texttt{loss.backward()}. TinyTorch teaches what happens there by having students build a small framework on an ordinary computer. Students write the central parts of each module, read the rest, and train models on the result.
+Machine learning education faces a choice. It can teach students to \emph{use} frameworks, or it can teach them to \emph{understand} what happens inside \texttt{loss.backward()}. TinyTorch takes the second path and asks for no more than an ordinary computer. Students write the central parts of a small framework, read the rest, and train models on the result. We believe that such understanding lasts. A student who has implemented automatic differentiation has seen the graph behind every later call to \texttt{backward()}, and a student who has accounted for memory knows that every tensor has a cost.
 
-Three ideas shape the curriculum. Progressive disclosure introduces the forward computation of the basic operations first and their gradient rules later, so students work with a single \texttt{Tensor} class throughout and keep the forward code they have written. Systems-first integration has students account for memory and computation from the first module. Milestones drawn from nearly seventy years of machine learning test whether the components work together, and our experiment with faulty gradients shows that a good score alone does not prove that every component is learning.
+Three contributions make this possible. Progressive disclosure introduces the forward computation of the basic operations first and their gradient rules later, so students work with a single \texttt{Tensor} class throughout and keep the forward code they have written. Systems-first integration has students account for memory and computation from the first module. Milestones drawn from nearly seventy years of machine learning test whether the components work together, and our experiment with faulty gradients shows that a good score alone does not prove that every component is learning.
 
-Practitioners may find that the work changes how they read a failure. An out-of-memory error means more to someone who has kept separate accounts for parameters, gradients, optimizer state, and activations. A missing gradient means more to someone who has watched a graph being recorded.
+For practitioners, the work may change how they read a failure. An out-of-memory error means more to someone who has kept separate accounts for parameters, gradients, optimizer state, and activations. A missing gradient means more to someone who has watched a graph being recorded.
 
-Educators can take as much of TinyTorch as they need, from a single module that opens up automatic differentiation to a full course. None of it requires a GPU or a cloud account.
+For educators, the curriculum is modular. They can take as much of TinyTorch as they need, from a single module that opens up automatic differentiation to a full course. None of it requires a GPU or a cloud account.
 
-Researchers in computing education will find questions here that we cannot yet answer. Does progressive disclosure reduce cognitive load compared with teaching automatic differentiation as a separate framework? Do historical milestones hold students' interest? Does experience with a small framework transfer to debugging a production one? The code and the curriculum are freely available, and we invite others to help find out.
+For researchers in computing education, TinyTorch raises questions that we cannot yet answer. Does progressive disclosure reduce cognitive load compared with teaching automatic differentiation as a separate framework? Do historical milestones hold students' interest? Does experience with a small framework transfer to debugging a production one? The code and the curriculum are freely available, and we invite others to help find out.
 
-Sutton's lesson is that general methods prevail when they can use more computation. That computation does not arrange itself. Someone has to build the systems that make it usable, and TinyTorch is meant for the students who will.
+Sutton's lesson is that general methods prevail when they can use more computation. That computation does not arrange itself. Someone has to build the systems that let it scale, and TinyTorch is meant for the students who will.
 
 \section*{Acknowledgments}
 
@@ -1034,7 +1062,7 @@ TinyTorch emerged from CS249r, where teaching machine learning on constrained de
 
 The core intellectual contributions of this work (curriculum structure, pedagogical framework, and systems-first methodology) reflect human design decisions informed by teaching experience. They come from the author's view of what the field needs to teach, how students come to understand a system, and the order in which ideas should reach them. Generative AI was useful in translating that thinking into code, exercises, and text, and it made the work faster. It did not replace the pedagogical reasoning behind the curriculum.
 
-Following ACM policy, we disclose that generative AI tools helped to write, review, debug, test, and document the TinyTorch framework, and to draft, reorganize, and edit this paper. This help made a curriculum of 20 modules practical for a single author. The author takes full responsibility for all content.
+We disclose that generative AI tools helped to write, review, debug, test, and document the TinyTorch framework, and to draft, reorganize, and edit this paper. This help made a curriculum of 20 modules practical for a single author. The author takes full responsibility for all content.
 
 % Bibliography
 % paper.bst is plainnat without the note field, which holds working notes in the
