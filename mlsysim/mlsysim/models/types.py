@@ -1719,9 +1719,20 @@ class EmbodiedWorkload(Workload):
     action_chunk_horizon: Optional[int] = None
     action_dim: Optional[int] = None
     observation_horizon: Optional[int] = 1
+    # Rate at which the policy outputs motor actions, as its developers report it.
+    # This is not the rate of model evaluations: one evaluation can emit a chunk.
+    action_rate: Optional[Quantity] = None
     inference_flops: Optional[Quantity] = None
     layers: Optional[int] = None
     hidden_dim: Optional[int] = None
+
+    @field_validator("action_rate", mode="after")
+    @classmethod
+    def _validate_action_rate(cls, v):
+        if v is None:
+            return v
+        validate_positive(v, "action_rate")
+        return require_dimensionality(v, ureg.hertz, "action_rate")
 
     def lower(self, precision: Quantity | str = BYTES_FP16) -> ComputationGraph:
         """Lower one declared embodied-policy evaluation.

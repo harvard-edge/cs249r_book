@@ -91,6 +91,15 @@ each change that can alter a number.
   the 338.7 GMAC U-Net count in arXiv:2305.15798.
 - Diffusion Policy (Push-T) has 278M parameters (was 16M).
 - Added ResNet-50 ImageNet top-1 accuracy (torchvision V1 weights).
+- Added language models: OPT-175B, BLOOM-176B, Megatron-Turing NLG 530B, GPT-J 6B,
+  T5-11B, DistilBERT, Mistral 7B, Mistral-7B-Instruct-v0.2, and Qwen2.5-7B-Instruct.
+- Added robot policies: RT-2 (PaLI-X 55B and 5B), pi0, GR00T N1 2B, and the two
+  Helix systems. `EmbodiedWorkload.action_rate` records a published action rate.
+- Added evaluation sets: SWE-bench Verified and Lite, MMLU, and HumanEval; plus the
+  BridgeData V2 sample rate, the full Speech Commands v2 size, and the number of
+  source datasets in Open X-Embodiment.
+- Added the Franka Research 3 arm, HBM stacks per P100, TPU v4 chips per cube, and
+  the compute doubling time of notable models since 2010.
 
 ### Python API
 
