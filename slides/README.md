@@ -76,7 +76,8 @@ slides/
 │   ├── lectures.py             # Canonical chapter ordering & portal/book manifest generator
 │   ├── booksections.py         # Book section numbers by label, for \bookref and \booksec
 │   ├── deckcheck.py            # Static deck contract validator
-│   └── fitcheck.py             # Overflow and rendered pixel-bleed checker
+│   ├── fitcheck.py             # Overflow and rendered pixel-bleed checker
+│   └── numbers_changed.py      # Slide numbers that changed since a release
 ├── vol1/                       # Volume I decks (26 decks across 16 chapters + overview)
 ├── vol2/                       # Volume II decks (18 decks across 17 chapters + overview)
 ├── vol3/                       # Volume III decks (21 decks across 20 chapters + overview)
@@ -90,6 +91,33 @@ Each volume automatically wears its canonical print accent via `\mlsyssetup{volu
 The released decks show a “Your Name · Your University” placeholder and carry no institution logo; the title slide credits the book and its author, every footer carries mlsysbook.ai, and each deck closes with a short note from the author. An instructor adds their own with `\mlsyssetup{presenter={...}, affiliation={...}, instlogo={...}}`.
 
 Adopting instructors who want a different look can create their own variant by copying `beamerthememlsys.sty` and adjusting the color definitions. The API stays the same, so no `.tex` files need to change.
+
+## Where the Numbers Come From
+
+[MLSysIM](../mlsysim/) is the single source of truth for the hardware, model, and scenario numbers in the books, and the slides use the same source. The slides are a **snapshot**: each number is written into the `.tex` file as plain text, so you can read, edit, and build a deck with LaTeX alone. A result from a published paper carries its own citation on the slide.
+
+The parts fit together like this:
+
+1. **Calculate.** Compute the number with MLSysIM, or read it from the chapter's own calculation. Do not work it out by hand.
+2. **Write it down.** Type the result into the slide. On a slide that asks for a calculation, the speaker notes show the formula in words and then with the numbers, under *Work it out*. Write each formula on one line, with `/` for division, because PowerPoint notes cannot show stacked fractions.
+3. **Record where it came from.** Add the number and its calculation to the deck's `<name>_pins.yml`. [`vol2/10_inference`](vol2/10_inference/) is a complete example.
+4. **Name the version.** The *Further reading* slide says which MLSysIM version the numbers came from, for example "Numbers: MLSysIM 0.4.0 (December 2026)".
+
+Decks are being moved to this process one at a time. A deck without a version line has not been moved yet.
+
+### Updating to a new MLSysIM version
+
+```bash
+# 1. Which recorded numbers no longer match MLSysIM?
+./binder/binder check registry --scope pins
+
+# 2. After updating the slides: what changed since the last release?
+python3 slides/tools/numbers_changed.py <last-release-tag>
+```
+
+The first command names each number that no longer matches. Update the slide, its notes, its figure, and its entry in the pins file, and read the whole slide again, because a new number can make a title or a sentence wrong. The second command prints the old and new values for the release notes and names any deck whose version line is out of date.
+
+Give MLSysIM a new version number before each slide release, so that one version always means one set of numbers. The released files then stay fixed until the next release.
 
 ## Contributing
 
