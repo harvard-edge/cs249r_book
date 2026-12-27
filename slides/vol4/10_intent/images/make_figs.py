@@ -331,7 +331,7 @@ def transit():
             ax.barh(0, half - 6, left=k * half, color=P['green'], height=0.55, alpha=a(s2))
             ax.text(k * half + half / 2, 0, f'grant {k + 1}', ha='center', va='center', fontsize=12, color='white', fontweight='bold', alpha=a(s2))
         ax.set_yticks([1, 0])
-        ax.set_yticklabels(['one terminal\nmove', '2 captures\n3 grants'], fontsize=12)
+        ax.set_yticklabels(['one terminal\nmove', '3 captures\n3 grants'], fontsize=12)
         ax.get_yticklabels()[1].set_alpha(a(s2))
         ax.set_xlim(0, 500)
         ax.set_ylim(-0.5, 1.8)

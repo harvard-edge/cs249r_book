@@ -17,8 +17,9 @@ Every value is from the rendered chapter (Compute Infrastructure, dev build of
     training with 2,048 local tokens (Sec. 2.3.2, table 7 and Figure 8; batch 64 in the paragraph following Figure 8).
   - H200 against H100: same peak, 1.4x bandwidth, 1.8x labeled capacity, modeled
     decode speedup 1.4x (Napkin Math 2.2).
-  - Die arithmetic share: CPU 5-10, GPU 50-60, TPU 70-80, ASIC over 90
-    percent, approximate shares that mark a direction (Sec. 2.2, figure 2).
+  - Instruction control: 16 multiply-adds per CPU vector instruction, 32 threads
+    per GPU warp instruction, up to 65,536 MAC units per cycle on TPU v1,
+    and hardwired dataflow on a custom ASIC (Sec. 2.2, figure 2).
   - Arithmetic per watt: Epoch AI Machine Learning Hardware, 64 devices with a
     dense FP16/BF16 rate and a TDP (via MLSysIM local CSV series), fit about 1.2x
     per year; V100 0.42, A100 0.78, H100 1.41, B200 2.25 TFLOP/s/W (table 2).

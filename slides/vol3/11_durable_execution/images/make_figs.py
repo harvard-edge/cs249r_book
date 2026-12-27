@@ -6,7 +6,7 @@ tools amber, model sky blue, memory green, faults red, structure slate).
 Plots use slides/assets/kit/slideplot.py. Every number drawn comes from
 calcs.py, which names its source (DE = the chapter, Durable Execution):
 
-  restarts          measured: data/resample.json (30 restarts from the prompt)
+  restarts          measured: data/resample.json (30 first-step replies to the same prompt)
   lost_step1-2      DE Sec. 11.1 (what a crash erases), drawn for the slide
   fold_step1-3      DE Sec. 11.2.1, figure 1 (event sourcing), redrawn
   intent_step1-2    DE Sec. 11.3.2, figure 2 (crash position), redrawn
@@ -110,7 +110,7 @@ class Svg:
         self.text(x, y + 7, str(k), 21, 'white', weight='bold')
 
 def restarts():
-    """Column figure: first steps chosen by 30 restarts from the prompt."""
+    """Column figure: first steps proposed in 30 replies to the same prompt."""
     r = {'temp': 0.8, 'n': 30, 'by_tool': {'read_file': 16, 'grep': 9, 'run_tests': 5}, 'n0': 30, 'distinct0': 1}
     order = [('read_file', 'read a file'), ('grep', 'search the code'), ('run_tests', 'run the tests')]
     fig, ax = plt.subplots(figsize=(5.0, 3.0))

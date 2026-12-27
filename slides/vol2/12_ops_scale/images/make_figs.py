@@ -133,7 +133,7 @@ def hook(k, size=(5.9, 2.8), fs=12.5, name=None):
     ax.spines['left'].set_visible(False)
     ax.set_xticks([0, 12, 24, 36, 48, 60])
     ax.tick_params(axis='x', labelsize=14.0)
-    ax.set_xlabel('Hours after the upstream change (illustrative timeline)', fontsize=14.5)
+    ax.set_xlabel('Hours from start of observation (illustrative timeline)', fontsize=14.5)
     sp.save(fig, out / (name or f'hook_step{k}.svg'))
 for k in (1, 2):
     hook(k, size=(5.4, 2.45), fs=15.5)

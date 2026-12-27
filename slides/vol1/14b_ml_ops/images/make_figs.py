@@ -24,14 +24,14 @@ derived value says so.
   - Outcome join and label coverage: chapter Sec. 14.5.2.
   - Pending-outcome vote: illustrative values (labeled on the slide).
   - Marginal against joint statistics: chapter Sec. 14.5.2 (two binary flags).
-  - Outcomes needed to confirm a drop: derived, one-sample binomial test,
+  - Outcomes needed to confirm a drop: normal approximation for a one-sample binomial test,
     two-sided 95 percent confidence, 80 percent power, from 95 percent
     accuracy; the 1,000-outcome budget is Napkin Math 14.2.
   - Collection times: Napkin Math 14.2 (16.7 minutes; 10 days). Label delays:
     clicks "arrive within hours" (chapter Sec. 14.1); Visa card-absent fraud
     disputes, 120 calendar days from the transaction processing date (Visa
     Core Rules and Visa Product and Service Rules, 18 April 2026, table 11-29);
-    Zillow resale prices "three to six months into the future" (Zillow Group
+    Zillow forecast home prices "three to six months into the future" (Zillow Group
     Q3 2021 shareholder letter).
   - Detection accuracy against samples: Rabanser, Guennemann, and Lipton,
     "Failing Loudly", NeurIPS 2019, Table 2a (univariate BBSDs).
