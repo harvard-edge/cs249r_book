@@ -25,7 +25,7 @@ import slideplot as sp
 plt = sp.plt
 from matplotlib.patches import Circle, Ellipse, FancyArrowPatch, FancyBboxPatch, Rectangle, Wedge
 from matplotlib.path import Path as MplPath
-V = dict(tau_u=60.0, tau_t=219.089023, t_infer=335.6050222, t_period=500.0, onset=22.0, r_tol=15.0, e0=3.0, v_belt=200.0, a_slip=500.0, f_brake=39.0, f_stall=2400.0, f_trip=15.0, f_limit=100.0, semi=[11.18193393, 13.97741741, 33.54580179], d_u=96.0, d_t=350.5424368, aisle_w=1.3, t_transit=300.0, v_human=1.6, norm_in=0.6666666667, norm_out=1.333333333, p_mug=0.5636363636, p_jar=0.4363636364, thresh=0.4, p_mug_low=0.8611111111, p_jar_low=0.1388888889, t_admin=100.0, t_stop=115.6470588, t_expiry=100.0, okr={'trials': 375.0, 'success': 254.0, 'nav_wrong_object': 35.0, 'nav_other': 7.0, 'grasp_model': 45.0, 'hardware': 28.0, 'placing': 6.0}, vla=[('RT-2 55B', 333.3333333, 1000.0), ('RT-1', 333.3333333, 333.3333333), ('RT-2 5B', 200.0, 200.0), ('OpenVLA 7B', 166.6666667, 166.6666667), ('pi0 chunk', 73.0, 73.0)], walk=[('men 20s', 1.393, 2.533), ('men 50s', 1.393, 2.069), ('women 20s', 1.407, 2.467), ('women 50s', 1.395, 2.01)])
+V = dict(tau_u=60.0, tau_t=219.089023, t_infer=335.6050222, t_period=500.0, onset=22.0, r_tol=15.0, e0=3.0, v_belt=200.0, a_slip=500.0, f_brake=39.0, f_stall=2400.0, f_trip=15.0, f_limit=100.0, semi=[11.18193393, 13.97741741, 33.54580179], d_u=531.2, d_t=1331.2, aisle_w=1.3, t_transit=300.0, v_human=1.6, norm_in=0.6666666667, norm_out=1.333333333, p_mug=0.5636363636, p_jar=0.4363636364, thresh=0.4, p_mug_low=0.8611111111, p_jar_low=0.1388888889, t_admin=100.0, t_stop=115.6470588, t_expiry=100.0, okr={'trials': 375.0, 'success': 254.0, 'nav_wrong_object': 35.0, 'nav_other': 7.0, 'grasp_model': 45.0, 'hardware': 28.0, 'placing': 6.0}, vla=[('RT-2 55B cycle', 333.3333333, 1000.0), ('RT-1 inference', 15.0, 15.0), ('RT-2 5B cycle', 200.0, 200.0), ('OpenVLA 7B cycle', 166.6666667, 166.6666667), ('pi0 chunk inference', 73.0, 73.0)], walk=[('men 20s', 1.393, 2.533), ('men 50s', 1.393, 2.069), ('women 20s', 1.407, 2.467), ('women 50s', 1.395, 2.01)])
 OUT = Path(__file__).parent
 P = {'navy': '#1F407A', 'navy_l': '#EFF6FF', 'blue': '#2563EB', 'blue_l': '#DBEAFE', 'green': '#059669', 'green_l': '#DCFCE7', 'green_d': '#047857', 'red': '#DC2626', 'red_l': '#FEE2E2', 'red_d': '#991B1B', 'petrol': '#0D9488', 'petrol_l': '#CCFBF1', 'slate': '#334155', 'slate_l': '#F1F5F9', 'amber': '#D97706', 'amber_l': '#FEF3C7', 'gray': '#64748B', 'gray_l': '#E2E8F0', 'text': '#1A1A2E'}
 
@@ -281,8 +281,8 @@ def cadence():
     e_t = V['e0'] + 0.5 * V['a_slip'] * (t / 1000) ** 2
     for step in (1, 2, 3):
         fig = plt.figure(figsize=(5.8, 3.2))
-        ax1 = fig.add_axes([0.13, 0.52, 0.84, 0.44])
-        ax2 = fig.add_axes([0.13, 0.155, 0.84, 0.33], sharex=ax1)
+        ax1 = fig.add_axes([0.14, 0.52, 0.83, 0.44])
+        ax2 = fig.add_axes([0.14, 0.155, 0.83, 0.33], sharex=ax1)
         ax1.plot(t, e_u, color=P['amber'], lw=2.5, ls='--')
         ax1.plot(t, e_t, color=P['petrol'], lw=2.5, alpha=a(step >= 3))
         ax1.axhline(V['r_tol'], color=P['red'], lw=1.6, ls='--')
@@ -301,10 +301,10 @@ def cadence():
         for y, tau, c in ((1, V['tau_u'], P['amber']), (0, V['tau_t'], P['petrol'])):
             ax2.barh(y, tau, color=c, height=0.6, alpha=a(s3))
             ax2.barh(y, V['onset'], left=tau, color='white', edgecolor=P['red'], hatch='///', height=0.6, alpha=a(s3))
-            ax2.text(tau + V['onset'] + 8, y, '+22 ms stop onset', va='center', fontsize=10.5, color=P['red_d'], alpha=a(s3))
+            ax2.text(tau + V['onset'] + 8, y, '+22 ms to braking if evidence binds', va='center', fontsize=10.5, color=P['red_d'], alpha=a(s3))
         ax2.axvline(V['tau_u'], color=P['amber'], ls=':', lw=1.4, alpha=a(s3))
         ax2.set_yticks([2, 1, 0])
-        ax2.set_yticklabels(['model', 'lease,\nuntracked', 'lease,\ntracked'], fontsize=10.5)
+        ax2.set_yticklabels(['model', 'untracked\nevidence', 'tracked\nevidence'], fontsize=10.5)
         ax2.set_ylim(-0.5, 2.9)
         ax2.set_xlim(0, 565)
         ax2.set_xlabel('time since capture (ms)', fontsize=11.5)
@@ -320,18 +320,20 @@ def transit():
         ax = fig.add_axes([0.22, 0.3, 0.75, 0.66])
         ax.barh(1, V['t_transit'], color=P['navy'], height=0.55)
         ax.text(V['t_transit'] + 6, 1, '300 ms at 1 m/s', va='center', fontsize=12.5, color=P['navy'], fontweight='bold')
-        ax.plot([V['tau_t']] * 2, [0.62, 1.75], color=P['red'], ls='--', lw=1.8)
-        ax.text(V['tau_t'] - 5, 1.55, 'evidence 219 ms', color=P['red_d'], fontsize=11.5, ha='right', va='center', fontweight='bold')
+        ax.plot([V['t_admin'], V['t_admin'], np.nan, V['tau_t'], V['tau_t']], [0.62, 1.75, np.nan, 0.62, 1.75], color=P['red'], ls='--', lw=1.8)
+        ax.text(V['t_admin'] - 5, 1.55, 'lease 100 ms', color=P['red_d'], fontsize=11.5, ha='right', va='center', fontweight='bold')
+        ax.spines['left'].set_bounds(-0.5, 1.35)
+        ax.text(V['tau_t'] + 5, 1.55, 'evidence 219 ms', color=P['red_d'], fontsize=11.5, ha='left', va='center', fontweight='bold')
         s2 = step >= 2
-        n_cap = 2
+        n_cap = 3
         half = V['t_transit'] / n_cap
         for k in range(n_cap):
             ax.barh(0, half - 6, left=k * half, color=P['green'], height=0.55, alpha=a(s2))
-            ax.text(k * half + half / 2, 0, f'capture {k + 1}', ha='center', va='center', fontsize=12, color='white', fontweight='bold', alpha=a(s2))
+            ax.text(k * half + half / 2, 0, f'grant {k + 1}', ha='center', va='center', fontsize=12, color='white', fontweight='bold', alpha=a(s2))
         ax.set_yticks([1, 0])
-        ax.set_yticklabels(['one terminal\nmove', 'two guarded\nsegments'], fontsize=12)
+        ax.set_yticklabels(['one terminal\nmove', '2 captures\n3 grants'], fontsize=12)
         ax.get_yticklabels()[1].set_alpha(a(s2))
-        ax.set_xlim(0, 470)
+        ax.set_xlim(0, 500)
         ax.set_ylim(-0.5, 1.8)
         ax.set_xlabel('time (ms)', fontsize=11.5)
         save(fig, f'transit_step{step}')
@@ -343,31 +345,31 @@ def aisle():
         ax = fig.add_axes([0.01, 0.02, 0.98, 0.96])
         ax.set_aspect('equal')
         ax.set_xlim(-200, 6200)
-        ax.set_ylim(-700, w + 700)
+        ax.set_ylim(-1150, w + 700)
         ax.axis('off')
         ax.add_patch(Rectangle((-200, w), 6400, 420, fc=P['gray_l'], ec=P['slate'], lw=1.4))
         ax.add_patch(Rectangle((-200, -420), 2600, 420, fc=P['gray_l'], ec=P['slate'], lw=1.4))
         ax.add_patch(Rectangle((3300, -420), 2900, 420, fc=P['gray_l'], ec=P['slate'], lw=1.4))
-        ax.text(2850, -560, 'cross aisle', ha='center', va='top', fontsize=11.5, color=P['slate'])
+        ax.text(2850, -600, 'cross aisle', ha='center', va='top', fontsize=11.5, color=P['slate'])
         s3 = step >= 3
         ax.add_patch(Rectangle((-200, 0), 6400, w, fc=P['red_l'], ec='none', alpha=0.6 * a(s3)))
-        ax.text(2850, w * 0.84, '2 s: 3.2 m, wider than the 1.30 m aisle', ha='center', va='center', fontsize=11.5, color=P['red_d'], fontweight='bold', alpha=a(s3))
-        y0 = w * 0.55
+        ax.text(2850, 1850, '2 s: 3.2 m, wider than the 1.30 m aisle', ha='center', va='center', fontsize=11.5, color=P['red_d'], fontweight='bold', alpha=a(s3))
+        y0 = 920
         ax.add_patch(Rectangle((150, y0 - 220), 440, 440, fc=P['slate'], ec=P['slate']))
         ax.text(370, y0 - 330, 'robot', ha='center', va='top', fontsize=11.5, color=P['slate'])
         ax.plot([590, 5600], [y0, y0], color=P['navy'], lw=2.5)
         ax.plot([5600], [y0], '*', ms=18, color=P['navy'])
         ax.text(5600, y0 - 170, 'goal', ha='center', va='top', fontsize=11.5, color=P['navy'])
-        cx, cy = (2850, w * 0.55 - 260)
+        cx, cy = (3000, 250)
         ax.plot([cx], [cy], 'o', ms=4, color=P['red'])
-        ax.text(cx, -420 / 2, 'coworker', fontsize=11.5, color=P['red_d'], va='center', ha='center')
+        ax.text(cx, 80, 'coworker', fontsize=11.5, color=P['red_d'], va='center', ha='center')
         ax.add_patch(Circle((cx, cy), V['d_u'], fc='none', ec=P['red'], lw=1.8, ls='--'))
         s2 = step >= 2
         ax.add_patch(Circle((cx, cy), V['d_t'], fc='none', ec=P['red'], lw=2.2, ls='--', alpha=a(s2)))
         dx = np.sqrt(max(V['d_t'] ** 2 - (y0 - cy) ** 2, 0))
         ax.plot([cx - dx, cx + dx], [y0, y0], color=P['red'], lw=5, alpha=a(s2))
-        ax.text(3290, cy + 20, '60 ms: 96 mm', ha='left', va='bottom', fontsize=11.5, color=P['red_d'], fontweight='bold')
-        ax.text(3290, cy - 20, '219 ms: 351 mm', ha='left', va='top', fontsize=11.5, color=P['red_d'], fontweight='bold', alpha=a(s2))
+        ax.text(4400, cy + 20, '332 ms: 531 mm', ha='left', va='bottom', fontsize=11.5, color=P['red_d'], fontweight='bold')
+        ax.text(4400, cy - 20, '832 ms: 1.33 m', ha='left', va='top', fontsize=11.5, color=P['red_d'], fontweight='bold', alpha=a(s2))
         save(fig, f'aisle_step{step}')
 
 def lease_terms():
@@ -426,7 +428,7 @@ def lifecycle():
 
 def okrobot_fail():
     o = V['okr']
-    rows = [('succeeded', o['success'], P['green']), ('wrong or no\nobject found', o['nav_wrong_object'], P['red']), ('grasp model\nfailed', o['grasp_model'], P['amber']), ('hardware', o['hardware'], P['slate']), ('other', o['nav_other'] + o['placing'], P['gray'])]
+    rows = [('succeeded', o['success'], P['green']), ('wrong or no\nobject found', o['nav_wrong_object'], P['red']), ('manipulation\nmodel failed', o['grasp_model'], P['amber']), ('hardware', o['hardware'], P['slate']), ('other', o['nav_other'] + o['placing'], P['gray'])]
     fig = plt.figure(figsize=(5.4, 3.6))
     ax = fig.add_axes([0.3, 0.17, 0.66, 0.8])
     n = len(rows)
@@ -446,7 +448,7 @@ def okrobot_fail():
 def vla_rates():
     rows = V['vla']
     fig = plt.figure(figsize=(5.8, 2.6))
-    ax = fig.add_axes([0.2, 0.2, 0.77, 0.66])
+    ax = fig.add_axes([0.29, 0.2, 0.68, 0.66])
     n = len(rows)
     for i, (lab, lo, hi) in enumerate(rows):
         y = n - 1 - i
@@ -458,14 +460,14 @@ def vla_rates():
         ax.axvline(x, color=c, ls='--', lw=1.8)
         ax.text(x, n - 0.35, lab, color=c, fontsize=11, fontweight='bold', ha='center', va='bottom')
     ax.set_xscale('log')
-    ax.set_xlim(40, 1500)
-    ax.set_xticks([50, 100, 200, 500, 1000])
-    ax.set_xticklabels(['50', '100', '200', '500', '1,000'])
+    ax.set_xlim(10, 1500)
+    ax.set_xticks([10, 15, 50, 100, 200, 500, 1000])
+    ax.set_xticklabels(['10', '15', '50', '100', '200', '500', '1,000'])
     ax.minorticks_off()
     ax.set_ylim(-0.6, n - 0.4)
     ax.set_yticks([])
     ax.spines['left'].set_visible(False)
-    ax.set_xlabel('Time per inference (ms, log scale)', fontsize=12)
+    ax.set_xlabel('Inference time or cycle period (ms, log scale)', fontsize=12)
     save(fig, 'vla_rates')
 
 def walking():

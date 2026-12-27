@@ -138,9 +138,11 @@ def phase(step):
         tot = x0 + bus
         ax.text(tot + 0.15, y1, '12.6° = 2.5× the allowance', ha='left', va='center', fontsize=FS, color=RED_D, fontweight='bold')
     if step >= 3:
-        ax.barh(y2, bus, color=SLATE, height=0.6)
-        ax.text(2.5, y2, 'bus 7.2°', ha='center', va='center', fontsize=FS, color='white', fontweight='bold')
-        ax.text(bus + 0.15, y2, 'still over: no tick rate fixes it', ha='left', va='center', fontsize=FS, color=RED_D, fontweight='bold')
+        ax.barh(y2, comp, color=GREEN, height=0.6)
+        ax.barh(y2, bus, left=comp, color=SLATE, height=0.6)
+        ax.text(comp / 2, y2, '1.8°', ha='center', va='center', fontsize=FS_S, color='white', fontweight='bold')
+        ax.text(7.0, y2, 'bus 7.2°', ha='center', va='center', fontsize=FS, color='white', fontweight='bold')
+        ax.text(comp + bus + 0.15, y2, '9.0° (still over): no tick rate fixes it', ha='left', va='center', fontsize=FS, color=RED_D, fontweight='bold')
     ax.axvline(5.0, color=RED, ls='--', lw=1.5)
     ax.text(4.8, 1.55, 'allowed 5°', ha='right', va='bottom', fontsize=FS_S, color=RED, fontweight='bold')
     ax.set_yticks([y1, y2])
