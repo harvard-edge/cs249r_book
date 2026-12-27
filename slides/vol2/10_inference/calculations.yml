@@ -1,0 +1,89 @@
+# The worked calculations in this lecture's notes. How it works: slides/README.md, "Where the Numbers Come From".
+chapter: books/vol2/10_inference/10_inference.qmd
+calculations:
+  - id: yearly-bill
+    values:
+      users: Scenarios.LlmServingFirstYear.daily_users
+      requests: Scenarios.LlmServingFirstYear.requests_per_user_per_day
+      price: Scenarios.LlmServingFirstYear.cost_per_request
+      bill: Scenarios.LlmServingFirstYear.annual_serving_cost / 1e6
+    lines:
+      - '\text{yearly bill} = \text{users} \times \text{requests per user per day} \times 365 \times \text{cost per request}'
+      - '<users:,> \times <requests> \times 365 \times \$<price> = \$<bill:.2f>\ \text{million}'
+  - id: batching-knee
+    values:
+      vision_fixed: Scenarios.VisionBatchingKnee.fixed_time.m_as("ms")
+      vision_each: Scenarios.VisionBatchingKnee.per_request_time.m_as("ms")
+      vision_knee: vision_fixed / vision_each
+      llm_fixed: Scenarios.LlmDecodeBatchingKnee.fixed_time.m_as("ms")
+      llm_each: Scenarios.LlmDecodeBatchingKnee.per_request_time.m_as("ms")
+      llm_knee: llm_fixed / llm_each
+    lines:
+      - 'B_{\text{knee}} = t_0 / t_{\text{req}}'
+      - '\text{vision: } <vision_fixed>\ \text{ms} / <vision_each>\ \text{ms} = <vision_knee:.0f> \qquad \text{language: } <llm_fixed>\ \text{ms} / <llm_each>\ \text{ms} = <llm_knee:.0f>'
+  - id: littles-law
+    values:
+      rate: Scenarios.VisionServingLittlesLaw.arrival_rate.m_as("1/s")
+      vision_time: Scenarios.VisionServingLittlesLaw.time_in_system.m_as("s")
+      vision_in_flight: rate * vision_time
+      tokens: {given: 211, source: "mean answer in the Azure conversation trace (images/data), 211.1 tokens"}
+      token_time: {given: 0.05, source: "50 ms per token, assumed on the slide"}
+      chat_in_flight: rate * tokens * token_time
+    lines:
+      - '\text{requests in flight} = \text{arrival rate} \times \text{mean time}'
+      - '\text{vision: } <rate:,.0f> \times <vision_time> = <vision_in_flight:,.0f> \qquad \text{chat: } <rate:,.0f> \times (<tokens> \times <token_time>) = <chat_in_flight:,.0f>'
+  - id: requests-that-fit
+    values:
+      memory: KVCacheCapacityEstimator.total_hbm.m_as("GB")
+      weights: KVCacheCapacityEstimator.weight.m_as("GB")
+      system: KVCacheCapacityEstimator.system_reserved.m_as("GB")
+      tokens: KVCacheCapacityEstimator.context_tokens
+      bytes_per_token: KVCacheCapacityEstimator.kv_bytes_per_token
+      free: KVCacheCapacityEstimator.available_kv.m_as("GB")
+      each: KVCacheCapacityEstimator.kv_cache_full.m_as("GB")
+      fit: free / each
+    lines:
+      - '\text{requests} = (\text{memory} - \text{weights} - \text{system}) / (\text{tokens} \times \text{bytes per token})'
+      - '(<memory:.0f> - <weights:.1f> - <system:.0f>)\ \text{GB} / (<tokens:,> \times <bytes_per_token:,>\ \text{B}) \approx <free:.1f> / <each:.2f> \approx <fit:.1f>'
+  - id: shared-prompt
+    values:
+      users: PrefixCachingAnalysis.concurrent_users
+      prompt: PrefixCachingAnalysis.system_prompt_tokens
+      own: PrefixCachingAnalysis.avg_response_tokens
+      bytes_per_token: PrefixCachingAnalysis.n_kv_pairs * PrefixCachingAnalysis.n_layers * PrefixCachingAnalysis.kv_width * PrefixCachingAnalysis.bytes_per_element
+      separate: PrefixCachingAnalysis.kv_no_cache.m_as("GB")
+      shared: PrefixCachingAnalysis.kv_cached.m_as("GB")
+    lines:
+      - '\text{separate: } <users:,> \times (<prompt:,> + <own>) \times <bytes_per_token:,>\ \text{B} \approx <separate:.0f>\ \text{GB}'
+      - '\text{shared: } (<prompt:,> + <users:,> \times <own>) \times <bytes_per_token:,>\ \text{B} \approx <shared:.0f>\ \text{GB}'
+  - id: tensor-parallel-layer
+    values:
+      serial: sum(t.m_as("ms") for t in Scenarios.Llama2_70BPrefillTensorParallel8.serial_layer_times.values())
+      gpus: Scenarios.Llama2_70BPrefillTensorParallel8.tp_size
+      collectives: Scenarios.Llama2_70BPrefillTensorParallel8.collectives_per_layer
+      allreduce: Scenarios.Llama2_70BPrefillTensorParallel8.allreduce_time.m_as("ms")
+      parallel: TpSpeedupCalc.tp8_total_ms / TpSpeedupCalc.n_layers
+      speedup: TpSpeedupCalc.seq_total_ms / TpSpeedupCalc.tp8_total_ms
+    lines:
+      - '\text{time per layer} = T_{\text{compute}} / N + <collectives> \times T_{\text{AllReduce}}'
+      - '(<serial:.0f> / <gpus> + <collectives> \times <allreduce:.1f>)\ \text{ms} = <parallel:.2f>\ \text{ms} \qquad \text{speedup: } <serial:.0f> / <parallel:.2f> \approx <speedup:.1f>'
+  - id: speculative-round
+    values:
+      accept: Scenarios.Llama3_70B_ReplicaSpeculation.acceptance
+      steps: Scenarios.Llama3_70B_ReplicaSpeculation.draft_length + 1
+      reject: 1 - accept
+      tokens: Scenarios.Llama3_70B_ReplicaSpeculation.expected_tokens
+      draft: Scenarios.Llama3_70B_ReplicaSpeculation.draft_time.m_as("ms")
+      verify: Scenarios.Llama3_70B_ReplicaSpeculation.verify_time.m_as("ms")
+      tpot: Scenarios.Llama3_70B_ReplicaSpeculation.round_time.m_as("ms") / tokens
+    lines:
+      - '\text{tokens per round} = (1 - \alpha^{K+1}) / (1 - \alpha) = (1 - <accept>^{<steps>}) / <reject:.2f> \approx <tokens:.2f>'
+      - '\text{mean TPOT} = (\text{draft} + \text{check}) / \text{tokens per round} = (<draft:.0f> + <verify:.1f>)\ \text{ms} / <tokens:.2f> \approx <tpot:.1f>\ \text{ms}'
+  - id: fanout-tail
+    values:
+      fast: Scenarios.ServingFanout100Leaves.availability
+      shards: Scenarios.ServingFanout100Leaves.n_components
+      slow: 100 * (1 - fast ** shards)
+    lines:
+      - 'P(\text{slow request}) = 1 - P(\text{fast shard})^{\text{shards}}'
+      - '1 - <fast:.2f>^{<shards>} \approx <slow:.0f>\%'

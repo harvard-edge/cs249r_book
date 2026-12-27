@@ -77,7 +77,7 @@ slides/
 │   ├── booksections.py         # Book section numbers by label, for \bookref and \booksec
 │   ├── deckcheck.py            # Static deck contract validator
 │   ├── fitcheck.py             # Overflow and rendered pixel-bleed checker
-│   └── numbers_changed.py      # Slide numbers that changed since a release
+│   └── calc.py                 # Writes and checks the worked calculations in the notes
 ├── vol1/                       # Volume I decks (26 decks across 16 chapters + overview)
 ├── vol2/                       # Volume II decks (18 decks across 17 chapters + overview)
 ├── vol3/                       # Volume III decks (21 decks across 20 chapters + overview)
@@ -94,30 +94,62 @@ Adopting instructors who want a different look can create their own variant by c
 
 ## Where the Numbers Come From
 
-[MLSysIM](../mlsysim/) is the single source of truth for the hardware, model, and scenario numbers in the books, and the slides use the same source. The slides are a **snapshot**: each number is written into the `.tex` file as plain text, so you can read, edit, and build a deck with LaTeX alone. A result from a published paper carries its own citation on the slide.
+[MLSysIM](../mlsysim/) is the single source of truth for the hardware, systems, models, and core equations in the books, and the slides use the same source. The slides are a **snapshot** of one MLSysIM version: every number is plain text in the `.tex` file, so you can read, edit, and build a deck with LaTeX alone.
 
-The parts fit together like this:
-
-1. **Calculate.** Compute the number with MLSysIM, or read it from the chapter's own calculation. Do not work it out by hand.
-2. **Write it down.** Type the result into the slide. On a slide that asks for a calculation, the speaker notes show the formula in words and then with the numbers, under *Work it out*. Write each formula on one line, with `/` for division, because PowerPoint notes cannot show stacked fractions.
-3. **Record where it came from.** Add the number and its calculation to the deck's `<name>_pins.yml`. [`vol2/10_inference`](vol2/10_inference/) is a complete example.
-4. **Name the version.** The *Further reading* slide says which MLSysIM version the numbers came from, for example "Numbers: MLSysIM 0.4.0 (December 2026)".
-
-Decks are being moved to this process one at a time. A deck without a version line has not been moved yet.
-
-### Updating to a new MLSysIM version
-
-```bash
-# 1. Which recorded numbers no longer match MLSysIM?
-./binder/binder check registry --scope pins
-
-# 2. After updating the slides: what changed since the last release?
-python3 slides/tools/numbers_changed.py <last-release-tag>
+```text
+  ┌───────────────────────────────────────────────┐
+  │             MLSysIM (one version)             │
+  │  hardware and nodes · models · core equations │
+  └───────┬───────────────────────────────┬───────┘
+          │                               │
+          │                 ┌─────────────▼─────────────┐
+          │                 │  The chapter's examples   │
+          │                 └─────────────┬─────────────┘
+          │ inputs                        │ inputs
+  ┌───────▼───────────────────────────────▼───────┐
+  │  calculations.yml, one per deck               │ ◄── numbers from papers,
+  │  each formula, and where its inputs come from │     with their citation
+  └───────────────────────┬───────────────────────┘
+                          │  calc.py update
+  ┌───────────────────────▼───────────────────────┐
+  │  Speaker notes, "Work it out"                 │
+  │  plain LaTeX, stamped with the version        │
+  └───────────────────────┬───────────────────────┘
+                          │  calc.py check
+  ┌───────────────────────▼───────────────────────┐
+  │  Do the notes match the file? Does the        │
+  │  printed arithmetic hold, units included?     │
+  └───────────────────────┬───────────────────────┘
+                          │  make
+                   PDF and PowerPoint
 ```
 
-The first command names each number that no longer matches. Update the slide, its notes, its figure, and its entry in the pins file, and read the whole slide again, because a new number can make a title or a sentence wrong. The second command prints the old and new values for the release notes and names any deck whose version line is out of date.
+A slide gets a *Work it out* formula when a student needs it to redo a calculation that matters in the lecture. The formula appears first in words, then with its numbers.
 
-Give MLSysIM a new version number before each slide release, so that one version always means one set of numbers. The released files then stay fixed until the next release.
+### Changing or adding a calculation
+
+Edit the deck's `calculations.yml`, not the formula in the notes. Then, from the repository root:
+
+```bash
+python3 slides/tools/calc.py update vol2/10_inference   # write the formulas into the notes
+python3 slides/tools/calc.py check                      # check every deck; changes nothing
+```
+
+To add one, put an entry in `calculations.yml` and an empty `\begin{gathered}% calc: <name>` ... `\end{gathered}` in the notes where it belongs. [`vol2/10_inference`](vol2/10_inference/) is a complete example, and the top of [`calc.py`](tools/calc.py) explains the format.
+
+Where an input belongs:
+
+| The number is | Take it from |
+|---|---|
+| A hardware, system, or model fact, or an equation more than one chapter uses | MLSysIM. If it is missing, add it there first, with its source. |
+| Part of one chapter's example | That chapter's own calculation |
+| A result from a paper, or an assumption stated on the slide | `calculations.yml`, as `{given: ..., source: ...}` |
+
+Write each formula on one line, with `/` for division, because PowerPoint notes cannot show stacked fractions.
+
+### Moving to a new MLSysIM version
+
+Give MLSysIM a new version number before each slide release, so that one version always means one set of numbers. Then run `calc.py update`. It rewrites the formulas and the version line in every deck, and lists each one that changed, old and new. Read those slides again, including the title, the figure, and the sentences around the formula: `calc.py` updates only the formula. Its output is also the list of changes for the release notes.
 
 ## Contributing
 
