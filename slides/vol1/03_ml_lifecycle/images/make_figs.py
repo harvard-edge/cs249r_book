@@ -438,7 +438,7 @@ def release_check(step):
     p.append(text(430, 92, 'Target', 21, C['neutral'], 'bold', 'start'))
     p.append(text(572, 92, 'Result', 21, C['neutral'], 'bold', 'start'))
     p.append('<line x1="22" y1="104" x2="688" y2="104" stroke="#BBBBBB" stroke-width="2"/>')
-    rows = [(1, 'Sensitivity, all clinic photos', '>90%', '94% pass', C['data']), (2, 'Sensitivity, cataract patients', '>90%', '<80% fail', C['danger']), (3, 'Peak memory on clinic device', '500 MB', 'pending', C['neutral']), (3, 'Latency on clinic device', 'seconds', 'pending', C['neutral']), (3, 'Confidence matches accuracy', 'set by use', 'pending', C['neutral'])]
+    rows = [(1, 'Sensitivity, all clinic photos', '>90%', '94% pass', C['data']), (2, 'Sensitivity, cataract photos', '>90%', '<80% fail', C['danger']), (3, 'Peak memory on clinic device', '500 MB', 'pending', C['neutral']), (3, 'Latency on clinic device', 'seconds', 'pending', C['neutral']), (3, 'Confidence matches accuracy', 'set by use', 'pending', C['neutral'])]
     for i, (k, name, floor, res, col) in enumerate(rows):
         if step < k:
             continue

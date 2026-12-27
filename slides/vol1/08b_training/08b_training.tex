@@ -205,13 +205,13 @@
   \centering
   \mlsyssteps[width=0.94\textwidth,height=4.35cm,keepaspectratio]{loss_scale_step}{2}\\[0.0cm]
   {\normalsize\uncover<2->{Scaling the loss by $S$ adds $\log_2 S$ to every gradient's exponent.}}\\[0.05cm]
-  {\footnotesize\uncover<3->{\textbf{Dynamic scaler:} overflow past 65,504 $\rightarrow$ skip the step, halve $S$.\enspace 2,000 clean steps $\rightarrow$ double $S$.}}
+  {\footnotesize\uncover<3->{\textbf{Dynamic scaler:} nonfinite gradients $\rightarrow$ skip the step, halve $S$.\enspace 2,000 clean steps $\rightarrow$ double $S$.}}
   \mlsyscredit{Data: Micikevicius et al., ICLR 2018, Figure 3 (SSD activation gradients, FP32 training; bins read from the figure, redrawn) and \S3.2 ($\times 8$). Rule: \bookref{sec-model-training-mixedprecision-training-9218}.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
     FP16 loses gradients that are too small, so the remedy is to make them larger for a while. The gray histogram shows gradients measured by Micikevicius and colleagues while training an object-detection network. Most of the nonzero values lie in the red region, where FP16 stores zero. At the other end, the top of the FP16 range is empty. If we multiply the loss by a factor $S$, the chain rule multiplies every gradient by $S$ as well. On this logarithmic axis the whole histogram slides right. The orange outline shows a factor of 8, which was enough for this network to match FP32 training. Before the weights are updated, the gradients are divided by $S$ in 32 bits, so the update keeps its proper size.
 
-    A larger $S$ saves more small gradients, but the largest ones may pass 65,504 and overflow. Software therefore adjusts $S$ as training runs. It skips a step that overflows and halves $S$, and it doubles $S$ after 2,000 clean steps.
+    A larger $S$ saves more small gradients, but the largest ones may pass 65,504 and overflow. Software therefore adjusts $S$ as training runs. It skips a step whose gradients contain an infinity or a NaN and halves $S$, and it doubles $S$ after 2,000 clean steps.
   }
 \end{frame}
 
@@ -240,7 +240,7 @@
     \begin{column}{0.55\textwidth}
       \small
       \textbf{\textcolor{BlueLine}{Run A.}} The scale halves every few dozen steps; many steps are skipped.\\[0.05cm]
-      \uncover<2->{\textbf{Overflow:} scaled gradients pass 65,504. Look for a gradient spike or a bad batch.}\\[0.4cm]
+      \uncover<2->{\textbf{Infinite or NaN gradients.} Look for overflow, a gradient spike, or a bad batch.}\\[0.4cm]
       \textbf{\textcolor{OrangeLine}{Run B.}} The scale stays at 1. Loss flattens early; late-layer gradients read exactly zero.\\[0.05cm]
       \uncover<2->{\textbf{Underflow:} small gradients fall below FP16's floor. Enable dynamic scaling, or use BF16.}
     \end{column}
@@ -448,7 +448,7 @@
   \mlsyscredit{Our torch.profiler run, PyTorch 2.13, Apple M5 Max CPU (images/sdpa\_profile.py; rows from images/data/sdpa\_profile.txt). API: PyTorch docs, scaled\_dot\_product\_attention.}
   \note{%
     \mlsysnotemeta{1 min}{Optional}%
-    None of this has to be written by hand. PyTorch provides one attention call and chooses the kernel itself. We timed that call on a CPU for one GPT-2 XL sequence, first with the default choice and then with fusion turned off. The unfused version allocates 111.4 MB, nearly all of it for the score matrix. The fused version allocates 6.6 MB, which is only the output, and finishes 3.4 times sooner. The two results agree to about one part in a million. On a GPU with 16-bit inputs, the same call can select FlashAttention.
+    None of this has to be written by hand. PyTorch provides one attention call and chooses the kernel itself. We timed that call on a CPU for one GPT-2 XL sequence, first with the default choice and then with fusion turned off. The unfused version allocates 111.4 MB, nearly all of it for the score matrix. The fused version allocates 6.6 MB, which is only the output, and finishes 3.4 times sooner. The largest absolute difference between corresponding output values is about one millionth. On a GPU with 16-bit inputs, the same call can select FlashAttention.
 
     \notecue{Watch for}{These are CPU timings. They show that the default path avoids the matrix, and they do not predict GPU speed.}
   }
