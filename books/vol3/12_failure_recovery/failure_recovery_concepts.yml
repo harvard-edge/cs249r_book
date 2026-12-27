@@ -20,17 +20,16 @@ concept_map:
     - Branch-scoped compensation
     - Transactional outbox
   claims:
-    Compensation: An external service and the runtime log share no atomic commit, so an established effect is remediated
-      only by a separately committed forward operation that restores declared postconditions, not the past.
-    Trajectory saga: A trajectory saga durably registers a cleanup template before dispatching each effectful step and
-      binds any endpoint-generated target identifier once evidence settles the operation.
-    Cleanup graph: Recovery order is a DAG of registered cleanup operations rather than a reverse stack, and an unresolved
-      node blocks only its transitive dependents.
+    Compensation: Compensation is a forward-executing operation that establishes acceptable postconditions after a
+      prior effect has already committed.
+    Trajectory saga: For each action that may require compensation, the runtime records the duty and its dependencies
+      before dispatch and binds the cleanup to the established effect.
+    Cleanup graph: An unresolved or failed cleanup node blocks only its transitive dependents, so independent cleanup
+      branches may proceed under their own guards.
     Recovery decision order: Transport retry, fresh proposal, feedback repair, compensation, and hold or escalate
       are chosen by evidence class first, then admission, then expected cost.
-    Repair break-even: If a failed repair leaves the fallback available at unchanged cost, one bounded repair beats immediate
-      unwinding and rebuilding in expected cost exactly when its success probability exceeds C_repair /
-      C_fallback, evaluated separately for time and dollars.
+    Repair break-even: If a failed repair leaves a fallback of positive cost unchanged, the repair pays in expectation when
+      its success probability exceeds the repair cost divided by the fallback cost.
     Commitment regions: Reversibility depends on the subsystem and grant, so each commitment region in a plan has compensable
       preparation, a single pivot, and owned follow-up duties, with every feasible check placed before
       that pivot.
@@ -42,9 +41,9 @@ concept_map:
       owner.'
     Dependency containment: Scoped circuit breakers, a single retry owner, and bulkheads bound three different quantities
       when many trajectories share one dependency.
-    Expected irreversible loss: A plan's expected irreversible loss sums, over its actions, the probability of a defect
-      times the committed consequence times the fraction compensation cannot restore, so a check hoisted ahead of the
-      pivot lowers it while the same check after the pivot cannot.
+    Expected irreversible loss: For loss fixed at commitment, expected irreversible loss sums each action's defect probability times
+      its consequence and unrecoverable fraction, so a check saves that loss only if it catches the
+      defect in time for an effective remedy.
     Repair episode: Corrective attempts share one bounded episode whose counter increments on admission rather than
       success, so failed, timed-out, renamed, or transport-retried attempts cannot evade the repair cap.
     Finalization contract: Before an irreversible commitment, the runtime fixes the region's allowable remediation,
@@ -122,12 +121,11 @@ concept_map:
       evidence:
       - chapter: 12_failure_recovery
         concept: Compensation
-        quote: An external service and the runtime log share no atomic commit, so an established effect is remediated
-          only by a separately committed forward operation that restores declared postconditions, not the past.
+        quote: a forward-executing operation that establishes acceptable postconditions after a prior effect has
+          already committed.
       - chapter: 12_failure_recovery
         concept: Trajectory saga
-        quote: A trajectory saga durably registers a cleanup template before dispatching each effectful step
-          and binds any endpoint-generated target identifier once evidence settles the operation.
+        quote: records the duty and its dependencies before dispatch
     - source: Cleanup graph
       predicate: orders compensations within
       target:
@@ -139,12 +137,10 @@ concept_map:
       evidence:
       - chapter: 12_failure_recovery
         concept: Cleanup graph
-        quote: Recovery order is a DAG of registered cleanup operations rather than a reverse stack, and an unresolved
-          node blocks only its transitive dependents.
+        quote: An unresolved or failed cleanup node blocks only its transitive dependents
       - chapter: 12_failure_recovery
         concept: Trajectory saga
-        quote: A trajectory saga durably registers a cleanup template before dispatching each effectful step
-          and binds any endpoint-generated target identifier once evidence settles the operation.
+        quote: records the duty and its dependencies before dispatch
   learner_graph:
     schema_version: 1
     field_example:
@@ -184,8 +180,9 @@ concept_map:
         reversal.
       status: draft
       evidence:
-        section: sec-vol3-failure-recovery-obligation-registration
-        quote: 'Registering a compensating step before dispatching the forward action creates an immediate addressing problem: when the worker sends a provisioning request, the cloud service has not yet created the environment or returned the handle needed to tear it down. Waiting until the reply arrives to log the cleanup would open a crash window in which a dropped connection orphans a live, billed environment with no local recovery record. The runtime instead durably registers a cleanup template *before* forward dispatch and binds the target identifier when evidence arrives\index{Cleanup template!deferred resource binding}. In our temporary test-infrastructure workflow, let `provision_test_env_r18` be the stable logical operation that provisions an isolated test environment, and let `release_test_env_r18` be its corresponding cleanup operation, a distinct logical identity that remains stable across retries and restarts\index{Operation ID!forward and cleanup operations}. Neither identity should be confused with the endpoint-generated environment identifier. That system handle, denoted `env_r18_01` in a successful provisioning run, becomes known to the runtime only after correlated response evidence settles the forward operation.'
+        section: sec-vol3-sagas-architecture
+        quote: coordinates compensating actions when established external effects must be remediated, while
+          explicitly preserving unresolved outcomes and inter-action dependencies.
     - id: vol3.field.compensation.settlement
       source: vol3.compensation
       predicate: requires evidence of
@@ -195,7 +192,7 @@ concept_map:
       status: draft
       evidence:
         section: sec-vol3-failure-recovery-cleanup-failures
-        quote: 'The coordinator retires a compensation entry only upon receiving verifiable outcome evidence, rather than assuming success simply because a remote call returned without a transport error. If a release call times out, three states remain possible: the environment may be gone, it may still be undergoing deallocation, or it may remain allocated. The settlement rules keep all three possibilities open. Furthermore, cleanup actions consume quota and wall-clock execution budget; a timed-out call refunds nothing\index{Budget reservation!cleanup timeout}. If cleanup cannot progress further within its assigned budget, the obligation stays on record with its accumulated evidence and an assigned escalation owner\index{Escalation!unsettled cleanup}. In this way, a failed agent trajectory can terminate safely without masking unresolved external leaks.'
+        quote: The coordinator retires a compensation entry only when it receives verifiable outcome evidence.
     - id: vol3.field.checkpoint.compensation
       source: vol3.checkpoint
       predicate: restores local state separately from
@@ -207,7 +204,8 @@ concept_map:
       status: draft
       evidence:
         section: sec-vol3-failure-recovery-semantic-compensation
-        quote: 'Semantic compensation reconciles those shared external resources, whereas a compatible checkpoint restores only the local workspace projection\index{Checkpoint!local restoration versus compensation} managed directly by the runtime. Checkpoints cannot reset remote cloud environments, running external daemons, dispatched batch jobs, or accrued service charges. Those external side effects demand semantic compensation. When recovery requires both local rollback and remote compensation, the runtime orchestrates both mechanisms, verifying the independent outcome of each path before declaring the system recovered.'
+        quote: When recovery requires both local rollback and remote compensation, the runtime coordinates both
+          mechanisms and verifies the outcome of each before declaring the system recovered.
     - id: vol3.field.watchdog.trajectory
       source: vol3.watchdog
       predicate: uses evidence to bound
@@ -218,5 +216,6 @@ concept_map:
       status: draft
       evidence:
         section: sec-vol3-failure-recovery-progress-evidence
-        quote: 'A watchdog that watches only raw tool return codes or uncanonicalized file timestamps either misses an agent toggling between two broken patches in `ws_r18` or raises a false alarm while the agent runs read-only log inspections. To evaluate trajectory health accurately, a semantic monitor requires three components: a concrete projection of task state, an authoritative observation stream, and a sliding comparison window\index{Semantic watchdog!progress evidence}. In our automated defect-repair scenario, meaningful evidence includes the source tree modifications, the specific regression suites executed against each candidate revision, and the resulting compiler or test diagnostic streams. Systems designers must maintain strict provenance for this evidence: a passing unit test validates only its scoped assertions, not complete task correctness. The runtime attaches the source revision, test scope, and verifier configuration\index{Provenance!watchdog comparisons} to every evaluation record, ensuring that the watchdog compares identical verification criteria across successive turns.'
+        quote: A semantic monitor needs a concrete projection of task state, an authoritative observation
+          stream, and a sliding comparison window
     maps: []

@@ -439,7 +439,7 @@ const spec = {
             "Never traversed",
             "Stalled at local minimum",
             "Partition by scope",
-            "3 / 3 scope X candidates returned"
+            "3 / 3 scope X candidates reached"
           ],
           "facts": {
             "masked_traversed": false,
@@ -890,7 +890,7 @@ const spec = {
           "text": {
             "stall": "stalls here",
             "reach": "eligible near q, still unreachable",
-            "extra": "3 / 3 eligible returned",
+            "extra": "3 / 3 eligible reached",
             "score": "score all"
           },
           "values": [
@@ -1105,7 +1105,7 @@ const spec = {
         },
         {
           "label": "Switch to an exact eligible scan",
-          "description": "In panel B (bottom sketch), when the filtered graph is small or heavily fragmented, retrieval switches to an exact scan of the eligible set and scores the first of 5 displayed eligible candidates directly against query q.",
+          "description": "In panel B (bottom sketch), the filter leaves few enough candidates for an exact scan within the request budget. The service scores the first of 5 eligible vectors against q.",
           "text": {
             "stall": "stalls here",
             "reach": "eligible near q, still unreachable",

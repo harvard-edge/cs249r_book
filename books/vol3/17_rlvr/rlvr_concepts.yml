@@ -20,18 +20,17 @@ concept_map:
     - Continuation sampling
     - Censored rollouts
   claims:
-    Sampled reward contrast: For binary group-relative training, unresolved assessments leave rewards missing, and an eligible
-      group of all passes or all failures contributes no reward gradient.
-    Reward hacking: A trajectory can earn a high proxy reward despite a poor task outcome, and group-relative training
-      can reinforce its sampled actions when it outscores other attempts in an eligible group.
-    Reward as measurement: The false-accept share of rewarded rollouts moves with the policy's current pass rate
-      rather than being a fixed verifier property, so reward shaping must preserve the priority of correct outcomes.
+    Sampled reward contrast: A complete group whose resolved rewards all tie contributes zero reward-driven gradient, while
+      unresolved assessments prevent the group from entering a complete-group update.
+    Reward hacking: A shortcut that earns a passing score can lead the trainer to reinforce the actions that produced it
+      even when the underlying task fails.
+    Reward as measurement: At fixed verifier error rates, false passes make up a larger share of passes as valid repairs become
+      rarer, so reward shaping must preserve the priority of observed passes over observed failures.
     Credit assignment: A terminal reward gives every turn the same reward-to-go, so separating a useful step from
       a faulty one is bought with a critic, more samples, or step-level signals, each at its own cost.
-    GRPO coefficients: GRPO replaces the learned critic with G rollouts per task and broadcasts one standardized
-      coefficient to every sampled token of a rollout, and its clipping and KL estimator choices change how that
-      signal is weighted. Per-rollout length normalization weights each token by A_i/N_i, favoring short passes
-      and long failures.
+    GRPO coefficients: At matching behavior and update probabilities, GRPO assigns each token the rollout's standardized
+      advantage divided by its length before averaging across the group, so shorter attempts receive
+      larger rewards or penalties per token.
     Zero-contrast groups: For G > 1 independent rollouts with fixed pass probability p and binary rewards, ties occur with
       probability p^G + (1-p)^G and give no reward gradient, so targeting p near 0.5 minimizes the mean
       number of rollouts per informative group.
@@ -47,16 +46,16 @@ concept_map:
       tests under controlled perturbations.'
     Verifier isolation: Grader isolation placed on the reward path protects the verdict from both the acting policy
       and the candidate code it submits, so a reward reflects executed tests rather than tampering.
-    Repeated-trial verification: For independent verification trials with equal pass probability p, requiring M
-      unanimous passes scales acceptance as p^M, stop-on-first-rejection bounds expected trials, and lone-pass flaky
-      amplification plus Jensen's inequality govern noisy rewards across heterogeneous candidates.
+    Repeated-trial verification: For M independent trials with common pass probability p, unanimous acceptance has probability p^M,
+      while with early rejection the trial count computed at the mean pass probability is a lower
+      bound on the mean count across heterogeneous candidates.
     Collection vs. release gating: Promoting a policy checkpoint to the internal rollout fleet is separate from
       production release, and pass@1 gains must be checked against broad-sampling pass@k and repeated-run pass^k.
-    Continuation sampling: 'Independent continuations from compatible intermediate states estimate expected return with a
-      standard error bounded by 1/(2√K) for K returns in [0,1], while exhaustive forking incurs quadratic
-      generation cost in the horizon.'
-    Censored rollouts: 'Infrastructure interruptions leave rewards unresolved, while exhaustion of a mandatory task budget
-      counts as failure, and silently discarding or penalizing censored rollouts biases training.'
+    Continuation sampling: Estimating an action's value requires drawing starting states from the environment distribution
+      conditional on the recorded history and measuring the outcomes of continuations from those
+      states.
+    Censored rollouts: An interruption that leaves a required check unfinished and no established failure leaves the reward
+      missing, while missing a mandatory deadline settles the trial as a failure.
   previews:
     - concept: Amdahl's law
       owner: 18_multi_agent
@@ -141,12 +140,11 @@ concept_map:
       evidence:
       - chapter: 17_rlvr
         concept: Sampled reward contrast
-        quote: For binary group-relative training, unresolved assessments leave rewards missing, and an eligible
-          group of all passes or all failures contributes no reward gradient.
+        quote: A complete group whose resolved rewards all tie contributes zero reward-driven gradient
       - chapter: 17_rlvr
         concept: Reward as measurement
-        quote: The false-accept share of rewarded rollouts moves with the policy's current pass rate rather than
-          being a fixed verifier property, so reward shaping must preserve the priority of correct outcomes.
+        quote: At fixed verifier error rates, false passes make up a larger share of passes as valid repairs
+          become rarer
     - source: Reward hacking
       predicate: exploits errors in
       target:
@@ -158,12 +156,12 @@ concept_map:
       evidence:
       - chapter: 17_rlvr
         concept: Reward hacking
-        quote: A trajectory can earn a high proxy reward despite a poor task outcome, and group-relative training
-          can reinforce its sampled actions when it outscores other attempts in an eligible group.
+        quote: A shortcut that earns a passing score can lead the trainer to reinforce the actions that produced
+          it
       - chapter: 17_rlvr
         concept: Reward as measurement
-        quote: The false-accept share of rewarded rollouts moves with the policy's current pass rate rather than
-          being a fixed verifier property, so reward shaping must preserve the priority of correct outcomes.
+        quote: At fixed verifier error rates, false passes make up a larger share of passes as valid repairs
+          become rarer
     - source: Reward as measurement
       predicate: must align reward with
       target:
@@ -175,13 +173,12 @@ concept_map:
       evidence:
       - chapter: 17_rlvr
         concept: Reward as measurement
-        quote: The false-accept share of rewarded rollouts moves with the policy's current pass rate rather than
-          being a fixed verifier property, so reward shaping must preserve the priority of correct outcomes.
+        quote: At fixed verifier error rates, false passes make up a larger share of passes as valid repairs
+          become rarer
       - chapter: 13_evaluation
         concept: Task acceptance contract
-        quote: A trial is credited as an accepted task only when evidence on the exact candidate bytes satisfies
-          its declared outcome, process, resource, and residual-duty criteria, and every verdict is pass, fail,
-          pending, or unknown, with no default to pass.
+        quote: the available evidence satisfies its declared outcome, process, resource, and residual-duty
+          criteria at the required evidence level.
   learner_graph:
     schema_version: 1
     field_example:
@@ -189,7 +186,8 @@ concept_map:
       links:
         - relationship: rel.rlvr.verifier
           section: sec-vol3-rlvr-score-intended-outcome
-          quote: 'can pass every test in `repair_accept_v1` while introducing a race condition on an untested concurrency path'
+          quote: can pass every test in `repair_accept_v1` while introducing a race condition on an untested
+            concurrency path.
           context: 'If the tests omit a concurrent execution path, training can reinforce a patch that fails on that path.'
     concepts:
     - id: vol3.reward
@@ -223,12 +221,8 @@ concept_map:
       status: draft
       evidence:
         section: sec-vol3-rlvr-score-intended-outcome
-        quote: 'A candidate patch for `pool_repair_01` can pass every test in `repair_accept_v1` while introducing
-          a race condition on an untested concurrency path, or, if the grading environment is writable,
-          modify the test runner so that a failing execution reports success. Both outcomes collect high
-          reward without solving the underlying engineering problem, but they represent two different defects:
-          incomplete test coverage vs. compromised measurement. Hardening the grader protects the measurement
-          process, but it does not make the underlying test criteria complete.'
+        quote: 'Both outcomes collect high reward without solving the underlying engineering problem, but they
+          represent two different defects: incomplete test coverage and compromised measurement.'
     - id: vol3.field.reward.credit
       source: vol3.reward
       predicate: supplies outcome information for
@@ -239,7 +233,8 @@ concept_map:
       status: draft
       evidence:
         section: sec-vol3-rlvr-baselines-credit
-        quote: 'When a binary check such as `repair_accept_v1` emits $1$ for a pass and $0$ for a failure, weighting by the raw score\index{Reward!binary outcome weighting} multiplies every failed rollout by zero, leaving the update with no signal to penalize the actions that failed. Standard estimators subtract a **baseline**\index{Baseline (policy gradient)!definition} from the raw outcome: the centered score is $\TrajectoryReward(\Trajectory)-\PolicyGradientBaseline(\InteractionHistory_0)$, where $\PolicyGradientBaseline(\InteractionHistory_0)$ depends on the initial task prompt and context $\InteractionHistory_0$ but remains independent of the sampled action sequence $\Trajectory$. That baseline can be a fixed scalar, an empirical rolling mean across task batches, or a parametric value estimate, and it does not necessarily require training a separate critic network [@williams1992simple].'
+        quote: along an estimated gradient direction that raises or lowers the log-probabilities of the sampled
+          actions, each weighted by a score for its rollout.
     - id: vol3.field.reward-hacking.grader
       source: vol3.reward-hacking
       predicate: motivates protection by
@@ -251,5 +246,7 @@ concept_map:
       status: draft
       evidence:
         section: sec-vol3-rlvr-assessment-workspaces
-        quote: 'As established in the dual-sandbox grader-isolation architecture of @sec-vol3-evaluation-gyms-grader-isolation (@fig-vol3-eval-gym-architecture), the rollout controller keeps the agent''s exploration workspace separate from the assessment workspace\index{Grader isolation!separate training workspaces} where rewards are computed. At episode end, the controller admits only permitted source diffs bound to the rollout identifier\index{Verifier isolation!candidate artifact admission} and base revision, applies them to a fresh fixture copy, and keeps protected test definitions and the verdict store outside the process and filesystem reach of the untrusted candidate code, treating candidate stdout, stderr, and exit codes strictly as telemetry rather than verdicts.'
+        quote: It keeps protected test definitions and the verdict store outside the process and filesystem
+          reach of the untrusted candidate code, and it treats candidate stdout, stderr, and exit
+          codes strictly as telemetry rather than verdicts.
     maps: []

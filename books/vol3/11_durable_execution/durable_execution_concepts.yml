@@ -23,13 +23,12 @@ concept_map:
     - Log event schema
     - Log compaction
   claims:
-    Failure-domain durability: An acknowledgment is durable only against the faults its storage tier survives, so
-      each write's durability is declared against a failure domain rather than assumed.
-    Trajectory log: Recovery state comes from an append-only, typed trajectory log, and the live trajectory record
-      is a deterministic fold over that log.
-    Durable intent before dispatch: An admitted operation's identity, arguments, grant reference, and reservation
-      must be durable under the declared failure domain before the request leaves, so no effect can exist without
-      its intent on record.
+    Failure-domain durability: The acknowledgment a write needs depends on which storage survives the failure, so durability must
+      name the failures the system tolerates.
+    Trajectory log: With complete event payloads and a deterministic reducer, folding reconstructs the precise control
+      state from the append-only log without re-executing external tools.
+    Durable intent before dispatch: For recovery to account for every possible effect, the runtime must commit the admitted request and
+      its reservation to persistent storage before that request ever leaves its control.
     Completeness rule: Where a crash falls in the ordering decides whether an operation is not dispatched, in doubt,
       or established, and an absent intent proves non-dispatch only in a complete authoritative log prefix.
     Checkpoint binding: A checkpoint binds the record snapshot, workspace snapshot, artifacts, and reducer versions
@@ -37,21 +36,20 @@ concept_map:
       is durable.
     Resume protocol: 'Resume verifies authoritative history and acquires fenced ownership, restores state, reconciles
       outstanding effects and charges, and checks current admission conditions before continuing.'
-    Record and replay: A sampled model reply cannot be regenerated, so reproduction substitutes recorded inputs
-      at nondeterministic boundaries, and one recording serves time-travel inspection, harness regression, and counterfactual
-      branching.
-    Checkpoint stride: Young's interval prices checkpoints when a crash loses work to re-execute, and once each
-      turn is logged the stride lengthens by the square root of the cost ratio because a crash costs reconstruction,
-      not resampling.
+    Record and replay: Replay substitutes recorded inputs at nondeterministic boundaries and reproduces a run only when the
+      record is complete and requests match, while a changed path starts a new execution.
+    Checkpoint stride: With the failure rate and checkpoint pause fixed, replacing re-execution with cheaper log
+      reconstruction lengthens the optimal checkpoint interval by the square root of the ratio of the
+      two recovery costs per turn.
     First-divergence localization: Debugging two executions steps boundary by boundary from a verified checkpoint
       to the first mismatch under a declared equivalence, because every later difference may be a consequence.
     Recovery retention: Current recovery, historical replay, and diagnostics need different artifacts on independent
       schedules, so retention is derived from the declared recovery and replay promise, not storage convenience.
     Fencing tokens: A monotonically increasing owner epoch checked at the resource rejects writes from a stalled
       holder that outlives its lease, because lease expiry alone is not exclusion.
-    In-doubt action: 'An admitted operation with an unresolved outcome is in doubt and may be retried only when the
-      endpoint''s repeat contract permits it or evidence rules out any prior or future effect from the
-      original attempt.'
+    In-doubt action: An admitted action with an unresolved outcome requires current permission to retry and either a
+      repeat guarantee or evidence that the first attempt had no effect and can no longer take
+      effect.
     Group commit: Coalescing intents into one shared durable acknowledgment divides storage work across the batch
       but not elapsed wait, so every member still waits the full flush and the batch timer must fit the dispatch
       latency budget.
@@ -134,13 +132,11 @@ concept_map:
       evidence:
       - chapter: 11_durable_execution
         concept: Failure-domain durability
-        quote: An acknowledgment is durable only against the faults its storage tier survives, so each write's
-          durability is declared against a failure domain rather than assumed.
+        quote: The acknowledgment a write needs depends on which storage survives the failure
       - chapter: 11_durable_execution
         concept: Durable intent before dispatch
-        quote: An admitted operation's identity, arguments, grant reference, and reservation must be durable
-          under the declared failure domain before the request leaves, so no effect can exist without its intent
-          on record.
+        quote: the runtime must commit the admitted request and its reservation to persistent storage before
+          that request ever leaves its control.
     - source: Trajectory log
       predicate: reconstructs
       target:
@@ -152,13 +148,10 @@ concept_map:
       evidence:
       - chapter: 11_durable_execution
         concept: Trajectory log
-        quote: Recovery state comes from an append-only, typed trajectory log, and the live trajectory record
-          is a deterministic fold over that log.
+        quote: folding reconstructs the precise control state
       - chapter: 10_agent_harness
         concept: Trajectory record
-        quote: Supervision needs one authoritative per-trajectory control record, written only by the harness,
-          holding contract, lifecycle state, accounting, grants, current invocations, the operation table, and
-          a live plan.
+        quote: holds write authority over the trajectory record
     - source: Durable intent before dispatch
       predicate: records intent before the effect covered by
       target:
@@ -170,13 +163,11 @@ concept_map:
       evidence:
       - chapter: 11_durable_execution
         concept: Durable intent before dispatch
-        quote: An admitted operation's identity, arguments, grant reference, and reservation must be durable
-          under the declared failure domain before the request leaves, so no effect can exist without its intent
-          on record.
+        quote: the runtime must commit the admitted request and its reservation to persistent storage before
+          that request ever leaves its control.
       - chapter: 12_failure_recovery
         concept: Trajectory saga
-        quote: A trajectory saga durably registers a cleanup template before dispatching each effectful step
-          and binds any endpoint-generated target identifier once evidence settles the operation.
+        quote: records the duty and its dependencies before dispatch
   learner_graph:
     schema_version: 1
     field_example:
@@ -184,7 +175,10 @@ concept_map:
       links:
         - relationship: rel.durable-execution.trajectory-log
           section: sec-vol3-durable-execution-log-evidence
-          quote: 'the reconstructed record keeps the admission and reservation and marks the test unresolved rather than inventing its outcome.'
+          quote: Folding the logged events through a deterministic reducer, starting from the initial record
+            $\ProjectedTrajectoryRecord_0$, rebuilds the recorded projection
+            $\ProjectedTrajectoryRecord_j$ at boundary $\LogPositionIndex$ without calling the
+            model or any tool.
           context: 'The worker restores the budget reservation and keeps the test unresolved until it obtains evidence of the outcome.'
     concepts:
     - id: vol3.log
@@ -217,7 +211,9 @@ concept_map:
       status: draft
       evidence:
         section: sec-vol3-durable-execution-effect-reconciliation
-        quote: 'When the inbox holds no settling record for `test_r18`, the worker queries the tool endpoint directly to recover the job and its execution output by reconciliation, a bounded status query by logical operation identity\index{Reconciliation!endpoint status lookup} under the tool''s contract. If the endpoint returns a verified completion record, that result confirms the status of `ws_r18` for that specific test run, though it does not imply that the broader repair objective has been met. If the endpoint cannot be reached or returns an ambiguous status, the operation remains in doubt. In that situation, the endpoint retry contract, rather than the absence of a response or a matching identifier, governs whether launching another attempt is safe.'
+        quote: The inbox retains authenticated completion records, indexed by trajectory identifier, logical
+          operation, and attempt identity, and stamped with executor signatures and scope
+          metadata for independent validation.
     - id: vol3.field.log.intent
       source: vol3.log
       predicate: persists
@@ -229,16 +225,7 @@ concept_map:
       status: draft
       evidence:
         section: sec-vol3-persistence-wal
-        quote: Recording the admitted request durably before dispatching it is classical **write-ahead logging**\index{Write-ahead
-          logging!definition} applied to trajectory dispatch. A durable history ensures that recovery can
-          identify every external operation that may have begun, even if network partitions or crashes prevent
-          the worker from ever receiving the reply. Under the runtime's declared failure model, an external
-          mutation that occurs without a recoverable record of intent is a **phantom effect**\index{Phantom
-          effect!definition}. Eliminating phantom effects requires two guarantees, strict write-ahead ordering
-          in the runtime execution pipeline and a storage substrate that reliably outlives the failures
-          the system claims to tolerate. Together they enact intent before effect
-          (principle \ref{pri-vol3-intent-before-effect}), whose ordering this section derives (@eq-vol3-wal-ordering)
-          and whose storage half it prices.
+        quote: Recording the admitted request durably before dispatching it is classical **write-ahead logging**
     - id: vol3.field.intent.settlement
       source: vol3.intent
       predicate: does not establish
@@ -249,17 +236,7 @@ concept_map:
       status: draft
       evidence:
         section: sec-vol3-persistence-wal
-        quote: '1. **Significance**: It converts a crash between dispatch and reply from an untracked phantom
-          effect into an unresolved operation with an explicit owner, at the price of placing one durable
-          acknowledgment on the critical path of every dispatch (@tbl-vol3-durable-ack-domains).
-
-          2. **Distinction**: A durable intent records that work may have escaped into the external environment.
-          It does not certify that the remote endpoint committed or executed the work, nor does it mandate
-          that a recovered worker must re-execute it.
-
-          3. **Common pitfall**: Taking an acknowledgment from storage that shares the failure boundary
-          the design claims to survive, such as writing to a local scratch volume under a system contract
-          that promises resilience against host or volume loss.'
+        quote: A durable intent records that work may have escaped into the external environment.
     - id: vol3.field.checkpoint.log
       source: vol3.checkpoint
       predicate: binds restored state to
@@ -271,7 +248,9 @@ concept_map:
       status: draft
       evidence:
         section: sec-vol3-durable-execution-recovery-boundaries
-        quote: 'If a runtime snapshots the control record at one instant and copies the workspace directory a few seconds later while a tool is writing files, restoring the pair produces a torn state. In a torn state, the record refers to file bytes that the snapshot lacks, or the reverse.[^fn-consistent-cut-checkpoint] A checkpoint must therefore freeze both halves at an authoritative log position $\CheckpointLogPosition$, mirroring the fold boundary $\LogPositionIndex$, rather than at a loose model turn. A checkpoint manifest serves as the formal contract for this boundary. It binds $\CheckpointLogPosition$ to the record snapshot, the workspace snapshot, references to external artifacts, cryptographic hashes for integrity, and the reducer schema versions required to interpret them. The control record snapshot captures cumulative resource consumption, active budget reservations, approval states, and in-flight operations\index{Checkpoint!outstanding obligations} with their identities and settlement owners. These obligations persist in the record even while a crashed agent awaits replacement.'
+        quote: A checkpoint must therefore freeze both halves at an authoritative log position
+          $\CheckpointLogPosition$, mirroring the fold boundary $\LogPositionIndex$, rather than
+          at a loose model turn.
     - id: vol3.field.checkpoint.settlement
       source: vol3.checkpoint
       predicate: does not replace
@@ -281,13 +260,6 @@ concept_map:
       status: draft
       evidence:
         section: sec-vol3-durable-execution-effect-reconciliation
-        quote: Restoring the log leaves `test_r18` in doubt, and the remote test runner may have finished
-          and reported its result while no worker was alive to receive it. To keep such callbacks from vanishing
-          with the crashed process, durable execution moves the harness's result wakeup registrations out
-          of worker memory into a durable result inbox that operates independently of any single host. The
-          inbox retains authenticated completion records, indexed by trajectory identifier, logical operation,
-          and attempt identity, and stamped with executor signatures and scope metadata for independent
-          validation. The current trajectory owner ingests this evidence into the log and the `operation_table`.
-          However, receiving an inbox message does not settle an operation. Pending statuses, gateway timeouts,
-          and partial payloads leave the operation in doubt.
+        quote: Restoring the log leaves `test_r18` in doubt, and the remote test runner may have finished and
+          reported its result while no worker was alive to receive it.
     maps: []

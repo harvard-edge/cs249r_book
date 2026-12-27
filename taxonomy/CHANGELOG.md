@@ -4,6 +4,10 @@ Versions follow `MAJOR.MINOR-draft` (`status: editorial-draft`) until the first 
 
 **Identifier policy.** Concept identities (`mlsys.kv-cache`) are permanent: they are never renamed or reused. A concept that is merged or withdrawn is listed under `retired` in `taxonomy/taxonomy.yml` with the identity that replaces it, and links to it redirect. Readable codes (`P4.5`) are stable within a minor version and may be renumbered in a new minor or major version; tools should store identities, not codes. Relation identities (`limits`, `reduces`) follow the same rule as concepts.
 
+## 0.4-draft (December 27, 2026)
+
+- The definition of an in-doubt action now covers a crash that leaves the worker unsure whether the request was sent. In the Volume III recovery example, the same durable intent can survive a crash just before or just after dispatch. The model review checked the definition against the existing relationships.
+
 ## 0.4-draft (December 16, 2026)
 
 - Download the standalone explorer and its SHA-256 checksum at https://mlsysbook.ai/taxonomy/. Extract the ZIP and open index.html to browse offline. The source directory builds independently with Python and Graphviz.
