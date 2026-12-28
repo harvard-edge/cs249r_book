@@ -1052,7 +1052,6 @@ class NotationRegistry:
     CountedFailureIndicator: NotationSymbol  # indicator that one classified call outcome counts as an infrastructure failure against a breaker's scope ($e$) [dimensionless]
     CovariateDriftBound: NotationSymbol  # worst-case excess task cost of behavior cloning, growing with the square of the episode length ($\mathcal{O}(S^2 \epsilon)$)
     CoverageFactor: NotationSymbol  # number of standard deviations a calibrated confidence bound adds when a covariance is turned into a spatial safety margin ($k$) [dimensionless]
-    CpuEnergy: NotationSymbol  # energy the host CPUs consume over a stated interval ($E_{\text{CPU}}$) [J]
     CredibleBrakingDeceleration: NotationSymbol  # validated low-tail deceleration the machine achieves under its stated conditions, not the datasheet peak ($a_{\text{brake}}$) [m/s^2]
     CreditWindowCapacity: NotationSymbol  # fixed number of credits a credit-based flow-control channel holds, its bound on admitted in-flight items ($N_{\text{win}}$)
     CriticActionReturnEstimate: NotationSymbol  # action-value estimate a learned critic network with parameters phi predicts for a state and action ($Q_{\phi}$)
@@ -1887,7 +1886,6 @@ class NotationRegistry:
     GpdCumulativeDistribution: NotationSymbol  # cumulative distribution function of the generalized Pareto distribution of threshold exceedances ($F_{\text{GPD}}$) [dimensionless]
     GpdScaleParameter: NotationSymbol  # scale parameter of the generalized Pareto distribution fitted to exceedances over a threshold ($\tilde{\sigma}$) [varies]
     GpuAvailability: NotationSymbol  # probability that one GPU is up at a randomly chosen instant ($A_{\text{GPU}}$) [dimensionless]
-    GpuEnergy: NotationSymbol  # energy the GPU boards consume over a stated interval, as board telemetry reports it ($E_{\text{GPU}}$) [J]
     GpuFailureRate: NotationSymbol  # rate at which one GPU fails, the reciprocal of its mean time to failure ($\lambda_{\text{GPU}}$) [failures/hour]
     GpuMttf: NotationSymbol  # mean time to failure of one GPU, its average operating time before it fails ($\text{MTTF}_{\text{GPU}}$) [hours]
     GpuTopologicalDistance: NotationSymbol  # topological distance between two GPUs, 0 on the same node, 1 in the same rack and 2 across racks ($d$) [dimensionless]
@@ -2635,7 +2633,6 @@ class NotationRegistry:
     MeasurementWindowStart: NotationSymbol  # start instant of a power or energy measurement window ($t_{\text{start}}$) [s]
     MechanicalEnergy: NotationSymbol  # total mechanical energy of a second-order system, its kinetic energy plus the potential energy stored in its spring or proportional feedback ($E_{\text{mech}}$) [J]
     MechanicalEnergyDerivative: NotationSymbol  # time derivative of the total mechanical energy along system trajectories, the net power into the system ($\dot{E}_{\text{mech}}$) [W]
-    MechanicalImpedanceMap: NotationSymbol  # mechanical impedance, the map from an imposed motion to the force that answers it ($Z$) [varies]
     MechanicalPlantState: NotationSymbol  # state of the mechanical plant: generalized positions stacked with generalized velocities ($\mathbf{x}$)
     MechanicalWork: NotationSymbol  # mechanical work a force does on a body over the distance it acts ($W$) [J]
     MechanismAcceptanceProbability: NotationSymbol  # probability that one attempt at a task is accepted with an added mechanism, such as a check, a sandbox boundary or a prompt cache, in place ($p'_{\text{acc}}$) [dimensionless]
@@ -2650,7 +2647,6 @@ class NotationRegistry:
     MemoryEntryDeathGeneration: NotationSymbol  # source generation at which a later edit stops supporting a derived memory entry ($g_{\text{death}}$)
     MemoryHierarchyLevelCount: NotationSymbol  # number of levels in a memory hierarchy, such as registers, shared memory and DRAM ($N_{\text{mem}}$)
     MemoryHoldDuringWait: NotationSymbol  # accelerator memory a paused trajectory withholds, multiplied by how long it waits ($O_{\text{mem}}$) [bytes*s]
-    MemorySubsystemEnergy: NotationSymbol  # energy the memory subsystem consumes over a stated interval, outside any other measured component ($E_{\text{memory}}$) [J]
     MergedAttentionOutput: NotationSymbol  # attention output accumulated over two key blocks taken together, the block partial outputs rescaled to the merged softmax statistics and added ($\mathbf{O}^{\text{new}}$)
     MergedSoftmaxMaximum: NotationSymbol  # largest score over two softmax blocks taken together, the maximum online softmax carries forward after merging a block ($m^{\text{new}}$) [dimensionless]
     MergedSoftmaxNormalizer: NotationSymbol  # softmax denominator over two blocks taken together, the block sums rescaled to the merged maximum and added ($z^{\text{new}}$) [dimensionless]
@@ -2864,7 +2860,7 @@ class NotationRegistry:
     ObservationAge: NotationSymbol  # age of the state the permission path acts on, from the exposure midpoint at the sensor to the decision ($t_{\text{age}}$) [s]
     ObservationAgeBudget: NotationSymbol  # configured upper bound on observation age above which a consumer refuses a state ($t_{\text{age},\max}$) [s]
     ObservationAgeDisplacement: NotationSymbol  # displacement the robot accumulates between an observation's capture and the end of its observation age ($\Delta \mathbf{p}$) [m]
-    ObservationBinding: NotationSymbol  # function that binds a staged observation to the artifact it describes, as an artifact, kind, revision, range and content identifier tuple ($\lambda$)
+    ObservationBinding: NotationSymbol  # function that binds a staged observation to its input artifacts, as a set with one tuple of artifact, kind, revision, range and content identifier per input ($\lambda$)
     ObservationByteBudget: NotationSymbol  # maximum number of bytes of captured tool output staged as one observation ($M_{\text{obs},\max}$) [bytes]
     ObservationContractTuple: NotationSymbol  # formal observation contract tuple binding capture timestamp, frame, payload, and health metadata ($\mathcal{O}$)
     ObservationCount: NotationSymbol  # number of observations in a dataset a model is fitted to ($N_{\text{obs}}$)
@@ -4778,7 +4774,6 @@ class NotationRegistry:
     UnloadedTickExecutionTime: NotationSymbol  # execution time of the permission tick measured without proposal-side load ($t_{\text{unloaded}}$) [s]
     UnmitigatedHardwareFaultRate: NotationSymbol  # rate of hardware faults whose hazardous effect no diagnostic mitigates, the rate compared with the target hazard rate ($\lambda_{\text{unmitigated}}$) [1/h]
     UnmodeledCommandPathDelay: NotationSymbol  # unmodeled delay added to the command path between the permission path and the drive, beyond the budgeted fieldbus time ($\Delta t_{\text{bus}}$) [s]
-    UnobservableForceOffset: NotationSymbol  # arbitrary offset trajectory that, subtracted from the contact force and added to the sensor bias, leaves the force sensor's reading unchanged ($\Delta$) [N]
     UnobservedUnknownSpace: NotationSymbol  # part of the spatial memory map whose cells are unobserved or whose evidence has expired, which supplies no clearance evidence ($\mathcal{M}_{\text{unknown}}$)
     UnprojectionJacobian: NotationSymbol  # Jacobian of a camera-frame point with respect to its pixel coordinates and depth, which carries measurement covariance into Cartesian covariance ($\mathbf{J}_{\text{unproj}}$)
     UnreservedStopDelay: NotationSymbol  # delay between stop dispatch and physical stop onset that the planned schedule did not reserve, such as an uncharged communication or actuator delay ($\delta$) [s]
