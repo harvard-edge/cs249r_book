@@ -71,7 +71,7 @@
         {
           label: 'Enable inverter bridge and release brake',
           description:
-            'With both STO1 and STO2 at 24 V, the drive powers its gate-drive supply and inverter bridge while the separate brake supply releases the spring holding brake so motor M produces controlled torque.'
+            'STO1 enables the gate-drive supply and STO2 enables the inverter bridge. With both inputs at 24 V, the drive can produce torque. The separate brake supply releases the spring holding brake.'
         },
         {
           label: 'Press E-stop: open S1 and S2 together',
@@ -81,12 +81,12 @@
         {
           label: 'Cut STO gate-drive (τ = 0); clamp brake',
           description:
-            'Releasing K1 and K2 drops both STO1 and STO2 to 0 V (disabling gate-drive power so inverter torque τ = 0 even if 1 channel had faulted; rotor may coast briefly) while power loss clamps the spring holding brake.'
+            'Releasing K1 and K2 drops both STO1 and STO2 to 0 V (disabling gate-drive power so inverter torque τ = 0 and the rotor may coast briefly) while power loss clamps the spring holding brake.'
         },
         {
           label: 'Verify series EDM closed before reset',
           description:
-            'Re-closing S1 and S2 alone does not restart the drive (an undrawn manual-reset latch holds coils off): because both K1 and K2 released cleanly (0 of 1 contacts welded), series NC EDM closes and permits reset.'
+            'Re-closing S1 and S2 alone does not restart the drive (an undrawn manual-reset latch holds coils off): because both K1 and K2 released cleanly, series NC EDM closes and permits reset.'
         }
       ],
       weldedK1: [
@@ -98,7 +98,7 @@
         {
           label: 'Energize 24 V coils K1 and K2',
           description:
-            'Energizing 24 V coils K1 and K2 closes both NO enable blades (STO1 = 24 V, STO2 = 24 V, torque permitted) and force-guides both NC EDM contacts open; K1 NO now welds shut.'
+            'Energizing 24 V coils K1 and K2 closes both NO enable blades (STO1 = 24 V, STO2 = 24 V, torque permitted) and force-guides both NC EDM contacts open; K1 NO can weld shut during operation.'
         },
         {
           label: 'Drive active while K1 NO welds shut',
@@ -113,7 +113,7 @@
         {
           label: 'Cut torque via K2/STO2 under 1 weld',
           description:
-            'Even with STO1 stuck at 24 V, healthy K2 opens STO2 = 0 V; because gate-drive power requires both channels, losing STO2 alone forces inverter torque τ = 0 while K2 switches off the spring holding brake.'
+            'STO1 stays at 24 V, but K2 opens its enable contact. STO2 drops to 0 V and the inverter bridge stops producing torque. K2 also cuts power to the brake circuit. The spring clamps the shaft as the coil current decays.'
         },
         {
           label: 'Lock out restart via force-guided K1 EDM',
@@ -145,7 +145,7 @@
         {
           label: 'Remove torque via healthy STO2 channel',
           description:
-            'Because K2 opens STO2 = 0 V and the drive gate-drive supply requires dual-channel agreement, 1 shorted STO1 input cannot sustain inverter power: torque drops to τ = 0 and the spring holding brake clamps.'
+            'K2 opens its enable contact and STO2 drops to 0 V. The inverter bridge stops producing torque even though the short keeps STO1 at 24 V. The spring holding brake clamps.'
         },
         {
           label: 'Expose relay-EDM limit on wire shorts',
@@ -285,7 +285,7 @@
       drawSwitchBlade(78, 232, 106, sClosed, '#ffffff', sClosed ? '#059669' : '#DC2626');
       circuitLayer.append(
         mk('line', { x1: 92, y1: 68, x2: 92, y2: 106, stroke: '#475569', 'stroke-width': 1.1, 'stroke-dasharray': '3,3' }),
-        mk('line', { x1: 92, y1: 118, x2: 92, y2: 226, stroke: '#475569', 'stroke-width': 1.1, 'stroke-dasharray': '3,3' })
+        mk('line', { x1: 92, y1: 134, x2: 92, y2: 226, stroke: '#475569', 'stroke-width': 1.1, 'stroke-dasharray': '3,3' })
       );
 
       // Redraw K1 & K2 NC EDM and NO enable blades and restore horizontal force-guided dashed linkages + 24 V stubs:
@@ -363,7 +363,7 @@
           mk('text', { x: 628, y: 159, 'text-anchor': 'middle', 'font-size': '9.5', 'font-weight': '700', fill: '#047857' }, 'τ ENABLED'),
           mk('line', { x1: 628, y1: 166, x2: 628, y2: 181, stroke: '#059669', 'stroke-width': 2.2 }),
           mk('circle', { cx: 628, cy: 203, r: 19, fill: 'none', stroke: '#059669', 'stroke-width': 2.4 }),
-          mk('rect', { x: 564, y: 324, width: 96, height: 32, rx: 0, fill: 'none', stroke: '#059669', 'stroke-width': 1.8, 'stroke-dasharray': '4,2' })
+          mk('rect', { x: 564, y: 314, width: 96, height: 49, rx: 0, fill: 'none', stroke: '#059669', 'stroke-width': 1.8, 'stroke-dasharray': '4,2' })
         );
       } else if (index === 1) {
         circuitLayer.append(
@@ -376,7 +376,7 @@
         );
         if (brakeClamped) {
           circuitLayer.append(
-            mk('rect', { x: 564, y: 324, width: 96, height: 32, rx: 0, fill: 'none', stroke: '#007A87', 'stroke-width': 2.2 })
+            mk('rect', { x: 564, y: 314, width: 96, height: 49, rx: 0, fill: 'none', stroke: '#007A87', 'stroke-width': 2.2 })
           );
         }
       }
@@ -464,7 +464,7 @@
 
       readout.textContent =
         faultMode === 'weldedK1' && index >= 3
-          ? 'Single-fault tolerance: K2 still removes STO2 so gate-drive power drops τ = 0, and force-guided K1 NC EDM stays open to block restart.'
+          ? 'K2 drops STO2 to 0 V and the inverter bridge stops producing torque. The welded K1 enable contact holds its EDM contact open, blocking restart.'
           : faultMode === 'shortSto1' && index >= 3
             ? 'Downstream wire short on STO1: opening S2 drops K2 and STO2 to 0 V (cutting τ = 0), while drive-internal STO discrepancy checks block restart since relay EDM sees released armatures.'
             : 'Out-of-band hardware path: positive-break S1/S2, force-guided K1/K2, and dual STO inputs remove torque independently of any processor; spring brake provides power-loss holding restraint.';
@@ -482,7 +482,7 @@
       intro:
         'Switch the 24 V dual-channel interlock through normal energization, positive-break E-stop torque removal, spring-brake clamping, and EDM restart blocking when 1 contact welds.',
       scope:
-        'Deterministic hardware interlock trace over fig04_sto_safety_circuit.svg (synthesized from ISO 13849-1 and IEC 61800-5-2; 24 V control rail): positive-break E-stop contacts S1/S2, force-guided relays K1/K2 (mechanically linked NO enable and NC external-device-monitoring contacts), dual drive STO1/STO2 inputs gating the inverter bridge, and separate power-loss spring brake. Illustrates single-fault response mechanisms, not a certified integrity level or stopping distance.',
+        'Deterministic hardware interlock trace over fig04_sto_safety_circuit.svg (synthesized from ISO 13849-1 and IEC 61800-5-2; 24 V control rail): positive-break E-stop contacts S1/S2, force-guided relays K1/K2 (mechanically linked NO enable and NC external-device-monitoring contacts), dual drive STO1/STO2 inputs gating the inverter bridge, and separate power-loss spring brake. The holding brake requires separate qualification for dynamic stopping. The circuit illustrates a single-fault response without establishing an integrity level or stopping distance.',
       viewControls,
       steps,
       render(i, { stage, details }) {
