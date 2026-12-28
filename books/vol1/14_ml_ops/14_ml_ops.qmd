@@ -1278,7 +1278,7 @@ The registry identifies the model that ran. To reproduce its training run, the t
 $$\text{Model Output} = \TrainingPipelineFunction(\text{Code}_{\ArtifactVersion}, \text{Data}_{\ArtifactVersion}, \text{Config}_{\ArtifactVersion}, \text{Environment}_{\ArtifactVersion}; \ExecutionNondeterminism)$$ {#eq-model-reproducibility}
 where $\ArtifactVersion$ identifies an immutable version hash and $\ExecutionNondeterminism$ captures execution nondeterminism. Exact reproduction requires freezing all four versioned inputs alongside random seeds, dataloader sample ordering, deterministic GPU reduction kernels, and identical accelerator hardware architectures.
 
-Fixing random seeds (such as `torch.manual_seed(42)`) still fails to guarantee bitwise reproducibility across training runs on accelerator hardware. The root cause is finite-precision arithmetic. In exact arithmetic, addition is associative, so $(\FirstFloatingPointAddend+ \SecondFloatingPointAddend) + \ThirdFloatingPointAddend= \FirstFloatingPointAddend+ (\SecondFloatingPointAddend+ \ThirdFloatingPointAddend)$. Floating-point addition breaks associativity because each intermediate sum is rounded to fit a finite number of bits. Suppose several threads add their contributions to the same gradient. Each atomic update adds one contribution without losing another thread's update, but the accelerator can perform these additions in a different order on each run. The rounded sums can then differ in their least significant bits, and these differences can compound over thousands of optimization steps. With the other conditions fixed, deterministic reduction algorithms remove this source of variation by fixing the order of addition, which can reduce parallel throughput (@sec-benchmarking-reproducibility-standardization-7ecf).
+Fixing random seeds (such as `torch.manual_seed(42)`) still fails to guarantee bitwise reproducibility across training runs on accelerator hardware. The root cause is finite-precision arithmetic. In exact arithmetic, addition is associative, so $(\FirstFloatingPointAddend+ \SecondFloatingPointAddend) + \ThirdFloatingPointAddend= \FirstFloatingPointAddend+ (\SecondFloatingPointAddend+ \ThirdFloatingPointAddend)$. Floating-point addition breaks associativity because each intermediate sum is rounded to fit a finite number of bits. Suppose several threads add their contributions to the same gradient. Each atomic update adds one contribution without losing another thread's update, but the accelerator can perform these additions in a different order on each run. The rounded sums can then differ in their least significant bits, and these differences can compound over thousands of optimization steps. With the other conditions fixed, deterministic reduction algorithms remove this source of variation by fixing the order of addition, which can reduce parallel throughput.
 
 ::: {.column-margin .margin-pointer}
 ↩ The floating-point formats, their dynamic ranges, and where accumulated rounding error matters in training are established in @sec-model-training-mixedprecision-training-9218.
@@ -1543,7 +1543,11 @@ Both liabilities shrink once a notebook runs like a script. Headless execution w
 
 Extracting the transformation into a tested module takes work, but both paths can then use the same code and explicit settings. Running the notebook from a clean start can expose dependencies on hidden state. Comparing session lengths for the same requests catches a mismatch even when both runs finish. If skew goes undetected, the cost can grow with each day of exposure (napkin math \ref{nbk-ml-ops-cost-silent-failures}).
 
-Modular training logic also allows a pipeline to schedule repeatable experiments within the node's resource budget. Concurrent runs compete for accelerator memory, host preprocessing capacity, and storage bandwidth. Enforcing resource limits recorded alongside each run's configuration keeps experiments within the capacity reserved for them. If execution can be interrupted, checkpoint-and-resume (@sec-model-training-training-state-checkpoints-5b3e) preserves completed training work without requiring the entire run to restart.
+Modular training logic also allows a pipeline to schedule repeatable experiments within the node's resource budget. Concurrent runs compete for accelerator memory, host preprocessing capacity, and storage bandwidth. Enforcing resource limits recorded alongside each run's configuration keeps experiments within the capacity reserved for them. If execution can be interrupted, checkpoint-and-resume preserves completed training work without requiring the entire run to restart.
+
+::: {.column-margin .margin-pointer}
+↩ What a checkpoint must save to resume training is established in @sec-model-training-training-state-checkpoints-5b3e.
+:::
 
 The evidence from production monitoring and diagnosis determines whether another run is worth its cost (@sec-ml-operations-retraining-decisions-7d3a). A pipeline that can run on demand still produces only candidates. Validation determines which of them may ship.
 
@@ -1556,6 +1560,10 @@ Training pipelines produce model candidates, and model validation\index{Model va
 :::
 
 The evaluation process begins with performance testing against a holdout test set\index{Holdout test set!performance evaluation} sampled to represent the current production population and refreshed as that population changes. The team computes core metrics such as accuracy, AUC, precision, recall, and F1 score [@rainio2024] and tracks them over time to detect degradation from data drift [@ibm_data_drift]. @Sec-ml-operations-model-infrastructure-monitoring-3988 shows how such drift appears in live telemetry.
+
+::: {.column-margin .margin-pointer}
+↩ How the F1 score combines precision and recall is established in @sec-benchmarking-evaluation-metrics-6bac.
+:::
 
 Beyond static evaluation, production pipelines expose candidate weights to live traffic in controlled stages\index{Deployment!controlled, risk mitigation} (shadow, canary, and blue-green deployment) while bounding the blast radius, and @sec-ml-operations-model-deployment-b9b9 develops each. Validation defines the evidence every stage must produce before a candidate advances. A candidate evaluated on a different traffic slice or time window can appear to improve because the requests changed. A fair comparison therefore needs comparable users and time periods, with the same outcome window for both models. Cloud ML platforms support controlled evaluation through request replay, shadow serving, and synthetic load testing. The comparison must also be recorded. Experiment trackers such as Weights & Biases [@weights_biases_platform] log the data slice, time window, configuration, and metrics used for each candidate, so a promotion decision can be audited and repeated under the same conditions.
 
@@ -1692,7 +1700,11 @@ A staging test may show that two copies of the ranking tables fit in memory. The
 
 The specific tool matters less than the property it enforces. Infrastructure-as-code tools such as Terraform\index{Terraform!infrastructure as code} [@terraform] version infrastructure definitions alongside application code. A team can then reproduce the accelerator type, network policy, storage permissions, and scaling limits of a training or serving environment on any cloud provider or on-premises hardware, and can audit and test those definitions in the same CI/CD pipelines as the model. Containerization\index{Containerization!ML deployment} provides the same reproducibility boundary for runtime dependencies. Docker [@docker] packages the model, libraries, and serving code into an isolated unit, and orchestration systems such as Kubernetes\index{Kubernetes!ML orchestration} [@kubernetes_orchestration] deploy that unit repeatedly while keeping resource allocation, scaling, and health management explicit.
 
-Declarative provisioning must also account for constraints on a single accelerator node that conventional stateless web deployments ignore. The definitions must match driver, CUDA, and runtime versions across one to eight local accelerators, and they must cover on-premises and edge targets when latency or privacy keeps inference off the cloud. Any replica startup or autoscaling\index{Autoscaling!ML workloads} [@aws_autoscaling] policy must factor in the cold-start overhead of loading the model (@sec-model-serving-model-loading-initialization-cc5a).
+Declarative provisioning must also account for constraints on a single accelerator node that conventional stateless web deployments ignore. The definitions must match driver, CUDA, and runtime versions across one to eight local accelerators, and they must cover on-premises and edge targets when latency or privacy keeps inference off the cloud. Any replica startup or autoscaling\index{Autoscaling!ML workloads} [@aws_autoscaling] policy must factor in the cold-start overhead of loading the model.
+
+::: {.column-margin .margin-pointer}
+↩ How model loading, initialization, and warm-up delay a new replica is established in @sec-model-serving-model-loading-initialization-cc5a.
+:::
 
 Infrastructure as code specifies how to provision a node, and an autoscaling controller adjusts the number of serving replicas as demand changes. It estimates the capacity needed to carry the expected request rate with the headroom described in @sec-ml-operations-hardware-utilization-patterns-5c10. Because a new replica contributes no capacity until it has loaded and warmed the model, the controller must request it before the running replicas exhaust their headroom. When demand falls, the controller can withdraw a replica after its outstanding requests finish, provided the remaining replicas retain enough headroom.
 
@@ -2048,7 +2060,7 @@ class EdgeTierBudgets:
     gateway_band_str = fmt_qty_range(gateway_rung, gateway_band_hi, watt, precision=0, commas=False)
 ```
 
-Edge AI\index{Edge AI!deployment patterns} runs machine learning inference at or near the data source rather than in centralized cloud infrastructure [@reddi2020], and its operations inherit the memory and power envelopes that separate the deployment tiers (@sec-ml-systems-tinyml-ubiquitous-sensing-scale-a67b). To fit those envelopes, a model bound for an edge device may be pruned or distilled, and it is often quantized [@warden2020tinyml; @david2021tensorflow]. On microcontrollers (TinyML\index{TinyML!operational constraints}) it can run through an inference framework such as TensorFlow Lite Micro [@david2021tensorflow] using optimized kernels such as CMSIS-NN on Arm Cortex-M processors [@lai2018cmsis].
+Edge AI\index{Edge AI!deployment patterns} runs machine learning inference at or near the data source rather than in centralized cloud infrastructure [@reddi2020], and its operations inherit the memory and power envelopes that separate the deployment tiers (@sec-ml-systems-deployment-spectrum-71be). To fit those envelopes, a model bound for an edge device may be pruned or distilled, and it is often quantized [@warden2020tinyml; @david2021tensorflow]. On microcontrollers (TinyML\index{TinyML!operational constraints}) it can run through an inference framework such as TensorFlow Lite Micro [@david2021tensorflow] using optimized kernels such as CMSIS-NN on Arm Cortex-M processors [@lai2018cmsis].
 
 Power budgets across edge devices span about `{python} EdgeTierBudgets.span_orders_word_str` orders of magnitude, from milliwatts for sensors through watts for gateways to `{python} EdgeTierBudgets.automotive_word_str` of watts in automotive systems. A deployment splits work across three tiers of its own, from the device up to the cloud. Sensor-level microcontrollers at `{python} EdgeTierBudgets.sensor_band_str` filter and detect, gateways at `{python} EdgeTierBudgets.gateway_band_str` run heavier inference, and the cloud distributes models and retrains. Latency-critical decisions stay local while expensive work moves upward.
 
@@ -2068,7 +2080,7 @@ Over-the-air (OTA) model updates\index{Over-the-air update!model distribution} a
 
 Update scheduling must account for device connectivity patterns, power availability, and operational criticality. The self-test and watchdog can catch crashes and hangs but cannot show how well the model detects wake words in homes. Controlled rollout therefore proceeds across the fleet, starting with a small group of devices that covers every hardware revision and widening only while wake rates, revert counts, and battery drain stay within limits.
 
-Monitoring and tier coordination must fit inside the same power and bandwidth budgets. Because continuous streaming would drain the battery, the device sends lightweight telemetry. It reports compact metrics (inference latency, power draw, and operational proxy counters) alongside device-level health signals (thermal status, battery levels, and connectivity quality) that predict maintenance needs before a node fails. When local load or link quality shifts, edge-cloud coordination can offload heavier inference to a gateway where feature caching avoids redundant computation. Federated learning lets edge devices contribute model updates rather than raw training records, and @sec-responsible-engineering-technical-privacy-protection-methods-4a74 develops the privacy protections those updates still need.
+Monitoring and tier coordination must fit inside the same power and bandwidth budgets. Because continuous streaming would drain the battery, the device sends lightweight telemetry. It reports compact metrics (inference latency, power draw, and operational proxy counters) alongside device-level health signals (thermal status, battery levels, and connectivity quality) that predict maintenance needs before a node fails. When local load or link quality shifts, edge-cloud coordination can offload heavier inference to a gateway where feature caching avoids redundant computation.
 
 Edge AI also depends on graceful degradation. When heat or a depleted battery limits the hardware, the edge runtime must shed load dynamically by lowering the input sample rate, skipping optional processing stages, or falling back to a shallow heuristic model. It must do so within a fallback policy validated for the application's safety and quality requirements.
 
@@ -2238,13 +2250,21 @@ Distinguishing compute execution from memory or pipeline stalls requires measuri
 
 : **GPU Utilization Patterns**: Illustrative utilization signatures suggest hypotheses, not unique diagnoses. High kernel-active time does not establish compute saturation. Confirm candidates with achieved arithmetic throughput, memory traffic, stall counters, and an execution trace before choosing an optimization. {#tbl-gpu-utilization-patterns tbl-colwidths="[15,15,23,47]"}
 
-The iron law of ML systems\index{Iron law of ML systems!production monitoring} (principle \ref{pri-iron-law}) relates execution time to the amount of work and the realized time per operation. The sequential execution model separates the time spent moving data, performing arithmetic, and paying fixed overhead. Each signature points to one part of that time. The compute-bound signature points to the compute term $\Operations/(\PeakRate \cdot \EfficiencyHw)$, the bandwidth-bound signature points to the memory term $\DataVolume/\Bandwidth$, and low utilization of both points to the data pipeline. The trace and counters therefore guide which term to investigate when a latency SLO is violated (@sec-appdx-dam-taxonomy-bottleneck-diagnostic-3fc9 maps each symptom to its dominant D·A·M term and identifies which optimizations move the limiting constraint).
+The iron law of ML systems\index{Iron law of ML systems!production monitoring} (principle \ref{pri-iron-law}) relates execution time to the amount of work and the realized time per operation. The sequential execution model separates the time spent moving data, performing arithmetic, and paying fixed overhead. Each signature points to one part of that time. The compute-bound signature points to the compute term $\Operations/(\PeakRate \cdot \EfficiencyHw)$, the bandwidth-bound signature points to the memory term $\DataVolume/\Bandwidth$, and low utilization of both points to the data pipeline. The trace and counters therefore guide which term to investigate when a latency SLO is violated.
+
+::: {.column-margin .margin-pointer}
+↪ How to choose an optimization once the limiting term is known is developed in @sec-appdx-dam-taxonomy-bottleneck-diagnostic-3fc9.
+:::
 
 The utilization figures for training and online serving answer different questions. For batch training or batch (static) inference\index{Batch inference!utilization targets}, the team divides the time with a kernel running by the elapsed time. These workloads can tolerate queuing, so the team might aim for 80 to 85 percent kernel-active time or more and check whether useful throughput rises.
 
 For online inference\index{Dynamic inference!utilization targets}, the team divides the median request rate by the highest rate the server can sustain within its latency budget. A target of 50--70 percent of that capacity leaves room for bursts (@sec-model-serving-queuing-theory-tail-latency-29a6). These ranges are starting points. A server can spend much of its time running kernels while still having enough capacity to accept more requests.
 
-A service running a large language model (LLM)\index{LLM!KV-cache serving} also tracks \index{KV cache!LLM serving bottleneck}how much of each node's KV cache is in use. The cache stores past attention state for each request. It matters because near the limit, the scheduler must queue or reject requests, shrink batches, or shorten the admissible context (@sec-model-serving-llm-serving-b8bf explains how cache capacity limits admission).
+A service running a large language model (LLM)\index{LLM!KV-cache serving} also tracks \index{KV cache!LLM serving bottleneck}how much of each node's KV cache is in use. The cache stores past attention state for each request. It matters because near the limit, the scheduler must queue or reject requests, shrink batches, or shorten the admissible context.
+
+::: {.column-margin .margin-pointer}
+↩ How the KV-cache budget limits batch size and context length is established in @sec-model-serving-kv-budget-e81c.
+:::
 
 Cost per inference\index{Cost per inference!operational tracking} divides the serving cost for a period by the number of replies that met both the latency and quality requirements in that period (@sec-model-serving-cost-per-inference-27fc). If fewer replies meet the quality target, this cost can rise even when the hourly bill and request rate stay fixed. Smaller batches or a change in traffic can also raise it by reducing throughput. The dashboard can show accelerator spending per reply alongside the utilization patterns in @tbl-gpu-utilization-patterns. That component is available before the team can count the replies that met both requirements.
 
@@ -2296,6 +2316,10 @@ The ranking service's `{python} RankingDriftScenario.elapsed_word_str`-week slid
 
 The ranking team can compare predictions with clicks within hours. The keyword spotter, by contrast, may run for months between OTA updates, and its wake count leaves out missed wake words. The hardware limits what the team can collect, and the available labels determine which quality signals it can track (@tbl-monitoring-archetype-strategy).
 
+::: {.column-margin .margin-pointer}
+↩ How a depthwise separable convolutional network (DS-CNN) reduces the work of keyword spotting is established in @sec-network-architectures-efficient-architectures-keyword-spotting-0625.
+:::
+
 | **Archetype**                 | **Dominant Drift Pattern**                                       | **Primary Monitoring Metric**                                          | **Example Investigation Trigger**                                                   |
 |:------------------------------|:-----------------------------------------------------------------|:-----------------------------------------------------------------------|:------------------------------------------------------------------------------------|
 | **Compute-bound (ResNet-50)** | Visual distribution shift (lighting, camera, new object classes) | Accuracy on freshly labeled production sample (ground truth available) | Accuracy drops > 2% from baseline ($\sim$monthly for stable domains)                |
@@ -2317,7 +2341,7 @@ The team can also use an automated judge. Before relying on it, people score a s
 
 A slow decline may escape a monthly alert even when the team can score replies promptly. A model trained in summer may perform well through autumn and fail in winter conditions it never observed. Comparing daily, weekly, and quarterly baselines in sliding windows helps the team separate a sustained decline from a seasonal pattern.
 
-Suppose the ranking service now receives more requests for new items. The team can see the change in the input distribution $\InputDistribution$ before it observes a single click. To distinguish the kinds of shift in @sec-data-engineering-detecting-responding-data-drift-509a, however, it needs outcomes. If the probability of a click for a given set of features stays the same, this is covariate shift.
+Suppose the ranking service now receives more requests for new items. The team can see the change in the input distribution $\InputDistribution$ before it observes a single click. To tell which kind of shift has occurred, however, it needs outcomes. If the probability of a click for a given set of features stays the same, this is covariate shift.
 
 To test that assumption, the team compares completed click outcomes for comparable requests in each period. It specifies in advance how much the click rate could change without affecting the decision. It collects outcomes in each group and estimates a confidence interval for the change. An interval entirely within the agreed limits supports treating the relationship as stable for that group. If the interval includes zero but extends beyond those limits, the team still needs more evidence. The comparison covers only the inputs observed in both periods.
 
@@ -2702,7 +2726,7 @@ Both groups gain the same number of percentage points. The oldest group starts w
 
 ##### Data freshness monitoring {#sec-ml-operations-data-freshness-monitoring-cd9c}
 
-Distribution-distance checks catch values that shift, but a frozen upstream pipeline can keep serving valid, in-distribution values that are out of date. Feature stores and data pipelines can become stale in this way without triggering obvious errors. Data freshness monitoring\index{Data freshness!staleness detection} catches that failure mode, and @lst-ops-freshness-alert shows a configuration that monitors feature freshness and triggers fallback behavior when data becomes stale.
+Distribution-distance checks catch values that shift, but a frozen upstream pipeline can keep serving valid, in-distribution values that are out of date. Data freshness monitoring\index{Data freshness!staleness detection} catches that failure mode, and @lst-ops-freshness-alert shows a configuration that monitors feature freshness and triggers fallback behavior when data becomes stale.
 
 ::: {#lst-ops-freshness-alert lst-cap="**Data Freshness Alert Configuration**: This configuration monitors the `user_purchase_history` feature for staleness, alerting operations teams via PagerDuty and Slack and falling back to default values when the feature exceeds the maximum allowed age."}
 
@@ -3314,7 +3338,11 @@ At a shift handoff\index{Shift handoff!context transfer}, the outgoing engineer 
 
 Before the ranking team releases a model, someone must accept the definition of session length and verify that the serving system can restore the previous version. Governance\index{Model governance!proactive policies}\index{Model governance!transparency and compliance} assigns those decisions and sets the rules a candidate must meet. Without a signed feature contract, a subgroup check, and a named owner, a team can ship a model whose errors it cannot explain or correct.
 
-The team supports transparency\index{Transparency!governance objective} by recording where the training data came from and which weights the model uses. It evaluates fairness\index{Fairness!governance objective} against criteria justified for the application and checks compliance\index{Model governance!compliance objective} with privacy, retention, and audit requirements. Automated pipelines record feature schemas and hyperparameters, test the candidate on inputs outside the training distribution, and check subgroup results before release. Production monitors then track those groups alongside overall accuracy. The people responsible for the application must still decide which criteria to use and what risks to accept (@sec-responsible-engineering).
+The team supports transparency\index{Transparency!governance objective} by recording where the training data came from and which weights the model uses. It evaluates fairness\index{Fairness!governance objective} against criteria justified for the application and checks compliance\index{Model governance!compliance objective} with privacy, retention, and audit requirements. Automated pipelines record feature schemas and hyperparameters, test the candidate on inputs outside the training distribution, and check subgroup results before release. Production monitors then track those groups alongside overall accuracy. The people responsible for the application must still decide which criteria to use and what risks to accept.
+
+::: {.column-margin .margin-pointer}
+↪ How a lending team chooses a fairness criterion and a release limit is developed in @sec-responsible-engineering-worked-example-fairness-analysis-loan-approval-2c72.
+:::
 
 The model registry can hold a candidate in staging until it has a signed feature contract, a recorded hash of its training-data lineage, subgroup metrics above policy thresholds, a canary SLO with automatic rollback criteria, and a named owner. The release pipeline can check these requirements automatically, but the release policy must also say whose approval permits promotion.
 
@@ -3667,7 +3695,7 @@ An alert can start the investigation even when the team cannot yet estimate the 
 
 Suppose the team has evidence that retraining helps. The next decision is how long to wait between runs. At the ranking service's traffic volume, even a small loss can become expensive within days, but each run also has a fixed cost\index{Retraining!economics, cost-benefit optimization}. A locally exponential fit to accuracy over time gives the team a way to estimate the cost of waiting.[^fn-entropy-model-decay]
 
-[^fn-entropy-model-decay]: **Decay rate**\index{System entropy!model decay}: The fitted decay rate $\AccuracyDecayRate$ measures how fast the silent degradation of @sec-introduction-ml-vs-traditional-software-e19a proceeds while code and weights stay unchanged. That rate can differ substantially across deployments and must be estimated from outcome data. A shorter decay timescale demands more responsive monitoring, but it does not by itself require continuous training. Label delay, validation risk, retraining cost, and rollback capacity determine the operational cadence.
+[^fn-entropy-model-decay]: **Decay rate**\index{System entropy!model decay}: The fitted decay rate $\AccuracyDecayRate$ measures how fast silent degradation proceeds while code and weights stay unchanged. That rate can differ substantially across deployments and must be estimated from outcome data. A shorter decay timescale demands more responsive monitoring, but it does not by itself require continuous training. Label delay, validation risk, retraining cost, and rollback capacity determine the operational cadence.
 
 #### The staleness cost function {.unnumbered}
 
@@ -4573,7 +4601,7 @@ The keyword spotter in @sec-ml-operations-oura-ring-case-study-2444 and the prop
 
 ### Keyword spotting at the edge {#sec-ml-operations-oura-ring-case-study-2444}
 
-Six months after launch, the keyword spotter's measured detection rate had fallen four percentage points below target. Three changes could explain the drop (@sec-data-engineering-data-debt-hidden-liability-3335). A new microphone revision altered the frequency response, reviewers applied new labeling guidelines, and an upstream team changed the device metadata schema without notice. The team must distinguish changes in what the detector hears from changes in how it measures success. Any repair must also reach devices that the team cannot access in person.
+Six months after launch, the keyword spotter's measured detection rate had fallen four percentage points below target. Three changes could explain the drop. A new microphone revision altered the frequency response, reviewers applied new labeling guidelines, and an upstream team changed the device metadata schema without notice. The team must distinguish changes in what the detector hears from changes in how it measures success. Any repair must also reach devices that the team cannot access in person.
 
 #### Context and motivation {#sec-ml-operations-context-motivation-df0a}
 
@@ -4583,7 +4611,7 @@ Even when an independent record is available, reviewers can disagree about what 
 
 The ring measures the pulse using photoplethysmography (PPG)\index{Photoplethysmography!data quality challenge}. An optical sensor tracks changes in the light reflected from the finger as blood volume changes with each heartbeat. Movement can disturb that signal. The study measures the model's agreement with the reference labels. When a prediction and a label differ, an engineer can check for motion in the wearable readings and ask another reviewer to examine the sleep traces.
 
-The keyword spotter likewise needs a record of attempted wake words that is independent of the detector. In routine use, the remote uploads audio with permission only when it wakes. A spoken wake word that the detector misses leaves no recording at all (@sec-data-engineering-detecting-responding-data-drift-509a), so the wake count can stay steady even if users have to repeat themselves more often.
+The keyword spotter likewise needs a record of attempted wake words that is independent of the detector. In routine use, the remote uploads audio with permission only when it wakes. A spoken wake word that the detector misses leaves no recording at all, so the wake count can stay steady even if users have to repeat themselves more often.
 
 In a separate study, participants can agree to have their attempts recorded even when the device stays silent. The team samples recordings from each microphone revision independently of whether the detector fired. A pilot review gives the team an estimate of the time each recording takes to check. Dividing the available reviewer hours by the hours per recording gives the number it can afford to review. Reviewers mark the wake words in each recording, and the team matches them to the detector's log. A marked wake word with no matching detection is a false rejection.
 

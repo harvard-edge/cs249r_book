@@ -543,7 +543,11 @@ On a late-1970s microprocessor without floating-point hardware, a single 32-bit 
 
 In graphics, the same arithmetic applies to millions of independent pixels, so a processor can finish the image sooner by working on many pixels at once. GPUs\index{GPU!history} devoted more silicon to parallel arithmetic, and when unified shader architectures (2006) replaced separate vertex and pixel pipelines with arrays of identical programmable cores, the GPU became a general-purpose parallel processor [@owens2008]. Digital signal processors\index{Digital signal processing!multiply-accumulate units} such as Texas Instruments' TMS32010 (1983) faced a different problem, because a cache miss could delay a result past a real-time deadline. Software-managed scratchpads let the program keep operands ready for dedicated multiply-accumulate (MAC) units [@lyons2011understanding].
 
-For machine learning, the payoff arrived in 2012, when AlexNet\index{AlexNet!GPU deep learning era} [@krizhevsky2012imagenet] won the ImageNet competition after training on `{python} AcceleratorHistory.gpu_count_str` consumer GPUs, the co-design result examined in @sec-introduction-deep-learning-era-infrastructure-bottleneck-2f02. Its dense 2D convolutions mapped directly onto thousands of GPU arithmetic lanes. In D·A·M terms, the machine constraint had dictated which algorithms were feasible, and aligning the algorithm's parallel structure with throughput-oriented hardware lifted it.
+For machine learning, the payoff arrived in 2012, when AlexNet\index{AlexNet!GPU deep learning era} [@krizhevsky2012imagenet] won the ImageNet competition after training on `{python} AcceleratorHistory.gpu_count_str` consumer GPUs. Its dense 2D convolutions mapped directly onto thousands of GPU arithmetic lanes. In D·A·M terms, the machine constraint had dictated which algorithms were feasible, and aligning the algorithm's parallel structure with throughput-oriented hardware lifted it.
+
+::: {.column-margin .margin-pointer}
+↩ How the AlexNet team split one network across two GPUs to fit it in memory is established in @sec-introduction-deep-learning-era-infrastructure-bottleneck-2f02.
+:::
 
 The first column of @fig-timeline traces the floating-point unit from the separate Intel 8087 coprocessor to the 486DX processor itself. An accelerator applying a filter across an image can issue one instruction for many products, compute them in parallel, and keep the filter weights close to the arithmetic units.
 
@@ -622,10 +626,6 @@ Silicon built for a narrow class of dense tensor operations pays off because the
 :::
 
 The pressure to specialize has grown because model demand has outrun single-device hardware scaling. The estimates in @sec-introduction-efficiency-framework-8dd4 put the doubling time for training compute between `{python} AcceleratorHistory.ai_doubling_months_str` and about `{python} AcceleratorHistory.later_doubling_months_str` months depending on the window, far faster than the roughly `{python} AcceleratorHistory.doubling_str`-year doubling of transistors per chip [@amodei2018ai; @epochai2024compute]. No single chip closes a gap that compounds at that rate, so parallelism and co-design must close the rest.
-
-::: {.column-margin .margin-pointer}
-↩ Estimates of the growth of training compute and its doubling time are established in @sec-introduction-efficiency-framework-8dd4.
-:::
 
 [^fn-moores-law-scaling]: **Moore's law**\index{Moore's law!ML systems consequence}: Gordon Moore's 1965 observation [@moore1998], revised in 1975, that the number of transistors per chip doubles roughly every `{python} AcceleratorHistory.doubling_str` years. It describes transistor count, not performance; performance tracked transistor count only while Dennard scaling held.
 
@@ -801,7 +801,7 @@ class EnergyGapAnchor:
 
 The energy\index{Energy!data movement cost} cost of supplying a filter weight can far exceed the cost of multiplying it by an activation. A multiply operates on values already at the arithmetic unit. A DRAM fetch, by contrast, can require the memory to activate a row of cells, read the requested value, and carry it across the memory interface to the processor. In the 45 nm estimates of @horowitz2014, a 32-bit DRAM access costs about `{python} EnergyGapAnchor.dram_pj_str`, scaled from the low end of the range for a 64-bit access. That single read costs roughly `{python} EnergyGapAnchor.dram_vs_fp32_mult_str` the `{python} EnergyGapAnchor.fp32_mul_pj_str` of one FP32 multiply.
 
-The iron law counts bytes moved (@sec-introduction-iron-law-ml-systems-c32a). To express the cost in those units, we divide the energy of the 32-bit access by the number of bytes it moves. The result is `{python} EnergyGapAnchor.dram_byte_pj_str` per byte. Comparing the cost of moving one byte with the cost of one FP16 multiply (`{python} EnergyGapAnchor.fp16_op_pj_str`) gives a roughly `{python} EnergyGapAnchor.dram_byte_vs_fp16_str`-fold gap. This gap differs from the previous one because the comparison changes both the amount of data moved and the precision of the multiply. To count the energy of a whole operand, we must include every byte it occupies.
+The iron law counts bytes moved. To express the cost in those units, we divide the energy of the 32-bit access by the number of bytes it moves. The result is `{python} EnergyGapAnchor.dram_byte_pj_str` per byte. Comparing the cost of moving one byte with the cost of one FP16 multiply (`{python} EnergyGapAnchor.fp16_op_pj_str`) gives a roughly `{python} EnergyGapAnchor.dram_byte_vs_fp16_str`-fold gap. This gap differs from the previous one because the comparison changes both the amount of data moved and the precision of the multiply. To count the energy of a whole operand, we must include every byte it occupies.
 
 How much energy a kernel spends on data movement depends on how often it pays for a read.[^fn-von-neumann-bottleneck] If a ResNet-50 kernel fetches a filter weight from DRAM at every image position, it pays for a DRAM read with every multiply. If it keeps the weight in on-chip SRAM, later positions can use the same weight at the cost of a local read. The multiply costs the same either way. Exact values vary by technology node and design, but this difference makes data movement a primary optimization target (principle \ref{pri-energy-movement}) [@sze2017].
 
@@ -1246,7 +1246,11 @@ The vector loop combines many inputs into a single sum. A dense layer needs a su
 
 In @lst-loop_level_dense, the weights for output neuron `m` occupy column `m` of the weight matrix. A kernel that computes one dot product at a time may reload that column for every sample and reread the input vector for every output neuron. This traffic matters because matrix multiplication\index{Matrix multiplication!neural network workhorse} accounts for much of the arithmetic in dense neural networks [@goodfellow2016deep]. Hardware and libraries reduce it by dividing weights, activations, and gradients into two-dimensional blocks, or tiles, small enough to stay in fast memory (@sec-hardware-acceleration-tiling-principle). Each tile lets the kernel reuse weights and activations while accumulating partial sums locally. Small or irregular matrices can leave part of a tile unused.
 
-As established in @sec-network-architectures-evolution-perceptron-multilayer-networks-d06e, dense projections, attention scores, and standard convolutions can all use general matrix multiply (GEMM).[^fn-gemm-ml-primitive] A convolution can use im2col or implicit GEMM. What differs on the silicon is tensor shape and operand reuse, which determines how efficiently each multiplication occupies a matrix unit. Linear layers reuse one weight matrix across a batch. Attention forms projections and then a token-to-token score matrix. Convolution reuses each kernel across many image patches. Expressing all three as matrix multiplication exposes a common interface to hardware, but it does not make their execution costs identical. Batch size, sequence length, channel count, and tiling determine whether operands are reused locally or repeatedly fetched from memory.
+Dense projections, attention scores, and standard convolutions can all use general matrix multiply (GEMM).[^fn-gemm-ml-primitive] A convolution can use im2col or implicit GEMM. What differs on the silicon is tensor shape and operand reuse, which determines how efficiently each multiplication occupies a matrix unit. Linear layers reuse one weight matrix across a batch. Attention forms projections and then a token-to-token score matrix. Convolution reuses each kernel across many image patches. Expressing all three as matrix multiplication exposes a common interface to hardware, but it does not make their execution costs identical. Batch size, sequence length, channel count, and tiling determine whether operands are reused locally or repeatedly fetched from memory.
+
+::: {.column-margin .margin-pointer}
+↩ How dense projections, attention scores, and standard convolutions map to GEMM is established in @sec-network-architectures-evolution-perceptron-multilayer-networks-d06e.
+:::
 
 For ResNet-50 the lowering is nearly total. Every convolution and the final fully connected layer become matrix multiplications, so almost all of its operations run on whatever matrix hardware the accelerator provides. The INT8 profile of @sec-model-compression is in effect a statement about that hardware.
 
@@ -1452,7 +1456,11 @@ from mlsysim import Datasets
 check(Datasets.ImageNet.num_classes == 1000, "The prose and quiz describe a thousand softmax exponentials per image.")
 ```
 
-The two lighthouses use this path differently. ResNet-50 barely touches it because its only activation is ReLU, a simple comparison. At inference its BatchNorm layers use frozen statistics, so a compiler can fold them into the weights of the preceding convolution (@sec-model-compression-operator-fusion-ac1d), leaving no reciprocal square root to run per image. The only exponentials are the thousand in the final softmax, one per ImageNet class. GPT-2 XL, by contrast, uses the path at every step, because each attention head applies softmax across the whole context and each feed-forward block applies GELU. Its special-function work therefore grows with sequence length while ResNet-50's stays fixed.
+The two lighthouses use this path differently. ResNet-50 barely touches it because its only activation is ReLU, a simple comparison. At inference its BatchNorm layers use frozen statistics, so a compiler can fold them into the weights of the preceding convolution, leaving no reciprocal square root to run per image. The only exponentials are the thousand in the final softmax, one per ImageNet class. GPT-2 XL, by contrast, uses the path at every step, because each attention head applies softmax across the whole context and each feed-forward block applies GELU. Its special-function work therefore grows with sequence length while ResNet-50's stays fixed.
+
+::: {.column-margin .margin-pointer}
+↩ How to fold frozen BatchNorm parameters into a convolution's weights and bias is established in @sec-model-compression-operator-fusion-ac1d.
+:::
 
 The linear layer, ReLU, and batch normalization in @lst-nonlinear_layer illustrate how the work divides among units. A matrix unit reuses inputs and weights across the layer's weighted sums. Vector lanes can apply ReLU independently, then combine partial sums to compute the statistics for each feature. A special function unit can approximate the reciprocal square root once the variance is ready. How much of this work the accelerator can finish in each cycle depends on how the hardware groups the operations and supplies their operands.
 
@@ -1879,7 +1887,6 @@ class AcceleratorEfficiencyAnchor:
 **Systems insight**: Under this deliberately naive DRAM-streaming baseline, the matched 32-bit model gives the output-stationary systolic array roughly a `{python} SystolicEnergy.energy_ratio_mult_str` energy advantage. Both paths pay the same arithmetic cost. The saving comes from reusing each input and keeping the sum in its cell. A vector kernel that also reuses operands would narrow this gap.
 
 - Concretely, a `{python} AcceleratorEfficiencyAnchor.array_math` array can sustain `{python} AcceleratorEfficiencyAnchor.systolic_macs_per_cycle_str` with a large energy saving by pulsing data through processing elements instead of repeatedly loading it from DRAM [@horowitz2014; @jouppi2023].
-- This locality lets dense arrays sustain many simultaneous MAC operations without paying a DRAM access for every operation.
 - **Limitation**: The comparison assumes no effective reuse in the baseline, full reuse across the array, and zero on-chip SRAM buffer or neighbor-to-neighbor hop energy. Caches, register blocking, on-chip transfer energy, array underutilization, and alternative dataflows change the ratio substantially.
 
 :::
@@ -2048,7 +2055,7 @@ No single accelerator architecture suits every workload. A chip that keeps weigh
 
 ### Numerics and sparsity on the datapath {#sec-hardware-acceleration-numerics-ai-acceleration-f7be}
 
-Storing weights in INT8, or pruning half of them and storing only the rest, can shrink a checkpoint on disk. If the accelerator lacks a datapath that multiplies narrow integers or skips zero weights in silicon, however, a kernel that unpacks the weights into dense floating point still pays for the dense arithmetic. Number formats and structured sparsity patterns were defined in @sec-model-compression. For ResNet-50, a native INT8 datapath makes it possible to turn smaller operands into faster arithmetic. Systolic arrays and Tensor Cores often provision higher multiply-accumulate capacity for narrower formats such as FP16, BF16, INT8, and FP8, while halving or quartering the bytes moved per value relative to FP32. That speedup is not automatic. It requires a supported kernel, matching input and accumulation formats, and enough parallel work to keep the narrower datapath full without hitting another bottleneck.
+Storing weights in INT8, or pruning half of them and storing only the rest, can shrink a checkpoint on disk. If the accelerator lacks a datapath that multiplies narrow integers or skips zero weights in silicon, however, a kernel that unpacks the weights into dense floating point still pays for the dense arithmetic. For ResNet-50, a native INT8 datapath makes it possible to turn smaller operands into faster arithmetic. Systolic arrays and Tensor Cores often provision higher multiply-accumulate capacity for narrower formats such as FP16, BF16, INT8, and FP8, while halving or quartering the bytes moved per value relative to FP32. That speedup is not automatic. It requires a supported kernel, matching input and accumulation formats, and enough parallel work to keep the narrower datapath full without hitting another bottleneck.
 
 #### Precision trade-offs {#sec-hardware-acceleration-precision-tradeoffs-8fa8}
 
@@ -2698,7 +2705,7 @@ The cost of moving that activation map depends on where it stays between convolu
 
 ### The AI memory wall {#sec-hardware-acceleration-understanding-ai-memory-wall-3ea9}
 
-In batch-one decoding, every generated token can require a fresh read of the model's weights. The **AI memory wall**\index{Memory wall!AI accelerators} established in @sec-ml-systems-deployment-spectrum-71be appears when the rate at which arithmetic units consume operands exceeds the rate at which DRAM can supply them. Pin count and power limit DRAM bandwidth. Even when the model fits in memory and thousands of concurrent warps hide individual waits, transferring the weights takes at least $\frac{\DataVolume}{\Bandwidth}$. The arithmetic intensity needed to keep the compute units busy (the ridge point in @sec-hardware-acceleration-hardware-balance) has roughly doubled since the V100.
+In batch-one decoding, every generated token can require a fresh read of the model's weights. The **AI memory wall**\index{Memory wall!AI accelerators} appears when the rate at which arithmetic units consume operands exceeds the rate at which DRAM can supply them. Pin count and power limit DRAM bandwidth. Even when the model fits in memory and thousands of concurrent warps hide individual waits, transferring the weights takes at least $\frac{\DataVolume}{\Bandwidth}$. The arithmetic intensity needed to keep the compute units busy (the ridge point in @sec-hardware-acceleration-hardware-balance) has roughly doubled since the V100.
 
 The wall also has an energy cost. In the estimates of @horowitz2014, each 32-bit DRAM access costs about `{python} EnergyGapAnchor.dram_vs_fp32_mult_str` the energy of an FP32 multiply (@fig-energy-hierarchy; @sze2017). The systolic array and large on-chip SRAM helped reduce data movement and contributed to the TPU v1's performance-per-watt advantage in example \ref{exmp-hw-acceleration-tpuv1-vs-k80-efficiency-shock} [@jouppi2017].
 
@@ -3520,13 +3527,13 @@ Unified Memory\index{Unified Memory!single address space} takes the opposite app
 
 ### Model memory pressure {#sec-hardware-acceleration-model-memory-pressure-f95e}
 
-ResNet-50's early convolutions can spill large activation maps to DRAM, whereas GPT-2 can stream gigabytes of weights to decode one token. Model architecture determines which memory term dominates\index{Model Memory Pressure!architecture-specific}. The access patterns in @sec-network-architectures-understanding-arithmetic-intensity-ade5 explain why the models in @tbl-lighthouse-examples place different demands on the memory system.
+ResNet-50's early convolutions can spill large activation maps to DRAM, whereas GPT-2 can stream gigabytes of weights to decode one token. Model architecture determines which memory term dominates\index{Model Memory Pressure!architecture-specific}. The access patterns in @sec-network-architectures-machine-demand-profile explain why the models in @tbl-lighthouse-examples place different demands on the memory system.
 
 Dense layers in multilayer perceptron (MLP) blocks can exhaust memory bandwidth when few inputs share each weight load. At batch size $\BatchSize= 1$, each parameter loaded from off-chip memory serves a single multiply-accumulate operation (often $\le 1\text{ FLOP/byte}$), so weight traffic can limit throughput. Batching reuses each loaded weight across $\BatchSize$ inputs and raises arithmetic intensity. Weights move from DRAM through on-chip buffers to the arithmetic units [@chen2017]. When the weight matrix exceeds on-chip SRAM, the kernel can double-buffer tiles to overlap transfers with computation.
 
 A convolution reuses each small filter\index{CNN!spatial data reuse} at every spatial position. In early layers, the activation maps can exceed on-chip SRAM, so reading and writing them can dominate DRAM traffic. Spatial tiling keeps overlapping boundary pixels on chip for reuse by neighboring tiles [@chen2017].
 
-The traffic in a transformer changes with the phase of execution\index{Attention Mechanism!global token interaction}\index{Attention mechanism!memory pressure}. During training and prefill, standard attention writes an $\SequenceLength{\times}\SequenceLength$ score matrix for sequence length $\SequenceLength$ and moves $\mathcal{O}(\SequenceLength^2)$ bytes through HBM. FlashAttention [@dao2022] keeps the score tiles in on-chip SRAM (@sec-model-training-flash-attention-ioaware-attention-optimization-3da0). During decoding, each token also needs the accumulated key-value (KV) cache. The cache grows with the sequence, increasing the traffic alongside the weight reads.
+The traffic in a transformer changes with the phase of execution\index{Attention Mechanism!global token interaction}\index{Attention mechanism!memory pressure}. During training and prefill, standard attention writes an $\SequenceLength{\times}\SequenceLength$ score matrix for sequence length $\SequenceLength$ and moves $\mathcal{O}(\SequenceLength^2)$ bytes through HBM. FlashAttention [@dao2022] keeps the score tiles in on-chip SRAM. During decoding, each token also needs the accumulated key-value (KV) cache. The cache grows with the sequence, increasing the traffic alongside the weight reads.
 
 ::: {.column-margin .margin-pointer}
 ↩ How much memory one request's KV cache claims as its sequence grows is established in @sec-network-architectures-inference-memory-bandwidth-wall-98d1.
@@ -3625,7 +3632,11 @@ On an H100, a large ResNet-50 convolution can put the Tensor Cores to work on th
 
 ### The Roofline Model {#sec-hardware-acceleration-roofline-model-3e1a}
 
-Quoting an accelerator's peak FLOP/s cannot explain why one kernel runs near the hardware ceiling while another stalls below 1 percent of peak on the same chip, because peak compute measures only what execution units can retire when operands are already in registers. The **Roofline Model**\index{Roofline model!definition}[^fn-roofline-performance-model] [@williams2009] therefore combines the arithmetic and bandwidth ceilings on a single plot, generalizing the arithmetic-intensity threshold comparison introduced for training operations in @sec-model-training-arithmetic-intensity-training-bottlenecks-4446. It graphs attainable performance against arithmetic intensity. For the chosen execution path, it identifies the lower modeled ceiling, compute\index{Compute-Bound!roofline classification} or memory bandwidth\index{Memory-Bound!roofline classification}, before profiling establishes which physical resource limits execution.
+Quoting an accelerator's peak FLOP/s cannot explain why one kernel runs near the hardware ceiling while another stalls below 1 percent of peak on the same chip, because peak compute measures only what execution units can retire when operands are already in registers. The **Roofline Model**\index{Roofline model!definition}[^fn-roofline-performance-model] [@williams2009] therefore combines the arithmetic and bandwidth ceilings on a single plot. It graphs attainable performance against arithmetic intensity. For the chosen execution path, it identifies the lower modeled ceiling, compute\index{Compute-Bound!roofline classification} or memory bandwidth\index{Memory-Bound!roofline classification}, before profiling establishes which physical resource limits execution.
+
+::: {.column-margin .margin-pointer}
+↩ How to compare a training kernel's arithmetic intensity with the machine's balance point is established in @sec-model-training-arithmetic-intensity-training-bottlenecks-4446.
+:::
 
 [^fn-roofline-performance-model]: **Roofline Model**\index{Roofline model!optimization diagnostic}: Introduced by @williams2009 at UC Berkeley, building on earlier I/O complexity work from the 1980s. Their specific contribution was making the compute vs. bandwidth trade-off visual and actionable: the characteristic roofline plot shows which ceiling bounds a kernel, the flat compute limit or the sloped bandwidth limit, and quantifies the gap between measured performance and that ceiling. A kernel operating at only 50 percent of its ceiling has 2$\times$ theoretical headroom, but instruction mix, latency, and occupancy may prevent it from closing that gap.
 
@@ -3746,8 +3757,12 @@ The roofline plot shows performance (TFLOP/s) on the vertical axis and arithmeti
 
 ### Hardware ridge points {#sec-hardware-acceleration-hardware-balance}
 
-A kernel can be compute bound on an A100 and bandwidth bound on an H100 at the same arithmetic intensity. The intensity at which the two ceilings meet depends on the arithmetic path and the memory interface. This crossover is the **ridge point**\index{Ridge point!definition}, or **hardware balance $(\RooflineRidgePoint)$**\index{Hardware balance} (called system balance in @sec-ml-systems-matching-workloads-hardware-bf91), defined as peak arithmetic throughput divided by peak memory bandwidth:
+A kernel can be compute bound on an A100 and bandwidth bound on an H100 at the same arithmetic intensity. The intensity at which the two ceilings meet depends on the arithmetic path and the memory interface. This crossover is the **ridge point**\index{Ridge point!definition}, or **hardware balance $(\RooflineRidgePoint)$**\index{Hardware balance}, defined as peak arithmetic throughput divided by peak memory bandwidth:
 $$ \RooflineRidgePoint = \frac{\PeakRate}{\Bandwidth} $$
+
+::: {.column-margin .margin-pointer}
+↩ The same ratio, called system balance, is established in @sec-ml-systems-matching-workloads-hardware-bf91.
+:::
 
 For a kernel with `{python} RooflineGap.legacy_ai_str` FLOP/byte, compute sets the tighter ceiling on the V100 and A100 at FP16. On the H100, bandwidth does. The H100 ridge is `{python} RooflineGap.h100_ridge_str` for dense FP16 (`{python} RooflineGap.h100_fp16_tflop_per_s_str` over `{python} RooflineGap.h100_bw_tb_per_s_str`) and roughly twice as high for INT8. The same kernel can be compute bound on a microcontroller with a lower ridge point. Hardware balance tells the engineer how much reuse each device requires.
 
@@ -4094,8 +4109,12 @@ For a kernel whose data reuse stays fixed, that widening gap between compute and
 
 **Result**: The ridge point is `{python} RooflineGap.a100_ridge_value_str` FLOP/byte on the A100 (`{python} RooflineGap.a100_fp16_tflop_per_s_str` over `{python} RooflineGap.a100_bw_tb_per_s_str`) and `{python} RooflineGap.h100_ridge_str` on the H100 (`{python} RooflineGap.h100_fp16_tflop_per_s_str` over `{python} RooflineGap.h100_bw_tb_per_s_str`). The intensity needed to reach the tensor peak has therefore increased. Under this simple HBM roofline, a kernel with $\ArithmeticIntensity$ = `{python} RooflineGap.legacy_ai_str` FLOP/byte lies above the A100 ridge but below the H100 ridge. If its intensity and implementation remain unchanged, the kernel moves from the compute roof on the A100 to the bandwidth slope on the H100. Its idealized gain is therefore about `{python} RooflineGap.legacy_gain_mult_str`, between the `{python} RooflineGap.bandwidth_ratio_mult_str` bandwidth ratio and the `{python} RooflineGap.flops_ratio_mult_str` peak-compute ratio.
 
-**Systems insight**: The H100 needs more operations per byte to reach its compute roof, so the ratio of the two modeled ceilings falls short of the peak-compute ratio. To reach the H100's compute ceiling, the kernel must raise its intensity. Fusing a low-intensity chain, the kernel fusion of @sec-ml-frameworks-execution-strategy-matters-memory-wall-1ce8, is one way, because it removes intermediate round-trips, but fusion is not automatically the best optimization for every kernel.
+**Systems insight**: The H100 needs more operations per byte to reach its compute roof, so the ratio of the two modeled ceilings falls short of the peak-compute ratio. To reach the H100's compute ceiling, the kernel must raise its intensity. Fusing a low-intensity chain is one way, because it removes intermediate round-trips, but fusion is not automatically the best optimization for every kernel.
 
+:::
+
+::: {.column-margin .margin-pointer}
+↩ How much traffic fusion saves in a chain of LayerNorm, dropout, and ReLU is established in @sec-ml-frameworks-execution-strategy-matters-memory-wall-1ce8.
 :::
 
 ```{python}
@@ -5159,7 +5178,11 @@ Example: Dense layer with $\LayerInputWidth = \LayerOutputWidth$ = `{python} Bat
 ↪ The MLPerf Inference execution scenarios that separate throughput runs from latency-constrained runs are developed in @sec-benchmarking-mlperf-execution-scenarios-89f0.
 :::
 
-Batching can move a dense layer above the ridge, but requests may wait in a queue until the batch forms (@sec-model-serving-dynamic-batching-latencythroughput-tradeoffs-986d).
+Batching can move a dense layer above the ridge, but requests may wait in a queue until the batch forms.
+
+::: {.column-margin .margin-pointer}
+↪ How batch formation time counts against a request's latency budget is developed in @sec-model-serving-dynamic-batching-latencythroughput-tradeoffs-986d.
+:::
 
 ### The limit on end-to-end speedup {#sec-hardware-acceleration-end-to-end-speedup-limit}
 
@@ -5446,8 +5469,12 @@ Using the bandwidth ratio for $\AcceleratorGain$ in @eq-amdahl lowers the end-to
 
 For a measured baseline, the denominator is the CPU's measured throughput for the same matrix work per token. The numerator is the H100's throughput ceiling in the same units. If the CPU sustains less than its peak bandwidth, the ratio of the two peak bandwidths can understate the possible gain. The engineer substitutes this upper bound on $\AcceleratorGain$ and the measured share of baseline time spent on the matrix work into @eq-amdahl.
 
-Batching raises arithmetic intensity because each weight byte fetched now serves many requests. This can change $\AcceleratorGain$ once one path reaches its compute ceiling. Speculative decoding, developed in @sec-model-serving-speculative-decoding-b52e, changes the execution schedule by having a smaller model propose tokens for the full model to verify together. Its speedup requires a new timing breakdown that includes drafting, verification, and rejected proposals.
+Batching raises arithmetic intensity because each weight byte fetched now serves many requests. This can change $\AcceleratorGain$ once one path reaches its compute ceiling. Speculative decoding changes the execution schedule by having a smaller model propose tokens for the full model to verify together. Its speedup requires a new timing breakdown that includes drafting, verification, and rejected proposals.
 
+:::
+
+::: {.column-margin .margin-pointer}
+↪ How drafting, verification, and token acceptance affect decoding speed is developed in @sec-model-serving-speculative-decoding-b52e.
 :::
 
 The kernel's own gain depends on whether arithmetic or bandwidth limits it. A change in precision can shift that limit even when the kernel does the same work. Unchanged host work, I/O, and preprocessing set the $1/(1-\ParallelFraction)$ ceiling.
@@ -6451,10 +6478,6 @@ Even when tensor layout is perfectly aligned with the hardware, however, executi
 
 At `{python} LayernormAnalysisCalc.ln_ai_str` FLOP/byte, the standalone LayerNorm kernel of napkin math \ref{nbk-hw-acceleration-layernorm-analysis} can reach at most `{python} LayernormAnalysisCalc.ln_attainable_tflop_per_s_str`, about `{python} LayernormAnalysisCalc.ln_util_pct_str` of the H100's tensor peak, under the stated HBM traffic model. Kernel fusion\index{Kernel Fusion!hardware data movement}[^fn-kernel-fusion-memory] can reduce that traffic by combining successive operations so intermediate tensors stay in registers or on-chip SRAM. On an accelerator, the two engineering questions are which intermediate transfers fusion eliminates from the memory bus and what the combined kernel costs in register pressure and occupancy (the warps resident at once).
 
-::: {.column-margin .margin-pointer}
-↩ Kernel fusion (also called operator fusion), with its LayerNorm, dropout, and ReLU example and the traffic count for unfused versus fused chains, is established in @sec-ml-frameworks-execution-strategy-matters-memory-wall-1ce8.
-:::
-
 [^fn-kernel-fusion-memory]: **Kernel fusion**\index{Kernel fusion!memory traffic reduction}: Separate GPU kernels expose intermediate results through device memory, although caches can absorb some traffic. A fused kernel can keep intermediates in registers or local storage and avoid corresponding external write/read cycles. The resulting speedup depends on cache behavior, occupancy, launch overhead, and whether memory traffic was the bottleneck; it is not necessarily proportional to the byte reduction.
 
 For a chain of three element-wise operations on equally sized tensors, separate kernels each read an input and write an output. If all those transfers reach device memory, keeping both intermediates on chip leaves only the first read and the last write, cutting traffic by roughly 3$\times$ [@Jia2019]. The saving matters most when each operation does little arithmetic per byte. Fused execution\index{Fused execution}\index{Kernel fusion!memory efficiency} can also reduce peak storage, because separate kernels need space for all four tensors if the input, both intermediates, and the output stay live together. When the runtime reuses buffers after their last read, fusion can save traffic while peak storage stays the same. A cache that already holds the intermediates reduces the saving at DRAM.
@@ -6503,7 +6526,7 @@ This spatial regularity also enables aggressive fusion and tiling. For inference
 
 #### Transformer architectures (GPT-2/Llama) {#sec-hardware-acceleration-transformer-architectures-gpt2llama-dd9a}
 
-Transformer\index{Transformer!KV-cache memory pressure} mapping depends on execution phase. During training and prefill, attention creates large intermediate matrices unless a tiled implementation avoids materializing them. Those matrices are why fused attention kernels such as FlashAttention\index{FlashAttention!tiled attention implementation} [@dao2022], the IO-aware attention kernel (@sec-model-training-flash-attention-ioaware-attention-optimization-3da0), deliver large gains in these phases. The mapping keeps each attention tile in on-chip SRAM and preserves the $\mathcal{O}(\SequenceLength^2)$ computation. During autoregressive decoding, attention instead reads the growing key-value (KV) cache\index{KV cache!transformer memory pressure}, because each new query vector must access the stored key and value pairs across the preceding sequence. As sequences grow, the full KV cache usually lives in HBM or device DRAM, while attention kernels tile active blocks through SRAM, registers, or shared memory.
+Transformer\index{Transformer!KV-cache memory pressure} mapping depends on execution phase. During training and prefill, attention creates large intermediate matrices unless a tiled implementation avoids materializing them. Those matrices are why fused attention kernels such as FlashAttention\index{FlashAttention!tiled attention implementation} [@dao2022] deliver large gains in these phases. The mapping keeps each attention tile in on-chip SRAM and preserves the $\mathcal{O}(\SequenceLength^2)$ computation. During autoregressive decoding, attention instead reads the growing key-value (KV) cache\index{KV cache!transformer memory pressure}, because each new query vector must access the stored key and value pairs across the preceding sequence. As sequences grow, the full KV cache usually lives in HBM or device DRAM, while attention kernels tile active blocks through SRAM, registers, or shared memory.
 
 #### Multilayer perceptrons and DLRM {#sec-hardware-acceleration-multilayer-perceptrons-dlrm-7c0d}
 
@@ -6673,11 +6696,15 @@ class CompilerSpeedupCalc:
 
 On the reference H100, compiling ResNet-50 for FP16 inference cuts the modeled time to process one image from `{python} CompilerSpeedupCalc.naive_inference_ms_str` in an eager framework to `{python} CompilerSpeedupCalc.optimized_inference_ms_str` in a compiled engine. Fusion and a single graph launch give a `{python} CompilerSpeedupCalc.compiler_speedup_mult_str` speedup. The eager framework dispatches each of `{python} CompilerSpeedupCalc.eager_kernels_str` kernels from Python. The compiler instead fuses operations into `{python} CompilerSpeedupCalc.fused_kernels_str` kernels, and the runtime launches them together as one graph. The model's mathematical output and the arithmetic per image stay the same.
 
-One graph launch still leaves `{python} CompilerSpeedupCalc.fused_kernels_str` kernels to run on the device. The serial timing model assigns each kernel a fixed device cost of `{python} CompilerSpeedupCalc.kernel_floor_us_str` and counts the host launch once for the graph. Together these costs add `{python} CompilerSpeedupCalc.compiled_fixed_us_str` to the time for the weight read and arithmetic. A device timeline would show how long each kernel actually runs. @Sec-model-serving-inference-runtime-selection-5eef compares how much time different runtimes save at batch one.
+One graph launch still leaves `{python} CompilerSpeedupCalc.fused_kernels_str` kernels to run on the device. The serial timing model assigns each kernel a fixed device cost of `{python} CompilerSpeedupCalc.kernel_floor_us_str` and counts the host launch once for the graph. Together these costs add `{python} CompilerSpeedupCalc.compiled_fixed_us_str` to the time for the weight read and arithmetic. A device timeline would show how long each kernel actually runs.
+
+::: {.column-margin .margin-pointer}
+↪ A comparison of modeled batch-one ResNet-50 latency across inference runtimes is developed in @sec-model-serving-inference-runtime-selection-5eef.
+:::
 
 That fixed time explains why INT8 barely changes the batch-one latency. At peak throughput, the H100 could do the arithmetic for one image in about `{python} ResnetArithmeticFloor.floor_int8_us_str` at INT8 or `{python} ResnetArithmeticFloor.floor_fp16_us_str` at FP16. The model assumes both formats sustain the same fraction of their respective peaks, so INT8 still halves the modeled arithmetic time. The weight read also takes less time, but neither saving reduces the fixed costs.
 
-The compiler must decide which operations to fuse and how to run each resulting kernel. A single convolution admits dozens of tiling strategies, kernel variants, and memory layouts, most of which perform poorly on a given target. Across ResNet-50, the choices of tiles, stationary operands, layouts, activation precision, and fusion boundaries number in the thousands. **Machine learning compilers**\index{ML compiler!definition} navigate this space by translating high-level dataflow representations into target-specific executable code. This translation, called lowering, starts with the graph captured by the framework (@sec-ml-frameworks). Four stages determine how ResNet-50 runs on a GPU before the compiler generates code:
+The compiler must decide which operations to fuse and how to run each resulting kernel. A single convolution admits dozens of tiling strategies, kernel variants, and memory layouts, most of which perform poorly on a given target. Across ResNet-50, the choices of tiles, stationary operands, layouts, activation precision, and fusion boundaries number in the thousands. **Machine learning compilers**\index{ML compiler!definition} navigate this space by translating high-level dataflow representations into target-specific executable code. This translation, called lowering, starts with the graph captured by the framework. Four stages determine how ResNet-50 runs on a GPU before the compiler generates code:
 
 1. **Graph optimization**\index{Graph optimization!definition} fuses repeated Conv2D-BatchNorm-ReLU patterns into single compound kernels, eliminating intermediate round-trips to HBM.
 2. **Kernel selection**\index{Kernel selection!definition} chooses specialized Tensor Core implementations for compatible matrix multiplications, exploiting the high arithmetic intensity of dense convolutions.
@@ -6705,7 +6732,7 @@ A conventional C++ compiler such as `gcc` or `clang` cannot collapse ResNet-50's
 
 : **Compiler Optimization Priorities**: ML compiler stacks add tensor- and graph-level decisions to conventional instruction- and loop-level compilation. In a production toolchain, the two layers commonly cooperate rather than replace one another. {#tbl-ml-vs-traditional-compilers tbl-colwidths="[21,40,39]"}
 
-The distinction in @tbl-ml-vs-traditional-compilers explains why compiler configuration dictates delivered performance even when the underlying neural network code remains unmodified. ML compilers manage the translation layer between high-level tensor operations and hardware execution units. When this mapping fails to expose reuse or efficient access, execution can be limited by memory traffic, latency, or insufficient parallel work.
+The distinction in @tbl-ml-vs-traditional-compilers explains why compiler configuration dictates delivered performance even when the underlying neural network code remains unmodified. When the compiler's mapping of tensor operations onto the hardware fails to expose reuse or efficient access, execution can be limited by memory traffic, latency, or insufficient parallel work.
 
 ### ML compilation pipeline {#sec-hardware-acceleration-ml-compilation-pipeline-7676}
 
@@ -6713,11 +6740,15 @@ Bridging those two compiler layers requires a staged **ML compilation pipeline**
 
 #### Graph optimization {#sec-hardware-acceleration-graph-optimization-f888}
 
-Machine learning frameworks represent models as the computation graphs\index{Graph optimization!computation graph restructuring} of @sec-ml-frameworks-computational-graph-00f7, operators joined by the tensors that flow between them. Executing each operator as a separate kernel can incur intermediate-buffer traffic and repeated launches. When intermediate materialization and dispatch dominate execution, graph transformations can remove substantial overhead.
+Machine learning frameworks represent models as computation graphs\index{Graph optimization!computation graph restructuring}, operators joined by the tensors that flow between them. Executing each operator as a separate kernel can incur intermediate-buffer traffic and repeated launches. When intermediate materialization and dispatch dominate execution, graph transformations can remove substantial overhead.
+
+::: {.column-margin .margin-pointer}
+↩ How a computation graph records the dependencies that guide execution is established in @sec-ml-frameworks-computational-graph-00f7.
+:::
 
 Graph optimization transforms this computation graph into an efficient execution plan before hardware code generation [@chen2018tvm; @Jia2019]. Working primarily at a target-independent intermediate representation (IR) level before lowering (@sec-hardware-acceleration-code-generation-85c8), graph passes apply four core transformations. Kernel fusion merges adjacent operations into a single compound kernel to eliminate off-chip memory round-trips and launch overheads. In convolutional networks, fusing Conv2D, batch normalization with frozen inference statistics, and ReLU keeps activations in local registers or shared SRAM throughout the sequence (@sec-hardware-acceleration-kernel-fusion-7faf). In transformers, pattern matchers replace the multi-operator self-attention subgraph with IO-aware attention kernels that keep active tiles and running reduction statistics in fast on-chip memory [@dao2022].
 
-Redundant computation elimination and constant folding remove work that need not happen at runtime at all. A typical case is folding frozen normalization parameters into the weights and biases of the preceding linear or convolutional layer (@sec-model-compression-operator-fusion-ac1d). These passes also prune dead subgraphs and merge identical parallel paths through common subexpression elimination.
+Redundant computation elimination and constant folding remove work that need not happen at runtime at all. A typical case is folding frozen normalization parameters into the weights and biases of the preceding linear or convolutional layer. These passes also prune dead subgraphs and merge identical parallel paths through common subexpression elimination.
 
 The remaining two passes reduce data movement and live memory footprint without changing the operator set. Algebraic simplification and layout adjustments reorder mathematically equivalent operations to avoid runtime reshape traffic, for example by pushing transpositions through elementwise ops or canceling them against inverse permutations. Memory-aware node reordering evaluates topological sorts of the dependency graph. It schedules independent operations so intermediate activations are consumed and deallocated promptly before memory pressure forces spills to host DRAM.
 
@@ -6769,7 +6800,7 @@ Instruction selection for ML targets must emit instructions that directly engage
 
 A compiler transforms a high-level model into an execution plan tailored to target hardware, but that plan embeds static assumptions about runtime conditions: tensor shapes, workspace allocation limits, device capabilities, and execution concurrency. Ahead-of-time (AOT) compilation optimizes graph structures, fusion boundaries, and memory layouts for fixed shapes and known hardware configurations. While just-in-time (JIT) compilation can compile specialized variants dynamically as new shapes arrive, each compiled kernel still executes a fixed execution plan.
 
-Production serving breaks those assumptions. Request arrival rates fluctuate, batch sizes vary, several inference workloads compete for shared accelerator memory, and thermal throttling can pull clock frequencies below their rated values. Request batching and admission control belong to the serving layer (@sec-model-serving). The concern here is how the accelerator runtime dispatches compiled execution plans once a batch reaches the hardware.
+Production serving breaks those assumptions. Request arrival rates fluctuate, batch sizes vary, several inference workloads compete for shared accelerator memory, and thermal throttling can pull clock frequencies below their rated values. Request batching and admission control (@sec-model-serving-tailtolerant-techniques-066e) belong to the serving layer. The concern here is how the accelerator runtime dispatches compiled execution plans once a batch reaches the hardware.
 
 Once a batch arrives, an AI runtime\index{AI runtime!dynamic execution management} bridges static graph compilation and dynamic accelerator execution. It executes compiled engines while managing input-dependent tensor shapes, device-memory buffers and workspace, asynchronous hardware streams, and precompiled execution profiles. In production inference stacks such as NVIDIA TensorRT, the offline builder optimizes the network and benchmarks candidate tactics to construct an execution engine, while the runtime engine attaches input buffers, selects valid optimization profiles, and dispatches kernels to the accelerator [@nvidia2026tensorrtarchitecture; @nvidia2026tensorrtdynamicshapes].
 
@@ -6848,7 +6879,7 @@ While static compilation generates high-performance machine code for fixed shape
 ↪ How serving runtimes form batches of varying size under latency deadlines is developed in @sec-model-serving-static-vs-dynamic-batching-fd0a.
 :::
 
-Profile-based inference stacks address this mismatch with precompiled shape ranges. The engine is built for a declared range of each dynamic dimension (the minimum, typical, and maximum shapes), with device-memory workspace reserved for that range. A request inside the range places its tensors in preallocated buffers and launches precompiled kernels without compilation overhead. For a request outside the range, the runtime can use another compatible profile if one is available. Otherwise, the serving system can pad or split the input to fit, or route it to a general-purpose kernel. Running the original shape with a specialized kernel requires a new plan if none was compiled for it. TensorRT's optimization profiles are the common example, and choosing and configuring such a runtime for a service is developed in @sec-model-serving-inference-runtime-selection-5eef.
+Profile-based inference stacks address this mismatch with precompiled shape ranges. The engine is built for a declared range of each dynamic dimension (the minimum, typical, and maximum shapes), with device-memory workspace reserved for that range. A request inside the range places its tensors in preallocated buffers and launches precompiled kernels without compilation overhead. For a request outside the range, the runtime can use another compatible profile if one is available. Otherwise, the serving system can pad or split the input to fit, or route it to a general-purpose kernel. Running the original shape with a specialized kernel requires a new plan if none was compiled for it. TensorRT's optimization profiles are the common example.
 
 Variable requests also keep the host link busy. The runtime hides those transfers with the asynchronous streams and double buffering\index{Double buffering!latency hiding} of @sec-hardware-acceleration-transfer-optimization-85a8, copying batch $\BatchIndex{+}1$ while batch $\BatchIndex$ executes. The transfer is fully hidden only while compute lasts at least as long as the transfer.
 
@@ -6959,7 +6990,11 @@ A single accelerator holds the chapter's ResNet-50 workload and GPT-2 XL decodin
 
 Some designs scale within one package or one wafer. Manufacturers form circuits on a thin disk of silicon called a wafer, then typically cut it into separate pieces called dies. Chiplet-based architectures\index{Chiplet!modular die interconnect} divide a large design among smaller dies and join them with short, low-latency links inside one package. This lets the design exceed the size limit of a single die. In wafer-scale integration, the manufacturer instead connects neighboring dies on the wafer and keeps them together as one processor. Data can then travel between these regions without leaving the silicon [@cerebras2024s1].
 
-In a multi-accelerator server, each accelerator has its own memory, and links such as NVLink carry tensors between accelerators. Data parallelism\index{Data parallelism!multi-accelerator scaling} splits a batch across copies of the model. Model parallelism\index{Model parallelism!multi-accelerator scaling} divides the model's layers or even a single matrix multiplication across devices. Data-parallel training also requires gradient synchronization (@sec-model-training-singlenode-multigpu-training-c87f).
+In a multi-accelerator server, each accelerator has its own memory, and links such as NVLink carry tensors between accelerators. Data parallelism\index{Data parallelism!multi-accelerator scaling} splits a batch across copies of the model. Model parallelism\index{Model parallelism!multi-accelerator scaling} divides the model's layers or even a single matrix multiplication across devices. Data-parallel training also requires gradient synchronization.
+
+::: {.column-margin .margin-pointer}
+↩ How replicas exchange gradients and how much data each sends per step in a ring AllReduce is established in @sec-model-training-singlenode-multigpu-training-c87f.
+:::
 
 Splitting the batch reduces the space each device needs for activations, but every device still holds all the weights. If the weights and runtime state must stay in accelerator memory and exceed one device's HBM, splitting the model can make it fit. Each device then needs room for its share of the weights and state, including temporary buffers.
 
@@ -7369,7 +7404,11 @@ A bandwidth-bound kernel benefits more from the H100's `{python} LighthouseMemor
 
 ### Energy per request {#sec-hardware-acceleration-hardware-sustainability-e902}
 
-For a sustained inference service, energy per useful inference becomes an important hardware-selection criterion\index{Hardware sustainability!carbon footprint}. Operational emissions depend on workload throughput, measured system power, utilization, cooling overhead, and the electricity mix. Embodied emissions (manufacturing and end-of-life hardware emissions) add another lifecycle cost, an accounting developed in @sec-responsible-engineering-environmental-impact-0292. Peak performance per watt\index{Performance per watt!efficiency metric}\index{Energy efficiency!TFLOP/s per watt} is therefore a screening metric, not a substitute for end-to-end energy per request. A server that draws more power still uses less energy per completed request if both servers meet every requirement and its throughput exceeds the other server's by a larger factor than its power does (napkin math \ref{nbk-hw-acceleration-carbon-roi-specialized-silicon}).
+For a sustained inference service, energy per useful inference becomes an important hardware-selection criterion\index{Hardware sustainability!carbon footprint}. Operational emissions depend on workload throughput, measured system power, utilization, cooling overhead, and the electricity mix. Embodied emissions (manufacturing and end-of-life hardware emissions) add another lifecycle cost. Peak performance per watt\index{Performance per watt!efficiency metric}\index{Energy efficiency!TFLOP/s per watt} is therefore a screening metric, not a substitute for end-to-end energy per request. A server that draws more power still uses less energy per completed request if both servers meet every requirement and its throughput exceeds the other server's by a larger factor than its power does (napkin math \ref{nbk-hw-acceleration-carbon-roi-specialized-silicon}).
+
+::: {.column-margin .margin-pointer}
+↪ How to turn energy savings per request into annual emissions savings and compare them with embodied manufacturing emissions is developed in @sec-responsible-engineering-environmental-impact-0292.
+:::
 
 ```{python}
 #| echo: false
@@ -7440,11 +7479,15 @@ class CarbonRoiCalc:
 1. **Account for capacity headroom.** Multiplying useful throughput by the operating fraction gives `{python} CarbonRoiCalc.cpu_served_rate_str` on the CPU server and `{python} CarbonRoiCalc.npu_served_rate_str` on the NPU-equipped server.
 2. **Compute joules per completed request.** Dividing whole-server wall power by sustained served throughput gives `{python} CarbonRoiCalc.cpu_energy_request_j_str` per request on the CPU server and `{python} CarbonRoiCalc.npu_energy_request_j_str` per request on the NPU-equipped server, a `{python} CarbonRoiCalc.energy_reduction_mult_str` cut in operational energy per completed request.
 
-**Decision**: Choose the NPU-equipped server if the objective is to minimize operational energy per request under these supplied conditions. The server draws `{python} CarbonRoiCalc.power_ratio_word_str` the wall power, yet its `{python} CarbonRoiCalc.throughput_word_str`fold useful-throughput advantage lowers joules per completed request by `{python} CarbonRoiCalc.energy_reduction_mult_str`. Both servers must also meet the workload's other requirements for this comparison to guide a purchase. The accounting in @sec-responsible-engineering-environmental-impact-0292 converts this per-request energy margin into annual operational CO~2~ emissions and weighs it against embodied manufacturing carbon.
+**Decision**: Choose the NPU-equipped server if the objective is to minimize operational energy per request under these supplied conditions. The server draws `{python} CarbonRoiCalc.power_ratio_word_str` the wall power, yet its `{python} CarbonRoiCalc.throughput_word_str`fold useful-throughput advantage lowers joules per completed request by `{python} CarbonRoiCalc.energy_reduction_mult_str`. Both servers must also meet the workload's other requirements for this comparison to guide a purchase.
 
 :::
 
-For a training run, the completed task is a model that reaches the agreed quality target. Suppose a team must train GPT-2 XL to a specified validation loss by a deadline. A configuration with shorter steps can take longer overall if it needs more updates to reach that loss (@sec-model-training-putting-together-gpt2-optimization-walkthrough-def7). The team therefore compares only runs that reach the target within the time budget and meet the other workload requirements.
+For a training run, the completed task is a model that reaches the agreed quality target. Suppose a team must train GPT-2 XL to a specified validation loss by a deadline. A configuration with shorter steps can take longer overall if it needs more updates to reach that loss. The team therefore compares only runs that reach the target within the time budget and meet the other workload requirements.
+
+::: {.column-margin .margin-pointer}
+↩ How many extra updates erase a reduction in step time for GPT-2 XL is established in @sec-model-training-putting-together-gpt2-optimization-walkthrough-def7.
+:::
 
 For each qualifying run, the team records the time from the start of training through the evaluation that confirms the target. At a fixed hourly rental rate, multiplying that rate for the whole machine by the elapsed hours gives the rental cost. Multiplying the machine's average wall power in watts by the elapsed seconds over the same run gives the energy in joules. The faster machine's speedup is the longer training time divided by the shorter one. If that machine draws more power, it saves energy only if this speedup exceeds the factor by which its average power is higher.
 
@@ -7661,7 +7704,7 @@ In the reference memory model, fetching an operand from DRAM costs roughly `{pyt
 
 **Fallacy**: *Hardware acceleration benefits scale linearly with additional accelerators.*
 
-With a fixed batch split across replicas, each accelerator processes fewer examples but still has a full gradient to exchange. In a ring AllReduce, the devices combine their gradients by passing partial sums around a ring. Each sends between one and two times the gradient volume per step (@sec-model-training-singlenode-multigpu-training-c87f and @eq-training-ring-allreduce). Any part of the exchange that cannot overlap backpropagation adds to step time. That delay and the wait for the slowest replica can erase the savings.
+With a fixed batch split across replicas, each accelerator processes fewer examples but still has a full gradient to exchange. In a ring AllReduce, the devices combine their gradients by passing partial sums around a ring. Each sends between one and two times the gradient volume per step (@eq-training-ring-allreduce). Any part of the exchange that cannot overlap backpropagation adds to step time. That delay and the wait for the slowest replica can erase the savings.
 
 :::
 

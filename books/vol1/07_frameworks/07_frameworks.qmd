@@ -215,13 +215,13 @@ The third problem is *hardware abstraction*\index{ML framework!hardware abstract
 
 The Basic Linear Algebra Subprograms (BLAS)\index{BLAS!historical foundation}[^fn-blas-routine-acceleration] standardized the interface to routines that could be optimized for particular processors [@lawson1979]. For general matrix multiply (GEMM),[^fn-gemm-hardware-utilization] a BLAS Level 3 routine [@dongarra1990level3], the programmer can call a tuned kernel instead of arranging the loops to reuse values in cache. The Linear Algebra PACKage (LAPACK)\index{LAPACK!framework foundation} built on these routines for matrix factorizations and eigensolvers [@anderson1999lapack].
 
+::: {.column-margin .margin-pointer}
+↩ How reusing matrix operands increases the work done per byte transferred is established in @sec-neural-computation-matrix-multiplication-formulation-417c.
+:::
+
 Calling BLAS directly still leaves the programmer to reserve space for the product. An array library such as NumPy\index{NumPy!framework foundation}[^fn-numpy-array-abstraction] lets the programmer write `A @ W` and allocates the result array for that expression. It also tracks each array’s shape, data type, and strides, the steps through memory along each axis [@harris2020].
 
 With NumPy alone, the programmer still has to write the backward pass. Deep learning frameworks\index{Deep learning framework!automatic differentiation} such as Theano,[^fn-theano-framework-origin] TensorFlow [@abadi2016tensorflow], and PyTorch [@paszke2019pytorch] record the multiplication and use its derivative rule to compute the gradient for `W` from `A` and the gradient arriving from the next operation. Automating that work lets researchers try a new architecture as soon as they can express its forward pass.
-
-::: {.column-margin .margin-pointer}
-↩ The bitter lesson, the historical advantage of methods that can use more computation, is established in @sec-introduction-bitter-lesson-79c7.
-:::
 
 Suppose the layer adds a bias to the product. With separate kernels, the first writes the product to memory and the second reads it back. Avoiding that round trip once required a programmer to write a combined kernel by hand. Graph compilers such as Accelerated Linear Algebra (XLA) [@GoogleXLA] and TorchInductor [@ansel2024] can now fuse the operations when the target supports it.
 
@@ -404,7 +404,7 @@ Consider two engineers writing the same neural network. The first debugs interac
 
 ### Computational graphs {#sec-ml-frameworks-computational-graph-00f7}
 
-If a runtime sees only one Python operation at a time and forgets it as soon as the kernel returns, it cannot know which intermediate tensors later gradient rules will need or which adjacent operations could share registers on the accelerator. To plan across operations, a framework represents the program as a computational graph\index{Computational graph!definition (DAG)}, as in @sec-network-architectures-architectural-principles-engineering-tradeoffs-362e. For a single execution, the framework can unroll recurrent steps to form a directed acyclic graph (DAG) whose nodes represent operations and whose edges represent data dependencies. The runtime uses these dependencies to schedule the forward pass. Backpropagation follows them in reverse.
+If a runtime sees only one Python operation at a time and forgets it as soon as the kernel returns, it cannot know which intermediate tensors later gradient rules will need or which adjacent operations could share registers on the accelerator. To plan across operations, a framework represents the program as a computational graph\index{Computational graph!definition (DAG)}. For a single execution, the framework can unroll recurrent steps to form a directed acyclic graph (DAG) whose nodes represent operations and whose edges represent data dependencies. The runtime uses these dependencies to schedule the forward pass. Backpropagation follows them in reverse.
 
 An operation can run only after all of its inputs are ready. In @fig-comp-graph, directed edges route input variables $\FunctionInputVariable$ and $\FunctionSecondInputVariable$ into the central transformation operator $\IllustrativeFunction(\FunctionInputVariable, \FunctionSecondInputVariable)$, which emits the output variable $\FunctionOutputVariable$.
 
@@ -885,10 +885,6 @@ The effect of a fixed cost depends on the size of the operation. For a ReLU on a
 
 Dispatch overhead explains why models with many small layers run significantly slower than their raw FLOP count predicts. @Sec-appdx-dam-taxonomy-bottleneck-diagnostic-3fc9 classifies this workload as overhead-bound and identifies which optimizations reduce the delay. A framework can replace *kernel-by-kernel dispatch* with *graph-level execution* by defining a static graph ahead of time or capturing and compiling regions just in time (@sec-ml-frameworks-hybrid-approaches-jit-compilation-8954). Even then, the program can enter the framework once for a whole graph and still pay the driver for each separate launch.
 
-::: {.column-margin .margin-pointer}
-↩ The number of batches in an MNIST epoch is established in @sec-neural-computation-iterative-learning-process-10b9. Each batch incurs its own dispatch costs.
-:::
-
 ### Static computation graphs {#sec-ml-frameworks-static-computation-graphs-e100}
 
 Static graph execution\index{Static graph!define-then-run model}[^fn-computational-graph-frameworks] defines the complete computational graph\index{Computational graph!static} before executing it. The graph describes the operations and their dependencies symbolically. In this "define-then-run" model the compiler can plan across a whole layer before launching its first kernel.
@@ -982,6 +978,10 @@ fill=green!03](F2){};
 Calling `print(y)` during construction prints symbolic tensor metadata. To inspect the product for a particular input, the programmer can request `y` from `sess.run()`. The listing requests only `z`, leaving the compiler free to combine the two operations.
 
 Because the framework has the complete graph before execution, it can perform ahead-of-time optimization\index{Ahead-of-time optimization} unavailable across uncaptured eager calls. One such optimization is the kernel fusion\index{Kernel fusion!static graph optimization} introduced in @sec-ml-frameworks-execution-strategy-matters-memory-wall-1ce8. The framework sees `y = x * 2` and `z = y + 1` together in the graph, so it can fuse them into `z = x * 2 + 1`, eliminating the intermediate `y` and halving idealized memory traffic. When tensor shapes and lifetimes are known, the compiler can also plan memory before execution and reuse buffers whose lifetimes do not overlap, although dynamic dimensions may require bounds or runtime allocation. Tensor layouts can also be transformed globally (for example, NCHW to NHWC) to match hardware preferences, though physical layout conversions may still require copies. Dead-code elimination (DCE)[^fn-dce-graph-optimization]\index{Dead code elimination} removes operations whose results are unused, and constant folding\index{Constant folding} precomputes operations on constant values when their inputs are known.
+
+::: {.column-margin .margin-pointer}
+↪ How NCHW and NHWC arrange image data in memory and what it costs to switch between them are developed in @sec-hardware-acceleration-memoryefficient-tensor-layouts-e250.
+:::
 
 These optimizations map directly to iron law terms. Kernel fusion can reduce $\DataVolume$ by avoiding intermediate memory writes. Constant folding reduces repeated work, and planned allocation can reduce runtime overhead. Dead code elimination removes work and associated data movement when unused computations are present. Compilers such as **XLA**\index{XLA!definition}\index{XLA!graph compilation}[^fn-xla-graph-compiler] [@GoogleXLA] extend this approach, compiling captured subgraphs into fused machine code specialized for target hardware.
 
@@ -1597,7 +1597,7 @@ To apply that decision rule quantitatively, @tbl-training-benchmark sets out hyp
 | **ViT-B/16**                                                   |  `{python} CompilationBenchmark.tbl_vit_eager_str`   |  `{python} CompilationBenchmark.tbl_vit_compile_str`   |  `{python} CompilationBenchmark.tbl_vit_trt_str`   |  `{python} CompilationBenchmark.tbl_vit_setup_str`   |
 | **GPT-2 (`{python} CompilationBenchmark.gpt2_params_m_str`M)** |  `{python} CompilationBenchmark.tbl_gpt2_eager_str`  |  `{python} CompilationBenchmark.tbl_gpt2_compile_str`  |  `{python} CompilationBenchmark.tbl_gpt2_trt_str`  |  `{python} CompilationBenchmark.tbl_gpt2_setup_str`  |
 
-: **Illustrative Inference Throughput**: The values are hypothetical inference throughputs on a data-center accelerator at batch size 32, assuming matching input shapes, precision, and numerical requirements across each row. They are assumptions, not benchmark measurements. Within this scenario, the table implies torch.compile speedups of `{python} CompilationBenchmark.torch_compile_speedup_range_mult_str` over eager mode and TensorRT (NVIDIA's ahead-of-time inference compiler, @sec-model-serving-inference-runtime-selection-5eef) speedups of `{python} CompilationBenchmark.tensorrt_speedup_range_mult_str`. The setup column applies to torch.compile. TensorRT build costs require a separate measurement. {#tbl-training-benchmark tbl-colwidths="[20,20,20,20,20]"}
+: **Illustrative Inference Throughput**: The values are hypothetical inference throughputs on a data-center accelerator at batch size 32, assuming matching input shapes, precision, and numerical requirements across each row. They are assumptions, not benchmark measurements. Within this scenario, the table implies torch.compile speedups of `{python} CompilationBenchmark.torch_compile_speedup_range_mult_str` over eager mode and TensorRT (NVIDIA's ahead-of-time inference compiler) speedups of `{python} CompilationBenchmark.tensorrt_speedup_range_mult_str`. The setup column applies to torch.compile. TensorRT build costs require a separate measurement. {#tbl-training-benchmark tbl-colwidths="[20,20,20,20,20]"}
 
 ```{=latex}
 \endgroup
@@ -2138,10 +2138,6 @@ To train the dense layer `torch.matmul(A, W)`, the framework needs the derivativ
 [^fn-autodiff-reverse-mode]: **Reverse-mode AD**\index{Automatic differentiation!reverse mode}: Reverse mode's single backward pass has a concrete memory cost, because the operation-dependent values that derivative rules read must be retained until the backward traversal reaches them, unless the framework recomputes them.
 
 The input `x` reaches the product in @lst-auto_diff_intro along two paths, through the square `a` and the sine `b`. The chain rule multiplies slopes along each path and adds the contributions from both paths.
-
-::: {.column-margin .margin-pointer}
-↪ The optimization algorithms that consume these gradients are developed in @sec-model-training-optimization-algorithms-c6a9.
-:::
 
 ```{=latex}
 \vspace*{-1.5ex}
@@ -2724,7 +2720,11 @@ In @lst-custom-autograd-function, `grad_x` needs `y` and `grad_y` needs `x`. The
 *The training memory sum dwarfs FP32 weight storage alone.*
 :::
 
-Consider an illustrative ResNet-50\index{ResNet-50!training memory footprint} training scenario with `{python} ResNetMemory.resnet_params_m_str` parameters (~`{python} ResNetMemory.resnet_fp32_mb_str` of FP32 weights), batch size `{python} ResNetMemory.resnet_batch_str`, and `{python} ResNetMemory.image_math` images. The scenario assumes `{python} ResNetMemory.resnet_act_min_gb_str`--`{python} ResNetMemory.resnet_act_max_gb_str` of saved activations. A layer-by-layer estimate would sum the bytes in each distinct feature map that must stay live for backward. The lower estimate allows for convolution and ReLU outputs, and the higher estimate allows for additional saved values and allocator rounding. With all weights trainable, FP32 gradients add ~`{python} ResNetMemory.resnet_fp32_mb_str`, and two Adaptive Moment Estimation (Adam) FP32 moment buffers add ~`{python} ResNetMemory.resnet_adam_mb_str`. Summing those four kinds of training state (@sec-neural-computation-memory-training-vs-inference) gives a `{python} ResNetMemory.resnet_training_min_gb_str`--`{python} ResNetMemory.resnet_training_max_gb_str` training scenario, roughly `{python} ResNetMemory.resnet_training_ratio_range_mult_str` the FP32 weight storage alone. This is a capacity-planning sum. Actual peak memory depends on which components are live together. Inference requires no optimizer states, gradients, or saved backward buffers, but still has live activations and runtime workspace.
+Consider an illustrative ResNet-50\index{ResNet-50!training memory footprint} training scenario with `{python} ResNetMemory.resnet_params_m_str` parameters (~`{python} ResNetMemory.resnet_fp32_mb_str` of FP32 weights), batch size `{python} ResNetMemory.resnet_batch_str`, and `{python} ResNetMemory.image_math` images. The scenario assumes `{python} ResNetMemory.resnet_act_min_gb_str`--`{python} ResNetMemory.resnet_act_max_gb_str` of saved activations. A layer-by-layer estimate would sum the bytes in each distinct feature map that must stay live for backward. The lower estimate allows for convolution and ReLU outputs, and the higher estimate allows for additional saved values and allocator rounding. With all weights trainable, FP32 gradients add ~`{python} ResNetMemory.resnet_fp32_mb_str`, and two Adaptive Moment Estimation (Adam) FP32 moment buffers add ~`{python} ResNetMemory.resnet_adam_mb_str`. Summing those four kinds of training state gives a `{python} ResNetMemory.resnet_training_min_gb_str`--`{python} ResNetMemory.resnet_training_max_gb_str` training scenario, roughly `{python} ResNetMemory.resnet_training_ratio_range_mult_str` the FP32 weight storage alone. This is a capacity-planning sum. Actual peak memory depends on which components are live together. Inference requires no optimizer states, gradients, or saved backward buffers, but still has live activations and runtime workspace.
+
+::: {.column-margin .margin-pointer}
+↩ How to count the four kinds of training state and compare their storage with inference memory is established in @sec-neural-computation-memory-training-vs-inference.
+:::
 
 Parameter count alone therefore does not tell an engineer whether training fits. The four-component sum ($\TotalMemoryFootprint = \WeightMemory + \GradientMemory + \OptimizerStateMemory + \ActivationMemory$) accounts for weights, gradients, optimizer state, and activations. Allocator overhead adds to this sum (@sec-appdx-algorithm-foundations-true-cost-training-memory-e54e). The precision of each component determines its share of the total. With FP16 weights and gradients, for example, Adam's two FP32 moments alone occupy `{python} ResNetMemory.moment_to_fp16_weight_word_str` times the storage of the FP16 weights.
 
@@ -2735,10 +2735,6 @@ Tensor detachment sets a gradient boundary. Calling `.detach()` makes subsequent
 Inside a `torch.no_grad()` region, autograd records no operations and saves no activations for backward. In transfer learning, where a pretrained feature extractor stays frozen while a new head trains, running the extractor inside `torch.no_grad()` keeps the extractor's intermediate activations off the tape. Its output enters the head as a constant, which the head can still save to compute its own weight gradients. A `.detach()` call on the extractor's output, by contrast, cuts the path only after the extractor has run.
 
 The requested gradients determine which backward rules must run. The framework chooses the kernels that implement those rules and can add arithmetic ($\Operations$) to rebuild a dropped value. If it saves the value instead, the reference keeps the tensor in memory until the last rule that needs it runs. The reference itself makes no copy, but reading the tensor again adds traffic ($\DataVolume$). Storing the tensor in a narrower format reduces both its footprint and the bytes each read moves.
-
-::: {.column-margin .margin-pointer}
-↪ The memory and time limits that can justify moving from one accelerator to several are developed in @sec-model-training-scale-physical-ceiling-e06c.
-:::
 
 #### Mixed-precision training support {#sec-ml-frameworks-mixedprecision-training-support-d31d}
 
@@ -2790,7 +2786,7 @@ class FrameworkPrecision:
     tf32_bits_str = fmt_int(tf32_bits)
 ```
 
-Alongside `autocast`, a second framework component, `GradScaler`, compensates for FP16's narrow exponent range (`{python} FrameworkPrecision.fp16_exponent_bits_str` bits, with normal values bounded below by `{python} FrameworkPrecision.floor_math`). Below that bound, FP16 represents nonzero magnitudes with progressively less relative precision, and sufficiently small magnitudes round to zero. This numerical underflow can occur even when the network avoids the vanishing gradients described in @sec-neural-computation-parameter-initialization-5d1a. The scaler multiplies the scalar loss by a loss-scale factor $\LossScaleFactor$ before backward traversal so that small gradients remain representable\index{Loss Scaling!gradient underflow prevention}, divides the parameter gradients by $\LossScaleFactor$ before the optimizer update, and skips any step whose gradients overflow. BF16 (bfloat16), another 16-bit floating-point format, keeps FP32's `{python} FrameworkPrecision.exponent_bits_str`-bit exponent. Its wider exponent range lets BF16 represent gradients that would round to zero in FP16, so BF16 recipes usually run under `autocast` with the scaler disabled. The framework supplies this dispatch and scaling machinery, and @lst-autocast-usage shows both components working together in the FP16 path. The choice of number format and adaptive loss-scaling policy are developed in @sec-model-training-mixedprecision-training-9218 and @sec-model-training-loss-scaling-f9f5.
+Alongside `autocast`, a second framework component, `GradScaler`, compensates for FP16's narrow exponent range (`{python} FrameworkPrecision.fp16_exponent_bits_str` bits, with normal values bounded below by `{python} FrameworkPrecision.floor_math`). Below that bound, FP16 represents nonzero magnitudes with progressively less relative precision, and sufficiently small magnitudes round to zero. This numerical underflow can occur even when the network avoids the vanishing gradients described in @sec-neural-computation-parameter-initialization-5d1a. The scaler multiplies the scalar loss by a loss-scale factor $\LossScaleFactor$ before backward traversal so that small gradients remain representable\index{Loss Scaling!gradient underflow prevention}, divides the parameter gradients by $\LossScaleFactor$ before the optimizer update, and skips any step whose gradients overflow. BF16 (bfloat16), another 16-bit floating-point format, keeps FP32's `{python} FrameworkPrecision.exponent_bits_str`-bit exponent. Its wider exponent range lets BF16 represent gradients that would round to zero in FP16, so BF16 recipes usually run under `autocast` with the scaler disabled. The framework supplies this dispatch and scaling machinery, and @lst-autocast-usage shows both components working together in the FP16 path. The choice of number format and adaptive loss-scaling policy are developed in @sec-model-training-mixedprecision-training-9218.
 
 ::: {#lst-autocast-usage lst-cap="**Mixed-Precision API**: The `autocast` context selects operation precision during the forward pass. `GradScaler` scales the loss before backpropagation, checks gradients before the optimizer update, and adjusts the scale for subsequent iterations."}
 
@@ -2821,7 +2817,7 @@ for inputs, targets in dataloader:
 
 Operation precision and weight storage are separate choices. With FP32 parameters in @lst-autocast-usage, `autocast` keeps the weights in FP32 for the optimizer update and casts them to 16 bits on the fly for eligible operations. @Sec-model-training-mixedprecision-training-9218 explains why training keeps the full-precision weights.
 
-Beyond the FP32 weights, the optimizer keeps FP32 moment buffers that sit on top of gradients and saved activations. The per-parameter accounting, and the gap it opens between a model's weight file and its training footprint, is worked in @sec-neural-computation-memory-training-vs-inference. @Sec-model-training-optimizer-memory-training-loop-4383 develops how to budget and reduce that optimizer memory.
+Beyond the FP32 weights, the optimizer keeps FP32 moment buffers that sit on top of gradients and saved activations. @Sec-model-training-optimizer-memory-training-loop-4383 develops how to budget and reduce that optimizer memory.
 
 #### Tensor lifetimes and the caching allocator {#sec-ml-frameworks-memory-management-gradient-computation-bb77}
 
@@ -3117,7 +3113,7 @@ Every computation in a neural network operates on this single structure, which d
 
 :::
 
-Weights, gradients, optimizer moments, and saved activations on the same device can share a caching allocator, but their lifetimes differ. A weight can survive many steps, while a saved activation can be released after its last backward use. Counting only weights omits the other tensors in the training memory account of @sec-neural-computation-memory-training-vs-inference.
+Weights, gradients, optimizer moments, and saved activations on the same device can share a caching allocator, but their lifetimes differ. A weight can survive many steps, while a saved activation can be released after its last backward use.
 
 #### Rank, layout, and data type {#sec-ml-frameworks-tensor-structure-dimensions-4a14}
 
@@ -3736,14 +3732,18 @@ with torch.cuda.stream(stream2):
 
 :::
 
-In @lst-cuda-events, `stream1` records an event after the producer. The wait on `stream2` holds back the consumer until the event completes. A training loop can record an event after the copy on `transfer_stream` and make `compute_stream` wait for it just before using `next_batch`. If debug code instead calls `torch.cuda.synchronize()` just after submitting the copy, the host thread must wait for the copy to finish before it can queue the current batch's computation. Repeating that wait after every operation serializes the pipeline. A timeline profiler shows the resulting gaps between kernels. Kernel profilers and hardware counters can explain why an individual kernel underperforms (@sec-model-training-identifying-bottlenecks-f57f).
+In @lst-cuda-events, `stream1` records an event after the producer. The wait on `stream2` holds back the consumer until the event completes. A training loop can record an event after the copy on `transfer_stream` and make `compute_stream` wait for it just before using `next_batch`. If debug code instead calls `torch.cuda.synchronize()` just after submitting the copy, the host thread must wait for the copy to finish before it can queue the current batch's computation. Repeating that wait after every operation serializes the pipeline. A timeline profiler shows the resulting gaps between kernels. Kernel profilers and hardware counters can explain why an individual kernel underperforms.
+
+::: {.column-margin .margin-pointer}
+↪ How to trace a gap between kernels and use hardware counters to diagnose a slow kernel is developed in @sec-model-training-identifying-bottlenecks-f57f.
+:::
 
 #### Placement across accelerators {#sec-ml-frameworks-placement-across-accelerators-5c2e}
 
-The same placement machinery extends to the one to eight accelerators of a single machine, where a framework can spread one training step across several devices. In the simplest arrangement, each device holds a copy of the model and processes a different slice of the batch, and the copies combine their gradients after the backward pass through a collective operation called AllReduce\index{AllReduce!collective communication}. If one copy cannot fit on a device, the framework can distribute layers across devices or split a single tensor among them. Each group of devices holding a complete copy can then process a different slice of the batch. A framework identifies the devices that take part in a collective through a device group, such as `ProcessGroup`\index{ProcessGroup!distributed execution} in PyTorch. NVLink delivers `{python} DeviceBandwidthHierarchy.nvlink_gb_per_s_str` of bidirectional bandwidth per H100 inside one node (@tbl-device-transfer-overhead), while devices joined only by PCIe pay the slower path for every exchange. The choice of how to divide the work is developed in @sec-model-training-scaling-training-systems-adfd.
+The same placement machinery extends to the one to eight accelerators of a single machine, where a framework can spread one training step across several devices. In the simplest arrangement, each device holds a copy of the model and processes a different slice of the batch, and the copies combine their gradients after the backward pass through a collective operation called AllReduce\index{AllReduce!collective communication}. If one copy cannot fit on a device, the framework can distribute layers across devices or split a single tensor among them. Each group of devices holding a complete copy can then process a different slice of the batch. A framework identifies the devices that take part in a collective through a device group, such as `ProcessGroup`\index{ProcessGroup!distributed execution} in PyTorch. NVLink delivers `{python} DeviceBandwidthHierarchy.nvlink_gb_per_s_str` of bidirectional bandwidth per H100 inside one node (@tbl-device-transfer-overhead), while devices joined only by PCIe pay the slower path for every exchange.
 
 ::: {.column-margin .margin-pointer}
-↪ The AllReduce collective and its communication cost are developed in @sec-model-training-data-parallelism-ad1c.
+↪ How to divide work across accelerators and estimate the cost of synchronizing gradients with AllReduce is developed in @sec-model-training-scaling-training-systems-adfd.
 :::
 
 ### Data loading {#sec-ml-frameworks-domainspecific-data-organizations-48d9}
@@ -3817,7 +3817,11 @@ With `num_workers > 0`, the DataLoader starts CPU processes that load and prepro
 *Worker processes fill a host-memory prefetch queue, which drains through pinned memory to the GPU.*
 :::
 
-Prefetching\index{Prefetching!data loader pipeline} sets queue depth. The `prefetch_factor` parameter controls how many batches each worker queues ahead of the consumer, keeping prepared batches in host memory ready for transfer. How that queue absorbs preparation variance and where prefetching hits stall and memory bounds belongs to @sec-model-training-prefetching-mechanics-2ba2.
+Prefetching\index{Prefetching!data loader pipeline} sets queue depth. The `prefetch_factor` parameter controls how many batches each worker queues ahead of the consumer, keeping prepared batches in host memory ready for transfer.
+
+::: {.column-margin .margin-pointer}
+↪ How queue depth absorbs variation in batch preparation time is developed in @sec-model-training-prefetching-mechanics-2ba2.
+:::
 
 The `pin_memory=True` option places prepared batches in page-locked host memory (@sec-ml-frameworks-device-memory-management-9404). The program still requests the copy to the device, but the copy can skip pageable-memory staging and overlap device work. Only the wait that remains after overlap adds to the step time. After preprocessing, the images in this example use FP32. For a batch of `{python} DataloaderThroughput.batch_size_str` images at `{python} DataloaderThroughput.image_math` (`{python} DataloaderThroughput.batch_mb_str`), dividing by the H100's `{python} DataloaderThroughput.host_link_name_str` peak gives `{python} DataloaderThroughput.batch_transfer_ms_str` as a bandwidth-only lower bound. The realized benefit over pageable memory depends on the platform, batch size, pipeline, and overlap. Pinning has a cost of its own, because every pinned page is one the operating system can no longer swap out for other processes.
 
@@ -4237,7 +4241,7 @@ Discovery is a tree traversal. PyTorch's `Module.__setattr__` registers an assig
 
 Passing `model.parameters()` to an optimizer gives it every parameter registered at that point. Adding a submodule later makes its parameters visible to the next call to `model.parameters()`, but the optimizer still holds the original set. The program can also supply parameter groups for fused updates on supported backends.
 
-In @lst-parameter_registration, attribute assignment registers `weight` and `bias` as parameters while `register_buffer()` records `running_mean` as nontrainable state. Iterating `layer.named_parameters()` yields only the two registered parameters alongside their names. The layer stores each neuron's weights in a row. The transpose in `forward` places them in columns for the matrix product, following the convention of @sec-neural-computation.
+In @lst-parameter_registration, attribute assignment registers `weight` and `bias` as parameters while `register_buffer()` records `running_mean` as nontrainable state. Iterating `layer.named_parameters()` yields only the two registered parameters alongside their names. The layer stores each neuron's weights in a row. The transpose in `forward` places them in columns for the matrix product, following the convention of @sec-neural-computation-weight-matrices-9f9a.
 
 Discovery also separates *parameters* from *buffers*. Registered parameters appear in `.parameters()` whether trainable or frozen, and the `requires_grad` flag controls whether autograd accumulates a gradient for them. Registered buffers\index{nn.Module!registered buffer} move with the module and appear in its state dictionary by default, but they are excluded from `.parameters()` and ordinary optimizer discovery. Batch-normalization running statistics are a common buffer use case. Calling `nn.Module.to()` moves both kinds of state in place and returns the module itself. A tensor's `.to()`, by contrast, returns a converted copy when the device or dtype changes.
 
@@ -5272,7 +5276,11 @@ Reader can: >-
 
 A team can express the same linear layer in all three frameworks. To choose a framework for a model that must ship, however, the team needs to know whether every layer can run on the intended device. Framework selection\index{Framework selection!trade-off analysis}\index{Framework selection!constrained optimization} therefore starts with the path from the development framework to the target. A team can develop the model in PyTorch or TensorFlow and export it to a compact runtime for the device. The choice of that inference runtime is a serving decision, developed in @sec-model-serving-inference-runtime-selection-5eef. The development framework must supply a way to get the model into that runtime.
 
-Suppose a team deploys a fixed-shape vision model to a CPU-only embedded Linux device, with a 20 ms p99 (99th-percentile, @sec-benchmarking-latency-tail-latency-5cde) inference-latency target under a specified load and a 256 MB model-and-runtime memory budget. The team compares PyTorch with ONNX Runtime and TensorFlow with TensorFlow Lite. A GPU-only runtime fails the hardware check regardless of its speed on another machine.
+Suppose a team deploys a fixed-shape vision model to a CPU-only embedded Linux device, with a 20 ms p99 (99th-percentile) inference-latency target under a specified load and a 256 MB model-and-runtime memory budget. The team compares PyTorch with ONNX Runtime and TensorFlow with TensorFlow Lite. A GPU-only runtime fails the hardware check regardless of its speed on another machine.
+
+::: {.column-margin .margin-pointer}
+↪ How to compute and interpret a p99 latency is developed in @sec-benchmarking-latency-tail-latency-5cde.
+:::
 
 In the hypothetical trials, both paths run every required operation on the device. On representative inputs, each exported model agrees with its original within the specified numerical tolerances. The team measures latency and peak memory with matching inputs, batch size, and precision under the expected load, including contention from other work. The PyTorch path yields 18 ms p99 latency and 140 MB peak memory use. The TensorFlow path yields 15 ms p99 latency and 90 MB peak memory use. Both CPU paths meet the project's limits, so the team must decide whether the faster path is worth the cost of migration.
 
@@ -5382,7 +5390,7 @@ In the GPT-2 XL decoding estimate, the host takes about `{python} GPT2DecodeDisp
 
 **Pitfall**: *Choosing a popular framework before checking the export path.*
 
-A team can train a model with a custom layer and then discover that the deployment runtime has no kernel for it. A model exported through ONNX still needs an implementation of each operation on the target (@sec-model-serving-inference-runtime-selection-5eef). The team may have to express the layer in supported operations and check the outputs again. Even a supported graph can exceed the memory budget. The keyword spotting example in @sec-ml-frameworks-tinyml-micro-runtimes-2a1b has only `{python} KwsTinyTarget.sram_kb_str` of RAM for the application and its working storage. Testing the export and measuring the footprint on the intended device early can expose both obstacles while the team can still change the design.
+A team can train a model with a custom layer and then discover that the deployment runtime has no kernel for it. A model exported through ONNX still needs an implementation of each operation on the target. The team may have to express the layer in supported operations and check the outputs again. Even a supported graph can exceed the memory budget. The keyword spotting example in @sec-ml-frameworks-tinyml-micro-runtimes-2a1b has only `{python} KwsTinyTarget.sram_kb_str` of RAM for the application and its working storage. Testing the export and measuring the footprint on the intended device early can expose both obstacles while the team can still change the design.
 
 :::
 

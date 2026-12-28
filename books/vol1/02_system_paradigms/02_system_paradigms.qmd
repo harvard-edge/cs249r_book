@@ -265,11 +265,19 @@ These physical constraints\index{Physical constraints!deployment implications} s
 
 A tier's **silicon contract**\index{Silicon contract!definition} specifies the machine's peak compute rate, its memory bandwidth, and the fixed overhead each request incurs. Memory capacity is also part of the contract. It is not a term of execution time but a precondition, because it decides whether a workload fits on the tier at all. The peak rate is the most work the processor can do per second in the given number format. The sustained rate is what it achieves on the workload over time, which can be lower when the processor cannot keep all its arithmetic units busy or must slow down to stay cool.
 
-The energy supply must also cover the work at the required rate. Once both checks pass, we can estimate execution time from the iron law of ML systems (@sec-introduction-iron-law-ml-systems-c32a). For each image, we divide the bytes fetched by the memory bandwidth in bytes per second to estimate transfer time. A value read twice counts twice in that transfer even though it occupies space only once. We divide the operation count by the sustained compute rate to estimate arithmetic time. When these steps run in sequence, their times add to the fixed overhead, such as the time to start the computation.
+The energy supply must also cover the work at the required rate. Once both checks pass, we can estimate execution time from the iron law of ML systems. For each image, we divide the bytes fetched by the memory bandwidth in bytes per second to estimate transfer time. A value read twice counts twice in that transfer even though it occupies space only once. We divide the operation count by the sustained compute rate to estimate arithmetic time. When these steps run in sequence, their times add to the fixed overhead, such as the time to start the computation.
+
+::: {.column-margin .margin-pointer}
+↩ How the iron law of ML systems accounts for data movement, arithmetic, and fixed overhead is established in @sec-introduction-iron-law-ml-systems-c32a.
+:::
 
 A machine can finish an isolated inspection within the deadline and still fall behind the camera. If images arrive faster than the machine can inspect them, the queue grows and each image spends more of its time budget waiting. The choice of machine therefore depends on both the time for one decision and the rate at which the system can deliver decisions.
 
-In the D·A·M terms\index{DAM taxonomy@D·A·M taxonomy} established in @sec-introduction-defining-ml-systems-d4af, the data (D) are the images, the algorithm (A) is the detector, and the machine (M) supplies the memory, energy, and rates the work requires. A smaller detector might fit in memory yet miss too many defects. Even one that meets both error limits leaves the inspection rate unchanged if fetching data still takes just as long and sets the pace in a fully overlapped pipeline.
+In D·A·M terms\index{DAM taxonomy@D·A·M taxonomy}, the data (D) are the images, the algorithm (A) is the detector, and the machine (M) supplies the memory, energy, and rates the work requires. A smaller detector might fit in memory yet miss too many defects. Even one that meets both error limits leaves the inspection rate unchanged if fetching data still takes just as long and sets the pace in a fully overlapped pipeline.
+
+::: {.column-margin .margin-pointer}
+↩ How the D·A·M taxonomy helps identify which of the three axes limits a system is established in @sec-introduction-defining-ml-systems-d4af.
+:::
 
 At each of the four tiers, we ask which limit the workload reaches first and what would relieve it. Comparing what the same change saves on different machines lets us judge which placements can deliver the required service and then compare their costs.
 
@@ -1014,7 +1022,7 @@ Reader can: >-
 
 The limit a workload reaches first depends on how the system runs the model. Suppose a factory replaces the processor that inspects each camera frame for defects with a faster one. The first decision arrives sooner, yet the camera still sends images faster than the system can inspect them. The processor finishes the arithmetic sooner and spends the time it saved waiting for memory to supply the next frame.
 
-To compare the two processors, we hold the workload fixed. The camera supplies the same images at the same rate, and the detector does the same work on each image. We compare that work with each machine's silicon contract. Both machines must hold the peak working set and supply enough energy for a full shift. Once the work fits, we can use the iron law of ML systems\index{Iron law of ML systems!deployment analysis}\index{Silicon contract!iron law} from @sec-introduction-iron-law-ml-systems-c32a to estimate the time for one frame. If the processor fetches the data before it begins the arithmetic, the two times add to the fixed overhead in @eq-iron-law:
+To compare the two processors, we hold the workload fixed. The camera supplies the same images at the same rate, and the detector does the same work on each image. We compare that work with each machine's silicon contract. Both machines must hold the peak working set and supply enough energy for a full shift. Once the work fits, we can use the iron law of ML systems\index{Iron law of ML systems!deployment analysis}\index{Silicon contract!iron law} to estimate the time for one frame. If the processor fetches the data before it begins the arithmetic, the two times add to the fixed overhead in @eq-iron-law:
 $$\Time= \frac{\DataVolume}{\Bandwidth} + \frac{\Operations}{\PeakRate \cdot \EfficiencyHw} + \Latency$$ {#eq-iron-law}
 
 To find the time spent moving data $(\DataVolume/\Bandwidth)$, we divide the bytes fetched for the frame, including repeated reads, by the memory bandwidth. For the arithmetic time $(\Operations/(\PeakRate \cdot \EfficiencyHw))$, we divide the operation count by the sustained compute rate, where $\EfficiencyHw$ is the fraction of the peak rate the processor achieves. Fixed overhead $(\Latency)$ includes the time to start the computation. If the frame must travel over a network, the deadline must also allow for transmission and propagation in both directions.
@@ -1023,7 +1031,7 @@ On this serialized path, every millisecond saved on arithmetic comes off the res
 
 ### The bottleneck principle {#sec-ml-systems-bottleneck-principle-3514}
 
-In **pipelined execution**\index{Pipelined execution!definition}\index{Pipelined execution!throughput analysis}, the server loads batch $\BatchIndex+1$ while it computes on batch $\BatchIndex$, as in @sec-introduction-iron-law-ml-systems-c32a. Suppose each batch consists of one frame. If loading takes longer than computing, the processor finishes its work on the current frame and waits for the next. Once the pipeline fills, the **bottleneck principle**\index{Bottleneck principle!definition} tells us that, with full overlap and fixed serial overhead, the slowest stage sets the pace. Widening a highway cannot increase the flow of traffic across a narrow bridge that is already at capacity.
+In **pipelined execution**\index{Pipelined execution!definition}\index{Pipelined execution!throughput analysis}, the server loads batch $\BatchIndex+1$ while it computes on batch $\BatchIndex$. Suppose each batch consists of one frame. If loading takes longer than computing, the processor finishes its work on the current frame and waits for the next. Once the pipeline fills, the **bottleneck principle**\index{Bottleneck principle!definition} tells us that, with full overlap and fixed serial overhead, the slowest stage sets the pace. Widening a highway cannot increase the flow of traffic across a narrow bridge that is already at capacity.
 
 A storage or network link can add a stage of its own. Let $\IoTransferTime$ be the time the link spends transferring the data for one task. If enough independent requests are in flight, the link can transmit the next one while earlier signals are still traveling. Propagation then delays each reply without lengthening the interval between replies. In @eq-bottleneck, $\Latency$ counts only the overhead that successive tasks must pay in series, such as dispatch. The interval between completions is at least the longest stage time plus that overhead, with equality when the stages inside the maximum overlap fully:
 $$ \PipelinedExecutionTime\ge \max\left(\frac{\DataVolume}{\Bandwidth}, \frac{\Operations}{\PeakRate \cdot \EfficiencyHw}, \IoTransferTime\right) + \Latency $$ {#eq-bottleneck}
@@ -1050,7 +1058,7 @@ The comparison leaves two other costs to check. For a small request, fixed overh
 
 ::: {#lhs-ml-systems-five-reference-workloads .callout-lighthouse title="Five reference workloads"}
 
-The five lighthouse models\index{Lighthouse model!reference workloads} introduced in @sec-introduction-lighthouse-models-9b1c (@tbl-lighthouse-examples) let us ask the same questions at every scale. For each example in @tbl-ml-systems-lighthouse-archetypes, we ask what must fit, how much energy the work requires at the intended rate, and which step takes longest. Each row describes a particular use of the model, since changing the batch size, numerical precision, or machine can change the diagnosis. The model structures that govern these demands are developed in @sec-network-architectures.
+The five lighthouse models\index{Lighthouse model!reference workloads} introduced in @sec-introduction-lighthouse-models-9b1c (@tbl-lighthouse-examples) let us ask the same questions at every scale. For each example in @tbl-ml-systems-lighthouse-archetypes, we ask what must fit, how much energy the work requires at the intended rate, and which step takes longest. Each row describes a particular use of the model, since changing the batch size, numerical precision, or machine can change the diagnosis. The model structures that govern these demands are developed in @sec-network-architectures-architectural-principles-engineering-tradeoffs-362e.
 
 | **Lighthouse**             | **Archetype**                     | **Deployment Paradigm**                                                                             |
 |:---------------------------|:----------------------------------|:----------------------------------------------------------------------------------------------------|
@@ -1383,11 +1391,7 @@ When the factory camera sends a frame for inspection, the request passes through
 ↪ How an ML framework turns model code into executed operations, eagerly or through a captured graph, is developed in @sec-ml-frameworks-execution-problem-e1e1.
 :::
 
-The hardware layer sets the terms of the silicon contract\index{Silicon contract!hardware side} for this work. Memory bandwidth $(\Bandwidth)$ limits how fast the processor can fetch data, and peak compute rate $(\PeakRate)$ limits how fast it can perform the operations required by the model structure (@sec-network-architectures). Each request also incurs execution overhead $(\Latency)$. The factory's deadline covers the entire path, from image capture to the return of the decision.
-
-::: {.column-margin .margin-pointer}
-↩ The iron law of ML systems and its decomposition of end-to-end latency are established in @sec-introduction-iron-law-ml-systems-c32a.
-:::
+The hardware layer sets the terms of the silicon contract\index{Silicon contract!hardware side} for this work. Memory bandwidth $(\Bandwidth)$ limits how fast the processor can fetch data, and peak compute rate $(\PeakRate)$ limits how fast it can perform the operations required by the model structure. Each request also incurs execution overhead $(\Latency)$. The factory's deadline covers the entire path, from image capture to the return of the decision.
 
 ### Matching workloads to hardware {#sec-ml-systems-matching-workloads-hardware-bf91}
 
@@ -1399,7 +1403,11 @@ A cross-region network call can take tens or hundreds of milliseconds, while an 
 
 Once the work fits, we can compare the iron law's compute time ($\IronLawComputeTime$) and data-movement time ($\IronLawMemoryTime$) by counting operations per byte. Dividing peak compute rate by peak memory bandwidth gives the machine's **system balance**\index{System balance!definition}, the number of operations the processor can perform in the time memory takes to deliver one byte at those rates.
 
-The request's arithmetic intensity is the number of operations it requires per byte moved. At peak rates, arithmetic takes longer when that number exceeds the system balance, and memory transfers take longer when it falls below the balance. The two times match at the ridge point of the Roofline Model developed in @sec-hardware-acceleration-roofline-model-42ff.
+The request's arithmetic intensity is the number of operations it requires per byte moved. At peak rates, arithmetic takes longer when that number exceeds the system balance, and memory transfers take longer when it falls below the balance. The two times match at the ridge point of the Roofline Model.
+
+::: {.column-margin .margin-pointer}
+↪ How the ridge point of the Roofline Model corresponds to system balance is developed in @sec-hardware-acceleration-hardware-balance.
+:::
 
 Reusing each weight across a batch of images can raise the arithmetic intensity of ResNet-50 enough to make it compute-bound\index{Compute-bound vs. memory-bound!training vs. inference}. For a single image, we can compare the two times on a data center accelerator and on a phone's neural processing unit (NPU).[^fn-npu-energy-efficiency]
 
@@ -2037,10 +2045,6 @@ The microcontroller costs about `{python} HardwareSpectrumSetup.tiny_price_usd_s
 [^fn-cost-spectrum-ml]: [offset=45mm] **ML hardware cost spectrum**\index{Hardware cost!deployment spectrum}: A microcontroller may meet the accuracy target only after substantial model reduction. An accelerator can run a larger model, but the two designs differ in latency, power, and operating costs.
 
 Across the hardware spectrum\index{Hardware spectrum!resource progression}\index{Hardware spectrum!deployment platforms}, even a single machine can reach different limits as the work changes. The cloud row gives two examples.
-
-::: {.column-margin .margin-pointer}
-↪ The progression from floating-point coprocessors to domain-specific AI accelerators is developed in @sec-hardware-acceleration-specialized-computing-22ce.
-:::
 
 ```{=latex}
 \begingroup
@@ -3529,6 +3533,10 @@ class EdgeWeightCapacity:
 
 The first check is whether the model and its working state fit together. On an embedded module with `{python} EdgeWeightCapacity.low_gb_value_str`--`{python} EdgeWeightCapacity.high_gb_value_str` GB of memory,[^fn-edge-resource-limits] the weights, activations, input buffers, and runtime all share that space. Storing weights in fewer bits (quantization), removing weights (pruning), or training a smaller model to imitate a larger one (distillation) can bring the working set within the limit. The resulting model must still meet the accuracy target.
 
+::: {.column-margin .margin-pointer}
+↪ How pruning, distillation, and quantization change what a model computes or stores is developed in @sec-model-compression-optimization-framework-9e21.
+:::
+
 Once the work fits, memory bandwidth and sustained compute rate determine how quickly the store can process frames. The team must also keep the detector working at every site. If a store loses its connection during an update, it may run a different model version from its neighbors. A failed update can require a visit to the store.[^fn-edge-fleet-ops]
 
 ::: {.column-margin .margin-pointer}
@@ -4524,11 +4532,7 @@ class MobileResnetPitfallRecap:
     edge_compute_gflop_per_s_str = fmt_flop_rate(edge_compute, unit=GFLOPs / second, precision=0, commas=False)
 ```
 
-Fitting the weights in memory tells us little about how quickly the model will run. The `{python} MobileResnetPitfallRecap.resnet_fp32_mb_str` of FP32 weights in ResNet-50 fit in the `{python} MobileResnetPitfallRecap.edge_ram_mb_str` of RAM on a small edge device. Even if the remaining working state fits, a processor capable of `{python} MobileResnetPitfallRecap.edge_compute_gflop_per_s_str` needs several seconds for `{python} MobileResnetPitfallRecap.resnet_gflop_str` of arithmetic per image.
-
-::: {.column-margin .margin-pointer}
-↪ The framework that organizes pruning, distillation, and quantization to fit edge memory budgets is developed in @sec-model-compression-optimization-framework-9e21.
-:::
+Fitting the weights in memory tells us little about how quickly the model will run. The `{python} MobileResnetPitfallRecap.resnet_fp32_mb_str` of FP32 weights in ResNet-50 fit in the `{python} MobileResnetPitfallRecap.edge_ram_mb_str` of RAM on a small edge device. Even if the remaining working state fits, a processor capable of `{python} MobileResnetPitfallRecap.edge_compute_gflop_per_s_str` needs several seconds for `{python} MobileResnetPitfallRecap.resnet_gflop_str` of arithmetic per image. For a phone, the same estimate must use the rate the processor can sustain once the chassis warms up, which can fall below its peak.
 
 ### Personal assistant and media processing {#sec-ml-systems-personal-assistant-media-processing-98d7}
 
@@ -5367,7 +5371,11 @@ On the doorbell, A frees `{python} SharedTierSavings.flash_freed_mb_str` of flas
 
 Under B, the doorbell still spends longer on arithmetic than on transfer. The frame now takes `{python} SharedTierSavings.doorbell_b_time_ms_str`, just over the `{python} DoorbellScorecard.strict_sla_ms_str` chime deadline. The shorter inference leaves more time for sleep at the same inspection rate, bringing average device power down to `{python} SharedTierSavings.power_b_mw_str`. The camera alone, however, draws `{python} DoorbellUnattendedCheck.sensor_power_mw_str`, above the entire `{python} DoorbellUnattendedCheck.coin_budget_uw_str` coin-cell budget. No change to the weights can meet that budget while the camera draws this much.
 
-In practice, lower precision can also speed up arithmetic if the processor supports the format (@sec-hardware-acceleration-precision-tradeoffs-8fa8). The smaller model must still meet the accuracy target (@sec-model-compression-quantization-precision-cd46). A change in the inputs can lower accuracy even when the machine continues to meet its deadline (@sec-introduction-ml-vs-traditional-software-e19a, @eq-degradation)\index{Degradation equation!distribution shift}.
+In practice, lower precision can also speed up arithmetic if the processor supports the format. The smaller model must still meet the accuracy target. A change in the inputs can lower accuracy even when the machine continues to meet its deadline (@eq-degradation)\index{Degradation equation!distribution shift}.
+
+::: {.column-margin .margin-pointer}
+↪ How the speedup from lower precision depends on both the processor and the software that runs on it is developed in @sec-hardware-acceleration-precision-tradeoffs-8fa8.
+:::
 
 When a language model generates text one token at a time, the processor may fetch the same weights for each token. Storing them in INT8 can reduce those repeated transfers, just as it reduces the space the weights occupy on a microcontroller. The saving depends on how often the machine has to fetch them.
 
@@ -5685,7 +5693,11 @@ The middle row of @fig-ml-systems-convergence identifies what the four settings 
 
 :::
 
-On the factory's edge server, software can combine adjacent operations so the second uses the first one's output while it is still on chip. This technique, called *kernel fusion*, avoids a write to memory and a later read (@sec-ml-frameworks-execution-strategy-matters-memory-wall-1ce8). If those transfers were holding up the detector, removing them can leave arithmetic as the next limit.
+On the factory's edge server, software can combine adjacent operations so the second uses the first one's output while it is still on chip. This technique, called *kernel fusion*, avoids a write to memory and a later read. If those transfers were holding up the detector, removing them can leave arithmetic as the next limit.
+
+::: {.column-margin .margin-pointer}
+↪ How much traffic kernel fusion can save when on-chip storage is limited is developed in @sec-ml-frameworks-execution-strategy-matters-memory-wall-1ce8.
+:::
 
 On every machine, doing less arithmetic or moving fewer bytes helps only as much as it reduces the demand that sets the limit. Once that demand falls far enough, another can take its place.
 
@@ -5732,8 +5744,6 @@ A factory must decide where to run the detector that inspects parts on its produ
 Before choosing a machine, the factory tests a set of rules for detecting defects. On images representative of the production line, the rules miss more defects than the factory allows. The learned detector meets that limit and also keeps false alarms within the allowed rate. Without the second limit, a rule that rejected every part would pass the test.
 
 The rules provide a baseline for judging whether the learned detector is worth its cost. A missed defect can put a faulty part in a customer's hands, while a false alarm can send a good part back for inspection. The factory must weigh the value of avoiding those errors against the extra cost of building and operating the learned system. This added cost is the **complexity tax**\index{Complexity tax!definition}\index{Complexity tax!ML vs. heuristics}.
-
-When Zillow used forecasts to set its offers for homes, its inventory carried the risk of any uncertainty in those forecasts, because a revised forecast could not undo the purchase of a house (@sec-ml-operations-production-debt-patterns-ffdc).
 
 ```{python}
 #| echo: false
@@ -6264,8 +6274,12 @@ A voice assistant\index{Voice assistant!hybrid architecture} can divide the work
 
 1.  **Significance**: A local detector can respond without waiting for a network round trip. For the work that does go to the cloud, a higher peak compute rate $\PeakRate$ can shorten execution, but the path still incurs latency overhead $\Latency$. A transfer that takes longer than the time saved by faster computation can push the reply past the deadline.
 2.  **Distinction**: A phone can run a smaller model on its own. In a hybrid design it can also run the first part of a model and send the intermediate results to a server [@kang2017neurosurgeon]. The split adds a transfer to each such prediction.
-3.  **Common pitfall**: The machines must agree on feature definitions, model versions, and preprocessing. A change to one stage can break that agreement even when the next stage still accepts its input. Without this synchronization, training-serving skew emerges at tier boundaries, in which a model receives inputs prepared differently from those it was trained on (@sec-data-engineering-ensuring-trainingserving-consistency-c683).
+3.  **Common pitfall**: The machines must agree on feature definitions, model versions, and preprocessing. A change to one stage can break that agreement even when the next stage still accepts its input. Without this synchronization, training-serving skew emerges at tier boundaries, in which a model receives inputs prepared differently from those it was trained on.
 
+:::
+
+::: {.column-margin .margin-pointer}
+↪ How to test for training-serving skew by comparing features from the same input is developed in @sec-data-engineering-ensuring-trainingserving-consistency-c683.
 :::
 
 The microcontroller has room for the detector but too little memory for the cloud model. Sending every audio sample to the cloud would add communication and radio costs even during hours of silence. If continuous transmission would exhaust the battery before the next charge, the assistant needs a way to listen without streaming. Detecting the wake word locally lets the radio sleep between requests, provided the detector itself can keep listening within the energy budget.
@@ -6434,7 +6448,11 @@ class TrainServeBytes:
     train_to_infer_mult_str = fmt_multiple(train_to_infer_ratio, precision=0)
 ```
 
-In a **train-serve split**\index{Train-serve split!definition}\index{Train-serve split!economics}\index{Hybrid ML!train-serve split}, a server trains the model and sends its weights to the device that makes predictions. In a common mixed-precision setup, training keeps a more precise copy of each weight for updates. The weights, their copies, and the rest of the update state take about `{python} TrainServeBytes.train_bytes_str` per parameter [@rajbhandari2020]. For prediction, the device stores `{python} TrainServeBytes.infer_bytes_str` per parameter for the `{python} TrainServeBytes.infer_bits_str`-bit weights alone. The training state thus occupies `{python} TrainServeBytes.train_to_infer_mult_str` as much storage per parameter before we count intermediate results on either machine (@sec-model-training-optimization-algorithm-system-implications-f9f2).[^fn-train-serve-asymmetry]
+In a **train-serve split**\index{Train-serve split!definition}\index{Train-serve split!economics}\index{Hybrid ML!train-serve split}, a server trains the model and sends its weights to the device that makes predictions. In a common mixed-precision setup, training keeps a more precise copy of each weight for updates. The weights, their copies, and the rest of the update state take about `{python} TrainServeBytes.train_bytes_str` per parameter [@rajbhandari2020]. For prediction, the device stores `{python} TrainServeBytes.infer_bytes_str` per parameter for the `{python} TrainServeBytes.infer_bits_str`-bit weights alone. The training state thus occupies `{python} TrainServeBytes.train_to_infer_mult_str` as much storage per parameter before we count intermediate results on either machine.[^fn-train-serve-asymmetry]
+
+::: {.column-margin .margin-pointer}
+↪ How mixed-precision training state divides among weights, gradients, and optimizer state is developed in @sec-model-training-optimization-algorithm-system-implications-f9f2.
+:::
 
 Once the device has the weights, it can make many predictions before the next update. It spreads the cost of training and delivering the model over those predictions and avoids a round trip for each one. The device still needs room for the rest of the working set and enough energy to keep up with the inputs.
 
@@ -6787,7 +6805,7 @@ For each design, trace one input from the sensor to the decision.
 
 Before deployment, the team can replay labeled recordings through the voice pipeline under the expected load. It checks the answers against the labels and times the path from the wake word to the reply. Even if the detector and recognizer each finish within their allotted time, waking the phone and exchanging data with the cloud can exhaust the time left for a reply.
 
-After deployment, a change in background noise can make the detector miss more wake words. The team can monitor the rate of activations through *telemetry*, the records that devices send about their operation. If that rate falls, the team must check whether the reports are still arriving and whether some devices are running a stale model. Testing the detector on current, labeled audio can then show whether it misses more wake words under the new conditions. @Sec-ml-operations develops the monitoring and retraining that address these changes.
+After deployment, a change in background noise can make the detector miss more wake words. The team can monitor the rate of activations through *telemetry*, the records that devices send about their operation. If that rate falls, the team must check whether the reports are still arriving and whether some devices are running a stale model. Testing the detector on current, labeled audio can then show whether it misses more wake words under the new conditions. @Sec-ml-operations-operations-loop develops the monitoring and retraining decisions that address these changes.
 
 The microcontroller that listens through hours of silence and the data center that serves a burst of requests face the same limits. Each must hold everything it needs at once and supply enough energy to keep up with the work. The data, the algorithm, and the machine together determine which limit the workload reaches first. A faster processor saves little time if the machine spends most of its time waiting for data. At any scale, a change helps only as much as it reduces the demand that sets the limit.
 
@@ -7049,15 +7067,19 @@ class AmdahlCameraCalc:
 
 **Fallacy**: *Model optimization translates linearly to system speedup.*
 
-The bottleneck principle (@eq-bottleneck, @sec-ml-systems-bottleneck-principle-3514)\index{Bottleneck principle!pipeline optimization} explains why the improvement depends on how the stages overlap. Consider a smartphone camera pipeline that runs `{python} AmdahlCameraCalc.cam_isp_ms_str` of image signal processing, `{python} AmdahlCameraCalc.cam_ml_ms_str` of ML scene classification, and `{python} AmdahlCameraCalc.cam_post_ms_str` of tone mapping and HDR merge. In continuous burst capture, the stages overlap fully and we assume no additional serial overhead. Image signal processing takes longest and sets the steady-state frame interval at `{python} AmdahlCameraCalc.cam_bottleneck_ms_str` (`{python} AmdahlCameraCalc.cam_bottleneck_fps_str`). Making the classifier `{python} AmdahlCameraCalc.cam_ml_speedup_mult_str` faster cuts the ML stage to `{python} AmdahlCameraCalc.cam_ml_opt_ms_str`, yet the steady-state interval stays at `{python} AmdahlCameraCalc.cam_bottleneck_after_ms_str` (`{python} AmdahlCameraCalc.cam_bottleneck_after_fps_str`) because the limiting stage did not move. For a single serialized shot, the stages add rather than overlap. Even then, the same `{python} AmdahlCameraCalc.cam_ml_speedup_mult_str` model gain trims total latency only from `{python} AmdahlCameraCalc.cam_total_ms_str` to `{python} AmdahlCameraCalc.cam_total_opt_ms_str` (`{python} AmdahlCameraCalc.cam_speedup_10x_mult_str`), as Amdahl's law\index{Amdahl's law!speedup limits}\index{Optimization!Amdahl's law} predicts (@sec-introduction-fallacies-pitfalls-230d, @sec-hardware-acceleration-end-to-end-speedup-limit).
+The bottleneck principle (@eq-bottleneck, @sec-ml-systems-bottleneck-principle-3514)\index{Bottleneck principle!pipeline optimization} explains why the improvement depends on how the stages overlap. Consider a smartphone camera pipeline that runs `{python} AmdahlCameraCalc.cam_isp_ms_str` of image signal processing, `{python} AmdahlCameraCalc.cam_ml_ms_str` of ML scene classification, and `{python} AmdahlCameraCalc.cam_post_ms_str` of tone mapping and HDR merge. In continuous burst capture, the stages overlap fully and we assume no additional serial overhead. Image signal processing takes longest and sets the steady-state frame interval at `{python} AmdahlCameraCalc.cam_bottleneck_ms_str` (`{python} AmdahlCameraCalc.cam_bottleneck_fps_str`). Making the classifier `{python} AmdahlCameraCalc.cam_ml_speedup_mult_str` faster cuts the ML stage to `{python} AmdahlCameraCalc.cam_ml_opt_ms_str`, yet the steady-state interval stays at `{python} AmdahlCameraCalc.cam_bottleneck_after_ms_str` (`{python} AmdahlCameraCalc.cam_bottleneck_after_fps_str`) because the limiting stage did not move. For a single serialized shot, the stages add rather than overlap. Even then, the same `{python} AmdahlCameraCalc.cam_ml_speedup_mult_str` model gain trims total latency only from `{python} AmdahlCameraCalc.cam_total_ms_str` to `{python} AmdahlCameraCalc.cam_total_opt_ms_str` (`{python} AmdahlCameraCalc.cam_speedup_10x_mult_str`), as Amdahl's law\index{Amdahl's law!speedup limits}\index{Optimization!Amdahl's law} predicts.
 
+:::
+
+::: {.column-margin .margin-pointer}
+↪ How the time spent in one stage limits the overall speedup from accelerating it is developed in @sec-hardware-acceleration-end-to-end-speedup-limit.
 :::
 
 ::: {.fallacy-pitfall}
 
 **Pitfall**: *Assuming data collected under one deployment tier's sensor envelope transfers cleanly to another.*
 
-A microphone on a microcontroller and a phone microphone can record the same spoken phrase with different noise levels, sampling rates, and ranges of amplitude. A wake-word detector trained on phone recordings may therefore miss the phrase on the microcontroller. Collecting more phone recordings can leave the mismatch intact\index{Data quality!vs. data quantity}. The team needs examples from the intended sensor and operating conditions to establish how often the detector misses a word or wakes by mistake (@sec-data-engineering and @sec-data-selection).
+A microphone on a microcontroller and a phone microphone can record the same spoken phrase with different noise levels, sampling rates, and ranges of amplitude. A wake-word detector trained on phone recordings may therefore miss the phrase on the microcontroller. Collecting more phone recordings can leave the mismatch intact\index{Data quality!vs. data quantity}. The team needs examples from the intended sensor and operating conditions to establish how often the detector misses a word or wakes by mistake.
 
 :::
 

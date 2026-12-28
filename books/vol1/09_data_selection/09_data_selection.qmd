@@ -250,7 +250,7 @@ class GPT2DataWall:
 
 An image classifier may already recognize a dog in good light but miss it in shadow. A duplicate of the well-lit photograph and a rare view of the dog in shadow can both carry the correct label. If the images have the same dimensions, the classifier spends the same number of operations on the forward and backward passes for either image. The duplicate may teach the model little, while the rare view gives it a chance to correct a mistake.
 
-Data selection decides which examples a model trains on, and when. A simple training run takes its dataset as given and visits every example, epoch after epoch. Data engineering can catch a mislabeled image, but even a dataset that passes every check can contain both photographs. @Sec-model-training showed how to reduce the cost of each training step. Adding accelerators can shorten a step, but leaving out a batch of redundant images can remove the step altogether.
+Data selection decides which examples a model trains on, and when. A simple training run takes its dataset as given and visits every example, epoch after epoch. Data engineering can catch a mislabeled image, but even a dataset that passes every check can contain both photographs. @Sec-model-training-pipeline-optimizations-cd9d showed how to reduce the cost of each training step. Adding accelerators can shorten a step, but leaving out a batch of redundant images can remove the step altogether.
 
 The choice becomes harder when a team has few new examples to put in place of the duplicates. At the **data wall**\index{Data wall!definition}, the compute available for training outruns the supply of novel, high-quality examples to spend it on.[^fn-data-wall-scaling] Scaling laws\index{Scaling laws!data-compute asymmetry}[^fn-scaling-laws-origin] [@kaplan2020scaling; @hoffmann2022chinchilla] quantify how model performance improves with dataset size. Teams have responded by collecting ever larger corpora, yet accelerator capacity expands faster than the supply of human-generated text and expert annotations. Much of the accessible public web has already been incorporated into large training sets, and specialist labeling grows slowly.
 
@@ -265,10 +265,6 @@ The choice becomes harder when a team has few new examples to put in place of th
 [^fn-data-wall-scaling]: **Data wall**\index{Data wall!scaling constraint}: Compute scales with capital expenditure and algorithms improve through research, but the stock of high-quality human-generated text grows slowly. Epoch AI's updated projections estimated that, under the paper's modeled consumption assumptions, models could use datasets roughly equal in size to the stock of public human-generated text between 2026 and 2032 [@villalobos2024will]. The point for systems design is not a fixed calendar deadline. It is that data can become a supply constraint rather than merely an economic one. The wall does not change how many operations $(\Operations)$ a run performs. It lowers the learning each of those operations yields.
 
 The GPT-2 XL\index{GPT-2!data selection} run estimated for one H100 in @sec-model-training-iron-law-training-performance-a53f illustrates the same limit. WebText, GPT-2's training corpus [@radford2019language], holds `{python} GPT2DataWall.corpus_gb_str` of text, about `{python} GPT2DataWall.unique_tokens_str` tokens at roughly `{python} GPT2DataWall.bytes_per_token_str` bytes per token. With ideal scaling, one machine with `{python} GPT2DataWall.node_accelerators_word_str` accelerators completes the run in about `{python} GPT2DataWall.node_days_str`. The budget covers roughly `{python} GPT2DataWall.corpus_passes_str` passes through WebText.
-
-::: {.column-margin .margin-pointer}
-↩ GPT-2, the bandwidth-bound example for batch-one decoding with streamed weights, is established in @sec-network-architectures-inference-memory-bandwidth-wall-98d1.
-:::
 
 The machine runs out of new text after the first pass, well before it exhausts the training budget. Repeating a pass through WebText costs the same arithmetic as the first pass, but gradient updates on familiar tokens yield diminishing reductions in loss. Lowering quality thresholds admits more web text, but noisy or misaligned tokens can hurt performance on the target task.
 
@@ -619,9 +615,17 @@ A learning-theory view of this problem counts the samples needed to reach a test
 ↩ The D·A·M taxonomy and its three diagnostic axes are established in @sec-introduction-defining-ml-systems-d4af.
 :::
 
-Because the resource worth saving depends on the workload, two lighthouses carry the chapter, each in its own role. GPT-2 XL illustrates the data wall, the compute-optimal diagnosis of whether a run is data-starved, and token-level deduplication. GPT-2 XL can be bandwidth-bound when it streams its weights to decode one token at a time, but this chapter studies the training run. In training, a batch of long sequences reuses each weight across thousands of positions, shifting pressure to arithmetic throughput and memory capacity (@sec-model-training-training-systems-fundamentals-05d2). ResNet-50 on ImageNet\index{ResNet-50!data selection}, the book's compute-bound lighthouse, carries coresets, labels, augmentation, the input pipeline that must feed it, and the decision of which lever to fund.
+Because the resource worth saving depends on the workload, two lighthouses carry the chapter, each in its own role. GPT-2 XL illustrates the data wall, the compute-optimal diagnosis of whether a run is data-starved, and token-level deduplication. GPT-2 XL can be bandwidth-bound when it streams its weights to decode one token at a time, but this chapter studies the training run. In training, a batch of long sequences reuses each weight across thousands of positions, shifting pressure to arithmetic throughput and memory capacity. ResNet-50 on ImageNet\index{ResNet-50!data selection}, the book's compute-bound lighthouse, carries coresets, labels, augmentation, the input pipeline that must feed it, and the decision of which lever to fund.
 
-Both lighthouses run on the book's reference accelerator, the H100. The estimates in accelerator seconds and joules assume the host keeps the accelerator fed. ResNet-50 training crosses into an input-bound regime whenever the host cannot decode images as fast as the accelerator consumes them (@sec-model-training-staged-pipeline), and @sec-data-selection-selection-engineering-a4eb shows what a pruned epoch saves in that regime. The recommendation lighthouse (DLRM), MobileNetV2, and keyword spotting return only in the closing comparison of @sec-data-selection-decision-framework-0261, where each turns out to be bound by a different resource.
+::: {.column-margin .margin-pointer}
+↩ How weight reuse in training shifts pressure to arithmetic throughput and memory capacity is established in @sec-model-training-training-systems-fundamentals-05d2.
+:::
+
+Both lighthouses run on the book's reference accelerator, the H100. The estimates in accelerator seconds and joules assume the host keeps the accelerator fed. ResNet-50 training crosses into an input-bound regime whenever the host cannot decode images as fast as the accelerator consumes them, and @sec-data-selection-selection-engineering-a4eb shows what a pruned epoch saves in that regime. The recommendation lighthouse (DLRM), MobileNetV2, and keyword spotting return only in the closing comparison of @sec-data-selection-decision-framework-0261, where each turns out to be bound by a different resource.
+
+::: {.column-margin .margin-pointer}
+↩ How host decoding limits ResNet-50 training on an H100 is established in @sec-model-training-system-implications-2539.
+:::
 
 A smaller set can save work under a fixed schedule, but that saving does not show whether the remaining work is well spent. The information-compute ratio of @sec-data-selection-informationcompute-ratio-8c0b measures how much the model learns for the work that remains. Labeling savings and reusable representations require the broader cost accounting of @sec-data-selection-decision-framework-0261.
 
@@ -1105,7 +1109,7 @@ Within the fitted Chinchilla regime, compute-optimal model parameters and traini
 
 A single pass through WebText falls well short of the compute-optimal token count for GPT-2 XL. The Chinchilla fit of about `{python} GPT2DataWall.tokens_per_param_opt_str` training tokens per parameter gives a target of `{python} GPT2DataWall.optimal_tokens_str` training tokens for its `{python} GPT2DataWall.params_str` parameters. Meeting that target in one pass would require `{python} GPT2DataWall.shortfall_mult_str` as much text as WebText holds. One pass through WebText supplies about `{python} GPT2DataWall.tokens_per_param_have_str` tokens per parameter, `{python} GPT2DataWall.balance_share_str` of the fitted balance. The estimated compute budget corresponds to about `{python} GPT2DataWall.corpus_passes_str` such passes (@sec-data-selection-what-selection-saves), so the count of token presentations exceeds the fitted balance even though the supply of distinct text falls well short of it. A repeated pass costs the same arithmetic as new text, but after enough repetition it returns less learning per FLOP. Replacing repeated tokens with fresh text can improve performance at the same model size and token count, moving the run closer to the compute-optimal frontier.
 
-The supply of tokens limits how far a run can follow the compute-optimal balance. @Sec-data-engineering compared reported training-data scales, and @fig-running-out-of-human-data places selected language-model token totals against a fixed 2024 estimate of the effective stock of public text. The point at which the fitted trend in token totals meets that stock is a constraint scenario, not a forecast of when unique text will run out. For the largest runs, on fleets far larger than one machine, that supply is the data wall, and it shifts engineering effort from collecting everything available to extracting more learning signal from each stored and processed sample.
+The supply of tokens limits how far a run can follow the compute-optimal balance. @Fig-running-out-of-human-data places selected language-model token totals against a fixed 2024 estimate of the effective stock of public text. The point at which the fitted trend in token totals meets that stock is a constraint scenario, not a forecast of when unique text will run out. For the largest runs, on fleets far larger than one machine, that supply is the data wall, and it shifts engineering effort from collecting everything available to extracting more learning signal from each stored and processed sample.
 
 [^fn-chinchilla-token-ratio]: [offset=-1mm] **Tokens per parameter**\index{Chinchilla!tokens-per-parameter diagnostic}: The ratio $\DatasetSize/\Parameters$ compares training tokens with model parameters. GPT-3 used approximately `{python} ChinchillaDiagnostic.gpt3_dn_ratio_str` tokens per parameter [@brown2020language], while Llama 2 70B used approximately `{python} ChinchillaDiagnostic.llama2_dn_ratio_str` [@touvron2023llama2]. These descriptive ratios do not establish whether either run is compute-optimal under a different architecture, corpus, objective, or hardware budget. Controlled model-size and token-count sweeps are required for that diagnosis.
 
@@ -1285,10 +1289,14 @@ A DCR of `{python} DcrExample.dcr_mult_str` means the coreset achieves target ac
 
 When the half-size ImageNet coreset drops `{python} IcrCoresetComparison.dropped_images_str` images, it can hold top-1 test accuracy while quietly stripping out a rare class, shifting the training distribution away from production traffic, or concentrating mislabeled examples in the retained subset. Validating a curated dataset therefore requires checking coverage, distribution alignment, and label quality alongside aggregate accuracy. Coverage metrics check whether coreset selection kept enough examples from each class and demographic group, the minimum that @sec-data-selection-coreset-selection-algorithms-2c74 sets as a coverage floor. Even when class counts hold, the retained subset can favor atypical examples. A coreset might retain enough pictures of dogs, for instance, yet include few taken in shadow. Distribution alignment metrics (such as KL divergence and the population stability index, the drift statistics of @sec-data-engineering-detecting-responding-data-drift-509a) test whether the curated training set has drifted from the deployment distribution. The team sets an acceptable range for each statistic using a deployment baseline. If the shift in lighting falls outside that range, the subset fails the distribution check. The team then tests the model on independently collected, labeled pictures of dogs in shadow to find out whether accuracy also fell.
 
+::: {.column-margin .margin-pointer}
+↪ Coverage, label-quality, and distribution-alignment checks are developed into a full data-benchmarking protocol in @sec-benchmarking-data-benchmarking-22f9.
+:::
+
 Selection that also guides annotation can introduce systematic labeling errors through active learning. Label quality metrics help detect them. These metrics include inter-annotator agreement and confident learning, which flags examples whose given label disagrees with a model's confident out-of-sample prediction. A `{python} IcrCoresetComparison.reduction_pct_str` dataset reduction is worth keeping only when all three checks pass alongside target accuracy, calibration, and robustness.
 
 ::: {.column-margin .margin-pointer}
-↪ Coverage, label-quality, and distribution-alignment checks are developed into a full data-benchmarking protocol in @sec-benchmarking-data-benchmarking-22f9.
+↩ How to measure inter-annotator agreement beyond chance is established in @sec-data-engineering-achieving-label-accuracy-consensus-7190.
 :::
 
 On newly collected test sets, @recht2019imagenet found that accuracy fell by `{python} BenchmarkReplication.cifar_drop_str` on CIFAR-10 and by `{python} BenchmarkReplication.imagenet_drop_str` on ImageNet. The authors attributed the drops to slightly harder images and found little evidence that repeated tuning to the original tests explained the gap. A team that claims a smaller dataset preserves quality must check that claim on independently collected tests that reflect deployment conditions.
@@ -1947,7 +1955,7 @@ At the intended subset size, the team can compare retaining the highest EL2N sco
 
 [^fn-forgetting-events-pruning]: **Forgetting events**\index{Forgetting events!pruning trade-off}: This method identifies valuable examples by tracking when the model "forgets" them, transitioning from a correct to an incorrect classification during training. The central trade-off is the cost of this analysis, which must track each example over many training epochs, even though the ranking can stabilize well before training ends. However, the resulting importance scores can transfer from small proxy models to larger target models (in the original CIFAR-10 experiments, from ResNet-18 to a WideResNet), enabling inexpensive proxy-based selection when ranking quality holds for the target task [@toneva2019empirical].
 
-Each algorithm in @tbl-coreset-comparison spends computation on scoring to reduce training later. Geometry-based and training-dynamics methods optimize different proxies, so their ranking depends on dataset scale, feature representations, target model capacity, and scoring budgets. A score is worth computing only when it saves more training than it costs.
+Each algorithm in @tbl-coreset-comparison spends computation on scoring to reduce training later. A score is worth computing only when it saves more training than it costs.
 
 | **Method**     | **Compute Cost**                                                            | **Requires Training** | **Best For**          | **Limitation**            |
 |:---------------|:----------------------------------------------------------------------------|:----------------------|:----------------------|:--------------------------|
@@ -2273,10 +2281,10 @@ In *self-paced learning*\index{Self-paced learning!adaptive difficulty}, the tea
 
 ### Active learning {#sec-data-selection-active-learning-humanintheloop-6932}
 
-In clinical imaging and specialist inspection, expert time can cost more than the training run itself. Active learning\index{Active learning!definition}\index{Dynamic selection!active learning}[^fn-active-learning-queries] [@settles2012; @ren2021] lets the team choose which unlabeled scans to send to a radiologist, stretching the labeling budget as in @sec-data-engineering-scaling-aiassisted-labeling-9360. The radiologist acts as the oracle, the human expert who supplies the correct label for a queried sample.
+In clinical imaging and specialist inspection, expert time can cost more than the training run itself. Active learning\index{Active learning!definition}\index{Dynamic selection!active learning}[^fn-active-learning-queries] [@settles2012; @ren2021] lets the team choose which unlabeled scans to send to a radiologist, stretching the labeling budget. The radiologist acts as the oracle, the human expert who supplies the correct label for a queried sample.
 
 ::: {.column-margin .margin-pointer}
-↩ The labeling budget, and what each label costs at scale, are established in @sec-data-engineering-labeling-economics-3e91.
+↩ How model scores guide the choice of wake-word clips for human review is established in @sec-data-engineering-scaling-aiassisted-labeling-9360.
 :::
 
 [^fn-active-learning-queries]: **Active learning**\index{Active learning!labeling cost reduction}: The "active" component is the learning algorithm itself selecting which unlabeled samples a human expert should label next. This reframes the problem from a computational optimization (training on given data) to a financial one: maximizing model improvement per dollar spent on expert labeling. Querying the most informative examples can substantially reduce labeling needs compared with random sampling, but the multiplier is task-, model-, and oracle-dependent.
@@ -3029,7 +3037,11 @@ Reader can: >-
   from real deployment data.
 -->
 
-An autonomous-driving team cannot safely crash vehicles to collect examples of collisions. A hospital may have to keep patient telemetry inside its firewall. An edge device may need to recognize speech in rooms where the team has yet to record any audio. When collection falls short, synthetic data generation\index{Synthetic data generation!three-stage pipeline} can supply new training examples (@sec-data-engineering-scalability-cost-optimization-b9b3). A team can vary an existing input, generate a new scene, or use a trained model to supply a richer target for an existing example.
+An autonomous-driving team cannot safely crash vehicles to collect examples of collisions. A hospital may have to keep patient telemetry inside its firewall. An edge device may need to recognize speech in rooms where the team has yet to record any audio. When collection falls short, synthetic data generation\index{Synthetic data generation!three-stage pipeline} can supply new training examples. A team can vary an existing input, generate a new scene, or use a trained model to supply a richer target for an existing example.
+
+::: {.column-margin .margin-pointer}
+↩ How synthetic speech and background noise extend acoustic coverage is established in @sec-data-engineering-scalability-cost-optimization-b9b3.
+:::
 
 ### Data augmentation {#sec-data-selection-data-augmentation-transformationbased-synthesis-3aa7}
 
@@ -3137,7 +3149,11 @@ Domain adaptation\index{Domain adaptation!feature alignment} uses real examples 
 
 Real images show what the camera actually records, while simulated scenes extend coverage of rare cases. A team can vary the mix in pilot runs to find how much real data it needs at the target quality.
 
-Augmentation, noise injection, and simulation can grow a small seed set into a training corpus (@sec-data-engineering-kws-design-space-eadd works through the keyword spotter's data budget, including how much synthetic augmentation saves against recording real utterances). In recursive training, however, *model collapse*\index{Model collapse!recursive synthetic training}[^fn-model-collapse-mechanism] can amplify errors and reduce diversity over generations. Mode collapse can occur during the training of one GAN, whereas model collapse builds up across successive models trained on each other's outputs. The team therefore records which generator produced each example and controls how much generated data enters each training run.
+Augmentation, noise injection, and simulation can grow a small seed set into a training corpus. In recursive training, however, *model collapse*\index{Model collapse!recursive synthetic training}[^fn-model-collapse-mechanism] can amplify errors and reduce diversity over generations. Mode collapse can occur during the training of one GAN, whereas model collapse builds up across successive models trained on each other's outputs. The team therefore records which generator produced each example and controls how much generated data enters each training run.
+
+::: {.column-margin .margin-pointer}
+↩ The illustrative cost comparison between augmenting wake-word recordings and collecting new ones is established in @sec-data-engineering-kws-design-space-eadd.
+:::
 
 A fleet's logs may contain enough trips in heavy rain to test a detector but too few to train one. The team sets those trips aside for testing and uses domain randomization to generate rainy training scenes. It trains a baseline on the remaining real data and a candidate on the same data plus simulated rain. The team compares the models on the same labeled scenes from the held-out rainy trips and on the same ordinary driving scenes.
 
@@ -3996,9 +4012,9 @@ At the assumed rates, local NVMe reads and PCIe transfers finish well inside the
 
 **Selection**: An EL2N-style scoring pass is one forward pass over the full pool, a third of an epoch's arithmetic. It costs about `{python} ResNetEpochOnH100.score_time_str` and `{python} ResNetEpochOnH100.score_energy_str`, paid once, provided the host can supply images at the faster rate that a forward-only pass consumes them. Over `{python} ResNetEpochOnH100.epochs_str` epochs, after paying that scoring pass, the coreset saves about `{python} ResNetEpochOnH100.run_saving_energy_str` and `{python} ResNetEpochOnH100.run_saving_time_str` of accelerator time, `{python} ResNetEpochOnH100.saving_over_score_mult_str` the scoring energy.
 
-**Data path**: To stay compute-bound, the accelerator must receive about `{python} ResNetEpochOnH100.image_rate_str` images per second. Reading the `{python} ResNetEpochOnH100.storage_gb_str` ImageNet archive from local NVMe at `{python} ResNetEpochOnH100.storage_bw_str` takes about `{python} ResNetEpochOnH100.storage_time_str` per epoch, and copying the decoded 8-bit tensors (`{python} ResNetEpochOnH100.pcie_gb_str`) across PCIe at `{python} ResNetEpochOnH100.pcie_bw_str` takes about `{python} ResNetEpochOnH100.pcie_time_str`, both shorter than even the pruned epoch's compute time. The stage that must keep up is the host CPU, which has to decode and augment `{python} ResNetEpochOnH100.image_rate_str` JPEG images every second. The training chapter's host supplies only about `{python} ResNetEpochOnH100.host_supply_str` per accelerator, so an epoch actually takes about `{python} ResNetEpochOnH100.host_epoch_time_str` until decode capacity grows. The seconds above are the compute-bound figures selection can claim once the host keeps up.
+**Data path**: To stay compute-bound, the accelerator must receive about `{python} ResNetEpochOnH100.image_rate_str` images per second. Reading the `{python} ResNetEpochOnH100.storage_gb_str` ImageNet archive from local NVMe at `{python} ResNetEpochOnH100.storage_bw_str` takes about `{python} ResNetEpochOnH100.storage_time_str` per epoch, and copying the decoded 8-bit tensors (`{python} ResNetEpochOnH100.pcie_gb_str`) across PCIe at `{python} ResNetEpochOnH100.pcie_bw_str` takes about `{python} ResNetEpochOnH100.pcie_time_str`, both shorter than even the pruned epoch's compute time. The stage that must keep up is the host CPU, which has to decode and augment `{python} ResNetEpochOnH100.image_rate_str` JPEG images every second. The host modeled in @sec-model-training-system-implications-2539 supplies only about `{python} ResNetEpochOnH100.host_supply_str` per accelerator, so an epoch actually takes about `{python} ResNetEpochOnH100.host_epoch_time_str` until decode capacity grows. The seconds above are the compute-bound figures selection can claim once the host keeps up.
 
-**Systems insight**: Pruning halves the Data factor ($\text{Samples/Task}$), cutting total arithmetic $\Operations$ and accelerator energy in half. It halves the storage read ($\DataVolume/\Bandwidth$), however, only if the retained subset is written out as its own shards. Streaming the full archive and discarding half leaves storage traffic unchanged. The time saved depends on which stage sets the pace before and after pruning. For ResNet-50 the host often limits throughput (@sec-model-training-staged-pipeline). A materialized coreset halves the decoding work. Stream-and-discard halves it only when the filter runs before the decoder.
+**Systems insight**: Pruning halves the Data factor ($\text{Samples/Task}$), cutting total arithmetic $\Operations$ and accelerator energy in half. It halves the storage read ($\DataVolume/\Bandwidth$), however, only if the retained subset is written out as its own shards. Streaming the full archive and discarding half leaves storage traffic unchanged. The time saved depends on which stage sets the pace before and after pruning. For ResNet-50 the host often limits throughput. A materialized coreset halves the decoding work. Stream-and-discard halves it only when the filter runs before the decoder.
 
 :::
 
@@ -4198,7 +4214,11 @@ class RandomAccessPenalty:
 
 In @tbl-io-performance, throughput for random reads falls below sequential throughput on spinning disks by `{python} RandomAccessPenalty.hdd_penalty_factor_mult_str` and SATA SSDs by `{python} RandomAccessPenalty.sata_penalty_factor_mult_str`, whereas local NVMe narrows the gap to `{python} RandomAccessPenalty.nvme_penalty_factor_mult_str` only under deep concurrent I/O queues that single-stream random reads rarely reach. These factors describe 4 KB reads. An ImageNet image is many times larger, so each seek is spread over more bytes and the penalty is smaller, whereas short text records come closer to the tabulated values. Cloud object stores such as S3 replace local block IOPS with per-request network latency, so thousands of tiny object fetches stall long before link bandwidth saturates.
 
-\index{Data loading!shard-based sequential I/O}Data loaders can read sequentially and still shuffle the examples in memory (@sec-data-engineering-formats-compression-partitioning-8b17). Sharded dataset formats, such as WebDataset and FFCV, pack thousands of individual examples into contiguous, sequentially readable archive chunks. Rather than fetching scattered individual samples from disk, the loader streams large sequential shards into host memory and populates a **shuffle buffer**\index{Shuffle buffer!approximate random sampling}. The training loop draws examples at random from the buffer to form mini-batches while the loader continues to read sequentially.
+\index{Data loading!shard-based sequential I/O}Data loaders can read sequentially and still shuffle the examples in memory. Sharded dataset formats, such as WebDataset and FFCV, pack thousands of individual examples into contiguous, sequentially readable archive chunks. Rather than fetching scattered individual samples from disk, the loader streams large sequential shards into host memory and populates a **shuffle buffer**\index{Shuffle buffer!approximate random sampling}. The training loop draws examples at random from the buffer to form mini-batches while the loader continues to read sequentially.
+
+::: {.column-margin .margin-pointer}
+↩ How a loader shuffles shard order and replaces each example drawn from the buffer is established in @sec-data-engineering-formats-compression-partitioning-8b17.
+:::
 
 The buffer can mix only the images that have arrived. If all the images of a rare class sit in a late shard, the early batches contain none of them. A larger buffer can mix images from more shards at the cost of host memory. The team can track the class mix across successive batches to see how long a class goes missing. To judge whether the buffer is large enough, the team can compare time to the same validation targets, including rare-class accuracy, against a run that shuffles the whole pool.
 
@@ -4222,10 +4242,6 @@ Conversely, when the selection policy updates dynamically across training iterat
 ### Data echoing {#sec-data-selection-data-echoing-amortizing-io-costs-b4e0}
 
 Even with sequential reads, the host CPU often cannot decode and augment samples fast enough. Heavy data transformations, such as 3D rotations, multi-stage RandAugment, JPEG decoding, or on-the-fly generative synthesis, demand substantial host processing per sample. When the host produces batches more slowly than the accelerator consumes them, the input-supply bottleneck analyzed in @sec-data-engineering-feeding-problem reappears inside the selection loop and the accelerator idles, starved for input. The idle time extends wall-clock training and can cancel the savings from pruning the dataset.
-
-::: {.column-margin .margin-pointer}
-↩ Accelerator bubbles, which open when the data-loading stage cannot keep pace with the accelerator, are established in @sec-model-training-staged-pipeline.
-:::
 
 Data echoing\index{Data echoing!amortizing I/O costs}[^fn-data-echoing-pipeline] [@choi2020dataechoing] reuses data multiple times before fetching new samples, trading freshness for accelerator utilization when the input pipeline is slower than training. Echoing before randomized augmentation can produce different transformed inputs on each repetition, while echoing later in the pipeline may repeat identical tensors.
 
@@ -4327,7 +4343,7 @@ class DataEchoingRoi:
 
 ::: {#nbk-data-selection-worked-example-data-echoing-roi .callout-notebook title="Worked example: Data echoing ROI"}
 
-**Scenario**: Training ResNet-50 on ImageNet on one H100 fed by the training chapter's host, where host preparation is the slow stage (@sec-model-training-data-pipeline-8e71).
+**Scenario**: Training ResNet-50 on ImageNet on one H100 fed by the host modeled in @sec-model-training-system-implications-2539, where host preparation is the slow stage.
 
 **Rates**:
 
@@ -4350,7 +4366,7 @@ class DataEchoingRoi:
 
 **Trade-off**: Repeated samples are not guaranteed to be as useful as fresh samples. The data echoing paper evaluates echo factor, insertion point, and shuffling because those choices determine whether reuse preserves predictive performance. In one network-fed ResNet-50/ImageNet configuration, @choi2020dataechoing report a 3.25$\times$ reduction in wall-clock time to the target metric.
 
-**Systems insight**: Data echoing can trade sample diversity for accelerator utilization when the input pipeline is the bottleneck. For the training chapter's input-bound ResNet-50, overlap alone left the accelerator about half idle. An echo factor of `{python} DataEchoingRoi.echo_factor_str` closes that gap without adding host cores. The useful echo factor must be measured for the workload because it depends on the batch size, insertion point, augmentation, shuffling, and target metric.
+**Systems insight**: Data echoing can trade sample diversity for accelerator utilization when the input pipeline is the bottleneck. For this input-bound ResNet-50 run, overlap alone left the accelerator about half idle. An echo factor of `{python} DataEchoingRoi.echo_factor_str` closes that gap without adding host cores. The useful echo factor must be measured for the workload because it depends on the batch size, insertion point, augmentation, shuffling, and target metric.
 
 :::
 
@@ -4365,6 +4381,10 @@ Together, proxy scoring, sharded streaming, and data echoing determine whether d
 When parallel worker processes\index{Distributed training!data selection challenges} divide a dataset into local shards across two to eight accelerators on one host, each worker sees only a fraction of the corpus and may score its shard with a slightly different model checkpoint. Without cross-worker coordination, shard-local coreset rankings miss rare global classes, independent hash tables fail to catch duplicates split across workers, and asynchronous active-learning workers select samples using stale uncertainty scores. To construct a representative subset, the workers must combine their local results while sharing host memory, storage bandwidth, and host-to-device links.
 
 In synchronous data parallelism, the workers exchange gradients at each training step. With worker count, batch size, and epoch count fixed, a smaller set can shorten training by removing whole steps and their gradient exchanges. Extra steps to reach the target can erase both savings.
+
+::: {.column-margin .margin-pointer}
+↩ How replicas combine gradients and apply the same update in data-parallel training is established in @sec-model-training-data-parallelism-ad1c.
+:::
 
 On one host, score gathering and index dispatch compete for CPU time and memory bandwidth with decoding and batch preparation, so the time to coordinate the workers depends on what else the host is doing. A coreset can remain representative yet cost too much to coordinate, while a cheap shard-local method can scale but systematically miss rare groups visible only in the global corpus. The team therefore compares the selected set with a centralized or otherwise auditable reference and measures how much elapsed time or labeling cost it saves after coordination.
 
@@ -4447,7 +4467,7 @@ Cross-shard deduplication needs the same global view as hierarchical selection. 
 
 #### Consistency challenges in active learning {#sec-data-selection-consistency-challenges-active-learning-59c9}
 
-Distributed active learning hits this moving-target problem whenever scoring and training run in parallel. Training workers step together in synchronous data parallelism (@sec-model-training-data-parallelism-ad1c), but scoring often runs asynchronously beside them so that it does not pause training. Consider what happens when Worker A scores samples using the model at step $\OptimizerStepIndex$ while the training workers advance the shared model to step $\OptimizerStepIndex+1$. Worker A's scores are now stale and may select samples that the updated model would rank differently.
+Distributed active learning hits this moving-target problem whenever scoring and training run in parallel. Training workers step together in synchronous data parallelism, but scoring often runs asynchronously beside them so that it does not pause training. Consider what happens when Worker A scores samples using the model at step $\OptimizerStepIndex$ while the training workers advance the shared model to step $\OptimizerStepIndex+1$. Worker A's scores are now stale and may select samples that the updated model would rank differently.
 
 The scoring schedule therefore defines the meaning of a query, not merely its cost. A reproducible system versions the model checkpoint and candidate-pool snapshot behind each score. A team can measure how much ranking agreement decays with checkpoint age and choose a refresh interval from that evidence rather than from an arbitrary number of steps.
 
@@ -5179,7 +5199,11 @@ If both candidates met every quality target, Option B would save about `{python}
 
 Data selection techniques can be combined, but their gains do not necessarily add up. A representative workflow deduplicates the raw corpus, applies a coverage-aware coreset filter, orders retained batches through an empirical curriculum, and applies runtime augmentations during batch collation. Pretrained representations change the baseline further. Every additional stage must justify its compute overhead, because successive filters often discard overlapping subsets while their scoring latencies accumulate. Savings compound only when the stages' effects do not overlap and their overhead remains small, so combined savings must be measured rather than assumed.
 
-Pruning images from the training set can save training FLOPs\index{Cross-layer interaction!cross-optimization effects}. With the same architecture and numerical precision, however, the model still stores the same number of weights and performs the same work for each prediction. If the model just meets the accuracy target on a rare class, even a small loss on that class from rounding weights to fewer bits would put it below the target. A team that discards rare examples may have to retrain the model or use less aggressive quantization. The savings at prediction time depend on how the model and the hardware work together (@sec-model-compression and @sec-hardware-acceleration). Pruning the model's own parameters can reduce inference work when the hardware exploits the resulting sparsity [@hoefler2021sparsity].
+Pruning images from the training set can save training FLOPs\index{Cross-layer interaction!cross-optimization effects}. With the same architecture and numerical precision, however, the model still stores the same number of weights and performs the same work for each prediction. If the model just meets the accuracy target on a rare class, even a small loss on that class from rounding weights to fewer bits would put it below the target. A team that discards rare examples may have to retrain the model or use less aggressive quantization. The savings at prediction time depend on how the model and the hardware work together. Pruning the model's own parameters can reduce inference work when the hardware exploits the resulting sparsity [@hoefler2021sparsity].
+
+::: {.column-margin .margin-pointer}
+↪ How storage layouts and kernels turn sparse weights into savings at prediction time is developed in @sec-model-compression-sparsity-exploitation-48a6.
+:::
 
 The team compares the combined cost of acquiring, labeling, storing, selecting, and training on the data across the planned runs. Among the strategies that relieve the main constraint and meet every quality and coverage requirement, it chooses the one with the lowest total cost.
 
@@ -5355,7 +5379,7 @@ class FpPitfallCalc:
 
 **Pitfall**: *Pruning rare classes without a coverage floor.*
 
-A sample drawn uniformly from the whole dataset can miss a coverage floor even on average. In a `{python} FpPitfallCalc.total_samples_str` dataset where rare classes comprise `{python} FpPitfallCalc.rare_class_pct_str` of the data (`{python} FpPitfallCalc.rare_class_count_str` examples), an unstratified random sample of `{python} FpPitfallCalc.fp_coreset_pct_str` retains only `{python} FpPitfallCalc.expected_rare_in_coreset_str` rare-class examples in expectation. That is far below the illustrative `{python} FpPitfallCalc.min_samples_threshold_str`-sample retention floor assumed here, and a score ranking that favors common classes can retain fewer still. Sampling rare examples more often gives their losses extra weight in the sample. To estimate the original pool's total loss, importance sampling\index{Importance sampling!gradient variance} divides each retained example's loss by its inclusion probability. If every example has a chance of selection, each contributes its original loss on average because it contributes nothing when omitted and the inclusion probability cancels the divisor. Large weights on rarely sampled examples can make training noisy. The team sets the floor from the rare class's learning curve and held-out performance. It reserves that many examples before filling the remaining slots by score (@sec-data-selection-coreset-selection-algorithms-2c74).
+A sample drawn uniformly from the whole dataset can miss a coverage floor even on average. In a `{python} FpPitfallCalc.total_samples_str` dataset where rare classes comprise `{python} FpPitfallCalc.rare_class_pct_str` of the data (`{python} FpPitfallCalc.rare_class_count_str` examples), an unstratified random sample of `{python} FpPitfallCalc.fp_coreset_pct_str` retains only `{python} FpPitfallCalc.expected_rare_in_coreset_str` rare-class examples in expectation. That is far below the illustrative `{python} FpPitfallCalc.min_samples_threshold_str`-sample retention floor assumed here, and a score ranking that favors common classes can retain fewer still. Sampling rare examples more often gives their losses extra weight in the sample. To estimate the original pool's total loss, importance sampling\index{Importance sampling!gradient variance} divides each retained example's loss by its inclusion probability. If every example has a chance of selection, each contributes its original loss on average because it contributes nothing when omitted and the inclusion probability cancels the divisor. Large weights on rarely sampled examples can make training noisy. Even when weighting recovers the pool's total loss on average, the selected set can still contain too few rare examples. The team sets the floor from the rare class's learning curve and held-out performance. It reserves that many examples before filling the remaining slots by score (@sec-data-selection-coreset-selection-algorithms-2c74).
 
 :::
 
