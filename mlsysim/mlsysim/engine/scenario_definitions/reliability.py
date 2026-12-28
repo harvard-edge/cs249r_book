@@ -1072,7 +1072,7 @@ class ProtectedMemoryFitScenario(BaseScenario):
 
     Notes
     -----
-    Equation: Weight share = parameter count times bytes per weight / device capacity.
+    Equation: Weight share = parameter count times bytes per weight / usable capacity.
 
     Assumptions: Weight-only residency in the declared protected-memory capacity.
 
@@ -1110,20 +1110,30 @@ class ProtectedMemoryFitScenario(BaseScenario):
 
     @property
     def capacity(self) -> Quantity:
-        """Device memory available for weights in the registered capacity unit.
+        """Registered memory reservation, including any unavailable portion.
 
         Equation: ``hardware.memory.capacity``.
         """
         return self.hardware.memory.capacity
 
     @property
+    def fit_capacity(self) -> Quantity:
+        """Memory available for weights before activations and workspace.
+
+        Equation: Use the reported usable capacity when present, otherwise the
+        registered reservation.
+        """
+        memory = self.hardware.memory
+        return memory.usable_capacity if memory.usable_capacity is not None else self.capacity
+
+    @property
     def capacity_share(self) -> float:
         """Dimensionless weight-storage demand divided by protected-memory capacity. Values above
         one do not fit.
 
-        Equation: Weight bytes / capacity.
+        Equation: Weight bytes / fit capacity.
         """
-        return (self.weight_bytes / self.capacity).to("").magnitude
+        return (self.weight_bytes / self.fit_capacity).to("").magnitude
 
 
 class EncryptedInferenceLatencyScenario(BaseScenario):

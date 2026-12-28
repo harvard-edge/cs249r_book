@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from typing import Optional, Dict, List, Literal
 from ..core.units import Q_, ureg
 from ..core.types import Quantity, Metadata, require_dimensionality, require_unit_family
+from ..core.provenance import Provenance
 
 # Compute-rate formats a device can quote. One key set, shared by the
 # ComputeCore validator, HardwareNode.peak_for_precision and the registry tests
@@ -343,6 +344,9 @@ class MemoryHierarchy(BaseModel):
     # for MCUs (weights execute in place). An MCU's working SRAM is
     # sram_capacity.
     capacity: Quantity
+    # Available portion of a reservation, when the device reports it separately.
+    usable_capacity: Optional[Quantity] = None
+    usable_capacity_provenance: Optional[Provenance] = None
     bandwidth: Quantity          # Primary memory bandwidth
     latency: Optional[Quantity] = None
     # On-chip SRAM (optional — for modeling FlashAttention tiling on GPUs,
@@ -395,10 +399,16 @@ class MemoryHierarchy(BaseModel):
         from mlsysim.core.units import labeled_capacity
         return labeled_capacity(self.capacity)
 
-    @field_validator("capacity", "sram_capacity", "flash_capacity", "l2_cache", "register_file_per_sm", "shared_memory_per_sm", mode="after")
+    @field_validator("capacity", "usable_capacity", "sram_capacity", "flash_capacity", "l2_cache", "register_file_per_sm", "shared_memory_per_sm", mode="after")
     @classmethod
     def _validate_capacity_fields(cls, v, info):
         return require_unit_family(v, ureg.byte, info.field_name, "data")
+
+    @model_validator(mode="after")
+    def _check_usable_capacity(self):
+        if self.usable_capacity is not None and not 0 < self.usable_capacity <= self.capacity:
+            raise ValueError("usable_capacity must be positive and at most capacity")
+        return self
 
     @field_validator("bus_width", mode="after")
     @classmethod

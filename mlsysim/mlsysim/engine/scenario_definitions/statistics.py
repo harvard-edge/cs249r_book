@@ -2769,6 +2769,8 @@ class ShardedUnlearningScenario(BaseScenario):
 
     References
     ----------
+    Implementation references: ``mlsysim.physics.agents.calc_independent_miss``,
+    ``mlsysim.physics.agents.calc_independent_success``.
     Derivation: A shard escapes a batch only if every request misses it. Sum the complementary
     probabilities to count distinct shards in expectation.
 
@@ -2840,7 +2842,9 @@ class ShardedUnlearningScenario(BaseScenario):
 
         Equation: (1 - shard share)^daily requests.
         """
-        return (1 - self.shard_share) ** self.requests_per_day
+        from ...physics.agents import calc_independent_miss
+
+        return calc_independent_miss(self.shard_share, self.requests_per_day)
 
     @property
     def shards_touched_per_day(self) -> float:
@@ -2848,7 +2852,9 @@ class ShardedUnlearningScenario(BaseScenario):
 
         Equation: shards × (1 - probability a shard escapes all requests).
         """
-        return self.shards * (1 - self.p_shard_untouched)
+        from ...physics.agents import calc_independent_success
+
+        return self.shards * calc_independent_success(self.shard_share, self.requests_per_day)
 
     @property
     def daily_batch_cost(self) -> Quantity:
