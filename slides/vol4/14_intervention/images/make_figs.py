@@ -447,9 +447,10 @@ def pallet():
 
 def flood():
     # The permission loop runs every 1 ms. Charge its 0.25 ms to the
-    # whole queue, including the veto, until the response time stabilizes.
+    # whole queue until the response time stabilizes. The veto's own check
+    # is a 4.96 us session code (SI 14, InterventionAuthBudget.t_mac).
     def response_ms(forged):
-        cpu = (forged + 1) * 1.8
+        cpu = forged * 1.8 + 0.00496
         elapsed = cpu
         while True:
             updated = cpu + np.ceil(elapsed / 1.0) * 0.25
@@ -477,7 +478,7 @@ def flood():
     ax.set_ylim(0, 160)
     ax.set_xlabel('Forged signed packets queued ahead of the veto', fontsize=12)
     ax.set_ylabel('Veto verified at (ms)', fontsize=12)
-    ax.text(59, 10, '1.8 ms of CPU time per check\nPermission loop: 0.25 ms every 1 ms',
+    ax.text(59, 10, '1.8 ms of CPU per signature\nPermission loop: 0.25 ms every 1 ms',
             ha='right', fontsize=10.5, color=sp.C['neutral'])
     save(fig, 'flood')
 
