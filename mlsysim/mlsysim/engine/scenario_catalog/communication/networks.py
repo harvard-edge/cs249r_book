@@ -60,7 +60,7 @@ AlphaBetaHdrNdrSmallMessage = _st.AlphaBetaScenario(
 RingAllReduceAcross4to1Spine = _st.OversubscriptionScenario(
     name="Ring AllReduce across a 4:1 spine on 1,024 GPUs",
     description="Ranks alternate between the halves, so every ring edge crosses the cut; 5 GB per GPU, "
-    "30 percent of the step communicating, a $300M cluster. The worst-case placement.",
+    "30 percent of the step communicating, a $50M cluster. The worst-case placement.",
     fleet=_Clusters.Training_1K,
     link_bandwidth=_Fabrics.InfiniBand_NDR.bandwidth,
     oversubscription_ratio=_Fabrics.InfiniBand_NDR_Oversub4to1.oversubscription_ratio,

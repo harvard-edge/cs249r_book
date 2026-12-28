@@ -114,6 +114,8 @@ class Workload(BaseModel):
     architecture: str
     metadata: Metadata = Field(default_factory=Metadata)
     parameters: Optional[Quantity] = None
+    # Exact count when the published size class in parameters is rounded.
+    exact_parameters: Optional[Quantity] = None
     model_size: Optional[Quantity] = None
     embedding_entries: Optional[Quantity] = None
     # Per-token (LMs) / per-sequence (encoders) / per-input (vision) — see
@@ -127,10 +129,20 @@ class Workload(BaseModel):
     # Calendar year of first publication or release for growth trends.
     release_year: Optional[int] = None
 
-    @field_validator("parameters", "embedding_entries", "parameter_range_min", "parameter_range_max", mode="after")
+    @field_validator("parameters", "exact_parameters", "embedding_entries", "parameter_range_min", "parameter_range_max", mode="after")
     @classmethod
     def _validate_count_fields(cls, v, info):
         return require_unit_family(v, ureg.count, info.field_name, "count")
+
+    @field_validator("exact_parameters")
+    @classmethod
+    def _validate_exact_parameters(cls, value):
+        if value is not None:
+            count = value.m_as("param")
+            validate_positive(count, "exact_parameters")
+            if count != int(count):
+                raise ValueError("exact_parameters must be a whole number of parameters")
+        return value
 
     @field_validator("model_size", "training_dataset_size", mode="after")
     @classmethod

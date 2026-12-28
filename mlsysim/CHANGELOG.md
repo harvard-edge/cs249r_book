@@ -33,6 +33,45 @@ Release body. Omit any section that has no entries for a given release.
     - @profvjreddi
 -->
 
+## v0.4.1 (2026-12-28)
+
+This patch corrects protected-memory sizing and shared-prefix storage. It adds
+three equations and an exact model count alongside the existing size class.
+
+### Python API
+
+- `calc_critical_batch_tradeoff` returns the step and sample counts relative
+  to their minima for a fixed training target (McCandlish et al., 2018).
+- `calc_prefix_hit_rate` divides total reused prefix tokens by total input
+  tokens across requests.
+- `calc_fixed_priority_response_time` counts higher-priority releases until
+  the response time converges or exceeds the deadline.
+- `Models.Language.Llama2_7B.exact_parameters` gives 6,738,415,616 parameters
+  from the published configuration. `parameters` retains the nominal 7B count.
+
+### Bug Fixes
+
+- The four SGX scenarios use the reported 98.041856 MB usable EPC within the
+  128 MiB reservation. The weight shares change as follows.
+
+  | Model | Precision | Previous share | New share |
+  |---|---|---:|---:|
+  | ResNet-50 | FP32 | 0.761659 | 1.042699 |
+  | ResNet-50 | INT8 | 0.190415 | 0.260675 |
+  | ResNet-18 | FP32 | 0.348687 | 0.477347 |
+  | ResNet-18 | INT8 | 0.087172 | 0.119337 |
+
+  ResNet-50 FP32 weights exceed the usable EPC even before activations.
+- `ChatbotSharedSystemPrompt` uses 8 KV heads instead of 64. The KV width
+  falls from 8,192 to 1,024. Unshared storage falls from 6,553.6 GB to
+  819.2 GB and shared storage from 1,315.96288 GB to 164.49536 GB.
+- `Gpt3ShardedUnlearning` uses the independent-trial probability functions.
+  The untouched probability changes from 4.317124741065786e-05 to
+  4.3171247410658195e-05 through floating-point rounding. Expected shards
+  touched and daily retraining cost retain their previous values.
+- The ring AllReduce description now gives the registered $50M cluster cost
+  instead of $300M.
+
 ## v0.4.0 (2026-12-24)
 
 This release corrects calculations across serving, training, networking, and

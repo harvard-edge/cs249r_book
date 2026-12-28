@@ -68,8 +68,8 @@ SecureMultiTenantServing = _st.ThroughputCostScenario(
 
 
 ResNet50Fp32InSgxEnclave = _st.ProtectedMemoryFitScenario(
-    name="ResNet-50 FP32 weights in a 128 MiB SGX enclave page cache",
-    description="Weights only, before activations, against an older SGX configuration's EPC.",
+    name="ResNet-50 FP32 weights in an older SGX enclave page cache",
+    description="Weights only, before activations, against the usable EPC in a 128 MiB reservation.",
     workload=_Models.Vision.ResNet50,
     hardware=_Hardware.Cloud.IntelSGX,
     bytes_per_weight=_BYTES_FP32,

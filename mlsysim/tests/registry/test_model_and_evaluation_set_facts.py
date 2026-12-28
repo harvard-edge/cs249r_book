@@ -17,6 +17,21 @@ def test_decoder_parameters_follow_from_shape(key):
     assert 12 * m.layers * m.hidden_dim**2 == pytest.approx(m.parameters.m_as("param"), rel=0.08)
 
 
+def test_llama2_7b_exact_parameters_from_config():
+    # Meta Llama-2-7b-hf config.json and llama/model.py. The projections
+    # have no biases, the embedding tables are untied and RoPE has no weights.
+    model = Models.Language.Llama2_7B
+    layers, width, intermediate, vocab = 32, 4096, 11008, 32000
+    assert (model.layers, model.hidden_dim, model.heads, model.head_width) == (layers, width, 32, 128)
+    assert model.kv_width == width
+    attention = 4 * width**2
+    swiglu = 3 * width * intermediate
+    norms = (2 * layers + 1) * width
+    tables = 2 * vocab * width
+    assert model.exact_parameters.m_as("param") == layers * (attention + swiglu) + norms + tables
+    assert model.parameters.m_as("param") == 7_000_000_000
+
+
 def test_mistral_context_grew_between_versions():
     lang = Models.Language
     assert (lang.Mistral_7B.context_length, lang.Mistral_7B_Instruct_v0_2.context_length) == (8192, 32768)
