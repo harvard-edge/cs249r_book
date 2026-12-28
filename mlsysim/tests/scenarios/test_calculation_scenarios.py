@@ -44,6 +44,9 @@ def test_communication_intensity():
 def test_spine_optics_buildout():
     s = Scenarios.SpineOpticsTraining10K
     assert s.n_links == 20000
+    # 20,000 links x 2 modules x $500, and x 10 W
+    assert s.total_cost.to("USD").magnitude == pytest.approx(20_000 * 2 * 500)
+    assert s.total_power.to("kW").magnitude == pytest.approx(20_000 * 2 * 10 / 1000)
 
 
 def test_ring_allreduce_across_oversubscribed_spine():

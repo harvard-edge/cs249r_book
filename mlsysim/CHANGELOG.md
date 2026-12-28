@@ -51,6 +51,10 @@ three equations and an exact model count alongside the existing size class.
 
 ### Bug Fixes
 
+- 400G pluggable optics are now $500 and 10 W per module, with two modules per
+  link. `OpticsPerModuleUsd` is new, `OpticsPerLinkUsd` is now $1,000, and
+  `OpticsPluggable400G` is now 10 W. The 20,000 spine links of a 10,000-GPU
+  cluster cost $20M and draw 400 kW, as Volume II states.
 - The four SGX scenarios use the reported 98.041856 MB usable EPC within the
   128 MiB reservation. The weight shares change as follows.
 

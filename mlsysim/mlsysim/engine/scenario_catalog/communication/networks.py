@@ -14,12 +14,12 @@ from ... import scenario_types as _st
 
 SpineOpticsTraining10K = _st.LinkBuildoutScenario(
     name="Spine-layer optics for a 10,000-GPU cluster",
-    description="Two optical spine links per GPU, each priced as one optical link and powered by one "
-    "selected 400G pluggable module (the opposite end excluded).",
+    description="Two optical spine links per GPU, each with a 400G pluggable module at both ends."
+    " Price and power cover the two modules, not the fiber.",
     fleet=_Clusters.Training_10K,
     links_per_device=2,  # scenario assumption: spine-layer optical links per accelerator
     cost_per_link=_Infrastructure.Pricing.Network.OpticsPerLinkUsd.rate,
-    power_per_link=_SwitchFabric.OpticsPluggable400G,
+    power_per_link=2 * _SwitchFabric.OpticsPluggable400G,  # one module at each end
 )
 
 
