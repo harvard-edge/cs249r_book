@@ -121,7 +121,6 @@ teach it?" Neither is generated from the other. The check below keeps them in ag
 ./binder/binder info contracts --vol1 --output vol1.md        # a whole volume
 ./binder/binder info contracts --all --json                   # the same as data, for other tools
 ./binder/binder check structure --scope contracts             # runs in the commit hook
-./binder/binder check structure --scope contracts --strict    # also fail chapters with no blocks
 ```
 
 A tool that shows the contracts somewhere else, such as the question pages of the Instructor
@@ -130,7 +129,7 @@ blocks. The command runs the check first and prints no JSON if a chapter fails i
 [`binder/topics/contracts/README.md`](../binder/topics/contracts/README.md) describes the code
 and the form of the JSON.
 
-The check reports a body section without a block, a block in the wrong place or with
+The check reports a chapter or a body section without a block, a block in the wrong place or with
 fields missing or out of order, a value that does not have the form the template gives it
 (a block that is not valid YAML or that a YAML reader would read differently, a
 `Question` that is not one question, an `Answer` that is not one sentence, a value over
