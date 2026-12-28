@@ -14,7 +14,7 @@ const L = {
     },
     {
       label: 'Point-in-time join',
-      description: 'The point-in-time join retrieves the latest feature value with feature_timestamp <= 12:00. That value counts only the 4 clicks logged by noon, so total_clicks_today = 4 matches what online serving would see at 12:00.',
+      description: 'The point-in-time join takes the latest feature value available to serving by noon. It counts the 4 clicks logged by then. A click just before noon that arrives later would also be excluded.',
       cards: [[0, '4 clicks', 'available'], [1, '6 clicks', 'future'], [2, 'total_clicks_today = 4', 'available']]
     },
     {

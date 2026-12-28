@@ -17,44 +17,36 @@ concept_map:
     - Five-level network model
     - Disaggregated and composable architectures
   claims:
-    ML traffic inversion: Synchronous training releases a few large, correlated flows whose completion gates a job-wide
-      barrier, so a fabric is judged by collective completion time and its tail, static ECMP hashing makes persistent
-      hot spots, and oversubscription becomes a workload decision. The chapter defines bulk synchronous parallel (BSP)
-      execution, the barrier model that distributed training later trades against SSP and ASP, and tail latency (p99)
-      at its first use, the completion-time measure later chapters reuse.
-    RDMA reliable-delivery contract: Kernel-bypass RDMA with GPUDirect cuts per-message startup to microseconds,
-      and InfiniBand and RoCE differ in where they place losslessness, so the requirement is reliable completion
-      with a bounded recovery tail, a deployment contract rather than a property of RDMA.
-    Alpha-beta model: 'Point-to-point message time T(n) = alpha + n/beta splits at the crossover n* = alpha*beta, so small
-      pipeline control messages are startup-bound while multi-megabyte pipeline activations and gradient
-      shards are bandwidth-bound.'
-    Bisection bandwidth and topology economics: For a fixed payload that saturates the bisection, reducing its bandwidth by the oversubscription
-      factor raises the transfer-time bound by that factor, and fat-tree, torus, and dragonfly designs
-      trade bisection capacity against switch and cabling costs.
-    Traffic-matched topology: 'Wiring should follow the parallelism plan: rail-optimized fabrics isolate same-rank
-      data-parallel groups, a torus suits dimension-ordered rings but congests under MoE AllToAll, and no single
-      link-rate benchmark predicts training performance, while optical circuit switching lets a pod rewire its topology
-      per job and around failures at millisecond reconfiguration cost.'
-    Lossless fabric hazards: PFC prevents drops by pausing senders, which turns one slow drainer into congestion
-      spreading and can freeze a lossless class through a buffer-dependency cycle, so operators move toward PFC-free,
-      selective-retransmit transports.
-    Fabric behavior under load: Under synchronized load end-to-end congestion control is a latency requirement,
-      adaptive routing repairs ECMP collisions without adding capacity, and incast is spread in time, space, and
-      priority rather than eliminated.
-    Silent fabric waste: Fabric faults usually show up as silent waste rather than errors (a link trained at half
-      rate stays up), so detection compares delivered throughput against a baseline and diagnoses top-down through
-      utilization, collective logs, RDMA tests, congestion counters, and physical errors.
-    Link physics sets cluster geometry: PAM4 error correction adds latency, shrinking copper reach at higher lane rates favors dense racks,
-      and co-packaged optics shortens electrical traces to cut signal-conditioning power at the cost of
-      thermal and serviceability complexity.
-    Fabric sharing and isolation: 'SR-IOV, virtual lanes, traffic classes, and network slices reduce interference when policies align
-      across the path, while a configured maximum caps peak throughput and a minimum reservation
-      guarantees bandwidth under contention.'
-    Five-level network model: 'Wire and link, transport, topology, fabric behavior, and cluster design jointly determine
-      collective performance, so fabric design proceeds from the physical link upward and diagnosis works
-      from application symptoms downward.'
-    Disaggregated and composable architectures: 'Disaggregating compute and memory improves resource flexibility only when the bandwidth, latency,
-      and access semantics of each new path fit the workload''s execution budget.'
+    ML traffic inversion: Synchronous collective phases can generate correlated bursts and long-lived flows that must
+      complete before the next computation can start, so one overloaded link can stall the entire group.
+    RDMA reliable-delivery contract: Each message skips the interrupts, software protocol work, and payload copies of
+      the kernel path, which is how RDMA shrinks the fixed startup cost, while the fabric and endpoints must keep recovery
+      delays within the workload's budget.
+    Alpha-beta model: The time for a point-to-point transfer is the startup delay plus the message size divided by sustained
+      bandwidth on that path, so short messages pay mainly for startup and long ones mainly for transfer.
+    Bisection bandwidth and topology economics: For a fixed payload that saturates the bisection, reducing its bandwidth
+      by the oversubscription factor raises the transfer-time bound by that factor, and fat-tree, torus, and dragonfly
+      designs trade bisection capacity against switch and cabling costs.
+    Traffic-matched topology: A rail can carry same-rank gradient exchanges and a torus can carry neighbor traffic, while
+      optical circuits can change the topology between jobs or route around faults when spare links permit.
+    Lossless fabric hazards: PFC prevents drops by pausing senders, which turns one slow drainer into congestion spreading
+      and can freeze a lossless class through a buffer-dependency cycle, so operators move toward PFC-free, selective-retransmit
+      transports.
+    Fabric behavior under load: Under synchronized load end-to-end congestion control is a latency requirement, adaptive
+      routing repairs ECMP collisions without adding capacity, and incast is spread in time, space, and priority rather
+      than eliminated.
+    Silent fabric waste: A link can stay up at half its expected bandwidth, so an engineer traces a slow collective through
+      transport tests and queue counters to the negotiated rate and physical errors.
+    Link physics sets cluster geometry: PAM4 error correction adds latency, shrinking copper reach at higher lane rates
+      favors dense racks, and co-packaged optics shortens electrical traces to cut signal-conditioning power at the cost
+      of thermal and serviceability complexity.
+    Fabric sharing and isolation: A rate cap limits a tenant even when a link is idle, while a minimum rate requires a
+      reservation at every point where its traffic competes with other jobs.
+    Five-level network model: Wire and link, transport, topology, fabric behavior, and cluster design jointly determine
+      collective performance, so fabric design proceeds from the physical link upward and diagnosis works from application
+      symptoms downward.
+    Disaggregated and composable architectures: Disaggregating compute and memory improves resource flexibility only when
+      the bandwidth, latency, and access semantics of each new path fit the workload's execution budget.
   previews:
     - concept: Collective contracts
       owner: 05_collective_communication
@@ -107,9 +99,7 @@ concept_map:
     - Verbs API
     - Zero-Copy DMA
     - Go-Back-N
-    - Hockney Model
     - Ring AllReduce
-    - Tree AllReduce
     - RoCEv2
     - Subnet Manager
     - Virtual Lane (VL)
@@ -133,21 +123,14 @@ concept_map:
     - NDR InfiniBand
     - HDR InfiniBand
   formulas:
-    - '1. Latency-dominated (n < \alpha\beta): Transfer time is dominated by the startup cost \alpha. Small control
-      messages and pipeline bubbles fall here.'
-    - '2. Bandwidth-dominated (n > \alpha\beta): Transfer time scales with n/\beta. Gradient AllReduce typically
-      falls here.'
-    - Apply T(n) = \alpha + n/\beta for a 4 KB control message and a 350 MB gradient shard.
-    - 'InfiniBand: 1.5\mu s + 4 KB/50 GB/s = 1.5 + 0.08 = \mathbf{1.58 \mu s}'
-    - 'Ethernet: 5.0\mu s + 4 KB/12.5 GB/s = 5.0 + 0.32 = \mathbf{5.32 \mu s}'
-    - '*Verdict*: InfiniBand is 3.4\times faster purely due to lower \alpha.'
-    - 'InfiniBand: 1.5\mu s + 350 MB/50 GB/s = 0.0015 + 7.0 = \mathbf{7.0 ms}'
-    - 'Ethernet: 5.0\mu s + 350 MB/12.5 GB/s = 0.005 + 28.0 = \mathbf{28.01 ms}'
-    - '*Verdict*: InfiniBand is 4\times faster purely due to higher \beta.'
-    - With N = 1{,}024 and a 5 GB per-GPU gradient payload
-    - '1. Total transceiver exposure: 4,096 GPUs \times 3 links/GPU \times 2 transceivers/link = 24,576 transceivers.'
-    - '2. Probability of zero degradations: P(\text{none}) = (1 - 0.00001)^{24,576} \approx 0.78, so P(\text{at
-      least one}) \approx 0.22.'
+    - \PointToPointMessageSize < \MessageStartupLatency\LinkBandwidth
+    - \PointToPointMessageSize > \MessageStartupLatency\LinkBandwidth
+    - \PointToPointTransferTime(\PointToPointMessageSize) = \MessageStartupLatency + \PointToPointMessageSize/\LinkBandwidth
+    - \LatencyBandwidthCrossoverSize = \MessageStartupLatency\LinkBandwidth
+    - 'Alternating ring traffic per accelerator: 2(\AcceleratorCount-1)/\AcceleratorCount'
+    - Transceiver count = accelerator count × links per accelerator × transceivers per link
+    - Probability of at least one degradation in a day = 1 − (1 − daily probability per transceiver)^(transceiver count),
+      assuming independent events
   methodologies:
     - Five-Level Network Model
     - Alpha-Beta Communication Modeling
@@ -206,16 +189,10 @@ concept_map:
       evidence:
       - chapter: 03_network_fabrics
         concept: ML traffic inversion
-        quote: Synchronous training releases a few large, correlated flows whose completion gates a job-wide
-          barrier, so a fabric is judged by collective completion time and its tail, static ECMP hashing makes
-          persistent hot spots, and oversubscription becomes a workload decision. The chapter defines bulk synchronous
-          parallel (BSP) execution, the barrier model that distributed training later trades against SSP and
-          ASP, and tail latency (p99) at its first use, the completion-time measure later chapters reuse.
+        quote: Synchronous collective phases can generate correlated bursts and long-lived flows
       - chapter: 01_introduction
         concept: Synchronous tight coupling
-        quote: Synchronous training advances one shared model state through a barrier every step, so a persistent
-          slowdown on one critical-path worker becomes a step penalty for all, and recovery must restore mutually
-          consistent state across every participant rather than re-execute one task.
+        quote: In synchronous training, a late gradient delays the shared update
     - source: RDMA reliable-delivery contract
       predicate: changes message startup in
       target:
@@ -227,14 +204,10 @@ concept_map:
       evidence:
       - chapter: 03_network_fabrics
         concept: RDMA reliable-delivery contract
-        quote: Kernel-bypass RDMA with GPUDirect cuts per-message startup to microseconds, and InfiniBand and
-          RoCE differ in where they place losslessness, so the requirement is reliable completion with a bounded
-          recovery tail, a deployment contract rather than a property of RDMA.
+        quote: RDMA shrinks the fixed startup cost
       - chapter: 03_network_fabrics
         concept: Alpha-beta model
-        quote: 'Point-to-point message time T(n) = alpha + n/beta splits at the crossover n* = alpha*beta, so
-          small pipeline control messages are startup-bound while multi-megabyte pipeline activations and
-          gradient shards are bandwidth-bound.'
+        quote: the startup delay plus the message size divided by sustained bandwidth on that path
     - source: Alpha-beta model
       predicate: determines round and chunk costs in
       target:
@@ -246,15 +219,10 @@ concept_map:
       evidence:
       - chapter: 03_network_fabrics
         concept: Alpha-beta model
-        quote: 'Point-to-point message time T(n) = alpha + n/beta splits at the crossover n* = alpha*beta, so
-          small pipeline control messages are startup-bound while multi-megabyte pipeline activations and
-          gradient shards are bandwidth-bound.'
+        quote: the startup delay plus the message size divided by sustained bandwidth on that path
       - chapter: 05_collective_communication
         concept: Collective cost by rounds and chunks
-        quote: A collective pays alpha + n/beta per round on a chunk of n bytes, so even a large bucket can
-          become latency-bound when split among many ranks, and fusion amortizes startup while compression
-          helps most above the chunk crossover.
-
+        quote: A collective pays one startup per dependent round
   learner_graph:
     schema_version: 1
     field_example:
@@ -292,10 +260,9 @@ concept_map:
       status: draft
       evidence:
         section: sec-network-fabrics-topology
-        quote: '***Bisection bandwidth***\index{Bisection bandwidth!definition} is a network topology metric
-          defined as the minimum aggregate link capacity crossing any partition that divides the cluster
-          into two equal halves, representing the worst-case throughput ceiling for traffic that must cross
-          that partition, including global collectives.'
+        quote: the minimum aggregate link capacity crossing any partition that divides the cluster into two equal halves,
+          representing the worst-case throughput ceiling for traffic that must cross that partition, including global
+          collectives.
     - id: vol2.field.08
       source: vol2.network.congestion
       predicate: can lengthen
@@ -304,9 +271,7 @@ concept_map:
       conditions: The effect depends on traffic placement and the job critical path.
       status: draft
       evidence:
-        section: sec-network-workload-inversion
-        quote: The flow inversion compounds this problem. Traditional networks are designed for fairness
-          among millions of "mice flows,"\index{Mice flow!network traffic}
-          yet ML training is dominated by a few "elephant flows"\index{Elephant flow!gradient AllReduce}
-          corresponding to the gradient AllReduce.
+        section: sec-network-fabrics-behavior
+        quote: If the queue delays the last required transfer, the BSP barrier introduced in @sec-network-workload-inversion
+          holds up the whole step.
     maps: []

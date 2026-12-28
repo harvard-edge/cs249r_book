@@ -72,7 +72,7 @@
       {
         label: 'Inspect clean FP32 weight w = 0.042',
         description:
-          'In Panel (b), the trained FP32 weight 0.042 stores sign 0 and 8-bit exponent 01111010₂ (122, unbiased 122 - 127 = -5, scale 2⁻⁵), keeping forward activations bounded across Panel (a).'
+          'In panel (b), the FP32 weight rounds to 0.042. Its sign bit is 0 and its exponent field is 01111010₂ (122). Subtracting the bias gives 122 − 127 = −5, so the scale factor is 2⁻⁵.'
       },
       {
         label: 'Flip exponent bit 30 from 0 to 1',
@@ -90,14 +90,14 @@
           'Because IEEE-754 reserves exponent 255 (11111111₂) for infinity and NaN, exponent 250 remains a normal finite float (isfinite(w′) = true), so NaN and infinity monitors report no fault.'
       },
       {
-        label: 'Corrupt hidden unit h₂ and every downstream logit',
+        label: 'Trace the paths from h₂ to both logits',
         description:
-          'In Panel (a), any nonzero activation on input x₂ multiplied by w′ drives hidden unit h₂ to an extreme value that fans out along both dashed paths to dominate output logits y₁ and y₂ on every request.'
+          'In panel (a), the corrupted weight multiplies x₂ on the path to h₂. Both logits depend on h₂. Whether the error dominates either logit depends on the input, the activation function, and the downstream weights.'
       },
       {
         label: 'Catch the fault with range guard |w| ≤ B_w',
         description:
-          'Testing the cheap invariant |w| ≤ B_w against the trained weight bound (for example B_w = 2.0) flags |w′| ≈ 1.43 × 10³⁷ > 2.0 in a single comparison per parameter and quarantines the replica.'
+          'Suppose the trained weights satisfy |w| ≤ 2.0. One comparison per weight detects the fault because |w′| ≈ 1.43 × 10³⁷ exceeds that bound.'
       }
     ];
 
@@ -239,7 +239,7 @@
         tokA.setAttribute('fill', '#DC2626');
         tokB.setAttribute('cx', '312');
         tokB.setAttribute('cy', '180');
-        addBadge(178, 42, 'x₂ → h₂ → {y₁, y₂} saturated on every request', '#DC2626', '#FEE2E2', '#B91C1C');
+        addBadge(178, 42, 'x₂ → h₂ → {y₁, y₂}', '#DC2626', '#FEE2E2', '#B91C1C');
         focusGuard.setAttribute('d', 'M24,20h300v262h-300z');
       } else {
         highlightLayer.append(
@@ -264,7 +264,7 @@
             'stroke-width': 2.3
           })
         );
-        addBadge(178, 42, 'Blocked: |w′| > B_w = 2.0', '#16A34A', '#DCFCE7', '#15803D');
+        addBadge(178, 42, 'Detected: |w′| > B_w = 2.0', '#16A34A', '#DCFCE7', '#15803D');
         addBadge(490, 250, 'Range invariant catches silent exponent flip', '#16A34A', '#DCFCE7', '#15803D');
         focusGuard.setAttribute('d', 'M28,20h594v262h-594z');
       }
@@ -299,8 +299,8 @@
           : index <= 3
             ? 'Bit 30 flip: 0 | 11111010 (250 < 255) | same mantissa → 0.042 × 2¹²⁸ ≈ 1.43 × 10³⁷ (finite).'
             : index === 4
-              ? 'Persistent replica fault: one corrupted weight in h₂ fans out across every downstream logit.'
-              : 'Invariant defense: 1 comparison per weight (|w| ≤ B_w) catches finite exponent flips that NaN checks miss.';
+              ? 'If x₂ is zero, the corrupted weight contributes zero. Otherwise the error can reach both logits through h₂.'
+              : 'A range check catches this finite outlier with one comparison per weight.';
       root.dataset.step = String(index);
       root.dataset.corrupted = String(isCorrupt);
       root.dataset.rangeGuard = rangeActive ? 'alert' : 'off';
@@ -312,7 +312,7 @@
       layout: 'compact',
       title: 'How does flipping exponent bit 30 turn w = 0.042 into a silent outlier that evades NaN checks?',
       intro:
-        'Flip exponent bit 30 on weight 0.042 to trace how a finite outlier evades NaN checks, corrupts downstream logits, and trips a range guard.',
+        'Flipping bit 30 turns a small weight into a finite outlier. A range check catches it even though a NaN check passes.',
       scope:
         'Exact IEEE-754 binary32 bit-flip arithmetic from mlsysim Scenarios.Fp32WeightExponentFlip: stored weight w ≈ 0.042 (exponent 01111010₂ = 122, 2⁻⁵), flipping bit 30 yields exponent 11111010₂ = 250 (2¹²³, factor 2¹²⁸, w′ ≈ 1.43 × 10³⁷, finite). Illustrative range bound B_w = 2.0 demonstrates invariant detection.',
       steps,
