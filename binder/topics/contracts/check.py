@@ -26,16 +26,15 @@ Good:
     -->
 
 Purpose, Fallacies and Pitfalls, Summary, and Historical Perspective and Further Reading
-take no block: the chapter template sets their job. A chapter with no blocks at all is
-reported only with ``--strict``.
+take no block: the chapter template sets their job. A chapter with no blocks at all
+is reported too.
 """
 
 from __future__ import annotations
 
 import re
 from collections import Counter
-from dataclasses import replace
-from typing import Any, Iterator, Mapping
+from typing import Any, Iterator
 
 from binder.cli.core.concept_maps import read_concept_map
 from binder.topics.check import Check, Finding, Page
@@ -53,14 +52,13 @@ _END = re.compile(r"[.?!](?=\s|$)")  # the end of a sentence or a question
 _Problems = Iterator[tuple[int, str]]
 
 
-def find(page: Page, *, strict: bool = False) -> Iterator[Finding]:
+def find(page: Page) -> Iterator[Finding]:
     """Report missing, misplaced, and malformed contract blocks of a chapter."""
     if not _CHAPTER.search(page.path.replace("\\", "/")):
         return
     contract = read_contract(page.text)
     if not contract.blocks:
-        if strict:
-            yield _finding(1, "the chapter has no contract blocks")
+        yield _finding(1, "the chapter has no contract blocks")
         return
     unclosed = [problem for block in contract.blocks if not block.closed for problem in block.problems]
     if unclosed:  # the rest of the chapter cannot be judged until these are closed
@@ -276,16 +274,6 @@ def _concepts(contract: ChapterContract, page: Page) -> _Problems:
             yield contract.title_line or 1, f"first-order concept {name!r} is taught by no section"
 
 
-def _strict(page: Page) -> Iterator[Finding]:
-    """Report chapters that have no blocks as well."""
-    return find(page, strict=True)
-
-
-def _with_options(options: Mapping[str, Any]) -> Check:
-    """With ``--strict``, a chapter that has no blocks fails too."""
-    return STRICT if options.get("strict") else CHECK
-
-
 CHECK = Check(
     group="structure",
     name="contracts",
@@ -294,6 +282,4 @@ CHECK = Check(
     find=find,
     note="Contract blocks state each chapter's outline",
     guide="docs/CONTRACT_BLOCKS.md",
-    with_options=_with_options,
 )
-STRICT = replace(CHECK, find=_strict)

@@ -58,7 +58,7 @@ def heading(title, tail="ab12"):
     return f"## {title} {{#sec-training-{tail}}}\n"
 
 
-def findings(tmp_path, text, first=("Iron law",), second=("Bubbles",), strict=False):
+def findings(tmp_path, text, first=("Iron law",), second=("Bubbles",)):
     folder = tmp_path / "vol1" / "08_training"
     folder.mkdir(parents=True, exist_ok=True)
     fields = {
@@ -72,7 +72,7 @@ def findings(tmp_path, text, first=("Iron law",), second=("Bubbles",), strict=Fa
     file = folder / "08_training.qmd"
     file.write_text(text)
     page = Page("vol1/08_training/08_training.qmd", text, file)
-    return [found.message for found in contracts.find(page, strict=strict)]
+    return [found.message for found in contracts.find(page)]
 
 
 GOOD = chapter(heading("The Law"), section("Iron law"), "", "Prose.", "", "## Summary {#sec-s}", "")
@@ -134,15 +134,14 @@ def test_contract_cases(tmp_path, name):
         assert not found
 
 
-def test_chapter_without_blocks_fails_only_when_strict(tmp_path):
+def test_chapter_without_blocks_fails(tmp_path):
     text = "# Training {#sec-training}\n\n## The Law {#sec-training-ab12}\n\nProse.\n"
-    assert findings(tmp_path, text) == []
-    assert findings(tmp_path, text, strict=True) == ["the chapter has no contract blocks"]
+    assert findings(tmp_path, text) == ["the chapter has no contract blocks"]
 
 
 def test_other_pages_are_not_chapters():
     page = Page("vol1/frontmatter/preface.qmd", "# Preface\n\n## Thanks\n")
-    assert list(contracts.find(page, strict=True)) == []
+    assert list(contracts.find(page)) == []
 
 
 def test_block_round_trip_and_markdown():
