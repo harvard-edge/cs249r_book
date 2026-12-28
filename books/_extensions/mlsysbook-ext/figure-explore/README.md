@@ -220,9 +220,10 @@ layout. Keep the static diagram unchanged. Do not replace the source drawing
 with a generic mechanism diagram. SVG artwork continues to arrive as its
 original parsed SVG with fragment IDs namespaced before the factory runs.
 
-The same matplotlib code draws slightly different pictures on macOS and on the Linux machine
-that publishes the site. The player therefore draws on a stored copy of the reviewed plot,
-`reviewed-plots/volN/FIGURE.png`, which is published beside its script. The Diagram tab shows
+The same matplotlib or TikZ code draws slightly different pictures on macOS and on the Linux
+machine that publishes the site. The player therefore draws on a stored copy of the reviewed plot,
+`reviewed-plots/volN/FIGURE.png` or `FIGURE.svg`, which is published beside its script. A figure
+that includes an SVG file from its chapter needs no copy. The Diagram tab shows
 the plot from the current build.
 
 After every web build, `books/shared/scripts/compare_explore_plots.py` names the plots that no

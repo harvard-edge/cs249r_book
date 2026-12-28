@@ -129,3 +129,14 @@ def test_a_player_needs_the_svg_it_was_reviewed_with(books):
     assert f"{key} has no chapter SVG at {rel}" in " ".join(
         message for _, message in check(books, name)
     )
+
+
+def test_a_tikz_drawing_needs_a_stored_copy(books):
+    key = "vol1:fig-alexnet"
+    entry = json.loads((books / REGISTRY).read_text())[key]
+    name = str(Path(entry["source"]).relative_to("books"))
+    drawing = books / FOLDER / f"reviewed-plots/vol1/{entry['figure_id']}.svg"
+    drawing.write_bytes(drawing.read_bytes() + b"changed")
+    assert f"{key} has a stored plot" in " ".join(message for _, message in check(books, name))
+    drawing.unlink()
+    assert f"{key} has no stored plot" in " ".join(message for _, message in check(books, name))

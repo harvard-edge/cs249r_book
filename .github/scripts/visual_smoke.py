@@ -54,6 +54,10 @@ Assertions
    inside a body-constrained float. This catches margin notes crowding or
    crossing the figure/caption column on desktop book pages.
 
+6. STEP_THROUGH_STARTS — every figure with a "Step through" player starts it.
+   A player that finds a different drawing from the reviewed one leaves only
+   the static figure. Runs on every page with ``--scan-all-book-pages``.
+
 Usage
 -----
   visual_smoke.py --build-dir tinytorch/guide/_build --site tinytorch
@@ -255,6 +259,32 @@ def _check_margin_float_alignment(page, page_path: str, vp: tuple[int, int], sch
         report.add(page_path, vp, scheme, "MARGIN_FLOAT_ALIGNMENT", details)
 
 
+def _route(route) -> None:
+    """Skip media, and answer for GitHub's API so its rate limit cannot fail a page."""
+    if route.request.resource_type == "media":
+        route.fulfill(status=204, body="")
+    elif route.request.url.startswith("https://api.github.com/"):
+        route.fulfill(status=200, content_type="application/json", body="{}",
+                      headers={"Access-Control-Allow-Origin": "*"})
+    else:
+        route.continue_()
+
+
+def _check_step_through(page, page_path: str, vp: tuple[int, int], scheme: str, report: Report) -> None:
+    """Flag interactive figures whose "Step through" player did not start."""
+    waiting = """() => Array.from(document.querySelectorAll('[data-mlsys-explore]'))
+      .filter(f => !f.dataset.mlsysExploreState).map(f => f.id)"""
+    with contextlib.suppress(Exception):
+        page.wait_for_function(f"() => ({waiting})().length === 0", timeout=15000)
+    failed = page.evaluate(
+        """() => Array.from(document.querySelectorAll('[data-mlsys-explore]'))
+          .filter(f => f.dataset.mlsysExploreState !== 'ready').map(f => f.id)"""
+    )
+    if failed:
+        report.add(page_path, vp, scheme, "STEP_THROUGH_STARTS",
+                   f"{len(failed)} figure(s) show only the static diagram: " + ", ".join(failed))
+
+
 def _load_book_page_with_retry(page, url: str) -> None:
     """Load a large book page, retrying once after a transient navigation timeout."""
     try:
@@ -279,7 +309,7 @@ def main() -> int:
     parser.add_argument(
         "--scan-all-book-pages",
         action="store_true",
-        help="At 1920px, scan every built HTML page for citation-bearing float alignment",
+        help="At 1920px, scan every built HTML page for citation-bearing float alignment and step-through figures that do not start",
     )
     args = parser.parse_args()
 
@@ -305,12 +335,7 @@ def main() -> int:
                                 viewport={"width": vp[0], "height": vp[1]},
                                 color_scheme=scheme,
                             )
-                            ctx.route(
-                                "**/*",
-                                lambda route: route.fulfill(status=204, body="")
-                                if route.request.resource_type == "media"
-                                else route.continue_(),
-                            )
+                            ctx.route("**/*", _route)
                             page = ctx.new_page()
                             try:
                                 _check_page(page, base_url, page_path, vp, scheme, report)
@@ -336,12 +361,7 @@ def main() -> int:
                         viewport={"width": 1920, "height": 1080},
                         color_scheme="light",
                     )
-                    ctx.route(
-                        "**/*",
-                        lambda route: route.fulfill(status=204, body="")
-                        if route.request.resource_type == "media"
-                        else route.continue_(),
-                    )
+                    ctx.route("**/*", _route)
                     page = ctx.new_page()
                     try:
                         for page_path in discovered:
@@ -351,6 +371,9 @@ def main() -> int:
                                 )
                                 page.wait_for_timeout(100)
                                 _check_margin_float_alignment(
+                                    page, page_path, (1920, 1080), "light", report
+                                )
+                                _check_step_through(
                                     page, page_path, (1920, 1080), "light", report
                                 )
                             except Exception as exc:

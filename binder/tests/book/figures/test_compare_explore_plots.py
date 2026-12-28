@@ -61,12 +61,52 @@ def test_a_build_without_the_chapter_passes(site, tmp_path):
     assert plots.changed_plots(tmp_path / "empty", site[1], exact=True) == []
 
 
+def svg(name: str, width: float = 100, body: str = "") -> bytes:
+    """Return a small drawing whose ID names change from build to build."""
+    text = f'<svg viewBox="0 0 {width} 50"><g id="{name}"/><use href="#{name}"/>{body}</svg>'
+    return text.encode()
+
+
+def test_a_drawing_is_compared_without_its_id_names(site):
+    build, folder, plot = site
+    record = {"drawn_sha1": plots.art_sha1(svg("a")), "width": 100, "height": 50}
+    (folder / "reviewed-plots/plots.json").write_text(json.dumps({KEY: record}))
+    plot.write_bytes(svg("b"))
+    assert plots.changed_plots(build, folder, exact=True) == []
+    plot.write_bytes(svg("b", body="<path/>"))
+    assert plots.changed_plots(build, folder, exact=True) == [f"{KEY}: the drawing changed"]
+    plot.write_bytes(svg("b", width=104))
+    assert len(plots.changed_plots(build, folder, exact=False)) == 1
+
+
+def test_accepting_a_drawing_stores_it(site):
+    build, folder, plot = site
+    registry = json.loads((folder / "figure-registry.json").read_text())
+    registry[KEY]["art_kind"] = "svg"
+    (folder / "figure-registry.json").write_text(json.dumps(registry))
+    plot.write_bytes(svg("a", body="<path/>"))
+    plots.accept(build, KEY, folder)
+    entry = json.loads((folder / "figure-registry.json").read_text())[KEY]
+    assert (folder / "reviewed-plots/vol4/fig-example.svg").read_bytes() == plot.read_bytes()
+    assert entry["art_structural_sha1"] == plots.art_sha1(plot.read_bytes())
+    assert (entry["art_width"], entry["art_height"]) == (1200, 600)
+    assert plots.changed_plots(build, folder, exact=True) == []
+
+
 def test_every_interactive_plot_has_a_record():
     registry = json.loads((plots.FOLDER / "figure-registry.json").read_text())
     records = json.loads((plots.FOLDER / "reviewed-plots/plots.json").read_text())
-    assert set(records) == {key for key, entry in registry.items() if entry["art_kind"] == "png"}
+    stored = {
+        f"{file.parent.name}:{file.stem}": file
+        for file in (plots.FOLDER / "reviewed-plots").glob("vol*/*.*")
+    }
+    assert set(records) == set(stored)
+    assert set(records) >= {key for key, entry in registry.items() if entry["art_kind"] == "png"}
     for key, record in records.items():
         entry = registry[key]
-        stored = plots.FOLDER / f"reviewed-plots/vol{entry['volume']}/{entry['figure_id']}.png"
+        assert stored[key].suffix == f".{entry['art_kind']}"
+        assert plots.sha1(stored[key].read_bytes()) == entry["art_sha1"]
         size = (record["width"], record["height"])
-        assert plots.png_size(stored.read_bytes()) == size == (entry["art_width"], entry["art_height"])
+        assert plots.art_size(stored[key].read_bytes()) == size
+        if entry["art_kind"] == "png":
+            assert size == (entry["art_width"], entry["art_height"])
