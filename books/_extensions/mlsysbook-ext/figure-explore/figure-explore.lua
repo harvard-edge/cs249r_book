@@ -50,13 +50,14 @@ local function current_bundle(lesson)
   local bytes = f:read('*a'); f:close()
   return pandoc.utils.sha1(bytes) == lesson.bundle_sha1
 end
--- A plot differs slightly between machines, so its player draws on the stored, reviewed copy.
-local function reviewed_plot(lesson)
-  local path = 'reviewed-plots/vol'..string.format('%d',lesson.volume)..'/'..lesson.figure_id..'.png'
+-- A plot or TikZ drawing differs slightly between machines, so its player draws on the stored,
+-- reviewed copy. Returns its path if it matches the registry, and whether there is a copy.
+local function reviewed_copy(lesson)
+  local path = 'reviewed-plots/vol'..string.format('%d',lesson.volume)..'/'..lesson.figure_id..'.'..lesson.art_kind
   local f = io.open(extension_dir .. '/' .. path, 'rb')
-  if not f then return nil end
+  if not f then return nil, false end
   local bytes = f:read('*a'); f:close()
-  return pandoc.utils.sha1(bytes) == lesson.art_sha1 and path or nil
+  return pandoc.utils.sha1(bytes) == lesson.art_sha1 and path or nil, true
 end
 local function enhance(el)
   local name=el.attributes['data-explore']
@@ -80,10 +81,11 @@ local function enhance(el)
   if original_runtime and (type(lesson.runtime_sha1) ~= 'string' or #lesson.runtime_sha1 ~= 40 or not lesson.runtime_sha1:match('^%x+$')) then
     warn('missing or invalid original runtime identity for '..key);return nil
   end
-  local plot = nil
-  if key and lesson.art_kind == 'png' then
-    plot = reviewed_plot(lesson)
-    if not plot then warn('missing or changed reviewed plot for '..key);return nil end
+  local plot, stored = nil, false
+  if key and (lesson.art_kind == 'png' or lesson.art_kind == 'svg') then
+    plot, stored = reviewed_copy(lesson)
+    -- An SVG file that the chapter includes is the same on every machine and needs no copy.
+    if not plot and (stored or lesson.art_kind == 'png') then warn('missing or changed reviewed plot for '..key);return nil end
   end
   local view_assets = ''
   for _,filename in ipairs({'figure-views.js','figure-explore.js','figure-views.css'}) do
@@ -107,7 +109,7 @@ local function enhance(el)
   local volume = lesson.volume and string.format('%d',lesson.volume) or ''
   if lesson.bundle then table.insert(scripts,{path=lesson.bundle,attribs={defer=true}}) end
   if name=='guided-figure' then table.insert(scripts,{path='guided-lessons-vol'..volume..'.js',attribs={defer=true}}) end
-  quarto.doc.add_html_dependency({name='mlsys-explore-'..name..((name=='guided-figure' or name=='mechanism-scene') and '-vol'..volume or ''),version=(lesson.bundle and '0.3.0-'..(lesson.runtime_sha1 or 'unversioned'):sub(1,12)..'-'..lesson.bundle_sha1:sub(1,12) or (name~='guided-figure' and lesson.runtime_sha1 and '0.2.0-'..lesson.runtime_sha1:sub(1,12) or '0.2.0'))..(plot and '-'..lesson.art_sha1:sub(1,12) or ''),resources=plot and {{name=lesson.figure_id..'.png',path=plot}} or nil,scripts=scripts,stylesheets={lesson.stylesheet}})
+  quarto.doc.add_html_dependency({name='mlsys-explore-'..name..((name=='guided-figure' or name=='mechanism-scene') and '-vol'..volume or ''),version=(lesson.bundle and '0.3.0-'..(lesson.runtime_sha1 or 'unversioned'):sub(1,12)..'-'..lesson.bundle_sha1:sub(1,12) or (name~='guided-figure' and lesson.runtime_sha1 and '0.2.0-'..lesson.runtime_sha1:sub(1,12) or '0.2.0'))..(plot and '-'..lesson.art_sha1:sub(1,12) or ''),resources=plot and {{name=pandoc.path.filename(plot),path=plot}} or nil,scripts=scripts,stylesheets={lesson.stylesheet}})
   if playback then
     el.attributes['data-mlsys-movement-ms']=playback.movement
     el.attributes['data-mlsys-reading-pause-ms']=playback.hold
@@ -119,7 +121,7 @@ local function enhance(el)
     el.attributes['data-mlsys-art-sha1']=lesson.art_structural_sha1 or lesson.art_sha1
     el.attributes['data-mlsys-art-kind']=lesson.art_kind
     if plot then
-      el.attributes['data-mlsys-art-file']=lesson.figure_id..'.png'
+      el.attributes['data-mlsys-art-file']=pandoc.path.filename(plot)
       el.attributes['data-mlsys-art-beside']=pandoc.path.filename(lesson.script)
     end
   end

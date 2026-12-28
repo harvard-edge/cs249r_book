@@ -71,12 +71,19 @@ def _stale_art(pages: Mapping[Path, Page], registry: Mapping[str, Any]) -> Itera
             yield f"{key} source_sha1 differs from figure-registry.json"
 
 
-def _stale_plot(key: str, entry: Mapping[str, Any]) -> Iterator[str]:
-    """Yield a problem with the stored plot that a player draws on."""
-    if entry.get("art_kind") != "png":
+def _stale_plot(page: Page, key: str, entry: Mapping[str, Any]) -> Iterator[str]:
+    """Yield a problem with the stored plot or TikZ drawing that a player draws on."""
+    kind = entry.get("art_kind")
+    if kind not in ("png", "svg"):
         return
-    file = BOOKS / REVIEWED_PLOTS / f"vol{entry['volume']}" / f"{entry['figure_id']}.png"
+    file = BOOKS / REVIEWED_PLOTS / f"vol{entry['volume']}" / f"{entry['figure_id']}.{kind}"
     if not file.exists():
+        # The same on every machine: an SVG file in the chapter, or one in canonical-art.
+        if kind == "svg" and (
+            figure_svg_paths(page.text, entry["figure_id"])
+            or key in json.loads((BOOKS / REVIEWED_ART).read_text(encoding="utf-8"))["figures"]
+        ):
+            return
         yield f"{key} has no stored plot in {REVIEWED_PLOTS}"
     elif sha1(file.read_bytes()) != entry["art_sha1"]:
         yield f"{key} has a stored plot that differs from figure-registry.json"
@@ -126,7 +133,7 @@ def find_across(pages: Sequence[Page]) -> Iterator[tuple[Page, Finding]]:
         try:
             for message in _stale(page, digests[page.path], key, registry[key], rebuilt[key]):
                 yield page, _finding(message)
-            for message in _stale_plot(key, registry[key]):
+            for message in _stale_plot(page, key, registry[key]):
                 yield page, _finding(message)
             for message in _stale_svg(page, key, registry[key]):
                 yield page, _finding(message)

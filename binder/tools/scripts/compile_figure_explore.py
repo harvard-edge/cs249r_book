@@ -343,11 +343,11 @@ def compile_mechanisms(args):
         raw = asset.read_bytes()
         require(art.get('asset_sha1') == sha1(raw), f'{key}: canonical art index stale')
         image_path = Path(art['image'])
-        reviewed_plot = EXT / f'reviewed-plots/vol{volume}/{original["figure_id"]}.png'
-        if asset.suffix.lower() == '.png' and reviewed_plot.is_file():
+        reviewed_plot = EXT / f'reviewed-plots/vol{volume}/{original["figure_id"]}{asset.suffix.lower()}'
+        if reviewed_plot.is_file():
             asset = reviewed_plot
             raw = reviewed_plot.read_bytes()
-            image_path = reviewed_plot
+            if asset.suffix == '.png': image_path = reviewed_plot
         from PIL import Image
         with Image.open(image_path) as im: width,height = im.size
         generic = key in lessons
