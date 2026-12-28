@@ -758,13 +758,10 @@ class EnergyGapAnchor:
     dram_access = Hardware.Tech.Memory.DRAM.energy_per_access
     fp32_mul = Hardware.Tech.Op.FlopFp32.energy
     dram_byte = Hardware.Tech.Memory.DRAM.energy_per_byte
-    fp16_op = Hardware.Tech.Op.FlopFp16.energy
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     dram_vs_sram = (dram_access / sram_read).to("").magnitude
     dram_vs_fp32 = dram_access.to(pJ).magnitude / fp32_mul.to(pJ / flop).magnitude
-    # The iron-law comparison: one DRAM byte (a quarter of the 32-bit access) vs. one FP16 operation
-    dram_byte_vs_fp16 = dram_byte.to(pJ / byte).magnitude / fp16_op.to(pJ / flop).magnitude
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(l1_read < sram_read < dram_access, "The smaller memories must be cheaper to read.")
@@ -772,7 +769,6 @@ class EnergyGapAnchor:
     check(
         abs(dram_byte.to(pJ / byte).magnitude * 4 - dram_access.to(pJ).magnitude) < 1e-6, "Prose calls one DRAM byte a quarter of the 32-bit access."
     )
-    check(round(dram_byte_vs_fp16) == 145, f"Iron-law byte-vs-FP16 gap should be 145-fold, got {dram_byte_vs_fp16:.1f}")
     check(
         all(op.process_node.to("nm").magnitude == 45 for op in (Hardware.Tech.Op.AddInt8, Hardware.Tech.Op.FlopFp32, Hardware.Tech.Op.FlopFp16)),
         "Prose: 45 nm operation energies",
@@ -789,9 +785,7 @@ class EnergyGapAnchor:
     dram_pj_str = fmt_energy(dram_access, unit=pJ, precision=0, commas=False)
     fp32_mul_pj_str = fmt_energy(fp32_mul * flop, unit=pJ, precision=1, commas=False)
     dram_vs_fp32_mult_str = fmt_multiple(round(dram_vs_fp32), precision=0, commas=False)
-    dram_byte_vs_fp16_str = fmt_int(round(dram_byte_vs_fp16), commas=False)
     dram_byte_pj_str = fmt_energy(dram_byte * byte, unit=pJ, precision=0, commas=False)
-    fp16_op_pj_str = fmt_energy(fp16_op * flop, unit=pJ, precision=1, commas=False)
     dram_ratio_str = MarkdownStr(dram_vs_fp32_mult_str.replace("×", r"$\times$"))
     sram_multiple_str = MarkdownStr(fmt_multiple(dram_vs_sram, precision=0).replace("×", r"$\times$"))
     add_math = fmt_math(rf"{fmt(int8_add.to('pJ/flop').magnitude, precision=2)}\text{{ pJ}}")
@@ -801,7 +795,7 @@ class EnergyGapAnchor:
 
 The energy\index{Energy!data movement cost} cost of supplying a filter weight can far exceed the cost of multiplying it by an activation. A multiply operates on values already at the arithmetic unit. A DRAM fetch, by contrast, can require the memory to activate a row of cells, read the requested value, and carry it across the memory interface to the processor. In the 45 nm estimates of @horowitz2014, a 32-bit DRAM access costs about `{python} EnergyGapAnchor.dram_pj_str`, scaled from the low end of the range for a 64-bit access. That single read costs roughly `{python} EnergyGapAnchor.dram_vs_fp32_mult_str` the `{python} EnergyGapAnchor.fp32_mul_pj_str` of one FP32 multiply.
 
-The iron law counts bytes moved. To express the cost in those units, we divide the energy of the 32-bit access by the number of bytes it moves. The result is `{python} EnergyGapAnchor.dram_byte_pj_str` per byte. Comparing the cost of moving one byte with the cost of one FP16 multiply (`{python} EnergyGapAnchor.fp16_op_pj_str`) gives a roughly `{python} EnergyGapAnchor.dram_byte_vs_fp16_str`-fold gap. This gap differs from the previous one because the comparison changes both the amount of data moved and the precision of the multiply. To count the energy of a whole operand, we must include every byte it occupies.
+The iron law counts bytes moved. To express the cost in those units, we divide the energy of the 32-bit access by the number of bytes it moves. The result is `{python} EnergyGapAnchor.dram_byte_pj_str` per byte. To count the energy of a whole operand, we must include every byte it occupies.
 
 How much energy a kernel spends on data movement depends on how often it pays for a read.[^fn-von-neumann-bottleneck] If a ResNet-50 kernel fetches a filter weight from DRAM at every image position, it pays for a DRAM read with every multiply. If it keeps the weight in on-chip SRAM, later positions can use the same weight at the cost of a local read. The multiply costs the same either way. Exact values vary by technology node and design, but this difference makes data movement a primary optimization target (principle \ref{pri-energy-movement}) [@sze2017].
 
@@ -1650,7 +1644,7 @@ For a single transformer attention head over a `{python} AttentionHeadTensorCore
 
 In the SIMT kernel of @lst-cuda_simt, each thread executes a scalar fused multiply-add for every pair of inputs in its dot product. Dedicated matrix engines\index{Matrix operation!neural network workloads} instead group these dot products into tiles and reuse operands across many multiply-accumulate operations on chip. NVIDIA GPUs expose Tensor Cores\index{Tensor Core!hardware execution}\index{Tensor Core!energy efficiency}, the reduced-precision matrix units,[^fn-dally-gpu-precision] whereas Google TPUs use matrix units built around systolic arrays. Both execute tiled matrix multiplication and accumulation.[^fn-tensor-core-alignment]
 
-Assume, for illustration, that the Tensor Cores of a single streaming multiprocessor complete the score matrix product for that `{python} AttentionHeadTensorCoreCalc.seq_len_str`-token sequence in `{python} AttentionHeadTensorCoreCalc.tensor_core_ms_str`, an implied rate of about `{python} AttentionHeadTensorCoreCalc.tensor_rate_str` and a small slice of a full GPU's tensor peak. The tiled path is then roughly `{python} AttentionHeadTensorCoreCalc.tensor_speedup_mult_str` faster than the scalar baseline. The tiled datapath lets each fetched operand serve multiple operations without a higher clock frequency. Whether a workload reaches that rate depends on tile reuse, matrix shape, numeric precision, and memory delivery.
+Assume, for illustration, that the Tensor Cores of a single streaming multiprocessor complete the score matrix product for that `{python} AttentionHeadTensorCoreCalc.seq_len_str`-token sequence in `{python} AttentionHeadTensorCoreCalc.tensor_core_ms_str`, an implied rate of about `{python} AttentionHeadTensorCoreCalc.tensor_rate_str`. That rate is well below the FP16 peak of one A100 streaming multiprocessor and a small slice of a full GPU's tensor peak. Under this assumption, the tiled path is roughly `{python} AttentionHeadTensorCoreCalc.tensor_speedup_mult_str` faster than the scalar baseline. The tiled datapath lets each fetched operand serve multiple operations without a higher clock frequency. Whether a workload reaches that rate depends on tile reuse, matrix shape, numeric precision, and memory delivery.
 
 [^fn-dally-gpu-precision]: **Reduced-precision ML**\index{Precision!reduced, architectural trade-off}: Halving operand width halves the bytes per stored element and can support denser arithmetic, although realized throughput depends on the available datapath and kernel [@dally2021; @dally2023]. NVIDIA's transition from Pascal P100 vector arithmetic to mixed-precision Tensor Cores in Volta V100 increased advertised peak FP16 throughput from about `{python} CpuMlInefficiency.p100_fp16_peak_str` to `{python} CpuMlInefficiency.v100_fp16_tflop_per_s_str`, roughly `{python} CpuMlInefficiency.v100_over_p100_fp16_mult_str` across those products [@nvidia2017gpu]. Precision selection must preserve numerical behavior and use an efficient supported path; the smallest format is not automatically the best one.
 
@@ -4313,7 +4307,7 @@ For one GPT-2 XL layer during prefill, with hidden dimension $\HiddenDimension$ 
 **Softmax**:
 
 - FLOPs: `{python} TransformerLayerCalc.t_batch_str` $\times$ `{python} TransformerLayerCalc.t_heads_str` $\times$ `{python} TransformerLayerCalc.t_seq_str` $\times$ `{python} TransformerLayerCalc.t_seq_str` $\times$ `{python} TransformerLayerCalc.softmax_flops_per_element_str` $\approx$ `{python} TransformerLayerCalc.softmax_mflop_str` (exp, sum, div)
-- Bytes: `{python} TransformerLayerCalc.t_batch_str` $\times$ `{python} TransformerLayerCalc.t_heads_str` $\times$ `{python} TransformerLayerCalc.t_seq_str` $\times$ `{python} TransformerLayerCalc.t_seq_str` `{python} TransformerLayerCalc.softmax_bytes_math` $\approx$ `{python} TransformerLayerCalc.softmax_mb_str`
+- Bytes: `{python} TransformerLayerCalc.t_batch_str` $\times$ `{python} TransformerLayerCalc.t_heads_str` $\times$ `{python} TransformerLayerCalc.t_seq_str` $\times$ `{python} TransformerLayerCalc.t_seq_str` `{python} TransformerLayerCalc.softmax_bytes_math` $\approx$ `{python} TransformerLayerCalc.softmax_mb_str`, where the last two factors count one read and one write per score and the bytes in each FP16 value
 - $\ArithmeticIntensity$ = `{python} TransformerLayerCalc.softmax_mflop_str` / `{python} TransformerLayerCalc.softmax_mb_str` $\approx$ `{python} TransformerLayerCalc.softmax_ai_str` FLOP/byte under this simple operation count, placing it below the reference tensor-path HBM ridge. Counting exponentials and division as multiple operations raises the numerical intensity, but those instructions use different execution units. The relevant vector, reduction, and special-function ceilings, together with profiling, determine whether bandwidth is actually the bottleneck.
 
 **Systems insight**: This analysis explains why FlashAttention\index{FlashAttention!memory optimization}\index{Attention Mechanism!memory-bound softmax} focuses on reducing memory traffic in attention rather than reducing FLOPs.
@@ -5495,7 +5489,7 @@ The roofline bounds how fast the kernel can run. Amdahl's law bounds the gain fo
 
 ::: {#chk-hw-acceleration-machine-and-ceilings .callout-checkpoint title="The machine and its ceilings"}
 
-How fast must memory supply operands to keep a matrix unit busy? How much of the original running time can a faster unit save?
+How fast must memory supply operands to keep a matrix unit busy?
 
 **Compute units**
 
@@ -6387,7 +6381,7 @@ class TileTradeoffComparison:
     narrow_traffic_mb_str = fmt_memory(narrow_traffic, unit=MB, precision=1)
 ```
 
-Suppose a compiler must minimize off-chip traffic for an FP16 matrix product of shape `{python} TileTradeoffComparison.shape_math` while keeping at least `{python} TileTradeoffComparison.minimum_warps_str` resident per H100 SM in the first wave of blocks. Each block computes one output tile, divides its FP32 accumulators evenly among its threads, and reserves another `{python} TileTradeoffComparison.extra_count_str` per thread for fragments and temporaries. The compiler compares `{python} TileTradeoffComparison.wide_math` and `{python} TileTradeoffComparison.narrow_math` tiles. The dimensions give output rows, output columns, and reduction depth in that order. Both schedules double-buffer the inputs and use the same tile depth. The compiler assigns more warps per block to the larger tile.
+Suppose a compiler must minimize off-chip traffic for an FP16 matrix product of shape `{python} TileTradeoffComparison.shape_math` while keeping at least `{python} TileTradeoffComparison.minimum_warps_str` resident per H100 SM in the first wave of blocks, the initial set that can reside on the SMs at the same time. Each block computes one output tile, divides its FP32 accumulators evenly among its threads, and reserves another `{python} TileTradeoffComparison.extra_count_str` per thread for fragments and temporaries. The compiler compares `{python} TileTradeoffComparison.wide_math` and `{python} TileTradeoffComparison.narrow_math` tiles. The dimensions give output rows, output columns, and reduction depth in that order. Both schedules double-buffer the inputs and use the same tile depth. The compiler assigns more warps per block to the larger tile.
 
 Doubling the input terms in @eq-hw-tile-capacity and counting the accumulator once gives `{python} TileTradeoffComparison.wide_live_kib_str` of live storage for the larger tile and `{python} TileTradeoffComparison.narrow_live_kib_str` for the smaller one. The input buffers occupy `{python} TileTradeoffComparison.wide_shared_kib_str` of shared memory per larger block and `{python} TileTradeoffComparison.narrow_shared_kib_str` per smaller block.
 
@@ -7085,7 +7079,7 @@ Meeting real-time frame deadlines without triggering aggressive thermal throttli
 
 :::
 
-Modern mobile SoCs use unified memory architectures\index{Unified memory!mobile SoC} where all processing units share a common physical address space in LPDDR. Unlike discrete accelerator architectures that incur explicit PCIe transfer latencies, unified memory allows zero-copy buffer passing between the image signal processor (ISP), CPU, GPU, and NPU. Sharing physical DRAM does not guarantee zero software overhead, however. Engines that cannot see the CPU's caches need explicit cache maintenance (@sec-hardware-acceleration-software-stack-challenges-255c). Specialized NPUs also often require hardware-specific tensor layouts (such as channels-last (NHWC) with 16- or 32-byte channel alignment to feed vector register lanes), forcing memory-bound transpositions when interfacing with CPU layers structured in channels-first (NCHW) formats.
+Modern mobile SoCs use unified memory architectures\index{Unified memory!mobile SoC} where all processing units share a common physical address space in LPDDR. On a discrete accelerator, by contrast, unified memory is a virtual address space over separate host and device memories, so data must still cross PCIe. Sharing one physical memory allows zero-copy buffer passing between the image signal processor (ISP), CPU, GPU, and NPU. Sharing physical DRAM does not guarantee zero software overhead, however. Engines that cannot see the CPU's caches need explicit cache maintenance (@sec-hardware-acceleration-software-stack-challenges-255c). Specialized NPUs also often require hardware-specific tensor layouts (such as channels-last (NHWC) with 16- or 32-byte channel alignment to feed vector register lanes), forcing memory-bound transpositions when interfacing with CPU layers structured in channels-first (NCHW) formats.
 
 SoC architects customize these compute blocks according to domain-specific physical constraints. High-end smartphone SoCs emphasize peak burst performance and low idle leakage for interactive tasks such as real-time computational photography and on-device text generation. In contrast, embedded and automotive SoCs prioritize deterministic memory access, hardware fault detection, and bounded worst-case latency to satisfy real-time control constraints.
 
