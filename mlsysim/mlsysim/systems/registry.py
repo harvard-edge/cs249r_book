@@ -445,6 +445,7 @@ class Pods(Registry):
         chips=4096,
         memory=128 * TiB,
         power=3 * ureg.megawatt,
+        chips_per_cube=64,
         metadata=Metadata(
             provenance=pc.TPU_V4_POD_ENVELOPE,
             description="TPU v4 pod: 4,096 chips and 128 TiB of HBM from the paper; 3 MW is an MLSysIM power estimate, about 3.8 times the chips-only draw, not a published figure.",
@@ -503,8 +504,8 @@ class SwitchFabric(Registry):
         name="Switch ASIC 51.2T", description="Single-ASIC switch capacity (51.2 Tb/s class).")
     SwitchAsic102T4 = sourced_qty(102_400 * Gbps, pc.SWITCH_OPTICS_REFERENCE,
         name="Switch ASIC 102.4T", description="Single-ASIC switch capacity (102.4 Tb/s class).")
-    OpticsPluggable400G = sourced_qty(20 * watt, pc.SWITCH_OPTICS_REFERENCE,
-        name="400G pluggable optics power", description="Per-module power for a 400G pluggable transceiver.")
+    OpticsPluggable400G = sourced_qty(10 * watt, pc.SWITCH_OPTICS_REFERENCE,
+        name="400G pluggable optics power", description="Power of one 400G pluggable transceiver; a link has one at each end.")
     OpticsCpo400G = sourced_qty(10 * watt, pc.SWITCH_OPTICS_REFERENCE,
         name="400G co-packaged optics power", description="Per-port power for 400G co-packaged optics.")
     # Single-hop adjacent-rank collective-launch α anchors for the ring-allreduce

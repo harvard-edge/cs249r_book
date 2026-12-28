@@ -214,7 +214,7 @@ The tools most similar to MLSysim in spirit — analytical approaches trading fi
 - **Where**: L307
 - **Verdict**: ✅ Completes the trio (MIPS/SPIM, xv6, MINIX).
 
-### `mlsysbook2025` — Reddi et al., *Machine Learning Systems* textbook (2025)
+### `reddi2027intromlsys` — Janapa Reddi, *Introduction to Machine Learning Systems* (MIT Press, 2027)
 - **What they did**: The companion ML Systems textbook this tool is designed for.
 - **Why we cite it**: Establishes MLSysim as the analytical companion to a broader educational ecosystem.
 - **Where**: L173, L309, L1045

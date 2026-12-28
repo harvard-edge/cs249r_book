@@ -46,13 +46,13 @@ Llama3_70BLongContextAdmissionDgxH100 = _st.KvAdmissionScenario(
 
 ChatbotSharedSystemPrompt = _st.PrefixSharingScenario(
     name="1,000 chat users sharing a 2,000-token system prompt",
-    description="Full-width multi-head KV (64 heads of 128, FP16) with Llama-2 70B's 80 layers; "
+    description="Grouped-query attention (8 KV heads of 128, FP16) with Llama-2 70B's 80 layers; "
     "500 unique response tokens per user.",
     workload=_Models.Language.Llama2_70B,
     prefix_tokens=2000,  # scenario assumption
     users=1000,  # scenario assumption
     unique_tokens_per_user=500,  # scenario assumption: mean response
-    kv_width=_Models.Language.Llama2_70B.hidden_dim,  # full-width MHA: heads x head width
+    kv_width=_Models.Language.Llama2_70B.kv_width,
     bytes_per_elem=_BYTES_FP16,
 )
 

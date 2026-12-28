@@ -6,8 +6,8 @@ chapter source in December 2026. They are ordinary versioned
 book assets, not a cache to regenerate during publication.
 
 The HTML-only `reviewed_figure_assets.lua` filter runs before the diagram filter.
-For the owning chapter it checks the actual input path, exact source bytes and
-registry source digest, parsed TikZ body and block options, effective inherited diagram metadata,
+For the owning chapter it checks the actual input path, source bytes and registry
+source digest (both without the outline in the contract blocks), parsed TikZ body and block options, effective inherited diagram metadata,
 renderer/template/default-seed bytes, declared input bytes, and SVG bytes and
 viewBox. It inserts the verified SVG into Pandoc's media bag. Other figures and
 PDF/EPUB retain their existing rendering path. Browser artwork hashes, lesson

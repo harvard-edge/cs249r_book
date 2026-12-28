@@ -62,9 +62,10 @@ instructors/
 ├── assets/course-planner.js # The planner itself: plan, schedule, downloads
 ├── assets/planner/          # Generated: one data file per released volume, and index.json
 ├── volN-map.qmd            # Volume maps, one per volume (list written by tools/volume_maps.py)
+├── volN-questions.qmd      # A map of each volume with the questions it, its chapters, and its sections answer (written by tools/contracts.py)
 ├── vol4/                    # Physical AI syllabus (index.qmd) and forwarding stub
-├── tools/                   # Generators for the volume maps and the course planner data
-├── styles.css               # Styles for the volume maps and the course planner
+├── tools/                   # Generators for the volume maps, the question pages, and the course planner data
+├── styles.css               # Styles for the volume maps, the question pages, and the course planner
 └── assets/                  # Styles and images
 ```
 
@@ -79,7 +80,7 @@ writes the downloads in the browser.
 
 ```text
 book chapters, concept files ─┐
-slide outlines (lecture_map)  ├─▶ tools/course_planner.py ─▶ assets/planner/*.json ─▶ assets/course-planner.js ─▶ the page and its downloads
+slide decks and outlines      ├─▶ tools/course_planner.py ─▶ assets/planner/*.json ─▶ assets/course-planner.js ─▶ the page and its downloads
 syllabus pages ───────────────┘
 ```
 
@@ -97,7 +98,7 @@ The pre-commit hook and CI run the first command with `--check` (which fails if
 a data file is out of date instead of rewriting it) and then the third. The
 generator's checks catch a source that does not fit the rules below. They cannot
 tell whether a plan is the one you meant, so after editing a syllabus table or a
-`read:` line, compare the plans, papers, and readings that `--explain` prints
+section slide's reading, compare the plans, papers, and readings that `--explain` prints
 with what you wrote.
 
 A failure names the file to fix and what it expected. To see one plan the way an
@@ -123,19 +124,31 @@ instructor's browser and can be shared as a link. The download is a folder:
 | `materials.html`, `get-materials.sh`, `get-materials.ps1` | Links to every deck, notes file, and study sheet, and scripts that fetch them into one folder per week |
 | `assistant-brief.md`, `plan.txt` | The plan as a brief for further drafting, and the link that reopens it |
 
+### The question pages
+
+The `volN-questions.qmd` pages come from the contracts in the chapters
+(`docs/CONTRACT_BLOCKS.md`). After a contract, a chapter or section title, or
+`books/config/volume-questions.yml` changes, run
+`python3 instructors/tools/contracts.py` and commit the pages with the change.
+A commit hook and the validate workflow stop when a page is out of date.
+
+The lines that lead from one part to the next are the `Next` entries of
+`volume-questions.yml`. When a volume gains, loses, or renames a part, the generator
+stops and names the parts that need a line.
+
 ### What changes by itself, and what needs an edit
 
 | When this changes | Do this |
 |:---|:---|
 | A chapter's title, subtitle, or Purpose question | Run the commands. |
-| A slide deck's goals, length, or `read:` lines | Run the commands. |
+| A slide deck's goals or length, or the "Read:" line of a section slide | Run the commands. |
 | A chapter gains or loses a slide deck | Follow the slides rules for naming the deck folder and its `.tex` file (the lecture registry, `slides/tools/lectures.py`, finds decks by them), then run the commands. If a starting plan no longer fits its term, the check says which table to change. |
-| A chapter's sections are renumbered | Update the `read:` lines of its decks. The generator stops if a line names a section number the chapter no longer has. It cannot tell when a number still exists but now means another section, so reread the chapter's lines in `--explain`. |
+| A chapter's sections are added, removed, or moved | Run `python3 slides/tools/booksections.py`, then the commands. The numbers follow by themselves. If a section a slide names is gone, the tool lists the slides to edit. |
 | A concept is renamed in a chapter's `*_concepts.yml` | Run the commands. The generator lists every `touches` line that still uses the old name. |
 | A week of a syllabus table, or a suggested paper | Edit the syllabus page, then run the commands. |
 | A new plan, such as a summer term | Add a table to the syllabus page under a heading like `### Summer (6 weeks)`, then run the commands. The page offers it with no other edit. |
 | The recommended classes per week or minutes per class | Edit the Format row of the syllabus page, then run the commands. |
-| A volume is released | First bring its syllabus page in line with the rules below: today the Format rows of Volumes III and IV do not state lectures per week, so the generator stops on them. Then remove the volume from `UNRELEASED` in `tools/volume_maps.py`, and run the commands and `python3 instructors/tools/volume_maps.py` (the volume maps mark releases too). `SYLLABUS` in `tools/course_planner.py` names each volume's page. |
+| A volume is released | First bring its syllabus page in line with the rules below: today the Format rows of Volumes III and IV do not state lectures per week, so the generator stops on them. Then remove the volume from `UNRELEASED` in `tools/volume_maps.py`, and run the commands and `python3 instructors/tools/volume_maps.py` (the volume maps mark releases too). Take the volume's map and question pages off the list of files that `.github/workflows/instructors-publish-live.yml` removes, and take its links out of the `unreleased` markers. `SYLLABUS` in `tools/course_planner.py` names each volume's page. |
 | A chapter is added, removed, or moved | Run the commands. Plan links that instructors saved before the change reopen with their term settings and a notice asking them to choose the chapters again. |
 
 ### What a syllabus page must look like
@@ -169,23 +182,22 @@ answers the tool checks on every run. A chapter named in a row's Topic
 column but not linked in its Slides column is also a reading, so check those two
 columns against each other.
 
-### How a `read:` line becomes a reading
+### How a section slide's reading becomes a recommended reading
 
-Each segment of a deck's `lecture_map.yml` has a `read:` line. The planner keeps
-the book sections it names, at the level of a numbered section (10.4.3 becomes
-10.4). A number counts as a section when it is written like one:
+Each part of a deck opens with a section slide, `\mlsysdivider{question}{reading}`,
+which shows students a "Read:" line. The planner recommends the same sections, at
+the level of a numbered section (10.4.3 becomes 10.4).
 
-- In the deck's own chapter: a bare number (`10.4`), or after `§`, `Sec.`, or `Section`. A bare number may follow one of the words see, read, also, and, or, to, through.
-- In another chapter: only after `§`, `Sec.`, or `Section`. In a list, the mark carries to later numbers of the same chapter (`§2.1, 2.3`).
-- A number after any other word is not a section: `Napkin Math 10.1`, `War Story 10.2`, `pp. 10.2`.
-- A range is written `10.4 to 10.6`, `10.4–10.6`, or `10.4–6`.
-- `--explain` ends with every number that was not taken as a section, so a line such as `review 10.4`, where the word hides a real section, can be spotted and rewritten as `§10.4`.
-- A section of a chapter the volume does not have stops the generator.
+- The reading names sections by label, with `\bookref{label}` and `\booksec{label}`. The numbers come from the chapters.
+- `\bookref{a} to \booksec{b}` is a range and includes the sections between.
+- Boxes, equations, and papers may stand beside them and are not sections.
+- A label the book does not have stops the generator.
 
 `READ_EXAMPLES` in `tools/course_planner.py` lists the forms with their answers,
-and the tool checks them on every run. When no segment has a `read:` line, the
-lines of the deck's questions are used; when those have none, the planner assigns
-the whole chapter. `--explain` marks both cases.
+and the tool checks them on every run. When a deck's section slides name no
+section of its own chapter, the planner assigns the whole chapter, and
+`--explain` says so. The `read:` lines in `lecture_map.yml` are planning notes;
+the planner does not use them.
 
 ### How the schedule is built
 

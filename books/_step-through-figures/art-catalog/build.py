@@ -8,11 +8,15 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 from urllib.parse import unquote, urlsplit
 from bs4 import BeautifulSoup
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
+sys.path.insert(0, str(ROOT))
+from binder.cli.core.explore_figures import reviewed_source  # noqa: E402
+
 BOOKS = ROOT / "books"
 STATUSES = {
     "accepted": "Accepted prototype",
@@ -101,8 +105,7 @@ def implementation_review_current(key, record, registry, implementation, art, bu
     source = ROOT / entry["source"]
     if not source.is_file():
         return False
-    normalized = re.sub(r'\s+data-explore(?:-key)?="[^"]*"', '', source.read_text())
-    if sha1(normalized.encode()).hexdigest() != entry["source_sha1"]:
+    if sha1(reviewed_source(source.read_text()).encode()).hexdigest() != entry["source_sha1"]:
         return False
     extension = BOOKS / "_extensions/mlsysbook-ext/figure-explore"
     paths = [extension / implementation[field] for field in ("script", "stylesheet", "bundle") if implementation.get(field)]

@@ -1,0 +1,54 @@
+# The worked calculations in this lecture's notes. How it works: slides/README.md, "Where the Numbers Come From".
+chapter: books/vol1/11_hw_acceleration/11_hw_acceleration.qmd
+calculations:
+  - id: classifier-peak
+    values:
+      work: DenseLayerAnalysisCalc.dense_total_flops.m_as("flop")
+      traffic: DenseLayerAnalysisCalc.dense_total_memory.m_as("byte")
+      bandwidth: Hardware.Cloud.H100.memory.bandwidth.m_as("TB/s")
+      peak: Hardware.Cloud.H100.compute.precision_flops["fp16_dense"].m_as("TFLOP/s")
+      fraction: work / traffic * bandwidth / peak
+      percent: fraction * 100
+    lines:
+      - '\text{fraction of peak} = (\text{FLOPs} / \text{bytes}) \times \text{bandwidth} / \text{peak rate}'
+      - '(<work:,> / <traffic:,>) \times <bandwidth> / <peak> \approx <fraction:.5f> \approx <percent:.1f>\%'
+  - id: batch-crossing
+    values:
+      width: BatchAiCalc.M
+      output: BatchAiCalc.N
+      ridge: BatchAiCalc.h100_ridge
+      bytes_per_value: BYTES_FP16.m_as("byte")
+      flops_per_mac: {given: 2, source: "Hardware Acceleration, equation 5 (eq-batch-ai), one multiply and one add per MAC"}
+      crossing: width * output * ridge * bytes_per_value / (width * output * flops_per_mac - (width + output) * ridge * bytes_per_value)
+      first: math.floor(crossing) + 1
+      peak: Hardware.Cloud.H100.compute.precision_flops["fp16_dense"].m_as("TFLOP/s")
+      bandwidth: Hardware.Cloud.H100.memory.bandwidth.m_as("TB/s")
+    lines:
+      - 'I = Bn / (n + 2B) \qquad B_{\text{ridge}} = nR / (n - 2R)'
+      - '<width:,> \times (<peak> / <bandwidth>) / [<width:,> - 2 \times (<peak> / <bandwidth>)] \approx <crossing:.2f> < <first>'
+  - id: mixed-intensity
+    values:
+      work: Conv2dAnalysisCalc.conv_total_flops.m_as("flop")
+      activations: ResNet50Int8Crossing.s3_activation_bytes.m_as("byte")
+      weights: ResNet50Int8Crossing.s3_weight_bytes.m_as("byte")
+      divisor: BYTES_FP16 / BYTES_INT8
+      intensity: work / (activations + weights / divisor)
+      ridge: ResNet50Int8Crossing.ridge_int8.m_as("flop/byte")
+    lines:
+      - '\text{mixed intensity} = \text{operations} / (\text{activation bytes} + \text{FP16 weight bytes} / 2)'
+      - '<work:,> \ \text{OP} / (<activations:,> + <weights:,> / <divisor>)\ \text{B} \approx <intensity:.2f>\ \text{OP/B} < <ridge:.2f>\ \text{OP/B}'
+  - id: batch-one-speedup
+    values:
+      profile: Scenarios.ResNet50Int8ProfileH100.profile
+      launch: profile.kernel_launch.m_as("us")
+      kernels: profile.fused_kernels
+      floor: profile.kernel_floor.m_as("us")
+      fixed: launch + kernels * floor
+      baseline_read: profile.weight_read_fp32.m_as("us")
+      int8_read: profile.weight_read_int8.m_as("us")
+      baseline_work: profile.per_image_tf32.m_as("us")
+      int8_work: profile.per_image_int8.m_as("us")
+      speedup: profile.tensorrt("fp32") / profile.tensorrt("int8")
+    lines:
+      - '\text{fixed cost} = \text{graph launch} + \text{fused kernels} \times \text{kernel minimum} = <launch> + <kernels> \times <floor> = <fixed>'
+      - '\text{speedup} = (<fixed> + <baseline_read:.3f> + <baseline_work:.3f>) / (<fixed> + <int8_read:.3f> + <int8_work:.3f>) \approx <speedup:.1f>'

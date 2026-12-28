@@ -2,8 +2,8 @@
 
 For each workflow (RepairNaive, RepairKeyed):
   1. start a worker process and the workflow;
-  2. wait until the test activity has launched its job on the executor;
-  3. SIGKILL the worker (no cleanup, no goodbye: a host crash);
+  2. wait until the test activity has logged a simulated launch;
+  3. SIGKILL the worker without cleanup;
   4. start a replacement worker process;
   5. wait for the workflow to finish and save its event history and the
      executor ledger.
@@ -50,7 +50,7 @@ async def one_run(client, target, name, out):
                                          task_queue="repair")
     while not mark.exists():
         await asyncio.sleep(0.05)
-    await asyncio.sleep(1.0)            # the job is running remotely
+    await asyncio.sleep(1.0)            # the test activity is simulating work
     t_kill = time.time()
     os.kill(w1.pid, signal.SIGKILL)
     w1.wait()

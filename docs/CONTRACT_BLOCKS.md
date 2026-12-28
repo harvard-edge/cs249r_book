@@ -64,24 +64,23 @@ Builds: >-
   Takes two things: which limit binds, and what it costs to move it.
 ```
 
-The folded form is always safe, and it is what binder writes. `Teaches: none` is the
-form for a section that teaches no owned concept, which is common for an opening section.
+The folded form is always safe. `Teaches: none` is the form for a section that teaches no
+owned concept, which is common for an opening section.
 
-## What each field is for
+## The contract template
 
-| Block | Field | Holds |
-|---|---|---|
-| Chapter | `Question` | The subtitle, repeated word for word so the block reads complete on its own |
-| Chapter | `Answer` | The chapter's reply to its subtitle, as two to five numbered claims |
-| Chapter | `Assumes` | The starting point: what the reader already holds |
-| Chapter | `Argument` | The reason for the sections and their order |
-| Chapter | `Leaves out` | The boundary: what belongs elsewhere or nowhere |
-| Section | `Question` | What the student is asking when the section begins |
-| Section | `Answer` | What the section establishes, in one sentence |
-| Section | `Supplies` | Which numbered parts of the chapter's `Answer` the section establishes |
-| Section | `Builds` | How it joins the argument: the idea it takes from earlier, and the idea it hands on |
-| Section | `Teaches` | The owned concepts whose home is this section |
-| Section | `Reader can` | The test: an ability that shows the section worked |
+`books/config/contract-template.yml` defines both blocks once, for all four volumes. Open it
+before writing a contract. It holds:
+
+- the guidelines for writing one, at the top
+- the fields of each block, in order
+- for each field, what it should give, an example, its form (a question, one sentence, prose,
+  or a list), and its longest length
+
+When a field is wrong, the check prints the template's guidance with the problem. The check and
+`info contracts` both read that file. To change the shape of a contract, change the template.
+
+## Which sections have a block
 
 Purpose, Fallacies and Pitfalls, Summary, and Historical Perspective and Further Reading
 take no block. Every chapter has them, and the chapter template sets their job. Blocks stop
@@ -104,34 +103,9 @@ chapter's answer that the section establishes. Three things then hold:
 A volume reads the same way one level up: its chapter questions, in order, lead to what
 the volume promises. Each volume's question and answer are in
 `books/config/volume-questions.yml`.
-
-The outline is being written volume by volume. The template lists the volumes that carry
-it under `outlined`. In those, a section block has `Question`, `Answer`, `Supplies`,
-`Builds`, `Teaches`, and `Reader can`. In the others, a section block still has the
-earlier `Job`, `Teaches`, and `Reader can`, the chapter's `Answer` may be one prose
-statement, and the new fields are checked wherever they already appear.
-
-## The outline template
-
-The shape of both blocks is defined once, for all four volumes, in
-`books/config/outline-template.yml`: which fields a block has, their order,
-the form of each value (a question, one sentence, prose, or a list), and its longest
-length. The check, the block writer, and `info outline` all read that file. To change the
-shape of the outline, change the template; nothing else names the fields.
-
-## Rules for writing one
-
-1. **Say what and why, never how.** Each line must stay true if another author rewrote
-   the prose beneath it. So a block holds no examples, numbers, formulas, product names,
-   figures, citations, section titles, or cross-references.
-2. **One home per fact.** The chapter's concept map (`*_concepts.yml`) records which
-   concepts the chapter owns and one claim for each. A block names those concepts and never
-   restates a claim. The subtitle holds the question. The headings hold the titles.
-3. **One home per concept.** `Teaches` lists a concept under the one section that develops
-   it. A section that uses or mentions the concept does not list it.
-4. **Change a block only when the outline changes**: a section gains a different job, a
-   concept moves, or the argument is reordered. Rewording the prose is never a reason. When
-   the outline does change, change the block first and then write the prose to it.
+That file also holds the answer in a sentence or two (`Brief`) and, for each part that
+another part follows, a line saying what the reader now has and what comes next (`Next`).
+The Instructor Hub shows them on its question pages.
 
 ## How the blocks relate to the concept map
 
@@ -143,13 +117,19 @@ teach it?" Neither is generated from the other. The check below keeps them in ag
 ## Reading and checking
 
 ```bash
-./binder/binder info outline --path books/vol1/08_training   # one chapter's outline
-./binder/binder info outline --vol1 --output vol1_outline.md # a whole volume
-./binder/binder check structure --scope contracts            # runs in the commit hook
-./binder/binder check structure --scope contracts --strict   # also fail chapters with no blocks
+./binder/binder info contracts --path books/vol1/08_training  # one chapter's contracts
+./binder/binder info contracts --vol1 --output vol1.md        # a whole volume
+./binder/binder info contracts --all --json                   # the same as data, for other tools
+./binder/binder check structure --scope contracts             # runs in the commit hook
 ```
 
-The check reports a body section without a block, a block in the wrong place or with
+A tool that shows the contracts somewhere else, such as the question pages of the Instructor
+Hub (`instructors/tools/contracts.py`), reads `info contracts --json` and does not parse the
+blocks. The command runs the check first and prints no JSON if a chapter fails it.
+[`binder/topics/contracts/README.md`](../binder/topics/contracts/README.md) describes the code
+and the form of the JSON.
+
+The check reports a chapter or a body section without a block, a block in the wrong place or with
 fields missing or out of order, a value that does not have the form the template gives it
 (a block that is not valid YAML or that a YAML reader would read differently, a
 `Question` that is not one question, an `Answer` that is not one sentence, a value over
@@ -162,7 +142,7 @@ citation, math, or code inside a block. It does not look for numbers or product 
 it cannot tell whether the prose keeps the contract, whether a section really establishes
 the part it names, or whether the questions follow from one another. An editor decides
 those: the first by reading the section against `Reader can`, the others by reading the
-questions and answers in order with `info outline`.
+questions and answers in order with `info contracts`.
 
 The `Question` of each section is printed in italics under the section's heading, on the web, in
 EPUB, and in PDF, by `books/shared/filters/section_question.lua`. Change the question in the block

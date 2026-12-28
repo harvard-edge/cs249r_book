@@ -7,7 +7,8 @@ website falls back to the plain figure if either has changed since.
 Bad: the chapter now says 64 GB, and the player still shows 32 GB.
 
 Good: after the edit, someone compares the player with the chapter, corrects it if needed, and
-updates the figure's ``source_sha1`` in ``figure-registry.json``.
+updates the figure's ``source_sha1`` in ``figure-registry.json``. The digest leaves out the
+chapter's contract blocks, so a change to the outline alone needs no review.
 
 This is not part of a plain ``check figures``. The commit hook runs it on changed chapters.
 """
@@ -22,9 +23,10 @@ from binder.cli.core.explore_figures import (
     apply_implementations,
     enrollment_attributes,
     figure_svg_paths,
-    normalized_source,
+    reviewed_source,
     sha1,
     structural_svg,
+    without_contracts,
 )
 from binder.topics.check import Check, Finding, Page
 
@@ -61,7 +63,7 @@ def _stale_art(pages: Mapping[Path, Page], registry: Mapping[str, Any]) -> Itera
     chapter = BOOKS.parent / manifest["owning_source"]
     if chapter not in pages:
         return
-    if sha1(chapter.read_bytes()) != manifest["source_bytes_sha1"]:
+    if sha1(without_contracts(pages[chapter].text).encode()) != manifest["source_bytes_sha1"]:
         yield (
             f"{manifest['owning_source']} changed: review the reviewed figures' blocks, "
             "then update source_bytes_sha1"
@@ -121,7 +123,7 @@ def find_across(pages: Sequence[Page]) -> Iterator[tuple[Page, Finding]]:
     except (OSError, ValueError) as exc:
         yield Page(REGISTRY, ""), _finding(str(exc))
         return
-    digests = {page.path: sha1(normalized_source(page.text).encode()) for page in enrolled.values()}
+    digests = {page.path: sha1(reviewed_source(page.text).encode()) for page in enrolled.values()}
     for key, page in enrolled.items():
         try:
             for message in _stale(page, digests[page.path], key, registry[key], rebuilt[key]):

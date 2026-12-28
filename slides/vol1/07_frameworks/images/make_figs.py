@@ -40,7 +40,7 @@ def dispatch_share(path, k):
         bar_col = C['compute']
         ax.barh(y, d, color=C['neutral'], height=0.58)
         ax.barh(y, k_pct, left=d, color=bar_col, height=0.58)
-        d_lab = f'dispatch {d:.0f}%' if d > 30 else f'{d:.0f}%'
+        d_lab = f'host {d:.0f}%' if d > 30 else f'{d:.0f}%'
         ax.text(d / 2, y, d_lab, ha='center', va='center', fontsize=11.5, fontweight='bold', color='white')
         if k_pct > 28:
             k_lab = f'kernel {k_pct:.0f}%'

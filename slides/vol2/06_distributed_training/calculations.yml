@@ -1,0 +1,144 @@
+# The worked calculations in this lecture's notes. How it works: slides/README.md, "Where the Numbers Come From".
+chapter: books/vol2/06_distributed_training/06_distributed_training.qmd
+calculations:
+  - id: exposed-ring
+    values:
+      work: CommScalingMath.flops_per_token
+      params: Scenarios.Gpt3DataParallel1K.workload.parameters.m_as("Bparam")
+      tokens: CommScalingMath.batch_tokens_m
+      gpus: CommScalingMath.n_gpus
+      utilization: Scenarios.Gpt3DataParallel1K.local_efficiency
+      peak: CommScalingMath._peak.m_as("TFLOP/s")
+      compute: CommScalingMath._step_flops.m_as("flop") / (gpus * utilization * CommScalingMath._peak.m_as("flop/s"))
+      window: CommScalingMath.t_compute_s
+      ring: CommScalingMath._raw_time.m_as("s")
+      overlap: Scenarios.Gpt3DataParallel1K.overlap_fraction
+      exposed: CommScalingMath._effective_time.m_as("s")
+    lines:
+      - '\text{compute} = (<work> \times <params> \times 10^{9} \times <tokens> \times 10^{6}\ \text{FLOP}) / (<gpus:,> \times <utilization:.2f> \times <peak:,> \times 10^{12}\ \text{FLOP/s}) \approx <compute:.3f>\ \text{s}'
+      - '\text{exposed time} \approx (<ring:.3f> - \min(<window:.1f>,\ <overlap> \times <ring:.3f>))\ \text{s} \approx <exposed:.3f>\ \text{s}'
+  - id: gpt2-bill
+    values:
+      hours: Scaling8GPU.training_hours_1gpu
+      step: Scaling8GPU.single_gpu_step_s
+      gpus: Scaling32GPU.gpus
+      nodes: Scaling32GPU.nodes
+      batches: GradAccumScenario.accum_steps
+      rate: GradAccumScenario.hourly_rate
+      local: Scaling8GPU.comm_8gpu_ms_val / 1000
+      ethernet: Scaling32GPU.inter_node_ms_val / 1000
+      one: GradAccumScenario.ga_cost_val
+      four: GradAccumScenario.baseline_cost_val
+    lines:
+      - '\text{one-node bill: } <hours>\ \text{h} \times (<batches> \times <step> + <local:.5f>) / (<gpus> \times <step>) \times \$<rate>/\text{h} \approx \$<one:.2f>'
+      - '\text{four-node bill: } <hours>\ \text{h} \times (<step> + <local:.5f> + <ethernet>) / (<gpus> \times <step>) \times <nodes> \times \$<rate>/\text{h} \approx \$<four:.2f>'
+  - id: eos-efficiency
+    values:
+      first: MLPerfScaling.eos[0]["score_minutes"]
+      last: MLPerfScaling.eos[-1]["score_minutes"]
+      small: MLPerfScaling.eos[0]["accelerators"]
+      large: MLPerfScaling.eos[-1]["accelerators"]
+      speedup: first / last
+      growth: large / small
+      efficiency: 100 * speedup / growth
+    lines:
+      - '\text{relative efficiency} = \text{measured speedup} / \text{increase in GPU count}'
+      - '(<first> / <last>) / (<large:,> / <small>) \approx <speedup:.3f> / <growth> \approx <efficiency:.1f>\%'
+  - id: critical-batch
+    values:
+      crossover: {given: 1, source: "Distributed Training, figure 11, batch equal to the critical batch"}
+      doubled: 2 * crossover
+      steps: 1 + 1 / crossover
+      samples: 1 + crossover
+      fewer: 1 + 1 / doubled
+      more: 1 + doubled
+    lines:
+      - 'r = <crossover>\quad \text{steps/minimum: } 1 + 1/<crossover> = <steps> \qquad \text{samples/minimum: } 1 + <crossover> = <samples>'
+      - 'r = <doubled>\quad \text{steps/minimum: } 1 + 1/<doubled> = <fewer> \qquad \text{samples/minimum: } 1 + <doubled> = <more>'
+  - id: barrier-bill
+    values:
+      bsp: ScalingWorkers.actual_64bsp
+      ssp: ScalingWorkers.actual_ssp
+      strict: 1 + ScalingWorkers.comm_64bsp
+      relaxed: 1 + ScalingWorkers.comm_ssp
+      compute: ScalingWorkers.base_iter_s
+      workers: ScalingWorkers.n64
+      rate: ScalingWorkers.gpu_hour_rate
+      bsp_bill: bsp * compute * strict * workers * rate / 3600
+      ssp_bill: ssp * compute * relaxed * workers * rate / 3600
+    lines:
+      - '\text{bill} = \text{iterations} \times \text{compute seconds} \times (1+c) \times \text{GPUs} \times \text{rate} / 3{,}600'
+      - '\text{BSP: } <bsp:,> \times <compute> \times <strict> \times <workers> \times \$<rate> / 3{,}600 \approx \$<bsp_bill:.2f>'
+      - '\text{SSP: } <ssp:,> \times <compute> \times <relaxed> \times <workers> \times \$<rate> / 3{,}600 \approx \$<ssp_bill:.2f>'
+  - id: zero-stages
+    values:
+      params: DistTrainA100Memory.params_b
+      workers: DistTrainA100Memory.n_gpus_zero
+      fp16: DistTrainA100Memory.bytes_fp16_val
+      optimizer: DistTrainA100Memory.bytes_optimizer_val
+      first: DistTrainA100Memory.zero1.m_as("GB")
+      second: DistTrainA100Memory.zero2.m_as("GB")
+    lines:
+      - '\text{ZeRO-1: } <params> \times (<fp16> + <fp16> + <optimizer>/<workers>)\ \text{GB} \approx <first:.2f>\ \text{GB}'
+      - '\text{ZeRO-2: } <params> \times [<fp16> + (<fp16> + <optimizer>)/<workers>]\ \text{GB} \approx <second:.2f>\ \text{GB}'
+  - id: zero3-memory
+    values:
+      state: Scenarios.Gpt3Zero3On64.result.stage_state["DDP"].m_as("GB")
+      workers: Scenarios.Gpt3Zero3On64.n_devices
+      layers: Models.Language.GPT3.layers
+      tokens: Models.Language.GPT3.context_length
+      width: Models.Language.GPT3.hidden_dim
+      size: BYTES_FP16.m_as("byte")
+      sequences: Scenarios.Gpt3Zero3On64.activations.micro_batch
+      shard: state / workers
+      saved: layers * sequences * tokens * width * size / 1e9
+      total: Scenarios.Gpt3Zero3On64.result.zero3_total_per_device.m_as("GB")
+    lines:
+      - '\text{per GPU: } <state:,>\ \text{GB} / <workers> + <layers> \times <tokens:,> \times <width:,> \times <size>\ \text{B} \approx (<shard:.2f> + <saved:.3f>)\ \text{GB} \approx <total:.2f>\ \text{GB}'
+  - id: tp-layer
+    values:
+      reductions: Scenarios.Gpt3TensorParallelLayerTp8.collectives_per_layer
+      tokens: Scenarios.Gpt3TensorParallelLayerTp8.tokens
+      width: Models.Language.GPT3.hidden_dim
+      size: BYTES_FP16.m_as("byte")
+      gpus: Scenarios.Gpt3TensorParallelLayerTp8.tp_size
+      peers: gpus - 1
+      traffic: Scenarios.Gpt3TensorParallelLayerTp8.result.layer_bytes.m_as("MB")
+      nvlink: Hardware.Cloud.H100.nvlink.bandwidth_per_direction.m_as("GB/s")
+      ndr: Systems.Fabrics.InfiniBand_NDR.bandwidth.m_as("GB/s")
+      fast: traffic / nvlink
+      slow: traffic / ndr
+    lines:
+      - '\text{bytes per GPU} = \text{reductions} \times \text{tokens} \times \text{width} \times \text{element bytes} \times \text{ring factor}'
+      - '<reductions> \times <tokens:,> \times <width:,> \times <size>\ \text{B} \times (2 \times <peers>/<gpus>) \approx <traffic:.2f>\ \text{MB}'
+      - '\text{NVLink: } <traffic:.2f>\ \text{MB} / (<nvlink>\ \text{GB/s}) \approx <fast:.2f>\ \text{ms} \qquad \text{NDR: } <traffic:.2f>\ \text{MB} / (<ndr>\ \text{GB/s}) \approx <slow:.2f>\ \text{ms}'
+  - id: plan-d
+    values:
+      compute: HybridConfigFeasibility.t_local.m_as("s")
+      tensor: HybridConfigFeasibility.tp_comm.m_as("s")
+      gradient: HybridConfigFeasibility.config_d_comm.m_as("s")
+      passes: mlsysim.engine.engine._training_pass_policy(False)[0]
+      backward: passes - 1
+      idle: Scenarios.DenseLLMPretrainingStep.pipeline_depth - 1
+      batches: Scenarios.DenseLLMPretrainingStep.microbatches_per_replica
+      bubble: HybridConfigFeasibility.bubble_d_time.m_as("s")
+      exposed: HybridConfigFeasibility._exposed_dp_d.m_as("s")
+      efficiency: 100 * HybridConfigFeasibility.config_d_efficiency
+    lines:
+      - '\text{bubble: } (<compute:.4f> + <tensor:.4f>)\ \text{s} \times <idle>/<batches> \approx <bubble:.4f>\ \text{s}'
+      - '\text{exposed DP: } (<gradient:.5f> - (<backward>/<passes>) \times <compute:.4f>/<batches>)\ \text{s} \approx <exposed:.4f>\ \text{s}'
+      - '\text{efficiency} = <compute:.4f> / (<compute:.4f> + <tensor:.4f> + <bubble:.4f> + <exposed:.4f>) \approx <efficiency:.2f>\%'
+  - id: saved-activations
+    values:
+      layers: Models.Language.GPT3.layers
+      sequences: Gpt3ActivationBudget.micro_batch
+      model: Models.Language.GPT3
+      tokens: Gpt3ActivationBudget.seq_len
+      per_layer: mlsysim.physics.memory.calc_activation_memory(1, tokens, 1, model.hidden_dim, n_heads=model.heads, strategy="none").m_as("GB")
+      input_only: mlsysim.physics.memory.calc_activation_memory(1, tokens, 1, model.hidden_dim, strategy="full").m_as("MB")
+      complete: Gpt3ActivationBudget.act_unchecked.m_as("TB")
+      full: Gpt3ActivationBudget.act_checkpointed.m_as("GB")
+    lines:
+      - '\text{saved bytes} = \text{layers} \times \text{sequences} \times \text{bytes per layer per sequence}'
+      - '\text{none: } <layers> \times <sequences> \times <per_layer:.3f>\ \text{GB} \approx <complete:.2f>\ \text{TB}'
+      - '\text{full: } <layers> \times <sequences> \times <input_only:.2f>\ \text{MB} \approx <full:.1f>\ \text{GB}'

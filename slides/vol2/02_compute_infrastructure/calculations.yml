@@ -1,0 +1,99 @@
+# The worked calculations in this lecture's notes. How it works: slides/README.md, "Where the Numbers Come From".
+chapter: books/vol2/02_compute_infrastructure/02_compute_infrastructure.qmd
+calculations:
+  - id: token-time
+    values:
+      work: TokenLatencyScenario.token_flops.m_as("flop")
+      weights: TokenLatencyScenario.weight_vol.m_as("GB")
+      peak: Hardware.Cloud.H100.compute.peak_flops.m_as("TFLOP/s")
+      bandwidth: Hardware.Cloud.H100.memory.bandwidth.m_as("TB/s")
+      compute: TokenLatencyScenario.t_comp.m_as("ms")
+      transfer: TokenLatencyScenario.t_mem.m_as("ms")
+    lines:
+      - '<work:.3e>\ \text{FLOPs} / (<peak:.0f>\ \text{TFLOP/s}) \approx <compute:.5f>\ \text{ms} \quad <weights:.1f>\ \text{GB} / (<bandwidth:.2f>\ \text{TB/s}) \approx <transfer:.3f>\ \text{ms}'
+  - id: batch-reuse
+    values:
+      bandwidth: RooflineLandscapeMath.bandwidth.m_as("TB/s")
+      peak: RooflineLandscapeMath.peak_rate.m_as("TFLOP/s")
+      work: Literature.Chinchilla.DecodeConstant.magnitude
+      size: BYTES_FP16.m_as("B")
+      single: Scenarios.Llama3_70B_DecodeH100.batch_size
+      batch: BatchReuseRecap.batch
+      first: 100 * min(1, BatchReuseRecap.frac_b1)
+      second: 100 * min(1, BatchReuseRecap.frac_batch)
+    lines:
+      - '<single> \times <bandwidth> \times (<work>/<size>) / <peak> \approx <first:.2f>\% \qquad <batch> \times <bandwidth> \times (<work>/<size>) / <peak> \approx <second:.2f>\%'
+  - id: tensor-exchanges
+    values:
+      sequences: InfraFrontierNodeTpRecap.microbatch
+      tokens: sequences * InfraFrontierNodeTpRecap.seq_len
+      width: Models.Language.GPT3.hidden_dim
+      size: InfraFrontierNodeTpRecap.bytes_fp16
+      payload: TensorParallelAllReduce.allreduce_bytes.m_as("B")
+      layers: Models.Language.GPT3.layers
+      per_pass: TensorParallelAllReduce.allreduces_per_layer_pass
+      passes: TensorParallelAllReduce.allreduces_per_layer_step / per_pass
+      exchanges: TensorParallelAllReduce.sync_events
+    lines:
+      - '<tokens:,> \times <width:,> \times <size>\ \text{B} = <payload:,>\ \text{B} \qquad <layers> \times <per_pass> \times <passes> = <exchanges>\ \text{exchanges}'
+  - id: pcie-wait
+    values:
+      exchanges: TensorParallelAllReduce.sync_events
+      payload: TensorParallelAllReduce.allreduce_bytes.m_as("MB")
+      gpus: TensorParallelAllReduce.tp_gpus
+      chunks: gpus - 1
+      phases: mlsysim.physics.communication.calc_ring_allreduce_data_factor(gpus) * gpus / chunks
+      bandwidth: Scenarios.BufferTransfer10GB.links["PCIe"].m_as("GB/s")
+      compute: TensorParallelAllReduce.compute_step.m_as("ms")
+      wait: TensorParallelAllReduce.pcie_cumulative.m_as("ms")
+      share: 100 * TensorParallelAllReduce.pcie_wait_fraction
+    lines:
+      - '<exchanges> \times <payload:.6f>\ \text{MB} \times <phases> \times (<chunks>/<gpus>) / (<bandwidth>\ \text{GB/s}) \approx <wait:.2f>\ \text{ms}'
+      - '\text{wait share} = <wait:.2f> / (<compute:.0f> + <wait:.2f>) \approx <share:.1f>\%'
+  - id: rack-power
+    values:
+      nodes: Systems.Racks.DGX_H100_4Node.nodes_per_rack
+      node: RackPowerRackRecap.node_it_power.m_as("kW")
+      cooling: Systems.Racks.DGX_H100_4Node.cooling_allocation_power.m_as("kW")
+      total: RackPowerRackRecap.rack.total_power.m_as("kW")
+    lines:
+      - '\text{rack power} = \text{nodes} \times \text{IT power per node} + \text{cooling}'
+      - '<nodes> \times <node:.1f>\ \text{kW} + <cooling:.1f>\ \text{kW} = <total:.1f>\ \text{kW}'
+  - id: rail-dip
+    values:
+      inductance: Scenarios.H100BarrierLoadStep.loop_inductance.m_as("H")
+      current: PdnDroopEstimate.delta_i.m_as("A")
+      rail: Scenarios.H100BarrierLoadStep.rail_voltage.m_as("V")
+      slow: Scenarios.H100BarrierLoadStep.rise_times["slow"].m_as("s")
+      fast: Scenarios.H100BarrierLoadStep.rise_times["fast"].m_as("s")
+      slow_dip: 100 * PdnDroopEstimate.droop_slow_share
+      fast_dip: 100 * PdnDroopEstimate.droop_fast_share
+    lines:
+      - '<inductance:.0e> \times <current> / (<slow:.0e> \times <rail>) \approx <slow_dip:.2f>\%'
+      - '<inductance:.0e> \times <current> / (<fast:.0e> \times <rail>) \approx <fast_dip:.2f>\%'
+  - id: training-time
+    values:
+      work: PodTrainingMath._total_flops
+      gpus: Systems.Clusters.Frontier_8K.total_accelerators
+      rate: Hardware.Cloud.H100.compute.peak_flops.m_as("flop/s")
+      seconds: SEC_PER_HOUR
+      peak: work / (gpus * rate * seconds)
+      local: TrainingTime175B.local_efficiency
+      scaling: TrainingTime175B.scaling_eff
+      checkpoint: 1 + TrainingTime175B.ckpt_overhead
+      failure: 1 + TrainingTime175B.fail_overhead
+      maintenance: 1 + TrainingTime175B.maint_overhead
+      total: TrainingTime175B.t_maint_hr
+    lines:
+      - '\text{peak hours} = <work:.2e> / (<gpus:,> \times <rate:.2e> \times <seconds:,>) \approx <peak:.5f>'
+      - '<peak:.5f>\ \text{h} / (<local> \times <scaling>) \times <checkpoint:.2f> \times <failure:.2f> \times <maintenance:.2f> \approx <total:.2f>\ \text{h}'
+  - id: fleet-speedup
+    values:
+      small: InfraFrontierStragglerRecap23.gpus_1k
+      large: InfraFrontierStragglerRecap23.gpus_8k
+      first: Scenarios.DenseLLMPretrainingStep.result.scaling_efficiency
+      second: Scenarios.DenseLLMPretrainingStep8K.result.scaling_efficiency
+      speedup: InfraFrontierStragglerRecap23.speedup_1k_to_8k
+    lines:
+      - '\text{speedup} = \text{larger effective GPU count} / \text{smaller effective GPU count}'
+      - '(<large:,> \times <second:.6f>) / (<small:,> \times <first:.6f>) \approx <speedup:.2f>'

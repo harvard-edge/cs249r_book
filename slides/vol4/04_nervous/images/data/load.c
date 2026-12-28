@@ -1,4 +1,4 @@
-/* Background load: one process per core streaming through 64 MB, so cores and memory are busy. */
+/* Background load: each process repeatedly copies 64 MiB between two buffers. */
 #include <stdlib.h>
 #include <string.h>
 int main(void) {

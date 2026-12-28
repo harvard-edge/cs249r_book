@@ -320,10 +320,10 @@ def phase_short():
     sp.save(fig, out('phase_short'))
 def stall_thermal():
     """Copper heat generation P_gen(T) vs. heat rejection P_rej(T) for the stalled elbow."""
-    T = np.linspace(40, 270, 300)
-    R20, alpha, Rth, Tamb = 0.495, 0.00393, 1.80, 40.0
+    T = np.linspace(40, 1500, 300)
+    R20, alpha, Rth, Tamb = 0.495, 0.00393, 3.5, 40.0
     I_full = 87.0 / (50.0 * 0.85 * 0.187)       # 10.9468 A
-    I_der = np.sqrt(((155.0 - Tamb) / Rth) / (R20 * (1 + alpha * (155.0 - 20.0))))  # 9.18 A
+    I_der = np.sqrt(((155.0 - Tamb) / Rth) / (R20 * (1 + alpha * (155.0 - 20.0))))  # 6.59 A
     P_gen_full = (I_full ** 2) * R20 * (1 + alpha * (T - 20.0))
     P_gen_der = (I_der ** 2) * R20 * (1 + alpha * (T - 20.0))
     P_rej = (T - Tamb) / Rth
@@ -333,22 +333,22 @@ def stall_thermal():
 
     fig, ax = plt.subplots(figsize=(4.2, 2.85))
     ax.axvline(155.0, color=RED, lw=1.6, ls='--')
-    ax.text(158, 4, '155 °C limit', color=RED, fontsize=10.8, fontweight='bold', ha='left', va='bottom')
+    ax.text(205, 8, '155 °C limit', color=RED, fontsize=10.8, fontweight='bold', ha='left', va='bottom')
     ax.plot(T, P_rej, color=SLATE, lw=2.4)
-    ax.text(150, 24, 'heat\nremoved', color=SLATE, fontsize=10.8, fontweight='bold', ha='right', va='center', linespacing=1.0)
+    ax.text(740, 152, 'heat\nremoved', color=SLATE, fontsize=10.8, fontweight='bold', ha='left', va='center', linespacing=1.0)
     ax.plot(T, P_gen_full, color=RED, lw=2.5)
-    ax.text(44, 86, 'heat made\nat 87 N·m', color=RED, fontsize=10.8, fontweight='bold', ha='left', va='bottom', linespacing=1.0)
+    ax.text(240, 190, 'heat made\nat 87 N·m', color=RED, fontsize=10.8, fontweight='bold', ha='left', va='bottom', linespacing=1.0)
     ax.plot(T, P_gen_der, color=GREEN, lw=2.3, ls='-.')
-    ax.text(270, 67, 'heat made\nat 73.0 N·m', color=GREEN, fontsize=10.8, fontweight='bold', ha='right', va='top', linespacing=1.0)
+    ax.text(1390, 95, 'heat made\nat 52.3 N·m', color=GREEN, fontsize=10.8, fontweight='bold', ha='right', va='top', linespacing=1.0)
     ax.plot([T_ss], [P_ss], 'o', ms=8, color=RED, zorder=5)
-    ax.annotate('settles at\n238.4 °C', (T_ss, P_ss), xytext=(216, 128),
+    ax.annotate('model balance\n1,256.4 °C', (T_ss, P_ss), xytext=(1010, 375),
                 ha='center', va='bottom', fontsize=10.8, fontweight='bold', color=RED, linespacing=1.0,
                 arrowprops=dict(arrowstyle='-', color=RED, lw=1.0))
     ax.plot([155.0], [P_155], 'o', ms=8, color=GREEN, zorder=5)
-    ax.set_xlim(40, 272)
-    ax.set_ylim(0, 158)
-    ax.set_xticks([40, 100, 155, 200, 250])
-    ax.set_yticks([0, 40, 80, 120])
+    ax.set_xlim(40, 1500)
+    ax.set_ylim(0, 450)
+    ax.set_xticks([40, 155, 500, 1000, 1500])
+    ax.set_yticks([0, 100, 200, 300, 400])
     ax.tick_params(labelsize=11)
     ax.set_xlabel('Winding temperature (°C)', fontsize=11.5)
     ax.set_ylabel('Power (W)', fontsize=11.5)

@@ -153,6 +153,7 @@ def test_datasets_embodied_registry():
     assert isinstance(oxe, DatasetProfile)
     assert oxe.episodes.to("count").magnitude == pytest.approx(1e6)
     assert oxe.embodiments == 22
+    assert (oxe.skills, oxe.tasks) == (527, 160266)
 
     droid = Datasets.DROID
     assert droid.episodes.to("count").magnitude == pytest.approx(76000)

@@ -67,7 +67,8 @@ notes          (error)   Every frame has a note that opens with
                          [N min] + [CORE]/[OPTIONAL]); no robotic ALL-CAPS
                          note tags (NARRATE:, ENGAGE:, WARN:, LINK:, FLEX:,
                          LAND:, BEAT:); notes total 68 to 73 minutes; no
-                         note over 220 words (keeps Portrait US Letter study
+                         note over 220 words, or 260 with a worked formula
+                         (keeps Portrait US Letter study
                          notes cleanly clear of the footer); no \\frac,
                          \\sqrt, or \\sum in a note (PowerPoint notes are plain text,
                          so write a/b or "the square root of"); no \\note between
@@ -135,6 +136,9 @@ from pathlib import Path
 
 import yaml
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import booksections  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[1]          # slides/
 GITHUB = ROOT.parents[1]                            # ~/GitHub
 
@@ -150,6 +154,8 @@ for _v in ("vol1", "vol2", "vol3", "vol4"):
 
 NOTE_MIN, NOTE_MAX = 68.0, 73.0
 NOTE_WORD_LIMIT = 220
+FORMULA_NOTE_LIMIT = 260  # a note with a worked formula; measured to fit the notes page
+FORMULA_LINE_WORDS = 14  # a line of prose on the notes page holds about this many
 ACTIVITY_MIN_COUNT = 3
 ACTIVITY_LABELS = ("Predict", "Estimate", "Vote", "Diagnose", "Discuss", "Recall", "Your turn")
 ACTIVITY_GAP_WARN, ACTIVITY_GAP_ERR = 15.0, 16.0
@@ -1115,6 +1121,11 @@ def rule_notes(deck, vol, out):
         if kind == "notes":
             slide, line = deck.where(off)
             out("notes", "error", slide, line, msg)
+    # 2026-12-28: a cue after the closing brace of \note prints on the slide itself.
+    for f in deck.frames:
+        inside = sum(text.count(r"\notecue{") for text, _ in f.notes)
+        if deck.src.count(r"\notecue{", f.start, f.end) > inside:
+            out("notes", "error", f.num, f.line, "a \\notecue stands outside \\note{...}, so it prints on the slide")
     total = 0.0
     untagged = []
     content = [f for f in deck.frames if not f.backup and f.kind != "backup"]
@@ -1159,10 +1170,16 @@ def rule_notes(deck, vol, out):
             if stacked:
                 out("notes", "error", f.num, deck.line_of(off),
                     f"note uses {stacked.group(0)}, which PowerPoint notes cannot show; write a/b or say it in words")
-            n = len(detex(re.sub(r"\\[A-Za-z]+", " ", text)).split())
-            if n > NOTE_WORD_LIMIT:
+            # 2026-12-28: a displayed formula line takes the room of one line of prose,
+            # however many LaTeX words it is made of.
+            formulas = re.findall(r"\\begin\{gathered\}.*?\\end\{gathered\}", text, re.S)
+            prose = re.sub(r"\\begin\{gathered\}.*?\\end\{gathered\}", " ", text, flags=re.S)
+            n = len(detex(re.sub(r"\\[A-Za-z]+", " ", prose)).split())
+            n += FORMULA_LINE_WORDS * sum(x.count(r"\\") + 1 for x in formulas)
+            limit = FORMULA_NOTE_LIMIT if formulas else NOTE_WORD_LIMIT
+            if n > limit:
                 out("notes", "error", f.num, deck.line_of(off),
-                    f"note has {n} words (limit {NOTE_WORD_LIMIT}; the notes PDF truncates it)")
+                    f"note has {n} words (limit {limit}; the notes PDF truncates it)")
     # Title and section-divider notes are always taught; an untagged one is a
     # warning. An untagged content note (a slide or a focus slide) is an error:
     # the instructor cannot tell whether it can be cut.
@@ -1560,12 +1577,11 @@ def rule_numbers(deck, vol, out):
 # ----------------------------------------------------------------------------
 # Added 2026-11-20 (Pass 0 slides audit): guard against stale calcs.py /
 # retired Literature.* credits, missing dividerstack opt-in, broken chapter
-# §X.Y(.Z) citations, and vanishing elements inside \mlsyssteps SVG builds.
+# section references, and vanishing elements inside \mlsyssteps SVG builds.
 # ----------------------------------------------------------------------------
 
 DEAD_REF_RE = re.compile(
     r"\b(?:images/)?(?:calcs|deckvals)\.py\b|numbers\.tex|\\val\{|\bLiterature\.[A-Z][A-Za-z0-9_]*")
-EXT_SEC_CONTEXT = ("NTSB", "HAR-19", "Goyal", "Dubey", "arXiv", "ISO", "IEC", "NIST")
 WAVE_STEP_ALLOW = {"wave4_step"}
 
 
@@ -1624,30 +1640,10 @@ def rule_roadmap(deck, vol, out):
                 f"roadmap item '{name}' does not match its divider ('{sname}': '{sq}')")
 
 
-def _book_chapter_sections(vol, vol_name, ch_num):
-    cache = getattr(vol, "_chapter_secs", None)
-    if cache is None:
-        cache = {}
-        cfg = ROOT.parent / "books" / "config" / f"_quarto-pdf-{vol_name}.yml"
-        if cfg.exists():
-            qmds = re.findall(r"(\d+_[^/\s'\"]+/[^\s'\"]+\.qmd)", cfg.read_text(encoding="utf-8", errors="ignore"))
-            for idx, rel in enumerate(qmds, 1):
-                p = ROOT.parent / "books" / vol_name / rel
-                if not p.exists():
-                    continue
-                h2 = h3 = 0
-                secs = set()
-                for line in p.read_text(encoding="utf-8", errors="ignore").splitlines():
-                    if line.startswith("## ") and "unnumbered" not in line:
-                        h2 += 1
-                        h3 = 0
-                        secs.add(f"{idx}.{h2}")
-                    elif line.startswith("### ") and "unnumbered" not in line:
-                        h3 += 1
-                        secs.add(f"{idx}.{h2}.{h3}")
-                cache[idx] = secs
-        vol._chapter_secs = cache
-    return cache.get(ch_num)
+def _book_sections(vol, vol_name):
+    if getattr(vol, "_book_secs", None) is None:
+        vol._book_secs = booksections.sections(vol_name)
+    return vol._book_secs
 
 
 def rule_presenter(deck, vol, out):
@@ -1672,23 +1668,19 @@ def rule_presenter(deck, vol, out):
 
 
 def rule_section_refs(deck, vol, out):
-    m = re.match(r"^(\d+)b?_", deck.path.name)
-    if not m or int(m.group(1)) == 0:
-        return
-    cn = int(m.group(1))
-    secs = _book_chapter_sections(vol, deck.volume, cn)
-    if not secs:
-        return
-    pat = re.compile(rf"(?:\\S|§)\s*({cn}\.\d+(?:\.\d+)?)")
+    """Slides name a book section by its label (2026-12-26): a typed number goes
+    stale without a sign when the chapter's sections move."""
+    known = _book_sections(vol, deck.volume)
+    titles = {chapter for _, chapter, _ in known.values()}
     for lno, line in enumerate(deck.src.splitlines(), 1):
-        for sm in pat.finditer(line):
-            before = line[max(0, sm.start() - 90):sm.start()]
-            if any(ext in before for ext in EXT_SEC_CONTEXT):
-                continue
-            ref = sm.group(1)
-            if ref not in secs:
+        for label in booksections.USE.findall(line):
+            if label not in known:
+                out("section-refs", "error", None, lno, f"the book has no section labeled '{label}'")
+        for sm in re.finditer(r"([^,;:.(){}]*),\s*(?:\\S|§)\s*(\d+(?:\.\d+)+)", line):
+            named = sm.group(1).replace("\\&", "&").strip()
+            if named in titles:
                 out("section-refs", "error", None, lno,
-                    f"book section §{ref} does not exist in current chapter {cn} .qmd")
+                    f"'{named}, §{sm.group(2)}' is typed; write \\bookref{{label}} (slides/tools/booksections.py)")
 
 
 def rule_step_continuity(deck, vol, out):

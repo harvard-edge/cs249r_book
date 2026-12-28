@@ -30,6 +30,10 @@
 \usetikzlibrary{arrows.meta,positioning}
 \graphicspath{{images/}}
 \setcounter{mlsystotalsections}{4}
+\mlsysroadmapitem{Silent Failure}{How can a model fail while every health check is green?}
+\mlsysroadmapitem{Hidden Debt}{Where does an ML system break, if not in the model?}
+\mlsysroadmapitem{Rebuild and Trace}{Can we rebuild the serving model and prove what it computes?}
+\mlsysroadmapitem{Safe Release}{How does a new model reach traffic without risking all of it?}
 
 \title{ML Operations, Part 1}
 \author{Vijay Janapa Reddi}
@@ -69,7 +73,7 @@
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  Lectures 13 and 13b built a service that answers requests on time. We now ask whether those answers are right, and how to change the model once people depend on it. This is the operations layer of a machine learning (ML) system, and it takes two lectures. Part 1 is about changing a live model safely. Part 2 (Lecture 14b) is about watching it and deciding when to act. Two real companies carry today's lecture. Zillow shows a model that was wrong while its servers were healthy, and Knight Capital shows a release that went wrong.
+  Lectures 13 and 13b built a service that answers requests on time. We now ask whether those answers are right, and how to change the model once people depend on it. Parity means that training and serving agree within the specified tolerances on features computed from the same snapshot of events available at prediction time. This is the operations layer of a machine learning (ML) system, and it takes two lectures. Part 1 is about changing a live model safely. Part 2 (Lecture 14b) is about watching it and deciding when to act. Two real companies carry today's lecture. Zillow shows a model that was wrong while its servers were healthy, and Knight Capital shows a release that went wrong.
 }
 \mlsystitle{ML Operations, Part~1}{A deployed model can be fully available and completely wrong, so every change must be rebuilt exactly, checked for parity, and released with a tested way back.}{cover_ml_ops_blueprint.png}
 
@@ -141,7 +145,7 @@
   \threadstrip{1}{0}{1}{0}{0}
   \note{%
     \mlsysnotemeta{1 min}{Core}%
-    If the serving gauges cannot see a wrong answer, then changing a model is risky, because a bad change can look healthy. That gives us today's question of how to change a deployed model safely. The answer comes in four parts. We first ask why a model that nobody touches still gets worse. We then ask where these systems actually break. After that we learn to rebuild a model exactly and to check whether training and serving agree on replayed requests. Finally, we put a new version in front of users with a way back, and count what that protection costs in memory. The strip at the bottom marks the half of the dual mandate we are working on, which is being right, and the data axis, because the data is what moves.
+    If the serving gauges cannot see a wrong answer, then changing a model is risky, because a bad change can look healthy. That gives us today's question of how to change a deployed model safely. The answer comes in four parts. We first ask why a model that nobody touches still gets worse. We then ask where these systems actually break. After that we learn to rebuild a model exactly. To check whether training and serving agree, we replay a sample of recorded requests through both paths. Finally, we put a new version in front of users with a way back, and count what that protection costs in memory. The strip at the bottom marks the half of the dual mandate we are working on, which is being right, and the data axis, because the data is what moves.
   }
 \end{frame}
 
@@ -152,7 +156,7 @@
   \mlsysnotemeta{0.5 min}{Core}%
   We begin with the failure that no gauge shows. This section asks how much accuracy a model loses when its weights, code, and servers all stay the same. It then introduces the loop that operations teams run in response, and what each step of that loop costs the machine.
 }
-\mlsysdivider{How can a model fail while every health check is green?}{ML Operations, \S14.1}
+\mlsysdivider{How can a model fail while every health check is green?}{\bookref{sec-ml-operations-introduction-machine-learning-operations-04c6}}
 \section{Silent Failure}
 
 \begin{frame}{The same model scores 4 to 18.5 points lower on later data}
@@ -168,7 +172,7 @@
   \mlsyscredit{Data: Yao et al., ``Wild-Time,'' 2022, as plotted in ML Operations, figure 1. MIMIC mortality: AUC; others: accuracy. Portraits: Ginosar et al., arXiv:1511.02575, fig.~1 (cropped).}
   \note{%
     \mlsysnotemeta{3 min}{Core}%
-    Zillow is one company, so we should ask whether models lose accuracy over time in general. In 2022 Yao and colleagues built a benchmark called Wild-Time to find out. They trained each model on data from one period, then tested it twice, once on held-out data from the same period and once on data from later years. The blue dots are the first test and the red dots are the second. In all six prediction tasks the red dot lies to the left, so the model does worse on later data. The portraits on the right suggest why. Hairstyles and expressions in yearbook photos change from decade to decade, so a model trained on early portraits meets faces unlike those it learned from. The model did not change. The world did, just as it did for Google Flu Trends in Lecture 1.
+    Zillow is one company, so we should ask whether models lose accuracy over time in general. In 2022 Yao and colleagues built a benchmark called Wild-Time to find out. They trained each model on data from one period, then tested it twice, once on held-out data from the same period and once on data from later years. The blue dots are the first test and the red dots are the second. In all six prediction tasks the red dot lies to the left, so the model does worse on later data. Each label gives the drop in percentage points using the unrounded scores. The portraits on the right suggest why. Hairstyles and expressions in yearbook photos change from decade to decade, so a model trained on early portraits meets faces unlike those it learned from. The model did not change. The world did. In Google Flu Trends, the example from Lecture 1, news coverage could influence searches.
 
     \notecue{Watch for}{The rows do not all use the same score. The hospital mortality row reports area under the curve (AUC), and the others report accuracy, so compare the two dots within a row and not one row with another.}
   }
@@ -177,10 +181,10 @@
 \begin{frame}{Every step of the operations loop costs the machine something}
   \centering
   \mlsyssteps[width=0.95\textwidth,height=5.7cm,keepaspectratio]{oploop_step}{4}
-  \mlsyscredit{ML Operations, \S14.1 and table 1. Ranking service: the chapter's illustrative DLRM recommender, 100 GB of embedding tables on two H100s.}
+  \mlsyscredit{\bookref{sec-ml-operations-introduction-machine-learning-operations-04c6} and table 1. Ranking service: the chapter's illustrative DLRM recommender, 100 GB of embedding tables on two H100s.}
   \note{%
     \mlsysnotemeta{3 min}{Core}%
-    Since the world keeps moving, a model cannot be deployed once and left alone. Someone has to detect that it has become worse, diagnose why, decide whether to act, release a replacement, and recover if the replacement is bad. These five steps form a loop, because the new model will age as well. Each step also uses the machine. To make the cost concrete, we follow the chapter's ranking service, an example built on the DLRM recommendation model from Lecture 6b. Its embedding tables take 100 GB, more than one 80 GB H100 can hold, so a single copy already needs two GPUs. Detection must log data, diagnosis must replay old requests, and retraining uses accelerators that could be serving users. Release costs the most memory, because the old and new versions must be loaded at the same time. The orange steps, Release and Recover, are today's subject. Part 2 covers the gray ones.
+    Since the world keeps moving, a model cannot be deployed once and left alone. Someone has to detect that it has become worse, diagnose why, decide whether to act, release a replacement, and recover if the replacement is bad. These five steps form a loop, because the new model will age as well. Each step also uses the machine. To make the cost concrete, we follow the chapter's ranking service, which uses the DLRM recommendation model from Lecture 6b to rank items by the chance of a click. Its embedding tables take 100 GB, more than one 80 GB H100 can hold, so a single copy already needs two GPUs. Detection must log data, diagnosis must replay old requests, and retraining uses accelerators that could be serving users. Release costs the most memory, because the old and new versions must be loaded at the same time. The orange steps, Release and Recover, are today's subject. Part 2 covers the gray ones.
   }
 \end{frame}
 
@@ -208,7 +212,7 @@
       \uncover<2->{\small Only D compares answers with outcomes; its weekly trend shows the decline.}
     \end{column}
   \end{columns}
-  \mlsyscredit{ML Operations, \S14.1 and table 4.}
+  \mlsyscredit{\bookref{sec-ml-operations-introduction-machine-learning-operations-04c6} and table 4.}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
     Before we change a model, we should be sure we could tell that it needs changing. Here is the ranking service again, in an example from the chapter. It predicts clicks correctly 94 percent of the time at launch. A competitor then launches a promotion, users start clicking on different things, and by week 4 accuracy is 88 percent. Nobody notices until a product manager does in week 8. Which of these monitors would have seen the decline?
@@ -226,7 +230,7 @@
   \mlsysnotemeta{1 min}{Core}%
   So far the model has aged while everything around it worked. The next question is what happens when the parts around it fail. In Lecture 0 we saw a diagram in which the ML code was one small box among many larger ones for configuration, data checks, features, serving, and monitoring. That diagram was a sketch, and this section looks for the evidence.
 }
-\mlsysdivider{Where does an ML system break, if not in the model?}{ML Operations, \S14.4 and \S14.5}
+\mlsysdivider{Where does an ML system break, if not in the model?}{\bookref{sec-ml-operations-technical-debt-system-complexity-2762} and \booksec{sec-ml-operations-development-infrastructure-automation-de41}}
 \section{Hidden Debt}
 
 \begin{frame}{Most outages of a large ML pipeline had causes that were not ML}
@@ -236,7 +240,7 @@
     \end{column}
     \begin{column}{0.41\textwidth}
       \raggedright\small
-      About 60\% involved distributed-systems coordination: joins, permissions, and scheduling.\\[0.45cm]
+      About 60\% had causes typical of distributed systems, at least in part.\\[0.45cm]
       \uncover<2->{\textbf{One real postmortem (Google)}\\[0.05cm]
         A data source was copied to save resources; the pipeline lacked read permission on the copy and silently stopped learning. No model code changed.}
     \end{column}
@@ -268,7 +272,7 @@
   \mlsyscredit{ML Operations, Napkin Math 14.1. Upkeep line and your-turn case derived: break-even = build hours / (manual hours $-$ upkeep hours).}
   \note{%
     \mlsysnotemeta{3 min}{Optional}%
-    Work done by hand is another cost that hides around a model. Suppose an engineer spends 4 hours every week retraining the model, and an automated pipeline would take 80 hours to build. The red line shows the manual hours adding up, and the flat blue line is the pipeline, paid for once. They cross at week 20, and every week after that is time saved. A real pipeline also needs care. With 1 hour a week of upkeep we save only 3 hours a week, so the dashed line crosses later, at about week 27. Now try a pipeline that takes 120 hours to build and replaces 5 hours a week, first without upkeep and then with 1 hour of it.
+    Work done by hand is another cost that hides around a model. Suppose an engineer spends 4 hours every week retraining the model, and an automated pipeline would take 80 hours to build. The red line shows the manual hours adding up, and the flat blue line is the pipeline, paid for once. They cross at week 20, when the hours saved each week add up to the build time. Every week after that is time saved. A real pipeline also needs care. With 1 hour a week of upkeep we save only 3 hours a week, so the dashed line crosses later, at about week 27. Now try a pipeline that takes 120 hours to build and replaces 5 hours a week, first without upkeep and then with 1 hour of it.
 
     \notecue{Check}{Without upkeep, divide 120 by 5 to get 24 weeks. With upkeep the weekly saving is 4 hours, which gives 30 weeks. A common slip is to add the upkeep to the build cost once. It recurs every week, so it reduces the weekly saving instead.}
   }
@@ -283,16 +287,16 @@
   \mlsysnotemeta{0.5 min}{Core}%
   We now know that a model can age and that the system around it can break. To repair either one, a team must first know exactly what is running. This section asks whether we can rebuild the model that is serving today, and whether we can check whether production and training compute the same values on replayed requests.
 }
-\mlsysdivider{Can we rebuild the serving model and prove what it computes?}{ML Operations, \S14.3.1 and \S14.5}
+\mlsysdivider{Can we rebuild the serving model and prove what it computes?}{\bookref{sec-ml-operations-data-infrastructure-preparation-284a} and \booksec{sec-ml-operations-development-infrastructure-automation-de41}}
 \section{Rebuild and Trace}
 
 \begin{frame}{Rebuilding a model takes four versioned inputs, not only code}
   \centering
   \mlsyssteps[width=0.92\textwidth,height=5.3cm,keepaspectratio]{repro_step}{2}
-  \mlsyscredit{ML Operations, equation 1 (\S14.3.1) and footnote 4 (DVC).}
+  \mlsyscredit{ML Operations, equation 1 (\booksec{sec-ml-operations-data-infrastructure-preparation-284a}) and footnote 4 (DVC).}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    Suppose we are asked to rebuild the model that is serving right now. Checking out the right version of the code is not enough, because the weights also depend on everything else that went into training. The chapter's reproducibility equation names four inputs, shown in green. We need the code, the data, the configuration, which includes settings such as the learning rate, and the environment, meaning the exact libraries and runtime. Each one gets a version we can return to. Data is the input teams most often forget, and once it has been overwritten there is no way to get it back. Even with all four fixed, two runs may differ slightly. A GPU adds many numbers in parallel, the order can change from run to run, and each order rounds a little differently. Those differences grow over thousands of training steps. Deterministic kernels remove this source of variation, but they run more slowly.
+    Suppose we are asked to rebuild the model that is serving right now. Checking out the right version of the code is not enough, because the weights also depend on everything else that went into training. The chapter's reproducibility equation names four inputs, shown in green. We need the code, the data, the configuration, which includes settings such as the learning rate, and the environment, meaning the exact libraries and runtime. Each one gets a version we can return to. Pinning an input means fixing its exact version. Data is the input teams most often forget, and once it has been overwritten there is no way to get it back. Even with all four fixed, two runs may differ slightly. A GPU adds many numbers in parallel, the order can change from run to run, and each order rounds a little differently. Those differences grow over thousands of training steps. Deterministic kernels remove this source of variation by adding the numbers in the same order every time, but they run more slowly.
 
     \notecue{Next}{Does a real project pin all four inputs?}
   }
@@ -336,7 +340,7 @@
   \mlsyscredit{github.com/iterative/example-get-started @ 06ea489: dvc.lock (hash, size, cmd, and nfiles lines omitted) and .devcontainer.json (long line wrapped), quoted exactly. Digest: registry query, 19 Oct 2026.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    Here is a real project on which to test the four-input rule. Both files come from the example repository for Data Version Control (DVC), a tool that versions data and training runs alongside code. On the left is a lock file, which records exactly what went into a training run. The data and the training script each have an MD5 hash, a fingerprint computed from the contents, so any change to the file changes the hash. The settings are written out in full. On the right is the file that names the container in which the code runs. Look for the input whose name could stay the same while its contents change.
+    Here is a real project on which to test the four-input rule. Both files come from the example repository for Data Version Control (DVC), a tool that versions data and training runs alongside code. On the left is a lock file, which records exactly what went into a training run. The data and the training script each have an MD5 hash, a fingerprint computed from the contents, so any change to the file changes the hash. The hash identifies a version but cannot recover a lost file. The settings are written out in full. On the right is the file that names the container in which the code runs. Look for the input whose name could stay the same while its contents change.
 
     \notecue{Check}{The answer is D, the environment. The label \texttt{python:3.10} is a tag, and the publisher moves it to a new image whenever the libraries are patched. Two people using this file in different months can get different environments. The cure is to name the image by its digest, which is a hash of its contents. Code may look like the weak point, but its hash is in the lock file.}
   }
@@ -389,7 +393,7 @@
   \centering
   \mlsyssteps[width=0.95\textwidth,height=4.9cm,keepaspectratio]{parity_step}{3}\\[0.1cm]
   \uncover<2->{\small If serving swaps the values of requests A and B, does a distribution test notice?}
-  \mlsyscredit{ML Operations, \S14.5.1 (illustrative ranking-service case).}
+  \mlsyscredit{\bookref{sec-ml-operations-data-infrastructure-preparation-284a} (illustrative ranking-service case).}
   \note{%
     \mlsysnotemeta{3 min}{Core}%
     Even an approved model gives wrong answers if it is fed the wrong inputs. In the chapter's ranking service, training and serving each compute a feature called \texttt{user\_session\_length} with their own code. Training counted all the time from the first event to the last, while serving counted only the time the app was active. The model lost 8 percent of its accuracy, although its weights never changed. The averages differ here, so comparing distributions would raise suspicion. Now consider a harder case. Serving computes the right values but swaps those of requests A and B. Would a test that compares the two distributions notice?
@@ -403,7 +407,7 @@
 \begin{frame}{The artifact that ships is not the checkpoint that passed}
   \centering
   \mlsyssteps[width=0.92\textwidth,height=4.9cm,keepaspectratio]{artifact_step}{2}
-  \mlsyscredit{ML Operations, \S14.6.2.}
+  \mlsyscredit{\bookref{sec-ml-operations-model-format-optimization-c9d6}.}
   \note{%
     \mlsysnotemeta{2 min}{Optional}%
     Matching inputs still leaves one gap, because the model we tested may not be the file we ship. After evaluation, the checkpoint is usually compiled for a particular runtime and often reduced to 8-bit integers (INT8), as we saw in Lecture 10b. Each conversion makes the model faster, and each can change its answers slightly. The chapter describes a team that checked only that its INT8 model ran faster. Accuracy had dropped on rare but valuable cases, and the overall average hid the loss for weeks. So we run the checks on the converted engine. We compare its outputs with the original for each group of inputs, and measure its peak inference memory and startup time. We also pin the runtime version, because a small library update can change which kernels run. With that, we know exactly what we are about to release.
@@ -417,7 +421,7 @@
   \mlsysnotemeta{0.5 min}{Core}%
   The model that will ship is now known exactly, and we have shown that it computes what we tested. It has not yet met a single user. This section asks how to put a new model in front of live traffic a little at a time, how to take it back, and what that protection costs in memory.
 }
-\mlsysdivider{How does a new model reach traffic without risking all of it?}{ML Operations, \S14.6}
+\mlsysdivider{How does a new model reach traffic without risking all of it?}{\bookref{sec-ml-operations-production-operations-b76d}}
 \section{Safe Release}
 
 \begin{frame}{One of eight servers missed the update}
@@ -428,7 +432,7 @@
   \mlsyscredit{Beyer et al., \emph{SRE} (2016), ch.~1. Excerpt: SEC Release No.~34-70694 (2013), p.~6, \P15.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    Release deserves its own section because change itself is dangerous. Google's book on site reliability engineering reports that roughly 70 percent of outages come from changes to a live system. Knight Capital shows how small the mistake can be. Knight was a major trading firm in US stocks. In the summer of 2012 it installed new code on the eight servers that routed its orders, and a technician missed one of them. The new code reused an old flag. On seven servers the flag turned on the new trading program. On the eighth it woke up Power Peg, an obsolete routine that had never been deleted. The excerpt is from the order of the Securities and Exchange Commission (SEC), the federal regulator. It says that no second person reviewed the deployment and that no written procedure required it. A simple check would have caught the error, with each server reporting which version it runs before it receives any traffic.
+    Release deserves its own section because change itself is dangerous. Google's book on site reliability engineering reports that roughly 70 percent of outages come from changes to a live system. Knight Capital shows how small the mistake can be. Knight was a major trading firm in US stocks. In the summer of 2012 it installed new code on the eight servers that routed its orders, and a technician missed one of them. The new code reused an old flag. The affected orders carried this flag, which selected the routine to run. On seven servers the flag turned on the new trading program. On the eighth it woke up Power Peg, an obsolete routine that had never been deleted. The excerpt is from the order of the Securities and Exchange Commission (SEC), the federal regulator. It says that no second person reviewed the deployment and that no written procedure required it. A simple check would have caught the error, with each server reporting which version it runs before it receives any traffic.
 
     \notecue{Next}{What did that one server do when the market opened?}
   }
@@ -460,10 +464,10 @@
 \begin{frame}{Exposure grows in stages: shadow, canary, then ramp}
   \centering
   \mlsyssteps[width=0.92\textwidth,height=5.4cm,keepaspectratio]{release_step}{3}
-  \mlsyscredit{ML Operations, \S14.6.3 and table 11; ranking service illustrative.}
+  \mlsyscredit{\bookref{sec-ml-operations-model-deployment-b9b9} and table 11; ranking service illustrative.}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
-    Knight's faulty server met full live traffic at once. A safer release lets the new version, v2, see a little traffic at first and more only after it behaves well. The first stage is a shadow deployment. The router sends v2 a copy of live requests, but users still get their answers from v1. This is safe, but since nobody sees v2's answers, we cannot learn whether people would click on them. The second stage is a canary, shown here, in which v2 serves 5 percent of live queries and we compare the two versions. The last stage is the ramp along the bottom, with a check before each increase. The ramp matters because some problems appear only under load. A model that is fast at 5 percent of traffic can become slow at 30 percent. A related method, blue-green deployment, keeps two full environments and switches all traffic between them at once. In every one of these methods, both versions must be running.
+    Knight's faulty server met full live traffic at once. A safer release lets the new version, v2, see a little traffic at first and more only after it behaves well. The first stage is a shadow deployment. The router sends v2 a copy of live requests, but users still get their answers from v1. This is safe, but since nobody sees v2's answers, we cannot learn whether people would click on them. The second stage is a canary, shown here, in which v2 serves 5 percent of live queries and we compare the two versions on clicks and tail latency. The last stage is the ramp along the bottom, with a check before each increase. The ramp matters because some problems appear only under load. A model that is fast at 5 percent of traffic can become slow at 30 percent. A related method, blue-green deployment, keeps two full environments and switches all traffic between them at once. In every one of these methods, both versions must be running.
   }
 \end{frame}
 
@@ -512,7 +516,7 @@ metrics:
   \mlsyscredit{Argo Rollouts documentation, docs/features/analysis.md, github.com/argoproj/argo-rollouts (master @ 176a66f). Quoted exactly; comments omitted, [...] marks skipped lines and label filters.}
   \note{%
     \mlsysnotemeta{2 min}{Optional}%
-    A staged release sounds like something an engineer watches by hand, but it can be written down as a file. This one is for Argo Rollouts, a tool that manages releases on Kubernetes, the system that runs containers across many servers. The left side is the ramp. It raises traffic from 20 to 80 percent and waits 10 minutes at each level. The right side is the check. Every 5 minutes a query divides the requests that did not end in a server error by all requests, and the result must be at least 0.95. The release is undone if the check fails too many times. Now think of Zillow. Its servers returned wrong prices without a single error, so this check would have passed at every level. To protect a model, we would have to add a query that measures the quality of its answers.
+    A staged release sounds like something an engineer watches by hand, but it can be written down as a file. This one is for Argo Rollouts, a tool that manages releases on Kubernetes, the system that runs containers across many servers. The left side is the ramp. It raises traffic from 20 to 80 percent and waits 10 minutes at each level. The right side is the check. Every 5 minutes a query divides the rate of requests without server errors by the rate of all requests, and the result must be at least 0.95. The release is undone if the check fails too many times. Now think of Zillow. Its servers returned wrong prices without a single error, so this check would have passed at every level. To protect a model, we would have to add a query that measures the quality of its answers.
 
     \notecue{Watch for}{An automated check protects only what its query measures. A template copied from the documentation knows nothing about the model.}
   }
@@ -526,14 +530,21 @@ metrics:
   \end{mlsyscard}
   \vspace{0.06cm}
   \uncover<2->{%
-  {\small $n = \dfrac{2(z_{\alpha/2}+z_\beta)^2\,p(1-p)}{\delta^2}$$\qquad$baseline $p = 0.05$,\enspace lift $\delta = 0.001$,\enspace $z_{\alpha/2}+z_\beta = 2.80$}\\[0.2cm]
+  {\small $n = \dfrac{2(z_{\alpha/2}+z_\beta)^2\,p(1-p)}{\delta^2}$$\qquad$baseline $p = 0.05$,\enspace lift $\delta = 0.001$,\enspace $z_{\alpha/2}+z_\beta \approx 2.80$}\\[0.2cm]
   \safeimg[width=0.96\textwidth,height=3.3cm,keepaspectratio]{ab_users.pdf}}
-  \mlsyscredit{ML Operations, equation 4, \S14.6.3.}
+  \mlsyscredit{ML Operations, equation 4, \booksec{sec-ml-operations-model-deployment-b9b9}.}
   \note{%
     \mlsysnotemeta{2.5 min}{Optional}%
     A canary tells us that a new model does no obvious harm, but not that it is better. For that we use an A/B test, which assigns users to the two versions at random and compares the outcomes. The formula extends the sample-size calculation from Lecture 12b to two groups. Suppose 5 percent of users buy something, and we hope the new model raises that to 5.1 percent. Estimate how many users each version needs, and then what we could detect with only 25,000.
 
     \notecue{Check}{Each version needs 745,644 users. The lift $\delta$ is squared in the denominator, so a small lift is very expensive to see. With 25,000 users, only a lift of about 0.55 points would show. The usual mistake is to read a 2 percent relative lift as 2 percentage points. That makes $\delta$ 20 times too large and the answer 400 times too small.}
+
+    \notecue{Work it out}{For independent users and equal baseline variance, add the standard normal quantiles at 0.975 for two-sided confidence and 0.80 for power.
+    \[\begin{gathered}% calc: ab-users
+      K = 2(z_{\alpha/2} + z_\beta)^2 p(1-p) = 2 \times 2.801585218^2 \times 0.05 \times 0.95 \approx 0.745643575\\
+      n = \lceil 0.745643575 / 0.001^2 \rceil = 745{,}644\\
+      \delta = (0.745643575 / 25{,}000)^{0.5} \approx 0.0054613 \quad 100 \times 0.0054613 \approx 0.55\ \text{percentage points}
+    \end{gathered}\]}
 
     \notecue{Watch for}{A result that is not significant does not prove the models are equal. It means the test could not tell, so we keep the current model. Stopping as soon as a result looks good also misleads.}
   }
@@ -546,27 +557,34 @@ metrics:
     \end{column}
     \begin{column}{0.40\textwidth}
       \centering\mlsysphoto[width=0.94\linewidth,trim=0 80bp 0 120bp,clip]{nvidia-h100-pcie-four.jpg}\\[0.04cm]
-      {\footnotesize 80 GB each: 100 GB of tables needs two.}\\[0.14cm]
+      {\footnotesize 80 GiB each: 100 GB of tables needs two.}\\[0.14cm]
       \raggedright
       \uncover<4->{\small\textbf{The second copy, by workload}\\[0.08cm]
         \textbf{\textcolor{RedLine}{DLRM}}: 100 GB more; 2 to 4 H100s.\\[0.06cm]
         \textbf{\textcolor{GreenLine}{ResNet-50}}: 51.1 MB FP16; fits beside the serving copy.}
     \end{column}
   \end{columns}
-  \mlsyscredit{Redrawn from ML Operations, figure 9 (\S14.8.2) and table 11 (\S14.6.5) (interactive figure: One Ranking Node's Day). Photo: Geekerwan, CC BY 3.0, Wikimedia Commons.}
+  \mlsyscredit{Redrawn from ML Operations, figure 9 (\booksec{sec-ml-operations-quantitative-retraining-economics-1579}) and table 11 (\booksec{sec-ml-operations-release-control-footprint-c3e8}) (interactive figure: One Ranking Node's Day). Photo: Geekerwan, CC BY 3.0, Wikimedia Commons.}
   \note{%
     \mlsysnotemeta{3.5 min}{Core}%
-    Every stage of a safe release keeps two versions running, and we can now count what that costs. It would seem that a canary with 5 percent of the traffic needs 5 percent of the memory. It does not, because any one of those requests may look up any row of the embedding tables, so the whole 100 GB must be there. The chart follows one day on a machine with eight GPUs. The serving copy takes two, and the previous version, kept ready for rollback, takes two more. A retraining job takes the other four for the first six hours. During that time a canary has nowhere to go, unless the team gives up its standby. When retraining ends, the canary can start. Release and retraining therefore have to be scheduled together. The cost depends on the model. ResNet-50 is so small that a second copy fits on the same GPU as the first.
+    Every stage of a safe release keeps two versions running, and we can now count what that costs. It would seem that a canary with 5 percent of the traffic needs 5 percent of the memory. It does not, because any one of those requests may look up any row of the embedding tables, so the whole 100 GB must be there. The chart follows one day on a machine with eight GPUs. The serving copy takes two, and the previous version, kept loaded for immediate rollback as a hot standby, takes two more. A retraining job takes the other four for the first six hours. During that time a canary has nowhere to go, unless the team gives up its standby. When retraining ends, the canary can start. Release and retraining therefore have to be scheduled together. The cost depends on the model. ResNet-50 is so small that a second copy fits on the same GPU as the first.
+
+    \notecue{Work it out}{Ignoring runtime overhead, reserve separate whole accelerators for each copy.
+    \[\begin{gathered}% calc: canary-capacity
+      \text{H100 capacity: } 80\ \text{GiB} = 85.89934592\ \text{GB}\\
+      \text{H100s per copy} = \lceil 100\ \text{GB} / 85.89934592\ \text{GB} \rceil = 2\\
+      \text{Free during training: } 8 - 2 \times 2 - 4 = 0 \qquad \text{With canary: } 8 - 3 \times 2 = 2
+    \end{gathered}\]}
   }
 \end{frame}
 
 \begin{frame}{Rolling back only the weights leaves version 2's cache in place}
   \centering
   \mlsyssteps[width=0.95\textwidth,height=5.4cm,keepaspectratio]{rollback_step}{3}
-  \mlsyscredit{ML Operations, \S14.6.3, Checkpoint 14.2 (figure 7: Rollback Preserves a Compatible Version Bundle).}
+  \mlsyscredit{\bookref{sec-ml-operations-model-deployment-b9b9}, Checkpoint 14.2 (figure 7: Rollback Preserves a Compatible Version Bundle).}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    That standby copy lets us switch back quickly, but switching the weights alone can break the service. The ranking service saves time by computing vectors for users and items in advance and keeping them in a cache. Those vectors have meaning only to the version that made them. If we return to the version 1 weights and leave the cache alone, version 1 reads vectors written by version 2. It is like using an old map with coordinates taken from a new one. The numbers are read without any error, and the rankings are wrong. So a rollback must restore the weights, the feature code, and the matching cache together. It must also let requests already started on version 2 finish, and set aside the logs from the bad period so that they do not become training data. The later a fault is found, the more of this state has built up. A crash can be answered by switching to the standby, while a decline found weeks later may require moving stored data back as well.
+    That standby copy lets us switch back quickly, but switching the weights alone can break the service. The ranking service saves time by computing vectors for users and items in advance and keeping them in a cache. Those vectors have meaning only to the version that made them. If we return to the version 1 weights and leave the cache alone, version 1 reads vectors written by version 2. It is like using an old map with coordinates taken from a new one. Version 1 may reject the cached vectors, or it may read them without any error and return wrong rankings. So a rollback must restore the weights, the feature code, and the matching cache together. It must also let requests already started on version 2 finish, and set aside the logs from the bad period so that they do not become training data. The later a fault is found, the more of this state has built up. A crash can be answered by switching to the standby, while a decline found weeks later may require moving stored data back as well.
   }
 \end{frame}
 
@@ -580,10 +598,10 @@ metrics:
       {\footnotesize Embedded voice board: flash holds both firmware and weights.}
     \end{column}
   \end{columns}
-  \mlsyscredit{ML Operations, \S14.6.4 and table 11 (keyword spotter: 200 KB model, 4 MB flash). Photo: Raimond Spekking (CC BY-SA 4.0), Wikimedia Commons.}
+  \mlsyscredit{\bookref{sec-ml-operations-edge-ai-deployment-patterns-dc1d} and table 11 (keyword spotter: 200 KB model, 4 MB flash). Photo: Raimond Spekking (CC BY-SA 4.0), Wikimedia Commons.}
   \note{%
     \mlsysnotemeta{2 min}{Optional}%
-    The same idea works on a device that no engineer can reach. This is a battery-powered remote for a smart speaker. It listens for a keyword, with a 200 KB model stored in 4 MB of flash memory. Updates arrive over a wireless link that may drop at any moment. The flash therefore has two banks for the model and its runtime. The device keeps running from Bank A while the new model and runtime are written into Bank B. It then switches to B, and two guards watch the first predictions. One is a self-test. The other is a watchdog, a hardware timer that resets the chip if the software hangs. If anything fails, the bootloader, the small program that runs at startup, goes back to Bank A by itself. This is the hot standby again on a much smaller machine. The ranking service pays for its way back with two GPUs, and the remote pays with flash: 200 KB for a second model, plus its runtime.
+    The same idea works on a device that no engineer can reach. This is a battery-powered remote for a smart speaker. It listens for a keyword, with a 200 KB model stored in 4 MB of flash memory. Updates arrive over a wireless link that may drop at any moment. The flash therefore has two banks, separate regions that can each hold the model and its runtime. The device keeps running from Bank A while the new model and runtime are written into Bank B. It then switches to B, and two guards watch the first predictions. One is a self-test. The other is a watchdog, a hardware timer that resets the chip if the software hangs. If anything fails, the bootloader, the small program that runs at startup, goes back to Bank A by itself. This is the hot standby again on a much smaller machine. The ranking service pays for its way back with two GPUs, and the remote pays with flash: 200 KB for a second model, plus its runtime.
   }
 \end{frame}
 
@@ -604,7 +622,7 @@ metrics:
       \uncover<3->{\begin{mlsyscard}{mlsysaccent}\footnotesize\textbf{Missing control:} an exposure cap, a circuit breaker, and a manual override before purchase.\end{mlsyscard}}
     \end{column}
   \end{columns}
-  \mlsyscredit{Zillow Group Q3 2021 shareholder letter and press release; ML Operations, War Story 14.1 and \S14.4.6.}
+  \mlsyscredit{Zillow Group Q3 2021 shareholder letter and press release; ML Operations, War Story 14.1 and \booksec{sec-ml-operations-realworld-technical-debt-examples-8480}.}
   \note{%
     \mlsysnotemeta{4 min}{Core}%
     We can now return to Zillow and explain the failure that its dashboards missed. The chart is the one we opened with. Work through the three axes in turn, data, algorithm, and machine, and say what went wrong on each. Then name one control that was missing.
@@ -658,7 +676,7 @@ metrics:
   \begin{column}{0.78\textwidth}
   \scriptsize
   \begin{itemize}\setlength{\itemsep}{0.04cm}
-    \item \textbf{Explore:} \emph{One Ranking Node's Day} (\S14.8.2) and the rollback diagram (\S14.6.3) on mlsysbook.ai/vol1/.
+    \item \textbf{Explore:} \emph{One Ranking Node's Day} (\booksec{sec-ml-operations-quantitative-retraining-economics-1579}) and the rollback diagram (\booksec{sec-ml-operations-model-deployment-b9b9}) on mlsysbook.ai/vol1/.
     \item Sculley et al., ``Hidden Technical Debt in Machine Learning Systems,'' NeurIPS 2015.
     \item U.S. SEC, Order on Knight Capital Americas LLC, Release No.~34-70694, 2013.
     \item Baylor et al., ``TFX: A TensorFlow-Based Production-Scale Machine Learning Platform,'' KDD 2017.
@@ -672,19 +690,19 @@ metrics:
     {\scriptsize The SEC order, p.~1}
   \end{column}
   \end{columns}
-  \mlsyscredit{U.S. SEC, Release No.~34-70694 (2013), first page, sec.gov/litigation/admin/2013/34-70694.pdf.}
+  \mlsyscredit{U.S. SEC, Release No.~34-70694 (2013), first page, sec.gov/litigation/admin/2013/34-70694.pdf. Worked calculations: MLSysIM 0.4.1, except where a slide cites another source.}
   \note{%
     \mlsysnotemeta{1 min}{Core}%
     A good first reading after this lecture is the SEC order on Knight Capital, because it shows step by step how a small omission became a large loss. In the chapter, read sections 14.1 to 14.5, and try the two interactive figures on scheduling a day of GPU work and on rolling back a full bundle. Sculley and colleagues explain hidden technical debt, and Papasian and Underwood supply the outage counts we used. Baylor and colleagues describe TFX. Breck and colleagues offer a scoring sheet for production readiness, which returns in Lecture 14b. To practice, run \texttt{dvc repro} in the example project, change one input, and see which hashes change.
 
-    \notecue{In the book}{ML Operations, \S14.1 and \S14.12; Napkin Math 14.1.}
+    \notecue{In the book}{\bookref{sec-ml-operations-introduction-machine-learning-operations-04c6} and \booksec{sec-ml-operations-fallacies-pitfalls-e4e0}; Napkin Math 14.1.}
   }
 \end{frame}
 
 \begin{frame}[c]
   \centering
   {\small\textcolor{lightgray}{NEXT LECTURE \textbar{} ML OPERATIONS, PART 2}}\\[0.5cm]
-  {\LARGE\bfseries Once a model is deployed in production,\\[0.15cm]how do we detect when its quality degrades?}\\[0.5cm]
+  {\LARGE\bfseries Once a model is deployed in production,\\[0.15cm]how do we detect when its quality degrades?\par}\vspace{0.5cm}
   {\normalsize\textcolor{midgray}{Measuring detection delay, setting alert budgets, and deciding when to retrain, roll back, or wait.}}
   \note{%
     \mlsysnotemeta{0.5 min}{Core}%

@@ -15,7 +15,7 @@ value is sourced:
     (L10, Model Compression Sec. 10.1); 16 bytes per parameter, PaLM about
     8.6 TB, about 100 H100s (L8, derived there); batch 1 $3.92 against
     batch 8 $0.52 per million requests, 7.5x (L13, Example 13.3); Zillow
-    $304 million write-down (L14, Zillow Q3 2021 letter); 17.7 against 46.5
+    $304 million write-down (L14, Zillow Q3 2021 letter); 17.7 against 59
     percent (L15, Obermeyer et al. 2019); Tay suspended after 16 hours (L4,
     War Story 4.1); GPT-2 saw each WebText token about 17 times (L9).
   - Fleet failure chain: chapter Sec. 16.1 (composite scenario, margin
@@ -45,8 +45,8 @@ value is sourced:
   - Composed request: retrieval 50 ms, tools 110 and 70 ms in parallel,
     generation 180 ms, verifier 30 ms; critical path 370 ms
     (illustrative stage times).
-  - Voice request: KWS 200 KB INT8 in 1 MB flash, 20 MFLOP, milliwatts;
-    front end 600 MFLOP, 3.5 MB INT8, 5 W; DLRM 100 GB of embeddings
+  - Voice request: KWS 200 KB INT8 in 1 MB flash, 20 million integer operations per inference, milliwatts;
+    front end 600 million integer operations per inference, 3.5 MB INT8, 5 W; DLRM 100 GB of embeddings
     against 80 GB; GPT-2 3 GB per token, 0.9 ms floor, 295x the compute
     floor (chapter Sec. 16.8).
 
@@ -149,7 +149,7 @@ def bars(path, rows, size, log=False, ticks=None, xlabel=None, xlim=None, fs=11,
         ax.set_xlabel(xlabel, fontsize=fs - 1)
     sp.save(fig, path)
 g = Svg(900, 366)
-layers = [('Applications', 'Black share enrolled: 17.7% by cost, 46.5% by need', 'L15', 0.12), ('Operations', '$304M write-down, every server up', 'L14', 0.17), ('Serving', 'Batch 1 costs 7.5× batch 8', 'L13', 0.22), ('Training', '16 bytes per parameter: PaLM ≈ 100 H100s', 'L8', 0.12), ('Models', '7B model in FP16 = 14 GB; phone has 8 GB', 'L10', 0.17), ('Frameworks', 'Host 8.6 ms against 0.9 ms of weight reads', 'L7', 0.22), ('Hardware', 'TPU 30 to 80× perf/W; 20 TOPS/W rated, 1.5 sustained', 'L11, L12', 0.12)]
+layers = [('Applications', 'Black share enrolled: 17.7% by cost, 59% in simulation', 'L15', 0.12), ('Operations', '$304M inventory write-down', 'L14', 0.17), ('Serving', 'Batch 1 costs 7.5× batch 8', 'L13', 0.22), ('Training', '16 bytes per parameter: PaLM ≈ 100 H100s', 'L8', 0.12), ('Models', '7B model in FP16 = 14 GB; phone has 8 GB', 'L10', 0.17), ('Frameworks', 'Host 8.6 ms against 0.9 ms of weight reads', 'L7', 0.22), ('Hardware', 'TPU 30 to 80× perf/W; 20 TOPS/W rated, 1.5 sustained', 'L11, L12', 0.12)]
 for i, (name, fact, lec, op) in enumerate(layers):
     y = 6 + i * 46
     g.add(1, f'<rect x="10" y="{y}" width="786" height="40" rx="7" fill="{CRIMSON}" fill-opacity="{op}"/>')
@@ -219,7 +219,7 @@ for k in (1, 2, 3):
     ax.annotate('GPT-2 XL decode,\n1 FLOP/byte', (1.0, BW), xytext=(-16, 52), textcoords='offset points', ha='left', va='bottom', fontsize=11, arrowprops=dict(arrowstyle='-', color=C['memory'], lw=1.2), fontweight='bold', color=C['memory'])
     a2 = 1.0 if k >= 2 else 0.0
     ax.plot([PREFILL_I], [P16], 'o', ms=11, color=C['compute'], mec='white', mew=1.5, zorder=5, alpha=a2)
-    ax.annotate('Same model,\nbatched prefill: 1,047', (PREFILL_I, P16), xytext=(6, -44), textcoords='offset points', ha='left', va='top', fontsize=11, fontweight='bold', color=C['compute'], alpha=a2)
+    ax.annotate('Batched prefill,\nQKV projection: 1,047', (PREFILL_I, P16), xytext=(6, -44), textcoords='offset points', ha='left', va='top', fontsize=11, fontweight='bold', color=C['compute'], alpha=a2)
     ax.plot([RESNET_INT8_I], [BW * RESNET_INT8_I], 'o', ms=11, color=C['danger'], mec='white', mew=1.5, zorder=6, alpha=on3)
     ax.annotate('ResNet-50 conv, INT8\nweights: 569, below 591', (RESNET_INT8_I, BW * RESNET_INT8_I), xytext=(-30, 14), textcoords='offset points', ha='right', va='bottom', fontsize=11, fontweight='bold', color=C['danger'], alpha=on3)
     ax.set_xscale('log')
@@ -339,15 +339,15 @@ for i, (head_, one, many) in enumerate(rows):
     g.text(475, y + 44, one, 27, C['text'], 'normal', 'start', last=1)
     g.text(475, y + 44, many, 27, C['network'], 'bold', 'start', first=2)
 g.write('fleet', 2)
-g = Svg(900, 248)
-stages = [('Wake word', 'KWS, microcontroller', ['200 KB INT8 in 1 MB', '20 MFLOP', 'milliwatts'], 'Power', C['danger']), ('Front end', 'MobileNetV2-size, phone', ['600 MFLOP', '3.5 MB INT8', '5 W'], 'Compute', C['compute']), ('Ranking', 'DLRM, cloud', ['100 GB of tables', 'one H100: 80 GB'], 'Capacity', C['network']), ('Reply', 'GPT-2 XL, cloud H100', ['3 GB per token', '0.9 ms floor', '295× compute floor'], 'Bandwidth', C['memory'])]
+g = Svg(904, 248)
+stages = [('Wake word', 'KWS, microcontroller', ['200 KB INT8 in 1 MB', '20M integer ops', 'milliwatts'], 'Power', C['danger']), ('Front end', 'MobileNetV2-size, phone', ['600M integer ops', '3.5 MB INT8', '5 W'], 'Compute', C['compute']), ('Ranking', 'DLRM, cloud', ['100 GB of tables', 'one H100: 80 GB'], 'Capacity', C['network']), ('Reply', 'GPT-2 XL, cloud H100', ['3 GB per token', '0.9 ms floor', '295× compute floor'], 'Bandwidth', C['memory'])]
 for i, (name, sub, nums, limit_term, col) in enumerate(stages):
     x = 2 + i * 228
     g.rect(x, 2, 215, 180, 'white', C['neutral'], sw=2)
     g.text(x + 107, 26, name, 22, CRIMSON, 'bold')
     g.text(x + 107, 54, sub, 17, C['neutral'])
     for j, s in enumerate(nums):
-        g.text(x + 107, 90 + j * 28, s, 19, C['text'])
+        g.text(x + 107, 84 + j * 28, s, 19, C['text'])
     if i < 3:
         g.line(x + 216, 92, x + 227, 92, C['neutral'], sw=2.5)
     g.rect(x + 12, 194, 191, 50, 'white', C['neutral'], sw=1.5, dash='5 4', last=i + 1)

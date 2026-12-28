@@ -187,15 +187,15 @@ def shaping():
         svg(HERE / f'shaping_step{step}.svg', W, H, '\n'.join(b))
 
 def credit():
-    """Five turns of the repair; one terminal failure; equal blame; forks."""
+    """Four turns of the repair; one terminal failure; equal blame; forks."""
     W, H = (900, 400)
-    turns = ['reproduce', 'read pool.py', 'debugger', 'bad edit', 'tests fail']
+    turns = ['debugger', 'bad edit', 'later turn', 'later turn', 'tests fail']
     fail = '−0.4'
     for step in (1, 2, 3):
         b = []
         for i, t in enumerate(turns):
             x = 10 + i * 178
-            fill, stroke = (RED_L, RED) if i >= 3 else (BLUE_L, BLUE)
+            fill, stroke = (RED_L, RED) if i in (1, 4) else (BLUE_L, BLUE)
             b.append(box(x, 44, 160, 70, fill, stroke))
             b.append(text(x + 80, 88, t, 22, INK, weight='bold'))
             if i < 4:
@@ -205,13 +205,13 @@ def credit():
                 b.append(f'<rect x="{x + 60}" y="132" width="40" height="48" fill="{RED}"/>')
                 b.append(text(x + 80, 212, fail, 26, RED, weight='bold'))
         if step >= 3:
-            xd = 10 + 2 * 178
+            xd = 10
             b.append(arrow(xd + 80, 224, xd + 80, 262, 'p', PURPLE, dash=True))
             b.append(box(60, 264, 780, 130, PURPLE_L, PURPLE, rx=10))
             k = '20'
-            b.append(text(450, 300, f'fork {k} continuations before and after turn 3', 25, PURPLE, weight='bold'))
-            b.append(text(450, 340, f'before: 1 of {k} pass (0.05); after: 12 of {k} pass (0.60)', 25, INK))
-            b.append(text(450, 380, 'pass rate rises 0.55 after turn 3 (noise bound 0.32)', 25, GREEN, weight='bold'))
+            b.append(text(450, 300, f'fork {k} continuations before and after turn 1', 25, PURPLE, weight='bold'))
+            b.append(text(450, 340, f'bug report: 1 of {k} pass (0.05); debugger result: 12 of {k} pass (0.60)', 25, INK))
+            b.append(text(450, 380, 'pass rate rises 0.55 after turn 1 (resolution threshold 0.32)', 25, GREEN, weight='bold'))
         svg(HERE / f'credit_step{step}.svg', W, H, '\n'.join(b))
 
 def lone_pass():
@@ -394,7 +394,7 @@ def slot():
             ax.barh(y, reset, left=left, color=sp.C['danger'], height=0.55, alpha=1 if vis else 0)
             if y == 1:
                 ax.text(left + reset / 2, 1.42, 'reset', ha='center', va='bottom', fontsize=14, color=sp.C['danger'], fontweight='bold')
-            ax.text(left + reset + 0.15, y, f'{cyc}: {cap}/h', va='center', fontsize=14, fontweight='bold', color=sp.C['text'], alpha=1 if vis else 0, bbox=dict(facecolor='white', edgecolor='none', pad=1.5) if vis else None)
+            ax.text(left + reset + 0.15, y, f'{cyc}: {cap}/h (256 slots)', va='center', fontsize=14, fontweight='bold', color=sp.C['text'], alpha=1 if vis else 0, bbox=dict(facecolor='white', edgecolor='none', pad=1.5) if vis else None)
             ax.text(-0.15, y, name, ha='right', va='center', fontsize=14, fontweight='bold', color=sp.C['text'])
         ax.set_yticks([])
         ax.set_ylim(-0.5, 1.9)
@@ -469,7 +469,7 @@ def freshness_steps():
         for k, v in enumerate(lat):
             w = 260 * v / 16.8
             b.append(f'<rect x="10" y="{38 + k * 14}" width="260" height="10" fill="{GRAY_L}"/>')
-            b.append(f'<rect x="10" y="{38 + k * 14}" width="{max(w, 5):.1f}" height="10" fill="{AMBER if v == 16.8 else BLUE}"/>')
+            b.append(f'<rect x="10" y="{38 + k * 14}" width="{w:.4f}" height="10" fill="{AMBER if v == 16.8 else BLUE}"/>')
         b.append(text(286, 72, '65% idle', 22, RED, 'start', 'bold'))
         b.append(text(470, 24, 'Verifier pool, sized by Little\'s law', 22, INK, 'start', 'bold'))
         for k in range(10):
@@ -479,17 +479,17 @@ def freshness_steps():
         b.append(f'<line x1="10" y1="118" x2="890" y2="118" stroke="#cbd5e1" stroke-width="1.5"/>')
 
         b.append(text(10, 150, 'Asynchronous updates: at most 2 versions behind', 22, INK, 'start', 'bold'))
-        for k, x in enumerate([150, 330, 510, 690]):
+        for k, x in enumerate([150, 270, 390, 510, 630]):
             b.append(text(x, 184, f'v{k + 1}', 21, PURPLE, weight='bold'))
             b.append(f'<line x1="{x}" y1="192" x2="{x}" y2="320" stroke="{PURPLE}" stroke-width="1.6" stroke-dasharray="5,5"/>')
-        rows = [('short A', 330, BLUE_L, BLUE, 'lag 1: fresh', GREEN), ('medium B', 510, BLUE_L, BLUE, 'lag 2: fresh', GREEN)]
+        rows = [('short A', 150, 270, BLUE_L, BLUE, 'lag 1: fresh', GREEN), ('medium B', 270, 510, BLUE_L, BLUE, 'lag 2: fresh', GREEN)]
         if step >= 2:
-            rows.append(('long, hard C', 690, RED_L if step == 3 else AMBER_L, RED if step == 3 else AMBER, 'lag 3: stale' if step == 3 else 'lag 3 &gt; bound 2', RED if step == 3 else AMBER))
-        for k, (name, xe, fill, col, lag, lc) in enumerate(rows):
+            rows.append(('long, hard C', 150, 630, RED_L if step == 3 else AMBER_L, RED if step == 3 else AMBER, 'lag 4: stale' if step == 3 else 'lag 4 &gt; bound 2', RED if step == 3 else AMBER))
+        for k, (name, xs, xe, fill, col, lag, lc) in enumerate(rows):
             y = 200 + k * 42
             b.append(text(138, y + 24, name, 21, INK, 'end'))
-            b.append(box(150, y, xe - 150, 32, fill, col, rx=4))
-            b.append(text(xe + 14, y + 24, lag, 21, lc, 'start', 'bold'))
+            b.append(box(xs, y, xe - xs, 32, fill, col, rx=4))
+            b.append(text(644, y + 24, lag, 21, lc, 'start', 'bold'))
         svg(HERE / f'freshness_step{step}.svg', W, H, '\n'.join(b))
 
 if __name__ == '__main__':
