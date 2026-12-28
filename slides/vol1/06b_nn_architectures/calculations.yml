@@ -1,0 +1,99 @@
+# The worked calculations in this lecture's notes. How it works: slides/README.md, "Where the Numbers Come From".
+chapter: books/vol1/06_nn_architectures/06_nn_architectures.qmd
+calculations:
+  - id: first-query
+    values:
+      query: {given: [1, 0], source: "Slide 6, first row of Q"}
+      keys: {given: [[2, 0], [0, 2], [1, 1], [0, 0]], source: "Slide 6, K grid"}
+      vectors: {given: [[1, 0], [0, 1], [1, 1], [0, 0]], source: "Slide 6, V grid"}
+      width: len(query)
+      dots: "[sum(q * k for q, k in zip(query, key)) for key in keys]"
+      weights: "[math.exp(dot / width**0.5) for dot in dots]"
+      normalizer: sum(weights)
+      first: sum(w * v[0] for w, v in zip(weights, vectors)) / normalizer
+      second: sum(w * v[1] for w, v in zip(weights, vectors)) / normalizer
+      a: dots[0]
+      b: dots[2]
+      x: weights[0]
+      y: weights[1]
+      shared: weights[2]
+      last: weights[3]
+    lines:
+      - '\text{sum of weights: } \exp(<a>/<width>^{0.5}) + <y> + \exp(<b>/<width>^{0.5}) + <last> \approx <normalizer:.6f>'
+      - '(<x:.6f> + <shared:.6f>) / <normalizer:.6f> \approx <first:.2f> \qquad (<y> + <shared:.6f>) / <normalizer:.6f> \approx <second:.2f>'
+  - id: context-crossings
+    values:
+      weights: ContextMemoryCrossings.memories.weights.m_as("byte")
+      per_token: Scenarios.Gpt2XlKvFullWindow.per_token.m_as("byte")
+      heads: ContextMemoryCrossings.memories.workload.heads
+      score: ContextMemoryCrossings.memories.bytes_per_value.m_as("byte")
+      capacity: Hardware.Cloud.H100.memory.capacity.m_as("byte")
+      cache_length: ContextMemoryCrossings.kv_crossing
+      score_length: ContextMemoryCrossings.score_crossing
+    lines:
+      - '\text{cache: } \text{weight bytes} / \text{bytes per token} \qquad \text{scores: } (\text{capacity} / \text{bytes per pair})^{0.5}'
+      - '\text{cache: } <weights:,> / <per_token:,> \approx <cache_length:,.0f> \ \text{tokens}'
+      - '\text{scores: } (<capacity:,> / (<heads> \times <score>))^{0.5} \approx <score_length:,.0f> \ \text{tokens}'
+  - id: opt-requests
+    values:
+      layers: Models.Language.OPT_13B.layers
+      width: Models.Language.OPT_13B.kv_width
+      size: BYTES_FP16.m_as("byte")
+      vectors: {given: 2, source: "Slide 20, one key and one value per layer"}
+      tokens: {given: 2048, source: "Slide 20, request length"}
+      device: {given: 40, source: "Kwon et al., SOSP 2023, Figure 1 (left), A100 capacity in GB"}
+      share: {given: 0.30, source: "Slide 20, illustrative fraction reserved for the cache"}
+      per_token: vectors * layers * width * size
+      budget: share * device * 10**9
+      full: math.floor(budget / (tokens * per_token))
+      half_width: per_token / 2
+      half: math.floor(budget / (tokens * half_width))
+    lines:
+      - '\text{requests} = \lfloor \text{cache bytes} / (\text{tokens per request} \times \text{bytes per token}) \rfloor'
+      - '\text{full: } \lfloor <share:.2f> \times <device> \times 10^9 / (<tokens:,> \times <per_token:,>) \rfloor = <full>'
+      - '\text{half: } \lfloor <budget:,> / (<tokens:,> \times <half_width:,>) \rfloor = <half>'
+  - id: expert-coverage
+    values:
+      selected: Models.Language.Mixtral_8x7B.active_experts_per_token
+      experts: Models.Language.Mixtral_8x7B.experts
+      batch: MoeTotalVsActive.batch
+      coverage: MoeTotalVsActive.touched
+    lines:
+      - '\text{expected fraction touched} = 1 - (1 - \text{selected} / \text{experts})^{\text{batch size}}'
+      - '1 - (1 - <selected>/<experts>)^{<batch>} \approx <coverage:.3f>'
+  - id: interaction-intensity
+    values:
+      rows: Scenarios.CriteoShapedRequestOnH100.features
+      vectors: Scenarios.CriteoShapedRequestOnH100.vectors
+      width: Scenarios.CriteoShapedRequestOnH100.width
+      size: Scenarios.CriteoShapedRequestOnH100.bytes_per_value.m_as("byte")
+      intensity: Scenarios.CriteoShapedRequestOnH100.intensity.m_as("flop/byte")
+    lines:
+      - '\text{intensity} = 2 \times \text{pairs} \times \text{width} / \text{gathered bytes}'
+      - '2 \times (<vectors> \times <rows> / 2) \times <width> / (<rows> \times <width> \times <size>\ \text{B}) = <intensity>\ \text{FLOP/B}'
+  - id: table-shards
+    values:
+      rows: DLRMEmbedding.num_users
+      size: DLRMEmbedding.row_memory.m_as("byte")
+      capacity: DLRMEmbedding.a100_capacity.m_as("byte")
+      per_card: int(capacity // size)
+      cards: math.ceil(rows / per_card)
+    lines:
+      - '\text{rows per card: } \lfloor <capacity:,> / <size> \rfloor = <per_card:,>'
+      - '\text{cards: } \lceil <rows:,> / <per_card:,> \rceil = <cards>'
+  - id: million-token-time
+    values:
+      width: Models.Language.Llama3_8B.hidden_dim
+      layers: Models.Language.Llama3_8B.layers
+      tokens: {given: 1000000, source: "Slide 28, illustrative prompt length in tokens"}
+      peak: Hardware.Cloud.H100.compute.precision_flops["fp16_dense"]
+      rate: peak.m_as("TFLOP/s")
+      work: calc_attention_matmul_flops(layers, width, tokens, tokens)
+      minutes: (work / peak).m_as("min")
+      diagonal: tokens + 1
+      twice: 2 * tokens
+      causal: minutes * diagonal / twice
+    lines:
+      - '\text{time} = \text{pairs} \times \text{width} \times \text{products} \times \text{layers} \times \text{FLOPs per MAC} / \text{peak rate}'
+      - '10^{12} \times <width:,> \times 2 \times <layers> \times 2\ \text{FLOP} / (<rate> \times 10^{12}\ \text{FLOP/s}) \times (1\ \text{min} / 60\ \text{s}) \approx <minutes:.2f>\ \text{min}'
+      - '\text{causal: } <minutes:.2f>\ \text{min} \times (<diagonal:,> / <twice:,>) \approx <causal:.2f>\ \text{min}'
