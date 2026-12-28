@@ -433,6 +433,12 @@ $\text{MPG} = \underbrace{S}_{\text{held}/\text{offered}} \times
 
   The chart does this for our job over one week. Input waits are by far the largest, at 7.7\%. That figure is the 0.05 from the pool snapshot divided by the 0.65 that complete gangs held. One preemption a day costs 1.4\%, and the other three together cost about half a percent. The total is about 10\%, so $R$ is about 0.90. The order of the bars is what tells a team where to work. If checkpoints and recovery cost nothing at all, this job would gain less than half a percent. The input pipeline offers many times that.
 
+  \notecue{Work it out}{Subtract separate shares of held time for waits, preemption, startup, writes, replay and recovery, using seconds throughout.
+  \[\begin{gathered}% calc: runtime-loss
+    1 - 0.05 / 0.65 - (900 + 309.8) / 86{,}400 - 309.8 / 604{,}800 \approx 0.90856\\
+    R \approx 0.90856 - 9.8 / 4{,}619.38 - (4{,}619.38 / 2 + 369.8) / 1{,}088{,}709.68 \approx 0.904
+  \end{gathered}\]}
+
   \notecue{Watch for}{The work repeated after a failure is already inside the checkpoint term, so the recovery term must not count it again.}
 }
 \end{frame}
@@ -446,6 +452,12 @@ $\text{MPG} = \underbrace{S}_{\text{held}/\text{offered}} \times
   Failures hardly mattered on 128 GPUs, but this chart shows that job size changes the answer. It recomputes the same losses for jobs of up to 16,384 GPUs. Input waits and preemption stay level, because we assume the same rates at every size. Failures do not stay level. A job with twice as many GPUs fails about twice as often, so it must save checkpoints more often and recover more often. Near 13,000 GPUs those two losses together pass input waits, and the total climbs from 10\% to 18\%.
 
   The dashed bar is Llama 3, which reported a loss of at most 10\% on up to 16,384 GPUs of a larger cluster. Its $R$ is close to that of our small job, but the time went to failures rather than input. The same value of $R$ can point to different teams, so a report should list the separate losses as well.
+
+  \notecue{Work it out}{Compare failure losses with input waits.
+  \[\begin{gathered}% calc: failure-crossover
+    M = 1{,}088{,}709.68\ \text{s} \times 128 / 12{,}928 \approx 10{,}779.30\ \text{s}\\
+    9.8 / 459.65 + (459.65 / 2 + 369.8) / 10{,}779.30 \approx 7.695\% > 7.692\%
+  \end{gathered}\]}
 
   \notecue{Watch for}{The length of a job matters too. A startup of 5.2 minutes is 0.05\% of a week, but about 9\% of a one-hour job.}
 }
@@ -548,6 +560,11 @@ $\text{MPG} = \underbrace{S}_{\text{held}/\text{offered}} \times
 
   In our example, no GPU is consistently slower than the others, which rules out a slow node. The trace shows gradient reduction between nodes on every step, with no computation beside it. The diagnosis decides the fix. Had 15 nodes been waiting for one slow node, the step would have been equally long, but the remedy would have been to replace that node.
 
+  \notecue{Work it out}{Assume one full-rate link per GPU and negligible startup latency.
+  \[\begin{gathered}% calc: gradient-ring
+    2 \times 15 / 16 \times (70\ \text{billion} \times 2\ \text{B} / 8) / (50\ \text{GB/s}) = 656.25\ \text{ms}
+  \end{gathered}\]}
+
   \notecue{Watch for}{The full gradient exchange accounts for the entire 656 ms gap. The backward pass takes an estimated 1,237 ms, so the exchange could be hidden behind it if gradients were sent in batches as they became ready.}
 }
 \end{frame}
@@ -557,11 +574,16 @@ $\text{MPG} = \underbrace{S}_{\text{held}/\text{offered}} \times
   \safeimg[width=0.95\textwidth,height=4.9cm,keepaspectratio]{roofline_decode.pdf}\\[-0.05cm]
   {\small \textbf{MBU} (model bandwidth utilization) $=$ 5.2 ms ideal $\div$ measured step time.}
   \mlsyscredit{\bookref{sec-performance-engineering-fleet-efficiency-metric-dff4} and \booksec{sec-performance-engineering-roofline} (H100: 989 TFLOP/s FP16, 3.35 TB/s). Decode intensity of 1 FLOP per byte derived (FP16 weights).}
-  \note{%
+    \note{%
   \mlsysnotemeta{2 min}{Core}%
   Arithmetic is the right ideal for training, but it fails for our serving replica. When the replica generates text for one request at a time, each GPU must read all of its weights from memory to produce one token, and it does little arithmetic on each byte. On the roofline from Lecture 2, decode therefore sits far down the slope, where memory bandwidth sets the speed. Even with perfect use of memory it reaches only 0.34\% of peak arithmetic, so its MFU would tell us nothing about how well the code runs.
 
   We need a different ideal. Each GPU holds 17.5 GB of weights and can read 3.35 TB per second, so a token takes at least 5.2 ms. Dividing that floor by the measured step time gives model bandwidth utilization, or MBU, which is $P$ for decode. The blue square is a layer-normalization kernel under the same limit. Faster arithmetic would not help it. Tuning memory access can yield at most about $1.2\times$ at the same byte count. Only moving fewer bytes would give a substantial speedup.
+
+    \notecue{Work it out}{Compare bandwidth-limited throughput with peak arithmetic.
+  \[\begin{gathered}% calc: decode-peak
+    (2\ \text{FLOPs} / 2\ \text{B}) \times (3.35\ \text{TB/s}) / (989\ \text{TFLOP/s}) \approx 0.34\%
+  \end{gathered}\]}
 
   \notecue{Watch for}{MFU and MBU divide by different limits, so a fleet report should list them separately and never average them.}
 }
@@ -675,9 +697,15 @@ $\text{MPG} = \underbrace{S}_{\text{held}/\text{offered}} \times
   \mlsyscredit{Fleet Efficiency, Napkin Math 9.5 and figure 12 ($S$ from a constructed snapshot, illustrative).}
   \note{%
   \mlsysnotemeta{2 min}{Core}%
-  This chart follows our pool's capacity through all three boundaries. Scheduling keeps 65\%, so 35\% is lost before any job can run. Runtime keeps 0.90 of what is left, which takes away another 6\%. The remaining steps run at 0.48 of the ideal rate, and that costs 31\% more. What is left is 28\%, the MPG of this pool. The smallest loss is the one in the middle, even though restarts and failures are what operators see in their alerts.
+  This chart follows our pool's capacity through all three boundaries. Scheduling keeps 65\%, so 35\% is lost before any job can run. Runtime keeps 0.904 of what is left, which takes away another 6\%. The remaining steps run at 0.48 of the ideal rate, and that costs 31\% more. What is left is 28\%, the MPG of this pool. The smallest loss is the one in the middle, even though restarts and failures are what operators see in their alerts.
 
   Two people would read this chart differently. The team running the job can improve only $R \times P$, about 0.43, because it does not control the pool. The owner of the fleet pays for all of the capacity, so the owner's number is 0.28.
+
+  \notecue{Work it out}{Apply the program loss to the share of the pool that survives scheduling and runtime losses.
+  \[\begin{gathered}% calc: program-loss
+    \text{program loss} = S \times R \times (1 - P)\\
+    0.65 \times 0.904 \times (1 - 0.4803) \approx 30.54\% \approx 31\%
+  \end{gathered}\]}
 
   \notecue{Watch for}{The 28\% assumes that every job in the pool runs as well as this one. Idle reservations and zombie jobs would make the true figure lower.}
 }
@@ -734,6 +762,12 @@ $\text{MPG} = \underbrace{S}_{\text{held}/\text{offered}} \times
 
   Our job starts with $R$ at 0.90, so even a perfect runtime could add only 11\%. Raising $P$ to 0.65 adds 35\%, and $R$ could then fall by as much as 26\% before the gain was used up. For this job, giving up some $R$ to gain $P$ is worth testing, while the reverse has little room to pay off. The example under the plot is a trade that barely succeeds.
 
+  \notecue{Work it out}{Hold scheduling fixed and use the plotted values to find the break-even runtime.
+  \[\begin{gathered}% calc: trade-floor
+    R^{\prime} = R \times P / P^{\prime} = 0.90 \times 0.48 / 0.65 \approx 0.665\\
+    \text{relative loss} = 1 - P / P^{\prime} = 1 - 0.48 / 0.65 \approx 26\%
+  \end{gathered}\]}
+
   \notecue{Watch for}{A falling factor is not always a regression. Faster steps raise $P$ but lower $R$, because the same startup time becomes a larger share of a shorter job. Judge the product.}
 }
 \end{frame}
@@ -747,6 +781,12 @@ $\text{MPG} = \underbrace{S}_{\text{held}/\text{offered}} \times
   \note{%
   \mlsysnotemeta{1.5 min}{Optional}%
   Compilation is a trade of this kind. The GPU makes no progress while the model compiles, which lowers $R$, and every later step is faster, which raises $P$. In this constructed example, a 15-minute build saves about 3 ms on every token. One replica must generate about 296,000 tokens, which takes 26 minutes, before the build has repaid itself. If 128 replicas load the same compiled result, they generate those tokens together and repay it in 12 seconds. The saving per token is the same in both cases. What differs is how many replicas share the cost of the build. When each replica compiles its own copy, nothing is shared, and one rollout spends 32 GPU-hours on identical builds.
+
+  \notecue{Work it out}{Divide build time by the saving per token, then divide the tokens equally among replicas generating at the same rate.
+  \[\begin{gathered}% calc: shared-build
+    \text{tokens to repay} = 900{,}000\ \text{ms} / ((8.33 - 5.28955)\ \text{ms/token}) \approx 296{,}009\ \text{tokens}\\
+    \text{shared time} = 296{,}009\ \text{tokens} \times 5.28955\ \text{ms/token} / 128 \approx 12.23\ \text{s}
+  \end{gathered}\]}
 
   \notecue{Watch for}{A saved build works only for the same model, input shapes, hardware, and compiler version. Upgrading the compiler or the hardware means building again.}
 }
@@ -762,6 +802,12 @@ $\text{MPG} = \underbrace{S}_{\text{held}/\text{offered}} \times
   Goodput tells the fleet's owner how efficiently capacity is used, but a team also wants to know when its job will finish. The equation divides the ideal work by the number of GPUs and by $R \times P$, then adds the time spent in the queue. $S$ is absent because idle GPUs elsewhere do not slow a job that already holds its own.
 
   Llama 3 shows the choice this creates. Going from 8,192 to 16,384 GPUs lowered MFU from 43\% to 41\%, so the larger job runs 1.91 times as fast rather than twice as fast. It finishes in 0.52 of the time and costs 4.9\% more. Neither size is better on both counts, which is what it means for both to lie on the efficiency frontier. A team with a deadline would choose the larger job. A busy fleet would choose the smaller one, because it does more work per GPU-hour.
+
+  \notecue{Work it out}{Compare bills for equal work, peak speed and hourly price per GPU.
+  \[\begin{gathered}% calc: llama-cost
+    \text{time ratio} = (8{,}192 \times 0.43) / (16{,}384 \times 0.41) \approx 0.5244\\
+    \text{cost increase} = 2 \times 0.5244 - 1 \approx 4.9\%
+  \end{gathered}\]}
 
   \notecue{Watch for}{This comparison assumes the same $R$ at both sizes and no time in the queue.}
 }
@@ -840,6 +886,7 @@ $\text{MPG} = \underbrace{S}_{\text{held}/\text{offered}} \times
 \end{frame}
 
 \begin{frame}{Further reading}
+  \mlsyscredit{Worked calculations: MLSysIM 0.4.1, except where a slide cites another source.}
   \footnotesize
   \begin{itemize}\setlength{\itemsep}{0.08cm}
     \item \textbf{Explore:} \emph{Operator Fusion} and \emph{FlashAttention Tiling} (both \booksec{sec-performance-engineering-kernel-levers}) on mlsysbook.ai/vol2/.

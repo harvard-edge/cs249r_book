@@ -1,0 +1,97 @@
+# The worked calculations in this lecture's notes. How it works: slides/README.md, "Where the Numbers Come From".
+chapter: books/vol1/12_benchmarking/12_benchmarking.qmd
+calculations:
+  - id: eos-cv
+    values:
+      runs: {given: [13.3062, 13.3178, 13.30162, 13.20308, 13.18598], source: "MLPerf Training v4.0 closed ResNet-50, NVIDIA eos_ngc24.04_mxnet result_0 to result_4, minutes in images/runs_demo.py"}
+      mean: sum(runs) / len(runs)
+      sd: (sum((time - mean)**2 for time in runs) / (len(runs) - 1))**0.5
+      cv: 100 * sd / mean
+    lines:
+      - '\text{CV} = \text{sample SD} / \text{mean}'
+      - '<sd:.7f>\ \text{min} / <mean:.6f>\ \text{min} \approx <cv:.2f>\%'
+  - id: accuracy-margin
+    values:
+      accuracy: {given: 0.76, source: "Representative accuracy in the seedacc figure credit, Within one recipe"}
+      error: 1 - accuracy
+      count: Datasets.ImageNet.validation_examples.magnitude
+      z: StatisticalConfidenceTrap.z_95
+      margin: 100 * z * (accuracy * error / count)**0.5
+    lines:
+      - '\text{95\% margin in points} = 100 \times z \times (p(1-p)/n)^{1/2}'
+      - '100 \times <z:.2f> \times (<accuracy> \times <error> / <count:,>)^{1/2} \approx <margin:.2f>'
+  - id: welch-df
+    values:
+      eos_sd: {given: 0.063, source: "MLPerf Training v4.0 Eos ResNet-50 sample SD in minutes, Given on Eos took 0.03 to 0.18 minutes longer than Dell"}
+      dell_sd: {given: 0.0084, source: "MLPerf Training v4.0 Dell ResNet-50 sample SD in minutes, Given on Eos took 0.03 to 0.18 minutes longer than Dell"}
+      eos_n: {given: 5, source: "Eos successful runs, MLPerf Training v4.0 ResNet-50, Given on the Welch slide"}
+      dell_n: {given: 4, source: "Dell successful runs, MLPerf Training v4.0 ResNet-50, Given on the Welch slide"}
+      confidence: {given: 0.95, source: "Two-sided confidence level on the Welch slide"}
+      a: eos_sd**2 / eos_n
+      b: dell_sd**2 / dell_n
+      eos_df: eos_n - 1
+      dell_df: dell_n - 1
+      df: (a + b)**2 / (a**2 / eos_df + b**2 / dell_df)
+      critical: __import__("mlsysim.physics.statistics", fromlist=["calc_t_critical"]).calc_t_critical(df, confidence)
+    lines:
+      - 'a = SD_{\text{Eos}}^2/n_{\text{Eos}},\quad b = SD_{\text{Dell}}^2/n_{\text{Dell}},\quad df = (a+b)^2 / (a^2/<eos_df> + b^2/<dell_df>)'
+      - '(<eos_sd>^2/<eos_n> + <dell_sd>^2/<dell_n>)^2 / (<eos_sd>^4/<eos_n>^2/<eos_df> + <dell_sd>^4/<dell_n>^2/<dell_df>) \approx <df:.2f>'
+      - '\text{margin} = t_{0.975} \times SE,\quad t_{0.975} \approx <critical:.2f>'
+    unchecked: "The Student t quantile is evaluated by MLSysIM."
+  - id: run-power
+    values:
+      runs: {given: [13.3062, 13.3178, 13.30162, 13.20308, 13.18598], source: "MLPerf Training v4.0 closed ResNet-50, NVIDIA eos_ngc24.04_mxnet result_0 to result_4, minutes in images/runs_demo.py"}
+      mean: sum(runs) / len(runs)
+      sd: (sum((time - mean)**2 for time in runs) / (len(runs) - 1))**0.5
+      fraction: {given: 0.005, source: "Half-percent gap in the note on Four times the runs cut the interval by more than half"}
+      target: {given: 0.8, source: "Detection probability in the note on Four times the runs cut the interval by more than half"}
+      confidence: {given: 0.95, source: "Two-sided level from images/runs_demo.py, t.ppf(0.975, n-1)"}
+      stats: __import__("scipy.stats", fromlist=["nct"])
+      effect: fraction * mean / sd
+      shift: "lambda n: effect * (n / 2)**0.5"
+      critical: "lambda n: stats.t.ppf((1 + confidence) / 2, 2*n - 2)"
+      power: "lambda n: stats.nct.cdf(-critical(n), 2*n - 2, shift(n)) + stats.nct.sf(critical(n), 2*n - 2, shift(n))"
+      first: next(n for n in range(2, 1000) if power(n) >= target)
+      previous: first - 1
+      below: 100 * power(previous)
+      above: 100 * power(first)
+      delta: shift(previous)
+      next_delta: shift(first)
+    lines:
+      - '\lambda = \text{gap}/SD \times (n/2)^{1/2},\quad \text{power} = P(|T| > t_{0.975,2n-2}),\quad T \sim t_{2n-2}(\lambda)'
+      - 'n = <previous>\quad \lambda \approx <delta:.3f>\quad P \approx <below:.1f>\% \qquad n = <first>\quad \lambda \approx <next_delta:.3f>\quad P \approx <above:.1f>\%'
+    unchecked: "The noncentral t probabilities require SciPy's two tails."
+  - id: paired-limit
+    values:
+      lead: McNemarThreshold.error_gap
+      critical: McNemarThreshold.chi2_crit
+      cutoff: lead**2 / critical
+      last: McNemarThreshold.max_discordant
+      next_count: last + 2
+      last_stat: lead**2 / last
+      next_stat: lead**2 / next_count
+    lines:
+      - '(b-c)^2 / (b+c) = <lead>^2 / (b+c) > <critical:.4f> \quad \Rightarrow \quad b+c < <cutoff:.2f>'
+      - '<lead>^2 / <last> \approx <last_stat:.3f> \qquad <lead>^2 / <next_count> \approx <next_stat:.3f>'
+    unchecked: "The inequality in b+c is symbolic. The two adjacent feasible counts check the cutoff."
+  - id: alternating-order
+    values:
+      odd: {given: [2.59968315, 3.122504754, 3.435114185, 3.622031972, 3.733795262], source: "Modeled odd-position latencies in ms, images/make_figs.py lines 309–311, based on Lee et al. 2019 Figure 8"}
+      even: {given: [2.894519931, 3.298795783, 3.540523445, 3.68505907, 3.7714809], source: "Modeled even-position latencies in ms, images/make_figs.py lines 309–311, based on Lee et al. 2019 Figure 8"}
+      count: len(odd)
+      a: sum(odd)
+      b: sum(even)
+      slowdown: 100 * ((b / len(even)) / (a / count) - 1)
+    lines:
+      - '\text{apparent slowdown} = \text{mean time for B} / \text{mean time for A} - 1'
+      - '(<b:.6f>/<count>) / (<a:.6f>/<count>) - 1 \approx <slowdown:.1f>\%'
+  - id: image-coverage
+    values:
+      width: Datasets.ImageNet.image_width
+      height: Datasets.ImageNet.image_height
+      channels: VerificationGapCalc.rgb_channels
+      bits: VerificationGapCalc.channel_bytes * VerificationGapCalc.bits_per_byte
+      count: Datasets.ImageNet.validation_examples.magnitude
+      coverage: math.log10(count) - width * height * channels * math.log10(2**bits)
+    lines:
+      - '\log_{10}(\text{coverage}) = \log_{10}(<count:,>) - (<width> \times <height> \times <channels>) \times \log_{10}(2^{<bits>}) \approx <coverage:,.2f>'

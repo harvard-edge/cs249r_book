@@ -129,7 +129,7 @@ def ofqual_flows():
     ax.set_ylim(-0.6, len(split) + 0.3)
     ax.set_xticks([0, 50, 100])
     ax.tick_params(axis='x', labelsize=13.5)
-    ax.set_xlabel('Calculated grade, share of all entries (%)', fontsize=13.5)
+    ax.set_xlabel('Share within each teacher grade (%)', fontsize=13.5)
     ax.spines['left'].set_visible(False)
     ax.tick_params(axis='y', length=0)
     sp.save(fig, out('ofqual_flows.svg'))

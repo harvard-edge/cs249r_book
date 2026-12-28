@@ -189,6 +189,12 @@
 
     A run's compute is the number of accelerators, times the hours they run, times the rate each one delivers. The three lower bars show how fast each of those factors grew. The two blue bars together supplied 60\% of the growth, because teams used more accelerators and ran them for longer. The photographs mark the change, from two GPUs for AlexNet in 2012 to 16,384 for Llama 3 in 2024.
 
+    \notecue{Work it out}{Divide the combined length of the blue bars by the length of the gray bar using the fitted annual growth factors.
+    \[\begin{gathered}% calc: accelerator-hours
+      \text{share} = \ln(\text{count factor} \times \text{duration factor}) / \ln(\text{compute factor})\\
+      \ln(1.659065 \times 1.369744) / \ln(3.958695) \approx 59.66\%
+    \end{gathered}\]}
+
     \notecue{Watch for}{The orange bar is the rate each accelerator actually delivered, so it includes better utilization as well as faster chips. The bars use a logarithmic scale, so their lengths add while the factors multiply.}
 
     \notecue{Next}{Why were teams willing to keep paying for larger fleets?}
@@ -415,6 +421,13 @@
 
     In a ring AllReduce, the workers pass pieces of the gradient around a circle. The pieces go around once to be added up and once more to share the result. Each worker therefore sends about twice the gradient, the second bar. Using 16-bit numbers instead of 32-bit halves the traffic and gives the third bar. In our running case a worker is one copy of the model spread over 64 GPUs, so each GPU sends only about 10 GB.
 
+    \notecue{Work it out}{Each GPU exchanges an equal gradient shard once per update across $N$ copies.
+    \[\begin{gathered}% calc: ring-traffic
+      \text{bytes per GPU} = \text{gradient bytes} / \text{GPUs per copy} \times 2(N-1)/N\\
+      \text{1024 GPUs: } 175 \times 10^9 \times 2\ \text{B} / 64 \times 2(16-1)/16 \approx 10.254\ \text{GB}\\
+      \text{8192 GPUs: } 175 \times 10^9 \times 2\ \text{B} / 64 \times 2(128-1)/128 \approx 10.852\ \text{GB}
+    \end{gathered}\]}
+
     As the fleet grows, doubling the workers hardly changes what each one sends, but it halves what each one computes.
 
     \notecue{Watch for}{The factor of two is not waste. Lecture 5 shows that it is close to the least that such an exchange can send.}
@@ -443,6 +456,12 @@
 
     The last line on the left gives the price. The larger fleet spends 1.6 times as many GPU-seconds on the same update. A waiting GPU still draws power, so the energy per update rises too.
 
+    \notecue{Work it out}{Multiply GPU count by step time, assuming similar GPU power, proportional cooling, and no offsetting network energy savings.
+    \[\begin{gathered}% calc: gpu-seconds
+      1{,}024 \times 8.933430\ \text{s} \approx 9{,}148\ \text{GPU-seconds}\\
+      8{,}192 \times 1.787335\ \text{s} \approx 14{,}642\ \text{GPU-seconds} \qquad 14{,}642 / 9{,}148 \approx 1.60
+    \end{gathered}\]}
+
     \notecue{Next}{Can we tell in advance when the exchange will limit a job?}
   }
 \end{frame}
@@ -467,6 +486,11 @@
     One ratio gives an early warning. Communication intensity (CI) is the number of bytes a GPU sends in a step divided by the operations it performs in that step. The hardware has a matching ratio, the fabric balance. It divides the speed of the network port by the peak arithmetic rate of the GPU, and the dashed line marks it.
 
     Assume the exchange and computation overlap as much as possible. The vertical axis shows step time divided by the job's local compute time. To the left of the line, the exchange finishes first, so compute sets the step time. To the right, the network takes longer and sets it. This is the roofline idea from a single machine, with the network in place of memory. Our job on 1,024 GPUs, the orange dot, sits at about 6\% of the balance. The network is far from being its limit.
+
+    \notecue{Work it out}{Divide the product of FLOPs per parameter per token, parameters, sequences, and tokens per sequence evenly among GPUs, counting only gradient traffic between copies.
+    \[\begin{gathered}% calc: local-flops
+      6 \times 175 \times 10^9 \times 1{,}536 \times 2{,}048 / 1{,}024 = 3.2256 \times 10^{15}\ \text{FLOPs}
+    \end{gathered}\]}
 
     \notecue{Watch for}{The roofline counts operations per byte, so trouble lies on the left. This ratio counts bytes per operation, so trouble lies on the right.}
   }
@@ -611,6 +635,12 @@ $\Tstep(N) = \underbrace{\dfrac{\Tcomp}{N}}_{C_1} + \underbrace{\Tcomm(N)}_{C_2}
     \mlsysnotemeta{2.5 min}{Core}%
     We can test the equation by doubling the fleet in a drawing. The top row is a step on $N$ devices. Communication starts before compute has finished, and the whole step takes 10 units of time. In the lower row the number of devices has doubled. The compute box is half as long, but communication and waiting have not shrunk. The step takes 8 units, not the ideal 5.
 
+    \notecue{Work it out}{Add compute, communication, and waiting, then subtract the shaded interval once because compute and communication overlap.
+    \[\begin{gathered}% calc: step-overlap
+      \text{N devices: } 6 + 4 + 1.4 - 1.4 = 10\\
+      \text{2N devices: } 3 + 4.1 + 1.4 - 0.5 = 8
+    \end{gathered}\]}
+
     This settles Prediction 1 from Lecture 0. The answer ``exactly half'' assumes that everything in the step divides. A well-tuned run such as Llama 3 comes close to half, and a job with exposed communication, like this one, falls well short.
 
     The two formulas put numbers on the shortfall. Scaling efficiency compares the actual speedup with the ideal one. Between these two rows it is $(10/8)/2$, or 62.5\%. The compute fraction is the share of the step spent on compute. When it falls below one half, overhead takes more time than useful work.
@@ -661,6 +691,12 @@ $\Tstep(N) = \underbrace{\dfrac{\Tcomp}{N}}_{C_1} + \underbrace{\Tcomm(N)}_{C_2}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
     The same reasoning tests two claims that come up whenever a team plans or buys hardware. One says that chips twice as fast will halve the step of our 1,024-GPU job. The other says that a plan for three times more speed may deliver only 1.8 times. Is either one true?
+
+    \notecue{Work it out}{Only arithmetic speeds up, shortening the final backward pass.
+    \[\begin{gathered}% calc: faster-arithmetic
+      \text{hidden} = \min(0.85 \times 0.2052281, 3.6238625 \times 4/6 / 96) \approx 0.0251657\\
+      \text{step (s)} = (3.6238725 + 0.9341991) \times (1 + 7/96) + 0.2052281 - 0.0251657 \approx 5.070493
+    \end{gathered}\]}
 
     \notecue{Check}{The first is false. The faster chips halve the 7.25 seconds of compute and also shorten the pipeline's idle time. The exchanges stay near 1.1 seconds, because the links have not changed. The step falls to 5.1 seconds, which is 1.8 times faster. The second is true. Such a plan counts only arithmetic. If overhead takes 40\% of the step on the larger fleet, only 60\% of the planned speed remains. Scaling laws say how much work a model needs. The Fleet Law says how long that work takes.}
 
@@ -875,6 +911,7 @@ $\Tstep(N) = \underbrace{\dfrac{\Tcomp}{N}}_{C_1} + \underbrace{\Tcomm(N)}_{C_2}
     \item Zhang et al., ``OPT,'' 2022, \S2.5, and its public training logbook.
     \item Dubey et al., ``The Llama 3 Herd of Models,'' 2024, \S3.3.
   \end{itemize}
+  \mlsyscredit{Worked calculations: MLSysIM 0.4.1, except where a slide cites another source.}
   \note{%
     \mlsysnotemeta{1 min}{Core}%
     The best way to keep these ideas is to work one example in full. Read the chapter, and then redo Example 1.1 by hand. It contains the opening prediction and uses most of the Fleet Law. The interactive figure compares independent tasks with a shared training step.

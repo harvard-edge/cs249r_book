@@ -1,0 +1,75 @@
+# The worked calculations in this lecture's notes. How it works: slides/README.md, "Where the Numbers Come From".
+chapter: books/vol1/10_model_compression/10_model_compression.qmd
+calculations:
+  - id: bits-per-weight
+    values:
+      size: {given: 3825807040, source: "images/data/thebloke_llama2_7b_gguf_files.csv, Q4_0 row, Hub bytes"}
+      weights: {given: 6.74, source: "images/data/llamacpp_bench_apple_silicon.csv, llama-bench parameter count in billions"}
+      block: {given: 32, source: "llama.cpp v0.7.0, ggml/src/ggml-common.h, QK4_0"}
+      codes: block / 2
+      scale: BYTES_FP16.m_as("byte")
+      bits: BITS_PER_BYTE
+      file_rate: size * bits / (weights * 1e9)
+      block_rate: (codes + scale) * bits / block
+    lines:
+      - '\text{bits per weight} = \text{stored bytes} \times \text{bits per byte} / \text{weights}'
+      - '\text{file: } <size:,> \times <bits> / (<weights> \times 10^{9}) \approx <file_rate:.2f>'
+      - '\text{block: } (<codes> + <scale>) \times <bits> / <block> = <block_rate>'
+
+  - id: unsigned-codes
+    values:
+      grid: QuantizationMathCalc
+      a: grid.x_00
+      b: grid.x_01
+      c: grid.x_10
+      d: grid.x_11
+      steps: grid.int_steps
+      span: grid.scale * steps
+      z: grid.zero_point
+      half: {given: 0.5, source: "Nearest-integer rounding for the non-ties in Napkin Math 10.1"}
+      qa: grid.q_00
+      qb: grid.q_01
+      qc: grid.q_10
+      qd: grid.q_11
+    lines:
+      - '\lfloor <a> \times <steps>/<span> + <z> + <half> \rfloor = <qa> \qquad \lfloor <b> \times <steps>/<span> + <z> + <half> \rfloor = <qb>'
+      - '\lfloor <c> \times <steps>/<span> + <z> + <half> \rfloor = <qc> \qquad \min(<steps>,\lfloor <d> \times <steps>/<span> + <z> + <half> \rfloor) = <qd>'
+
+  - id: rounding-error
+    values:
+      weight: {given: 0.127, source: "Model Compression, listing 2, first weights_fp32 entry"}
+      peak: {given: 0.392, source: "Model Compression, listing 2, max_val from weights_fp32"}
+      scale: mlsysim.physics.numerics.calc_symmetric_scale(peak, INT8_BITS)
+      limit: peak / scale
+      offset: {given: 0.5, source: "Nearest-integer rounding of the first positive weight in Model Compression, listing 2"}
+      code: round(weight / scale)
+      error: abs(weight - code * scale)
+      half: scale / 2
+    lines:
+      - '\text{error} = |w - s \times \text{round}(w/s)|'
+      - '\lfloor <weight> \times <limit>/<peak> + <offset> \rfloor = <code>'
+      - '<weight> - <code> \times <peak>/<limit> \approx <error:.5f> < <peak>/(2 \times <limit>) \approx <half:.5f>'
+
+  - id: accumulator-limit
+    values:
+      width: BYTES_INT32.m_as("byte") * BITS_PER_BYTE
+      exponent: width - 1
+      limit: 2**(INT8_BITS - 1) - 1
+      count: mlsysim.physics.numerics.calc_accumulator_headroom(INT8_BITS, width)
+    lines:
+      - '\text{safe count} = \lfloor \text{largest sum} / \text{largest product} \rfloor'
+      - '\lfloor (2^{<exponent>} - 1) / (<limit> \times <limit>) \rfloor = <count:,>'
+
+  - id: decode-speedup
+    values:
+      decode: GPT2DecodeQuantization
+      layers: decode.model.layers
+      width: decode.model.hidden_dim
+      positions: decode.context_tokens
+      bytes: decode.fp16_decode.kv_bytes_per_value.m_as("byte")
+      cache: 2 * layers * width * positions * bytes / 1e9
+      before: decode.fp16_weights.m_as("GB")
+      after: decode.int4_weights.m_as("GB")
+      gain: decode.speedup
+    lines:
+      - '\text{FP16 GB} / \text{INT4 GB} = (<before> + <cache:.7f>) / (<after> + <cache:.7f>) \approx <gain:.2f>'

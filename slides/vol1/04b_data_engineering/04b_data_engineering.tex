@@ -254,6 +254,12 @@
 
     Training reads the whole dataset once per epoch, or pass. Here the delay before the first byte hardly matters. What matters is how many bytes arrive each second, which is the right chart. For the keyword corpus of Part 1, one object store connection needs 7,488 seconds to read everything, and a local NVMe drive needs about 150.
 
+    \notecue{Work it out}{Scan Part 1's raw mono keyword corpus at minimum rates without caching or overhead.
+    \[\begin{gathered}% calc: corpus-scan
+      23{,}400{,}000 \times 1\ \text{s} \times 16{,}000\ \text{samples/s} \times 2\ \text{B/sample} = 748.8\ \text{GB}\\
+      748.8\ \text{GB} / (0.1\ \text{GB/s}) = 7{,}488\ \text{s} \qquad 748.8\ \text{GB} / (5\ \text{GB/s}) = 149.76\ \text{s}
+    \end{gathered}\]}
+
     \notecue{Check}{Where should raw recordings and active training data live? Raw recordings are read rarely, so they belong in the cheap object store. Data being read every epoch belongs on local NVMe.}
   }
 \end{frame}
@@ -410,6 +416,13 @@
 
     Follow the blue line from the left. With one worker the accelerator mostly waits. Each added worker raises throughput by the same amount. At about nine workers it meets the red line, which is the rate the accelerator can sustain. From there the line is flat, because more prepared images do not help an accelerator that is already busy. To the left of the crossing a faster accelerator would be wasted, and to the right more workers would be.
 
+    \notecue{Work it out}{Compare separate and shared worker pools assuming the host can meet demand.
+    \[\begin{gathered}% calc: host-decode
+      \text{host supply} = \min(\text{workers} \times \text{worker rate}, \text{host limit})\\
+      \text{images/s: } 8 \times 375 = 3{,}000 < 3{,}200 \le 3{,}375 = 9 \times 375\\
+      8 \times 3{,}200 = 25{,}600 > 3{,}500 \qquad \text{separate: } 8 \times 9 = 72 \qquad \text{shared: } \lceil 25{,}600 / 375 \rceil = 69
+    \end{gathered}\]}
+
     \notecue{Check}{What would eight A100s in one server need? If each has its own nine workers, that is 72 worker processes, more than many servers can run well. For this reason some systems move JPEG decoding to dedicated hardware.}
   }
 \end{frame}
@@ -447,6 +460,11 @@
     On a real system we do not know in advance which stage is the slowest, so we measure. This report comes from PyTorch Profiler, which we met in Lecture 1, on a smaller classifier called ResNet-18. With the default setting, one process does all the loading. Of each 133-millisecond step, 58\% is spent in the row called DataLoader, which means the GPU is waiting for the next batch.
 
     The tool suggests raising \texttt{num\_workers}, the number of processes that load data in parallel. The lower chart shows the result with four workers. The wait nearly disappears, and the step takes 76 milliseconds.
+
+    \notecue{Work it out}{Subtract loader wait from each step before comparing runs.
+    \[\begin{gathered}% calc: profiler-residual
+      \text{change} = ((76.170 - 0.768) - (132.827 - 77.528))\ \text{ms} = 20.103\ \text{ms}
+    \end{gathered}\]}
 
     \notecue{Check}{The wait fell by about 77 milliseconds, yet the step became only about 57 milliseconds shorter. Where did the rest go? The other work in the step took longer. Four loader processes now share the host's cores with the training program, and its CPU time rose.}
 
@@ -523,6 +541,11 @@
 
     Stored as plain 8-byte integers, the column would take 8.4 megabytes. The whole file has only five codes. The dictionary and run-length encodings bring it down to 258 kilobytes, and a general-purpose compressor called ZSTD brings it to 143. That is about one bit per row. A plain index for five codes would need three bits, so the repetition in the data saved the rest.
 
+    \notecue{Work it out}{Divide INT64 width by stored bits per row.
+    \[\begin{gathered}% calc: payment-column
+      143{,}379\ \text{B} \times 8\ \text{bits/B} / 1{,}048{,}576\ \text{rows} \approx 1.094\ \text{bits/row} \quad 64 / 1.094 \approx 58.5
+    \end{gathered}\]}
+
     \notecue{Check}{Which columns would compress worst? Those where almost every value is different, such as the pickup time. A dictionary cannot save much when few values repeat.}
 
     \notecue{Watch for}{The field \texttt{total\_uncompressed\_size} is misleading. It gives the size after the dictionary step, not the size of the raw integers.}
@@ -555,6 +578,12 @@
   \note{%
     \mlsysnotemeta{3 min}{Core}%
     Compression is the second way to shrink a sample. A codec is a method for compressing files and unpacking them again, and here we compare two. Gzip makes the data much smaller and is slow to unpack. Snappy saves less space and unpacks about four times faster. Two teams read the same 100 gigabytes. In one, the CPU is fully busy and the disk is idle. In the other, the disk is fully busy and the CPU is idle. Choose a codec for each.
+
+    \notecue{Work it out}{Use the uncompressed output rates for one CPU core.
+    \[\begin{gathered}% calc: codec-time
+      \text{CPU time saved} = \text{epochs} \times \text{output size} \times (1 / \text{gzip rate} - 1 / \text{Snappy rate})\\
+      50 \times 100{,}000\ \text{MB} \times (1 / 120 - 1 / 500)\ \text{s/MB} \approx 8.8\ \text{h}
+    \end{gathered}\]}
 
     \notecue{Check}{The first loader is short of CPU time, so it should use Snappy. The chart shows why. Unpacking takes 13.9 minutes per epoch with gzip and 3.3 with Snappy, and over 50 epochs the difference is about nine hours of CPU time. The second loader is short of disk bandwidth, so it should use gzip. Smaller files let more samples through the same disk, and the extra unpacking runs on a CPU that had nothing to do. Gzip for both would make the smallest files, but it would slow the first loader further.}
   }
@@ -722,6 +751,11 @@ pil_dataset = wds.WebDataset(url) \textbackslash
 
     For each group we multiply the change in share, expressed as a fraction, by the natural logarithm of the ratio of new to old shares. If a group grows, both are positive. If it shrinks, both are negative, and their product is still positive. Every change therefore adds to the total. The five terms sum to 0.135. By common practice, a value below 0.1 is stable, 0.1 to 0.25 is a moderate shift that calls for investigation, and anything above 0.25 needs an immediate response.
 
+    \notecue{Work it out}{Compare bins.
+    \[\begin{gathered}% calc: psi-bins
+      (0.30 - 0.20) \ln(0.30 / 0.20) \approx 0.041 \quad (0.10 - 0.20) \ln(0.10 / 0.20) \approx 0.069
+    \end{gathered}\]}
+
     \notecue{Check}{What is the PSI if the recent shares equal the training shares? Zero, because no share has changed.}
 
     \notecue{Watch for}{The limits are conventions, so each team should adjust them to its own data. An empty group makes the logarithm infinite, so monitors add a small count to it.}
@@ -767,9 +801,14 @@ elif reference_data.shape[0] > 1000:
   \mlsyscredit{Evidently v0.7.23 (github.com/evidentlyai/evidently, Apache 2.0), src/evidently/legacy/calculations/stattests/. Shifts on the slide's illustrative loudness curves.}
   \note{%
     \mlsysnotemeta{1.5 min}{Optional}%
-    We now have a test for whether data moved and a measure of how far, and a monitoring tool has to choose. This code is from the Evidently library. With up to 1,000 rows of training data, it uses the K-S test for a numerical column. Above 1,000 rows it switches to the Wasserstein distance, which measures how far values have moved on average. The library divides that distance by the standard deviation of the training data and flags the column at 0.1 or more.
+    We now have a test for whether data moved and a measure of how far, and a monitoring tool has to choose. This code is from the Evidently library. With up to 1,000 rows of training data, it uses the K-S test for a numerical column with more than five distinct values. Above 1,000 rows it switches to the Wasserstein distance, which measures how far values have moved on average. The library divides that distance by the standard deviation of the training data and flags the column at 0.1 or more.
 
     The table shows both methods on 100,000 clips. A loudness shift of 0.3 decibels is harmless, but the K-S test flags it, while the Wasserstein distance does not. Both flag a shift of 1.2 decibels.
+
+    \notecue{Work it out}{Assume normal curves with a common 6 dB standard deviation and standard normal CDF $\Phi$.
+    \[\begin{gathered}% calc: loudness-gap
+      2\Phi(0.3 / 12) - 1 \approx 2 \times 0.50997 - 1 \approx 0.020 \quad 2\Phi(1.2 / 12) - 1 \approx 2 \times 0.53983 - 1 \approx 0.080
+    \end{gathered}\]}
 
     \notecue{Check}{Why divide by the standard deviation? Without it the distance would be in decibels for loudness and in degrees for temperature, and each column would need its own threshold. Dividing removes the units.}
 
@@ -980,6 +1019,7 @@ elif reference_data.shape[0] > 1000:
     \item Recht et al., ``Do ImageNet Classifiers Generalize to ImageNet?'' ICML 2019.
     \item Sculley et al., ``Hidden Technical Debt in Machine Learning Systems,'' NeurIPS 2015.
   \end{itemize}
+  \mlsyscredit{Worked calculations: MLSysIM 0.4.1, except where a slide cites another source.}
   \note{%
     \mlsysnotemeta{1 min}{Optional}%
     The chapter covers most of this lecture. The K-S test is in \booksec{sec-data-engineering-quality-validation-monitoring-498f} and the fall in annotator agreement is in \booksec{sec-data-engineering-label-quality-drift-1ce7}, so read those two as well. The three Napkin Math boxes work through the drift test, the storage budget, and the file format calculation. The papers go deeper. Mohan and colleagues made the measurements behind our opening example. Leclerc and colleagues built FFCV, which redesigns the file format and the loader together and trains ResNet-50 to 75\% accuracy on ImageNet in about 20 minutes. Recht and colleagues collected ImageNetV2. Sculley and colleagues described hidden technical debt in machine learning systems, the idea behind data debt.

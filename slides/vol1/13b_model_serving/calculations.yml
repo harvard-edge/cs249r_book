@@ -1,0 +1,77 @@
+# The worked calculations in this lecture's notes. How it works: slides/README.md, "Where the Numbers Come From".
+chapter: books/vol1/13_model_serving/13_model_serving.qmd
+calculations:
+  - id: prefill
+    values:
+      service: LlmCaseStudyHwSpecs.service
+      prompt: service.prompt_tokens
+      linear: service.workload.inference_flops.m_as("flop") / 1e9
+      attention: service.workload.attention_matmul_flops(prompt, prompt // 2, 1).m_as("flop") / 1e9
+      efficiency: service.prefill_efficiency
+      peak: Hardware.Cloud.H100.compute.precision_flops["fp16_dense"].m_as("flop/s") / 1e12
+      dispatch: Hardware.Cloud.H100.dispatch_tax.m_as("ms")
+      time: LlmCaseStudyHwSpecs.case_study_ttft.m_as("ms")
+    lines:
+      - '\text{Prefill} = (<prompt:,> \times <linear:.3f> + <attention:.3f>)\ \text{GFLOP} / (<efficiency:.2f> \times <peak>\ \text{TFLOP/s}) + <dispatch:.3f>\ \text{ms} \approx <time:.1f>\ \text{ms}'
+  - id: decode-batch
+    values:
+      weights: Gpt2DecodeFloor.weights.m_as("GB")
+      batch: Gpt2DecodeFloor.batch_large
+      cache: Gpt2DecodeFloor.kv_per_seq.m_as("GB")
+      bandwidth: Hardware.Cloud.H100.memory.bandwidth.m_as("GB/ms")
+      step: Gpt2DecodeFloor.step_bn.m_as("ms")
+      rate: Gpt2DecodeFloor.rate_bn
+    lines:
+      - '(<weights> + <batch> \times <cache:.7f>)\ \text{GB} / (<bandwidth:.2f>\ \text{GB/ms}) \approx <step:.4f>\ \text{ms} \qquad <batch> / (<step:.4f>\ \text{ms}) \approx <rate:,.0f>\ \text{tokens/s}'
+  - id: batch-limits
+    values:
+      deadline: LlmCaseStudyHwSpecs.service.tpot_target.m_as("ms")
+      bandwidth: Hardware.Cloud.H100.memory.bandwidth.m_as("GB/ms")
+      capacity: Hardware.Cloud.H100.memory.capacity.m_as("GB")
+      weights: Gpt2DecodeFloor.weights.m_as("GB")
+      cache: Gpt2DecodeFloor.kv_per_seq.m_as("GB")
+      time_limit: int((deadline * bandwidth - weights) / cache)
+      memory_limit: int((capacity - weights) / cache)
+    lines:
+      - '\text{Deadline: } \lfloor(<deadline>\ \text{ms} \times <bandwidth:.2f>\ \text{GB/ms} - <weights>\ \text{GB}) / (<cache:.7f>\ \text{GB})\rfloor = <time_limit>'
+      - '\text{Memory: } \lfloor(<capacity:.8f> - <weights>) / <cache:.7f>\rfloor = <memory_limit>'
+  - id: fixed-batches
+    values:
+      a: {given: 10, source: "images/make_figs.py:241, request A"}
+      b: {given: 100, source: "images/make_figs.py:241, request B"}
+      c: {given: 40, source: "images/make_figs.py:241, request C"}
+      d: {given: 60, source: "images/make_figs.py:241, request D"}
+      e: {given: 30, source: "images/make_figs.py:242, request E"}
+      f: {given: 50, source: "images/make_figs.py:242, request F"}
+      g: {given: 20, source: "images/make_figs.py:242, request G"}
+      h: {given: 40, source: "images/make_figs.py:242, request H"}
+      slots: {given: 4, source: "images/make_figs.py:248, four slots in the illustrated schedule"}
+      first: max(a, b, c, d)
+      second: max(e, f, g, h)
+      utilization: 100 * Scenarios.FourRequestDecodeBatch.variant(output_lengths=[a,b,c,d], waiting_lengths=[e,f,g,h]).request_level_utilization
+    lines:
+      - '\text{Slot utilization} = \text{answer tokens} / (\text{slots} \times \text{total steps})'
+      - '(<a> + <b> + <c> + <d> + <e> + <f> + <g> + <h>) / [<slots> \times (<first> + <second>)] \approx <utilization:.0f>\%'
+  - id: chunked-prefill
+    values:
+      prefill: LlmCaseStudyHwSpecs.case_study_ttft.m_as("ms")
+      chunks: {given: 4, source: "images/make_figs.py:323, four equal chunks in the illustrated schedule"}
+      streams: {given: 32, source: "13b_model_serving.tex, Diagnose slide, Llama 3 8B serving 32 conversations"}
+      bytes_read: LlmServingCalc.model_weight + streams * LlmServingCalc.total_tokens * LlmServingCalc.kv_per_token
+      step: (bytes_read / Hardware.Cloud.H100.memory.bandwidth).m_as("ms")
+      total: prefill + chunks * step
+    lines:
+      - '\text{First token} = <prefill:.3f>\ \text{ms} + <chunks> \times <step:.3f>\ \text{ms} \approx <total:.1f>\ \text{ms}'
+  - id: joules-per-token
+    values:
+      low: CarbonCostCalc.cc_low_use_gpu.m_as("W")
+      busy: CarbonCostCalc.cc_busy_gpu.m_as("W")
+      host: CarbonCostCalc.cc_host_overhead.m_as("W")
+      batch: Gpt2DecodeFloor.batch_large
+      single_rate: Gpt2DecodeFloor.rate_b1
+      batch_rate: Gpt2DecodeFloor.rate_bn
+      single_energy: (low + host) / single_rate
+      batch_energy: (busy + host) / batch_rate
+    lines:
+      - '\text{Batch 1: } (<low> + <host>)\ \text{W} / (<single_rate:,.0f>\ \text{tokens/s}) \approx <single_energy:.2f>\ \text{J/token}'
+      - '\text{Batch <batch>: } (<busy> + <host>)\ \text{W} / (<batch_rate:,.0f>\ \text{tokens/s}) \approx <batch_energy:.2f>\ \text{J/token}'

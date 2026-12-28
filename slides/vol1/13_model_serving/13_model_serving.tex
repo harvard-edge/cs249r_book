@@ -76,6 +76,11 @@
     \mlsysnotemeta{3 min}{Core}%
     We begin with the simplest way to serve users, which is to run each image as soon as it arrives. No request is held back for another, so it seems the natural choice for a service that cares about speed. The alternative is to group eight images and run them together. On the chapter's modeled H100, that batch of eight takes only 0.2 ms longer than a single image. The question is how much more each request costs when images run alone.
 
+    \notecue{Work it out}{Assume continuously ready batches and one image per request.
+    \[\begin{gathered}% calc: batch-cost
+      \$4 \times 1{,}000{,}000 / 3{,}600 \approx \$1{,}111.11 \qquad \$1{,}111.11 / 283.437119 \approx \$3.92 \qquad \$1{,}111.11 / 2{,}128.707091 \approx \$0.52
+    \end{gathered}\]}
+
     \notecue{Check}{The answer is C, 7.5 times. We rent the GPU by the hour, so the cost of a request depends on how many requests share that hour. A batch of eight finishes in almost the same time as one image, so the same hour serves nearly eight times as many requests. A student who answers 10 percent is comparing the two latencies, which differ by about 7 percent. Cost follows throughput instead.}
 
     \notecue{Watch for}{This does not mean that a service should always batch. These times leave out the wait for eight requests to arrive, which we price in Section 3.}
@@ -400,6 +405,12 @@
     \mlsysnotemeta{2.5 min}{Optional}%
     In Section 1, a model that was 10 times faster helped only a little. That request had the server to itself. Here the server is 80 percent busy, and a request spends 17.6 ms inside. Most of that is waiting. Suppose the model becomes about twice as fast while the traffic stays the same. Choose how much the mean time improves.
 
+    \notecue{Work it out}{Let $S$ denote service time.
+    \[\begin{gathered}% calc: faster-model
+      \rho_{\text{new}} = \rho_{\text{old}} \times S_{\text{new}} / S_{\text{old}} = 0.80 \times 1.788119 / 3.528119 \approx 0.40546\\
+      W_{\text{new}} = S_{\text{new}} / (1 - \rho_{\text{new}}) \approx 1.788119\ \text{ms} / (1 - 0.40546) \approx 3.0\ \text{ms}
+    \end{gathered}\]}
+
     \notecue{Check}{The answer is C, about 6 times. The faster model helps twice. Each request takes less time on the GPU, and the GPU is also free more often, because the same traffic now keeps it only 41 percent busy. At fixed traffic, utilization falls in proportion to service time. Most of the queue disappears, and the mean falls to 3.0 ms.
 
     Someone who chose A was applying Amdahl's law, which was the right tool in Section 1. It assumes that everything outside the model stays fixed. The queue does not stay fixed, because it depends on how fast the model is.}
@@ -497,6 +508,11 @@ Request concurrency: 1
 
     Most of the fixed part is launching. The network runs as 174 separate GPU programs, called kernels, and the host spends about 15 microseconds starting each one. The GPU must also read the model's weights. None of this depends on how many images are in the batch.
 
+    \notecue{Work it out}{Use microseconds and include the device floor.
+    \[\begin{gathered}% calc: fixed-share
+      \text{fixed share} = \text{fixed} / \text{total} \approx (174 \times (10 + 5 + 5) + 15.258) / 3{,}528.119 \approx 99.1\%
+    \end{gathered}\]}
+
     A bus is a fair comparison. The driver and the fuel cost nearly the same with one passenger or thirty, so the cost per passenger falls as seats fill. At batch 32 the time per image is 0.14 ms, and it approaches the dashed line as the batch grows.
 
     \notecue{Watch for}{A worker running single images back to back is 100 percent busy, yet 99 percent of its time goes to fixed cost. Being busy is not the same as being efficient.}
@@ -548,6 +564,11 @@ Request concurrency: 1
 
     The lower charts show what the wait buys. At 50 requests per second, most windows are empty, so waiting gains almost nothing. At 1,000 requests per second, a 10 ms window averages ten arrivals. For this reason servers use two limits, a time limit and a maximum batch size, and the batch is ready to go when either one is reached. It runs as soon as a worker is free.
 
+    \notecue{Work it out}{Assume Poisson arrivals.
+    \[\begin{gathered}% calc: empty-window
+      P(\text{empty}) = \exp(-\lambda t) = \exp(-50 / \text{s} \times 0.010\ \text{s}) \approx 0.607
+    \end{gathered}\]}
+
     \notecue{Watch for}{Half the window is only the average. A p99 deadline must allow for the full window, because the first request waits that long.}
   }
 \end{frame}
@@ -595,7 +616,7 @@ Request concurrency: 1
   \mlsysactivity{Predict}{2 min}
   \centering
   \mlsyssteps[width=0.92\textwidth,height=5.0cm,keepaspectratio]{dual_trigger_step}{3}\\[0.15cm]
-  {\small A batch leaves at its cap or its 12 ms timeout, then waits for a free worker.}
+  {\small A batch leaves at 32 requests or after 12 ms, then waits for a free worker.}
   \mlsyscredit{Model Serving, Example 13.4 (hypothetical trace; batch time from the chapter's linear service model).}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
@@ -652,6 +673,12 @@ Request concurrency: 1
     \mlsysnotemeta{2 min}{Core}%
     One limit is still open, and that is how large the cap should be. A larger batch makes the GPU more efficient, so raising the cap can look like a free improvement. Here the service receives 500 requests per second and, to keep the arithmetic simple, each batch waits until it is full. Doubling the cap from 16 to 32 raises the possible throughput by 77 percent and lengthens each run by only half a millisecond. Decide whether to do it.
 
+    \notecue{Work it out}{Average the waits at a constant arrival rate.
+    \[\begin{gathered}% calc: formation-wait
+      \text{mean wait} = (\text{batch size} - 1) / (2 \times \text{arrival rate})\\
+      (16 - 1) / (2 \times 500 / \text{s}) = 15\ \text{ms} \qquad (32 - 1) / (2 \times 500 / \text{s}) = 31\ \text{ms}
+    \end{gathered}\]}
+
     \notecue{Check}{No, the answer is B. A batch of 32 takes twice as long to fill at the same traffic. The mean wait goes from 15 ms to 31 ms, and mean latency goes from 19 ms to 35.5 ms. The extra throughput in A is real, but nobody is asking for it, since cap 16 already handles 8 times the load. Memory, in C, is not the limit here.
 
     So a batch is cheap for the GPU and expensive for the requests that wait. The deadline limits how large a batch may grow, and light traffic may not need one that large.}
@@ -676,7 +703,7 @@ Request concurrency: 1
     \end{column}
     \begin{column}{0.34\textwidth}
       \uncover<3->{\begin{mlsyscard}{mlsysaccent}\small
-        \textbf{Measured, PyTorch}\\[0.1cm]
+        \textbf{Load and download times}\\[0.1cm]
         OPT-30B, 4 GPUs: \textbf{34 s}\\
         Llama 2 70B, 8 GPUs: \textbf{84 s}\\[0.1cm]
         130 GB download at 5 GB/s: \textbf{26 s} or more
@@ -696,7 +723,7 @@ Request concurrency: 1
   }
 \end{frame}
 
-\begin{frame}[t]{A real startup log: compiling takes most of the cold start}
+\begin{frame}[t]{Startup log: first call takes most of the cold start}
   \vspace{-0.20cm}
   {\footnotesize\textbf{coldstart\_log.txt}, ResNet-50 on a laptop CPU (4 threads, 102 MB weights)\hfill\textbf{\textcolor{mlsysaccent}{Which interval shrank?}}}\par\vspace{-0.25cm}
   \begin{columns}[T]
@@ -710,7 +737,7 @@ Request concurrency: 1
           \textcolor{midgray}{[~~1.211 s] built ResNet-50 (25.6 M)}\\
           \textcolor{midgray}{[~~1.229 s] weights (pickle): 0.018 s}\\
           \textcolor{midgray}{[~~1.231 s] weights (safetensors): 0.002s}\\
-          \textcolor{RedLine}{\textbf{[~12.388 s] torch.compile: 10.7 s}}\\
+          \textcolor{RedLine}{\textbf{[~12.388 s] first call: 10.7 s}}\\
           \textbf{[~12.407 s] ready}
         \end{tabular}}
       \end{mlsyscard}
@@ -725,7 +752,7 @@ Request concurrency: 1
           \textcolor{midgray}{[~~1.192 s] built ResNet-50 (25.6 M)}\\
           \textcolor{midgray}{[~~1.213 s] weights (pickle): 0.021 s}\\
           \textcolor{midgray}{[~~1.215 s] weights (safetensors): 0.003s}\\
-          \textcolor{GreenLine}{\textbf{[~~2.660 s] torch.compile: 1.0 s}}\\
+          \textcolor{GreenLine}{\textbf{[~~2.660 s] first call: 1.0 s}}\\
           \textbf{[~~2.676 s] ready}
         \end{tabular}}
       \end{mlsyscard}
@@ -733,14 +760,14 @@ Request concurrency: 1
   \end{columns}
   \vspace{0.10cm}
   {\small
-  \uncover<2->{\textcolor{RedLine}{\textbf{Cold:}} compiling takes 10.7 of 12.4 s (86\%).}\\[0.02cm]
-  \uncover<3->{\textcolor{GreenLine}{\textbf{Cached:}} compiling takes 1.0 s, and the replica is ready at \textbf{2.7 s}, \textbf{4.6$\times$} sooner.}}
+  \uncover<2->{\textcolor{RedLine}{\textbf{Cold:}} the first call takes 10.7 of 12.4 s (86\%).}\\[0.02cm]
+  \uncover<3->{\textcolor{GreenLine}{\textbf{Cached:}} the first call takes 1.0 s, and the replica is ready at \textbf{2.7 s}, \textbf{4.6$\times$} sooner.}}
   \mlsyscredit{Run for this course: images/coldstart\_log.py, PyTorch 2.13.0 on an Apple arm64 CPU, 4 threads, random weights. Key lines quoted from images/coldstart\_log.txt.}
   \note{%
     \mlsysnotemeta{2 min}{Optional}%
     The last chart used typical values, so we ran a small experiment to see a cold start directly. The two logs record ResNet-50 starting on a laptop CPU, first with nothing saved and then again right away. The number in brackets is the time since the process began. Compare the two and find the step that shrank.
 
-    Almost every line is the same. Importing PyTorch takes about a second both times, and reading the weights takes a few hundredths of a second at most. The difference is the line for \texttt{torch.compile}, PyTorch's compiler. It took 10.7 s in the first run and 1.0 s in the second, because the second run reused the compiled code that the first had saved. The replica was ready 4.6 times sooner.
+    Almost every line is the same. Importing PyTorch takes about a second both times, and reading the weights takes a few hundredths of a second at most. The difference is the first call to the model wrapped by \texttt{torch.compile}. It took 10.7 s in the first run and 1.0 s in the second, because the second run reused the compiled code that the first had saved. The replica was ready 4.6 times sooner.
 
     For this reason teams compile once, before release, and ship the result with the model.
 
@@ -830,6 +857,12 @@ Request concurrency: 1
   \note{%
     \mlsysnotemeta{3 min}{Core}%
     The second half of our question was what the promise costs. The fleet we sized used the H100, which is a fast and expensive GPU. The prices at the top add an ordinary CPU server and the T4, a smaller and older GPU. Work out the cost per million images when each one is fully busy. Then decide at what load a group of T4s is cheaper than one H100.
+
+    \notecue{Work it out}{Count T4s costing less than one H100.
+    \[\begin{gathered}% calc: t4-crossover
+      \text{units} = \lfloor \$4 / \$0.53 \rfloor = 7\\
+      \text{crossover load} = 7 \times 400\ \text{images/s} = 2{,}800\ \text{images/s}
+    \end{gathered}\]}
 
     \notecue{Check}{Divide the hourly price by the number of millions of images served in an hour. When full, the H100 is cheapest at \$0.16, although it costs the most to rent.
 
@@ -933,6 +966,7 @@ Request concurrency: 1
     \item Dean and Barroso, ``The Tail at Scale,'' CACM 2013.
     \item Richins et al., ``AI Tax: The Hidden Cost of AI Data Center Applications,'' arXiv 2007.10571.
   \end{itemize}
+  \mlsyscredit{Worked calculations: MLSysIM 0.4.1, except where a slide cites another source.}
   \note{%
     \mlsysnotemeta{1 min}{Core}%
     The best way to make these ideas your own is to redo the calculations by hand. Napkin Math 13.3 is the fleet of 36 GPUs, and Example 13.4 is the batch that waited for a busy worker. The interactive figure for Section 13.4 compares serial and pipelined schedules with equal stage times.

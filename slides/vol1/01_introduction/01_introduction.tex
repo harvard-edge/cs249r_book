@@ -243,6 +243,13 @@
     \mlsysnotemeta{1.5 min}{Optional}%
     We might hope to find every such failure by testing before launch. The number of possible images rules that out. A small color picture, 224 pixels on each side, is stored as 150,528 values, and each value can take 256 levels. The count of possible pictures is therefore a number with 362,508 digits. Most of them are noise that no camera would record, but even the realistic ones are far too many to list. ImageNet, the benchmark that made image-recognition models comparable, checks a model on 50,000.
 
+    \notecue{Work it out}{Each of the three color channels at every pixel can independently take any of 256 levels.
+    \[\begin{gathered}% calc: image-space
+      \text{possible images} = \text{levels}^{\text{channel values}}\\
+      224 \times 224 \times 3 = 150{,}528\ \text{channel values}\\
+      \lfloor 150{,}528 \times \log_{10}(256) \rfloor + 1 = 362{,}508\ \text{decimal digits}
+    \end{gathered}\]}
+
     The distance between what we can test and what the system may meet is called the verification gap. A good test score is still worth having. It is evidence about inputs like the ones we sampled, so we have to keep collecting evidence after launch.
 
     \notecue{Watch for}{Conventional software cannot be tested on every input either. The difference lies in the claim. A unit test checks one stated condition, while an accuracy score describes a whole population of inputs, and that population can change.}
@@ -613,6 +620,13 @@ Self CPU time total: 11.198ms
     \mlsysnotemeta{2 min}{Optional}%
     We can check the memory term by timing a real model. This is GPT-2, a small open language model, producing one token on a single CPU core while PyTorch's profiler records the time spent in each operation. Two kinds of matrix multiply read the weights. The first, \texttt{addmm}, is called 48 times and reads 340 MB. The second, \texttt{mm}, is called once and reads 154 MB.
 
+    \notecue{Work it out}{Count each dense matrix once, omitting biases and normalization, to estimate the weight bytes from the matrix shapes.
+    \[\begin{gathered}% calc: decode-weights
+      \text{weight bytes} = \text{matrix entries} \times \text{bytes per weight}\\
+      \text{blocks: } 12 \times (4 + 2 \times 4) \times 768^2 \times 4\ \text{B} \approx 340\ \text{MB}\\
+      \text{output: } 50{,}257 \times 768 \times 4\ \text{B} \approx 154\ \text{MB}
+    \end{gathered}\]}
+
     If the number of calls set the time, the first would take far longer than the second. It takes a little more than twice as long, and it reads a little more than twice as many bytes. Dividing bytes by time gives nearly the same rate for both, 76 and 79 GB/s, so the time follows the bytes. The overhead term is visible too. The row named \texttt{decode\_step} is time spent in Python and in launching operations, about a quarter of the total.
   }
 \end{frame}
@@ -728,6 +742,12 @@ Self CPU time total: 11.198ms
     \mlsysnotemeta{2.5 min}{Core}%
     The same upgrade can be worth much more to one workload than to another. These bars come from MLSysIM, the course's system simulator, and both workloads run on the NVIDIA H100 from Lecture 0. ResNet-50 classifies a batch of 64 images, all processed together. GPT-2 XL, a larger version of GPT-2, writes one token. Each bar is split into the three terms of the iron law. Arithmetic is the largest part of the ResNet-50 bar. In the GPT-2 XL bar it is almost too small to see, and the time goes to reading weights and to overhead. Predict how much faster each one gets when the bandwidth doubles.
 
+    \notecue{Work it out}{GPT-2 XL traffic, compute, and overhead stay fixed.
+    \[\begin{gathered}% calc: bandwidth-cut
+      \text{latency reduction} = \text{time saved} / \text{original time}\\
+      (0.895725 / 2) / (0.895725 + 0.006067 + 0.49) \approx 32.2\%
+    \end{gathered}\]}
+
     \notecue{Check}{Halve the memory part of each bar and leave the rest alone. GPT-2 XL falls by 32 percent. ResNet-50 falls by 18 percent, because memory was a smaller share of its time. GPT-2 XL barely computes, so we might expect it to gain nearly half. The overhead of launching each layer prevents that, since bandwidth does not touch it. With ideal overlap ResNet-50 would gain nothing, because compute was already its longer stage.}
   }
 \end{frame}
@@ -806,6 +826,12 @@ Self CPU time total: 11.198ms
 
     The levers affect one another, as the comparison shows. On the same accelerator, generating text for one request takes about 150 times as long per operation as large-batch training. It delivers 494.5 TFLOP/s in training and at most 3.35 in generation. With one request, each weight is read from memory, used once, and read again for the next token. In a large batch, one reading serves many examples.
 
+    \notecue{Work it out}{Invert throughput to get time per operation, assuming peak bandwidth and weight reads alone.
+    \[\begin{gathered}% calc: time-per-flop
+      \text{decode time per FLOP} / \text{training time per FLOP} = \text{training rate} / \text{decode rate}\\
+      (989 \times 0.50) / [3.35 \times (2 / 2)] \approx 147.6
+    \end{gathered}\]}
+
     \notecue{Watch for}{Less arithmetic does not always mean less time. Removing scattered weights leaves irregular memory accesses, which can slow the operations that remain.}
   }
 \end{frame}
@@ -870,6 +896,12 @@ Self CPU time total: 11.198ms
   \note{%
     \mlsysnotemeta{2.5 min}{Optional}%
     More computation can buy more accuracy, so a team must decide when to pay for it. This team can add data and gain 2 points of accuracy for \$20,000, or train a larger model and gain 3 points for \$120,000. Gain divided by added cost is the return on compute. It is 1 point per \$10,000 for the data and a quarter of a point for the model. The other half of the decision is what a point is worth. At \$15,000 per point, an upgrade must deliver at least 0.67 points per \$10,000 to break even. The data clears that line and the larger model does not.
+
+    \notecue{Work it out}{Both upgrades start from the same model.
+    \[\begin{gathered}% calc: extra-point
+      \text{break-even value per extra point} = \text{added cost} / \text{added gain}\\
+      (\$120{,}000 - \$20{,}000) / (3 - 2) = \$100{,}000
+    \end{gathered}\]}
 
     \notecue{Check}{When would the larger model be the right choice? It earns back its cost once a point is worth more than \$40,000. Next to adding data, though, it buys only one more point for \$100,000, so it is the better choice only where a point is worth more than that. A spam filter seldom justifies that. In cancer screening, extra cases caught may justify the price, provided the gain holds for the patients the system will serve.}
   }
@@ -979,6 +1011,7 @@ Self CPU time total: 11.198ms
     \item Recht et al., ``Do ImageNet Classifiers Generalize to ImageNet?'' ICML 2019.
     \item Hernandez and Brown, ``Measuring the Algorithmic Efficiency of Neural Networks,'' 2020.
   \end{itemize}
+  \mlsyscredit{Worked calculations: MLSysIM 0.4.1, except where a slide cites another source.}
   \note{%
     \mlsysnotemeta{0.5 min}{Optional}%
     For reading, begin with Chapter 1. Of the papers, Lazer and colleagues is the one to read first, because it tells the full story of Flu Trends. The others are the sources behind the slides on learned software, the Bitter Lesson, the second ImageNet test set, and algorithmic efficiency.

@@ -149,6 +149,13 @@
     \mlsysnotemeta{1.5 min}{Core}%
     To talk about the cost of running a model we need a unit of work, and Lecture 5 gave us one. It is the multiply-accumulate, or MAC, in which one weight multiplies one input and the product is added to a running sum. Think back to the network that classified handwritten digits. It takes 784 pixels, passes them through layers of 128 and 64 neurons, and produces 10 scores. Estimate how many MACs it runs for one digit, and what share of its work is matrix multiplication. Every network today is built from these same MACs in a different arrangement.
 
+    \notecue{Work it out}{Count two FLOPs per MAC and two per output for the bias and activation, treating softmax as one operation per score.
+    \[\begin{gathered}% calc: mnist-work
+      \text{Matrix share} = \text{matrix FLOPs} / \text{total forward FLOPs}\\
+      784 \times 128 + 128 \times 64 + 64 \times 10 = 109{,}184\ \text{MACs}\\
+      2 \times 109{,}184 / [2 \times 109{,}184 + 2 \times (128 + 64 + 10)] \approx 99.82\%
+    \end{gathered}\]}
+
     \notecue{Check}{The network runs 109,184 MACs per digit, and over 99\% of its work is matrix multiplication. The layers do not share that work evenly. The first one connects 784 pixels to 128 neurons, so it accounts for almost all of the total, and an estimate that splits the work equally across layers misses this.}
   }
 \end{frame}
@@ -488,6 +495,12 @@ torch.Size([128, 784])
 
     The totals for whole networks look different. The small CNN has more weights than our dense classifier, 421,408 against 109,184. Its convolutions are not the cause. The CNN ends in dense layers that turn its feature maps into a digit. After pooling, the first dense layer connects every value in 64 square maps, each 7 cells on a side, to each of its neurons. The two dense layers have 128 and 10 outputs, respectively, and hold 96\% of the CNN's weights.
 
+    \notecue{Work it out}{Exclude biases.
+    \[\begin{gathered}% calc: cnn-weights
+      \text{CNN weights} = 3^2 \times 1 \times 32 + 3^2 \times 32 \times 64 + 3{,}136 \times 128 + 128 \times 10 = 421{,}408\\
+      \text{Dense share} = (401{,}408 + 1{,}280) / 421{,}408 \approx 96\%
+    \end{gathered}\]}
+
     \notecue{Watch for}{Sharing saves weights for each feature detector. It does not guarantee that a CNN has fewer weights in total, since that depends on the layer widths and on the dense layers at the end.}
   }
 \end{frame}
@@ -527,7 +540,14 @@ torch.Size([128, 784])
   \mlsyscredit{Dense: equation 2. ResNet-50: Table 8, weight-only proxy, FP32. Layer counts: \booksec{sec-network-architectures-system-implications-6b63}.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    The weights take little memory, and each one now does far more work. A border of zeros lets the filter visit all 50,176 pixels in each image, so each weight we read is used that many times. A layer with only 147.5 KB of weights performs 1.85 billion multiply-adds. The chart shows the effect on a whole network, ResNet-50, the vision example from Lecture 0. Its 8.2 billion FLOPs divided by 102.2 MB of weights give 80.2 FLOPs per byte, against 0.5 for the dense layer. With batched inputs that is enough to keep the arithmetic units busy, so compute usually sets its limit.
+    The weights take little memory, and each one now does far more work. A border of zeros lets the filter visit all 50,176 pixels in each image, so each weight we read is used that many times. A layer with only 147.5 KB of weights performs 1.85 billion multiply-adds.
+
+    \notecue{Work it out}{Assume unit stride.
+    \[\begin{gathered}% calc: filter-reuse
+      \text{MACs per image} = 224 \times 224 \times 36{,}864 = 1{,}849{,}688{,}064\ \text{MACs}
+    \end{gathered}\]}
+
+    The chart shows the effect on a whole network, ResNet-50, the vision example from Lecture 0. Its 8.2 billion FLOPs divided by 102.2 MB of weights give 80.2 FLOPs per byte, against 0.5 for the dense layer. With batched inputs that is enough to keep the arithmetic units busy, so compute usually sets its limit.
 
     The memory has not gone away, however. The layer writes one value per position per output channel, or 3.2 million per image. In FP32 these take 12.8 MB, and training must keep them until the backward pass. In a deep CNN, these activations are what fill the memory during training.
 
@@ -617,8 +637,8 @@ tensor([[[\textcolor{OrangeLine}{\textbf{1.}}, 2., 4., 5.],
     \end{column}
     \begin{column}{0.52\textwidth}
       \vspace{0pt}\normalsize
-      \uncover<2->{$30 \times 8.2$ GFLOP $=$ 246 GFLOP/s\\[0.16cm]}
-      \uncover<3->{$5 \div 0.246$ TFLOP/s $=$ {\Large\textbf{\textcolor{mlsysaccent}{20.3$\times$}}} headroom\\[0.16cm]}
+      \uncover<2->{30 frames/s $\times$ 8.2 GFLOP/frame $=$ 246 GFLOP/s\\[0.16cm]}
+      \uncover<3->{5 TFLOP/s $\div$ 0.246 TFLOP/s $=$ {\Large\textbf{\textcolor{mlsysaccent}{20.3$\times$}}} headroom\\[0.16cm]}
       \uncover<4->{A 100 GFLOP detector: \textbf{1.7$\times$} headroom}
     \end{column}
   \end{columns}
@@ -642,7 +662,7 @@ tensor([[[\textcolor{OrangeLine}{\textbf{1.}}, 2., 4., 5.],
     \mlsysnotemeta{3.5 min}{Optional}%
     We know what ResNet-50 costs and how it runs on a GPU, so we can try a practical question. A camera sends 30 frames a second, and ResNet-50 needs 8.2 GFLOP for each one. The GPU is rated at 10 TFLOP/s, but programs often reach only 50 to 60\% of the rating, so we plan on 5. Estimate how many times over the GPU could handle this stream. Then repeat the estimate for an object detector, which finds where each object is as well as naming it, and which costs 100 GFLOP per frame.
 
-    \notecue{Check}{ResNet-50 needs $30 \times 8.2 = 246$ GFLOP/s, so the GPU has about 20 times the capacity required. The detector needs 3 TFLOP/s, which leaves only 1.7 times, not enough for a second camera. Planning with the rated 10 TFLOP/s would hide how close the detector is to the limit.}
+    \notecue{Check}{ResNet-50 needs 30 frames/s $\times$ 8.2 GFLOP/frame $=$ 246 GFLOP/s, so the GPU has about 20 times the capacity required. The detector needs 3 TFLOP/s, which leaves only 1.7 times, not enough for a second camera. Planning with the rated 10 TFLOP/s would hide how close the detector is to the limit.}
 
     \notecue{Watch for}{A single stream runs at batch one, where a GPU usually falls well below the 50\% assumed here. Measure on the real hardware before relying on the estimate.}
   }
@@ -886,6 +906,12 @@ tensor([[[\textcolor{OrangeLine}{\textbf{1.}}, 2., 4., 5.],
 
     One difference matters to the machine. The positions of a convolution can be computed in any order. Here each state is made from the one before it, so the last of 1,000 steps cannot begin until the other 999 are done. Each new state value uses all 100 inputs and all 128 values of the old state. Computing the entire new state takes only 29,184 multiply-adds, but the steps form a chain. The simple recurrent network shown here goes back to Elman in 1990.
 
+    \notecue{Work it out}{Count only the input and recurrent projections, excluding biases and activations.
+    \[\begin{gathered}% calc: recurrent-step
+      \text{MACs per step} = \text{state width} \times (\text{input width} + \text{previous state width})\\
+      128 \times (100 + 128) = 29{,}184\ \text{MACs per step}
+    \end{gathered}\]}
+
     \notecue{Watch for}{Parallel hardware still helps within a step, and across separate sequences in a batch. It cannot shorten the chain itself.}
   }
 \end{frame}
@@ -949,7 +975,7 @@ tensor([[[\textcolor{OrangeLine}{\textbf{1.}}, 2., 4., 5.],
         \draw[midgray, line width=1pt, rounded corners=2pt] (0.6,-0.45) rectangle (5.2,0.45);
         \draw[->, line width=1pt, midgray] (in.east) -- (0.6,0);
         \draw[->, line width=1pt, midgray] (5.2,0) -- (5.6,0) node[right, font=\footnotesize] {$c_t, h_t$};
-        \node[font=\footnotesize, anchor=north] at (2.9,-0.5) {one matrix, 512 rows $= 4 \times 128$};
+        \node[font=\footnotesize, anchor=north] at (2.9,-0.5) {two matrices, $4 \times 128$ rows each};
       \end{tikzpicture}\\[0.15cm]
 \begin{semiverbatim}\footnotesize
 >{}>{}> lstm = nn.LSTM(input_size=100,
@@ -984,7 +1010,7 @@ torch.Size([512, 128])
   \mlsyscredit{\bookref{sec-network-architectures-algorithmic-structure-9dea}, \booksec{sec-network-architectures-evolution-sequence-processing-d809}, and \booksec{sec-network-architectures-system-implications-18c3} (Hochreiter and Schmidhuber 1997). Console: run here, PyTorch 2.14.1 (images/torch\_shapes.py); layout: torch.nn.LSTM documentation.}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
-    Slow steps were not the only difficulty with recurrence. Over a long sequence the gradient also fades, as it does in deep plain networks. In 1997 Hochreiter and Schmidhuber introduced the long short-term memory network, or LSTM. It adds a second state, $c$, that can pass along nearly unchanged, and gates that control it. Each gate multiplies values by factors between zero and one. A forget gate near one passes the old cell state's contribution through almost unchanged. The input gate controls how much the cell adds to that contribution. The standard form, with a forget gate added later, takes four sets of weights instead of one. PyTorch stacks them into one matrix, which is why a state 128 wide shows 512 rows. Each step costs four times as much, and the steps still run in order.
+    Slow steps were not the only difficulty with recurrence. Over a long sequence the gradient also fades, as it does in deep plain networks. In 1997 Hochreiter and Schmidhuber introduced the long short-term memory network, or LSTM. It adds a second state, $c$, that can pass along nearly unchanged, and gates that control it. Each gate multiplies values by factors between zero and one. A forget gate near one passes the old cell state's contribution through almost unchanged. The input gate controls how much the cell adds to that contribution. The standard form, with a forget gate added later, takes four sets of weights instead of one. PyTorch stacks them separately for input and state, giving each matrix 512 rows. Each step costs four times as much, and the steps still run in order.
 
     The right side shows what recurrence offers in return. During inference a network keeps only its current state and overwrites it at every step. For a plain network 512 wide, that is 2 KB however long the stream runs, which suits a microcontroller. Training is different. The backward pass needs every state, so memory grows with the length of the sequence.
   }
@@ -1115,6 +1141,7 @@ torch.Size([512, 128])
     \item Howard et al., ``MobileNets: Efficient Convolutional Neural Networks for Mobile Vision Applications,'' 2017 (arXiv 1704.04861).
     \item Chetlur et al., ``cuDNN: Efficient Primitives for Deep Learning,'' 2014 (arXiv 1410.0759).
   \end{itemize}
+  \mlsyscredit{Worked calculations: MLSysIM 0.4.1, except where a slide cites another source.}
   \note{%
     \mlsysnotemeta{1 min}{Optional}%
     The reading for this lecture is \booksec{sec-network-architectures-architectural-principles-engineering-tradeoffs-362e} to \booksec{sec-network-architectures-rnns-sequential-pattern-processing-f804}. Two parts deserve a slow reading, the worked im2col example in \booksec{sec-network-architectures-computational-mapping-824c} and the table of normalization methods in \booksec{sec-network-architectures-making-depth-trainable}. The four interactive figures cover the drawings we used today, and the TinyTorch module asks you to build a convolution in code. The three papers are the original sources for residual networks, for MobileNet, and for cuDNN, the GPU library whose unfolding method we worked by hand.

@@ -178,6 +178,12 @@
 
     Only the waiting counts. If a transfer runs while the GPU is still computing, it adds nothing to the step. The time left after subtracting the overlap is called exposed. If half of the 30 ms could be hidden behind the backward pass, the exposed share would fall to about 7\%. Lecture 5 explains how to arrange that.
 
+    \notecue{Work it out}{If the backward pass hides half the transfer, the compute time stays fixed.
+    \[\begin{gathered}% calc: exposed-share
+      \text{exposed share} = \text{exposed time} / (\text{compute time} + \text{exposed time})\\
+      30\ \text{ms} \times 0.5 = 15\ \text{ms} \qquad 15 / (200 + 15) \approx 6.98\%
+    \end{gathered}\]}
+
     \notecue{Watch for}{The 1 ms and 30 ms are illustrative inputs. They were not calculated from the link rates.}
   }
 \end{frame}
@@ -323,6 +329,11 @@
 
     The two costs are equal when $n = \alpha\beta$, which is 75 KB for this InfiniBand link, whose 400 Gb/s generation the table calls NDR.
 
+    \notecue{Work it out}{Each GPU divides its slice equally among matching peers.
+    \[\begin{gathered}% calc: ring-chunk
+      \text{chunk} = 175\ \text{billion} \times 2\ \text{B} / (8 \times 8) / [1{,}024 / (8 \times 8)] = 5.46875\ \text{GB} / 16 \approx 342\ \text{MB}
+    \end{gathered}\]}
+
     \notecue{Watch for}{These values of $\alpha$ and $\beta$ are modeled. Real ones change with the number of switches and the load.}
   }
 \end{frame}
@@ -396,6 +407,12 @@
     We should test the model against a measurement. NCCL, NVIDIA's collective library, comes with a benchmark that times AllReduce at many sizes. The red points are its results on eight H100s in one node. The blue curve is our model, with its startup time taken from the small messages and its bandwidth from the largest one.
 
     The curve fits well at both ends, where it was fitted. In the shaded middle, from 8 to 128 MiB, the real operation takes up to 1.7 times as long as the model says. AllReduce can take several rounds. Small chunks may leave some NVLink channels idle, but these timings alone cannot tell us why bandwidth rises gradually. Gradients are often sent in groups of that size, so in this range we should measure.
+
+    \notecue{Work it out}{Use microseconds.
+    \[\begin{gathered}% calc: allreduce-fit
+      \text{slowdown} = \text{measured time} / (\text{floor} + \text{bytes} / \text{bandwidth})\\
+      83.04\ \text{µs} / (17.04\ \text{µs} + 8{,}388{,}608\ \text{B} / (274{,}230\ \text{B/µs})) \approx 83.04 / 47.63 \approx 1.74
+    \end{gathered}\]}
 
     \notecue{Watch for}{This run used NVLink inside one node. The numbers do not describe InfiniBand. The \texttt{busbw} column rescales \texttt{algbw} by the traffic factor for a ring. Lecture 5 derives that factor. The result can exceed the one-way link rate because it assumes ring traffic even when the library uses another schedule.}
   }
@@ -479,6 +496,12 @@
     \mlsysnotemeta{3 min}{Core}%
     All those upper switches are costly, and a designer will ask whether a quarter of them would do. The cluster costs \$50M and spends 30\% of each step communicating. In this scenario all of that traffic crosses the middle of the network. Estimate how much slower training becomes on the 4:1 network, and what the lost time is worth.
 
+    \notecue{Work it out}{Ranks alternate between halves, so every ring edge crosses the cut and half the senders transmit in each direction.
+    \[\begin{gathered}% calc: cut-traffic
+      \text{bytes each way} = \text{payload} \times \text{ring factor} \times \text{senders on one side}\\
+      5\ \text{GB} \times [2 \times (1{,}024 - 1) / 1{,}024] \times (1{,}024 / 2) = 5{,}115\ \text{GB}
+    \end{gathered}\]}
+
     \notecue{Check}{The cut has a quarter of the capacity, so communication takes four times as long. Computing still takes 0.70 of the old step, and communication grows from 0.30 to 1.20. The new step is 1.90, so the cluster runs at 0.53 of its former speed. The lost 47.4\% of a \$50M cluster is about \$23.7M. A slowdown of four would be right only if the job did nothing but communicate.}
 
     \notecue{Watch for}{This is a worst case. If neighbors in the exchange sit on the same side, far less traffic crosses the cut.}
@@ -488,11 +511,11 @@
 \begin{frame}{Rails give each GPU slot its own switch network}
   \centering
   \mlsyssteps[width=0.9\textwidth,height=4.75cm,keepaspectratio]{rails_step}{3}\\[0.1cm]
-  {\small Matching slots across model copies hold the same part, so gradients stay on one rail.}
+  {\small Matching slots at one stage across copies share a part, so gradients stay on one rail.}
   \mlsyscredit{Network Fabrics, figure 9, \booksec{sec-network-fabrics-rail-optimized}, Napkin Math 3.3, and Lighthouse 3.1. Three nodes and four GPUs per node drawn.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    The last estimate assumed that every exchange crosses the middle. We can often avoid that by wiring the network to fit the job. Inside a node, the GPUs work on different parts of the model and exchange data over NVSwitch. Between nodes, the traffic is different. GPU 0 holds the same part of the model as GPU 0 in the nodes that train other copies, so those GPUs must combine gradients.
+    The last estimate assumed that every exchange crosses the middle. We can often avoid that by wiring the network to fit the job. Inside a node, the GPUs work on different parts of the model and exchange data over NVSwitch. Between nodes, the traffic is different. GPU 0 holds the same part as GPU 0 at the same stage in each other copy, so those GPUs must combine gradients.
 
     A rail-optimized network follows this pattern. Every GPU 0 connects to one switch network, every GPU 1 to another, and so on. The highlighted lines show rail 0, whose gradients never meet the traffic of the other rails. In our cluster this gives eight separate rails of 128 GPUs.
 
@@ -519,6 +542,13 @@
     Google did go further with its TPU clusters. In a three-dimensional torus, each chip is wired directly to six neighbors, and the edges wrap around. There are no separate switches to buy. Data for a distant chip is passed along by the chips between.
 
     The two charts show the price, for 4,096 chips. The torus has a quarter of the fat-tree's capacity across the middle, and its longest route is 24 neighbor hops instead of 5 switch traversals. Whether that matters depends on the traffic. A ring exchange only talks to neighbors, so it hardly notices. When every chip must send to every other, as in mixture-of-experts models, most of the data travels far and crowds the middle. TPU v4 regains some flexibility with optical switches, whose small mirrors redirect light to rearrange blocks of chips between jobs.
+
+    \notecue{Work it out}{The torus wraps around, so the cut crosses two planes at the same link rate as the full fat-tree.
+    \[\begin{gathered}% calc: cut-bandwidth
+      \text{one-way bandwidth} = \text{crossing links} \times \text{rate per link}\\
+      \text{torus: } 2 \times 16^{2} \times 50\ \text{GB/s} = 25.6\ \text{TB/s}\\
+      \text{fat-tree: } (4{,}096 / 2) \times 50\ \text{GB/s} = 102.4\ \text{TB/s}
+    \end{gathered}\]}
   }
 \end{frame}
 
@@ -551,6 +581,11 @@
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
     Does paying for full capacity through the middle end congestion? Consider 256 GPUs that all write to the same storage server at the same moment. This pattern, many senders and one receiver, is called incast. Decide whether a non-blocking network prevents trouble here, and why.
+
+    \notecue{Work it out}{The burst reaches an empty queue at line rate.
+    \[\begin{gathered}% calc: incast-fill
+      \text{fill time} = 4\ \text{MB} / [(63 \times 0.05 - 0.05)\ \text{MB/µs}] = 4\ \text{MB} / (3.10\ \text{MB/µs}) \approx 1.29\ \text{µs}
+    \end{gathered}\]}
 
     \notecue{Check}{It does not. Non-blocking describes the middle of the network, and the trouble here is at the edge. On the radix-64 leaf switch, 31 local ports and 32 spine uplinks feed one egress port. The other 193 streams queue upstream at the spine switches. The 63 ingress ports offer 3.15 TB/s. The egress port sends 50 GB/s, so the queue grows at 3.10 TB/s. The port's 4 MB share of the 32 MB switch buffer fills in 1.3 \textmu s. Once arrivals stop, a full buffer takes 80 \textmu s to drain. More switches in the middle would not widen that port. The remedies change the traffic instead. Senders can take turns, partial results can be combined in stages, and gradients can be given priority over other data.}
 
@@ -587,7 +622,7 @@
     \begin{column}{0.52\textwidth}
       \uncover<2->{\begin{mlsyscard}{RedLine}
         \textbf{Microsoft, 2016: the answer is B}\\[0.1cm]
-        Switches flooded the dead server's lossless packets to every port. PAUSE frames closed a loop of full buffers.\\[0.12cm]
+        Switches sent lossless packets for the dead server to every other port. PAUSE frames closed a loop of full buffers.\\[0.12cm]
         \uncover<3->{\textbf{Recovery:} a watchdog timer drops packets so the loop can drain.\\[0.08cm]
         \textbf{Fix:} keep broadcast out of lossless classes; drop when the address entry is incomplete.}
       \end{mlsyscard}}
@@ -598,7 +633,7 @@
     \mlsysnotemeta{2.5 min}{Core}%
     Now we can answer the question that opened the lecture. Each of these four switches is full, and each holds packets for the next switch around the circle. None can send until the next has room. This is a deadlock, and it would remain even if every server stopped sending.
 
-    At Microsoft, the switches did not know where the dead server was, so they sent its packets out of every port. Ethernet normally does this, but these packets were in the lossless class and could not be dropped. Buffers filled, the pauses spread, and they closed a circle. The answer was B.
+    At Microsoft, the switches did not know where the dead server was, so they sent packets for it out of every other port. Ethernet normally does this, but these packets were in the lossless class and could not be dropped. Buffers filled, the pauses spread, and they closed a circle. The answer was B.
 
     To break the circle, something must give way. A watchdog timer notices a pause that lasts too long and drops some packets, and RDMA sends them again. Microsoft's lasting fix was to keep flooded packets out of the lossless class.
 
@@ -667,12 +702,18 @@
   \centering
   \safeimg[width=0.88\textwidth,height=4.2cm,keepaspectratio]{silent_waste.pdf}\\[0.1cm]
   {\small Another silent fault: a link that connects at 200 instead of 400 Gb/s still reports itself as up.}
-  \mlsyscredit{\bookref{sec-network-fabrics-monitoring} and \booksec{sec-network-fabrics-link-telemetry} (scenario: 10\% bandwidth loss slows each step 2 to 3\%; lines derived at \$2 per GPU-hour).}
+  \mlsyscredit{\bookref{sec-network-fabrics-monitoring} and \booksec{sec-network-fabrics-link-telemetry} (scenario: 10\% bandwidth loss slows each step 2 to 3\%; cost at \$2 per GPU-hour).}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
     A dead link raises an alarm and is replaced. A weak one may not, and the chart shows what it can cost. Suppose a fault takes away 10\% of the bandwidth. Communication is only part of each step, so the step becomes just 2 to 3\% slower. That is easy to mistake for ordinary variation in step time. But 1,024 GPUs all lose that time in every step. After 30 days the loss is between 14,746 and 22,118 GPU-hours, which at \$2 per hour is roughly \$30,000 to \$44,000.
 
     Another silent fault happens at startup, when the two ends of a link agree on a speed. If the signal is poor, they may settle on 200 Gb/s instead of 400, which is half the bandwidth. The link then reports that it is up, which is true, and says nothing about being slow.
+
+    \notecue{Work it out}{The same work takes three percent longer than the healthy run.
+    \[\begin{gathered}% calc: extra-hours
+      \text{extra GPU-hours} = \text{GPUs} \times \text{original hours} \times \text{step time increase}\\
+      1{,}024 \times (30 \times 24\ \text{h}) \times 0.03 = 22{,}118.4\ \text{GPU-hours}
+    \end{gathered}\]}
 
     \notecue{Watch for}{A tool such as \texttt{ping} shows only that a link is connected. It does not measure bandwidth. The 2 to 3\% slowdown and the hourly price are scenario assumptions.}
   }
@@ -846,6 +887,7 @@
     \item Gangidi et al., ``RDMA over Ethernet for Distributed AI Training at Meta Scale,'' SIGCOMM 2024.
     \item Jouppi et al., ``TPU v4: An Optically Reconfigurable Supercomputer for Machine Learning,'' ISCA 2023.
   \end{itemize}
+  \mlsyscredit{Worked calculations: MLSysIM 0.4.1, except where a slide cites another source.}
   \note{%
     \mlsysnotemeta{0.5 min}{Core}%
     To make this material your own, begin with the exercise. Repeat the estimate of the oversubscribed cluster for a 2:1 network, and check that about 23\% of the throughput is lost. Then open the two interactive figures. The one on the PFC deadlock lets you follow the circle of pauses at your own pace. Among the papers, start with Guo et al., because it tells the story behind today's opening question. The others are the sources for the cost model, the fat-tree, Meta's RoCE network, and the TPU torus.

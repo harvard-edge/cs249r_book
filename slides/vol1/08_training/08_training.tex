@@ -484,6 +484,12 @@
 
     The green band is what each layer saves for each token: 34 bytes for each of its 1,600 hidden values, or 54.4 kB. Twice as many tokens need twice as much, so the band rises in a straight line. The red band is the attention scores. Attention compares every token with every other token, so a sequence of length $S$ needs an $S \times S$ table in each of the 25 attention heads of every layer. Doubling the length makes that table four times as large.
 
+    \notecue{Work it out}{Assume FP16 without recomputation.
+    \[\begin{gathered}% calc: saved-activations
+      A(S) = \text{layers} \times \text{batch} \times (\text{bytes per vector} \times S + \text{bytes per score} \times \text{heads} \times S^2)\\
+      A(1{,}024) = 48 \times 32 \times [34 \times 1{,}600 \times 1{,}024 + (2 + 1 + 2) \times 25 \times 1{,}024^2]\ \text{B} \approx (85.56 + 201.33)\ \text{GB} \approx 286.9\ \text{GB}
+    \end{gathered}\]}
+
     The dashed line is the whole memory of the H100. The activations cross it before the sequence reaches even 512 tokens, and we want 1,024.
 
     \notecue{Watch for}{The square applies only to sequence length. Doubling the batch doubles both bands.}
@@ -517,6 +523,11 @@
     Many teams start from a trained model and continue training it on their own task, which is called fine-tuning. Its memory depends on which parameters they train.
 
     Compare two choices for Llama 3 8B. Full fine-tuning updates all 8 billion parameters. Low-rank adaptation, or LoRA, freezes all 8 billion and trains 6.8 million new parameters, held in small matrices placed beside the frozen ones (Hu et al., 2021). In both cases the activations take 36.5 GB, for 4 sequences of 2,048 tokens. This assumes attention that never stores its score tables (Part 2). Add up the memory for each choice and compare it with 85.9 GB.
+
+    \notecue{Work it out}{Add frozen weights, trainable state and activations in GB, excluding workspace.
+    \[\begin{gathered}% calc: fine-tuning-memory
+      \text{full: } 8.0 \times 16 + 36.5 = 164.5 \quad \text{LoRA: } 8.0 \times 2 + 0.0068 \times 16 + 36.5 \approx 52.6
+    \end{gathered}\]}
 
     \notecue{Check}{Full fine-tuning holds 16 GB of weights. Gradients, master copies, and moments add 14 bytes per parameter, or 112 GB. With the activations that is about 165 GB, which does not fit. LoRA still needs the 16 GB of weights. A frozen weight, however, has no gradient, no master copy, and no moments, so the 112 GB shrinks to 0.11 GB for the added matrices. The total is about 53 GB, which fits.}
 
@@ -560,6 +571,11 @@
 
     The first job is like that counter. It is busy 95 percent of the time, but its kernels keep waiting for data to arrive from the chip's memory, and its MFU is only 20 percent. The second job, the image classifier ResNet-50, is short of data. Its host computer prepares images too slowly, so the GPU stands idle almost half the time.
 
+    \notecue{Work it out}{Count three forward passes per image.
+    \[\begin{gathered}% calc: resnet-mfu
+      \text{MFU} = \text{useful rate} / \text{peak} = 5{,}250 \times 24.6\ \text{GFLOP/s} / (989\ \text{TFLOP/s}) = 129.15 / 989 \approx 13.1\%
+    \end{gathered}\]}
+
     Busy time therefore sets a ceiling on MFU, and MFU can sit far below it. A faster GPU would help neither job much. The first needs kernels that read and write less memory for the arithmetic they do, and the second needs its images sooner.
   }
 \end{frame}
@@ -578,6 +594,12 @@
   \note{%
     \mlsysnotemeta{2 min}{Optional}%
     The ResNet-50 job was not always short of data. The shortage began when its GPU was upgraded. In the chart, orange is the number of images per second that the GPU can train on, and green is the number that the host computer can prepare. With the older A100, the host prepares more than the GPU can use, and the GPU stays fully fed. The H100 can use about three times as many images, 10,144 per second, but the host is unchanged. It still supplies 5,250 images per second, so the GPU is busy only 52 percent of the time.
+
+    \notecue{Work it out}{Assume equal fractions of peak throughput and 375 images per second from each worker.
+    \[\begin{gathered}% calc: host-workers
+      \text{demand} = \text{A100 rate} \times \text{H100 peak} / \text{A100 peak} = 3{,}200 \times 989 / 312 \approx 10{,}143.59\\
+      \text{workers} = \lceil\text{demand} / \text{rate per worker}\rceil = \lceil 10{,}143.59 / 375 \rceil = 28
+    \end{gathered}\]}
 
     As we saw in Lecture 4b, the slowest stage sets the pace. The upgrade made the host the slowest stage, and an even faster GPU would only wait longer. The repair belongs on the host side. Each worker process prepares 375 images per second, so the H100 needs 28 workers where this host has 14. The team could also decode images on the GPU or store them already decoded.
   }
@@ -618,6 +640,11 @@
     Worker processes make the host faster. The other half of the fix, prefetching, changes when the host does its work. Lecture 7 overlapped copies with computation, and here we do the same with reading files. The top schedule has no prefetching, and its times are illustrative. The host opens a file and reads two batches while the GPU waits. Then the GPU trains on both, 15 minutes each, while the host waits. Only then does the host open the next file and read the third batch. Taking turns in this way, they need 95 minutes for three batches.
 
     In the bottom schedule the host does not stop. As soon as the first batch is ready, the GPU starts training on it, and the host goes on to read the second. By the time the GPU finishes, the next batch is waiting. After the first 20 minutes the GPU is never idle, and the same work takes 65 minutes. No block became shorter. They only overlap.
+
+    \notecue{Work it out}{Training starts when data and GPU are ready.
+    \[\begin{gathered}% calc: prefetch-timing
+      \text{finish (min): } 7.5 + 12.5 + 15 = 35 \quad \max(20 + 10,35) + 15 = 50 \quad \max(30 + 7.5 + 12.5,50) + 15 = 65
+    \end{gathered}\]}
 
     This works as long as the host can prepare a batch at least as fast as the GPU uses one. If the host is slower, the gaps shrink but do not disappear.
   }
@@ -804,6 +831,7 @@
     \item Zhang et al., ``OPT: Open Pre-trained Transformer Language Models,'' 2022, and its logbook (metaseq, projects/OPT/chronicles).
     \item Narayanan et al., ``Efficient Large-Scale Language Model Training on GPU Clusters Using Megatron-LM,'' SC 2021.
   \end{itemize}
+  \mlsyscredit{Worked calculations: MLSysIM 0.4.1, except where a slide cites another source.}
   \note{%
     \mlsysnotemeta{0.5 min}{Core}%
     The chapter covers today's material, and the interactive figure lets you explore the two prefetching schedules that we compared. The four papers stand behind our examples. The PaLM paper describes the loss spikes and contains the MFU table. The ZeRO paper counts the same 16 bytes per parameter that we did. The OPT paper comes with the public logbook of restarts. The Megatron-LM paper reports 44 to 52 percent of peak on GPU clusters. That figure is HFU, so do not set it beside PaLM's MFU.

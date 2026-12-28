@@ -414,7 +414,7 @@
 
     The bandwidth we need is the compute rate divided by the arithmetic intensity, the number of operations done with each byte. Suppose there is no reuse, so each byte supports about one operation. The H100 can do 989 trillion operations per second. How much bandwidth would that take, and how does it compare with the 3.35 TB/s it has?
 
-    \notecue{Check}{It would take 989 TB/s, which is 295 times more than HBM provides. A rate of 3.35 TB/s sounds like plenty, and for most computers it would be. Here it lets the arrays reach less than 1 percent of their peak. To close the gap, each byte must be used about 295 times once it arrives. That means holding it in SRAM and registers while the work is done.}
+    \notecue{Check}{It would take 989 TB/s, which is 295 times more than HBM provides. A rate of 3.35 TB/s sounds like plenty, and for most computers it would be. Here it lets the arrays reach less than 1 percent of their peak. To close the gap, we need about 295 FLOPs per byte read from HBM. That means holding it in SRAM and registers while the work is done.}
   }
 \end{frame}
 
@@ -554,6 +554,12 @@
     \mlsysnotemeta{3.5 min}{Core}%
     We can now use the ridge on real layers. The table lists five of them, with the operations each performs and the bytes it moves. For each one, divide operations by bytes and compare the result with 295. For the layers that fall below, multiply their intensity by 3.35 TB/s to find the fastest they could run. Below the ridge, the fraction of peak is the intensity divided by 295.
 
+    \notecue{Work it out}{Count each input, weight and output once for the classifier head.
+    \[\begin{gathered}% calc: classifier-peak
+      \text{fraction of peak} = (\text{FLOPs} / \text{bytes}) \times \text{bandwidth} / \text{peak rate}\\
+      (131{,}072{,}000 / 4{,}291{,}072) \times 3.35 / 989 \approx 0.10346 \approx 10.3\%
+    \end{gathered}\]}
+
     \notecue{Check}{Only the first two are compute bound. The convolution applies one small filter at every position in the image, so its weights are used many times. The QKV projection forms queries, keys, and values, reusing its weights across 8 prompts of 1,024 tokens each. The other three are below the ridge. The fully connected layer reuses its weights only across the 32 images in the batch, and can reach about 10 percent of peak. LayerNorm does little work on each value, and can reach 0.7 percent. Decoding uses each weight once per token, and can reach 0.3 percent. Decoding is almost all matrix multiplication, so the type of operation does not settle the question. Reuse does.}
 
     \notecue{Watch for}{These are upper limits computed from counted bytes, not measured speeds.}
@@ -627,6 +633,12 @@
 
     \notecue{Check}{It crosses near 415. Our rule would suggest 295, but that falls short, because every input also has to be read and every output written. At large batches those bytes add up, and the curve bends.}
 
+    \notecue{Work it out}{For square width $n$ and ridge $R$, read weights once per batch, read each input once and write each output once.
+    \[\begin{gathered}% calc: batch-crossing
+      I = Bn / (n + 2B) \qquad B_{\text{ridge}} = nR / (n - 2R)\\
+      2{,}048 \times (989 / 3.35) / [2{,}048 - 2 \times (989 / 3.35)] \approx 414.82 < 415
+    \end{gathered}\]}
+
     \notecue{Watch for}{Requests must wait while a large batch fills. Lecture 13 takes up that trade.}
   }
 \end{frame}
@@ -681,6 +693,12 @@
   \note{%
     \mlsysnotemeta{3 min}{Core}%
     INT8 doubles the peak and leaves the bandwidth alone, so the ridge moves from 295 to 591. A layer that was above the old ridge can end up below the new one. The top group of bars is the stage-3 convolution from our table. In FP16 it stood at 563, and arithmetic limited it. After the model is converted to INT8, a profiler reports that memory limits it. What happened, and how would you fix it?
+
+    \notecue{Work it out}{Assume conversion adds no traffic.
+    \[\begin{gathered}% calc: mixed-intensity
+      \text{mixed intensity} = \text{operations} / (\text{activation bytes} + \text{FP16 weight bytes} / 2)\\
+      7{,}398{,}752{,}256 \ \text{OP} / (12{,}845{,}056 + 294{,}912 / 2)\ \text{B} \approx 569.46\ \text{OP/B} < 590.75\ \text{OP/B}
+    \end{gathered}\]}
 
     \notecue{Check}{The weights were converted, but the activations passed between layers stayed in FP16. This filter is small. At batch 32 the input and output activations take 12.845 MB together, while the FP16 weights take only 0.295 MB. Halving the weight bytes barely changes the traffic. With the unrounded counts, the intensity rises to 569 while the ridge rises to 591. The INT8 hardware is not slow. It is waiting for data. The fix is to keep the activations in INT8 as well, which halves all of the bytes and raises the intensity to 1,126.}
 
@@ -829,7 +847,14 @@
     \mlsysnotemeta{2.5 min}{Core}%
     We can now answer both opening questions. The first TPU won with option C. A read from DRAM costs as much energy as 173 multiplies, so the chip was designed to avoid such reads. It kept activations in a 24 MB buffer beside the arithmetic, and its array could use each value up to 256 times before letting it go. A slow clock was no handicap, because up to 65,536 multipliers could work on every tick.
 
-    The second question was why INT8 helped ResNet-50 so much more at large batch. With many images, arithmetic limits the large convolutions above the ridge, and INT8 raises that ceiling. At 25.2 percent of peak, INT8 gives 4 times the throughput of TF32. With one image, the arithmetic needs only about 4 microseconds at the chip's peak rate, out of a pass of 0.3 milliseconds. Most of the rest is the minimum time each kernel takes on the GPU. That cost does not depend on the number format, so INT8 can do little about it.
+    The second question was why INT8 helped ResNet-50 so much more at large batch. With many images, arithmetic limits the large convolutions above the ridge, and INT8 raises that ceiling. At 25.2 percent of peak, INT8 gives 4 times the throughput of TF32. With one image, the arithmetic needs only about 4 microseconds at the chip's peak rate, out of a pass of 0.3 milliseconds.
+
+    \notecue{Work it out}{Add microseconds without overlap.
+    \[\begin{gathered}% calc: batch-one-speedup
+      \text{speedup} = (5 + 56 \times 5 + 30.516 + 65.723) / (5 + 56 \times 5 + 7.629 + 16.422) \approx 1.2
+    \end{gathered}\]}
+
+    Most of the rest is the minimum time each kernel takes on the GPU. That cost does not depend on the number format, so INT8 can do little about it.
 
     Both answers have the same form. A chip delivers its speed only when its arithmetic is what the work is waiting for.
   }
@@ -891,6 +916,7 @@
     \item Sze, Chen, Yang, Emer, ``Efficient Processing of Deep Neural Networks: A Tutorial and Survey,'' Proc. IEEE 2017.
     \item Horowitz, ``Computing's Energy Problem,'' ISSCC 2014; its 7 nm update in Jouppi et al., ``Ten Lessons,'' ISCA 2021.
   \end{itemize}
+  \mlsyscredit{Worked calculations: MLSysIM 0.4.1, except where a slide cites another source.}
   \note{%
     \mlsysnotemeta{0.5 min}{Core}%
     Five of the worked examples in the chapter are worth doing by hand, because they are calculations we did in class. The interactive figures let you step through the systolic array, the sparse selector, and the H100 roofline.

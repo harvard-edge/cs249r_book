@@ -412,6 +412,13 @@
     \mlsysnotemeta{1 min}{Optional}%
     These charts test that rule on networks that share our 784 inputs and 10 outputs. On the left, two hidden layers grow wider together. The curve bends toward the dashed line, along which doubling the width multiplies the work by four. It does not quite reach four, because the input stays at 784 pixels, and the first layer therefore grows only in step with the width. On the right, the network grows deeper, and the work and the saved activations both rise in a straight line. This makes depth look like the cheaper choice, but depth has a price that these charts do not show. Layers run one after another, so a deeper network makes the machine wait at more steps, and the gradient has farther to travel.
 
+    \notecue{Work it out}{Only connections between the two hidden layers grow with the square of their common width $w$.
+      \[\begin{gathered}% calc: width-cost
+        \text{MACs per digit} = w \times (784 + w + 10)\\
+        2{,}048 \times (784 + 2{,}048 + 10) = 5{,}820{,}416\\
+        4{,}096 \times (784 + 4{,}096 + 10) = 20{,}029{,}440 \qquad 20{,}029{,}440 / 5{,}820{,}416 \approx 3.44
+      \end{gathered}\]}
+
     \notecue{Watch for}{Depth alone does not guarantee accuracy. On the CIFAR-10 images, a residual network (ResNet) with 1,202 layers tested worse than one with 110.}
   }
 \end{frame}
@@ -444,6 +451,11 @@
     The bars count every operation in one forward pass over a batch of 32 digits. The first three rows are the matrix multiplications, and the first layer is much the largest, just as we found by hand. The last row holds everything else, all the biases and all the activations together. We count one bias addition and one activation per output, approximating softmax as one operation per score. That gives 0.2\% of the total, which is too small to see. The shapes explain why. A multiplication happens for every weight, while an activation happens only once for every output, and a layer has far more weights than outputs.
 
     A chip that is good at multiplying matrices is therefore good at nearly all of this work. Google built its Tensor Processing Unit, or TPU, on that observation. The board in the photo is an earlier generation of the TPU from Lecture 2, and its chips give much of their area to grids of multipliers.
+
+    \notecue{Work it out}{Divide twice the batch MAC count by all forward FLOPs.
+      \[\begin{gathered}% calc: matrix-share
+        \text{Matrix share} = 2 \times 32 \times 109{,}184 / 7{,}000{,}704 \approx 99.82\%
+      \end{gathered}\]}
 
     \notecue{Next}{If nearly all the operations are matrix multiplications, we would expect nearly all the time to be spent there too.}
   }
@@ -480,24 +492,29 @@ Self CPU time total: 4.823ms
   \begin{tikzpicture}[xscale=1.3, font=\small]
     \node[anchor=east, align=right] at (-0.15,1.9) {\textbf{Batch 1}\\219K ops};
     \fill[BlueL, draw=BlueLine, line width=0.9pt] (0,1.55) rectangle (4.375,2.25);
-    \node[text=BlueLine] at (2.1875,1.9) {437.5 KB weights, used once};
+    \node[text=BlueLine] at (2.1875,1.9) {437.5 KB of parameters};
     \fill[OrangeL, draw=OrangeLine, line width=0.9pt] (4.375,1.55) rectangle (4.422,2.25);
     \node[anchor=west, align=left] at (6.1,1.9) {{\Large\textbf{\textcolor{BlueLine}{0.5}}} FLOP/byte};
     \node[anchor=west, text=midgray] at (4.5,1.9) {442 KB};
     \uncover<3->{
       \node[anchor=east, align=right] at (-0.15,0.35) {\textbf{Batch 32}\\7.0M ops};
       \fill[BlueL, draw=BlueLine, line width=0.9pt] (0,0) rectangle (4.375,0.7);
-      \node[text=BlueLine] at (2.1875,0.35) {437.5 KB weights, used 32 times};
+      \node[text=BlueLine] at (2.1875,0.35) {437.5 KB of parameters, 32 uses};
       \fill[OrangeL, draw=OrangeLine, line width=0.9pt] (4.375,0) rectangle (5.883,0.7);
       \node[text=OrangeLine!80!black] at (5.129,0.35) {151 KB};
       \node[anchor=north, text=OrangeLine!80!black] at (5.129,-0.08) {activations};
       \node[anchor=west, align=left] at (6.1,0.35) {{\Large\textbf{\textcolor{OrangeLine}{11.9}}} FLOP/byte};
     }
   \end{tikzpicture}}
-  \mlsyscredit{Neural Computation, Napkin Math 5.1: FP32, each layer a separate kernel; weights, inputs, outputs, and hidden activations cross main memory.}
+  \mlsyscredit{Neural Computation, Napkin Math 5.1: FP32, each layer a separate kernel; parameters, inputs, outputs, and hidden activations cross main memory.}
   \note{%
     \mlsysnotemeta{1.5 min}{Core}%
-    Matrix multiplication is where the work is, so we should ask what limits its speed. A processor can multiply only the numbers that have arrived from memory. Arithmetic intensity, which we met in Lecture 2, measures how much work we get from each byte we move. In the top bar we read one digit. We bring in all 437.5 KB of weights, use each one once, and get about half an operation per byte. In the bottom bar we read 32 digits together. The weights cost the same to bring in, but each is now used 32 times. The orange part grows, because each digit brings its own activations. We read the input, write the output, and write and read each hidden layer's output. Even so, the orange part remains smaller than the weights. We do 32 times the work for a modest increase in traffic, so the intensity rises to 11.9 operations per byte.
+    Matrix multiplication is where the work is, so we should ask what limits its speed. A processor can multiply only the numbers that have arrived from memory. Arithmetic intensity, which we met in Lecture 2, measures how much work we get from each byte we move. In the top bar we read one digit. We bring in all 437.5 KB of parameters, use each one once, and get about half an operation per byte. In the bottom bar we read 32 digits together. The weights cost the same to bring in, but each is now used 32 times. The orange part grows, because each digit brings its own activations. We read the input, write the output, and write and read each hidden layer's output. Even so, the orange part remains smaller than the weights. We do 32 times the work for a modest increase in traffic, so the intensity rises to 11.9 operations per byte.
+
+    \notecue{Work it out}{Divide batch FLOPs by parameter and activation bytes combined.
+      \[\begin{gathered}% calc: batch-intensity
+        \text{Intensity} = 7{,}000{,}704\ \text{FLOPs} / ((437{,}544 + 150{,}784)\ \text{B}) \approx 11.9\ \text{FLOP/B}
+      \end{gathered}\]}
 
     \notecue{Watch for}{This count assumes that every value comes from main memory. A network this small can stay in a processor's cache, and then it moves fewer bytes than the bars show.}
   }
@@ -605,6 +622,12 @@ for _ in range(num_iters):
   \note{%
     \mlsysnotemeta{1.5 min}{Optional}%
     A gradient tells us which way to move a weight, but not how far. The learning rate decides that, and a larger one is not always faster. Both plots start from the same weight on the same curve, whose lowest point is at $w = 2$. The slope is twice the difference between the weight and the minimum, so each step covers twice the learning rate times the remaining distance. With a learning rate of 0.30, each step covers part of the remaining distance, and after six steps the weight has nearly arrived. With 0.97, each step jumps across the valley and lands almost as far away on the other side. After six steps it is still well short of the bottom. On this curve, a rate above 1 would be worse still. Every jump would land farther away than the last, and the weight would keep growing until it left the range of its number format.
+
+    \notecue{Work it out}{Each step multiplies the signed distance from the minimum by $1 - 2\eta$, so a negative factor sends the weight across the valley.
+      \[\begin{gathered}% calc: descent
+        w_{6} = 2 - 3.2 \times (1 - 2 \times 0.30)^{6} \approx 1.99\\
+        w_{6} = 2 - 3.2 \times (1 - 2 \times 0.97)^{6} \approx -0.21
+      \end{gathered}\]}
   }
 \end{frame}
 
@@ -649,7 +672,7 @@ for _ in range(num_iters):
   }
 \end{frame}
 
-\begin{frame}{Backward pass: every gradient reads a saved forward value}
+\begin{frame}{Backward pass: weight gradients need saved inputs}
   \begin{columns}[c]
     \begin{column}{0.58\textwidth}
       \centering
@@ -679,7 +702,7 @@ for _ in range(num_iters):
       \uncover<2->{\textbf{2.} $\partial L/\partial W^{(2)} = a^{T}(-0.46)$,\\ reads saved $a = [0.9,\ 0]$\\[0.2cm]}
       \uncover<3->{\textbf{3.} Hidden error $\delta = \partial L/\partial z$:\\ $-0.46 \cdot [0.6,\ -0.4]$, but $\delta_2 = 0$\\ because saved $z_2 < 0$\\[0.2cm]}
       \uncover<4->{\textbf{4.} $\partial L/\partial W^{(1)} = x^{T}\delta$, reads saved $x$;\\ update: $w_{11}$: $0.5 \rightarrow 0.5276$\\[0.25cm]
-        \textcolor{RedLine}{\textbf{Every step used a saved value.}}}
+        \textcolor{RedLine}{\textbf{Weight gradients need inputs.}}}
     \end{column}
   \end{columns}
   \mlsyscredit{Neural Computation, Example 5.3.}
@@ -689,7 +712,7 @@ for _ in range(num_iters):
 
     To pass the error back to the hidden layer, we multiply it by the same output weights. The lower unit passes nothing back, because its saved value was negative and ReLU had switched it off. At the first layer the rule repeats. Each gradient is the hidden error times the input, so we need the saved $x$. The gradient for $w_{11}$ is $-0.276$. Stepping against it, with a learning rate of 0.1, raises the weight from 0.5 to 0.5276, and the next prediction will be closer to the target.
 
-    Every gradient was an error multiplied by a value from the forward pass. This is why training cannot throw those values away.
+    Each weight gradient was an error multiplied by the input to that weight. This is why training cannot throw those values away.
   }
 \end{frame}
 
@@ -821,6 +844,12 @@ loss = 0.5 * (y - 1.0)**2
     Training adds more. It keeps the activations of every layer for the backward pass, and it stores a gradient for every parameter. The optimizer here is Adam, which chooses a separate step size for each parameter. To do that, it keeps two running averages per parameter, one of recent gradients and one of their squares. Those averages are the largest block in the bar. In total, training needs 3.4 times the memory of inference.
 
     Only one of these parts depends on the batch. If we double it, the saved activations double. The weights, the gradients, and Adam's averages stay the same size, because their size depends only on the number of parameters.
+
+    \notecue{Work it out}{Training keeps four parameter-sized arrays and all activations, while inference keeps parameters and the largest adjacent pair of activation buffers.
+      \[\begin{gathered}% calc: memory-budget
+        \text{Training} = (4 \times 437{,}544 + 126{,}208)\ \text{B} = 1{,}876{,}384\ \text{B}\\
+        \text{Inference} = (437{,}544 + 116{,}736)\ \text{B} = 554{,}280\ \text{B} \qquad 1{,}876{,}384 / 554{,}280 \approx 3.39
+      \end{gathered}\]}
   }
 \end{frame}
 
@@ -834,6 +863,11 @@ loss = 0.5 * (y - 1.0)**2
     At batch 32 the saved activations looked like a minor item. A larger batch changes that. These charts follow the memory in use through one training step, forward through the three layers and then backward. The weights and Adam's averages are there throughout. As the forward pass runs, saved activations pile up. As the backward pass runs, each layer releases its activations and adds its gradients.
 
     At batch 32 each unit has more incoming weights than there are images in the batch. It needs a gradient per weight but only one activation per image, so the gradients are larger than the activations they replace, and memory peaks at B1, the end of the backward pass. At batch 1,024 the activations are 32 times larger and outweigh everything else. The peak then comes at F3, when the forward pass has just finished and nothing has been released. Knowing where the peak falls tells us what to reduce. When activations cause it, we can store fewer of them and recompute the rest, which is the checkpointing of Lecture 8b.
+
+    \notecue{Work it out}{With the input still live through B1, compare each batch size with the incoming weights plus one bias per unit.
+      \[\begin{gathered}% calc: peak-memory
+        32 < 64 + 1 < 128 + 1 < 784 + 1 < 1{,}024
+      \end{gathered}\]}
   }
 \end{frame}
 
@@ -909,7 +943,7 @@ loss = 0.5 * (y - 1.0)**2
       Before running a network, count three things:\\[0.35cm]
       \uncover<2->{\textbf{Operations:} 218,368 FLOPs per digit\\[0.2cm]}
       \uncover<3->{\textbf{Bytes:} 554 KB to serve, 1.9 MB to train \mbox{(batch 32, FP32)}\\[0.2cm]}
-      \uncover<4->{\textbf{Ranges:} FP16 holds 6.1$\times10^{-5}$ to 65,504}
+      \uncover<4->{\textbf{FP16 normals:} 6.1$\times10^{-5}$ to 65,504}
     \end{column}
   \end{columns}
   \mlsyscredit{Photo: Deadpan (public domain), Wikimedia Commons. Numbers: \bookref{sec-neural-computation-artificial-neuron-computing-primitive-45b4}, Table 6, footnote 18.}
@@ -992,6 +1026,7 @@ loss = 0.5 * (y - 1.0)**2
     \item LeCun et al., ``Backpropagation Applied to Handwritten Zip Code Recognition,'' \emph{Neural Computation}, 1989.
     \item Williams, Waterman, and Patterson, ``Roofline,'' \emph{Communications of the ACM}, 2009; ESA, \emph{Ariane 501 Report}, 1996.
   \end{itemize}
+  \mlsyscredit{Worked calculations: MLSysIM 0.4.1, except where a slide cites another source.}
   \note{%
     \mlsysnotemeta{1 min}{Core}%
     The chapter works through today's material in more detail. If you have time for only two things, rework Napkin Math 5.1, which counts the operations and bytes of our digit network, and Example 5.3, which is the gradient trace we did by hand. The interactive figures cover batching, the learning rate, and memory over a training step. The papers are the original sources. The first two introduced and applied backpropagation as we used it today, the third gives the roofline model, and the last is the inquiry into Flight 501. The TinyTorch modules on layers, activations, and autograd let you build these pieces yourself.

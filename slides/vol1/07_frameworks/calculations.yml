@@ -1,0 +1,54 @@
+# The worked calculations in this lecture's notes. How it works: slides/README.md, "Where the Numbers Come From".
+calculations:
+  - id: training-copies
+    values:
+      parameters: Models.Vision.ResNet50.parameters.m_as("param")
+      width: Scenarios.ResNet50Fp32AdamBatch64.bytes_per_value.m_as("B")
+      gradient: {given: 1, source: "07_frameworks.tex, training memory Check, one FP32 gradient per weight"}
+      moments: Scenarios.ResNet50Fp32AdamBatch64.optimizer_bytes_per_parameter.m_as("B") / width
+      copies: 1 + gradient + moments
+      weights: Scenarios.ResNet50Fp32AdamBatch64.weights.m_as("GB")
+      low: Scenarios.ResNet50Fp32AdamBatch64.activations.m_as("GB")
+      high: Scenarios.ResNet50Fp32AdamBatch64HighActivations.activations.m_as("GB")
+      minimum: Scenarios.ResNet50Fp32AdamBatch64.training_copies
+      maximum: Scenarios.ResNet50Fp32AdamBatch64HighActivations.training_copies
+    lines:
+      - '\text{copies} = (\text{weights} + \text{gradients} + \text{Adam moments} + \text{activations}) / \text{weights}'
+      - '\text{weights} = <parameters:,> \times <width>\ \text{B} = <weights:.9f>\ \text{GB}'
+      - '<copies> + <low>\ \text{GB} / <weights:.9f>\ \text{GB} \approx <minimum:.1f> \qquad <copies> + <high>\ \text{GB} / <weights:.9f>\ \text{GB} \approx <maximum:.1f>'
+  - id: adam-traffic
+    values:
+      inputs: Scenarios.MnistTwoLayerTrainingStepOnH100.input_width
+      hidden: Scenarios.MnistTwoLayerTrainingStepOnH100.hidden_width
+      outputs: Scenarios.MnistTwoLayerTrainingStepOnH100.output_width
+      bias: {given: 1, source: "07_frameworks.tex, training step code, one b1 or b2 entry per layer output"}
+      parameters: Scenarios.MnistTwoLayerTrainingStepOnH100.parameters
+      reads: {given: 4, source: "07_frameworks.qmd, MNIST training step, Adam reads the parameter, gradient and two moments"}
+      writes: Scenarios.MnistTwoLayerTrainingStepOnH100.optimizer_values_moved - reads
+      width: Scenarios.MnistTwoLayerTrainingStepOnH100.bytes_per_value.m_as("B")
+      traffic: Scenarios.MnistTwoLayerTrainingStepOnH100.optimizer_step_bytes.m_as("B")
+      traffic_mb: traffic / 1e6
+    lines:
+      - '\text{parameters} = (<inputs> + <bias>) \times <hidden> + (<hidden> + <bias>) \times <outputs> = <parameters:,>'
+      - '\text{Adam traffic} = <parameters:,> \times (<reads> + <writes>) \times <width>\ \text{B} = <traffic:,.0f>\ \text{B} \approx <traffic_mb:.2f>\ \text{MB}'
+  - id: host-ratio
+    values:
+      inputs: Scenarios.MnistTwoLayerTrainingStepOnH100.input_width
+      hidden: Scenarios.MnistTwoLayerTrainingStepOnH100.hidden_width
+      outputs: Scenarios.MnistTwoLayerTrainingStepOnH100.output_width
+      batch: Scenarios.MnistTwoLayerTrainingStepOnH100.batch_size
+      products: {given: 3, source: "MNIST scenario op_flops, matmul2, grad_w2 and grad_h"}
+      loss: Scenarios.MnistTwoLayerTrainingStepOnH100.loss_flops_per_logit + 2
+      work: Scenarios.MnistTwoLayerTrainingStepOnH100.total_flops.m_as("flop")
+      work_m: work / 1e6
+      traffic: Scenarios.MnistTwoLayerTrainingStepOnH100.total_bytes.m_as("MB")
+      peak: Scenarios.MnistTwoLayerTrainingStepOnH100.peak_rate.m_as("TFLOP/s")
+      bandwidth: Scenarios.MnistTwoLayerTrainingStepOnH100.hardware.memory.bandwidth.m_as("TB/s")
+      entries: Scenarios.MnistTwoLayerTrainingStepOnH100.host.operations
+      launches: Scenarios.MnistTwoLayerTrainingStepOnH100.host.launches
+      dispatch: Scenarios.MnistTwoLayerTrainingStepOnH100.dispatch.m_as("us")
+      launch: Scenarios.MnistTwoLayerTrainingStepOnH100.launch.m_as("us")
+      ratio: Scenarios.MnistTwoLayerTrainingStepOnH100.host.host_time.m_as("us") / Scenarios.MnistTwoLayerTrainingStepOnH100.host.device_time.m_as("us")
+    lines:
+      - '\text{work} = 2 \times <batch> \times (2 \times <inputs> \times <hidden> + <products> \times <hidden> \times <outputs> + <hidden>) + <loss> \times <batch> \times <outputs> = <work:,.0f>\ \text{FLOPs}'
+      - '\text{ratio} = (<entries> \times <dispatch> + <launches> \times <launch>) / (<work_m:.6f> / <peak> + <traffic:.6f> / <bandwidth>) \approx <ratio:.0f>'

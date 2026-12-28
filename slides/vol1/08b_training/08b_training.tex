@@ -195,6 +195,12 @@
     \mlsysnotemeta{3 min}{Optional}%
     Range is one way to lose a number. Rounding is another, and it can happen to numbers of quite ordinary size. Here a weight of 0.5 is stored in FP16, and the optimizer adds 0.0001. Decide what is stored after one update, and then after 10,000 of them.
 
+    \notecue{Work it out}{With exponent $e$ and $f$ fraction bits, rounding to nearest loses an update smaller than half the upward spacing.
+      \[\begin{gathered}% calc: fp16-update
+        \text{upward spacing} = 2^{e-f} = 2^{-1 - 10} = 2^{-11}\\
+        \text{update: } 0.0001 < 2^{-11} / 2 \approx 0.000244
+      \end{gathered}\]}
+
     \notecue{Check}{The stored weight is 0.5 both times. Near 0.5, the last mantissa bit in FP16 is worth $2^{-11}$, so the values are about 0.0005 apart and the next one up is 0.50049. The sum 0.5001 is much closer to 0.5 and rounds back to it. The next update starts again from 0.5 and is lost in the same way. Ordinary arithmetic says 1.5 after 10,000 updates, and FP32 does reach 1.5. This loss is called swamping. The cure is to keep a 32-bit master copy of each weight and apply the updates there.}
 
     \notecue{Watch for}{BF16 does not help here. It has fewer mantissa bits, so its values near 0.5 are even farther apart.}
@@ -210,6 +216,11 @@
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
     FP16 loses gradients that are too small, so the remedy is to make them larger for a while. The gray histogram shows gradients measured by Micikevicius and colleagues while training an object-detection network. Most of the nonzero values lie in the red region, where FP16 stores zero. At the other end, the top of the FP16 range is empty. If we multiply the loss by a factor $S$, the chain rule multiplies every gradient by $S$ as well. On this logarithmic axis the nonzero gradients shift right. The separate bin for zeros stays put. The orange outline shows a factor of 8, which was enough for this network to match FP32 training. Before the weights are updated, the gradients are divided by $S$ in 32 bits, so the update keeps its proper size.
+
+    \notecue{Work it out}{With subnormals preserved, the lower boundary rounds to zero.
+      \[\begin{gathered}% calc: loss-scale
+        \text{lower: } (2^{-24} / 2) / 8 = 2^{-28} \qquad \text{upper: } 65{,}504 / 8 = 8{,}188
+      \end{gathered}\]}
 
     A larger $S$ saves more small gradients, but the largest ones may pass 65,504 and overflow. Software therefore adjusts $S$ as training runs. It skips a step whose gradients contain an infinity or a NaN and halves $S$, and it doubles $S$ after 2,000 clean steps.
   }
@@ -396,7 +407,15 @@
   \mlsyscredit{\bookref{sec-model-training-flash-attention-ioaware-attention-optimization-3da0} (4,096 tokens, FP32). Photo: C.\ Spille/pcgameshardware.de (CC BY-SA 4.0), Wikimedia Commons.}
   \note{%
     \mlsysnotemeta{1.5 min}{Optional}%
-    The forward pass no longer writes the score matrix, but the backward pass still needs those scores. FlashAttention computes them again. It saves the queries, keys, values, and output, as any version would, and adds only the final $m$ and $\ell$ for each row. From these it can rebuild any tile inside SRAM. The chart compares what each method stores for one head at 4,096 tokens. The scale is logarithmic, and the difference is a factor of 32.7. For each token, both methods keep four vectors of 64 entries each. Standard attention adds a row of scores and a row of probabilities, each as long as the sequence. FlashAttention adds only $m$ and $\ell$. The gap widens for longer sequences, because the matrix grows with the square of the length and two numbers per row do not. The photograph shows what is being avoided. The memory stacks sit beside the processor die, and every byte stored there has to leave the chip and come back.
+    The forward pass no longer writes the score matrix, but the backward pass still needs those scores. FlashAttention computes them again. It saves the queries, keys, values, and output, as any version would, and adds only the final $m$ and $\ell$ for each row. From these it can rebuild any tile inside SRAM. The chart compares what each method stores for one head at 4,096 tokens. The scale is logarithmic, and the difference is a factor of 32.7. For each token, both methods keep four vectors of 64 entries each. Standard attention adds a row of scores and a row of probabilities, each as long as the sequence. FlashAttention adds only $m$ and $\ell$.
+
+    \notecue{Work it out}{Count the saved FP32 values per token, excluding gradients, workspace, and the live tile.
+      \[\begin{gathered}% calc: attention-storage
+        \text{standard: } 4{,}096 \times (4 \times 64 + 2 \times 4{,}096) \times 4\ \text{B} \approx 138.4\ \text{MB}\\
+        \text{FlashAttention: } 4{,}096 \times (4 \times 64 + 2) \times 4\ \text{B} \approx 4.2\ \text{MB}
+      \end{gathered}\]}
+
+    The gap widens for longer sequences, because the matrix grows with the square of the length and two numbers per row do not. The photograph shows what is being avoided. The memory stacks sit beside the processor die, and every byte stored there has to leave the chip and come back.
   }
 \end{frame}
 
@@ -472,6 +491,13 @@
     \mlsysnotemeta{2 min}{Core}%
     Before giving anything up, we should see how close we are. This line shows the memory of a step as the number of sequences grows. It starts at 24 GB, the fixed state, and each sequence adds 2.67 GB of activations. It crosses the capacity of the H100 at about 23 sequences. A batch of 16 fits comfortably, and our batch of 32 does not.
 
+    \notecue{Work it out}{For fixed sequence length, count only the fixed state and the activations that grow with batch size.
+      \[\begin{gathered}% calc: resident-batch
+        \text{resident batch} = \lfloor(\text{capacity} - \text{fixed state}) / \text{activations per sequence}\rfloor\\
+        \text{per sequence: } 85.5638\ \text{GB} / 32 \approx 2.6739\ \text{GB}\\
+        \lfloor(85.8993 - 24) / 2.6739\rfloor = 23
+      \end{gathered}\]}
+
     \notecue{Check}{Why not simply train with 23? The step would fit, but it would be a different training run. With fewer examples in each update, the gradient estimate is noisier, and the learning-rate schedule was chosen for 32. We would have to tune it again. We would rather keep the batch of 32 and find another way to fit it.}
   }
 \end{frame}
@@ -529,7 +555,7 @@
   \mlsyscredit{\bookref{sec-model-training-gradient-accumulation-checkpointing-0c47} (interactive Explore figure: Activation Checkpointing).}
   \note{%
     \mlsysnotemeta{1.5 min}{Core}%
-    Accumulation holds fewer sequences at a time. The other choice is to keep all 32 and hold fewer of their activations. This is activation checkpointing, which Lecture 7 introduced, and it is unrelated to the checkpoints that Part 1 saved to disk. Follow the top row, the forward pass. Only $a_0$, $a_3$, and the final output are saved, and the others are dropped as soon as the next layer has used them. The backward pass runs from right to left. When it needs $a_4$, it starts from $a_3$ and runs that layer forward again. When it reaches the first segment, it starts from $a_0$ and rebuilds $a_1$ and $a_2$. Each rebuilt value is freed once it has been used, so only one segment is rebuilt in memory at a time.
+    Accumulation holds fewer sequences at a time. The other choice is to keep all 32 and hold fewer of their activations. This is activation checkpointing, which Lecture 7 introduced, and it is unrelated to the checkpoints that Part 1 saved to disk. Follow the top row, the forward pass. Only $a_0$ and $a_3$ are saved, and the others are dropped as soon as the next layer has used them. The backward pass runs from right to left. When it needs $a_4$, it starts from $a_3$ and runs that layer forward again. When it reaches the first segment, it starts from $a_0$ and rebuilds $a_1$ and $a_2$. Each rebuilt value is freed once it has been used, so only one segment is rebuilt in memory at a time.
 
     \notecue{Check}{What does each orange box cost? It costs one more forward computation of that layer. The backward work itself does not change.}
   }
@@ -543,7 +569,16 @@
   \mlsyscredit{Model Training, Napkin Math 8.7 (48 layers in 8 segments of 6) and \booksec{sec-model-training-gradient-accumulation-checkpointing-0c47}.}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
-    Now apply the idea to GPT-2 XL. Its 48 layers are cut into 8 segments of 6 layers. During the forward pass we keep only the input to each segment, the green bars, and together they take less than 1 GB. During the backward pass we rebuild one segment at a time, the orange block, and it needs 10.7 GB while it is live, one-eighth of the 85.6 GB for all layers. Adding the saved inputs to that block gives a peak of 11.5 GB for activations where they used to take 85.6 GB. With the 24 GB of fixed state, the whole step needs 35.5 GB with all 32 sequences resident.
+    Now apply the idea to GPT-2 XL. Its 48 layers are cut into 8 segments of 6 layers. During the forward pass we keep only the input to each segment, the green bars, and together they take less than 1 GB. During the backward pass we rebuild one segment at a time, the orange block, and it needs 10.7 GB while it is live, one-eighth of the 85.6 GB for all layers. Adding the saved inputs to that block gives a peak of 11.5 GB for activations where they used to take 85.6 GB.
+
+    \notecue{Work it out}{Each saved input holds one hidden vector per token, and the estimate counts the active segment's input again during replay.
+      \[\begin{gathered}% calc: segment-peak
+        \text{peak activations} = \text{saved inputs} + \text{activations for one segment}\\
+        \text{inputs: } 8 \times 32 \times 1{,}024 \times 1{,}600 \times 2\ \text{B} \approx 0.839\ \text{GB}\\
+        (0.839 + 85.5638 \times 6 / 48)\ \text{GB} \approx 11.5\ \text{GB}
+      \end{gathered}\]}
+
+    With the 24 GB of fixed state, the whole step needs 35.5 GB with all 32 sequences resident.
 
     The price is arithmetic. A training step costs about as much as three forward passes, one for the forward pass itself and about two for the backward pass. Running every layer forward a second time makes that four, which is one-third more work.
   }
@@ -672,6 +707,11 @@
 
     The copies are redundant, and the Zero Redundancy Optimizer (ZeRO) removes them in stages by giving each GPU one-eighth of a tensor. Stage 1 splits the optimizer state, stage 2 also splits the gradients, and stage 3 also splits the weights. PyTorch's version of stage 3 is called Fully Sharded Data Parallel (FSDP). Each GPU then holds 16 GB. In return, the GPUs must gather each layer's weights for the forward pass and again for the backward pass, then combine gradients. These three exchanges send about 1.5 times as many bytes as the two in DDP.
 
+    \notecue{Work it out}{Shard persistent Adam state equally.
+      \[\begin{gathered}% calc: zero-sharding
+        \text{ZeRO-1: } 8 \times (2 + 2 + 12/8) = 44 \quad \text{ZeRO-2: } 8 \times (2 + 14/8) = 30 \quad \text{ZeRO-3: } 8 \times (16/8) = 16
+      \end{gathered}\]}
+
     \notecue{Check}{Which stage saves the most? The first does, because the master weights and Adam's averages take 12 of the 16 bytes. It also sends no more data than DDP.}
   }
 \end{frame}
@@ -776,6 +816,7 @@
     \item Chen et al., ``Training Deep Nets with Sublinear Memory Cost,'' 2016; Korthikanti et al., MLSys 2023.
     \item Rajbhandari et al., ``ZeRO,'' SC 2020; H.\ He, ``Making Deep Learning Go Brrrr From First Principles,'' 2022.
   \end{itemize}
+  \mlsyscredit{Worked calculations: MLSysIM 0.4.1, except where a slide cites another source.}
   \note{%
     \mlsysnotemeta{0.5 min}{Core}%
     The chapter covers everything in this lecture, and reworking the checkpointing example with 12 segments of 4 layers is a good test of whether the method is clear. The interactive figures let you step through the four mechanisms. Among the papers, start with the one behind the idea you found hardest. Micikevicius covers mixed precision, Dao covers FlashAttention, Chen and Korthikanti cover recomputation, and Rajbhandari covers sharding. The essay by Horace He is an accessible account of how to tell whether a program is limited by compute or by memory.

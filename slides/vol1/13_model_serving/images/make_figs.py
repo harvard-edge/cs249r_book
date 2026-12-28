@@ -297,7 +297,7 @@ for k in (1, 2):
     bx.set_ylim(-0.5, 2.5)
     bx.spines['left'].set_visible(False)
     bx.set_xlabel('Thousand img/s', alpha=a)
-    bx.set_title('L4, measured', fontsize=12, loc='left', fontweight='bold', alpha=a)
+    bx.set_title('L4, derived', fontsize=12, loc='left', fontweight='bold', alpha=a)
     if not show:
         bx.spines['bottom'].set_alpha(0.0)
         bx.tick_params(axis='x', colors='white')

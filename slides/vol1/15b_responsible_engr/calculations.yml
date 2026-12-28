@@ -1,0 +1,117 @@
+# The worked calculations in this lecture's notes. How it works: slides/README.md, "Where the Numbers Come From".
+chapter: books/vol1/15_responsible_engr/15_responsible_engr.qmd
+calculations:
+  - id: search-reduction
+    values:
+      work: {given: 18.7, source: "Patterson et al. 2021, section 4.1 and Appendix C, proxy task"}
+      efficiency: {given: 3.3, source: "Patterson et al. 2021, Appendix D, TPU v2 versus P100 work per watt"}
+      assumed_pue: {given: 1.58, source: "Patterson et al. 2021, Appendix D, US average PUE"}
+      actual_pue: {given: 1.10, source: "Patterson et al. 2021, Appendix D, Georgia datacenter PUE"}
+      reduction: work * efficiency * assumed_pue / actual_pue
+    lines:
+      - '\text{Work reduction} \times \text{gain per watt} \times \text{PUE ratio} = <work> \times <efficiency> \times (<assumed_pue> / <actual_pue:.2f>) \approx <reduction:.1f>'
+
+  - id: ranking-rent
+    values:
+      predictions: Scenarios.RankingServiceLifecycleCost.inferences_per_day
+      seconds: Scenarios.RankingServiceLifecycleCost.service_time.m_as("s")
+      seconds_per_hour: (1 * hour).m_as("s")
+      days: DAYS_PER_YEAR
+      rate: Scenarios.RankingServiceLifecycleCost.inference_rate.m_as("USD/hour")
+      daily_hours: predictions * seconds / seconds_per_hour
+      rent: daily_hours * days * rate
+    lines:
+      - '\text{Daily GPU time} = <predictions:,>\ \text{per day} \times <seconds:.3f>\ \text{s} / (<seconds_per_hour:,>\ \text{s/h}) \approx <daily_hours:.2f>\ \text{GPU-hours/day}'
+      - '\text{Annual rent} = (<predictions:,> \times <seconds:.3f> / <seconds_per_hour:,>) \times <days> \times \$<rate:.2f> \approx \$<rent:,.0f>'
+
+  - id: serving-carbon
+    values:
+      serving: TCOCalc.inf_tco_3yr.m_as("USD")
+      training: TCOCalc.train_tco_3yr.m_as("USD")
+      train_rate: TCOCalc.train_gpu_rate.m_as("USD/hour")
+      serve_rate: TCOCalc.inf_gpu_rate.m_as("USD/hour")
+      cost_ratio: serving / training
+      carbon_ratio: cost_ratio * train_rate / serve_rate
+    lines:
+      - '\text{Serving carbon} / \text{training carbon} = \text{cost ratio} \times \text{training rate} / \text{serving rate}'
+      - '\text{Cost ratio: } \$<serving:,.2f> / \$<training:,> \approx <cost_ratio:.2f>'
+      - '(\$<serving:,.2f> / \$<training:,>) \times (\$<train_rate:.2f>\ \text{per hour} / \$<serve_rate:.2f>\ \text{per hour}) \approx <carbon_ratio:.2f>'
+
+  - id: replacement-carbon
+    values:
+      gpu_kg: {given: 150, source: "Luccioni et al. 2023, section 4.1, manufacturing per GPU in kg"}
+      server_kg: {given: 2500, source: "Luccioni et al. 2023, section 4.1, manufacturing per server in kg"}
+      gpus: {given: 8, source: "Server allocation assumed in the replacement vote credit"}
+      years: {given: 6, source: "Luccioni et al. 2023, section 4.1, hardware life in years"}
+      utilization: {given: 0.85, source: "Luccioni et al. 2023, section 4.1, assumed utilization"}
+      days: DAYS_PER_YEAR
+      hours: HOURS_PER_DAY
+      embodied: (gpu_kg + server_kg / gpus) * 1000 / (years * days * hours * utilization)
+      fraction: {given: 0.10, source: "Replacement vote, electricity saved for equal work, lecture_map.yml question 7"}
+      power: CarbonFactor.gpu_power.m_as("kW")
+      baseline: CarbonFactor.carbon_intensity.m_as("g/kWh")
+      france: {given: 57, source: "Luccioni et al. 2023, Table 4, French grid in g CO2e/kWh"}
+      saved: fraction * power * baseline - embodied
+      french_saved: fraction * power * france - embodied
+    lines:
+      - '\text{Net saving} = \text{electricity saved} \times \text{grid intensity} - \text{manufacture}'
+      - '\text{Manufacture: } (<gpu_kg> + <server_kg:,> / <gpus>)\ \text{kg} / (<years> \times <days> \times <hours> \times <utilization>\ \text{h}) \approx <embodied:.2f>\ \text{g/h}'
+      - '<fraction:.2f> \times <power> \times <baseline> - <embodied:.2f> \approx <saved:+.2f> \qquad <fraction:.2f> \times <power> \times <france> - <embodied:.2f> \approx <french_saved:.2f>'
+
+  - id: gradient-storage
+    values:
+      kws: DPSGDMemory.kws_model.parameters.m_as("param")
+      gpt: DPSGDMemory.gpt2_model.parameters.m_as("param") / 1e9
+      width: DPSGDMemory.grads.bytes_per_param.m_as("B")
+      batch: DPSGDMemory.batch_size
+      kws_memory: DPSGDMemory.kws_per_sample.m_as("MB")
+      gpt_memory: DPSGDMemory.gpt2_per_sample.m_as("TB")
+    lines:
+      - '\text{KWS: } <kws:,> \times <width>\ \text{B} \times <batch> = <kws_memory:.1f>\ \text{MB}'
+      - '\text{GPT-2 XL: } <gpt>\ \text{billion} \times <width>\ \text{B} \times <batch> = <gpt_memory:.3f>\ \text{TB}'
+
+  - id: audio-update
+    values:
+      samples: Datasets.SpeechCommandsV2.sample_rate.m_as("Hz")
+      duration: (1 * hour).m_as("s")
+      sample_bytes: Datasets.SpeechCommandsV2.sample_width.m_as("B")
+      parameters: Models.Tiny.DS_CNN.parameters.m_as("param")
+      value_bytes: BYTES_FP32.m_as("B")
+      audio: samples * duration * sample_bytes / 1e6
+      update: parameters * value_bytes / 1e6
+      ratio: audio / update
+    lines:
+      - '\text{Audio} / \text{update} = (\text{samples} \times \text{bytes per sample}) / (\text{parameters} \times \text{bytes per value})'
+      - '\text{Audio: } <samples:,> \times <duration:,> \times <sample_bytes>\ \text{B} = <audio>\ \text{MB}'
+      - '\text{Update: } <parameters:,> \times <value_bytes>\ \text{B} = <update>\ \text{MB} \qquad <audio> / <update> = <ratio>'
+
+  - id: log-size
+    values:
+      dense: Scenarios.CriteoShapedRequestOnH100.dataset.dense_features
+      categorical: Scenarios.CriteoShapedRequestOnH100.dataset.categorical_features
+      width: Scenarios.CriteoShapedRequestOnH100.width
+      value_bytes: Scenarios.CriteoShapedRequestOnH100.bytes_per_value.m_as("B")
+      record: {given: 256, source: "Assumed manifest bytes per record in the credit audit exercise and DLRM chart"}
+      payload: (dense + categorical * width) * value_bytes
+      ratio: payload / record
+    lines:
+      - '\text{Input bytes} = (\text{dense values} + \text{categorical features} \times \text{width}) \times \text{bytes per value}'
+      - '(<dense> + <categorical> \times <width>) \times <value_bytes>\ \text{B} = <payload:,>\ \text{B}'
+      - '\text{Size ratio: } <payload:,>\ \text{B} / <record>\ \text{B} \approx <ratio:.2f>'
+
+  - id: search-emissions
+    values:
+      chips: {given: 200, source: "Patterson et al. 2021, Table 4 and Appendix D, TPU v2 chip count"}
+      watts: {given: 208, source: "Patterson et al. 2021, Appendix D, measured watts per TPU v2"}
+      days: {given: 6.8, source: "Patterson et al. 2021, Appendix D, duration in days"}
+      hours: HOURS_PER_DAY
+      pue: {given: 1.10, source: "Patterson et al. 2021, Appendix D, Georgia datacenter PUE"}
+      grid: {given: 0.431, source: "Patterson et al. 2021, Appendix D, Georgia grid in kg CO2e/kWh"}
+      power: watts / 1000
+      energy: chips * power * days * hours * pue
+      carbon: energy * grid
+      carbon_t: carbon / 1000
+    lines:
+      - '\text{Emissions} = \text{chips} \times \text{power per chip} \times \text{time} \times \text{PUE} \times \text{grid intensity}'
+      - '<chips> \times <power>\ \text{kW} \times <days>\ \text{days} \times <hours>\ \text{h/day} \times <pue:.2f> = <energy:,.3f>\ \text{kWh}'
+      - '<energy:,.3f>\ \text{kWh} \times <grid>\ \text{kg/kWh} \approx <carbon:,.2f>\ \text{kg} \approx <carbon_t:.1f>\ \text{t}'

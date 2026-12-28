@@ -264,6 +264,11 @@
 
   The dashed line marks a minimum median rate of 50 tokens per second per user. Both circled runs meet that target. The circled GB200 run delivers 39.6 times the output per fleet GPU of the circled H100 run, although its peak dense FP8 rate per GPU is only about 2.5 times as high. Memory, network, and software all differ too, so the chart cannot say which one earns the rest.
 
+  \notecue{Work it out}{Compare.
+  \[\begin{gathered}% calc: b200-frontier
+    \text{peak / best} = 6{,}256.29 \times 8 / (8 + 8) / 208.02 \approx 15.04 \quad \text{median: } 107.71 \ge 100
+  \end{gathered}\]}
+
   \notecue{Watch for}{The lines only connect tested setups. A point between two dots has not been measured.}
 }
 \end{frame}
@@ -404,6 +409,12 @@
 
   The Orca system introduced this scheduling in 2022. A year later vLLM combined it with a better way of storing the KV cache, which the next section explains, and reported two to four times the throughput of earlier engines at similar latency.
 
+  \notecue{Work it out}{Count idle slots in the fixed batch, assuming each token takes one equal step.
+  \[\begin{gathered}% calc: idle-slots
+    \text{idle share} = 1 - \text{output tokens} / (\text{slots} \times \text{steps})\\
+    1 - (50 + 200 + 100 + 150) / (4 \times 200) = 300 / 800 = 37.5\%
+  \end{gathered}\]}
+
   \notecue{Watch for}{Returning R1's answer early helps R1's user, but throughput rises only when another request takes the slot.}
 }
 \end{frame}
@@ -526,6 +537,11 @@
   \end{gathered}\]
   Only whole requests count, so 11 fit.}
 
+  \notecue{Work it out}{Assume balanced placement and private caches halfway through each answer.
+  \[\begin{gathered}% calc: chat-replicas
+    \text{replicas} = \lceil 10{,}550 \times (1{,}155 + 211 / 2) \times 327{,}680\ \text{B} / (478.8\ \text{GB}) \rceil = 10
+  \end{gathered}\]}
+
   \notecue{Check}{The 1,149-token chat needs only 376.5 MB, so 1,271 fit. The same machine holds over a hundred times more of one than of the other, so its capacity means little until we say which requests it serves. Now return to the 10,550 chats in flight. With the mean prompt of 1,155 tokens, each holds about 413 MB halfway through a mean answer of 211. Together they need about 4.4 TB, at least ten of these replicas.}
 }
 \end{frame}
@@ -561,6 +577,12 @@
   Paging recovers wasted space, while storing each number in fewer bits makes the data itself smaller. The left chart applies this to the weights. Moving a 70B model from 16 bits to 4 shrinks it from 140 GB to 35 GB, which fits on one GPU. The right chart counts how many 4,096-token requests fit on the node. With 4-bit weights and an 8-bit cache, the count rises from 372 to 901.
 
   Most of that gain comes from the cache. The weights are stored once, so shrinking them frees a fixed amount and leaves 21\% more room. Every request has its own cache, so halving the cache doubles the number that fit.
+
+  \notecue{Work it out}{Assume equal sharding and no packing overhead when counting full requests on the Llama 2 70B node.
+  \[\begin{gathered}% calc: low-precision
+    \text{requests} = \lfloor \text{free memory} / \text{INT8 cache per request} \rfloor\\
+    \lfloor (8 \times 80 - 35)\ \text{GB} / (4{,}096 \times 327{,}680\ \text{B} / 2) \rfloor = 901
+  \end{gathered}\]}
 
   \notecue{Watch for}{These bars use 80 decimal GB per GPU with no system reserve, so they do not match the previous estimate. Lower precision also needs a quality check on the real task, because a general score can hold steady while rare languages or reasoning get worse.}
 }
@@ -657,6 +679,12 @@
   \mlsysnotemeta{2 min}{Core}%
   Chunking limits the interference, but both phases still run on the same GPUs. The other choice is to separate them, so that one pool reads prompts and another writes answers, as in DistServe (Zhong et al., OSDI 2024). The KV cache is built in the first pool and needed in the second, so it must travel. For a typical chat the trip takes less than 10 ms even between nodes. A 128K-token request needs 95 ms over NVLink, and that time delays its first token or the one after it.
 
+  \notecue{Work it out}{Use nominal bandwidth for the prompt cache, ignoring setup and queueing.
+  \[\begin{gathered}% calc: ndr-payload
+    \text{payload time} = \text{tokens} \times \text{bytes per token} / \text{one-way bandwidth}\\
+    1{,}020 \times 327{,}680\ \text{B} / (50\ \text{GB/s}) \approx 6.7\ \text{ms}
+  \end{gathered}\]}
+
   The bars show when the separation pays. Each pair compares the best measured output per fleet GPU for split and colocated pools under the same promise to the user. At 25 and 50 tokens per second, split pools produce 1.3 to 2.2 times as much. At 100, split pools fall behind on both GPUs.
 
   \notecue{Watch for}{The software also differs between these setups, so the bars do not isolate the effect of splitting. A service should measure both layouts against its own targets.}
@@ -724,6 +752,11 @@
   \note{%
   \mlsysnotemeta{2.5 min}{Core}%
   We can now test the replica against a promise of 50 ms per token, with one request running alone. The top bar is the chapter's constructed budget for one decode step, 85 ms in total, divided by kind of work. That is about 16 times the 5.2 ms floor that Lecture 9 found for reading the weights, so there is time to recover. The largest part is matrix multiplication, labeled GEMM, at 34 ms. Storing the weights in 4 bits shortens that part by 45\%. Predict whether the step then meets the target.
+
+  \notecue{Work it out}{Add the disjoint intervals after fusion and replay.
+  \[\begin{gathered}% calc: decode-budget
+    [34 \times (1 - 0.45) + 20.4 \times (1 - 0.25) + 3.4 + 10.2 + 2.0]\ \text{ms} = 49.6\ \text{ms} < 50\ \text{ms}
+  \end{gathered}\]}
 
   \notecue{Check}{It does not. The step falls only to 69.7 ms. Cutting the largest part nearly in half sounds decisive, but the other 51 ms is untouched, and that alone exceeds the target. No improvement to matrix multiplication could have been enough. The remaining savings must come from the rest of the step. Operator fusion and graph replay, both from Lecture 9, shorten attention, element-wise work, and launch overhead, and they bring the step to 49.6 ms. The time spent in AllReduce has not changed, so it is now a larger share of the step.}
 }
@@ -908,6 +941,12 @@ class TenantQuota:
   \mlsysnotemeta{3 min}{Core}%
   We opened with an assumed price of a tenth of a cent per request. Now we can derive a price from measured throughput and see what moves it. Before reading the list, name four things that set the cost of a served request.
 
+  \notecue{Work it out}{Assume sustained throughput.
+  \[\begin{gathered}% calc: h100-cost
+    \text{tokens/s per GPU} = 13.81 \times 48 / (48 + 16) = 10.3575\\
+    \text{cost per million} = \$4 \times 1{,}000{,}000 / (3{,}600 \times 10.3575) \approx \$107.28
+  \end{gathered}\]}
+
   \notecue{Check}{Each section supplied one. The contract limits how many users share a GPU. Batching keeps the shared slots full, and KV memory limits how many requests fit. Phases and shards set how fast each step runs. The fleet needs spare capacity to protect its tail. The contract is the easiest to leave out, because it is not hardware, yet the chart shows how much it matters. On the same H100, a million output tokens cost \$4.54 at a minimum median rate of 13 tokens per second and \$107.28 at 100. At the middle target, an average answer of 211 tokens costs about 0.38 cents, roughly 3.8 times what we assumed.}
 
   \notecue{Watch for}{These runs use DeepSeek-R1, not our 70B model, and the GPU price is hypothetical. The trend carries over, but the dollar amounts do not.}
@@ -964,7 +1003,7 @@ class TenantQuota:
     \item Zhong et al., ``DistServe,'' OSDI 2024: separate prefill and decode pools.
     \item Mitzenmacher, ``The Power of Two Choices,'' IEEE TPDS 2001.
   \end{itemize}
-  \mlsyscredit{Worked calculations: MLSysIM 0.4.0, except where a slide cites another source.}
+  \mlsyscredit{Worked calculations: MLSysIM 0.4.1, except where a slide cites another source.}
   \note{%
   \mlsysnotemeta{0.5 min}{Core}%
   To review the lecture, begin with the chapter and work Napkin Math 10.4 by hand, because it is the memory estimate that decided how many requests fit. The interactive figures let you watch a batch refill and pages being assigned. The papers give the original argument for each idea. Orca and vLLM cover continuous batching and paged memory. Sarathi-Serve and DistServe offer the two answers to the conflict between prefill and decode, and Mitzenmacher's paper analyzes the two random probes. The Azure traces and the InferenceX results are public, so a course project can build on the data shown today.

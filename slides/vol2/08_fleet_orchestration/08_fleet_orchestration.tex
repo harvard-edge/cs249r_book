@@ -324,6 +324,13 @@ $\Tstep(N) = \dfrac{\Tcomp}{N} + \underbrace{\Tcomm(N)}_{\text{placement}} + \un
     \mlsysnotemeta{3 min}{Core}%
     A fair share would be easy to define if jobs needed only GPUs, but they also need processors, memory, and network bandwidth. Dominant Resource Fairness (DRF) offers a way to compare them (Ghodsi et al., NSDI 2011). For each tenant, meaning each team that shares the cluster, find the resource of which it holds the largest fraction. Then make those largest fractions equal. In the chart, Tenant A holds half of everything. Tenant B holds half of the GPUs and the network, but little of the rest. The largest share of each is one half, so this split counts as fair.
 
+    \notecue{Work it out}{Assume equal weights.
+    \[\begin{gathered}% calc: dominant-share
+      \text{dominant share} = \max(\text{bundles} \times \text{size per bundle} / \text{capacity})\\
+      A = 4 \times \max(1/8, 4/32, 32/256, 10/80) = 0.5\\
+      B = 2 \times \max(2/8, 2/32, 16/256, 20/80) = 0.5
+    \end{gathered}\]}
+
     The card shows what the calculation leaves out. Suppose Tenant B needs four 80 GB GPUs joined by NVLink, and receives four that are scattered across nodes. B has its fair share on paper, but its job cannot run. The scheduler must therefore find the placements that work, and share only among those. When no fair placement exists, it should report what prevents one.
   }
 \end{frame}
@@ -502,6 +509,12 @@ $\Tstep(N) = \dfrac{\Tcomp}{N} + \underbrace{\Tcomm(N)}_{\text{placement}} + \un
     \mlsysnotemeta{3.5 min}{Core}%
     A good placement may not be free yet, so the scheduler must also weigh the cost of waiting. This job can run on 128, 256, or 512 GPUs. The first plan starts now on 128 and stays there. The second waits 4 hours for 512. The third starts on 128 and, at hour 4, pauses for 10 minutes to move up to 256. Predict which plan finishes the most epochs in a day.
 
+    \notecue{Work it out}{Compare epochs per 1,000 GPU-hours.
+    \[\begin{gathered}% calc: epochs-per-gpu-hour
+      \text{step up: } 1{,}000 \times [4 \times 1 + (20 - 10/60) \times 1.8] / (128 \times 4 + 256 \times 20) \approx 7.05\\
+      \text{wait: } 1{,}000 \times (20 \times 3.2) / (512 \times 20) = 6.25
+    \end{gathered}\]}
+
     \notecue{Check}{Waiting wins for this job. It loses 4 hours, but then completes 3.2 epochs per hour for 20 hours, or 64 epochs. Starting at once feels productive, yet it reaches only 24, and stepping up reaches 39.7. The whole cluster may prefer the third plan to waiting for 512 GPUs. The third plan completes more epochs per GPU-hour than waiting does, and it leaves 256 GPUs for other jobs. The best plan depends on whether we value this job or all of them.}
 
     \notecue{Watch for}{A resize can change the batch size, and the run may then need more examples to reach the same quality.}
@@ -560,6 +573,12 @@ $\Tstep(N) = \dfrac{\Tcomp}{N} + \underbrace{\Tcomm(N)}_{\text{placement}} + \un
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
     Cloud providers also take GPUs back, and they offer a discount in return. A spot GPU is spare capacity sold cheaply, which the provider may reclaim at short notice. The customer pays for every hour the GPUs are held, including time spent saving, restarting, and repeating lost work. The fair comparison is therefore the cost of each hour of progress that the job keeps. Decide whether spot is always cheaper for training.
+
+    \notecue{Work it out}{Bill restarts without replay.
+    \[\begin{gathered}% calc: spot-savings
+      \text{billed hours} = 336 \times 1.05 + 14 \times 14 \times 0.5 = 450.8\\
+      \text{savings} = 1 - (\$0.70 \times 450.8) / (\$2 \times 336) \approx 53.04\%
+    \end{gathered}\]}
 
     \notecue{Check}{The answer is B, False. At a 65\% discount, a spot hour costs 0.35 of the full price. If the job must pay for 2.86 hours to keep one hour of progress, the discount is gone. The 70B run on the slide stays well below that point. It is billed for 450.8 hours to do 336 hours of work, so it costs 53\% less and takes 34\% longer. Without automatic checkpoints, a single interruption would send it back to the start.}
 
@@ -629,6 +648,13 @@ $\Tstep(N) = \dfrac{\Tcomp}{N} + \underbrace{\Tcomm(N)}_{\text{placement}} + \un
   \note{%
     \mlsysnotemeta{1.5 min}{Optional}%
     Teams can lend GPUs to each other as well, if both sides know the rules. Team A is guaranteed 500 GPUs and is using 300. Team B is guaranteed 300, uses them all, and has more work to run. B may borrow the 200 that A leaves idle, but must return them when A needs them. The settings on the right are for Kueue, a tool that manages job queues in Kubernetes. The nominal quota is what B is promised, and the borrowing limit is how many more it may take. The cohort names the group of teams that may lend to one another.
+
+    \notecue{Work it out}{Assume immediate, steady release within five minutes.
+    \[\begin{gathered}% calc: safe-loan
+      \text{safe loan} = \min(\text{idle GPUs}, \text{limit}, \text{release rate} \times \text{deadline})\\
+      \min(500 - 300, 200, 25 \times 5) = 125\ \text{GPUs}\\
+      \text{full return time} = 200\ \text{GPUs} / (25\ \text{GPUs/min}) = 8\ \text{min}
+    \end{gathered}\]}
 
     Without such rules, teams tend to keep GPUs they are not using, so that they do not have to queue again. In the book's example, a team held 500 GPUs for 3 weeks while its data was late, which left \$504,000 of capacity unused. Owners need their GPUs back promptly, so borrowed jobs must save their work often.
   }
@@ -788,6 +814,7 @@ $\Tstep(N) = \dfrac{\Tcomp}{N} + \underbrace{\Tcomm(N)}_{\text{placement}} + \un
     \item Qiao et al., ``Pollux,'' OSDI 2021: allocation coupled to batch size.
     \item Sigler, ``Scaling Kubernetes to 7,500 Nodes,'' OpenAI, 2021.
   \end{itemize}
+  \mlsyscredit{Worked calculations: MLSysIM 0.4.1, except where a slide cites another source.}
   \note{%
     \mlsysnotemeta{1 min}{Core}%
     Several of today's examples come from the chapter's Napkin Math, so working through those by hand is the best review. The rest of the chapter fills in the details. The interactive figure covers the deadlock between two gangs. Among the papers, Ghodsi et al. introduces dominant resource fairness, and Burns et al. describes the systems that led to Kubernetes. Hu et al. is the source of the Kalos trace. Qiao et al. presents Pollux, and Sigler gives OpenAI's account of running Kubernetes at 7,500 nodes.

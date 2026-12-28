@@ -290,13 +290,13 @@
   \centering
   \safeimg[width=0.95\textwidth,height=4.0cm,keepaspectratio]{carlini_queries.pdf}\\[0.2cm]
   {\small Hidden width: the length of the model's internal state vector.}\\[0.12cm]
-  \uncover<2->{\small Under \$20 also bought the full output weight matrix of ada and babbage.}
+  \uncover<2->{\small Under \$20 yielded ada and babbage output matrices up to a basis change.}
   \mlsyscredit{Carlini et al., ``Stealing Part of a Production Language Model,'' 2024, abstract and table (as Security \& Privacy, table 4). Output shaping: \booksec{sec-security-privacy-model-theft-1879}.}
   \note{%
   \mlsysnotemeta{2.5 min}{Optional}%
   An API can give away more than a model's behavior. In 2024, Carlini et al. used OpenAI's public API to learn part of what was inside its models. The API returned scores for the most likely next tokens, and it also let callers raise or lower the score of any token they chose. Each feature is useful by itself. Together they let a caller work out the scores of the whole vocabulary, a few at a time.
 
-  Those scores are revealing because the model computes them from a hidden state, a vector of fixed length, with one final matrix. The scores can therefore vary in only as many independent ways as that vector has entries. Count those ways and you know the hidden width. The chart shows how many queries this took. For ada and babbage, the authors also recovered the final matrix, for under \$20.
+  Those scores are revealing because the model computes them from a hidden state, a vector of fixed length, with one final matrix. The scores can therefore vary in only as many independent ways as that vector has entries. Count those ways and you know the hidden width. The chart shows how many queries this took. For ada and babbage, the authors also recovered the final matrix up to a change of basis, for under \$20.
 
   \notecue{Watch for}{This is one layer and not the whole model. Operators should still review API features in combination and return no more score detail than customers need.}
 }
@@ -453,6 +453,12 @@
 
   The red curve is the average. When the bad worker sends 10,000, the average rises to about 626, and a larger lie would move it further. Dividing by 16 does not protect us, because nothing limits the size of the value that was sent. The green line is the median, the average of the two middle values among the 16 inputs. A single extreme value hardly moves it. Rules with this property are called robust aggregation (Blanchard et al. 2017; Yin et al. 2018).
 
+  \notecue{Work it out}{For one gradient coordinate, round each honest value to one and give every worker equal weight without clipping.
+  \[\begin{gathered}% calc: worker-mean
+    \text{mean} = (\text{honest total} + \text{one extreme value}) / \text{replicas}\\
+    (15 \times 1 + 10{,}000) / 16 = 625.9375 \approx 626
+  \end{gathered}\]}
+
   \notecue{Watch for}{Lecture 7 looked for errors that occur at random. An adversary is harder to catch. They can stay just below any limit we set and push a little at every step.}
 }
 \end{frame}
@@ -563,6 +569,13 @@ $\Tstep(N) = \underbrace{\dfrac{\Tcomp}{N}}_{\substack{\text{private-training cl
   \mlsysnotemeta{2 min}{Optional}%
   Protected hardware has limits of its own, and so does its main alternative. The left chart is about memory. An older version of Intel SGX, a TEE built into the processor, reserves 134.2 MB but provides 98.0 MB of usable EPC. ResNet-50's 102.2 MB of FP32 weights already require paging. A model with 350 GB of weights is far beyond it. Newer processors offer much larger enclaves, but a model server is hard to split up, so large systems usually protect an entire virtual machine. The GPU then needs its own protection.
 
+  \notecue{Work it out}{Compare the ResNet-50 weights alone with the usable EPC in decimal megabytes.
+  \[\begin{gathered}% calc: enclave-weights
+    \text{weight storage} = \text{parameters} \times \text{bytes per weight}\\
+    \text{INT8: } 25{,}557{,}032 \times 1\ \text{B} \approx 25.6\ \text{MB} < 98.0\ \text{MB}\\
+    \text{FP32: } 25{,}557{,}032 \times 4\ \text{B} \approx 102.2\ \text{MB} > 98.0\ \text{MB}
+  \end{gathered}\]}
+
   The right chart is about time. Ordinary encryption (AES) protects data while it is stored or sent, and it adds little, but the server must decrypt before it computes. Fully homomorphic encryption, or FHE, computes on the encrypted data directly, so the server never sees it. In this example, that turns 20 ms into 200 s.
 
   \notecue{Watch for}{The FHE bar rests on an assumed slowdown of 10,000 times, not on a measurement. The two approaches also differ in whom we trust. A TEE asks us to trust the maker of the chip, and FHE does not.}
@@ -630,6 +643,12 @@ $\Tstep(N) = \underbrace{\dfrac{\Tcomp}{N}}_{\substack{\text{private-training cl
   The GPT-2 study tells us what one method found. It cannot tell us what a better method would find. This chart shows the difference for the simplest attack, membership inference, which asks only whether a given record was used in training. Each point is one version of the test. Its height is the share of true members it flags, and its horizontal position is the share of nonmembers it flags by mistake. Guessing lands on the dashed line.
 
   The blue curve is an audit, the strongest attack we managed to run. It proves that at least this much leaks. A curve near the dashed line would show only that this attack found little. The black line comes from differential privacy, a guarantee that we define next. No attack, known or unknown, can rise above it. The truth lies somewhere in the shaded band.
+
+  \notecue{Work it out}{At $\epsilon = 1$ and $\text{FPR} = 0.5$, pure differential privacy bounds positive verdicts in one direction and negative verdicts in the reverse direction between adjacent datasets.
+  \[\begin{gathered}% calc: audit-ceiling
+    \text{TPR} \le \min(e^\epsilon \times \text{FPR}, 1 - (1 - \text{FPR}) / e^\epsilon)\\
+    \min(\exp(1) \times 0.5, 1 - (1 - 0.5) / \exp(1)) \approx \min(1.359, 0.816) = 0.816
+  \end{gathered}\]}
 
   \notecue{Watch for}{Training a model to resist altered inputs can make its members easier to detect (Song et al. 2019), so repeat the audit after such a change.}
 }
@@ -712,6 +731,12 @@ eps = engine.get_epsilon(delta=1e-5)
   The salary was released once. Real systems release many times, and each release tells an observer a little more. The simplest rule adds the losses, so ten models trained on the same people at $\epsilon = 1$ have a combined bound of 10.
 
   Training is the hard case, because every step reads the private data. DP-SGD, the private form of gradient descent, limits what one example can contribute to a step and then adds noise. An accountant is a careful method of adding up those steps. In the chart, the same 400-epoch run is reported as 24.22 by an older rule and as 2.55 by the moments accountant of Abadi et al. (2016). The run is equally private in both cases, but the second bound is much tighter. The code does this with the Opacus library. We state the budget, train, and ask what was spent. Later queries to the finished model spend nothing more.
+
+  \notecue{Work it out}{In the chapter's separate CIFAR-10 plan, Poisson sampling includes each record independently with probability $q$ at each step.
+  \[\begin{gathered}% calc: private-steps
+    q = \text{expected lot size} / \text{dataset size} \qquad \text{steps} = \text{epochs} / q\\
+    q = 4{,}000 / 50{,}000 = 0.08 \qquad \text{steps} = 60 / 0.08 = 750
+  \end{gathered}\]}
 
   \notecue{Watch for}{The noise costs accuracy, and harder tasks lose more. CIFAR-10 image classifiers trained from scratch lose about 14 to 15 points of accuracy at $\epsilon = 8$.}
 }
@@ -830,6 +855,7 @@ eps = engine.get_epsilon(delta=1e-5)
     \item Blanchard et al., ``Machine Learning with Adversaries,'' NeurIPS 2017.
     \item Dwork and Roth, \emph{The Algorithmic Foundations of Differential Privacy}, 2014.
   \end{itemize}
+  \mlsyscredit{Worked calculations: MLSysIM 0.4.1, except where a slide cites another source.}
   \note{%
   \mlsysnotemeta{0.5 min}{Core}%
   The chapter gives the full argument, and working two of its calculations by hand is a good test of whether you followed it. The interactive figure goes with the slide on nodes that restart. Each paper extends one part of the lecture. The three by Carlini et al. report attacks on real systems and datasets, covering model theft, memorized text, and cheap poisoning. Blanchard et al. analyze the averaging problem and propose Krum, a rule that tolerates some bad workers. Dwork and Roth is a full treatment of differential privacy, and its first three chapters are the place to begin.

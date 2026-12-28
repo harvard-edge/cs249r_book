@@ -237,7 +237,7 @@ for k in (1, 2):
     fig, ax = plt.subplots(figsize=(6.4, 2.3))
     whole = [('weights,\ngradients', 700.0, C['memory']), ('master\ncopy', 700.0, C['neutral']), ('Adam m', 700.0, C['compute']), ('Adam v', 700.0, '#B85A0B')]
     share = [('weights,\ngradients', 87.5, C['memory']), ('master\ncopy', 87.5, C['neutral']), ('Adam m, v', 175.0, C['compute'])]
-    for y, name, parts, act, scale, total, shown in ((1, 'Whole model', whole, 250.0, 1.0, '2.8 TB + act.', True), (0, 'One GPU\nof eight', share, 25.0, 8.0, '375 GB', k >= 2)):
+    for y, name, parts, act, scale, total, shown in ((1, 'Whole model', whole, 200.0, 1.0, '3.0 TB', True), (0, 'One GPU\nof eight', share, 25.0, 8.0, '375 GB', k >= 2)):
         al = 1.0 if shown else 0.0
         left = 0
         for lab, v, col in parts:
@@ -245,7 +245,7 @@ for k in (1, 2):
             label(ax, left + v * scale / 2 - (55 if left == 0 else 0), y, lab, 'white', shown, ha='center', va='center', fontsize=10 if left == 0 else 11, linespacing=1.0)
             left += v * scale
         ax.barh(y, act * scale, 0.56, left=left, color=C['data_l'], edgecolor=C['data'], hatch='//', alpha=al)
-        label(ax, left + act * scale / 2, y + 0.33, 'activations' if y == 1 else 'activations, buffers', C['data'], shown, ha='center', va='bottom', fontsize=11.5)
+        label(ax, left + act * scale / 2, y + 0.33, 'activations, buffers', C['data'], shown, ha='center', va='bottom', fontsize=11.5)
         label(ax, left + act * scale + 40, y, total, C['text'], shown, va='center', fontsize=14)
         label(ax, -50, y, name, C['text'], shown, ha='right', va='center', fontsize=14, linespacing=1.0)
         lim = 'one node holds 640 GB' if y == 1 else 'one H100 holds 80 GB'

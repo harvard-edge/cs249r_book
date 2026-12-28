@@ -1,0 +1,65 @@
+# The worked calculations in this lecture's notes. How it works: slides/README.md, "Where the Numbers Come From".
+chapter: books/vol1/08_training/08_training.qmd
+calculations:
+  - id: saved-activations
+    values:
+      layers: GPT2ActivationMemory.layers
+      batch: GPT2ActivationMemory.batch_size
+      width: GPT2ActivationMemory.hidden_dim
+      heads: GPT2ActivationMemory.heads
+      length: GPT2ActivationMemory.seq_len
+      hidden: GPT2ActivationMemory.acts.per_token_bytes_coefficient
+      probability: mlsysim.physics.SCORE_SOFTMAX_BYTES
+      mask: mlsysim.physics.SCORE_DROPOUT_MASK_BYTES
+      dropped: mlsysim.physics.SCORE_DROPPED_BYTES
+      linear: layers * batch * hidden * width * length / 1e9
+      scores: GPT2ActivationMemory.attn_scores.m_as("GB") * layers
+      total: GPT2ActivationMemory.total_act.m_as("GB")
+    lines:
+      - 'A(S) = \text{layers} \times \text{batch} \times (\text{bytes per vector} \times S + \text{bytes per score} \times \text{heads} \times S^2)'
+      - 'A(<length:,>) = <layers> \times <batch> \times [<hidden> \times <width:,> \times <length:,> + (<probability> + <mask> + <dropped>) \times <heads> \times <length:,>^2]\ \text{B} \approx (<linear:.2f> + <scores:.2f>)\ \text{GB} \approx <total:.1f>\ \text{GB}'
+  - id: fine-tuning-memory
+    values:
+      base: round(LlamaFinetuneMemory.model.parameters.m_as("param") / 1e9, 1)
+      adapters: round(LlamaFinetuneMemory.adapter_count / 1e6, 1) / 1000
+      activations: round(LlamaFinetuneMemory.activations.m_as("GB"), 1)
+      frozen: BYTES_FP16.m_as("B")
+      trainable: BYTES_TRAINING_STATE_MIXED_PRECISION.m_as("B")
+      full: base * trainable + activations
+      lora: base * frozen + adapters * trainable + activations
+    lines:
+      - '\text{full: } <base:.1f> \times <trainable> + <activations> = <full> \quad \text{LoRA: } <base:.1f> \times <frozen> + <adapters> \times <trainable> + <activations> \approx <lora:.1f>'
+  - id: resnet-mfu
+    values:
+      supply: ResNetFeedH100.supply
+      work: ResNetFeedH100.h100_feed.training_flops_per_sample.m_as("GFLOPs")
+      useful: supply * work / 1000
+      peak: Hardware.Cloud.H100.compute.peak_flops.m_as("TFLOPs/s")
+      mfu: 100 * useful / peak
+    lines:
+      - '\text{MFU} = \text{useful rate} / \text{peak} = <supply:,.0f> \times <work>\ \text{GFLOP/s} / (<peak>\ \text{TFLOP/s}) = <useful> / <peak> \approx <mfu:.1f>\%'
+  - id: host-workers
+    values:
+      old_rate: ResNetFeedH100.a100_sustained_img_s
+      old_peak: Hardware.Cloud.A100.compute.peak_flops.m_as("TFLOPs/s")
+      new_peak: Hardware.Cloud.H100.compute.peak_flops.m_as("TFLOPs/s")
+      demand: ResNetFeedH100.h100_demand
+      rate: ResNetFeedH100.worker_img_s
+      workers: ResNetFeedH100.workers_needed
+    lines:
+      - '\text{demand} = \text{A100 rate} \times \text{H100 peak} / \text{A100 peak} = <old_rate:,.0f> \times <new_peak> / <old_peak> \approx <demand:,.2f>'
+      - '\text{workers} = \lceil\text{demand} / \text{rate per worker}\rceil = \lceil <demand:,.2f> / <rate> \rceil = <workers>'
+  - id: prefetch-timing
+    values:
+      opening: {given: 7.5, source: "08_training.qmd:4424–4425, minutes per file open in the overlapped schedule"}
+      outer_read: {given: 12.5, source: "08_training.qmd:4427,4429, minutes for each of reads 1 and 3"}
+      middle_read: {given: 10, source: "08_training.qmd:4428, minutes for read 2"}
+      training: {given: 15, source: "08_training.qmd:4431–4433, training minutes per batch"}
+      ready_first: opening + outer_read
+      ready_second: ready_first + middle_read
+      ready_third: ready_second + opening + outer_read
+      finish_first: ready_first + training
+      finish_second: max(ready_second, finish_first) + training
+      finish_third: max(ready_third, finish_second) + training
+    lines:
+      - '\text{finish (min): } <opening> + <outer_read> + <training> = <finish_first> \quad \max(<ready_first> + <middle_read>,<finish_first>) + <training> = <finish_second> \quad \max(<ready_second> + <opening> + <outer_read>,<finish_second>) + <training> = <finish_third>'

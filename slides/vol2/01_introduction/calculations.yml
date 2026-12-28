@@ -1,0 +1,81 @@
+# The worked calculations in this lecture's notes. How it works: slides/README.md, "Where the Numbers Come From".
+chapter: books/vol2/01_introduction/01_introduction.qmd
+calculations:
+  - id: accelerator-hours
+    values:
+      count: TrainingComputeGrowth.count_g
+      duration: TrainingComputeGrowth.duration_g
+      compute: TrainingComputeGrowth.compute_g
+      share: TrainingComputeGrowth.fleet_share * 100
+    lines:
+      - '\text{share} = \ln(\text{count factor} \times \text{duration factor}) / \ln(\text{compute factor})'
+      - '\ln(<count:.6f> \times <duration:.6f>) / \ln(<compute:.6f>) \approx <share:.2f>\%'
+  - id: ring-traffic
+    values:
+      params: ReferenceJobCiRatio.params / 1e9
+      bytes: ReferenceJobCiRatio.grad_bytes_per_param.m_as("B")
+      shards: ReferenceJobCiRatio.replica_gpus
+      factor: float(ReferenceJobCiRatio.ring_factor)
+      small: ReferenceJobCiRatio.small.data_parallel
+      large: ReferenceJobCiRatio.large.data_parallel
+      small_gpus: ReferenceJobCiRatio.small.fleet.total_accelerators
+      large_gpus: ReferenceJobCiRatio.large.fleet.total_accelerators
+      small_gb: ReferenceJobCiRatio.small_bytes.m_as("GB")
+      large_gb: ReferenceJobCiRatio.large_bytes.m_as("GB")
+    lines:
+      - '\text{bytes per GPU} = \text{gradient bytes} / \text{GPUs per copy} \times 2(N-1)/N'
+      - '\text{<small_gpus> GPUs: } <params> \times 10^9 \times <bytes>\ \text{B} / <shards> \times <factor>(<small>-1)/<small> \approx <small_gb:.3f>\ \text{GB}'
+      - '\text{<large_gpus> GPUs: } <params> \times 10^9 \times <bytes>\ \text{B} / <shards> \times <factor>(<large>-1)/<large> \approx <large_gb:.3f>\ \text{GB}'
+  - id: gpu-seconds
+    values:
+      small: ReferenceStepAtScale.small.fleet.total_accelerators
+      large: ReferenceStepAtScale.large.fleet.total_accelerators
+      small_time: ReferenceStepAtScale.small_step.m_as("s")
+      large_time: ReferenceStepAtScale.large_step.m_as("s")
+      small_cost: ReferenceStepAtScale.small_gpu_seconds
+      large_cost: ReferenceStepAtScale.large_gpu_seconds
+      ratio: large_cost / small_cost
+    lines:
+      - '<small:,> \times <small_time:.6f>\ \text{s} \approx <small_cost:,.0f>\ \text{GPU-seconds}'
+      - '<large:,> \times <large_time:.6f>\ \text{s} \approx <large_cost:,.0f>\ \text{GPU-seconds} \qquad <large_cost:,.0f> / <small_cost:,.0f> \approx <ratio:.2f>'
+  - id: local-flops
+    values:
+      work: float(Literature.Chinchilla.ComputeConstant)
+      params: ReferenceJobCiRatio.params / 1e9
+      sequences: Scenarios.DenseLLMPretrainingStep.global_batch_sequences
+      length: Scenarios.DenseLLMPretrainingStep.context_length
+      gpus: Scenarios.DenseLLMPretrainingStep.fleet.total_accelerators
+      local: ReferenceJobCiRatio.small_flops
+    lines:
+      - '<work> \times <params> \times 10^9 \times <sequences:,> \times <length:,> / <gpus:,> = <local:.4e>\ \text{FLOPs}'
+  - id: step-overlap
+    values:
+      compute: {given: 6, source: "images/make_figs.py:433, N compute from 0 to 6"}
+      comm: {given: 4, source: "images/make_figs.py:434, N communication from 4.6 to 8.6"}
+      sync: {given: 1.4, source: "images/make_figs.py:435, N synchronization from 8.6 to 10"}
+      overlap: {given: 1.4, source: "images/make_figs.py:432, N shaded interval"}
+      double_comm: {given: 4.1, source: "images/make_figs.py:442, 2N communication from 2.5 to 6.6"}
+      double_sync: {given: 1.4, source: "images/make_figs.py:443, 2N synchronization from 6.6 to 8"}
+      double_overlap: {given: 0.5, source: "images/make_figs.py:440, 2N shaded interval"}
+      double_compute: compute / 2
+      step: compute + comm + sync - overlap
+      double_step: double_compute + double_comm + double_sync - double_overlap
+    lines:
+      - '\text{N devices: } <compute> + <comm> + <sync> - <overlap> = <step>'
+      - '\text{2N devices: } <double_compute> + <double_comm> + <double_sync> - <double_overlap> = <double_step>'
+  - id: faster-arithmetic
+    values:
+      local: FasterAcceleratorFallacy.compute_after.m_as("s")
+      tensor: FasterAcceleratorFallacy.t_tp.m_as("s")
+      gradient: FasterAcceleratorFallacy.t_dp.m_as("s")
+      stages: Scenarios.DenseLLMPretrainingStep.pipeline_depth - 1
+      batches: Scenarios.DenseLLMPretrainingStep.microbatches_per_replica
+      arithmetic: FasterAcceleratorFallacy.arithmetic_after.m_as("s")
+      cap: {given: 0.85, source: "books/vol2/01_introduction/01_introduction.qmd:4279, FasterAcceleratorFallacy overlap cap"}
+      backward: ReferenceJobCiRatio.backward_flops
+      total: float(Literature.Chinchilla.ComputeConstant)
+      hidden: gradient - FasterAcceleratorFallacy.dp_exposed_after.m_as("s")
+      after: FasterAcceleratorFallacy.step_after.m_as("s")
+    lines:
+      - '\text{hidden} = \min(<cap> \times <gradient:.7f>, <arithmetic:.7f> \times <backward>/<total> / <batches>) \approx <hidden:.7f>'
+      - '\text{step (s)} = (<local:.7f> + <tensor:.7f>) \times (1 + <stages>/<batches>) + <gradient:.7f> - <hidden:.7f> \approx <after:.6f>'

@@ -10,6 +10,19 @@ calculations:
     lines:
       - '\text{yearly bill} = \text{users} \times \text{requests per user per day} \times 365 \times \text{cost per request}'
       - '<users:,> \times <requests> \times 365 \times \$<price> = \$<bill:.2f>\ \text{million}'
+  - id: b200-frontier
+    values:
+      peak_row: max(ServingFrontier.series.where(hardware="b200"), key=_output_tok_s_per_total_gpu)
+      rate: peak_row["output_tok_s_gpu"]
+      decode: peak_row["num_decode_gpu"]
+      prefill: peak_row["num_prefill_gpu"]
+      minimum: ServingFrontier.high_tps_user
+      best: _best_observed_point(ServingFrontier.observed["b200"], minimum)
+      user: best[0]
+      eligible: best[1]
+      ratio: ServingFrontier.b200_span
+    lines:
+      - '\text{peak / best} = <rate:,> \times <decode> / (<decode> + <prefill>) / <eligible> \approx <ratio:.2f> \quad \text{median: } <user> \ge <minimum>'
   - id: batching-knee
     values:
       vision_fixed: Scenarios.VisionBatchingKnee.fixed_time.m_as("ms")
@@ -32,6 +45,21 @@ calculations:
     lines:
       - '\text{requests in flight} = \text{arrival rate} \times \text{mean time}'
       - '\text{vision: } <rate:,.0f> \times <vision_time> = <vision_in_flight:,.0f> \qquad \text{chat: } <rate:,.0f> \times (<tokens> \times <token_time>) = <chat_in_flight:,.0f>'
+  - id: idle-slots
+    values:
+      lengths: Scenarios.FourRequestDecodeBatch.output_lengths
+      first: lengths[0]
+      second: lengths[1]
+      third: lengths[2]
+      fourth: lengths[3]
+      slots: BatchingWorkedExample.n_requests
+      steps: BatchingWorkedExample.max_output
+      total: BatchingWorkedExample.total_seq_iters
+      idle: total - BatchingWorkedExample.useful_seq_iters
+      share: 100 * BatchingWorkedExample.batch.idle_share
+    lines:
+      - '\text{idle share} = 1 - \text{output tokens} / (\text{slots} \times \text{steps})'
+      - '1 - (<first> + <second> + <third> + <fourth>) / (<slots> \times <steps>) = <idle> / <total> = <share>\%'
   - id: requests-that-fit
     values:
       memory: KVCacheCapacityEstimator.total_hbm.m_as("GB")
@@ -45,6 +73,17 @@ calculations:
     lines:
       - '\text{requests} = (\text{memory} - \text{weights} - \text{system}) / (\text{tokens} \times \text{bytes per token})'
       - '(<memory:.0f> - <weights:.1f> - <system:.0f>)\ \text{GB} / (<tokens:,> \times <bytes_per_token:,>\ \text{B}) \approx <free:.1f> / <each:.2f> \approx <fit:.1f>'
+  - id: chat-replicas
+    values:
+      prompt: {given: 1155, source: "Patel et al., ISCA 2024, images/data/azure_llm_inference_conv_2023.csv, rounded mean ContextTokens"}
+      answer: {given: 211, source: "Patel et al., ISCA 2024, images/data/azure_llm_inference_conv_2023.csv, rounded mean GeneratedTokens"}
+      chats: LittlesLawExample.target_throughput * answer * ReplicaDecodeBudget.tpot_target_ms / 1000
+      width: KVCacheCapacityEstimator.kv_bytes_per_token
+      free: KVCacheCapacityEstimator.available_kv.m_as("GB")
+      fleet: chats * (prompt + answer / 2) * width / 1e9
+      replicas: math.ceil(fleet / free)
+    lines:
+      - '\text{replicas} = \lceil <chats:,> \times (<prompt:,> + <answer> / 2) \times <width:,>\ \text{B} / (<free>\ \text{GB}) \rceil = <replicas>'
   - id: shared-prompt
     values:
       users: PrefixCachingAnalysis.concurrent_users
@@ -56,6 +95,27 @@ calculations:
     lines:
       - '\text{separate: } <users:,> \times (<prompt:,> + <own>) \times <bytes_per_token:,>\ \text{B} \approx <separate:.0f>\ \text{GB}'
       - '\text{shared: } (<prompt:,> + <users:,> \times <own>) \times <bytes_per_token:,>\ \text{B} \approx <shared:.0f>\ \text{GB}'
+  - id: low-precision
+    values:
+      gpus: PrecisionDividend.tensor_parallel_degree
+      memory: PrecisionDividend.h100_mem.m_as("GB")
+      weights: PrecisionDividend.int4_weight_per_gpu.m_as("GB") * gpus
+      tokens: PrecisionDividend.kv_seq_len
+      width: PrecisionDividend.gqa_kv_fp16.m_as("B") / tokens
+      divisor: PrecisionDividend.gqa.kv_bytes / PrecisionDividend.gqa.kv_bytes_low
+      fit: PrecisionDividend.gqa_max_batch_int8
+    lines:
+      - '\text{requests} = \lfloor \text{free memory} / \text{INT8 cache per request} \rfloor'
+      - '\lfloor (<gpus> \times <memory> - <weights>)\ \text{GB} / (<tokens:,> \times <width:,>\ \text{B} / <divisor>) \rfloor = <fit>'
+  - id: ndr-payload
+    values:
+      prompt: {given: 1020, source: "Patel et al., ISCA 2024, images/data/azure_llm_inference_conv_2023.csv, median ContextTokens"}
+      width: KVCacheCapacityEstimator.kv_bytes_per_token
+      bandwidth: Systems.Fabrics.InfiniBand_NDR.bandwidth.m_as("GB/s")
+      time: prompt * width / (bandwidth * 1e9) * 1000
+    lines:
+      - '\text{payload time} = \text{tokens} \times \text{bytes per token} / \text{one-way bandwidth}'
+      - '<prompt:,> \times <width:,>\ \text{B} / (<bandwidth>\ \text{GB/s}) \approx <time:.1f>\ \text{ms}'
   - id: tensor-parallel-layer
     values:
       serial: sum(t.m_as("ms") for t in Scenarios.Llama2_70BPrefillTensorParallel8.serial_layer_times.values())
@@ -67,6 +127,20 @@ calculations:
     lines:
       - '\text{time per layer} = T_{\text{compute}} / N + <collectives> \times T_{\text{AllReduce}}'
       - '(<serial:.0f> / <gpus> + <collectives> \times <allreduce:.1f>)\ \text{ms} = <parallel:.2f>\ \text{ms} \qquad \text{speedup: } <serial:.0f> / <parallel:.2f> \approx <speedup:.1f>'
+  - id: decode-budget
+    values:
+      baseline: ReplicaDecodeBudget.baseline
+      gemm: baseline[0]
+      attention: baseline[1]
+      allreduce: baseline[3]
+      gemm_cut: ReplicaDecodeBudget.gemm_cut
+      attention_cut: ReplicaDecodeBudget.attention_cut
+      fused: ReplicaDecodeBudget.fused_elementwise_ms
+      replay: ReplicaDecodeBudget.replay_overhead_ms
+      step: ReplicaDecodeBudget.totals[2]
+      target: ReplicaDecodeBudget.tpot_target_ms
+    lines:
+      - '[<gemm> \times (1 - <gemm_cut>) + <attention> \times (1 - <attention_cut>) + <fused> + <allreduce> + <replay:.1f>]\ \text{ms} = <step>\ \text{ms} < <target>\ \text{ms}'
   - id: speculative-round
     values:
       accept: Scenarios.Llama3_70B_ReplicaSpeculation.acceptance
@@ -87,3 +161,17 @@ calculations:
     lines:
       - 'P(\text{slow request}) = 1 - P(\text{fast shard})^{\text{shards}}'
       - '1 - <fast:.2f>^{<shards>} \approx <slow:.0f>\%'
+  - id: h100-cost
+    values:
+      minimum: ServingFrontier.high_tps_user
+      rows: ServingFrontier.series.where(hardware="h100")
+      run: 'max((r for r in rows if r["interactivity_tok_s_user"] >= minimum), key=_output_tok_s_per_total_gpu)'
+      rate: run["output_tok_s_gpu"]
+      decode: run["num_decode_gpu"]
+      prefill: run["num_prefill_gpu"]
+      output: _output_tok_s_per_total_gpu(run)
+      price: {given: 4, source: "Serving at Scale, table 25, hypothetical US-East on-demand H100 price per GPU-hour"}
+      cost: price * 1e6 / (3600 * output)
+    lines:
+      - '\text{tokens/s per GPU} = <rate> \times <decode> / (<decode> + <prefill>) = <output>'
+      - '\text{cost per million} = \$<price> \times 1{,}000{,}000 / (3{,}600 \times <output>) \approx \$<cost:.2f>'

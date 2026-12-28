@@ -100,6 +100,13 @@
     \mlsysnotemeta{2.5 min}{Core}%
     Our running job moves data in two directions. It reads its training text once, as 1.5 trillion tokens stored in 4 bytes each. It also writes a checkpoint every 10 minutes. A checkpoint is a full copy of the training state, so that the job can restart from it after a failure. Before reading on, decide which direction moves more bytes under the 30-day storage budget.
 
+    \notecue{Work it out}{Count one save at the end of each interval, including saves that will later be deleted.
+    \[\begin{gathered}% calc: checkpoint-budget
+      \text{saves} = \text{budget time} / \text{save interval} = 30 \times 24 \times 60\ \text{min} / 10\ \text{min} = 4{,}320\\
+      \text{written} = \text{saves} \times \text{checkpoint size} = 4{,}320 \times 2.45\ \text{TB} = 10.584\ \text{PB}\\
+      \text{read} = \text{tokens} \times \text{bytes per token} = 1.5\ \text{trillion} \times 4\ \text{B} = 6\ \text{TB}
+    \end{gathered}\]}
+
     \notecue{Check}{The answer is B, saving the model. The training text is 6 TB, while one checkpoint is 2,450 GB, or 2.45 TB. If we compare one with one, reading looks larger, which is why A seems reasonable. The comparison leaves out repetition. The text is read once, but a save every 10 minutes for 30 days makes 4,320 saves, and together they write 10.6 PB.}
   }
 \end{frame}
@@ -427,6 +434,12 @@ loader = DataLoader(dataset,
 
     GPUDirect Storage, from NVIDIA, removes that copy. The drive sends the data straight into GPU memory. The CPU still issues each request, as the dashed arrow shows, but it no longer handles the payload. In the example, this frees about 6 CPU cores for other work.
 
+    \notecue{Work it out}{Multiply requests per second by active CPU time per request, assuming one request per image.
+    \[\begin{gathered}% calc: cpu-service
+      \text{buffered: } 64{,}000 / \text{s} \times 120\ \text{µs} = 7.68\ \text{cores}\\
+      \text{direct: } 64{,}000 / \text{s} \times 30\ \text{µs} = 1.92\ \text{cores}
+    \end{gathered}\]}
+
     \notecue{Watch for}{The drive and the network are no faster than before. The data must also be in a form the GPU can use directly. JPEG files that the CPU decodes still pass through host memory.}
   }
 \end{frame}
@@ -642,7 +655,7 @@ dcp.save(state, checkpoint_id="ckpt/31000")
     \end{column}
     \begin{column}{0.58\textwidth}
       \small Each stage commits one unchangeable artifact and records what produced it.\\[0.3cm]
-      The run's lineage, datasets plus retained checkpoints, is about 116.8 TB in object storage at \$0.02/GB-month; archive costs \$0.004.
+      The run's lineage, datasets plus retained checkpoints, is about 116.8 TB in object storage at \$0.02/GB-month; archive costs \$0.004/GB-month.
     \end{column}
   \end{columns}
   \mlsyscredit{\bookref{sec-storage-data-versioning-orchestration}, \booksec{sec-storage-tier5-archive}, and table 4. Photo: tape library at NERSC, Derrick Coetzee, CC0, Wikimedia Commons.}
@@ -714,6 +727,11 @@ dcp.save(state, checkpoint_id="ckpt/31000")
     \mlsysnotemeta{3 min}{Core}%
     A team has 50 TB of data in another region and trains on it four times a year, with 20 epochs in each run. It can stream the data from the object store for every epoch, or it can copy the data to local NVMe once per run and read it there. Compute the yearly cost of each plan.
 
+    \notecue{Work it out}{Staging avoids one transfer fee for each epoch after the first in each run.
+    \[\begin{gathered}% calc: staging-break-even
+      \text{break-even epochs per run} = 1 + \$60{,}000 / (4 \times \$4{,}500) \approx 4.3
+    \end{gathered}\]}
+
     \notecue{Check}{Both plans pay \$12k to keep the original. Streaming also pays the \$4.5k egress fee for each of 80 epochs, which brings it to \$372k. Staging pays \$60k for local drives and the egress fee only four times, for a total of \$90k. The drives look like an extra expense, but they replace 76 of the 80 paid reads.
 
     With few epochs there is little to replace. The lines cross at 4.3 epochs per run, so staging is cheaper from the fifth epoch on.}
@@ -734,6 +752,12 @@ dcp.save(state, checkpoint_id="ckpt/31000")
     The weights here are 350 GB. From the object store, at 1 GB/s, they take 350 s, close to six minutes. Each bar below reads from something faster or closer, and with the weights already in host memory the load takes 1.8 s.
 
     A new model version makes this harder, because every replica needs the new weights. If 100 replicas load at once, they read 35 TB together. At 10 GB/s per replica, that would occupy the entire 1 TB/s file system for 35 s, and training jobs would wait. Teams therefore copy the weights to local drives ahead of time and update the replicas in groups.
+
+    \notecue{Work it out}{Assume simultaneous starts, equal rates, and exclusive use of the file system.
+    \[\begin{gathered}% calc: rollout-time
+      \text{rollout time: } 35{,}000\ \text{GB} / \min(1{,}000, 100 \times 10)\ \text{GB/s} = 35\ \text{s}\\
+      \text{rollout time: } 35{,}000\ \text{GB} / \min(1{,}000, 100 \times 4)\ \text{GB/s} = 87.5\ \text{s}
+    \end{gathered}\]}
   }
 \end{frame}
 
@@ -863,6 +887,7 @@ dcp.save(state, checkpoint_id="ckpt/31000")
     \item MLCommons, MLPerf Storage v1.0 results, 2024.
     \item DeepSeek, Fire-Flyer File System (3FS), GitHub repository and design notes, 2025.
   \end{itemize}
+  \mlsyscredit{Worked calculations: MLSysIM 0.4.1, except where a slide cites another source.}
   \note{%
     \mlsysnotemeta{0.5 min}{Core}%
     Begin with the chapter, and answer the self-check questions as you read. Then redo the checkpoint calculation for a smaller model on 64 nodes, which tests whether the method is clear without our numbers to lean on. The two interactive figures cover the overlap of loading and computing, and the checkpoint timeline.

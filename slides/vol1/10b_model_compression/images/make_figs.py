@@ -288,7 +288,7 @@ for k in (1, 2):
     ax.text(-1.4, 1, 'real', ha='right', va='center', fontsize=15, fontweight='bold')
     ax.text(-1.4, 0, 'UINT8', ha='right', va='center', fontsize=15, fontweight='bold', color=C['neutral'])
     for real, q in zip([-1.0, 1.0, 0.0, 3.0], [0, 128, 64, 255]):
-        xq = -1.0 + q * 0.01568627451
+        xq = (q - 64) * (4.0 / 255.0)
         ax.plot([real], [1], 'o', ms=9, color=C['memory'])
         ax.text(real, 1.25, f'{real:g}', ha='center', fontsize=15, fontweight='bold', color=C['memory'])
         a = 1.0 if k == 2 else 0.0

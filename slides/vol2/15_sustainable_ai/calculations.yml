@@ -1,0 +1,145 @@
+# The worked calculations in this lecture's notes. How it works: slides/README.md, "Where the Numbers Come From".
+chapter: books/vol2/15_sustainable_ai/15_sustainable_ai.qmd
+calculations:
+  - id: facility-energy
+    values:
+      gpus: {given: 16384, source: "Dubey et al. 2024, The Llama 3 Herd of Models, section 3.3.1, peak H100 count"}
+      hours: &hours float(Literature.TrainingRuns.Llama31_405B_TrainingGpuHours)
+      draw: &draw Hardware.Cloud.H100.tdp.m_as("kW")
+      rack_it: &rack_it Systems.Racks.DGX_H100_4Node.it_power.m_as("kW")
+      rack_gpu: &rack_gpu Systems.Racks.DGX_H100_4Node.accelerator_power.m_as("kW")
+      pue: &pue float(Infrastructure.Grids.US_Avg.pue)
+      power: gpus * draw * rack_it / rack_gpu * pue / 1000
+      duration: hours / gpus
+      energy: power * duration / 1000
+    lines:
+      - '\text{facility power} = \text{GPUs} \times \text{draw} \times \text{rack ratio} \times \text{PUE}'
+      - '<gpus:,> \times <draw:.3f>\ \text{kW} \times (<rack_it:.1f> / <rack_gpu:.1f>) \times <pue> = <power:.6f>\ \text{MW}'
+      - '<power:.6f>\ \text{MW} \times (<hours:,>\ \text{GPU-hours} / <gpus:,>) \approx <energy:.1f>\ \text{GWh}'
+  - id: feed-limit
+    values:
+      demand: {given: 120, source: "Sustainable AI, self-check 2 on physical constraints, planned power in MW"}
+      feed: {given: 80, source: "Sustainable AI, self-check 2 on physical constraints, grid feed in MW"}
+      days: {given: 3, source: "Sustainable AI, self-check 2 on physical constraints, planned duration in days"}
+      hours: HOURS_PER_DAY
+      duration: days / (feed / demand)
+      energy: demand * days * hours / 1000
+    lines:
+      - '\text{duration} = \text{planned days} / \text{active fraction}'
+      - '<days>\ \text{days} / (<feed> / <demand>) = <duration>\ \text{days}'
+      - '<feed>\ \text{MW} \times <duration> \times <hours>\ \text{h} = <demand>\ \text{MW} \times <days> \times <hours>\ \text{h} = <energy>\ \text{GWh}'
+  - id: retrofit
+    values:
+      load: Scenarios.PueRetrofit2MW.it_power.m_as("MW")
+      before: Scenarios.PueRetrofit2MW.pue_before
+      after: Scenarios.PueRetrofit2MW.pue_after
+      hours: Scenarios.PueRetrofit2MW.period.m_as("h")
+      price: Scenarios.PueRetrofit2MW.electricity_price.m_as("USD/MWh")
+      saved: Scenarios.PueRetrofit2MW.result.saved_energy.m_as("MWh")
+      cost: Scenarios.PueRetrofit2MW.result.saved_cost.m_as("USD")
+    lines:
+      - '\text{energy saved} = \text{IT power} \times \text{PUE decrease} \times \text{hours}'
+      - '<load>\ \text{MW} \times (<before> - <after:.2f>) \times <hours:,>\ \text{h} = <saved:,.1f>\ \text{MWh}'
+      - '<saved:,.1f>\ \text{MWh} \times <price>\ \text{USD/MWh} = <cost:,>\ \text{USD}'
+  - id: decode-movement
+    values:
+      width: DecodeEnergySplit.bytes_per_param
+      work: DecodeEnergySplit.flops_per_param_token
+      read: DecodeEnergySplit.e_move
+      arithmetic: DecodeEnergySplit.e_compute
+      movement: DecodeEnergySplit.move_pj
+      compute: DecodeEnergySplit.compute_pj
+      share: 100 * DecodeEnergySplit.move_share
+    lines:
+      - '\text{read: } <width>\ \text{B} \times <read>\ \text{pJ/B} = <movement>\ \text{pJ}'
+      - '\text{compute: } <work>\ \text{FLOPs} \times <arithmetic>\ \text{pJ/FLOP} = <compute>\ \text{pJ}'
+      - '\text{movement share} = <movement> / (<movement> + <compute>) \approx <share:.1f>\%'
+  - id: manufacturing
+    values:
+      hours: *hours
+      footprint: &footprint HgxH100EmbodiedCarbon.per_gpu.m_as("kg")
+      years: &years float(Infrastructure.Pricing.Capital.AcceleratorServiceLifeYears.rate)
+      days: DAYS_PER_YEAR
+      daily: HOURS_PER_DAY
+      allocation: hours * footprint / (years * days * daily) / 1000
+    lines:
+      - '\text{allocated emissions} = \text{GPU-hours} \times \text{footprint} / \text{service hours}'
+      - '<hours:,>\ \text{GPU-hours} \times <footprint>\ \text{kg} / (<years> \times <days> \times <daily>\ \text{h}) \approx <allocation:.0f>\ \text{t}'
+  - id: embodied-share
+    values:
+      hours: *hours
+      draw: *draw
+      rack_it: *rack_it
+      rack_gpu: *rack_gpu
+      pue: *pue
+      energy: &energy hours * draw * rack_it / rack_gpu * pue / 1000
+      footprint: *footprint
+      years: *years
+      allocated: hours * footprint / (years * DAYS_PER_YEAR * HOURS_PER_DAY) / 1000
+      quebec: &quebec Infrastructure.Grids.Quebec.carbon_intensity_g_kwh / 1000
+      us: &us Infrastructure.Grids.US_Avg.carbon_intensity_g_kwh / 1000
+      qc_emissions: energy * quebec
+      us_emissions: energy * us
+      qc_share: 100 * allocated / (allocated + qc_emissions)
+      us_share: 100 * allocated / (allocated + us_emissions)
+    lines:
+      - '\text{Quebec: } <energy:,.2f>\ \text{MWh} \times <quebec:.3f>\ \text{t/MWh} \approx <qc_emissions:.2f>\ \text{t}'
+      - '\text{Quebec: } <allocated:.2f> / (<allocated:.2f> + <qc_emissions:.2f>) \approx <qc_share:.1f>\%'
+      - '\text{US: } <allocated:.2f> / (<allocated:.2f> + <us_emissions:,.2f>) \approx <us_share:.1f>\%'
+  - id: payback
+    values:
+      footprint: *footprint
+      saved: Scenarios.H100ReplacementPayback.result.saved_energy_per_day.m_as("kWh")
+      us: *us
+      quebec: *quebec
+      weeks: ReplacementBreakEven.us_weeks
+      years: ReplacementBreakEven.quebec_years
+    lines:
+      - '\text{payback} = \text{manufacturing emissions} / \text{daily emissions avoided}'
+      - '\text{US: } <footprint>\ \text{kg} / (<saved>\ \text{kWh/day} \times <us>\ \text{kg/kWh}) \approx <weeks:.1f>\ \text{weeks}'
+      - '\text{Quebec: } <footprint>\ \text{kg} / (<saved>\ \text{kWh/day} \times <quebec:.3f>\ \text{kg/kWh}) \approx <years:.1f>\ \text{years}'
+  - id: serving-crossover
+    values:
+      hours: *hours
+      draw: *draw
+      rack_it: *rack_it
+      rack_gpu: *rack_gpu
+      pue: *pue
+      energy: *energy
+      training: energy / 1000
+      prompts: {given: 1, source: "At fleet volume, serving overtakes training within months, illustrative traffic in billions of prompts per day"}
+      prompt: PromptEnergyBoundary.full_wh
+      daily: prompts * prompt
+      days: training / daily
+    lines:
+      - '\text{crossover} = \text{training energy} / \text{daily serving energy}'
+      - '<prompts>\ \text{billion prompts/day} \times <prompt:.2f>\ \text{Wh/prompt} = <daily:.2f>\ \text{GWh/day}'
+      - '<training:.5f>\ \text{GWh} / (<daily:.2f>\ \text{GWh/day}) = <days:.3f>\ \text{days}'
+  - id: sensor-power
+    values:
+      active: EdgeFleetDutyCycleAccounting.p_active.m_as("mW")
+      sleep: EdgeFleetDutyCycleAccounting.p_sleep.m_as("mW")
+      awake: EdgeFleetDutyCycleAccounting.t_active.m_as("ms")
+      period: EdgeFleetDutyCycleAccounting.t_period.m_as("ms")
+      asleep: EdgeFleetDutyCycleAccounting.t_sleep.m_as("ms")
+      average: EdgeFleetDutyCycleAccounting.p_avg.m_as("mW")
+      reduction: EdgeFleetDutyCycleAccounting.reduction_mult
+    lines:
+      - '\text{average power} = \text{active share} \times \text{active draw} + \text{sleep share} \times \text{sleep draw}'
+      - '(<awake> / <period:,>) \times <active>\ \text{mW} + (<asleep> / <period:,>) \times <sleep:.3f>\ \text{mW} = <average:.4f>\ \text{mW}'
+      - '<active>\ \text{mW} / (<average:.4f>\ \text{mW}) \approx <reduction:.0f>'
+  - id: cooling-water
+    values:
+      hours: *hours
+      draw: *draw
+      rack_it: *rack_it
+      rack_gpu: *rack_gpu
+      energy: hours * draw * rack_it / rack_gpu
+      google: ServingFootprintFactors.wue
+      evaporative: Scenarios.ReferenceItLoadAnnualWater.wue["evaporative"].m_as("L/kWh")
+      low: energy * google / 1e6
+      high: energy * evaporative / 1e6
+    lines:
+      - '<hours:,>\ \text{GPU-hours} \times <draw:.3f>\ \text{kW} \times (<rack_it:.1f> / <rack_gpu:.1f>) = <energy:,.0f>\ \text{kWh}'
+      - '<energy:,.0f>\ \text{kWh} \times <google>\ \text{L/kWh} \approx <low:.0f>\ \text{million L}'
+      - '<energy:,.0f>\ \text{kWh} \times <evaporative>\ \text{L/kWh} \approx <high:.0f>\ \text{million L}'

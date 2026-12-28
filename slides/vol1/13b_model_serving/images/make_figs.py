@@ -529,7 +529,7 @@ for k in (1, 2):
 DS = [('Both phases', 1.6, 'neutral'), ('Prefill only', 5.6, 'compute'), ('Decode only', 10.0, 'memory')]
 for k in (1, 2):
     fig, ax = plt.subplots(figsize=cm(9.3, 3.4))
-    fig.subplots_adjust(left=0.24, right=0.97, top=0.97, bottom=0.3)
+    fig.subplots_adjust(left=0.24, right=0.97, top=0.97, bottom=0.33)
     for i, (lab, v, ck) in enumerate(DS):
         if k == 1 and i > 0:
             continue
@@ -543,7 +543,7 @@ for k in (1, 2):
     ax.set_ylim(-0.5, 2.5)
     ax.spines['left'].set_visible(False)
     ax.tick_params(axis='x', labelsize=8, pad=1)
-    ax.set_xlabel('Requests/s per A100 meeting both deadlines\n(13B model, measured)', fontsize=8.5, labelpad=1)
+    ax.set_xlabel('Peak requests/s per A100 at 90% attainment\n(13B model, measured)', fontsize=8.5, labelpad=1)
     save_slot(fig, out / f'distserve_bars_step{k}.svg')
 fig = plt.figure(figsize=cm(8.1, 4.6))
 ax = fig.add_axes([0.0, 0.0, 1.0, 1.0])

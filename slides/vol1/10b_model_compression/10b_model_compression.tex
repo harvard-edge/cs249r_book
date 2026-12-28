@@ -213,6 +213,13 @@ typedef struct \{
 
     \notecue{Check}{At 8 bits per byte, the 3.83 GB file, before rounding, spread over 6.74 billion weights gives 4.54 bits per weight. An estimate of exactly 4 counts the integers and forgets their scales. The code on the right shows where the extra goes. Every block of 32 weights holds 16 bytes of 4-bit integers and one 2-byte scale, which is 18 bytes, or 4.5 bits per weight. The small remainder is other tensors and metadata.}
 
+    \notecue{Work it out}{Use the exact file size and the reported parameter count rounded to 6.74 billion.
+    \[\begin{gathered}% calc: bits-per-weight
+      \text{bits per weight} = \text{stored bytes} \times \text{bits per byte} / \text{weights}\\
+      \text{file: } 3{,}825{,}807{,}040 \times 8 / (6.74 \times 10^{9}) \approx 4.54\\
+      \text{block: } (16 + 2) \times 8 / 32 = 4.5
+    \end{gathered}\]}
+
     \notecue{Watch for}{When memory is tight, plan from the size of the quantized file, not from the parameter count times the advertised bits.}
   }
 \end{frame}
@@ -327,6 +334,12 @@ typedef struct \{
     \mlsysnotemeta{3 min}{Core}%
     Now try the same steps with eight bits. The matrix has values from $-1$ to 3, and the codes are unsigned, from 0 to 255. Find the scale, the zero-point, and the four codes before reading on.
 
+    \notecue{Work it out}{In row order, add half a step to $x/s+z$, round down, and clamp.
+    \[\begin{gathered}% calc: unsigned-codes
+      \lfloor -1 \times 255/4 + 64 + 0.5 \rfloor = 0 \qquad \lfloor 1 \times 255/4 + 64 + 0.5 \rfloor = 128\\
+      \lfloor 0 \times 255/4 + 64 + 0.5 \rfloor = 64 \qquad \min(255,\lfloor 3 \times 255/4 + 64 + 0.5 \rfloor) = 255
+    \end{gathered}\]}
+
     \notecue{Check}{The range is 4 wide and has 255 steps, so $s$ is about 0.0157. Real zero sits 63.75 steps above the bottom, and we round this to 64. The four values then become 0, 128, 64, and 255.
 
     It is natural to ask why we round the zero-point when 63.75 is more accurate. A code must be an integer, and if zero fell between two codes it could not be stored exactly. Zero is the value we most need to be exact, because convolutions pad the borders of images with zeros and ReLU outputs many of them. A small error there would be repeated all over the network. The price is that $-1$ comes back as $-1.004$, which we can accept. Code 0 now lies 64 steps below zero, so it represents $-64$ times $4/255$.}
@@ -403,6 +416,13 @@ tensor([[-1.0039,  1.0039],
 
     The table on the right shows the same bound at eight bits, on four weights from the chapter. Every error is below half a step.
 
+    \notecue{Work it out}{For the first weight, compare the distance to its decoded value with half a step.
+    \[\begin{gathered}% calc: rounding-error
+      \text{error} = |w - s \times \text{round}(w/s)|\\
+      \lfloor 0.127 \times 127/0.392 + 0.5 \rfloor = 41\\
+      0.127 - 41 \times 0.392/127 \approx 0.00045 < 0.392/(2 \times 127) \approx 0.00154
+    \end{gathered}\]}
+
     The two kinds of error pull against each other. Suppose one unusual weight is twice as large as the rest. Widening the range to include it removes its clipping error, but it doubles the step, and so it doubles the possible error of every ordinary weight.
   }
 \end{frame}
@@ -453,6 +473,12 @@ tensor([[-1.0039,  1.0039],
     So far we have quantized single values, but a layer multiplies and adds many of them. This example follows one output of a small layer. Three weights and three inputs become 8-bit codes, and we multiply them in pairs.
 
     The products are already in the thousands, while an 8-bit integer stops at 127. The layer therefore adds them in a 32-bit integer. With both codes restricted to $-127$ through 127, the largest product is $127 \times 127$. About 133,000 such products fit before their sum exceeds $2^{31}-1$. Here the sum is 4,170.
+
+    \notecue{Work it out}{Start at zero without bias and assume every product takes its largest positive value.
+    \[\begin{gathered}% calc: accumulator-limit
+      \text{safe count} = \lfloor \text{largest sum} / \text{largest product} \rfloor\\
+      \lfloor (2^{31} - 1) / (127 \times 127) \rfloor = 133{,}144
+    \end{gathered}\]}
 
     That sum is in integer units. Multiplying by the two input scales turns it back into a real number, 0.388, close to the exact 0.375. The next layer expects an 8-bit code, so we also divide by the output's own scale. The three scales are known in advance and combine into one multiplier, $M$, which gives the output code 49.
 
@@ -782,6 +808,11 @@ tensor([[-1.0039,  1.0039],
 
     \notecue{Check}{Decoding runs 3.1 times faster because there are fewer bytes to read. One might expect 4 times from weights that are 4 times smaller. However, each token also reads the KV cache, the stored keys and values of earlier tokens, and that remains in 16 bits. The H100 layer gains about 2 times for a different reason. The chip has integer units with twice the peak rate, so the roof itself rises. Fewer bytes would not have helped a layer that was not waiting for them.}
 
+    \notecue{Work it out}{With equal bandwidth and fused unpacking, count both keys and values for every cached position.
+    \[\begin{gathered}% calc: decode-speedup
+      \text{FP16 GB} / \text{INT4 GB} = (3 + 0.3145728) / (0.75 + 0.3145728) \approx 3.11
+    \end{gathered}\]}
+
     \notecue{Watch for}{On a chip without faster integer units, the second workload would gain nothing.}
 
     \notecue{Next}{That was a calculation, so we should see whether a measured run behaves the same way.}
@@ -981,6 +1012,7 @@ tensor([[-1.0039,  1.0039],
     \item Frantar et al., ``GPTQ: Accurate Post-Training Quantization for Generative Pre-trained Transformers,'' ICLR 2023.
     \item Lin et al., ``AWQ: Activation-aware Weight Quantization for LLM Compression,'' MLSys 2024.
   \end{itemize}
+  \mlsyscredit{Worked calculations: MLSysIM 0.4.1, except where a slide cites another source.}
   \note{%
     \mlsysnotemeta{0.5 min}{Optional}%
     Start with Napkin Math 10.1 and work out the scale and zero-point by hand, then go on to the chapter's other napkin math problems. Of the papers, begin with Krishnamoorthi, whose measurements of MobileNetV2 and the Pixel 2 ran through this lecture. Jacob and colleagues explain integer-only layers, and Nagel and colleagues explain the channel ranges. The last three papers cover the methods for large language models.

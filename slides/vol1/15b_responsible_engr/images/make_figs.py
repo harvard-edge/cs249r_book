@@ -175,7 +175,7 @@ for k in (1, 2):
     ax1.spines['left'].set_visible(False)
     ax1.set_xlabel('Three-year cost (US$ millions)')
     a = 1.0 if k == 2 else 0.0
-    for y, (name, v, ck) in zip((1, 0), ((f'{12} training cycles', 1.5, 'neutral'), ('3 years of inference', 97.3, 'compute'))):
+    for y, (name, v, ck) in zip((1, 0), ((f'{12} training cycles', 1.536, 'neutral'), ('3 years of inference', 97.3, 'compute'))):
         ax2.barh(y, v, height=0.6, color=C[ck], alpha=a)
         ax2.text(-0.01, y, name, transform=ax2.get_yaxis_transform(), ha='right', va='center', fontsize=11, fontweight='bold', color=C['text'], alpha=a)
         ax2.text(v + 1.5, y, f'{v:g} t', va='center', fontsize=11, fontweight='bold', color=C[ck], alpha=a)
