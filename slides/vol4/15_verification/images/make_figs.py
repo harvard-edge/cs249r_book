@@ -178,7 +178,7 @@ def f1trace():
             ax2.text(1195, 1.28, 'on time: 711.9 mm, rest at 1,013 ms (PASS)', fontsize=10.5, color=GREEN, fontweight='bold', ha='right', va='center')
         if step >= 3:
             ax2.plot(t * 1000.0, speed_profile(0.112, t), color=RED, lw=2.5, ls='--')
-            ax2.text(1195, 0.96, 'late: 750.9 mm (+1 mm, FAIL)', fontsize=10.5, color=RED, fontweight='bold', ha='right', va='center')
+            ax2.text(1195, 0.83, 'late: 750.9 mm\n(travel +1 mm PASS; trial FAIL)', fontsize=10.5, color=RED, fontweight='bold', ha='right', va='center')
         ax2.set_xlim(0, 1200)
         ax2.set_ylim(0, 1.45)
         ax2.set_ylabel('m/s', fontsize=11)

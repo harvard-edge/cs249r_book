@@ -295,8 +295,8 @@ def gantt(k):
     arr((55.0, 1.0), (62.5, 1.0), is_crit=False, dst_crit=False)
     seg([105.5, 105.5], [2.0 - h / 2, 0.95], is_crit=True, cap='butt')
     arr((105.5, 1.0), (105.5, 0.0 + h / 2), is_crit=True, dst_crit=True)
-    seg([76.5, 76.5], [1.0 - h / 2, 0.0], is_crit=False)
-    arr((76.5, 0.0), (105.5, 0.0), is_crit=False, dst_crit=True)
+    seg([79.0, 79.0], [1.0 - h / 2, 0.0], is_crit=False)
+    arr((79.0, 0.0), (105.5, 0.0), is_crit=False, dst_crit=True)
     if k >= 2:
         ys = n - 1 - 5
         ax.annotate('', xy=(105.5, ys), xytext=(79.0, ys), arrowprops=dict(arrowstyle='<->', color=C['data'], lw=2), zorder=4)
@@ -478,13 +478,13 @@ def credit_plot():
     vals = [36900.0, 100.0]
     ax.barh([1, 0], vals, color=[C['danger'], C['data']], height=0.62)
     ax.set_xscale('log')
-    ax.set_yticks([0, 1], ['window of 8', 'no window'], fontsize=16)
+    ax.set_yticks([0, 1], ['8 credits\nMean residence', 'No window\nQueue wait'], fontsize=16)
     ax.text(vals[0] / 1.15, 1, '10.2 h', ha='right', va='center', fontsize=17, color='white', fontweight='bold')
     ax.text(vals[1] * 1.2, 0, '100 s', va='center', fontsize=17, color=C['data'], fontweight='bold')
     ax.set_xlim(10, 100000.0)
     ax.set_xticks([10, 100, 1000, 10000, 100000], ['10 s', '100 s', '17 min', '2.8 h', '28 h'])
     ax.minorticks_off()
-    ax.set_xlabel('Time a diff waits (log scale)', fontsize=15)
+    ax.set_xlabel('Time per diff (log scale)', fontsize=15)
     ax.tick_params(labelsize=15)
     ax.spines['left'].set_visible(False)
     sp.save(fig, out / 'credit.svg')

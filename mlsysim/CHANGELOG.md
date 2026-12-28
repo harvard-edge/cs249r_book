@@ -33,6 +33,49 @@ Release body. Omit any section that has no entries for a given release.
     - @profvjreddi
 -->
 
+## v0.4.1 (2026-12-28)
+
+This patch corrects protected-memory sizing and shared-prefix storage. It adds
+three equations and an exact model count alongside the existing size class.
+
+### Python API
+
+- `calc_critical_batch_tradeoff` returns the step and sample counts relative
+  to their minima for a fixed training target (McCandlish et al., 2018).
+- `calc_prefix_hit_rate` divides total reused prefix tokens by total input
+  tokens across requests.
+- `calc_fixed_priority_response_time` counts higher-priority releases until
+  the response time converges or exceeds the deadline.
+- `Models.Language.Llama2_7B.exact_parameters` gives 6,738,415,616 parameters
+  from the published configuration. `parameters` retains the nominal 7B count.
+
+### Bug Fixes
+
+- 400G pluggable optics are now $500 and 10 W per module, with two modules per
+  link. `OpticsPerModuleUsd` is new, `OpticsPerLinkUsd` is now $1,000, and
+  `OpticsPluggable400G` is now 10 W. The 20,000 spine links of a 10,000-GPU
+  cluster cost $20M and draw 400 kW, as Volume II states.
+- The four SGX scenarios use the reported 98.041856 MB usable EPC within the
+  128 MiB reservation. The weight shares change as follows.
+
+  | Model | Precision | Previous share | New share |
+  |---|---|---:|---:|
+  | ResNet-50 | FP32 | 0.761659 | 1.042699 |
+  | ResNet-50 | INT8 | 0.190415 | 0.260675 |
+  | ResNet-18 | FP32 | 0.348687 | 0.477347 |
+  | ResNet-18 | INT8 | 0.087172 | 0.119337 |
+
+  ResNet-50 FP32 weights exceed the usable EPC even before activations.
+- `ChatbotSharedSystemPrompt` uses 8 KV heads instead of 64. The KV width
+  falls from 8,192 to 1,024. Unshared storage falls from 6,553.6 GB to
+  819.2 GB and shared storage from 1,315.96288 GB to 164.49536 GB.
+- `Gpt3ShardedUnlearning` uses the independent-trial probability functions.
+  The untouched probability changes from 4.317124741065786e-05 to
+  4.3171247410658195e-05 through floating-point rounding. Expected shards
+  touched and daily retraining cost retain their previous values.
+- The ring AllReduce description now gives the registered $50M cluster cost
+  instead of $300M.
+
 ## v0.4.0 (2026-12-24)
 
 This release corrects calculations across serving, training, networking, and
@@ -91,6 +134,15 @@ each change that can alter a number.
   the 338.7 GMAC U-Net count in arXiv:2305.15798.
 - Diffusion Policy (Push-T) has 278M parameters (was 16M).
 - Added ResNet-50 ImageNet top-1 accuracy (torchvision V1 weights).
+- Added language models: OPT-175B, BLOOM-176B, Megatron-Turing NLG 530B, GPT-J 6B,
+  T5-11B, DistilBERT, Mistral 7B, Mistral-7B-Instruct-v0.2, and Qwen2.5-7B-Instruct.
+- Added robot policies: RT-2 (PaLI-X 55B and 5B), pi0, GR00T N1 2B, and the two
+  Helix systems. `EmbodiedWorkload.action_rate` records a published action rate.
+- Added evaluation sets: SWE-bench Verified and Lite, MMLU, and HumanEval; plus the
+  BridgeData V2 sample rate, the full Speech Commands v2 size, and the number of
+  source datasets in Open X-Embodiment.
+- Added the Franka Research 3 arm, HBM stacks per P100, TPU v4 chips per cube, and
+  the compute doubling time of notable models since 2010.
 
 ### Python API
 

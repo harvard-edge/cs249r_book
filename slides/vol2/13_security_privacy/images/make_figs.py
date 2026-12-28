@@ -10,7 +10,7 @@ spread around the honest value, layout coordinates) are drawn here.
 
 Run from this folder: python3 make_figs.py
 """
-_NUMS = {'canary_pct': 5.0, 'cutover_pct': 100.0, 'exposure_ratio': 20.0, 'ref_gpus': 1024.0, 'ref_nodes': 128.0, 'ref_gpn': 8.0, 'grad_gb': 350.0, 'ckpt_tb': 2.45, 'weights_gb': 350.0, 'stuxnet_zd': 4.0, 'mirai_peak': 600000.0, 'steal_small_usd': 20.0, 'steal_gpt35_usd': 2000.0, 'steal_ada_rms': 0.0005, 'steal_babbage_rms': 0.0007, 'steal_b002_width': 1536.0, 'steal_ada_q_m': 2.0, 'steal_babbage_q_m': 4.0, 'steal_gpt35_q_m': 40.0, 'shape_classes': 1000.0, 'shape_topk': 5.0, 'shape_fewer': 200.0, 'shape_removed_pct': 99.5, 'shape_from': 6.0, 'shape_to': 2.0, 'shape_bits': 13.3, 'shape_digits': 4.0, 'shape_bits_per_digit': 3.3, 'ext_train_k': 5.0, 'ext_train': 5000.0, 'ext_queries_m': 5.0, 'ext_fid_pct': 90.0, 'ext_tier_usd': 50.0, 'ext_quota_k': 10.0, 'ext_quota': 10000.0, 'ext_price': 0.001, 'ext_days': 500.0, 'ext_period': 30.0, 'ext_tier_cost': 833.0, 'ext_payg': 5000.0, 'ext_allow_k': 100.0, 'ext_allow': 100000.0, 'ext_allow_days': 10.0, 'ext_allow_fees': 17.0, 'ext_overage': 4900.0, 'ext_overage_q_m': 4.9, 'ext_life': 4917.0, 'ext_tier_share': 0.17, 'ns_low': 50.0, 'ns_mid': 100.0, 'ns_high': 300.0, 'laion_pct': 0.01, 'laion_images': 40000.0, 'laion_usd': 60.0, 'bd_workers': 64.0, 'bd_honest_n': 63.0, 'bd_honest': 1.0, 'bd_attack': 10000.0, 'bd_mean': 157.0, 'dp': 64.0, 'dp_gpus': 16.0, 'ring': 1.97, 'gather': 63.0, 'gather_ratio': 32.0, 'mt_base': 1000.0, 'mt_ctrl': 850.0, 'mt_pct': 15.0, 'sc_symbols': 256.0, 'sc_bytes': 5.0, 'sc_exp': 12.0, 'usable_epc_mb': 98.0, 'r50_fp32_mb': 102.2, 'r50_int8_mb': 25.6, 'r18_int8_mb': 11.7, 'fhe_mult': 10000.0, 'fhe_base_ms': 20.0, 'fhe_aes_ms': 0.5, 'fhe_aes_total_ms': 20.5, 'fhe_s': 200.0, 'gpt2_gen': 600000.0, 'gpt2_insp': 1800.0, 'gpt2_mem': 604.0, 'audit_eps': 1.0, 'nf_ratings': 8.0, 'nf_pct': 99.0, 'sal_n': 1000.0, 'sal_range': 200000.0, 'sal_eps': 1.0, 'sal_sens': 200000.0, 'sal_scale': 200000.0, 'sal_err': 200.0, 'sal_small_n': 100.0, 'sal_small_err': 2000.0, 'sal_wrong': 0.2, 'comp_eps': 1.0, 'comp_total': 10.0, 'ab_q': 0.01, 'ab_sigma': 4.0, 'ab_delta_exp': 5.0, 'ab_short': 100.0, 'ab_long': 400.0, 'ab_acc_short': 1.26, 'ab_acc_long': 2.55, 'ab_strong_short': 9.34, 'ab_strong_long': 24.22, 'ab_tight_short': 7.4, 'ab_tight_long': 9.5, 'run_epochs': 60.0, 'run_eps': 3.0, 'run_eps_code': 3.0, 'run_delta_exp': 5.0, 'run_clip': 1.0, 'run_clip_code': 1.0, 'mnist_base_pct': 98.3, 'mnist_gap_pts': 3.3, 'cifar_base_pct': 95.0, 'cifar_gap_lo': 14.0, 'cifar_gap_hi': 22.0, 'cifar_eps': 8.0}
+_NUMS = {'canary_pct': 5.0, 'cutover_pct': 100.0, 'exposure_ratio': 20.0, 'ref_gpus': 1024.0, 'ref_nodes': 128.0, 'ref_gpn': 8.0, 'grad_gb': 350.0, 'ckpt_tb': 2.45, 'weights_gb': 350.0, 'stuxnet_zd': 4.0, 'mirai_peak': 600000.0, 'steal_small_usd': 20.0, 'steal_gpt35_usd': 2000.0, 'steal_ada_rms': 0.0005, 'steal_babbage_rms': 0.0007, 'steal_b002_width': 1536.0, 'steal_ada_q_m': 2.0, 'steal_babbage_q_m': 4.0, 'steal_gpt35_q_m': 40.0, 'shape_classes': 1000.0, 'shape_topk': 5.0, 'shape_fewer': 200.0, 'shape_removed_pct': 99.5, 'shape_from': 6.0, 'shape_to': 2.0, 'shape_bits': 13.3, 'shape_digits': 4.0, 'shape_bits_per_digit': 3.3, 'ext_train_k': 5.0, 'ext_train': 5000.0, 'ext_queries_m': 5.0, 'ext_fid_pct': 90.0, 'ext_tier_usd': 50.0, 'ext_quota_k': 10.0, 'ext_quota': 10000.0, 'ext_price': 0.001, 'ext_days': 500.0, 'ext_period': 30.0, 'ext_tier_cost': 833.0, 'ext_payg': 5000.0, 'ext_allow_k': 100.0, 'ext_allow': 100000.0, 'ext_allow_days': 10.0, 'ext_allow_fees': 17.0, 'ext_overage': 4900.0, 'ext_overage_q_m': 4.9, 'ext_life': 4917.0, 'ext_tier_share': 0.17, 'ns_low': 50.0, 'ns_mid': 100.0, 'ns_high': 300.0, 'laion_pct': 0.01, 'laion_images': 40000.0, 'laion_usd': 60.0, 'bd_workers': 16.0, 'bd_honest_n': 15.0, 'bd_honest': 1.0, 'bd_attack': 10000.0, 'bd_mean': 626.0, 'dp': 16.0, 'dp_gpus': 64.0, 'ring': 1.88, 'gather': 15.0, 'gather_ratio': 8.0, 'mt_base': 1000.0, 'mt_ctrl': 850.0, 'mt_pct': 15.0, 'sc_symbols': 256.0, 'sc_bytes': 5.0, 'sc_exp': 12.0, 'usable_epc_mb': 98.0, 'r50_fp32_mb': 102.2, 'r50_int8_mb': 25.6, 'r18_int8_mb': 11.7, 'fhe_mult': 10000.0, 'fhe_base_ms': 20.0, 'fhe_aes_ms': 0.5, 'fhe_aes_total_ms': 20.5, 'fhe_s': 200.0, 'gpt2_gen': 600000.0, 'gpt2_insp': 1800.0, 'gpt2_mem': 604.0, 'audit_eps': 1.0, 'nf_ratings': 8.0, 'nf_pct': 99.0, 'sal_n': 1000.0, 'sal_range': 200000.0, 'sal_eps': 1.0, 'sal_sens': 200000.0, 'sal_scale': 200000.0, 'sal_err': 200.0, 'sal_small_n': 100.0, 'sal_small_err': 2000.0, 'sal_wrong': 0.2, 'comp_eps': 1.0, 'comp_total': 10.0, 'ab_q': 0.01, 'ab_sigma': 4.0, 'ab_delta_exp': 5.0, 'ab_short': 100.0, 'ab_long': 400.0, 'ab_acc_short': 1.26, 'ab_acc_long': 2.55, 'ab_strong_short': 9.34, 'ab_strong_long': 24.22, 'ab_tight_short': 7.4, 'ab_tight_long': 9.5, 'run_epochs': 60.0, 'run_eps': 3.0, 'run_eps_code': 3.0, 'run_delta_exp': 5.0, 'run_clip': 1.0, 'run_clip_code': 1.0, 'mnist_base_pct': 98.3, 'mnist_gap_pts': 3.3, 'cifar_base_pct': 95.0, 'cifar_gap_lo': 14.0, 'cifar_gap_hi': 15.0, 'cifar_eps': 8.0}
 import math
 import sys
 from pathlib import Path
@@ -240,8 +240,8 @@ def supply(path, step):
 supply('supply_step1.svg', 1)
 supply('supply_step2.svg', 2)
 rng = np.random.default_rng(13)
-n_workers = int(64.0)
-honest = rng.normal(1.0, 0.1, int(63.0))
+n_workers = int(_NUMS['bd_workers'])
+honest = rng.normal(_NUMS['bd_honest'], 0.1, int(_NUMS['bd_honest_n']))
 vs = np.logspace(0, math.log10(10000.0), 200)
 means = [(honest.sum() + v) / n_workers for v in vs]
 meds = [np.median(np.append(honest, v)) for v in vs]
@@ -249,19 +249,19 @@ meds = [np.median(np.append(honest, v)) for v in vs]
 def breakdown(path, step):
     fig, ax = plt.subplots(figsize=(3.6, 2.2))
     ax.plot(vs, means, color=C['danger'], lw=2.6)
-    ax.text(1.3, 120, 'mean of 64\n(what AllReduce\naverages)', color=C['danger'], fontsize=11, fontweight='bold', ha='left', va='top')
+    ax.text(1.3, 120, 'mean of 16\n(what AllReduce\naverages)', color=C['danger'], fontsize=11, fontweight='bold', ha='left', va='top')
     a2 = 1.0 if step >= 2 else 0.0
     ax.plot(vs, meds, color=C['data'], lw=2.6, alpha=a2)
-    ax.text(1200.0, 0.55, 'median of 64', color=C['data'], fontsize=11, fontweight='bold', ha='center', alpha=a2)
+    ax.text(1200.0, 0.5, 'median of 16', color=C['data'], fontsize=11, fontweight='bold', ha='center', alpha=a2)
     ax.set_xscale('log')
     ax.set_yscale('log')
-    ax.set_ylim(0.4, 300)
+    ax.set_ylim(0.4, 1000)
     ax.set_xlabel('Value one worker sends')
     ax.set_ylabel('Aggregate')
     ax.set_xticks([1, 10, 100, 1000, 10000])
     ax.set_xticklabels(['1', '10', '100', '1K', '10K'])
-    ax.set_yticks([1, 10, 100])
-    ax.set_yticklabels(['1', '10', '100'])
+    ax.set_yticks([1, 10, 100, 1000])
+    ax.set_yticklabels(['1', '10', '100', '1K'])
     ax.minorticks_off()
     sp.save(fig, out / path)
 for k in (1, 2):
@@ -288,7 +288,7 @@ def attest(path, step):
     save(fig, path)
 for k in (1, 2, 3):
     attest(f'attest_step{k}.svg', k)
-sp.hbars(out / 'gather_traffic.svg', [('Ring AllReduce (sum)', 1.96875, 'memory', '1.97 S'), ('Gather every gradient', 63.0, 'danger', '63 S  (32 times)')], '', log=False, size=(5.8, 1.0), xlabel='Bytes each worker receives per step, S = gradient size (derived)')
+sp.hbars(out / 'gather_traffic.svg', [('Ring AllReduce (sum)', 1.875, 'memory', '1.88 S'), ('Gather every gradient', 15.0, 'danger', '15 S  (8 times)')], '', log=False, size=(5.8, 1.0), xlabel='Bytes each worker receives per step, S = gradient size (derived)')
 fig, ax = plt.subplots(figsize=(3.0, 2.0))
 labels = ['ResNet-18\nINT8', 'ResNet-50\nINT8', 'ResNet-50\nFP32']
 keys = ['r18_int8_mb', 'r50_int8_mb', 'r50_fp32_mb']

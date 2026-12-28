@@ -44,6 +44,9 @@ def test_communication_intensity():
 def test_spine_optics_buildout():
     s = Scenarios.SpineOpticsTraining10K
     assert s.n_links == 20000
+    # 20,000 links x 2 modules x $500, and x 10 W
+    assert s.total_cost.to("USD").magnitude == pytest.approx(20_000 * 2 * 500)
+    assert s.total_power.to("kW").magnitude == pytest.approx(20_000 * 2 * 10 / 1000)
 
 
 def test_ring_allreduce_across_oversubscribed_spine():
@@ -410,7 +413,9 @@ def test_kv_admission_in_flight_and_handoff():
     assert long.max_requests == 12
 
 def test_prefix_sharing_and_precision_dividend():
-    assert (Scenarios.ChatbotSharedSystemPrompt) is not None
+    chatbot = Scenarios.ChatbotSharedSystemPrompt
+    assert chatbot.kv_unshared.m_as("GB") == 819.2
+    assert chatbot.kv_shared.m_as("GB") == 164.49536
     g = Scenarios.Llama2_70BPrecisionDividendGqaTp8.result
     assert (g.max_batch, g.max_batch_low) == (372, 901)
     m = Scenarios.Llama2_70BPrecisionDividendMhaTp8.result
@@ -805,10 +810,31 @@ def test_responsible_ai_gap_evidence():
     assert (Scenarios.CreditParityAccuracyCost) is not None
     assert (Scenarios.FairnessMonitor10K) is not None
 
+def test_sgx_fit_uses_epc_section_size():
+    memory = Scenarios.ResNet50Fp32InSgxEnclave.hardware.memory
+    assert memory.capacity.m_as("MiB") == 128
+    assert memory.usable_capacity.m_as("byte") == 0x5D80000
+    assert memory.usable_capacity.m_as("MB") == 98.041856
+    assert memory.usable_capacity_provenance.url
+    for case in (Scenarios.ResNet50Int8InSgxEnclave, Scenarios.ResNet18Fp32InSgxEnclave,
+                 Scenarios.ResNet18Int8InSgxEnclave):
+        assert case.capacity == memory.capacity
+        assert case.fit_capacity == memory.usable_capacity
+        assert case.capacity_share < 1
+    fp32 = Scenarios.ResNet50Fp32InSgxEnclave
+    assert fp32.capacity == memory.capacity
+    assert fp32.fit_capacity == memory.usable_capacity
+    assert fp32.capacity_share > 1
+    assert fp32.weight_bytes < memory.capacity
+
+
 def test_responsible_ai_safeguard_costs():
     assert (Scenarios.InlineShapRetrofit) is not None
     assert (Scenarios.ImageExplanationLog) is not None
     u = Scenarios.Gpt3ShardedUnlearning
+    two = u.variant(shards=2, requests_per_day=2)
+    assert two.p_shard_untouched == 0.25
+    assert two.shards_touched_per_day == 1.5
     assert u.full_retrain_time.to('day').magnitude == pytest.approx(35.548, abs=0.001) and u.planning_days == 36
     assert (Scenarios.Gpt3PrivacyPlan) is not None
     assert (Scenarios.RewardModelLabelBudget) is not None

@@ -121,8 +121,8 @@ been given, tag the reviewed commit and push only that tag. For example, for
 the candidate prepared here:
 
 ```bash
-git tag -a mlsysim-v0.4.0 <reviewed-dev-commit> -m "MLSys·im 0.4.0"
-git push origin mlsysim-v0.4.0
+git tag -a mlsysim-v0.4.1 <reviewed-dev-commit> -m "MLSys·im 0.4.1"
+git push origin mlsysim-v0.4.1
 ```
 
 Pushing the tag publishes externally. Do not use it as a packaging test.
@@ -220,7 +220,7 @@ has a critical bug:
 1. **Yank** the bad version on pypi.org (Manage → Versions → Yank).
    This hides it from `pip install mlsysim` but keeps existing pins working.
 2. Fix the bug on a PR to `dev`, bump to the next patch version
-   (0.4.0 becomes 0.4.1), merge.
+   (0.4.1 becomes 0.4.2), merge.
 3. Repeat the checklist, then tag the new version and push.
 
 Never force-push or amend a tag that's been pushed. Tags on origin are

@@ -6,7 +6,7 @@ tools amber, model sky blue, memory green, faults red, structure slate).
 Plots use slides/assets/kit/slideplot.py. Every number drawn comes from
 calcs.py, which names its source (DE = the chapter, Durable Execution):
 
-  restarts          measured: data/resample.json (30 restarts from the prompt)
+  restarts          measured: data/resample.json (30 first-step replies to the same prompt)
   lost_step1-2      DE Sec. 11.1 (what a crash erases), drawn for the slide
   fold_step1-3      DE Sec. 11.2.1, figure 1 (event sourcing), redrawn
   intent_step1-2    DE Sec. 11.3.2, figure 2 (crash position), redrawn
@@ -110,7 +110,7 @@ class Svg:
         self.text(x, y + 7, str(k), 21, 'white', weight='bold')
 
 def restarts():
-    """Column figure: first steps chosen by 30 restarts from the prompt."""
+    """Column figure: first steps proposed in 30 replies to the same prompt."""
     r = {'temp': 0.8, 'n': 30, 'by_tool': {'read_file': 16, 'grep': 9, 'run_tests': 5}, 'n0': 30, 'distinct0': 1}
     order = [('read_file', 'read a file'), ('grep', 'search the code'), ('run_tests', 'run the tests')]
     fig, ax = plt.subplots(figsize=(5.0, 3.0))
@@ -124,9 +124,9 @@ def restarts():
     ax.set_xlim(0, 20)
     ax.set_xticks([0, 10, 20])
     ax.tick_params(labelsize=13)
-    ax.set_xlabel(f"Restarts, of {r['n']}", fontsize=14)
+    ax.set_xlabel(f"Replies, of {r['n']}", fontsize=14)
     ax.spines['left'].set_visible(False)
-    ax.set_title(f"{len(r['by_tool'])} kinds of first step", fontsize=15, color=C['text'], fontweight='bold', loc='left')
+    ax.set_title(f"{len(r['by_tool'])} kinds of proposed first step", fontsize=15, color=C['text'], fontweight='bold', loc='left')
     sp.save(fig, OUT / 'restarts.svg')
 
 def lost():
@@ -244,11 +244,11 @@ def crashrun():
                 if att == 1:
                     s.rect(x0 + t * sc - 6, y - 26, 26, 52, 'tool', rx=4)
                     s.text(x0 + t * sc + 7, y + 52, 'job_tests_1', 22, ROLE['tool'][2])
-                    s.text(x0 + t * sc + 7, y + 78, 'launched', 22, ROLE['tool'][2])
+                    s.text(x0 + t * sc + 7, y + 78, 'logged', 22, ROLE['tool'][2])
                 elif k >= 2:
                     if ev == 'job_launched':
                         s.rect(x0 + t * sc - 6, y - 26, 26, 52, 'fault', rx=4)
-                        s.text(x0 + t * sc + 24, y - 36, f'{job} launched again', 22, ROLE['fault'][2], anchor='end', weight='bold')
+                        s.text(x0 + t * sc + 24, y - 36, f'{job} logged', 22, ROLE['fault'][2], anchor='end', weight='bold')
                     else:
                         s.rect(x0 + t * sc - 6, y - 26, 26, 52, 'memory', rx=4)
                         s.text(x0 + t * sc + 24, y - 36, 'job_tests_1 found, reused', 22, ROLE['memory'][2], anchor='end', weight='bold')
@@ -323,7 +323,7 @@ def groupcommit():
     ax.minorticks_off()
     ax.set_ylim(0.03, 9)
     ax.tick_params(labelsize=12)
-    ax.text(ks[-1], flush[-1] * 1.35, 'each intent waits for the whole flush', ha='right', fontsize=12.5, fontweight='bold', color=C['danger'])
+    ax.text(ks[-1], flush[-1] * 1.65, 'median flush time', ha='right', fontsize=12.5, fontweight='bold', color=C['danger'])
     ax.text(ks[0], 0.075, 'storage work per intent:\n3.1 ms to 0.057 ms', ha='left', va='center', fontsize=12.5, fontweight='bold', color=C['memory'])
     ax.set_xlabel('Intents per flush (batch size)')
     ax.set_ylabel('Time (ms)')
@@ -456,8 +456,8 @@ def fence():
         s.save(f'fence_step{k}')
 
 def prefill():
-    p = {'tokens': 10202, 'cold': 8.696280956, 'warm': 0.120057106, 'load': 0.778227584, 'n': 3}
-    rows = [('Same server,\nprefix held', p['warm'], 'memory', '0.12 s'), ('Model reloaded,\nfull prefill', p['cold'], 'danger', '8.7 s')]
+    p = {'cold_tokens': 10202, 'warm_tokens': 10215, 'cold': 8.696280956, 'warm': 0.120057106, 'load': 0.778227584, 'n': 3}
+    rows = [(f"Same server,\nprefix held\n{p['warm_tokens']:,} tokens", p['warm'], 'memory', '0.12 s'), (f"Model reloaded,\nfull prefill\n{p['cold_tokens']:,} tokens", p['cold'], 'danger', '8.7 s')]
     fig, ax = plt.subplots(figsize=(5.8, 1.9))
     for i, (lab, v, ck, txt) in enumerate(rows):
         y = 1 - i
@@ -468,7 +468,7 @@ def prefill():
     ax.set_yticks([])
     ax.spines['left'].set_visible(False)
     ax.tick_params(labelsize=12)
-    ax.set_xlabel('Time to the first token of the next call, s (10,202 tokens)', fontsize=12)
+    ax.set_xlabel('Time to the first token of the next call, s', fontsize=12)
     sp.save(fig, OUT / 'prefill.svg')
 
 def feynman():

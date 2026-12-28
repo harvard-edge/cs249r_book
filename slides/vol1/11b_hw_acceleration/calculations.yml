@@ -1,0 +1,100 @@
+# The worked calculations in this lecture's notes. How it works: slides/README.md, "Where the Numbers Come From".
+chapter: books/vol1/11_hw_acceleration/11_hw_acceleration.qmd
+calculations:
+  - id: layer-traffic
+    values:
+      rows: {given: 512, source: "Hardware Acceleration, listing 12 (lst-matmul_data_movement), weight rows"}
+      columns: {given: 32, source: "Hardware Acceleration, listing 12, input columns"}
+      depth: {given: 256, source: "Hardware Acceleration, listing 12, weight columns"}
+      tile_rows: {given: 128, source: "Four weight tiles, layertile_mats_step3, rows per weight tile"}
+      layer: TilingPrinciple.tiling.model_copy(update=dict(m=rows, n=columns, k=depth, tile_m=tile_rows, tile_n=columns, tile_k=depth))
+      macs: layer.macs
+      weights: layer.a_elements
+      inputs: layer.b_elements
+      outputs: layer.c_elements
+      tiles: layer.tiles_m
+      reduction: layer.output_stationary_moves / layer.tiled_moves
+    lines:
+      - '\text{traffic ratio} = \text{untiled moves} / \text{tiled moves}'
+      - '(2 \times <macs:,> + <outputs:,>) / (<weights:,> + <tiles> \times <inputs:,> + <outputs:,>) \approx <reduction:.2f>'
+  - id: ideal-intensity
+    values:
+      matrix: TilingPrinciple.tiling
+      width: matrix.m
+      transfers: {given: 3, source: "Ideal bar in tileintensity, one transfer each for A, B and C as in MatmulTileScenario.compulsory_intensity"}
+      bytes_per_value: matrix.operand_bytes.m_as("B")
+      flops_per_mac: matrix.flops.m_as("flop") / matrix.macs
+      intensity: matrix.compulsory_intensity
+    lines:
+      - '\text{ideal intensity} = \text{operations} / \text{bytes moved}'
+      - '<flops_per_mac> \times <width:,>^3 / (<transfers> \times <width:,>^2 \times <bytes_per_value>\ \text{B}) \approx <intensity:,.2f>\ \text{FLOP/B}'
+  - id: live-buffers
+    values:
+      tile: TilingPrinciple.tiling.model_copy(update=dict(double_buffered=True))
+      factor: {given: 2, source: "Every live buffer, third case, doubling the reduction depth"}
+      deeper: tile.model_copy(update=dict(tile_k=tile.tile_k * factor))
+      copies: tile.buffer_copies
+      rows: tile.tile_m
+      columns: tile.tile_n
+      depth: tile.tile_k
+      deep: deeper.tile_k
+      operand: tile.operand_bytes.m_as("B")
+      accumulator: tile.accumulator_bytes.m_as("B")
+      small: tile.live_bytes.m_as("KiB")
+      large: deeper.live_bytes.m_as("KiB")
+      store: Hardware.Cloud.H100.memory.shared_memory_per_sm.m_as("KiB")
+    lines:
+      - '(<copies> \times <operand> \times <depth> \times (<rows> + <columns>) + <accumulator> \times <rows> \times <columns>)\ \text{B} = <small>\ \text{KiB} < <store>\ \text{KiB}'
+      - '(<copies> \times <operand> \times <deep> \times (<rows> + <columns>) + <accumulator> \times <rows> \times <columns>)\ \text{B} = <large>\ \text{KiB} > <store>\ \text{KiB}'
+  - id: tile-products
+    values:
+      tile: TilingPrinciple.tiling
+      rows: tile.m
+      columns: tile.n
+      depth: tile.k
+      height: tile.tile_m
+      width: tile.tile_n
+      block: tile.tile_k
+      outputs: TilingPrinciple.output_tiles
+      blocks: tile.tiles_k
+      products: TilingPrinciple.tile_products
+    lines:
+      - '\text{tile products} = \text{output tiles} \times \text{reduction blocks}'
+      - '(<rows:,>/<height>) \times (<columns:,>/<width>) \times (<depth:,>/<block>) = <outputs:,> \times <blocks> = <products:,>'
+  - id: a100-time
+    values:
+      first_width: {given: 128, source: "NVIDIA Matrix Multiplication Background User's Guide, figure 7(a), images/data/nvidia_gemm_tile_quantization_a100.csv:8, n"}
+      first_rate: {given: 189.7, source: "NVIDIA figure 7(a), images/data/nvidia_gemm_tile_quantization_a100.csv:8, TFLOP/s"}
+      next_width: {given: 136, source: "NVIDIA figure 7(a), images/data/nvidia_gemm_tile_quantization_a100.csv:9, n"}
+      next_rate: {given: 148.2, source: "NVIDIA figure 7(a), images/data/nvidia_gemm_tile_quantization_a100.csv:9, TFLOP/s"}
+      increase: 100 * (next_width / first_width * first_rate / next_rate - 1)
+    lines:
+      - '\text{time increase} = (\text{new width}/\text{old width}) \times (\text{old rate}/\text{new rate}) - 1'
+      - '(<next_width>/<first_width>) \times (<first_rate>/<next_rate>) - 1 \approx <increase:.0f>\%'
+  - id: register-limit
+    values:
+      registers: {given: 65536, source: "NVIDIA CUDA Programming Guide, compute capability 9.0, tables 30 and 31, 32-bit registers per SM"}
+      per_thread: Hardware.Cloud.H100.compute.max_registers_per_thread
+      warp: Hardware.Cloud.H100.compute.warp_size
+      ceiling: Hardware.Cloud.H100.compute.max_threads_per_sm
+      warps: registers // (per_thread * warp)
+      threads: min(ceiling, warps * warp)
+    lines:
+      - '\text{threads} = \text{warp size} \times \lfloor\text{SM registers}/\text{registers per warp}\rfloor'
+      - '<warp> \times \lfloor <registers:,> / (<per_thread> \times <warp>) \rfloor = <warp> \times <warps> = <threads> \le <ceiling:,>'
+  - id: hbm2-round-trip
+    values:
+      size: TensorLifecycleCalc.map_int8.m_as("B")
+      trips: {given: 2, source: "Fusion skips the HBM trip, note, one write and one read of the INT8 map"}
+      access: {given: 8, source: "Jouppi et al., ISCA 2021, table 2 and footnote 2, 64-bit HBM2 access"}
+      low_cost: Hardware.Tech.Memory.Hbm2_Access64b_7nm_Low.energy_per_access
+      high_cost: Hardware.Tech.Memory.Hbm2_Access64b_7nm_High.energy_per_access
+      low: low_cost.m_as("pJ")
+      high: high_cost.m_as("pJ")
+      trip: TensorLifecycleCalc.map_read.model_copy(update=dict(trips=trips, tensor_bytes=TensorLifecycleCalc.map_int8))
+      low_energy: trip.model_copy(update=dict(energy_per_byte=low_cost / Q_(access, "B"))).energy.m_as("microjoule")
+      high_energy: trip.model_copy(update=dict(energy_per_byte=high_cost / Q_(access, "B"))).energy.m_as("microjoule")
+    lines:
+      - '\text{energy} = \text{transfers} \times \text{map bytes} / \text{bytes per access} \times \text{energy per access}'
+      - '<trips> \times <size:,> / <access> \times <low>\ \text{pJ} = <low_energy:.3f>\ \text{µJ}'
+      - '<trips> \times <size:,> / <access> \times <high>\ \text{pJ} = <high_energy:.4f>\ \text{µJ}'

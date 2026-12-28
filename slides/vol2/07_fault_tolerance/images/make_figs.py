@@ -29,9 +29,8 @@ Not from MLSysIM, and typed below:
   - Cascade (Example 7.1): p99 80 to 800 ms; feature-service span 15 to
     700 ms; model inference 40 ms.
   - DCP trace: measured on a laptop by dcp_trace.py in this folder (four CPU
-    ranks, gloo, torch 2.11): shard files at 0.00, 0.18, 2.14, 3.28 ms and
-    .metadata at 24.38 ms (file modification times relative to the first);
-    each shard 12,587,643 bytes, .metadata 2,280 bytes.
+    ranks, gloo, torch 2.11); the figure reads data/dcp_trace.txt, its output
+    (file modification times relative to the first; file sizes in bytes).
 
 Companion scripts in this folder: calcs.py records every MLSysIM number on the
 slides and notes; dcp_trace.py produced the DCP trace above (run with a torch
@@ -292,20 +291,22 @@ def cut(path, k):
     save_fixed(fig, path)
 for k in (1, 2):
     cut(out / f'cut_step{k}.svg', k)
-DCP = [('rank 0', 0.0), ('rank 1', 0.18), ('rank 2', 2.14), ('rank 3', 3.28), ('.metadata', 24.38)]
+_rows = [r.split() for r in (Path(__file__).resolve().parent / 'data' / 'dcp_trace.txt').read_text().splitlines()]
+_t = {r[2]: float(r[1]) for r in _rows if len(r) == 3 and (r[2].endswith('.distcp') or r[2] == '.metadata')}
+DCP = [(f'rank {i}', _t[f'__{i}_0.distcp']) for i in range(4)] + [('.metadata', _t['.metadata'])]
 fig, ax = plt.subplots(figsize=(2.8, 2.1))
 for i, (lab, t) in enumerate(DCP):
     y = len(DCP) - 1 - i
     meta = lab == '.metadata'
     col = V['c3'] if meta else V['c1']
     ax.plot([t], [y], 'o', ms=9, color=col)
-    txt(ax, -1.5, y, lab, col, ha='right', va='center', fontsize=12)
-    txt(ax, t + (-1.5 if meta else 1.5), y, f'{t:.2f} ms', col, ha='right' if meta else 'left', va='center', fontsize=11.5, fontweight='normal')
-ax.set_xlim(-1, 27)
+    txt(ax, -0.28, y, lab, col, ha='right', va='center', fontsize=12)
+    txt(ax, t + (-0.28 if meta else 0.28), y, f'{t:.2f} ms', col, ha='right' if meta else 'left', va='center', fontsize=11.5, fontweight='normal')
+ax.set_xlim(-0.19, 5)
 ax.set_ylim(-0.6, 4.6)
 ax.set_yticks([])
 ax.spines['left'].set_visible(False)
-ax.set_xticks([0, 10, 20])
+ax.set_xticks([0, 2, 4])
 ax.set_xlabel('ms after the first shard', fontsize=11.5)
 ax.tick_params(labelsize=11)
 ax.grid(axis='x', color=C['grid'], lw=0.6)

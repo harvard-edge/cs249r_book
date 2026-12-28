@@ -42,7 +42,7 @@ def hide_axis(ax):
     ax.set_yticks([])
     for s in ax.spines.values():
         s.set_visible(False)
-HOOK = [('No deadline\n(Offline)', 31216.8, 'neutral', '31,217'), ('TTFT 2 s,\nTPOT 200 ms', 30903.6, 'compute', '30,904  (99%)'), ('TTFT 450 ms,\nTPOT 40 ms', 12979.4, 'danger', '12,979  (42%)')]
+HOOK = [('No deadline\n(Offline)', 31216.8, 'neutral', '31.217'), ('TTFT 2 s,\nTPOT 200 ms', 30903.6, 'compute', '30.904  (99%)'), ('TTFT 450 ms,\nTPOT 40 ms', 12979.4, 'danger', '12.979  (42%)')]
 
 def hook_fig(path, k, size=(5.8, 2.6), note=True, fs=12, xlabel=True, rows=None, slot=False):
     """slot=True: size is the slide slot, so the figure is placed at scale 1."""
@@ -529,7 +529,7 @@ for k in (1, 2):
 DS = [('Both phases', 1.6, 'neutral'), ('Prefill only', 5.6, 'compute'), ('Decode only', 10.0, 'memory')]
 for k in (1, 2):
     fig, ax = plt.subplots(figsize=cm(9.3, 3.4))
-    fig.subplots_adjust(left=0.24, right=0.97, top=0.97, bottom=0.3)
+    fig.subplots_adjust(left=0.24, right=0.97, top=0.97, bottom=0.33)
     for i, (lab, v, ck) in enumerate(DS):
         if k == 1 and i > 0:
             continue
@@ -543,7 +543,7 @@ for k in (1, 2):
     ax.set_ylim(-0.5, 2.5)
     ax.spines['left'].set_visible(False)
     ax.tick_params(axis='x', labelsize=8, pad=1)
-    ax.set_xlabel('Requests/s per A100 meeting both deadlines\n(13B model, measured)', fontsize=8.5, labelpad=1)
+    ax.set_xlabel('Peak requests/s per A100 at 90% attainment\n(13B model, measured)', fontsize=8.5, labelpad=1)
     save_slot(fig, out / f'distserve_bars_step{k}.svg')
 fig = plt.figure(figsize=cm(8.1, 4.6))
 ax = fig.add_axes([0.0, 0.0, 1.0, 1.0])

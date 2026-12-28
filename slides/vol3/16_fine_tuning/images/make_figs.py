@@ -138,7 +138,7 @@ for k in (1, 2, 3):
 def triangle():
     s = Svg(540, 360)
     H = 6
-    s.text(270, 30, 'One example per model call', 20, INK, bold=True)
+    s.text(270, 30, 'One example per call if the prefix breaks on every turn', 20, INK, bold=True)
     for t in range(1, H + 1):
         y = 50 + (t - 1) * 40
         s.text(58, y + 25, f'call {t}', 17, GRY, anchor='end')

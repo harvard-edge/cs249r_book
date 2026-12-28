@@ -4,6 +4,12 @@ Versions follow `MAJOR.MINOR-draft` (`status: editorial-draft`) until the first 
 
 **Identifier policy.** Concept identities (`mlsys.kv-cache`) are permanent: they are never renamed or reused. A concept that is merged or withdrawn is listed under `retired` in `taxonomy/taxonomy.yml` with the identity that replaces it, and links to it redirect. Readable codes (`P4.5`) are stable within a minor version and may be renumbered in a new minor or major version; tools should store identities, not codes. Relation identities (`limits`, `reduces`) follow the same rule as concepts.
 
+## 0.4-draft (December 26, 2026)
+
+- Data leakage includes using the same test results to select a model or pipeline and to judge that choice. The subject on leakage and training-serving skew now includes the independence of the test.
+- Training-serving skew includes mismatches in fitted state. Concept drift concerns the distribution of outcomes for a given input after accounting for changes in label frequencies.
+- The dense transformer training estimate assumes that learned matrix products dominate the work. It counts each presentation of a token.
+
 ## 0.4-draft (December 16, 2026)
 
 - Download the standalone explorer and its SHA-256 checksum at https://mlsysbook.ai/taxonomy/. Extract the ZIP and open index.html to browse offline. The source directory builds independently with Python and Graphviz.

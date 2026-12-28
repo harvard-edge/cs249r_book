@@ -13,7 +13,9 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve()
 QMD = HERE.parents[5] / 'vol1/05_nn_computation/05_nn_computation.qmd'
-source = QMD.read_text().split('::: {#fig-gradient-descent-steps', 1)[1]
+chapter = QMD.read_text()
+rates, source = chapter.split('::: {#fig-gradient-descent-steps', 1)
+rates = rates.rsplit('```{python}', 1)[1].split('```', 1)[0]
 cell = source.split('```{python}', 1)[1].split('```', 1)[0]
 start = cell.index('w_min, curvature =')
 end = cell.index('w_axis =')
@@ -23,6 +25,7 @@ class Array:
     def array(values):
         return values
 scope = {'np': Array}
+exec(compile(ast.parse(rates), str(QMD), 'exec'), scope)
 exec(compile(ast.parse(cell[start:end]), str(QMD), 'exec'), scope)
 rows = []
 for rate in (scope['lr_good'], scope['lr_large']):

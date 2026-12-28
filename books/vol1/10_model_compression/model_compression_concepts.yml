@@ -20,27 +20,28 @@ concept_map:
     - Extreme quantization
     - Compression toolchains
   claims:
-    Accuracy-efficiency frontier: Structure-preserving changes can move a dominated model toward the accuracy-efficiency
-      frontier at little quality cost while structure-altering ones trade along it, so the engineer stops at an
-      operating point that meets explicit quality and resource thresholds rather than at a visual knee.
-    Compression fits a deployment budget: A deployment budget grants memory, time, and energy per result, and compression
-      works three tiers (what the model computes, how many bits each value takes, how the result executes) after
-      identifying the limiting term, since a phone vision model spends its frame on arithmetic and LLM decode spends
-      its token on weight bytes.
-    Structured vs unstructured pruning: Pruning uses estimates of importance to select weights or groups for removal, with channel removal
-      shrinking dense tensors and individual zeros requiring sparse kernel support to skip work.
-    Quantization regimes and the cliff: Accuracy holds on a plateau down to some bit width and then falls off a
-      model-dependent cliff, so post-training quantization over a calibration set comes first and quantization-aware
-      training is spent only when it misses the quality target.
+    Accuracy-efficiency frontier: Stop at an operating point that meets the deployment's quality and
+      resource limits after comparing candidates on the
+      accuracy-efficiency frontier.
+    Compression fits a deployment budget: Compression targets the limiting resource, with the camera
+      example assuming that arithmetic and activation traffic
+      together account for most of the frame time and streamed
+      decode often limited by weight reads.
+    Structured vs unstructured pruning: Unstructured pruning removes individual weights but needs sparse
+      storage and matching kernels for deployment gains, while
+      structured pruning removes groups that can leave a smaller
+      dense model.
+    Quantization regimes and the cliff: If PTQ misses the accuracy threshold, QAT can help when the team
+      can afford more training.
     When fewer bits run faster: A compute-bound layer needs faster arithmetic to benefit from lower precision, and bandwidth-bound
       decode can approach a speedup proportional to weight bytes saved when weight reads dominate and the
       matrix multiplication kernel handles dequantization.
-    Combined techniques do not multiply: 'Structural pruning and quantization multiply their raw weight reductions, but speedups depend on
-      interacting distributions, shapes, and kernels, so the default sequence is pruning, distillation for
-      recovery, and quantization, with profiling after each step.'
-    Measured deployment evidence: Parameter, FLOP, and bit-width reductions are upper bounds, so a compressed artifact
-      is accepted only on a measured profile on the target (accuracy, calibration, latency, throughput, size, energy),
-      and model-only speedups are capped by the non-model share of end-to-end latency.
+    Combined techniques do not multiply: Pruning and quantization can multiply reductions in weight bytes,
+      but the second step saves time only to the extent that it
+      shortens work on the remaining critical path.
+    Measured deployment evidence: The team measures the compressed artifact on the target and checks
+      accuracy, calibration, time, throughput, size, and energy, because
+      the unchanged part of the request limits the end-to-end gain.
     Affine quantization mechanics: 'Affine quantization maps a clipping range onto integer levels using a scale and zero-point,
       calibration balances clipping against resolution, per-channel scales can reduce error when ranges
       differ, and INT8 matrix products accumulate in INT32 before requantization.'
@@ -146,23 +147,39 @@ concept_map:
     - Bilevel optimization
     - Amdahl's Law
   formulas:
-    - 'Pruning objective: min L(W_hat) subject to ||W_hat||_0 <= k'
-    - 'Mask pruning: W_hat = M \odot W; M_ij = 1 if |W_ij| > tau'
-    - 'Distillation softmax: p_i(T) = exp(z_i/T) / sum_j exp(z_j/T)'
-    - 'Distillation loss: L = (1 - alpha) L_CE + alpha T^2 KL(p_teacher^T, p_student^T)'
-    - 'Low-rank factorization: A approx U V; storage O(mn) to O(mk + kn)'
-    - 'Uniform quantization: q = round(x / s)'
-    - 'Affine quantization: s = (beta - alpha)/(2^b - 1), z = round(-alpha/s)'
-    - 'Quantize/dequantize: x_q = clamp(round(x/s + z), 0, 2^b - 1), x approx s(x_q - z)'
-    - 'Fake quantization: q_level = clip(round(x/s), -2^(b-1), 2^(b-1)-1), x_fake = q_level * s'
-    - 'Compound scaling: d = alpha^phi d0, w = beta^phi w0, r = gamma^phi r0'
-    - 'NAS objective: alpha* = argmin_{alpha in A} L_val(w*(alpha), alpha) subject to C(alpha) <= C_max'
-    - 'Sparsity ratio: S = ||1_{T_ij = 0}||_0 / (m n)'
-    - 'Amdahl bound: Speedup = 1 / ((1 - p) + p / s)'
-    - \min_{\hat{W}} \mathcal{L}(\hat{W}) \quad \text{subject to} \quad \|\hat{W}\|_0 \leq k
-    - \hat{W} = M \odot W
-    - M_{i,j} = \begin{cases} 1, & \text{if } |W_{i,j}| > \tau \\ 0, & \text{otherwise} \end{cases}
-    - 'Mask pruning: W_hat = M odot W; M_ij = 1 if |W_ij| > tau'
+    - \min_{\PrunedWeightMatrix} \LossFunction(\PrunedWeightMatrix) \quad \text{subject to} \quad
+      \|\PrunedWeightMatrix\|_0 \leq \NonzeroParameterBudget
+    - \PrunedWeightMatrix= \PruningMask\odot \WeightMatrix
+    - \PruningMaskEntry = \begin{cases} 1, & \text{if } |\LayerWeightEntry_{i,j}| \geq
+      \PruningThreshold\\ 0, & \text{otherwise} \end{cases}
+    - \WeightMatrix\approx \LowRankLeftFactor\LowRankRightFactor^T
+    - \DistillationClassProbability_i = \frac{\exp(\OutputLogit_i/\DistillationTemperature)}{\sum_j
+      \exp(\OutputLogit_j/\DistillationTemperature)}
+    - \DistillationLoss = (1 - \DistillationLossWeight) \CrossEntropyLoss(\StudentProbabilityVector,
+      \LabelVector) + \DistillationLossWeight\DistillationTemperature^2
+      \KlDivergence(\SoftenedTeacherProbabilityVector \lVert \SoftenedStudentProbabilityVector)
+    - \CandidateArchitecture^* = \operatorname{arg\,min}_{\CandidateArchitecture\in
+      \ArchitectureSearchSpace} \ValidationLoss(\ModelParameters^*(\CandidateArchitecture),
+      \CandidateArchitecture) \quad \text{subject to} \quad
+      \ArchitectureResourceCost(\CandidateArchitecture) \leq \ResourceCostBudget
+    - \ModelParameters^*(\CandidateArchitecture) = \operatorname{arg\,min}_{\ModelParameters}
+      \TrainingLoss(\ModelParameters, \CandidateArchitecture)
+    - \QuantizedIntegerCode = \text{round} \left(\frac{\QuantizerInput}{\QuantizationScale} \right)
+    - \QuantizationScale= \frac{\ClippingRangeUpperBound-
+      \ClippingRangeLowerBound}{2^{\QuantizationBitWidth}- 1}
+    - \QuantizationZeroPoint=
+      \text{round}\left(\frac{-\ClippingRangeLowerBound}{\QuantizationScale}\right)
+    - \QuantizedIntegerCode =
+      \text{clamp}\left(\text{round}\left(\frac{\QuantizerInput}{\QuantizationScale} +
+      \QuantizationZeroPoint\right), 0, 2^{\QuantizationBitWidth}- 1\right)
+    - \begin{aligned} \QuantizedIntegerCode &=
+      \text{clip}\left(\text{round}\left(\frac{\QuantizerInput}{\QuantizationScale}\right),
+      -2^{\QuantizationBitWidth-1}, 2^{\QuantizationBitWidth-1} - 1\right) \\
+      \FakeQuantizedOutput&= \QuantizedIntegerCode \times \QuantizationScale\end{aligned}
+    - \FakeQuantizedOutput= (\QuantizedIntegerCode - \QuantizationZeroPoint) \times \QuantizationScale
+    - Sparse storage breaks even when the fraction of removed weights equals the index share of each
+      entry, ignoring row pointers.
+    - For a serial request, the reciprocal of the unchanged fraction bounds whole-request speedup.
   methodologies:
     - Profile target hardware before selecting optimizations
     - Iterative prune-fine-tune cycles with sensitivity analysis
@@ -194,7 +211,7 @@ concept_map:
       links:
         - relationship: rel.quantization-aware-training.post-training-quantization
           section: sec-model-compression-quantizationaware-training-4032
-          quote: 'retraining or fine-tuning a checkpoint on the training dataset so its parameters adjust to low-precision discretization error'
+          quote: 'It retrains or fine-tunes a checkpoint on the training dataset so its parameters adjust to low-precision discretization error'
           context: 'Simulating the rounding and clipping that inference will apply lets the model adjust its weights before deployment.'
     concepts:
     - id: vol1.compression.precision
@@ -227,9 +244,11 @@ concept_map:
       status: draft
       evidence:
         section: sec-model-compression-performance-gains-0656
-        quote: Shrinking weights from 16 bits to 8 bits fails to speed up a compute-bound matrix multiplication
-          if the processor lacks a faster 8-bit datapath, just as faster integer ALUs fail to speed up autoregressive
-          decoding when latency is stalled on memory-bus transfers.
+        quote: In a compute-bound matrix multiplication, narrower operands help if the processor can
+          perform more operations per cycle. In a bandwidth-bound decode, packed INT8
+          weights halve the weight bytes read per token. The time saved depends on how much
+          of the original traffic those weights accounted for and how much work the kernel
+          adds to use them.
     - id: vol1.field.relation-28
       source: vol1.compression.quantization
       predicate: reduces
@@ -240,8 +259,7 @@ concept_map:
       status: draft
       evidence:
         section: sec-model-compression-limiting-resource
-        quote: Quantization maps floating-point values to 8-bit or 4-bit integers, which shrinks weight
-          memory and bus traffic
+        quote: quantization spends numerical precision to save memory movement
     - id: vol1.field.relation-29
       source: vol1.compression.sparsity
       predicate: needs execution support to reduce
@@ -268,15 +286,10 @@ concept_map:
       evidence:
       - chapter: 10_model_compression
         concept: Compression fits a deployment budget
-        quote: A deployment budget grants memory, time, and energy per result, and compression works three tiers
-          (what the model computes, how many bits each value takes, how the result executes) after identifying
-          the limiting term, since a phone vision model spends its frame on arithmetic and LLM decode spends its
-          token on weight bytes.
+        quote: arithmetic and activation traffic together account for most of the frame time
       - chapter: 10_model_compression
         concept: Accuracy-efficiency frontier
-        quote: Structure-preserving changes can move a dominated model toward the accuracy-efficiency frontier
-          at little quality cost while structure-altering ones trade along it, so the engineer stops at an operating
-          point that meets explicit quality and resource thresholds rather than at a visual knee.
+        quote: Stop at an operating point that meets the deployment's quality and resource
     - source: Structured vs unstructured pruning
       predicate: needs structural support from
       target:
@@ -289,13 +302,11 @@ concept_map:
       evidence:
       - chapter: 10_model_compression
         concept: Structured vs unstructured pruning
-        quote: Pruning uses estimates of importance to select weights or groups for removal, with channel removal
-          shrinking dense tensors and individual zeros requiring sparse kernel support to skip work.
+        quote: Unstructured pruning removes individual weights but needs sparse storage and matching
+          kernels for deployment gains
       - chapter: 11_hw_acceleration
         concept: Matching primitives to execution units
-        quote: Learned layers reduce to element-wise vector work, matrix multiply, and special functions, and
-          each maps to the unit whose reuse matches it, so routing a primitive to the wrong unit collapses throughput
-          to a fraction of peak.
+        quote: Matrix units exploit the operands shared across weighted sums
     - source: Quantization regimes and the cliff
       predicate: can cross the quality boundary of
       target:
@@ -307,14 +318,10 @@ concept_map:
       evidence:
       - chapter: 10_model_compression
         concept: Quantization regimes and the cliff
-        quote: Accuracy holds on a plateau down to some bit width and then falls off a model-dependent cliff,
-          so post-training quantization over a calibration set comes first and quantization-aware training is
-          spent only when it misses the quality target.
+        quote: If PTQ misses the accuracy threshold, QAT can help when the team can afford more training.
       - chapter: 10_model_compression
         concept: Accuracy-efficiency frontier
-        quote: Structure-preserving changes can move a dominated model toward the accuracy-efficiency frontier
-          at little quality cost while structure-altering ones trade along it, so the engineer stops at an operating
-          point that meets explicit quality and resource thresholds rather than at a visual knee.
+        quote: Stop at an operating point that meets the deployment's quality and resource
     - source: Compression fits a deployment budget
       predicate: must fit
       target:
@@ -326,15 +333,12 @@ concept_map:
       evidence:
       - chapter: 10_model_compression
         concept: Compression fits a deployment budget
-        quote: A deployment budget grants memory, time, and energy per result, and compression works three tiers
-          (what the model computes, how many bits each value takes, how the result executes) after identifying
-          the limiting term, since a phone vision model spends its frame on arithmetic and LLM decode spends its
-          token on weight bytes.
+        quote: arithmetic and activation traffic together account for most of the frame time
       - chapter: 13_model_serving
         concept: Latency budget
-        quote: 'End-to-end latency is a zero-sum budget spent serially on ingress, deserialization,
-          preprocessing, queueing, transfer, inference, postprocessing, and egress, so faster inference
-          yields limited end-to-end gains when host stages dominate.'
+        quote: the full budget must cover network ingress and termination, payload deserialization,
+          preprocessing, queueing, transfer to the accelerator, inference, postprocessing,
+          and egress of the response back to the client
 
     resources:
       Quantization regimes and the cliff:

@@ -4,8 +4,8 @@
 Every value comes from calcs.py, which reads MLSysIM; this file types only
 years, layout, and label offsets.
 
-  - GPT-3: training work over one A100's peak, against the published run's
-    days (Models.Language.GPT3; Patterson et al. 2021). Introduction Sec. 1.1.
+  - GPT-3: training work over one A100's peak, compared with the estimated
+    time on 10,000 V100s (Models.Language.GPT3; Patterson et al. 2021). Introduction Sec. 1.1.
   - Landmark accelerator counts: Literature.TrainingRuns and the model
     registry, as plotted in the Introduction's cluster-size figure (Sec. 1.1,
     figure 2); the fit is Scenarios.LandmarkClusterGrowth2012to2024. GPT-3's
@@ -21,7 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'assets' / 'kit'))
 import slideplot as sp
 out = Path(__file__).parent
 FONT = 'Helvetica, Arial, sans-serif'
-sp.hbars_steps(out / 'gpt3_days', [('One A100', 11648.3, 'neutral', '32 years'), ('10,000 V100s', 14.8, 'memory', '15 days')], 'days', xlabel='GPT-3 training time (days, log)', size=(3.8, 2.2))
+sp.hbars_steps(out / 'gpt3_days', [('One A100', 11648.3, 'neutral', '32 years'), ('10,000 V100s', 14.8, 'memory', '≈15 days (estimate)')], 'days', xlabel='GPT-3 training time (days, log)', size=(3.8, 2.2))
 
 def cluster_counts():
     rows = [

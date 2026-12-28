@@ -24,14 +24,14 @@ derived value says so.
   - Outcome join and label coverage: chapter Sec. 14.5.2.
   - Pending-outcome vote: illustrative values (labeled on the slide).
   - Marginal against joint statistics: chapter Sec. 14.5.2 (two binary flags).
-  - Outcomes needed to confirm a drop: derived, one-sample binomial test,
+  - Outcomes needed to confirm a drop: normal approximation for a one-sample binomial test,
     two-sided 95 percent confidence, 80 percent power, from 95 percent
     accuracy; the 1,000-outcome budget is Napkin Math 14.2.
   - Collection times: Napkin Math 14.2 (16.7 minutes; 10 days). Label delays:
     clicks "arrive within hours" (chapter Sec. 14.1); Visa card-absent fraud
     disputes, 120 calendar days from the transaction processing date (Visa
     Core Rules and Visa Product and Service Rules, 18 April 2026, table 11-29);
-    Zillow resale prices "three to six months into the future" (Zillow Group
+    Zillow forecast home prices "three to six months into the future" (Zillow Group
     Q3 2021 shareholder letter).
   - Detection accuracy against samples: Rabanser, Guennemann, and Lipton,
     "Failing Loudly", NeurIPS 2019, Table 2a (univariate BBSDs).
@@ -64,7 +64,7 @@ drawn at that size their 11 to 13 pt type stays at 8 pt or more on the slide.
 Run from this folder: python3 make_figs.py
 """
 import mlsysim
-_VALS = {'unity_m': '110', 'unity_q2_pct': '60', 'unity_q3_pct': '30', 'unity_q4_pct': '10', 'dlrm_gb': '100', 'acc0_pct': '94', 'acc4_pct': '88', 'q_day': '1,000,000', 'run_cost': '5,000', 'breck_pipelines': '700', 'breck_days': '30', 'breck_new_pct': '10', 'breck_ood_pct': '6', 'breck_missing_pct': '6', 'play_pct': '2', 'base_pct': '95', 'conf_pct': '95', 'power_pct': '80', 'drop0_pts': '5', 'need0': '185', 'drop1_pts': '2', 'need1': '1,031', 'drop2_pts': '1', 'need2': '3,932', 'drop3_pts': '0.5', 'need3': '15,329', 'halve_words': 'four', 'need_quick': '15,728', 'budget': '1,000', 'rate_hi': '1', 'rate_lo': '100', 't_fast_s': '1,000', 't_fast_min': '16.7', 't_fast_min_int': '17', 't_slow_d': '10', 't_ratio': '864', 'fraud_days': '120', 'fraud_months_words': 'four', 'zillow_lo_mo': '3', 'zillow_hi_mo': '6', 'zillow_lo_words': 'three', 'zillow_hi_words': 'six', 'rab_large_n': '20', 'rab_medium_n': '500', 'rab_small_n': '10,000', 'rab_small_days': '100', 'rab_large_at_budget': '0.96', 'rab_small_at_budget': '0.40', 'rab_small_at_budget_pct': '40', 'rab_small_last_pct': '54', 'rab_last_n': '10,000', 'coin_pct': '50', 'rev_m': '50', 'drop_pct': '5', 'drop_frac': '0.05', 'slow_d': '28', 'fast_d': '1', 'fast_d_words': 'one', 'days_year': '365', 'loss_slow': '191,781', 'loss_fast': '6,849', 'loss_diff': '184,932', 'loss_year': '739,726', 'incidents': '4', 'incidents_words': 'four', 'loss_whole_m': '2.5', 'slow_over_fast': '28', 'ks_c': '1.36', 'ks_n0': '1,000', 'ks_n1': '100,000', 'ks_n2': '1,000,000', 'ks_1k': '0.061', 'ks_100k': '0.006', 'ks_1m': '0.0019', 'ks_1m_3': '0.002', 'ks_gate': '0.1', 'ks_ratio': '52', 'variants': '3', 'variants_words': 'three', 'metrics': '50', 'series': '150', 'fpr0': '0.05', 'false0': '7.5', 'fpr1': '0.01', 'false1': '1.5', 'fpr2': '0.001', 'false2': '0.15', 'false2_week': '1.05', 'drew_alarms': '2,558,760', 'drew_patients': '461', 'drew_days': '31', 'drew_annotated': '12,671', 'drew_false_pct': '88.8', 'psi': '0.029', 'psi_bins_words': 'six', 'psi_big_n_words': 'four', 'psi_big_pts': '3', 'psi_small_n_words': 'two', 'psi_small_pts': '2', 'psi_old_diff': '0.03', 'psi_old_ratio': '1.3', 'psi_old_term': '0.0079', 'psi_warn': '0.1', 'psi_crit': '0.25', 'sev_p0': '15', 'sev_p1': '1', 'sev_p2': '4', 'sev_p3': '24', 'he_ne_pct': '1', 'v_query': '0.50', 'a0': '0.94', 'gamma': '0.00236', 'slope': '1,107', 'two_c': '10,000', 'tstar_sq': '9.03', 'tstar': '3.01', 'tstar_int': '3', 'c_cheap': '1,250', 'tstar_cheap': '1.5', 'c_dear': '20,000', 'cost_1d': '5,554', 'cost_3d': '3,327', 'cost_7d': '4,589', 'cost_30d': '16,774', 'retrain_gpus': '4', 'retrain_gpus_words': 'four', 'retrain_h': '6', 'retrain_h_words': 'six', 'retrain_gpu_h': '24', 'acc_cost': '96', 'acc_share_pct': '1.9', 'sched_d': '90', 'a_sched': '0.760', 'floor': '0.88', 't_hit': '28.0', 'delay_short_d': '1', 'delay_long_d': '10', 'delay_long_words': 'ten', 'reset_short': '0.878', 'reset_long': '0.860', 'trigger_long': '0.901', 'overall_pct': '91', 'tablet_acc_pct': '62', 'tablet_share_pct': '5', 'mlts_tests': '28', 'mlts_per': '7', 'mlts_sections': '4', 'mlts_sections_words': 'four', 'mlts_manual': '0.5', 'mlts_auto': '1', 'mlts_data': '6', 'mlts_model': '7', 'mlts_infra': '5', 'mlts_monit': '1', 'mlts_added_words': 'two', 'mlts_score': '1', 'mlts_after': '1', 'postmortems': '96'}
+_VALS = {'unity_m': '110', 'unity_q2_pct': '60', 'unity_q3_pct': '30', 'unity_q4_pct': '10', 'dlrm_gb': '100', 'acc0_pct': '94', 'acc4_pct': '88', 'q_day': '1,000,000', 'run_cost': '5,000', 'breck_pipelines': '700', 'breck_days': '30', 'breck_new_pct': '10', 'breck_ood_pct': '6', 'breck_missing_pct': '6', 'play_pct': '2', 'base_pct': '95', 'conf_pct': '95', 'power_pct': '80', 'drop0_pts': '5', 'need0': '185', 'drop1_pts': '2', 'need1': '1,031', 'drop2_pts': '1', 'need2': '3,932', 'drop3_pts': '0.5', 'need3': '15,329', 'halve_words': 'four', 'need_quick': '15,728', 'budget': '1,000', 'rate_hi': '1', 'rate_lo': '100', 't_fast_s': '1,000', 't_fast_min': '16.7', 't_fast_min_int': '17', 't_slow_d': '10', 't_ratio': '864', 'fraud_days': '120', 'fraud_months_words': 'four', 'zillow_lo_mo': '3', 'zillow_hi_mo': '6', 'zillow_lo_words': 'three', 'zillow_hi_words': 'six', 'rab_large_n': '20', 'rab_medium_n': '500', 'rab_small_n': '10,000', 'rab_small_days': '100', 'rab_large_at_budget': '0.96', 'rab_small_at_budget': '0.40', 'rab_small_at_budget_pct': '40', 'rab_small_last_pct': '54', 'rab_last_n': '10,000', 'coin_pct': '50', 'rev_m': '50', 'drop_pct': '5', 'drop_frac': '0.05', 'slow_d': '28', 'fast_d': '1', 'fast_d_words': 'one', 'days_year': '365', 'loss_slow': '191,781', 'loss_fast': '6,849', 'loss_diff': '184,932', 'loss_year': '739,726', 'incidents': '4', 'incidents_words': 'four', 'loss_whole_m': '2.5', 'slow_over_fast': '28', 'ks_c': '1.36', 'ks_n0': '1,000', 'ks_n1': '100,000', 'ks_n2': '1,000,000', 'ks_1k': '0.061', 'ks_100k': '0.006', 'ks_1m': '0.0019', 'ks_1m_3': '0.002', 'ks_gate': '0.1', 'ks_ratio': '52', 'variants': '3', 'variants_words': 'three', 'metrics': '50', 'series': '150', 'fpr0': '0.05', 'false0': '7.5', 'fpr1': '0.01', 'false1': '1.5', 'fpr2': '0.001', 'false2': '0.15', 'false2_week': '1.05', 'drew_alarms': '2,558,760', 'drew_patients': '461', 'drew_days': '31', 'drew_annotated': '12,671', 'drew_false_pct': '88.8', 'psi': '0.029', 'psi_bins_words': 'six', 'psi_big_n_words': 'four', 'psi_big_pts': '3', 'psi_small_n_words': 'two', 'psi_small_pts': '2', 'psi_old_diff': '0.03', 'psi_old_ratio': '1.3', 'psi_old_term': '0.0079', 'psi_warn': '0.1', 'psi_crit': '0.25', 'sev_p0': '15', 'sev_p1': '1', 'sev_p2': '4', 'sev_p3': '24', 'he_ne_pct': '1', 'v_query': '0.50', 'a0': '0.94', 'gamma': '0.00236', 'slope': '1,107', 'two_c': '10,000', 'tstar_sq': '9.03', 'tstar': '3.01', 'tstar_int': '3', 'c_cheap': '1,250', 'tstar_cheap': '1.5', 'c_dear': '20,000', 'cost_1d': '5,554', 'cost_3d': '3,327', 'cost_7d': '4,589', 'cost_30d': '16,774', 'retrain_gpus': '4', 'retrain_gpus_words': 'four', 'retrain_h': '6', 'retrain_h_words': 'six', 'retrain_gpu_h': '24', 'acc_cost': '96', 'acc_share_pct': '1.9', 'sched_d': '90', 'a_sched': '0.762', 'floor': '0.88', 't_hit': '28.0', 'delay_short_d': '1', 'delay_long_d': '10', 'delay_long_words': 'ten', 'reset_long': '0.857', 'trigger_long': '0.903', 'overall_pct': '91', 'tablet_acc_pct': '62', 'tablet_share_pct': '5', 'mlts_tests': '28', 'mlts_per': '7', 'mlts_sections': '4', 'mlts_sections_words': 'four', 'mlts_manual': '0.5', 'mlts_auto': '1', 'mlts_data': '6', 'mlts_model': '7', 'mlts_infra': '5', 'mlts_monit': '1', 'mlts_added_words': 'two', 'mlts_score': '1', 'mlts_after': '1', 'postmortems': '96'}
 import math
 import sys
 from pathlib import Path
@@ -243,11 +243,11 @@ for k in (1, 2):
 # 2-step monthly monitoring bill (Napkin Math 14.5); step 2 adds what multiplies series
 for k in (1, 2):
     p = svg_open(900, 395)
-    p.append(text(20, 36, 'One model, 150 metric series, one sample every 15 s: about $261 a month', 25, C['text'], 'bold', 'start'))
-    items = [('Dashboard queries', 253.44, '$253.44 (97%)', 'compute'), ('Metric ingestion', 7.78, '$7.78 (3%)', 'memory'), ('Storage', 0.21, '$0.21 (0.1%)', 'neutral')]
+    p.append(text(20, 36, '150 metric series, one sample every 15 s: about $10.50 a month', 25, C['text'], 'bold', 'start'))
+    items = [('Metric ingestion', 7.78, '$7.78 (74%)', 'memory'), ('Dashboard queries', 2.53, '$2.53 (24%)', 'compute'), ('Storage', 0.21, '$0.21 (2%)', 'neutral')]
     for idx, (lab, v, val_s, ck) in enumerate(items):
         yy = 74 + idx * 70
-        bw = max(3, v / 253.44 * 400)
+        bw = max(3, v / 7.78 * 400)
         p.append(text(250, yy + 33, lab, 27, C['text'], anchor='end'))
         p.append(rect(268, yy, bw, 48, C[ck], C[ck], 0, 3))
         p.append(text(268 + bw + 12, yy + 33, val_s, 27, C[ck], 'bold', 'start'))
@@ -369,7 +369,7 @@ for k in (1, 2):
 MIN, HOUR, DAY = (1, 60, 1440)
 for k in (1, 2):
     fig, ax = plt.subplots(figsize=(5.6, 2.5))
-    rws = [('1,000 labels at 1/s', MIN, 16.66666667, 'data', '16.7 min', 1), ('1,000 labels at 100/day', MIN, 14400.0, 'danger', '10 days', 1), ('Ranking: clicks', HOUR, DAY, 'neutral', 'within hours', 2), ('Card fraud: disputes', MIN, 120.0 * DAY, 'neutral', 'up to 120 days', 2), ('Home resale prices', 3.0 * DAYS_PER_MONTH * DAY, 6.0 * DAYS_PER_MONTH * DAY, 'neutral', '3 to 6 months', 2)]
+    rws = [('1,000 labels at 1/s', MIN, 16.66666667, 'data', '16.7 min', 1), ('1,000 labels at 100/day', MIN, 14400.0, 'danger', '10 days', 1), ('Ranking: clicks', HOUR, DAY, 'neutral', 'within hours', 2), ('Card fraud: disputes', MIN, 120.0 * DAY, 'neutral', 'up to 120 days', 2), ('Home price forecast', 3.0 * DAYS_PER_MONTH * DAY, 6.0 * DAYS_PER_MONTH * DAY, 'neutral', '3 to 6 months', 2)]
     n = len(rws)
     for i, (lab, a_, b_, ck, s_, st) in enumerate(rws):
         y = n - 1 - i
@@ -620,30 +620,30 @@ ax.set_xlabel('Total cost per day (derived)', fontsize=12.5)
 axis_clean(ax)
 sp.save(fig, out / 'tcost.svg')
 FLOOR = 0.88
-T_HIT = 28.0
+T_HIT = 29.0
 SCHED = 90
 DELAY_LONG = 10.0
 
 def sawtooth(t, period):
     return A0 * np.exp(-G * (t % period))
-days = np.linspace(0, 120, 4001)
+days = np.arange(0, 365)
 for k in (1, 2, 3):
     fig, ax = plt.subplots(figsize=(5.4, 2.4))
     ax.axhline(FLOOR, color=C['neutral'], lw=1.8, ls='--')
-    ax.text(121, FLOOR, 'floor 0.88', fontsize=11, color=C['neutral'], va='center', fontweight='bold')
+    ax.text(366, FLOOR, 'floor 0.88', fontsize=11, color=C['neutral'], va='center', fontweight='bold')
     ax.plot(days, sawtooth(days, SCHED), color=C['compute'], lw=2.6)
-    ax.text(2, 0.748, 'scheduled every 90 days: falls to 0.760', fontsize=11, color=C['compute'], fontweight='bold', ha='left', va='bottom')
+    ax.text(2, 0.732, 'scheduled every 90 days: falls to 0.762', fontsize=11, color=C['compute'], fontweight='bold', ha='left', va='bottom')
     if k >= 2:
         ax.plot(days, sawtooth(days, T_HIT), color=C['data'], lw=2.6)
-        ax.text(60, 0.947, 'trigger at 0.88: every 28.0 days', fontsize=11, color=C['data'], fontweight='bold', ha='center')
+        ax.text(182, 0.947, 'trigger below 0.88: every 29 days', fontsize=11, color=C['data'], fontweight='bold', ha='center')
     if k >= 3:
         per = T_HIT + DELAY_LONG
         ax.plot(days, sawtooth(days, per), color=C['danger'], lw=2.2, ls=(0, (5, 3)))
-        ax.annotate('10-day\ndetection delay:\nresets at 0.860', xy=(per, 0.8595126052), xytext=(3, 0.785), fontsize=11, color=C['danger'], fontweight='bold', arrowprops=dict(arrowstyle='->', color=C['danger'], lw=1.5))
-    ax.set_xlim(0, 120)
-    ax.set_ylim(0.74, 0.965)
+        ax.annotate('10-day\ndelay:\n0.860', xy=(350, 0.8595126052), xytext=(366, 0.802), fontsize=11, color=C['danger'], fontweight='bold', arrowprops=dict(arrowstyle='->', color=C['danger'], lw=1.5))
+    ax.set_xlim(0, 365)
+    ax.set_ylim(0.73, 0.965)
     ax.set_yticks([0.75, 0.8, 0.85, 0.9, 0.94])
-    ax.set_xticks([0, 30, 60, 90, 120])
+    ax.set_xticks([0, 90, 180, 270, 360])
     ax.set_xlabel('Days since deployment', fontsize=11)
     ax.set_ylabel('Accuracy', fontsize=11)
     axis_clean(ax, 'y')

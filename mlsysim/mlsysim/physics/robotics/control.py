@@ -883,6 +883,98 @@ def calc_ethercat_cycle_time(
     }
 
 
+def calc_fixed_priority_response_time(wcet, higher_priority, blocking=0, deadline=None):
+    """Find a task's worst-case response time under fixed-priority preemption.
+
+    Each extra release can extend the response window far enough to admit
+    another release. Count jobs again until the window stops growing.
+
+    Parameters
+    ----------
+    wcet : Quantity
+        Nonnegative worst-case execution time of the task.
+    higher_priority : iterable of tuple of Quantity
+        Each pair gives a higher-priority task's positive period (or minimum
+        interarrival time) and nonnegative worst-case execution time.
+    blocking : Quantity or zero, optional
+        Nonnegative bound on lower-priority blocking. Defaults to zero.
+    deadline : Quantity, optional
+        Positive relative deadline. Stop at the first estimate above it.
+
+    Returns
+    -------
+    dict
+        Fields: response in microseconds and converged. With a deadline,
+        meets_deadline is true if the fixed point is at or below the deadline.
+        On an early deadline miss, response is the first excessive estimate,
+        a lower bound on the fixed point, and converged is false.
+        If higher-priority utilization sums to at least one, positive C + B
+        gives an infinite response and converged is false. Zero C + B
+        converges immediately to zero.
+
+    Notes
+    -----
+    Equation: R_0 = C + B; R_next = C + B + sum(ceil(R / T_j) * C_j).
+    A release exactly at completion adds no interference.
+
+    Assumptions: One processor, synchronous first releases, fixed priorities,
+    no release jitter, and a single job of the task under analysis.
+
+    Excludes: Carry-in work, self-interference and unbudgeted preemption costs.
+
+    References
+    ----------
+    Joseph and Pandya (1986), Finding Response Times in a Real-Time System.
+    https://doi.org/10.1093/comjnl/29.5.390
+
+    Audsley et al. (1993), Applying New Scheduling Theory to Static Priority
+    Pre-emptive Scheduling, Sec. 3, Eqs. (1)-(3). Starting at C + B skips
+    the first step from zero.
+    https://igm.univ-mlv.fr/~masson/pdfANDps/audsley93applying.pdf
+
+    Examples
+    --------
+    >>> us = ureg.microsecond
+    >>> result = calc_fixed_priority_response_time(5 * us, [(9 * us, 2 * us)])
+    >>> result["response"].magnitude
+    7.0
+    """
+    us = ureg.microsecond
+    validate_nonnegative(wcet, "wcet")
+    validate_nonnegative(blocking, "blocking")
+    base = wcet.to(us).magnitude
+    if blocking != 0:
+        base += blocking.to(us).magnitude
+    if deadline is not None:
+        validate_positive(deadline, "deadline")
+        deadline = deadline.to(us).magnitude
+
+    tasks = []
+    for period, execution in higher_priority:
+        validate_positive(period, "period")
+        validate_nonnegative(execution, "execution")
+        tasks.append((period.to(us).magnitude, execution.to(us).magnitude))
+
+    response = base
+    converged = False
+    if base > 0 and math.fsum(c / t for t, c in tasks) >= 1:
+        response = math.inf
+    while math.isfinite(response):
+        if deadline is not None and exceeds(response, deadline):
+            break
+        interference = math.fsum(ceil_count(response / t) * c for t, c in tasks)
+        next_response = base + interference
+        if next_response == response:
+            converged = True
+            break
+        response = next_response
+
+    out = {"response": response * us, "converged": converged}
+    if deadline is not None:
+        out["meets_deadline"] = converged
+    return out
+
+
 def calc_response_time_bound(wcet, blocking, interference, deadline=None):
     """Sum declared execution, blocking, and interference bounds.
 

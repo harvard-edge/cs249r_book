@@ -32,6 +32,13 @@
 \usetikzlibrary{arrows.meta,positioning,calc}
 \graphicspath{{images/}}
 \setcounter{mlsystotalsections}{7}
+\mlsysroadmapitem{The Data Wall}{Is there enough good data to train on?}
+\mlsysroadmapitem{Value}{What is one training example worth?}
+\mlsysroadmapitem{Pruning}{Which examples can we remove before training starts?}
+\mlsysroadmapitem{Selecting}{Which examples should the model see, or a human label, next?}
+\mlsysroadmapitem{Creating}{What do we do when the cases we need are not in the pool?}
+\mlsysroadmapitem{The Machine}{Does the saving survive the trip through the machine?}
+\mlsysroadmapitem{Cost of Data}{What does data cost, and what did GPT-2 need?}
 
 \title{Data Selection}
 \author{Vijay Janapa Reddi}
@@ -53,7 +60,7 @@
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  The last two lectures made each training step cheaper, but they never questioned the data. Every example got its step, whether or not it taught the model anything new. Today we ask which examples deserve one. A subset can stand in for a full dataset, but only under two conditions that the thesis on this slide names. Choosing the subset must cost less than the training it removes, and the subset must still contain the cases that matter. Two models carry the lecture. GPT-2 XL, trained on a web corpus called WebText, shows what happens when good text runs short. ResNet-50, trained on ImageNet, shows how to choose a subset of images and whether the machine gives the time back.
+  The last two lectures made each training step cheaper, but they never questioned the data. Every example took part in a training step, whether or not it taught the model anything new. Today we ask which examples deserve one. A subset can stand in for a full dataset, but only under two conditions that the thesis on this slide names. Choosing the subset must cost less than the training it removes, and the subset must still contain the cases that matter. Two models carry the lecture. GPT-2 XL, trained on a web corpus called WebText, shows what happens when good text runs short. ResNet-50, trained on ImageNet, shows how to choose a subset of images and whether the machine gives the time back.
 }
 \mlsystitle{Data Selection}{A well-chosen subset keeps most of a dataset's value when selecting it costs less than the training it removes and it still covers the cases that matter.}{cover_data_selection_blueprint.png}
 
@@ -64,8 +71,8 @@
   \mlsysnotemeta{0.5 min}{Core}%
   If good data were unlimited, there would be little reason to choose carefully among examples. We therefore begin with supply. This section asks how much human-written text is left for training, and whether a team that runs short can repeat its text or generate more.
 }
-\mlsysdivider{Is there enough good data to train on?}{Data Selection, \S9.1; Data Engineering, \S4.5}
-\section{The Wall}
+\mlsysdivider{Is there enough good data to train on?}{\bookref{sec-data-selection-data-selection-fundamentals-e839}; \bookref{sec-data-engineering-strategic-data-acquisition-418f}}
+\section{The Data Wall}
 
 \begin{frame}{Training corpora grow toward the stock of public text}
   \centering
@@ -86,12 +93,18 @@
   {\large\choice{A}{once}\qquad\choice{B}{3 times}\qquad\alt<3->{\colorbox{mlsysaccent!15}{\choice{C}{about 17 times}}}{\choice{C}{about 17 times}}\qquad\choice{D}{about 100 times}}\\[0.35cm]
   \uncover<2->{\safeimg[width=0.92\textwidth,height=3.0cm,keepaspectratio]{gpt2_tokens.pdf}}\\[0.05cm]
   \uncover<3->{\normalsize 4.4 days and 590 kWh on one machine with eight H100s.}
-  \mlsyscredit{Data Selection, \S9.1 and \S9.2 (GPT-2: Radford et al. 2019).}
+  \mlsyscredit{\bookref{sec-data-selection-data-selection-fundamentals-e839} and \booksec{sec-data-selection-what-selection-saves} (GPT-2: Radford et al. 2019).}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
     The data wall may sound like a problem only for the largest companies, but it already appears in a run that fits on one machine. OpenAI trained GPT-2 in 2019 on WebText, a 40 GB collection of web pages that holds about 10 billion tokens. The largest version, GPT-2 XL, had an estimated training budget of about 167 billion tokens. Predict how many times it saw each token.
 
-    \notecue{Check}{The answer is C. Dividing 167 billion tokens processed by 10 billion available gives about 17 passes. Answer A would be right if text were plentiful, because a model could then read fresh text for the whole run. Here the text ran out first. The middle bar shows how much text a model of this size should see, about 30 billion tokens, by a rule we meet in Section 2. WebText holds a third of that. Lecture 8 priced this run at 35 days on one H100. Eight of them could finish it in 4.4 days, so compute is not what runs short.}
+    \notecue{Work it out}{For GPT-2 XL, use a training budget of $1.5 \times 10^{21}$ FLOPs and 1.5 billion parameters. Also use six FLOPs per parameter per token and four bytes per token.
+    \[\begin{gathered}% calc: webtext-passes
+      \text{tokens processed} = 1.5 \times 10^{21} / (6 \times 1.5 \times 10^{9}) \approx 1.67 \times 10^{11}\\
+      \text{passes} = 1.67 \times 10^{11} / (4 \times 10^{10}\ \text{B} / (4\ \text{B/token})) \approx 16.7
+    \end{gathered}\]}
+
+    \notecue{Check}{The answer is C. Dividing 167 billion tokens processed by 10 billion available gives about 17 passes. Answer A would be right if text were plentiful, because a model could then read fresh text for the whole run. Here the text ran out first. The middle bar shows the Section 2 estimate of about 30 billion tokens, at 20 tokens per parameter. WebText holds a third of that. Lecture 8 estimated 35 days on one H100. If each of eight H100s sustains the same throughput as one, the run takes about 4.4 days, so compute is not what runs short.}
 
     \notecue{Watch for}{Seventeen passes do not teach 17 times as much. Each pass over familiar text teaches less than the one before.}
   }
@@ -113,7 +126,7 @@
   \mlsyscredit{Shumailov et al., \emph{Nature} 631, 2024, figure 1b and 1c, right panels (CC BY 4.0). OPT-125m fine-tuned on wikitext2, five runs each.}
   \note{%
     \mlsysnotemeta{1.5 min}{Core}%
-    A team that has run out of text might think of asking a model to write more. Shumailov et al. tested this idea in 2024. They trained a small language model on Wikipedia text, had it write a new training set, trained the next model on that set, and repeated this for nine generations. The plots show perplexity, which measures how surprised a model is by real text, so lower is better. On the left, where no real text was kept, perplexity jumps in the first generation and stays about 20 points above the starting model. A model produces common patterns more often than rare ones, so each generation sees fewer rare cases and inherits the errors of the last. This decline is called model collapse. On the right, a tenth of the original data was kept in every generation. Perplexity still rises, but far less, as the smaller numbers on that axis show.
+    A team that has run out of text might think of asking a model to write more. Shumailov et al. tested this idea in 2024. They trained a small language model on Wikipedia text, had it write a new training set, trained the next model on that set, and repeated this for nine generations. The plots show perplexity, which measures how surprised a model is by real text, so lower is better. On the left, where no real text was kept, perplexity jumps in the first generation then falls back and stays about 20 points above the starting model. A model produces common patterns more often than rare ones, so each generation sees fewer rare cases and inherits the errors of the last. This decline is called model collapse. On the right, a tenth of the original data was kept in every generation. Perplexity still rises, but far less, as the smaller numbers on that axis show.
 
     \notecue{Watch for}{This is one small model on one corpus. It cannot tell us how fast a large model would degrade.}
   }
@@ -157,7 +170,7 @@
   \mlsysnotemeta{0.5 min}{Core}%
   To choose among examples, we need a way to say what an example is worth. This section builds that measure, uses it to ask whether a run has too much data or too little, and then charges selection for the time it takes.
 }
-\mlsysdivider{What is one training example worth?}{Data Selection, \S9.2 and \S9.3}
+\mlsysdivider{What is one training example worth?}{\bookref{sec-data-selection-what-selection-saves} and \booksec{sec-data-selection-measurement-framework-733b}}
 \section{Value}
 
 \begin{frame}{Half of ImageNet can return 1.8 times the learning per FLOP}
@@ -176,8 +189,8 @@
       \normalsize
       \textbf{Information-compute ratio (ICR)}\\[0.15cm]
       $\text{ICR} = \dfrac{\Delta\,\text{accuracy}}{\Delta\,\text{FLOPs}}$\\[0.3cm]
-      \uncover<2->{All data: $\dfrac{5}{3.15\times10^{16}} = 1.6\times10^{-16}$ per FLOP\\[0.25cm]}
-      \uncover<3->{Hardest half: $\dfrac{4.5}{1.57\times10^{16}} = 2.9\times10^{-16}$\\[0.3cm]}
+      \uncover<2->{All data: $\dfrac{5}{3.15\times10^{16}} \approx 1.6\times10^{-16}$ per FLOP\\[0.25cm]}
+      \uncover<3->{Hardest half: $\dfrac{4.5}{1.576\times10^{16}} \approx 2.9\times10^{-16}$\\[0.3cm]}
       \uncover<4->{{\Large\textbf{\textcolor{mlsysaccent}{1.8$\times$ the learning per FLOP}}}\\[0.15cm]
       {\small Equal final accuracy is not shown.}}
     \end{column}
@@ -186,6 +199,13 @@
   \note{%
     \mlsysnotemeta{3 min}{Core}%
     Every training image costs the same arithmetic, whether the model learns from it or already knows it. The value of a set of images is therefore the learning it gives for each FLOP spent, which we call the information-compute ratio. The example compares one epoch on all of ImageNet with one on the hardest half, the images on which a model makes its largest errors. Section 3 explains how to find them. Half the images cost half the FLOPs. We assume that this half still delivers 4.5 of the 5 points of accuracy gain, because the images left out were mostly ones the model found easy. The cost falls by half while the gain falls by only a tenth, so each FLOP teaches 1.8 times as much.
+
+    \notecue{Work it out}{Multiply by the fraction retained.
+    \[\begin{gathered}% calc: imagenet-work
+      \text{all: } 1{,}281{,}167 \times 24.6\ \text{GFLOPs} \approx 3.15 \times 10^{16}\ \text{FLOPs}\\
+      \text{half: } 1{,}281{,}167 \times 24.6\ \text{GFLOPs} \times 0.5 \approx 1.576 \times 10^{16}\ \text{FLOPs}\\
+      \text{ICR ratio} = (4.5 / (1.576 \times 10^{16})) / (5 / (3.15 \times 10^{16})) \approx 1.8
+    \end{gathered}\]}
 
     \notecue{Watch for}{The two accuracy gains are assumptions chosen to show the arithmetic. The ratio covers one epoch, so it does not show that both runs end at the same accuracy, and it leaves out the cost of finding the hard half.}
   }
@@ -224,7 +244,7 @@
   \mlsyscredit{Left: Paul et al., NeurIPS 2021, arXiv:2107.07075, figure 1 (bottom left). Right: Sorscher et al., NeurIPS 2022, arXiv:2206.14486, figure 5C, legend and axis numbers reset larger.}
   \note{%
     \mlsysnotemeta{2 min}{Optional}%
-    That calculation assumed its accuracy gains, so we should ask what happens when real models are trained to the end on less data. In both plots, the amount of data removed grows from left to right. On the left, CIFAR-10 images are removed at random (red) or by dropping the ones with the smallest prediction errors (blue). Random removal hurts from the start. Removing easy images costs no accuracy until about half the data is gone, because the model had little left to learn from them. The study kept the number of training steps fixed, so it did not save any training steps. ImageNet, on the right, is less forgiving. The best score there drops 20 percent of the images with a small loss in top-5 accuracy, and only with a minimum number kept for every class. The two studies used different datasets, models, and scores, and how much can be removed depends on all three.
+    That calculation assumed its accuracy gains, so we should ask what happens when real models are trained to the end on less data. In both plots, the amount of data removed grows from left to right. On the left, CIFAR-10 images are removed at random (red) or by dropping the ones with the smallest prediction errors (blue). Random removal hurts from the start. Removing easy images costs no accuracy until about half the data is gone, because the model had little left to learn from them. The study kept the number of training steps fixed, so it did not save any training steps. ImageNet, on the right, is less forgiving. The best score there drops 20 percent of the images with a small loss in top-5 accuracy, and only with a minimum number kept for every class. This measure counts how often the correct label is among the model's five best guesses. The two studies used different datasets, models, and scores, and how much can be removed depends on all three.
 
     \notecue{Watch for}{These are average accuracies. An average can stay flat while accuracy on one uncommon class collapses.}
   }
@@ -233,10 +253,10 @@
 \begin{frame}{WebText held a third of the unique tokens GPT-2's size needs}
   \centering
   \mlsyssteps[width=0.92\textwidth,height=5.0cm,keepaspectratio]{tokens_per_param_step}{2}
-  \mlsyscredit{GPT-3: Brown et al. 2020. Llama 2: Touvron et al. 2023. Reference: Hoffmann et al. 2022 (Chinchilla). GPT-2: Data Selection, \S9.1 and \S9.3.3.}
+  \mlsyscredit{GPT-3: Brown et al. 2020. Llama 2: Touvron et al. 2023. Reference: Hoffmann et al. 2022 (Chinchilla). GPT-2: \bookref{sec-data-selection-data-selection-fundamentals-e839} and \booksec{sec-data-selection-computeoptimal-frontier-24ba}.}
   \note{%
     \mlsysnotemeta{1.5 min}{Optional}%
-    Pruning to save time makes sense only when a run has more useful data than it can use, so we should check that first. A simple check divides training tokens by model parameters. The dashed line marks about 20 tokens per parameter, a reference from a study called Chinchilla that the next slide explains. GPT-2 XL appears twice because it can be counted in two ways. If we count every token it processed, the ratio is 111, far above the line. If we count only the different tokens WebText contains, the ratio is 6.7, about a third of the reference. The run spent plenty of compute on the same text again and again. Such a run is called data-starved, and what it needs is more or better text.
+    Pruning to save time makes sense only when a run has more useful data than it can use, so we should check that first. A simple check divides training tokens by model parameters. The dashed line marks about 20 tokens per parameter, a reference from a study called Chinchilla that the next slide explains. GPT-2 XL appears twice because it can be counted in two ways. Both ratios use its 1.5 billion parameters. If we count every token it processed, the ratio is 111, far above the line. If we count the tokens in one pass through WebText, the ratio is 6.7, about a third of the reference. The run spent plenty of compute on the same text again and again. Such a run is called data-starved, and what it needs is more or better text.
 
     \notecue{Watch for}{The bars for GPT-3 and Llama 2 count training tokens, so the matching GPT-2 bar is 111. The 6.7 bar measures supply.}
   }
@@ -262,7 +282,7 @@
   \mlsyscredit{Hoffmann et al., ``Training Compute-Optimal Large Language Models,'' arXiv:2203.15556, figure 1 and table 2 (approach 1).}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
-    How much data should a model of a given size see? In 2022, Hoffmann et al. trained over 400 language models of different sizes on different amounts of text. The solid lines show which size did best at each compute budget. Compute is proportional to parameters times tokens. The study found that the two should grow together, so each grows as the square root of the budget. Doubling the compute calls for about 41 percent more parameters and 41 percent more tokens. The dashed line is an earlier study that favored growing the model faster than its data. GPT-3 and Gopher sit near that line, too large for the text they saw. To test the new rule, the authors spent Gopher's budget on a model a quarter of the size with far more text. That model, Chinchilla, scored higher, and its ratio is about 20 tokens per parameter.
+    How much data should a model of a given size see? In 2022, Hoffmann et al. trained over 400 language models of different sizes on different amounts of text. The solid lines show which size did best at each compute budget. Compute is proportional to parameters times tokens. The study found that the two should grow together at roughly the same rate. Assuming equal growth rates, multiplying each by the same factor multiplies their product by the square of that factor, so each grows as the square root of the budget. Doubling the compute calls for about 41 percent more parameters and 41 percent more tokens. The dashed line is an earlier study that favored growing the model faster than its data. GPT-3 and Gopher sit near that line, too large for the text they saw. To test the new rule, the authors spent Gopher's budget on a model a quarter of the size with far more text. That model, Chinchilla, scored higher, and its ratio is about 20 tokens per parameter.
 
     \notecue{Watch for}{The number 20 comes from one study and one family of models. It is a reference point for similar models.}
   }
@@ -282,10 +302,16 @@
 \begin{frame}{Rescoring every epoch eats a third of the saving}
   \centering
   \mlsyssteps[width=0.92\textwidth,height=5.1cm,keepaspectratio]{scoreboard_step}{3}
-  \mlsyscredit{Data Selection, Example 9.1 and \S9.8.1. ResNet-50 on one H100 at 25\% of peak, 10\% coreset.}
+  \mlsyscredit{Data Selection, Example 9.1 and \booksec{sec-data-selection-selection-bottleneck-4d00}. ResNet-50 on one H100 at 25\% of peak, 10\% coreset.}
   \note{%
     \mlsysnotemeta{2 min}{Optional}%
-    How large is the selection term in practice? Here ResNet-50 trains for 100 epochs on a tenth of ImageNet, and the lower three bars differ only in how the images are scored. Scoring all the images once takes one forward pass, about 42 seconds. That is small beside a full run of 211 minutes, so nearly 90 percent of the time is saved. A smaller scorer, ResNet-18, can save only part of those 42 seconds, so the second and third bars look the same. The last bar scores the whole dataset again before every epoch. The small cost is now paid 100 times. It grows to 70 minutes, more than three times the training it serves, and the saving drops to 57 percent. How often we score matters more than which model does it.
+    How large is the selection term in practice? Here ResNet-50 trains for 100 epochs on a tenth of ImageNet, and the lower three bars differ only in how the images are scored. Scoring all the images once takes one forward pass, a third of a full epoch's arithmetic. It takes about 42 seconds if the host can supply images as fast as the accelerator scores them. Training on a tenth of the images takes a tenth of the full run of 211 minutes, so even with scoring we save nearly 90 percent. A smaller scorer, ResNet-18, can save only part of those 42 seconds, so the second and third bars look the same. The last bar scores the whole dataset again before every epoch. The small cost is now paid 100 times. It grows to 70 minutes, more than three times the subset training time. The saving drops to 57 percent. How often we score matters more than which model does it.
+
+    \notecue{Work it out}{Assume equal sustained FLOP rates for scoring and training.
+    \[\begin{gathered}% calc: scoring-frequency
+      \text{score once: } 1 - 0.10 - 1 / (100 \times 3) \approx 89.7\%\\
+      \text{each epoch: } 1 - 0.10 - 100 / (100 \times 3) \approx 56.7\%
+    \end{gathered}\]}
 
     \notecue{Watch for}{The example assumes that a tenth of ImageNet reaches full accuracy. The ImageNet study lost a little accuracy with only a 20 percent cut, so a team would have to test this.}
   }
@@ -313,12 +339,12 @@
       Scoring must fall below 9 h, so use a proxy or cached embeddings.}
     \end{column}
   \end{columns}
-  \mlsyscredit{Illustrative scenario; rule: Data Selection, \S9.3.6. Photo: an NVIDIA H100 PCIe card, Geekerwan (CC BY 3.0), Wikimedia Commons.}
+  \mlsyscredit{Illustrative scenario; rule: \bookref{sec-data-selection-selection-inequality-3b7e}. Photo: an NVIDIA H100 PCIe card, Geekerwan (CC BY 3.0), Wikimedia Commons.}
   \note{%
     \mlsysnotemeta{3 min}{Core}%
     Now apply the inequality to a case where the cut looks generous. A team keeps 100,000 of its 1,000,000 images, and training falls from 10 hours to 1. To choose those images, it ran its large production model over the whole pool, which took 12 hours. Decide whether the team saved time, and what you would change.
 
-    \notecue{Check}{The team lost time. Scoring and training together take 13 hours, 3 more than training on everything. It is easy to see training fall by 9 hours and stop there, but those 9 hours are also the most that scoring may cost. The remedy is a cheaper score. A small proxy model can stand in for the production model. The team might also reuse embeddings, the numeric summaries of each image that another pipeline may already have computed, or score only a random sample.}
+    \notecue{Check}{The team lost time. Scoring and training together take 13 hours, 3 more than training on everything. It is easy to see training fall by 9 hours and stop there, but scoring must cost less than those 9 hours to save any time. The remedy is a cheaper score. A small proxy model can stand in for the production model. The team might also reuse embeddings, the numeric summaries of each image that another pipeline may already have computed, or score only a random sample.}
   }
 \end{frame}
 
@@ -331,16 +357,22 @@
 
   \notecue{Next}{How can we find near-duplicates among millions of pages without comparing every pair?}
 }
-\mlsysdivider{Which examples can we remove before training starts?}{Data Selection, \S9.4}
+\mlsysdivider{Which examples can we remove before training starts?}{\bookref{sec-data-selection-static-pruning-a390}}
 \section{Pruning}
 
 \begin{frame}{MinHash finds near-duplicates without comparing every pair}
   \centering
   \mlsyssteps[width=\textwidth,height=5.6cm,keepaspectratio]{minhash_step}{4}
-  \mlsyscredit{Data Selection, \S9.4.2; method: Broder 1997. Page text: the C4 sentence Lee et al., ACL 2022 (arXiv:2107.06499, footnote 1) found 61,036 times. Hash values illustrative.}
+  \mlsyscredit{\bookref{sec-data-selection-data-deduplication-6c20}; method: Broder 1997. Page text: the C4 sentence Lee et al., ACL 2022 (arXiv:2107.06499, footnote 1) found 61,036 times. Hash values illustrative.}
   \note{%
     \mlsysnotemeta{1.5 min}{Core}%
-    Web text repeats itself more than one might expect. One 61-word passage appears 61,036 times in C4, a cleaned corpus of web pages. Exact copies are easy to find, but many copies differ by a few words, and comparing every pair of 8 million pages would take trillions of comparisons. MinHash, introduced by Andrei Broder in 1997 to estimate how alike two documents are, and used by the AltaVista search engine, avoids this. It first cuts each page into overlapping runs of three words, called shingles, so that similar pages share most of their shingles. It then applies 128 hash functions to the shingles and keeps the smallest value from each. The more shingles two pages share, the more often their smallest values match, so these short signatures reveal how similar the pages are. Finally, each signature is cut into bands, and pages that agree on a whole band fall into the same bucket. Only pages that share a bucket are compared.
+    Web text repeats itself more than one might expect. One 61-word passage appears 61,036 times in C4, a cleaned corpus of web pages. Exact copies are easy to find, but many copies differ by a few words, and comparing every pair of 8 million pages would take trillions of comparisons. MinHash, introduced by Andrei Broder in 1997 to estimate how alike two documents are, and used by the AltaVista search engine, avoids this. It first cuts each page into overlapping runs of three words, called shingles, so that similar pages share most of their shingles. It then applies 128 hash functions to the shingles and keeps the smallest value from each. Identical shingles get identical numbers. The more shingles two pages share, the more often the same shingle gives the smallest value on both pages, so these short signatures reveal how similar the pages are. Finally, each signature is cut into bands, and pages that agree on a whole band fall into the same bucket. Only pages that share a bucket are compared.
+
+    \notecue{Work it out}{Count each pair once.
+    \[\begin{gathered}% calc: page-pairs
+      \text{pairs} = \text{pages} \times \text{other pages per page} / 2\\
+      8{,}000{,}000 \times 7{,}999{,}999 / 2 = 31{,}999{,}996{,}000{,}000
+    \end{gathered}\]}
 
     \notecue{Watch for}{Hashing runs on host CPUs. Finish it before the training job starts, so that no GPU waits.}
   }
@@ -350,7 +382,7 @@
   \begin{columns}[T]
     \begin{column}{0.44\textwidth}
       \vspace{0pt}\begin{mlsyscard}{datastroke}
-        \small\textbf{FineWeb}, about 15T tokens\\[0.1cm]
+        \small\textbf{FineWeb}, about 18.5T tokens\\[0.1cm]
         1.\ Url Filtering\\
         2.\ Trafilatura text extraction\\
         3.\ FastText LanguageFilter\\
@@ -368,13 +400,19 @@
       \end{mlsyscard}
       {\scriptsize\textcolor{midgray}{datatrove, \texttt{examples/fineweb.py}}}\\[0.06cm]
       \uncover<2->{\vspace{0.4cm}\normalsize Each page gets 14 $\times$ 8 = 112 hashes.\\[0.2cm]
-      Pages about 72\% similar or more are likely to be flagged as duplicates.}
+      Two pages about 68\% similar have an even chance of being flagged as duplicates.}
     \end{column}
   \end{columns}
   \mlsyscredit{HuggingFaceFW/fineweb card (rev.\ 9bb295d, ODC-By 1.0); datatrove (acd431b, Apache 2.0).}
   \note{%
     \mlsysnotemeta{1.5 min}{Optional}%
-    A public dataset shows how this looks in practice. FineWeb is a collection of about 15 trillion tokens of web text released by Hugging Face, and its data card lists each processing step. The pipeline filters web addresses, extracts the text, keeps the wanted language, and drops low-quality pages. MinHash comes fifth, and the last step masks personal information. The code on the right sets how strict MinHash is. Each page gets 14 bands of 8 hashes, and two pages are flagged when all 8 hashes in any one band agree. Pages that are 50 percent similar are flagged only about 5 percent of the time, while pages that are 80 percent similar are flagged about 92 percent of the time. The switch from unlikely to likely falls near 72 percent.
+    A public dataset shows how this looks in practice. FineWeb is a collection of about 18.5 trillion tokens of web text released by Hugging Face, and its data card lists each processing step. The pipeline filters web addresses, extracts the text, keeps the wanted language, and drops low-quality pages. MinHash comes fifth, and the last step masks personal information. The code on the right sets how strict MinHash is. Each page gets 14 bands of 8 hashes, and two pages are flagged when all 8 hashes in any one band agree. Similarity is the fraction of distinct shingles across both pages that they share. With independent hash functions, the chance that all eight agree in one band is the similarity raised to the eighth power. Each band gives the pair another chance to match. At 50 percent similarity, the chance of a flag is only about 5 percent. It passes 50 percent just above 68 percent similarity and reaches about 92 percent at 80 percent similarity.
+
+    \notecue{Work it out}{Let $s$ denote similarity.
+    \[\begin{gathered}% calc: fineweb-flag
+      P(\text{flag}) = 1 - (1 - 0.6847^{8})^{14} \approx 0.50\\
+      s = (1 - (1 - 0.50)^{1/14})^{1/8} \approx 0.6847
+    \end{gathered}\]}
 
     \notecue{Watch for}{Read a corpus's data card before training on it. It tells you which filtering has already been done.}
   }
@@ -384,10 +422,10 @@
   \centering
   \mlsyssteps[width=0.92\textwidth,height=4.0cm,keepaspectratio]{dedup_hours_step}{2}\\[0.25cm]
   \uncover<2->{\normalsize Cost: one 6-second read and 4.1 GB of signatures.}
-  \mlsyscredit{Duplicate shares: Lee et al., ACL 2022. Applied to GPT-2's run: Data Selection, \S9.4.2.}
+  \mlsyscredit{Duplicate shares: Lee et al., ACL 2022. Applied to GPT-2's run: \bookref{sec-data-selection-data-deduplication-6c20}.}
   \note{%
     \mlsysnotemeta{1.5 min}{Optional}%
-    What would deduplication have been worth to GPT-2? We have no measurement for WebText itself, so we borrow from two other web corpora. Lee et al. found that about 3 percent of the examples in C4 were near-duplicates, and about 14 percent of those in RealNews, a collection of news articles. If WebText were similar, removing them would return between 3 and 14 hours of a 105-hour run. The cost is one 6-second read of the corpus, some CPU time for hashing, and 4.1 GB of memory. Because GPT-2 was short of text, the freed hours are best spent on new text. Lee et al. also found that models trained on deduplicated text repeated passages word for word about ten times less often.
+    What would deduplication have been worth to GPT-2? We have no measurement for WebText itself, so we borrow from two other web corpora. Lee et al. found that about 3 percent of the examples in C4 were near-duplicates, and about 14 percent of those in RealNews, a collection of news articles. If WebText were similar, removing them would return between 3 and 14 hours of a 105-hour run, assuming the same fraction of tokens disappeared. The cost is one 6-second read of the corpus at 7 GB per second, some CPU time for hashing, and 4.1 GB of memory for 128 hashes of 4 bytes each per page. Because GPT-2 was short of text, the freed hours are best spent on new text. Lee et al. also found that models trained on deduplicated text repeated passages word for word about ten times less often.
 
     \notecue{Watch for}{Look for duplicates across the training and validation sets too. Lee et al. found over 4 percent of validation examples in the training data, which makes test scores look better than they are.}
   }
@@ -414,7 +452,7 @@
   \centering
   {\normalsize 1,000,000 examples; a rare class is 0.1\%.\\A random 10\% sample keeps about how many of them?}\\[0.25cm]
   \mlsyssteps[width=0.92\textwidth,height=4.0cm,keepaspectratio]{coverage_step}{3}
-  \mlsyscredit{Data Selection, \S9.4.4 and \S9.10. The floor of 150 is illustrative.}
+  \mlsyscredit{\bookref{sec-data-selection-coreset-selection-algorithms-2c74} and \booksec{sec-data-selection-fallacies-pitfalls-f4d0}. The floor of 150 is illustrative.}
   \note{%
     \mlsysnotemeta{3 min}{Core}%
     A score decides which examples look useful on average, and an average can overlook a small group. Take a dataset of a million examples in which one class makes up 0.1 percent. We keep a random tenth of the data and pay no attention to class. Suppose the task needs at least 150 examples of the rare class. Predict how many survive.
@@ -434,7 +472,7 @@
 
   \notecue{Next}{Does it matter in what order a model sees its examples?}
 }
-\mlsysdivider{Which examples should the model see, or a human label, next?}{Data Selection, \S9.5 and \S9.9.2}
+\mlsysdivider{Which examples should the model see, or a human label, next?}{\bookref{sec-data-selection-dynamic-selection-edaa} and \booksec{sec-data-selection-breakeven-analysis-9a38}}
 \section{Selecting}
 
 \begin{frame}{An easy-to-hard warmup processes about half the samples}
@@ -442,7 +480,7 @@
   \mlsyssteps[width=0.90\textwidth,height=4.8cm,keepaspectratio]{warmup_step}{2}\\[0.08cm]
   \only<1|handout:0>{\small Pacing alone cuts warmup FLOPs by 45\% before any benchmark runs.}%
   \only<2-|handout:1>{\small Whether training also needs fewer epochs must be measured against shuffling.}
-  \mlsyscredit{Data Selection, \S9.5.1, linear pacing (Bengio et al.\ 2009; Soviany et al.\ 2022). W = 10 is illustrative.}
+  \mlsyscredit{\bookref{sec-data-selection-curriculum-learning-easy-hard-2c4e}, linear pacing (Bengio et al.\ 2009; Soviany et al.\ 2022). W = 10 is illustrative.}
   \note{%
     \mlsysnotemeta{1.5 min}{Optional}%
     Training usually shuffles the data, so an untrained model meets the hardest examples from the start. Curriculum learning starts with the easy ones and adds harder ones over time, much as a school course does. In this chart, the first epoch uses only the easiest tenth of the data, the second uses the easiest fifth, and the tenth uses everything. The dashed outlines show what full epochs would have processed. Adding up the green bars gives 5.5 datasets instead of 10, so the warmup does 45 percent less work. That saving follows from the schedule alone. Whether the model also needs fewer epochs to reach its target is a separate question, and the answer depends on the model, the data, and how difficulty was scored. It has to be measured against ordinary shuffling.
@@ -516,21 +554,21 @@
         Random labeling: 5,000 labels\\
         Active: 2,000 labels; 10 rounds at \$50
       \end{mlsyscard}
-      \only<1|handout:0>{\normalsize What is the return on active learning?\\[0.15cm]
-      {\small $\text{ROI} = \dfrac{\text{random cost} - \text{active cost}}{\text{active cost}}$}}%
+      \only<1|handout:0>{\normalsize What is the incremental ROI on scoring?\\[0.15cm]
+      {\small $\text{ROI} = \dfrac{\text{random cost} - \text{active cost}}{\text{scoring cost}}\times 100\%$}}%
       \only<2-|handout:1>{\normalsize \$50,000 against \$20,500\\[0.1cm]
-      {\Large\textbf{\textcolor{mlsysaccent}{return: 143.9\%}}}\\[0.05cm]
+      {\Large\textbf{\textcolor{mlsysaccent}{5,900\% scoring ROI, 59\% saved}}}\\[0.05cm]
       {\small Before retraining, engineering, and labeling delay.}}
     \end{column}
   \end{columns}
-  \mlsyscredit{Loop and cost example: Data Selection, \S9.5.2 and \S9.9.2.}
+  \mlsyscredit{Loop and cost example: \bookref{sec-data-selection-active-learning-humanintheloop-6932} and \booksec{sec-data-selection-breakeven-analysis-9a38}.}
   \note{%
     \mlsysnotemeta{3 min}{Core}%
-    The remaining question is whether active learning is worth the money. The diagram shows the loop. A model trains on the labeled set, scores the pool, and asks a person to label the examples it is least sure about, and those labels join the set. Suppose random labeling needs 5,000 labels to reach the target accuracy and active learning needs 2,000, plus \$50 of scoring in each of 10 rounds. Compute the return, which is the money saved divided by the money spent on active learning.
+    The remaining question is whether active learning is worth the money. The diagram shows the loop. A model trains on the labeled set, scores the pool, and asks a person to label the examples it is least sure about, and those labels join the set. Suppose random labeling needs 5,000 labels to reach the target accuracy and active learning needs 2,000, plus \$50 of scoring in each of 10 rounds. The incremental return is the money saved divided by the money spent on scoring.
 
-    \notecue{Check}{Random labeling costs \$50,000. Active learning costs \$20,000 for labels and \$500 for scoring, or \$20,500 in all. It saves \$29,500, and dividing by \$20,500 gives a return of 143.9 percent. Dividing by \$50,000 instead would give the reduction in cost, which is a different quantity. The baseline must be random labels that reach the same accuracy. Comparing with the cost of labeling the whole pool would inflate the return, because no team would have paid for that.}
+    \notecue{Check}{Random labeling costs \$50,000. Active learning costs \$20,000 for labels and \$500 for scoring, or \$20,500 in all. It saves \$29,500, and dividing by \$500 gives an incremental scoring ROI of 5,900 percent. Dividing by \$50,000 instead gives the reduction in cost, 59 percent. The baseline must be random labels that reach the same accuracy. Comparing with the cost of labeling the whole pool would inflate the return, because no team would have paid for that.}
 
-    \notecue{Watch for}{The sum leaves out retraining, engineering, and waiting. If reviewers take two weeks to answer each round, the delay may cost more than the labels saved.}
+    \notecue{Watch for}{The sum leaves out retraining, engineering, and waiting, so the scoring ROI is an upper bound. If reviewers take two weeks to answer each round, the delay may cost more than the labels saved.}
   }
 \end{frame}
 
@@ -541,7 +579,7 @@
   \mlsysnotemeta{0.5 min}{Core}%
   Everything so far chooses from a pool that already exists. No choice can supply a case the pool does not contain, such as a collision that no car in the fleet has recorded. This section asks how to create the missing data and how far to trust it.
 }
-\mlsysdivider{What do we do when the cases we need are not in the pool?}{Data Selection, \S9.6 and \S9.7}
+\mlsysdivider{What do we do when the cases we need are not in the pool?}{\bookref{sec-data-selection-synthetic-data-generation-415c} and \booksec{sec-data-selection-learning-unlabeled-data-5c1e}}
 \section{Creating}
 
 \begin{frame}{Synthetic data differs from real data and still costs compute}
@@ -569,10 +607,10 @@
   \end{columns}
   \vspace{0.35cm}
   \centering\uncover<2->{\normalsize Randomize the simulator. Adapt features. Mix with real data.}
-  \mlsyscredit{Left: Data Selection, ``The Domain Gap Problem''. Right: Data Selection, \S9.6.}
+  \mlsyscredit{Left: Data Selection, ``The Domain Gap Problem''. Right: \bookref{sec-data-selection-synthetic-data-generation-415c}.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    One way to fill a gap is to make the data ourselves, and there are two problems with that. The first is on the left. Synthetic and real examples follow different distributions, so a model trained on synthetic data can place its decision boundary in the wrong spot for real inputs. The distance between the two is called the domain gap. Teams narrow it by varying the simulator's lighting and textures, by teaching the model features common to both kinds of data, and by mixing in real examples. The second problem is cost, and the table shows where it falls. Augmentation, which crops or recolors existing images, loads the host CPUs on every batch. A diffusion model builds an image by removing noise over many steps, and each step is a full pass on the accelerator. A simulator gives exact labels for free but spends host time on physics and rendering.
+    One way to fill a gap is to make the data ourselves, and there are two problems with that. The first is on the left. Synthetic and real examples follow different distributions. For example, some lighting conditions may be common in a simulator and rare outdoors, so a model trained on synthetic data can place its decision boundary in the wrong spot for real inputs. The distance between the two is called the domain gap. Teams narrow it by varying the simulator's lighting and textures, by teaching the model features common to both kinds of data, and by mixing in real examples. The second problem is cost, and the table shows where it falls. Augmentation, which crops or recolors existing images, loads the host CPUs on every batch. A diffusion model builds an image by removing noise over many steps, and each step is a full pass on the accelerator. A simulator gives exact labels for free but spends host time on physics and rendering.
 
     \notecue{Watch for}{Generated data also carries the risk of collapse we saw in Section 1.}
   }
@@ -595,7 +633,7 @@
   \mlsyscredit{Sohn et al., ``FixMatch,'' NeurIPS 2020; Data Selection, table 4. Images: CIFAR-10 (Krizhevsky 2009), not the labels FixMatch drew.}
   \note{%
     \mlsysnotemeta{2 min}{Optional}%
-    Sometimes the images are not missing at all. A team may have plenty of real images and no labels for them. FixMatch, a method from 2020, uses such images by letting the model label them itself. When the model is confident about a lightly altered image, its answer becomes the label for a heavily altered copy. On CIFAR-10, this reached 94.9 percent accuracy with 250 human labels, less than a point below the result with 4,000. The grid shows how little 40 labels is, only four images per class, and even that reached 88.6 percent. The saving is paid for with compute. In the chapter's scenario, the bill drops from \$4,050 to \$500 while training compute rises fivefold. Pretraining on unlabeled data makes the same trade on a larger scale and spreads the cost over many tasks.
+    Sometimes the images are not missing at all. A team may have plenty of real images and no labels for them. FixMatch, a method from 2020, uses such images by letting the model label them itself. When the model is confident about a lightly altered image, its answer becomes the label for a heavily altered copy. On CIFAR-10, this reached 94.9 percent accuracy with 250 human labels, less than a point below the result with 4,000. The grid shows how little 40 labels is, only four images per class, and even that reached 88.6 percent. The saving is paid for with compute. In the chapter's scenario, labels cost \$1 each and ordinary training costs \$50. The bill drops from \$4,050 to \$500 while training compute rises fivefold. Pretraining on unlabeled data makes the same trade on a larger scale and spreads the cost over many tasks.
 
     \notecue{Watch for}{The unlabeled images must resemble the target task. The model will give confident wrong labels to images from classes it has never seen.}
   }
@@ -627,7 +665,7 @@
   \mlsysnotemeta{0.5 min}{Core}%
   We can now remove, reorder, label, and create examples, and we have counted the savings mostly in FLOPs and labels. A training run is paid for in time. This section follows one pruned epoch through the machine to see whether the time is saved as well.
 }
-\mlsysdivider{Does the saving survive the trip through the machine?}{Data Selection, \S9.8}
+\mlsysdivider{Does the saving survive the trip through the machine?}{\bookref{sec-data-selection-selection-engineering-a4eb}}
 \section{The Machine}
 
 \begin{frame}{Pruning halves the arithmetic, but not always the reads}
@@ -636,10 +674,16 @@
   \only<1|handout:0>{\normalsize Over 90 epochs: 1.6 hours and 3.9 MJ saved, 134$\times$ the scoring energy.}%
   \only<2|handout:0>{\normalsize Streaming the full archive and discarding half reads all 148 GB.}%
   \only<3-|handout:1>{\normalsize Until the host keeps up, an epoch takes about 244 s against 126 s.}
-  \mlsyscredit{Data Selection, Napkin Math 9.4 and \S9.8 (Explore: ResNet-50 Data Path on One H100). Coreset keeps 50\%.}
+  \mlsyscredit{Data Selection, Napkin Math 9.4 and \booksec{sec-data-selection-selection-engineering-a4eb} (Explore: ResNet-50 Data Path on One H100). Coreset keeps 50\%.}
   \note{%
     \mlsysnotemeta{3.5 min}{Core}%
     Suppose we keep half of ImageNet for ResNet-50. The diagram follows the images from storage, through the host CPUs and the PCIe link, to the H100. The accelerator's share is simple. Half the images take half the arithmetic, so an epoch falls from 126 seconds to 63. Over 90 epochs that saves 1.6 hours, far more than the one 42-second scoring pass cost.
+
+    \notecue{Work it out}{Assume constant power.
+    \[\begin{gathered}% calc: pruning-energy
+      \text{compute-bound saving} = (90 \times (126.3031 - 63.1516) - 42.1010)\ \text{s} \approx 5{,}642\ \text{s} \approx 1.57\ \text{h}\\
+      \text{energy saved} = 700\ \text{W} \times 5{,}642\ \text{s} \approx 3.949\ \text{MJ}
+    \end{gathered}\]}
 
     Storage behaves differently. If the loader reads the whole archive and discards half the images afterward, it still reads all 148 GB. The read halves only if the chosen images are written out as a new, smaller set of files. The PCIe link is fast enough, but the host is the slow one we met in Lecture 8. It must decode every JPEG, and it supplies 5,250 images per second when the H100 could use 10,100. As Lecture 4b showed, the slowest stage sets the pace, so a full epoch takes 244 seconds instead of 126.
 
@@ -679,7 +723,13 @@
     \mlsysnotemeta{3.5 min}{Core}%
     Our H100 sits idle about half the time because the host cannot decode images fast enough. If the host cannot be made faster, we can use each image more than once after it has been prepared. This is called data echoing. The host prepares 5,250 images per second, and the H100 can train on 10,100. Predict the throughput when each prepared image is used twice. Then predict what echoing would do if the host were already twice as fast as the H100.
 
-    \notecue{Check}{Throughput reaches 10,100 images per second, the H100's full rate. The H100 is 1.92 times faster than the host, so using each image twice more than covers the difference. It cannot go higher, because the H100 is now the limit. Half of the images it trains on, 5,050 per second, are fresh. Ninety epochs fall from 6.1 hours to 3.2. With a fast host, the H100 never waits, and echoing gains nothing.}
+    \notecue{Work it out}{Count repeats as presentations.
+    \[\begin{gathered}% calc: echo-time
+      \text{without echoing: } 90 \times 1{,}281{,}167 / (5{,}250\ \text{images/s}) \approx 6.10\ \text{h}\\
+      \text{with echoing: } 90 \times 1{,}281{,}167 / (\min(2 \times 5{,}250, 10{,}100)\ \text{images/s}) \approx 3.17\ \text{h}
+    \end{gathered}\]}
+
+    \notecue{Check}{Throughput reaches 10,100 images per second, the H100's full rate. The H100 is 1.92 times faster than the host, so using each image twice more than covers the difference. It cannot go higher, because the H100 is now the limit. Half of the images it trains on, 5,050 per second, are fresh. Counting each repeat toward the epoch, we can finish ninety epochs in 3.2 hours instead of 6.1. With a fast host, the H100 never waits, and echoing gains nothing.}
 
     \notecue{Watch for}{A second look at the same image may teach less than a new one. Judge echoing by the time to reach the target accuracy, not by throughput.}
   }
@@ -709,8 +759,8 @@
   \mlsysnotemeta{0.5 min}{Core}%
   Time on the accelerator is only one line in a project's budget. This last section adds up the whole bill, asks when an investment in selection pays for itself, and then returns to GPT-2 and the question that opened the lecture.
 }
-\mlsysdivider{What does data cost, and what did GPT-2 need?}{Data Selection, \S9.9 and \S9.10}
-\section{The Bill}
+\mlsysdivider{What does data cost, and what did GPT-2 need?}{\bookref{sec-data-selection-decision-framework-0261} and \booksec{sec-data-selection-fallacies-pitfalls-f4d0}}
+\section{Cost of Data}
 
 \begin{frame}{Predict: what share of a vision team's bill is compute?}
   \mlsysactivity{Predict}{2 min}
@@ -722,6 +772,13 @@
     \mlsysnotemeta{2 min}{Optional}%
     Before deciding what to optimize, a team should know where its money goes. This scenario describes a team training an image classifier. It licenses about 1.28 million images, pays people 5 cents to label each one, stores the data for a year, and trains 30 times on one H100. Choose the share of the bill that goes to compute.
 
+    \notecue{Work it out}{Use the compute time for all 30 runs and charge the data costs once.
+    \[\begin{gathered}% calc: compute-share
+      \text{compute share} = \text{compute bill} / \text{total bill}\\
+      105.2526\ \text{h} \times \$4/\text{h} \approx \$421.01\\
+      \$421.01 / (\$50{,}000 + \$64{,}058.35 + \$35.496 + \$421.01) \approx 0.368\%
+    \end{gathered}\]}
+
     \notecue{Check}{The answer is D. The images cost \$50,000 and the labels about \$64,000, while all 30 training runs together cost \$421, or 0.4 percent. The bars understate the difference, because the axis is logarithmic. Answers A and B come from thinking of large language models, where text is collected at little cost per page and training runs for weeks. Here people do the expensive work, so a method that saves labels is worth far more than one that saves GPU hours.}
 
     \notecue{Watch for}{The split follows from these prices. A project with free data or a much longer training run would look different.}
@@ -731,7 +788,7 @@
 \begin{frame}{A \$55,000 deduplication pipeline pays back after six runs}
   \centering
   \safeimg[width=0.92\textwidth,height=4.9cm,keepaspectratio]{roi_runs.pdf}
-  \mlsyscredit{Data Selection, \S9.9.3, tables 13 and 14: \$50,000 to build, \$5,000 to run, \$10,000 saved per training run.}
+  \mlsyscredit{\bookref{sec-data-selection-amortization-across-training-runs-f6b8}, tables 13 and 14: \$50,000 to build, \$5,000 to run, \$10,000 saved per training run.}
   \note{%
     \mlsysnotemeta{1 min}{Optional}%
     A selection pipeline is itself something a team must pay for. In this example, engineers spend \$50,000 building a deduplication pipeline and another \$5,000 running it once over the corpus. Each later training run then costs \$10,000 less. The curve divides the total savings by the \$55,000 spent, and the horizontal line marks the point where they are equal. One run recovers less than a fifth of the money. The sixth run passes break-even, and by the fiftieth the savings are about nine times the cost. The same pipeline is a poor purchase for a single experiment and a good one for a team that retrains often on the same data.
@@ -753,7 +810,7 @@
       \node[font=\small\bfseries, text=mlsysaccent, anchor=west] at (3.65,-1.05) {False: rare cases are lost};
     }
   \end{tikzpicture}
-  \mlsyscredit{Data Selection, \S9.3.6 and \S9.10 (top two scenarios illustrative); overlap: Lee et al. 2022.}
+  \mlsyscredit{\bookref{sec-data-selection-selection-inequality-3b7e} and \booksec{sec-data-selection-fallacies-pitfalls-f4d0} (top two scenarios illustrative); overlap: Lee et al. 2022.}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
     You may hear each of these four statements on a real project. Decide whether each is true or false, and give the reason in one sentence.
@@ -780,7 +837,7 @@
       \centering\normalsize Generate only beside real data\\and a real test set.
     \end{column}
   \end{columns}
-  \mlsyscredit{Data Selection, \S9.1, \S9.6.3. Right: Shumailov et al., \emph{Nature} 2024, figure 1c (10\% real data kept), CC BY 4.0.}
+  \mlsyscredit{\bookref{sec-data-selection-data-selection-fundamentals-e839}, \booksec{sec-data-selection-bridging-domain-gap-100b}. Right: Shumailov et al., \emph{Nature} 2024, figure 1c (10\% real data kept), CC BY 4.0.}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
     We began by asking which examples deserve a training step when good data runs short and compute does not. GPT-2 lets us answer. It read WebText about 17 times, yet the corpus held only a third of the different tokens that a model of its size should see. More compute would have bought an eighteenth reading. Better tokens would have helped more, and the lecture has shown how to get them. Remove the near-duplicates first, because that is cheap and frees hours of training. Filter out poor pages next, and protect the rare cases with a floor. Spend the freed hours on new text. If some of that text is generated, the plot on the right reminds us to keep real data beside it and to test on real data. Through all of this, the selection inequality still applies, and the choosing must cost less than it saves.
@@ -829,18 +886,19 @@
 \begin{frame}{Further reading}
   \small
   \begin{itemize}\setlength{\itemsep}{0.10cm}
-    \item \textbf{Explore:} \textit{ResNet-50 Data Path on One H100} (\S9.8) on mlsysbook.ai/vol1/.
+    \item \textbf{Explore:} \textit{ResNet-50 Data Path on One H100} (\booksec{sec-data-selection-selection-engineering-a4eb}) on mlsysbook.ai/vol1/.
     \item Sorscher et al., ``Beyond Neural Scaling Laws: Beating Power Law Scaling via Data Pruning,'' NeurIPS 2022.
     \item Lee et al., ``Deduplicating Training Data Makes Language Models Better,'' ACL 2022.
     \item Coleman et al., ``Selection via Proxy: Efficient Data Selection for Deep Learning,'' ICLR 2020.
     \item Shumailov et al., ``AI Models Collapse When Trained on Recursively Generated Data,'' \emph{Nature}, 2024.
     \item Settles, ``Active Learning Literature Survey,'' UW--Madison CS TR 1648, 2009.
   \end{itemize}
+  \mlsyscredit{Worked calculations: MLSysIM 0.4.1, except where a slide cites another source.}
   \note{%
     \mlsysnotemeta{1 min}{Core}%
     The chapter develops these ideas in more depth, and the best way to check your understanding is to redo four of its calculations and answer the checkpoint questions in Sections 9.3, 9.8, and 9.9. The interactive figure lets you follow the ResNet-50 data path yourself. Each paper goes with one idea. Sorscher et al. study how far pruning can go, and Lee et al. count duplicates and their overlap with test sets. Coleman et al. test small proxy models, Shumailov et al. show model collapse, and Settles surveys active learning.
 
-    \notecue{In the book}{Data Selection, \S9.1; redo Napkin Math 9.1, 9.4, 9.5, and 9.6.}
+    \notecue{In the book}{\bookref{sec-data-selection-data-selection-fundamentals-e839}; redo Napkin Math 9.1, 9.4, 9.5, and 9.6.}
   }
 \end{frame}
 
@@ -851,7 +909,7 @@
     \end{column}
     \begin{column}{0.66\textwidth}
       {\small\textcolor{lightgray}{NEXT LECTURE \textbar{} MODEL COMPRESSION, PART 1}}\\[0.5cm]
-      {\LARGE\bfseries How do we shrink a model\\[0.1cm]to fit the device?}\\[0.4cm]
+      {\LARGE\bfseries How do we shrink a model\\[0.1cm]to fit the device?\par}\vspace{0.4cm}
       {\normalsize\textcolor{midgray}{Data selection reduces training work, yet the trained model keeps the same parameter count and inference cost.}}
     \end{column}
   \end{columns}

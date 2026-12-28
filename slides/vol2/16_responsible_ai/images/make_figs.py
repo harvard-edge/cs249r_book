@@ -6,12 +6,13 @@ input listed here. "Ch." is the rendered chapter (Volume II, Chapter 16).
 
   - Ofqual, Grading gaps in summer 2020 (July 2021), Table 1 text: A level
     entries with the calculated grade equal to the CAG 59%, lower 39%,
-    higher "just over 2%" (n = 457,420 entries).
+    higher "just over 2%". The grade rows sum to 657,410 entries,
+    despite the printed total of 457,420.
   - Loan model (Ch. Napkin Math 16.1, 16.2; rates in calcs.py).
   - COMPAS: recomputed from ProPublica's compas-scores-two-years.csv with
     ProPublica's filters (counts and rates in calcs.py).
   - Dual thresholds: illustrative scores in calcs.py (after Ch. figure 5).
-  - Obermeyer et al. 2019 (Ch. footnote 7): 17.7 and 46.5 percent.
+  - Obermeyer et al. 2019 (Ch. footnote 7): 17.7 percent, and 59 percent as corrected by the authors in 2022.
   - z-test: Ch. 16.5.2 formula, computed in calcs.py.
   - Gender Shades: mlsysim literature series gender_shades_audit
     (Buolamwini and Gebru 2018, Table 4; Raji and Buolamwini 2019, Table 1).
@@ -98,7 +99,7 @@ plt.rcParams.update({'xtick.labelsize': 12.5, 'ytick.labelsize': 12.5, 'axes.lab
 def hook():
     rows = [('Lower than teacher grade', 39.0, 'danger', '39%'), ('Same as teacher grade', 59.0, 'neutral', '59%'), ('Higher than teacher grade', 2.0, 'data', 'about 2%')]
     for k, step in ((1, 0), (2, 3)):
-        sp.hbars(out(f'hook_step{k}.svg'), rows, '%', log=False, step=step, xlabel='Share of 457,420 A level entries (%)', size=(5.2, 1.8))
+        sp.hbars(out(f'hook_step{k}.svg'), rows, '%', log=False, step=step, xlabel='Share of about 657,000 A level entries (%)', size=(5.2, 1.8))
 
 def ofqual_flows():
     """Ofqual Figure 1 redrawn from its Table 1: for each teacher grade (CAG),
@@ -129,7 +130,7 @@ def ofqual_flows():
     ax.set_ylim(-0.6, len(split) + 0.3)
     ax.set_xticks([0, 50, 100])
     ax.tick_params(axis='x', labelsize=13.5)
-    ax.set_xlabel('Calculated grade, share of all entries (%)', fontsize=13.5)
+    ax.set_xlabel('Share within each teacher grade (%)', fontsize=13.5)
     ax.spines['left'].set_visible(False)
     ax.tick_params(axis='y', length=0)
     sp.save(fig, out('ofqual_flows.svg'))
@@ -294,7 +295,7 @@ def dual_thresholds():
     frame(2)
 
 def obermeyer():
-    rows = [('Before (cost label)', 17.7, 'neutral', '17.7%'), ('After (simulated fix)', 46.5, 'memory', '46.5%')]
+    rows = [('Before (cost label)', 17.7, 'neutral', '17.7%'), ('After (simulated swaps)', 59, 'memory', '59%')]
     sp.hbars(out('obermeyer.svg'), rows, '%', log=False, xlabel='Black patients among those auto-identified (%)', size=(4.6, 1.5))
 
 def ztest():
@@ -411,10 +412,11 @@ def alerts():
     ax.set_ylim(-0.2, rows_)
     ax.set_aspect('equal')
     ax.axis('off')
+    ax.set_title('7.5 expected false alerts per check', color=RED, fontweight='bold')
     sp.save(fig, out('alerts.svg'))
 
 def overhead():
-    rows = [('Fairness-aware training', 5.0, 15.0, 'train'), ('DP-SGD', 30.0, 300.0, 'train'), ('Federated learning', 200.0, 500.0, 'train'), ('Adversarial training', 100.0, 1000.0, 'train'), ('Sampled KernelSHAP', 50.0, 200.0, 'serve'), ('Exhaustive SHAP', 5000.0, 100000.0, 'serve')]
+    rows = [('Fairness-aware training', 5.0, 15.0, 'train'), ('DP-SGD', 30.0, 300.0, 'train'), ('Federated learning', 200.0, 500.0, 'train'), ('Adversarial training', 100.0, 1000.0, 'train'), ('Sampled KernelSHAP', 50.0, 200.0, 'serve'), ('Exhaustive SHAP (6–10 features)', 6300.0, 102300.0, 'serve')]
     for k in (1, 2):
         fig, ax = plt.subplots(figsize=(5.2, 2.6))
         for i, (lab, lo, hi, path) in enumerate(rows):
