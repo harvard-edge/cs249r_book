@@ -234,6 +234,7 @@ class ReliabilityFoundations:
     gpu_modeled_daily_survival_pct_str = fmt_percent(gpu_modeled_daily_survival, precision=2, commas=False, style='prose')
     gpu_mttf_hours_str = fmt_time(gpu_mttf, "hour", precision=0, commas=True, style="word")
     devices_10k_str = fmt(devices_10k, precision=0, commas=True)
+    fleet_short_str = fmt_int(Systems.Clusters.Training_10K.total_accelerators / 1000, suffix="K")
     p_day_uninterrupted_pct_str = fmt_percent(p_day_uninterrupted, precision=1, commas=False, style='prose')
     modeled_day_survival_10k_pct_str = fmt_percent(modeled_day_survival_10k, precision=2, commas=False, style='prose')
     day_survival_gap_mult_str = fmt_multiple(round(day_survival_gap_ratio), precision=0, commas=False)
@@ -313,12 +314,13 @@ class FailureHorizons:
     days_str = fmt_int(days)
     weeks_str = fmt_int(weeks)
     month_days_str = fmt_int(month_days)
+    week_days_str = fmt_int(week_days)
     day_hours_str = fmt_int(day_hours)
     week_hours_str = fmt_int(week_hours)
     month_hours_str = fmt_int(month_hours)
 ```
 
-Consider a training run on a `{python} ReliabilityFoundations.canonical_cluster_gpus_str`-GPU cluster running for 30 days. The probability that at least one modeled node component fails during that time is effectively `{python} FailureHorizons.monthly_failure_pct_str`. That answer determines whether the system needs fault tolerance as a core design requirement or as an optional feature.
+Consider a training run on a `{python} ReliabilityFoundations.canonical_cluster_gpus_str`-GPU cluster running for `{python} FailureHorizons.month_days_str` days. The probability that at least one modeled node component fails during that time is effectively `{python} FailureHorizons.monthly_failure_pct_str`. That answer determines whether the system needs fault tolerance as a core design requirement or as an optional feature.
 
 Individual hardware components are reliable. A data center-grade GPU operates for tens of thousands of hours before failing. The physics of large-scale systems, however, works against reliability: every additional component is another opportunity for failure, and the aggregate failure rate scales linearly with component count. Component-level failure rates aggregate systematically into cluster-wide failure predictions.
 
@@ -330,7 +332,7 @@ The first is the product rule for independent events. If a job needs all $\Requi
 
 $$ \JobAvailability= \ComponentAvailability^{\RequiredComponentCount} \approx e^{-\RequiredComponentCount(1-\ComponentAvailability)} \quad \text{for } \ComponentAvailability \text{ close to } 1 $$ {#eq-reliability-all-available}
 
-@Eq-reliability-all-available formalizes the **reliability collapse**\index{Reliability collapse!appendix refresher} introduced in @sec-vol2-introduction-reliability-gap. Even when each component's availability looks excellent in isolation, the probability that all are available at once decays exponentially in $\RequiredComponentCount$.
+@Eq-reliability-all-available formalizes the **reliability collapse**\index{Reliability collapse!appendix refresher} behind the reliability gap in @sec-vol2-introduction-reliability-gap. Even when each component's availability looks excellent in isolation, the probability that all are available at once decays exponentially in $\RequiredComponentCount$.
 
 The second is its complement, the probability that at least one of $\RequiredComponentCount$ independent events occurs when each has probability $\IndependentEventProbability$:
 
@@ -535,7 +537,7 @@ The transition from hundreds of GPUs to tens of thousands is a qualitative regim
 
 ### Probability of failure during a job {#sec-appdx-reliability-foundations-job-failure}
 
-A cluster MTBF of a few hours tells an operator how often nodes drop out on average, but a training team scheduling a 7-day or 30-day run needs the probability that at least one failure will interrupt that fixed window. Under the exponential failure model (constant failure rate), @eq-failure-probability gives the probability of at least one failure during a job of duration $\JobDuration$ as the complement of the Poisson zero-failure probability over that window:
+A cluster MTBF of a few hours tells an operator how often nodes drop out on average, but a training team scheduling a `{python} FailureHorizons.week_days_str`-day or `{python} FailureHorizons.month_days_str`-day run needs the probability that at least one failure will interrupt that fixed window. Under the exponential failure model (constant failure rate), @eq-failure-probability gives the probability of at least one failure during a job of duration $\JobDuration$ as the complement of the Poisson zero-failure probability over that window:
 
 $$ \Pr(\geq 1\ \text{failure}) = 1 - e^{-\JobDuration/\MeanTimeBetweenFailures} $$ {#eq-failure-probability}
 
@@ -697,7 +699,7 @@ Mixed-precision Adam checkpoint sizing (@tbl-checkpoint-size) demonstrates how s
 
 : **Checkpoint Sizes for Mixed-Precision Adam Training**: Each parameter requires about `{python} ReliabilityFoundations.ckpt_bpp_str` bytes of persistent checkpoint state (model weights, FP32 master weights, and optimizer moments); gradients are normally transient and recomputed after restore rather than serialized as durable checkpoint state. Write times assume `{python} ReliabilityStringsCkptRecap.ckpt_write_bw_gb_per_s_str` aggregate storage bandwidth. {#tbl-checkpoint-size}
 
-At frontier scale (`{python} ReliabilityFoundations.gpt3_params_b_str`+ parameters), these sizes reach the terabyte range. That multi-terabyte volume makes checkpoint write time a significant cost that directly affects the Young-Daly optimal interval. Incremental checkpoints (@sec-storage-checkpoint-retention), which save only the state that has changed, and the distributed checkpointing in @sec-fault-tolerance-reliability can shrink the $\CheckpointWriteTime$ factor under the square root, while asynchronous checkpointing shortens the training pause as the durable write continues in the background.
+At frontier scale (`{python} ReliabilityFoundations.gpt3_params_b_str`+ parameters), these sizes reach the terabyte range. That multi-terabyte volume makes checkpoint write time a significant cost that directly affects the Young-Daly optimal interval. Incremental checkpoints (@sec-storage-checkpoint-retention), which save only the state that has changed, and the distributed checkpointing in @sec-fault-tolerance-reliability-reliability-distributed-checkpointing-5dcc can shrink the $\CheckpointWriteTime$ factor under the square root, while asynchronous checkpointing shortens the training pause as the durable write continues in the background.
 
 ### Calculating the optimal checkpoint interval {#sec-appdx-reliability-foundations-worked-example}
 
@@ -807,11 +809,11 @@ When a node drops out of a `{python} ReliabilityFoundations.canonical_cluster_gp
 
 ### The anatomy of recovery time {#sec-appdx-reliability-foundations-recovery-anatomy}
 
-A single hardware fault triggers four sequential recovery phases between the instant a worker stalls and the moment the job returns to new training steps. @Eq-reliability-recovery-time sums them into total failure downtime $\TotalFailureRecoveryTime$:
+This cold-restart estimate counts four sequential phases from a worker stall until the job returns to new training steps. @Eq-reliability-recovery-time sums them into total failure downtime $\TotalFailureRecoveryTime$:
 
 $$ \TotalFailureRecoveryTime= \FailureDetectionTime+ \JobRestartTime + \CheckpointLoadTime + \LostWorkReplayTime$$ {#eq-reliability-recovery-time}
 
-The terms are all durations: failure detection, replacement scheduling, checkpoint reload, and replay of lost training work since the last checkpoint. Their sum is the wall-clock downtime before the job advances past its pre-failure progress. This replay-inclusive downtime $\TotalFailureRecoveryTime$ is distinct from the pre-replay recovery time $\FailureRecoveryTime$ in @sec-fault-tolerance-reliability-reliability-failure-detection-recovery-0f54, which includes post-load pipeline and kernel warmup while accounting for lost-work replay separately.
+The terms are all durations: failure detection, replacement scheduling, checkpoint reload, and replay of lost training work since the last checkpoint. Their sum is the wall-clock downtime before the job advances past its pre-failure progress. This replay-inclusive estimate $\TotalFailureRecoveryTime$ omits warmup. The pre-replay recovery time $\FailureRecoveryTime$ in @sec-fault-tolerance-reliability-reliability-failure-detection-recovery-0f54 includes post-load pipeline and kernel warmup and counts replay separately.
 
 ```{python}
 #| echo: false
@@ -858,7 +860,7 @@ class RecoveryAnatomy:
 
 : **Failure Downtime Breakdown**: Each phase contributes to the replay-inclusive outage $\TotalFailureRecoveryTime$ between failure and passing the pre-failure step (distinct from the pre-replay recovery time $\FailureRecoveryTime$ in @sec-fault-tolerance-reliability-reliability-failure-detection-recovery-0f54, which includes warmup and excludes replay). For the `{python} ReliabilityFoundations.canonical_cluster_gpus_str`-GPU, `{python} ReliabilityFoundations.gpt3_params_b_str`-model scenario, replay dominates because it recomputes work lost since the last checkpoint. {#tbl-recovery-anatomy}
 
-In this sequence, replay time $\LostWorkReplayTime$ typically dominates and is controlled directly by the checkpoint interval, since on average half the interval must be replayed. That dependence creates a reinforcing loop with the Young-Daly formula. Shorter intervals mean less replay but more checkpoint overhead, and the formula finds the minimum of this sum. The other phases offer distinct engineering levers. More aggressive heartbeat intervals shorten $\FailureDetectionTime$, at the cost of false positives. Preallocated hot spare nodes shorten $\JobRestartTime$ through the fleet orchestration policies covered in @sec-fleet-orchestration. Higher storage bandwidth or smaller checkpoints shorten $\CheckpointLoadTime$, which motivates the checkpoint placement and sharding techniques discussed in @sec-fault-tolerance-reliability.
+In this example, replay time $\LostWorkReplayTime$ dominates. Under the rare-failure approximation, the failure occurs nearly uniformly within the checkpoint interval, so on average half the interval must be replayed. That dependence creates a reinforcing loop with the Young-Daly formula. Shorter intervals mean less replay but more checkpoint overhead, and the formula finds the minimum of this sum. The other phases offer distinct engineering levers. More aggressive heartbeat intervals shorten $\FailureDetectionTime$, at the cost of false positives. Preallocated hot spare nodes shorten $\JobRestartTime$ through the fleet orchestration policies covered in @sec-fleet-orchestration. Higher storage bandwidth or smaller checkpoints shorten $\CheckpointLoadTime$, which motivates the checkpoint placement and sharding techniques discussed in @sec-fault-tolerance-reliability.
 
 ### Runtime goodput under failures {#sec-appdx-reliability-foundations-goodput}
 
@@ -901,7 +903,7 @@ class ReliabilityStringsGoodputRecap:
 1. **Checkpoint overhead** ($\sim$ `{python} ReliabilityStringsGoodputRecap.overhead_ckpt_pct_str`): Training pauses during each checkpoint write.
 2. **Recovery and rework overhead** ($\sim$ `{python} ReliabilityStringsGoodputRecap.overhead_failure_pct_str`): Time lost to detection, rescheduling, reloading, and replaying work discarded after each failure.
 
-At `{python} ReliabilityFoundations.canonical_cluster_gpus_str`-GPU scale, failures and checkpointing together can consume a substantial fraction of wall time. If they consume a fraction $\OperationalOverheadFraction$, a fixed amount of useful work takes $1/(1-\OperationalOverheadFraction)$ times its fault-free duration, not merely that duration plus $\OperationalOverheadFraction$ of it. The checkpointing and recovery techniques in @sec-fault-tolerance-reliability and the elastic scheduling policies in @sec-fleet-orchestration focus on narrowing this gap, because every percentage point of overhead recovered saves dollars and shortens training time.
+At `{python} ReliabilityFoundations.canonical_cluster_gpus_str`-GPU scale, failures and checkpointing together can consume a substantial fraction of wall time. If they consume a fraction $\OperationalOverheadFraction$, a fixed amount of useful work takes $1/(1-\OperationalOverheadFraction)$ times its fault-free duration, not merely that duration plus $\OperationalOverheadFraction$ of it. Checkpointing and recovery techniques can narrow this gap. Elastic scheduling can shorten the wait for replacements when a smaller allocation can run the job (@sec-fleet-orchestration-elastic-training).
 
 ::: {#psp-appendix-reliability-hidden-cost-scale .callout-perspective title="The hidden cost of scale"}
 
@@ -923,14 +925,14 @@ Whether a fault-tolerance mechanism can pause the entire job to replay work, mus
 
 **Elastic training** allows a job to resume with fewer workers when the smaller allocation can hold its state and support its parallel decomposition. Membership changes can still require a coordinated restart and checkpoint reload; TorchElastic restarts the worker group. Workers may be added back when capacity becomes available. The recovery path must restore missing shards, preserve data coverage, and either preserve the effective batch size or validate a changed optimization policy. Elasticity can reduce waiting for replacement capacity, but does not guarantee a shorter interruption. The three strategies trade recovery latency against resource overhead and implementation complexity, and each fits a different workload (@tbl-strategy-comparison).
 
-| **Criterion**         |                                                                           **Checkpoint/restart**                                                                           |                                                                     **Redundancy**                                                                    |         **Elastic training**        |
-|:----------------------|:--------------------------------------------------------------------------------------------------------------------------------------------------------------------------:|:-----------------------------------------------------------------------------------------------------------------------------------------------------:|:-----------------------------------:|
-| **Recovery latency**  |                                                                              Minutes (replay)                                                                              |                                                   Milliseconds (retry) or seconds (replica failover)                                                  |     Restart and resize dependent    |
-| **Resource overhead** | Write pauses plus replay and recovery (~`{python} ReliabilityStringsGoodputRecap.overhead_total_table_pct_str` modeled at 10K GPUs, rising with scale and checkpoint size) | Active-active failover headroom (for example, 20--50% for N+1 across 3--5 regions, up to 100% for 2-region N+1) to 100--200% (dedicated 2--3$\times$) | Resize and standby policy dependent |
-| **Workload fit**      |                                                                              Training (batch)                                                                              |                                                                    Serving (online)                                                                   |       Training (long-running)       |
-| **Implementation**    |                                                                                   Simple                                                                                   |                                                                        Moderate                                                                       |               Complex               |
-| **State management**  |                                                                             Periodic snapshots                                                                             |                                                                 Continuous replication                                                                |     Distributed with resharding     |
-| **Failure mode**      |                                                                            Job pauses, replays                                                                             |                                                              Some requests fail or retry                                                              |     Pause, restore, then resume     |
+| **Criterion**         |                                                                                                  **Checkpoint/restart**                                                                                                  |                                                                     **Redundancy**                                                                    |         **Elastic training**        |
+|:----------------------|:------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------:|:-----------------------------------------------------------------------------------------------------------------------------------------------------:|:-----------------------------------:|
+| **Recovery latency**  |                                                                                                     Minutes (replay)                                                                                                     |                                                   Milliseconds (retry) or seconds (replica failover)                                                  |     Restart and resize dependent    |
+| **Resource overhead** | Write pauses plus replay and recovery (~`{python} ReliabilityStringsGoodputRecap.overhead_total_table_pct_str` modeled at `{python} ReliabilityFoundations.fleet_short_str` GPUs, rising with scale and checkpoint size) | Active-active failover headroom (for example, 20--50% for N+1 across 3--5 regions, up to 100% for 2-region N+1) to 100--200% (dedicated 2--3$\times$) | Resize and standby policy dependent |
+| **Workload fit**      |                                                                                                     Training (batch)                                                                                                     |                                                                    Serving (online)                                                                   |       Training (long-running)       |
+| **Implementation**    |                                                                                                          Simple                                                                                                          |                                                                        Moderate                                                                       |               Complex               |
+| **State management**  |                                                                                                    Periodic snapshots                                                                                                    |                                                                 Continuous replication                                                                |     Distributed with resharding     |
+| **Failure mode**      |                                                                                                   Job pauses, replays                                                                                                    |                                                              Some requests fail or retry                                                              |     Pause, restore, then resume     |
 
 : **Fault Tolerance Strategy Comparison**: The latency and overhead ranges are illustrative, not guarantees; elasticity does not by itself require spare capacity. Real-world systems often combine strategies: checkpoint/restart for training with redundancy for the metadata service and checkpoint storage layer. {#tbl-strategy-comparison}
 
@@ -957,6 +959,7 @@ class AvailabilityProse:
     # No local constants: single-replica availability comes from ReliabilityFoundations (R).
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     a_one = R.avail_stacked(1)
+    target = 0.999  # Example endpoint target
     a_two = R.avail_stacked(2)
     downtime_hours = (1 - a_one) * HOURS_PER_YEAR
     outage_orders = -math.log10(1 - a_one)
@@ -977,11 +980,12 @@ class AvailabilityProse:
     outage_orders_word_str = fmt_word(outage_orders)
     single_pct_str = fmt_percent(R.avail_single, precision=0, commas=False, style='prose')
     two_pct_str = fmt_percent(a_two, precision=2, commas=False, style='prose')
+    target_pct_str = fmt_percent(target, precision=1, style="prose")
     down_one_str = fmt_time((1 - a_one) * HOURS_PER_YEAR, 'hour', precision=1, commas=False, style='word')
     down_two_str = fmt_time((1 - a_two) * HOURS_PER_YEAR * MINUTES_PER_HOUR, 'minute', precision=1, commas=False, style='word')
 ```
 
-A single serving replica with `{python} AvailabilityProse.single_pct_str` availability ("two nines") still accumulates more than `{python} AvailabilityProse.downtime_floor_str` hours of downtime per year, far exceeding the outage budget of production inference endpoints that target 99.9 percent ("three nines") or 99.99 percent ("four nines") uptime. Redundancy closes that gap by running $\RedundantReplicaCount$ independent replicas so that surviving instances absorb traffic when one replica fails. Under an idealized model with reliable routing and enough capacity on any surviving replica, the system is unavailable only when all replicas are simultaneously down. @Eq-availability-stacked captures this, with $\ReplicaAvailability$ denoting the availability of a single replica and $\RedundantReplicaCount$ the number of replicas:
+A single serving replica with `{python} AvailabilityProse.single_pct_str` availability ("two nines") still accumulates more than `{python} AvailabilityProse.downtime_floor_str` hours of downtime per year, far exceeding the outage budget of production inference endpoints that target `{python} AvailabilityProse.target_pct_str` ("three nines") or `{python} AvailabilityProse.two_pct_str` ("four nines") uptime. Redundancy closes that gap by running $\RedundantReplicaCount$ independent replicas so that surviving instances absorb traffic when one replica fails. Under an idealized model with reliable routing and enough capacity on any surviving replica, the system is unavailable only when all replicas are simultaneously down. @Eq-availability-stacked captures this, with $\ReplicaAvailability$ denoting the availability of a single replica and $\RedundantReplicaCount$ the number of replicas:
 
 $$ \RedundantServiceAvailability= 1 - (1 - \ReplicaAvailability)^{\RedundantReplicaCount} $$ {#eq-availability-stacked}
 

@@ -22,22 +22,18 @@ concept_map:
     - Quintic spline bridge
     - Pre-execution bound and boundary checks
   claims:
-    Trajectory record: The planner hands over an immutable record naming frame, evidence epoch, seam state, parent
-      intent-lease digest, and four MCU-clock deadlines in two tiers (high-rate chunk lease, hardware commitment
-      cutoff) together with its latched stop.
-    Replacement latency and handoff tail: Replacement latency runs from capture to admission, while the lease limits the gap
-      between valid admissions, so the running machine needs overlapping requests and a tail budget for each handoff.
-    Manipulator Jacobian: Clearance and tool limits live in tool space but drives enforce joint limits, so tool-space
-      quantities pass through the configuration-dependent Jacobian, whose weak direction near a singularity demands
-      unbounded joint rates unless damped least squares trades accuracy for bounded rates.
-    Kinodynamic feasibility: Time parameterization assigns a schedule to a path. Admission checks position, velocity, acceleration,
-      jerk, torque, and current limits throughout the continuous trajectory, including seams and the terminal
-      stop.
+    Trajectory record: The planner hands over a self-contained record with the reference profile, seam state, evidence epoch, frame,
+      parent lease digest, the four operational deadlines, and a matched stopping suffix.
+    Replacement latency and handoff tail: Replacement latency is the elapsed time from capture of the observation to admission of the resulting trajectory,
+      while the lease limits the gap between successive admissions, so even one late handoff can interrupt the mission.
+    Manipulator Jacobian: Differentiating @eq-plan-two-link-kinematics gives tool velocity as the Jacobian times joint velocity, so a tool
+      motion that appears feasible can exceed a joint limit near a singularity.
+    Kinodynamic feasibility: A reference trajectory is kinodynamically feasible only if it respects actuator torque limits, velocity limits,
+      and transmission dynamics, including the transition and stop.
     C2 seam: Splicing chunks that match only position or velocity leaves an acceleration step that reflected inertia
       turns into a torque step, so seams must be C2 and the replacement is planned from the projected seam state.
-    Jerk-limited stopping suffix: 'Every admitted trajectory carries a checked stopping suffix with continuous acceleration and
-      bounded jerk, and the S-curve minimizes stopping distance under the stated deceleration and jerk
-      bounds.'
+    Jerk-limited stopping suffix: A matched stopping suffix must enter from the planned state with continuous acceleration and bounded jerk, while
+      an earlier loss of tracking authority calls for a fallback qualified for the measured state.
     Inevitable collision states: A moving machine can reach a state where every admissible maneuver leads to collision, so its latched
       stop must begin by the commitment deadline unless the controller admits a successor before the earlier
       cutoff for dispatch and actuator response.
@@ -130,14 +126,10 @@ concept_map:
       evidence:
       - chapter: 11_planning
         concept: Trajectory record
-        quote: The planner hands over an immutable record naming frame, evidence epoch, seam state, parent intent-lease
-          digest, and four MCU-clock deadlines in two tiers (high-rate chunk lease, hardware commitment cutoff)
-          together with its latched stop.
+        quote: the four operational deadlines, and a matched stopping suffix
       - chapter: 04_nervous
         concept: Freshest-proposal mailbox
-        quote: Proposals cross rate boundaries as state messages, not events, so a single-slot seqlock or wait-free
-          multi-slot mailbox gives the faster reader one bounded, nonblocking attempt per tick that returns a
-          complete snapshot or keeps the previous one.
+        quote: The tick makes exactly one bounded read attempt per control cycle
     - source: Replacement latency and handoff tail
       predicate: spends delay already priced in
       target:
@@ -149,13 +141,10 @@ concept_map:
       evidence:
       - chapter: 11_planning
         concept: Replacement latency and handoff tail
-        quote: Replacement latency runs from capture to admission, while the lease limits the gap
-          between valid admissions, so the running machine needs overlapping requests and a tail budget for each handoff.
+        quote: the elapsed time from capture of the observation to admission of the resulting trajectory
       - chapter: 01_boundary
         concept: Elementary stopping budget
-        quote: The elementary stop charges capture-to-dispatch age, the lease from admission, a permission
-          tick, a bus cycle, brake onset, and braking distance. The remaining clearance must cover
-          dispatch-to-admission travel and the other physical allowances.
+        quote: the distance the base travels before braking forces engage
     - source: Manipulator Jacobian
       predicate: maps tool constraints into joints for
       target:
@@ -167,14 +156,11 @@ concept_map:
       evidence:
       - chapter: 11_planning
         concept: Manipulator Jacobian
-        quote: Clearance and tool limits live in tool space but drives enforce joint limits, so tool-space quantities
-          pass through the configuration-dependent Jacobian, whose weak direction near a singularity demands
-          unbounded joint rates unless damped least squares trades accuracy for bounded rates.
+        quote: Differentiating @eq-plan-two-link-kinematics gives tool velocity
       - chapter: 11_planning
         concept: Kinodynamic feasibility
-        quote: Time parameterization assigns a schedule to a path. Admission checks position, velocity, acceleration,
-          jerk, torque, and current limits throughout the continuous trajectory, including seams and the
-          terminal stop.
+        quote: A reference trajectory is kinodynamically feasible only if it respects actuator torque limits, velocity limits,
+          and transmission dynamics
     - source: Kinodynamic feasibility
       predicate: must respect
       target:
@@ -186,14 +172,11 @@ concept_map:
       evidence:
       - chapter: 11_planning
         concept: Kinodynamic feasibility
-        quote: Time parameterization assigns a schedule to a path. Admission checks position, velocity, acceleration,
-          jerk, torque, and current limits throughout the continuous trajectory, including seams and the
-          terminal stop.
+        quote: A reference trajectory is kinodynamically feasible only if it respects actuator torque limits, velocity limits,
+          and transmission dynamics
       - chapter: 02_body
         concept: Delivered torque ceiling
-        quote: A torque command is a current that winding inductance and voltage headroom pace and the inverter
-          current limit caps, and a drive can clamp current silently while acknowledging packets, so the safety
-          path must read measured current.
+        quote: Voltage headroom bounds the rate of current rise
     - source: Trajectory record
       predicate: carries a latched stop checked against
       target:
@@ -205,14 +188,10 @@ concept_map:
       evidence:
       - chapter: 11_planning
         concept: Trajectory record
-        quote: The planner hands over an immutable record naming frame, evidence epoch, seam state, parent intent-lease
-          digest, and four MCU-clock deadlines in two tiers (high-rate chunk lease, hardware commitment cutoff)
-          together with its latched stop.
+        quote: the four operational deadlines, and a matched stopping suffix
       - chapter: 12_enforcement
         concept: Stopping envelope
-        quote: 'The stopping envelope contains the states from which the resident stop preserves all required
-          margins after worst-case delays, and the per-tick speed governor uses all eight budget rows,
-          including dispatch-to-admission travel.'
+        quote: The stopping envelope is the machine's recoverable set for the resident stop
   learner_graph:
     schema_version: 1
     field_example:
@@ -220,7 +199,7 @@ concept_map:
       links:
         - relationship: rel.dynamics.trajectory-feasibility
           section: sec-planning-kinodynamic-feasibility
-          quote: 'if it asks a joint for more speed, torque, or current slew than the drive can supply.'
+          quote: The conversion from joint torque to motor current also converts torque rate to current slew.
           context: 'Reaching the mug on time may require more joint torque than the drive can deliver.'
     concepts:
     - id: vol4.motion.trajectory
@@ -253,7 +232,8 @@ concept_map:
       status: draft
       evidence:
         section: sec-planning-kinodynamic-feasibility
-        quote: "A candidate trajectory that clears every obstacle in workspace and arrives before its deadline will still fault on the hardware if it asks a joint for more speed, torque, or current slew than the drive can supply. What an embodied model generates is a geometric and timed proposal, not permission to move. While high-level motion planners and learned policies navigate free configuration space $\\FreeConfigurationSpace$, physical actuators operate under fixed electromotive, thermal, and structural limits. Kinodynamic planning treats kinematic and dynamic constraints together [@canny1988complexity]. A reference trajectory is kinodynamically feasible only if it respects actuator torque limits, velocity limits, and transmission dynamics, and this must be checked before the low-level controller dispatches setpoints to motor drives."
+        quote: A reference trajectory is kinodynamically feasible only if it respects actuator torque limits, velocity limits,
+          and transmission dynamics
     - id: vol4.field.motion-trajectory--motion-stopping-continuation
       source: vol4.motion.trajectory
       predicate: must retain a qualified
@@ -265,7 +245,8 @@ concept_map:
       status: draft
       evidence:
         section: sec-planning-trajectory-contract
-        quote: 'On this machine, the chunk policy generates only the nominal motion profile, which the planning runtime then packages into a self-contained record by appending the seam state, the four operational deadlines, and a matched stopping suffix. Inside the fixed header, lineage fields\index{Trajectory record!header fields} record a monotonic sequence number, the evidence timestamp $\EvidenceEpoch$, and the digest of the parent intent lease, while timing fields encode the four deadlines from @sec-planning-handoff-record. Seam fields then define the reference frame, each joint''s initial state $(\JointPosition,\JointVelocity,\JointAcceleration)$ at handoff, and the representation of an admission-checked stopping profile satisfying $\StoppingDistance \le \ClearDistance$. Content fields specify the payload format, byte length, and an integrity digest spanning both the setpoint payload and the sidecar.'
+        quote: The planning runtime then packages that profile into a self-contained record by appending the seam state,
+          the four operational deadlines, and a matched stopping suffix.
     - id: vol4.field.motion-stopping-continuation--enforcement-envelope
       source: vol4.motion.stopping-continuation
       predicate: provides braking motion within
@@ -277,7 +258,7 @@ concept_map:
       status: draft
       evidence:
         section: sec-planning-base-stopping-budget
-        quote: "This is the first law's stopping condition (principle \\ref{pri-vol4-irreversibility}) with one more term, because a stop the load can tolerate is a longer stop and the distance it adds comes out of the same clear distance."
+        quote: a stop the load can tolerate is a longer stop and the distance it adds comes out of the same clear distance.
     - id: vol4.field.proposal-chunk--proposal-horizon-3
       source: vol4.proposal.chunk
       predicate: trades renewal slack against
@@ -289,8 +270,6 @@ concept_map:
       status: draft
       evidence:
         section: sec-planning-horizon-tradeoff
-        quote: Suppose the camera captures the next frame when the active chunk is admitted and no other
-          replacement is in flight. A replacement based on that frame has one lease to reach admission.
-          A longer delay triggers the stopping fallback. With overlapping requests, the lease runs from
-          the last successful admission. An earlier request already in flight can renew it if its evidence
-          and planned motion are still valid at handoff.
+        quote: A replacement based on that frame has one lease to reach admission, and a longer delay triggers the stopping
+          fallback. With overlapping requests, the lease runs from the last successful admission. An earlier request
+          already in flight can renew it if its evidence and planned motion are still valid at handoff.

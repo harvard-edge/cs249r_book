@@ -108,8 +108,8 @@ window.MLSysFigureLessons[NAME] = async (root, context) => {
     ['Checkpoint and wait', 'The scheduler checkpoints the running job. The dashed arrow follows the wait through the high-carbon hours. The hatching below marks the period when cluster capacity is busy.'],
     ['Check headroom and deadline', 'At the start of the low-carbon window, the scheduler checks all three scheduling constraints together: low CO₂,grid(t), available cluster headroom N(t) in the Capacity lane, and enough time to finish the job before the red dashed deadline.'],
     ['Admit the job or hold it', 'If cluster headroom N(t) is available and the job can finish before the deadline, as in the original feasible case, the scheduler restores the checkpoint and admits the job. If the Schedule menu removes the headroom or moves the deadline earlier, admission is blocked.'],
-    ['Execute the admitted run', 'When admitted, the green job block runs for the required duration inside the low-carbon window where headroom N(t) is available, finishing with dashed slack before the deadline.'],
-    ['Charge the shift’s overheads', 'Over the run, the equation integrates the product of grid carbon intensity and the facility power attributable to the job’s execution. It then adds checkpoint, idle-wait, and migration emissions separately.'],
+    ['Execute the admitted run', 'The admitted job runs in the low-carbon window and finishes before the deadline. The other schedules leave the job waiting at its checkpoint.'],
+    ['Charge the shift’s overheads', 'The equation integrates facility power times marginal grid carbon intensity over the run. It adds emissions from checkpointing, waiting, and migration. If the operator buys hardware to make room for the job, the comparison must also include its manufacturing emissions.'],
     ['Judge the conditional result', unknownResult]
   ].map(([label, description]) => ({ label, description }));
 
@@ -212,7 +212,7 @@ window.MLSysFigureLessons[NAME] = async (root, context) => {
     viewControls: settings,
     title: 'When is waiting for a lower-carbon window actually useful?',
     intro: 'Choose a schedule, predict whether the job can finish, and compare the avoided execution emissions with the emissions from checkpointing, idle waiting, and migration.',
-    scope: 'Three-lane carbon-aware scheduling timeline (Grid signal CO₂,grid(t), Job state, and Capacity headroom N(t)) with interactive constraint and overhead comparisons. The grid curve is schematic; waiting reduces net carbon only when avoided execution emissions exceed checkpoint, idle standby, and migration overheads.',
+    scope: 'The grid curve shows marginal emissions for the scheduling decision. The job uses existing capacity and needs no new hardware. A shift saves emissions only when the avoided emissions exceed the cost of checkpointing, waiting, and migration.',
     steps,
     render(i, { stage, details }) {
       now = i;

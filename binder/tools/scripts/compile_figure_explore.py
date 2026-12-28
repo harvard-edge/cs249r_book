@@ -27,6 +27,7 @@ from binder.cli.core.explore_figures import (  # noqa: E402
     enrollment_attributes,
     figure_match,
     normalized_source,
+    reviewed_source,
     sha1,
     structural_svg,
 )
@@ -106,7 +107,7 @@ def compile_registry(args):
         with Image.open(art['image']) as im:
             width, height = im.size
         specialized = bool(row.get('script'))
-        entry = dict(name=row['name'] if specialized else 'guided-figure', script=row['script'] if specialized else 'guided-figure.js', stylesheet=row['stylesheet'] if specialized else 'guided-figure.css', source=source, source_sha1=sha1(normalized_source(text).encode()), figure_id=original['figure_id'], volume=original['volume'], art_sha1=sha1(raw), art_kind=asset.suffix.lstrip('.').lower(), art_width=width, art_height=height)
+        entry = dict(name=row['name'] if specialized else 'guided-figure', script=row['script'] if specialized else 'guided-figure.js', stylesheet=row['stylesheet'] if specialized else 'guided-figure.css', source=source, source_sha1=sha1(reviewed_source(text).encode()), figure_id=original['figure_id'], volume=original['volume'], art_sha1=sha1(raw), art_kind=asset.suffix.lstrip('.').lower(), art_width=width, art_height=height)
         if asset.suffix.lower() == '.svg':
             entry['art_structural_sha1'] = structural_svg(raw)
         for name in ('script', 'stylesheet'):
@@ -364,7 +365,7 @@ def compile_mechanisms(args):
                 with Image.open(asset) as im:
                     require(im.format == 'PNG' and im.size == (width,height), f'{key}: canonical PNG dimensions differ from artwork index')
                     im.verify()
-        entry = dict(name='mechanism-scene' if generic else implementation.get('name'),script='mechanism-scene.js' if generic else implementation.get('script'),stylesheet='mechanism-scene.css' if generic else implementation.get('stylesheet'),source=source,source_sha1=sha1(normalized_source(text).encode()),figure_id=original['figure_id'],volume=volume,art_sha1=sha1(raw),art_kind=asset.suffix.lstrip('.').lower(),art_width=width,art_height=height)
+        entry = dict(name='mechanism-scene' if generic else implementation.get('name'),script='mechanism-scene.js' if generic else implementation.get('script'),stylesheet='mechanism-scene.css' if generic else implementation.get('stylesheet'),source=source,source_sha1=sha1(reviewed_source(text).encode()),figure_id=original['figure_id'],volume=volume,art_sha1=sha1(raw),art_kind=asset.suffix.lstrip('.').lower(),art_width=width,art_height=height)
         if generic:
             entry.update(lesson_sha1=lesson_hashes[key],bundle=f'mechanism-lessons-vol{volume}.js',bundle_sha1=bundle_hashes[volume])
         if asset.suffix.lower()=='.svg': entry['art_structural_sha1']=structural_svg(raw)

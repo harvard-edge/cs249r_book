@@ -9,6 +9,24 @@ local function read(path)
   local bytes = file:read('*a'); file:close()
   return bytes
 end
+-- The outline in a chapter's contract blocks is not part of what was reviewed.
+-- without_contracts in binder/cli/core/explore_figures.py does the same.
+local function without_contracts(text)
+  local kept, inside, after = {}, false, false
+  for line in text:gmatch('[^\n]*\n?') do
+    if inside then
+      inside = not line:match('^%s*%-%->%s*$')
+      after = not inside
+    elseif line:match('^<!%-%- # CHAPTER CONTRACT[ \t]*\n$') or line:match('^<!%-%- # SECTION CONTRACT[ \t]*\n$') then
+      inside = true
+    elseif after and line:match('^%s*$') then
+      after = false
+    else
+      kept[#kept + 1], after = line, false
+    end
+  end
+  return table.concat(kept)
+end
 local function normalized(path)
   path = pandoc.path.normalize(path):gsub('\\', '/')
   local parts = {}
@@ -100,8 +118,8 @@ local function configure(meta)
       'declared input changed: ' .. dependency.path)
   end
   check(declared['books/config/shared/base/diagram.yml'], 'missing shared diagram input binding')
-  local source_bytes = read(input)
-  check(pandoc.utils.sha1(source_bytes) == manifest.source_bytes_sha1, 'source changed (exact bytes)')
+  local source_bytes = without_contracts(read(input))
+  check(pandoc.utils.sha1(source_bytes) == manifest.source_bytes_sha1, 'source changed')
   local source = source_bytes:gsub('%s+data%-explore%-key="[^"]*"', ''):gsub('%s+data%-explore="[^"]*"', '')
   for key, entry in pairs(expected) do
     local lesson = registry[key]

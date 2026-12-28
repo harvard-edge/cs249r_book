@@ -23,17 +23,14 @@ concept_map:
     - Copper resistance feedback and thermal runaway
     - Maneuver-specific limiting budget
   claims:
-    Five-budget admission: Before torque reaches a winding the permission path must find non-negative margin in
-      all five physical budgets at once (observation age, stopping distance, deliverable torque, winding temperature,
-      supply), because one budget's slack never pays another's deficit.
-    Measurement freshness deadline: An observation's age runs from physical transduction to actuator torque onset
-      and must stay under the freshness deadline E_max / v_max set by the target's speed and the spatial tolerance,
-      with inference only one of many stages.
-    Velocity ceiling: 'The permission path solves the stopping-distance quadratic for a clearance-dependent speed ceiling
-      using a qualified deceleration that cannot exceed any of the three physical ceilings.'
-    Delivered torque ceiling: A torque command is a current that winding inductance and voltage headroom pace and
-      the inverter current limit caps, and a drive can clamp current silently while acknowledging packets, so the
-      safety path must read measured current.
+    Five-budget admission: The permission path checks that every physical limit holds at once before it commits torque to hardware registers,
+      since a surplus in any of the five budgets cannot cover a deficit in another.
+    Measurement freshness deadline: Without prediction, the freshness deadline cannot exceed the tolerance left after the initial error divided by
+      target speed at its credible upper bound, and the age at actuator onset must fit that deadline.
+    Velocity ceiling: The highest speed that leaves room to stop is the dynamic velocity ceiling, which the permission path computes
+      with the full delay, reserved clearance, and deceleration confirmed by trials.
+    Delivered torque ceiling: Voltage headroom bounds the rate of current rise, and the inverter limits the current that sets the torque ceiling,
+      so the permission path checks measured current even when the drive acknowledges the command.
     Gear ratio trade: A reduction N multiplies torque by N but reflects rotor inertia by N^2, so acceleration peaks
       at the inertia-matching ratio and, for a fixed motor and gear, holding heat times reflected inertia does not
       depend on N.
@@ -48,8 +45,8 @@ concept_map:
       is distinct from margin held in reserve.
     Reflected rotor inertia: Rotor inertia appears at the joint output multiplied by the square of the gear ratio,
       which dominates the effective inertia of a highly geared joint and its impact mass.
-    Credible deceleration: 'Credible deceleration is a qualified lower bound established through stopping trials that cannot
-      exceed the traction, tip-over, or drive-torque ceiling.'
+    Credible deceleration: Traction, pitch stability, and drive torque each cap the deceleration that loaded stopping trials must establish
+      for the available braking mechanism.
     Virtual spring-damper: 'Impedance control uses programmed stiffness and damping to reduce contact loads, while qualified
       approach speed limits protect against impacts before the controller can respond.'
     Four boundary events: Capture, dispatch, admission, and onset are the four timestamped events that divide every
@@ -140,13 +137,11 @@ concept_map:
       evidence:
       - chapter: 02_body
         concept: Five-budget admission
-        quote: Before torque reaches a winding the permission path must find non-negative margin in all five
-          physical budgets at once (observation age, stopping distance, deliverable torque, winding temperature,
-          supply), because one budget's slack never pays another's deficit.
+        quote: every physical limit holds at once before it commits torque to hardware registers
       - chapter: 01_boundary
         concept: Causal boundary
-        quote: The causal boundary is the interface where an admitted command commits the machine to physical
-          change. In the motor example, the register write precedes the change in winding current.
+        quote: The causal boundary is the exact interface through which an admitted digital command begins driving physical
+          change in the plant.
     - source: Measurement freshness deadline
       predicate: bounds allowable
       target:
@@ -158,14 +153,10 @@ concept_map:
       evidence:
       - chapter: 02_body
         concept: Measurement freshness deadline
-        quote: An observation's age runs from physical transduction to actuator torque onset and must stay under
-          the freshness deadline E_max / v_max set by the target's speed and the spatial tolerance, with inference
-          only one of many stages.
+        quote: the tolerance left after the initial error divided by target speed
       - chapter: 08_perception
         concept: Observation age
-        quote: Observation age runs from the exposure midpoint to dispatch, accumulates stage by stage (exposure,
-          readout, transport, DMA, ISP, backbone, dispatch), and is paid in blind travel that no later stage
-          returns.
+        quote: from the exposure midpoint to dispatch
     - source: Delivered torque ceiling
       predicate: provides the torque margin tested by
       target:
@@ -177,14 +168,10 @@ concept_map:
       evidence:
       - chapter: 02_body
         concept: Delivered torque ceiling
-        quote: A torque command is a current that winding inductance and voltage headroom pace and the inverter
-          current limit caps, and a drive can clamp current silently while acknowledging packets, so the safety
-          path must read measured current.
+        quote: Voltage headroom bounds the rate of current rise
       - chapter: 02_body
         concept: Five-budget admission
-        quote: Before torque reaches a winding the permission path must find non-negative margin in all five
-          physical budgets at once (observation age, stopping distance, deliverable torque, winding temperature,
-          supply), because one budget's slack never pays another's deficit.
+        quote: every physical limit holds at once before it commits torque to hardware registers
     - source: Measurement freshness deadline
       predicate: bounds observation delay included in
       target:
@@ -196,14 +183,10 @@ concept_map:
       evidence:
       - chapter: 02_body
         concept: Measurement freshness deadline
-        quote: An observation's age runs from physical transduction to actuator torque onset and must stay under
-          the freshness deadline E_max / v_max set by the target's speed and the spatial tolerance, with inference
-          only one of many stages.
+        quote: the tolerance left after the initial error divided by target speed
       - chapter: 01_boundary
         concept: Elementary stopping budget
-        quote: The elementary stop charges capture-to-dispatch age, the lease from admission, a permission
-          tick, a bus cycle, brake onset, and braking distance. The remaining clearance must cover
-          dispatch-to-admission travel and the other physical allowances.
+        quote: the distance the base travels before braking forces engage
   learner_graph:
     schema_version: 1
     field_example:
@@ -244,7 +227,13 @@ concept_map:
       status: draft
       evidence:
         section: sec-body-kinetic-momentum
-        quote: 'Once the selected braking mechanism engages, the system enters the active braking phase. Mechanical work done by the retarding braking force $\BrakingForce$ over the physical braking distance\index{Braking distance} $\BrakingDistance$ must dissipate the machine''s stored kinetic energy, $\MechanicalWork = \FiniteChange \KineticEnergy$. How that retarding force arises depends on the physical hardware. A powered motor stop requires functioning drive inverters\index{Brake!powered motor stop}, sufficient bus-voltage headroom, and a circuit capable of absorbing or dissipating returned electrical power. A spring-applied mechanical brake, by contrast, engages without electrical power but carries distinct engagement latencies and thermal dissipation limits. In any safety certification, the credible deceleration must reflect the specific mechanism available during the fault scenario under analysis.'
+        quote: The permission path sets the speed ceiling $\SpeedBound$ using the deceleration bound confirmed by stopping
+          trials. It adds the interval from dispatch to admission once to the elementary subtotal, so in the speed
+          ceiling formula $\PrebrakeDelay$ stands for that combined delay from capture to brake onset. The path first
+          reserves any fixed allowances for tracking error and extra travel during the brake ramp. It uses the remaining
+          clearance in the formula, which already subtracts the localization bound and protective clearance. Here
+          the speed bound applies to the machine itself, whereas in @eq-body-freshness-deadline it applied to the
+          tracked target. At the ceiling, stopping distance equals the available clearance.
     - id: vol4.field.plant-thermal--plant-braking
       source: vol4.plant.thermal
       predicate: constrains delivered
@@ -256,7 +245,8 @@ concept_map:
       status: draft
       evidence:
         section: sec-body-kinetic-momentum
-        quote: 'Once the selected braking mechanism engages, the system enters the active braking phase. Mechanical work done by the retarding braking force $\BrakingForce$ over the physical braking distance\index{Braking distance} $\BrakingDistance$ must dissipate the machine''s stored kinetic energy, $\MechanicalWork = \FiniteChange \KineticEnergy$. How that retarding force arises depends on the physical hardware. A powered motor stop requires functioning drive inverters\index{Brake!powered motor stop}, sufficient bus-voltage headroom, and a circuit capable of absorbing or dissipating returned electrical power. A spring-applied mechanical brake, by contrast, engages without electrical power but carries distinct engagement latencies and thermal dissipation limits. In any safety certification, the credible deceleration must reflect the specific mechanism available during the fault scenario under analysis.'
+        quote: A spring-applied mechanical brake, by contrast, engages without electrical power but has its own engagement
+          latency and thermal dissipation limits.
     - id: vol4.field.plant-supply--authority-actuation
       source: vol4.plant.supply
       predicate: supports independent
@@ -267,5 +257,6 @@ concept_map:
         and the qualified unpowered-state design.
       status: draft
       evidence:
-        section: sec-body-unpowered-states
-        quote: 'A brownout reset turns the electrical fault into a mechanical one. Voltage supervisors pull the reset line\index{Brownout reset!loss of actuator control} on microcontrollers and gate drivers, clocks halt, register configurations vanish, and communication buses float. An acceleration command issued just before the reset stays physically active until the gate-driver stage collapses. If the driver then floats, phase current ceases, torque falls to zero, and the body coasts under gravity and inertia into workpieces or hardstops. If it instead shorts the low-side switches for dynamic braking, back-EMF ($\BackEmfVoltage = \MotorBackEmfConstant \RotorAngularSpeed$) drives the winding current into an abrupt counter-torque that can jerk the mechanics at the joint limits.'
+        section: sec-body-permission-rail-isolation
+        quote: the isolated rail keeps the controller and brake release coils powered, so the permission path can detect
+          the fault and choose when the springs engage.

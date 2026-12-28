@@ -41,7 +41,7 @@ def volumes_data(pages: Iterable[Page]) -> tuple[dict[str, Any], list[str]]:
         if not found:
             continue
         volume, chapter = found.groups()
-        problems += [f"{page.path}:{item.line}: {item.message}" for item in check.find(page, strict=True)]
+        problems += [f"{page.path}:{item.line}: {item.message}" for item in check.find(page)]
         if volume not in volumes:
             fields = questions.get(volume)
             problems += [

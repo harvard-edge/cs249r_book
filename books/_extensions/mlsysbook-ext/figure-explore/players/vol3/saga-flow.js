@@ -8,7 +8,7 @@ const spec = {
   "intro": "Trace 10 saga lifecycle steps from pre-dispatch obligation registration through lost provisioning replies and DAG preconditions to confirmed environment release.",
   "scope": "Provisioning and semantic compensation saga for temporary integration-test environment env_r18_01 across the Forward operation panel (top) and Registered cleanup DAG panel (bottom). The provisioning reply for provision_test_env_r18 is lost, correlated evidence later binds target env_r18_01, and release_test_env_r18 waits for two DAG predecessors (test consumer shutdown and external artifact preservation) while local scratch removal remains independent.",
   "purpose": "Keep one cleanup obligation alive through registration, unknown provisioning, target binding, gated release, and confirmed closure.",
-  "guard": "Register cleanup before external provisioning. Unknown outcomes retain ownership. Binding requires correlated evidence; closing requires confirmed release. Cancellation or test completion and artifact preservation are separate conditions. Saga compensation does not atomically undo the world.",
+  "guard": "Register cleanup before external provisioning. Unknown outcomes retain ownership. Binding requires correlated evidence; closing requires confirmed release. Cancellation or test completion and artifact preservation are separate conditions. Releasing the environment leaves the provisioning record and accrued charges intact.",
   "slots": {
     "closedhead": {
       "x": 625,
@@ -324,7 +324,7 @@ const spec = {
     },
     {
       "label": "Bind correlated resource evidence",
-      "description": "The red branch records the earlier timeout. A later authenticated lookup identifies env_r18_01 in the top-right Bind on evidence box. The dashed purple link binds env_r18_01 as the concrete target of release_test_env_r18 in the cleanup lane.",
+      "description": "After the timeout, an authenticated lookup ties env_r18_01 to the original provisioning request. The dashed purple link binds env_r18_01 as the concrete target of release_test_env_r18 in the cleanup lane.",
       "text": {
         "closedhead": "Closure gate",
         "retainedhead": "Retention branch",
@@ -456,7 +456,7 @@ const spec = {
     },
     {
       "label": "Preserve test artifacts externally",
-      "description": "The runtime preserves the diagnostic artifacts outside the environment. Both cleanup predecessors of Release are now satisfied. The owner can seek admission for release_test_env_r18. Scratch removal has no edge into Release.",
+      "description": "The runtime saves the diagnostic artifacts in durable storage outside the environment. Both cleanup predecessors of Release are now satisfied. The owner can seek admission for release_test_env_r18. Scratch removal has no edge into Release.",
       "text": {
         "closedhead": "Closure gate",
         "retainedhead": "Retention branch",
@@ -648,7 +648,7 @@ const spec = {
     },
     {
       "label": "Close only after confirmed release",
-      "description": "When authenticated endpoint evidence confirms that env_r18_01 is deallocated, the coordinator closes the cleanup obligation. The timed-out attempt refunds no quota or execution time, and billing is settled separately.",
+      "description": "When authenticated endpoint evidence confirms that env_r18_01 is deallocated, the coordinator closes the cleanup obligation. The charge remains open until the runtime receives the final usage report.",
       "text": {
         "closedhead": "Obligation closed",
         "retainedhead": "Retention branch",

@@ -60,29 +60,29 @@
 
     const DEFAULT_STEPS = [
       {
-        label: 'Read the 1.0 demand-over-supply gate',
+        label: 'Read the saturation line at 1.0',
         description:
-          'Each horizontal bar normalizes resource demand by hardware supply, so any bar at or left of the dashed 1.0 saturation line (100.0%) passes and any bar crossing 1.0 fails deployment.'
+          'Each bar shows demand divided by supply. A bar that extends past the dashed line at 1.0 exceeds its budget.'
       },
       {
-        label: 'Pass Level 1 ESP32-S3 flash at 11.9%',
+        label: 'Pass ESP32-S3 flash at 11.9%',
         description:
-          'Level 1 checks static storage: 250k 16-bit (FP16) weights occupy 0.50 MB of the ESP32-S3 4 MiB (4.19 MB) flash budget (11.9% utilization, PASS), while 512 KiB of SRAM must still be checked for live activations.'
+          'The flash check covers static storage: 250k 16-bit (FP16) weights occupy 0.50 MB of the ESP32-S3 4 MiB (4.19 MB) flash budget (11.9% utilization, PASS), while 512 KiB of SRAM must still be checked for live activations.'
       },
       {
-        label: 'Compute Level 2 iron-law latency (101.0 ms)',
+        label: 'Compute iron-law latency (101.0 ms)',
         description:
-          'Level 2 applies the iron law to one frame: 25 MFLOPs divided by 0.25 GFLOP/s sustained FP32 throughput takes 100.0 ms of compute, and 1.0 ms of fixed dispatch overhead brings frame latency to 101.0 ms.'
+          'At the FP32 rate of 0.25 GFLOP/s, 25 MFLOPs take an estimated 100.0 ms. Memory transfers overlap the arithmetic. Fixed overhead adds 1.0 ms.'
       },
       {
         label: 'Clear the canonical 200 ms budget at 50.5%',
         description:
-          'Against the canonical 200 ms smart-doorbell deadline, 101.0 ms consumes 50.5% of the latency budget (0.505 <= 1.0), so both Level 1 flash and Level 2 latency pass.'
+          'The estimate uses 50.5% of the 200 ms budget. Sensor acquisition and other work must fit in the remaining 99 ms.'
       },
       {
-        label: 'Tighten to a 50 ms chime and hit 202.0% (FAIL)',
+        label: 'Tighten the deadline to 50 ms (202.0%)',
         description:
-          'Tightening the deadline fourfold to a 50 ms responsive chime without changing the model leaves flash at 11.9% (PASS) but drives latency to 202.0% (2.02× budget, FAIL), requiring at least a 2.04× compute speedup (such as INT8 quantization) to return inside 1.0.'
+          'The same 101.0 ms estimate now takes 202.0% of the 50 ms budget. The arithmetic alone exceeds the deadline. Flash use stays at 11.9%.'
       }
     ];
 
@@ -92,16 +92,16 @@
       const verdict = pass ? 'PASS' : 'FAIL';
       return [
         {
-          label: `Pin ${slaMs} ms deadline against 1.0 gate`,
-          description: `Under a pinned ${slaMs} ms latency deadline, resource demand divided by hardware supply reaches ${utilPct}% (${verdict} against the 1.0 saturation gate; canonical 200 ms is 50.5% and 50 ms chime is 202.0%).`
+          label: `Compare the estimate with ${slaMs} ms`,
+          description: `The estimate uses ${utilPct}% of the ${slaMs} ms budget. The dashed line marks the limit.`
         },
         {
-          label: 'Pass Level 1 ESP32-S3 flash at 11.9%',
-          description: `Changing the latency deadline to ${slaMs} ms leaves static flash capacity unchanged at 0.50 MB of 4 MiB (4.19 MB = 11.9%, PASS), decoupling Level 1 storage from Level 2 timing.`
+          label: 'Pass ESP32-S3 flash at 11.9%',
+          description: `Changing the latency deadline to ${slaMs} ms leaves static flash capacity unchanged at 0.50 MB of 4 MiB (4.19 MB = 11.9%, PASS), because storage does not depend on the deadline.`
         },
         {
-          label: 'Hold Level 2 frame latency at 101.0 ms',
-          description: `One frame still executes 25 MFLOPs at 0.25 GFLOP/s (100.0 ms compute) plus 1.0 ms dispatch overhead = 101.0 ms, consuming ${utilPct}% of the pinned ${slaMs} ms budget.`
+          label: 'Hold estimated latency at 101.0 ms',
+          description: `At the FP32 rate of 0.25 GFLOP/s, 25 MFLOPs take an estimated 100.0 ms. Fixed overhead adds 1.0 ms, bringing the estimate to 101.0 ms.`
         },
         {
           label: `Compare ${slaMs} ms (${utilPct}%) vs. 200 ms`,
@@ -109,14 +109,14 @@
             slaMs === 200
               ? 'Against the canonical 200 ms smart-doorbell deadline, 101.0 ms consumes 50.5% of the budget (49.5% headroom, PASS).'
               : slaMs === 101
-                ? 'At the exact 101 ms saturation boundary, 101.0 ms consumes 100.0% of the budget (0.0% headroom, PASS) compared with 50.5% at 200 ms.'
+                ? 'The estimate uses the full 101 ms budget. There is no time left for sensor acquisition.'
                 : 'Compared with 50.5% utilization under the canonical 200 ms deadline, the pinned 50 ms chime reaches 202.0% of supply and crosses 1.0 into FAIL.'
         },
         {
           label: pass ? `Clear ${slaMs} ms budget (${verdict})` : `Breach ${slaMs} ms budget at ${utilPct}% (FAIL)`,
           description: pass
-            ? `Both Level 1 flash (11.9%) and Level 2 latency (${utilPct}% at ${slaMs} ms) stay at or below 1.0 (PASS), whereas tightening to 50 ms reaches 202.0% and fails.`
-            : 'At 50 ms (202.0% of budget, FAIL vs. 50.5% at 200 ms), returning inside 1.0 requires cutting compute from 100.0 ms to <= 49.0 ms (at least a 2.04× speedup such as INT8 quantization).'
+            ? `Both flash (11.9%) and latency (${utilPct}% at ${slaMs} ms) stay at or below 1.0 (PASS), whereas tightening to 50 ms reaches 202.0% and fails.`
+            : 'With 1.0 ms of fixed overhead, at most 49.0 ms remain for arithmetic. The estimate requires a speedup of at least 100/49 even before sensor acquisition.'
         }
       ];
     }
@@ -146,7 +146,7 @@
       sel.setAttribute('aria-label', 'Latency deadline');
       sel.append(
         new Option('Follow step sequence', 'step'),
-        new Option('200 ms SLA (50.5% PASS)', '200'),
+        new Option('200 ms budget (50.5% PASS)', '200'),
         new Option('101 ms limit (100.0% PASS)', '101'),
         new Option('50 ms chime (202.0% FAIL)', '50')
       );
@@ -165,7 +165,7 @@
     const canvas = document.createElement('div');
     canvas.className = 'v1-db-canvas';
     canvas.tabIndex = 0;
-    canvas.setAttribute('aria-label', 'Smart doorbell constraint scorecard with interactive SLA marker.');
+    canvas.setAttribute('aria-label', 'Smart doorbell constraint scorecard with an adjustable latency budget.');
     canvas.append(svg);
 
     const liveStrip = document.createElement('div');
@@ -250,7 +250,7 @@
         drawPill(
           X(0.64),
           yFlashTop - 38 * uScale,
-          'Level 1 PASS · 0.50 MB / 4 MiB (11.9%)',
+          'Flash PASS · 0.50 MB / 4 MiB (11.9%)',
           '#008F45',
           '#D4EFDF',
           '#0B532B'
@@ -296,7 +296,7 @@
           })
         );
 
-        const labelText = `${Math.round(activeSla)} ms SLA → ${(util * 100).toFixed(1)}% (${latPass ? 'PASS' : 'FAIL'})`;
+        const labelText = `${Math.round(activeSla)} ms budget → ${(util * 100).toFixed(1)}% (${latPass ? 'PASS' : 'FAIL'})`;
         drawPill(
           Math.max(X(0.68), Math.min(X(1.78), xEnd)),
           yLatBot + 94 * uScale,
@@ -318,25 +318,25 @@
 
       liveStrip.innerHTML = `
         <span class="is-pass">Flash <strong>11.9% PASS</strong> (0.50 / 4.19 MB)</span>
-        <span>Frame <strong>101.0 ms</strong> (${Math.round(activeSla)} ms SLA)</span>
+        <span>Frame <strong>101.0 ms</strong> (${Math.round(activeSla)} ms budget)</span>
         <span class="${latPass ? 'is-pass' : 'is-fail'}">Latency <strong>${(util * 100).toFixed(1)}% ${latPass ? 'PASS' : 'FAIL'}</strong></span>
       `;
 
       statusRow.innerHTML = `
         <div class="v1-db-card is-pass">
-          <span>Level 1 · Flash Capacity</span>
+          <span>Flash Capacity</span>
           <strong>0.50 MB / 4 MiB (4.19 MB) · 11.9% (PASS)</strong>
         </div>
         <div class="v1-db-card ${latPass ? 'is-pass' : 'is-fail'}">
-          <span>Level 2 · Iron-Law Latency (${Math.round(activeSla)} ms SLA)</span>
+          <span>Estimated latency (${Math.round(activeSla)} ms budget)</span>
           <strong>101.0 / ${Math.round(activeSla)} ms · ${(util * 100).toFixed(1)}% (${latPass ? 'PASS' : 'FAIL'})</strong>
         </div>
       `;
 
       readout.textContent = `Iron Law: 25 MFLOPs / (0.25 GFLOP/s) + 1.0 ms overhead = 101.0 ms · ${
         latPass
-          ? `Clears the ${Math.round(activeSla)} ms budget with ${(100 - util * 100).toFixed(1)}% headroom.`
-          : `Exceeds the ${Math.round(activeSla)} ms budget by ${(util * 100 - 100).toFixed(1)} percentage points (needs ≥ ${(100.0 / (activeSla - 1.0)).toFixed(2)}× compute speedup).`
+          ? `The estimate leaves ${(100 - util * 100).toFixed(1)}% of the budget for other work.`
+          : `The estimate exceeds the budget by ${(util * 100 - 100).toFixed(1)} percentage points.`
       }`;
       root.dataset.step = String(currentStep);
       root.dataset.slaMs = String(Math.round(activeSla));
@@ -350,9 +350,9 @@
       layout: 'compact',
       title: 'Why does the smart doorbell pass a 200 ms budget yet fail a 50 ms responsive chime?',
       intro:
-        'Evaluate flash at 11.9% and trace how 101.0 ms frame latency passes a 200 ms budget before failing a 50 ms deadline at 202.0%.',
+        'Compare 11.9% flash use with the 101.0 ms estimate as the latency budget falls from 200 ms to 50 ms.',
       scope:
-        'Modeled two-level feasibility scorecard from mlsysim Scenarios.SmartDoorbell (200 ms SLA) and Scenarios.SmartDoorbellResponsiveChime (50 ms SLA) on ESP32-S3 hardware: 250k 16-bit (FP16) weights (0.50 MB vs. 4 MiB / 4.19 MB flash = 11.9%), 25 MFLOPs per frame at 0.25 GFLOP/s sustained FP32 compute (100.0 ms) plus 1.0 ms dispatch overhead (101.0 ms total). Sensor acquisition and 512 KiB SRAM activation residency require separate checks.',
+        'The ESP32-S3 stores 250,000 16-bit weights in flash. The latency estimate uses the FP32 rate as a proxy for 16-bit arithmetic and assumes that memory transfers overlap the arithmetic. Sensor acquisition must fit in the time left. Live state must fit separately in 512 KiB of SRAM.',
       viewControls,
       steps,
       render(i, { stage, details }) {

@@ -91,7 +91,7 @@
       {
         label: 'Test per-axis clamp u_clip (7.0 > 5.0 N·m, still unsafe)',
         description:
-          'Clamping each joint independently drops the command onto the actuator-box corner u_clip, which still violates the coupled half-space (worked example: u_clip = [2.0, 3.0] N·m yields aᵀu_clip = 7.0 > 5.0 N·m and skews wrench direction by 15.7°).'
+          'In the schematic, the clamp lands on the actuator box corner. In the worked example, it cuts only joint 1 to 2.0 N·m. The torque vector turns by 15.7°, but aᵀu_clip = 7.0 N·m still exceeds the 5.0 N·m bound.'
       },
       {
         label: 'Project orthogonally onto u* via CBF-QP (5.0 N·m)',
@@ -106,7 +106,7 @@
       {
         label: 'Stream intervention Δu back to the upstream planner',
         description:
-          'Because Δu = u* − u_nom (worked example: [-2.0, -1.0] N·m) rotates the net Cartesian wrench, the permission-path enforcer streams Δu back to the application processor so the planner re-plans instead of chattering against the barrier.'
+          'The correction can deflect the gripper. The enforcer checks the revised path against the approach corridor and the intent lease. If it passes, the enforcer sends Δu = u* − u_nom back to the planner for replanning.'
       }
     ];
 
@@ -254,9 +254,9 @@
         ['Inset boundary', '∂C contracted by δ', 'Pending evaluation'],
         ['u_nom = [3.5, 3.0] N·m', 'aᵀu = 10.0 > 5.0 N·m', 'UNSAFE (+5.0 breach)'],
         ['u_clip = [2.0, 3.0] N·m', 'aᵀu = 7.0 > 5.0 N·m', 'UNSAFE (+2.0 breach, +15.7° skew)'],
-        ['u* = [1.5, 2.0] N·m', 'aᵀu = 5.0 ≤ 5.0 N·m', 'CERTIFIED (‖Δu‖ = 2.24 N·m)'],
-        ['u* = [1.5, 2.0] N·m', 'f(x, u*) ∈ Viable Set C', 'CERTIFIED (if QP ≤ WCET)'],
-        ['Δu = [-2.0, -1.0] N·m', 'Planner telemetry active', 'CERTIFIED + RE-PLAN']
+        ['u* = [1.5, 2.0] N·m', 'aᵀu = 5.0 ≤ 5.0 N·m', 'BOUND MET (‖Δu‖ = 2.24 N·m)'],
+        ['u* = [1.5, 2.0] N·m', 'f(x, u*) ∈ Viable Set C', 'Conditional on model and timing'],
+        ['Δu = [-2.0, -1.0] N·m', 'Planner telemetry active', 'Replan after path and lease checks']
       ][index];
 
       const safe = index >= 3;
@@ -265,7 +265,7 @@
       liveStrip.innerHTML = `
         <span>Command <strong>${cmdMap[0]}</strong></span>
         <span>Barrier <strong>${cmdMap[1]}</strong></span>
-        <span class="${safe ? 'is-safe' : warn ? 'is-unsafe' : ''}">Verdict <strong>${safe ? 'CERTIFIED' : warn ? 'UNSAFE' : 'Setup'}</strong></span>
+        <span class="${safe ? 'is-safe' : warn ? 'is-unsafe' : ''}">Verdict <strong>${safe ? 'BARRIER MET' : warn ? 'UNSAFE' : 'Setup'}</strong></span>
       `;
 
       metrics.innerHTML = `
@@ -278,7 +278,7 @@
           <strong>${cmdMap[1]}</strong>
         </div>
         <div class="v4-cbf-card ${safe ? 'is-safe' : warn ? 'is-unsafe' : ''}">
-          <span>Permission-Path Verdict</span>
+          <span>Barrier check</span>
           <strong>${cmdMap[2]}</strong>
         </div>
       `;
@@ -295,9 +295,9 @@
       layout: 'compact',
       title: 'Why does per-joint torque clamping still violate a coupled kinetic barrier while CBF-QP restores viability?',
       intro:
-        'Trace an unsafe torque proposal from 10.0 N·m past a still-unsafe 7.0 N·m per-axis clamp to the 5.0 N·m orthogonal barrier projection.',
+        'Trace the weighted torque sum from 10.0 N·m through a clamp at 7.0 N·m to the projected value of 5.0 N·m.',
       scope:
-        'Schematic state-space kinetic barrier and first-quadrant torque plane from fig12_cbf_safety_filter.svg, paired with the chapter abstract arithmetic example mlsysim Scenarios.TwoJointTorqueProjection (u_nom = [3.5, 3.0] N·m, a = [2.0, 1.0]ᵀ, b = 5.0 N·m, per-axis clamp u_clip = [2.0, 3.0] N·m, QP projection u* = [1.5, 2.0] N·m, ‖Δu‖ = 2.236 N·m). Safety guarantees remain conditional on model margin δ, feasibility, and verified permission-tick WCET.',
+        'Schematic state-space kinetic barrier and first-quadrant torque plane from fig12_cbf_safety_filter.svg, paired with the chapter’s abstract arithmetic example mlsysim Scenarios.TwoJointTorqueProjection (u_nom = [3.5, 3.0] N·m, a = [2.0, 1.0]ᵀ, b = 5.0 N·m, actuator limits ±5.0 N·m, separate clamp u_clip = [2.0, 3.0] N·m, QP projection u* = [1.5, 2.0] N·m, ‖Δu‖ = 2.236 N·m). Safety guarantees remain conditional on model margin δ, feasibility, and verified permission-tick WCET.',
       steps,
       render(i, { stage, details }) {
         if (!canvas.isConnected) stage.append(canvas, liveStrip);

@@ -19,7 +19,34 @@ This appendix is a quantitative reference for serving systems. Use the queuing s
 
 ## Serving Performance Analysis {#sec-appdx-appendix-inference-serving}
 
-When a serving replica accepts a sustained load of 100 queries per second, too small a batch size leaves fixed per-batch overhead unamortized so the arrival queue grows without bound, while too large a batch size inflates batch-formation delay and, for autoregressive models, can exhaust high-bandwidth memory with key-value states. Serving performance analysis therefore has two coupled layers. The queue determines how requests wait, batch, and shed under stochastic arrivals; the key-value cache determines how much live state the accelerator can hold while meeting the latency budget. Because a replica must both keep its arrival queue stable and hold the key-value cache of every actively executing request in device memory, sizing it requires solving the queuing delay curve and then bounding the number of concurrently executing requests against cache capacity.
+```{python}
+#| echo: false
+#| label: serving-load
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SERVING LOAD
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: The worked serving example.
+# │ Goal:    Share the arrival rate with the queue calculation.
+# │ Show:    Share the arrival rate with the queue calculation.
+# │ How:     Use the scenario inputs for the text and the calculation.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt_int
+
+class ServingLoad:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────────
+    requests_per_second = 100  # Scenario assumption
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────────
+    arrival_rate = float(requests_per_second)
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────────
+    check(arrival_rate > 0, "The queue requires a positive arrival rate")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────────
+    rate_str = fmt_int(arrival_rate)
+```
+
+When a serving replica accepts a sustained load of `{python} ServingLoad.rate_str` queries per second, too small a batch size leaves fixed per-batch overhead unamortized so the arrival queue grows without bound, while too large a batch size inflates batch-formation delay and, for autoregressive models, can exhaust high-bandwidth memory with key-value states. Serving performance analysis therefore has two coupled layers. The queue determines how requests wait, batch, and shed under stochastic arrivals; the key-value cache determines how much live state the accelerator can hold while meeting the latency budget. Because a replica must both keep its arrival queue stable and hold the key-value cache of every actively executing request in device memory, sizing it requires solving the queuing delay curve and then bounding the number of concurrently executing requests against cache capacity.
 
 ### Queuing theory for batched inference {#sec-appdx-inference-scale-queuing-theory-batched-inference-bbf0}
 
@@ -99,7 +126,7 @@ For a high-traffic regime in which batches of size $\BatchSize$ reliably fill be
 
 $$\mathbb{E}[\RequestResponseTime(\BatchSize)] = \QueueWaitTime(\BatchSize) + \frac{\BatchSize-1}{2\ArrivalRate} + \BatchServiceTime(\BatchSize)$$
 
-For a tractable waiting-time estimate, use an M/G/1 surrogate that treats batches as Poisson "super-requests." If the request arrival rate is $\ArrivalRate$ and the average batch size is $\BatchSize$, this surrogate uses batch arrival rate $\BatchArrivalRate=\ArrivalRate/\BatchSize$. That Poisson-batch approximation is not the exact process produced by grouping Poisson request arrivals, because fixed-size grouping yields Erlang-$\BatchSize$ inter-batch times with squared coefficient of variation $\InterarrivalVariationCoefficient^2 = 1/\BatchSize \ll 1$ rather than $\InterarrivalVariationCoefficient^2 = 1$; finite $\QueueSystemCapacity$ or $\QueueServerCount>1$ likewise requires a bulk-service model or simulation. Under Kingman's G/G/1 approximation (connecting to the variability factor in @sec-fleet-orchestration), expected queuing wait scales with the sum of arrival and service squared coefficients of variation:
+For a tractable waiting-time estimate, use an M/G/1 surrogate that treats batches as Poisson "super-requests." If the request arrival rate is $\ArrivalRate$ and the average batch size is $\BatchSize$, this surrogate uses batch arrival rate $\BatchArrivalRate=\ArrivalRate/\BatchSize$. That Poisson-batch approximation is not the exact process produced by grouping Poisson request arrivals, because fixed-size grouping yields Erlang-$\BatchSize$ inter-batch times with squared coefficient of variation $\InterarrivalVariationCoefficient^2 = 1/\BatchSize \ll 1$ rather than $\InterarrivalVariationCoefficient^2 = 1$; finite $\QueueSystemCapacity$ or $\QueueServerCount>1$ likewise requires a bulk-service model or simulation. Under Kingman's G/G/1 approximation (which recovers the waiting-time model in @sec-fleet-orchestration-objectives for Poisson arrivals), expected queuing wait scales with the sum of arrival and service squared coefficients of variation:
 
 $$\QueueWaitTime \approx \frac{\ServingUtilization}{1 - \ServingUtilization} \cdot \frac{\InterarrivalVariationCoefficient^2 + \ServiceTimeVariationCoefficient^2}{2} \cdot \mathbb{E}[\BatchServiceTime]$$
 
@@ -131,7 +158,7 @@ This utilization-constrained sizing explains why large language models (LLMs) (h
 
 :::
 
-#### Batched single-pass serving at 100 QPS {#sec-appdx-inference-scale-worked-example-gpt3-serving-100-qps-edcf}
+#### Batched single-pass serving {#sec-appdx-inference-scale-worked-example-gpt3-serving-100-qps-edcf}
 
 ```{python}
 #| echo: false
@@ -267,7 +294,7 @@ def _ms_cell(x_s, precision=None):
 
 class BatchedServing:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    lam = 100.0  # scenario assumption: request arrival rate (requests/s)
+    lam = ServingLoad.arrival_rate  # scenario assumption: request arrival rate (requests/s)
     t_fixed_s = 0.050  # scenario assumption: fixed per-batch weight-streaming overhead (s)
     t_req_s = 0.0005  # scenario assumption: marginal per-request service time (s)
     rho_target = 0.75  # scenario assumption: target utilization
@@ -326,6 +353,7 @@ class BatchedServing:
     b8_kingman_wait_ms_str = fmt_time(b8_kingman_wait * second, ms, precision=1, commas=False)
     b8_bias_mult_str = fmt_multiple(b8_bias_ratio, precision=1, commas=False)
     b_lo_str = fmt_int(b_lo)
+    first_str = fmt_int(table_batches[0])
     b_hi_str = fmt_int(b_hi)
     b_top_str = fmt_int(b_top)
     b_stab_str = fmt(b_stab_exact, precision=1, commas=False)
@@ -658,11 +686,11 @@ Because $\BatchSize \cdot \ServingUtilization = \ArrivalRate \cdot \BatchService
 
 #### Batch size selection framework given an SLO {#sec-appdx-inference-scale-decision-framework-batch-size-selection-given-sla-8e4e}
 
-The 100 QPS analysis screened candidate batches by mean response time $\mathbb{E}[\RequestResponseTime]$, but production serving contracts enforce tail latency percentiles (for example, p99 latency < 200 ms) rather than averages. Selecting a production batch size under a tail-latency SLO follows a five-step procedure:
+The `{python} ServingLoad.rate_str` QPS analysis screened candidate batches by mean response time $\mathbb{E}[\RequestResponseTime]$, but production serving contracts enforce tail latency percentiles (for example, p99 latency < 200 ms) rather than averages. Selecting a production batch size under a tail-latency SLO follows a five-step procedure:
 
 ##### Step 1: Characterize service time {.unnumbered}
 
-Measure $\BatchFixedOverheadTime$ and $\MarginalRequestServiceTime$ empirically by profiling inference at batch sizes 1, 8, and 32. Fit the linear model $\BatchServiceTime(\BatchSize) = \BatchFixedOverheadTime+ \MarginalRequestServiceTime \BatchSize$.
+Measure $\BatchFixedOverheadTime$ and $\MarginalRequestServiceTime$ empirically by profiling inference at batch sizes `{python} BatchedServing.first_str`, `{python} BatchedServing.b_lo_str`, and `{python} BatchedServing.b_top_str`. Fit the linear model $\BatchServiceTime(\BatchSize) = \BatchFixedOverheadTime+ \MarginalRequestServiceTime \BatchSize$.
 
 ##### Step 2: Compute stability threshold {.unnumbered}
 
@@ -709,7 +737,41 @@ Operating rules for batch size selection (@tbl-batch-decision-framework) balance
 
 #### Trade-off curves for visualizing the operating region {#sec-appdx-inference-scale-tradeoff-curves-visualizing-operating-region-9f95}
 
-Batch execution sets two pressures against each other. As batch size $\BatchSize$ grows from 1 to 128, throughput climbs with diminishing returns as fixed overheads are amortized. Batch service time expands steadily, so a latency budget caps how much of the throughput gain a server can take (@fig-batch-tradeoff-curves).
+```{python}
+#| echo: false
+#| label: batch-range
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ BATCH RANGE
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: The normalized batch curves.
+# │ Goal:    Use the same batch range in the text and the plot.
+# │ Show:    Use the same batch range in the text and the plot.
+# │ How:     Use the scenario inputs for the text and the calculation.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt_int, fmt_math
+import numpy as np
+
+class BatchRange:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────────
+    n_points = 8  # Powers of two in the plot
+    marginal = 0.15  # Normalized service time per additional request
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────────
+    sizes = 2 ** np.arange(n_points)
+    service = 1 + marginal * (sizes - 1)
+    throughput = sizes / service
+    crossing = sizes[1:][np.argmin(np.abs(service[1:] - throughput[1:]))]
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────────
+    check(np.all(np.diff(service) > 0) and np.all(np.diff(throughput) > 0), "Both curves increase")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────────
+    first_str = fmt_int(sizes[0])
+    last_str = fmt_int(sizes[-1])
+    crossing_math = fmt_math(rf"\BatchSize = {fmt_int(crossing)}")
+```
+
+Batch execution sets two pressures against each other. As batch size $\BatchSize$ grows from `{python} BatchRange.first_str` to `{python} BatchRange.last_str`, throughput climbs with diminishing returns as fixed overheads are amortized. Batch service time expands steadily, so a latency budget caps how much of the throughput gain a server can take (@fig-batch-tradeoff-curves).
 
 ::: {#fig-batch-tradeoff-curves fig-env="figure" fig-pos="htb" fig-cap="**Batch Size Trade-Off Curves**: Dimensionless schematic with normalized batch service time $\BatchServiceTime(\BatchSize)/\BatchServiceTime(1) = 1 + 0.15(\BatchSize - 1)$ and normalized throughput $\EffectiveServiceRate(\BatchSize)/\EffectiveServiceRate(1) = \BatchSize / (\BatchServiceTime(\BatchSize)/\BatchServiceTime(1))$. Larger batches amortize fixed work but take longer to complete. These hypothetical curves are not a benchmark, exclude queuing and batch-formation delay, and establish neither a memory-capacity boundary nor an optimal batch size." fig-alt="Schematic normalized throughput and batch service time versus batch size. Throughput rises toward a ceiling while service time continues to increase. No optimal point or memory boundary is asserted."}
 
@@ -735,10 +797,10 @@ import matplotlib.pyplot as plt
 import numpy as np
 from binder.tools.figures import style as book_style
 
-batch_sizes = 2 ** np.arange(8)
+batch_sizes = BatchRange.sizes
 # Hypothetical dimensionless scenario, not hardware or model measurements.
-service_time = 1 + 0.15 * (batch_sizes - 1)
-throughput = batch_sizes / service_time
+service_time = BatchRange.service
+throughput = BatchRange.throughput
 assert np.all(np.diff(service_time) > 0)
 assert np.all(np.diff(throughput) > 0)
 fig, ax, COLORS, plt = book_style.setup_plot(figsize=(6.2, 3.6))
@@ -758,14 +820,14 @@ plt.close()
 
 :::
 
-The crossing of the two normalized curves near $\BatchSize = 32$ in @fig-batch-tradeoff-curves is an artifact of plotting two differently scaled ratios on a shared dimensionless axis, not an operating optimum. Instead, the schematic captures diminishing returns and the knee of the curve as normalized throughput flattens while batch service time keeps climbing. Selecting an operating point pairs those two curve features with Pareto efficiency and SLO constraints, which require end-to-end latency rather than batch service time alone and are not plotted. Together, these four concepts govern the choice of batch size and explain why throughput and latency cannot be optimized independently:
+The crossing of the two normalized curves near `{python} BatchRange.crossing_math` in @fig-batch-tradeoff-curves is an artifact of plotting two differently scaled ratios on a shared dimensionless axis, not an operating optimum. Instead, the schematic captures diminishing returns and the knee of the curve as normalized throughput flattens while batch service time keeps climbing. Selecting an operating point pairs those two curve features with Pareto efficiency and SLO constraints, which require end-to-end latency rather than batch service time alone and are not plotted. Together, these four concepts govern the choice of batch size and explain why throughput and latency cannot be optimized independently:
 
 1. **Pareto frontier**\index{Pareto frontier}: An operating point is Pareto efficient when no other candidate provides at least as much throughput and no more latency, with a strict improvement in at least one objective. The frontier is the set of these nondominated points.
 2. **Knee of the curve**\index{Knee of the curve}: A knee marks diminishing throughput gains relative to increasing service time; it does not by itself select the best operating point.
 3. **SLO-constrained optimum**\index{SLO!constrained optimum}: The best feasible batch size depends on the optimization objective and measured end-to-end latency, including queuing and batch formation. An SLO boundary can constrain that choice without guaranteeing an intersection or a unique optimum.
 4. **Diminishing returns**\index{Diminishing returns}: In the schematic, fixed work becomes a smaller fraction of each batch, so each doubling yields a smaller throughput gain per added request.
 
-The queuing-theoretic framework provides the mathematical foundation for the batching strategies introduced in @sec-inference-scale-batching-strategies-scale-6733. Where intuition might suggest "larger batches are better for throughput," stability constraints, latency targets, and diminishing returns create a well-defined optimal operating region that varies by model type and deployment requirements. For autoregressive transformers, any candidate batch inside that queuing-feasible region must also fit its live attention state into accelerator memory.
+The queuing model quantifies the trade-off between batch formation and queuing delay introduced in @sec-inference-scale-batching-strategies-scale-6733. Where intuition might suggest "larger batches are better for throughput," stability constraints, latency targets, and diminishing returns create a well-defined optimal operating region that varies by model type and deployment requirements. For autoregressive transformers, any candidate batch inside that queuing-feasible region must also fit its live attention state into accelerator memory.
 
 ### KV cache fundamentals {#sec-appdx-inference-scale-kv-cache-fundamentals-2ccd}
 
@@ -809,7 +871,7 @@ class AppdxKVCacheSizing:
     check(num_gpus == 8, "Prose: a DGX A100 node has eight GPUs")
     check(kv_gb_per_req > 1, f"GPT-3 KV cache per request should be several GB, got {kv_gb_per_req:.2f}")
     check(max_batch_size == 30, f"640 GB - 350 GB = 290 GB residual should yield 30-request bound, got {max_batch_size}")
-    check(32 * kv_gb_per_req > remaining_mem_gb, "Prose states 32 concurrent requests exhaust residual 8x A100 HBM")
+    check(BatchedServing.b_top * kv_gb_per_req > remaining_mem_gb, "Prose states 32 concurrent requests exhaust residual 8x A100 HBM")
     check(max_batch_size * kv_gb_per_req <= remaining_mem_gb, "Cache bound must fit residual capacity")
     check((max_batch_size + 1) * kv_gb_per_req > remaining_mem_gb, "Next batch must exceed capacity-only bound")
 
@@ -836,7 +898,7 @@ class AppdxKVCacheSizing:
     num_gpus_word_str = fmt_word(num_gpus)
 ```
 
-During a single `{python} AppdxKVCacheSizing.seq_len_prose_str`-token GPT-3 generation request, the key and value vectors accumulated across all `{python} AppdxKVCacheSizing.n_layers_str` layers consume roughly `{python} AppdxKVCacheSizing.kv_per_req_gb_str` of high-bandwidth memory. With the FP16 weights resident, 32 such requests exceed the memory budget of an `{python} AppdxKVCacheSizing.num_gpus_word_str`-GPU A100 node under the nameplate convention used below. @Sec-inference-scale-kv-cache-management-04ed defines the KV cache and the paged allocation that manages it, and @sec-appdx-dam-taxonomy-transformer-arithmetic gives its per-token size. Sizing a serving node around those per-token states requires accounting for three coupled effects: how caching trades quadratic recomputation for linear memory growth, how the resulting footprint scales with sequence length and batch size, and why naive contiguous reservation fragments HBM [@kwon2023]. This section develops the first two effects, and @sec-inference-scale-fragmentation-problem-28be develops the third.
+During a single `{python} AppdxKVCacheSizing.seq_len_prose_str`-token GPT-3 generation request, the key and value vectors accumulated across all `{python} AppdxKVCacheSizing.n_layers_str` layers consume roughly `{python} AppdxKVCacheSizing.kv_per_req_gb_str` of high-bandwidth memory. With the FP16 weights resident, `{python} BatchedServing.b_top_str` such requests exceed the memory budget of an `{python} AppdxKVCacheSizing.num_gpus_word_str`-GPU A100 node under the nameplate convention used below. @Sec-inference-scale-kv-cache-management-04ed defines the KV cache and the paged allocation that manages it, and @sec-appdx-dam-taxonomy-transformer-arithmetic gives its per-token size. Sizing a serving node around those per-token states requires accounting for three coupled effects: how caching trades quadratic recomputation for linear memory growth, how the resulting footprint scales with sequence length and batch size, and why naive contiguous reservation fragments HBM [@kwon2023]. This section develops the first two effects, and @sec-inference-scale-fragmentation-problem-28be develops the third.
 
 For a standard attention implementation at fixed model width, autoregressive generation without caching requires $\mathcal{O}(\SequenceLength^2)$ computation per token because each transformer layer recomputes the full prefix, including attention among its tokens. The KV cache stores previously computed key and value vectors, allowing each new token to attend to the prefix in $\mathcal{O}(\SequenceLength)$ computation. For serving at scale, this compute saving creates a memory-management challenge, because KV cache memory can exceed model weights for long contexts. The cache size grows linearly with both sequence length and batch size as calculated by @eq-kv-cache-size:
 
@@ -852,4 +914,4 @@ Across `{python} AppdxKVCacheSizing.num_gpus_str`$\times$ A100 `{python} AppdxKV
 
 ## Summary {.unnumbered}
 
-Serving performance is bounded by queues and by memory. In a queue with unlimited capacity, mean queue depth and latency grow without bound as utilization $\ServingUtilization$ approaches 1, so production systems retain headroom suited to their workload and SLO. Larger batches raise throughput but add batch-accumulation delay, which produces a latency knee rather than monotonic improvement; the best batch size depends on whether the objective is minimum mean latency, maximum SLO-compliant throughput, or cost. Little's law, $\RequestConcurrency = \ArrivalRate \RequestTimeInSystem$, gives a one-line consistency check on any serving measurement. The KV cache grows with sequence length, batch size, and KV-head width and can exceed the model weights (principle \ref{pri-autoregressive-bottleneck}); paging reduces fragmentation and reservation losses without removing the underlying footprint.
+Serving performance is bounded by queues and by memory. In the single-server stochastic model with unlimited queue capacity, mean queue depth and latency grow without bound as utilization $\ServingUtilization$ approaches 1, so production systems retain headroom suited to their workload and SLO. In the full-batch model, larger batches raise throughput but add batch-accumulation delay, so mean latency can reach a minimum. The best batch size depends on whether the objective is minimum mean latency, maximum SLO-compliant throughput, or cost. Little's law, $\RequestConcurrency = \ArrivalRate \RequestTimeInSystem$, checks whether mean occupancy, arrival rate, and mean residence time agree over the same steady-state interval. The KV cache grows with sequence length, batch size, and KV-head width and can exceed the model weights (principle \ref{pri-autoregressive-bottleneck}); paging reduces fragmentation and reservation losses without removing the underlying footprint.

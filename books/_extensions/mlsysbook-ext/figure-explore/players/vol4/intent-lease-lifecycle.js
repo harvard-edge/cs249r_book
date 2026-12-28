@@ -103,7 +103,7 @@
         { node: 'Active', seqText: 'seq = 1', edge: 'M120,133 H175', arr: 'v4il-arr-grn', wp: [[113, 122], [150, 133], [273, 122]], tNow: 0.0, tEv: 0.0, tExp: 100.0, rem: '100.0 ms (admin binds)', focus: [145, 58, 520, 145], pill: 'Tracked · 100.0 ms admin cap' },
         { node: 'Renewed', seqText: 'seq = 2', edge: 'M280,133 H335', arr: 'v4il-arr-grn', wp: [[273, 122], [310, 133], [433, 122]], tNow: 60.0, tEv: 60.0, tExp: 160.0, rem: '100.0 ms', focus: [145, 58, 520, 145], pill: 'seq = 2 · fresh capture 60.0 ms' },
         { node: 'Renewed', seqText: 'seq = 3', edge: 'M375,115 V96 H405 V111', arr: 'v4il-arr-grn', wp: [[433, 122], [375, 96], [405, 96], [433, 122]], tNow: 120.0, tEv: 120.0, tExp: 220.0, rem: '100.0 ms', focus: [145, 58, 520, 145], pill: 'seq = 3 · fresh capture 120.0 ms' },
-        { node: 'Complete', seqText: 'seq = 3', edge: 'M450,133 H535', arr: 'v4il-arr-tea', wp: [[433, 122], [495, 133], [643, 122]], tNow: 165.0, tEv: 120.0, tExp: 220.0, rem: '55.0 ms spare', focus: [325, 58, 340, 135], pill: 'Terminal predicates met' },
+        { node: 'Complete', seqText: 'seq = 3', edge: 'M450,133 H535', arr: 'v4il-arr-tea', wp: [[433, 122], [495, 133], [643, 122]], tNow: 165.0, tEv: 120.0, tExp: 220.0, rem: 'timer disarmed', focus: [325, 58, 340, 135], pill: 'Terminal predicates met' },
         { node: 'Complete', seqText: 'seq = 3', edge: null, arr: null, wp: [[643, 122], [643, 122]], tNow: 165.0, tEv: 120.0, tExp: 220.0, rem: 'timer disarmed', focus: [325, 58, 340, 135], pill: 'Goal complete · 55.0 ms spare' }
       ],
       abort: [
@@ -181,12 +181,12 @@
         {
           label: 'Meet terminal predicates at 165.0 ms',
           description:
-            'At t = 165.0 ms—with 55.0 ms still remaining before t_intent_exp = 220.0 ms—measured pose and force satisfy the certified terminal predicates, exiting to goal complete.'
+            'At t = 165.0 ms, the measured pose and squeeze are within limits and the handle stays in the jaws under load. The MCU marks the goal complete and disarms the timer with 55.0 ms to spare.'
         },
         {
           label: 'Disarm lease timer cleanly on completion',
           description:
-            'Goal completion disarms the countdown timer cleanly with 55.0 ms spare margin, avoiding both Expired and Aborted fallback paths.'
+            'The timer is disarmed. The lease ended at goal completion, before either expiry or an abort could trigger fallback.'
         }
       ],
       abort: [
@@ -279,7 +279,7 @@
       const sel = document.createElement('select');
       sel.setAttribute('aria-label', 'MCU lease trace');
       sel.append(
-        new Option('Stale → Expired (60 ms)', 'staleExpiry'),
+        new Option('Stale → Expired at 90 ms', 'staleExpiry'),
         new Option('Fresh → Complete (100 ms)', 'complete'),
         new Option('Contact limit → Aborted', 'abort'),
         new Option('Corner 4/3 > 1 → Refused', 'refuse')
@@ -433,7 +433,7 @@
         traceKey === 'refuse'
           ? 'Ellipsoidal corner check: (10/15)² + (10/15)² + (10/15)² = 4/3 > 1 rejects a 3D box whose corner protrudes outside task tolerance before motion.'
           : traceKey === 'abort' && index >= 3
-            ? 'Contact-force or lost-evidence monitor aborts an active lease mid-window (42.0 ms remaining) and starts fallback braking after 22.0 ms onset.'
+            ? 'A contact limit or loss of evidence can end a lease early. Here the contact limit triggers fallback with 42.0 ms left. Braking begins 22.0 ms later.'
             : traceKey === 'complete'
               ? 'Tracked horizon (219.1 ms) exceeds stopping interval (115.6 ms) and 100.0 ms administrative cap, so the 100.0 ms host-liveness cap binds.'
               : 'Renewal invariant: timer resets only when sequence_id increases AND t_evidence advances on a fresh admitted belief record.';

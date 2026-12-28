@@ -4,7 +4,7 @@
 const spec = {
   "viewBox": "0 0 760 370",
   "asset": "idempotency_nonce_execution_flow.svg",
-  "question": "Why does a lost reply need a new attempt, but the same operation ID?",
+  "question": "When can the runtime retry an operation after a lost reply?",
   "scope": "Attempts a1 and a2 share operation ID op_A for caller C and resource R. A separate request (a3) incorrectly reuses op_A with payload P2. Within the retention window, the endpoint lookup has 4 possible outcomes (Completed, Still running, Payload differs, and Not found).",
   "purpose": "Follow one operation through a committed effect, lost response, safe retry, and rejected payload conflict while preserving identity.",
   "guard": "Deduplication requires the endpoint contract and retention scope. It does not make arbitrary external effects transactional. A timeout leaves the client uncertain; a new attempt is not a new intent. Pending/unresolved branches remain reference alternatives, not extra executed effects.",
@@ -285,7 +285,7 @@ const spec = {
     },
     {
       "label": "Retry with fresh attempt a2",
-      "description": "The retry policy sends a 2nd transport attempt (a2) carrying the exact same operation ID op_A, scope C/R, and payload P. Generating a fresh operation ID on timeout would risk executing the mutation twice.",
+      "description": "The runtime checks that the task permits a retry and that the endpoint will still recognize op_A on arrival. Both checks pass, so it sends attempt a2 with the same caller, resource, and payload P. A fresh operation ID could apply the effect twice.",
       "text": {
         "intent": "op_A · C / R · payload P",
         "attempt": "Attempt a2",
@@ -582,7 +582,7 @@ window.MLSysFigureLessons[spec.name]=async(root,context)=>{
   const width=Math.max(28,Math.min(112,motion.label.length*6+12));packet.querySelector('rect').setAttribute('x',-width/2);packet.querySelector('rect').setAttribute('width',width);packet.querySelector('text').textContent=motion.label;packet.dataset.role=motion.role||'state';packet.setAttribute('visibility','visible');
   onFrame(p=>{let d=total*p,j=0;while(j<lengths.length-1&&d>lengths[j]){d-=lengths[j];j++;}const t=lengths[j]?d/lengths[j]:0,a=route[j],b=route[j+1],x=a[0]+(b[0]-a[0])*t,y=a[1]+(b[1]-a[1])*t;packet.setAttribute('transform',`translate(${x} ${y})`);follow(...(motion.lock_camera?frame.camera:[x,y]));if(p>=1)packet.setAttribute('visibility','hidden');});
  }
- player=window.MLSysOriginalPlayer.create({root,outer:context.outer,layout:'compact',title:spec.question,intro:'Follow one logical operation across two transport attempts and a conflicting ID reuse so atomic claiming commits once, replays retries, and rejects mismatched payloads.',scope:spec.scope,steps,render,transition});
+ player=window.MLSysOriginalPlayer.create({root,outer:context.outer,layout:'compact',title:spec.question,intro:'Follow one operation through a lost reply, a retry with the same operation ID, and a conflicting request with a different payload.',scope:spec.scope,steps,render,transition});
  const resize=new ResizeObserver(()=>follow(...active));resize.observe(canvas);const destroy=player.destroy;player.destroy=()=>{resize.disconnect();destroy();};return player;
 };
 })();

@@ -983,7 +983,7 @@ const spec = {
             }
           ],
           "motion": {
-            "label": "unconfirmed",
+            "label": "ignored",
             "route": [
               [
                 590,
@@ -1008,7 +1008,7 @@ const spec = {
         },
         {
           "label": "Resolve remote resource ownership",
-          "description": "Because the provider still has active consumers, KV cache ownership remains held; local rejection at step 96 guarantees local tool safety even when remote storage is not released.",
+          "description": "The provider still needs the KV cache while decoding continues. The runtime rejected the proposal at step 96, so the tool never receives it.",
           "text": {
             "service": "decode active",
             "budget": "allowance: 4,096 tokens",
@@ -1190,7 +1190,7 @@ window.MLSysFigureLessons[spec.name]=async(root,context)=>{
   const width=Math.max(28,Math.min(112,motion.label.length*6+12));packet.querySelector('rect').setAttribute('x',-width/2);packet.querySelector('rect').setAttribute('width',width);packet.querySelector('text').textContent=motion.label;packet.dataset.role=motion.role||'state';packet.setAttribute('visibility','visible');
   onFrame(p=>{let d=total*p,j=0;while(j<lengths.length-1&&d>lengths[j]){d-=lengths[j];j++;}const t=lengths[j]?d/lengths[j]:0,a=route[j],b=route[j+1],x=a[0]+(b[0]-a[0])*t,y=a[1]+(b[1]-a[1])*t;packet.setAttribute('transform',`translate(${x} ${y})`);follow(...(motion.lock_camera?frame.camera:[x,y]));if(p>=1)packet.setAttribute('visibility','hidden');});
  }
- player=window.MLSysOriginalPlayer.create({root,outer:context.outer,layout:'compact',title:spec.question,intro:'Trace streamed token validation and provider cancellation to see how rejecting a proposal blocks tool dispatch before remaining decode steps run.',scope:spec.scope,viewControls:choice,steps,render,transition});
+ player=window.MLSysOriginalPlayer.create({root,outer:context.outer,layout:'compact',title:spec.question,intro:'Trace the rejection of a streamed proposal and compare what happens when the service honors or ignores the cancel request.',scope:spec.scope,viewControls:choice,steps,render,transition});
  // Protect the drawing text when the jump badge is the only visible control.
  function protectText(){
   for(const line of textNodes)line.toggleAttribute('data-mlsys-keep',phone.matches);

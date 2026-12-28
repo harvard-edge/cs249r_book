@@ -20,21 +20,20 @@ concept_map:
     - Covariance growth and probabilistic clearance bounds
     - Silent spatial belief corruption
   claims:
-    Recursive estimation on dated measurements: In the scalar drift model, prediction increases variance, each independent measurement update reduces
-      it below both input variances at capture time, and late updates require replay of subsequent steps.
-    Covariance is a claim: A filter's reported covariance is a hypothesis tested offline by NEES against ground
-      truth and online by NIS on innovations, and an above-band mean flags the safety-critical overconfident filter.
-    Occupancy before identity: Tracking adds identity and velocity for planners, but a tentative track's occupied
-      region must reach clearance consumers before confirmation and stays occupied while it coasts.
-    Belief record: Every spatial claim carries evidence, estimate, and publication epochs, and only a physical measurement
-      advances the evidence epoch, so prediction and republishing must preserve it.
+    Recursive estimation on dated measurements: The prediction step uses a motion model to carry the estimate forward between sweeps, and each independent measurement
+      update reduces uncertainty at its capture time in the scalar filter.
+    Covariance is a claim: A filter achieves statistical consistency when its reported covariance matches the dispersion of its actual state
+      errors, which the engineer tests with NEES against ground truth and NIS against incoming measurements.
+    Occupancy before identity: Raw geometric occupancy claims remain immediately accessible to collision avoidance during track confirmation,
+      and a lost identity leaves the space unknown until sensing clears it.
+    Belief record: The evidence epoch dates the last physical measurement that constrained the belief, while the estimate and publication
+      epochs date prediction and delivery.
     Frames age: 'Composing a stale camera-to-slot measurement with current wrist kinematics places the slot where it
       never was, with the wrist lever arm amplifying the positioning error.'
     Representation follows the query: The map is chosen by the query it answers inside the permission tick's read
       budget, so the local snapshot is a dense distance field with four cell states and explicit negative evidence.
-    Belief expiry: A belief stops supporting motion when its validated error bound, growing from the evidence epoch,
-      first reaches the task tolerance, and free space erodes inward from the unobserved boundary at a hidden agent's
-      speed bound.
+    Belief expiry: A belief can support motion only until the growing error bound reaches the task's tolerance, or until a premise
+      of that bound fails, whichever happens first.
     Observability ceiling: When distinct state histories give identical measurements no estimator can separate them,
       and innovations stay near zero while the true state drifts, so observability must be designed in by excitation
       or added sensing.
@@ -140,13 +139,10 @@ concept_map:
       evidence:
       - chapter: 09_memory
         concept: Recursive estimation on dated measurements
-        quote: In the scalar drift model, prediction increases variance, each independent measurement update
-          reduces it below both input variances at capture time, and late updates require replay of subsequent
-          steps.
+        quote: The prediction step uses a motion model to carry the estimate forward between sweeps
       - chapter: 09_memory
         concept: Covariance is a claim
-        quote: A filter's reported covariance is a hypothesis tested offline by NEES against ground truth and
-          online by NIS on innovations, and an above-band mean flags the safety-critical overconfident filter.
+        quote: when its reported covariance matches the dispersion of its actual state errors
     - source: Occupancy before identity
       predicate: supplies occupied regions to
       target:
@@ -158,13 +154,10 @@ concept_map:
       evidence:
       - chapter: 09_memory
         concept: Occupancy before identity
-        quote: Tracking adds identity and velocity for planners, but a tentative track's occupied region must
-          reach clearance consumers before confirmation and stays occupied while it coasts.
+        quote: Raw geometric occupancy claims remain immediately accessible
       - chapter: 12_enforcement
         concept: Stopping envelope
-        quote: 'The stopping envelope contains the states from which the resident stop preserves all required
-          margins after worst-case delays, and the per-tick speed governor uses all eight budget rows,
-          including dispatch-to-admission travel.'
+        quote: The stopping envelope is the machine's recoverable set for the resident stop
     - source: Belief record
       predicate: preserves the evidence time defined by
       target:
@@ -176,13 +169,10 @@ concept_map:
       evidence:
       - chapter: 09_memory
         concept: Belief record
-        quote: Every spatial claim carries evidence, estimate, and publication epochs, and only a physical measurement
-          advances the evidence epoch, so prediction and republishing must preserve it.
+        quote: The evidence epoch dates the last physical measurement that constrained the belief
       - chapter: 08_perception
         concept: Capture epoch
-        quote: A measurement is dated at its exposure midpoint or per-point firing time, never at arrival, and
-          rolling-shutter rows and LiDAR sweeps sample the scene at different instants that capture-time geometry
-          must undo.
+        quote: dates a camera sample at the midpoint of its exposure and a LiDAR return at the firing instant
   learner_graph:
     schema_version: 1
     field_example:
@@ -223,15 +213,7 @@ concept_map:
       status: draft
       evidence:
         section: sec-perception-state-estimation
-        quote: 'A single LiDAR return or stereo match localizes the rack-end upright at one isolated instant.
-          The permission path, however, requires a continuous range estimate that stays current between
-          sweeps, fuses observations across different sensors, and reports an uncertainty bound that matches
-          actual error. A recursive **state estimator**\index{State estimation!recursive estimator} satisfies
-          all three demands by alternating two complementary operations: a prediction step that projects
-          the state forward through a dynamic motion model, and an update step that incorporates each
-          newly arrived, dated measurement. The discrete Kalman filter[^fn-kalman-filter-apollo] [@kalman1960new]
-          provides the classical formulation of this recursion, establishing the mathematical foundation
-          for this chapter [@thrun2005probabilistic, ch. 3; @barshalom2001estimation].'
+        quote: Each measurement corrects the estimate at capture, and replay carries a late correction forward.
     - id: vol4.field.estimation-covariance--estimation-belief
       source: vol4.estimation.covariance
       predicate: qualifies uncertainty in
@@ -242,15 +224,8 @@ concept_map:
         noise can invalidate the claim.
       status: draft
       evidence:
-        section: sec-memory-estimator-consistency
-        quote: 'Catching an overconfident covariance like the misdated stereo filter''s requires two complementary
-          statistical tests: an offline qualification metric evaluated against ground truth before deployment,
-          and an online runtime monitor evaluated directly against incoming measurement streams during operation.
-          Both formulations use a zero-mean Gaussian error model with the correct nonsingular covariance.
-          Whitening the error (scaling and decorrelating it by the inverse square root of its covariance
-          so each component has unit variance) produces independent standard normal coordinates. Their
-          squared norm, rather than the error vector itself, follows a chi-squared distribution. Matching
-          covariance alone does not establish Gaussian tails.'
+        section: sec-perception-discrete-state-estimation
+        quote: Trials against known positions test whether the reported covariance matches the spread of actual errors.
     - id: vol4.field.estimation-expiry--estimation-belief
       source: vol4.estimation.expiry
       predicate: withdraws action support from
@@ -261,8 +236,9 @@ concept_map:
         clearance belief has expired.
       status: draft
       evidence:
-        section: sec-memory-invalidation-horizon
-        quote: and a belief whose evidence epoch is $\EvidenceEpoch$ stops supporting motion at $\EvidenceEpoch + \BeliefInvalidationHorizon$.
+        section: sec-memory-preserving-belief
+        quote: The permission path permits motion only while $\BeliefErrorBound(\FiniteChange \TimeInstant)$ remains within
+          the task's clearance envelope.
     - id: vol4.field.estimation-covariance--estimation-expiry
       source: vol4.estimation.covariance
       predicate: can advance
@@ -274,4 +250,5 @@ concept_map:
       status: draft
       evidence:
         section: sec-memory-covariance-growth
-        quote: "In both frameworks, the invalidation horizon (definition \\ref{dfn-memory-belief-invalidation-horizon}) marks the instant at which the propagated error bound reaches the allowable task tolerance, whether that bound stems from worst-case physics or from calibrated statistical quantiles. Beyond $\\EvidenceEpoch + \\BeliefInvalidationHorizon$, downstream controllers cannot assume the estimated pose satisfies the task's safety envelope."
+        quote: the propagated error bound reaches the allowable task tolerance, whether that bound stems from worst-case
+          physics or from calibrated statistical quantiles.

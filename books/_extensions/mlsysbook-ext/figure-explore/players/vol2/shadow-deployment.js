@@ -25,6 +25,8 @@ window.MLSysFigureLessons['original-v2-shadow-deployment'] = async (root, contex
   const lanes = art.querySelector('g[transform="translate(6,6)"]');
   if (!lanes) throw Error('Request lane geometry changed; review required');
   const staticCanaryPct = [...lanes.querySelectorAll('text')].find(t => t.textContent.trim() === '5%' && +t.getAttribute('y') > 250);
+  const rollbackLabel = lanes.querySelector('text[x="576"][y="320"]');
+  if (rollbackLabel) rollbackLabel.textContent = 'Roll back when the stopping rule fires';
   lanes.append(overlay, moving);
   art.append(focusGuard);
 
@@ -65,7 +67,7 @@ window.MLSysFigureLessons['original-v2-shadow-deployment'] = async (root, contex
     { label: 'Canary · separate batch', description: 'In Panel B, a separate batch of 20 live requests (R0–R19) arrives at the weighted Traffic splitter, which assigns each request to 1 model rather than mirroring.' },
     { label: 'Canary · weighted split', description: 'At the 5% canary stage, the splitter routes 19 of 20 requests (R0–R18, 95%) to Production v1 and routes 1 request (amber R19, 5%) to Candidate v2, for a total of 20 model invocations.' },
     { label: 'Canary · the candidate answers R19', description: "Production v1 answers its 19 requests, and Candidate v2 returns its response to R19 to the user (1 candidate user response), so this user sees the candidate's output. The service can now observe how the user responds to it." },
-    { label: 'Evidence gate', description: 'For 20 requests, shadow deployment runs 40 model invocations and returns no candidate responses to users; the 5% canary runs 20 invocations and returns 1. The deployment holds at the 5% stage along the 1%, 5%, 25%, 50%, and 100% progression until online metrics pass the release gate, or triggers an immediate rollback if latency SLO or error metrics drift.' }
+    { label: 'Evidence gate', description: 'For 20 requests, shadow deployment runs 40 model invocations and returns no candidate responses to users; the 5% canary runs 20 invocations and returns 1. The team can hold at 5% while it gathers evidence if the exposure allowance permits. The stages are 1%, 5%, 25%, 50%, and 100%. The team advances only after the required checks pass. Drift calls for investigation. The operator rolls back when the stopping rule fires or further exposure would spend the recovery reserve.' }
   ];
 
   const controller = window.MLSysOriginalPlayer.create({
@@ -157,7 +159,7 @@ window.MLSysFigureLessons['original-v2-shadow-deployment'] = async (root, contex
           hi(512, 220, 150, 76, '#0284c7', 2.2),
           hi(516, 239, 140, 9, '#d97706', 2.2),
           hi(476, 304, 200, 24, '#dc2626', 2.4),
-          chip(586, 193, 'Hold @ 5% gate', '#fef3c7', '#d97706', '#7c2d12', { 'data-rollout-share': '5' })
+          chip(586, 193, 'Hold at 5%', '#fef3c7', '#d97706', '#7c2d12', { 'data-rollout-share': '5' })
         );
       }
 

@@ -18,30 +18,30 @@ concept_map:
     - Internal and external fragmentation
     - Return-time uncertainty and transfer contention
   claims:
-    KV footprint and resident fit: With uniform layers, attention geometry and KV precision set the payload per token at 2 x layers
-      x KV heads x head dimension x bytes per element, so the number of unshared contexts that fit scales
-      as 1/S.
-    Paged KV allocation: Fixed-size blocks mapped by a per-sequence block table remove the stranded memory of full-cap
-      reservation and bound tail waste below one block.
-    Copy-on-write block sharing: Forked candidates share prefix blocks by reference count, so a fork costs block-table
-      entries rather than a payload copy and physical demand is the count of unique blocks.
+    KV footprint and resident fit: The model's attention design and storage precision set the bytes per token, which for uniform layers
+      equals twice the product of layers, KV heads, head dimension, and bytes per element, so longer
+      unshared sequences reduce resident fit.
+    Paged KV allocation: Fixed-size blocks let the server allocate space as tokens arrive and limit unused slots to the final
+      block.
+    Copy-on-write block sharing: Branches share the prefix blocks until a private write requires a copy of the shared tail, so a fork
+      needs new block tables but no initial copy of the payload.
     Radix prefix cache: A content-keyed radix tree finds the longest retained common prefix, leaf-first eviction
       keeps residency prefix-closed, and efficacy is the token-weighted hit rate after availability, permission,
       and block rounding.
     Reusable is not applicable: 'A reusable prefix must be compatible, available, and permitted, but the harness must separately
       validate evidence freshness and can replace stale observations or append a withdrawal notice.'
-    Paused-state policy: During a tool wait, the engine can keep, move, or drop uniquely reclaimable blocks, and memory pressure
-      may force offloading even when the transfer round trip delays resumption.
+    Paused-state policy: During a tool wait the server can hold private blocks, offload them if restoration fits the deadline,
+      or discard them when return is unlikely or recomputation is faster.
     Residency tax: For a fixed pool of slots with negligible transfer time, Little's law gives a memory-limited turn
       rate that falls by a factor of 1 + T_tool/T_model when each slot stays occupied through a synchronous
       tool wait.
     Lossy KV approximation: Token eviction, sliding windows, and KV quantization change the computation and must
       be validated against an agent's hard semantic dependencies, such as dormant constraints and exact identifiers,
       rather than perplexity.
-    Chunked prefill: Reserving a slot for each active decode on every iteration during chunked prefill bounds each stream’s
-      inter-token gap to one iteration and can delay the new request’s first token.
-    Little's law: Mean occupancy equals arrival rate times mean residence (L = lambda W), a mean identity that sizes
-      slot pools but says nothing about peaks.
+    Chunked prefill: In the decode-first schedule, reserving a position per active stream bounds the server-side gap to
+      one iteration while delaying the first token of a new request.
+    Little's law: For a stable flow, mean occupancy equals arrival rate times mean residence (L = λW), which gives the
+      average demand for slots but leaves peak demand unknown.
     KV pool accounting and cache churn: Separate active or pinned, reserved or in-flight, reclaimable dormant, and free blocks to estimate
       admission headroom. Repeated eviction and reload indicate churn, which admission control can relieve
       by limiting the active working set.
@@ -93,13 +93,11 @@ concept_map:
       evidence:
       - chapter: 05_kv_cache
         concept: Paged KV allocation
-        quote: Fixed-size blocks mapped by a per-sequence block table remove the stranded memory of full-cap
-          reservation and bound tail waste below one block.
+        quote: Fixed-size blocks let the server allocate space as tokens arrive and limit unused slots to the
+          final block.
       - chapter: 05_kv_cache
         concept: KV footprint and resident fit
-        quote: With uniform layers, attention geometry and KV precision set the payload per token at 2 x layers
-          x KV heads x head dimension x bytes per element, so the number of unshared contexts that fit
-          scales as 1/S.
+        quote: The model's attention design and storage precision set the bytes per token
     - source: Copy-on-write block sharing
       predicate: reduces the physical cost of breadth in
       target:
@@ -111,12 +109,12 @@ concept_map:
       evidence:
       - chapter: 05_kv_cache
         concept: Copy-on-write block sharing
-        quote: Forked candidates share prefix blocks by reference count, so a fork costs block-table entries
-          rather than a payload copy and physical demand is the count of unique blocks.
+        quote: Branches share the prefix blocks until a private write requires a copy of the shared tail
       - chapter: 03_test_time_compute
         concept: Allocation axes
-        quote: Depth, breadth, and feedback can spend the same output ceiling yet differ in critical path, retained
-          KV state, and bill, and only feedback adds information the prompt and weights lack.
+        quote: Depth extends a single candidate through multi-step reasoning, breadth fans out to sampled
+          candidates that converge on a selector, and feedback routes a candidate through a
+          sandboxed check whose observation conditions the revision
     - source: KV footprint and resident fit
       predicate: constrains retained state under
       target:
@@ -128,13 +126,12 @@ concept_map:
       evidence:
       - chapter: 05_kv_cache
         concept: KV footprint and resident fit
-        quote: With uniform layers, attention geometry and KV precision set the payload per token at 2 x layers
-          x KV heads x head dimension x bytes per element, so the number of unshared contexts that fit
-          scales as 1/S.
+        quote: The model's attention design and storage precision set the bytes per token
       - chapter: 03_test_time_compute
         concept: Allocation axes
-        quote: Depth, breadth, and feedback can spend the same output ceiling yet differ in critical path, retained
-          KV state, and bill, and only feedback adds information the prompt and weights lack.
+        quote: Depth extends a single candidate through multi-step reasoning, breadth fans out to sampled
+          candidates that converge on a selector, and feedback routes a candidate through a
+          sandboxed check whose observation conditions the revision
   learner_graph:
     schema_version: 1
     field_example:
@@ -142,7 +139,8 @@ concept_map:
       links:
         - relationship: rel.kv-cache-offload.kv-cache
           section: sec-vol3-kv-cache-keep-move-drop
-          quote: 'Under memory pressure, moving state to host DRAM releases accelerator capacity without discarding the completed prefill computation.'
+          quote: Under memory pressure, moving state to host DRAM frees accelerator memory and preserves the
+            prefill work.
           context: 'The serving engine can move unshared blocks to host memory if it can restore them in time for the next turn.'
     concepts:
     - id: vol3.kv
@@ -180,7 +178,8 @@ concept_map:
       status: draft
       evidence:
         section: sec-vol3-kv-cache-prefix-compatibility
-        quote: 'Attaching cached KV blocks from an earlier turn corrupts generation if a single upstream token, adapter weight, or positional encoding differs between the two calls. The reason is that, under causal full attention, every token''s keys and values depend on the exact token prefix and execution configuration\index{Prefix cache!compatibility requirements} that produced them (principle \ref{pri-vol3-prefix-coherence}). Matching token identifiers from the first position of the sequence is only the first prerequisite. The cached KV tensors remain mathematically valid only when generated under identical execution parameters: the same base model weights, active low-rank adaptation (LoRA) adapters\index{Low-rank adaptation!cache compatibility} (lightweight fine-tuned weight adjustments), positional encodings, and attention masks. For multimodal requests containing images, audio, or structured embeddings, matching the synthetic placeholder tokens in the text prompt is insufficient; the underlying tensor inputs and projection parameters must match exactly\index{Prefix cache!multimodal inputs}. A production serving engine must encode these operational dependencies directly into its cache keys or validate them before binding cached blocks to a request.'
+        quote: The server can therefore reuse the complete KV state at a position only when the token prefix and
+          execution settings
     - id: vol3.field.prefix-reuse.kv
       source: vol3.prefix-reuse
       predicate: reuses compatible
@@ -190,7 +189,8 @@ concept_map:
       status: draft
       evidence:
         section: sec-vol3-kv-cache-prefix-compatibility
-        quote: 'Even when a cached prefix is mathematically compatible, the engine still has to verify that its blocks are physically resident and permitted to the caller. Computationally compatible tensors may have already been evicted from accelerator high-bandwidth memory (HBM), or they may reside in host memory or on solid-state drives, requiring an explicit page-in transfer before the model can consume them. Conversely, tensors residing directly in local accelerator memory may belong to a different tenant or security domain, making them ineligible for sharing under isolation rules\index{Sharing domain!tenant isolation}. Where the preceding tokens and the execution configuration also match, a cache hit can shorten the time to the first token, so a tenant that probes a shared cache\index{Prefix-cache timing channel!cross-tenant disclosure} could learn from response time that another tenant had submitted the same prefix. The reusable prefix length is the longest contiguous token sequence that simultaneously satisfies compatibility, physical residency, and access permissions. That sequence is frequently shorter than the longest match found in the index. Furthermore, newly generated tokens qualify for subsequent prefix matching only after their corresponding KV blocks have been fully materialized in memory and committed to the index.'
+        quote: The reusable prefix length is the longest contiguous token sequence that simultaneously satisfies
+          compatibility, physical residency, and access permissions.
     - id: vol3.field.residency.kv
       source: vol3.residency
       predicate: governs retention of
@@ -201,11 +201,9 @@ concept_map:
       status: draft
       evidence:
         section: sec-vol3-kv-cache-keep-move-drop
-        quote: 'For those uniquely reclaimable blocks, the serving engine has three choices while the tool
-          runs: keep them on the accelerator at the cost of HBM capacity, move them to host memory at the
-          cost of interconnect bandwidth, or drop them and rebuild the suffix through prefill when the tool
-          returns. @Tbl-vol3-reclamation-policies compares how the three policies trade accelerator memory
-          against restoration work.'
+        quote: It can keep them on the accelerator at the cost of HBM capacity, move them to host memory at the
+          cost of interconnect bandwidth, or drop them and rebuild the suffix through prefill
+          when the tool returns.
     - id: vol3.field.waiting.residency
       source: vol3.waiting
       predicate: can extend
@@ -215,6 +213,7 @@ concept_map:
       conditions: Only retained state incurs this residence cost; dropping or moving it changes the trade-off.
       status: draft
       evidence:
-        section: sec-vol3-kv-cache-keep-move-drop
-        quote: 'Each policy targets a distinct operational regime. Retaining state on the accelerator is optimal\index{Paused-state policy!retention with spare capacity} when the memory pool has ample headroom and the agent anticipates an immediate return. Holding the blocks incurs zero marginal cost if no competing work requires memory, and it guarantees zero restoration latency when generation resumes. Under memory pressure, moving state to host DRAM releases accelerator capacity without discarding the completed prefill computation. Dropping state becomes the preferred choice when the probability of resumption is low, host DRAM is exhausted, or the bus is so contested that recomputing prefill is faster than transferring the data across it. Whichever policy runs, the engine must enforce memory isolation boundaries so that retained, offloaded, or evicted blocks remain protected from unauthorized access by other tenants.'
+        section: sec-vol3-kvcache-swapping
+        quote: the model generates no tokens, yet retaining its KV cache in accelerator memory ties up scarce
+          HBM.
     maps: []

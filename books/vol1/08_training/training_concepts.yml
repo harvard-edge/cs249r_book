@@ -23,31 +23,30 @@ concept_map:
   claims:
     Batch size and convergence: At fixed epoch size, a larger global batch reduces updates per epoch, but beyond the critical batch
       size it saves progressively fewer updates to target loss, even with learning-rate scaling and warmup.
-    Training-time law: In the macroscopic D·A·M product form of the iron law, training work is about 6PD FLOPs (D tokens times 6P FLOPs per token) and run time is that work over peak rate times utilization,
-      so every point of utilization recovered at constant power removes time, energy, and dollars in the same proportion,
-      while memory sits outside the law as a feasibility constraint.
-    Model FLOPs utilization: MFU is useful model FLOPs per step over peak times measured step time and is the honest
-      estimate of utilization, whereas the busy time a device monitor reports is only an upper bound, high for a
-      memory-stalled job and low for a data-starved one.
-    Training memory at scale: Mixed-precision Adam holds 16 bytes per parameter of static state (eight times the
-      FP16 inference weights) before any activation, and only the activation term grows with batch and sequence
-      length, which is what pushes a large model past one accelerator's memory.
-    Mixed precision: 'Running eligible matrix products in FP16 or BF16 raises peak throughput and halves storage for
-      converted activations while leaving standard Adam static state at 16 bytes per parameter, FP16 often
-      requires loss scaling while BF16 usually does not, and work outside the matrix units limits
-      speedup.'
+    Training-time law: For a planned run, the work and the sustained rate determine the time, provided the
+      model and training state fit and the work estimate covers the run to target
+      quality.
+    Model FLOPs utilization: Model FLOPs utilization measures what fraction of peak hardware throughput is
+      doing useful model computation, excluding recomputation from the
+      numerator.
+    Training memory at scale: For a fixed model and optimizer, increasing batch size or sequence length
+      increases activation memory while parameter and optimizer memory stay
+      fixed.
+    Mixed precision: Mixed precision can raise matrix throughput and reduce activation storage by using
+      16-bit operands and activations while retaining 32-bit precision for sensitive
+      accumulations and parameter updates.
     Checkpointing and accumulation: With evenly spaced checkpoints, recomputing segment interiors can reduce saved activation memory
       from O(L) to O(sqrt L) for about one extra forward pass, and gradient accumulation can reproduce
       the full-batch gradient when per-example computations and loss weighting remain unchanged.
     Profile to find the limiting term: After checking feasibility, use a timeline and hardware counters to locate the limiting resource,
       apply one targeted fix, and profile again to see how much of the affected stage lay on the critical
       path.
-    Fine-tuning scope: 'Training scope decides which memory terms exist: full fine-tuning of an 8B model needs about
-      128 GB of static state, while adapters such as LoRA shrink gradients and optimizer state to well under one
-      percent of parameters, and activations still follow the backward path through every frozen layer.'
-    Training input pipeline: Training throughput is the minimum of host preparation rate, host-link rate, and compute
-      rate, and overlap makes the step cost the maximum of the stage times but cannot raise the slowest stage, so
-      workers, prefetch depth, and pinned memory are sized against measured demand.
+    Fine-tuning scope: Training only the head or adapters saves gradient and optimizer storage, but an
+      adapter inside the backbone can still require activations along the backward path through frozen
+      layers.
+    Training input pipeline: With full overlap in steady state, the slowest of host preparation, transfer,
+      and computation sets the training rate, and incomplete overlap can
+      reduce it further.
     IO-aware attention: FlashAttention computes exact attention tile by tile in on-chip memory with online-softmax
       statistics and recomputes tiles in backward, dropping stored attention state from quadratic to linear in sequence
       length and cutting memory traffic without changing model FLOPs.
@@ -57,9 +56,10 @@ concept_map:
     Sharding within one node: When training state exceeds one accelerator’s memory, successive ZeRO stages shard optimizer state,
       gradients, and parameters. Splitting layers across devices introduces pipeline bubbles that microbatching
       can shrink.
-    Training checkpoints: A training checkpoint saves persistent state (weights, master copy, optimizer moments)
-      plus scheduler, RNG, data position, and scaler state for exact resume, and checkpoint cadence trades save
-      stalls against replayed work, so fault tolerance is a throughput decision.
+    Training checkpoints: An exact restart requires the model and optimizer state, the training step,
+      the data order and position, the random-number state, the learning-rate schedule, and any
+      gradient scaler, while the interval between saves trades write pauses against work lost to
+      failures.
     Optimizer state and selection: Optimizers from SGD with momentum through RMSprop, Adam, and AdamW trade
       convergence stability against per-parameter moment buffers, motivating memory-efficient variants such as
       Adafactor, 8-bit optimizers, and low-rank projection methods when optimizer state dominates accelerator RAM.
@@ -162,20 +162,30 @@ concept_map:
     - Micro-batch
     - Wave Quantization
   formulas:
-    - 'Training time: O / (R_peak * eta_hw)'
-    - 'Model FLOPs Utilization: C_model / (R_peak * T_step)'
-    - 'Arithmetic intensity: FLOPs / bytes moved'
-    - 'Training memory: weights + gradients + optimizer state + activations'
-    - 'Activation memory per batch: B * sum_l(s_l + a_l)'
-    - 'System throughput: min(R_pipeline, R_compute)'
-    - 'Overlapped iteration time: max(t_fetch, t_process, t_transfer)'
-    - 'Effective batch size: micro-batch * accumulation steps * devices'
-    - 'Attention: softmax(QK^T / sqrt(d_k))V'
-    - 'Checkpoint memory: kA + (L/k)A with k_opt = sqrt(L)'
-    - 'Training energy: E = P_device * T'
-    - 'Ring AllReduce time: 2(N - 1)/N * V / B'
-    - T_{\text{train}} = \frac{O}{R_{\text{peak}} \times \eta_{\text{hw}}}
-    - \mathbf{A}^{(l)} = f\left(\mathbf{A}^{(l-1)}\mathbf{W}^{(l)} + \mathbf{b}^{(l)}\right)
+    - \TrainingTime= \frac{\Operations}{\PeakRate \times \ModelFlopsUtilization}
+    - \TotalMemoryFootprint = \WeightMemory + \GradientMemory + \OptimizerStateMemory + \ActivationMemory
+    - \TrainingThroughput=\min\left(\PreprocessingThroughput,
+      \frac{\HostTransferBandwidth}{\BatchDataVolume},
+      \frac{\SustainedComputeRate}{\BatchOperations}\right)
+    - \CommunicationTime \approx \frac{2(\AcceleratorCount-1)}{\AcceleratorCount} \cdot
+      \frac{\DataVolume}{\Bandwidth}
+    - \ModelFlopsUtilization = \ModelStepOperations/ (\PeakRate \cdot \TrainingStepTime) for useful model
+      work excluding recomputation.
+    - \ArithmeticIntensity = \Operations/\DataVolume
+    - \ActivationMemory = \BatchSize \times \sum_{\LayerIndex=1}^{\LayerCount}
+      \left(\LayerIntermediateStateMemory + \ActivationMemory^{(\LayerIndex)}\right)
+    - With full overlap, the interval between completed steps is the longest stage time.
+    - \BatchSize= \AccumulationStepCount\times \MicrobatchSize for one replica.
+    - \TotalEnergy = \DevicePower \times \TrainingTime at constant power.
+    - \text{Attention}(\AttentionQueryMatrix, \AttentionKeyMatrix, \AttentionValuesMatrix) =
+      \text{softmax}\left(\frac{\AttentionQueryMatrix\AttentionKeyMatrix^T}{\sqrt{\AttentionHeadDimension}}\right)\AttentionValuesMatrix
+    - For equal-size layers, checkpoint storage plus one segment of activations is minimized by spacing
+      checkpoints about the square root of the layer count apart.
+    - For independent failures and small overheads, the interval that minimizes time spent saving
+      and repeating work is the square root of twice the visible write pause times the mean time
+      between failures.
+    - \Operations \approx 6\Parameters\DatasetSize for dense transformer training when learned matrix
+      products dominate, counting all token presentations.
   methodologies:
     - Profile-select-compose-reprofile optimization
     - D·A·M bottleneck classification
@@ -212,15 +222,10 @@ concept_map:
       evidence:
       - chapter: 08_training
         concept: Training-time law
-        quote: In the macroscopic D·A·M product form of the iron law, training work is about 6PD FLOPs (D tokens
-          times 6P FLOPs per token) and run time is that work over peak rate times utilization, so every point
-          of utilization recovered at constant power removes time, energy, and dollars in the same proportion,
-          while memory sits outside the law as a feasibility constraint.
+        quote: the work and the sustained rate determine the time
       - chapter: 08_training
         concept: Model FLOPs utilization
-        quote: MFU is useful model FLOPs per step over peak times measured step time and is the honest estimate
-          of utilization, whereas the busy time a device monitor reports is only an upper bound, high for a memory-stalled
-          job and low for a data-starved one.
+        quote: what fraction of peak hardware throughput is doing useful model computation
     - source: Training memory at scale
       predicate: accounts for the state identified by
       target:
@@ -233,14 +238,10 @@ concept_map:
       evidence:
       - chapter: 08_training
         concept: Training memory at scale
-        quote: Mixed-precision Adam holds 16 bytes per parameter of static state (eight times the FP16 inference
-          weights) before any activation, and only the activation term grows with batch and sequence length,
-          which is what pushes a large model past one accelerator's memory.
+        quote: increases activation memory while parameter and optimizer memory stay fixed
       - chapter: 05_nn_computation
         concept: Training holds four kinds of state
-        quote: Larger training batches increase saved activation memory without changing storage for weights,
-          gradients, or optimizer state, and the inference budget of weights plus the largest adjacent
-          buffer pair assumes a sequential network with no later consumers.
+        quote: The memory for weights, gradients, and Adam buffers grows with the parameter count
     - source: Mixed precision
       predicate: changes attainable precision-specific throughput in
       target:
@@ -253,15 +254,10 @@ concept_map:
       evidence:
       - chapter: 08_training
         concept: Mixed precision
-        quote: 'Running eligible matrix products in FP16 or BF16 raises peak throughput and halves storage for
-          converted activations while leaving standard Adam static state at 16 bytes per parameter, FP16
-          often requires loss scaling while BF16 usually does not, and work outside the matrix units limits
-          speedup.'
+        quote: retaining 32-bit precision for sensitive accumulations and parameter updates
       - chapter: 11_hw_acceleration
         concept: Matching primitives to execution units
-        quote: Learned layers reduce to element-wise vector work, matrix multiply, and special functions, and
-          each maps to the unit whose reuse matches it, so routing a primitive to the wrong unit collapses throughput
-          to a fraction of peak.
+        quote: Matrix units exploit the operands shared across weighted sums
     - source: Model FLOPs utilization
       predicate: needs a reproducible specification from
       target:
@@ -273,14 +269,10 @@ concept_map:
       evidence:
       - chapter: 08_training
         concept: Model FLOPs utilization
-        quote: MFU is useful model FLOPs per step over peak times measured step time and is the honest estimate
-          of utilization, whereas the busy time a device monitor reports is only an upper bound, high for a memory-stalled
-          job and low for a data-starved one.
+        quote: what fraction of peak hardware throughput is doing useful model computation
       - chapter: 12_benchmarking
         concept: Benchmark specification
-        quote: A reproducible benchmark fixes the workload boundary, quality floor, model, runtime, metrics,
-          and run rules and uses a timing harness that captures the intended work and matches the deployment's
-          arrival pattern.
+        quote: an independent arrival schedule regardless of server responsiveness
 
   learner_graph:
     schema_version: 1
@@ -371,7 +363,7 @@ concept_map:
       status: draft
       evidence:
         section: sec-model-training-identifying-bottlenecks-f57f
-        quote: 'Model FLOPs utilization (MFU)\index{Model FLOPs utilization!origin}[^fn-mfu-hardware-utilization] quantifies useful work by measuring achieved model arithmetic against the hardware''s peak rate.'
+        quote: 'MFU\index{Model FLOPs utilization!origin}[^fn-mfu-hardware-utilization] quantifies useful work by measuring achieved model arithmetic against the hardware''s peak rate.'
     - id: vol1.field.relation-24
       source: vol1.training.batch
       predicate: does not always shorten

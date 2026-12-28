@@ -29,6 +29,24 @@ local source_digests = {}
 local function warn(message)
   io.stderr:write('[figure-explore] WARNING: '..message..'; retaining static figure.\n')
 end
+-- The outline in a chapter's contract blocks is not part of what was reviewed.
+-- without_contracts in binder/cli/core/explore_figures.py does the same.
+local function without_contracts(text)
+  local kept, inside, after = {}, false, false
+  for line in text:gmatch('[^\n]*\n?') do
+    if inside then
+      inside = not line:match('^%s*%-%->%s*$')
+      after = not inside
+    elseif line:match('^<!%-%- # CHAPTER CONTRACT[ \t]*\n$') or line:match('^<!%-%- # SECTION CONTRACT[ \t]*\n$') then
+      inside = true
+    elseif after and line:match('^%s*$') then
+      after = false
+    else
+      kept[#kept + 1], after = line, false
+    end
+  end
+  return table.concat(kept)
+end
 local function current_source(lesson)
   -- Cache the chapter digest, not the first figure's verdict. Different
   -- lessons in one chapter may have been reviewed at different revisions.
@@ -39,7 +57,7 @@ local function current_source(lesson)
     local text = f:read('*a')
     f:close()
     text = text:gsub('%s+data%-explore%-key="[^"]*"',''):gsub('%s+data%-explore="[^"]*"','')
-    source_digests[lesson.source] = pandoc.utils.sha1(text)
+    source_digests[lesson.source] = pandoc.utils.sha1(without_contracts(text))
   end
   return source_digests[lesson.source] == lesson.source_sha1
 end

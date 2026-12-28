@@ -20,14 +20,12 @@ concept_map:
     - Adversarial threat model
     - Typed handle resolution
   claims:
-    Structural prompt injection: Instructions, tool definitions, the request, and every observation are serialized
-      into one token sequence in which no position carries enforced privilege, so injection is structural and exposure
-      grows with every untrusted read.
-    Callable is not permitted: Injection turns the runtime into a confused deputy with a legitimate identity, so
-      authorization must judge this request within this task, not the function name, argument types, or endpoint
-      allowlist.
-    Information-flow labels: Confidentiality and integrity provenance vary independently, so the host attaches both
-      to every record, propagates them by the lattice join, and checks release and evidence before dispatch.
+    Structural prompt injection: Instructions and retrieved observations share a single sequence in which role markers and delimiters
+      occupy that same sequence as ordinary tokens, so a hostile observation can steer a proposal.
+    Callable is not permitted: Request-level authorization must also verify that the specific target resource, operation, and effect
+      scope belong to the active task.
+    Information-flow labels: Provenance accumulates and the permitted recipients shrink as the runtime combines inputs and checks
+      confidentiality and integrity separately before dispatch.
     Quarantined readers: A quarantined reader keeps raw untrusted text out of the planner and typed handles keep
       untrusted bytes out of context, but a schema-valid field is still an untrusted claim, not evidence.
     Effective permission intersection: When an agent acts for a requester, effective permission is the intersection
@@ -36,15 +34,14 @@ concept_map:
     Action-bound approval: Human approval binds to a digest of the canonical, host-resolved action, is presented
       out of band with the agent's explanation labeled untrusted, and is re-verified with its preconditions immediately
       before dispatch.
-    Multi-turn policy continuity: 'Observable feedback lets attackers adapt across turns, while conversational momentum can encourage
-      misuse, so the runtime must recheck every dispatch and preserve information-flow restrictions across
-      obfuscated retries.'
+    Multi-turn policy continuity: The runtime checks each retry and later action against every source the task has read, even when a
+      particular source could not have influenced that action.
     Security outcome measurement: A defense is evaluated by system effects at the protected sink on whole eligible
       episodes, not by model text, and its overhead is priced in cost per accepted task.
     Lethal trifecta: An agent that combines access to private data, exposure to untrusted content, and an external
       communication channel can be steered to exfiltrate, and removing any one leg breaks the attack path.
-    Prefix-cache timing channel: A prefix cache shared across security domains leaks through time to first token
-      whether another caller processed identical text, so sharing domains must bound cache reuse.
+    Prefix-cache timing channel: First-token timing can reveal whether a matching prefix is cached, so the serving engine restricts
+      prefix reuse to the permitted security domain.
     Detection vs separation: Detection only lowers the rate at which payloads get through, whereas separation by
       construction bounds what any payload can reach, detected or not.
     Endorsement and declassification: Relaxing an integrity or release restriction requires an authenticated,
@@ -128,13 +125,11 @@ concept_map:
       evidence:
       - chapter: 09_security
         concept: Structural prompt injection
-        quote: Instructions, tool definitions, the request, and every observation are serialized into one token
-          sequence in which no position carries enforced privilege, so injection is structural and exposure grows
-          with every untrusted read.
+        quote: occupy that same sequence as ordinary tokens
       - chapter: 09_security
         concept: Callable is not permitted
-        quote: Injection turns the runtime into a confused deputy with a legitimate identity, so authorization
-          must judge this request within this task, not the function name, argument types, or endpoint allowlist.
+        quote: Request-level authorization must also verify that the specific target resource, operation, and
+          effect scope belong to the active task.
     - source: Information-flow labels
       predicate: constrains observation release and dispatch through
       target:
@@ -146,13 +141,11 @@ concept_map:
       evidence:
       - chapter: 09_security
         concept: Information-flow labels
-        quote: Confidentiality and integrity provenance vary independently, so the host attaches both to every
-          record, propagates them by the lattice join, and checks release and evidence before dispatch.
+        quote: Provenance accumulates and the permitted recipients shrink
       - chapter: 07_tool_calling
         concept: Complete mediation
-        quote: 'Every proposed call, including a read, passes the host''s deterministic validation and
-          authorization checks, each endpoint independently enforces access to its resources, and the
-          runtime tracks outcomes and shapes observations.'
+        quote: The runtime dispatches a proposed call only after checking it against the admitted tool's
+          interface, the task's current grants, and resource limits
   learner_graph:
     schema_version: 1
     field_example:
@@ -160,7 +153,8 @@ concept_map:
       links:
         - relationship: rel.information-flow-control.prompt-injection
           section: sec-vol3-security-influence-permission-evidence
-          quote: 'Although the value conforms to the expected schema, it remains an untrusted claim from an external document rather than an attestation from the protected test runner\index{Evidence check!test runner attestation}.'
+          quote: The value is still a claim from an external document rather than an attestation from the
+            protected test runner
           context: 'The runtime keeps the README’s untrusted label on the parsed claim and requires evidence from the protected test runner.'
     concepts:
     - id: vol3.injection
@@ -192,9 +186,8 @@ concept_map:
       status: draft
       evidence:
         section: sec-vol3-security-injection-entry-points
-        quote: '***Indirect prompt injection***\index{Indirect prompt injection!definition} is prompt injection
-          delivered through an observation (a retrieved document, repository file, search result, email,
-          or tool response) that the agent reads while performing a task for someone else [@greshake2023not].'
+        quote: An indirect injection comes from an untrusted third party with no authority over the task, yet it
+          can steer a proposal that the runtime would execute with the task's full authority.
     - id: vol3.field.flow.working-context
       source: vol3.flow
       predicate: tracks origins through
@@ -205,7 +198,8 @@ concept_map:
       status: draft
       evidence:
         section: sec-vol3-security-label-propagation
-        quote: 'Model-generated transformations require a coarser policy, because neither the generated explanation nor attention weights yield a trustworthy semantic dependency graph\index{Taint tracking!model dependency uncertainty}. A conservative policy treats a model output as potentially dependent on all the selected inputs available to that invocation\index{Information-flow policy!conservative invocation rule} and carries their integrity provenance and confidentiality restrictions into the derived record and subsequent proposal. It is a declared over-approximation: it assumes every input may have influenced every output token, and it proves no noninterference[^fn-noninterference-goguen-meseguer] property for the whole system.'
+        quote: and carries their integrity provenance and confidentiality restrictions into the derived record
+          and subsequent proposal.
     - id: vol3.field.approval.proposal
       source: vol3.approval
       predicate: narrows authority for
@@ -216,12 +210,8 @@ concept_map:
       status: draft
       evidence:
         section: sec-vol3-security-action-bound-approval
-        quote: 'When a high-consequence mutation requires human sign-off before execution, asking an operator
-          to approve the agent''s high-level summary decouples the approval from the action: a prompt injection
-          can lead the model to pair a benign explanation ("Updating dependencies") with a destructive tool
-          invocation. To prevent this decoupling, an **action-bound approval**\index{Action-bound approval!definition}
-          cryptographically binds human authorization to the exact, canonical payload that the runtime will
-          dispatch, rather than to the model''s natural-language claims about the action.'
+        quote: cryptographically binds human authorization to the exact, canonical payload that the runtime will
+          dispatch, rather than to the model's natural-language claims about the action.
     - id: vol3.field.flow.egress
       source: vol3.flow
       predicate: constrains permitted
@@ -232,10 +222,6 @@ concept_map:
       status: draft
       evidence:
         section: sec-vol3-security-operation-mediation
-        quote: 'A tool named `read` or `search` is not exempt from mediation: a local read can pull protected
-          data into model context, and an external search transmits its query string to a remote server
-          even if it mutates no remote record. The reference monitor\index{Reference monitor!information-flow
-          checks} therefore applies integrity and confidentiality checks before every dispatch, alongside
-          the structure, authority, resource-limit, and domain-precondition checks from @sec-vol3-tool-calling-boundary-checks, identifying
-          the actual operation, resolved resources, recipients, and data that the call will expose.'
+        quote: The release check nevertheless rejects the query before dispatch because the search endpoint lies
+          outside the fixture's recipient set.
     maps: []
