@@ -433,7 +433,7 @@ $\text{MPG} = \underbrace{S}_{\text{held}/\text{offered}} \times
 
   The chart does this for our job over one week. Input waits are by far the largest, at 7.7\%. That figure is the 0.05 from the pool snapshot divided by the 0.65 that complete gangs held. One preemption a day costs 1.4\%, and the other three together cost about half a percent. The total is about 10\%, so $R$ is about 0.90. The order of the bars is what tells a team where to work. If checkpoints and recovery cost nothing at all, this job would gain less than half a percent. The input pipeline offers many times that.
 
-  \notecue{Work it out}{Subtract separate shares of held time for waits, preemption, startup, writes, replay and recovery, using seconds throughout.
+  \notecue{Work it out}{Each day (86,400 seconds), preemption costs an assumed 900 seconds of work plus 309.8 seconds of startup. Charge initial startup once per week (604,800 seconds) and 9.8 seconds per checkpoint every 4,619.38 seconds. Failures average 1,088,709.68 seconds apart and cost half an interval of replay plus 369.8 seconds of recovery.
   \[\begin{gathered}% calc: runtime-loss
     1 - 0.05 / 0.65 - (900 + 309.8) / 86{,}400 - 309.8 / 604{,}800 \approx 0.90856\\
     R \approx 0.90856 - 9.8 / 4{,}619.38 - (4{,}619.38 / 2 + 369.8) / 1{,}088{,}709.68 \approx 0.904
@@ -453,7 +453,7 @@ $\text{MPG} = \underbrace{S}_{\text{held}/\text{offered}} \times
 
   The dashed bar is Llama 3, which reported a loss of at most 10\% on up to 16,384 GPUs of a larger cluster. Its $R$ is close to that of our small job, but the time went to failures rather than input. The same value of $R$ can point to different teams, so a report should list the separate losses as well.
 
-  \notecue{Work it out}{Compare failure losses with input waits.
+  \notecue{Work it out}{In steps of 100 from 128 GPUs, failure losses first exceed input waits ($0.05/0.65$) at 12,928 GPUs. Mean time between failures is $M$ seconds, with 369.8 seconds for recovery. The checkpoint interval is the square root of twice the 9.8-second write time times $M$.
   \[\begin{gathered}% calc: failure-crossover
     M = 1{,}088{,}709.68\ \text{s} \times 128 / 12{,}928 \approx 10{,}779.30\ \text{s}\\
     9.8 / 459.65 + (459.65 / 2 + 369.8) / 10{,}779.30 \approx 7.695\% > 7.692\%
@@ -560,7 +560,7 @@ $\text{MPG} = \underbrace{S}_{\text{held}/\text{offered}} \times
 
   In our example, no GPU is consistently slower than the others, which rules out a slow node. The trace shows gradient reduction between nodes on every step, with no computation beside it. The diagnosis decides the fix. Had 15 nodes been waiting for one slow node, the step would have been equally long, but the remedy would have been to replace that node.
 
-  \notecue{Work it out}{Assume one full-rate link per GPU and negligible startup latency.
+  \notecue{Work it out}{Each GPU holds one eighth of the model's 70 billion two-byte gradients. Across 16 nodes, ring AllReduce sends 15 of 16 chunks per GPU in each of two passes. Assume one 50 GB/s link per GPU at full speed and negligible startup latency.
   \[\begin{gathered}% calc: gradient-ring
     2 \times 15 / 16 \times (70\ \text{billion} \times 2\ \text{B} / 8) / (50\ \text{GB/s}) = 656.25\ \text{ms}
   \end{gathered}\]}
@@ -580,7 +580,7 @@ $\text{MPG} = \underbrace{S}_{\text{held}/\text{offered}} \times
 
   We need a different ideal. Each GPU holds 17.5 GB of weights and can read 3.35 TB per second, so a token takes at least 5.2 ms. Dividing that floor by the measured step time gives model bandwidth utilization, or MBU, which is $P$ for decode. The blue square is a layer-normalization kernel under the same limit. Faster arithmetic would not help it. Tuning memory access can yield at most about $1.2\times$ at the same byte count. Only moving fewer bytes would give a substantial speedup.
 
-    \notecue{Work it out}{Compare bandwidth-limited throughput with peak arithmetic.
+    \notecue{Work it out}{For one token, count one multiplication and one addition per weight. Each FP16 weight occupies two bytes.
   \[\begin{gathered}% calc: decode-peak
     (2\ \text{FLOPs} / 2\ \text{B}) \times (3.35\ \text{TB/s}) / (989\ \text{TFLOP/s}) \approx 0.34\%
   \end{gathered}\]}
@@ -697,11 +697,11 @@ $\text{MPG} = \underbrace{S}_{\text{held}/\text{offered}} \times
   \mlsyscredit{Fleet Efficiency, Napkin Math 9.5 and figure 12 ($S$ from a constructed snapshot, illustrative).}
   \note{%
   \mlsysnotemeta{2 min}{Core}%
-  This chart follows our pool's capacity through all three boundaries. Scheduling keeps 65\%, so 35\% is lost before any job can run. Runtime keeps 0.904 of what is left, which takes away another 6\%. The remaining steps run at 0.48 of the ideal rate, and that costs 31\% more. What is left is 28\%, the MPG of this pool. The smallest loss is the one in the middle, even though restarts and failures are what operators see in their alerts.
+  This chart follows our pool's capacity through all three boundaries. Scheduling keeps 65\%, so 35\% is lost before any job can run. Runtime keeps 0.90 of what is left, which takes away another 6\%. The remaining steps run at 0.48 of the ideal rate, and that costs 31\% more. What is left is 28\%, the MPG of this pool. The smallest loss is the one in the middle, even though restarts and failures are what operators see in their alerts.
 
   Two people would read this chart differently. The team running the job can improve only $R \times P$, about 0.43, because it does not control the pool. The owner of the fleet pays for all of the capacity, so the owner's number is 0.28.
 
-  \notecue{Work it out}{Apply the program loss to the share of the pool that survives scheduling and runtime losses.
+  \notecue{Work it out}{Use more digits for the runtime fraction (0.904) and the program rate (0.4803) before rounding the loss.
   \[\begin{gathered}% calc: program-loss
     \text{program loss} = S \times R \times (1 - P)\\
     0.65 \times 0.904 \times (1 - 0.4803) \approx 30.54\% \approx 31\%
@@ -782,7 +782,7 @@ $\text{MPG} = \underbrace{S}_{\text{held}/\text{offered}} \times
   \mlsysnotemeta{1.5 min}{Optional}%
   Compilation is a trade of this kind. The GPU makes no progress while the model compiles, which lowers $R$, and every later step is faster, which raises $P$. In this constructed example, a 15-minute build saves about 3 ms on every token. One replica must generate about 296,000 tokens, which takes 26 minutes, before the build has repaid itself. If 128 replicas load the same compiled result, they generate those tokens together and repay it in 12 seconds. The saving per token is the same in both cases. What differs is how many replicas share the cost of the build. When each replica compiles its own copy, nothing is shared, and one rollout spends 32 GPU-hours on identical builds.
 
-  \notecue{Work it out}{Divide build time by the saving per token, then divide the tokens equally among replicas generating at the same rate.
+  \notecue{Work it out}{One GPU compiles the model before the other replicas acquire their GPUs. Divide build time by the saving per token. Count only decoding time after the build, with all replicas generating at the same rate.
   \[\begin{gathered}% calc: shared-build
     \text{tokens to repay} = 900{,}000\ \text{ms} / ((8.33 - 5.28955)\ \text{ms/token}) \approx 296{,}009\ \text{tokens}\\
     \text{shared time} = 296{,}009\ \text{tokens} \times 5.28955\ \text{ms/token} / 128 \approx 12.23\ \text{s}
@@ -906,7 +906,7 @@ $\text{MPG} = \underbrace{S}_{\text{held}/\text{offered}} \times
 \begin{frame}[c]
   \centering
   {\small\textcolor{lightgray}{NEXT LECTURE \textbar{} SERVING AT SCALE}}\\[0.5cm]
-  {\LARGE\bfseries How many requests can a fleet serve\\[0.1cm] within its latency targets?}\\[0.4cm]
+  {\LARGE\bfseries How many requests can a fleet serve\\[0.1cm] within its latency targets?\par}\vspace{0.4cm}
   {\normalsize\textcolor{midgray}{The serving example assumed steady demand. A spoken question must be answered while the speaker waits.}}\\[0.3cm]
   \mlsysphoto[height=2.45cm,keepaspectratio]{amazon-echo-dot-with-mug.jpg}
   \mlsyscredit{Photo: Pittigrilli, CC BY-SA 4.0, Wikimedia Commons.}

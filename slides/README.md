@@ -147,6 +147,8 @@ Where an input belongs:
 
 Write each formula on one line, with `/` for division, because PowerPoint notes cannot show stacked fractions.
 
+Open the calculation with one to three short sentences that say what each number is, in words, unless the slide or the note already does. A student who missed the lecture should be able to redo it from that page. A note with a formula can hold 260 words, counting each line of the formula as 14; other notes stop at 220. `deckcheck.py` checks both.
+
 ### Moving to a new MLSysIM version
 
 Give MLSysIM a new version number before each slide release, so that one version always means one set of numbers. Then run `calc.py update`. It rewrites the formulas and the version line in every deck, and lists each one that changed, old and new. Read those slides again, including the title, the figure, and the sentences around the formula: `calc.py` updates only the formula. Its output is also the list of changes for the release notes.

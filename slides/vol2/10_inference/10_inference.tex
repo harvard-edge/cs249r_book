@@ -264,7 +264,9 @@
 
   The dashed line marks a minimum median rate of 50 tokens per second per user. Both circled runs meet that target. The circled GB200 run delivers 39.6 times the output per fleet GPU of the circled H100 run, although its peak dense FP8 rate per GPU is only about 2.5 times as high. Memory, network, and software all differ too, so the chart cannot say which one earns the rest.
 
-  \notecue{Work it out}{Compare.
+  \notecue{Work it out}{Compare peak B200 output with the best run meeting 100 tok/s per user.
+  At peak, 8 decode GPUs deliver 6,256.29 tok/s each alongside 8 prefill GPUs.
+  The best delivers 208.02 tok/s per GPU at 107.71 tok/s per user.
   \[\begin{gathered}% calc: b200-frontier
     \text{peak / best} = 6{,}256.29 \times 8 / (8 + 8) / 208.02 \approx 15.04 \quad \text{median: } 107.71 \ge 100
   \end{gathered}\]}
@@ -332,7 +334,7 @@
       \begin{mlsyscard}{mlsysaccent}\footnotesize
         \textbf{Given: 1,000 requests per second}\\[0.05cm]
         Vision: 100 ms in the system\\
-        Chat: 211 output tokens, 50 ms each\\
+        Chat: 211 output tokens, 50 ms per gap\\
         Vision replica: batches of 8 in 80 ms, kept at most 80\% busy
       \end{mlsyscard}\par\vspace{0.25cm}
       {\small\textbf{Little's law}\\ in flight $=$ rate $\times$ mean time}
@@ -345,12 +347,12 @@
         \toprule
         & \textbf{Vision} & \uncover<3->{\textbf{Chat (decode)}} \\
         \midrule
-        Mean time & 0.10 s & \uncover<3->{10.55 s} \\
-        Requests in flight & \textbf{100} & \uncover<3->{\textbf{10,550}} \\
+        Mean time & 0.10 s & \uncover<3->{10.50 s} \\
+        Requests in flight & \textbf{100} & \uncover<3->{\textbf{10,500}} \\
         \bottomrule
       \end{tabular}\\[0.35cm]
       Vision: $8 / 0.08 = 100$ req/s per replica,\\ so $\lceil 1{,}000 / 80 \rceil = \mathbf{13}$ replicas.\\[0.25cm]}
-      \uncover<3->{Each chat holds its KV cache for all 10.55 s.}
+      \uncover<3->{Each chat holds its KV cache for all 10.50 s.}
     \end{column}
   \end{columns}
   \mlsyscredit{Serving at Scale, Theorem 10.1. Chat line derived: Azure trace 2023 mean answer, 50 ms TPOT target of \booksec{sec-inference-scale-replica-decode-budget} (illustrative).}
@@ -358,12 +360,12 @@
   \mlsysnotemeta{2.5 min}{Core}%
   We have seen how requests share a step. We also need to know how many requests are open at the same moment, because each of them occupies the fleet. Little's law gives this number from two averages, the arrival rate and the time each request stays. A shop works the same way. With the same number of customers arriving, it is more crowded when each one stays longer.
 
-  Two services each receive 1,000 requests per second. A vision request stays a tenth of a second, and a chat answer averages 211 tokens at 50 ms each (decode only). Estimate the requests in flight and the vision replicas needed.
+  Two services each receive 1,000 requests per second. A vision request stays a tenth of a second, and a chat answer averages 211 tokens with 50 ms between tokens (decode only). Estimate the requests in flight and the vision replicas needed.
 
-  \notecue{Work it out}{Multiply the arrival rate by the mean time.
+  \notecue{Work it out}{Multiply the arrival rate by the mean time. Prefill produces the first token, leaving 210 gaps of 0.05 seconds each.
   \[\begin{gathered}% calc: littles-law
     \text{requests in flight} = \text{arrival rate} \times \text{mean time}\\
-    \text{vision: } 1{,}000 \times 0.1 = 100 \qquad \text{chat: } 1{,}000 \times (211 \times 0.05) = 10{,}550
+    \text{vision: } 1{,}000 \times 0.1 = 100 \qquad \text{chat: } 1{,}000 \times (211 - 1) \times 0.05 = 10{,}500
   \end{gathered}\]}
 
   \notecue{Check}{Equal arrival rates suggest equal crowds, but a chat stays over 100 times longer because its answer comes one token at a time. A vision replica finishes 8 requests in 80 ms, or 100 per second. At 80\% busy it handles 80, so the service needs 13.}
@@ -537,12 +539,12 @@
   \end{gathered}\]
   Only whole requests count, so 11 fit.}
 
-  \notecue{Work it out}{Assume balanced placement and private caches halfway through each answer.
-  \[\begin{gathered}% calc: chat-replicas
-    \text{replicas} = \lceil 10{,}550 \times (1{,}155 + 211 / 2) \times 327{,}680\ \text{B} / (478.8\ \text{GB}) \rceil = 10
-  \end{gathered}\]}
+  \notecue{Check}{The 1,149-token chat needs only 376.5 MB, so 1,271 fit. The same machine holds over a hundred times more of one than of the other, so its capacity means little until we say which requests it serves. The estimate uses eight times the 80 GB on the label, in decimal units. Now return to the 10,500 chats in flight. With the mean prompt of 1,155 tokens, each holds about 413 MB halfway through a mean answer of 211. Together they need about 4.3 TB, at least ten of these replicas.}
 
-  \notecue{Check}{The 1,149-token chat needs only 376.5 MB, so 1,271 fit. The same machine holds over a hundred times more of one than of the other, so its capacity means little until we say which requests it serves. Now return to the 10,550 chats in flight. With the mean prompt of 1,155 tokens, each holds about 413 MB halfway through a mean answer of 211. Together they need about 4.4 TB, at least ten of these replicas.}
+  \notecue{Work it out}{Use the chat count from Little's law and the mean lengths. Assume balanced placement and private caches halfway through each answer.
+  \[\begin{gathered}% calc: chat-replicas
+    \text{replicas} = \lceil 10{,}500 \times (1{,}155 + 211 / 2) \times 327{,}680\ \text{B} / (478.8\ \text{GB}) \rceil = 10
+  \end{gathered}\]}
 }
 \end{frame}
 
@@ -564,7 +566,7 @@
     \text{shared: } (2{,}000 + 1{,}000 \times 500) \times 327{,}680\ \text{B} \approx 164\ \text{GB}
   \end{gathered}\]}
 
-  \notecue{Watch for}{Paging lets more requests in, but it does not make a step faster.}
+  \notecue{Watch for}{Paging lets more requests in, but it does not make a step faster. The lecture map gives a second estimate. The 6.6 TB example uses 64 KV heads, so each token takes eight times the memory it does in our replica.}
 }
 \end{frame}
 
@@ -579,6 +581,7 @@
   Most of that gain comes from the cache. The weights are stored once, so shrinking them frees a fixed amount and leaves 21\% more room. Every request has its own cache, so halving the cache doubles the number that fit.
 
   \notecue{Work it out}{Assume equal sharding and no packing overhead when counting full requests on the Llama 2 70B node.
+  The FP16 cache uses 327,680 bytes per token across the node. INT8 halves that because each value takes one byte instead of two.
   \[\begin{gathered}% calc: low-precision
     \text{requests} = \lfloor \text{free memory} / \text{INT8 cache per request} \rfloor\\
     \lfloor (8 \times 80 - 35)\ \text{GB} / (4{,}096 \times 327{,}680\ \text{B} / 2) \rfloor = 901
@@ -753,12 +756,13 @@
   \mlsysnotemeta{2.5 min}{Core}%
   We can now test the replica against a promise of 50 ms per token, with one request running alone. The top bar is the chapter's constructed budget for one decode step, 85 ms in total, divided by kind of work. That is about 16 times the 5.2 ms floor that Lecture 9 found for reading the weights, so there is time to recover. The largest part is matrix multiplication, labeled GEMM, at 34 ms. Storing the weights in 4 bits shortens that part by 45\%. Predict whether the step then meets the target.
 
-  \notecue{Work it out}{Add the disjoint intervals after fusion and replay.
-  \[\begin{gathered}% calc: decode-budget
-    [34 \times (1 - 0.45) + 20.4 \times (1 - 0.25) + 3.4 + 10.2 + 2.0]\ \text{ms} = 49.6\ \text{ms} < 50\ \text{ms}
-  \end{gathered}\]}
-
   \notecue{Check}{It does not. The step falls only to 69.7 ms. Cutting the largest part nearly in half sounds decisive, but the other 51 ms is untouched, and that alone exceeds the target. No improvement to matrix multiplication could have been enough. The remaining savings must come from the rest of the step. Operator fusion and graph replay, both from Lecture 9, shorten attention, element-wise work, and launch overhead, and they bring the step to 49.6 ms. The time spent in AllReduce has not changed, so it is now a larger share of the step.}
+
+  \notecue{Work it out}{INT4 leaves 18.7 ms for GEMM. Fusion cuts attention by 25\% to 15.3 ms and leaves 3.4 ms for element-wise work.
+  AllReduce still takes 10.2 ms, and replay takes 2.0 ms.
+  \[\begin{gathered}% calc: decode-budget
+    (18.7 + 15.3 + 3.4 + 10.2 + 2.0)\ \text{ms} = 49.6\ \text{ms} < 50\ \text{ms}
+  \end{gathered}\]}
 }
 \end{frame}
 
@@ -843,6 +847,12 @@
   \[\begin{gathered}% calc: fanout-tail
     P(\text{slow request}) = 1 - P(\text{fast shard})^{\text{shards}}\\
     1 - 0.99^{100} \approx 63\%
+  \end{gathered}\]}
+
+  \notecue{Work it out}{Assume equally reliable shards and a 0.99 probability that the request meets its deadline.
+  \[\begin{gathered}% calc: fanout-budget
+    P(\text{fast shard}) = P(\text{fast request})^{1 / \text{shards}}\\
+    0.99^{1 / 100} \approx 0.9998995
   \end{gathered}\]}
 
   \notecue{Check}{It may seem that the request should be slow as rarely as its shards, but it waits for the slowest shard, not an average one. To keep the request itself at 1\%, each shard may be slow only about once in 10,000 times. A service can ask fewer shards, keep their queues short, send a duplicate when a reply is late, as in Lecture 4, or return a partial answer at a deadline.}
@@ -941,7 +951,8 @@ class TenantQuota:
   \mlsysnotemeta{3 min}{Core}%
   We opened with an assumed price of a tenth of a cent per request. Now we can derive a price from measured throughput and see what moves it. Before reading the list, name four things that set the cost of a served request.
 
-  \notecue{Work it out}{Assume sustained throughput.
+  \notecue{Work it out}{At the 100 tok/s per user minimum, the best H100 run delivers 13.81 tok/s per decode GPU.
+  Count all 48 decode GPUs and 16 prefill GPUs. Assume sustained throughput for 3,600 seconds at the hourly price.
   \[\begin{gathered}% calc: h100-cost
     \text{tokens/s per GPU} = 13.81 \times 48 / (48 + 16) = 10.3575\\
     \text{cost per million} = \$4 \times 1{,}000{,}000 / (3{,}600 \times 10.3575) \approx \$107.28
@@ -1019,7 +1030,7 @@ class TenantQuota:
     \end{column}
     \begin{column}{0.62\textwidth}
       {\small\textcolor{lightgray}{NEXT LECTURE \textbar{} EDGE INTELLIGENCE}}\\[0.5cm]
-      {\LARGE\bfseries When should a model learn on the device, and what does a fleet of phones learn from?}
+      {\LARGE\bfseries When should a model learn on the device, and what does a fleet of phones learn from?\par}
     \end{column}
   \end{columns}
   \mlsyscredit{Photo: Dennis Cort\'es, CC0, Wikimedia Commons.}

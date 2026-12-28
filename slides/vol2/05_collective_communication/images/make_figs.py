@@ -12,7 +12,7 @@ the source of each figure. Derived and illustrative values say so on the slide.
     (table 4); bucket chunks: Scenarios.DdpBucketRingNdr (Napkin Math 5.1).
   - Scoreboard: Scenarios.GradientBufferAllReduceNdr (parameter server, simple
     tree, ring).
-  - Rounds: ring 2(N-1), tree 2 log2 N, marked at the reference cluster.
+  - Rounds: ring 2(N-1), tree 2 ceil(log2 N), marked at the reference cluster.
   - Crossover: Scenarios.RingVsTreeSmallBuffer; curves are MLSysIM's ring and
     tree time models (Napkin Math 5.3).
   - Bandwidth per GPU: H100 NVLink per direction and the NDR port (Sec. 5.7.1).
@@ -193,15 +193,15 @@ def rounds():
     N = np.arange(2, n_ref + 1)
     fig, ax = plt.subplots(figsize=(4.4, 2.7))
     ax.plot(N, 2 * (N - 1), color=C['c2'], lw=3)
-    ax.plot(N, 2 * np.log2(N), color=C['c1'], lw=3)
+    ax.plot(N, 2 * np.ceil(np.log2(N)), color=C['c1'], lw=3)
     ax.text(90, 1500, 'ring: 2(N−1)', color=C['c2_t'], fontsize=13, fontweight='bold')
-    ax.text(420, 130, 'tree: 2 log₂ N', color=C['c1'], fontsize=13, fontweight='bold')
+    ax.text(420, 130, 'tree: 2⌈log₂ N⌉', color=C['c1'], fontsize=13, fontweight='bold', fontfamily='DejaVu Sans')
     ax.plot([n_ref], [2046.0], 'o', color=C['c2'], ms=9)
     ax.plot([n_ref], [20.0], 'o', color=C['c1'], ms=9)
-    ax.text(1000, 2046.0, '2,046 ', ha='right', va='center', fontsize=12, fontweight='bold', color=C['c2_t'])
+    ax.text(980, 2046.0, '2,046', ha='right', va='bottom', fontsize=12, fontweight='bold', color=C['c2_t'])
     ax.text(1000, 120, '20 ', ha='right', va='bottom', fontsize=12, fontweight='bold', color=C['c1'])
     ax.set_xlim(0, 1100)
-    ax.set_ylim(0, 2300)
+    ax.set_ylim(-60, 2300)
     ax.set_xlabel('Ranks N')
     ax.set_ylabel('Startup rounds')
     ax.set_xticks([0, 256, 512, 768, n_ref])
@@ -368,8 +368,8 @@ def runlevel(k):
         a = 1.0 if k >= 2 and i == 0 or (k >= 3 and i == 1) else 0.0
         ax.bar(i + w / 2, comp[i], w, color=C['ok'] if i == 0 else C['bad'], alpha=a)
         label(ax, i + w / 2, comp[i] + 900, f'{comp_t[i]} s', C['ok'] if i == 0 else C['bad'], a > 0, ha='center', fontsize=11)
-    label(ax, 0.0, 60500, 'compressed: 23% faster', C['ok'], k >= 2, ha='center', fontsize=12)
-    label(ax, 1.0, 60500, '2.5% slower', C['bad'], k >= 3, ha='center', fontsize=12)
+    label(ax, 0.0, 60500, '23% less time', C['ok'], k >= 2, ha='center', fontsize=12)
+    label(ax, 1.0, 60500, '2.5% more time', C['bad'], k >= 3, ha='center', fontsize=12)
     ax.set_xticks([0, 1])
     ax.set_xticklabels(groups, fontsize=11)
     ax.set_ylim(0, 66000)

@@ -2,13 +2,13 @@
 
 The workflow is the harness: it asks a model for the next step (an activity
 that calls a local model through Ollama), then dispatches the integration
-test of candidate r18 (an activity whose side effect is a job launched on a
-"remote executor", here a ledger file shared by every worker).
+test of candidate r18 (an activity that records a simulated job launch in
+a local file shared by every worker).
 
-Two test activities differ only in how they reach the executor:
-  run_tests_naive     launches a job on every attempt;
-  run_tests_keyed     launches with operation_id=test_r18, and the executor
-                      returns the existing job if that id was already launched.
+Two test activities differ in how they record launches:
+  run_tests_naive     logs a launch on every attempt;
+  run_tests_keyed     uses operation_id=test_r18 and reuses the recorded
+                      job ID if the log already contains a matching launch.
 
 Run by crash_run.py, which kills the worker in the middle of the test.
 """
@@ -89,7 +89,7 @@ def _run_job(op_id, keyed):
                         "operation_id": None, "job": job,
                         "worker_pid": os.getpid(), "attempt": info.attempt})
     MARK.write_text(str(os.getpid()))
-    # The test job runs for about 6 s; heartbeats tell the server the worker lives.
+    # Simulate about 6 s of work; heartbeats tell the server the worker lives.
     for _ in range(12):
         time.sleep(0.5)
         activity.heartbeat()

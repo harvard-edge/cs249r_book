@@ -76,7 +76,7 @@
     \mlsysnotemeta{3 min}{Core}%
     We begin with the simplest way to serve users, which is to run each image as soon as it arrives. No request is held back for another, so it seems the natural choice for a service that cares about speed. The alternative is to group eight images and run them together. On the chapter's modeled H100, that batch of eight takes only 0.2 ms longer than a single image. The question is how much more each request costs when images run alone.
 
-    \notecue{Work it out}{Assume continuously ready batches and one image per request.
+    \notecue{Work it out}{Assume continuously ready batches with one image per request. The batch 1 and batch 8 rates are in requests per second. Divide hourly rent by 3,600 seconds, then use those rates to find dollars per million requests.
     \[\begin{gathered}% calc: batch-cost
       \$4 \times 1{,}000{,}000 / 3{,}600 \approx \$1{,}111.11 \qquad \$1{,}111.11 / 283.437119 \approx \$3.92 \qquad \$1{,}111.11 / 2{,}128.707091 \approx \$0.52
     \end{gathered}\]}
@@ -508,7 +508,7 @@ Request concurrency: 1
 
     Most of the fixed part is launching. The network runs as 174 separate GPU programs, called kernels, and the host spends about 15 microseconds starting each one. The GPU must also read the model's weights. None of this depends on how many images are in the batch.
 
-    \notecue{Work it out}{Use microseconds and include the device floor.
+    \notecue{Work it out}{Each kernel costs 10 microseconds for Python dispatch, 5 for launch, and 5 for the device floor. Reading the FP16 weights adds 15.258 microseconds per pass.
     \[\begin{gathered}% calc: fixed-share
       \text{fixed share} = \text{fixed} / \text{total} \approx (174 \times (10 + 5 + 5) + 15.258) / 3{,}528.119 \approx 99.1\%
     \end{gathered}\]}
@@ -564,12 +564,12 @@ Request concurrency: 1
 
     The lower charts show what the wait buys. At 50 requests per second, most windows are empty, so waiting gains almost nothing. At 1,000 requests per second, a 10 ms window averages ten arrivals. For this reason servers use two limits, a time limit and a maximum batch size, and the batch is ready to go when either one is reached. It runs as soon as a worker is free.
 
-    \notecue{Work it out}{Assume Poisson arrivals.
+    \notecue{Work it out}{For Poisson arrivals, let $\lambda$ be the arrival rate and $t$ the 10 ms window.
     \[\begin{gathered}% calc: empty-window
       P(\text{empty}) = \exp(-\lambda t) = \exp(-50 / \text{s} \times 0.010\ \text{s}) \approx 0.607
     \end{gathered}\]}
 
-    \notecue{Watch for}{Half the window is only the average. A p99 deadline must allow for the full window, because the first request waits that long.}
+    \notecue{Watch for}{Half the window is only the average. For a conservative p99 budget, allow the full window because the first request can wait nearly that long.}
   }
 \end{frame}
 
@@ -673,7 +673,7 @@ Request concurrency: 1
     \mlsysnotemeta{2 min}{Core}%
     One limit is still open, and that is how large the cap should be. A larger batch makes the GPU more efficient, so raising the cap can look like a free improvement. Here the service receives 500 requests per second and, to keep the arithmetic simple, each batch waits until it is full. Doubling the cap from 16 to 32 raises the possible throughput by 77 percent and lengthens each run by only half a millisecond. Decide whether to do it.
 
-    \notecue{Work it out}{Average the waits at a constant arrival rate.
+    \notecue{Work it out}{At a constant arrival rate, count only formation and execution, assuming a worker is free when each batch fills.
     \[\begin{gathered}% calc: formation-wait
       \text{mean wait} = (\text{batch size} - 1) / (2 \times \text{arrival rate})\\
       (16 - 1) / (2 \times 500 / \text{s}) = 15\ \text{ms} \qquad (32 - 1) / (2 \times 500 / \text{s}) = 31\ \text{ms}
@@ -723,7 +723,7 @@ Request concurrency: 1
   }
 \end{frame}
 
-\begin{frame}[t]{Startup log: first call takes most of the cold start}
+\begin{frame}[t]{First compiled call takes most of the cold start}
   \vspace{-0.20cm}
   {\footnotesize\textbf{coldstart\_log.txt}, ResNet-50 on a laptop CPU (4 threads, 102 MB weights)\hfill\textbf{\textcolor{mlsysaccent}{Which interval shrank?}}}\par\vspace{-0.25cm}
   \begin{columns}[T]
@@ -737,7 +737,7 @@ Request concurrency: 1
           \textcolor{midgray}{[~~1.211 s] built ResNet-50 (25.6 M)}\\
           \textcolor{midgray}{[~~1.229 s] weights (pickle): 0.018 s}\\
           \textcolor{midgray}{[~~1.231 s] weights (safetensors): 0.002s}\\
-          \textcolor{RedLine}{\textbf{[~12.388 s] first call: 10.7 s}}\\
+          \textcolor{RedLine}{\textbf{[~12.388 s] first compiled call: 10.7 s}}\\
           \textbf{[~12.407 s] ready}
         \end{tabular}}
       \end{mlsyscard}
@@ -752,7 +752,7 @@ Request concurrency: 1
           \textcolor{midgray}{[~~1.192 s] built ResNet-50 (25.6 M)}\\
           \textcolor{midgray}{[~~1.213 s] weights (pickle): 0.021 s}\\
           \textcolor{midgray}{[~~1.215 s] weights (safetensors): 0.003s}\\
-          \textcolor{GreenLine}{\textbf{[~~2.660 s] first call: 1.0 s}}\\
+          \textcolor{GreenLine}{\textbf{[~~2.660 s] first compiled call: 1.0 s}}\\
           \textbf{[~~2.676 s] ready}
         \end{tabular}}
       \end{mlsyscard}
@@ -760,9 +760,9 @@ Request concurrency: 1
   \end{columns}
   \vspace{0.10cm}
   {\small
-  \uncover<2->{\textcolor{RedLine}{\textbf{Cold:}} the first call takes 10.7 of 12.4 s (86\%).}\\[0.02cm]
-  \uncover<3->{\textcolor{GreenLine}{\textbf{Cached:}} the first call takes 1.0 s, and the replica is ready at \textbf{2.7 s}, \textbf{4.6$\times$} sooner.}}
-  \mlsyscredit{Run for this course: images/coldstart\_log.py, PyTorch 2.13.0 on an Apple arm64 CPU, 4 threads, random weights. Key lines quoted from images/coldstart\_log.txt.}
+  \uncover<2->{\textcolor{RedLine}{\textbf{Cold:}} the first compiled call takes 10.7 of 12.4 s (86\%).}\\[0.02cm]
+  \uncover<3->{\textcolor{GreenLine}{\textbf{Cached:}} the first compiled call takes 1.0 s, and the replica is ready at \textbf{2.7 s}, \textbf{4.6$\times$} sooner.}}
+  \mlsyscredit{Run for this course: images/coldstart\_log.py, PyTorch 2.13.0 on an Apple arm64 CPU, random weights. Key lines; the full log also times two eager calls and the wrapper setup.}
   \note{%
     \mlsysnotemeta{2 min}{Optional}%
     The last chart used typical values, so we ran a small experiment to see a cold start directly. The two logs record ResNet-50 starting on a laptop CPU, first with nothing saved and then again right away. The number in brackets is the time since the process began. Compare the two and find the step that shrank.
@@ -866,7 +866,7 @@ Request concurrency: 1
 
     \notecue{Check}{Divide the hourly price by the number of millions of images served in an hour. When full, the H100 is cheapest at \$0.16, although it costs the most to rent.
 
-    It is not always full, however, and it costs \$4 an hour either way. With T4s we can rent only as many as the traffic needs. Seven of them cost \$3.71 an hour and serve 2,800 images per second. Any more traffic needs an eighth, and then the T4s cost more than one H100. So T4s win up to 2,800 images per second, and the H100 wins above that.}
+    It is not always full, however, and it costs \$4 an hour either way. With T4s we can rent only as many as the traffic needs. Seven of them cost \$3.71 an hour and serve 2,800 images per second. Any more traffic needs at least an eighth, and then the T4s cost more than one H100. So T4s win up to 2,800 images per second, and the H100 wins above that up to its capacity.}
 
     \notecue{Watch for}{Count only the requests that met their deadline. A late answer costs the same as a good one.}
   }
@@ -984,7 +984,7 @@ Request concurrency: 1
     \end{column}
     \begin{column}{0.58\textwidth}
       {\small\textcolor{lightgray}{NEXT LECTURE \textbar{} MODEL SERVING, PART 2}}\\[0.5cm]
-      {\Large\bfseries An 8$\times$ H100 server sustains 31,000 tokens/s under a 200 ms token deadline. How many can it sustain when both deadlines tighten?}
+      {\Large\bfseries An 8$\times$ H100 server sustains 31,000 tokens/s under a 200 ms token deadline. How many can it sustain when both deadlines tighten?\par}
     \end{column}
   \end{columns}
   \note{%

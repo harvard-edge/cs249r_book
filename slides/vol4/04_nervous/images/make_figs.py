@@ -496,7 +496,7 @@ def runmax():
         ax.plot(ns, p99, color=c, lw=1.5, ls='--')
     ax.text(60000, 35822.5 * 1.15, 'max 35.8 ms', ha='right', va='bottom', fontsize=FS_S, color=RED, fontweight='bold')
     ax.text(60000, 597.6087299 * 1.2, 'p99 598 µs', ha='right', va='bottom', fontsize=FS_S, color=RED)
-    ax.text(150, 6900, '18 streaming processes', fontsize=FS_S, color=RED, va='bottom', fontweight='bold')
+    ax.text(55, 12500, '18 streaming processes', fontsize=FS_S, color=RED, va='bottom', fontweight='bold')
     ax.text(1450, 2900, 'ordinary load', fontsize=FS_S, color=GRAY, va='top', fontweight='bold')
     ax.text(12, 35000, 'solid: largest so far\ndashed: p99 so far', fontsize=FS_S, color=TEXT, va='bottom')
     ax.set_xscale('log')

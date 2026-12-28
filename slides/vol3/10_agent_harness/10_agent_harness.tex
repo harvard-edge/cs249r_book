@@ -519,13 +519,20 @@
   \mlsyssteps[width=0.88\textwidth,height=2.8cm,keepaspectratio]{drr_step}{2}\\[0.25cm]
   \small Each round adds 8,000 tokens of credit per unit of weight.\\[0.12cm]
   Interactive: weight 3, 2,500 tokens per call\uncover<2->{, so \textbf{9.6 calls per round}}\\[0.12cm]
-  Maintenance: weight 1, 42,000 tokens per call\uncover<2->{, so \textbf{one call every 5.25 rounds}}
+  Maintenance: weight 1, 42,000 tokens per call\uncover<2->{, so \textbf{one call every 5.25 rounds on average}}
   \mlsyscredit{The Agent Harness, NM 10.1 (illustrative); weighted deficit round-robin simulated over 10,000 rounds in MLSysIM.}
   \note{%
   \mlsysnotemeta{2 min}{Optional}%
   Before we limit one run, consider many runs that share the same model service. Some serve waiting users, and others do background maintenance. Giving each class the same number of calls would not be fair, because a maintenance call here is far larger. The harness shares out tokens instead.
 
-  In each round, every class receives credit in proportion to its weight. It spends that credit on calls and carries over what is left. The scheme is called weighted deficit round-robin, and it adapts a 1995 method for sharing a network link among packets of different sizes. The upper bar shows the split we asked for, with three quarters of the tokens going to interactive work. The lower bar shows what that means in calls. A maintenance call is so large that its class must save for more than five rounds to afford one, so nearly all of the calls are interactive.
+  In each round, every class receives credit in proportion to its weight. It spends that credit on calls and carries over what is left. The scheme is called weighted deficit round-robin, and it adapts a 1995 method for sharing a network link among packets of different sizes. The upper bar shows the split we asked for, with three quarters of the tokens going to interactive work. The lower bar shows what that means in calls. A maintenance call is so large that its class needs 5.25 rounds of credit per call on average, so nearly all of the calls are interactive.
+
+  \notecue{Work it out}{Assume both queues stay full and call sizes stay fixed. Assume also that each class carries all unused credit forward without any other limit on admission.
+  \[\begin{gathered}% calc: interactive-share
+    \text{calls per round} = \text{weight} \times \text{credit per unit of weight} / \text{tokens per call}\\
+    \text{interactive: } 3 \times 8{,}000 / 2{,}500 = 9.6 \quad \text{maintenance: } 1 \times 8{,}000 / 42{,}000 = 1 / 5.25\\
+    \text{interactive share} = 9.6 / (9.6 + 1 / 5.25) \approx 98\%
+  \end{gathered}\]}
 
   \notecue{Watch for}{The credit that a class may save must be at least as large as its largest call. With a lower cap, that call would never run.}}
 \end{frame}
@@ -560,7 +567,7 @@
       {\footnotesize 8 of 500 runs ended above \$3.00.}
     \end{column}
   \end{columns}
-  \mlsyscredit{mini-SWE-agent v2.1.0, the version this run's trajectory records, default.py lines 105 to 114 (line breaks added). Run: SWE-bench Verified, 20260217\_mini-v2.0.0\_claude-4-6-opus, django\_\_django-16263 (cost\_limit 3.0).}
+  \mlsyscredit{\resizebox{\textwidth}{!}{mini-SWE-agent v2.1.0, the version this run's trajectory records, default.py lines 105 to 114 (line breaks added). Run: SWE-bench Verified, 20260217\_mini-v2.0.0\_claude-4-6-opus, django\_\_django-16263 (cost\_limit 3.0).}}
   \note{%
   \mlsysnotemeta{2.5 min}{Core}%
   A spending limit works only if it is checked against the right number. This is the agent code we read earlier, now with its limit check, beside one of its real runs. Before each call, the highlighted line compares the money already spent with the limit of \$3.00. After 79 calls the run had spent \$2.995. That is under the limit, so one more call was allowed. It cost 29 cents, and the run finished at \$3.29.
@@ -601,11 +608,18 @@
 \begin{frame}{When the prefix cache misses, dollars run low before turns}
   \centering
   \mlsyssteps[width=0.94\textwidth,height=4.8cm,keepaspectratio]{meter_step}{2}\\[0.05cm]
-  \uncover<2->{\small 30 turns: \$0.50 with reuse, \$2.77 when every token is billed uncached.}
+  \uncover<2->{\small 30 turns: \$0.50 with reuse, \$2.77 when all input is billed uncached.}
   \mlsyscredit{The Agent Harness, NM 10.3 (illustrative): allowances 40 turns, 2 million tokens, 900 s, \$3.50. Derived.}
   \note{%
   \mlsysnotemeta{2 min}{Optional}%
   We charged every input token at full price, although many of them are usually cached and cost much less. This chart shows why. It takes one 30-turn run and bills it in two ways. The blue bars assume that the prefix cache from Lectures 4 and 5 is reused on every turn, and the orange bars assume that it never is. Turns, tokens, and time are the same in both cases. Only the price differs, and it moves the dollar meter from the least used of the four to the most used.
+
+  \notecue{Work it out}{The prompt starts at 8,000 tokens and grows by 1,500 on each of the 29 later turns. Assume no tool fees and 200 output tokens per turn. Uncached input tokens cost \$3 per million, and output tokens cost \$15 per million.
+  \[\begin{gathered}% calc: uncached-budget
+    \text{input tokens} = \text{turns} \times (\text{first prompt} + \text{total growth} / 2)\\
+    30 \times (8{,}000 + 29 \times 1{,}500 / 2) = 892{,}500\\
+    \text{dollar share} = (892{,}500 \times \$3 + 30 \times 200 \times \$15) / (1{,}000{,}000 \times \$3.50) \approx 79.1\%
+  \end{gathered}\]}
 
   When a call is sent, the harness cannot be sure that the cache will be there. A dollar limit sized from the cached bill could therefore stop a run whose only fault was a cache miss. It is safer to size the limit, and each reservation, from the full price.}
 \end{frame}
@@ -626,6 +640,13 @@
   \note{%
   \mlsysnotemeta{1 min}{Core}%
   The harness can now enforce a limit, but someone still has to choose it, and past runs can help. This plot takes one agent on 500 tasks and separates the runs whose patch was accepted from the runs that failed. Each curve shows the fraction of runs that had finished by a given number of calls. The accepted curve rises sooner, which means that successful runs tend to be shorter.
+
+  \notecue{Work it out}{There are 122 failures, and the 378 accepted runs are sorted by call count from position zero. Their 90th percentile falls three tenths of the way from 46 calls at position 339 to 47 at 340. Round down and count runs above 46 among the successes and the failures.
+  \[\begin{gathered}% calc: call-ceiling
+    \text{position} = 0.90 \times (378 - 1) = 339.3\\
+    \text{ceiling} = \lfloor 46 + 0.3 \times (47 - 46) \rfloor = 46\ \text{calls}\\
+    \text{accepted above ceiling: } 38 / 378 \approx 10\% \quad \text{failed: } 36 / 122 \approx 30\%
+  \end{gathered}\]}
 
   That difference makes a ceiling useful. The vertical line stands where 90\% of the accepted runs have finished. A ceiling there would cut off the remaining tenth of the successes, and it would also cut off 30\% of the failures. Moving the line to the left would stop more failures and lose more successes, so the choice is always a trade.}
 \end{frame}
@@ -767,6 +788,7 @@
     \item Shreedhar and Varghese, ``Deficit Round Robin,'' SIGCOMM 1995: fair sharing with carried credit.
     \item Bainbridge, ``Ironies of Automation,'' Automatica, 1983: why human monitoring degrades.
   \end{itemize}
+  \mlsyscredit{Worked calculations: MLSysIM 0.4.1, except where a slide cites another source.}
   \note{%
   \mlsysnotemeta{1 min}{Core}%
   The chapter covers today's material in the same order. Work the Napkin Math examples by hand, because the admission test becomes clear once you have done the subtraction yourself. For practice in code, take the mini-SWE-agent loop and add a trajectory record, a pause flag, and a cost check that reserves money before it sends a call.
@@ -785,7 +807,7 @@
     \end{column}
     \begin{column}{0.62\textwidth}
       {\small\textcolor{lightgray}{NEXT LECTURE \textbar{} DURABLE EXECUTION}}\\[0.5cm]
-      {\LARGE\bfseries When the host crashes after a test is sent, what does the runtime know upon restart?}
+      {\LARGE\bfseries When the host crashes after a test is sent, what does the runtime know upon restart?\par}
     \end{column}
   \end{columns}
   \note{%

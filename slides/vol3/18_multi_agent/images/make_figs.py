@@ -295,8 +295,8 @@ def gantt(k):
     arr((55.0, 1.0), (62.5, 1.0), is_crit=False, dst_crit=False)
     seg([105.5, 105.5], [2.0 - h / 2, 0.95], is_crit=True, cap='butt')
     arr((105.5, 1.0), (105.5, 0.0 + h / 2), is_crit=True, dst_crit=True)
-    seg([76.5, 76.5], [1.0 - h / 2, 0.0], is_crit=False)
-    arr((76.5, 0.0), (105.5, 0.0), is_crit=False, dst_crit=True)
+    seg([79.0, 79.0], [1.0 - h / 2, 0.0], is_crit=False)
+    arr((79.0, 0.0), (105.5, 0.0), is_crit=False, dst_crit=True)
     if k >= 2:
         ys = n - 1 - 5
         ax.annotate('', xy=(105.5, ys), xytext=(79.0, ys), arrowprops=dict(arrowstyle='<->', color=C['data'], lw=2), zorder=4)

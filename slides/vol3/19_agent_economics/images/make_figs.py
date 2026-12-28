@@ -320,7 +320,7 @@ def cascade(step):
             s.text(x0 + wa + (wr - wa) / 2, y + 51, f'{reach - acc:,}', 21, P['fault'][2], bold=True)
         s.text(x0 + wr + 10, y + 51, f'of {reach:,}', 20, '#334155', anchor='start')
         s.line(x0 - 8, y + 4, x0 - 8, y + 82, VIO, 5)
-    s.text(8, 378, 'green: accepted and exits;  red: rejected and escalates', 20, '#334155', anchor='start')
+    s.text(8, 378, 'green: accepted and exits;  red: rejected', 20, '#334155', anchor='start')
     if step >= 2:
         s.text(781, 52, 'Per accepted', 22, INK, bold=True)
         s.text(781, 80, 'result', 22, INK, bold=True)

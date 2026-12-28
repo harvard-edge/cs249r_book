@@ -261,6 +261,12 @@
 
   The chart builds up from there. A single observation from three cameras takes 419 MB. Five seconds of history, at ten observations a second, takes 21 GB, which is more than the model's own weights.  Reading it would also occupy the memory bus that the cameras and the weights share. OpenVLA and our intent model avoid this cost by starting over with each new frame.
 
+  \notecue{Work it out}{Each of 32 layers stores a key and a value, each with 4,096 elements of two bytes. Each observation adds about 800 tokens, and the cache keeps them all.
+  \[\begin{gathered}% calc: kv-history
+    \text{bytes per token} = 2 \times 32 \times 4{,}096 \times 2\ \text{B} = 524{,}288\ \text{B}\\
+    \text{history} = 524{,}288 \times 800 \times 10 \times 5\ \text{B} \approx 21.0\ \text{GB}
+  \end{gathered}\]}
+
   \notecue{Watch for}{The five-second history is a thought experiment from the chapter. OpenVLA as published does not keep one.}
 }
 \end{frame}
@@ -340,6 +346,13 @@
 
   The roofline plot (Williams, Waterman, and Patterson 2009) shows why the phases behave so differently. Its horizontal axis is how much arithmetic the chip does for each byte it fetches. Decode fetches a weight, uses it for one token, and moves on. The bus sets the pace, and the GPU can reach less than half a percent of its peak. Prefill fetches the same weight and uses it for all 288 tokens. The GPU stays busy, and arithmetic becomes the limit.
 
+  \notecue{Work it out}{At batch size one, each use of a two-byte FP16 weight takes one multiplication and one addition. Compare the operations per byte with the ridge at peak rates.
+  \[\begin{gathered}% calc: weight-intensity
+    \text{intensity} = \text{operations per use} \times \text{uses per weight} / \text{bytes per weight}\\
+    \text{decode: } 2 \times 1 / (2\ \text{B}) = 1\ \text{FLOP/B} < 210.8\ \text{FLOP/B}\\
+    \text{prefill: } 2 \times 288 / (2\ \text{B}) = 288\ \text{FLOP/B} > 210.8\ \text{FLOP/B}
+  \end{gathered}\]}
+
   \notecue{Watch for}{The two phases need different remedies. Storing each weight in fewer bytes speeds up decode and leaves prefill as it was. The systems appendix reviews rooflines.}
 }
 \end{frame}
@@ -366,6 +379,12 @@
   \note{%
   \mlsysnotemeta{4 min}{Core}%
   We can now price a whole answer by adding the two phases. Prefill is limited by arithmetic, so divide its operations by the rate the GPU achieves, which we take to be half its peak. Decode is limited by the bus, so count its sweeps. The model writes seven tokens. How long does one answer take with 16-bit weights?
+
+  \notecue{Work it out}{The full prefill work includes both linear projections and attention. The first weight sweep overlaps prefill arithmetic, so the longer time determines when the first token appears.
+  \[\begin{gathered}% calc: fp16-answer
+    \text{prefill compute} = 4.053743271936 \times 10^{12}\ \text{FLOP} / (21.5\ \text{TFLOP/s}) \approx 188.546\ \text{ms}\\
+    \text{answer} = [\max(188.546, 98.039) + (7 - 1) \times 98.039]\ \text{ms} \approx 777\ \text{ms}
+  \end{gathered}\]}
 
   \notecue{Check}{Prefill takes 189 ms, and it produces the first output token as it finishes. The other six tokens need a sweep each, for 588 ms. The total is 777 ms, well over the 500 ms period. Counting seven sweeps forgets the token that prefill delivers. INT4 weights cut each sweep to a quarter, so decode falls to 147 ms while prefill stays the same. That gives 336 ms, the time in our opening log. Three answers a second would need 333 ms, so the robot settles for two.}
 
@@ -426,7 +445,13 @@
   \mlsysnotemeta{2 min}{Optional}%
   With the weights compressed, prefill is the larger part of the time. Prefill grows with the number of tokens the model reads, so the next idea is to read less. Suppose we halve the input. Would one answer then fit in 200 ms, which is what five answers a second requires?
 
-  \notecue{Check}{It would not. Prefill falls to about 94 ms, but decode still takes 147 ms, because the model writes as many tokens as before. The total is 241 ms. A student who halves the whole 336 ms will say yes, and the error is to shrink both parts when only one depends on the input. To fit, prefill would have to finish in 53 ms, which allows about 81 tokens. One camera view alone needs 256.}
+  \notecue{Work it out}{Reserve the full decode time. Scale the original 288 tokens by the fraction of prefill time available, then round down.
+  \[\begin{gathered}% calc: token-limit
+    \text{token limit} = \lfloor \text{original tokens} \times \text{time left} / \text{original prefill time} \rfloor\\
+    \lfloor 288 \times (200 - 147.059) / 188.546 \rfloor = 80\ \text{tokens}
+  \end{gathered}\]}
+
+  \notecue{Check}{It would not. Prefill falls to about 94 ms, but decode still takes 147 ms, because the model writes as many tokens as before. The total is 241 ms. A student who halves the whole 336 ms will say yes, and the error is to shrink both parts when only one depends on the input. To fit, prefill would have to finish in 53 ms, which allows at most 80 tokens. One camera view alone needs 256.}
 }
 \end{frame}
 
@@ -472,6 +497,12 @@
   \mlsysnotemeta{2.5 min}{Core}%
   Chunks solve the supply problem, so perhaps the large model could produce fresh ones itself if it wrote its output faster. The chart compares four ways of writing a chunk, all on the same INT4 model. Binned tokens spell out one value at a time, as OpenVLA does. FAST (Pertsch et al. 2025) compresses the motion into about 30 tokens. A parallel head (Kim et al. 2025) produces every value in one pass. A flow expert (Black et al. 2024) is a small extra network that starts from random noise and refines it into a motion in ten steps. Which of them delivers a fresh chunk within 50 ms?
 
+  \notecue{Work it out}{After one prefill, each step reads 600 MB of weights and 150.995 MB of cached keys and values. The bus sustains 142.8 MB per millisecond. Each step overlaps its 0.447 ms of arithmetic with the transfer.
+  \[\begin{gathered}% calc: flow-expert
+    \text{transfer} = (600 + 150.995)\ \text{MB} / (142.8\ \text{MB/ms}) \approx 5.259\ \text{ms}\\
+    \text{flow} = [188.546 + 10 \times \max(0.447, 5.259)]\ \text{ms} \approx 241\ \text{ms} > 50\ \text{ms}
+  \end{gathered}\]}
+
   \notecue{Check}{None of them does, so the answer is D. The slowest takes 2.9 s and the fastest 241 ms, so the choice matters. But all four need the large model to read the new image first, and that prefill alone takes 189 ms. The flow expert's own network is small, yet it waits for the same prefill.}
 }
 \end{frame}
@@ -494,6 +525,13 @@
   Because the large model cannot renew the motion in time, the robot carries a second, much smaller one. The diagram shows how the two work together. After 336 ms, the intent model sends the target pose and capture time to both the chunk policy and the permission path. This lets the permission path check the target directly. The chunk policy has 80 million parameters, and one sweep of its weights takes about a millisecond. That leaves most of its 40 ms for reading camera images and computing the motion. It sends sixteen setpoints at a time to the permission path.
 
   Both models use one memory bus, so we check that they fit. The intent model streams its weights seven times per answer and the chunk policy once. Together they use 37 percent of what the bus can sustain.
+
+  \notecue{Work it out}{The intent model reads 3.5 GB per sweep and answers twice a second. The chunk policy reads 0.16 GB per sweep and answers 20 times a second.
+  \[\begin{gathered}% calc: weight-traffic
+    \text{traffic per model} = \text{sweeps per answer} \times \text{size} \times \text{rate}\\
+    (7 \times 3.5 \times 2 + 1 \times 0.16 \times 20)\ \text{GB/s} = 52.2\ \text{GB/s}\\
+    \text{share} = 52.2 / 142.8 \approx 37\%
+  \end{gathered}\]}
 
   \notecue{Watch for}{The 37 percent is an average. For 147 ms of every 500, the intent model's decode can fill the bus. The 40 ms target must therefore be measured with both models running (Lecture 13).}
 }
@@ -532,6 +570,13 @@
 
   The robot therefore uses a tracker, which estimates the mug's speed and predicts where the mug will be. (Lecture 9 builds one.) Now only a change of speed matters, such as the mug slipping on the belt. A slip starts slowly and builds up, which is why the green curve bends upward. With the slip we assume, it uses up the 12 mm margin at 219 ms. This time is the evidence horizon. At 90 ms the drift is only 2 mm, so each replacement arrives with time to spare.
 
+  \notecue{Work it out}{Assume slip starts from rest with constant acceleration. Its average speed is half its final speed. Measure age from capture and exclude the initial error.
+  \[\begin{gathered}% calc: slip-drift
+    \text{drift} = \text{slip acceleration} \times \text{age}^{2} / 2\\
+    \text{replacement: } 0.50\ \text{m} / \text{s}^{2} \times (0.090\ \text{s})^{2} / 2 = 2.025\ \text{mm}\\
+    \text{chunk end: } 0.50\ \text{m} / \text{s}^{2} \times (0.400\ \text{s})^{2} / 2 = 40\ \text{mm}
+  \end{gathered}\]}
+
   \notecue{Watch for}{A chunk with 400 ms of setpoints is not 400 ms of permission. By its end, a slip could have moved the mug 40 mm.}
 }
 \end{frame}
@@ -546,6 +591,12 @@
   We now have a replacement time and an evidence horizon, and the timeline puts them on one clock. It starts when the camera takes the picture for chunk 0. Computing the chunk takes the first 40 ms. Chunk 0 then drives the arm until 90 ms, when chunk 1 replaces it. It is in force for only 50 ms. The 16 setpoint ticks start at capture and end at 375 ms. The last 25 ms interval ends at 400 ms.
 
   The rest is a reserve in case a replacement comes late. The light green stretch, up to 219 ms, can fill such a gap, but only while its evidence and the chunk lease both hold. The hatched stretch after it cannot, because the mug may no longer be where the chunk expects it. Reaching the normal replacement at 90 ms takes only four 25 ms steps, so sixteen setpoints are more than enough.
+
+  \notecue{Work it out}{Round up to cover the time from capture to immediate replacement. Interpolation needs a waypoint at each end of the sequence of intervals.
+  \[\begin{gathered}% calc: chunk-supply
+    \text{intervals} = \lceil (\text{renewal period} + \text{inference time}) / \text{spacing} \rceil\\
+    \lceil (50 + 40) / 25 \rceil = 4\ \text{intervals} \qquad \text{waypoints: } 4 + 1 = 5
+  \end{gathered}\]}
 
   \notecue{Watch for}{If replacements stop altogether, the length of the chunk does not decide how long the arm keeps moving. A time limit called the chunk lease does, and Lecture 4 works out its length.}
 }
@@ -615,6 +666,12 @@
   Replacing a chunk every 50 ms raises one more problem, because the end of one chunk and the start of the next rarely line up. Switching abruptly would jerk the arm. ACT's own code, shown here, smooths the change by averaging all the chunks that cover the current moment, with the oldest counting most. On our robot at most seven chunks overlap.
 
   The drawing shows the danger. The older chunk passes the obstacle on the left and the newer one on the right. Each is a good plan, and their average runs straight into the obstacle. An average also mixes in old evidence, so expired chunks must be left out. Real-time chunking (Black, Galliker, and Levine 2025) avoids averaging. It keeps the setpoints that will run while the policy computes, and the policy completes the motion to fit them.
+
+  \notecue{Work it out}{Each chunk has 16 entries spaced 25 ms apart. Fixed inference takes 40 ms, so the first two entries have passed on the grid. Each 50 ms renewal advances two entries, and the usable entries divide evenly by that stride.
+  \[\begin{gathered}% calc: arrived-overlap
+    \text{elapsed: } \lceil 40 / 25 \rceil = 2 \qquad \text{stride: } 50 / 25 = 2\\
+    \text{overlap} = \text{usable entries} / \text{stride} = (16 - 2) / 2 = 7
+  \end{gathered}\]}
 
   \notecue{Watch for}{Averaging does not guarantee a smooth motion. Lecture 4 fills in the points between setpoints, and Lecture 11 keeps the joined motion within the arm's acceleration and torque limits.}
 }
@@ -706,7 +763,7 @@
   \mlsysnotemeta{2 min}{Core}%
   A proposal can carry every one of those fields and still be mistaken. A carton near the belt has a photograph of a mug printed on it. The model recognizes the handle and proposes a grasp. The motion is smooth, within the joint limits, and on time. Nothing in the message shows that the handle is only ink.
 
-  The depth sensor does show it. The plots trace the measured surface along the proposed grasp. A real handle stands out from the surface, as on the left. The printed one is flat, as on the right, so the permission path refuses. It also refuses when depth is missing, because a grasp that cannot be checked must not be allowed to run.
+  The depth sensor does show it. The plots illustrate the surface along the proposed grasp. A real handle stands out from the surface, as on the left. The printed one is flat, as on the right, so the permission path refuses. It also refuses when depth is missing, because a grasp that cannot be checked must not be allowed to run.
 
   \notecue{Watch for}{Checks on the format of a message catch missing or impossible numbers. They cannot catch a well-formed plan aimed at the wrong thing. That takes separate evidence about the physical scene.}
 }
@@ -864,6 +921,7 @@
     \item Zhao et al., ACT, RSS 2023, with its code: action chunks and temporal ensembling.
     \item Kim et al., ``OpenVLA,'' 2024: an open 7B VLA with INT4 and INT8 measurements.
   \end{itemize}
+  \mlsyscredit{Worked calculations: MLSysIM 0.4.1, except where a slide cites another source.}
   \note{%
   \mlsysnotemeta{0.5 min}{Core}%
   Read Chapter 3 first, and check today's three calculations against its Napkin Math boxes. After that, each paper on the list covers one idea from the lecture. Wulf and McKee named the memory wall, and Williams and his colleagues introduced the roofline. Pope and colleagues analyze prefill and decode. Zhao and colleagues introduced ACT, and their code is public. Kim and colleagues describe OpenVLA, including the compressed versions we compared.
@@ -875,11 +933,11 @@
 \begin{frame}[c]
   \begin{columns}[c]
     \begin{column}{0.28\textwidth}
-      \centering\mlsyskitfig[width=\textwidth,height=3.6cm,keepaspectratio]{stack_nervous}
+      \centering\mlsyskitfig[width=\textwidth,height=3.6cm,keepaspectratio]{divstack_nervous}
     \end{column}
     \begin{column}{0.68\textwidth}
       {\small\textcolor{lightgray}{NEXT LECTURE \textbar{} THE NERVOUS SYSTEM}}\\[0.5cm]
-      {\Large\bfseries Why must a moving machine keep checking its commands when its learned model stops responding?}
+      {\Large\bfseries Why must a moving machine keep checking its commands when its learned model stops responding?\par}
     \end{column}
   \end{columns}
   \note{%

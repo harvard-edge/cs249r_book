@@ -239,6 +239,13 @@
     \mlsysnotemeta{2.5 min}{Core}%
     The ladder puts training near the bottom, and one might assume that the compute bill is the reason. We can find out by working through the \$58 from the opening example. Each parameter needs about six floating-point operations per token, two in the forward pass and four in the backward pass. The accelerators sustain only 30 percent of their peak rate during training. Estimate the total work, then the time, and then the bill.
 
+    \notecue{Work it out}{At 3,600 seconds per hour, convert cluster time to hours. For the 300 residual failures, assume the same run length and epoch count.
+    \[\begin{gathered}% calc: tuning-bill
+      \text{bill} = \text{work} / \text{cluster rate} / \text{seconds per hour} \times \text{accelerators} \times \text{hourly price}\\
+      1.56155904 \times 10^{19} / (4.7472 \times 10^{15}) / 3{,}600 \times 16 \times \$4 \approx \$58.48\\
+      \text{residual bill} = \$58.48 \times 300 / 3{,}000 \approx \$5.85
+    \end{gathered}\]}
+
     \notecue{Check}{Three passes over the 3,000 runs make 36.9 million tokens. Six operations for each of 70.6 billion parameters, repeated for every token, give the total work. Dividing by the rate that sixteen accelerators sustain gives 0.91 hours, which costs about \$58 at \$4 per accelerator-hour. An answer of 0.27 hours means that the 30 percent was left out. The bill is small, so cost alone does not explain why training comes last. The better reason is that training leaves all 2,700 schema and sandbox failures in place.}
 
     \notecue{Watch for}{The \$58 covers accelerators only. Collecting, reviewing, and evaluating the data cost extra.}
@@ -371,13 +378,19 @@
     \begin{column}{0.44\textwidth}
       \small \textbf{MinHash} gives each record a short signature that is cheap to compare.\\[0.12cm]
       $J$: shared features $\div$ all features of a pair\\[0.25cm]
-      \uncover<2->{\textbf{Measured in the corpus:} 57.3\% of resolved patches have a near-duplicate ($J \ge 0.8$) for the same issue.}
+      \uncover<2->{\textbf{Measured in the corpus:} 57.3\% of screened patches have a near-duplicate ($J \ge 0.8$) for the same issue.}
     \end{column}
   \end{columns}
   \mlsyscredit{\bookref{sec-vol3-trajectory-dedup-minhash} (32 bands of 4 rows). Measured: corpus\_stats.py, datasketch MinHash LSH on token 5-grams of 13,199 resolved patches.}
   \note{%
     \mlsysnotemeta{2 min}{Optional}%
     A task group can hold only the relatives we know about, and a bug copied between repositories may leave no record. Comparing every pair of records would find it, but the number of pairs grows with the square of the corpus. MinHash avoids that work. It reduces each record to a short signature, built so that two signatures tend to agree in proportion to $J$, the share of features the records have in common. An index then compares pieces of the signatures and sends a pair to review when any piece matches. On the curve, very different pairs are almost never sent, and pairs at 0.8 almost always are.
+
+    \notecue{Work it out}{Each row agrees independently with probability $J$, for $J$ of 0.5 or 0.8. All 4 rows must agree in at least one of 32 bands.
+    \[\begin{gathered}% calc: minhash-review
+      P(\text{review}) = 1 - (1 - J^{\text{rows}})^{\text{bands}}\\
+      1 - (1 - 0.5^{4})^{32} \approx 0.8732 \qquad 1 - (1 - 0.8^{4})^{32} \approx 0.99999995
+    \end{gathered}\]}
 
     In the public corpus, more than half of the successful patches have a near-duplicate for the same issue. A flagged pair should be inspected before anything is deleted. Two runs can reach the same patch by different paths, and both may be worth keeping.
 
@@ -496,6 +509,13 @@
     \mlsysnotemeta{3 min}{Core}%
     Running clean tests is reliable but slow, so the order of the checks matters. The table gives the share of records that pass each check and the time each check takes. The record and permission checks must come first. Target review must come last, because it reads the test results. That leaves one choice. Decide whether the process audit or the tests should run first.
 
+    \notecue{Work it out}{For independent checks, weight each duration by the chance of reaching it.
+    \[\begin{gathered}% calc: admission-order
+      \text{audit first: } 0.01 + 0.95 \times 0.04 + 0.95 \times 0.90 \times (0.20 + 0.80 \times 8 + 0.80 \times 0.40 \times 2) = 6.2382\\
+      \text{tests first: } 0.01 + 0.95 \times 0.04 + 0.95 \times 0.90 \times (8 + 0.40 \times 0.20 + 0.40 \times 0.80 \times 2) = 7.5036\\
+      \text{saved} = 1 - 6.2382 / 7.5036 \approx 16.9\%
+    \end{gathered}\]}
+
     \notecue{Check}{A good early check removes bad records cheaply, so divide its time by the share it rejects. The audit takes 0.2 seconds and rejects one record in five, or 1 second per rejection. The tests take 8 seconds and reject 60 percent, or 13.3 seconds per rejection. The audit goes first, and the records it rejects never occupy a test slot. The same records are admitted either way, because each must pass every check.
 
 Choosing the shorter check gives the right answer here, but not always. If the audit took 2 seconds and passed 95 percent, each rejection would cost 40 seconds, and the tests should go first.}
@@ -586,6 +606,12 @@ Choosing the shorter check gives the right answer here, but not always. If the a
     \mlsysnotemeta{2.5 min}{Optional}%
     A team that wants recovery records in its training set must decide how many, and the answer depends on what it counts. In the hypothetical corpus on the left, a quarter of the records are recoveries. Each one is long, because it holds the mistake, the error message, and the repair, so recoveries take up 45 percent of the stored tokens. Most of that text is context, however, and they supply only 39 percent of the selected targets. The public corpus shows a similar effect. Successful runs with a refused edit are 30 percent of the runs but 42 percent of the text, because on average they are 1.75 times as long.
 
+    \notecue{Work it out}{Direct, recovery, and negative records hold 234, 231.25, and 49 million tokens respectively, and training processes only the first two classes once.
+    \[\begin{gathered}% calc: recovery-share
+      \text{stored share} = 231.25 / (234 + 231.25 + 49) \approx 44.97\%\\
+      \text{admitted share} = 231.25 / (234 + 231.25) \approx 49.70\%
+    \end{gathered}\]}
+
     Asking for 25 percent recovery by counting records would therefore commit nearly half the compute to them. It is clearer to state the mixture in target tokens, which are what the model learns from, and to plan compute in processed tokens.
 
     \notecue{Watch for}{The last bar on the right counts everything the model wrote. Selecting targets with care would change that share.}
@@ -611,6 +637,12 @@ Choosing the shorter check gives the right answer here, but not always. If the a
     When demonstrations are scarce, a team can let the model make its own. The model attempts each task several times, a verifier keeps the passing runs, and the model trains on them. This is called rejection-sampling fine-tuning, and its yield depends on how hard the tasks are. The left chart assumes eight attempts per task. The blue curve is the chance of at least one pass, which is what imitation needs. For a task solved 5 percent of the time, that chance is only 0.34, and one harvested success takes about 24 attempts.
 
     The purple curve is the chance of seeing both a pass and a failure, which a preference comparison based on pass or fail needs. It is low for very hard tasks, where everything fails, and just as low for very easy ones, where everything passes. The right chart shows how real tasks fall. In the public corpus, 76.7 percent of issues were never solved, and fewer than a quarter offer both outcomes.
+
+    \notecue{Work it out}{Run all eight attempts and count one success per batch with at least one pass. Each independent attempt has the same pass probability $p$, here 0.05, 0.50, or 0.95. Subtract the probabilities that all attempts pass or all fail.
+    \[\begin{gathered}% calc: mixed-outcomes
+      P(\text{mixed}) = 1 - p^k - (1 - p)^k\\
+      1 - 0.05^{8} - 0.95^{8} \approx 0.34 \qquad 1 - 2 \times 0.50^{8} \approx 0.99
+    \end{gathered}\]}
 
     \notecue{Watch for}{A task on which every run passes offers no contrast, but its runs are still candidate demonstrations.}
   }
@@ -701,7 +733,14 @@ Choosing the shorter check gives the right answer here, but not always. If the a
     \mlsysnotemeta{2.5 min}{Core}%
     In a collector, agents produce records and verifiers check them. Between the two sits a staging store, where records wait. In normal operation the verifiers are only 75 percent busy, so the store looks safe. Then a broken fixture makes every test hang until its 120-second timeout. Verifiers can now check 4.3 records a second, while 22.8 arrive. The red line shows that the store would fill in 216 seconds if dispatch continued at that rate.
 
-    Set the alert threshold at or below 60 percent of capacity, counting completed records only. The dashed line marks 19.2 GB. Crossing it slows dispatch, leaving room for records in flight and arrivals during the reaction delay. Dispatch stops when credits run out. Designers of network switches faced the same problem. In the scheme that Kung and colleagues published in 1994, for asynchronous transfer mode (ATM) networks, a sender transmits only while it holds a credit for a free slot at the receiver. We borrow the rule. Each run takes one credit before it starts, large enough for the biggest record it could produce.
+    \notecue{Work it out}{Start empty. With steady flows and no credit limit, count only completed 8 MB records. Allow 30 seconds to stop dispatch.
+    \[\begin{gathered}% calc: staging-limit
+      \text{growth} = (1{,}024 / 45 - 512 / 120) \times 8\ \text{MB/s} \approx 147.91\ \text{MB/s}\\
+      \text{fill time} = 32{,}000\ \text{MB} / (147.91\ \text{MB/s}) \approx 216\ \text{seconds}\\
+      \text{alert limit} = (32{,}000 - 1{,}024 \times 8 - 30 \times 147.91)\ \text{MB} \approx 19{,}371\ \text{MB}
+    \end{gathered}\]}
+
+    Set the alert threshold at or below 60 percent of capacity, counting completed records only. The dashed line marks 19.2 GB. Crossing it triggers a stop after 30 seconds, leaving room for records in flight and arrivals during the delay. Dispatch also stops when credits run out. Designers of network switches faced the same problem. In the scheme that Kung and colleagues published in 1994, for asynchronous transfer mode (ATM) networks, a sender transmits only while it holds a credit for a free slot at the receiver. We borrow the rule. Each run takes one credit before it starts, large enough for the biggest record it could produce.
   }
 \end{frame}
 
@@ -865,6 +904,7 @@ The record cannot serve as a preference pair. By the time the agent wrote e4, it
     \item Gebru et al., ``Datasheets for Datasets,'' CACM 2021.
     \item Shumailov et al., ``AI Models Collapse When Trained on Recursively Generated Data,'' Nature 2024.
   \end{itemize}
+  \mlsyscredit{Worked calculations: MLSysIM 0.4.1, except where a slide cites another source.}
   \note{%
     \mlsysnotemeta{0.5 min}{Core}%
     Start with the chapter sections, and work the Napkin Math examples by hand, since they contain the calculations we did today. The papers show where the ideas came from. Saltzer, Reed, and Clark argue that a function belongs where it can be done completely and correctly, which is why we repair a schema before training around it. Hellerstein and Stonebraker ordered expensive database filters by cost per rejection, as we did with the admission checks. Ross, Gordon, and Bagnell explain why a model trained only on clean examples goes further wrong after its first mistake. Gebru and colleagues propose datasheets for datasets, and Shumailov and colleagues document model collapse.

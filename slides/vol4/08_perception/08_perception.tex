@@ -193,7 +193,7 @@
   \mlsyscredit{KITTI raw data, drive 2011\_09\_26\_0001, frame 0, and its calibration (Geiger et al., IJRR 2013; CC BY-NC-SA 3.0). Projection: ours.}
   \note{%
   \mlsysnotemeta{1.5 min}{Optional}%
-  This picture lays the lidar's measurements over the camera's. It comes from KITTI, a public dataset recorded from a car in Karlsruhe, Germany, and published in 2013. The photograph is one camera frame. The dots are laser returns from one turn of the lidar, placed on the pixels they correspond to and colored by distance.
+  This picture lays the lidar's measurements over the camera's. It comes from KITTI, a public dataset recorded from a car in Karlsruhe, Germany, and published in 2013. The photograph is one camera frame. The dots are laser returns from one turn of the lidar, placed on the pixels they correspond to and colored by camera depth.
 
   The photograph shows what things are, such as a parked car, a road, and a row of trees. Only the dots say how far away they are, and the nearest parked car is about 23 m ahead. There are no dots across the top because the lidar scans a limited band of angles and never looks that high. Putting each dot on the right pixel took a careful calibration between the two sensors, and we return to that in the next section.
 }
@@ -270,6 +270,12 @@
 
   Two other times are easier to record, and both are wrong. The amber line is the corrected start of the first row's exposure, which is 8 ms too early. The red line is the moment the finished frame arrives in the computer's memory, after the readout and a hardware transfer called direct memory access (DMA). That is 26.6 ms too late. A program that trusts the arrival time believes the picture was taken 39.9 mm farther down the aisle than it was. The remedy is to trigger the camera in hardware and add half of the exposure time to the corrected start.
 
+  \notecue{Work it out}{The base moves forward at a constant 1.5 mm per millisecond. After half the exposure, readout takes 16.6 ms, link transport 0.8 ms, and DMA with queuing 1.2 ms in sequence.
+  \[\begin{gathered}% calc: arrival-offset
+    \text{delay} = (16 / 2 + 16.6 + 0.8 + 1.2)\ \text{ms} = 26.6\ \text{ms}\\
+    \text{pose error} = 1.5\ \text{mm/ms} \times 26.6\ \text{ms} = 39.9\ \text{mm}
+  \end{gathered}\]}
+
   \notecue{Watch for}{Automatic exposure changes the shutter time from frame to frame, so the half exposure must come from each frame's own metadata.}
 }
 \end{frame}
@@ -294,13 +300,13 @@
     \end{column}
   \end{columns}
   \vspace{0.1cm}
-  {\small Across 111 sweeps: color stamps +10.5 ms, gray +16.7 ms after the trigger.}
+  {\small Across 111 sweeps: image\_02 +10.5 ms, image\_00 +16.7 ms after the trigger.}
   \mlsyscredit{KITTI raw, drive 2011\_09\_26\_0001 extract, timestamp files (excerpt, date omitted); Geiger et al., IJRR 2013, \S III.A. Medians (derived).}
   \note{%
   \mlsysnotemeta{1.5 min}{Optional}%
   This error appears in real logs as well. The lines on the left come from KITTI, a public dataset recorded from a car. On that car, the spinning lidar closes a switch each time it faces forward, and the switch triggers all the cameras together. The cameras therefore capture the same moment.
 
-  The log says otherwise. The color images are stamped about 10.5 ms after the trigger, and the gray images about 16.7 ms after it. Our reading is that the computer wrote down each time when it handled the data, and it reached the gray images later. At the car's speed in the first synchronized frame (13.2 m/s), a program that believed the gray stamp would misplace the image by about 22 cm.
+  The log says otherwise. Across the 111 sweeps, the median delay is 10.5 ms for the color camera \texttt{image\_02} and 16.7 ms for the gray camera \texttt{image\_00}. Our reading is that the computer wrote down each time when it handled the data, and it reached the gray images later. At the car's speed in the first synchronized frame (13.2 m/s), a program that believed the gray stamp would misplace the image by about 22 cm.
 
   \notecue{Watch for}{KITTI's authors document this offset and also publish synchronized data. The files show how any computer behaves when it stamps data on arrival.}
 }
@@ -380,6 +386,13 @@
   We now know when a measurement was taken, and we still need to know where. A sensor reports positions relative to itself. To act on one, the robot carries it through a chain of coordinate frames, from the sensor to the robot's body and from the body to the building. The names shown here follow a convention of the Robot Operating System (ROS) called REP 105. The \texttt{odom} frame follows the robot smoothly but drifts. The \texttt{map} frame is corrected against the building, so it may jump.
 
   The last link, from the body to the sensor, comes from calibration. The file on the right is a real calibration, with a rotation, an offset, and the camera's lens values. A small mistake in it grows with distance. If the mount turns by one degree, an object at the rack end appears 19.2 mm away from its true place. At 15 m the error is 262 mm, more than the 150 mm our robot keeps between its side and the racks.
+
+  \notecue{Work it out}{One degree is $\pi/180$ radians, about 0.017453. For a point straight ahead, use the small-angle approximation to estimate the sideways shift.
+  \[\begin{gathered}% calc: yaw-error
+    \text{lateral error} \approx \text{range} \times \text{yaw error in radians}\\
+    1{,}100\ \text{mm} \times 0.017453 \approx 19.2\ \text{mm}\\
+    15{,}000\ \text{mm} \times 0.017453 \approx 262\ \text{mm} > 150\ \text{mm}
+  \end{gathered}\]}
 
   \notecue{Watch for}{Calibration does not last. Shocks and temperature change it, so every observation must name the calibration it used.}
 }
@@ -484,6 +497,12 @@
 
   This also lets us set a limit. A frame is refused if its age plus the clock bound exceeds 51.8 ms at dispatch. The limit is the budgeted age plus 0.2 ms, the most that the two clocks may disagree. To see how quickly age builds up, suppose one frame is dropped. If the robot reuses the previous picture, it is 16.7 ms older. That is another 25 mm of travel, more than an eighth of the distance that was left.
 
+  \notecue{Work it out}{At the same dispatch instant, the previous frame is one period older at 60 frames per second. The base keeps moving at 1.5 m/s with 187.1 mm of clearance left.
+  \[\begin{gathered}% calc: dropped-frame
+    \text{extra travel} = 1.5\ \text{m/s} / (60\ \text{1/s}) = 25.0\ \text{mm}\\
+    \text{share used} = 25.0\ \text{mm} / (187.1\ \text{mm}) \approx 13.4\%
+  \end{gathered}\]}
+
   \notecue{Watch for}{A new proposal computed from an old frame still rests on old evidence. Its age counts from the capture of that frame.}
 
   \notecue{Next}{Why would a healthy camera system drop a frame at all?}
@@ -538,6 +557,13 @@
   So far we have dated the camera, but the clearance check rests on the lidar, and its range has an age too. The simplest way to use a lidar is to wait for a full turn and process all the points together. The lower bar shows what that costs. The turn takes 50 ms, the sensor may need 10 ms more to deliver its data, and the clocks may disagree by 1 ms. The oldest point can then be 61 ms old, older than the camera frame at dispatch.
 
   The robot, however, needs only the points that face the aisle, and the beam crosses that sector in 8.5 ms. For a single beam, if those points are released as soon as they are complete, the oldest is at most 19.5 ms old. The same sensor now gives a much fresher range.
+
+  \notecue{Work it out}{The beam turns uniformly from one edge of the centered aisle. At 1.10 m, the aisle spans 1.30 m. Use the fraction of a $360^\circ$ turn.
+  \[\begin{gathered}% calc: sector-age
+    \text{half width / range} = (1.30 / 2) / 1.10 \approx 0.5909\\
+    \text{sector} = 2 \arctan(0.5909) \approx 61.16^\circ\\
+    \text{upper age} = (50 \times 61.16 / 360 + 10 + 1)\ \text{ms} \approx 19.5\ \text{ms}
+  \end{gathered}\]}
 
   \notecue{Watch for}{Both bars stop before the robot's computer has processed the points, and that time must be measured. Delay also reduces the phase margin of any feedback loop that uses perception, as in Lecture 4.}
 }
@@ -634,6 +660,12 @@
 
   We find the margin without assuming a bell curve. We sort the residual norms and take the one at the rank shown, a method called split-conformal calibration. With 1,000 residuals, it is the 991st, or the tenth largest. With fewer than 99, there is no such rank, and the test is too short.
 
+  \notecue{Work it out}{Assume the calibration and new residuals are exchangeable. The rank cannot exceed $n$. A miss probability of 0.01 leaves 0.99 for coverage.
+  \[\begin{gathered}% calc: minimum-rank
+    (n + 1)(1 - \alpha) \le n \quad \Longrightarrow \quad n \ge (1 - \alpha) / \alpha\\
+    n \ge 0.99 / 0.01 = 99
+  \end{gathered}\]}
+
   \notecue{Watch for}{The 99 percent is an average over repeated tests. It holds only while conditions match them, so a new floor needs new tests. About one error in a hundred may still exceed the margin, so the robot must also be able to stop.}
 }
 \end{frame}
@@ -684,7 +716,7 @@
   {\normalsize Which hurts the estimate more: dropping a frame, or accepting it 26.6 ms misdated?}\\[0.10cm]
   \uncover<2->{\safeimg[width=14.0cm,height=3.8cm,keepaspectratio]{lostmis.pdf}}\\[0.04cm]
   \uncover<2->{\small $\Delta x = v\,\delta t + \tfrac{1}{2} a\,\delta t^2$: a wrong stamp displaces the obstacle and narrows the spread.}
-  \mlsyscredit{\bookref{sec-perception-failure-modes} and equation 10 (schematic distributions; offset (derived)).}
+  \mlsyscredit{\bookref{sec-perception-failure-modes} and equation 10 (schematic distributions; offset derived).}
   \note{%
   \mlsysnotemeta{2.5 min}{Core}%
   Some sensor failures are obvious and others are silent, and this vote compares one of each. The robot tracks an obstacle by combining every new frame with its current estimate. In the first case, one frame never arrives. In the second, it is accepted with a time that is wrong by 26.6 ms, the arrival error we met earlier. Decide which does more harm to the estimate.
@@ -882,9 +914,11 @@
     \item Angelopoulos and Bates, ``Conformal Prediction: A Gentle Introduction,'' 2023.
     \item Gallego et al., ``Event-Based Vision: A Survey,'' TPAMI 2022.
   \end{itemize}
+  \mlsyscredit{Worked calculations: MLSysIM 0.4.1, except where a slide cites another source.}
   \note{%
   \mlsysnotemeta{0.5 min}{Core}%
-  Read the chapter and work its three Napkin Math problems by hand, because they produce many of the numbers in this lecture. The two interactive figures cover the slanted rack upright and the shared camera buffer. For practice with real data, download the timestamp files of one KITTI drive and find the 6 ms gap between the cameras.
+  Read the chapter and work its three Napkin Math problems by hand, because they produce many of the numbers in this lecture. The two interactive figures cover the slanted rack upright and the shared camera buffer. For practice with real data, download the timestamp files of one KITTI drive and find the 6 ms gap between \texttt{image\_02} and \texttt{image\_00}.
+  Use the \texttt{2011\_09\_26\_0001} extract. For each camera, pick the stamp nearest the forward timestamp of lidar sweep 20. Subtract the color stamp from the gray stamp.
 
   Among the readings, the KITTI paper is a good place to start, since it describes a complete set of sensors and their timing. Furgale and colleagues show how to estimate the time offset between a camera and an IMU. Hartley and Zisserman is the standard text on camera geometry. Angelopoulos and Bates explain the ranking rule behind the clearance inset, and Gallego and colleagues survey event cameras.
 
@@ -899,7 +933,7 @@
     \end{column}
     \begin{column}{0.62\textwidth}
       {\small\textcolor{lightgray}{NEXT LECTURE \textbar{} SPATIAL MEMORY}}\\[0.5cm]
-      {\LARGE\bfseries How long can a robot act on a scene it can no longer see?}
+      {\LARGE\bfseries How long can a robot act on a scene it can no longer see?\par}
     \end{column}
   \end{columns}
   \mlsyscredit{Photo: W.carter, CC0, Wikimedia Commons.}

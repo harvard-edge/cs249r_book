@@ -348,7 +348,7 @@ def staging():
             ax.axhspan(wm, store, color=AMBER_L)
             ax.axhline(wm, color=AMBER, lw=2, ls='--')
             label_bg = dict(facecolor=AMBER_L, edgecolor='none', pad=1)
-            ax.text(5, wm + 1.7, f'Alert threshold\n{wm:.1f} GB ({wm / store:.0%})\nDispatch slows',
+            ax.text(5, wm + 1.7, f'Alert threshold\n{wm:.1f} GB ({wm / store:.0%})\nStop in 30 s',
                     fontsize=12.5, color=AMBER, fontweight='bold', linespacing=1.3,
                     bbox=label_bg)
             ax.text(222, wm + 6.2, '8.2 GB in flight', fontsize=12, color=AMBER, bbox=label_bg)

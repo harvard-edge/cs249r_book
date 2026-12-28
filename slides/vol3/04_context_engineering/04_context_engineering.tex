@@ -213,6 +213,13 @@
 
   The larger window lets the last request in, but it does nothing about the resending. These are tokens, not dollars, and a discount on cached input can narrow the gap. A failed attempt pays whatever extra cost remains, so it raises the cost of every accepted task. The size of the window tells us the most we can send, and we still have to decide what to send.
 
+  \notecue{Work it out}{Each call sends 39,000 fixed tokens and adds a 4,000-token log. Pair the first call with the last, and work inward. Each pair carries 31 logs.
+  \[\begin{gathered}% calc: cumulative-input
+    \text{Appended input} = \text{calls} \times \text{fixed prompt} + \text{log size} \times \text{logs sent}\\
+    \text{Append: } 30 \times 39{,}000 + 4{,}000 \times (30 \times 31 / 2) = 3{,}030{,}000\ \text{tokens}\\
+    \text{Select: } 30 \times (39{,}000 + 8{,}000) = 1{,}410{,}000\ \text{tokens}
+  \end{gathered}\]}
+
   \notecue{Next}{Suppose we are willing to pay for the longer prompt. Will the model make good use of it?}}
 \end{frame}
 
@@ -250,7 +257,7 @@
   \mlsysnotemeta{2 min}{Core}%
   Perhaps stories are an unusual case. A more common test hides one fact in a long text and asks the model to find it, and many models do that almost perfectly. RULER, a benchmark from 2024, asks for more. Some of its 13 tasks require the model to combine facts from different places in the text or to follow a chain from one fact to the next.
 
-  Each row is one model. The gray dot is the length its maker claims, and the red dot is the longest text on which it still scores above a fixed bar of 85.6 percent. In every row the red dot lies to the left. The best rows reach about half of the claim, and the others reach less.
+  Each row is one model. The gray dot is the length its maker claims. The red dot marks the longest tested length scoring above 85.6 percent. For LongChat, the left-pointing triangle means below 4K. The best rows reach about half of the claim, and the others reach less.
 
   A repair is closer to these tasks than to finding one hidden fact, because the agent must connect a symptom to the code that causes it.
 
@@ -299,6 +306,12 @@
   Why should extra text hurt at all, if the needed evidence is still there? Attention gives a first explanation. In one attention head, every token offers a key, and each key receives a score $z$. The head turns the scores into weights that must add up to one. Each added key takes a little weight from the others, so the curve shows the target losing its share.
 
   Old evidence is worse than unrelated text. An excerpt of the r17 code uses the same words as the current code, such as \texttt{waiter} and \texttt{timeout}, so it scores higher. Here 850 stale tokens score 2, while 40,000 unrelated ones score $-2$. How many unrelated tokens would take as much weight as the 850 stale ones?
+
+  \notecue{Work it out}{Divide the weight of the single target key by the total weight of all keys before and after adding the stale excerpt.
+  \[\begin{gathered}% calc: target-share
+    \text{Before: } \exp(6) / [\exp(6) + 40{,}000 \times \exp(-2)] \approx 6.9\%\\
+    \text{After: } \exp(6) / [\exp(6) + 40{,}000 \times \exp(-2) + 850 \times \exp(2)] \approx 3.3\%
+  \end{gathered}\]}
 
   \notecue{Check}{About 46,000. Weight grows as $e^{z}$, so a stale token, with a score 4 higher, counts as much as $e^{4}$ unrelated ones. Beside 40,000 tokens, 850 look harmless, yet they outweigh all of them together.}
 
@@ -373,14 +386,20 @@
       {\small 76.8\% of input is cached: \textbf{\textcolor{mlsysaccent}{3.2$\times$ cheaper}}}}
     \end{column}
   \end{columns}
-  \mlsyscredit{Context Engineering, Napkin Math 4.2 (hypothetical prices).}
+  \mlsyscredit{Context Engineering, Napkin Math 4.2 (hypothetical prices). Zheng et al., 2024, \S6 (Chatbot Arena).}
   \note{%
   \mlsysnotemeta{3.5 min}{Core}%
   How much money does this mistake cost over a whole run? We use the three zones again, with 47,000 tokens per call and 30 calls. On two of the later calls the trunk has to be rewritten. Tokens that the server can reuse are billed at a tenth of the normal price. Estimate the bill when a changing field comes first, and again when it comes last.
 
+  \notecue{Work it out}{With the field last, every matching prefix stays cached. Subtract fresh tokens to find cached tokens.
+  \[\begin{gathered}% calc: layout-bill
+    \text{Fresh tokens: } 47{,}000 + 2 \times 32{,}000 + 27 \times 8{,}000 = 327{,}000\\
+    \text{Bill: } \$3 \times [327{,}000 + 0.10 \times (30 \times 47{,}000 - 327{,}000)] / 1{,}000{,}000 = \$1.3059
+  \end{gathered}\]}
+
   \notecue{Check}{With the changing field first, nothing is ever reused, and all 30 calls pay full price. That is \$4.23. With it last, the first call pays full price for all 47,000 tokens. The two rewrites pay for the trunk and the leaf, 32,000 each. The other 27 calls pay full price only for the 8,000-token leaf. The total is \$1.31, which is 3.2 times cheaper. A common slip is to charge a rewrite for the trunk alone, when the leaf comes after it and must be computed again too.}
 
-  \notecue{Watch for}{This is a ratio of bills, not of speed, and the prices are hypothetical. For comparison, the SGLang server measured reuse of 52.4 and 74.1 percent in production, against 76.8 percent here.}}
+  \notecue{Watch for}{This is a ratio of bills, not of speed, and the prices are hypothetical. For comparison, the SGLang server measured reuse of 52.4 and 74.1 percent in production, against 76.8 percent here. In Chatbot Arena, the rates were 52.4 percent for LLaVA-NeXT-34B and 74.1 percent for Vicuna-33B.}}
 \end{frame}
 
 \begin{frame}{An observation speaks only for its revision and run}
@@ -486,7 +505,7 @@
       {\footnotesize $(1 - 0.05)^{n}$: one constraint, 5\% loss per round}
     \end{column}
     \begin{column}{0.44\textwidth}
-      {\small 12 constraints, 3 rounds, 3\% loss per round. A check costs \$0.05 per round and catches 90\% of losses. Does it pay?}\\[0.4cm]
+      {\small 12 constraints, 3 rounds, 3\% loss per round. A check costs \$0.05 per round and repairs 90\% of losses. Does it pay?}\\[0.4cm]
       \uncover<2->{\small
       \begin{tabular}{@{}P{2.3cm}rr@{}}\toprule
         & \textbf{No check} & \textbf{Check} \\\midrule
@@ -501,6 +520,13 @@
   Is this audit worth its cost, when a summary loses so little each time? The curve follows one rule through repeated compactions, with a 5 percent chance of losing it in each round. Every round starts from what the last one kept, so the losses build up. By round 14 the rule is more likely gone than not.
 
   A real task has many rules, and losing any one of them can ruin it. The example on the right has 12 rules and 3 rounds, which gives 36 chances for a loss. Even at 3 percent each, all 12 survive only a third of the time. Under either policy, only 60 percent of attempts with all 12 rules intact are accepted. Most attempts then fail, and an accepted task costs \$9.98. The check adds 15 cents to a \$2 attempt and catches most losses. Far more attempts succeed, and the cost falls to \$3.99.
+
+  \notecue{Work it out}{Each of 36 independent trials has 0.97 survival. The check repairs detected losses before the next round.
+  \[\begin{gathered}% calc: check-payback
+    \text{Cost per accepted task} = \text{attempt cost} / \text{acceptance probability}\\
+    \text{No check: } \$2 / (0.60 \times 0.97^{36}) \approx \$9.98\\
+    \text{With check: } (\$2 + 3 \times \$0.05) / (0.60 \times [1 - 0.03 \times (1 - 0.90)]^{36}) \approx \$3.99
+  \end{gathered}\]}
 
   \notecue{Watch for}{Rules from the original task can be copied word for word from the host. Facts discovered along the way, such as the thread schedule, stay at risk until the runtime adds them to the protected list.}}
 \end{frame}
@@ -560,7 +586,7 @@
   \uncover<2->{\begin{columns}[c]
     \begin{column}{0.40\textwidth}\small
       Replacing prefills 31,174 tokens again, before the r18 read.\\[0.25cm]
-      Appending a notice prefills only 128, but keeps all 850 stale tokens.
+      With the leaf fixed, appending prefills 128 tokens and keeps all 850 stale tokens.
     \end{column}
     \begin{column}{0.57\textwidth}
       \centering\safeimg[width=\textwidth,height=3.5cm,keepaspectratio]{shi.pdf}\\
@@ -571,6 +597,13 @@
   \note{%
   \mlsysnotemeta{3 min}{Core}%
   The runtime now knows that the r17 excerpt is out of date, but the excerpt is still in the prompt. It sits at the start of the trunk, and the agent is about to edit that same code. We could remove it, replace it with a short marker and read the new code, or leave it and add a note at the end saying that it is outdated. Which would you choose?
+
+  \notecue{Work it out}{The 47,000-token request includes a 15,000-token root and an 8,000-token leaf. A 24-token marker preserves only the root. With a fixed leaf, only the notice is new.
+  \[\begin{gathered}% calc: fresh-prefill
+    \text{Fresh prefill} = \text{edited request length} - \text{unchanged prefix length}\\
+    \text{Replace: } 47{,}000 - 850 + 24 - 15{,}000 = 31{,}174\ \text{tokens}\\
+    \text{Append if the leaf changes from its first token: } 8{,}000 + 128 = 8{,}128\ \text{tokens}
+  \end{gathered}\]}
 
   \notecue{Check}{The answer is B. The note in C has a real advantage. It leaves the earlier tokens alone, so only 128 new ones are computed, against 31,174 for the marker. But the old code stays in view, and the chart shows how poorly a warning works. One irrelevant sentence cost a model 22.6 points on math problems, and telling it to ignore such text won back only 5.4. Choice A clears the old code but leaves no sign that the agent must read r18 before editing.}
 
@@ -740,6 +773,7 @@
     \item Doyle, ``A Truth Maintenance System,'' Artificial Intelligence 1979.
     \item Mokhov, Mitchell, and Peyton Jones, ``Build Systems \`a la Carte,'' ICFP 2018.
   \end{itemize}
+  \mlsyscredit{Worked calculations: MLSysIM 0.4.1, except where a slide cites another source.}
   \note{%
   \mlsysnotemeta{1 min}{Core}%
   Start with the chapter, and work the four Napkin Math examples by hand, since they contain most of today's numbers. Then revisit the lecture estimates for stale tokens and audit costs. The interactive figure lets you change a zone and watch where reuse stops.
@@ -758,7 +792,7 @@
     \end{column}
     \begin{column}{0.62\textwidth}
       {\small\textcolor{lightgray}{NEXT LECTURE \textbar{} KV CACHE MANAGEMENT}}\\[0.5cm]
-      {\LARGE\bfseries Why does an agent still occupy accelerator memory while waiting on a tool and generating no tokens?}
+      {\LARGE\bfseries Why does an agent still occupy accelerator memory while waiting on a tool and generating no tokens?\par}
     \end{column}
   \end{columns}
   \mlsyscredit{Photo: Geekerwan, CC BY 3.0, Wikimedia Commons.}

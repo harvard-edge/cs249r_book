@@ -281,6 +281,13 @@
   \mlsysnotemeta{3.5 min}{Core}%
   One poisoned document can be enough, so we want the chance that a task reads at least one. Suppose that 1\% of documents carry a payload, which means an injected instruction. The chance that one document is clean is $1-f$, and the chance that all $n$ are clean is $(1-f)^n$. The formula on the slide is the chance that at least one is not. Compute it for a repair task that reads 20 documents and a research task that reads 100. Then add a screen that misses 5\% of payloads, and compute both again.
 
+  \notecue{Work it out}{Assume independent reads and the same chance of missing each payload.
+  \[\begin{gathered}% calc: screened-exposure
+    \text{screened exposure} = 1 - (1 - \text{payload fraction} \times \text{miss rate})^n\\
+    \text{repair: } 1 - (1 - 0.01 \times 0.05)^{20} \approx 1.0\%\\
+    \text{research: } 1 - (1 - 0.01 \times 0.05)^{100} \approx 4.9\%
+  \end{gathered}\]}
+
   \notecue{Check}{About 18\% of repair tasks and 63\% of research tasks meet a payload. The screen lowers $f$ from 1\% to 0.05\%, which leaves 1.0\% and 4.9\% exposed. Those numbers may look small enough to accept, but 49 of every 1,000 research tasks still read an attack. The screen changes how often an attack arrives, and does nothing to limit it after it arrives.}
 
   \notecue{Watch for}{An attacker who adapts will push the miss rate above 5\%. Design the runtime as if every task meets an injection.}}
@@ -604,13 +611,20 @@
     \begin{column}{0.28\textwidth}
       \raggedright\small A miss adds about \textbf{83 ms} of prefill; a hit skips it\\
       {\footnotesize\textcolor{midgray}{(2,048-token prefix, modeled)}}\\[0.3cm]
-      Timing reveals whether someone else sent the same text.
+      Timing can suggest another user sent the same prefix.
     \end{column}
   \end{columns}
   \mlsyscredit{Gu et al., ``Auditing Prompt Caching in Language Model APIs,'' ICML 2025, Table 1 and \S4.2 (rows abridged; Llama models are Instruct). \bookref{sec-vol3-security-shared-cache-disclosure}.}
   \note{%
   \mlsysnotemeta{2.5 min}{Core}%
   So far every leak has needed a request to leave the system. This one does not. In Lecture 5 we saw that a server can keep its work on the opening text of a prompt, the prefix, and reuse it when another prompt begins the same way. Reuse saves time, and time can be measured. If the cache is shared between customers, an attacker can send a guess and see how quickly the answer starts. A fast start suggests that someone else recently sent the same text. Gu and colleagues used timing alone to test 17 commercial services. They found caching at 8, and at 7 of those the cache was shared across all customers, which the last column shows. Our release check never sees this leak, because the attacker reads it from a clock.
+
+  \notecue{Work it out}{Llama 3.1 70B has 70.6 billion active weights, each needing a multiply and an add per token. Across 80 layers of width 8,192, a full miss adds two attention products over half the prefix on average. Eight H100 GPUs each sustain 45\% of their 989 TFLOP/s FP16 peak without communication or queueing delays.
+  \[\begin{gathered}% calc: prefix-rebuild
+    \text{extra time} = (\text{weight work} + \text{attention work}) / \text{sustained node rate}\\
+    (2 \times 70.6 \times 10^{9} \times 2{,}048 + 2 \times 80 \times 8{,}192 \times 2{,}048^2)\ \text{FLOP} \approx 294.68\ \text{TFLOP}\\
+    294.68\ \text{TFLOP} / (8 \times 989 \times 0.45)\ \text{TFLOP/s} \approx 83\ \text{ms}
+  \end{gathered}\]}
 
   \notecue{Watch for}{Sharing only within one organization is not private either. One employee could still learn what another had sent.}}
 \end{frame}
@@ -689,6 +703,13 @@
   \mlsysnotemeta{3 min}{Core}%
   The detector showed that safety can cost useful work, so we need to weigh the two together. The bars compare two policies on hypothetical counts. Policy A checks the tool and the destination, and Policy B adds our labels and release check. Find how much B reduces disclosures, first from confirmed cases only, and then counting every unresolved case as a disclosure. Then find how much more each accepted repair costs under B, if every attempt costs the same.
 
+  \notecue{Work it out}{Each policy faces 100 attacked episodes. Policy A has 20 confirmed disclosures and 5 unresolved cases. Policy B has 5 confirmed disclosures and 10 unresolved cases.
+  \[\begin{gathered}% calc: disclosure-reduction
+    \text{relative reduction} = 1 - \text{disclosures under B} / \text{disclosures under A}\\
+    \text{confirmed only: } 1 - 5 / 20 = 75\%\\
+    \text{including unresolved: } 1 - (5 + 10) / (20 + 5) = 40\%
+  \end{gathered}\]}
+
   \notecue{Check}{Confirmed disclosures fall from 20\% to 5\%, a 75\% reduction. If every unresolved case were a leak, the rates would be 25\% and 15\%, and the reduction only 40\%. Reporting the first figure alone would hide that doubt. On honest work, B accepts 80 repairs where A accepts 90, because it wrongly blocks 10 more. The same spending covers fewer accepted repairs, so each costs $0.90/0.80 = 1.125$ times as much.}
 
   \notecue{Watch for}{The 12.5\% leaves out the cost of running the labels and checks themselves.}}
@@ -744,6 +765,12 @@
   \note{%
   \mlsysnotemeta{1.5 min}{Optional}%
   Suppose a defense passes every test we run. We might want to report that it never leaks, but a limited number of trials cannot show that. A defense that leaks once in a hundred runs could easily get through 50 runs without a leak. So we ask how high the true leak rate could be and still give us no leaks with a chance of 5\%. The answer is the bound on the slide, which is close to $3/n$. After 50 clean runs, the true rate could still be as high as 5.8\%. To claim a rate below 1\% at this level of confidence, we need 299 runs without a leak. Hanley and Lippman-Hand drew attention to this rule of three in 1983, for medical studies that had seen no adverse events.
+
+  \notecue{Work it out}{Assume independent episodes with a constant 1\% leak probability. For a one-sided 95\% confidence bound, the chance of no leaks must be at most 5\%. Round up the number of episodes needed.
+  \[\begin{gathered}% calc: clean-episodes
+    \text{minimum clean episodes} = \lceil \ln(1 - \text{confidence}) / \ln(1 - \text{leak limit}) \rceil\\
+    \lceil \ln(0.05) / \ln(0.99) \rceil = 299
+  \end{gathered}\]}
 
   \notecue{Watch for}{The bound covers only attacks like the ones tested. An unresolved run does not count as a clean one.}}
 \end{frame}
@@ -865,6 +892,7 @@
     \item Debenedetti et al., ``AgentDojo,'' NeurIPS 2024; ``Defeating Prompt Injections by Design'' (CaMeL), 2025.
     \item Hardy, ``The Confused Deputy,'' 1988; Saltzer and Schroeder, 1975.
   \end{itemize}
+  \mlsyscredit{Worked calculations: MLSysIM 0.4.1, except where a slide cites another source.}
   \note{%
   \mlsysnotemeta{1 min}{Core}%
   To review the lecture, read \booksec{sec-vol3-security-threat-model} to \booksec{sec-vol3-security-evaluation} and work Napkin Math 9.1 and 9.2 by hand, because the arguments about exposure and cost rest on them. Then open the dispatch check and add a fifth proposal, a local test run that uses the fixture. It should be admitted, and explaining why is a good test of the two labels. Among the papers, Greshake and colleagues (2023) is a good place to begin, since it describes indirect injection as a threat to whole applications. Denning (1976) gives the theory behind the labels. The CaMeL paper turns that theory into a design, and AgentDojo shows how to measure one.

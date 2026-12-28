@@ -82,7 +82,7 @@
   \mlsysnotemeta{0.5 min}{Core}%
   In Lecture 16 the repair agent learned by imitating recorded repairs. Imitation stops where the recordings stop, so today the agent learns from its own fresh attempts, and a program decides which attempts succeeded. This method is called reinforcement learning from verifiable rewards, or RLVR. It removes the need for a recorded expert, but it also changes the role of the check. A test that once only measured the agent now decides what the agent becomes, and training will find any gap between what the test measures and what we wanted.
 }
-\mlsystitle{Reinforcement Learning from Verifiable Rewards}{When a check becomes the reward, the optimizer searches every gap in it, so the verifier must sit out of the policy's reach.}{cover_rlvr_blueprint.png}
+\mlsystitle{\parbox[t]{\linewidth}{Reinforcement Learning from Verifiable Rewards}}{When a check becomes the reward, the optimizer searches every gap in it, so the verifier must sit out of the policy's reach.}{cover_rlvr_blueprint.png}
 
 % =============================================================================
 % HOOK, RECALL, AND GOALS
@@ -404,6 +404,12 @@
 
     We could find out more by spending more attempts. From the initial bug report, we continue 20 times and count the passes. Then we do the same from the point just after the debugger returns its result. The pass rate rises by 0.55, well above the resolution threshold of 0.32. The agent was in a much better position after that turn, even though this attempt later failed.
 
+    \notecue{Work it out}{Independent continuations under the same policy give 12 passes after the debugger and one before. The maximum binary variance is 0.25. Set the threshold at twice the standard error bound for the difference.
+    \[\begin{gathered}% calc: fork-gain
+      \text{Pass rate gain} = 12/20 - 1/20 = 0.55\\
+      \text{Threshold} = 2 \times (0.25/20 + 0.25/20)^{1/2} \approx 0.32
+    \end{gathered}\]}
+
     \notecue{Watch for}{The two forks compare two histories. They do not isolate the choice of the debugger, which would require trying other actions from the same starting point.}
   }
 \end{frame}
@@ -432,6 +438,13 @@
     Those forks gave us finer credit, but they were not free, and neither is any other method. The table lists four choices. Using only the final check costs nothing extra and says nothing about individual turns. A critic is a second model that predicts how well things are going, and over long attempts with rare rewards its errors can hide the signal. A process reward model, or PRM, scores each step, as we saw in Lecture 3, but the policy can learn to write steps that look good.
 
     Forking avoids both learned models and pays in tokens instead. The picture shows how quickly that grows. Continuing eight times from every turn of a 30-turn attempt costs 117 times the original. Forking at two well-chosen turns costs 9 times. Good places to fork are turns where the policy was undecided or where it changed something, such as editing a file.
+
+    \notecue{Work it out}{Each branch runs to turn 30 without further forks, and equal token counts per turn cancel. Remaining turns therefore range from 29 to 1, with 20 and 10 left after turns 10 and 20. Count the original once.
+    \[\begin{gathered}% calc: fork-cost
+      \text{Token multiple} = 1 + \text{branches per fork} \times \text{remaining turns} / \text{original turns}\\
+      \text{Every boundary: } 1 + 8 \times (29 \times 30/2) / 30 = 117\\
+      \text{Two forks: } 1 + 8 \times (20 + 10) / 30 = 9
+    \end{gathered}\]}
   }
 \end{frame}
 
@@ -520,6 +533,12 @@
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
     The number we just computed depends on a convention that is easy to miss. TRL is the Hugging Face fine-tuning library mentioned in Lecture 16, and this is its code for the same step. When it computes the spread, it divides by $G-1$ where the chapter divides by $G$. Statisticians call this Bessel's correction. On our three attempts it changes the coefficient of the pass from 1.414 to 1.155.
+
+    \notecue{Work it out}{With all three scores present, the pass lies 2/3 above the mean. The population variance is 2/9, and the stabilizer is 0.0001. TRL multiplies that variance by $G/(G-1)$, takes the square root, and adds its stabilizer.
+    \[\begin{gathered}% calc: trl-pass
+      \text{TRL coefficient} = \text{centered reward} / (\text{corrected spread} + \text{stabilizer})\\
+      (2/3) / ((2/9 \times 3/(3-1))^{1/2} + 0.0001) \approx 1.155
+    \end{gathered}\]}
 
     Neither choice is a mistake. But the same rewards now push the weights by different amounts, so two teams who both say they used GRPO may have trained with different objectives. The divisor and the stabilizer should therefore be recorded with the run. TRL also handles an attempt that could not be scored with care. It leaves that attempt out of the average and gives it a coefficient of 0, so a missing score is not treated as a failure.
 
@@ -638,6 +657,13 @@
 
     The reported value for ``return'' is the same at 0.2 and at 0.8, so it cannot be the probability used for sampling. It is the value before temperature is applied. At 0.2, ``return'' was not the likeliest token, so its real chance fell to about 0.063, while the server still says 0.338. A ratio built on the reported number is off by a factor of 5.4. The remedy is to record the true sampling probability, together with the sampling settings.
 
+    \notecue{Work it out}{The log probabilities are for the triple quote, ``return'', and ``if'' in order. Divide each by the temperature of 0.2 and exponentiate to get the weights, which give the estimated sampling probability of ``return''. To correct the ratio, divide the reported probability of ``return'' by that estimate.
+    \[\begin{gathered}% calc: return-probability
+      \text{Total weight} = \exp(-0.54349536/0.2) + \exp(-1.08329129/0.2) + \exp(-3.77397084/0.2) \approx 0.07048405\\
+      P(\text{return}) \approx \exp(-1.08329129/0.2) / 0.07048405 \approx 0.063034\\
+      \text{Ratio correction} = 0.338480/0.063034 \approx 5.4
+    \end{gathered}\]}
+
     \notecue{Watch for}{We derived 0.063 from the three likeliest tokens only, so it is an approximation.}
   }
 \end{frame}
@@ -706,7 +732,13 @@
 
     One remedy is to require several passes in a row. With three runs, the red line shows that a wrong patch is accepted only 0.8 percent of the time. The price is paid by good patches. A correct one that passes 98 percent of its runs is now rejected 5.88 percent of the time. It also needs nearly all three runs, while a wrong patch usually stops at the first.
 
-    \notecue{Watch for}{Repetition removes luck only. If the tests leave something out, a wrong patch passes every time.}
+    \notecue{Work it out}{Assume a fixed patch and test protocol. The single-trial pass probability is 0.20 for a wrong patch and 0.98 for a correct one. Require passes on all three independent trials.
+    \[\begin{gathered}% calc: all-pass
+      \text{Wrong patch accepted: } 0.20^{3} = 0.8\%\\
+      \text{Correct patch rejected: } 1 - 0.98^{3} \approx 5.88\%
+    \end{gathered}\]}
+
+    \notecue{Watch for}{Repetition reduces the effect of luck. If the tests never exercise the defect, a wrong patch can pass every time.}
   }
 \end{frame}
 
@@ -720,7 +752,7 @@
 \mlsysdivider{What limits a training loop that runs agents?}{\bookref{sec-vol3-rlvr-pathologies} and \booksec{sec-vol3-rlvr-infrastructure}}
 \section{Rollouts}
 
-\begin{frame}{Equal clip limits end exploration; a higher upper limit keeps it}
+\begin{frame}{Equal clip limits can end exploration; a higher limit can help}
   \begin{columns}[c]
     \begin{column}{0.64\textwidth}
       \centering
@@ -734,8 +766,8 @@
     \end{column}
     \begin{column}{0.34\textwidth}
       \small Entropy measures how varied the next-token choices are.\\[0.3cm]
-      With limits of $\pm$20\%, a token at probability 0.01 earns nothing past a rise of \textbf{0.002}.\\[0.3cm]
-      Rollouts become alike, rewards tie, and the gradient vanishes.
+      With positive advantage and $\pm$20\% limits, the reward incentive for a token at 0.01 flattens after a rise of \textbf{0.002}.\\[0.3cm]
+      Rollouts become alike, rewards tie, and the reward gradient vanishes.
     \end{column}
   \end{columns}
   \mlsyscredit{Yu et al. 2025, DAPO, arXiv 2503.14476, Figure 2(b) (Qwen2.5-32B, generation entropy during RL training). \bookref{sec-vol3-rlvr-entropy-collapse}. Derived.}
@@ -743,7 +775,7 @@
     \mlsysnotemeta{2 min}{Core}%
     The first problem lies in the policy itself. The curves come from DAPO, a 2025 study that trained a 32-billion-parameter model on competition mathematics. They track entropy, which is high when the model still considers many next tokens. In the teal run it falls almost to zero. The attempts then look alike, their rewards tie, and reward-driven learning stops.
 
-    The cause is a safety limit. The update stops rewarding a token once its probability has risen by 20 percent. For a token at 0.9 that is no limit at all, since it would reach 1.08. For a rare token at 0.01 it allows a rise of only 0.002. The common choice keeps growing, and the rare one can barely recover. The DAPO authors raised only the upper limit, and the purple run kept its variety.
+    The cause is a safety limit. For a token with positive advantage, the direct reward incentive flattens after a 20 percent rise in probability. For a token at 0.9 that is no limit at all, since it would reach 1.08. For a rare token at 0.01 the reward incentive flattens after a rise of 0.002. The common choice keeps growing, and the rare one can barely recover. The DAPO authors raised only the upper limit, and the purple run kept its variety.
 
     \notecue{Watch for}{Low entropy is normal where only one token makes sense, such as a closing bracket. The concern is lost variety in tool calls on unsolved tasks.}
   }
@@ -768,6 +800,12 @@
     \mlsysnotemeta{3 min}{Core}%
     The second kind of limit lies in the system around the policy. A slot is one sandbox that runs attempts one after another, and it must be reset between them. The hourly counts are for a pool of 256 slots. Building a fresh container takes 3.5 seconds. Restoring a saved snapshot, as in Lecture 8, takes 15 milliseconds, which is 233 times faster. Predict how many more attempts each slot can complete.
 
+    \notecue{Work it out}{Each slot runs 20 decisions in sequence. Every decision takes 0.120 seconds of model time and 0.080 seconds of tool time. The slot then spends 0.5 seconds on assessment before the reset.
+    \[\begin{gathered}% calc: reset-gain
+      \text{Episode work} = 20 \times (0.120 + 0.080)\ \text{s} + 0.5\ \text{s} = 4.5\ \text{s}\\
+      \text{Capacity gain} = (4.5 + 3.5) / (4.5 + 0.015) \approx 1.77
+    \end{gathered}\]}
+
     \notecue{Check}{The answer is C, 1.77 times. The number 233 describes the reset alone. Each attempt also needs 4.5 seconds for the model, the tools, and the grading, and none of that became faster. The full cycle drops from 8.0 seconds to about 4.5. Even a reset that took no time at all would leave those 4.5 seconds. Lecture 18 gives this limit its name, Amdahl's law.}
 
     \notecue{Watch for}{Training gains the full 1.77 times only if the model servers, the verifiers, and the trainer can absorb the extra attempts.}
@@ -782,6 +820,12 @@
   \note{%
     \mlsysnotemeta{2 min}{Core}%
     Once resets are fast, something else becomes the slowest part, and the slide shows three candidates. The first is the group. The four attempts take 0.2, 2.1, 4.2, and 16.8 seconds. GRPO needs all its attempts, so if the fast ones wait for the slowest, 65 percent of the slot time here is idle. The second is grading. If 32 attempts arrive each second and each needs three runs of 8 seconds, Little's law from Lecture 5 says they keep 768 graders busy, and we provision 960 to leave room for bursts.
+
+    \notecue{Work it out}{Assume a steady average of 512 arrivals every 16 seconds. All three trials run for each attempt. The target utilization is 80 percent.
+    \[\begin{gathered}% calc: verifier-slots
+      \text{Busy slots} = (512/16) \times 3 \times 8 = 768\\
+      \text{Provisioned slots} = \lceil 768/0.80 \rceil = 960
+    \end{gathered}\]}
 
     The third appears when we stop waiting and let training continue while attempts run. The weights then move on, and a long attempt was sampled by an old version. The timeline allows a lag of two versions. Attempt C is four behind, so it is refused, and its whole group cannot be used either. Refusing late attempts removes the hard tasks, because hard tasks take longest. The better remedy is to shorten the time from sampling to training.
   }
@@ -938,6 +982,7 @@
     \item Yu et al., ``DAPO,'' 2025: clip-higher and length normalization.
     \item Saltzer and Schroeder, ``The Protection of Information in Computer Systems,'' 1975.
   \end{itemize}
+  \mlsyscredit{Worked calculations: MLSysIM 0.4.1, except where a slide cites another source.}
   \note{%
     \mlsysnotemeta{0.5 min}{Core}%
     Begin with the chapter, and work the two checkpoints as you reach them. Review the worked examples on false accepts, rollouts per informative group, and reset cost and slot capacity. Among the papers, the METR report is the easiest place to start, and it shows many more examples of what o3 did. The interactive figure lets you explore how late attempts are refused. If you prefer to experiment, run conftest\_run.py and verifier\_gap.py from the images/data folder and try to fool the checker yourself.
@@ -954,7 +999,7 @@
     \end{column}
     \begin{column}{0.54\textwidth}
       {\footnotesize\textcolor{lightgray}{NEXT LECTURE \textbar{} MULTI-AGENT COORDINATION}}\\[0.5cm]
-      {\Large\bfseries Why can splitting a task across agents cost more and deliver less than one agent?}
+      {\Large\bfseries Why can splitting a task across agents cost more and deliver less than one agent?\par}
     \end{column}
   \end{columns}
   \note{%

@@ -256,7 +256,7 @@ for k in (1, 2):
     ax.axis('off')
     sp.save(fig, out / f'node_state_step{k}.svg')
 sp.hbars_steps(str(out / 'staircase'), [('HBM, 3,350 GB/s', 3.0, 'memory', '3.0 ms'), ('NVLink, 450 GB/s', 22.2, 'compute', '22.2 ms'), ('InfiniBand, 50 GB/s', 200.0, 'network', '200 ms')], 'ms', log=True, xlabel='Time to move 10 GB, ms (log)', size=(4.3, 2.9))
-lanes = [('Tensor parallel', 'Inside one node: NVLink, 450 GB/s', '50 MB, 384 times per microbatch', 'compute waits', 'c1'), ('Pipeline parallel', 'Between nodes: InfiniBand, 50 GB/s', '50 MB each way per microbatch', 'partly overlaps compute', 'c2'), ('Data parallel', 'Across the cluster: InfiniBand, 50 GB/s', '5.47 GB per GPU, once per step', 'overlaps the backward pass', 'green')]
+lanes = [('Tensor parallel', 'Inside one node: NVLink, 450 GB/s', '50 MB, 384 times per microbatch across all stages', 'compute waits', 'c1'), ('Pipeline parallel', 'Between nodes: InfiniBand, 50 GB/s', '50 MB each way per microbatch', 'partly overlaps compute', 'c2'), ('Data parallel', 'Across the cluster: InfiniBand, 50 GB/s', '5.47 GB per GPU, once per step', 'overlaps the backward pass', 'green')]
 for k in range(1, 4):
     b = ''
     for i, (name, where, size, overlap, role) in enumerate(lanes):

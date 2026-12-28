@@ -88,7 +88,8 @@ ax.set_xlabel('Flu season')
 ax.set_ylabel('Estimate / CDC')
 sp.save(fig, out / 'gft_ratio.svg')
 sp.hbars_steps(out / 'gpu_days', [('AlexNet (2012)', 12.0, 'neutral', '12 GPU-days'), ('GPT-3 (2020)', 148000.0, 'compute', 'about 148,000'), ('GPT-4-class (2023)', 2.5 * 10 ** 6, 'danger', 'about 2.5 million (est.)')], 'GPU-days', xlabel='Accelerator-days to train (log scale)', value_fmt='{:,.0f}')
-TERMS = {'rn': (0.8915931522, 1.061274014, 0.51), 'g2': (0.8957251244, 0.006066734075, 0.49)}
+# SingleNodeModel on H100, FP16, 50% utilization, 0.01 ms launch time per layer.
+TERMS = {'rn': (0.8916387009, 1.061274014, 0.51), 'g2': (0.8957057910, 0.006066734075, 0.49)}
 print('iron-law terms (ms):', TERMS)
 
 def iron_bars(path, show_double):

@@ -18,25 +18,25 @@ calculations:
       blocks: Models.Language.GPT2_Small.layers
       width: Models.Language.GPT2_Small.hidden_dim
       vocab: Models.Language.GPT2_Small.vocab_size
-      projections: Scenarios.Gpt2XlBlockFullWindow.attention_projections
-      expansion: Scenarios.Gpt2XlBlockFullWindow.ffn_multiple
+      per_block: Scenarios.Gpt2XlBlockFullWindow.variant(workload=Models.Language.GPT2_Small).weights_per_block
       size: BYTES_FP32.m_as("B")
-      block_mb: blocks * (projections + 2 * expansion) * width**2 * size / 1e6
+      block_mb: blocks * per_block * size / 1e6
       output_mb: vocab * width * size / 1e6
     lines:
       - '\text{weight bytes} = \text{matrix entries} \times \text{bytes per weight}'
-      - '\text{blocks: } <blocks> \times (<projections> + 2 \times <expansion>) \times <width>^2 \times <size>\ \text{B} \approx <block_mb:.0f>\ \text{MB}'
+      - '\text{blocks: } <blocks> \times <per_block:,> \times <size>\ \text{B} \approx <block_mb:.0f>\ \text{MB}'
       - '\text{output: } <vocab:,> \times <width> \times <size>\ \text{B} \approx <output_mb:.0f>\ \text{MB}'
   - id: bandwidth-cut
     values:
-      memory: {given: 0.8957251244, source: "images/make_figs.py TERMS['g2'] plotted memory time in ms"}
-      compute: {given: 0.006066734075, source: "images/make_figs.py TERMS['g2'] plotted compute time in ms"}
-      overhead: {given: 0.49, source: "images/make_figs.py TERMS['g2'] plotted overhead in ms"}
+      step: mlsysim.solvers.SingleNodeModel().solve(Models.Language.GPT2, Hardware.Cloud.H100, batch_size=1, precision="fp16", efficiency=0.5, layer_overhead_ms=0.01)
+      memory: step.latency_memory.m_as("ms")
+      compute: step.latency_compute.m_as("ms")
+      overhead: step.latency_overhead.m_as("ms")
       multiple: {given: 2, source: "Bandwidth multiplier in the prediction and reveal"}
       reduction: 100 * (memory - memory / multiple) / (memory + compute + overhead)
     lines:
       - '\text{latency reduction} = \text{time saved} / \text{original time}'
-      - '(<memory:.6f> / <multiple>) / (<memory:.6f> + <compute:.6f> + <overhead>) \approx <reduction:.1f>\%'
+      - '(<memory:.6f> - <memory:.6f> / <multiple>) / (<memory:.6f> + <compute:.6f> + <overhead>) \approx <reduction:.1f>\%'
   - id: time-per-flop
     values:
       peak: IronLawCoupling.peak.m_as("TFLOPs/s")
@@ -56,5 +56,5 @@ calculations:
       model_gain: RocComparison.gain_b
       threshold: (model_cost - data_cost) / (model_gain - data_gain)
     lines:
-      - '\text{break-even value per extra point} = \text{added cost} / \text{added gain}'
+      - '\text{value per point at a tie} = \text{extra cost} / \text{extra points}'
       - '(\$<model_cost:,> - \$<data_cost:,>) / (<model_gain> - <data_gain>) = \$<threshold:,>'

@@ -150,7 +150,7 @@ def kitti_overlay():
     cb = fig.colorbar(sc, cax=cax)
     cb.set_ticks([0, 10, 20, 30, 40])
     cb.ax.tick_params(labelsize=10)
-    cb.set_label('lidar range (m)', fontsize=10)
+    cb.set_label('camera depth (m)', fontsize=10)
     save(fig, 'kitti_overlay')
 
 def guard():
@@ -226,10 +226,10 @@ def kitti_strip():
     ax.text(2, 1.85, 'lidar sweep', fontsize=10, color=C['sense'], va='center', fontweight='bold')
     ax.axvline(vf, color=C['permit'], lw=2)
     ax.text(vf - 1.5, 1.32, 'faces forward:\ntriggers cameras', fontsize=10, color=C['permit'], ha='right', va='center', fontweight='bold')
-    for c, y, col in [('image_02', 0.85, C['propose']), ('image_03', 0.85, C['propose']), ('image_00', 0.3, C['neutral']), ('image_01', 0.3, C['neutral'])]:
+    for c, y, col in [('image_02', 0.85, C['propose']), ('image_00', 0.3, C['neutral'])]:
         ax.plot([cams[c]], [y], 'o', ms=7, color=col, mec='white', mew=1)
-    ax.text(cams['image_02'] + 4.5, 0.85, f"color stamps +{cams['image_02'] - vf:.1f}", fontsize=10, color=C['propose'], va='center', fontweight='bold')
-    ax.text(cams['image_00'] + 4.5, 0.3, f"gray stamps +{cams['image_00'] - vf:.1f}", fontsize=10, color=C['neutral'], va='center', fontweight='bold')
+    ax.text(cams['image_02'] + 4.5, 0.85, f"image_02 +{cams['image_02'] - vf:.1f}", fontsize=10, color=C['propose'], va='center', fontweight='bold')
+    ax.text(cams['image_00'] + 4.5, 0.3, f"image_00 +{cams['image_00'] - vf:.1f}", fontsize=10, color=C['neutral'], va='center', fontweight='bold')
     save(fig, 'kitti_strip')
 
 def capture_ring(step):

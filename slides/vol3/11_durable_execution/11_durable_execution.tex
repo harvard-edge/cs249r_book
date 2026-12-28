@@ -210,7 +210,7 @@
       \ind{1}execute\_activity(\\
       \ind{2}run\_tests\_naive, snapshot,\\
       \ind{2}**OPTS)}
-      {\footnotesize Model calls in the run: \textbf{1}. Test jobs launched: \textbf{2}.}
+      {\footnotesize Model calls in the run: \textbf{1}. Mock launches: \textbf{2}.}
     \end{column}
     \begin{column}{0.53\textwidth}
       {\footnotesize\textbf{Its event history} (excerpt)}\\[0.05cm]
@@ -223,12 +223,12 @@
       15 WorkflowTaskTimedOut}
     \end{column}
   \end{columns}
-  \mlsyscredit{Run 2026-10-19 for this lecture (images/data/crash\_run.py): Temporal Python SDK 1.34.0, local dev server 1.32.0; worker killed with SIGKILL during the test. History lightly shortened.}
+  \mlsyscredit{Run 2026-10-19 for this lecture (images/data/crash\_run.py): Temporal Python SDK 1.34.0, local dev server 1.32.0; worker killed with SIGKILL during the simulated test. History lightly shortened.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
     We can check that this works outside a diagram. We wrote the harness as a workflow on Temporal, which logs the result of every model call and every test. One second into the test, we killed the worker with SIGKILL, a signal that ends a process with no chance to clean up. Then we started a new worker.
 
-    The history on the right shows what happened. Event 7 holds the model's reply, so the new worker read it from the log, and the model was called only once in the whole run. The test went differently. The engine stopped receiving heartbeats, the periodic signals that show a worker is alive, so at event 12 it started the test again as attempt 2. The test service did not recognize the repeat and launched a second job. The log saved the model call, but it did not prevent the duplicate test.
+    The history on the right shows what happened. Event 7 holds the model's reply, so the new worker read it from the log, and the model was called only once in the whole run. The test went differently. The engine stopped receiving heartbeats, the periodic signals that show a worker is alive, so at event 12 it started the test again as attempt 2. The activity recorded a second simulated launch. The log saved the model call, but it did not prevent the duplicate launch.
 
     \notecue{Watch for}{Event 15 looks like a failure but is not one. It marks the point where the dead worker's cached workflow was given up and rebuilt from history.}
   }
@@ -295,14 +295,14 @@
   \mlsysactivity{Predict}{2 min}
   \centering
   \mlsyssteps[width=0.95\textwidth,height=4.9cm,keepaspectratio]{crashrun_step}{2}\\[0.05cm]
-  \only<1|handout:0>{\small The engine retries the test. The keyed executor looks up the operation id first. What runs?}%
-  \only<2-|handout:1>{\small Only the keyed executor avoids a second job. The operation id came from the logged intent.}
-  \mlsyscredit{Measured 2026-10-19 (images/data/summary\_RepairNaive.json and summary\_RepairKeyed.json): the same Temporal run, two executors.}
+  \only<1|handout:0>{\small The engine retries the test. The keyed activity looks up the operation ID first. What runs?}%
+  \only<2-|handout:1>{\small Only the keyed activity avoids a second launch. It hard-coded \texttt{test\_r18}.}
+  \mlsyscredit{Measured 2026-10-19 (images/data/summary\_RepairNaive.json and summary\_RepairKeyed.json): two Temporal runs with different test activities.}
   \note{%
     \mlsysnotemeta{3 min}{Core}%
-    Our test\_r18 is in the red region, with an intent saved and no result. In the Temporal run, the engine responded by trying the test again. We ran that crash twice, changing only the service that runs the tests. One version treats every request as new. The other is keyed, which means that it looks up the operation's identity before starting anything. What happens in each case?
+    Our test\_r18 is in the red region, with an intent saved and no result. In the Temporal run, the engine retried a simulated test. We ran that crash twice, changing only the simulated test activity. One version treats every request as new. The other is keyed, which means that it looks up the operation's identity before starting anything. What happens in each case?
 
-    \notecue{Check}{The first service starts a second job about four seconds after the first, so two copies of the test now exist. The keyed service finds that test\_r18 already has a job and returns that one. It is easy to conclude that logging the intent prevented the duplicate, but both runs logged it. The log supplied a stable name for the operation, and the service had to know what to do with that name. Lecture 7's rule still holds after a crash. We settle an operation before we retry it.}
+    \notecue{Check}{The unkeyed activity records a second launch about four seconds after the first. The keyed activity finds the entry for test\_r18 and reuses its job ID. It is easy to conclude that logging the intent prevented the duplicate, but the keyed activity supplied the name and checked its local log for a prior launch. Lecture 7's rule still holds after a crash. We settle an operation before we retry it.}
   }
 \end{frame}
 
@@ -364,7 +364,7 @@
     \mlsysnotemeta{2.5 min}{Core}%
     Stronger protection should cost more time, and the runtime pays that cost before every request it sends. How much is it? The table pairs each failure with an acknowledgment that survives it. We timed three calls on a laptop, each saving one small intent. Estimate whether each one takes microseconds, about a millisecond, or about ten milliseconds.
 
-    \notecue{Check}{The write call is quickest because it only copies the data into the operating system's memory. The fsync call is almost as quick, a sign that it does not wait for the flash, just as the manual warned. F\_FULLFSYNC does wait. It takes 3.0 ms, about 70 times longer than fsync. That ratio can make the safe call look expensive, but the model and the tools take seconds in each turn, so 3 ms is a small price. Copies on other machines add a network round trip, also measured in milliseconds.}
+    \notecue{Check}{The write call is quickest because it only copies the data into the operating system's memory. The fsync call is almost as quick, and may return before the drive flushes. F\_FULLFSYNC asks the drive to flush. It takes 3.0 ms, about 70 times longer than fsync. That ratio can make the safe call look expensive, but the model and the tools take seconds in each turn, so 3 ms is a small price. Copies on other machines add a network round trip, also measured in milliseconds.}
 
     \notecue{Watch for}{Choosing the faster call does not make the same promise cheaper. It makes a weaker promise.}
   }
@@ -392,7 +392,7 @@
     \mlsysnotemeta{2 min}{Optional}%
     We saw that a 3 ms wait is small for one agent. It matters more when many agents share one log, because their writes queue behind one another. Databases met this problem in the 1980s, and DeWitt and his colleagues described a remedy called group commit in 1984. The log saves all the waiting intents with one flush.
 
-    The two lines show what this does and does not improve. The blue line is the storage work divided among the intents in a batch, and it falls steeply as the batch grows. The red line is the time that each intent waits, and it stays almost flat at a little over 3 ms. A bus works the same way. More passengers share the cost of the trip, but nobody arrives sooner. Group commit lets one log serve more agents without making any single request faster.
+    The two lines show what this does and does not improve. The blue line is the storage work divided among the intents in a batch, and it falls steeply as the batch grows. The red line is the median flush time, and it stays almost flat at a little over 3 ms. A bus works the same way. More passengers share the cost of the trip, but each rides the full route. Group commit lets one log serve more agents while each request still waits for the full shared flush.
 
     \notecue{Watch for}{Holding a batch open to collect more intents adds to the wait of those that arrived first.}
   }
@@ -462,6 +462,14 @@
     A checkpoint can be stored in two ways, and over a long run the difference is large. The simple way is to copy everything each time. By the later checkpoints, most of what is copied has already been saved many times. The other way is to save only what changed since the last checkpoint, which is called a delta.
 
     The chart follows an illustrative run of 500 turns with a checkpoint every five turns. Full copies grow with each checkpoint, so the total curves upward to 3.2 GB. Deltas save each change once, so the total stays at 64 MB. The saving is paid for during recovery, because the new worker has to load a base copy and then apply every delta after it. An occasional full copy keeps that chain short.
+
+    \notecue{Work it out}{Assume an empty initial state, steady growth, and no metadata or compression. Each delta writes one increment. The average full copy is halfway between the first and last sizes.
+    \[\begin{gathered}% calc: snapshot-ratio
+      \text{delta bytes: } 500 \times 128\ \text{KB} = 64\ \text{MB} \qquad n = 500 / 5 = 100\\
+      \text{full bytes / delta bytes} = (1 + 2 + \cdots + n) / n = (n + 1) / 2\\
+      (100 + 1) / 2 = 50.5
+    \end{gathered}\]}
+
   }
 \end{frame}
 
@@ -491,6 +499,13 @@
   \note{%
     \mlsysnotemeta{3.5 min}{Core}%
     How often should the runtime take a checkpoint? Frequent checkpoints interrupt the run, while rare ones leave more to rebuild after a crash. John Young studied this balance for batch computing jobs in 1974. Here the cost of a stride is its pauses, plus the restores, plus the rebuilding.
+
+    \notecue{Work it out}{The chart treats crashes as independent of progress and allows fractional strides, so each crash loses half a stride on average.
+    \[\begin{gathered}% calc: checkpoint-stride
+      \text{best stride in turns} = (2 \times \text{pause} / (\text{crash rate} \times \text{time per lost turn}))^{1/2}\\
+      \text{logged: } (2 \times 0.5 / ((2 / 100) \times 0.1))^{1/2} \approx 22\\
+      \text{re-executed: } (2 \times 0.5 / ((2 / 100) \times 20))^{1/2} \approx 1.6
+    \end{gathered}\]}
 
     \notecue{Check}{Stride 25 wins with 6 s. Its last checkpoints before the crashes are at turns 25 and 75, which leaves 12 and 8 turns to rebuild. Stride 10 spends too much on pauses, and stride 50 too much on rebuilding. Checkpointing every turn may feel safest, but it would cost 52 s.
 
@@ -530,7 +545,7 @@
     \mlsysnotemeta{2.5 min}{Core}%
     A replacement worker must therefore do more than reload its state. It also has to be the only worker acting. The resume protocol takes five steps, in order.
 
-    First, the worker locates the authoritative log because a lagging copy could hide an intent. Second, it advances the owner epoch from 7 to 8 to fence off late writes from the old worker. After fencing, it rereads the log tail to verify that the log is complete. The owner epoch counts owners. The control epoch of Lecture 10 is a separate counter that moves when the harness stops waiting. Third, it restores the files and folds the rest of the log. Now it can see that test\_r18 is in doubt, so the fourth step is to ask the test service about that operation by name. Only in the fifth step does it admit new work, and it checks today's limits first, because a budget, an approval, or a deadline may have changed while the run was down.
+    First, the worker locates the authoritative log because a lagging copy could hide an intent. Second, it advances the owner epoch from 7 to 8 to fence off late writes from the old worker. After fencing, it rereads the log tail to verify that the log is complete. The owner epoch counts owners. The control epoch of Lecture 10 is a separate counter that moves when the harness stops waiting. Third, it restores the files and folds the rest of the log. Now it can see that test\_r18 is in doubt, so the fourth step is to ask the test service for the result by name and verify it. Only in the fifth step does it admit new work, and it checks today's limits first, because a budget, an approval, or a deadline may have changed while the run was down.
 
     If any step cannot be completed, the run waits.
 
@@ -682,6 +697,13 @@
 
     Two conclusions follow. Storage cost is rarely a good reason to delete the log, since the log is the small bar. The files are the large bar, and many runs work on the same repository, so the useful saving is to store the shared files once. How long to keep the data should then depend on what we have promised to recover or replay, not on the storage bill.
 
+    \notecue{Work it out}{Each turn adds 4 KB of event envelopes and 128 KB of inputs and results. The attempt also keeps one snapshot, and one TB equals one million MB. Count the total at a fixed storage price, ignoring compression, sharing, requests, and transfers.
+    \[\begin{gathered}% calc: retention-share
+      \text{attempt share} = \text{retained TB} \times \text{monthly price per TB} \times \text{months} / \text{attempt cost}\\
+      \text{retained: } 30 \times (4 + 128)\ \text{KB} + 50\ \text{MB} = 53.96\ \text{MB}\\
+      (53.96 / 1{,}000{,}000) \times \$23 \times 12 / \$2.10 \approx 0.7\%
+    \end{gathered}\]}
+
     \notecue{Watch for}{Keeping only the hash of a deleted snapshot does not help. A hash can confirm that some bytes are the right ones, but it cannot bring them back.}
   }
 \end{frame}
@@ -699,17 +721,17 @@
         1 & Locate the authoritative log \\[0.03cm]
         2 & Fence at epoch 8 (log and gateway), then reread the log tail \\[0.03cm]
         3 & Restore ws\_r18 and fold the suffix; no model call \\[0.03cm]
-        4 & Probe test\_r18 by its id: job\_tests\_1 found \\[0.03cm]
+        4 & Verify the result for test\_r18 \\[0.03cm]
         5 & Admit the next step under current limits \\\bottomrule
       \end{tabular}\\[0.4cm]}%
-      \uncover<3->{\small\raggedright\textbf{\textcolor{mlsysaccent}{The logged intent gave the test an identity, so one job settled the retry.}}}
+      \uncover<3->{\small\raggedright\textbf{\textcolor{mlsysaccent}{The intent identifies the test. A verified result settles it.}}}
   \end{minipage}
   \mlsyscredit{Measured runs: images/data/resample.json and summary\_RepairKeyed.json. \bookref{sec-vol3-persistence-migration} and \booksec{sec-vol3-durable-execution-summary}.}
   \note{%
     \mlsysnotemeta{3 min}{Core}%
     The lecture opened with a worker that died with test\_r18 in flight. In our prompt experiment, 5 of the 30 replies proposed running the tests in \texttt{tests/test\_pool.py}. This time the replacement worker has a log, a checkpoint, and a way to take ownership. What should it do, in order?
 
-    \notecue{Check}{It finds the authoritative log, takes ownership under epoch 8, checks that the log is complete, restores the files and folds the log, asks the test service about test\_r18, and only then admits new work. The fourth step is easy to skip, because once the state is back the agent looks ready to go. In our keyed run, asking by name found job\_tests\_1, so one job was enough. This also answers the question we set for the lecture. An agent writes down what it is about to do so that whoever takes over knows what may already have happened, and has a name to ask about.}
+    \notecue{Check}{It finds the authoritative log, takes ownership under epoch 8, checks that the log is complete, restores the files and folds the log, verifies the result for test\_r18, and only then admits new work. The fourth step is easy to skip, because once the state is back the agent looks ready to go. In our keyed run, the activity reused job\_tests\_1 and later returned a result. This also answers the question we set for the lecture. An agent writes down what it is about to do so that whoever takes over knows what may already have happened, and has a name to ask about.}
 
     \notecue{Watch for}{Some services cannot be asked. The log then shows a call in doubt but not how it ended.}
   }
@@ -788,6 +810,7 @@
     \item Helland, ``Life Beyond Distributed Transactions,'' CIDR 2007: idempotent message processing across entities.
     \item Burckhardt et al., ``Durable Functions,'' OOPSLA 2021: semantics of durable workflows.
   \end{itemize}
+  \mlsyscredit{Worked calculations: MLSysIM 0.4.1, except where a slide cites another source.}
   \note{%
     \mlsysnotemeta{1 min}{Core}%
     The chapter follows the same order as the lecture. Work the two Napkin Math examples by hand, since they compute the checkpoint stride and the cost of storing a run for a year. The pitfalls in \booksec{sec-vol3-durable-execution-fallacies} include the mistake of trusting a lagging replica. The interactive figures let you explore the log fold, the intent zones, and the checkpoint from this lecture.

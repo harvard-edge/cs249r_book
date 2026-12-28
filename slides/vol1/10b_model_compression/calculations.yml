@@ -63,13 +63,26 @@ calculations:
   - id: decode-speedup
     values:
       decode: GPT2DecodeQuantization
-      layers: decode.model.layers
-      width: decode.model.hidden_dim
-      positions: decode.context_tokens
-      bytes: decode.fp16_decode.kv_bytes_per_value.m_as("byte")
-      cache: 2 * layers * width * positions * bytes / 1e9
+      cache: decode.kv_cache.m_as("GB")
       before: decode.fp16_weights.m_as("GB")
       after: decode.int4_weights.m_as("GB")
       gain: decode.speedup
     lines:
-      - '\text{FP16 GB} / \text{INT4 GB} = (<before> + <cache:.7f>) / (<after> + <cache:.7f>) \approx <gain:.2f>'
+      - '\text{Speedup} = \text{FP16 traffic per token} / \text{INT4 traffic per token}'
+      - '\text{Speedup} = (<before> + <cache:.7f>) / (<after> + <cache:.7f>) \approx <gain:.2f>'
+
+  - id: batch-one-speedup
+    values:
+      profile: ResNet50Int8Metrics.profile
+      launch: profile.kernel_launch.m_as("us")
+      kernels: profile.fused_kernels
+      floor: profile.kernel_floor.m_as("us")
+      fixed: launch + kernels * floor
+      fp32_read: profile.weight_read_fp32.m_as("us")
+      int8_read: profile.weight_read_int8.m_as("us")
+      tf32_compute: profile.per_image_tf32.m_as("us")
+      int8_compute: profile.per_image_int8.m_as("us")
+      speedup: ResNet50Int8Metrics.fp32_latency / ResNet50Int8Metrics.int8_latency
+    lines:
+      - '\text{Fixed time in microseconds} = <launch> + <kernels> \times <floor> = <fixed>'
+      - '\text{Speedup} = (<fixed> + <fp32_read:.3f> + <tf32_compute:.3f>) / (<fixed> + <int8_read:.3f> + <int8_compute:.3f>) \approx <speedup:.2f>'

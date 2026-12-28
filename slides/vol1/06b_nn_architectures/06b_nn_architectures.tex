@@ -289,12 +289,6 @@
 
     Softmax turns the orange row into the blue shares. For token 1, summing unrounded shares for keys 1 and 3, then 2 and 3, gives $(0.75, 0.37)$. Tokens 1 and 4 have equal queries, so their outputs are equal, although they sit at opposite ends. Attention responds to content and ignores order.
 
-    \notecue{Work it out}{Keep the weights unrounded.
-    \[\begin{gathered}% calc: first-query
-      \text{sum of weights: } \exp(2/2^{0.5}) + 1 + \exp(1/2^{0.5}) + 1 \approx 8.141365\\
-      (4.113250 + 2.028115) / 8.141365 \approx 0.75 \qquad (1 + 2.028115) / 8.141365 \approx 0.37
-    \end{gathered}\]}
-
     \notecue{Check}{Work out row 2 before reading the table. Its query is $(0,1)$, so it scores highest against the second key. The scores are $[0, 1.41, 0.71, 0]$, the shares are $[0.12, 0.51, 0.25, 0.12]$, and the output is $(0.37, 0.75)$. Multiplying the scores directly into $V$ skips the softmax and gives a different answer.}
   }
 \end{frame}
@@ -751,13 +745,6 @@ x = x + self.mlp(self.ln_2(x))
     \mlsysnotemeta{2 min}{Optional}%
     Three things now compete for the memory of one device. The weights stay the same size. The cache grows in step with the text. The scores, if a program stores them, grow with its square. As GPT-2 XL reads more text, which happens first? Either the cache becomes larger than the weights, or the scores of a single layer fill an 80 GB accelerator. The chart extends the model well past the 1,024 tokens it was built for, so that the trend is visible.
 
-    \notecue{Work it out}{Give one layer of scores the full 80 GiB shown as 80 GB on the chart.
-    \[\begin{gathered}% calc: context-crossings
-      \text{cache: } \text{weight bytes} / \text{bytes per token} \qquad \text{scores: } (\text{capacity} / \text{bytes per pair})^{0.5}\\
-      \text{cache: } 3{,}000{,}000{,}000 / 307{,}200 \approx 9{,}766 \ \text{tokens}\\
-      \text{scores: } (85{,}899{,}345{,}920 / (25 \times 2))^{0.5} \approx 41{,}449 \ \text{tokens}
-    \end{gathered}\]}
-
     \notecue{Check}{The cache passes the weights first, near 10,000 tokens, and one layer's scores fill the device near 41,000. The scores do grow faster, but they have a much larger space to fill. The cache is also harder to avoid. Tiling removes the stored scores, while decode needs the cache at every step.}
 
     \notecue{Watch for}{Read the two marked points. The place where the orange and red lines cross answers a different question.}
@@ -786,16 +773,7 @@ x = x + self.mlp(self.ln_2(x))
     \mlsysnotemeta{1.5 min}{Optional}%
     A server answers many users at once, and each of them needs a separate cache. This figure comes from the 2023 paper on vLLM, a system for serving language models. It shows the memory of one 40 GB GPU running OPT-13B, a model with 13 billion parameters. The weights take 26 GB, and all users share them. The caches take most of what remains.
 
-    A request of 2,048 tokens needs 1.68 GB of cache.
-
-    \notecue{Work it out}{Count whole requests at full and half width, ignoring allocation overhead.
-    \[\begin{gathered}% calc: opt-requests
-      \text{requests} = \lfloor \text{cache bytes} / (\text{tokens per request} \times \text{bytes per token}) \rfloor\\
-      \text{full: } \lfloor 0.30 \times 40 \times 10^9 / (2{,}048 \times 819{,}200) \rfloor = 7\\
-      \text{half: } \lfloor 12{,}000{,}000{,}000 / (2{,}048 \times 409{,}600) \rfloor = 14
-    \end{gathered}\]}
-
-    If 30\% of the 40 GB is available for the cache, seven such requests fit, and the eighth must wait even if the processor has time to spare. This limits speed as well. Requests that run together share each reading of the weights, so a server that holds more caches gets more tokens from every reading. Halving the key-value width would make room for about fourteen requests.
+    A request of 2,048 tokens needs 1.68 GB of cache. If 30\% of the 40 GB is available for the cache, seven such requests fit, and the eighth must wait even if the processor has time to spare. This limits speed as well. Requests that run together share each reading of the weights, so a server that holds more caches gets more tokens from every reading. Halving the key-value width would make room for about fourteen requests.
   }
 \end{frame}
 
@@ -843,12 +821,6 @@ x = x + self.mlp(self.ln_2(x))
     All eight experts must stay in memory, since the next token might need any of them, and the full model is too large for one 80 GB H100. A single token, however, reads only 25.8 GB, as if the model were 3.6 times smaller. This includes the shared attention weights and the weights of the two selected experts. The memory a model occupies follows all of its weights, while the reading for each token follows only the weights in use.
 
     The saving shrinks when tokens are processed together. Each token picks its own two experts, so different tokens can draw on different experts. If the choices are uniform and independent, only about one expert in ten goes unused across eight tokens. The batch therefore reads about 90\% of the experts.
-
-    \notecue{Work it out}{Assume each token independently chooses two distinct experts uniformly at random.
-    \[\begin{gathered}% calc: expert-coverage
-      \text{expected fraction touched} = 1 - (1 - \text{selected} / \text{experts})^{\text{batch size}}\\
-      1 - (1 - 2/8)^{8} \approx 0.900
-    \end{gathered}\]}
   }
 \end{frame}
 
@@ -934,15 +906,7 @@ x = x + self.mlp(self.ln_2(x))
   \mlsyscredit{Illustrative request: 26 categorical features as in Criteo (Naumov et al. 2019); 128-wide FP32 rows, 512 B (\booksec{sec-network-architectures-computational-mapping-b346}). Bounds derived from MLSysIM H100 (HBM, PCIe Gen5 x16).}
   \note{%
     \mlsysnotemeta{2.5 min}{Optional}%
-    To see what the lookups cost, we follow one request. It carries 26 identifiers, as in the Criteo benchmark for click prediction, and each one selects a row from its own table. Copying the rows moves 13.3 KB and involves no arithmetic. The model then takes dot products between every pair of vectors, including the MLP output. Each entry costs a multiplication and an addition, so the work comes to about seven operations for each byte copied.
-
-    \notecue{Work it out}{Count distinct pairs once and only fetched bytes.
-    \[\begin{gathered}% calc: interaction-intensity
-      \text{intensity} = 2 \times \text{pairs} \times \text{width} / \text{gathered bytes}\\
-      2 \times (27 \times 26 / 2) \times 128 / (26 \times 128 \times 4\ \text{B}) = 6.75\ \text{FLOP/B}
-    \end{gathered}\]}
-
-    An H100 needs about 20 per byte in FP32 to stay busy, so once again it waits for memory.
+    To see what the lookups cost, we follow one request. It carries 26 identifiers, as in the Criteo benchmark for click prediction, and each one selects a row from its own table. Copying the rows moves 13.3 KB and involves no arithmetic. The model then takes dot products between every pair of vectors, including the MLP output. Each entry costs a multiplication and an addition, so the work comes to about seven operations for each byte copied. An H100 needs about 20 per byte in FP32 to stay busy, so once again it waits for memory.
 
     The bars show what follows. With the tables in the GPU's own HBM, rows arrive fast enough for up to 252 million requests per second. With the tables in the host's memory, every row must cross the PCIe link to the GPU, and the limit falls by a factor of 52. The arithmetic is the same in both cases. Only the location of the tables has changed.
 
@@ -990,12 +954,6 @@ x = x + self.mlp(self.ln_2(x))
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
     A recommender runs fastest when its tables sit in the accelerator's own memory, so the first question is whether they fit there. Consider a store with 100 million items. Each item has a row of 128 numbers, and each number takes four bytes. The code shows how DLRM creates such a table in PyTorch, with \texttt{n} rows of width \texttt{m}. Estimate whether the table fits on an 80 GB A100. Then add a table of the same size for users, and finally consider a billion users.
-
-    \notecue{Work it out}{Use all device memory for whole rows.
-    \[\begin{gathered}% calc: table-shards
-      \text{rows per card: } \lfloor 85{,}899{,}345{,}920 / 512 \rfloor = 167{,}772{,}160\\
-      \text{cards: } \lceil 1{,}000{,}000{,}000 / 167{,}772{,}160 \rceil = 6
-    \end{gathered}\]}
 
     \notecue{Check}{The item table takes 51.2 GB, about 60\% of the device, so it fits. The two tables together need 102.4 GB and do not. A billion users need 512 GB, about six devices for one table. An answer of 51.2 MB means that a factor of 1,000 was lost in converting the units.}
 
@@ -1081,13 +1039,6 @@ x = x + self.mlp(self.ln_2(x))
 
     Tiling removes that storage but not the work. Comparing all the tokens would take almost nine minutes at the GPU's peak rate, or about half that if each token skips the ones after it.
 
-    \notecue{Work it out}{At peak FP16 throughput, count only the two attention products, including each token itself in the causal case.
-    \[\begin{gathered}% calc: million-token-time
-      \text{time} = \text{pairs} \times \text{width} \times \text{products} \times \text{layers} \times \text{FLOPs per MAC} / \text{peak rate}\\
-      10^{12} \times 4{,}096 \times 2 \times 32 \times 2\ \text{FLOP} / (989 \times 10^{12}\ \text{FLOP/s}) \approx 8.84\ \text{min}\\
-      \text{causal: } 8.84\ \text{min} \times (1{,}000{,}001 / 2{,}000{,}000) \approx 4.42\ \text{min}
-    \end{gathered}\]}
-
     The answer is therefore B. A window 500 times longer has 500 times as many tokens to remember. It has 500 times 500, or 250,000, times as many pairs to compare. Memory still runs out first, because slow arithmetic eventually finishes, while a cache that does not fit stops the request.
   }
 \end{frame}
@@ -1165,7 +1116,6 @@ x = x + self.mlp(self.ln_2(x))
     \item Vaswani et al., ``Attention Is All You Need,'' NeurIPS 2017; Shazeer, ``Fast Transformer Decoding,'' 2019.
     \item Naumov et al., ``DLRM,'' 2019; Gupta et al., ``Architectural Implications of Personalized Recommendation,'' HPCA 2020.
   \end{itemize}
-  \mlsyscredit{Worked calculations: MLSysIM 0.4.1, except where a slide cites another source.}
   \note{%
     \mlsysnotemeta{1 min}{Optional}%
     The chapter covers the same ground in more detail. \booksec{sec-network-architectures-system-implications-77ac} deserves the slowest reading, because it develops prefill, decode, and the KV cache. If the attention calculation still feels abstract, start with the interactive figure in \booksec{sec-network-architectures-algorithmic-structure-8468} or with Alammar's illustrated guide, and then build attention in the TinyTorch module.
@@ -1179,7 +1129,7 @@ x = x + self.mlp(self.ln_2(x))
 \begin{frame}[c]
   \centering
   {\small\textcolor{lightgray}{NEXT LECTURE \textbar{} ML FRAMEWORKS}}\\[0.5cm]
-  {\LARGE\bfseries How does Python code become\\kernels on the hardware?}
+  {\LARGE\bfseries How does Python code become\\kernels on the hardware?\par}
   \note{%
     \mlsysnotemeta{0.5 min}{Core}%
     Across two lectures we have worked out how much arithmetic and memory each architecture needs. A model written in Python must still be turned into work that a GPU can run, and the software that does this makes choices of its own. The next lecture looks inside it. Read the ML Frameworks chapter before then.

@@ -1,0 +1,111 @@
+# The worked calculations in this lecture's notes. How it works: slides/README.md, "Where the Numbers Come From".
+chapter: books/vol4/09_memory/09_memory.qmd
+calculations:
+  - id: dispatch-age
+    values:
+      aisle: Embodied.Scenario.WarehouseAisle
+      camera: aisle.machine.nav_camera
+      exposure: camera.exposure_time.m_as("ms")
+      readout: camera.readout_time.m_as("ms")
+      transport: aisle.t_transport.m_as("ms")
+      dma: aisle.t_dma.m_as("ms")
+      isp: aisle.t_isp.m_as("ms")
+      backbone: aisle.t_backbone.m_as("ms")
+      ipc: aisle.t_ipc.m_as("ms")
+      age: aisle.perception_age.m_as("ms")
+    lines:
+      - '\text{age} = \text{half exposure} + \text{readout} + \text{transport} + \text{DMA} + \text{ISP} + \text{backbone} + \text{IPC}'
+      - '(<exposure>/2 + <readout> + <transport> + <dma> + <isp> + <backbone> + <ipc>)\ \text{ms} = <age>\ \text{ms}'
+  - id: range-gains
+    values:
+      prior: AisleKalman.sigma_prior.m_as("mm")
+      speed: AisleKalman.sigma_v.m_as("mm/s")
+      sweep: AisleKalman.dt.m_as("s")
+      predicted: AisleKalman.sigma_pred.m_as("mm") ** 2
+      lidar: AisleKalman.sigma_lidar.m_as("mm")
+      first: AisleKalman.g_lidar
+      posterior: AisleKalman.sigma_lidar_post.m_as("mm") ** 2
+      stereo: AisleKalman.sigma_stereo.m_as("mm")
+      second: AisleKalman.g_stereo
+    lines:
+      - 'P = [<prior>^2 + (<speed> \times <sweep:.3f>)^2]\ \text{mm}^2 = <predicted:.0f>\ \text{mm}^2'
+      - 'K_{\text{lidar}} = <predicted:.0f> / (<predicted:.0f> + <lidar>^2) \approx <first:.6f> \quad P_1 = (1 - <first:.6f>) \times <predicted:.0f>\ \text{mm}^2 \approx <posterior:.3f>\ \text{mm}^2'
+      - 'K_{\text{stereo}} = <posterior:.3f> / (<posterior:.3f> + <stereo:.5f>^2) \approx <second:.6f>'
+  - id: misdated-update
+    values:
+      bias: AisleKalman.bias_misdate.m_as("mm")
+      prediction: AisleKalman.sigma_lidar_post.m_as("mm")
+      stereo: AisleKalman.sigma_stereo.m_as("mm")
+      dimension: EstimatorConsistency.n_dim
+      shift: EstimatorConsistency.nis_expected - dimension
+      gate: EstimatorConsistency.nis_95
+      catch: EstimatorConsistency.p_catch_95
+      below: 1 - catch
+    lines:
+      - '\lambda = \text{timing bias}^2 / \text{innovation variance}'
+      - '\lambda = <bias:.1f>^2 / (<prediction:.5f>^2 + <stereo:.5f>^2) \approx <shift:.5f>'
+      - 'P(\text{catch}) = 1 - F_{\chi^2_{<dimension>}(<shift:.5f>)}(<gate:.5f>) \approx 1 - <below:.4f> = <catch:.4f>'
+  - id: imu-position
+    values:
+      offset: ImuErrorGrowth.b_acc
+      density: ImuErrorGrowth.n_acc
+      gravity: ImuErrorGrowth.g0.m_as("m/s**2")
+      duration: ImuErrorGrowth.T
+      bias: ImuErrorGrowth.pos_bias.m_as("m")
+      noise: ImuErrorGrowth.pos_noise_twosided.m_as("m")
+      divisor: {given: 6, source: "09_memory.qmd, ImuErrorGrowth and covariance growth. Integrating squared time gives a factor of 3 and one-sided density gives a factor of 2."}
+    lines:
+      - '\text{position bias} = bT^2/2 \qquad \text{position noise} = N(T^3/<divisor>)^{1/2}'
+      - '(<offset:.3f> \times <gravity> \times <duration>^2/2)\ \text{m} \approx <bias:.4f>\ \text{m}'
+      - '(<density:.6f> \times <gravity> \times (<duration>^3/<divisor>)^{1/2})\ \text{m} \approx <noise:.6f>\ \text{m}'
+  - id: stale-wrist
+    values:
+      initial: LatchTransformStaleness.e0.m_as("mm")
+      drift: LatchTransformStaleness.v_drift.m_as("mm/s")
+      lever: LatchTransformStaleness.lever.m_as("mm")
+      rate: LatchTransformStaleness.omega.m_as("rad/s")
+      frames: LatchTransformStaleness.frame_rate.m_as("Hz")
+      stale: LatchTransformStaleness.e_tool.m_as("mm")
+      aligned: initial + LatchTransformStaleness.e_trans.m_as("mm")
+    lines:
+      - '\text{bound} = \text{initial error} + (\text{drift speed} + \text{lever} \times \text{angular speed}) / \text{frame rate}'
+      - '\text{stale: } (<initial:.2f> + (<drift> + <lever> \times <rate:.2f>)/<frames>)\ \text{mm} = <stale:.2f>\ \text{mm}'
+      - '\text{aligned: } (<initial:.2f> + <drift>/<frames>)\ \text{mm} = <aligned:.2f>\ \text{mm}'
+  - id: occupancy-scan
+    values:
+      radius: RepresentationQuery.r_hull.m_as("m")
+      clearance: RepresentationQuery.delta_margin.m_as("m")
+      pitch: RepresentationQuery.pitches_cm[1] / 100
+      sphere_factor: 4 * math.pi / 3
+      cells: RepresentationQuery.r5["occ_reads"]
+      size: RepresentationQuery.s_occ.m_as("byte")
+      payload: RepresentationQuery.occ5_scan_bytes.m_as("kB")
+      budget: RepresentationQuery.bytes_budget.m_as("kB")
+      cycles: RepresentationQuery.cycles_budget
+    lines:
+      - '<sphere_factor:.6f> \times ((<radius> + <clearance:.2f>)/<pitch>)^3 \approx <cells:,.3f>\ \text{cells}'
+      - '<cells:,.3f> \times <size>\ \text{B} \approx <payload:.3f>\ \text{kB} < <budget>\ \text{kB} \qquad <cells:,.0f>\ \text{cycles} > <cycles>\ \text{cycles}'
+  - id: corridor-copy
+    values:
+      volume: RepresentationQuery.v_slab.m_as("m**3")
+      size: RepresentationQuery.s_esdf.m_as("byte")
+      coarse: RepresentationQuery.pitches_cm[1] / 100
+      fine: RepresentationQuery.pitches_cm[0] / 100
+      small: RepresentationQuery.r5["esdf_bytes"].m_as("byte")
+      large: RepresentationQuery.r2["esdf_bytes"].m_as("byte")
+      capacity: RepresentationQuery.sram_cap.m_as("byte")
+    lines:
+      - '\text{snapshot bytes} = \text{corridor volume} \times \text{bytes per cell} / \text{pitch}^3'
+      - '<volume:.2f> \times <size>\ \text{B} / <coarse>^3 = <small:,.0f>\ \text{B} < <capacity:,>\ \text{B}'
+      - '<volume:.2f> \times <size>\ \text{B} / <fine>^3 = <large:,.0f>\ \text{B} > <capacity:,>\ \text{B}'
+  - id: closing-bound
+    values:
+      base: SkewedRecords.v_drive.m_as("mm/ms")
+      walker: SkewedRecords.v_h.m_as("mm/ms")
+      odometry: SkewedRecords.t_odom.m_as("ms")
+      vision: SkewedRecords.t_vision.m_as("ms")
+      closing: SkewedRecords.d_common.m_as("mm")
+      slack: SkewedRecords.slack.m_as("mm")
+    lines:
+      - '\text{closing bound} = \text{base speed} \times \text{odometry age} + \text{walking speed} \times \text{vision age}'
+      - '(<base> \times <odometry> + <walker> \times <vision>)\ \text{mm} = <closing>\ \text{mm} > <slack>\ \text{mm}'

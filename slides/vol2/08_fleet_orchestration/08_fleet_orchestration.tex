@@ -324,7 +324,9 @@ $\Tstep(N) = \dfrac{\Tcomp}{N} + \underbrace{\Tcomm(N)}_{\text{placement}} + \un
     \mlsysnotemeta{3 min}{Core}%
     A fair share would be easy to define if jobs needed only GPUs, but they also need processors, memory, and network bandwidth. Dominant Resource Fairness (DRF) offers a way to compare them (Ghodsi et al., NSDI 2011). For each tenant, meaning each team that shares the cluster, find the resource of which it holds the largest fraction. Then make those largest fractions equal. In the chart, Tenant A holds half of everything. Tenant B holds half of the GPUs and the network, but little of the rest. The largest share of each is one half, so this split counts as fair.
 
-    \notecue{Work it out}{Assume equal weights.
+    \notecue{Work it out}{Assume equal weights on a cluster with 8 GPUs, 32 CPU cores, 256 GB of memory, and 80 Gb/s.
+    Each A replica needs 1 GPU, 4 cores, 32 GB, and 10 Gb/s.
+    Each B worker needs 2 GPUs, 2 cores, 16 GB, and 20 Gb/s.
     \[\begin{gathered}% calc: dominant-share
       \text{dominant share} = \max(\text{bundles} \times \text{size per bundle} / \text{capacity})\\
       A = 4 \times \max(1/8, 4/32, 32/256, 10/80) = 0.5\\
@@ -574,7 +576,9 @@ $\Tstep(N) = \dfrac{\Tcomp}{N} + \underbrace{\Tcomm(N)}_{\text{placement}} + \un
     \mlsysnotemeta{2.5 min}{Core}%
     Cloud providers also take GPUs back, and they offer a discount in return. A spot GPU is spare capacity sold cheaply, which the provider may reclaim at short notice. The customer pays for every hour the GPUs are held, including time spent saving, restarting, and repeating lost work. The fair comparison is therefore the cost of each hour of progress that the job keeps. Decide whether spot is always cheaper for training.
 
-    \notecue{Work it out}{Bill restarts without replay.
+    \notecue{Work it out}{Checkpointing adds 5\% to the 336 hours of useful training.
+    Assume 14 interruptions per training day for 14 days.
+    Replacement GPUs are available immediately, and all 512 GPUs incur charges during each 0.5-hour restart without replay.
     \[\begin{gathered}% calc: spot-savings
       \text{billed hours} = 336 \times 1.05 + 14 \times 14 \times 0.5 = 450.8\\
       \text{savings} = 1 - (\$0.70 \times 450.8) / (\$2 \times 336) \approx 53.04\%
@@ -647,9 +651,11 @@ $\Tstep(N) = \dfrac{\Tcomp}{N} + \underbrace{\Tcomm(N)}_{\text{placement}} + \un
   \mlsyscredit{\bookref{sec-fleet-orchestration-fair-share-multi}, \booksec{sec-fleet-orchestration-burst-capacity}, Example 8.3 (\$2 per GPU-hour); Kueue ClusterQueue fields as in \booksec{sec-fleet-orchestration-kubernetes}.}
   \note{%
     \mlsysnotemeta{1.5 min}{Optional}%
-    Teams can lend GPUs to each other as well, if both sides know the rules. Team A is guaranteed 500 GPUs and is using 300. Team B is guaranteed 300, uses them all, and has more work to run. B may borrow the 200 that A leaves idle, but must return them when A needs them. The settings on the right are for Kueue, a tool that manages job queues in Kubernetes. The nominal quota is what B is promised, and the borrowing limit is how many more it may take. The cohort names the group of teams that may lend to one another.
+    Teams can lend GPUs to each other as well, if both sides know the rules. Team A is guaranteed 500 GPUs and is using 300. Team B is guaranteed 300, uses them all, and has more work to run. B's queue permits borrowing up to 200 idle GPUs, but B must return them when A needs them. The settings on the right are for Kueue, a tool that manages job queues in Kubernetes. The nominal quota is what B is promised, and the borrowing limit is how many more it may take. The cohort names the group of teams that may lend to one another.
 
-    \notecue{Work it out}{Assume immediate, steady release within five minutes.
+    \notecue{Work it out}{The queue limit alone permits B to borrow all 200 idle GPUs.
+    B must return the loan within five minutes.
+    Assume B starts releasing GPUs immediately at 25 GPUs per minute.
     \[\begin{gathered}% calc: safe-loan
       \text{safe loan} = \min(\text{idle GPUs}, \text{limit}, \text{release rate} \times \text{deadline})\\
       \min(500 - 300, 200, 25 \times 5) = 125\ \text{GPUs}\\
@@ -758,6 +764,11 @@ $\Tstep(N) = \dfrac{\Tcomp}{N} + \underbrace{\Tcomm(N)}_{\text{placement}} + \un
 
     The green bars show the same hardware after both the policy changes and the runtime improvements. Jobs were matched to GPUs by the memory they really needed, and backfill used the gaps. The older pools went to work. The new allocations alone take the active share of the fleet from 46\% to 61\%. The example assumes runtime and pipeline improvements raise activity from 72\% to 94\%, bringing the fleet to 80\%. Matching that gain under the old rules would have taken 764 more GPUs, because more than half of their time would also have been lost.
 
+    \notecue{Work it out}{Weighting pools by size gives 651.36 allocated GPUs before and 871.12 after. Assume added GPUs match the old fleet average.
+    \[\begin{gathered}% calc: replacement-gpus
+      \text{replacement GPUs} = (871.12 \times 0.94 - 651.36 \times 0.72) / (651.36 \times 0.72 / 1{,}024) \approx 763.94
+    \end{gathered}\]}
+
     \notecue{Watch for}{Allocation in the 80 GB pool fell from 95\% to 89\%. This is an improvement, because jobs that never needed those GPUs moved elsewhere.}
   }
 \end{frame}
@@ -830,7 +841,7 @@ $\Tstep(N) = \dfrac{\Tcomp}{N} + \underbrace{\Tcomm(N)}_{\text{placement}} + \un
     \end{column}
     \begin{column}{0.62\textwidth}
       {\small\textcolor{lightgray}{NEXT LECTURE \textbar{} FLEET EFFICIENCY}}\\[0.5cm]
-      {\Large\bfseries How much of the capacity a fleet offers becomes useful progress, and which loss is largest?}
+      {\Large\bfseries How much of the capacity a fleet offers becomes useful progress, and which loss is largest?\par}
     \end{column}
   \end{columns}
   \note{%

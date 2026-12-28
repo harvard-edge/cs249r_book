@@ -185,7 +185,7 @@ def dls():
     ax.axhline(10.0, color=V4['nervous'], lw=1.2, ls='--')
     ax.axhline(2.175, color=V4['plant'], lw=1.2, ls=':')
     ax.text(68, 10.0 * 1.15, 'damped ceiling 10 rad/s', color=V4['nervous'], fontsize=FS_S, ha='left', va='bottom')
-    ax.text(86, 2.175 * 1.05, 'joint limit 2.175 rad/s', color=V4['plant'], fontsize=FS_S, ha='left', va='bottom')
+    ax.text(86, 2.175 * 1.05, '2.175 rad/s per joint', color=V4['plant'], fontsize=FS_S, ha='left', va='bottom')
     ax.text(22, 40, 'exact inverse', color=V4['veto'], fontsize=FS, fontweight='bold', ha='right')
     ax.text(55, 3.6, 'damped least squares', color=V4['nervous'], fontsize=FS, fontweight='bold', ha='left', va='center')
     g, b = (90, 10)

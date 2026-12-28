@@ -175,7 +175,9 @@
 
     INT8 helps only if the phone's neural processor can run it. The gain must also survive image preprocessing, or users will never notice it. Each box therefore narrows the choices in the next.
 
-    \notecue{Work it out}{For the same output positions, the depthwise filter works on each channel separately and the pointwise projection mixes the channels.
+    \notecue{Work it out}{The layer has 256 input channels and 256 output channels.
+    At each output position, a $3 \times 3$ depthwise filter works on each channel separately.
+    The $1 \times 1$ pointwise projection mixes the channels with $256 \times 256 = 65{,}536$ weights.
     \[\begin{gathered}% calc: depthwise-work
       \text{work reduction} = \text{standard work} / (\text{depthwise work} + \text{pointwise work})\\
       (3 \times 3 \times 256 \times 256) / (3 \times 3 \times 256 + 65{,}536) \approx 8.69
@@ -220,6 +222,12 @@
     The table gave each model a single home, but a model can move. This is the roofline for one H100. On the slope, the chip waits for memory. On the flat part, it is limited by arithmetic. The corner where they meet is the ridge. Dividing peak rate by bandwidth gives the operations per byte needed to keep the chip busy.
 
     GPT-2 XL appears twice. At batch size one, decoding takes one multiply and one add per two-byte FP16 weight. That gives about one operation per byte, far down the slope. When it reads a batch of prompts, each weight is used for many tokens, and its QKV projection moves to the flat roof. The red point shows another way to move. INT8 doubles the peak rate but not the bandwidth, so the ridge shifts to the right. This ResNet-50 layer keeps its activations in 16 bits, so only the weight traffic halves. Its operations per byte therefore rise less than the ridge does. It was limited by compute, and now it waits for memory.
+
+    \notecue{Work it out}{Divide the layer's operations by its input, output, and weight bytes. Input and output are equal in size. Compare with the ridge in operations per byte.
+    \[\begin{gathered}% calc: ridge-crossing
+      \text{FP16: } 7{,}398{,}752{,}256 / (2 \times 6{,}422{,}528 + 294{,}912) \approx 563 > 295\\
+      \text{INT8: } 7{,}398{,}752{,}256 / (2 \times 6{,}422{,}528 + 147{,}456) \approx 569 < 591
+    \end{gathered}\]}
 
     \notecue{Watch for}{``GPT-2 is bandwidth-bound'' is an incomplete statement. The limit depends on the batch size, the phase, the precision, and the chip.}
   }
@@ -333,6 +341,7 @@
     Once the data and the location are settled, the model has to run, and Part II asked what that costs. The bars show where the time goes in one step on an H100. ResNet-50 spends the largest share on arithmetic. GPT-2 XL spends most of its step reading memory, and its arithmetic is almost too small to see. On the right, training keeps 16 bytes for each of the 540 billion parameters in Google's PaLM language model. That comes to 8.6 TB, enough to fill about 100 H100s before training begins. Name the principle on each side.
 
     \notecue{Work it out}{Assume the mixed-precision Adam state divides evenly across devices.
+    Each H100 holds 80 GiB, and one GiB equals $2^{30}$ bytes.
     \[\begin{gathered}% calc: palm-memory
       \text{H100 memories} = \text{parameters} \times \text{bytes per parameter} / \text{device capacity}\\
       (540 \times 10^{9} \times 16\ \text{B}) / (80\ \text{GiB}) \approx 100.6
@@ -350,7 +359,7 @@
     \begin{column}{0.48\textwidth}
       \bigtile{14 GB > 8 GB}{a 7B model in FP16, and a phone}{Lecture 10}\\[0.08cm]
       \centering\uncover<2->{\plabel{5 Pareto frontier}}\\[0.4cm]
-      \bigtile{173$\times$}{one DRAM read, in FP32 multiplies}{Lecture 11; 173 to 582$\times$ in \booksec{sec-thirteen-quantitative-invariants-0dd2}}\\[0.08cm]
+      \bigtile{173$\times$}{one DRAM read, in FP32 multiplies}{Lecture 11; 582$\times$ for FP16 in \booksec{sec-thirteen-quantitative-invariants-0dd2}}\\[0.08cm]
       \centering\uncover<2->{\plabel{7 Energy movement}}
     \end{column}
     \begin{column}{0.48\textwidth}

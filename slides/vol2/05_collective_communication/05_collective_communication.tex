@@ -296,7 +296,7 @@ $T_{\text{ring}} \;=\; \underbrace{2(N-1)\,\alpha}_{\text{one startup per round}
     \bottomrule
   \end{tabular}\\[0.55cm]
   \uncover<2->{{\normalsize Latency-bound levers: \textbf{fusion}, \textbf{fewer rounds}, \textbf{hierarchy}.}\\[0.2cm]
-  {\small Fusing 100 messages of 4 KB: $100\alpha = 150~\mu$s becomes $\alpha + 400~\text{KB}/\beta = 9.5~\mu$s.}}
+  {\small Fusing 100 messages of 4 KB: $100(\alpha + 4~\text{KB}/\beta) = 158~\mu$s becomes $\alpha + 400~\text{KB}/\beta = 9.5~\mu$s.}}
   \mlsyscredit{Collective Communication, Napkin Math 5.1 ($\alpha = 1.5~\mu$s, $\beta = 50$ GB/s), \booksec{sec-communication-collective-operations-collective-operations-network-performance-modeling-0d8e}.}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
@@ -422,7 +422,7 @@ $T_{\text{ring}} \;=\; \underbrace{2(N-1)\,\alpha}_{\text{one startup per round}
   \mlsyscredit{\bookref{sec-communication-collective-operations-tree-allreduce} (round count redrawn). Photo: Marco Abram, CSCS, CC BY-SA 3.0, Wikimedia Commons.}
   \note{%
     \mlsysnotemeta{2 min}{Optional}%
-    A ring needs many rounds because the data visits the ranks one after another. A tree lets many pairs work in parallel. In the first round, half the ranks send to the other half. In the next, half of those remaining do the same, and the full sum reaches one rank after $\log_2 N$ rounds. The same number of rounds sends it back out. At 1,024 ranks, a tree needs 20 rounds and a ring needs 2,046.
+    A ring needs many rounds because the data visits the ranks one after another. A tree lets many pairs work in parallel. In the first round, half the ranks send to the other half. In the next, half of those remaining do the same, and the full sum reaches one rank after $\lceil\log_2 N\rceil$ rounds. The same number of rounds sends it back out. At 1,024 ranks, a tree needs 20 rounds and a ring needs 2,046.
 
     The tree gives up the ring's small chunks. At every level a rank forwards the whole message, so the bytes are paid again at each level. That is why the simple tree took 240 ms on our 1 GB buffer and the ring took 39.4 ms. A simple tree suits small messages, where the rounds are what we pay for.
   }
@@ -435,7 +435,7 @@ $T_{\text{ring}} \;=\; \underbrace{2(N-1)\,\alpha}_{\text{one startup per round}
       \begin{mlsyscard}{mlsysaccent}
         $N = 64$, $M = 1$ MB\\
         $\alpha = 10~\mu$s, $\beta = 10$ GB/s\\
-        Tree: $2\log_2 N(\alpha + M/\beta)$
+        Tree: $2\lceil\log_2 N\rceil(\alpha + M/\beta)$
       \end{mlsyscard}
       \vspace{0.15cm}\centering
       \footnotesize
@@ -466,7 +466,7 @@ $T_{\text{ring}} \;=\; \underbrace{2(N-1)\,\alpha}_{\text{one startup per round}
       (1{,}260 - 120)\ \text{µs} / [(1{,}200 - 196.875)\ \text{µs/MB}] \approx 1.136\ \text{MB}
     \end{gathered}\]}
 
-    \notecue{Check}{The tree wins, by about 9\%. A megabyte sounds large enough to favor the ring, but the ring pays 126 startups and the tree pays only 12. The tree then spends about six times as long on bytes and still finishes first. The curves in the plot cross at about 1.1 MB, and beyond that size the ring wins. On 1,024 GPUs with our NDR network, the crossing moves up to about 7.7 MB.}
+    \notecue{Check}{The tree wins, by about 9\%. A megabyte sounds large enough to favor the ring, but the ring pays 126 startups and the tree pays only 12. The tree then spends about six times as long on bytes and still finishes first. The curves in the plot cross at about 1.1 MB, and beyond that size the ring wins. On 1,024 GPUs with our NDR network, the large-cluster estimate gives 7.7 MB and the curves cross at about 8.4 MB.}
 
     \notecue{Watch for}{NVIDIA's collective library, NCCL, makes this choice automatically. A formula like ours suggests what to test. Override the library only when the measured step time improves.}
   }
@@ -481,7 +481,7 @@ $T_{\text{ring}} \;=\; \underbrace{2(N-1)\,\alpha}_{\text{one startup per round}
     Schedule & Startup rounds & Byte term & Condition \\
     \midrule
     Ring & $2(N-1)$ & $2\frac{N-1}{N}M$ (optimal) & none \\
-    Simple tree & $2\log_2 N$ & $2\log_2 N \cdot M$ & none; bytes summed along the longest path \\
+    Simple tree & $2\lceil\log_2 N\rceil$ & $2\lceil\log_2 N\rceil M$ & none; bytes summed along the longest path \\
     Halving-doubling & $2\log_2 N$ & $2\frac{N-1}{N}M$ (optimal) & $N$ a power of two \\
     Double binary tree & $\approx 2\log_2 N$ & $\approx 2M$ & two complementary trees, pipelined \\
     \bottomrule
@@ -535,7 +535,7 @@ $T_{\text{ring}} \;=\; \underbrace{2(N-1)\,\alpha}_{\text{one startup per round}
 
     First, the GPUs in each node add their gradients over NVLink, and each keeps one eighth of the sum. Second, each GPU joins the GPUs in the same position on the other nodes, and that group adds its shard over InfiniBand. Eight such rings run side by side, each on its own port with a 125 MB shard. Third, the GPUs in each node share their finished shards over NVLink. In all this takes 8.3 ms, which is 4.8 times faster.
 
-    \notecue{Work it out}{Neglect local startup and count the concurrent rings once.
+    \notecue{Work it out}{Neglect local startup and count the concurrent rings once. Each GPU moves seven 125 MB shards per local phase, or 875 MB, over NVLink at 450 MB/ms. Each InfiniBand ring takes 14 rounds at 50 MB/ms with 0.0015 ms startup per round.
     \[\begin{gathered}% calc: hierarchy
       T_{\text{total}} = 2 \times (875 / 450)\ \text{ms} + 14 \times [0.0015 + (125 / 8) / 50]\ \text{ms} \approx 8.285\ \text{ms}
     \end{gathered}\]}
@@ -737,7 +737,7 @@ $T_{\text{ring}} \;=\; \underbrace{2(N-1)\,\alpha}_{\text{one startup per round}
 
     The top row waits for the whole backward pass and then communicates, which takes 1,344 ms. The middle row starts each reduction as soon as it can and finishes in 879 ms. It cannot hide everything, because each layer computes for 15 ms and communicates for 27 ms. The reductions fall 12 ms further behind with every layer.
 
-    \notecue{Work it out}{Each reduction waits for the preceding reduction and its own gradient.
+    \notecue{Work it out}{The backward pass covers 32 layers. Each reduction waits for the preceding reduction and its own gradient.
     \[\begin{gathered}% calc: overlap
       \text{Finish time} = \text{compute} + \text{reduction} + (\text{layers} - 1) \times \max(\text{compute}, \text{reduction})\\
       [15 + 27 + (32 - 1) \times \max(15, 27)]\ \text{ms} = 879\ \text{ms}
@@ -893,7 +893,7 @@ $T_{\text{ring}} \;=\; \underbrace{2(N-1)\,\alpha}_{\text{one startup per round}
 \begin{frame}[c]
   \centering
   {\small\textcolor{lightgray}{NEXT LECTURE \textbar{} DISTRIBUTED TRAINING}}\\[0.5cm]
-  {\LARGE\bfseries How should a model too large for one node\\be split across a thousand accelerators?}\\[0.3cm]
+  {\LARGE\bfseries How should a model too large for one node\\be split across a thousand accelerators?\par}\vspace{0.3cm}
   \mlsysphoto[height=3.0cm,keepaspectratio,trim=0 110 0 90,clip]{google-tpu-v4-board.jpg}\\[0.15cm]
   {\normalsize\textcolor{midgray}{With collectives priced, the next lecture chooses the parallelism split that creates them.}}
   \mlsyscredit{Photo: a TPU v4 board; Norman P. Jouppi et al., CC BY 4.0, Wikimedia Commons.}

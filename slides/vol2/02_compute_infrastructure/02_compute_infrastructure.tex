@@ -253,7 +253,7 @@
   \vspace*{-0.25cm}
   \mlsyssteps[width=0.92\textwidth,height=5.1cm,keepaspectratio]{roofline_step}{3}\\[0.02cm]
   {\small Attainable FLOP/s $=\min(R_{\text{peak}},\ \text{BW}\times I)$;\quad $I$ = FLOP per byte read from HBM}
-  \mlsyscredit{H100: 989 TFLOP/s dense FP16, 3.35 TB/s. Intensities: \bookref{sec-compute-roofline} (table 7, Figure 8), idealized weight-traffic model. Roofline: Williams et al. 2009; Appendix A.}
+  \mlsyscredit{H100: 989 TFLOP/s dense FP16, 3.35 TB/s. Intensities: \bookref{sec-compute-roofline} (Figure 8 and the following paragraph), weight traffic only. Roofline: Williams et al. 2009; Appendix A.}
   \note{%
     \mlsysnotemeta{3 min}{Core}%
     So far we have looked only at one user at a time. We need a picture that covers every kind of workload, and the roofline model, published by Williams, Waterman, and Patterson in 2009, provides it.
@@ -262,7 +262,7 @@
 
     Serving one user sits at 1 operation per byte, so the chip can reach at most 0.34\% of its peak. If 64 users share each weight as it is read, the same read does 64 times the work, and the point climbs to about 22\%. Training goes further, since 2,048 tokens share each read, and it lands on the flat roof. To the left of the ridge, buy bandwidth. To the right of it, buy arithmetic.
 
-    \notecue{Work it out}{Assume reuse.
+    \notecue{Work it out}{Each request uses 2 FLOPs per 2-byte FP16 weight. Read each weight once for the batch.
     \[\begin{gathered}% calc: batch-reuse
       1 \times 3.35 \times (2/2) / 989 \approx 0.34\% \qquad 64 \times 3.35 \times (2/2) / 989 \approx 21.68\%
     \end{gathered}\]}
@@ -452,7 +452,7 @@
 
     Data parallelism is the surprising case. Each GPU has 5.47 GB of gradients to combine, and a ring sends that nearly twice, about 10 GB. This is far more in one exchange than the others, and yet it uses the slow network. It can do so because the exchange happens once per step and runs while the backward pass is still computing. Frequency, and whether compute must wait, matter more than size.
 
-    \notecue{Work it out}{Include backpropagation.
+    \notecue{Work it out}{Each FP16 activation takes 2 bytes. Count all 96 layers in both the forward and backward passes. Each layer needs two AllReduces per pass, one for attention and one for the feed-forward network.
     \[\begin{gathered}% calc: tensor-exchanges
       2{,}048 \times 12{,}288 \times 2\ \text{B} = 50{,}331{,}648\ \text{B} \qquad 96 \times 2 \times 2 = 384\ \text{exchanges}
     \end{gathered}\]}
@@ -556,11 +556,11 @@
     \mlsysnotemeta{1.5 min}{Optional}%
     Total power is only part of the problem, because the power also changes suddenly. In synchronous training, all GPUs wait at a barrier for communication to finish, and then all of them start computing at once. Each H100 jumps from about 400 W to 700 W.
 
-    The chip runs at only 0.8 V, so 300 extra watts means 375 extra amperes. The wiring resists a sudden change in current, a property called inductance, and the voltage dips while the current rises. The equation says that the dip depends on how fast the change is. Spread over one microsecond, it is 2.3\% of the supply voltage, which is safe. If the same change arrives ten times faster, the dip is 23\%, far outside a typical 5\% tolerance, and the chip can make errors.
+    The chip runs at only 0.8 V, so 300 extra watts means 375 extra amperes. The wiring resists a sudden change in current, a property called inductance, and the voltage dips while the current rises. The equation says that the dip depends on how fast the change is. Spread over one microsecond, it is 2.3\% of the supply voltage, which is safe. If the same change arrives ten times faster, the dip is 23\%, far outside an assumed 5\% tolerance, and the chip can make errors.
 
     The supplies upstream see all the GPUs jump together, so raising the power gradually helps where the hardware and firmware support it.
 
-    \notecue{Work it out}{Assume a linear current rise.
+    \notecue{Work it out}{Assume the entire power increase occurs on one 0.8 V core rail. Assume a linear current rise.
     \[\begin{gathered}% calc: rail-dip
       5 \times 10^{-11} \times 375 / (1 \times 10^{-6} \times 0.8) \approx 2.34\%\\
       5 \times 10^{-11} \times 375 / (1 \times 10^{-7} \times 0.8) \approx 23.44\%
@@ -780,7 +780,7 @@
       (8{,}192 \times 0.506886) / (1{,}024 \times 0.811305) \approx 5.00
     \end{gathered}\]}
 
-    \notecue{Check}{Only the third is true. In the job that opened Lecture 1, from 1,024 to 8,192 GPUs, modeled scaling efficiency falls from 0.81 to 0.51, so eight times the hardware gives only five times the speed. Cooling sized for average power fails when synchronized GPUs reach 700 W together, and the chips then slow down to protect themselves. The third is true because large memory settles only whether a model fits. The 192 GB option holds the 70B model but reads it slowly, while the 80 GB option holds an 8-bit version and reads it three times faster. Finally, an hour on an H100 offers 7.9 times the peak arithmetic of an hour on a V100, so GPU-hours from different generations cannot simply be added.}
+    \notecue{Check}{Only the third is true. In the job that opened Lecture 1, from 1,024 to 8,192 GPUs, modeled scaling efficiency falls from 0.81 to 0.51, so eight times the hardware gives only five times the speed. Cooling sized for average power fails when synchronized GPUs reach 700 W together, and the chips then slow down to protect themselves. The third is true because large memory settles only whether a model fits. The 192 GB option holds the 70B model but reads it slowly, while the 80 GB option holds an 8-bit version and reads half as many bytes at higher bandwidth, cutting weight transfer time by about a factor of three. Finally, an hour on an H100 offers 7.9 times the peak arithmetic of an hour on a V100, so GPU-hours from different generations cannot simply be added.}
   }
 \end{frame}
 
@@ -860,7 +860,7 @@
 \begin{frame}[c]
   \centering
   {\small\textcolor{lightgray}{NEXT LECTURE \textbar{} NETWORK FABRICS}}\\[0.5cm]
-  {\LARGE\bfseries What decides how long a collective takes\\on a real fabric?}\\[0.4cm]
+  {\LARGE\bfseries What decides how long a collective takes\\on a real fabric?\par}\vspace{0.4cm}
   {\normalsize\textcolor{midgray}{Today bandwidth fell 9$\times$ at the edge of the node. Next we follow the wires beyond it.}}\\[0.3cm]
   \safeimg[width=0.4\textwidth,height=2.2cm,keepaspectratio]{infiniband-switch-cables.jpg}
   \mlsyscredit{Photo: ChrisDag, CC BY 2.0, Wikimedia Commons.}

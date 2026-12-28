@@ -15,7 +15,7 @@ calculations:
       overlap: Scenarios.Gpt3DataParallel1K.overlap_fraction
       exposed: CommScalingMath._effective_time.m_as("s")
     lines:
-      - '\text{compute} = (<work> \times <params> \times 10^{9} \times <tokens> \times 10^{6}) / (<gpus:,> \times <utilization:.2f> \times <peak:,> \times 10^{12}\ \text{FLOP/s}) \approx <compute:.3f>\ \text{s}'
+      - '\text{compute} = (<work> \times <params> \times 10^{9} \times <tokens> \times 10^{6}\ \text{FLOP}) / (<gpus:,> \times <utilization:.2f> \times <peak:,> \times 10^{12}\ \text{FLOP/s}) \approx <compute:.3f>\ \text{s}'
       - '\text{exposed time} \approx (<ring:.3f> - \min(<window:.1f>,\ <overlap> \times <ring:.3f>))\ \text{s} \approx <exposed:.3f>\ \text{s}'
   - id: gpt2-bill
     values:
@@ -30,8 +30,8 @@ calculations:
       one: GradAccumScenario.ga_cost_val
       four: GradAccumScenario.baseline_cost_val
     lines:
-      - '\text{one-node bill: } <hours> \times (<batches> \times <step> + <local:.5f>) / (<gpus> \times <step>) \times \$<rate> \approx \$<one:.2f>'
-      - '\text{four-node bill: } <hours> \times (<step> + <local:.5f> + <ethernet>) / (<gpus> \times <step>) \times <nodes> \times \$<rate> \approx \$<four:.2f>'
+      - '\text{one-node bill: } <hours>\ \text{h} \times (<batches> \times <step> + <local:.5f>) / (<gpus> \times <step>) \times \$<rate>/\text{h} \approx \$<one:.2f>'
+      - '\text{four-node bill: } <hours>\ \text{h} \times (<step> + <local:.5f> + <ethernet>) / (<gpus> \times <step>) \times <nodes> \times \$<rate>/\text{h} \approx \$<four:.2f>'
   - id: eos-efficiency
     values:
       first: MLPerfScaling.eos[0]["score_minutes"]
@@ -125,21 +125,20 @@ calculations:
       exposed: HybridConfigFeasibility._exposed_dp_d.m_as("s")
       efficiency: 100 * HybridConfigFeasibility.config_d_efficiency
     lines:
-      - '\text{bubble: } (<compute:.4f> + <tensor:.4f>) \times <idle>/<batches> \approx <bubble:.4f> \qquad \text{exposed DP: } <gradient:.5f> - (<backward>/<passes>) \times <compute:.4f>/<batches> \approx <exposed:.4f>'
+      - '\text{bubble: } (<compute:.4f> + <tensor:.4f>)\ \text{s} \times <idle>/<batches> \approx <bubble:.4f>\ \text{s}'
+      - '\text{exposed DP: } (<gradient:.5f> - (<backward>/<passes>) \times <compute:.4f>/<batches>)\ \text{s} \approx <exposed:.4f>\ \text{s}'
       - '\text{efficiency} = <compute:.4f> / (<compute:.4f> + <tensor:.4f> + <bubble:.4f> + <exposed:.4f>) \approx <efficiency:.2f>\%'
   - id: saved-activations
     values:
       layers: Models.Language.GPT3.layers
       sequences: Gpt3ActivationBudget.micro_batch
+      model: Models.Language.GPT3
       tokens: Gpt3ActivationBudget.seq_len
-      heads: Models.Language.GPT3.heads
-      width: Models.Language.GPT3.hidden_dim
-      linear: mlsysim.physics.memory.KORTHIKANTI_PER_TOKEN_BYTES
-      score: mlsysim.physics.memory.KORTHIKANTI_SCORE_BYTES
-      size: mlsysim.physics.memory.KORTHIKANTI_LAYER_INPUT_BYTES
+      per_layer: mlsysim.physics.memory.calc_activation_memory(1, tokens, 1, model.hidden_dim, n_heads=model.heads, strategy="none").m_as("GB")
+      input_only: mlsysim.physics.memory.calc_activation_memory(1, tokens, 1, model.hidden_dim, strategy="full").m_as("MB")
       complete: Gpt3ActivationBudget.act_unchecked.m_as("TB")
       full: Gpt3ActivationBudget.act_checkpointed.m_as("GB")
     lines:
-      - '\text{saved bytes} = \text{layers} \times \text{sequences} \times (\text{tensor bytes} + \text{attention bytes})'
-      - '\text{none: } <layers> \times <sequences> \times (<linear> \times <tokens:,> \times <width:,> + <score> \times <heads> \times <tokens:,>^{2})\ \text{B} \approx <complete:.2f>\ \text{TB}'
-      - '\text{full: } <layers> \times <sequences> \times <size> \times <tokens:,> \times <width:,>\ \text{B} \approx <full:.1f>\ \text{GB}'
+      - '\text{saved bytes} = \text{layers} \times \text{sequences} \times \text{bytes per layer per sequence}'
+      - '\text{none: } <layers> \times <sequences> \times <per_layer:.3f>\ \text{GB} \approx <complete:.2f>\ \text{TB}'
+      - '\text{full: } <layers> \times <sequences> \times <input_only:.2f>\ \text{MB} \approx <full:.1f>\ \text{GB}'

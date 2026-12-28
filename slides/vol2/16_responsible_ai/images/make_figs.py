@@ -6,7 +6,8 @@ input listed here. "Ch." is the rendered chapter (Volume II, Chapter 16).
 
   - Ofqual, Grading gaps in summer 2020 (July 2021), Table 1 text: A level
     entries with the calculated grade equal to the CAG 59%, lower 39%,
-    higher "just over 2%" (n = 457,420 entries).
+    higher "just over 2%". The grade rows sum to 657,410 entries,
+    despite the printed total of 457,420.
   - Loan model (Ch. Napkin Math 16.1, 16.2; rates in calcs.py).
   - COMPAS: recomputed from ProPublica's compas-scores-two-years.csv with
     ProPublica's filters (counts and rates in calcs.py).
@@ -98,7 +99,7 @@ plt.rcParams.update({'xtick.labelsize': 12.5, 'ytick.labelsize': 12.5, 'axes.lab
 def hook():
     rows = [('Lower than teacher grade', 39.0, 'danger', '39%'), ('Same as teacher grade', 59.0, 'neutral', '59%'), ('Higher than teacher grade', 2.0, 'data', 'about 2%')]
     for k, step in ((1, 0), (2, 3)):
-        sp.hbars(out(f'hook_step{k}.svg'), rows, '%', log=False, step=step, xlabel='Share of 457,420 A level entries (%)', size=(5.2, 1.8))
+        sp.hbars(out(f'hook_step{k}.svg'), rows, '%', log=False, step=step, xlabel='Share of about 657,000 A level entries (%)', size=(5.2, 1.8))
 
 def ofqual_flows():
     """Ofqual Figure 1 redrawn from its Table 1: for each teacher grade (CAG),

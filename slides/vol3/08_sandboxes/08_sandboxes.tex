@@ -307,7 +307,7 @@
     \midrule
     Authority from & the identity it runs as & holding a reference \\
     Default reach & everything the identity may touch & nothing without a reference \\
-    Confused deputy & common & excluded \\
+    Confused deputy & common & excluded if only the caller's references are used \\
     \bottomrule
   \end{tabular}
   \mlsyscredit{Photos: Dave Mills (public domain); Duncan.Hull (CC BY-SA 4.0), Wikimedia Commons. \bookref{sec-vol3-sandboxes-least-privilege}, table 2; Lampson, ``Protection,'' 1974.}
@@ -323,10 +323,10 @@
 \begin{frame}{A grant admits an access only if every clause holds}
   \centering
   \mlsyssteps[width=0.95\textwidth,height=5.5cm,keepaspectratio]{admit_step}{5}
-  \mlsyscredit{\bookref{sec-vol3-sandboxes-scoped-grants}, equation 1. An authentic grant is protected against forgery and alteration. Its conditions can restrict use to a task or recipient.}
+  \mlsyscredit{\bookref{sec-vol3-sandboxes-scoped-grants}, equation 1. An authentic grant is unforgeable, unrevoked, and bound to its holder. Its conditions can restrict use to a task or recipient.}
   \note{%
   \mlsysnotemeta{2.5 min}{Core}%
-  If holding a capability is permission, the runtime must check it at every use, so we need to say what one contains. A grant lists the operations allowed, the objects they apply to, any conditions, and a time when it ends. The figure turns those into five questions. Is the grant protected against forgery and alteration? Is the operation allowed? Is the target covered? Do the conditions hold, including any restriction to a particular task or recipient? Is there still time left? All five must pass.
+  If holding a capability is permission, the runtime must check it at every use, so we need to say what one contains. A grant lists the operations allowed, the objects they apply to, any conditions, and a time when it ends. The figure turns those into five questions. Is the grant unforgeable, unrevoked, and bound to this holder? Is the operation allowed? Is the target covered? Do the conditions hold, including any restriction to a particular task or recipient? Is there still time left? All five must pass.
 
   The README's attempt to read the credentials fails the third question, because that file lies outside \texttt{repo/}. Nobody had to foresee the attack and forbid it. The grant never mentioned the file, and whatever is not granted is refused. The check is also cheap, far shorter than the model call that proposed the access.
 
@@ -415,6 +415,12 @@
 
   The right chart shows measurements of gVisor from 2019, on a logarithmic axis. A simple call that gVisor answers by itself takes about three times as long as a native one. A call that needs the host's help takes nearly ten times longer again. With the Gofer proxy, \texttt{gettimeofday} took about 200 times as long as the native call. Builds open files constantly, so they are better served by a microVM or, for trusted code, a container.
 
+  \notecue{Work it out}{Each ordinary call adds 0.10 microseconds for the trap. Emulation adds 1.50 microseconds, and the switch adds 2.00. Exclude device exits and useful work.
+  \[\begin{gathered}% calc: syscall-tax
+    \text{added time} = \text{calls} \times (\text{trap} + \text{emulation} + \text{switch})\\
+    1{,}000{,}000 \times (0.10 + 1.50 + 2.00)\ \text{µs} = 3.60\ \text{s}
+  \end{gathered}\]}
+
   \notecue{Watch for}{The microVM bar leaves out device access, which costs more per call. The researchers made \texttt{gettimeofday} ask the Gofer for help to measure the cost of using the proxy. In the original design, gVisor used the Gofer to access host files. Later versions can open those files directly.}}
 \end{frame}
 
@@ -438,6 +444,12 @@
   Slow system calls hurt long builds. Short tools have a different problem, because they can spend most of their time getting ready. Take a parser that does 3 ms of work in a sandbox that needs 15 ms to set up. If each of 100 calls gets a fresh sandbox, setup takes most of the 1,800 ms. If all the calls share one sandbox, setup is paid once and the total falls to 315 ms.
 
   The curve shows how the share spent on setup falls as the work per call grows. To bring it down to a tenth, each call would need 135 ms of work, far more than this parser does. That leaves two ways out. We can use an envelope that starts much faster, such as bytecode, or we can keep one envelope for the whole task, as a repair that lasts minutes can.
+
+  \notecue{Work it out}{The cap allows setup to take at most 10 percent of a fresh call, leaving at least 90 percent for useful work.
+  \[\begin{gathered}% calc: setup-cap
+    \text{minimum work} = \text{setup time} \times (1 - \text{cap}) / \text{cap}\\
+    15\ \text{ms} \times (1 - 0.10) / 0.10 = 135\ \text{ms}
+  \end{gathered}\]}
 
   \notecue{Watch for}{Sharing one sandbox is reasonable within a single task. Handing it to another customer's task requires the verified reset of the last section.}}
 \end{frame}
@@ -592,6 +604,12 @@
 
   The larger cost is the sandboxes in use. An agent keeps its sandbox for the whole task, including the time the model spends thinking. Little's law from Lecture 5 gives the average number in use as arrival rate times holding time, so two per second for 300 seconds means 600 at once on average. With a full memory image each, they would need 322.1 GB. Sharing one image and storing only what each task changes brings that to 39.0 GB for mean active guest pages plus standby. If tasks ran twice as long, twice as many sandboxes would be in use, and a faster boot would not help.
 
+  \notecue{Work it out}{The pool shares one 512 MiB image, counted once. Each active sandbox uses 64 MB of private pages, and each spare uses 8 MB. Exclude restores, host state, and headroom.
+  \[\begin{gathered}% calc: shared-pool
+    \text{mean guest memory} = \text{image} + \text{active} \times \text{dirty pages} + \text{spares} \times \text{standby}\\
+    (536.870912 + 600 \times 64 + 2 \times 8)\ \text{MB} = 38{,}952.870912\ \text{MB} \approx 39.0\ \text{GB}
+  \end{gathered}\]}
+
   \notecue{Watch for}{The calculation assumes that tasks arrive independently at a steady rate. A burst can use up the spares at once, so the platform also needs a limit on how many tasks it admits.}}
 \end{frame}
 
@@ -744,7 +762,7 @@
     \item Young et al., ``The True Cost of Containing: a gVisor Case Study,'' HotCloud 2019.
     \item Dennis and Van Horn, ``Programming Semantics for Multiprogrammed Computations,'' 1966.
   \end{itemize}
-  \mlsyscredit{The scripts in this deck's images/ folder (measure.py) rerun our own measurements; published ones are cited.}
+  \mlsyscredit{The scripts in this deck's images/ folder (measure.py) rerun our own measurements; published ones are cited. Worked calculations: MLSysIM 0.4.1, except where a slide cites another source.}
   \note{%
   \mlsysnotemeta{0.5 min}{Core}%
   The chapter covers today's lecture in more detail. If you have time for one paper, read Lampson's note on the confinement problem. It is three pages long, and it asks how to run a borrowed program without letting it leak your data, which is close to the problem we had today. Saltzer and Schroeder give the principles underneath, including least privilege. Dennis and Van Horn introduced capabilities. The Firecracker and gVisor papers are the sources of the boot-time and system-call measurements we used, the Cybench results are cited on slide 7, and the script named at the bottom of the slide reruns our own.

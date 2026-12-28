@@ -177,7 +177,7 @@
   \mlsysactivity{Recall}{1.5 min}
   \centering
   {\Large\bfseries Question of the day}\\[0.2cm]
-  {\normalsize Write the bytes each of $N$ workers sends in a ring AllReduce\\of $M$ bytes (all end with the sum).\\Then price the 175B model's 350 GB of BF16 gradients at 50 GB/s.}\\[0.5cm]
+  {\normalsize Write the bytes each of $N$ workers sends in a ring AllReduce\\of $M$ bytes (all end with the sum).\\Then price the 175B model's 350 GB of FP16 gradients at 50 GB/s.}\\[0.5cm]
   \uncover<2->{%
   {\Large $\dfrac{2(N-1)}{N}\,M \;\approx\; 2M$: \;699 GB per GPU at $N = 1{,}024$}\\[0.3cm]
   {\normalsize $\approx$ \textbf{14 s} per step on one 50 GB/s port.}}
@@ -287,9 +287,9 @@
 
     The bottom bar is our job. Each GPU computes for 2.1 s, and the AllReduce takes about 14 s. Part of the transfer can run while the GPU computes, but it cannot hide behind more computation than there is. At best 2.1 s are hidden and 11.9 s are exposed. Efficiency is 15\%, so most of the cluster's time goes to waiting for the network. The chapter calls this the scaling wall of pure data parallelism.
 
-    \notecue{Work it out}{Round compute to the nearest tenth.
+    \notecue{Work it out}{Allow 6 FLOPs per parameter per token. Round compute to the nearest tenth of a second. At most 75\% of the 13.986 s ring transfer can overlap computation.
     \[\begin{gathered}% calc: exposed-ring
-      \text{compute} = (6 \times 175 \times 10^{9} \times 2 \times 10^{6}) / (1{,}024 \times 0.50 \times 1{,}979 \times 10^{12}\ \text{FLOP/s}) \approx 2.073\ \text{s}\\
+      \text{compute} = (6 \times 175 \times 10^{9} \times 2 \times 10^{6}\ \text{FLOP}) / (1{,}024 \times 0.50 \times 1{,}979 \times 10^{12}\ \text{FLOP/s}) \approx 2.073\ \text{s}\\
       \text{exposed time} \approx (13.986 - \min(2.1,\ 0.75 \times 13.986))\ \text{s} \approx 11.886\ \text{s}
     \end{gathered}\]}
 
@@ -311,10 +311,10 @@
     \mlsysnotemeta{2.5 min}{Core}%
     The 175B result mixes two difficulties, a model that is too large and a link that is too slow. GPT-2, from 2019, fits on one GPU, so here only the link matters. In the first setup, eight GPUs in one node exchange gradients over NVLink. In the second, 32 GPUs in four nodes must also cross 10-gigabit Ethernet (10 GbE). Divide bytes by bandwidth in each case and estimate the efficiency.
 
-    \notecue{Work it out}{Assume continuous billing.
+    \notecue{Work it out}{Assume continuous billing for work that takes one GPU 25 hours. Each update replaces 32 single-GPU steps of 1.8 s each. Both plans include a 0.01167 s local exchange, and four nodes add 3.6 s over Ethernet.
     \[\begin{gathered}% calc: gpt2-bill
-      \text{one-node bill: } 25 \times (4 \times 1.8 + 0.01167) / (32 \times 1.8) \times \$32 \approx \$100.16\\
-      \text{four-node bill: } 25 \times (1.8 + 0.01167 + 3.6) / (32 \times 1.8) \times 4 \times \$32 \approx \$300.65
+      \text{one-node bill: } 25\ \text{h} \times (4 \times 1.8 + 0.01167) / (32 \times 1.8) \times \$32/\text{h} \approx \$100.16\\
+      \text{four-node bill: } 25\ \text{h} \times (1.8 + 0.01167 + 3.6) / (32 \times 1.8) \times 4 \times \$32/\text{h} \approx \$300.65
     \end{gathered}\]}
 
     \notecue{Check}{Inside the node the exchange takes about 12 ms, which is negligible beside 1.8 s of computation. Across nodes it takes 3.6 s, twice as long as the computation, so 32 GPUs run only 10.6 times as fast as one. The dollar figures compare equal work. One node can also process a batch of 512 by gradient accumulation, which means adding up the gradients of four smaller batches before updating. That takes about a third longer but rents a quarter of the machines, so it is far cheaper.}
@@ -427,7 +427,7 @@
 
     On the left of the chart, doubling the batch almost halves the number of steps. On the right, the step count approaches a floor while the samples used keep climbing. Dividing the critical batch by the batch on each GPU gives the crossover number of replicas, an estimate and not a hard limit.
 
-    \notecue{Work it out}{Set $r = B/\Bcrit$.
+    \notecue{Work it out}{Set $r = B/\Bcrit$ for global batch $B$. Relative to their minima, steps follow $1 + 1/r$ and samples follow $1 + r$.
     \[\begin{gathered}% calc: critical-batch
       r = 1\quad \text{steps/minimum: } 1 + 1/1 = 2 \qquad \text{samples/minimum: } 1 + 1 = 2\\
       r = 2\quad \text{steps/minimum: } 1 + 1/2 = 1.5 \qquad \text{samples/minimum: } 1 + 2 = 3
@@ -511,7 +511,7 @@
     \mlsysnotemeta{1 min}{Optional}%
     A faster step does not always mean a faster training run, and this table shows the difference. It is an illustrative scenario that compares strict and relaxed barriers on 64 GPUs. With the strict barrier, the job needs 1,720 iterations and spends 45\% as much time communicating as computing. Letting workers run up to four steps ahead cuts that overhead to 25\%, so each iteration is shorter.
 
-    Stale gradients are less useful, however, and the job now needs 2,100 iterations. The extra iterations outweigh the time saved on each one, so the relaxed run finishes later and costs more. A looser barrier would win only if stragglers made the strict one much slower than it is here. The fair comparison is always the time needed to reach the same model quality.
+    Stale gradients are less useful, however, and the job now needs 2,100 iterations. The extra iterations outweigh the time saved on each one, so the relaxed run finishes later and costs more. At these iteration counts, a looser barrier would win if stragglers delayed the strict run by more than 52.4 s. The fair comparison is always the time needed to reach the same model quality.
 
     \notecue{Work it out}{Charge every worker for every iteration needed to reach the same quality.
     \[\begin{gathered}% calc: barrier-bill
@@ -574,7 +574,7 @@
 
     Stage 3 also divides the weights. Every layer needs its full weights to compute, so they must be gathered each time they are used, and traffic rises by half.
 
-    \notecue{Work it out}{Divide only the sharded state by the worker count.
+    \notecue{Work it out}{Each parameter needs 2 B for its weight, 2 B for its gradient, and 12 B for Adam. Divide only the sharded state by the worker count.
     \[\begin{gathered}% calc: zero-stages
       \text{ZeRO-1: } 7 \times (2 + 2 + 12/64)\ \text{GB} \approx 29.31\ \text{GB}\\
       \text{ZeRO-2: } 7 \times [2 + (2 + 12)/64]\ \text{GB} \approx 15.53\ \text{GB}
@@ -623,7 +623,7 @@
     \mlsysnotemeta{2.5 min}{Core}%
     Stage 3 made the 7B model fit with room to spare, so we now try it on the 175B model. The job gets 64 A100s. Activations, the intermediate results that the backward pass needs, are discarded and recomputed later to save memory. There are two separate questions. Does the job fit in 80 GB per GPU, and does it run at a reasonable speed? Decide on both before reading on.
 
-    \notecue{Work it out}{Exclude temporary buffers.
+    \notecue{Work it out}{Keep one input for each of 96 layers. Each token has 12,288 FP16 values of 2 B each. Exclude temporary buffers.
     \[\begin{gathered}% calc: zero3-memory
       \text{per GPU: } 2{,}800\ \text{GB} / 64 + 96 \times 2{,}048 \times 12{,}288 \times 2\ \text{B} \approx (43.75 + 4.832)\ \text{GB} \approx 48.58\ \text{GB}
     \end{gathered}\]}
@@ -783,7 +783,7 @@ model = FSDP(model, sharding_strategy=
     \mlsysnotemeta{1.5 min}{Core}%
     With exchanges in every block, the speed of the link decides whether this cut is worthwhile. The chart takes one layer of the 175B model, divided among eight GPUs. Each GPU computes for 1.9 ms. Over NVLink, inside the node, the exchange takes 0.4 ms, which is small beside the computation. Over one InfiniBand port the same exchange takes 3.5 ms, so the GPUs would spend longer sending than computing, and they would do so in all 96 layers.
 
-    \notecue{Work it out}{Both forward reductions send a full-width activation array around the ring, ignoring link startup time.
+    \notecue{Work it out}{Both forward reductions send a full-width activation array around the ring, ignoring link startup time. Each token contributes 12,288 FP16 values of 2 B each.
     \[\begin{gathered}% calc: tp-layer
       \text{bytes per GPU} = \text{reductions} \times \text{tokens} \times \text{width} \times \text{element bytes} \times \text{ring factor}\\
       2 \times 2{,}048 \times 12{,}288 \times 2\ \text{B} \times (2 \times 7/8) \approx 176.16\ \text{MB}\\
@@ -866,9 +866,10 @@ model = FSDP(model, sharding_strategy=
 
     A deeper pipeline has a larger bubble, so D might be expected to be slower. Its bubble is 6.8\%, against 5.9\% for C. Its gradient pieces are half as large, however, and the time saved there is slightly more than the bubble costs.
 
-    \notecue{Work it out}{Assume balanced stages and ignore dispatch.
+    \notecue{Work it out}{Each replica runs 96 microbatches with 7 idle slots. Tensor exchange takes 0.9342 s, gradient exchange 0.20523 s. Only the final backward pass hides gradient traffic for two thirds of one microbatch's computation.
     \[\begin{gathered}% calc: plan-d
-      \text{bubble: } (7.2477 + 0.9342) \times 7/96 \approx 0.5966 \qquad \text{exposed DP: } 0.20523 - (2/3) \times 7.2477/96 \approx 0.1549\\
+      \text{bubble: } (7.2477 + 0.9342)\ \text{s} \times 7/96 \approx 0.5966\ \text{s}\\
+      \text{exposed DP: } (0.20523 - (2/3) \times 7.2477/96)\ \text{s} \approx 0.1549\ \text{s}\\
       \text{efficiency} = 7.2477 / (7.2477 + 0.9342 + 0.5966 + 0.1549) \approx 81.13\%
     \end{gathered}\]}
 
@@ -956,11 +957,11 @@ model = FSDP(model, sharding_strategy=
     \mlsysnotemeta{1 min}{Optional}%
     Even a good plan can run short of memory, because training must also keep activations for the backward pass. For the whole 175B model with four sequences, they come to about 1.1 TB. Activation checkpointing, which we relied on in the ZeRO-3 test, stores only a few of them and recomputes the rest when they are needed. That brings the total down to about 19 GB.
 
-    \notecue{Work it out}{With dense attention and no FlashAttention, full recomputation keeps only the layer inputs.
+    \notecue{Work it out}{GPT-3 has 96 layers and 2,048 tokens per sequence. With dense attention, each layer saves 2.869 GB per sequence without recomputation. Full recomputation keeps only the 50.33 MB input.
     \[\begin{gathered}% calc: saved-activations
-      \text{saved bytes} = \text{layers} \times \text{sequences} \times (\text{tensor bytes} + \text{attention bytes})\\
-      \text{none: } 96 \times 4 \times (34 \times 2{,}048 \times 12{,}288 + 5 \times 96 \times 2{,}048^{2})\ \text{B} \approx 1.10\ \text{TB}\\
-      \text{full: } 96 \times 4 \times 2 \times 2{,}048 \times 12{,}288\ \text{B} \approx 19.3\ \text{GB}
+      \text{saved bytes} = \text{layers} \times \text{sequences} \times \text{bytes per layer per sequence}\\
+      \text{none: } 96 \times 4 \times 2.869\ \text{GB} \approx 1.10\ \text{TB}\\
+      \text{full: } 96 \times 4 \times 50.33\ \text{MB} \approx 19.3\ \text{GB}
     \end{gathered}\]}
 
     The bars show the price. A backward pass costs about as much as two forward passes, so a normal step is three units of work. Running the forward pass again makes it four, which is a third more. Selective recomputation is cheaper. It repeats only operations whose results are large to store but quick to compute, and the added work is a few percent.
@@ -1126,7 +1127,7 @@ model = FSDP(model, sharding_strategy=
 \begin{frame}[c]
   \centering
   {\small\textcolor{lightgray}{NEXT LECTURE \textbar{} FAULT TOLERANCE}}\\[0.5cm]
-  {\LARGE\bfseries How often does a large job fail,\\and how often should it save itself?}\\[0.4cm]
+  {\LARGE\bfseries How often does a large job fail,\\and how often should it save itself?\par}\vspace{0.4cm}
   \safeimg[width=0.5\textwidth,height=3.2cm,keepaspectratio]{photo-summit.jpg}\\[0.15cm]
   {\normalsize\textcolor{midgray}{Every synchronous plan today assumed that all data eventually arrives intact.}}
   \mlsyscredit{Photo: Carlos Jones/ORNL (CC BY 2.0), Wikimedia Commons.}

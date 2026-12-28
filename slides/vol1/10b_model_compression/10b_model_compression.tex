@@ -472,13 +472,15 @@ tensor([[-1.0039,  1.0039],
     \mlsysnotemeta{3 min}{Core}%
     So far we have quantized single values, but a layer multiplies and adds many of them. This example follows one output of a small layer. Three weights and three inputs become 8-bit codes, and we multiply them in pairs.
 
-    The products are already in the thousands, while an 8-bit integer stops at 127. The layer therefore adds them in a 32-bit integer. With both codes restricted to $-127$ through 127, the largest product is $127 \times 127$. About 133,000 such products fit before their sum exceeds $2^{31}-1$. Here the sum is 4,170.
+    The products are already in the thousands, while an 8-bit integer stops at 127. The layer therefore adds them in a 32-bit integer. With both codes restricted to $-127$ through 127, the largest product is $127 \times 127$. About 133,000 such products fit before their sum exceeds $2^{31}-1$.
 
     \notecue{Work it out}{Start at zero without bias and assume every product takes its largest positive value.
     \[\begin{gathered}% calc: accumulator-limit
       \text{safe count} = \lfloor \text{largest sum} / \text{largest product} \rfloor\\
       \lfloor (2^{31} - 1) / (127 \times 127) \rfloor = 133{,}144
     \end{gathered}\]}
+
+    Here the sum is 4,170.
 
     That sum is in integer units. Multiplying by the two input scales turns it back into a real number, 0.388, close to the exact 0.375. The next layer expects an 8-bit code, so we also divide by the output's own scale. The three scales are known in advance and combine into one multiplier, $M$, which gives the output code 49.
 
@@ -532,7 +534,7 @@ tensor([[-1.0039,  1.0039],
         MobileNetV2 & 71.88 & 69.41 & 70.28 & \textbf{71.14} \\
         Inception v4 & 79.71 & \textcolor{RedLine}{0.12} & 79.60 & \textbf{79.63} \\
         EffNet-B0 & 76.85 & \textcolor{RedLine}{22.3} & \textbf{72.06} & 68.33 \\
-        BERT Large & 91.01 & 85.92 & \textcolor{RedLine}{37.40} & 89.59 \\
+        BERT Large & 91.01 & 85.92 & \textcolor{RedLine}{37.40} & \textbf{89.59} \\
         \bottomrule
       \end{tabular}\\[0.15cm]
       {\footnotesize Top-1 (BERT: F1); bold: best of the three}
@@ -808,9 +810,10 @@ tensor([[-1.0039,  1.0039],
 
     \notecue{Check}{Decoding runs 3.1 times faster because there are fewer bytes to read. One might expect 4 times from weights that are 4 times smaller. However, each token also reads the KV cache, the stored keys and values of earlier tokens, and that remains in 16 bits. The H100 layer gains about 2 times for a different reason. The chip has integer units with twice the peak rate, so the roof itself rises. Fewer bytes would not have helped a layer that was not waiting for them.}
 
-    \notecue{Work it out}{With equal bandwidth and fused unpacking, count both keys and values for every cached position.
+    \notecue{Work it out}{Weights take 3 GB in FP16 or 0.75 GB in INT4. The cache for 1,024 positions adds 0.3145728 GB to each. Assume equal bandwidth and fused unpacking.
     \[\begin{gathered}% calc: decode-speedup
-      \text{FP16 GB} / \text{INT4 GB} = (3 + 0.3145728) / (0.75 + 0.3145728) \approx 3.11
+      \text{Speedup} = \text{FP16 traffic per token} / \text{INT4 traffic per token}\\
+      \text{Speedup} = (3 + 0.3145728) / (0.75 + 0.3145728) \approx 3.11
     \end{gathered}\]}
 
     \notecue{Watch for}{On a chip without faster integer units, the second workload would gain nothing.}
@@ -898,6 +901,13 @@ tensor([[-1.0039,  1.0039],
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
     A model that is fast and nearly as accurate may still not be ready. This table is the chapter's profile of ResNet-50 on an H100, before and after INT8. Read each row and ask two things. Is the number measured, and does it meet its limit? Then decide whether you would ship the model.
+
+    \notecue{Work it out}{One launch and 56 kernels each cost 5 microseconds.
+    FP32 and INT8 reads take 30.516 and 7.629 microseconds, computation 65.723 and 16.422.
+    \[\begin{gathered}% calc: batch-one-speedup
+      \text{Fixed time in microseconds} = 5 + 56 \times 5 = 285\\
+      \text{Speedup} = (285 + 30.516 + 65.723) / (285 + 7.629 + 16.422) \approx 1.23
+    \end{gathered}\]}
 
     \notecue{Check}{Not yet. The accuracy row invites approval, since it falls only 0.3 points and stays above its limit. The next row fails. Confidence-calibration error rises to 3.4 percent, over a limit of 3.0, which means that the model's stated confidence is less trustworthy than before.
 
@@ -1028,7 +1038,7 @@ tensor([[-1.0039,  1.0039],
     \end{column}
     \begin{column}{0.62\textwidth}
       {\small\textcolor{lightgray}{NEXT LECTURE \textbar{} HARDWARE ACCELERATION, PART 1}}\\[0.5cm]
-      {\LARGE\bfseries Why does moving data cost more than computing on it?}
+      {\LARGE\bfseries Why does moving data cost more than computing on it?\par}
     \end{column}
   \end{columns}
   \mlsyscredit{Photo: Geekerwan (CC BY 3.0), Wikimedia Commons.}

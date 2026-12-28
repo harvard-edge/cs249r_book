@@ -217,7 +217,7 @@
     \mlsysnotemeta{2.5 min}{Core}%
     FP16 loses gradients that are too small, so the remedy is to make them larger for a while. The gray histogram shows gradients measured by Micikevicius and colleagues while training an object-detection network. Most of the nonzero values lie in the red region, where FP16 stores zero. At the other end, the top of the FP16 range is empty. If we multiply the loss by a factor $S$, the chain rule multiplies every gradient by $S$ as well. On this logarithmic axis the nonzero gradients shift right. The separate bin for zeros stays put. The orange outline shows a factor of 8, which was enough for this network to match FP32 training. Before the weights are updated, the gradients are divided by $S$ in 32 bits, so the update keeps its proper size.
 
-    \notecue{Work it out}{With subnormals preserved, the lower boundary rounds to zero.
+    \notecue{Work it out}{The smallest positive FP16 subnormal is $2^{-24}$. With ties rounded to even, the FP16 zero cutoff is half that value. For unscaled gradient magnitudes, divide that cutoff and the largest finite FP16 value by 8.
       \[\begin{gathered}% calc: loss-scale
         \text{lower: } (2^{-24} / 2) / 8 = 2^{-28} \qquad \text{upper: } 65{,}504 / 8 = 8{,}188
       \end{gathered}\]}
@@ -571,7 +571,7 @@
     \mlsysnotemeta{2 min}{Core}%
     Now apply the idea to GPT-2 XL. Its 48 layers are cut into 8 segments of 6 layers. During the forward pass we keep only the input to each segment, the green bars, and together they take less than 1 GB. During the backward pass we rebuild one segment at a time, the orange block, and it needs 10.7 GB while it is live, one-eighth of the 85.6 GB for all layers. Adding the saved inputs to that block gives a peak of 11.5 GB for activations where they used to take 85.6 GB.
 
-    \notecue{Work it out}{Each saved input holds one hidden vector per token, and the estimate counts the active segment's input again during replay.
+    \notecue{Work it out}{Each saved input has 1,024 tokens per sequence. Each token in that input holds 1,600 FP16 values of 2 bytes each. The estimate counts the input to the active segment again during replay.
       \[\begin{gathered}% calc: segment-peak
         \text{peak activations} = \text{saved inputs} + \text{activations for one segment}\\
         \text{inputs: } 8 \times 32 \times 1{,}024 \times 1{,}600 \times 2\ \text{B} \approx 0.839\ \text{GB}\\
@@ -703,13 +703,14 @@
   \mlsyscredit{\bookref{sec-model-training-scaling-training-systems-adfd} (8$\times$ H100 NVLink; Rajbhandari et al.\ SC 2020). Photo: Pokiiri (CC BY-SA 4.0), Wikimedia Commons.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    Every technique so far reduced activations, and none touched the 16 bytes per parameter. For Llama 3 8B that fixed state is 128 GB, already too much for one H100, so we need more GPUs. The top bar shows the simplest way to use eight. Each GPU keeps a full copy and they average their gradients, which PyTorch calls Distributed Data Parallel (DDP). It adds speed, but every GPU still holds 128 GB.
+    FlashAttention, accumulation, and checkpointing reduced activation memory and left the 16 bytes per parameter unchanged. For Llama 3 8B that fixed state is 128 GB, already too much for one H100, so we need more GPUs. The top bar shows the simplest way to use eight. Each GPU keeps a full copy and they average their gradients, which PyTorch calls Distributed Data Parallel (DDP). It adds speed, but every GPU still holds 128 GB.
 
     The copies are redundant, and the Zero Redundancy Optimizer (ZeRO) removes them in stages by giving each GPU one-eighth of a tensor. Stage 1 splits the optimizer state, stage 2 also splits the gradients, and stage 3 also splits the weights. PyTorch's version of stage 3 is called Fully Sharded Data Parallel (FSDP). Each GPU then holds 16 GB. In return, the GPUs must gather each layer's weights for the forward pass and again for the backward pass, then combine gradients. These three exchanges send about 1.5 times as many bytes as the two in DDP.
 
-    \notecue{Work it out}{Shard persistent Adam state equally.
+    \notecue{Work it out}{For 8 billion parameters, divide sharded storage equally among 8 GPUs.
       \[\begin{gathered}% calc: zero-sharding
-        \text{ZeRO-1: } 8 \times (2 + 2 + 12/8) = 44 \quad \text{ZeRO-2: } 8 \times (2 + 14/8) = 30 \quad \text{ZeRO-3: } 8 \times (16/8) = 16
+        \text{ZeRO-1: } 8\ \text{billion} \times (2 + 2 + 12/8)\ \text{B} = 44\ \text{GB}\\
+        \text{ZeRO-2: } 8\ \text{billion} \times (2 + 14/8)\ \text{B} = 30\ \text{GB} \quad \text{ZeRO-3: } 8\ \text{billion} \times (16/8)\ \text{B} = 16\ \text{GB}
       \end{gathered}\]}
 
     \notecue{Check}{Which stage saves the most? The first does, because the master weights and Adam's averages take 12 of the 16 bytes. It also sends no more data than DDP.}
@@ -828,7 +829,7 @@
 \begin{frame}[c]
   \centering
   {\small\textcolor{lightgray}{NEXT LECTURE \textbar{} DATA SELECTION}}\\[0.5cm]
-  {\LARGE\bfseries Which data is worth training on?}\\[0.4cm]
+  {\LARGE\bfseries Which data is worth training on?\par}\vspace{0.4cm}
   {\normalsize\textcolor{midgray}{The step now fits, but the work in the training-time law, $6PD$, is the same as before.}}
   \note{%
     \mlsysnotemeta{0.5 min}{Core}%

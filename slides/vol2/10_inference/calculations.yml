@@ -39,12 +39,12 @@ calculations:
       rate: Scenarios.VisionServingLittlesLaw.arrival_rate.m_as("1/s")
       vision_time: Scenarios.VisionServingLittlesLaw.time_in_system.m_as("s")
       vision_in_flight: rate * vision_time
-      tokens: {given: 211, source: "mean answer in the Azure conversation trace (images/data), 211.1 tokens"}
-      token_time: {given: 0.05, source: "50 ms per token, assumed on the slide"}
-      chat_in_flight: rate * tokens * token_time
+      tokens: {given: 211, source: "Patel et al., ISCA 2024, images/data/azure_llm_inference_conv_2023.csv, rounded mean GeneratedTokens"}
+      token_time: ReplicaDecodeBudget.tpot_target_ms / 1000
+      chat_in_flight: rate * (tokens - 1) * token_time
     lines:
       - '\text{requests in flight} = \text{arrival rate} \times \text{mean time}'
-      - '\text{vision: } <rate:,.0f> \times <vision_time> = <vision_in_flight:,.0f> \qquad \text{chat: } <rate:,.0f> \times (<tokens> \times <token_time>) = <chat_in_flight:,.0f>'
+      - '\text{vision: } <rate:,.0f> \times <vision_time> = <vision_in_flight:,.0f> \qquad \text{chat: } <rate:,.0f> \times (<tokens> - 1) \times <token_time> = <chat_in_flight:,.0f>'
   - id: idle-slots
     values:
       lengths: Scenarios.FourRequestDecodeBatch.output_lengths
@@ -77,7 +77,7 @@ calculations:
     values:
       prompt: {given: 1155, source: "Patel et al., ISCA 2024, images/data/azure_llm_inference_conv_2023.csv, rounded mean ContextTokens"}
       answer: {given: 211, source: "Patel et al., ISCA 2024, images/data/azure_llm_inference_conv_2023.csv, rounded mean GeneratedTokens"}
-      chats: LittlesLawExample.target_throughput * answer * ReplicaDecodeBudget.tpot_target_ms / 1000
+      chats: LittlesLawExample.target_throughput * (answer - 1) * ReplicaDecodeBudget.tpot_target_ms / 1000
       width: KVCacheCapacityEstimator.kv_bytes_per_token
       free: KVCacheCapacityEstimator.available_kv.m_as("GB")
       fleet: chats * (prompt + answer / 2) * width / 1e9
@@ -129,18 +129,16 @@ calculations:
       - '(<serial:.0f> / <gpus> + <collectives> \times <allreduce:.1f>)\ \text{ms} = <parallel:.2f>\ \text{ms} \qquad \text{speedup: } <serial:.0f> / <parallel:.2f> \approx <speedup:.1f>'
   - id: decode-budget
     values:
-      baseline: ReplicaDecodeBudget.baseline
-      gemm: baseline[0]
-      attention: baseline[1]
-      allreduce: baseline[3]
-      gemm_cut: ReplicaDecodeBudget.gemm_cut
-      attention_cut: ReplicaDecodeBudget.attention_cut
-      fused: ReplicaDecodeBudget.fused_elementwise_ms
-      replay: ReplicaDecodeBudget.replay_overhead_ms
+      intervals: ReplicaDecodeBudget.round2
+      gemm: intervals[0]
+      attention: intervals[1]
+      fused: intervals[2]
+      allreduce: intervals[3]
+      replay: intervals[4]
       step: ReplicaDecodeBudget.totals[2]
       target: ReplicaDecodeBudget.tpot_target_ms
     lines:
-      - '[<gemm> \times (1 - <gemm_cut>) + <attention> \times (1 - <attention_cut>) + <fused> + <allreduce> + <replay:.1f>]\ \text{ms} = <step>\ \text{ms} < <target>\ \text{ms}'
+      - '(<gemm:.1f> + <attention:.1f> + <fused> + <allreduce> + <replay:.1f>)\ \text{ms} = <step>\ \text{ms} < <target>\ \text{ms}'
   - id: speculative-round
     values:
       accept: Scenarios.Llama3_70B_ReplicaSpeculation.acceptance
@@ -161,6 +159,14 @@ calculations:
     lines:
       - 'P(\text{slow request}) = 1 - P(\text{fast shard})^{\text{shards}}'
       - '1 - <fast:.2f>^{<shards>} \approx <slow:.0f>\%'
+  - id: fanout-budget
+    values:
+      shards: FanoutTailBudget.leaves
+      request_fast: 1 - FanoutTailBudget.request_slow_target
+      shard_fast: 1 - FanoutTailBudget.leaf_slow_budget
+    lines:
+      - 'P(\text{fast shard}) = P(\text{fast request})^{1 / \text{shards}}'
+      - '<request_fast:.2f>^{1 / <shards>} \approx <shard_fast:.7f>'
   - id: h100-cost
     values:
       minimum: ServingFrontier.high_tps_user
